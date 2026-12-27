@@ -34,7 +34,10 @@ jobs:
           p = guards_md.parse_guards_policy(open("GUARDS.md", encoding="utf-8").read())
           assert p["guardsSpec"] == "1.0"
           assert guards_md.match_deny_path(".env.production", p["piiRedaction"]["denyPaths"]) is True
+          assert guards_md.match_deny_path(".ENV.production", p["piiRedaction"]["denyPaths"]) is True
           assert guards_md.match_deny_path("src/index.ts", p["piiRedaction"]["denyPaths"]) is False
+          assert guards_md.redact_one_pass("Wire BE68539007547034 USD") == "Wire [IBAN] USD"
+          assert guards_md.redact_one_pass("Mail alice@company.rs and bob@firm.py") == "Mail [EMAIL] and [EMAIL]"
           key = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
           sha = "a571293084dc9f7e8348b866c89e089e6fd2aef1"
           uuid = "550e8400-e29b-41d4-a716-446655440000"
@@ -55,35 +58,81 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify CLI syntax and conformance vectors
+      - name: Verify CLI syntax, catalog, and all 37 conformance vectors
         run: |
           node -c packages/guards-cli/guards-md.mjs
-          node packages/guards-cli/guards-md.mjs verify-conformance
+          OUT="$(node packages/guards-cli/guards-md.mjs verify-conformance)"
+          echo "$OUT"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: 37 checks"
           node packages/guards-cli/guards-md.mjs check . --json
-      - name: Validate JSON fixtures and schema
-        run: |
-          node -e "JSON.parse(require('fs').readFileSync('conformance/guards-md-v1/fixtures.json','utf8')); console.log('fixtures.json OK')"
-          node -e "JSON.parse(require('fs').readFileSync('schemas/guards-md-v1.schema.json','utf8')); console.log('schema OK')"
-      - name: End-to-end test init, symlink bin, PreToolUse hook, symlink escape, and OpenCode plugin
+          node packages/guards-cli/guards-md.mjs catalog --json | node -e '
+            const cat = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            if (cat.issuer !== "Framers Lab, Inc." || !Array.isArray(cat.packages) || cat.packages.length < 4) {
+              throw new Error("Invalid catalog.json");
+            }
+            console.log("catalog.json OK:", cat.packages.length, "approved packages");
+          '
+      - name: Validate JSON fixtures, catalog parity, and schema
         run: |
           cmp -s conformance/guards-md-v1/fixtures.json packages/guards-cli/fixtures.json
+          cmp -s catalog.json packages/guards-cli/catalog.json
+          node -e "JSON.parse(require('fs').readFileSync('conformance/guards-md-v1/fixtures.json','utf8')); console.log('fixtures.json OK')"
+          node -e "JSON.parse(require('fs').readFileSync('schemas/guards-md-v1.schema.json','utf8')); console.log('schema OK')"
+      - name: End-to-end test init, Claude/Codex/OpenCode hooks, subdir cd, case-insensitivity, self-protection, and streaming API
+        run: |
           chmod +x packages/guards-cli/guards-md.mjs
           TMP="$(mktemp -d)"
           ln -sf "$PWD/packages/guards-cli/guards-md.mjs" "$TMP/guards-md"
-          "$TMP/guards-md" verify-conformance
           "$TMP/guards-md" init --dir "$TMP/repo" --hooks
           "$TMP/guards-md" check "$TMP/repo" --json
-          mkdir -p "$TMP/repo/src"
+          mkdir -p "$TMP/repo/packages/api" "$TMP/repo/src"
           printf 'SECRET=1\n' > "$TMP/repo/.env.production"
           printf 'export const ok = true;\n' > "$TMP/repo/src/index.ts"
           ln -s "$TMP/repo/.env.production" "$TMP/repo/src/innocent.txt"
+
+          # Verify Claude native permissions.deny & Codex 0.180.0 hooks.json & OpenCode V2 permissions
+          node -e '
+            const fs = require("fs");
+            const claude = JSON.parse(fs.readFileSync(process.argv[1] + "/.claude/settings.json", "utf8"));
+            if (!claude.permissions?.deny?.includes("Read(./.env.*)")) throw new Error("Missing Claude native Read(./.env.*) deny");
+            if (!claude.permissions?.deny?.includes("Edit(./GUARDS.md)")) throw new Error("Missing Claude self-protect Edit(./GUARDS.md)");
+            const codex = JSON.parse(fs.readFileSync(process.argv[1] + "/.codex/hooks.json", "utf8"));
+            if ("guards_spec" in codex || "note" in codex || !Array.isArray(codex.hooks?.PreToolUse)) {
+              throw new Error("Invalid Codex 0.180.0 hooks.json shape");
+            }
+            const oc = JSON.parse(fs.readFileSync(process.argv[1] + "/.opencode/opencode.json", "utf8"));
+            if (!Array.isArray(oc.permissions) || !oc.permissions.some((r) => r.action === "read" && r.effect === "deny")) {
+              throw new Error("Invalid OpenCode opencode.json permissions");
+            }
+          ' "$TMP/repo"
+
           (
             cd "$TMP/repo"
             set +e
             printf '{"tool_name":"Read","tool_input":{"file_path":".env.production"}}' | node .guards/deny-paths-hook.mjs
             RC_ENV=$?
+            # Case-insensitive macOS/Windows bypass check (.ENV.production)
+            printf '{"tool_name":"Read","tool_input":{"file_path":".ENV.production"}}' | node .guards/deny-paths-hook.mjs
+            RC_CASE=$?
+            # Subdirectory cd check via CLAUDE_PROJECT_DIR
+            (cd packages/api && CLAUDE_PROJECT_DIR="$TMP/repo" node "$TMP/repo/.guards/deny-paths-hook.mjs" <<< '{"tool_name":"Read","tool_input":{"file_path":"../../.env.production"}}')
+            RC_SUBDIR=$?
             printf '{"tool_name":"Read","tool_input":{"file_path":"src/innocent.txt"}}' | node .guards/deny-paths-hook.mjs
             RC_SYM=$?
+            # Self-protection: Read GUARDS.md allowed, Edit/Write GUARDS.md and .claude/settings.json blocked
+            printf '{"tool_name":"Read","tool_input":{"file_path":"GUARDS.md"}}' | node .guards/deny-paths-hook.mjs
+            RC_READ_POLICY=$?
+            printf '{"tool_name":"Edit","tool_input":{"file_path":"GUARDS.md"}}' | node .guards/deny-paths-hook.mjs
+            RC_EDIT_POLICY=$?
+            printf '{"tool_name":"Write","tool_input":{"file_path":".claude/settings.json"}}' | node .guards/deny-paths-hook.mjs
+            RC_EDIT_CLAUDE=$?
+            # Codex apply_patch: ordinary README allowed, .env.production and GUARDS.md blocked
+            printf '{"tool_name":"apply_patch","tool_input":{"patch":"*** Begin Patch\n*** Update File: README.md\n@@\n+ok\n*** End Patch"}}' | node .guards/deny-paths-hook.mjs
+            RC_PATCH_OK=$?
+            printf '{"tool_name":"apply_patch","tool_input":{"patch":"*** Begin Patch\n*** Update File: .env.production\n@@\n+LEAK=1\n*** End Patch"}}' | node .guards/deny-paths-hook.mjs
+            RC_PATCH_ENV=$?
+            printf '{"tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: GUARDS.md\n@@\n-mode: enforce\n*** End Patch"}}' | node .guards/deny-paths-hook.mjs
+            RC_PATCH_GUARDS=$?
             printf '{"tool_name":"Read","tool_input":{}}' | node .guards/deny-paths-hook.mjs
             RC_EMPTY=$?
             printf '{malformed-json' | node .guards/deny-paths-hook.mjs
@@ -91,37 +140,80 @@ jobs:
             printf '{"tool_name":"Read","tool_input":{"file_path":"src/index.ts"}}' | node .guards/deny-paths-hook.mjs
             RC_OK=$?
             # Verify mode: dry-run logs warning to stderr and exits 0
-            sed -i.bak 's/mode: enforce/mode: dry-run/' GUARDS.md
+            cp GUARDS.md GUARDS.md.bak
+            sed -i.tmp 's/mode: enforce/mode: dry-run/' GUARDS.md && rm -f GUARDS.md.tmp
             DRY_ERR="$(printf '{"tool_name":"Read","tool_input":{"file_path":".env.production"}}' | node .guards/deny-paths-hook.mjs 2>&1)"
             RC_DRY=$?
-            # Verify unknown nested typo (toolcall: block) fails closed with exit 2
-            printf -- '---\nguards_spec: "1.0"\nboundaries:\n  toolcall: block\n---\n' > GUARDS.md
+            # CodeRabbit #1: quoted boolean allow_subdir_relax: "true" MUST fail closed (exit 2)
+            printf -- '---\nguards_spec: "1.0"\nallow_subdir_relax: "true"\n---\n' > GUARDS.md
             printf '{"tool_name":"Read","tool_input":{"file_path":"src/index.ts"}}' | node .guards/deny-paths-hook.mjs
-            RC_TYPO=$?
+            RC_QUOTED_BOOL=$?
+            # CodeRabbit #2: malformed pii_redaction: false or boundaries.input: blcok with mode: dry-run MUST fail closed (exit 2)
+            printf -- '---\nguards_spec: "1.0"\nmode: dry-run\npii_redaction: false\n---\n' > GUARDS.md
+            printf '{"tool_name":"Read","tool_input":{"file_path":".env.production"}}' | node .guards/deny-paths-hook.mjs
+            RC_BAD_PII=$?
+            printf -- '---\nguards_spec: "1.0"\nmode: dry-run\nboundaries:\n  input: blcok\n---\n' > GUARDS.md
+            printf '{"tool_name":"Read","tool_input":{"file_path":".env.production"}}' | node .guards/deny-paths-hook.mjs
+            RC_BAD_INPUT=$?
             mv GUARDS.md.bak GUARDS.md
             set -e
             test "$RC_ENV" -eq 2
+            test "$RC_CASE" -eq 2
+            test "$RC_SUBDIR" -eq 2
             test "$RC_SYM" -eq 2
+            test "$RC_READ_POLICY" -eq 0
+            test "$RC_EDIT_POLICY" -eq 2
+            test "$RC_EDIT_CLAUDE" -eq 2
+            test "$RC_PATCH_OK" -eq 0
+            test "$RC_PATCH_ENV" -eq 2
+            test "$RC_PATCH_GUARDS" -eq 2
             test "$RC_EMPTY" -eq 2
             test "$RC_BAD" -eq 2
             test "$RC_OK" -eq 0
             test "$RC_DRY" -eq 0
             echo "$DRY_ERR" | grep -q '\[dry-run\]'
-            test "$RC_TYPO" -eq 2
-            node --input-type=module -e '
-              import pluginMod from "./.opencode/plugins/guards-md-deny-paths.mjs";
-              const hooks = pluginMod();
-              await hooks["tool.execute.before"]({ tool: "read_file" }, { args: { filePath: "src/index.ts" } });
-              let blocked = false;
-              try {
-                await hooks["tool.execute.before"]({ tool: "read_file" }, { args: { filePath: ".env.production" } });
-              } catch (e) {
-                blocked = String(e.message).includes("GUARDS.md deny_paths blocked");
-              }
-              if (!blocked) throw new Error("Expected OpenCode plugin to block .env.production");
-              console.log("PreToolUse hook + symlink escape + OpenCode plugin PASS");
+            test "$RC_QUOTED_BOOL" -eq 2
+            test "$RC_BAD_PII" -eq 2
+            test "$RC_BAD_INPUT" -eq 2
+            # Verify OpenCode .js plugin loads in a repo without root package.json type:module
+            node -e '
+              (async () => {
+                const pluginMod = (await import("./.opencode/plugins/guards-md-deny-paths.js")).default;
+                const hooks = pluginMod();
+                await hooks["tool.execute.before"]({ tool: "read_file" }, { args: { filePath: "src/index.ts" } });
+                let blocked = false;
+                try {
+                  await hooks["tool.execute.before"]({ tool: "read_file" }, { args: { filePath: ".env.production" } });
+                } catch (e) {
+                  blocked = String(e.message).includes("GUARDS.md deny_paths blocked");
+                }
+                if (!blocked) throw new Error("Expected OpenCode plugin to block .env.production");
+                console.log("OpenCode .js plugin + all hook security assertions PASS");
+              })().catch((err) => { console.error(err); process.exit(1); });
             '
           )
+          # Verify exported TransformStream & IBAN/ccTLD parity in Node
+          node --input-type=module -e '
+            import { redactOnePass, createGuardTransformStream } from "./packages/guards-cli/guards-md.mjs";
+            if (redactOnePass("Wire BE68539007547034 USD") !== "Wire [IBAN] USD") throw new Error("IBAN USD failed");
+            if (redactOnePass("Email alice@company.rs and bob@agency.py") !== "Email [EMAIL] and [EMAIL]") throw new Error("ccTLD failed");
+            const secret = "POSTGRES_PASSWORD=correct-horse-battery-staple";
+            const src = new ReadableStream({
+              start(c) {
+                for (let i = 0; i < secret.length; i += 5) c.enqueue(secret.slice(i, i + 5));
+                c.close();
+              }
+            });
+            const reader = src.pipeThrough(createGuardTransformStream()).getReader();
+            let out = "";
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              out += value;
+            }
+            if (!out.includes("[ENV_SECRET_ASSIGNMENT_REDACTED]")) throw new Error("TransformStream failed: " + out);
+            console.log("Node TransformStream & detector parity PASS");
+          '
           (cd packages/guards-cli && npm pack --dry-run)
 
   published-npm-smoke:

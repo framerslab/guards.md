@@ -2,8 +2,9 @@
 
 - **Status:** Specification 1.0
 - **License:** Apache-2.0
-- **Steward:** Framers Lab, Inc. (`https://frame.dev`)
-- **Canonical URL:** `https://guards.md/spec/`
+- **Steward:** Framers Lab, Inc. (`https://frame.dev`, Los Angeles, California)
+- **Canonical URL:** `https://www.guards.md/spec/`
+- **Approved Catalog URL:** `https://www.guards.md/catalog.json`
 - **Repository:** `https://github.com/framerslab/guards.md`
 
 The key words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** in this document are to be interpreted as described in RFC 2119.
@@ -114,12 +115,16 @@ When `code_diff_immunity: true` (default), Tier-0 **MUST** leave UUIDv1-v8 ident
 
 ---
 
-## 6. Streaming Partition-Equivalence Contract
+## 6. Streaming-First Lifecycle and Partition-Equivalence Contract
+
+All conformant `GUARDS.md` guardrails **MUST** be compatible with streaming agent loops (`WHATWG TransformStream`, `AsyncIterable<string>`, ASGI `AsyncIterator[str]`, or event-stream middleware) through three boundary-specific execution modes:
+
+1. **Sliding-Window Chunk Transform (`stream_output`):** Processes token chunks incrementally via `push(chunk) -> flush()`, retaining at least 96 characters of emitted left context and holding back `holdback_chars` (default `256`) of trailing text, extending up to `max_token_chars` (default `2048`) when an active token or multi-part secret anchor touches the right edge.
+2. **Assembled Frame Gate (`input`, `tool_call`, `tool_output`):** Evaluates complete input messages, assembled JSON tool arguments at frame completion (`content_block_stop` / `function_call_arguments.done`), and tool outputs synchronously before side effects execute.
+3. **Post-Stream Commit Tee (`memory_write`):** Runs Tier-0 redaction and optional bounded single-shot verification (`PremiseGuard`) at stream `flush()` before durable memory persistence so Time-To-First-Token incurs zero added latency unless `stream_output: block` synchronous hold is explicitly configured.
 
 A conformant streaming redactor wrapping arbitrary UTF-8/UTF-16 chunk splits **MUST** produce the same redacted output as scanning the entire response in one pass:
 
-- Retain at least 96 characters of already-emitted left context for cue-gated patterns without re-emitting flushed text.
-- Hold back `holdback_chars` (default `256`) of trailing characters, extending greedily up to `max_token_chars` (default `2048`) when a token or multi-part secret anchor touches the right edge.
 - Drain oversized unclosed PEM blocks fail-closed once they reach `max_block_chars` (default `4096`), emitting `[PEM_PRIVATE_KEY_REDACTED]` and discarding bytes until the closing marker or EOF.
 - Never split a UTF-16 surrogate pair across an emission boundary.
 
@@ -134,12 +139,12 @@ A conformant streaming redactor wrapping arbitrary UTF-8/UTF-16 chunk splits **M
 
 ---
 
-## 8. Safe Bootstrap Contract
+## 8. Two-Phase Lifecycle and Approved Guardrails Catalog
 
-Repository initialization separates zero-dependency policy setup from optional runtime SDK installation:
+`GUARDS.md` separates **Phase 1 (One-Time Setup)** from **Phase 2 (Programmatic Deterministic Runtime)**:
 
-- **Lane A (Default, offline, zero dependencies):** Write `GUARDS.md` and the bounded `AGENTS.md` Guardrails block, install local file-tool hooks referencing a committed script (never runtime `npx`), and validate with `check` and `verify-conformance`.
-- **Lane B (Recommended TypeScript reference runtime):** Print the exact pinned install command for human maintainer review (`npm install --save-exact --ignore-scripts @framers/agentos@0.24.17`).
+- **Phase 1 (Setup Time, Human-Reviewed):** A maintainer (or a coding agent instructed during setup, subject to human lockfile and diff review) initializes `GUARDS.md`, links `AGENTS.md`, installs native coding-agent permissions and fail-closed `PreToolUse` hooks (`npx guards-md init --hooks`), and selects runtime packages from the official **Framers Lab Approved Guardrails Catalog** (`https://www.guards.md/catalog.json` / `npx guards-md catalog`) using pinned versions (`--save-exact --ignore-scripts`). Autonomous agents reading repository Markdown at runtime **MUST NOT** execute unreviewed package installs.
+- **Phase 2 (Runtime, Programmatic and Deterministic):** At application startup, host code compiles `GUARDS.md` YAML frontmatter once into a deterministic state machine (`parseGuardsPolicy` -> `createGuardPipeline` / `guardStream`). On every turn, host code mediates all five boundaries programmatically without relying on prompt adherence.
 
 ---
 

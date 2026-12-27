@@ -1,16 +1,19 @@
-# guards-cli
+# guards-md (`@framers/guards-md`)
 
-Zero-dependency Node 18+ CLI for initializing, validating, migrating, and installing local coding-agent hooks for `GUARDS.md` 1.0 policies.
+Zero-dependency Node 18+ CLI, policy parser, coding-agent hook installer, and Web Streams / `AsyncIterable` streaming secret and PII redactor for `GUARDS.md` 1.0 policies.
 
-## Commands
+- **Website:** https://www.guards.md/
+- **Approved Catalog:** https://www.guards.md/catalog.json
+- **Specification:** https://www.guards.md/spec/
+
+## CLI Commands
 
 ```bash
-# Write the canonical 24-line GUARDS.md, link AGENTS.md, and install PreToolUse hooks
+# Write GUARDS.md, link AGENTS.md, and install Claude Code, Codex, and OpenCode permissions + hooks
 npx guards-md init --hooks
 
-# Or run each step individually
-npx guards-md init --link-agents-md
-npx guards-md install-hooks --tool all
+# Inspect the official Framers Lab Approved Guardrails Catalog
+npx guards-md catalog
 
 # Validate root and nested GUARDS.md files and monotonic inheritance
 npx guards-md check . --json
@@ -18,8 +21,21 @@ npx guards-md check . --json
 # Migrate a legacy GUARDRAILS.md file into GUARDS.md 1.0
 npx guards-md convert-guardrails GUARDRAILS.md
 
-# Run the shared GUARDS.md 1.0 conformance fixtures
+# Run all 37 GUARDS.md 1.0 conformance checks (including 10 split-chunk streaming vectors)
 npx guards-md verify-conformance
 ```
 
-File-tool hooks exit with code `2` before reading or writing paths matching `deny_paths`. Always pair file-tool hooks with an OS or container sandbox for shell execution (`Bash`).
+## Programmatic Streaming Runtime (`Node >= 18` & Edge Web Streams)
+
+```js
+import { readFileSync } from 'node:fs';
+import { createGuardTransformStream, guardStream, parseGuardsPolicy, redactOnePass } from 'guards-md';
+
+const policy = parseGuardsPolicy(readFileSync('./GUARDS.md', 'utf8'));
+const cleanPrompt = redactOnePass(rawPrompt);
+const safeWebStream = rawTokenStream.pipeThrough(
+  createGuardTransformStream({ holdbackChars: policy.piiRedaction.holdbackChars }),
+);
+```
+
+Native permissions and file-tool hooks exit with code `2` before reading or writing paths matching `deny_paths` or mutating `GUARDS.md`. Pair file-tool hooks with an OS or container sandbox for unrestricted shell execution (`Bash`).

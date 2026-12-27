@@ -24,8 +24,9 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://guards.md/"
-Specification = "https://guards.md/spec/"
+Homepage = "https://www.guards.md/"
+Specification = "https://www.guards.md/spec/"
+Catalog = "https://www.guards.md/catalog.json"
 Repository = "https://github.com/framerslab/guards.md"
 Issues = "https://github.com/framerslab/guards.md/issues"
 

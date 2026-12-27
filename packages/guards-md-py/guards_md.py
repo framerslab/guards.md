@@ -667,7 +667,7 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
             parts.append(re.escape(norm[i]))
             i += 1
     parts.append("$")
-    return re.compile("".join(parts))
+    return re.compile("".join(parts), re.IGNORECASE)
 
 
 def match_deny_path(file_path: str, patterns: Sequence[str]) -> bool:
@@ -705,7 +705,26 @@ _IMMUNE_RES = (
     re.compile(rf"\b(?:YOUR_API_KEY|YOUR_SECRET_KEY|sk-test-example-0000|{re.escape(_DOC_STRIPE)}|{re.escape(_DOC_AWS)})\b"),
 )
 
-_SYNTH_RE = re.compile(r"^(?:YOUR_API_KEY|sk-test-example-0000|REPLACE_ME|process\.env\.\w+)$", re.I)
+_SYNTH_RE = re.compile(
+    r"^(?:YOUR[_-]?API[_-]?KEY|YOUR[_-]?SECRET(?:[_-]?KEY)?|YOUR[_-]?TOKEN|sk-test-example-0000|REPLACE[_-]?ME|process\.env\.[\w.]+)$",
+    re.I,
+)
+_CODE_EXPR_VALUE_RE = re.compile(
+    r"^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|std::env|\$\{?[A-Za-z_]|<[A-Za-z_]|https?://|(?:await|return|typeof|new|null|undefined|true|false)\b|[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+|[A-Za-z_$][\w$]*\()",
+    re.I,
+)
+_IBAN_COUNTRY_LENGTHS: Dict[str, int] = {
+    "AL": 28, "AD": 24, "AT": 20, "AZ": 28, "BH": 22, "BY": 28, "BE": 16, "BA": 20,
+    "BR": 29, "BG": 22, "CR": 22, "HR": 21, "CY": 28, "CZ": 24, "DK": 18, "DO": 28,
+    "TL": 23, "SV": 28, "EE": 20, "FO": 18, "FI": 18, "FR": 27, "GE": 22, "DE": 22,
+    "GI": 23, "GR": 27, "GL": 18, "GT": 28, "HU": 28, "IS": 26, "IQ": 23, "IE": 22,
+    "IL": 23, "IT": 27, "JO": 30, "KZ": 20, "XK": 20, "KW": 30, "LV": 21, "LB": 28,
+    "LI": 21, "LT": 20, "LU": 20, "MK": 19, "MT": 31, "MR": 27, "MU": 30, "MC": 27,
+    "MD": 24, "ME": 22, "NL": 18, "NO": 15, "PK": 24, "PS": 29, "PL": 28, "PT": 25,
+    "QA": 29, "RO": 24, "LC": 32, "SM": 27, "ST": 25, "SA": 24, "RS": 22, "SC": 31,
+    "SK": 24, "SI": 19, "ES": 24, "SD": 18, "SE": 24, "CH": 21, "TN": 24, "TR": 26,
+    "UA": 29, "AE": 23, "GB": 22, "VA": 22, "VG": 24,
+}
 _PEM_BEGIN_RE = re.compile(r"-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----")
 _PEM_END_RE = re.compile(r"-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----")
 _PENDING_JWT_RE = re.compile(r"(?:^|[\s\"'`(=,:])(eyJ[A-Za-z0-9_-]{0,512}(?:\.[A-Za-z0-9_-]{0,1024}){0,2})$")
@@ -762,6 +781,9 @@ def _is_valid_iban(raw: str) -> bool:
     clean = re.sub(r"\s+", "", raw).upper()
     if len(clean) < 15 or len(clean) > 34 or not re.fullmatch(r"[A-Z]{2}\d{2}[A-Z0-9]+", clean):
         return False
+    expected_len = _IBAN_COUNTRY_LENGTHS.get(clean[:2])
+    if expected_len is not None and len(clean) != expected_len:
+        return False
     rearranged = clean[4:] + clean[:4]
     rem = 0
     for ch in rearranged:
@@ -770,12 +792,58 @@ def _is_valid_iban(raw: str) -> bool:
     return rem == 1
 
 
-def _is_valid_ssn(val: str) -> bool:
-    parts = re.split(r"[-\s]", val)
-    if len(parts) != 3:
+def _extract_valid_iban_end(text: str, start: int) -> Optional[int]:
+    if start + 15 > len(text):
+        return None
+    cc = text[start : start + 2]
+    expected_len = _IBAN_COUNTRY_LENGTHS.get(cc)
+    if expected_len is None:
+        return None
+    if not (text[start + 2 : start + 4].isdigit()):
+        return None
+    alnum_chars: List[str] = []
+    i = start
+    prev_space = False
+    while i < len(text) and (i - start) < 48:
+        ch = text[i]
+        if ("A" <= ch <= "Z") or ("0" <= ch <= "9"):
+            alnum_chars.append(ch)
+            prev_space = False
+            if len(alnum_chars) == expected_len:
+                end_pos = i + 1
+                if end_pos < len(text) and text[end_pos].isalnum():
+                    return None
+                return end_pos if _is_valid_iban("".join(alnum_chars)) else None
+        elif ch == " " and not prev_space and len(alnum_chars) >= 4:
+            prev_space = True
+        else:
+            break
+        i += 1
+    return None
+
+
+def _is_valid_ssn(val: str, full_text: str = "", start: int = 0) -> bool:
+    if "-" in val or " " in val:
+        parts = re.split(r"[-\s]", val)
+        if len(parts) != 3:
+            return False
+        a, g, s = (int(p) for p in parts)
+    elif len(val) == 9 and val.isdigit():
+        left = full_text[max(0, start - 32) : start]
+        if not re.search(r"\b(?:ssn|social[ \t]+security(?:[ \t]+number)?)\b[ \t:=#-]{0,12}$", left, re.I):
+            return False
+        a, g, s = int(val[:3]), int(val[3:5]), int(val[5:9])
+    else:
         return False
-    a, g, s = (int(p) for p in parts)
     return a != 0 and a != 666 and a < 900 and g != 0 and s != 0
+
+
+def _is_valid_env_secret_value(val: str) -> bool:
+    if _SYNTH_RE.match(val) or _CODE_EXPR_VALUE_RE.match(val):
+        return False
+    if val in (_DOC_STRIPE, _DOC_AWS):
+        return False
+    return True
 
 
 _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] = (
@@ -789,7 +857,14 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         None,
         None,
     ),
-    ("ANTHROPIC_KEY", True, "pre", re.compile(r"\bsk-ant-(?:api\d{2}|admin\d{2})-[A-Za-z0-9_-]{24,160}\b"), None, None),
+    (
+        "ANTHROPIC_KEY",
+        True,
+        "pre",
+        re.compile(r"\bsk-ant-(?:api\d{2}|admin\d{2}|oat\d{2}|sid\d{2})-[A-Za-z0-9_-]{24,160}\b"),
+        None,
+        None,
+    ),
     (
         "OPENAI_KEY",
         True,
@@ -804,16 +879,28 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "AWS_KEY",
         True,
         "pre",
-        re.compile(r"\bAWS_SECRET_ACCESS_KEY[ \t]{0,16}[:=][ \t]{0,16}[\"']?([A-Za-z0-9+/=_-]{24,80})[\"']?"),
+        re.compile(
+            r"[\"']?\b(?:aws_secret_access_key|aws_session_token|SecretAccessKey)\b[\"']?[ \t]{0,16}[:=][ \t]{0,16}[\"']?([A-Za-z0-9+/=_-]{24,512})[\"']?",
+            re.I,
+        ),
         1,
-        lambda m, _f, _s: not _SYNTH_RE.match(m),
+        lambda m, _f, _s: _is_valid_env_secret_value(m),
     ),
     ("GCP_API_KEY", True, "pre", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), None, None),
     ("STRIPE_KEY", True, "pre", re.compile(r"\b(?:sk_live|rk_live|sk_test|rk_test|whsec)_[A-Za-z0-9]{16,120}\b"), None, lambda m, _f, _s: m != _DOC_STRIPE),
-    ("SLACK_TOKEN", True, "pre", re.compile(r"\bxox[abprs]-[0-9A-Za-z-]{16,120}\b"), None, None),
+    (
+        "SLACK_TOKEN",
+        True,
+        "pre",
+        re.compile(
+            r"\bxox[abprs]-[0-9A-Za-z-]{16,120}\b|https://hooks\.slack\.com/services/T[A-Z0-9]{8,12}/B[A-Z0-9]{8,12}/[A-Za-z0-9]{20,40}\b"
+        ),
+        None,
+        None,
+    ),
     ("NPM_TOKEN", True, "pre", re.compile(r"\bnpm_[A-Za-z0-9]{30,60}\b"), None, None),
     ("SENDGRID_KEY", True, "pre", re.compile(r"\bSG\.[A-Za-z0-9_-]{16,40}\.[A-Za-z0-9_-]{30,64}\b"), None, None),
-    ("HUGGINGFACE_TOKEN", True, "pre", re.compile(r"\bhf_[A-Za-z0-9]{24,60}\b"), None, None),
+    ("HUGGINGFACE_TOKEN", True, "pre", re.compile(r"\bhf_[A-Za-z0-9]{24,64}\b"), None, None),
     ("DOCKER_PAT", True, "pre", re.compile(r"\bdckr_pat_[A-Za-z0-9_-]{24,64}\b"), None, None),
     ("DIGITALOCEAN_TOKEN", True, "pre", re.compile(r"\bdop_v1_[a-f0-9]{64}\b"), None, None),
     (
@@ -828,26 +915,41 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "DATABASE_URI",
         True,
         "pre",
-        re.compile(r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^:\s'\"/@]{1,64}:[^\s'\"/@]{1,128}@[^\s'\"]{1,200}", re.I),
+        re.compile(
+            r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|https?)://[^:\s'\"/@]{1,64}:[^\s'\"/@]{8,128}@[^\s'\"`<>]{3,200}",
+            re.I,
+        ),
         None,
         None,
     ),
     ("JWT_BEARER", True, "pre", re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,512}\.eyJ[A-Za-z0-9_-]{6,1024}\.[A-Za-z0-9_-]{16,512}(?![A-Za-z0-9_-])"), None, None),
     (
-        "ENV_SECRET_ASSIGNMENT",
+        "API_KEY",
         True,
         "pre",
-        re.compile(r"\b(?:[A-Z0-9_]{0,32}(?:API_KEY|SECRET_KEY|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|ACCESS_TOKEN|AUTH_TOKEN|DB_PASSWORD|DATABASE_PASSWORD|PRIVATE_KEY|JWT_SECRET|SIGNING_SECRET|CLIENT_SECRET))\s*[:=]\s*['\"]?([^\s'\"`,;]{12,160})['\"]?"),
-        1,
-        lambda m, _f, _s: not _SYNTH_RE.match(m),
+        re.compile(
+            r"\b(?:glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120})\b"
+        ),
+        None,
+        None,
     ),
     (
         "API_KEY",
         True,
         "pre",
-        re.compile(r"\bBearer[ \t]{1,8}([A-Za-z0-9._~+/-]{20,256}=*)\b"),
+        re.compile(r"\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,256}={0,2})(?![A-Za-z0-9._~+/=-])"),
         1,
-        lambda m, _f, _s: not _SYNTH_RE.match(m),
+        lambda m, _f, _s: _is_valid_env_secret_value(m),
+    ),
+    (
+        "ENV_SECRET_ASSIGNMENT",
+        True,
+        "pre",
+        re.compile(
+            r"[\"']?\b(?:[A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|POSTGRES_PASSWORD|MYSQL_PASSWORD|REDIS_PASSWORD|MONGO_PASSWORD|DB_PASSWORD|DATABASE_PASSWORD|ADMIN_PASSWORD|MASTER_PASSWORD|PRIVATE_KEY|privateKey|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)|password)\b[\"']?[ \t]{0,16}[:=][ \t]{0,16}[\"']?([^\s'\"`,;]{12,256})[\"']?"
+        ),
+        1,
+        lambda m, _f, _s: _is_valid_env_secret_value(m),
     ),
     (
         "CREDIT_CARD",
@@ -861,9 +963,9 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "IBAN",
         False,
         "post",
-        re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b"),
+        re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9 ]{11,38}"),
         None,
-        lambda m, _f, _s: _is_valid_iban(m),
+        None,
     ),
     (
         "ROUTING_NUMBER",
@@ -897,7 +999,14 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         1,
         None,
     ),
-    ("SSN", False, "post", re.compile(r"(?<![\dA-Za-z-])(\d{3})[-\s](\d{2})[-\s](\d{4})(?![\dA-Za-z-])"), None, lambda m, _f, _s: _is_valid_ssn(m)),
+    (
+        "SSN",
+        False,
+        "post",
+        re.compile(r"(?<![\dA-Za-z-])(?:\d{3}[-\s]\d{2}[-\s]\d{4}|\d{9})(?![\dA-Za-z-])"),
+        None,
+        lambda m, f, s: _is_valid_ssn(m, f, s),
+    ),
     (
         "EMAIL",
         False,
@@ -906,7 +1015,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         None,
         lambda m, f, s: not re.search(r"@(?:example\.(?:com|org|net)|localhost|test\.local)$", m, re.I)
         and not (m.lower().startswith("git@") and f[s + len(m) : s + len(m) + 1] == ":")
-        and not re.search(r"\.(?:js|ts|tsx|mjs|cjs|json|css|map|png|jpg|jpeg|svg|webp|gif|py|go|rs)$", m, re.I),
+        and not re.search(r"@[1-4]x\.(?:png|jpg|jpeg|svg|webp|gif)$", m, re.I),
     ),
     (
         "PHONE",
@@ -996,7 +1105,14 @@ def _scan_deterministic(text: str) -> Tuple[List[Tuple[str, bool, int, int]], Li
     candidates: List[Tuple[str, bool, int, int]] = []
     for cat, is_secret, stage, regex, val_group, validator in _RULES:
         for m in regex.finditer(text):
-            if val_group is not None and m.group(val_group) is not None:
+            if cat == "IBAN":
+                iban_end = _extract_valid_iban_end(text, m.start())
+                if iban_end is None:
+                    continue
+                start = m.start()
+                end = iban_end
+                val = text[start:end]
+            elif val_group is not None and m.group(val_group) is not None:
                 val = m.group(val_group)
                 start = m.start(val_group)
                 end = m.end(val_group)

@@ -1,10 +1,26 @@
-# guards-md-py
+# guards-md (`packages/guards-md-py`)
 
-Zero-dependency Python 3.11+ reference implementation of the `GUARDS.md` 1.0 open file format, monotonic directory policy inheritance, `deny_paths` glob matching, `GUARDRAILS.md` conversion, and bounded-lookahead streaming PII and secret redaction across all 35 built-in Tier-0 detectors.
+Zero-dependency Python 3.9+ standard-library CLI and reference runtime for the `GUARDS.md` 1.0 open file format, monotonic directory policy inheritance, `deny_paths` glob matching, `GUARDRAILS.md` conversion, git pre-commit scanning, and bounded-lookahead streaming PII and secret redaction across all 35 built-in Tier-0 detectors.
 
-## Usage
+## Installation and CLI Usage
 
-Install from Git or copy `guards_md.py` into any Python 3.11+ project (LangGraph, CrewAI, FastAPI, PydanticAI, or custom worker services) with zero external packages:
+```bash
+pip install "guards-md @ git+https://github.com/framerslab/guards.md@main#subdirectory=packages/guards-md-py"
+
+# Initialize GUARDS.md
+guards-md init
+
+# Validate root and nested GUARDS.md files
+guards-md check . --json
+
+# Stream-redact stdin to stdout
+your-command | guards-md pipe
+
+# Scan staged git commits or explicit files
+guards-md pre-commit
+```
+
+## Programmatic Usage
 
 ```python
 from pathlib import Path
@@ -15,12 +31,4 @@ assert match_deny_path("apps/web/.env.production", policy["piiRedaction"]["denyP
 
 for safe_chunk in guard_stream(token_iterator, holdback_chars=policy["piiRedaction"]["holdbackChars"]):
     emit_to_client(safe_chunk)
-```
-
-## Conformance
-
-Run the shared cross-language conformance fixtures (`conformance/guards-md-v1/fixtures.json`):
-
-```bash
-python3 -m unittest discover -s packages/guards-md-py -p "test_*.py" -v
 ```

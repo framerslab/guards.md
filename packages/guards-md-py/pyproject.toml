@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "guards-md"
-version = "1.0.2"
-description = "Zero-dependency Python standard-library implementation of the GUARDS.md 1.0 policy parser and streaming secret/PII redactor."
+version = "1.1.0"
+description = "Zero-dependency Python standard-library CLI, policy parser, pre-commit scanner, and streaming secret/PII redactor for GUARDS.md 1.0."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.9"
 license = { text = "Apache-2.0" }
 authors = [{ name = "Framers Lab, Inc.", email = "team@manic.agency" }]
 keywords = ["guards.md", "guards-md", "agents.md", "llms.txt", "guardrails", "ai-agents", "pii-redaction"]
@@ -16,12 +16,18 @@ classifiers = [
   "Intended Audience :: Developers",
   "License :: OSI Approved :: Apache Software License",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Topic :: Security",
   "Topic :: Software Development :: Libraries :: Python Modules",
 ]
+
+[project.scripts]
+guards-md = "guards_md:main"
+guards-md-py = "guards_md:main"
 
 [project.urls]
 Homepage = "https://www.guards.md/"

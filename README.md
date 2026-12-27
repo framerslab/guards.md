@@ -30,93 +30,102 @@ Non-conformant agentic flow (model owns the arrows):
 
 ---
 
-## Two-Phase Lifecycle: One-Time Setup vs. Deterministic Runtime
+## One-Command Entrypoints
 
-1. **Phase 1: One-Time Setup (Human-Reviewed from the Official Catalog):**
-   During initial repository setup, a developer (or a coding agent instructed by a developer, followed by human lockfile and diff review) selects vetted packages from the **Official Framers Lab Approved Guardrails Catalog** (`https://www.guards.md/catalog.json` or `npx guards-md catalog`), commits `GUARDS.md`, links `AGENTS.md`, and installs native permissions and fail-closed `PreToolUse` hooks for Claude Code, Codex, and OpenCode.
-2. **Phase 2: Runtime Execution (100% Programmatic and Deterministic):**
-   Once `GUARDS.md` and middleware are wired in host code, the agent never decides whether or when guardrails run. At process startup, host code compiles `GUARDS.md` YAML frontmatter once (`parseGuardsPolicy`) into a fixed deterministic state machine across all five boundaries (`input`, `tool_call`, `tool_output`, `stream_output`, and `memory_write`). Even if every prompt instruction in `AGENTS.md` is ignored, host code still executes every gate and emits a zero-raw-secret receipt.
+```bash
+# 1. Initialize GUARDS.md cleanly (discovers repo signals without cluttering hidden folders)
+npm create guards
+
+# 2. Initialize GUARDS.md, link AGENTS.md, and wire fail-closed coding-agent hooks
+npx guards-md init --hooks
+
+# 3. Install the pure-Python stdlib CLI and runtime (Python 3.9+, zero dependencies)
+pip install guards-md
+
+# 4. Wrap any stdio MCP server with deterministic deny_paths and output redaction
+npx mcp-guards -- npx -y @modelcontextprotocol/server-filesystem .
+
+# 5. Install GUARDS.md skills for Claude Code, Cursor, Codex, and Gemini CLI
+npx skills add framerslab/guards.md
+```
 
 ---
 
-## Streaming-First Guardrail API Contract (3 Boundary Modes)
+## Five-Boundary Enforcement and Streaming Contract
 
 Modern LLM and coding-agent APIs stream output deltas and tool-call frames over SSE, Web Streams, or async iterators. Every conformant `GUARDS.md` runtime package implements a non-blocking streaming lifecycle (`push(chunk | frame) -> flush() -> receipt`) operating in three boundary-specific modes:
 
 | Mode | Active Boundaries | Standard APIs | Deterministic Runtime Behavior |
 | --- | --- | --- | --- |
-| **1. Sliding-Window Chunk Transform** | `stream_output` | WHATWG `TransformStream<string, string>`, JS `AsyncIterable<string>`, Vercel AI SDK `wrapStream`, Python `Iterator[str]` / `AsyncIterator[str]` | Retains 96 characters of emitted left context and holds back 256 trailing characters (extending up to `max_token_chars` for active tokens) so credentials or SSNs split across 1-byte or 16-char SSE chunks match single-pass redaction without buffering the whole response. |
-| **2. Assembled Frame Gate** | `input`, `tool_call`, `tool_output` | `guardInput(prompt)`, `guardToolCall({ toolName, args })`, `guardToolOutput({ toolName, output })`, Claude/Codex/OpenCode `PreToolUse` | Evaluates complete user messages, assembled JSON tool arguments at `content_block_stop` / `function_call_arguments.done`, and tool results synchronously before execution or re-injection. |
-| **3. Post-Stream Commit Tee** | `memory_write` | `await guardMemoryWrite({ userMessage, record, generateDraft })` at stream `flush()` | Runs Tier-0 scrubbing plus an optional bounded single-shot oracle (`PremiseGuard`, `maxCalls = 1`, `tools: []`) after response streaming finishes and before durable memory write-back, adding `0 ms` to Time-To-First-Token unless synchronous `stream_output: block` hold is configured. |
+| **1. Sliding-Window Chunk Transform** | `stream_output` | WHATWG `TransformStream<string, string>`, `createSseGuardTransformStream`, JS `AsyncIterable<string>`, Python `Iterator[str]` | Retains 96 characters of emitted left context and holds back 256 trailing characters (extending up to `max_token_chars` for active tokens) so credentials or SSNs split across 1-byte or 16-char SSE chunks match single-pass redaction without buffering the whole response. |
+| **2. Assembled Frame Gate** | `input`, `tool_call`, `tool_output` | `createGuardedFetch`, `guardInput`, `guardToolCall`, `guardToolOutput`, `mcp-guards`, 12-agent `PreToolUse` hooks | Evaluates complete user messages, assembled JSON tool arguments at `content_block_stop` / `function_call_arguments.done`, and tool results synchronously before execution or re-injection. |
+| **3. Post-Stream Commit Tee** | `memory_write` | `await guardMemoryWrite({ userMessage, draftReply, record })` at stream `flush()` | Runs Tier-0 scrubbing plus an optional bounded single-shot oracle (`PremiseGuard`, `maxCalls = 1`, `tools: []`) after response streaming finishes and before durable memory write-back, adding `0 ms` to Time-To-First-Token unless synchronous `stream_output: block` hold is configured. |
 
 ---
 
 ## Quick Start
 
-### 1. Zero-dependency policy, coding-agent native rules + hooks, and streaming redactor (`guards-md` / `@framers/guards-md`)
+### 1. Drop-In Multi-Provider `createGuardedFetch` (`@framers/guardrails` / `@framers/guards` / `guards-md/core`)
 
-```bash
-# Write GUARDS.md, link AGENTS.md, and install Claude Code, Codex, and OpenCode rules + hooks
-npx guards-md init --hooks
-
-# Inspect the Framers Lab Approved Guardrails Catalog
-npx guards-md catalog
-
-# Validate root and nested GUARDS.md policy files (monotonic tightening)
-npx guards-md check . --json
-
-# Run all 42 cross-language conformance vectors (including 10 split-chunk streaming vectors)
-npx guards-md verify-conformance
-```
-
-Zero-dependency Web `TransformStream` / `AsyncIterable` streaming redaction in Node 18+ or Edge runtimes:
-
-```js
-import { readFileSync } from 'node:fs';
-import { createGuardTransformStream, guardStream, parseGuardsPolicy } from 'guards-md';
-
-const policy = parseGuardsPolicy(readFileSync('./GUARDS.md', 'utf8'));
-
-// Web ReadableStream / Response pipeline
-const safeWebStream = rawTokenStream.pipeThrough(
-  createGuardTransformStream({ holdbackChars: policy.piiRedaction.holdbackChars }),
-);
-
-// AsyncIterable SSE delta pipeline
-for await (const safeChunk of guardStream(sseDeltaIterable, {
-  holdbackChars: policy.piiRedaction.holdbackChars,
-})) {
-  process.stdout.write(safeChunk);
-}
-```
-
-### 2. Full 5-boundary TypeScript pipeline (`@framers/agentos/safety/guardrails`)
-
-For full 5-boundary pipelines including `PremiseGuard` memory write verification across `OpenAI SDK`, `Anthropic SDK`, `Vercel AI SDK`, `LangGraph`, `Mastra`, `Mem0`, `ElizaOS`, `MCP`, or `AgentOS GMI`:
-
-```bash
-npm install --save-exact --ignore-scripts @framers/agentos@0.24.17
-```
+Runs in Cloudflare Workers, Vercel Edge, Deno, Bun, browsers, and Node 18+ with zero `node:*` imports. Scrubs outbound JSON prompt roots and demultiplexes inbound `text/event-stream` SSE deltas per logical channel across OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini SSE, OpenRouter, Mastra, and Vercel AI SDK:
 
 ```ts
-import { readFileSync } from 'node:fs';
-import { createGuardPipeline, parseGuardsPolicy } from '@framers/agentos/safety/guardrails';
+import OpenAI from 'openai';
+import { createGuardedFetch, createGuardPipeline, parseGuardsPolicy } from '@framers/guardrails';
 
-const guards = createGuardPipeline({
-  policy: parseGuardsPolicy(readFileSync('./GUARDS.md', 'utf8')),
+const policy = parseGuardsPolicy(guardsPolicyText);
+
+const openai = new OpenAI({
+  fetch: createGuardedFetch({ policy }),
 });
 
-const safeInput = guards.guardInput(userPrompt);
-const toolGate = guards.guardToolCall({ toolName, args });
-const safeOutput = guards.guardToolOutput({ toolName, output });
-const safeStream = tokenStream.pipeThrough(guards.toTransformStream());
-const memoryGate = await guards.guardMemoryWrite({ userMessage, record, generateDraft });
+const pipeline = createGuardPipeline({ policy });
+const inputGate = pipeline.guardInput(userPrompt);
+const toolGate = pipeline.guardToolCall({ toolName: 'read_file', args: { path: 'src/index.ts' } });
 ```
 
-### 3. Python 3.11+ standard-library runtime (zero third-party dependencies)
+### 2. Coding-Agent Hooks Across 12 Agents, Repo Discovery, and UNIX Pipes (`guards-md`)
+
+`guards-md` discovers existing `.gitignore` credential globs, negative-read instructions in `AGENTS.md` / `CLAUDE.md` / `.cursorrules`, and `.mcp.json` servers without reading secret files, and wires native rules and fail-closed hooks across **Claude Code, Codex, OpenCode, Cursor, Windsurf, Cline, Roo Code, Gemini CLI, GitHub Copilot, Aider, Goose, and Continue**:
 
 ```bash
-pip install "guards-md @ git+https://github.com/framerslab/guards.md@main#subdirectory=packages/guards-md-py"
+# Inspect discovered repo signals (zero file mutations)
+npx guards-md discover --json
+
+# Write GUARDS.md with discovered deny_paths and wire detected coding agents
+npx guards-md init --from-repo --agent auto
+
+# Or wire all 12 coding-agent configurations plus git pre-commit and commit-msg hooks
+npx guards-md install-hooks --all-agents --git
+
+# Run self-tests verifying .env blocks (exit 2) and src/index.ts allows (exit 0)
+npx guards-md doctor --json
+
+# Keep installed hooks and fenced blocks synchronized after GUARDS.md edits
+npx guards-md sync --check
+
+# Pipe live command or token output through the ANSI-aware streaming redactor
+your-command | npx guards-md pipe
+```
+
+### 3. Stdio MCP Firewall Proxy and Server (`mcp-guards`)
+
+```bash
+# Firewall any stdio MCP server (ndjson and UTF-8 Content-Length framing)
+npx mcp-guards -- npx -y @modelcontextprotocol/server-filesystem .
+
+# Wrap every unwrapped stdio server in .mcp.json or .cursor/mcp.json
+npx mcp-guards wrap-config .mcp.json --dry-run
+
+# Expose deterministic guards_validate, guards_redact, guards_check_path, and guards_catalog tools
+npx mcp-guards --server
+```
+
+### 4. Python 3.9+ Standard-Library CLI and Runtime (`guards-md`)
+
+```bash
+pip install guards-md
+guards-md check . --json
 ```
 
 ```python
@@ -129,6 +138,29 @@ for safe_chunk in guard_stream(token_stream, holdback_chars=policy["piiRedaction
     yield safe_chunk
 ```
 
+### 5. GitHub Actions and `pre-commit` Integration
+
+GitHub Actions workflow check:
+
+```yaml
+- uses: framerslab/guards.md@v1
+  with:
+    working-directory: '.'
+```
+
+`.pre-commit-config.yaml` hooks:
+
+```yaml
+repos:
+  - repo: https://github.com/framerslab/guards.md
+    rev: v1.1.0
+    hooks:
+      - id: guards-md-check
+      - id: guards-md-pre-commit
+      - id: guards-md-commit-msg
+        stages: [commit-msg]
+```
+
 ---
 
 ## Repository Layout
@@ -139,13 +171,18 @@ for safe_chunk in guard_stream(token_stream, holdback_chars=policy["piiRedaction
 | [`catalog.json`](./catalog.json) | Official Framers Lab, Inc. Approved Guardrails Catalog (`https://www.guards.md/catalog.json`) |
 | [`GUARDS.md`](./GUARDS.md) | Canonical Apache-2.0 default policy file |
 | [`AGENTS.md`](./AGENTS.md) | Default companion advisory file for coding agents |
-| [`assets/`](./assets/) | Official `[ G -> | ]` SVG protocol mark and `16x16` `[G|]` crisp-edge favicon |
-| [`templates/`](./templates/) | Clean copyable `GUARDS.md` and `AGENTS.md` starter templates |
-| [`schemas/guards-md-v1.schema.json`](./schemas/guards-md-v1.schema.json) | JSON Schema (Draft 2020-12) for `GUARDS.md` 1.0 frontmatter validation |
+| [`action.yml`](./action.yml) | Root composite GitHub Action (`uses: framerslab/guards.md@v1`) |
+| [`.pre-commit-hooks.yaml`](./.pre-commit-hooks.yaml) | Official `pre-commit` and `commit-msg` hooks (`Node` and `Python`) |
+| [`server.json`](./server.json) | Official MCP Registry manifest (`io.github.framerslab/guards-md`) |
+| [`skills/`](./skills/) | Agent skills (`guards-md` and `streaming-pii-redaction`) for `npx skills add` and Claude/Gemini marketplaces |
+| [`schemas/guards.policy.schema.json`](./schemas/guards.policy.schema.json) | JSON Schema (Draft-07) for `GUARDS.md` 1.0 frontmatter and JSON policies |
 | [`conformance/guards-md-v1/fixtures.json`](./conformance/guards-md-v1/fixtures.json) | 42 language-neutral JSON test vectors verified across TypeScript, Node CLI, and Python |
-| [`packages/guards-cli/`](./packages/guards-cli/) | Zero-dependency Node 18+ CLI (`guards-md` & `@framers/guards-md`), hook installer, and streaming redactor |
-| [`packages/guards-md-py/`](./packages/guards-md-py/) | Pure Python 3.11+ stdlib reference implementation and unit tests |
-| [`packages/guards-action/`](./packages/guards-action/) | Composite GitHub Action for pull-request policy checks |
+| [`packages/guards-cli/`](./packages/guards-cli/) | Zero-dependency Node 18+ CLI (`guards-md` and `@framers/guards-md`) and pure Web Streams core (`guards-core.mjs`) |
+| [`packages/create-guards/`](./packages/create-guards/) | `npm create guards` project initializer |
+| [`packages/framers-guards/`](./packages/framers-guards/) | Pure Edge/Browser/Workers/Node SDK (`@framers/guards`) |
+| [`packages/framers-guardrails/`](./packages/framers-guardrails/) | Standalone five-boundary pipeline and guarded SSE `fetch` SDK (`@framers/guardrails`) |
+| [`packages/mcp-guards/`](./packages/mcp-guards/) | Standalone stdio MCP JSON-RPC 2.0 firewall proxy and server (`mcp-guards`) |
+| [`packages/guards-md-py/`](./packages/guards-md-py/) | Pure Python 3.9+ stdlib CLI, reference implementation, and unit tests |
 
 ---
 
@@ -158,7 +195,7 @@ Benchmark harnesses and raw JSON receipts are published under Apache-2.0 in [`fr
 
 ---
 
-## Contributing and Security
+## Contributing and Vulnerability Reporting
 
 - Read [CONTRIBUTING.md](./CONTRIBUTING.md) for RFC proposals, independent runtime submissions, and catalog review criteria.
 - Read [SECURITY.md](./SECURITY.md) for coordinated vulnerability reporting.

@@ -1,6 +1,6 @@
 # guards-md (`@framers/guards-md`)
 
-Zero-dependency Node 18+ CLI, policy parser, coding-agent hook installer, and Web Streams / `AsyncIterable` streaming secret and PII redactor for `GUARDS.md` 1.0 policies.
+Zero-dependency Node 18+ CLI, repository discovery scanner, 12-agent hook installer, stdio MCP JSON-RPC 2.0 firewall proxy and server, and WHATWG Web Streams / `AsyncIterable` streaming secret and PII redactor for `GUARDS.md` 1.0 policies.
 
 - **Website:** https://www.guards.md/
 - **Approved Catalog:** https://www.guards.md/catalog.json
@@ -9,33 +9,39 @@ Zero-dependency Node 18+ CLI, policy parser, coding-agent hook installer, and We
 ## CLI Commands
 
 ```bash
-# Write GUARDS.md, link AGENTS.md, and install Claude Code, Codex, and OpenCode permissions + hooks
+# Write GUARDS.md with read-only repo discovery notes (no hidden folder writes by default)
+npx guards-md init
+
+# Write GUARDS.md, link AGENTS.md, and install fail-closed coding-agent hooks
 npx guards-md init --hooks
 
-# Inspect the official Framers Lab Approved Guardrails Catalog
-npx guards-md catalog
+# Inspect repository signals (.gitignore secret globs, instruction rules, MCP configs)
+npx guards-md discover --json
 
-# Validate root and nested GUARDS.md files and monotonic inheritance
-npx guards-md check . --json
+# Run self-tests on GUARDS.md policy tree and installed hooks
+npx guards-md doctor --json
 
-# Migrate a legacy GUARDRAILS.md file into GUARDS.md 1.0
-npx guards-md convert-guardrails GUARDRAILS.md
+# Sync installed hooks and fences when GUARDS.md changes
+npx guards-md sync --check
 
-# Run all 42 GUARDS.md 1.0 conformance checks (including 10 split-chunk streaming vectors)
+# Wrap any stdio MCP server with deterministic path and secret enforcement
+npx guards-md mcp-wrap -- npx -y @modelcontextprotocol/server-filesystem .
+
+# Pipe live command or token output through the sliding-window redactor
+your-command | npx guards-md pipe
+
+# Run all 42 GUARDS.md 1.0 conformance checks
 npx guards-md verify-conformance
 ```
 
-## Programmatic Streaming Runtime (`Node >= 18` & Edge Web Streams)
+## Programmatic Runtime (`guards-md` and `guards-md/core`)
+
+Import `guards-md/core` in Cloudflare Workers, Vercel Edge, Deno, Bun, or browsers with zero `node:*` imports:
 
 ```js
-import { readFileSync } from 'node:fs';
-import { createGuardTransformStream, guardStream, parseGuardsPolicy, redactOnePass } from 'guards-md';
+import { createGuardedFetch, createGuardPipeline, parseGuardsPolicy } from 'guards-md/core';
 
-const policy = parseGuardsPolicy(readFileSync('./GUARDS.md', 'utf8'));
-const cleanPrompt = redactOnePass(rawPrompt);
-const safeWebStream = rawTokenStream.pipeThrough(
-  createGuardTransformStream({ holdbackChars: policy.piiRedaction.holdbackChars }),
-);
+const policy = parseGuardsPolicy(guardsMarkdown);
+const guardedFetch = createGuardedFetch({ policy });
+const pipeline = createGuardPipeline({ policy });
 ```
-
-Native permissions and file-tool hooks exit with code `2` before reading or writing paths matching `deny_paths` or mutating `GUARDS.md`. Pair file-tool hooks with an OS or container sandbox for unrestricted shell execution (`Bash`).

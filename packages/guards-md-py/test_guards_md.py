@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List
+from unittest import mock
 
 import guards_md
 
@@ -196,6 +200,78 @@ class GuardsMdConformanceTest(unittest.TestCase):
             chunks_16 = [full_text[i : i + 16] for i in range(0, len(full_text), 16)]
             streamed = "".join(guards_md.guard_stream(chunks_16))
             self.assertEqual(streamed, one_pass, f"Streaming mismatch on {raw_line[:32]}")
+
+    def test_top_level_schema_key_accepted(self) -> None:
+        doc = (
+            "---\n"
+            '"$schema": "https://www.guards.md/schemas/guards.policy.schema.json"\n'
+            'guards_spec: "1.0"\n'
+            "mode: enforce\n"
+            "---\n"
+        )
+        parsed = guards_md.parse_guards_policy(doc)
+        self.assertEqual(parsed["guardsSpec"], "1.0")
+        self.assertEqual(parsed["mode"], "enforce")
+
+        bad_schema = "---\n$schema: 123\nguards_spec: \"1.0\"\n---\n"
+        with self.assertRaises(guards_md.GuardsPolicyParseError):
+            guards_md.parse_guards_policy(bad_schema)
+
+    def test_cli_main_subcommands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            buf_init = io.StringIO()
+            with contextlib.redirect_stdout(buf_init):
+                rc_init = guards_md.main(["init", "--dir", str(tmp_path)])
+            self.assertEqual(rc_init, 0)
+            self.assertTrue((tmp_path / "GUARDS.md").exists())
+
+            buf_check = io.StringIO()
+            with contextlib.redirect_stdout(buf_check):
+                rc_check = guards_md.main(["check", str(tmp_path), "--json"])
+            self.assertEqual(rc_check, 0)
+            check_data = json.loads(buf_check.getvalue())
+            self.assertTrue(check_data["ok"])
+            self.assertEqual(check_data["filesChecked"], 1)
+
+            secret_tok = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
+            fake_stdin = io.StringIO(f"token={secret_tok}\n")
+            buf_pipe = io.StringIO()
+            with mock.patch("sys.stdin", fake_stdin), contextlib.redirect_stdout(buf_pipe):
+                rc_pipe = guards_md.main(["pipe", "--dir", str(tmp_path)])
+            self.assertEqual(rc_pipe, 0)
+            self.assertIn("[OPENAI_KEY_REDACTED]", buf_pipe.getvalue())
+            self.assertNotIn(secret_tok[:12], buf_pipe.getvalue())
+
+            clean_file = tmp_path / "clean.py"
+            clean_file.write_text("x = 42\n", encoding="utf-8")
+            self.assertEqual(
+                guards_md.main(["pre-commit", "--dir", str(tmp_path), "--files", str(clean_file)]),
+                0,
+            )
+
+            leak_file = tmp_path / "leak.py"
+            leak_file.write_text(f"API={secret_tok}\n", encoding="utf-8")
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                rc_leak = guards_md.main(["pre-commit", "--dir", str(tmp_path), "--files", str(leak_file)])
+            self.assertEqual(rc_leak, 1)
+            self.assertIn("OPENAI_KEY", err_buf.getvalue())
+
+            legacy_file = tmp_path / "GUARDRAILS.md"
+            legacy_file.write_text("# Legacy\n\n- Keep credentials out of outputs.\n", encoding="utf-8")
+            conv_buf = io.StringIO()
+            with contextlib.redirect_stdout(conv_buf):
+                rc_conv = guards_md.main(["convert-guardrails", str(legacy_file), "--dry-run"])
+            self.assertEqual(rc_conv, 0)
+            self.assertIn('guards_spec: "1.0"', conv_buf.getvalue())
+
+            conf_buf = io.StringIO()
+            with contextlib.redirect_stdout(conf_buf):
+                rc_conf = guards_md.main(["verify-conformance", "--fixtures", str(FIXTURES_PATH)])
+            self.assertEqual(rc_conf, 0)
+            self.assertIn("CONFORMANCE PASS: 42 checks", conf_buf.getvalue())
 
 
 if __name__ == "__main__":

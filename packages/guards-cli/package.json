@@ -1,7 +1,8 @@
 {
   "name": "guards-md",
-  "version": "1.0.2",
-  "description": "Zero-dependency CLI, policy parser, coding-agent hook installer, and streaming secret/PII redactor for GUARDS.md 1.0 deterministic AI agent guardrails.",
+  "version": "1.1.0",
+  "mcpName": "io.github.framerslab/guards-md",
+  "description": "Zero-dependency CLI, 12-agent hook installer, MCP firewall proxy, and streaming secret/PII redactor for GUARDS.md 1.0 deterministic AI agent guardrails.",
   "license": "Apache-2.0",
   "author": "Framers Lab, Inc. <team@manic.agency> (https://frame.dev)",
   "homepage": "https://www.guards.md/",
@@ -15,14 +16,25 @@
   },
   "type": "module",
   "main": "./guards-md.mjs",
+  "types": "./guards-md.d.ts",
   "exports": {
-    ".": "./guards-md.mjs"
+    ".": {
+      "types": "./guards-md.d.ts",
+      "default": "./guards-md.mjs"
+    },
+    "./core": {
+      "types": "./guards-core.d.ts",
+      "default": "./guards-core.mjs"
+    }
   },
   "bin": {
     "guards-md": "./guards-md.mjs"
   },
   "files": [
     "guards-md.mjs",
+    "guards-core.mjs",
+    "guards-md.d.ts",
+    "guards-core.d.ts",
     "fixtures.json",
     "catalog.json",
     "README.md"
@@ -38,9 +50,11 @@
     "ai-agents",
     "guardrails",
     "streaming",
+    "mcp",
     "claude-code",
     "codex",
     "opencode",
+    "cursor",
     "pii-redaction",
     "secret-scanning"
   ]

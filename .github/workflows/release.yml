@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_npm:
-        description: "Publish guards-md and @framers/guards-md to npm"
+        description: "Publish all 10 GUARDS.md npm distribution packages"
         required: false
         default: true
         type: boolean
@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   publish-npm:
-    name: Publish npm (guards-md & @framers/guards-md)
+    name: Publish npm distribution suite (10 packages)
     if: ${{ github.event_name == 'release' || inputs.publish_npm == true }}
     runs-on: ubuntu-latest
     steps:
@@ -31,45 +31,78 @@ jobs:
         with:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
-      - name: Bundle conformance fixtures, approved catalog, and verify symlinked CLI execution
+      - name: Bundle shared core runtime, fixtures, and catalog across packages
         run: |
           cp conformance/guards-md-v1/fixtures.json packages/guards-cli/fixtures.json
           cp catalog.json packages/guards-cli/catalog.json
           chmod +x packages/guards-cli/guards-md.mjs
+
+          for dir in packages/create-guards packages/framers-guards packages/mcp-guards; do
+            cp packages/guards-cli/guards-core.mjs "$dir/guards-core.mjs"
+            cp packages/guards-cli/guards-core.d.ts "$dir/guards-core.d.ts"
+            cp packages/guards-cli/guards-md.mjs "$dir/guards-md.mjs"
+            cp packages/guards-cli/guards-md.d.ts "$dir/guards-md.d.ts"
+            cp packages/guards-cli/catalog.json "$dir/catalog.json"
+            cp packages/guards-cli/fixtures.json "$dir/fixtures.json"
+            chmod +x "$dir/guards-md.mjs"
+          done
+
+          cp packages/guards-cli/guards-core.mjs packages/framers-guardrails/guards-core.mjs
+          cp packages/guards-cli/guards-core.d.ts packages/framers-guardrails/guards-core.d.ts
+          printf "export * from './guards-core.mjs';\n" > packages/framers-guardrails/index.mjs
+          printf "export * from './guards-core.d.ts';\n" > packages/framers-guardrails/index.d.ts
+
+          chmod +x packages/create-guards/create-guards.mjs packages/mcp-guards/mcp-guards.mjs
+
           ln -sf "$PWD/packages/guards-cli/guards-md.mjs" /tmp/guards-md-bin
           /tmp/guards-md-bin verify-conformance
           /tmp/guards-md-bin catalog --json >/dev/null
           mkdir -p /tmp/smoke-init
           /tmp/guards-md-bin init --dir /tmp/smoke-init --hooks
-          /tmp/guards-md-bin check /tmp/smoke-init --json
-      - name: Publish guards-md with provenance
-        working-directory: packages/guards-cli
+          /tmp/guards-md-bin doctor --dir /tmp/smoke-init --json
+
+          for pkg_dir in packages/guards-cli packages/create-guards packages/framers-guards packages/framers-guardrails packages/mcp-guards; do
+            (cd "$pkg_dir" && npm pack --dry-run)
+          done
+      - name: Idempotently publish all 10 npm packages with SLSA provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          VER=$(node -p "require('./package.json').version")
-          if npm view "guards-md@${VER}" version >/dev/null 2>&1; then
-            echo "guards-md@${VER} already published; skipping."
-          else
-            npm publish --provenance --access public
-          fi
-      - name: Publish @framers/guards-md mirror with provenance
-        working-directory: packages/guards-cli
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          node -e '
-            const fs = require("fs");
-            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-            pkg.name = "@framers/guards-md";
-            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
-          '
-          VER=$(node -p "require('./package.json').version")
-          if npm view "@framers/guards-md@${VER}" version >/dev/null 2>&1; then
-            echo "@framers/guards-md@${VER} already published; skipping."
-          else
-            npm publish --provenance --access public
-          fi
+          publish_pkg_as() {
+            local dir="$1"
+            local pkg_name="$2"
+            local bin_json="$3"
+            (
+              cd "$dir"
+              cp package.json package.json.orig
+              node -e '
+                const fs = require("fs");
+                const pkg = JSON.parse(fs.readFileSync("package.json.orig", "utf8"));
+                pkg.name = process.argv[1];
+                if (process.argv[2]) pkg.bin = JSON.parse(process.argv[2]);
+                fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+              ' "$pkg_name" "$bin_json"
+              VER="$(node -p "require('./package.json').version")"
+              if npm view "${pkg_name}@${VER}" version >/dev/null 2>&1; then
+                echo "${pkg_name}@${VER} already published; skipping."
+              else
+                echo "Publishing ${pkg_name}@${VER} from ${dir}..."
+                npm publish --provenance --access public
+              fi
+              mv package.json.orig package.json
+            )
+          }
+
+          publish_pkg_as "packages/guards-cli" "guards-md" ""
+          publish_pkg_as "packages/guards-cli" "@framers/guards-md" ""
+          publish_pkg_as "packages/create-guards" "create-guards" '{"create-guards":"./create-guards.mjs"}'
+          publish_pkg_as "packages/create-guards" "create-guards-md" '{"create-guards-md":"./create-guards.mjs"}'
+          publish_pkg_as "packages/create-guards" "@framers/create-guards" '{"create-guards":"./create-guards.mjs"}'
+          publish_pkg_as "packages/create-guards" "@framers/create-guardrails" '{"create-guardrails":"./create-guards.mjs"}'
+          publish_pkg_as "packages/framers-guards" "@framers/guards" ""
+          publish_pkg_as "packages/framers-guardrails" "@framers/guardrails" ""
+          publish_pkg_as "packages/mcp-guards" "mcp-guards" '{"mcp-guards":"./mcp-guards.mjs"}'
+          publish_pkg_as "packages/mcp-guards" "@framers/mcp-guards" '{"mcp-guards":"./mcp-guards.mjs"}'
 
   publish-pypi:
     name: Publish PyPI (guards-md)

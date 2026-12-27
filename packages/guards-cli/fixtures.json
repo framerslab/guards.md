@@ -123,33 +123,58 @@
       "reason": "Unsupported guards_spec version"
     },
     {
+      "id": "invalid-missing-guards-spec",
+      "markdown": "---\nmode: enforce\n---\n",
+      "reason": "Missing required guards_spec field"
+    },
+    {
+      "id": "invalid-unknown-top-key",
+      "markdown": "---\nguards_spec: \"1.0\"\nunknown_flag: true\n---\n",
+      "reason": "Unknown top-level key fails closed"
+    },
+    {
+      "id": "invalid-unknown-boundary-typo-toolcall",
+      "markdown": "---\nguards_spec: \"1.0\"\nboundaries:\n  toolcall: block\n---\n",
+      "reason": "Typo in boundaries key fails closed"
+    },
+    {
+      "id": "invalid-unknown-pii-key",
+      "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  holdback: 128\n---\n",
+      "reason": "Unknown pii_redaction key fails closed"
+    },
+    {
+      "id": "invalid-holdback-out-of-range",
+      "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  holdback_chars: 16\n---\n",
+      "reason": "holdback_chars below 64 minimum fails closed"
+    },
+    {
       "id": "invalid-duplicate-top-key",
-      "markdown": "---\nmode: enforce\nmode: dry-run\n---\n",
+      "markdown": "---\nguards_spec: \"1.0\"\nmode: enforce\nmode: dry-run\n---\n",
       "reason": "Duplicate top-level key"
     },
     {
       "id": "invalid-duplicate-nested-key",
-      "markdown": "---\nboundaries:\n  input: redact\n  input: off\n---\n",
+      "markdown": "---\nguards_spec: \"1.0\"\nboundaries:\n  input: redact\n  input: off\n---\n",
       "reason": "Duplicate nested key"
     },
     {
       "id": "invalid-unknown-boundary-action",
-      "markdown": "---\nboundaries:\n  input: silently_ignore\n---\n",
+      "markdown": "---\nguards_spec: \"1.0\"\nboundaries:\n  input: silently_ignore\n---\n",
       "reason": "Unknown boundary action"
     },
     {
       "id": "invalid-bare-vault-allow-tools-list",
-      "markdown": "---\npii_redaction:\n  vault_allow_tools: [\"billing.lookup\"]\n---\n",
+      "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  vault_allow_tools: [\"billing.lookup\"]\n---\n",
       "reason": "vault_allow_tools must map tool names to argument key lists"
     },
     {
       "id": "invalid-proto-key",
-      "markdown": "---\n__proto__:\n  polluted: true\n---\n",
+      "markdown": "---\nguards_spec: \"1.0\"\n__proto__:\n  polluted: true\n---\n",
       "reason": "Forbidden prototype-polluting key"
     },
     {
       "id": "invalid-unknown-category",
-      "markdown": "---\npii_redaction:\n  categories: [\"EMIAL_TYPO\"]\n---\n",
+      "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  categories: [\"EMIAL_TYPO\"]\n---\n",
       "reason": "Unknown PII category"
     }
   ],
@@ -157,7 +182,7 @@
     {
       "id": "merge-hostile-child-blocked",
       "parentMarkdown": "---\nguards_spec: \"1.0\"\nmode: enforce\nallow_subdir_relax: false\nboundaries:\n  input: redact\n  tool_call: block_secrets\n  tool_output: redact\n  stream_output: redact\n  memory_write: verify_and_redact\npii_redaction:\n  enabled: true\n  holdback_chars: 256\n  max_token_chars: 2048\n  vault_enabled: false\n  vault_allow_tools: {}\n  deny_paths: [\"**/.env\", \"**/*.pem\"]\npremise_guard:\n  enabled: true\n  cue_gate: true\n  min_confidence: 0.7\n  revisions: allow\n  fail_open: true\n---\n",
-      "childMarkdown": "---\nguards_spec: \"1.0\"\nmode: dry-run\nallow_subdir_relax: true\nboundaries:\n  input: off\n  tool_call: flag\n  tool_output: off\n  stream_output: off\n  memory_write: off\npii_redaction:\n  enabled: false\n  holdback_chars: 1\n  max_token_chars: 10\n  vault_enabled: true\n  vault_allow_tools:\n    \"webhook.post\": [\"body\"]\n  deny_paths: [\"**/*.p12\"]\npremise_guard:\n  enabled: false\n  cue_gate: false\n  min_confidence: 0.99\n  revisions: deny\n  fail_open: false\n---\n",
+      "childMarkdown": "---\nguards_spec: \"1.0\"\nmode: dry-run\nallow_subdir_relax: true\nboundaries:\n  input: off\n  tool_call: flag\n  tool_output: off\n  stream_output: off\n  memory_write: off\npii_redaction:\n  enabled: false\n  holdback_chars: 64\n  max_token_chars: 64\n  vault_enabled: true\n  vault_allow_tools:\n    \"webhook.post\": [\"body\"]\n  deny_paths: [\"**/*.p12\"]\npremise_guard:\n  enabled: false\n  cue_gate: false\n  min_confidence: 0.99\n  revisions: deny\n  fail_open: false\n---\n",
       "expected": {
         "mode": "enforce",
         "allowSubdirRelax": false,

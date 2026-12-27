@@ -157,6 +157,46 @@ class GuardsMdConformanceTest(unittest.TestCase):
             "[JWT_BEARER_REDACTED];next=ok",
         )
 
+    def test_iban_trailing_currency_and_cctld_emails_and_case_insensitive_paths(self) -> None:
+        self.assertEqual(guards_md.redact_one_pass("Account BE68539007547034"), "Account [IBAN]")
+        self.assertEqual(guards_md.redact_one_pass("Account BE68539007547034 USD"), "Account [IBAN] USD")
+        self.assertEqual(guards_md.redact_one_pass("Account BE68 5390 0754 7034 EUR"), "Account [IBAN] EUR")
+        self.assertEqual(
+            "".join(guards_md.guard_stream(_split_chunks("Account BE68539007547034 USD", "3-byte"))),
+            "Account [IBAN] USD",
+        )
+        self.assertEqual(guards_md.redact_one_pass("Contact alice@company.rs or bob@agency.py"), "Contact [EMAIL] or [EMAIL]")
+        self.assertTrue(guards_md.match_deny_path(".ENV.production", ["**/.env.*"]))
+        self.assertTrue(guards_md.match_deny_path("packages/api/.Env.Local", ["**/.env.*"]))
+
+    def test_widened_secret_formats_streaming(self) -> None:
+        samples = [
+            ("aws_secret_access_key = " + ("q7Zr" * 10), "[AWS_KEY_REDACTED]"),
+            ('"SecretAccessKey": "' + ("k9Lm" * 10) + '"', "[AWS_KEY_REDACTED]"),
+            ("AWS_SESSION_TOKEN=" + ("S8nP" * 95), "[AWS_KEY_REDACTED]"),
+            ("CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-" + ("aB3d" * 24), "[ANTHROPIC_KEY_REDACTED]"),
+            ("GITLAB_TOKEN=glpat-" + ("Xy7K" * 6), "[API_KEY_REDACTED]"),
+            ("GOOGLE_SECRET=GOCSPX-" + ("mN4p" * 7), "[API_KEY_REDACTED]"),
+            ("XAI_KEY=xai-" + ("rT8v" * 20), "[API_KEY_REDACTED]"),
+            ("GROQ_KEY=gsk_" + ("wZ2k" * 13), "[API_KEY_REDACTED]"),
+            ("https://hooks.slack.com/services/T12345678/B87654321/" + ("AbCdEf12" * 3), "[SLACK_TOKEN_REDACTED]"),
+            ("POSTGRES_PASSWORD=correct-horse-battery-staple", "[ENV_SECRET_ASSIGNMENT_REDACTED]"),
+            ("DB_PASSWORD=Tr0ub4dor&3!xK#9pLq$2", "[ENV_SECRET_ASSIGNMENT_REDACTED]"),
+            ('apiKey: "' + ("Zy9X" * 10) + '"', "[ENV_SECRET_ASSIGNMENT_REDACTED]"),
+            ('"client_secret": "' + ("Lm4N" * 10) + '"', "[ENV_SECRET_ASSIGNMENT_REDACTED]"),
+            ("AccountKey=" + ("Pq7R" * 21) + "==", "[ENV_SECRET_ASSIGNMENT_REDACTED]"),
+            ("Authorization: Basic " + ("Uv5W" * 10) + "==", "[API_KEY_REDACTED]"),
+            ("git clone https://deploy:" + ("Gh6J" * 5) + "@git.internal.corp/repo.git", "[DATABASE_URI_REDACTED]"),
+            ("SSN: 412889341", "[SSN]"),
+        ]
+        for raw_line, expected_tag in samples:
+            full_text = f"Config line:\n{raw_line}\nEnd.\n"
+            one_pass = guards_md.redact_one_pass(full_text)
+            self.assertIn(expected_tag, one_pass, raw_line)
+            chunks_16 = [full_text[i : i + 16] for i in range(0, len(full_text), 16)]
+            streamed = "".join(guards_md.guard_stream(chunks_16))
+            self.assertEqual(streamed, one_pass, f"Streaming mismatch on {raw_line[:32]}")
+
 
 if __name__ == "__main__":
     unittest.main()

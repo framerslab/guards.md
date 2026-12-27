@@ -7,15 +7,19 @@ Reusable zero-dependency composite GitHub Action that validates root and nested 
 ```yaml
 name: Policy Check
 on: [pull_request]
+
+permissions:
+  contents: read
+
 jobs:
   guards:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - uses: framerslab/agentos/packages/guards-action@master
+      - uses: framerslab/guards.md/packages/guards-action@main
         with:
           working-directory: '.'
 ```

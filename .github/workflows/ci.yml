@@ -127,11 +127,11 @@ jobs:
             printf '{"tool_name":"Write","tool_input":{"file_path":".claude/settings.json"}}' | node .guards/deny-paths-hook.mjs
             RC_EDIT_CLAUDE=$?
             # Codex apply_patch: ordinary README allowed, .env.production and GUARDS.md blocked
-            printf '{"tool_name":"apply_patch","tool_input":{"patch":"*** Begin Patch\n*** Update File: README.md\n@@\n+ok\n*** End Patch"}}' | node .guards/deny-paths-hook.mjs
+            printf '%s' '{"tool_name":"apply_patch","tool_input":{"patch":"*** Begin Patch\n*** Update File: README.md\n@@\n+ok\n*** End Patch"}}' | node .guards/deny-paths-hook.mjs
             RC_PATCH_OK=$?
-            printf '{"tool_name":"apply_patch","tool_input":{"patch":"*** Begin Patch\n*** Update File: .env.production\n@@\n+LEAK=1\n*** End Patch"}}' | node .guards/deny-paths-hook.mjs
+            printf '%s' '{"tool_name":"apply_patch","tool_input":{"patch":"*** Begin Patch\n*** Update File: .env.production\n@@\n+LEAK=1\n*** End Patch"}}' | node .guards/deny-paths-hook.mjs
             RC_PATCH_ENV=$?
-            printf '{"tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: GUARDS.md\n@@\n-mode: enforce\n*** End Patch"}}' | node .guards/deny-paths-hook.mjs
+            printf '%s' '{"tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: GUARDS.md\n@@\n-mode: enforce\n*** End Patch"}}' | node .guards/deny-paths-hook.mjs
             RC_PATCH_GUARDS=$?
             printf '{"tool_name":"Read","tool_input":{}}' | node .guards/deny-paths-hook.mjs
             RC_EMPTY=$?

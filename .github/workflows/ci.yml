@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   python-conformance:
-    name: Python 3.9+ stdlib conformance
+    name: Python 3.11+ stdlib conformance
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -25,8 +25,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Run Python conformance suite
-        run: python3 -m unittest discover -s packages/guards-md-py -p 'test_*.py' -v
+      - name: Run Python conformance suite and pip install check
+        run: |
+          python3 -m unittest discover -s packages/guards-md-py -p 'test_*.py' -v
+          python3 -m pip install --no-deps ./packages/guards-md-py
+          python3 -c "import guards_md; p = guards_md.parse_guards_policy(open('GUARDS.md').read()); assert p['guardsSpec'] == '1.0'"
 
   node-cli-and-schema:
     name: Node CLI conformance & schema check
@@ -45,12 +48,16 @@ jobs:
         run: |
           node -e "JSON.parse(require('fs').readFileSync('conformance/guards-md-v1/fixtures.json','utf8')); console.log('fixtures.json OK')"
           node -e "JSON.parse(require('fs').readFileSync('schemas/guards-md-v1.schema.json','utf8')); console.log('schema OK')"
-      - name: Smoke test init and hook install in temp directory
+      - name: Smoke test init, symlink bin, npm pack, and hook install
         run: |
+          cmp -s conformance/guards-md-v1/fixtures.json packages/guards-cli/fixtures.json
+          chmod +x packages/guards-cli/guards-md.mjs
           TMP="$(mktemp -d)"
-          node packages/guards-cli/guards-md.mjs init --dir "$TMP" --link-agents-md
-          node packages/guards-cli/guards-md.mjs install-hooks --tool all --dir "$TMP"
-          node packages/guards-cli/guards-md.mjs check "$TMP" --json
+          ln -sf "$PWD/packages/guards-cli/guards-md.mjs" "$TMP/guards-md"
+          "$TMP/guards-md" verify-conformance
+          "$TMP/guards-md" init --dir "$TMP/repo" --hooks
+          "$TMP/guards-md" check "$TMP/repo" --json
+          (cd packages/guards-cli && npm pack --dry-run)
 
   dogfood-action:
     name: Composite GitHub Action check

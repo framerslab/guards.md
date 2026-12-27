@@ -1,0 +1,94 @@
+name: Release Packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_npm:
+        description: "Publish guards-md and @framers/guards-md to npm"
+        required: false
+        default: true
+        type: boolean
+      publish_pypi:
+        description: "Publish guards-md to PyPI via OIDC Trusted Publishing"
+        required: false
+        default: false
+        type: boolean
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish-npm:
+    name: Publish npm (guards-md & @framers/guards-md)
+    if: ${{ github.event_name == 'release' || inputs.publish_npm == true }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      - name: Bundle conformance fixtures and verify symlinked CLI execution
+        run: |
+          cp conformance/guards-md-v1/fixtures.json packages/guards-cli/fixtures.json
+          chmod +x packages/guards-cli/guards-md.mjs
+          ln -sf "$PWD/packages/guards-cli/guards-md.mjs" /tmp/guards-md-bin
+          /tmp/guards-md-bin verify-conformance
+          mkdir -p /tmp/smoke-init
+          /tmp/guards-md-bin init --dir /tmp/smoke-init --hooks
+          /tmp/guards-md-bin check /tmp/smoke-init --json
+      - name: Publish guards-md with provenance
+        working-directory: packages/guards-cli
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          VER=$(node -p "require('./package.json').version")
+          if npm view "guards-md@${VER}" version >/dev/null 2>&1; then
+            echo "guards-md@${VER} already published; skipping."
+          else
+            npm publish --provenance --access public
+          fi
+      - name: Publish @framers/guards-md mirror with provenance
+        working-directory: packages/guards-cli
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            pkg.name = "@framers/guards-md";
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+          '
+          VER=$(node -p "require('./package.json').version")
+          if npm view "@framers/guards-md@${VER}" version >/dev/null 2>&1; then
+            echo "@framers/guards-md@${VER} already published; skipping."
+          else
+            npm publish --provenance --access public
+          fi
+
+  publish-pypi:
+    name: Publish PyPI (guards-md)
+    if: ${{ inputs.publish_pypi == true }}
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build and verify pure-Python distribution
+        working-directory: packages/guards-md-py
+        run: |
+          python -m pip install --upgrade build
+          python -m unittest discover -s . -p "test_*.py" -v
+          python -m build
+      - name: Publish distribution to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: packages/guards-md-py/dist/

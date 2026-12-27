@@ -1,0 +1,65 @@
+name: Conformance & Policy CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-conformance:
+    name: Python 3.9+ stdlib conformance
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.9', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run Python conformance suite
+        run: python3 -m unittest discover -s packages/guards-md-py -p 'test_*.py' -v
+
+  node-cli-and-schema:
+    name: Node CLI conformance & schema check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify CLI syntax and conformance vectors
+        run: |
+          node -c packages/guards-cli/guards-md.mjs
+          node packages/guards-cli/guards-md.mjs verify-conformance
+          node packages/guards-cli/guards-md.mjs check . --json
+      - name: Validate JSON fixtures and schema
+        run: |
+          node -e "JSON.parse(require('fs').readFileSync('conformance/guards-md-v1/fixtures.json','utf8')); console.log('fixtures.json OK')"
+          node -e "JSON.parse(require('fs').readFileSync('schemas/guards-md-v1.schema.json','utf8')); console.log('schema OK')"
+      - name: Smoke test init and hook install in temp directory
+        run: |
+          TMP="$(mktemp -d)"
+          node packages/guards-cli/guards-md.mjs init --dir "$TMP" --link-agents-md
+          node packages/guards-cli/guards-md.mjs install-hooks --tool all --dir "$TMP"
+          node packages/guards-cli/guards-md.mjs check "$TMP" --json
+
+  dogfood-action:
+    name: Composite GitHub Action check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: ./packages/guards-action
+        with:
+          working-directory: '.'

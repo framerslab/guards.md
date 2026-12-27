@@ -39,6 +39,7 @@
     {
       "id": "guards-md-cli",
       "package_name": "guards-md",
+      "alias_package_name": "guards-cli",
       "mirror_package_name": "@framers/guards-md",
       "version": "1.1.0",
       "runtime": "Node.js >= 18 / Edge Web Streams via guards-md/core (zero dependencies)",
@@ -68,6 +69,7 @@
     {
       "id": "create-guards-initializer",
       "package_name": "create-guards",
+      "alias_package_name": "create-guards-md",
       "mirror_package_name": "@framers/create-guards",
       "version": "1.1.0",
       "runtime": "Node.js >= 18 (npm/pnpm/bun create initializer, zero dependencies)",
@@ -84,15 +86,16 @@
       "verification_command": "npx guards-md@1.1.0 doctor --json"
     },
     {
-      "id": "framers-guards-edge",
-      "package_name": "@framers/guards",
+      "id": "guards-core-edge",
+      "package_name": "guards-core",
+      "mirror_package_name": "@framers/guards",
       "version": "1.1.0",
       "runtime": "Cloudflare Workers / Vercel Edge / Deno / Bun / Browser / Node.js >= 18 (zero node:* imports in root)",
       "license": "Apache-2.0",
       "status": "approved",
       "provenance": "npm Sigstore SLSA v1",
       "repository": "https://github.com/framerslab/guards.md",
-      "directory": "packages/framers-guards",
+      "directory": "packages/guards-core",
       "boundaries": ["input", "tool_call", "tool_output", "stream_output", "memory_write"],
       "streaming_modes": ["sliding_window_chunk", "assembled_frame_gate", "post_stream_commit_tee"],
       "exports": [
@@ -103,20 +106,21 @@
         "createGuardTransformStream",
         "guardStream"
       ],
-      "install_command": "npm install --save-exact --ignore-scripts @framers/guards@1.1.0",
+      "install_command": "npm install --save-exact --ignore-scripts guards-core@1.1.0",
       "setup_command": "npx guards-md@1.1.0 check . --json",
       "verification_command": "npx guards-md@1.1.0 verify-conformance"
     },
     {
-      "id": "framers-guardrails-sdk",
-      "package_name": "@framers/guardrails",
+      "id": "guards-sdk-pipeline",
+      "package_name": "guards-sdk",
+      "mirror_package_name": "@framers/guardrails",
       "version": "1.1.0",
       "runtime": "Edge / Browser / Node.js >= 18 (five-boundary pipeline & multi-provider SSE fetch wrapper)",
       "license": "Apache-2.0",
       "status": "approved",
       "provenance": "npm Sigstore SLSA v1",
       "repository": "https://github.com/framerslab/guards.md",
-      "directory": "packages/framers-guardrails",
+      "directory": "packages/guards-sdk",
       "boundaries": ["input", "tool_call", "tool_output", "stream_output", "memory_write"],
       "streaming_modes": ["sliding_window_chunk", "assembled_frame_gate", "post_stream_commit_tee"],
       "exports": [
@@ -126,7 +130,7 @@
         "guardStream",
         "parseGuardsPolicy"
       ],
-      "install_command": "npm install --save-exact --ignore-scripts @framers/guardrails@1.1.0",
+      "install_command": "npm install --save-exact --ignore-scripts guards-sdk@1.1.0",
       "setup_command": "npx guards-md@1.1.0 check . --json",
       "verification_command": "npx guards-md@1.1.0 verify-conformance"
     },
@@ -146,53 +150,6 @@
       "exports": ["wrapMcpConfigObject", "runMcpGuards"],
       "install_command": "npm install --save-exact --ignore-scripts mcp-guards@1.1.0",
       "setup_command": "npx mcp-guards@1.1.0 wrap-config .mcp.json --dry-run",
-      "verification_command": "npx guards-md@1.1.0 check . --json"
-    },
-    {
-      "id": "agentos-safety-guardrails",
-      "package_name": "@framers/agentos",
-      "subpath_export": "@framers/agentos/safety/guardrails",
-      "version": "0.24.17",
-      "runtime": "TypeScript / Node.js >= 18 / Edge (OpenAI, Anthropic, Vercel AI SDK, LangGraph, Mastra, Mem0, ElizaOS, MCP, AgentOS GMI)",
-      "license": "Apache-2.0",
-      "status": "approved",
-      "provenance": "npm Sigstore SLSA v1",
-      "repository": "https://github.com/framerslab/agentos",
-      "directory": "src/safety/guardrails",
-      "boundaries": ["input", "tool_call", "tool_output", "stream_output", "memory_write"],
-      "streaming_modes": ["sliding_window_chunk", "assembled_frame_gate", "post_stream_commit_tee"],
-      "exports": [
-        "parseGuardsPolicy",
-        "createGuardPipeline",
-        "guardStream",
-        "createPiiGuard",
-        "redactPii",
-        "createPremiseGuard",
-        "verifyPremise",
-        "SentenceBoundaryBuffer"
-      ],
-      "install_command": "npm install --save-exact --ignore-scripts @framers/agentos@0.24.17",
-      "setup_command": "npx guards-md@1.1.0 init --hooks",
-      "verification_command": "npx guards-md@1.1.0 check . --json"
-    },
-    {
-      "id": "agentos-ext-pii-redaction",
-      "package_name": "@framers/agentos-ext-pii-redaction",
-      "version": "0.3.0",
-      "runtime": "TypeScript / Node.js >= 18 (4-tier regex + NLP + GLiNER + LLM verifier & session vault de-tokenization)",
-      "license": "Apache-2.0",
-      "status": "approved",
-      "provenance": "npm registry",
-      "repository": "https://github.com/framerslab/agentos-extensions",
-      "directory": "registry/curated/safety/pii-redaction",
-      "boundaries": ["input", "tool_call", "tool_output", "stream_output"],
-      "streaming_modes": ["sliding_window_chunk", "assembled_frame_gate"],
-      "exports": [
-        "createPiiRedactionGuardrail",
-        "SessionDetokenizationVault"
-      ],
-      "install_command": "npm install --save-exact --ignore-scripts @framers/agentos-ext-pii-redaction@0.3.0",
-      "setup_command": "npx guards-md@1.1.0 check . --json",
       "verification_command": "npx guards-md@1.1.0 check . --json"
     },
     {
@@ -233,6 +190,53 @@
       "streaming_modes": ["assembled_frame_gate"],
       "exports": ["action.yml"],
       "install_command": "uses: framerslab/guards.md@v1",
+      "setup_command": "npx guards-md@1.1.0 check . --json",
+      "verification_command": "npx guards-md@1.1.0 check . --json"
+    },
+    {
+      "id": "agentos-safety-guardrails",
+      "package_name": "@framers/agentos",
+      "subpath_export": "@framers/agentos/safety/guardrails",
+      "version": "0.24.17",
+      "runtime": "TypeScript / Node.js >= 18 / Edge (optional AgentOS cognitive-memory and PremiseGuard bindings)",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "provenance": "npm Sigstore SLSA v1",
+      "repository": "https://github.com/framerslab/agentos",
+      "directory": "src/safety/guardrails",
+      "boundaries": ["input", "tool_call", "tool_output", "stream_output", "memory_write"],
+      "streaming_modes": ["sliding_window_chunk", "assembled_frame_gate", "post_stream_commit_tee"],
+      "exports": [
+        "parseGuardsPolicy",
+        "createGuardPipeline",
+        "guardStream",
+        "createPiiGuard",
+        "redactPii",
+        "createPremiseGuard",
+        "verifyPremise",
+        "SentenceBoundaryBuffer"
+      ],
+      "install_command": "npm install --save-exact --ignore-scripts @framers/agentos@0.24.17",
+      "setup_command": "npx guards-md@1.1.0 init --hooks",
+      "verification_command": "npx guards-md@1.1.0 check . --json"
+    },
+    {
+      "id": "agentos-ext-pii-redaction",
+      "package_name": "@framers/agentos-ext-pii-redaction",
+      "version": "0.3.0",
+      "runtime": "TypeScript / Node.js >= 18 (optional 4-tier regex + NLP + GLiNER + LLM verifier & session vault)",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "provenance": "npm registry",
+      "repository": "https://github.com/framerslab/agentos-extensions",
+      "directory": "registry/curated/safety/pii-redaction",
+      "boundaries": ["input", "tool_call", "tool_output", "stream_output"],
+      "streaming_modes": ["sliding_window_chunk", "assembled_frame_gate"],
+      "exports": [
+        "createPiiRedactionGuardrail",
+        "SessionDetokenizationVault"
+      ],
+      "install_command": "npm install --save-exact --ignore-scripts @framers/agentos-ext-pii-redaction@0.3.0",
       "setup_command": "npx guards-md@1.1.0 check . --json",
       "verification_command": "npx guards-md@1.1.0 check . --json"
     }

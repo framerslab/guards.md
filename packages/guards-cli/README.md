@@ -1,6 +1,6 @@
-# guards-md (`@framers/guards-md`)
+# guards-md
 
-Zero-dependency Node 18+ CLI, repository discovery scanner, 12-agent hook installer, stdio MCP JSON-RPC 2.0 firewall proxy and server, and WHATWG Web Streams / `AsyncIterable` streaming secret and PII redactor for `GUARDS.md` 1.0 policies.
+Zero-dependency Node 18+ CLI, repository discovery scanner, 12-agent hook installer, stdio MCP JSON-RPC 2.0 firewall proxy and server, and WHATWG Web Streams / `AsyncIterable` streaming secret and PII redactor for `GUARDS.md` 1.0 policies (also published as `guards-cli` and optional mirror `@framers/guards-md`).
 
 - **Website:** https://www.guards.md/
 - **Approved Catalog:** https://www.guards.md/catalog.json
@@ -36,7 +36,7 @@ npx guards-md verify-conformance
 
 ## Programmatic Runtime (`guards-md` and `guards-md/core`)
 
-Import `guards-md/core` in Cloudflare Workers, Vercel Edge, Deno, Bun, or browsers with zero `node:*` imports:
+Import `guards-md/core` (or `guards-core` / `guards-sdk`) in Cloudflare Workers, Vercel Edge, Deno, Bun, or browsers with zero `node:*` imports:
 
 ```js
 import { createGuardedFetch, createGuardPipeline, parseGuardsPolicy } from 'guards-md/core';

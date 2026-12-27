@@ -1,6 +1,6 @@
-# mcp-guards (`@framers/mcp-guards`)
+# mcp-guards
 
-Zero-dependency stdio JSON-RPC 2.0 MCP firewall proxy (`ndjson` and UTF-8 `Content-Length` dual framing), MCP configuration wrapper, and deterministic `GUARDS.md` 1.0 MCP server.
+Zero-dependency stdio JSON-RPC 2.0 MCP firewall proxy (`ndjson` and UTF-8 `Content-Length` dual framing), MCP configuration wrapper, and deterministic `GUARDS.md` 1.0 MCP server (also published under optional mirror `@framers/mcp-guards`).
 
 ## Usage
 

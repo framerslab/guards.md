@@ -1,14 +1,14 @@
 {
-  "name": "@framers/guardrails",
+  "name": "guards-sdk",
   "version": "1.1.0",
-  "description": "Standalone zero-dependency five-boundary deterministic guardrail pipeline, multi-provider SSE stream demultiplexer, and guarded fetch SDK.",
+  "description": "Standalone zero-dependency five-boundary deterministic guardrail pipeline, multi-provider SSE stream demultiplexer, and guarded fetch SDK for GUARDS.md 1.0.",
   "license": "Apache-2.0",
   "author": "Framers Lab, Inc. <team@manic.agency> (https://frame.dev)",
   "homepage": "https://www.guards.md/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/framerslab/guards.md.git",
-    "directory": "packages/framers-guardrails"
+    "directory": "packages/guards-sdk"
   },
   "bugs": {
     "url": "https://github.com/framerslab/guards.md/issues"
@@ -33,6 +33,7 @@
     "node": ">=18.0.0"
   },
   "keywords": [
+    "guards-sdk",
     "guardrails",
     "guards.md",
     "streaming",

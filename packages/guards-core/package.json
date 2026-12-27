@@ -1,14 +1,14 @@
 {
-  "name": "@framers/guards",
+  "name": "guards-core",
   "version": "1.1.0",
-  "description": "Zero-dependency Edge, Browser, Cloudflare Workers, and Node SDK for GUARDS.md 1.0 deterministic streaming redaction, guarded fetch, and five-boundary policy enforcement.",
+  "description": "Zero-dependency Edge, Browser, Cloudflare Workers, and Node runtime for GUARDS.md 1.0 deterministic streaming redaction, guarded fetch, and five-boundary policy enforcement.",
   "license": "Apache-2.0",
   "author": "Framers Lab, Inc. <team@manic.agency> (https://frame.dev)",
   "homepage": "https://www.guards.md/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/framerslab/guards.md.git",
-    "directory": "packages/framers-guards"
+    "directory": "packages/guards-core"
   },
   "bugs": {
     "url": "https://github.com/framerslab/guards.md/issues"
@@ -42,7 +42,7 @@
     "node": ">=18.0.0"
   },
   "keywords": [
-    "framers",
+    "guards-core",
     "guards.md",
     "guards-md",
     "guardrails",

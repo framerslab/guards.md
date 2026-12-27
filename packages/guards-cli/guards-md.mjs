@@ -3839,7 +3839,7 @@ Usage:
 }
 
 export function runGuardsCli(rawArgs = process.argv.slice(2), rawBin = process.argv[1] || 'guards-md') {
-  const binBase = path.basename(rawBin).replace(/\.(?:mjs|cjs|js|cmd|ps1)$/i, '').toLowerCase();
+    const binBase = path.basename(rawBin).replace(/\.(?:mjs|cjs|js|cmd|ps1)$/i, '').toLowerCase();
 
   if (binBase === 'create-guards' || binBase === 'create-guards-md' || binBase === 'create-guardrails') {
     if (rawArgs[0] === '--help' || rawArgs[0] === '-h') {

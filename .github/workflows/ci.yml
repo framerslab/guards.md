@@ -337,8 +337,11 @@ jobs:
             GEM_DENY="$(printf '{"tool_name":"read_file","tool_input":{"file_path":".env"}}' | node .guards/deny-paths-hook.mjs --agent gemini --event pre)"
             echo "$GEM_DENY" | grep -q '"decision":"deny"'
 
-            COP_DENY="$(printf '{"toolName":"view","toolArgs":"{\\"path\\":\\".env\\"}"}' | node .guards/deny-paths-hook.mjs --agent copilot --event pre)"
+            COP_DENY="$(printf '{"toolName":"view","toolArgs":{"path":".env"}}' | node .guards/deny-paths-hook.mjs --agent copilot --event pre)"
             echo "$COP_DENY" | grep -q '"permissionDecision":"deny"'
+
+            COP_STR_DENY="$(printf '%s' '{"toolName":"view","toolArgs":"{\"path\":\".env\"}"}' | node .guards/deny-paths-hook.mjs --agent copilot --event pre)"
+            echo "$COP_STR_DENY" | grep -q '"permissionDecision":"deny"'
           )
 
           # 3. gate --json and pipe (with ANSI color codes mid-secret)
@@ -614,7 +617,7 @@ jobs:
           # Bundle and verify npm pack --dry-run across all 5 package directories
           BUNDLE_TMP="$(mktemp -d)"
           cp -R packages "$BUNDLE_TMP/packages"
-          for dir in "$BUNDLE_TMP/packages/create-guards" "$BUNDLE_TMP/packages/framers-guards" "$BUNDLE_TMP/packages/mcp-guards"; do
+          for dir in "$BUNDLE_TMP/packages/create-guards" "$BUNDLE_TMP/packages/guards-core" "$BUNDLE_TMP/packages/mcp-guards"; do
             cp packages/guards-cli/guards-core.mjs "$dir/guards-core.mjs"
             cp packages/guards-cli/guards-core.d.ts "$dir/guards-core.d.ts"
             cp packages/guards-cli/guards-md.mjs "$dir/guards-md.mjs"
@@ -622,12 +625,12 @@ jobs:
             cp packages/guards-cli/catalog.json "$dir/catalog.json"
             cp packages/guards-cli/fixtures.json "$dir/fixtures.json"
           done
-          cp packages/guards-cli/guards-core.mjs "$BUNDLE_TMP/packages/framers-guardrails/guards-core.mjs"
-          cp packages/guards-cli/guards-core.d.ts "$BUNDLE_TMP/packages/framers-guardrails/guards-core.d.ts"
-          printf "export * from './guards-core.mjs';\n" > "$BUNDLE_TMP/packages/framers-guardrails/index.mjs"
-          printf "export * from './guards-core.d.ts';\n" > "$BUNDLE_TMP/packages/framers-guardrails/index.d.ts"
+          cp packages/guards-cli/guards-core.mjs "$BUNDLE_TMP/packages/guards-sdk/guards-core.mjs"
+          cp packages/guards-cli/guards-core.d.ts "$BUNDLE_TMP/packages/guards-sdk/guards-core.d.ts"
+          printf "export * from './guards-core.mjs';\n" > "$BUNDLE_TMP/packages/guards-sdk/index.mjs"
+          printf "export * from './guards-core.d.ts';\n" > "$BUNDLE_TMP/packages/guards-sdk/index.d.ts"
 
-          for pkg in guards-cli create-guards framers-guards framers-guardrails mcp-guards; do
+          for pkg in guards-cli create-guards guards-core guards-sdk mcp-guards; do
             (cd "$BUNDLE_TMP/packages/$pkg" && npm pack --dry-run)
           done
 

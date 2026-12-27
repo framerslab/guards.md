@@ -39,13 +39,18 @@ npm create guards
 # 2. Initialize GUARDS.md, link AGENTS.md, and wire fail-closed coding-agent hooks
 npx guards-md init --hooks
 
-# 3. Install the pure-Python stdlib CLI and runtime (Python 3.9+, zero dependencies)
+# 3. Install the standalone SDK, pure Edge/Web core, or full CLI (all zero dependencies)
+npm i guards-sdk
+npm i guards-core
+npm i guards-md
+
+# 4. Install the pure-Python stdlib CLI and runtime (Python 3.9+, zero dependencies)
 pip install guards-md
 
-# 4. Wrap any stdio MCP server with deterministic deny_paths and output redaction
+# 5. Wrap any stdio MCP server with deterministic deny_paths and output redaction
 npx mcp-guards -- npx -y @modelcontextprotocol/server-filesystem .
 
-# 5. Install GUARDS.md skills for Claude Code, Cursor, Codex, and Gemini CLI
+# 6. Install GUARDS.md skills for Claude Code, Cursor, Codex, and Gemini CLI
 npx skills add framerslab/guards.md
 ```
 
@@ -65,13 +70,17 @@ Modern LLM and coding-agent APIs stream output deltas and tool-call frames over 
 
 ## Quick Start
 
-### 1. Drop-In Multi-Provider `createGuardedFetch` (`@framers/guardrails` / `@framers/guards` / `guards-md/core`)
+### 1. Drop-In Multi-Provider `createGuardedFetch` (`guards-sdk` / `guards-core` / `guards-md/core`)
 
 Runs in Cloudflare Workers, Vercel Edge, Deno, Bun, browsers, and Node 18+ with zero `node:*` imports. Scrubs outbound JSON prompt roots and demultiplexes inbound `text/event-stream` SSE deltas per logical channel across OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini SSE, OpenRouter, Mastra, and Vercel AI SDK:
 
+```bash
+npm i guards-sdk
+```
+
 ```ts
 import OpenAI from 'openai';
-import { createGuardedFetch, createGuardPipeline, parseGuardsPolicy } from '@framers/guardrails';
+import { createGuardedFetch, createGuardPipeline, parseGuardsPolicy } from 'guards-sdk';
 
 const policy = parseGuardsPolicy(guardsPolicyText);
 
@@ -161,6 +170,8 @@ repos:
         stages: [commit-msg]
 ```
 
+*(Note: All packages install and run directly by their unscoped names above. Optional `@framers`-scoped mirrors such as `@framers/guards-md` and cognitive-memory bindings in `@framers/agentos/safety/guardrails` are also listed in [`catalog.json`](./catalog.json) for teams already standardizing on `@framers/*`.)*
+
 ---
 
 ## Repository Layout
@@ -177,12 +188,12 @@ repos:
 | [`skills/`](./skills/) | Agent skills (`guards-md` and `streaming-pii-redaction`) for `npx skills add` and Claude/Gemini marketplaces |
 | [`schemas/guards.policy.schema.json`](./schemas/guards.policy.schema.json) | JSON Schema (Draft-07) for `GUARDS.md` 1.0 frontmatter and JSON policies |
 | [`conformance/guards-md-v1/fixtures.json`](./conformance/guards-md-v1/fixtures.json) | 42 language-neutral JSON test vectors verified across TypeScript, Node CLI, and Python |
-| [`packages/guards-cli/`](./packages/guards-cli/) | Zero-dependency Node 18+ CLI (`guards-md` and `@framers/guards-md`) and pure Web Streams core (`guards-core.mjs`) |
-| [`packages/create-guards/`](./packages/create-guards/) | `npm create guards` project initializer |
-| [`packages/framers-guards/`](./packages/framers-guards/) | Pure Edge/Browser/Workers/Node SDK (`@framers/guards`) |
-| [`packages/framers-guardrails/`](./packages/framers-guardrails/) | Standalone five-boundary pipeline and guarded SSE `fetch` SDK (`@framers/guardrails`) |
+| [`packages/guards-cli/`](./packages/guards-cli/) | Zero-dependency Node 18+ CLI (`guards-md` and `guards-cli`) and Web Streams core |
+| [`packages/create-guards/`](./packages/create-guards/) | `npm create guards` project initializer (`create-guards` and `create-guards-md`) |
+| [`packages/guards-core/`](./packages/guards-core/) | Pure Edge/Browser/Workers/Node runtime (`guards-core`) |
+| [`packages/guards-sdk/`](./packages/guards-sdk/) | Standalone five-boundary pipeline and guarded SSE `fetch` SDK (`guards-sdk`) |
 | [`packages/mcp-guards/`](./packages/mcp-guards/) | Standalone stdio MCP JSON-RPC 2.0 firewall proxy and server (`mcp-guards`) |
-| [`packages/guards-md-py/`](./packages/guards-md-py/) | Pure Python 3.9+ stdlib CLI, reference implementation, and unit tests |
+| [`packages/guards-md-py/`](./packages/guards-md-py/) | Pure Python 3.9+ stdlib CLI, reference implementation, and unit tests (`guards-md` on PyPI) |
 
 ---
 

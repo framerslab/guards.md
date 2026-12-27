@@ -58,12 +58,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify CLI syntax, catalog, and all 37 conformance vectors
+      - name: Verify CLI syntax, catalog, and all 42 conformance vectors
         run: |
           node -c packages/guards-cli/guards-md.mjs
           OUT="$(node packages/guards-cli/guards-md.mjs verify-conformance)"
           echo "$OUT"
-          echo "$OUT" | grep -q "CONFORMANCE PASS: 37 checks"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: 42 checks"
           node packages/guards-cli/guards-md.mjs check . --json
           node packages/guards-cli/guards-md.mjs catalog --json | node -e '
             const cat = JSON.parse(require("fs").readFileSync(0, "utf8"));

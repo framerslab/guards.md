@@ -21,7 +21,7 @@ npx guards-md check . --json
 # Migrate a legacy GUARDRAILS.md file into GUARDS.md 1.0
 npx guards-md convert-guardrails GUARDRAILS.md
 
-# Run all 37 GUARDS.md 1.0 conformance checks (including 10 split-chunk streaming vectors)
+# Run all 42 GUARDS.md 1.0 conformance checks (including 10 split-chunk streaming vectors)
 npx guards-md verify-conformance
 ```
 

@@ -65,7 +65,7 @@ npx guards-md catalog
 # Validate root and nested GUARDS.md policy files (monotonic tightening)
 npx guards-md check . --json
 
-# Run all 37 cross-language conformance vectors (including 10 split-chunk streaming vectors)
+# Run all 42 cross-language conformance vectors (including 10 split-chunk streaming vectors)
 npx guards-md verify-conformance
 ```
 
@@ -142,7 +142,7 @@ for safe_chunk in guard_stream(token_stream, holdback_chars=policy["piiRedaction
 | [`assets/`](./assets/) | Official `[ G -> | ]` SVG protocol mark and `16x16` `[G|]` crisp-edge favicon |
 | [`templates/`](./templates/) | Clean copyable `GUARDS.md` and `AGENTS.md` starter templates |
 | [`schemas/guards-md-v1.schema.json`](./schemas/guards-md-v1.schema.json) | JSON Schema (Draft 2020-12) for `GUARDS.md` 1.0 frontmatter validation |
-| [`conformance/guards-md-v1/fixtures.json`](./conformance/guards-md-v1/fixtures.json) | 37 language-neutral JSON test vectors verified across TypeScript, Node CLI, and Python |
+| [`conformance/guards-md-v1/fixtures.json`](./conformance/guards-md-v1/fixtures.json) | 42 language-neutral JSON test vectors verified across TypeScript, Node CLI, and Python |
 | [`packages/guards-cli/`](./packages/guards-cli/) | Zero-dependency Node 18+ CLI (`guards-md` & `@framers/guards-md`), hook installer, and streaming redactor |
 | [`packages/guards-md-py/`](./packages/guards-md-py/) | Pure Python 3.11+ stdlib reference implementation and unit tests |
 | [`packages/guards-action/`](./packages/guards-action/) | Composite GitHub Action for pull-request policy checks |

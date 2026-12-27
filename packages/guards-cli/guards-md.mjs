@@ -883,7 +883,12 @@ function main() {
   process.exit(0);
 }
 
-main();
+try {
+  main();
+} catch (err) {
+  process.stderr.write(\`GUARDS.md hook error (failing closed): \${err && err.message ? err.message : String(err)}\\n\`);
+  process.exit(2);
+}
 `;
 }
 

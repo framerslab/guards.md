@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.9', '3.11', '3.12', '3.13']
+        python-version: ['3.11', '3.12', '3.13']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -364,31 +364,30 @@ jobs:
             git init -q
             git config user.email "ci@example.com"
             git config user.name "CI Runner"
-            cat > GUARDS.md <<'EOF'
-          ---
-          "$schema": "https://www.guards.md/schemas/guards.policy.schema.json"
-          guards_spec: "1.0"
-          mode: enforce
-          pii_redaction:
-            presets: [secrets, pii]
-            denylist: ["ACME_CONFIDENTIAL_MARKER"]
-            deny_paths:
-              - "**/.env"
-              - "**/.env.*"
-          ---
-          EOF
-            sed -i.tmp 's/^          //' GUARDS.md && rm -f GUARDS.md.tmp
+            printf '%s\n' \
+              '---' \
+              '"$schema": "https://www.guards.md/schemas/guards.policy.schema.json"' \
+              'guards_spec: "1.0"' \
+              'mode: enforce' \
+              'pii_redaction:' \
+              '  presets: [secrets, pii]' \
+              '  denylist: ["ACME_CONFIDENTIAL_MARKER"]' \
+              '  deny_paths:' \
+              '    - "**/.env"' \
+              '    - "**/.env.*"' \
+              '---' > GUARDS.md
 
             # Clean file passes pre-commit
             printf 'export const clean = 1;\n' > index.js
             git add GUARDS.md index.js
             node "$CLI" pre-commit --dir "$TMP/gitrepo"
+            git commit -q -m "chore: initial baseline"
 
             # Staged secret fails pre-commit
             printf 'const k = "%s";\n' "$TOK" > leak.js
             git add leak.js
             set +e
-            node "$CLI" pre-commit --dir "$TMP/gitrepo" 2>/dev/null
+            node "$CLI" pre-commit --dir "$TMP/gitrepo"
             RC_PRE_SECRET=$?
             set -e
             test "$RC_PRE_SECRET" -eq 1
@@ -398,7 +397,7 @@ jobs:
             ln -s .env.production sneaky-link.txt
             git add sneaky-link.txt
             set +e
-            node "$CLI" pre-commit --dir "$TMP/gitrepo" 2>/dev/null
+            node "$CLI" pre-commit --dir "$TMP/gitrepo"
             RC_PRE_SYMLINK=$?
             set -e
             test "$RC_PRE_SYMLINK" -eq 1

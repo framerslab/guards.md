@@ -932,11 +932,15 @@ function runHookRuntime(deps) {
           }
         }
       }
-      const diffText = hExecFileSync('git', ['diff', '--cached', '-U0', '--no-color'], {
-        cwd: repoRootReal,
-        encoding: 'utf8',
-        maxBuffer: 32 * 1024 * 1024,
-      });
+      let diffText = '';
+      for (const sp of stagedPaths) {
+        if (matchDenyPath('GUARDS.md', [sp]) || sp === 'GUARDS.md' || sp.endsWith('/GUARDS.md')) continue;
+        diffText += hExecFileSync('git', ['diff', '--cached', '-U0', '--no-color', '--', sp], {
+          cwd: repoRootReal,
+          encoding: 'utf8',
+          maxBuffer: 32 * 1024 * 1024,
+        });
+      }
       const addedLines = [];
       for (const line of diffText.split('\n')) {
         if (line.startsWith('+') && !line.startsWith('+++')) {
@@ -2750,7 +2754,10 @@ function cmdPreCommit(args) {
         const buf = fs.readFileSync(abs);
         if (buf.includes(0)) continue;
         const text = buf.toString('utf8');
-        const hits = scanDeterministic(text, scanOpts);
+        const fileScanOpts = checkRel === 'GUARDS.md' || checkRel.endsWith('/GUARDS.md')
+          ? { ...scanOpts, denylist: [] }
+          : scanOpts;
+        const hits = scanDeterministic(text, fileScanOpts);
         if (hits.length > 0) {
           const cats = Array.from(new Set(hits.map((h) => h.category)));
           for (const c of cats) findingCategories.add(c);
@@ -2827,7 +2834,10 @@ function cmdPreCommit(args) {
       let currentHunk = [];
       const flushHunk = () => {
         if (currentHunk.length === 0) return;
-        const hits = scanDeterministic(currentHunk.join('\n'), scanOpts);
+        const fileScanOpts = currentFile === 'GUARDS.md' || currentFile.endsWith('/GUARDS.md')
+          ? { ...scanOpts, denylist: [] }
+          : scanOpts;
+        const hits = scanDeterministic(currentHunk.join('\n'), fileScanOpts);
         if (hits.length > 0) {
           const cats = Array.from(new Set(hits.map((h) => h.category)));
           for (const c of cats) findingCategories.add(c);

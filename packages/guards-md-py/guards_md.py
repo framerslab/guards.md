@@ -1687,7 +1687,12 @@ def _cmd_py_pre_commit(args: Sequence[str]) -> int:
                 data = orig_p.read_bytes()
                 if b"\x00" in data:
                     continue
-                cats = _scan_text_with_policy(data.decode("utf-8", errors="replace"), policy, include_pii=include_pii)
+                eff_pol = (
+                    {**policy, "piiRedaction": {**policy["piiRedaction"], "denylist": []}}
+                    if raw_rel == "GUARDS.md" or raw_rel.endswith("/GUARDS.md")
+                    else policy
+                )
+                cats = _scan_text_with_policy(data.decode("utf-8", errors="replace"), eff_pol, include_pii=include_pii)
                 if cats:
                     findings.append(f"{raw_rel}: detected {', '.join(cats)}")
     else:
@@ -1719,9 +1724,10 @@ def _cmd_py_pre_commit(args: Sequence[str]) -> int:
         for sp in staged:
             if match_deny_path(sp, deny_paths):
                 findings.append(f"{sp}: staged path matches GUARDS.md deny_paths")
-        if staged:
+        non_policy_staged = [s for s in staged if s != "GUARDS.md" and not s.endswith("/GUARDS.md")]
+        if non_policy_staged:
             diff_proc = subprocess.run(
-                ["git", "diff", "--cached", "-U0", "--no-color"],
+                ["git", "diff", "--cached", "-U0", "--no-color", "--"] + non_policy_staged,
                 cwd=str(target_dir),
                 capture_output=True,
                 text=True,

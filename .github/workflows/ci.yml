@@ -384,7 +384,7 @@ jobs:
             printf 'export const clean = 1;\n' > index.js
             git add GUARDS.md index.js
             node "$CLI" pre-commit --dir "$TMP/gitrepo"
-            git commit -q -m "chore: initial baseline"
+            git commit -q --no-gpg-sign -m "chore: initial baseline"
 
             # Staged secret fails pre-commit
             printf 'const k = "%s";\n' "$TOK" > leak.js
@@ -394,7 +394,7 @@ jobs:
             RC_PRE_SECRET=$?
             set -e
             test "$RC_PRE_SECRET" -eq 1
-            git reset -q HEAD leak.js && rm -f leak.js
+            git reset -q HEAD -- leak.js && rm -f leak.js
 
             # Staged 120000 symlink to .env.production fails pre-commit
             ln -s .env.production sneaky-link.txt
@@ -404,7 +404,7 @@ jobs:
             RC_PRE_SYMLINK=$?
             set -e
             test "$RC_PRE_SYMLINK" -eq 1
-            git reset -q HEAD sneaky-link.txt && rm -f sneaky-link.txt
+            git reset -q HEAD -- sneaky-link.txt && rm -f sneaky-link.txt
 
             # Commit-msg denylist check: blocks prohibited term (exit 1 + logs receipt), allows clean technical message (exit 0)
             printf 'fix(parser): handle trailing CRLF in frontmatter\n' > "$TMP/msg-clean.txt"
@@ -412,7 +412,7 @@ jobs:
 
             printf 'chore: expose acme_confidential_marker in note\n' > "$TMP/msg-bad.txt"
             set +e
-            node "$CLI" commit-msg --dir "$TMP/gitrepo" "$TMP/msg-bad.txt" 2>/dev/null
+            node "$CLI" commit-msg --dir "$TMP/gitrepo" "$TMP/msg-bad.txt"
             RC_MSG_DENY=$?
             set -e
             test "$RC_MSG_DENY" -eq 1

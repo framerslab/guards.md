@@ -2825,7 +2825,7 @@ function cmdPreCommit(args) {
         }
       }
 
-      const diffRaw = execFileSync('git', ['diff', '--cached', '-U0', '--no-color'], {
+      const diffRaw = execFileSync('git', ['diff', '--cached', '--no-prefix', '-U0', '--no-color'], {
         cwd: dir,
         encoding: 'utf8',
         maxBuffer: 32 * 1024 * 1024,
@@ -2846,9 +2846,11 @@ function cmdPreCommit(args) {
         currentHunk = [];
       };
       for (const line of diffRaw.split('\n')) {
-        if (line.startsWith('+++ b/')) {
+        if (line.startsWith('diff --git ')) {
           flushHunk();
-          currentFile = line.slice(6).trim();
+        } else if (line.startsWith('+++ ')) {
+          flushHunk();
+          currentFile = line.slice(4).trim();
         } else if (line.startsWith('@@ ')) {
           flushHunk();
         } else if (line.startsWith('+') && !line.startsWith('+++')) {

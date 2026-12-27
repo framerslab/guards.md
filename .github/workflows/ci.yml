@@ -29,7 +29,23 @@ jobs:
         run: |
           python3 -m unittest discover -s packages/guards-md-py -p 'test_*.py' -v
           python3 -m pip install --no-deps ./packages/guards-md-py
-          python3 -c "import guards_md; p = guards_md.parse_guards_policy(open('GUARDS.md').read()); assert p['guardsSpec'] == '1.0'"
+          python3 -c '
+          import guards_md
+          p = guards_md.parse_guards_policy(open("GUARDS.md", encoding="utf-8").read())
+          assert p["guardsSpec"] == "1.0"
+          assert guards_md.match_deny_path(".env.production", p["piiRedaction"]["denyPaths"]) is True
+          assert guards_md.match_deny_path("src/index.ts", p["piiRedaction"]["denyPaths"]) is False
+          key = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
+          sha = "a571293084dc9f7e8348b866c89e089e6fd2aef1"
+          uuid = "550e8400-e29b-41d4-a716-446655440000"
+          raw = f"commit {sha}\nreq={uuid}\nOPENAI_API_KEY={key}\n"
+          chunks = [raw[i:i+4] for i in range(0, len(raw), 4)]
+          out = "".join(guards_md.guard_stream(chunks, holdback_chars=p["piiRedaction"]["holdbackChars"]))
+          assert "[OPENAI_KEY_REDACTED]" in out, out
+          assert key[:12] not in out, out
+          assert sha in out and uuid in out, out
+          print("Python installed package end-to-end streaming check PASS")
+          '
 
   node-cli-and-schema:
     name: Node CLI conformance & schema check
@@ -48,7 +64,7 @@ jobs:
         run: |
           node -e "JSON.parse(require('fs').readFileSync('conformance/guards-md-v1/fixtures.json','utf8')); console.log('fixtures.json OK')"
           node -e "JSON.parse(require('fs').readFileSync('schemas/guards-md-v1.schema.json','utf8')); console.log('schema OK')"
-      - name: Smoke test init, symlink bin, npm pack, and hook install
+      - name: End-to-end test init, symlink bin, PreToolUse hook, symlink escape, and OpenCode plugin
         run: |
           cmp -s conformance/guards-md-v1/fixtures.json packages/guards-cli/fixtures.json
           chmod +x packages/guards-cli/guards-md.mjs
@@ -57,7 +73,79 @@ jobs:
           "$TMP/guards-md" verify-conformance
           "$TMP/guards-md" init --dir "$TMP/repo" --hooks
           "$TMP/guards-md" check "$TMP/repo" --json
+          mkdir -p "$TMP/repo/src"
+          printf 'SECRET=1\n' > "$TMP/repo/.env.production"
+          printf 'export const ok = true;\n' > "$TMP/repo/src/index.ts"
+          ln -s "$TMP/repo/.env.production" "$TMP/repo/src/innocent.txt"
+          (
+            cd "$TMP/repo"
+            set +e
+            printf '{"tool_name":"Read","tool_input":{"file_path":".env.production"}}' | node .guards/deny-paths-hook.mjs
+            RC_ENV=$?
+            printf '{"tool_name":"Read","tool_input":{"file_path":"src/innocent.txt"}}' | node .guards/deny-paths-hook.mjs
+            RC_SYM=$?
+            printf '{"tool_name":"Read","tool_input":{}}' | node .guards/deny-paths-hook.mjs
+            RC_EMPTY=$?
+            printf '{malformed-json' | node .guards/deny-paths-hook.mjs
+            RC_BAD=$?
+            printf '{"tool_name":"Read","tool_input":{"file_path":"src/index.ts"}}' | node .guards/deny-paths-hook.mjs
+            RC_OK=$?
+            # Verify mode: dry-run logs warning to stderr and exits 0
+            sed -i.bak 's/mode: enforce/mode: dry-run/' GUARDS.md
+            DRY_ERR="$(printf '{"tool_name":"Read","tool_input":{"file_path":".env.production"}}' | node .guards/deny-paths-hook.mjs 2>&1)"
+            RC_DRY=$?
+            # Verify unknown nested typo (toolcall: block) fails closed with exit 2
+            printf -- '---\nguards_spec: "1.0"\nboundaries:\n  toolcall: block\n---\n' > GUARDS.md
+            printf '{"tool_name":"Read","tool_input":{"file_path":"src/index.ts"}}' | node .guards/deny-paths-hook.mjs
+            RC_TYPO=$?
+            mv GUARDS.md.bak GUARDS.md
+            set -e
+            test "$RC_ENV" -eq 2
+            test "$RC_SYM" -eq 2
+            test "$RC_EMPTY" -eq 2
+            test "$RC_BAD" -eq 2
+            test "$RC_OK" -eq 0
+            test "$RC_DRY" -eq 0
+            echo "$DRY_ERR" | grep -q '\[dry-run\]'
+            test "$RC_TYPO" -eq 2
+            node --input-type=module -e '
+              import pluginMod from "./.opencode/plugins/guards-md-deny-paths.mjs";
+              const hooks = pluginMod();
+              await hooks["tool.execute.before"]({ tool: "read_file" }, { args: { filePath: "src/index.ts" } });
+              let blocked = false;
+              try {
+                await hooks["tool.execute.before"]({ tool: "read_file" }, { args: { filePath: ".env.production" } });
+              } catch (e) {
+                blocked = String(e.message).includes("GUARDS.md deny_paths blocked");
+              }
+              if (!blocked) throw new Error("Expected OpenCode plugin to block .env.production");
+              console.log("PreToolUse hook + symlink escape + OpenCode plugin PASS");
+            '
+          )
           (cd packages/guards-cli && npm pack --dry-run)
+
+  published-npm-smoke:
+    name: Published npm consumer smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify live published guards-md and @framers/guards-md packages via npx
+        run: |
+          NPX_TMP="$(mktemp -d)"
+          npx --yes guards-md@1.0.1 verify-conformance
+          npx --yes @framers/guards-md@1.0.1 verify-conformance
+          npx --yes guards-md@1.0.1 init --dir "$NPX_TMP/consumer" --hooks
+          npx --yes guards-md@1.0.1 check "$NPX_TMP/consumer" --json
+          (
+            cd "$NPX_TMP/consumer"
+            set +e
+            printf '{"tool_name":"Read","tool_input":{"file_path":".env"}}' | node .guards/deny-paths-hook.mjs
+            RC=$?
+            set -e
+            test "$RC" -eq 2
+          )
 
   dogfood-action:
     name: Composite GitHub Action check

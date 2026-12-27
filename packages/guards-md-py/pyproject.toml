@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "guards-md"
-version = "1.0.0"
+version = "1.0.2"
 description = "Zero-dependency Python standard-library implementation of the GUARDS.md 1.0 policy parser and streaming secret/PII redactor."
 readme = "README.md"
 requires-python = ">=3.11"

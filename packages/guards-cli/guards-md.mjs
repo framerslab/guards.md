@@ -75,6 +75,21 @@ const ALL_CATEGORIES = new Set([
 const VALID_PRESETS = new Set(['pii', 'financial', 'clinical', 'secrets']);
 const VALID_STYLES = new Set(['placeholder', 'indexed-placeholder', 'mask', 'hash', 'category-tag']);
 const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+const VALID_TOP_KEYS = new Set([
+  'guards_spec', 'issuer', 'standard', 'license', 'mode', 'preset',
+  'allow_subdir_relax', 'boundaries', 'pii_redaction', 'premise_guard',
+]);
+const VALID_BOUNDARY_KEYS = new Set([
+  'input', 'tool_call', 'tool_output', 'stream_output', 'memory_write',
+]);
+const VALID_PII_KEYS = new Set([
+  'enabled', 'presets', 'categories', 'style', 'code_diff_immunity',
+  'holdback_chars', 'max_token_chars', 'max_block_chars', 'vault_enabled',
+  'vault_allow_tools', 'deny_paths', 'allowlist', 'denylist',
+]);
+const VALID_PREMISE_KEYS = new Set([
+  'enabled', 'cue_gate', 'min_confidence', 'revisions', 'fail_open',
+]);
 
 const TEXT_RANK = { off: 0, flag: 1, redact: 2, block: 3 };
 const TOOL_CALL_RANK = { off: 0, flag: 1, block_secrets: 2, redact: 3, block: 4 };
@@ -336,8 +351,16 @@ export function parseGuardsPolicy(markdown) {
     }
   }
 
+  for (const key of Object.keys(root)) {
+    if (!VALID_TOP_KEYS.has(key)) {
+      throw new GuardsPolicyParseError(`Unknown top-level key "${key}"`);
+    }
+  }
   const policy = createDefaultGuardsPolicy();
-  if (root.guards_spec !== undefined && String(root.guards_spec) !== '1.0') {
+  if (root.guards_spec === undefined) {
+    throw new GuardsPolicyParseError('Missing required guards_spec: "1.0"');
+  }
+  if (String(root.guards_spec) !== '1.0') {
     throw new GuardsPolicyParseError(`Unsupported guards_spec version "${String(root.guards_spec)}" (expected "1.0")`);
   }
   if (typeof root.issuer === 'string' && root.issuer.trim()) policy.issuer = root.issuer.trim();
@@ -359,8 +382,16 @@ export function parseGuardsPolicy(markdown) {
     policy.allowSubdirRelax = expectBoolean(root.allow_subdir_relax, 'allow_subdir_relax', 1);
   }
 
-  if (root.boundaries && typeof root.boundaries === 'object' && !Array.isArray(root.boundaries)) {
+  if (root.boundaries !== undefined) {
+    if (!root.boundaries || typeof root.boundaries !== 'object' || Array.isArray(root.boundaries)) {
+      throw new GuardsPolicyParseError('boundaries must be a mapping');
+    }
     const b = root.boundaries;
+    for (const key of Object.keys(b)) {
+      if (!VALID_BOUNDARY_KEYS.has(key)) {
+        throw new GuardsPolicyParseError(`Unknown boundaries key "${key}"`);
+      }
+    }
     const assertMap = (val, map, name) => {
       if (typeof val !== 'string' || !Object.prototype.hasOwnProperty.call(map, val)) {
         throw new GuardsPolicyParseError(`Invalid ${name} boundary action "${String(val)}"`);
@@ -374,8 +405,16 @@ export function parseGuardsPolicy(markdown) {
     if (b.memory_write !== undefined) policy.boundaries.memoryWrite = assertMap(b.memory_write, MEMORY_WRITE_RANK, 'boundaries.memory_write');
   }
 
-  if (root.pii_redaction && typeof root.pii_redaction === 'object' && !Array.isArray(root.pii_redaction)) {
+  if (root.pii_redaction !== undefined) {
+    if (!root.pii_redaction || typeof root.pii_redaction !== 'object' || Array.isArray(root.pii_redaction)) {
+      throw new GuardsPolicyParseError('pii_redaction must be a mapping');
+    }
     const p = root.pii_redaction;
+    for (const key of Object.keys(p)) {
+      if (!VALID_PII_KEYS.has(key)) {
+        throw new GuardsPolicyParseError(`Unknown pii_redaction key "${key}"`);
+      }
+    }
     if (p.enabled !== undefined) policy.piiRedaction.enabled = expectBoolean(p.enabled, 'pii_redaction.enabled', 1);
     if (p.presets !== undefined) {
       const list = expectStrArray(p.presets, 'pii_redaction.presets', 1);
@@ -400,9 +439,21 @@ export function parseGuardsPolicy(markdown) {
     if (p.code_diff_immunity !== undefined) {
       policy.piiRedaction.codeDiffImmunity = expectBoolean(p.code_diff_immunity, 'pii_redaction.code_diff_immunity', 1);
     }
-    if (p.holdback_chars !== undefined) policy.piiRedaction.holdbackChars = expectPosInt(p.holdback_chars, 'pii_redaction.holdback_chars', 1);
-    if (p.max_token_chars !== undefined) policy.piiRedaction.maxTokenChars = expectPosInt(p.max_token_chars, 'pii_redaction.max_token_chars', 1);
-    if (p.max_block_chars !== undefined) policy.piiRedaction.maxBlockChars = expectPosInt(p.max_block_chars, 'pii_redaction.max_block_chars', 1);
+    if (p.holdback_chars !== undefined) {
+      const hb = expectPosInt(p.holdback_chars, 'pii_redaction.holdback_chars', 1);
+      if (hb < 64 || hb > 1024) throw new GuardsPolicyParseError('pii_redaction.holdback_chars must be in [64, 1024]');
+      policy.piiRedaction.holdbackChars = hb;
+    }
+    if (p.max_token_chars !== undefined) {
+      const mt = expectPosInt(p.max_token_chars, 'pii_redaction.max_token_chars', 1);
+      if (mt < 64 || mt > 16384) throw new GuardsPolicyParseError('pii_redaction.max_token_chars must be in [64, 16384]');
+      policy.piiRedaction.maxTokenChars = mt;
+    }
+    if (p.max_block_chars !== undefined) {
+      const mb = expectPosInt(p.max_block_chars, 'pii_redaction.max_block_chars', 1);
+      if (mb < 256 || mb > 65536) throw new GuardsPolicyParseError('pii_redaction.max_block_chars must be in [256, 65536]');
+      policy.piiRedaction.maxBlockChars = mb;
+    }
     if (p.vault_enabled !== undefined) policy.piiRedaction.vaultEnabled = expectBoolean(p.vault_enabled, 'pii_redaction.vault_enabled', 1);
     if (p.vault_allow_tools !== undefined) {
       if (Array.isArray(p.vault_allow_tools)) {
@@ -425,8 +476,16 @@ export function parseGuardsPolicy(markdown) {
     if (p.denylist !== undefined) policy.piiRedaction.denylist = expectStrArray(p.denylist, 'pii_redaction.denylist', 1);
   }
 
-  if (root.premise_guard && typeof root.premise_guard === 'object' && !Array.isArray(root.premise_guard)) {
+  if (root.premise_guard !== undefined) {
+    if (!root.premise_guard || typeof root.premise_guard !== 'object' || Array.isArray(root.premise_guard)) {
+      throw new GuardsPolicyParseError('premise_guard must be a mapping');
+    }
     const pg = root.premise_guard;
+    for (const key of Object.keys(pg)) {
+      if (!VALID_PREMISE_KEYS.has(key)) {
+        throw new GuardsPolicyParseError(`Unknown premise_guard key "${key}"`);
+      }
+    }
     if (pg.enabled !== undefined) policy.premiseGuard.enabled = expectBoolean(pg.enabled, 'premise_guard.enabled', 1);
     if (pg.cue_gate !== undefined) policy.premiseGuard.cueGate = expectBoolean(pg.cue_gate, 'premise_guard.cue_gate', 1);
     if (pg.min_confidence !== undefined) {
@@ -717,47 +776,115 @@ function globToRegex(pattern) {
   return new RegExp(out + '$');
 }
 
-function extractDenyPaths(markdown) {
+function parseHookPolicy(markdown) {
+  const VALID_TOP = new Set(['guards_spec', 'issuer', 'standard', 'license', 'mode', 'preset', 'allow_subdir_relax', 'boundaries', 'pii_redaction', 'premise_guard']);
+  const VALID_B = new Set(['input', 'tool_call', 'tool_output', 'stream_output', 'memory_write']);
+  const VALID_PII = new Set(['enabled', 'presets', 'categories', 'style', 'code_diff_immunity', 'holdback_chars', 'max_token_chars', 'max_block_chars', 'vault_enabled', 'vault_allow_tools', 'deny_paths', 'allowlist', 'denylist']);
+  const VALID_PREM = new Set(['enabled', 'cue_gate', 'min_confidence', 'revisions', 'fail_open']);
+  const VALID_TC = new Set(['off', 'flag', 'block_secrets', 'redact', 'block']);
   const lines = markdown.replace(/\\r\\n/g, '\\n').split('\\n');
-  if (lines[0]?.trim() !== '---') return { ok: false, error: 'missing opening frontmatter delimiter', patterns: DEFAULT_DENY_PATHS };
+  if (lines[0]?.trim() !== '---') return { ok: false, error: 'missing opening frontmatter delimiter' };
   let endIdx = -1;
   for (let i = 1; i < lines.length; i += 1) {
     if (lines[i].trim() === '---') { endIdx = i; break; }
   }
-  if (endIdx === -1) return { ok: false, error: 'missing closing frontmatter delimiter', patterns: DEFAULT_DENY_PATHS };
+  if (endIdx === -1) return { ok: false, error: 'missing closing frontmatter delimiter' };
+  let sawSpec = false;
+  let mode = 'enforce';
+  let allowSubdirRelax = false;
+  let toolCall = 'block_secrets';
   const patterns = [];
-  let inDeny = false;
   let sawDeny = false;
+  let section = null;
+  let subMap = false;
+  let inDeny = false;
+  let inOtherList = false;
+  const seen = new Set();
   for (let i = 1; i < endIdx; i += 1) {
-    const t = lines[i].trim();
+    const rawLine = lines[i];
+    const t = rawLine.trim();
     if (!t || t.startsWith('#')) continue;
-    if (t.startsWith('deny_paths:')) {
-      sawDeny = true;
-      const rest = stripComment(t.slice('deny_paths:'.length));
-      if (rest.startsWith('[') && rest.endsWith(']')) {
-        const parsed = parseInlineList(rest);
-        if (!parsed) return { ok: false, error: 'unterminated quote in deny_paths', patterns: DEFAULT_DENY_PATHS };
-        patterns.push(...parsed);
-        inDeny = false;
-      } else if (!rest) {
-        inDeny = true;
-      } else {
-        return { ok: false, error: 'malformed deny_paths syntax', patterns: DEFAULT_DENY_PATHS };
+    const indent = rawLine.length - rawLine.trimStart().length;
+    if (indent % 2 !== 0) return { ok: false, error: 'odd indentation' };
+    if (t.startsWith('- ')) {
+      if (inDeny) {
+        const cleaned = unquote(stripComment(t.slice(2)));
+        if (cleaned) patterns.push(cleaned);
+      } else if (!inOtherList) {
+        return { ok: false, error: 'unexpected list item' };
       }
       continue;
     }
-    if (inDeny && t.startsWith('- ')) {
-      const cleaned = unquote(stripComment(t.slice(2)));
-      if (cleaned) patterns.push(cleaned);
-      continue;
+    inDeny = false;
+    inOtherList = false;
+    const colonIdx = t.indexOf(':');
+    if (colonIdx <= 0) return { ok: false, error: 'malformed key-value line' };
+    const key = t.slice(0, colonIdx).trim();
+    const rest = stripComment(t.slice(colonIdx + 1));
+    if (indent === 0) {
+      section = null;
+      subMap = false;
+      if (!VALID_TOP.has(key)) return { ok: false, error: 'unknown top-level key "' + key + '"' };
+      if (seen.has(key)) return { ok: false, error: 'duplicate key "' + key + '"' };
+      seen.add(key);
+      if (!rest) {
+        if (key === 'boundaries' || key === 'pii_redaction' || key === 'premise_guard') section = key;
+        else return { ok: false, error: 'empty scalar key "' + key + '"' };
+        continue;
+      }
+      const val = unquote(rest);
+      if (key === 'guards_spec') {
+        if (val !== '1.0') return { ok: false, error: 'unsupported guards_spec "' + val + '"' };
+        sawSpec = true;
+      } else if (key === 'mode') {
+        if (val !== 'enforce' && val !== 'dry-run') return { ok: false, error: 'invalid mode "' + val + '"' };
+        mode = val;
+      } else if (key === 'allow_subdir_relax') {
+        if (val !== 'true' && val !== 'false') return { ok: false, error: 'invalid allow_subdir_relax' };
+        allowSubdirRelax = val === 'true';
+      }
+    } else if (indent === 2) {
+      if (!section) return { ok: false, error: 'indented key without section' };
+      subMap = false;
+      const pathKey = section + '.' + key;
+      if (seen.has(pathKey)) return { ok: false, error: 'duplicate key "' + pathKey + '"' };
+      seen.add(pathKey);
+      if (section === 'boundaries' && !VALID_B.has(key)) return { ok: false, error: 'unknown boundaries key "' + key + '"' };
+      if (section === 'pii_redaction' && !VALID_PII.has(key)) return { ok: false, error: 'unknown pii_redaction key "' + key + '"' };
+      if (section === 'premise_guard' && !VALID_PREM.has(key)) return { ok: false, error: 'unknown premise_guard key "' + key + '"' };
+      if (section === 'boundaries' && key === 'tool_call') {
+        const val = unquote(rest);
+        if (!VALID_TC.has(val)) return { ok: false, error: 'invalid boundaries.tool_call "' + val + '"' };
+        toolCall = val;
+      } else if (section === 'pii_redaction' && key === 'deny_paths') {
+        sawDeny = true;
+        if (rest.startsWith('[') && rest.endsWith(']')) {
+          const parsed = parseInlineList(rest);
+          if (!parsed) return { ok: false, error: 'unterminated quote in deny_paths' };
+          patterns.push(...parsed);
+        } else if (!rest) {
+          inDeny = true;
+        } else {
+          return { ok: false, error: 'malformed deny_paths syntax' };
+        }
+      } else if (section === 'pii_redaction' && key === 'vault_allow_tools' && !rest) {
+        subMap = true;
+      } else if (!rest) {
+        inOtherList = true;
+      }
+    } else if (indent === 4) {
+      if (!subMap) return { ok: false, error: 'unexpected 4-space indentation' };
+      if (!rest) inOtherList = true;
+    } else {
+      return { ok: false, error: 'maximum nesting depth exceeded' };
     }
-    if (inDeny && !t.startsWith('- ')) inDeny = false;
   }
-  return { ok: true, patterns: sawDeny ? patterns : DEFAULT_DENY_PATHS };
+  if (!sawSpec) return { ok: false, error: 'missing required guards_spec: "1.0"' };
+  return { ok: true, mode, allowSubdirRelax, toolCall, patterns: sawDeny ? patterns : DEFAULT_DENY_PATHS };
 }
 
-function collectDenyPathsForTarget(repoRoot, targetRel) {
-  const combined = new Set(DEFAULT_DENY_PATHS);
+function collectPolicyForTarget(repoRoot, targetRel) {
+  const TC_RANK = { off: 0, flag: 1, block_secrets: 2, redact: 3, block: 4 };
   const segments = targetRel.split('/').filter(Boolean);
   const dirs = [repoRoot];
   let cur = repoRoot;
@@ -765,18 +892,31 @@ function collectDenyPathsForTarget(repoRoot, targetRel) {
     cur = path.join(cur, segments[i]);
     dirs.push(cur);
   }
+  let eff = null;
   for (const dir of dirs) {
     const candidate = path.join(dir, 'GUARDS.md');
     if (fs.existsSync(candidate)) {
-      const extracted = extractDenyPaths(fs.readFileSync(candidate, 'utf8'));
-      if (!extracted.ok) {
-        process.stderr.write(\`GUARDS.md hook: malformed policy at \${candidate} (\${extracted.error}); failing closed\\n\`);
+      const parsed = parseHookPolicy(fs.readFileSync(candidate, 'utf8'));
+      if (!parsed.ok) {
+        process.stderr.write(\`GUARDS.md hook: malformed policy at \${candidate} (\${parsed.error}); failing closed\\n\`);
         process.exit(2);
       }
-      for (const pat of extracted.patterns) combined.add(pat);
+      if (!eff) {
+        eff = { ...parsed, patterns: [...parsed.patterns] };
+      } else if (eff.allowSubdirRelax) {
+        eff = { ...parsed, allowSubdirRelax: Boolean(eff.allowSubdirRelax && parsed.allowSubdirRelax), patterns: [...parsed.patterns] };
+      } else {
+        eff = {
+          ok: true,
+          mode: eff.mode === 'enforce' || parsed.mode === 'enforce' ? 'enforce' : 'dry-run',
+          allowSubdirRelax: false,
+          toolCall: TC_RANK[eff.toolCall] >= TC_RANK[parsed.toolCall] ? eff.toolCall : parsed.toolCall,
+          patterns: Array.from(new Set([...eff.patterns, ...parsed.patterns])),
+        };
+      }
     }
   }
-  return Array.from(combined);
+  return eff || { ok: true, mode: 'enforce', allowSubdirRelax: false, toolCall: 'block_secrets', patterns: DEFAULT_DENY_PATHS };
 }
 
 function resolveRealPathBestEffort(absPath, depth = 0) {
@@ -871,9 +1011,14 @@ function main() {
       new Set([toCheckablePath(repoRootRaw, abs), toCheckablePath(repoRootReal, real)]),
     );
     for (const normalized of pathsToCheck) {
-      const patterns = collectDenyPathsForTarget(repoRootReal, normalized);
-      for (const pat of patterns) {
+      const eff = collectPolicyForTarget(repoRootReal, normalized);
+      if (eff.toolCall === 'off') continue;
+      for (const pat of eff.patterns) {
         if (globToRegex(pat).test(normalized)) {
+          if (eff.mode === 'dry-run' || eff.toolCall === 'flag') {
+            process.stderr.write(\`[dry-run] GUARDS.md deny_paths flagged \${toolName} on "\${normalized}" (matched "\${pat}")\\n\`);
+            continue;
+          }
           process.stderr.write(\`GUARDS.md deny_paths blocked \${toolName} on "\${normalized}" (matched "\${pat}")\\n\`);
           process.exit(2);
         }

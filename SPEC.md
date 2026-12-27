@@ -24,8 +24,6 @@ Non-conformant agentic flow (model owns the arrows):
   goal  -> [model] -> picks tool -> [model] -> picks next step -> ...
 ```
 
-**Same model. In a guardrail, code owns the arrows.**
-
 ### 1.1 Seven Normative Invariants
 
 Any runtime claiming conformance with the `GUARDS.md` deterministic control-flow contract **MUST** satisfy all seven invariants:
@@ -77,10 +75,12 @@ Parsers **MUST** fail closed on:
 
 - `guards_spec` (required string): `"1.0"`
 - `mode` (optional string): `"enforce"` (default) or `"dry-run"`
+- `preset` (optional string): `"coding-agent"` (default), `"support-vault"`, `"clinical-building-block"`, or `"custom"`
+- `issuer`, `standard`, `license` (optional strings): Document metadata fields
 - `allow_subdir_relax` (optional boolean): `false` (default)
 - `boundaries` (object): `input`, `tool_call`, `tool_output`, `stream_output`, `memory_write`
-- `pii_redaction` (object): `enabled`, `presets` (`secrets`, `pii`, `financial`, `clinical`), `style` (`placeholder`, `indexed-placeholder`, `mask`, `hash`), `code_diff_immunity`, `holdback_chars`, `max_token_chars`, `max_block_chars`, `vault_enabled`, `vault_allow_tools`, `deny_paths`, `allowlist`, `denylist`
-- `premise_guard` (object): `enabled`, `cue_gate`, `min_confidence`, `revisions`, `fail_open`
+- `pii_redaction` (object): `enabled`, `presets` (`secrets`, `pii`, `financial`, `clinical`), `categories` (explicit subset of the 35 Tier-0 detectors), `style` (`placeholder`, `indexed-placeholder`, `mask`, `hash`, `category-tag`), `code_diff_immunity`, `holdback_chars` (`64..1024`, default `256`), `max_token_chars` (`64..16384`, default `2048`), `max_block_chars` (`256..65536`, default `4096`), `vault_enabled`, `vault_allow_tools`, `deny_paths`, `allowlist`, `denylist`
+- `premise_guard` (object): `enabled`, `cue_gate`, `min_confidence` (`0..1`), `revisions` (`"allow"` or `"deny"`), `fail_open`
 
 ---
 

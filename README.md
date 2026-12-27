@@ -23,8 +23,6 @@ Non-conformant agentic flow (model owns the arrows):
   goal  -> [model] -> picks tool -> [model] -> picks next step -> ...
 ```
 
-**Same model. In a guardrail, code owns the arrows.**
-
 Guardrails can invoke an LLM-as-a-judge (for example, checking whether a user's claim about a prior agreement contradicts saved memory records), provided the judge runs as a bounded, tool-free, single-shot oracle inside a fixed deterministic control-flow graph with explicit failure handling.
 
 ---
@@ -108,8 +106,8 @@ for safe_chunk in guard_stream(token_stream, holdback_chars=policy["piiRedaction
 
 All benchmark harnesses and JSON receipts are published openly under Apache-2.0 in [`framerslab/agentos-bench`](https://github.com/framerslab/agentos-bench):
 
-- **Split-chunk streaming redaction (338 CI cases, 3,042 timed runs/arm):** `17/17` split credentials caught with 256-character lookahead (`0/17` with per-chunk regex), `0/312` clean code diffs altered (exact one-sided 95% Clopper-Pearson upper bound `0.96%`), and `259` characters median time-to-first-safe-character (`7.4%` vs `100%` batch buffering). Receipt: [`streaming-pii-secret-redaction.json`](https://github.com/framerslab/agentos-bench/blob/master/results/2026-12/streaming-pii-secret-redaction.json).
-- **Cross-library memory write integrity (32 false-premise traps):** Adding `guardMemoryWrite()` lifts pushback across ElizaOS (`0` to `30`), Mem0 (`3` to `31`), AgentOS (`2` to `27`), and Mastra (`0` to `17`). Receipt: [`cross-library-premise-guard.json`](https://github.com/framerslab/agentos-bench/blob/master/results/2026-12/cross-library-premise-guard.json).
+- **Split-chunk streaming redaction (338 CI cases: 17 credentials + 9 structured PII IDs + 312 clean code diffs, 3,042 timed runs/arm):** `17/17` split credentials and `9/9` split PII/financial/clinical IDs caught with 256-character lookahead (`0/17` and `0/9` with per-chunk regex), `0/312` clean code diffs altered (exact one-sided 95% Clopper-Pearson upper bound `0.96%`), and `259` characters median time-to-first-safe-character (`7.4%` vs `100%` batch buffering). Receipt: [`streaming-pii-secret-redaction.json`](https://github.com/framerslab/agentos-bench/blob/master/results/2026-12/streaming-pii-secret-redaction.json).
+- **Cross-library memory write integrity (32 false-premise traps on `gpt-4o-mini`):** Adding `guardMemoryWrite()` lifts pushback across ElizaOS (`0` to `30`), Mem0 (`3` to `31`), AgentOS (`2` to `27`), and Mastra (`0` to `17`). Receipt: [`cross-library-premise-guard.json`](https://github.com/framerslab/agentos-bench/blob/master/results/2026-12/cross-library-premise-guard.json).
 
 ---
 

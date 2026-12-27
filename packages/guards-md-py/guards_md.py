@@ -1,8 +1,8 @@
 """
-guards_md.py: Zero-dependency Python 3.9+ reference implementation of the
+guards_md.py: Zero-dependency Python 3.11+ reference implementation of the
 GUARDS.md 1.0 open file format, monotonic directory policy inheritance,
 deny_paths glob matching, GUARDRAILS.md converter, and bounded-lookahead
-streaming PII/secret redaction.
+streaming PII/secret redaction across all 35 built-in Tier-0 detectors.
 
 Uses Python standard library modules only.
 """
@@ -72,6 +72,39 @@ ALL_PII_CATEGORIES = frozenset(
 VALID_PRESETS = frozenset(("pii", "financial", "clinical", "secrets"))
 VALID_STYLES = frozenset(("placeholder", "indexed-placeholder", "mask", "hash", "category-tag"))
 FORBIDDEN_KEYS = frozenset(("__proto__", "prototype", "constructor"))
+_VALID_TOP_KEYS = frozenset(
+    (
+        "guards_spec",
+        "issuer",
+        "standard",
+        "license",
+        "mode",
+        "preset",
+        "allow_subdir_relax",
+        "boundaries",
+        "pii_redaction",
+        "premise_guard",
+    )
+)
+_VALID_BOUNDARY_KEYS = frozenset(("input", "tool_call", "tool_output", "stream_output", "memory_write"))
+_VALID_PII_KEYS = frozenset(
+    (
+        "enabled",
+        "presets",
+        "categories",
+        "style",
+        "code_diff_immunity",
+        "holdback_chars",
+        "max_token_chars",
+        "max_block_chars",
+        "vault_enabled",
+        "vault_allow_tools",
+        "deny_paths",
+        "allowlist",
+        "denylist",
+    )
+)
+_VALID_PREMISE_KEYS = frozenset(("enabled", "cue_gate", "min_confidence", "revisions", "fail_open"))
 
 TEXT_BOUNDARY_RANK: Dict[str, int] = {
     "off": 0,
@@ -345,9 +378,15 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
         else:
             raise GuardsPolicyParseError("Maximum nesting depth (4 spaces) exceeded", line_num)
 
+    for top_key in root:
+        if top_key not in _VALID_TOP_KEYS:
+            raise GuardsPolicyParseError(f'Unknown top-level key "{top_key}"')
+
     policy = create_default_guards_policy()
 
-    if "guards_spec" in root and str(root["guards_spec"]) != "1.0":
+    if "guards_spec" not in root:
+        raise GuardsPolicyParseError('Missing required guards_spec: "1.0"')
+    if str(root["guards_spec"]) != "1.0":
         raise GuardsPolicyParseError(
             f'Unsupported guards_spec version "{root["guards_spec"]}" (expected "1.0")'
         )
@@ -368,8 +407,13 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
     if "allow_subdir_relax" in root:
         policy["allowSubdirRelax"] = _expect_bool(root["allow_subdir_relax"], "allow_subdir_relax", 1)
 
-    boundaries = root.get("boundaries")
-    if isinstance(boundaries, dict):
+    if "boundaries" in root:
+        boundaries = root["boundaries"]
+        if not isinstance(boundaries, dict):
+            raise GuardsPolicyParseError("boundaries must be a mapping")
+        for b_key in boundaries:
+            if b_key not in _VALID_BOUNDARY_KEYS:
+                raise GuardsPolicyParseError(f'Unknown boundaries key "{b_key}"')
         for field, target, rank_map in (
             ("input", "input", TEXT_BOUNDARY_RANK),
             ("tool_call", "toolCall", TOOL_CALL_BOUNDARY_RANK),
@@ -383,8 +427,13 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
                     raise GuardsPolicyParseError(f'Invalid boundaries.{field} action "{val}"')
                 policy["boundaries"][target] = val
 
-    pii = root.get("pii_redaction")
-    if isinstance(pii, dict):
+    if "pii_redaction" in root:
+        pii = root["pii_redaction"]
+        if not isinstance(pii, dict):
+            raise GuardsPolicyParseError("pii_redaction must be a mapping")
+        for p_key in pii:
+            if p_key not in _VALID_PII_KEYS:
+                raise GuardsPolicyParseError(f'Unknown pii_redaction key "{p_key}"')
         pr = policy["piiRedaction"]
         if "enabled" in pii:
             pr["enabled"] = _expect_bool(pii["enabled"], "pii_redaction.enabled", 1)
@@ -407,11 +456,20 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
         if "code_diff_immunity" in pii:
             pr["codeDiffImmunity"] = _expect_bool(pii["code_diff_immunity"], "pii_redaction.code_diff_immunity", 1)
         if "holdback_chars" in pii:
-            pr["holdbackChars"] = _expect_pos_int(pii["holdback_chars"], "pii_redaction.holdback_chars", 1)
+            hb = _expect_pos_int(pii["holdback_chars"], "pii_redaction.holdback_chars", 1)
+            if hb < 64 or hb > 1024:
+                raise GuardsPolicyParseError("pii_redaction.holdback_chars must be in [64, 1024]")
+            pr["holdbackChars"] = hb
         if "max_token_chars" in pii:
-            pr["maxTokenChars"] = _expect_pos_int(pii["max_token_chars"], "pii_redaction.max_token_chars", 1)
+            mt = _expect_pos_int(pii["max_token_chars"], "pii_redaction.max_token_chars", 1)
+            if mt < 64 or mt > 16384:
+                raise GuardsPolicyParseError("pii_redaction.max_token_chars must be in [64, 16384]")
+            pr["maxTokenChars"] = mt
         if "max_block_chars" in pii:
-            pr["maxBlockChars"] = _expect_pos_int(pii["max_block_chars"], "pii_redaction.max_block_chars", 1)
+            mb = _expect_pos_int(pii["max_block_chars"], "pii_redaction.max_block_chars", 1)
+            if mb < 256 or mb > 65536:
+                raise GuardsPolicyParseError("pii_redaction.max_block_chars must be in [256, 65536]")
+            pr["maxBlockChars"] = mb
         if "vault_enabled" in pii:
             pr["vaultEnabled"] = _expect_bool(pii["vault_enabled"], "pii_redaction.vault_enabled", 1)
         if "vault_allow_tools" in pii:
@@ -438,8 +496,13 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
         if "denylist" in pii:
             pr["denylist"] = _expect_str_list(pii["denylist"], "pii_redaction.denylist", 1)
 
-    pg = root.get("premise_guard")
-    if isinstance(pg, dict):
+    if "premise_guard" in root:
+        pg = root["premise_guard"]
+        if not isinstance(pg, dict):
+            raise GuardsPolicyParseError("premise_guard must be a mapping")
+        for pg_key in pg:
+            if pg_key not in _VALID_PREMISE_KEYS:
+                raise GuardsPolicyParseError(f'Unknown premise_guard key "{pg_key}"')
         pout = policy["premiseGuard"]
         if "enabled" in pg:
             pout["enabled"] = _expect_bool(pg["enabled"], "premise_guard.enabled", 1)
@@ -652,6 +715,19 @@ _PENDING_URI_RE = re.compile(
 )
 
 
+_VALID_EIN_PREFIXES = frozenset(
+    (
+        "01", "02", "03", "04", "05", "06", "10", "11", "12", "13", "14", "15", "16",
+        "20", "21", "22", "23", "24", "25", "26", "27", "30", "32", "33", "34", "35",
+        "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48",
+        "50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "60", "61", "62",
+        "63", "64", "65", "66", "67", "68", "71", "72", "73", "74", "75", "76", "77",
+        "80", "81", "82", "83", "84", "85", "86", "87", "88", "90", "91", "92", "93",
+        "94", "95", "98", "99",
+    )
+)
+
+
 def _is_valid_luhn(digits: str) -> bool:
     if not re.fullmatch(r"\d{13,19}", digits):
         return False
@@ -668,8 +744,37 @@ def _is_valid_luhn(digits: str) -> bool:
     return total % 10 == 0
 
 
+def _is_valid_aba(digits: str) -> bool:
+    if not re.fullmatch(r"\d{9}", digits):
+        return False
+    prefix = int(digits[:2])
+    if not ((1 <= prefix <= 12) or (21 <= prefix <= 32) or (61 <= prefix <= 72) or prefix == 80):
+        return False
+    weights = (3, 7, 1)
+    return sum((ord(ch) - 48) * weights[idx % 3] for idx, ch in enumerate(digits)) % 10 == 0
+
+
+def _is_valid_npi(digits: str) -> bool:
+    return bool(re.fullmatch(r"[12]\d{9}", digits)) and _is_valid_luhn(f"80840{digits}")
+
+
+def _is_valid_iban(raw: str) -> bool:
+    clean = re.sub(r"\s+", "", raw).upper()
+    if len(clean) < 15 or len(clean) > 34 or not re.fullmatch(r"[A-Z]{2}\d{2}[A-Z0-9]+", clean):
+        return False
+    rearranged = clean[4:] + clean[:4]
+    rem = 0
+    for ch in rearranged:
+        code = ord(ch)
+        rem = (rem * 10 + (code - 48)) % 97 if 48 <= code <= 57 else (rem * 100 + (code - 55)) % 97
+    return rem == 1
+
+
 def _is_valid_ssn(val: str) -> bool:
-    a, g, s = (int(p) for p in val.split("-"))
+    parts = re.split(r"[-\s]", val)
+    if len(parts) != 3:
+        return False
+    a, g, s = (int(p) for p in parts)
     return a != 0 and a != 666 and a < 900 and g != 0 and s != 0
 
 
@@ -695,6 +800,14 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
     ),
     ("GITHUB_PAT", True, "pre", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{30,80}|github_pat_[A-Za-z0-9_]{30,120})\b"), None, None),
     ("AWS_KEY", True, "pre", re.compile(r"\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b"), None, lambda m, _f, _s: m != _DOC_AWS),
+    (
+        "AWS_KEY",
+        True,
+        "pre",
+        re.compile(r"\bAWS_SECRET_ACCESS_KEY[ \t]{0,16}[:=][ \t]{0,16}[\"']?([A-Za-z0-9+/=_-]{24,80})[\"']?"),
+        1,
+        lambda m, _f, _s: not _SYNTH_RE.match(m),
+    ),
     ("GCP_API_KEY", True, "pre", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), None, None),
     ("STRIPE_KEY", True, "pre", re.compile(r"\b(?:sk_live|rk_live|sk_test|rk_test|whsec)_[A-Za-z0-9]{16,120}\b"), None, lambda m, _f, _s: m != _DOC_STRIPE),
     ("SLACK_TOKEN", True, "pre", re.compile(r"\bxox[abprs]-[0-9A-Za-z-]{16,120}\b"), None, None),
@@ -703,6 +816,14 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
     ("HUGGINGFACE_TOKEN", True, "pre", re.compile(r"\bhf_[A-Za-z0-9]{24,60}\b"), None, None),
     ("DOCKER_PAT", True, "pre", re.compile(r"\bdckr_pat_[A-Za-z0-9_-]{24,64}\b"), None, None),
     ("DIGITALOCEAN_TOKEN", True, "pre", re.compile(r"\bdop_v1_[a-f0-9]{64}\b"), None, None),
+    (
+        "TWILIO_KEY",
+        True,
+        "pre",
+        re.compile(r"\bSK[0-9a-f]{32}\b"),
+        None,
+        lambda _m, f, s: bool(re.search(r"\btwilio\b", f[max(0, s - 48) : s + 48], re.I)),
+    ),
     (
         "DATABASE_URI",
         True,
@@ -716,7 +837,15 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "ENV_SECRET_ASSIGNMENT",
         True,
         "pre",
-        re.compile(r"\b(?:[A-Z0-9_]{0,32}(?:API_KEY|SECRET_KEY|SESSION_SECRET|WEBHOOK_SECRET|DB_PASSWORD|PRIVATE_KEY|JWT_SECRET))\s*[:=]\s*['\"]?([^\s'\"`,;]{12,160})['\"]?"),
+        re.compile(r"\b(?:[A-Z0-9_]{0,32}(?:API_KEY|SECRET_KEY|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|ACCESS_TOKEN|AUTH_TOKEN|DB_PASSWORD|DATABASE_PASSWORD|PRIVATE_KEY|JWT_SECRET|SIGNING_SECRET|CLIENT_SECRET))\s*[:=]\s*['\"]?([^\s'\"`,;]{12,160})['\"]?"),
+        1,
+        lambda m, _f, _s: not _SYNTH_RE.match(m),
+    ),
+    (
+        "API_KEY",
+        True,
+        "pre",
+        re.compile(r"\bBearer[ \t]{1,8}([A-Za-z0-9._~+/-]{20,256}=*)\b"),
         1,
         lambda m, _f, _s: not _SYNTH_RE.match(m),
     ),
@@ -728,7 +857,47 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         None,
         lambda m, _f, _s: (lambda d: not re.match(r"^1[6-9]\d{11}$", d) and _is_valid_luhn(d))(re.sub(r"\D", "", m)),
     ),
-    ("SSN", False, "post", re.compile(r"(?<![\dA-Za-z-])(\d{3})-(\d{2})-(\d{4})(?![\dA-Za-z-])"), None, lambda m, _f, _s: _is_valid_ssn(m)),
+    (
+        "IBAN",
+        False,
+        "post",
+        re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b"),
+        None,
+        lambda m, _f, _s: _is_valid_iban(m),
+    ),
+    (
+        "ROUTING_NUMBER",
+        False,
+        "post",
+        re.compile(r"(?<!\d)(\d{9})(?!\d)"),
+        None,
+        lambda m, f, s: bool(re.search(r"\b(?:routing|aba|rtn|wire|ach|bank)\b", f[max(0, s - 36) : s], re.I)) and _is_valid_aba(m),
+    ),
+    (
+        "TIN_EIN",
+        False,
+        "post",
+        re.compile(r"\b(\d{2}-\d{7})\b"),
+        None,
+        lambda m, f, s: m[:2] in _VALID_EIN_PREFIXES and bool(re.search(r"\b(?:ein|tin|tax\s*id|employer\s*id|fein)\b", f[max(0, s - 48) : s], re.I)),
+    ),
+    (
+        "NPI",
+        False,
+        "post",
+        re.compile(r"(?<!\d)([12]\d{9})(?!\d)"),
+        None,
+        lambda m, f, s: bool(re.search(r"\b(?:npi|provider\s*(?:id|number|#))\b", f[max(0, s - 32) : s], re.I)) and _is_valid_npi(m),
+    ),
+    (
+        "MRN",
+        False,
+        "post",
+        re.compile(r"\b(?:mrn|medical[ \t]+record(?:[ \t]+number|[ \t]+id)?|patient[ \t]+id)[ \t]{0,4}[:#-]?[ \t]{0,8}([A-Z]{0,3}\d{5,12})\b", re.I),
+        1,
+        None,
+    ),
+    ("SSN", False, "post", re.compile(r"(?<![\dA-Za-z-])(\d{3})[-\s](\d{2})[-\s](\d{4})(?![\dA-Za-z-])"), None, lambda m, _f, _s: _is_valid_ssn(m)),
     (
         "EMAIL",
         False,
@@ -736,7 +905,16 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,6}\.[A-Za-z]{2,16}\b"),
         None,
         lambda m, f, s: not re.search(r"@(?:example\.(?:com|org|net)|localhost|test\.local)$", m, re.I)
-        and not (m.lower().startswith("git@") and f[s + len(m) : s + len(m) + 1] == ":"),
+        and not (m.lower().startswith("git@") and f[s + len(m) : s + len(m) + 1] == ":")
+        and not re.search(r"\.(?:js|ts|tsx|mjs|cjs|json|css|map|png|jpg|jpeg|svg|webp|gif|py|go|rs)$", m, re.I),
+    ),
+    (
+        "PHONE",
+        False,
+        "post",
+        re.compile(r"(?<!\d)(?:\+?1[-.\s]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})[-.\s][2-9]\d{2}[-.\s]\d{4}(?!\d)"),
+        None,
+        None,
     ),
     (
         "IP_ADDRESS",
@@ -745,6 +923,62 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         re.compile(r"(?<![.\dA-Za-z])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![.\dA-Za-z])"),
         None,
         None,
+    ),
+    (
+        "MAC_ADDRESS",
+        False,
+        "post",
+        re.compile(r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b"),
+        None,
+        None,
+    ),
+    (
+        "DATE_OF_BIRTH",
+        False,
+        "post",
+        re.compile(r"\b(?:dob|date[ \t]{1,4}of[ \t]{1,4}birth|born(?:[ \t]{1,4}on)?)[ \t]{0,4}[:=-]?[ \t]{0,8}(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{2,4})\b", re.I),
+        1,
+        None,
+    ),
+    (
+        "PASSPORT",
+        False,
+        "post",
+        re.compile(r"\bpassport(?:[ \t]{0,4}(?:no\.?|number|#|id))?[ \t]{0,4}[:=-]?[ \t]{0,8}([A-Z0-9]{6,12})\b", re.I),
+        1,
+        lambda m, _f, _s: bool(re.search(r"\d{4,}", m)),
+    ),
+    (
+        "DRIVERS_LICENSE",
+        False,
+        "post",
+        re.compile(r"\b(?:driver'?s?[ \t]{1,4}license|dl(?:[ \t]{0,4}#|[ \t]{0,4}no\.?)?)[ \t]{0,4}[:=-]?[ \t]{0,8}([A-Z0-9-]{6,16})\b", re.I),
+        1,
+        lambda m, _f, _s: bool(re.search(r"\d{4,}", m)),
+    ),
+    (
+        "STREET_ADDRESS",
+        False,
+        "post",
+        re.compile(r"\b\d{1,6}[ \t]{1,4}(?:[A-Za-z0-9.]{1,20}[ \t]{1,4}){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Circle|Cir|Trail|Trl)\.?(?:[ \t]{0,4},?[ \t]{0,4}(?:Apt|Suite|Ste|Unit|#)[ \t]{0,4}[A-Za-z0-9-]{1,10})?\b"),
+        None,
+        None,
+    ),
+    (
+        "SOCIAL_HANDLE",
+        False,
+        "post",
+        re.compile(r"\b(?:https?://(?:www\.)?(?:x\.com|twitter\.com|instagram\.com|tiktok\.com|linkedin\.com/in)/[A-Za-z0-9_.-]{2,40}|u/[A-Za-z0-9_-]{3,24})\b"),
+        None,
+        None,
+    ),
+    (
+        "CRYPTO_ADDRESS",
+        False,
+        "post",
+        re.compile(r"\b(?:bc1[ac-hj-np-z02-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[a-fA-F0-9]{40})\b"),
+        None,
+        lambda m, f, s: bool(re.search(r"\b(?:eth|ethereum|wallet|address|crypto|usdc|usdt)\b", f[max(0, s - 48) : s + 48], re.I)) if m.startswith("0x") else True,
     ),
 )
 

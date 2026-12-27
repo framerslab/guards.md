@@ -1,10 +1,10 @@
 # guards-md-py
 
-Zero-dependency Python 3.9+ reference implementation of the `GUARDS.md` 1.0 open file format, monotonic directory policy inheritance, `deny_paths` glob matching, `GUARDRAILS.md` conversion, and bounded-lookahead streaming PII and secret redaction.
+Zero-dependency Python 3.11+ reference implementation of the `GUARDS.md` 1.0 open file format, monotonic directory policy inheritance, `deny_paths` glob matching, `GUARDRAILS.md` conversion, and bounded-lookahead streaming PII and secret redaction across all 35 built-in Tier-0 detectors.
 
 ## Usage
 
-Copy `guards_md.py` into any Python 3.9+ project (LangGraph, CrewAI, FastAPI, PydanticAI, or custom worker services) with zero external packages:
+Install from Git or copy `guards_md.py` into any Python 3.11+ project (LangGraph, CrewAI, FastAPI, PydanticAI, or custom worker services) with zero external packages:
 
 ```python
 from pathlib import Path

@@ -609,6 +609,9 @@ export function policyToScanOptions(policy, overrides = {}) {
     allowlist: overrides.allowlist !== undefined ? overrides.allowlist : (pr.allowlist || []),
     denylist,
     style: overrides.style ?? pr.style ?? 'placeholder',
+    stripAnsi: Boolean(overrides.stripAnsi),
+    blockOnMatch: Boolean(overrides.blockOnMatch),
+    observeOnly: Boolean(overrides.observeOnly),
   };
 }
 

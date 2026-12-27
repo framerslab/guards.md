@@ -1,0 +1,45 @@
+{
+  "name": "guards-md",
+  "version": "1.0.0",
+  "description": "Zero-dependency CLI and policy parser for GUARDS.md 1.0 deterministic AI agent guardrails.",
+  "license": "Apache-2.0",
+  "author": "Framers Lab, Inc. <team@manic.agency> (https://frame.dev)",
+  "homepage": "https://guards.md/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/framerslab/guards.md.git",
+    "directory": "packages/guards-cli"
+  },
+  "bugs": {
+    "url": "https://github.com/framerslab/guards.md/issues"
+  },
+  "type": "module",
+  "main": "./guards-md.mjs",
+  "exports": {
+    ".": "./guards-md.mjs"
+  },
+  "bin": {
+    "guards-md": "./guards-md.mjs"
+  },
+  "files": [
+    "guards-md.mjs",
+    "fixtures.json",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "guards.md",
+    "guards-md",
+    "agents.md",
+    "llms.txt",
+    "ai-agents",
+    "guardrails",
+    "claude-code",
+    "codex",
+    "opencode",
+    "pii-redaction",
+    "secret-scanning"
+  ]
+}

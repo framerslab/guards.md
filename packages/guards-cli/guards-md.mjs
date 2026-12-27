@@ -890,10 +890,15 @@ main();
 function cmdInit(args) {
   let dir = process.cwd();
   let linkAgentsMd = false;
+  let installHooks = false;
   let force = false;
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--dir' && args[i + 1]) { dir = path.resolve(args[i + 1]); i += 1; }
     else if (args[i] === '--link-agents-md') linkAgentsMd = true;
+    else if (args[i] === '--hooks' || args[i] === '--all') {
+      linkAgentsMd = true;
+      installHooks = true;
+    }
     else if (args[i] === '--force') force = true;
   }
 
@@ -921,6 +926,10 @@ function cmdInit(args) {
       fs.writeFileSync(agentsPath, `# AGENTS.md\n\n${AGENTS_MD_LINK_BLOCK}`, 'utf8');
       console.log(`Created ${agentsPath} linked to GUARDS.md`);
     }
+  }
+
+  if (installHooks) {
+    cmdInstallHooks(['--tool', 'all', '--dir', dir]);
   }
 }
 
@@ -1136,7 +1145,9 @@ function assertSubset(actual, expected, label) {
 }
 
 function cmdVerifyConformance(args) {
-  let fixturesPath = path.resolve(__dirname, '../../conformance/guards-md-v1/fixtures.json');
+  const repoFixtures = path.resolve(__dirname, '../../conformance/guards-md-v1/fixtures.json');
+  const bundledFixtures = path.resolve(__dirname, './fixtures.json');
+  let fixturesPath = fs.existsSync(repoFixtures) ? repoFixtures : bundledFixtures;
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--fixtures' && args[i + 1]) { fixturesPath = path.resolve(args[i + 1]); i += 1; }
   }
@@ -1191,8 +1202,15 @@ function cmdVerifyConformance(args) {
   console.log(`CONFORMANCE PASS: ${passed} checks verified against ${fixturesPath}`);
 }
 
-const invokedAsScript =
-  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+let invokedAsScript = false;
+if (process.argv[1]) {
+  try {
+    invokedAsScript =
+      fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    invokedAsScript = path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+}
 
 if (invokedAsScript) {
   const [cmd, ...rest] = process.argv.slice(2);
@@ -1216,7 +1234,7 @@ if (invokedAsScript) {
       console.log(`guards-md (GUARDS.md 1.0 CLI)
 
 Usage:
-  guards-md init [--dir <path>] [--link-agents-md] [--force]
+  guards-md init [--dir <path>] [--link-agents-md] [--hooks] [--force]
   guards-md check [dir] [--json]
   guards-md convert-guardrails <source> [--out <dest>]
   guards-md install-hooks --tool <claude|codex|opencode|all> [--dir <path>]

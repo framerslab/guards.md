@@ -1,6 +1,6 @@
 {
   "name": "guards-md",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Zero-dependency CLI and policy parser for GUARDS.md 1.0 deterministic AI agent guardrails.",
   "license": "Apache-2.0",
   "author": "Framers Lab, Inc. <team@manic.agency> (https://frame.dev)",

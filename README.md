@@ -36,17 +36,14 @@ Initialization is always run by a human maintainer or CI workflow. Autonomous ag
 ### Lane A: Zero-dependency policy, paired `AGENTS.md`, and coding-agent hooks
 
 ```bash
-# 1. Create default GUARDS.md and add the bounded Guardrails block to AGENTS.md (offline)
-node packages/guards-cli/guards-md.mjs init --link-agents-md
+# 1. Write GUARDS.md, link AGENTS.md, and install fail-closed hooks (published on npm: guards-md)
+npx guards-md init --hooks
 
-# 2. Install fail-closed local PreToolUse file-tool hooks for Claude Code, Codex, and OpenCode
-node packages/guards-cli/guards-md.mjs install-hooks --tool all
+# 2. Validate root and nested GUARDS.md policy files (monotonic tightening)
+npx guards-md check . --json
 
-# 3. Validate root and nested GUARDS.md policy files (monotonic tightening)
-node packages/guards-cli/guards-md.mjs check . --json
-
-# 4. Run cross-language conformance vectors
-node packages/guards-cli/guards-md.mjs verify-conformance
+# 3. Run cross-language conformance vectors
+npx guards-md verify-conformance
 ```
 
 ### Lane B: Recommended TypeScript reference runtime (`@framers/agentos`)
@@ -72,9 +69,10 @@ const safeStream = tokenStream.pipeThrough(guards.toTransformStream());
 const memoryGate = await guards.guardMemoryWrite({ userMessage, record, generateDraft });
 ```
 
-### Python 3.9+ standard-library runtime (zero pip dependencies)
+### Python 3.11+ standard-library runtime (zero pip dependencies)
 
 ```bash
+pip install "guards-md @ git+https://github.com/framerslab/guards.md#subdirectory=packages/guards-md-py"
 python3 -m unittest packages/guards-md-py/test_guards_md.py
 ```
 
@@ -101,7 +99,7 @@ for safe_chunk in guard_stream(token_stream, holdback_chars=policy["piiRedaction
 | [`schemas/guards-md-v1.schema.json`](./schemas/guards-md-v1.schema.json) | JSON Schema (Draft 2020-12) for `GUARDS.md` 1.0 frontmatter validation |
 | [`conformance/guards-md-v1/fixtures.json`](./conformance/guards-md-v1/fixtures.json) | Language-neutral JSON test vectors verified across TypeScript, Node CLI, and Python |
 | [`packages/guards-cli/`](./packages/guards-cli/) | Zero-dependency Node 18+ CLI and coding-agent hook installer |
-| [`packages/guards-md-py/`](./packages/guards-md-py/) | Pure Python 3.9+ stdlib reference implementation and unit tests |
+| [`packages/guards-md-py/`](./packages/guards-md-py/) | Pure Python 3.11+ stdlib reference implementation and unit tests |
 | [`packages/guards-action/`](./packages/guards-action/) | Composite GitHub Action for pull-request policy checks |
 
 ---

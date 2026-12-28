@@ -177,13 +177,12 @@ jobs:
           publish_pkg_as "packages/guards-cli" "guards-cli" '{"guards-md":"./guards-md.mjs","guards-cli":"./guards-md.mjs"}' "required" "false"
           publish_pkg_as "packages/create-guards" "create-guards-md" '{"create-guards-md":"./create-guards.mjs"}' "required" "false"
 
-          # Candidate global unscoped aliases (optional so registry moniker similarity rejections never break primary releases)
+          # Global unscoped guardrails-md and bare (no-.md) aliases
           publish_pkg_as "packages/guards-cli" "guardrails-md" '{"guardrails-md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "true"
           publish_pkg_as "packages/create-guards" "create-guardrails-md" '{"create-guardrails-md":"./create-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/guards-cli" "guards.md" '{"guards.md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "true"
-          publish_pkg_as "packages/guards-cli" "guardsmd" '{"guardsmd":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "true"
-          publish_pkg_as "packages/guards-cli" "guardrails.md" '{"guardrails.md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "true"
-          publish_pkg_as "packages/guards-cli" "guardrailsmd" '{"guardrailsmd":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "true"
+          publish_pkg_as "packages/guards-core" "guardrails-core" "" "optional" "false"
+          publish_pkg_as "packages/mcp-guards" "guards-mcp" '{"guards-mcp":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
+          publish_pkg_as "packages/mcp-guards" "guardrails-mcp" '{"guardrails-mcp":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
 
           # Optional @framers/* org-scoped mirrors
           publish_pkg_as "packages/guards-cli" "@framers/guards-md" "" "optional" "false"
@@ -275,7 +274,7 @@ jobs:
             mkdir -p dist-aliases
             cp pyproject.toml pyproject.toml.orig
             trap 'mv pyproject.toml.orig pyproject.toml' EXIT
-            for py_alias in guardsmd guardrails-md guardrailsmd; do
+            for py_alias in guardrails-md guards-cli guards-core guardrails-core guards-sdk mcp-guards; do
               python -c '
           import pathlib, re, sys
           name = sys.argv[1]

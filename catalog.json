@@ -1,14 +1,43 @@
 {
-  "catalog_version": "1.1",
+  "catalog_version": "1.3",
   "guards_spec": "1.0",
   "issuer": "Framers Lab, Inc.",
   "jurisdiction": "Los Angeles, California",
   "maintainer_url": "https://frame.dev",
   "linkedin_url": "https://www.linkedin.com/company/framerslab/",
   "catalog_url": "https://www.guards.md/catalog.json",
-  "updated_at": "2026-12-27",
+  "updated_at": "2026-12-28",
+  "eligibility_policy": {
+    "applies_to": "packages",
+    "open_source_only": true,
+    "accepted_licenses": [
+      "Apache-2.0",
+      "MIT",
+      "BSD-2-Clause",
+      "BSD-3-Clause",
+      "ISC"
+    ],
+    "public_download_links_required": true,
+    "private_signups_or_waitlists_allowed": false,
+    "conformance_vectors_required": 42
+  },
+  "complementary_tools_policy": {
+    "applies_to": "complementary_tools",
+    "open_source_only": true,
+    "accepted_licenses": [
+      "Apache-2.0",
+      "MIT",
+      "BSD-2-Clause",
+      "BSD-3-Clause",
+      "ISC",
+      "LGPL-2.0-or-later"
+    ],
+    "public_download_links_required": true,
+    "private_signups_or_waitlists_allowed": false,
+    "parses_guards_md_natively": false
+  },
   "lifecycle": {
-    "phase_1_setup": "One-time repository setup reviewed by a human maintainer. A developer or coding agent selects approved guardrail packages from this catalog, pins exact versions in package.json or requirements.txt, writes GUARDS.md, links AGENTS.md, and installs native agent permissions and PreToolUse path hooks.",
+    "phase_1_setup": "One-time repository setup reviewed by a human maintainer. npx guards-md init (or npm create guards) runs directly with zero prior installation, inspects existing .gitignore, AGENTS.md, CLAUDE.md, and .mcp.json signals read-only, and writes only GUARDS.md by default (--link-agents-md is an explicit fenced opt-in; --hooks installs integrations for detected coding agents, defaulting to Claude Code, Codex, and OpenCode when no agent config exists yet). Every package in this catalog is open-source with a public repository and direct public download link.",
     "phase_2_runtime": "Programmatic deterministic execution on every turn. Host application code parses GUARDS.md frontmatter once at startup and executes a fixed state machine across input, tool_call, tool_output, stream_output, and memory_write boundaries. The model never decides whether or when guardrails run."
   },
   "streaming_contract": {
@@ -22,34 +51,88 @@
     ],
     "boundary_modes": {
       "sliding_window_chunk": {
-        "boundaries": ["stream_output"],
+        "boundaries": [
+          "stream_output"
+        ],
         "mechanism": "Bounded 256-character lookahead and 96-character left-context sliding window that redacts credentials and structured PII split across arbitrary SSE token chunks without full-response buffering."
       },
       "assembled_frame_gate": {
-        "boundaries": ["input", "tool_call", "tool_output"],
+        "boundaries": [
+          "input",
+          "tool_call",
+          "tool_output"
+        ],
         "mechanism": "Deterministic synchronous gate executed at complete message or assembled JSON tool-argument frame boundaries (content_block_stop / function_call_arguments.done) inside a streaming turn."
       },
       "post_stream_commit_tee": {
-        "boundaries": ["memory_write"],
+        "boundaries": [
+          "memory_write"
+        ],
         "mechanism": "Post-stream commit gate executed at stream flush() before durable memory or vector write-back, adding zero milliseconds to Time-To-First-Token unless synchronous stream_output: block hold is explicitly configured."
       }
     }
   },
   "packages": [
     {
+      "id": "create-guards-initializer",
+      "package_name": "create-guards",
+      "alias_package_name": "create-guards-md",
+      "mirror_package_name": "@framers/create-guards",
+      "version": "1.1.0",
+      "runtime": "Node.js >= 18 repo initializer (npm, pnpm, and bun create; zero dependencies)",
+      "license": "Apache-2.0",
+      "open_source": true,
+      "requires_signup": false,
+      "status": "approved",
+      "provenance": "npm Sigstore SLSA v1",
+      "repository": "https://github.com/framerslab/guards.md",
+      "download_url": "https://registry.npmjs.org/create-guards/-/create-guards-1.1.0.tgz",
+      "directory": "packages/create-guards",
+      "boundaries": [
+        "tool_call"
+      ],
+      "streaming_modes": [
+        "assembled_frame_gate"
+      ],
+      "exports": [
+        "runCreateGuards"
+      ],
+      "install_command": "npm create guards@1.1.0",
+      "setup_command": "npm create guards@1.1.0 -- --hooks",
+      "verification_command": "npx guards-md@1.1.0 doctor --json",
+      "unscoped_aliases": [
+        "create-guards",
+        "create-guards-md",
+        "create-guardrails-md"
+      ]
+    },
+    {
       "id": "guards-md-cli",
       "package_name": "guards-md",
       "alias_package_name": "guards-cli",
       "mirror_package_name": "@framers/guards-md",
       "version": "1.1.0",
-      "runtime": "Node.js >= 18 / Edge Web Streams via guards-md/core (zero dependencies)",
+      "runtime": "Node.js >= 18 CLI, 12-agent hook manager, and Web Streams runtime (zero dependencies)",
       "license": "Apache-2.0",
+      "open_source": true,
+      "requires_signup": false,
       "status": "approved",
       "provenance": "npm Sigstore SLSA v1",
       "repository": "https://github.com/framerslab/guards.md",
+      "download_url": "https://registry.npmjs.org/guards-md/-/guards-md-1.1.0.tgz",
       "directory": "packages/guards-cli",
-      "boundaries": ["input", "tool_call", "tool_output", "stream_output", "memory_write"],
-      "streaming_modes": ["sliding_window_chunk", "assembled_frame_gate", "post_stream_commit_tee"],
+      "boundaries": [
+        "input",
+        "tool_call",
+        "tool_output",
+        "stream_output",
+        "memory_write"
+      ],
+      "streaming_modes": [
+        "sliding_window_chunk",
+        "assembled_frame_gate",
+        "post_stream_commit_tee"
+      ],
       "exports": [
         "parseGuardsPolicy",
         "mergeGuardsPolicies",
@@ -64,40 +147,43 @@
       ],
       "install_command": "npm install --save-exact --ignore-scripts guards-md@1.1.0",
       "setup_command": "npx guards-md@1.1.0 init --hooks",
-      "verification_command": "npx guards-md@1.1.0 verify-conformance"
-    },
-    {
-      "id": "create-guards-initializer",
-      "package_name": "create-guards",
-      "alias_package_name": "create-guards-md",
-      "mirror_package_name": "@framers/create-guards",
-      "version": "1.1.0",
-      "runtime": "Node.js >= 18 (npm/pnpm/bun create initializer, zero dependencies)",
-      "license": "Apache-2.0",
-      "status": "approved",
-      "provenance": "npm Sigstore SLSA v1",
-      "repository": "https://github.com/framerslab/guards.md",
-      "directory": "packages/create-guards",
-      "boundaries": ["tool_call"],
-      "streaming_modes": ["assembled_frame_gate"],
-      "exports": ["runCreateGuards"],
-      "install_command": "npm create guards@1.1.0",
-      "setup_command": "npm create guards@1.1.0 -- --hooks",
-      "verification_command": "npx guards-md@1.1.0 doctor --json"
+      "verification_command": "npx guards-md@1.1.0 verify-conformance",
+      "unscoped_aliases": [
+        "guards-md",
+        "guards.md",
+        "guardsmd",
+        "guards-cli",
+        "guardrails-md",
+        "guardrails.md",
+        "guardrailsmd"
+      ]
     },
     {
       "id": "guards-core-edge",
       "package_name": "guards-core",
       "mirror_package_name": "@framers/guards",
       "version": "1.1.0",
-      "runtime": "Cloudflare Workers / Vercel Edge / Deno / Bun / Browser / Node.js >= 18 (zero node:* imports in root)",
+      "runtime": "Cloudflare Workers, Vercel Edge, Deno, Bun, Browser, and Node.js >= 18 (zero node:* imports)",
       "license": "Apache-2.0",
+      "open_source": true,
+      "requires_signup": false,
       "status": "approved",
       "provenance": "npm Sigstore SLSA v1",
       "repository": "https://github.com/framerslab/guards.md",
+      "download_url": "https://registry.npmjs.org/guards-core/-/guards-core-1.1.0.tgz",
       "directory": "packages/guards-core",
-      "boundaries": ["input", "tool_call", "tool_output", "stream_output", "memory_write"],
-      "streaming_modes": ["sliding_window_chunk", "assembled_frame_gate", "post_stream_commit_tee"],
+      "boundaries": [
+        "input",
+        "tool_call",
+        "tool_output",
+        "stream_output",
+        "memory_write"
+      ],
+      "streaming_modes": [
+        "sliding_window_chunk",
+        "assembled_frame_gate",
+        "post_stream_commit_tee"
+      ],
       "exports": [
         "parseGuardsPolicy",
         "createGuardPipeline",
@@ -115,14 +201,27 @@
       "package_name": "guards-sdk",
       "mirror_package_name": "@framers/guardrails",
       "version": "1.1.0",
-      "runtime": "Edge / Browser / Node.js >= 18 (five-boundary pipeline & multi-provider SSE fetch wrapper)",
+      "runtime": "Edge, Browser, and Node.js >= 18 five-boundary pipeline and multi-provider SSE fetch wrapper",
       "license": "Apache-2.0",
+      "open_source": true,
+      "requires_signup": false,
       "status": "approved",
       "provenance": "npm Sigstore SLSA v1",
       "repository": "https://github.com/framerslab/guards.md",
+      "download_url": "https://registry.npmjs.org/guards-sdk/-/guards-sdk-1.1.0.tgz",
       "directory": "packages/guards-sdk",
-      "boundaries": ["input", "tool_call", "tool_output", "stream_output", "memory_write"],
-      "streaming_modes": ["sliding_window_chunk", "assembled_frame_gate", "post_stream_commit_tee"],
+      "boundaries": [
+        "input",
+        "tool_call",
+        "tool_output",
+        "stream_output",
+        "memory_write"
+      ],
+      "streaming_modes": [
+        "sliding_window_chunk",
+        "assembled_frame_gate",
+        "post_stream_commit_tee"
+      ],
       "exports": [
         "createGuardPipeline",
         "createGuardedFetch",
@@ -135,19 +234,30 @@
       "verification_command": "npx guards-md@1.1.0 verify-conformance"
     },
     {
-      "id": "mcp-guards-firewall",
+      "id": "mcp-guards-proxy",
       "package_name": "mcp-guards",
       "mirror_package_name": "@framers/mcp-guards",
       "version": "1.1.0",
-      "runtime": "Node.js >= 18 stdio JSON-RPC 2.0 MCP firewall proxy and server (zero dependencies)",
+      "runtime": "Node.js >= 18 stdio JSON-RPC 2.0 MCP policy proxy and server (zero dependencies)",
       "license": "Apache-2.0",
+      "open_source": true,
+      "requires_signup": false,
       "status": "approved",
       "provenance": "npm Sigstore SLSA v1",
       "repository": "https://github.com/framerslab/guards.md",
+      "download_url": "https://registry.npmjs.org/mcp-guards/-/mcp-guards-1.1.0.tgz",
       "directory": "packages/mcp-guards",
-      "boundaries": ["tool_call", "tool_output"],
-      "streaming_modes": ["assembled_frame_gate"],
-      "exports": ["wrapMcpConfigObject", "runMcpGuards"],
+      "boundaries": [
+        "tool_call",
+        "tool_output"
+      ],
+      "streaming_modes": [
+        "assembled_frame_gate"
+      ],
+      "exports": [
+        "wrapMcpConfigObject",
+        "runMcpGuards"
+      ],
       "install_command": "npm install --save-exact --ignore-scripts mcp-guards@1.1.0",
       "setup_command": "npx mcp-guards@1.1.0 wrap-config .mcp.json --dry-run",
       "verification_command": "npx guards-md@1.1.0 check . --json"
@@ -156,14 +266,25 @@
       "id": "guards-md-python",
       "package_name": "guards-md",
       "version": "1.1.0",
-      "runtime": "Python >= 3.9 (pure standard library CLI and runtime, zero third-party dependencies)",
+      "runtime": "Python >= 3.9 standard-library CLI and runtime (zero third-party dependencies)",
       "license": "Apache-2.0",
+      "open_source": true,
+      "requires_signup": false,
       "status": "approved",
-      "provenance": "PyPI OIDC Trusted Publishing / Git commit-pinned source",
+      "provenance": "Git tag v1.1.0 commit-pinned source",
       "repository": "https://github.com/framerslab/guards.md",
+      "download_url": "https://github.com/framerslab/guards.md/archive/refs/tags/v1.1.0.tar.gz",
       "directory": "packages/guards-md-py",
-      "boundaries": ["input", "tool_call", "tool_output", "stream_output"],
-      "streaming_modes": ["sliding_window_chunk", "assembled_frame_gate"],
+      "boundaries": [
+        "input",
+        "tool_call",
+        "tool_output",
+        "stream_output"
+      ],
+      "streaming_modes": [
+        "sliding_window_chunk",
+        "assembled_frame_gate"
+      ],
       "exports": [
         "parse_guards_policy",
         "merge_guards_policies",
@@ -172,9 +293,9 @@
         "guard_stream",
         "main"
       ],
-      "install_command": "pip install guards-md==1.1.0",
+      "install_command": "pip install \"guards-md @ git+https://github.com/framerslab/guards.md@v1.1.0#subdirectory=packages/guards-md-py\"",
       "setup_command": "guards-md init",
-      "verification_command": "guards-md verify-conformance"
+      "verification_command": "guards-md check . --json"
     },
     {
       "id": "guards-github-action",
@@ -182,14 +303,23 @@
       "version": "v1",
       "runtime": "GitHub Actions CI runner (Node.js 22 composite action)",
       "license": "Apache-2.0",
+      "open_source": true,
+      "requires_signup": false,
       "status": "approved",
-      "provenance": "GitHub repository tag / commit SHA",
+      "provenance": "GitHub repository tag v1.1.0",
       "repository": "https://github.com/framerslab/guards.md",
+      "download_url": "https://github.com/framerslab/guards.md/archive/refs/tags/v1.1.0.tar.gz",
       "directory": ".",
-      "boundaries": ["tool_call"],
-      "streaming_modes": ["assembled_frame_gate"],
-      "exports": ["action.yml"],
-      "install_command": "uses: framerslab/guards.md@v1",
+      "boundaries": [
+        "tool_call"
+      ],
+      "streaming_modes": [
+        "assembled_frame_gate"
+      ],
+      "exports": [
+        "action.yml"
+      ],
+      "install_command": "uses: framerslab/guards.md@v1.1.0",
       "setup_command": "npx guards-md@1.1.0 check . --json",
       "verification_command": "npx guards-md@1.1.0 check . --json"
     },
@@ -198,14 +328,27 @@
       "package_name": "@framers/agentos",
       "subpath_export": "@framers/agentos/safety/guardrails",
       "version": "0.24.17",
-      "runtime": "TypeScript / Node.js >= 18 / Edge (optional AgentOS cognitive-memory and PremiseGuard bindings)",
+      "runtime": "TypeScript, Node.js >= 18, and Edge (optional AgentOS cognitive-memory and PremiseGuard bindings)",
       "license": "Apache-2.0",
+      "open_source": true,
+      "requires_signup": false,
       "status": "approved",
       "provenance": "npm Sigstore SLSA v1",
       "repository": "https://github.com/framerslab/agentos",
+      "download_url": "https://registry.npmjs.org/@framers/agentos/-/agentos-0.24.17.tgz",
       "directory": "src/safety/guardrails",
-      "boundaries": ["input", "tool_call", "tool_output", "stream_output", "memory_write"],
-      "streaming_modes": ["sliding_window_chunk", "assembled_frame_gate", "post_stream_commit_tee"],
+      "boundaries": [
+        "input",
+        "tool_call",
+        "tool_output",
+        "stream_output",
+        "memory_write"
+      ],
+      "streaming_modes": [
+        "sliding_window_chunk",
+        "assembled_frame_gate",
+        "post_stream_commit_tee"
+      ],
       "exports": [
         "parseGuardsPolicy",
         "createGuardPipeline",
@@ -224,14 +367,25 @@
       "id": "agentos-ext-pii-redaction",
       "package_name": "@framers/agentos-ext-pii-redaction",
       "version": "0.3.0",
-      "runtime": "TypeScript / Node.js >= 18 (optional 4-tier regex + NLP + GLiNER + LLM verifier & session vault)",
+      "runtime": "TypeScript and Node.js >= 18 (optional 4-tier regex, NLP, GLiNER, and session de-tokenization vault)",
       "license": "Apache-2.0",
+      "open_source": true,
+      "requires_signup": false,
       "status": "approved",
       "provenance": "npm registry",
       "repository": "https://github.com/framerslab/agentos-extensions",
+      "download_url": "https://registry.npmjs.org/@framers/agentos-ext-pii-redaction/-/agentos-ext-pii-redaction-0.3.0.tgz",
       "directory": "registry/curated/safety/pii-redaction",
-      "boundaries": ["input", "tool_call", "tool_output", "stream_output"],
-      "streaming_modes": ["sliding_window_chunk", "assembled_frame_gate"],
+      "boundaries": [
+        "input",
+        "tool_call",
+        "tool_output",
+        "stream_output"
+      ],
+      "streaming_modes": [
+        "sliding_window_chunk",
+        "assembled_frame_gate"
+      ],
       "exports": [
         "createPiiRedactionGuardrail",
         "SessionDetokenizationVault"
@@ -239,6 +393,79 @@
       "install_command": "npm install --save-exact --ignore-scripts @framers/agentos-ext-pii-redaction@0.3.0",
       "setup_command": "npx guards-md@1.1.0 check . --json",
       "verification_command": "npx guards-md@1.1.0 check . --json"
+    }
+  ],
+  "complementary_tools": [
+    {
+      "id": "presidio-local-ner",
+      "name": "Presidio",
+      "version": "2.2.366",
+      "repository": "https://github.com/data-privacy-stack/presidio",
+      "license": "MIT",
+      "open_source": true,
+      "requires_signup": false,
+      "parses_guards_md_natively": false,
+      "adjacent_layer": "Local NLP and named-entity recognition for person names and entities in free-text prose",
+      "addresses_documented_limit": "free_text_pii_ner",
+      "download_url": "https://github.com/data-privacy-stack/presidio/archive/refs/tags/2.2.366.tar.gz",
+      "pairing_command": "pip install presidio-analyzer==2.2.366 presidio-anonymizer==2.2.366"
+    },
+    {
+      "id": "gitleaks-git-history",
+      "name": "Gitleaks",
+      "version": "8.30.1",
+      "repository": "https://github.com/gitleaks/gitleaks",
+      "license": "MIT",
+      "open_source": true,
+      "requires_signup": false,
+      "parses_guards_md_natively": false,
+      "adjacent_layer": "Git commit history and pre-commit secret scanning at rest alongside runtime stream hooks",
+      "addresses_documented_limit": "git_history_at_rest",
+      "download_url": "https://github.com/gitleaks/gitleaks/archive/refs/tags/v8.30.1.tar.gz",
+      "pairing_command": "gitleaks git --redact ."
+    },
+    {
+      "id": "promptfoo-ci-eval",
+      "name": "Promptfoo",
+      "version": "0.128.0",
+      "repository": "https://github.com/promptfoo/promptfoo",
+      "license": "MIT",
+      "open_source": true,
+      "requires_signup": false,
+      "parses_guards_md_natively": false,
+      "adjacent_layer": "Offline CI regression and adversarial red-team evaluations against guarded endpoints",
+      "addresses_documented_limit": "ci_adversarial_regression_testing",
+      "download_url": "https://registry.npmjs.org/promptfoo/-/promptfoo-0.128.0.tgz",
+      "pairing_command": "npx promptfoo@0.128.0 eval --no-share"
+    },
+    {
+      "id": "nemo-guardrails-colang",
+      "name": "NeMo Guardrails",
+      "version": "0.25.0",
+      "repository": "https://github.com/NVIDIA-NeMo/Guardrails",
+      "license": "Apache-2.0",
+      "open_source": true,
+      "requires_signup": false,
+      "parses_guards_md_natively": false,
+      "adjacent_layer": "Colang conversational topic and dialog rails paired with Python guards-md stream redaction",
+      "addresses_documented_limit": "conversational_dialog_rails",
+      "download_url": "https://github.com/NVIDIA-NeMo/Guardrails/archive/refs/tags/v0.25.0.tar.gz",
+      "pairing_command": "pip install nemoguardrails==0.25.0"
+    },
+    {
+      "id": "bubblewrap-linux-sandbox",
+      "name": "Bubblewrap",
+      "version": "0.13.1",
+      "repository": "https://github.com/containers/bubblewrap",
+      "license": "LGPL-2.0-or-later",
+      "integration_mode": "out-of-process-cli",
+      "open_source": true,
+      "requires_signup": false,
+      "parses_guards_md_natively": false,
+      "adjacent_layer": "Linux unprivileged mount-namespace sandbox masking $HOME and an existing $PWD/.env file from child processes",
+      "addresses_documented_limit": "unrestricted_shell_execution",
+      "download_url": "https://github.com/containers/bubblewrap/releases/download/v0.13.1/bubblewrap-0.13.1.tar.xz",
+      "pairing_command": "bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs \"$HOME\" --bind \"$PWD\" \"$PWD\" --ro-bind /dev/null \"$PWD/.env\" -- node agent.js"
     }
   ]
 }

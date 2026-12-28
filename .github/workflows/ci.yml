@@ -1038,13 +1038,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify live published guards-md and @framers/guards-md packages via npx
+      - name: Verify live published guards-md, global aliases, and @framers/guards-md packages via npx
         run: |
           NPX_TMP="$(mktemp -d)"
-          npx --yes guards-md@1.0.1 verify-conformance
-          npx --yes @framers/guards-md@1.0.1 verify-conformance
-          npx --yes guards-md@1.0.1 init --dir "$NPX_TMP/consumer" --hooks
-          npx --yes guards-md@1.0.1 check "$NPX_TMP/consumer" --json
+          npx --yes guards-md@1.1.0 verify-conformance
+          npx --yes @framers/guards-md@1.1.0 verify-conformance
+          if npm view guards.md@1.1.0 version >/dev/null 2>&1; then
+            npx --yes guards.md@1.1.0 verify-conformance
+          fi
+          npx --yes guards-md@1.1.0 init --dir "$NPX_TMP/consumer" --hooks
+          npx --yes guards-md@1.1.0 check "$NPX_TMP/consumer" --json
           (
             cd "$NPX_TMP/consumer"
             set +e

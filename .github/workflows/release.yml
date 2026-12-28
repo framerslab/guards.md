@@ -4,12 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       publish_npm:
-        description: "Publish unscoped GUARDS.md npm distribution packages and optional @framers mirrors"
+        description: "Publish unscoped GUARDS.md npm distribution packages, global aliases, and optional @framers mirrors"
         required: false
         default: true
         type: boolean
       publish_pypi:
-        description: "Publish guards-md to PyPI via OIDC Trusted Publishing"
+        description: "Publish guards-md to PyPI via OIDC Trusted Publishing or PYPI_API_TOKEN"
+        required: false
+        default: false
+        type: boolean
+      publish_pypi_aliases:
+        description: "Also build and publish PyPI alias distributions (guardsmd, guardrails-md, guardrailsmd)"
         required: false
         default: false
         type: boolean
@@ -22,7 +27,7 @@ permissions:
 
 jobs:
   publish-npm:
-    name: Publish npm distribution suite (unscoped primary + @framers mirrors)
+    name: Publish npm distribution suite (unscoped primary + global aliases + @framers mirrors)
     if: ${{ github.event_name == 'release' || inputs.publish_npm == true }}
     runs-on: ubuntu-latest
     steps:
@@ -68,7 +73,7 @@ jobs:
           for pkg_dir in packages/guards-cli packages/create-guards packages/guards-core packages/guards-sdk packages/mcp-guards; do
             (cd "$pkg_dir" && npm pack --dry-run)
           done
-      - name: Fault-isolated publish of unscoped primary packages and @framers mirrors with SLSA provenance
+      - name: Fault-isolated publish of unscoped primary packages, global aliases, and @framers mirrors with SLSA provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -101,6 +106,7 @@ jobs:
                 echo "Publishing ${pkg_name}@${VER} from ${dir}..."
                 npm publish --provenance --access public
                 printf "%s\t%s\tpublished\n" "$pkg_name" "$VER" >> "$RESULTS_FILE"
+                sleep 3
               fi
             )
             local rc=$?
@@ -114,7 +120,7 @@ jobs:
             fi
           }
 
-          # Unscoped primary packages (all 7 required for complete release)
+          # Unscoped primary packages
           publish_pkg_as "packages/guards-cli" "guards-md" "" "required"
           publish_pkg_as "packages/create-guards" "create-guards" '{"create-guards":"./create-guards.mjs"}' "required"
           publish_pkg_as "packages/guards-core" "guards-core" "" "required"
@@ -122,6 +128,14 @@ jobs:
           publish_pkg_as "packages/mcp-guards" "mcp-guards" '{"mcp-guards":"./mcp-guards.mjs"}' "required"
           publish_pkg_as "packages/guards-cli" "guards-cli" '{"guards-md":"./guards-md.mjs","guards-cli":"./guards-md.mjs"}' "required"
           publish_pkg_as "packages/create-guards" "create-guards-md" '{"create-guards-md":"./create-guards.mjs"}' "required"
+
+          # Global unscoped dot, compact, and guardrails-md alias packages
+          publish_pkg_as "packages/guards-cli" "guards.md" '{"guards.md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "required"
+          publish_pkg_as "packages/guards-cli" "guardsmd" '{"guardsmd":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "required"
+          publish_pkg_as "packages/guards-cli" "guardrails-md" '{"guardrails-md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional"
+          publish_pkg_as "packages/guards-cli" "guardrails.md" '{"guardrails.md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional"
+          publish_pkg_as "packages/guards-cli" "guardrailsmd" '{"guardrailsmd":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional"
+          publish_pkg_as "packages/create-guards" "create-guardrails-md" '{"create-guardrails-md":"./create-guards.mjs"}' "optional"
 
           # Optional @framers/* org-scoped mirrors
           publish_pkg_as "packages/guards-cli" "@framers/guards-md" "" "optional"
@@ -143,9 +157,20 @@ jobs:
             echo "ERROR: $REQUIRED_FAILURES required primary package(s) failed to publish."
             exit 1
           fi
+      - name: Post-publish npx consumer verification for global aliases
+        run: |
+          sleep 5
+          for alias_pkg in "guards.md" "guardsmd" "guardrails-md" "guardrails.md" "guardrailsmd"; do
+            if npm view "${alias_pkg}@1.1.0" version >/dev/null 2>&1; then
+              echo "Verifying npx ${alias_pkg}@1.1.0 verify-conformance..."
+              npx --yes "${alias_pkg}@1.1.0" verify-conformance
+            else
+              echo "Skipping npx smoke for ${alias_pkg}@1.1.0 (not present on registry)."
+            fi
+          done
 
   publish-pypi:
-    name: Publish PyPI (guards-md)
+    name: Publish PyPI (guards-md + optional aliases)
     if: ${{ inputs.publish_pypi == true }}
     runs-on: ubuntu-latest
     environment: pypi
@@ -157,13 +182,48 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Build and verify pure-Python distribution
+      - name: Build and verify pure-Python distribution(s)
         working-directory: packages/guards-md-py
+        env:
+          BUILD_ALIASES: ${{ inputs.publish_pypi_aliases == true && 'true' || 'false' }}
         run: |
           python -m pip install --upgrade build
           python -m unittest discover -s . -p "test_*.py" -v
+          rm -rf dist
           python -m build
-      - name: Publish distribution to PyPI
+          if [ "$BUILD_ALIASES" = "true" ]; then
+            cp pyproject.toml pyproject.toml.orig
+            trap 'mv pyproject.toml.orig pyproject.toml' EXIT
+            for py_alias in guardsmd guardrails-md guardrailsmd; do
+              python -c '
+          import pathlib, re, sys
+          name = sys.argv[1]
+          src = pathlib.Path("pyproject.toml.orig").read_text()
+          out = re.sub(r"^name\s*=\s*\"guards-md\"", f"name = \"{name}\"", src, flags=re.M)
+          pathlib.Path("pyproject.toml").write_text(out)
+          ' "$py_alias"
+              python -m build
+            done
+          fi
+          ls -la dist/
+      - name: Detect PyPI token availability
+        id: pypi_auth
+        env:
+          PYPI_TOK: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          if [ -n "$PYPI_TOK" ]; then
+            echo "use_token=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "use_token=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish distribution to PyPI via OIDC Trusted Publishing
+        if: ${{ steps.pypi_auth.outputs.use_token != 'true' }}
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
+          packages-dir: packages/guards-md-py/dist/
+      - name: Publish distribution to PyPI via PYPI_API_TOKEN
+        if: ${{ steps.pypi_auth.outputs.use_token == 'true' }}
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
           packages-dir: packages/guards-md-py/dist/

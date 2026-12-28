@@ -28,7 +28,7 @@
       "packageArguments": [
         {
           "type": "positional",
-          "value": "server"
+          "value": "mcp-server"
         }
       ]
     }

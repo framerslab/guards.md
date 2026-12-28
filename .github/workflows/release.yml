@@ -316,6 +316,7 @@ jobs:
           skip-existing: true
       - name: Fault-isolated publish of optional PyPI alias distributions via PYPI_API_TOKEN
         if: ${{ inputs.publish_pypi_aliases == true && steps.pypi_auth.outputs.use_token == 'true' }}
+        continue-on-error: true
         working-directory: packages/guards-md-py
         env:
           TWINE_USERNAME: __token__

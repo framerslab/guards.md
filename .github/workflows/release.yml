@@ -278,6 +278,7 @@ jobs:
             cp pyproject.toml pyproject.toml.orig
             trap 'mv pyproject.toml.orig pyproject.toml' EXIT
             for py_alias in guardrails-md guards-cli guards-core guardrails-core guards-sdk mcp-guards; do
+              mkdir -p "dist-aliases/${py_alias}"
               python -c '
           import pathlib, re, sys
           name = sys.argv[1]
@@ -285,9 +286,9 @@ jobs:
           out = re.sub(r"^name\s*=\s*\"guards-md\"", f"name = \"{name}\"", src, flags=re.M)
           pathlib.Path("pyproject.toml").write_text(out)
           ' "$py_alias"
-              python -m build --outdir dist-aliases
+              python -m build --outdir "dist-aliases/${py_alias}"
             done
-            ls -la dist-aliases/
+            ls -la dist-aliases/*
           fi
           ls -la dist/
       - name: Detect PyPI token availability
@@ -313,11 +314,16 @@ jobs:
           password: ${{ secrets.PYPI_API_TOKEN }}
           packages-dir: packages/guards-md-py/dist/
           skip-existing: true
-      - name: Publish optional PyPI alias distributions via PYPI_API_TOKEN
+      - name: Fault-isolated publish of optional PyPI alias distributions via PYPI_API_TOKEN
         if: ${{ inputs.publish_pypi_aliases == true && steps.pypi_auth.outputs.use_token == 'true' }}
         continue-on-error: true
-        uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          password: ${{ secrets.PYPI_API_TOKEN }}
-          packages-dir: packages/guards-md-py/dist-aliases/
-          skip-existing: true
+        working-directory: packages/guards-md-py
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          python -m pip install --upgrade twine
+          for py_alias in guardrails-md guards-cli guards-core guardrails-core guards-sdk mcp-guards; do
+            echo "Uploading PyPI alias ${py_alias} (wheel + sdist)..."
+            python -m twine upload --skip-existing "dist-aliases/${py_alias}/*" || echo "Notice: ${py_alias} skipped or rate-limited on this window."
+          done

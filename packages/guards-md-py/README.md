@@ -5,7 +5,9 @@ Zero-dependency Python 3.9+ standard-library CLI and reference runtime for the `
 ## Installation and CLI Usage
 
 ```bash
-pip install "guards-md @ git+https://github.com/framerslab/guards.md@main#subdirectory=packages/guards-md-py"
+pip install guards-md
+
+# Global PyPI aliases: guardrails-md, guards-cli, guards-core, guardrails-core
 
 # Initialize GUARDS.md
 guards-md init

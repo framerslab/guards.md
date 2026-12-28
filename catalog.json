@@ -1,5 +1,5 @@
 {
-  "catalog_version": "1.3",
+  "catalog_version": "1.4",
   "guards_spec": "1.0",
   "issuer": "Framers Lab, Inc.",
   "jurisdiction": "Los Angeles, California",
@@ -37,7 +37,7 @@
     "parses_guards_md_natively": false
   },
   "lifecycle": {
-    "phase_1_setup": "One-time repository setup reviewed by a human maintainer. npx guards-md init (or npm create guards) runs directly with zero prior installation, inspects existing .gitignore, AGENTS.md, CLAUDE.md, and .mcp.json signals read-only, and writes only GUARDS.md by default (--link-agents-md is an explicit fenced opt-in; --hooks installs integrations for Claude Code, Codex, and OpenCode plus any additional detected coding agents in the repository). Every package in this catalog is open-source with a public repository and direct public download link.",
+    "phase_1_setup": "One-time repository setup reviewed by a human maintainer. npm create guards (or npx guards-md init) runs directly with zero prior installation, inspects existing .gitignore, AGENTS.md, CLAUDE.md, and .mcp.json signals read-only, and writes only GUARDS.md by default (--link-agents-md is an explicit fenced opt-in; --hooks installs integrations for Claude Code, Codex, and OpenCode plus any additional detected coding agents in the repository). Every package in this catalog is open-source with a public repository and direct public download link.",
     "phase_2_runtime": "Programmatic deterministic execution on every turn. Host application code parses GUARDS.md frontmatter once at startup and executes a fixed state machine across input, tool_call, tool_output, stream_output, and memory_write boundaries. The model never decides whether or when guardrails run."
   },
   "streaming_contract": {
@@ -102,7 +102,11 @@
       "verification_command": "npx guards-md@1.1.0 doctor --json",
       "unscoped_aliases": [
         "create-guards",
-        "create-guards-md"
+        "create-guard",
+        "create-guards-md",
+        "create-guardrails-md",
+        "create-ai-guardrails",
+        "create-agent-guardrails"
       ]
     },
     {
@@ -149,6 +153,7 @@
       "verification_command": "npx guards-md@1.1.0 verify-conformance",
       "unscoped_aliases": [
         "guards-md",
+        "guardrails-md",
         "guards-cli"
       ]
     },
@@ -188,7 +193,11 @@
       ],
       "install_command": "npm install --save-exact --ignore-scripts guards-core@1.1.0",
       "setup_command": "npx guards-md@1.1.0 check . --json",
-      "verification_command": "npx guards-md@1.1.0 verify-conformance"
+      "verification_command": "npx guards-md@1.1.0 verify-conformance",
+      "unscoped_aliases": [
+        "guards-core",
+        "guardrails-core"
+      ]
     },
     {
       "id": "guards-sdk-pipeline",
@@ -225,7 +234,10 @@
       ],
       "install_command": "npm install --save-exact --ignore-scripts guards-sdk@1.1.0",
       "setup_command": "npx guards-md@1.1.0 check . --json",
-      "verification_command": "npx guards-md@1.1.0 verify-conformance"
+      "verification_command": "npx guards-md@1.1.0 verify-conformance",
+      "unscoped_aliases": [
+        "guards-sdk"
+      ]
     },
     {
       "id": "mcp-guards-proxy",
@@ -254,7 +266,12 @@
       ],
       "install_command": "npm install --save-exact --ignore-scripts mcp-guards@1.1.0",
       "setup_command": "npx mcp-guards@1.1.0 wrap-config .mcp.json --dry-run",
-      "verification_command": "npx guards-md@1.1.0 check . --json"
+      "verification_command": "npx guards-md@1.1.0 check . --json",
+      "unscoped_aliases": [
+        "mcp-guards",
+        "guards-mcp",
+        "guardrails-mcp"
+      ]
     },
     {
       "id": "guards-md-python",
@@ -265,9 +282,11 @@
       "open_source": true,
       "requires_signup": false,
       "status": "approved",
-      "provenance": "Git commit-pinned source (4da639b18a28296408e661f1784d58817114c6e8, v1.1.0)",
+      "provenance": "PyPI OIDC Trusted Publisher (PEP 740, v1.1.0)",
       "repository": "https://github.com/framerslab/guards.md",
-      "download_url": "https://github.com/framerslab/guards.md/archive/4da639b18a28296408e661f1784d58817114c6e8.tar.gz",
+      "registry_url": "https://pypi.org/project/guards-md/1.1.0/",
+      "download_url": "https://files.pythonhosted.org/packages/3c/53/b058c5e9d2192d83ffff8990ee43e23daf273dc7603a752669a6545b3b80/guards_md-1.1.0.tar.gz",
+      "wheel_url": "https://files.pythonhosted.org/packages/cb/db/0bbd73aacb782de047a5d2cce379e7e5da0fbeb8f572e5b34a66a8779456/guards_md-1.1.0-py3-none-any.whl",
       "directory": "packages/guards-md-py",
       "boundaries": [
         "input",
@@ -287,9 +306,16 @@
         "guard_stream",
         "main"
       ],
-      "install_command": "pip install \"guards-md @ git+https://github.com/framerslab/guards.md@4da639b18a28296408e661f1784d58817114c6e8#subdirectory=packages/guards-md-py\"",
+      "install_command": "pip install guards-md==1.1.0",
       "setup_command": "guards-md init",
-      "verification_command": "guards-md check . --json"
+      "verification_command": "guards-md check . --json",
+      "pypi_aliases": [
+        "guards-md",
+        "guardrails-md",
+        "guards-cli",
+        "guards-core",
+        "guardrails-core"
+      ]
     },
     {
       "id": "guards-github-action",
@@ -456,10 +482,10 @@
       "open_source": true,
       "requires_signup": false,
       "parses_guards_md_natively": false,
-      "adjacent_layer": "Linux unprivileged mount-namespace sandbox mounting only explicit system libraries and ./src into /workspace so $HOME and unmounted workspace secret files (.env*, *.pem, *.key) remain absent from the child filesystem",
+      "adjacent_layer": "Linux unprivileged mount-namespace sandbox mounting system libraries, node_modules, GUARDS.md, and code into /workspace while keeping $HOME and unmounted secret files (.env*, *.pem, *.key) out of the child filesystem",
       "addresses_documented_limit": "unrestricted_shell_execution",
       "download_url": "https://github.com/containers/bubblewrap/releases/download/v0.13.1/bubblewrap-0.13.1.tar.xz",
-      "pairing_command": "bwrap --unshare-all --share-net --ro-bind /usr /usr --ro-bind-try /bin /bin --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64 --ro-bind-try /etc /etc --dev /dev --proc /proc --tmpfs /tmp --bind ./src /workspace/src --ro-bind ./package.json /workspace/package.json --chdir /workspace -- node src/agent.js"
+      "pairing_command": "root=$(pwd -P) && for p in node_modules package.json GUARDS.md src; do [ ! -e \"$p\" ] || case \"$(realpath -- \"$p\")/\" in \"$root/\"*) ;; *) exit 1 ;; esac; done && bwrap --unshare-all --share-net --ro-bind /usr /usr --ro-bind-try /bin /bin --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64 --ro-bind-try /etc /etc --dev /dev --proc /proc --tmpfs /tmp --ro-bind-try ./node_modules /workspace/node_modules --ro-bind-try ./package.json /workspace/package.json --ro-bind-try ./GUARDS.md /workspace/GUARDS.md --bind ./src /workspace/src --chdir /workspace -- node src/agent.js"
     }
   ]
 }

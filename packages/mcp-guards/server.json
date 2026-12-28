@@ -1,0 +1,36 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "name": "io.github.framerslab/mcp-guards",
+  "title": "GUARDS.md MCP Firewall Proxy",
+  "description": "Zero-dependency stdio MCP JSON-RPC 2.0 firewall proxy and GUARDS.md 1.0 guardrail server.",
+  "version": "1.1.0",
+  "websiteUrl": "https://www.guards.md/",
+  "icons": [
+    {
+      "src": "https://www.guards.md/icon-192.png",
+      "mimeType": "image/png",
+      "sizes": ["192x192"]
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/framerslab/guards.md",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "mcp-guards",
+      "version": "1.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "server"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "name": "guards-md",
+  "displayName": "GUARDS.md Guardrails & MCP Firewall",
+  "version": "1.1.0",
+  "description": "Validate GUARDS.md 1.0 policies, install PreToolUse path hooks, wrap stdio MCP servers, and redact split secrets across streams.",
+  "author": {
+    "name": "Framers Lab, Inc.",
+    "email": "team@manic.agency",
+    "url": "https://frame.dev"
+  },
+  "homepage": "https://www.guards.md/",
+  "repository": "https://github.com/framerslab/guards.md",
+  "license": "Apache-2.0",
+  "keywords": [
+    "guards.md",
+    "guardrails",
+    "mcp",
+    "mcp-firewall",
+    "pii-redaction",
+    "secret-scanning",
+    "agents.md"
+  ],
+  "skills": [
+    "./skills/guards-md",
+    "./skills/streaming-pii-redaction"
+  ],
+  "mcpServers": {
+    "guards-md": {
+      "command": "npx",
+      "args": ["-y", "guards-md@1.1.0", "mcp-server"]
+    }
+  }
+}

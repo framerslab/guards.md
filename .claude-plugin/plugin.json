@@ -1,0 +1,23 @@
+{
+  "name": "guards-md",
+  "version": "1.1.0",
+  "description": "Set up, validate, sync, and enforce GUARDS.md 1.0 repository guardrails, 12-agent path hooks, and stdio MCP server firewalls.",
+  "author": {
+    "name": "Framers Lab, Inc.",
+    "email": "team@manic.agency",
+    "url": "https://frame.dev"
+  },
+  "homepage": "https://www.guards.md/",
+  "repository": "https://github.com/framerslab/guards.md",
+  "license": "Apache-2.0",
+  "skills": [
+    "./skills/guards-md",
+    "./skills/streaming-pii-redaction"
+  ],
+  "mcpServers": {
+    "guards-md": {
+      "command": "npx",
+      "args": ["-y", "guards-md@1.1.0", "mcp-server"]
+    }
+  }
+}

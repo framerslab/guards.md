@@ -14,7 +14,7 @@ on:
         default: false
         type: boolean
       publish_pypi_aliases:
-        description: "Also build and publish PyPI alias distributions (guardsmd, guardrails-md, guardrailsmd)"
+        description: "Also build and publish PyPI alias distributions (guardrails-md, guards-cli, guards-core, guardrails-core, guards-sdk, mcp-guards)"
         required: false
         default: false
         type: boolean
@@ -177,9 +177,12 @@ jobs:
           publish_pkg_as "packages/guards-cli" "guards-cli" '{"guards-md":"./guards-md.mjs","guards-cli":"./guards-md.mjs"}' "required" "false"
           publish_pkg_as "packages/create-guards" "create-guards-md" '{"create-guards-md":"./create-guards.mjs"}' "required" "false"
 
-          # Global unscoped guardrails-md and bare (no-.md) aliases
+          # Global unscoped guardrails-md, create-*, and bare (no-.md) aliases
           publish_pkg_as "packages/guards-cli" "guardrails-md" '{"guardrails-md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "true"
           publish_pkg_as "packages/create-guards" "create-guardrails-md" '{"create-guardrails-md":"./create-guards.mjs"}' "optional" "false"
+          publish_pkg_as "packages/create-guards" "create-guard" '{"create-guard":"./create-guards.mjs"}' "optional" "false"
+          publish_pkg_as "packages/create-guards" "create-ai-guardrails" '{"create-ai-guardrails":"./create-guards.mjs"}' "optional" "false"
+          publish_pkg_as "packages/create-guards" "create-agent-guardrails" '{"create-agent-guardrails":"./create-guards.mjs"}' "optional" "false"
           publish_pkg_as "packages/guards-core" "guardrails-core" "" "optional" "false"
           publish_pkg_as "packages/mcp-guards" "guards-mcp" '{"guards-mcp":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
           publish_pkg_as "packages/mcp-guards" "guardrails-mcp" '{"guardrails-mcp":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"

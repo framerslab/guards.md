@@ -1,7 +1,10 @@
 # GUARDS.md
 
 <p align="left">
-  <img src="./assets/guards-md-mark.svg" alt="GUARDS.md mark" width="104" height="64" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/guards-md-mark-dark.svg" />
+    <img src="./assets/guards-md-mark.svg" alt="GUARDS.md Vaulted Boundary Gate mark" width="52" height="52" />
+  </picture>
 </p>
 
 **An open policy format and deterministic streaming runtime contract for the checks that run around an AI agent.**
@@ -33,10 +36,10 @@ Non-conformant agentic flow (model owns the arrows):
 ## One-Command Entrypoints
 
 ```bash
-# 1. Initialize GUARDS.md cleanly (discovers repo signals without cluttering hidden folders)
+# 1. Initialize GUARDS.md cleanly with zero prior installation (global unscoped packages)
 npm create guards
 
-# 2. Initialize GUARDS.md, link AGENTS.md, and wire fail-closed coding-agent hooks
+# 2. Initialize GUARDS.md and wire fail-closed coding-agent hooks
 npx guards-md init --hooks
 
 # 3. Install the standalone SDK, pure Edge/Web core, or full CLI (all zero dependencies)

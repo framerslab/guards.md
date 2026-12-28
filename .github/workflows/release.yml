@@ -4,12 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       publish_npm:
-        description: "Publish unscoped GUARDS.md npm distribution packages and optional @framers mirrors"
+        description: "Publish unscoped GUARDS.md npm distribution packages, global aliases, and optional @framers mirrors"
         required: false
         default: true
         type: boolean
       publish_pypi:
-        description: "Publish guards-md to PyPI via OIDC Trusted Publishing"
+        description: "Publish guards-md to PyPI via OIDC Trusted Publishing or PYPI_API_TOKEN"
+        required: false
+        default: false
+        type: boolean
+      publish_pypi_aliases:
+        description: "Also build and publish PyPI alias distributions (guardsmd, guardrails-md, guardrailsmd)"
         required: false
         default: false
         type: boolean
@@ -22,7 +27,7 @@ permissions:
 
 jobs:
   publish-npm:
-    name: Publish npm distribution suite (unscoped primary + @framers mirrors)
+    name: Publish npm distribution suite (unscoped primary + global aliases + @framers mirrors)
     if: ${{ github.event_name == 'release' || inputs.publish_npm == true }}
     runs-on: ubuntu-latest
     steps:
@@ -68,18 +73,43 @@ jobs:
           for pkg_dir in packages/guards-cli packages/create-guards packages/guards-core packages/guards-sdk packages/mcp-guards; do
             (cd "$pkg_dir" && npm pack --dry-run)
           done
-      - name: Fault-isolated publish of unscoped primary packages and @framers mirrors with SLSA provenance
+      - name: Fault-isolated publish of unscoped primary packages, global aliases, and @framers mirrors with SLSA provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          RESULTS_FILE="$(mktemp)"
+          RESULTS_FILE="/tmp/guards-publish-results.tsv"
+          OWNED_CLI_ALIASES="/tmp/guards-owned-cli-aliases.tsv"
+          : > "$RESULTS_FILE"
+          : > "$OWNED_CLI_ALIASES"
           REQUIRED_FAILURES=0
+
+          verify_owned_on_npm() {
+            local check_spec="$1"
+            local meta_json
+            meta_json="$(npm view "$check_spec" maintainers repository --json 2>/dev/null || true)"
+            if [ -z "$meta_json" ]; then
+              return 2
+            fi
+            printf '%s' "$meta_json" | node -e '
+              const raw = require("fs").readFileSync(0, "utf8").trim();
+              if (!raw) process.exit(2);
+              const data = JSON.parse(raw);
+              const maints = Array.isArray(data.maintainers) ? data.maintainers : [];
+              const names = maints.map((m) => (typeof m === "string" ? m.split(" ")[0] : m?.name || ""));
+              const repoUrl = typeof data.repository === "string" ? data.repository : (data.repository?.url || "");
+              if (names.includes("jdunnfive") && repoUrl.includes("framerslab/guards.md")) {
+                process.exit(0);
+              }
+              process.exit(1);
+            '
+          }
 
           publish_pkg_as() {
             local dir="$1"
             local pkg_name="$2"
             local bin_json="$3"
             local required="$4"
+            local is_cli_alias="${5:-false}"
             set +e
             (
               set -e
@@ -94,13 +124,31 @@ jobs:
                 fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
               ' "$pkg_name" "$bin_json"
               VER="$(node -p "require('./package.json').version")"
-              if npm view "${pkg_name}@${VER}" version >/dev/null 2>&1; then
-                echo "${pkg_name}@${VER} already published; skipping."
+
+              set +e
+              verify_owned_on_npm "$pkg_name"
+              OWN_RC=$?
+              set -e
+              if [ "$OWN_RC" -eq 1 ]; then
+                echo "${pkg_name} exists under a third-party maintainer; skipping safely."
+                printf "%s\t%s\tskipped-third-party\n" "$pkg_name" "$VER" >> "$RESULTS_FILE"
+                exit 0
+              fi
+
+              if [ "$OWN_RC" -eq 0 ] && npm view "${pkg_name}@${VER}" version >/dev/null 2>&1; then
+                echo "${pkg_name}@${VER} already published by jdunnfive; skipping."
                 printf "%s\t%s\tskipped-existing\n" "$pkg_name" "$VER" >> "$RESULTS_FILE"
+                if [ "$is_cli_alias" = "true" ]; then
+                  printf "%s\t%s\n" "$pkg_name" "$VER" >> "$OWNED_CLI_ALIASES"
+                fi
               else
                 echo "Publishing ${pkg_name}@${VER} from ${dir}..."
                 npm publish --provenance --access public
                 printf "%s\t%s\tpublished\n" "$pkg_name" "$VER" >> "$RESULTS_FILE"
+                if [ "$is_cli_alias" = "true" ]; then
+                  printf "%s\t%s\n" "$pkg_name" "$VER" >> "$OWNED_CLI_ALIASES"
+                fi
+                sleep 3
               fi
             )
             local rc=$?
@@ -115,21 +163,29 @@ jobs:
           }
 
           # Unscoped primary packages (all 7 required for complete release)
-          publish_pkg_as "packages/guards-cli" "guards-md" "" "required"
-          publish_pkg_as "packages/create-guards" "create-guards" '{"create-guards":"./create-guards.mjs"}' "required"
-          publish_pkg_as "packages/guards-core" "guards-core" "" "required"
-          publish_pkg_as "packages/guards-sdk" "guards-sdk" "" "required"
-          publish_pkg_as "packages/mcp-guards" "mcp-guards" '{"mcp-guards":"./mcp-guards.mjs"}' "required"
-          publish_pkg_as "packages/guards-cli" "guards-cli" '{"guards-md":"./guards-md.mjs","guards-cli":"./guards-md.mjs"}' "required"
-          publish_pkg_as "packages/create-guards" "create-guards-md" '{"create-guards-md":"./create-guards.mjs"}' "required"
+          publish_pkg_as "packages/guards-cli" "guards-md" "" "required" "true"
+          publish_pkg_as "packages/create-guards" "create-guards" '{"create-guards":"./create-guards.mjs"}' "required" "false"
+          publish_pkg_as "packages/guards-core" "guards-core" "" "required" "false"
+          publish_pkg_as "packages/guards-sdk" "guards-sdk" "" "required" "false"
+          publish_pkg_as "packages/mcp-guards" "mcp-guards" '{"mcp-guards":"./mcp-guards.mjs"}' "required" "false"
+          publish_pkg_as "packages/guards-cli" "guards-cli" '{"guards-md":"./guards-md.mjs","guards-cli":"./guards-md.mjs"}' "required" "false"
+          publish_pkg_as "packages/create-guards" "create-guards-md" '{"create-guards-md":"./create-guards.mjs"}' "required" "false"
+
+          # Candidate global unscoped aliases (optional so registry moniker similarity rejections never break primary releases)
+          publish_pkg_as "packages/guards-cli" "guardrails-md" '{"guardrails-md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "true"
+          publish_pkg_as "packages/create-guards" "create-guardrails-md" '{"create-guardrails-md":"./create-guards.mjs"}' "optional" "false"
+          publish_pkg_as "packages/guards-cli" "guards.md" '{"guards.md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "true"
+          publish_pkg_as "packages/guards-cli" "guardsmd" '{"guardsmd":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "true"
+          publish_pkg_as "packages/guards-cli" "guardrails.md" '{"guardrails.md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "true"
+          publish_pkg_as "packages/guards-cli" "guardrailsmd" '{"guardrailsmd":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "true"
 
           # Optional @framers/* org-scoped mirrors
-          publish_pkg_as "packages/guards-cli" "@framers/guards-md" "" "optional"
-          publish_pkg_as "packages/create-guards" "@framers/create-guards" '{"create-guards":"./create-guards.mjs"}' "optional"
-          publish_pkg_as "packages/create-guards" "@framers/create-guardrails" '{"create-guardrails":"./create-guards.mjs"}' "optional"
-          publish_pkg_as "packages/guards-core" "@framers/guards" "" "optional"
-          publish_pkg_as "packages/guards-sdk" "@framers/guardrails" "" "optional"
-          publish_pkg_as "packages/mcp-guards" "@framers/mcp-guards" '{"mcp-guards":"./mcp-guards.mjs"}' "optional"
+          publish_pkg_as "packages/guards-cli" "@framers/guards-md" "" "optional" "false"
+          publish_pkg_as "packages/create-guards" "@framers/create-guards" '{"create-guards":"./create-guards.mjs"}' "optional" "false"
+          publish_pkg_as "packages/create-guards" "@framers/create-guardrails" '{"create-guardrails":"./create-guards.mjs"}' "optional" "false"
+          publish_pkg_as "packages/guards-core" "@framers/guards" "" "optional" "false"
+          publish_pkg_as "packages/guards-sdk" "@framers/guardrails" "" "optional" "false"
+          publish_pkg_as "packages/mcp-guards" "@framers/mcp-guards" '{"mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
 
           echo ""
           echo "=== npm Publish Summary ==="
@@ -143,9 +199,51 @@ jobs:
             echo "ERROR: $REQUIRED_FAILURES required primary package(s) failed to publish."
             exit 1
           fi
+      - name: Post-publish ownership-verified npx consumer smoke checks
+        run: |
+          OWNED_CLI_ALIASES="/tmp/guards-owned-cli-aliases.tsv"
+          PRIMARY_VER="$(node -p "require('./packages/guards-cli/package.json').version")"
+
+          check_owned_and_run() {
+            local pkg="$1"
+            local ver="$2"
+            local required="$3"
+            local ok=0
+            for attempt in 1 2 3 4 5; do
+              META="$(npm view "${pkg}@${ver}" maintainers repository --json 2>/dev/null || true)"
+              if [ -n "$META" ] && printf '%s' "$META" | node -e '
+                const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
+                const maints = (Array.isArray(d.maintainers) ? d.maintainers : []).map((m) => (typeof m === "string" ? m.split(" ")[0] : m?.name || ""));
+                const repo = typeof d.repository === "string" ? d.repository : (d.repository?.url || "");
+                process.exit(maints.includes("jdunnfive") && repo.includes("framerslab/guards.md") ? 0 : 1);
+              '; then
+                ok=1
+                break
+              fi
+              sleep 4
+            done
+            if [ "$ok" -ne 1 ]; then
+              if [ "$required" = "required" ]; then
+                echo "ERROR: Required package ${pkg}@${ver} failed ownership/registry lookup after 5 attempts."
+                exit 1
+              fi
+              echo "Skipping optional package ${pkg}@${ver} (not verified on registry)."
+              return 0
+            fi
+            echo "Verifying ownership-confirmed npx ${pkg}@${ver} verify-conformance..."
+            npx --yes "${pkg}@${ver}" verify-conformance
+          }
+
+          check_owned_and_run "guards-md" "$PRIMARY_VER" "required"
+
+          while IFS=$'\t' read -r alias_pkg alias_ver; do
+            [ -z "$alias_pkg" ] && continue
+            [ "$alias_pkg" = "guards-md" ] && continue
+            check_owned_and_run "$alias_pkg" "$alias_ver" "optional"
+          done < "$OWNED_CLI_ALIASES"
 
   publish-pypi:
-    name: Publish PyPI (guards-md)
+    name: Publish PyPI (guards-md + optional aliases)
     if: ${{ inputs.publish_pypi == true }}
     runs-on: ubuntu-latest
     environment: pypi
@@ -157,13 +255,60 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Build and verify pure-Python distribution
+      - name: Build and verify pure-Python primary and optional alias distributions
         working-directory: packages/guards-md-py
+        env:
+          BUILD_ALIASES: ${{ inputs.publish_pypi_aliases == true && 'true' || 'false' }}
         run: |
           python -m pip install --upgrade build
           python -m unittest discover -s . -p "test_*.py" -v
-          python -m build
-      - name: Publish distribution to PyPI
+          rm -rf dist dist-aliases
+          python -m build --outdir dist
+          if [ "$BUILD_ALIASES" = "true" ]; then
+            mkdir -p dist-aliases
+            cp pyproject.toml pyproject.toml.orig
+            trap 'mv pyproject.toml.orig pyproject.toml' EXIT
+            for py_alias in guardsmd guardrails-md guardrailsmd; do
+              python -c '
+          import pathlib, re, sys
+          name = sys.argv[1]
+          src = pathlib.Path("pyproject.toml.orig").read_text()
+          out = re.sub(r"^name\s*=\s*\"guards-md\"", f"name = \"{name}\"", src, flags=re.M)
+          pathlib.Path("pyproject.toml").write_text(out)
+          ' "$py_alias"
+              python -m build --outdir dist-aliases
+            done
+            ls -la dist-aliases/
+          fi
+          ls -la dist/
+      - name: Detect PyPI token availability
+        id: pypi_auth
+        env:
+          PYPI_TOK: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          if [ -n "$PYPI_TOK" ]; then
+            echo "use_token=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "use_token=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish primary guards-md distribution via OIDC Trusted Publishing
+        if: ${{ steps.pypi_auth.outputs.use_token != 'true' }}
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: packages/guards-md-py/dist/
+          skip-existing: true
+      - name: Publish primary guards-md distribution via PYPI_API_TOKEN
+        if: ${{ steps.pypi_auth.outputs.use_token == 'true' }}
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          packages-dir: packages/guards-md-py/dist/
+          skip-existing: true
+      - name: Publish optional PyPI alias distributions via PYPI_API_TOKEN
+        if: ${{ inputs.publish_pypi_aliases == true && steps.pypi_auth.outputs.use_token == 'true' }}
+        continue-on-error: true
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          packages-dir: packages/guards-md-py/dist-aliases/
+          skip-existing: true

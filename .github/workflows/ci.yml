@@ -1035,16 +1035,28 @@ jobs:
     name: Published npm consumer smoke test
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Verify live published guards-md and @framers/guards-md packages via npx
         run: |
           NPX_TMP="$(mktemp -d)"
-          npx --yes guards-md@1.0.1 verify-conformance
-          npx --yes @framers/guards-md@1.0.1 verify-conformance
-          npx --yes guards-md@1.0.1 init --dir "$NPX_TMP/consumer" --hooks
-          npx --yes guards-md@1.0.1 check "$NPX_TMP/consumer" --json
+          VER="$(node -p "require('./packages/guards-cli/package.json').version")"
+          for pkg in "guards-md" "@framers/guards-md"; do
+            META="$(npm view "${pkg}@${VER}" maintainers repository --json)"
+            printf '%s' "$META" | node -e '
+              const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
+              const maints = (Array.isArray(d.maintainers) ? d.maintainers : []).map((m) => (typeof m === "string" ? m.split(" ")[0] : m?.name || ""));
+              const repo = typeof d.repository === "string" ? d.repository : (d.repository?.url || "");
+              if (!maints.includes("jdunnfive") || !repo.includes("framerslab/guards.md")) {
+                throw new Error("Unexpected package ownership metadata");
+              }
+            '
+            npx --yes "${pkg}@${VER}" verify-conformance
+          done
+          npx --yes "guards-md@${VER}" init --dir "$NPX_TMP/consumer" --hooks
+          npx --yes "guards-md@${VER}" check "$NPX_TMP/consumer" --json
           (
             cd "$NPX_TMP/consumer"
             set +e

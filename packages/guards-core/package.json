@@ -1,0 +1,56 @@
+{
+  "name": "guards-core",
+  "version": "1.1.0",
+  "description": "Zero-dependency Edge, Browser, Cloudflare Workers, and Node runtime for GUARDS.md 1.0 deterministic streaming redaction, guarded fetch, and five-boundary policy enforcement.",
+  "license": "Apache-2.0",
+  "author": "Framers Lab, Inc. <team@manic.agency> (https://frame.dev)",
+  "homepage": "https://www.guards.md/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/framerslab/guards.md.git",
+    "directory": "packages/guards-core"
+  },
+  "bugs": {
+    "url": "https://github.com/framerslab/guards.md/issues"
+  },
+  "type": "module",
+  "main": "./guards-core.mjs",
+  "types": "./guards-core.d.mts",
+  "exports": {
+    ".": {
+      "types": "./guards-core.d.mts",
+      "default": "./guards-core.mjs"
+    },
+    "./node": {
+      "types": "./guards-md.d.mts",
+      "default": "./guards-md.mjs"
+    }
+  },
+  "bin": {
+    "guards-md": "./guards-md.mjs"
+  },
+  "files": [
+    "guards-core.mjs",
+    "guards-core.d.mts",
+    "guards-core.d.ts",
+    "guards-md.mjs",
+    "guards-md.d.mts",
+    "guards-md.d.ts",
+    "catalog.json",
+    "fixtures.json",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "guards-core",
+    "guards.md",
+    "guards-md",
+    "guardrails",
+    "cloudflare-workers",
+    "edge-runtime",
+    "streaming",
+    "pii-redaction"
+  ]
+}

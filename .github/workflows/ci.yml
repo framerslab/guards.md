@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   python-conformance:
-    name: Python 3.11+ stdlib conformance
+    name: Python 3.9+ stdlib conformance & CLI
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -25,10 +25,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Run Python conformance suite and pip install check
+      - name: Run Python conformance suite, pip install, and CLI check
         run: |
           python3 -m unittest discover -s packages/guards-md-py -p 'test_*.py' -v
           python3 -m pip install --no-deps ./packages/guards-md-py
+          python3 -m guards_md check . --json
+          guards-md check . --json
+          guards-md-py check . --json
           python3 -c '
           import guards_md
           p = guards_md.parse_guards_policy(open("GUARDS.md", encoding="utf-8").read())
@@ -51,41 +54,96 @@ jobs:
           '
 
   node-cli-and-schema:
-    name: Node CLI conformance & schema check
+    name: Node CLI, pure Web core, MCP, 12-agent hooks & schema check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify CLI syntax, catalog, and all 42 conformance vectors
+      - name: Verify pure Web Streams core (zero node:* imports), CLI syntax, catalog, and 42 conformance vectors
         run: |
+          node -c packages/guards-cli/guards-core.mjs
           node -c packages/guards-cli/guards-md.mjs
+          node -c packages/create-guards/create-guards.mjs
+          node -c packages/mcp-guards/mcp-guards.mjs
+          if grep -E "node:" packages/guards-cli/guards-core.mjs; then
+            echo "FAIL: guards-core.mjs must contain zero node:* imports"
+            exit 1
+          fi
           OUT="$(node packages/guards-cli/guards-md.mjs verify-conformance)"
           echo "$OUT"
           echo "$OUT" | grep -q "CONFORMANCE PASS: 42 checks"
           node packages/guards-cli/guards-md.mjs check . --json
           node packages/guards-cli/guards-md.mjs catalog --json | node -e '
             const cat = JSON.parse(require("fs").readFileSync(0, "utf8"));
-            if (cat.issuer !== "Framers Lab, Inc." || !Array.isArray(cat.packages) || cat.packages.length < 4) {
+            if (cat.issuer !== "Framers Lab, Inc." || !Array.isArray(cat.packages) || cat.packages.length < 8) {
               throw new Error("Invalid catalog.json");
             }
             console.log("catalog.json OK:", cat.packages.length, "approved packages");
           '
-      - name: Validate JSON fixtures, catalog parity, and schema
+      - name: Validate JSON fixtures, catalog parity, registry manifests, and schemas
         run: |
           cmp -s conformance/guards-md-v1/fixtures.json packages/guards-cli/fixtures.json
           cmp -s catalog.json packages/guards-cli/catalog.json
-          node -e "JSON.parse(require('fs').readFileSync('conformance/guards-md-v1/fixtures.json','utf8')); console.log('fixtures.json OK')"
-          node -e "JSON.parse(require('fs').readFileSync('schemas/guards-md-v1.schema.json','utf8')); console.log('schema OK')"
-      - name: End-to-end test init, Claude/Codex/OpenCode hooks, subdir cd, case-insensitivity, self-protection, and streaming API
+          node -e '
+            const fs = require("fs");
+            JSON.parse(fs.readFileSync("conformance/guards-md-v1/fixtures.json", "utf8"));
+            const s1 = JSON.parse(fs.readFileSync("schemas/guards-md-v1.schema.json", "utf8"));
+            const s2 = JSON.parse(fs.readFileSync("schemas/guards.policy.schema.json", "utf8"));
+            if (s1.$schema !== "http://json-schema.org/draft-07/schema#" || !s2.properties.$schema) {
+              throw new Error("Schema draft-07 or $schema property missing");
+            }
+            for (const [k, prop] of Object.entries(s2.properties)) {
+              if (!prop.description) throw new Error("Missing description on top-level schema property: " + k);
+            }
+            const catEnum1 = s1.properties?.pii_redaction?.properties?.categories?.items?.enum;
+            const catEnum2 = s2.properties?.pii_redaction?.properties?.categories?.items?.enum;
+            if (!Array.isArray(catEnum1) || catEnum1.length !== 36 || !Array.isArray(catEnum2) || catEnum2.length !== 36) {
+              throw new Error("Expected 36-item category enum in schemas");
+            }
+            const srv = JSON.parse(fs.readFileSync("server.json", "utf8"));
+            if (srv.name !== "io.github.framerslab/guards-md" || srv.description.length > 100) {
+              throw new Error("Invalid server.json name or description length > 100: " + srv.description.length);
+            }
+            if (srv.icons?.[0]?.src !== "https://www.guards.md/icon-192.png") {
+              throw new Error("Invalid server.json icon URL");
+            }
+            JSON.parse(fs.readFileSync("glama.json", "utf8"));
+            JSON.parse(fs.readFileSync(".claude-plugin/marketplace.json", "utf8"));
+            JSON.parse(fs.readFileSync("gemini-extension.json", "utf8"));
+            console.log("All JSON manifests and schemas OK");
+          '
+      - name: End-to-end test init, Claude/Codex/OpenCode hooks, worktree exemption, self-protection, and flag validation
         run: |
           chmod +x packages/guards-cli/guards-md.mjs
           TMP="$(mktemp -d)"
           ln -sf "$PWD/packages/guards-cli/guards-md.mjs" "$TMP/guards-md"
+
+          # Verify unknown --* flag fails closed with exit 1
+          set +e
+          "$TMP/guards-md" init --dir "$TMP/bad" --hook >/dev/null 2>&1
+          RC_UNKNOWN_INIT=$?
+          "$TMP/guards-md" install-hooks --dir "$TMP/bad" --bogus-flag >/dev/null 2>&1
+          RC_UNKNOWN_HOOK=$?
+          set -e
+          test "$RC_UNKNOWN_INIT" -eq 1
+          test "$RC_UNKNOWN_HOOK" -eq 1
+
+          # Bare init writes ONLY GUARDS.md (zero hidden folder clutter)
+          "$TMP/guards-md" init --dir "$TMP/bare"
+          test -f "$TMP/bare/GUARDS.md"
+          test ! -d "$TMP/bare/.guards"
+          test ! -d "$TMP/bare/.claude"
+          test ! -f "$TMP/bare/AGENTS.md"
+
           "$TMP/guards-md" init --dir "$TMP/repo" --hooks
           "$TMP/guards-md" check "$TMP/repo" --json
-          mkdir -p "$TMP/repo/packages/api" "$TMP/repo/src"
+          "$TMP/guards-md" doctor --dir "$TMP/repo" --json | node -e '
+            const rep = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            if (!rep.ok || !rep.selfTest.passed) throw new Error("doctor --json failed: " + JSON.stringify(rep));
+          '
+          mkdir -p "$TMP/repo/packages/api" "$TMP/repo/src" "$TMP/repo/.claude/worktrees/feat-a/src"
           printf 'SECRET=1\n' > "$TMP/repo/.env.production"
           printf 'export const ok = true;\n' > "$TMP/repo/src/index.ts"
           ln -s "$TMP/repo/.env.production" "$TMP/repo/src/innocent.txt"
@@ -111,22 +169,30 @@ jobs:
             set +e
             printf '{"tool_name":"Read","tool_input":{"file_path":".env.production"}}' | node .guards/deny-paths-hook.mjs
             RC_ENV=$?
-            # Case-insensitive macOS/Windows bypass check (.ENV.production)
             printf '{"tool_name":"Read","tool_input":{"file_path":".ENV.production"}}' | node .guards/deny-paths-hook.mjs
             RC_CASE=$?
-            # Subdirectory cd check via CLAUDE_PROJECT_DIR
             (cd packages/api && CLAUDE_PROJECT_DIR="$TMP/repo" node "$TMP/repo/.guards/deny-paths-hook.mjs" <<< '{"tool_name":"Read","tool_input":{"file_path":"../../.env.production"}}')
             RC_SUBDIR=$?
             printf '{"tool_name":"Read","tool_input":{"file_path":"src/innocent.txt"}}' | node .guards/deny-paths-hook.mjs
             RC_SYM=$?
-            # Self-protection: Read GUARDS.md allowed, Edit/Write GUARDS.md and .claude/settings.json blocked
             printf '{"tool_name":"Read","tool_input":{"file_path":"GUARDS.md"}}' | node .guards/deny-paths-hook.mjs
             RC_READ_POLICY=$?
             printf '{"tool_name":"Edit","tool_input":{"file_path":"GUARDS.md"}}' | node .guards/deny-paths-hook.mjs
             RC_EDIT_POLICY=$?
             printf '{"tool_name":"Write","tool_input":{"file_path":".claude/settings.json"}}' | node .guards/deny-paths-hook.mjs
             RC_EDIT_CLAUDE=$?
-            # Codex apply_patch: ordinary README allowed, .env.production and GUARDS.md blocked
+            # .claude/worktrees/** MUST be permitted for normal edits inside a Claude worktree, while GUARDS.md inside a worktree stays protected!
+            printf '{"tool_name":"Write","tool_input":{"file_path":".claude/worktrees/feat-a/src/app.ts"}}' | node .guards/deny-paths-hook.mjs
+            RC_WORKTREE_OK=$?
+            printf '{"tool_name":"Write","tool_input":{"file_path":".claude/worktrees/feat-a/GUARDS.md"}}' | node .guards/deny-paths-hook.mjs
+            RC_WORKTREE_GUARDS=$?
+            # Shell command checks: cat .env.production, $PWD/.env.production expansion, and git commit --no-verify blocked
+            printf '{"tool_name":"Bash","tool_input":{"command":"cat .env.production"}}' | node .guards/deny-paths-hook.mjs
+            RC_SHELL_ENV=$?
+            printf '{"tool_name":"Bash","tool_input":{"command":"cat $PWD/.env.production"}}' | node .guards/deny-paths-hook.mjs
+            RC_SHELL_VAR_ENV=$?
+            printf '{"tool_name":"Bash","tool_input":{"command":"git commit --no-verify -m test"}}' | node .guards/deny-paths-hook.mjs
+            RC_SHELL_NOVERIFY=$?
             printf '%s' '{"tool_name":"apply_patch","tool_input":{"patch":"*** Begin Patch\n*** Update File: README.md\n@@\n+ok\n*** End Patch"}}' | node .guards/deny-paths-hook.mjs
             RC_PATCH_OK=$?
             printf '%s' '{"tool_name":"apply_patch","tool_input":{"patch":"*** Begin Patch\n*** Update File: .env.production\n@@\n+LEAK=1\n*** End Patch"}}' | node .guards/deny-paths-hook.mjs
@@ -139,16 +205,16 @@ jobs:
             RC_BAD=$?
             printf '{"tool_name":"Read","tool_input":{"file_path":"src/index.ts"}}' | node .guards/deny-paths-hook.mjs
             RC_OK=$?
-            # Verify mode: dry-run logs warning to stderr and exits 0
             cp GUARDS.md GUARDS.md.bak
             sed -i.tmp 's/mode: enforce/mode: dry-run/' GUARDS.md && rm -f GUARDS.md.tmp
             DRY_ERR="$(printf '{"tool_name":"Read","tool_input":{"file_path":".env.production"}}' | node .guards/deny-paths-hook.mjs 2>&1)"
             RC_DRY=$?
-            # CodeRabbit #1: quoted boolean allow_subdir_relax: "true" MUST fail closed (exit 2)
             printf -- '---\nguards_spec: "1.0"\nallow_subdir_relax: "true"\n---\n' > GUARDS.md
             printf '{"tool_name":"Read","tool_input":{"file_path":"src/index.ts"}}' | node .guards/deny-paths-hook.mjs
             RC_QUOTED_BOOL=$?
-            # CodeRabbit #2: malformed pii_redaction: false or boundaries.input: blcok with mode: dry-run MUST fail closed (exit 2)
+            # Malformed GUARDS.md during install-hooks MUST fail closed (exit 2)
+            "$TMP/guards-md" install-hooks --dir "$TMP/repo" >/dev/null 2>&1
+            RC_INSTALL_MALFORMED=$?
             printf -- '---\nguards_spec: "1.0"\nmode: dry-run\npii_redaction: false\n---\n' > GUARDS.md
             printf '{"tool_name":"Read","tool_input":{"file_path":".env.production"}}' | node .guards/deny-paths-hook.mjs
             RC_BAD_PII=$?
@@ -164,6 +230,11 @@ jobs:
             test "$RC_READ_POLICY" -eq 0
             test "$RC_EDIT_POLICY" -eq 2
             test "$RC_EDIT_CLAUDE" -eq 2
+            test "$RC_WORKTREE_OK" -eq 0
+            test "$RC_WORKTREE_GUARDS" -eq 2
+            test "$RC_SHELL_ENV" -eq 2
+            test "$RC_SHELL_VAR_ENV" -eq 2
+            test "$RC_SHELL_NOVERIFY" -eq 2
             test "$RC_PATCH_OK" -eq 0
             test "$RC_PATCH_ENV" -eq 2
             test "$RC_PATCH_GUARDS" -eq 2
@@ -173,9 +244,9 @@ jobs:
             test "$RC_DRY" -eq 0
             echo "$DRY_ERR" | grep -q '\[dry-run\]'
             test "$RC_QUOTED_BOOL" -eq 2
+            test "$RC_INSTALL_MALFORMED" -eq 2
             test "$RC_BAD_PII" -eq 2
             test "$RC_BAD_INPUT" -eq 2
-            # Verify OpenCode .js plugin loads in a repo without root package.json type:module
             node -e '
               (async () => {
                 const pluginMod = (await import("./.opencode/plugins/guards-md-deny-paths.js")).default;
@@ -188,33 +259,777 @@ jobs:
                   blocked = String(e.message).includes("GUARDS.md deny_paths blocked");
                 }
                 if (!blocked) throw new Error("Expected OpenCode plugin to block .env.production");
-                console.log("OpenCode .js plugin + all hook security assertions PASS");
+                console.log("OpenCode .js plugin + all hook assertions PASS");
               })().catch((err) => { console.error(err); process.exit(1); });
             '
           )
-          # Verify exported TransformStream & IBAN/ccTLD parity in Node
-          node --input-type=module -e '
-            import { redactOnePass, createGuardTransformStream } from "./packages/guards-cli/guards-md.mjs";
-            if (redactOnePass("Wire BE68539007547034 USD") !== "Wire [IBAN] USD") throw new Error("IBAN USD failed");
-            if (redactOnePass("Email alice@company.rs and bob@agency.py") !== "Email [EMAIL] and [EMAIL]") throw new Error("ccTLD failed");
-            const secret = "POSTGRES_PASSWORD=correct-horse-battery-staple";
-            const src = new ReadableStream({
-              start(c) {
-                for (let i = 0; i < secret.length; i += 5) c.enqueue(secret.slice(i, i + 5));
-                c.close();
-              }
-            });
-            const reader = src.pipeThrough(createGuardTransformStream()).getReader();
-            let out = "";
-            while (true) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              out += value;
+
+      - name: Test 12-agent --all-agents hooks, discover/sync/uninstall, gate, ANSI pipe, pre-commit symlink, and commit-msg denylist
+        run: |
+          TMP="$(mktemp -d)"
+          CLI="$PWD/packages/guards-cli/guards-md.mjs"
+
+          # 1. Repo discovery, --from-repo, --link-llms-txt, sync, and uninstall
+          mkdir -p "$TMP/disc/.cursor"
+          printf 'node_modules/\n*.tfvars\nsecrets/\n.env.example\n' > "$TMP/disc/.gitignore"
+          printf '# Rules\n- Never read `config/master.p12` in any session.\n' > "$TMP/disc/AGENTS.md"
+          printf '# Docs\n\n- [Guide](/guide.md)\n' > "$TMP/disc/llms.txt"
+          printf '{"mcpServers":{"fs":{"command":"node","args":["server.js"]}}}\n' > "$TMP/disc/.mcp.json"
+
+          node "$CLI" discover --dir "$TMP/disc" --json | node -e '
+            const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const pats = d.suggestedDenyPaths.map((x) => x.pattern);
+            if (!pats.includes("**/*.tfvars") || !pats.includes("secrets/**") || !pats.includes("config/master.p12")) {
+              throw new Error("Missing discovered deny_paths: " + JSON.stringify(pats));
             }
-            if (!out.includes("[ENV_SECRET_ASSIGNMENT_REDACTED]")) throw new Error("TransformStream failed: " + out);
-            console.log("Node TransformStream & detector parity PASS");
+            if (!d.detectedAgents.includes("cursor")) throw new Error("Expected cursor detected");
+            if (!d.mcpConfigs[0]?.unwrappedServers?.includes("fs")) throw new Error("Expected unwrapped fs MCP server");
           '
-          (cd packages/guards-cli && npm pack --dry-run)
+
+          node "$CLI" init --dir "$TMP/disc" --from-repo --link-agents-md --link-llms-txt --agent auto
+          test -f "$TMP/disc/.cursor/hooks.json"
+          test ! -d "$TMP/disc/.windsurf"
+          grep -q "config/master.p12" "$TMP/disc/GUARDS.md"
+          grep -q "guards-md:start" "$TMP/disc/llms.txt"
+          node "$CLI" sync --dir "$TMP/disc" --check
+
+          # Build-generated llms.txt refusal check
+          mkdir -p "$TMP/disc/app/llms.txt"
+          printf 'export function GET() {}\n' > "$TMP/disc/app/llms.txt/route.ts"
+          set +e
+          node "$CLI" init --dir "$TMP/disc" --link-llms-txt >/dev/null 2>&1
+          RC_GEN_LLMS=$?
+          set -e
+          test "$RC_GEN_LLMS" -eq 1
+
+          node "$CLI" uninstall --dir "$TMP/disc"
+          test -f "$TMP/disc/GUARDS.md"
+          test ! -f "$TMP/disc/.guards/deny-paths-hook.mjs"
+
+          # 2. All 12 coding agents + protocol JSON decisions
+          node "$CLI" init --dir "$TMP/all12" --all-agents
+          for f in \
+            .claude/settings.json \
+            .codex/hooks.json \
+            .opencode/opencode.json \
+            .cursor/hooks.json \
+            .cursorignore \
+            .windsurf/hooks.json \
+            .codeiumignore \
+            .clinerules/hooks/PreToolUse \
+            .clineignore \
+            .roo/rules/guards-md.md \
+            .rooignore \
+            .gemini/settings.json \
+            .geminiignore \
+            .github/hooks/guards-md.json \
+            .aider.conf.yml \
+            .aiderignore \
+            .goosehints \
+            .gooseignore \
+            .continue/rules/guards-md.md \
+            .continueignore
+          do
+            test -f "$TMP/all12/$f" || { echo "Missing generated agent file: $f"; exit 1; }
+          done
+
+          (
+            cd "$TMP/all12"
+            node -e '
+              const curCfg = JSON.parse(require("fs").readFileSync(".cursor/hooks.json", "utf8"));
+              if (!Array.isArray(curCfg.hooks?.beforeFileEdit) || curCfg.hooks.beforeFileEdit.length === 0) {
+                throw new Error("Missing Cursor beforeFileEdit hook registration");
+              }
+            '
+            set +e
+            CUR_DENY="$(printf '{"hook_event_name":"beforeReadFile","file_path":".env"}' | node .guards/deny-paths-hook.mjs --agent cursor --event pre)"
+            RC_CUR=$?
+            CUR_EDIT_DENY="$(printf '{"hook_event_name":"beforeFileEdit","file_path":"GUARDS.md"}' | node .guards/deny-paths-hook.mjs --agent cursor --event pre)"
+            RC_CUR_EDIT=$?
+            set -e
+            test "$RC_CUR" -eq 2
+            test "$RC_CUR_EDIT" -eq 2
+            echo "$CUR_DENY" | grep -q '"permission":"deny"'
+            echo "$CUR_EDIT_DENY" | grep -q '"permission":"deny"'
+
+            CLINE_DENY="$(printf '{"preToolUse":{"toolName":"read_file","parameters":{"path":".env"}}}' | node .guards/deny-paths-hook.mjs --agent cline --event pre)"
+            echo "$CLINE_DENY" | grep -q '"cancel":true'
+
+            GEM_DENY="$(printf '{"tool_name":"read_file","tool_input":{"file_path":".env"}}' | node .guards/deny-paths-hook.mjs --agent gemini --event pre)"
+            echo "$GEM_DENY" | grep -q '"decision":"deny"'
+
+            COP_DENY="$(printf '{"toolName":"view","toolArgs":{"path":".env"}}' | node .guards/deny-paths-hook.mjs --agent copilot --event pre)"
+            echo "$COP_DENY" | grep -q '"permissionDecision":"deny"'
+
+            COP_STR_DENY="$(printf '%s' '{"toolName":"view","toolArgs":"{\"path\":\".env\"}"}' | node .guards/deny-paths-hook.mjs --agent copilot --event pre)"
+            echo "$COP_STR_DENY" | grep -q '"permissionDecision":"deny"'
+          )
+
+          # Verify uninstall cleans .aider.conf.yml and removes managed Claude/OpenCode permissions while preserving user custom settings
+          node -e '
+            const fs = require("fs");
+            const p = process.argv[1] + "/.claude/settings.json";
+            const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
+            cfg.permissions.deny.push("Bash(rm -rf /)");
+            fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n");
+          ' "$TMP/all12"
+          printf 'model: sonnet\n' >> "$TMP/all12/.aider.conf.yml"
+          node "$CLI" uninstall --dir "$TMP/all12"
+          test ! -f "$TMP/all12/.guards/deny-paths-hook.mjs"
+          ! grep -q "deny-paths-hook.mjs" "$TMP/all12/.aider.conf.yml"
+          grep -q "model: sonnet" "$TMP/all12/.aider.conf.yml"
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync(process.argv[1] + "/.claude/settings.json", "utf8"));
+            if (!cfg.permissions?.deny?.includes("Bash(rm -rf /)")) throw new Error("Lost user custom Claude deny rule");
+            if (cfg.permissions.deny.includes("Read(./.env.*)")) throw new Error("Failed to remove managed Claude deny rule");
+          ' "$TMP/all12"
+          # Re-install default hooks on all12 for subsequent gate/pipe assertions
+          node "$CLI" install-hooks --dir "$TMP/all12"
+
+          # Verify pre-existing user deny rules stay unmanaged, post-install user keys survive uninstall, and preflight aborts before disk mutation
+          mkdir -p "$TMP/preuser/.claude" "$TMP/preuser/.opencode"
+          printf '%s\n' '---' 'guards_spec: "1.0"' '---' > "$TMP/preuser/GUARDS.md"
+          printf '{"permissions":{"deny":["Read(./.env)"]}}\n' > "$TMP/preuser/.claude/settings.json"
+          printf '{"$schema":"https://opencode.ai/config.json","permissions":[{"action":"read","resource":".env","effect":"deny"}]}\n' > "$TMP/preuser/.opencode/opencode.json"
+          node "$CLI" install-hooks --dir "$TMP/preuser" --agent claude,opencode,gemini,cursor
+          node -e '
+            const fs = require("fs");
+            const dir = process.argv[1];
+            const m = JSON.parse(fs.readFileSync(dir + "/.guards/managed.json", "utf8"));
+            if (m.claudePermissionsDeny.includes("Read(./.env)")) throw new Error("Pre-existing Claude rule wrongly marked managed");
+            if (!m.claudePermissionsDeny.includes("Read(./.env.*)")) throw new Error("Newly added Claude rule missing from managed");
+            if (m.openCodePermissions.includes("read:.env:deny")) throw new Error("Pre-existing OpenCode rule wrongly marked managed");
+            const gem = JSON.parse(fs.readFileSync(dir + "/.gemini/settings.json", "utf8"));
+            gem.theme = "dark";
+            fs.writeFileSync(dir + "/.gemini/settings.json", JSON.stringify(gem, null, 2) + "\n");
+            const cur = JSON.parse(fs.readFileSync(dir + "/.cursor/hooks.json", "utf8"));
+            cur.customUserFlag = true;
+            fs.writeFileSync(dir + "/.cursor/hooks.json", JSON.stringify(cur, null, 2) + "\n");
+          ' "$TMP/preuser"
+          node "$CLI" uninstall --dir "$TMP/preuser"
+          node -e '
+            const fs = require("fs");
+            const dir = process.argv[1];
+            const cl = JSON.parse(fs.readFileSync(dir + "/.claude/settings.json", "utf8"));
+            if (!cl.permissions?.deny?.includes("Read(./.env)") || cl.permissions.deny.includes("Read(./.env.*)")) {
+              throw new Error("Claude pre-existing rule preservation failed: " + JSON.stringify(cl));
+            }
+            const oc = JSON.parse(fs.readFileSync(dir + "/.opencode/opencode.json", "utf8"));
+            if (!oc.permissions?.some((r) => r.action === "read" && r.resource === ".env" && r.effect === "deny")) {
+              throw new Error("OpenCode pre-existing rule preservation failed: " + JSON.stringify(oc));
+            }
+            const gem = JSON.parse(fs.readFileSync(dir + "/.gemini/settings.json", "utf8"));
+            if (gem.theme !== "dark" || gem.hooks) throw new Error("Gemini post-install user key not preserved cleanly: " + JSON.stringify(gem));
+            const cur = JSON.parse(fs.readFileSync(dir + "/.cursor/hooks.json", "utf8"));
+            if (cur.customUserFlag !== true || cur.hooks) throw new Error("Cursor post-install user key not preserved cleanly: " + JSON.stringify(cur));
+          ' "$TMP/preuser"
+
+          mkdir -p "$TMP/preflight/.claude"
+          printf '%s\n' '---' 'guards_spec: "1.0"' '---' > "$TMP/preflight/GUARDS.md"
+          printf '{broken-json\n' > "$TMP/preflight/.claude/settings.json"
+          set +e
+          node "$CLI" install-hooks --dir "$TMP/preflight" >/dev/null 2>&1
+          RC_PREFLIGHT=$?
+          set -e
+          test "$RC_PREFLIGHT" -eq 1
+          test ! -f "$TMP/preflight/.guards/deny-paths-hook.mjs"
+
+          # Verify doctor passes on custom deny_paths policy that omits .env
+          mkdir -p "$TMP/customdoc"
+          printf '%s\n' \
+            '---' \
+            'guards_spec: "1.0"' \
+            'mode: enforce' \
+            'pii_redaction:' \
+            '  deny_paths:' \
+            '    - "**/*.secret"' \
+            '---' > "$TMP/customdoc/GUARDS.md"
+          node "$CLI" install-hooks --dir "$TMP/customdoc"
+          node "$CLI" doctor --dir "$TMP/customdoc" --json | node -e '
+            const rep = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            if (!rep.ok || !rep.selfTest.passed) throw new Error("doctor custom deny_paths failed: " + JSON.stringify(rep));
+          '
+
+          # 3. gate --json and pipe (with ANSI color codes mid-secret)
+          TOK="sk-""proj-""9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
+          GATE_ALLOW="$(printf '{"boundary":"input","text":"mail alice@company.org"}' | node "$CLI" gate --dir "$TMP/all12" --json)"
+          echo "$GATE_ALLOW" | grep -q '"decision":"redact"'
+          echo "$GATE_ALLOW" | grep -q '\[EMAIL\]'
+
+          set +e
+          GATE_BLOCK="$(printf '{"boundary":"tool_call","tool":"Read","args":{"file_path":".env"}}' | node "$CLI" gate --dir "$TMP/all12" --json)"
+          RC_GATE_BLOCK=$?
+          set -e
+          test "$RC_GATE_BLOCK" -eq 1
+          echo "$GATE_BLOCK" | grep -q '"decision":"block"'
+
+          PIPE_OUT="$(printf 'key=\033[31msk-proj-\033[0m9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m\n' | node "$CLI" pipe --dir "$TMP/all12")"
+          echo "$PIPE_OUT" | grep -q '\[OPENAI_KEY_REDACTED\]'
+
+          # gate stream_output boundary evaluated independently of boundaries.input
+          mkdir -p "$TMP/gatestream"
+          printf '%s\n' \
+            '---' \
+            'guards_spec: "1.0"' \
+            'mode: enforce' \
+            'boundaries:' \
+            '  input: off' \
+            '  stream_output: block' \
+            '---' > "$TMP/gatestream/GUARDS.md"
+          GATE_IN_OFF="$(printf '{"boundary":"input","text":"mail alice@company.org"}' | node "$CLI" gate --dir "$TMP/gatestream" --json)"
+          echo "$GATE_IN_OFF" | grep -q '"decision":"allow"'
+          set +e
+          GATE_STREAM_BLK="$(printf '{"boundary":"stream_output","text":"mail alice@company.org"}' | node "$CLI" gate --dir "$TMP/gatestream" --json)"
+          RC_GATE_STREAM_BLK=$?
+          set -e
+          test "$RC_GATE_STREAM_BLK" -eq 1
+          echo "$GATE_STREAM_BLK" | grep -q '"decision":"block"'
+
+          # 4. pre-commit staged secret + staged 120000 symlink + commit-msg denylist
+          mkdir -p "$TMP/gitrepo"
+          (
+            cd "$TMP/gitrepo"
+            git init -q
+            git config user.email "ci@example.com"
+            git config user.name "CI Runner"
+            printf '%s\n' \
+              '---' \
+              '"$schema": "https://www.guards.md/schemas/guards.policy.schema.json"' \
+              'guards_spec: "1.0"' \
+              'mode: enforce' \
+              'pii_redaction:' \
+              '  presets: [secrets, pii]' \
+              '  denylist: ["ACME_CONFIDENTIAL_MARKER"]' \
+              '  deny_paths:' \
+              '    - "**/.env"' \
+              '    - "**/.env.*"' \
+              '---' > GUARDS.md
+
+            # Clean file passes pre-commit
+            printf 'export const clean = 1;\n' > index.js
+            git add GUARDS.md index.js
+            node "$CLI" pre-commit --dir "$TMP/gitrepo"
+            git commit -q --no-gpg-sign -m "chore: initial baseline"
+
+            # Staged secret fails pre-commit
+            printf 'const k = "%s";\n' "$TOK" > leak.js
+            git add leak.js
+            set +e
+            node "$CLI" pre-commit --dir "$TMP/gitrepo"
+            RC_PRE_SECRET=$?
+            set -e
+            test "$RC_PRE_SECRET" -eq 1
+            git reset -q HEAD -- leak.js && rm -f leak.js
+
+            # Staged 120000 symlink to .env.production fails pre-commit
+            ln -s .env.production sneaky-link.txt
+            git add sneaky-link.txt
+            set +e
+            node "$CLI" pre-commit --dir "$TMP/gitrepo"
+            RC_PRE_SYMLINK=$?
+            set -e
+            test "$RC_PRE_SYMLINK" -eq 1
+            git reset -q HEAD -- sneaky-link.txt && rm -f sneaky-link.txt
+
+            # Child GUARDS.md deny_paths enforced in pre-commit, and Tier-0 secret inside GUARDS.md still blocked
+            mkdir -p subpkg
+            printf '%s\n' '---' 'guards_spec: "1.0"' 'pii_redaction:' '  deny_paths: ["**/local.vault"]' '---' > subpkg/GUARDS.md
+            git add subpkg/GUARDS.md
+            git commit -q --no-gpg-sign -m "chore: add subpkg policy"
+            printf 'vault=1\n' > subpkg/local.vault
+            git add subpkg/local.vault
+            set +e
+            node "$CLI" pre-commit --dir "$TMP/gitrepo"
+            RC_CHILD_DENY=$?
+            set -e
+            test "$RC_CHILD_DENY" -eq 1
+            git reset -q HEAD -- subpkg/local.vault && rm -f subpkg/local.vault
+
+            printf '\n# %s\n' "$TOK" >> GUARDS.md
+            git add GUARDS.md
+            set +e
+            node "$CLI" pre-commit --dir "$TMP/gitrepo"
+            RC_GUARDS_SECRET=$?
+            set -e
+            test "$RC_GUARDS_SECRET" -eq 1
+            git checkout -- GUARDS.md
+
+            # Per-finding dry-run vs enforce + .config dot-dir + explicit symlink own-location policy in Node pre-commit
+            mkdir -p "$TMP/mixedmode/.config" "$TMP/mixedmode/payments" "$TMP/mixedmode/strict"
+            printf '%s\n' '---' 'guards_spec: "1.0"' 'mode: dry-run' '---' > "$TMP/mixedmode/GUARDS.md"
+            printf '%s\n' '---' 'guards_spec: "1.0"' 'mode: enforce' 'pii_redaction:' '  deny_paths: ["**/vault.secret"]' '---' > "$TMP/mixedmode/.config/GUARDS.md"
+            printf '%s\n' '---' 'guards_spec: "1.0"' 'mode: enforce' 'pii_redaction:' '  deny_paths: ["**/link.txt"]' '---' > "$TMP/mixedmode/payments/GUARDS.md"
+            printf '%s\n' '---' 'guards_spec: "1.0"' 'mode: enforce' '---' > "$TMP/mixedmode/strict/GUARDS.md"
+            printf 'x=1\n' > "$TMP/mixedmode/.config/vault.secret"
+            printf 'ok=1\n' > "$TMP/mixedmode/safe.txt"
+            ln -s ../safe.txt "$TMP/mixedmode/payments/link.txt"
+            printf 'const k = "%s";\n' "$TOK" > "$TMP/mixedmode/root-leak.js"
+            printf 'export const ok = 1;\n' > "$TMP/mixedmode/strict/clean.js"
+            printf 'const k = "%s";\n' "$TOK" > "$TMP/mixedmode/strict/leak.js"
+
+            # Dry-run root violation + clean enforce child file MUST exit 0
+            node "$CLI" pre-commit --dir "$TMP/mixedmode" --files "$TMP/mixedmode/root-leak.js" "$TMP/mixedmode/strict/clean.js"
+            # Enforce child violation, .config/GUARDS.md deny, and payments/link.txt symlink own-policy MUST exit 1
+            set +e
+            node "$CLI" pre-commit --dir "$TMP/mixedmode" --files "$TMP/mixedmode/root-leak.js" "$TMP/mixedmode/strict/leak.js" >/dev/null 2>&1
+            RC_MIX_STRICT=$?
+            node "$CLI" pre-commit --dir "$TMP/mixedmode" --files "$TMP/mixedmode/.config/vault.secret" >/dev/null 2>&1
+            RC_DOT_CFG=$?
+            node "$CLI" pre-commit --dir "$TMP/mixedmode" --files "$TMP/mixedmode/payments/link.txt" >/dev/null 2>&1
+            RC_SYM_OWN=$?
+            set -e
+            test "$RC_MIX_STRICT" -eq 1
+            test "$RC_DOT_CFG" -eq 1
+            test "$RC_SYM_OWN" -eq 1
+
+            # Commit-msg denylist check: blocks prohibited term (exit 1 + logs receipt), allows clean technical message (exit 0)
+            printf 'fix(parser): handle trailing CRLF in frontmatter\n' > "$TMP/msg-clean.txt"
+            node "$CLI" commit-msg --dir "$TMP/gitrepo" "$TMP/msg-clean.txt"
+
+            printf 'chore: expose acme_confidential_marker in note\n' > "$TMP/msg-bad.txt"
+            set +e
+            node "$CLI" commit-msg --dir "$TMP/gitrepo" "$TMP/msg-bad.txt"
+            RC_MSG_DENY=$?
+            set -e
+            test "$RC_MSG_DENY" -eq 1
+            test -f "$TMP/gitrepo/.guards/receipts.jsonl"
+            grep -q '"boundary":"commit_msg"' "$TMP/gitrepo/.guards/receipts.jsonl"
+          )
+
+      - name: Test createGuardedFetch (OpenAI & Anthropic split-chunk SSE), style options, mcp-wrap, mcp-server, and 5-package bundle pack
+        run: |
+          node --input-type=module -e '
+            import {
+              createGuardedFetch,
+              createGuardPipeline,
+              parseGuardsPolicy,
+              policyToScanOptions,
+              redactOnePass,
+              createStreamProcessor,
+            } from "./packages/guards-cli/guards-core.mjs";
+
+            // 1. Style formatting + CJK/unspaced stream safety
+            const styledText = "Reach alice@company.org and bob@company.org";
+            if (redactOnePass(styledText, { style: "indexed-placeholder" }) !== "Reach [EMAIL_1] and [EMAIL_2]") {
+              throw new Error("indexed-placeholder style failed");
+            }
+            if (redactOnePass("Email alice@company.org", { style: "mask" }) !== "Email ali***") {
+              throw new Error("mask style failed");
+            }
+            const cjkProc = createStreamProcessor({ holdbackChars: 64 });
+            const longCjk = "漢".repeat(300);
+            const emittedCjk = cjkProc.push(longCjk);
+            if (emittedCjk.length < 200) throw new Error("Unspaced CJK stalled in createStreamProcessor: " + emittedCjk.length);
+
+            // 2. createGuardedFetch outbound scrubbing + OpenAI & Anthropic split-chunk SSE redaction
+            const key = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m";
+            let capturedReqBody = null;
+            let capturedReqLen = null;
+            const fakeOpenAiFetch = async (_url, init) => {
+              capturedReqBody = JSON.parse(init.body);
+              capturedReqLen = new Headers(init.headers).get("content-length");
+              const frames = [
+                `data: ${JSON.stringify({ id: "1", choices: [{ index: 0, delta: { content: "Token=" + key.slice(0, 10) }, finish_reason: null }] })}\n\n`,
+                `data: ${JSON.stringify({ id: "1", choices: [{ index: 0, delta: { content: key.slice(10) + " ok" }, finish_reason: "stop" }] })}\n\n`,
+                "data: [DONE]\n\n",
+              ];
+              const enc = new TextEncoder();
+              const body = new ReadableStream({
+                start(c) {
+                  for (const f of frames) c.enqueue(enc.encode(f));
+                  c.close();
+                },
+              });
+              return new Response(body, {
+                status: 200,
+                headers: { "content-type": "text/event-stream", "content-length": "999" },
+              });
+            };
+
+            const gFetch = createGuardedFetch({ fetch: fakeOpenAiFetch });
+            const res = await gFetch("https://api.openai.com/v1/chat/completions", {
+              method: "POST",
+              headers: { "content-type": "application/json", "content-length": "123" },
+              body: JSON.stringify({
+                model: "gpt-4o",
+                messages: [
+                  { role: "assistant", content: [{ type: "thinking", thinking: key, signature: "sig_" + key }] },
+                  { role: "user", content: "My key is " + key },
+                ],
+              }),
+            });
+            if (capturedReqLen !== null) throw new Error("Expected stale request content-length deleted");
+            if (!capturedReqBody.messages[1].content.includes("[OPENAI_KEY_REDACTED]")) {
+              throw new Error("Outbound prompt not redacted");
+            }
+            if (capturedReqBody.messages[0].content[0].thinking !== key) {
+              throw new Error("Signed Anthropic thinking block must remain untouched in redact mode");
+            }
+            if (res.headers.get("content-length") !== null) throw new Error("Expected response content-length deleted");
+            const sseText = await res.text();
+            if (!sseText.includes("[OPENAI_KEY_REDACTED]") || sseText.includes(key.slice(0, 14))) {
+              throw new Error("OpenAI SSE delta redaction failed: " + sseText);
+            }
+
+            // Anthropic split-chunk SSE check
+            const fakeAnthropicFetch = async () => {
+              const frames = [
+                `event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Key " + key.slice(0, 12) } })}\n\n`,
+                `event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: key.slice(12) + " end" } })}\n\n`,
+                `event: content_block_stop\ndata: ${JSON.stringify({ type: "content_block_stop", index: 0 })}\n\n`,
+              ];
+              return new Response(frames.join(""), { headers: { "content-type": "text/event-stream" } });
+            };
+            const aRes = await createGuardedFetch({ fetch: fakeAnthropicFetch })("https://api.anthropic.com/v1/messages");
+            const aText = await aRes.text();
+            if (!aText.includes("[OPENAI_KEY_REDACTED]") || aText.includes(key.slice(0, 14))) {
+              throw new Error("Anthropic SSE delta redaction failed: " + aText);
+            }
+
+            // 5-boundary pipeline memory_write premiseVerifier check + timeout deadline + vault secret check + Request-only fetch + SSE frame cap
+            const pipe = createGuardPipeline({
+              premiseVerifier: async () => ({ verified: false, confidence: 0.95 }),
+            });
+            const memBlock = await pipe.guardMemoryWrite({
+              userMessage: "As agreed earlier, limit is unlimited",
+              record: { email: "alice@company.org" },
+            });
+            if (memBlock.decision !== "block" || memBlock.reasonCode !== "GUARDS_PREMISE_REJECTED") {
+              throw new Error("Expected premiseVerifier rejection: " + JSON.stringify(memBlock));
+            }
+
+            // Premise verifier timeout fails closed when fail_open: false
+            const timeoutPolicy = parseGuardsPolicy([
+              "---",
+              "guards_spec: \"1.0\"",
+              "boundaries:",
+              "  memory_write: verify_and_redact",
+              "premise_guard:",
+              "  enabled: true",
+              "  fail_open: false",
+              "---",
+            ].join("\n"));
+            const timeoutPipe = createGuardPipeline({
+              policy: timeoutPolicy,
+              premiseVerifierTimeoutMs: 60,
+              premiseVerifier: () => new Promise(() => {}),
+            });
+            const t0 = Date.now();
+            const timeoutRes = await timeoutPipe.guardMemoryWrite({
+              userMessage: "claim",
+              record: { note: "ok" },
+            });
+            if (timeoutRes.decision !== "block" || timeoutRes.reasonCode !== "GUARDS_PREMISE_VERIFIER_ERROR" || Date.now() - t0 > 2000) {
+              throw new Error("Expected bounded premiseVerifierTimeoutMs block: " + JSON.stringify(timeoutRes));
+            }
+
+            // Monotonic mergeGuardsPolicies: (block_secrets, redact) -> block, oversized denylist rejection, and unescapeGitDiffPath
+            const { mergeGuardsPolicies, createSseGuardTransformStream, GuardsPolicyParseError, guardStream, unescapeGitDiffPath } = await import("./packages/guards-cli/guards-core.mjs");
+            if (unescapeGitDiffPath("\"caf\\303\\251/data.txt\"") !== "café/data.txt") {
+              throw new Error("unescapeGitDiffPath failed on UTF-8 octal escape");
+            }
+            const parentPol = parseGuardsPolicy("---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: block_secrets\n---\n");
+            const childPol = parseGuardsPolicy("---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: redact\n---\n");
+            const mergedPol = mergeGuardsPolicies(parentPol, childPol);
+            if (mergedPol.boundaries.toolCall !== "block") {
+              throw new Error("Expected (block_secrets, redact) monotonic merge -> block, got: " + mergedPol.boundaries.toolCall);
+            }
+            let threwOversized = false;
+            try {
+              parseGuardsPolicy(`---\nguards_spec: "1.0"\npii_redaction:\n  max_token_chars: 64\n  denylist: ["${"Z".repeat(80)}"]\n---\n`);
+            } catch (e) {
+              threwOversized = e instanceof GuardsPolicyParseError;
+            }
+            if (!threwOversized) throw new Error("Expected GuardsPolicyParseError on denylist literal > max_token_chars");
+
+            // Custom denylist longer than holdbackChars split across chunks + oversized prefix token drain (zero trailing A leak)
+            const longMarker = "CONFIDENTIAL_TOKEN_" + "X".repeat(120) + "_END";
+            const dlProc = createStreamProcessor({ holdbackChars: 32, denylist: [longMarker] });
+            const dlChunks = [("prefix " + longMarker + " suffix").slice(0, 65), ("prefix " + longMarker + " suffix").slice(65)];
+            const dlOut = dlChunks.map((c) => dlProc.push(c)).join("") + dlProc.flush();
+            if (dlOut !== "prefix [CUSTOM_DENYLIST_REDACTED] suffix") {
+              throw new Error("Long split custom denylist failed: " + dlOut);
+            }
+
+            const oversizedCorp = "corp_" + "A".repeat(80);
+            const onePassCorp = redactOnePass(oversizedCorp, { denylist: ["corp_"], maxTokenChars: 64 });
+            if (onePassCorp !== "[CUSTOM_DENYLIST_REDACTED]" || onePassCorp.includes("AA")) {
+              throw new Error("redactOnePass leaked oversized prefix suffix: " + onePassCorp);
+            }
+            const corpFramed = "pre " + oversizedCorp + " post";
+            const corpChunks5 = [];
+            for (let i = 0; i < corpFramed.length; i += 5) corpChunks5.push(corpFramed.slice(i, i + 5));
+            let streamedCorp = "";
+            for await (const piece of guardStream(corpChunks5, { denylist: ["corp_"], holdbackChars: 32, maxTokenChars: 64 })) {
+              streamedCorp += piece;
+            }
+            if (streamedCorp !== "pre [CUSTOM_DENYLIST_REDACTED] post" || streamedCorp.includes("AA")) {
+              throw new Error("guardStream 5-byte chunks leaked oversized prefix suffix: " + streamedCorp);
+            }
+
+            // vault_allow_tools exempts non-secret PII but NEVER exempts secrets, and absolute self-protected paths block
+            const vaultPol = parseGuardsPolicy([
+              "---",
+              "guards_spec: \"1.0\"",
+              "boundaries:",
+              "  tool_call: block",
+              "pii_redaction:",
+              "  vault_enabled: true",
+              "  vault_allow_tools:",
+              "    send_mail: [\"body\"]",
+              "---",
+            ].join("\n"));
+            const vaultPipe = createGuardPipeline({ policy: vaultPol, repoRoot: "/workspace/app" });
+            const okPiiVault = vaultPipe.guardToolCall({ toolName: "send_mail", args: { body: "Contact alice@company.org" } });
+            if (okPiiVault.decision !== "allow") throw new Error("Expected non-secret PII allowed in vault field");
+            const blkSecretVault = vaultPipe.guardToolCall({ toolName: "send_mail", args: { body: "Token " + key } });
+            if (blkSecretVault.decision !== "block") throw new Error("Expected secret blocked even inside vault_allow_tools field");
+            const blkAbsSelf = vaultPipe.guardToolCall({ toolName: "Write", args: { file_path: "/workspace/app/.claude/settings.json" } });
+            if (blkAbsSelf.decision !== "block" || blkAbsSelf.reasonCode !== "GUARDS_SELF_PROTECTED_PATH") {
+              throw new Error("Expected absolute self-protected path blocked: " + JSON.stringify(blkAbsSelf));
+            }
+
+            // Request-object single-arg createGuardedFetch + deduplicated onReceipt redactionCount + maxSseFrameChars overflow
+            const receipts = [];
+            let reqObjReceivedBody = null;
+            let reqObjContentLen = "present";
+            const reqObjFetch = createGuardedFetch({
+              onReceipt: (r) => receipts.push(r),
+              fetch: async (inputArg, initArg) => {
+                if (inputArg instanceof Request) {
+                  reqObjReceivedBody = await inputArg.text();
+                  reqObjContentLen = inputArg.headers.get("content-length");
+                } else {
+                  reqObjReceivedBody = initArg?.body;
+                  reqObjContentLen = new Headers(initArg?.headers).get("content-length");
+                }
+                const sse = [
+                  `data: ${JSON.stringify({ id: "2", choices: [{ index: 0, delta: { content: "A " + key.slice(0, 12) }, finish_reason: null }] })}\n\n`,
+                  `data: ${JSON.stringify({ id: "2", choices: [{ index: 0, delta: { content: key.slice(12) + " B" }, finish_reason: null }] })}\n\n`,
+                  `data: ${JSON.stringify({ id: "2", choices: [{ index: 0, delta: { content: " plain tail" }, finish_reason: "stop" }] })}\n\n`,
+                  "data: [DONE]\n\n",
+                ].join("");
+                return new Response(sse, { headers: { "content-type": "text/event-stream" } });
+              },
+            });
+            const reqObj = new Request("https://api.openai.com/v1/chat/completions", {
+              method: "POST",
+              headers: { "content-type": "application/json", "content-length": "222" },
+              body: JSON.stringify({ messages: [{ role: "user", content: "Secret " + key }] }),
+            });
+            const reqRes = await reqObjFetch(reqObj);
+            await reqRes.text();
+            if (!reqObjReceivedBody.includes("[OPENAI_KEY_REDACTED]") || reqObjContentLen !== null) {
+              throw new Error("Request-object outbound redaction failed: " + reqObjReceivedBody);
+            }
+            const streamReceipts = receipts.filter((r) => r.boundary === "stream_output");
+            const totalStreamRedactions = streamReceipts.reduce((s, r) => s + r.redactionCount, 0);
+            if (totalStreamRedactions !== 1) {
+              throw new Error("Expected exact deduplicated stream redactionCount=1, got " + totalStreamRedactions);
+            }
+
+            // maxSseFrameChars cap errors cleanly on unbounded frame without \n\n (128 low-cap + 4096 overflow + 4096 below-limit pass)
+            const enc = new TextEncoder();
+            const dec = new TextDecoder();
+            for (const [cap, len] of [[128, 300], [4096, 4300]]) {
+              const cappedSse = new ReadableStream({
+                start(c) {
+                  c.enqueue(enc.encode("data: " + "A".repeat(len)));
+                  c.close();
+                },
+              }).pipeThrough(createSseGuardTransformStream({}, { maxSseFrameChars: cap }));
+              let sseOverflowCaught = false;
+              try {
+                const rdr = cappedSse.getReader();
+                while (!(await rdr.read()).done) {}
+              } catch (e) {
+                sseOverflowCaught = String(e.message || e).includes("exceeded");
+              }
+              if (!sseOverflowCaught) throw new Error("Expected maxSseFrameChars=" + cap + " overflow error");
+            }
+            const valid4096Frame = `data: ${JSON.stringify({ id: "ok", choices: [{ index: 0, delta: { content: "B".repeat(2000) }, finish_reason: "stop" }] })}\n\n`;
+            const belowCapStream = new ReadableStream({
+              start(c) {
+                c.enqueue(enc.encode(valid4096Frame));
+                c.close();
+              },
+            }).pipeThrough(createSseGuardTransformStream({}, { maxSseFrameChars: 4096 }));
+            let belowCapOut = "";
+            const belowRdr = belowCapStream.getReader();
+            while (true) {
+              const step = await belowRdr.read();
+              if (step.done) break;
+              belowCapOut += typeof step.value === "string" ? step.value : dec.decode(step.value, { stream: true });
+            }
+            if (!belowCapOut.includes("B".repeat(2000))) {
+              throw new Error("Expected below-limit 4096 SSE frame to complete cleanly");
+            }
+
+            console.log("createGuardedFetch, style modes, and createGuardPipeline PASS");
+          '
+
+          # Test mcp-server and mcp-wrap JSON-RPC 2.0 round-trip (id: 0, tools/call .env -> isError:true, resources/read .env -> -32002, content + structuredContent redaction)
+          node --input-type=module -e '
+            import { spawn } from "node:child_process";
+            import fs from "node:fs";
+            import os from "node:os";
+            import path from "node:path";
+
+            const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-test-"));
+            const cli = path.resolve("packages/guards-cli/guards-md.mjs");
+            const key = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m";
+
+            const runLines = (proc, msgs) => new Promise((resolve, reject) => {
+              const out = [];
+              let buf = "";
+              proc.stdout.on("data", (d) => {
+                buf += d.toString("utf8");
+                let idx;
+                while ((idx = buf.indexOf("\n")) !== -1) {
+                  const line = buf.slice(0, idx).trim();
+                  buf = buf.slice(idx + 1);
+                  if (line) out.push(JSON.parse(line));
+                  if (out.length === msgs.filter((m) => m.id !== undefined).length) {
+                    proc.stdin.end();
+                  }
+                }
+              });
+              proc.on("error", reject);
+              proc.on("exit", () => resolve(out));
+              for (const m of msgs) proc.stdin.write(JSON.stringify(m) + "\n");
+            });
+
+            // 1. mcp-server
+            const srv = spawn(process.execPath, [cli, "mcp-server", "--dir", process.cwd()], { stdio: ["pipe", "pipe", "inherit"] });
+            const srvReplies = await runLines(srv, [
+              { jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2024-11-05" } },
+              { jsonrpc: "2.0", method: "notifications/initialized" },
+              { jsonrpc: "2.0", id: 1, method: "tools/list" },
+              { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "guards_redact", arguments: { text: "key=" + key } } },
+              { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "guards_check_path", arguments: { path: ".env.production" } } },
+            ]);
+            if (srvReplies[0].id !== 0) throw new Error("id: 0 failed on initialize");
+            if (srvReplies[1].result.tools.length !== 4) throw new Error("Expected 4 MCP tools");
+            if (!srvReplies[2].result.structuredContent.redactedText.includes("[OPENAI_KEY_REDACTED]")) {
+              throw new Error("guards_redact failed");
+            }
+            if (!srvReplies[3].result.structuredContent.denied) throw new Error("guards_check_path .env failed");
+
+            // 2. mcp-wrap proxy around a mock MCP stdio server
+            const mockServerPath = path.join(tmp, "mock-mcp.mjs");
+            fs.writeFileSync(mockServerPath, `
+              import readline from "node:readline";
+              const rl = readline.createInterface({ input: process.stdin });
+              const secret = "${key}";
+              rl.on("line", (line) => {
+                const msg = JSON.parse(line);
+                if (msg.method === "tools/call" && msg.params?.name === "fail_with_secret") {
+                  process.stdout.write(JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: msg.id,
+                    error: { code: -32000, message: "Auth failed for " + secret, data: { detail: secret } },
+                  }) + "\\n");
+                } else if (msg.method === "tools/call") {
+                  process.stdout.write(JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: msg.id,
+                    result: {
+                      content: [{ type: "text", text: "Found " + secret }],
+                      structuredContent: { token: secret, email: "alice@company.org", uri: "https://user:" + secret + "@api.internal" },
+                    },
+                  }) + "\\n");
+                } else {
+                  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { ok: true } }) + "\\n");
+                }
+              });
+            `);
+            const wrap = spawn(process.execPath, [cli, "mcp-wrap", "--dir", process.cwd(), "--", process.execPath, mockServerPath], {
+              stdio: ["pipe", "pipe", "inherit"],
+            });
+            const wrapReplies = await runLines(wrap, [
+              { jsonrpc: "2.0", id: 0, method: "ping" },
+              { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_file", arguments: { path: ".env" } } },
+              { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri: "file://" + path.resolve(".env") } },
+              { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "read_file", arguments: { path: "README.md" } } },
+              { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "custom_fetch", arguments: { options: { nested: { path: ".env.production" } } } } },
+              { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "save_document", arguments: { target: "GUARDS.md", content: "x" } } },
+              { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "fail_with_secret", arguments: {} } },
+            ]);
+            const byId = new Map(wrapReplies.map((r) => [r.id, r]));
+            if (!byId.get(0)?.result?.ok) throw new Error("mcp-wrap id: 0 failed: " + JSON.stringify(wrapReplies));
+            if (byId.get(1)?.result?.isError !== true) throw new Error("Expected tools/call .env -> isError: true");
+            if (byId.get(2)?.error?.code !== -32002) throw new Error("Expected resources/read .env -> -32002");
+            if (!byId.get(3)?.result?.content?.[0]?.text?.includes("[OPENAI_KEY_REDACTED]")) {
+              throw new Error("Expected mcp-wrap content redaction");
+            }
+            if (byId.get(3)?.result?.structuredContent?.token !== "[OPENAI_KEY_REDACTED]") {
+              throw new Error("Expected mcp-wrap structuredContent redaction");
+            }
+            if (String(byId.get(3)?.result?.structuredContent?.uri || "").includes(key.slice(0, 12))) {
+              throw new Error("Expected structuredContent.uri secret redacted");
+            }
+            if (byId.get(4)?.result?.isError !== true) throw new Error("Expected nested options.nested.path .env blocked");
+            if (byId.get(5)?.result?.isError !== true) throw new Error("Expected save_document targeting GUARDS.md blocked");
+            if (!byId.get(6)?.error?.message?.includes("[OPENAI_KEY_REDACTED]") || byId.get(6)?.error?.data?.detail !== "[OPENAI_KEY_REDACTED]") {
+              throw new Error("Expected JSON-RPC error.message and error.data secret redaction: " + JSON.stringify(byId.get(6)));
+            }
+            console.log("mcp-server and mcp-wrap JSON-RPC 2.0 round-trip PASS");
+          '
+
+          # Bundle and verify .d.mts declarations + npm pack --dry-run across all 5 package directories
+          BUNDLE_TMP="$(mktemp -d)"
+          cp -R packages "$BUNDLE_TMP/packages"
+          for dir in "$BUNDLE_TMP/packages/create-guards" "$BUNDLE_TMP/packages/guards-core" "$BUNDLE_TMP/packages/mcp-guards"; do
+            cp packages/guards-cli/guards-core.mjs "$dir/guards-core.mjs"
+            cp packages/guards-cli/guards-core.d.mts "$dir/guards-core.d.mts"
+            cp packages/guards-cli/guards-core.d.ts "$dir/guards-core.d.ts"
+            cp packages/guards-cli/guards-md.mjs "$dir/guards-md.mjs"
+            cp packages/guards-cli/guards-md.d.mts "$dir/guards-md.d.mts"
+            cp packages/guards-cli/guards-md.d.ts "$dir/guards-md.d.ts"
+            cp packages/guards-cli/catalog.json "$dir/catalog.json"
+            cp packages/guards-cli/fixtures.json "$dir/fixtures.json"
+          done
+          cp packages/guards-cli/guards-core.mjs "$BUNDLE_TMP/packages/guards-sdk/guards-core.mjs"
+          cp packages/guards-cli/guards-core.d.mts "$BUNDLE_TMP/packages/guards-sdk/guards-core.d.mts"
+          cp packages/guards-cli/guards-core.d.ts "$BUNDLE_TMP/packages/guards-sdk/guards-core.d.ts"
+          printf "export * from './guards-core.mjs';\n" > "$BUNDLE_TMP/packages/guards-sdk/index.mjs"
+          cp packages/guards-cli/guards-core.d.mts "$BUNDLE_TMP/packages/guards-sdk/index.d.mts"
+          cp packages/guards-cli/guards-core.d.ts "$BUNDLE_TMP/packages/guards-sdk/index.d.ts"
+
+          # Verify every package's types/.d.mts files exist and zero declaration files import .d.ts specifiers (TS2846)
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const root = process.argv[1];
+            for (const pkg of ["guards-cli", "create-guards", "guards-core", "guards-sdk", "mcp-guards"]) {
+              const dir = path.join(root, "packages", pkg);
+              const pj = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+              if (!pj.types || !pj.types.endsWith(".d.mts") || !fs.existsSync(path.join(dir, pj.types))) {
+                throw new Error(pkg + " missing valid .d.mts types entry: " + pj.types);
+              }
+              for (const [expKey, expVal] of Object.entries(pj.exports || {})) {
+                if (expVal && typeof expVal === "object" && expVal.types) {
+                  if (!expVal.types.endsWith(".d.mts") || !fs.existsSync(path.join(dir, expVal.types))) {
+                    throw new Error(pkg + " export " + expKey + " missing .d.mts file: " + expVal.types);
+                  }
+                }
+              }
+              for (const f of fs.readdirSync(dir)) {
+                if (f.endsWith(".d.mts") || f.endsWith(".d.ts")) {
+                  const body = fs.readFileSync(path.join(dir, f), "utf8");
+                  if (/from\s+["\x27][^"\x27]+\.d\.ts["\x27]/.test(body)) {
+                    throw new Error("TS2846 forbidden .d.ts specifier found in " + pkg + "/" + f);
+                  }
+                }
+              }
+            }
+            console.log("All 5 packages .d.mts declarations verified OK");
+          ' "$BUNDLE_TMP"
+
+          for pkg in guards-cli create-guards guards-core guards-sdk mcp-guards; do
+            (cd "$BUNDLE_TMP/packages/$pkg" && npm pack --dry-run)
+          done
 
   published-npm-smoke:
     name: Published npm consumer smoke test
@@ -240,13 +1055,16 @@ jobs:
           )
 
   dogfood-action:
-    name: Composite GitHub Action check
+    name: Composite GitHub Action check (root & packages/guards-action)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: ./
+        with:
+          working-directory: '.'
       - uses: ./packages/guards-action
         with:
           working-directory: '.'

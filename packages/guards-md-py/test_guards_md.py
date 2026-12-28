@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import os
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List
+from unittest import mock
 
 import guards_md
 
@@ -196,6 +201,219 @@ class GuardsMdConformanceTest(unittest.TestCase):
             chunks_16 = [full_text[i : i + 16] for i in range(0, len(full_text), 16)]
             streamed = "".join(guards_md.guard_stream(chunks_16))
             self.assertEqual(streamed, one_pass, f"Streaming mismatch on {raw_line[:32]}")
+
+    def test_top_level_schema_key_accepted(self) -> None:
+        doc = (
+            "---\n"
+            '"$schema": "https://www.guards.md/schemas/guards.policy.schema.json"\n'
+            'guards_spec: "1.0"\n'
+            "mode: enforce\n"
+            "---\n"
+        )
+        parsed = guards_md.parse_guards_policy(doc)
+        self.assertEqual(parsed["guardsSpec"], "1.0")
+        self.assertEqual(parsed["mode"], "enforce")
+
+        bad_schema = "---\n$schema: 123\nguards_spec: \"1.0\"\n---\n"
+        with self.assertRaises(guards_md.GuardsPolicyParseError):
+            guards_md.parse_guards_policy(bad_schema)
+
+    def test_cli_main_subcommands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            buf_init = io.StringIO()
+            with contextlib.redirect_stdout(buf_init):
+                rc_init = guards_md.main(["init", "--dir", str(tmp_path)])
+            self.assertEqual(rc_init, 0)
+            self.assertTrue((tmp_path / "GUARDS.md").exists())
+
+            buf_check = io.StringIO()
+            with contextlib.redirect_stdout(buf_check):
+                rc_check = guards_md.main(["check", str(tmp_path), "--json"])
+            self.assertEqual(rc_check, 0)
+            check_data = json.loads(buf_check.getvalue())
+            self.assertTrue(check_data["ok"])
+            self.assertEqual(check_data["filesChecked"], 1)
+
+            secret_tok = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
+            fake_stdin = io.StringIO(f"token={secret_tok}\n")
+            buf_pipe = io.StringIO()
+            with mock.patch("sys.stdin", fake_stdin), contextlib.redirect_stdout(buf_pipe):
+                rc_pipe = guards_md.main(["pipe", "--dir", str(tmp_path)])
+            self.assertEqual(rc_pipe, 0)
+            self.assertIn("[OPENAI_KEY_REDACTED]", buf_pipe.getvalue())
+            self.assertNotIn(secret_tok[:12], buf_pipe.getvalue())
+
+            clean_file = tmp_path / "clean.py"
+            clean_file.write_text("x = 42\n", encoding="utf-8")
+            self.assertEqual(
+                guards_md.main(["pre-commit", "--dir", str(tmp_path), "--files", str(clean_file)]),
+                0,
+            )
+
+            leak_file = tmp_path / "leak.py"
+            leak_file.write_text(f"API={secret_tok}\n", encoding="utf-8")
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                rc_leak = guards_md.main(["pre-commit", "--dir", str(tmp_path), "--files", str(leak_file)])
+            self.assertEqual(rc_leak, 1)
+            self.assertIn("OPENAI_KEY", err_buf.getvalue())
+
+            legacy_file = tmp_path / "GUARDRAILS.md"
+            legacy_file.write_text("# Legacy\n\n- Keep credentials out of outputs.\n", encoding="utf-8")
+            conv_buf = io.StringIO()
+            with contextlib.redirect_stdout(conv_buf):
+                rc_conv = guards_md.main(["convert-guardrails", str(legacy_file), "--dry-run"])
+            self.assertEqual(rc_conv, 0)
+            self.assertIn('guards_spec: "1.0"', conv_buf.getvalue())
+
+            conf_buf = io.StringIO()
+            with contextlib.redirect_stdout(conf_buf):
+                rc_conf = guards_md.main(["verify-conformance", "--fixtures", str(FIXTURES_PATH)])
+            self.assertEqual(rc_conf, 0)
+            self.assertIn("CONFORMANCE PASS: 42 checks", conf_buf.getvalue())
+
+            # Unknown --* flags fail closed across subcommands
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(guards_md.main(["pipe", "--unknown-flag"]), 1)
+                self.assertEqual(guards_md.main(["convert-guardrails", str(legacy_file), "--unknown-flag"]), 1)
+                self.assertEqual(guards_md.main(["verify-conformance", "--unknown-flag"]), 1)
+
+    def test_monotonic_tool_call_merge_and_oversized_denylist_and_split_ansi_pipe(self) -> None:
+        parent = guards_md.parse_guards_policy(
+            '---\nguards_spec: "1.0"\nboundaries:\n  tool_call: block_secrets\n---\n'
+        )
+        child = guards_md.parse_guards_policy(
+            '---\nguards_spec: "1.0"\nboundaries:\n  tool_call: redact\n---\n'
+        )
+        merged = guards_md.merge_guards_policies(parent, child)
+        self.assertEqual(merged["boundaries"]["toolCall"], "block")
+
+        oversized = "X" * 90
+        with self.assertRaises(guards_md.GuardsPolicyParseError):
+            guards_md.parse_guards_policy(
+                f'---\nguards_spec: "1.0"\npii_redaction:\n  max_token_chars: 64\n  denylist: ["{oversized}"]\n---\n'
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            (tmp_path / "GUARDS.md").write_text(guards_md.CANONICAL_GUARDS_MD, encoding="utf-8")
+            sub = tmp_path / "packages" / "payments"
+            sub.mkdir(parents=True)
+            (sub / "GUARDS.md").write_text(
+                '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths: ["**/vault.secret"]\n---\n',
+                encoding="utf-8",
+            )
+            secret_file = sub / "vault.secret"
+            secret_file.write_text("placeholder\n", encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()):
+                rc_child_deny = guards_md.main(
+                    ["pre-commit", "--dir", str(tmp_path), "--files", str(secret_file)]
+                )
+            self.assertEqual(rc_child_deny, 1)
+
+            # Split ANSI SGR sequence across 64-char read boundary in pipe
+            secret_tok = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
+            pad = ("a" * 61) + "="
+            ansi_payload = f"{pad}\x1b[31m{secret_tok}\x1b[0m\n"
+            buf_ansi = io.StringIO()
+            with mock.patch("sys.stdin", io.StringIO(ansi_payload)), contextlib.redirect_stdout(buf_ansi):
+                rc_ansi = guards_md.main(["pipe", "--dir", str(tmp_path)])
+            self.assertEqual(rc_ansi, 0)
+            self.assertIn("[OPENAI_KEY_REDACTED]", buf_ansi.getvalue())
+            self.assertNotIn(secret_tok[:10], buf_ansi.getvalue())
+
+    def test_dot_dir_policy_symlink_own_policy_per_finding_mode_and_git_unescape(self) -> None:
+        self.assertEqual(
+            guards_md.unescape_git_diff_path('"caf\\303\\251/data.txt"'),
+            "café/data.txt",
+        )
+        self.assertEqual(
+            guards_md.unescape_git_diff_path('"b/caf\\303\\251/GUARDS.md"', strip_b_prefix=True),
+            "café/GUARDS.md",
+        )
+        self.assertEqual(
+            guards_md.unescape_git_diff_path('"dir\\\\sub/\\"quoted\\".txt"'),
+            'dir\\sub/"quoted".txt',
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            # Root dry-run policy; .config and strict child directories tighten to enforce
+            (tmp_path / "GUARDS.md").write_text(
+                '---\nguards_spec: "1.0"\nmode: dry-run\n---\n',
+                encoding="utf-8",
+            )
+
+            # 1. Leading-dot directory (.config/GUARDS.md) must resolve even with ./.config/... argument
+            dot_cfg = tmp_path / ".config"
+            dot_cfg.mkdir()
+            (dot_cfg / "GUARDS.md").write_text(
+                '---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths: ["**/vault.secret"]\n---\n',
+                encoding="utf-8",
+            )
+            dot_secret = dot_cfg / "vault.secret"
+            dot_secret.write_text("x=1\n", encoding="utf-8")
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(str(tmp_path))
+                with contextlib.redirect_stderr(io.StringIO()):
+                    rc_dot = guards_md.main(["pre-commit", "--dir", str(tmp_path), "--files", "./.config/vault.secret"])
+            finally:
+                os.chdir(old_cwd)
+            self.assertEqual(rc_dot, 1)
+
+            # 2. Symlink own-location policy: payments/GUARDS.md denies **/link.txt while target ../safe.txt is clean
+            safe_file = tmp_path / "safe.txt"
+            safe_file.write_text("ok = 1\n", encoding="utf-8")
+            payments = tmp_path / "payments"
+            payments.mkdir()
+            (payments / "GUARDS.md").write_text(
+                '---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths: ["**/link.txt"]\n---\n',
+                encoding="utf-8",
+            )
+            sym_path = payments / "link.txt"
+            os.symlink("../safe.txt", str(sym_path))
+            with contextlib.redirect_stderr(io.StringIO()):
+                rc_sym_own = guards_md.main(["pre-commit", "--dir", str(tmp_path), "--files", str(sym_path)])
+            self.assertEqual(rc_sym_own, 1)
+
+            # Reverse symlink check: root symlink pointing into .config/vault.secret blocked by target directory policy
+            rev_sym = tmp_path / "sneaky_ref.txt"
+            os.symlink(".config/vault.secret", str(rev_sym))
+            with contextlib.redirect_stderr(io.StringIO()):
+                rc_sym_target = guards_md.main(["pre-commit", "--dir", str(tmp_path), "--files", str(rev_sym)])
+            self.assertEqual(rc_sym_target, 1)
+
+            # 3. Per-finding dry-run vs enforce: dry-run root violation + clean enforce child file MUST exit 0
+            strict_dir = tmp_path / "strict"
+            strict_dir.mkdir()
+            (strict_dir / "GUARDS.md").write_text(
+                '---\nguards_spec: "1.0"\nmode: enforce\n---\n',
+                encoding="utf-8",
+            )
+            secret_tok = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
+            root_leak = tmp_path / "root_leak.py"
+            root_leak.write_text(f"KEY = '{secret_tok}'\n", encoding="utf-8")
+            strict_clean = strict_dir / "clean.py"
+            strict_clean.write_text("clean = True\n", encoding="utf-8")
+            dry_err = io.StringIO()
+            with contextlib.redirect_stderr(dry_err):
+                rc_dry_only = guards_md.main(
+                    ["pre-commit", "--dir", str(tmp_path), "--files", str(root_leak), str(strict_clean)]
+                )
+            self.assertEqual(rc_dry_only, 0)
+            self.assertIn("[dry-run]", dry_err.getvalue())
+
+            # Enforce child violation MUST exit 1
+            strict_leak = strict_dir / "leak.py"
+            strict_leak.write_text(f"KEY = '{secret_tok}'\n", encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()):
+                rc_strict_leak = guards_md.main(
+                    ["pre-commit", "--dir", str(tmp_path), "--files", str(root_leak), str(strict_leak)]
+                )
+            self.assertEqual(rc_strict_leak, 1)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,34 @@
+- id: guards-md-check
+  name: GUARDS.md Policy Validation
+  description: Validate GUARDS.md 1.0 YAML frontmatter and monotonic directory policy inheritance.
+  entry: guards-md check .
+  language: node
+  files: (^|/)GUARDS\.md$
+  types: []
+  types_or: [file, symlink]
+  pass_filenames: false
+
+- id: guards-md-pre-commit
+  name: GUARDS.md Staged Secret and deny_paths Scan
+  description: Block commits containing secrets or paths/symlinks matching GUARDS.md deny_paths.
+  entry: guards-md pre-commit --files
+  language: node
+  types: []
+  types_or: [file, symlink]
+  require_serial: true
+
+- id: guards-md-commit-msg
+  name: GUARDS.md Commit Message Denylist and Secret Scan
+  description: Enforce GUARDS.md denylist terms and Tier-0 secret redaction rules on git commit messages.
+  entry: guards-md commit-msg
+  language: node
+  stages: [commit-msg]
+
+- id: guards-md-py-pre-commit
+  name: GUARDS.md Python Staged Secret and deny_paths Scan
+  description: Pure-Python stdlib pre-commit scanner for repositories without Node.js.
+  entry: guards-md-py pre-commit --files
+  language: python
+  types: []
+  types_or: [file, symlink]
+  require_serial: true

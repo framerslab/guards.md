@@ -1,0 +1,32 @@
+{
+  "name": "guards-md",
+  "owner": {
+    "name": "Framers Lab, Inc.",
+    "email": "team@manic.agency",
+    "url": "https://frame.dev"
+  },
+  "metadata": {
+    "description": "Deterministic GUARDS.md 1.0 policy validator, 12-agent hook installer, MCP firewall proxy, and streaming secret/PII redactor.",
+    "version": "1.1.0",
+    "homepage": "https://www.guards.md/"
+  },
+  "plugins": [
+    {
+      "name": "guards-md",
+      "description": "Set up, validate, sync, and enforce deterministic GUARDS.md 1.0 repository guardrails and MCP server firewalls.",
+      "version": "1.1.0",
+      "author": {
+        "name": "Framers Lab, Inc.",
+        "email": "team@manic.agency"
+      },
+      "homepage": "https://www.guards.md/",
+      "repository": "https://github.com/framerslab/guards.md",
+      "license": "Apache-2.0",
+      "source": "./",
+      "skills": [
+        "./skills/guards-md",
+        "./skills/streaming-pii-redaction"
+      ]
+    }
+  ]
+}

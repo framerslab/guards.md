@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_npm:
-        description: "Publish guards-md and @framers/guards-md to npm"
+        description: "Publish unscoped GUARDS.md npm distribution packages and optional @framers mirrors"
         required: false
         default: true
         type: boolean
@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   publish-npm:
-    name: Publish npm (guards-md & @framers/guards-md)
+    name: Publish npm distribution suite (unscoped primary + @framers mirrors)
     if: ${{ github.event_name == 'release' || inputs.publish_npm == true }}
     runs-on: ubuntu-latest
     steps:
@@ -31,44 +31,117 @@ jobs:
         with:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
-      - name: Bundle conformance fixtures, approved catalog, and verify symlinked CLI execution
+      - name: Bundle shared core runtime, fixtures, and catalog across packages
         run: |
           cp conformance/guards-md-v1/fixtures.json packages/guards-cli/fixtures.json
           cp catalog.json packages/guards-cli/catalog.json
           chmod +x packages/guards-cli/guards-md.mjs
+
+          for dir in packages/create-guards packages/guards-core packages/mcp-guards; do
+            cp packages/guards-cli/guards-core.mjs "$dir/guards-core.mjs"
+            cp packages/guards-cli/guards-core.d.mts "$dir/guards-core.d.mts"
+            cp packages/guards-cli/guards-core.d.ts "$dir/guards-core.d.ts"
+            cp packages/guards-cli/guards-md.mjs "$dir/guards-md.mjs"
+            cp packages/guards-cli/guards-md.d.mts "$dir/guards-md.d.mts"
+            cp packages/guards-cli/guards-md.d.ts "$dir/guards-md.d.ts"
+            cp packages/guards-cli/catalog.json "$dir/catalog.json"
+            cp packages/guards-cli/fixtures.json "$dir/fixtures.json"
+            chmod +x "$dir/guards-md.mjs"
+          done
+
+          cp packages/guards-cli/guards-core.mjs packages/guards-sdk/guards-core.mjs
+          cp packages/guards-cli/guards-core.d.mts packages/guards-sdk/guards-core.d.mts
+          cp packages/guards-cli/guards-core.d.ts packages/guards-sdk/guards-core.d.ts
+          printf "export * from './guards-core.mjs';\n" > packages/guards-sdk/index.mjs
+          cp packages/guards-cli/guards-core.d.mts packages/guards-sdk/index.d.mts
+          cp packages/guards-cli/guards-core.d.ts packages/guards-sdk/index.d.ts
+
+          chmod +x packages/create-guards/create-guards.mjs packages/mcp-guards/mcp-guards.mjs
+
           ln -sf "$PWD/packages/guards-cli/guards-md.mjs" /tmp/guards-md-bin
           /tmp/guards-md-bin verify-conformance
           /tmp/guards-md-bin catalog --json >/dev/null
           mkdir -p /tmp/smoke-init
           /tmp/guards-md-bin init --dir /tmp/smoke-init --hooks
-          /tmp/guards-md-bin check /tmp/smoke-init --json
-      - name: Publish guards-md with provenance
-        working-directory: packages/guards-cli
+          /tmp/guards-md-bin doctor --dir /tmp/smoke-init --json
+
+          for pkg_dir in packages/guards-cli packages/create-guards packages/guards-core packages/guards-sdk packages/mcp-guards; do
+            (cd "$pkg_dir" && npm pack --dry-run)
+          done
+      - name: Fault-isolated publish of unscoped primary packages and @framers mirrors with SLSA provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          VER=$(node -p "require('./package.json').version")
-          if npm view "guards-md@${VER}" version >/dev/null 2>&1; then
-            echo "guards-md@${VER} already published; skipping."
-          else
-            npm publish --provenance --access public
-          fi
-      - name: Publish @framers/guards-md mirror with provenance
-        working-directory: packages/guards-cli
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          node -e '
-            const fs = require("fs");
-            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-            pkg.name = "@framers/guards-md";
-            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
-          '
-          VER=$(node -p "require('./package.json').version")
-          if npm view "@framers/guards-md@${VER}" version >/dev/null 2>&1; then
-            echo "@framers/guards-md@${VER} already published; skipping."
-          else
-            npm publish --provenance --access public
+          RESULTS_FILE="$(mktemp)"
+          REQUIRED_FAILURES=0
+
+          publish_pkg_as() {
+            local dir="$1"
+            local pkg_name="$2"
+            local bin_json="$3"
+            local required="$4"
+            set +e
+            (
+              set -e
+              cd "$dir"
+              cp package.json package.json.orig
+              trap 'if [ -f package.json.orig ]; then mv package.json.orig package.json; fi' EXIT
+              node -e '
+                const fs = require("fs");
+                const pkg = JSON.parse(fs.readFileSync("package.json.orig", "utf8"));
+                pkg.name = process.argv[1];
+                if (process.argv[2]) pkg.bin = JSON.parse(process.argv[2]);
+                fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+              ' "$pkg_name" "$bin_json"
+              VER="$(node -p "require('./package.json').version")"
+              if npm view "${pkg_name}@${VER}" version >/dev/null 2>&1; then
+                echo "${pkg_name}@${VER} already published; skipping."
+                printf "%s\t%s\tskipped-existing\n" "$pkg_name" "$VER" >> "$RESULTS_FILE"
+              else
+                echo "Publishing ${pkg_name}@${VER} from ${dir}..."
+                npm publish --provenance --access public
+                printf "%s\t%s\tpublished\n" "$pkg_name" "$VER" >> "$RESULTS_FILE"
+              fi
+            )
+            local rc=$?
+            set -e
+            if [ "$rc" -ne 0 ]; then
+              VER_FALLBACK="$(node -p "require('./${dir}/package.json').version")"
+              printf "%s\t%s\tfailed(exit=%s)\n" "$pkg_name" "$VER_FALLBACK" "$rc" >> "$RESULTS_FILE"
+              if [ "$required" = "required" ]; then
+                REQUIRED_FAILURES=$((REQUIRED_FAILURES + 1))
+              fi
+            fi
+          }
+
+          # Unscoped primary packages (all 7 required for complete release)
+          publish_pkg_as "packages/guards-cli" "guards-md" "" "required"
+          publish_pkg_as "packages/create-guards" "create-guards" '{"create-guards":"./create-guards.mjs"}' "required"
+          publish_pkg_as "packages/guards-core" "guards-core" "" "required"
+          publish_pkg_as "packages/guards-sdk" "guards-sdk" "" "required"
+          publish_pkg_as "packages/mcp-guards" "mcp-guards" '{"mcp-guards":"./mcp-guards.mjs"}' "required"
+          publish_pkg_as "packages/guards-cli" "guards-cli" '{"guards-md":"./guards-md.mjs","guards-cli":"./guards-md.mjs"}' "required"
+          publish_pkg_as "packages/create-guards" "create-guards-md" '{"create-guards-md":"./create-guards.mjs"}' "required"
+
+          # Optional @framers/* org-scoped mirrors
+          publish_pkg_as "packages/guards-cli" "@framers/guards-md" "" "optional"
+          publish_pkg_as "packages/create-guards" "@framers/create-guards" '{"create-guards":"./create-guards.mjs"}' "optional"
+          publish_pkg_as "packages/create-guards" "@framers/create-guardrails" '{"create-guardrails":"./create-guards.mjs"}' "optional"
+          publish_pkg_as "packages/guards-core" "@framers/guards" "" "optional"
+          publish_pkg_as "packages/guards-sdk" "@framers/guardrails" "" "optional"
+          publish_pkg_as "packages/mcp-guards" "@framers/mcp-guards" '{"mcp-guards":"./mcp-guards.mjs"}' "optional"
+
+          echo ""
+          echo "=== npm Publish Summary ==="
+          printf "%-30s %-10s %s\n" "Package" "Version" "Status"
+          printf "%-30s %-10s %s\n" "------------------------------" "----------" "----------------"
+          while IFS=$'\t' read -r p v s; do
+            printf "%-30s %-10s %s\n" "$p" "$v" "$s"
+          done < "$RESULTS_FILE"
+
+          if [ "$REQUIRED_FAILURES" -gt 0 ]; then
+            echo "ERROR: $REQUIRED_FAILURES required primary package(s) failed to publish."
+            exit 1
           fi
 
   publish-pypi:

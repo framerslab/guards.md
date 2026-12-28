@@ -19,7 +19,10 @@ const cliTarget = fs.existsSync(localCli) ? localCli : repoCli;
 
 const mod = await import(pathToFileURL(cliTarget).href);
 
-export const runCreateGuards = (args = process.argv.slice(2)) => mod.runGuardsCli(args, 'create-guards');
+export const runCreateGuards = (
+  args = process.argv.slice(2),
+  bin = process.argv[1] || 'create-guards',
+) => mod.runGuardsCli(args, bin);
 
 let invokedDirect = false;
 if (process.argv[1]) {

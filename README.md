@@ -39,8 +39,7 @@ Non-conformant agentic flow (model owns the arrows):
 # 1. Initialize GUARDS.md cleanly with zero prior installation (global unscoped packages)
 npm create guards
 
-# 2. Initialize GUARDS.md and wire fail-closed coding-agent hooks (dot, hyphen, and compact aliases all resolve)
-npx guards.md init --hooks
+# 2. Initialize GUARDS.md and wire fail-closed coding-agent hooks
 npx guards-md init --hooks
 
 # 3. Install the standalone SDK, pure Edge/Web core, or full CLI (all zero dependencies)

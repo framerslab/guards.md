@@ -37,7 +37,7 @@
     "parses_guards_md_natively": false
   },
   "lifecycle": {
-    "phase_1_setup": "One-time repository setup reviewed by a human maintainer. npx guards-md init (or npm create guards) runs directly with zero prior installation, inspects existing .gitignore, AGENTS.md, CLAUDE.md, and .mcp.json signals read-only, and writes only GUARDS.md by default (--link-agents-md is an explicit fenced opt-in; --hooks installs integrations for detected coding agents, defaulting to Claude Code, Codex, and OpenCode when no agent config exists yet). Every package in this catalog is open-source with a public repository and direct public download link.",
+    "phase_1_setup": "One-time repository setup reviewed by a human maintainer. npx guards-md init (or npm create guards) runs directly with zero prior installation, inspects existing .gitignore, AGENTS.md, CLAUDE.md, and .mcp.json signals read-only, and writes only GUARDS.md by default (--link-agents-md is an explicit fenced opt-in; --hooks installs integrations for Claude Code, Codex, and OpenCode plus any additional detected coding agents in the repository). Every package in this catalog is open-source with a public repository and direct public download link.",
     "phase_2_runtime": "Programmatic deterministic execution on every turn. Host application code parses GUARDS.md frontmatter once at startup and executes a fixed state machine across input, tool_call, tool_output, stream_output, and memory_write boundaries. The model never decides whether or when guardrails run."
   },
   "streaming_contract": {
@@ -102,8 +102,7 @@
       "verification_command": "npx guards-md@1.1.0 doctor --json",
       "unscoped_aliases": [
         "create-guards",
-        "create-guards-md",
-        "create-guardrails-md"
+        "create-guards-md"
       ]
     },
     {
@@ -150,12 +149,7 @@
       "verification_command": "npx guards-md@1.1.0 verify-conformance",
       "unscoped_aliases": [
         "guards-md",
-        "guards.md",
-        "guardsmd",
-        "guards-cli",
-        "guardrails-md",
-        "guardrails.md",
-        "guardrailsmd"
+        "guards-cli"
       ]
     },
     {
@@ -271,9 +265,9 @@
       "open_source": true,
       "requires_signup": false,
       "status": "approved",
-      "provenance": "Git tag v1.1.0 commit-pinned source",
+      "provenance": "Git commit-pinned source (4da639b18a28296408e661f1784d58817114c6e8, v1.1.0)",
       "repository": "https://github.com/framerslab/guards.md",
-      "download_url": "https://github.com/framerslab/guards.md/archive/refs/tags/v1.1.0.tar.gz",
+      "download_url": "https://github.com/framerslab/guards.md/archive/4da639b18a28296408e661f1784d58817114c6e8.tar.gz",
       "directory": "packages/guards-md-py",
       "boundaries": [
         "input",
@@ -293,7 +287,7 @@
         "guard_stream",
         "main"
       ],
-      "install_command": "pip install \"guards-md @ git+https://github.com/framerslab/guards.md@v1.1.0#subdirectory=packages/guards-md-py\"",
+      "install_command": "pip install \"guards-md @ git+https://github.com/framerslab/guards.md@4da639b18a28296408e661f1784d58817114c6e8#subdirectory=packages/guards-md-py\"",
       "setup_command": "guards-md init",
       "verification_command": "guards-md check . --json"
     },
@@ -462,10 +456,10 @@
       "open_source": true,
       "requires_signup": false,
       "parses_guards_md_natively": false,
-      "adjacent_layer": "Linux unprivileged mount-namespace sandbox masking $HOME and an existing $PWD/.env file from child processes",
+      "adjacent_layer": "Linux unprivileged mount-namespace sandbox mounting only explicit system libraries and ./src into /workspace so $HOME and unmounted workspace secret files (.env*, *.pem, *.key) remain absent from the child filesystem",
       "addresses_documented_limit": "unrestricted_shell_execution",
       "download_url": "https://github.com/containers/bubblewrap/releases/download/v0.13.1/bubblewrap-0.13.1.tar.xz",
-      "pairing_command": "bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs \"$HOME\" --bind \"$PWD\" \"$PWD\" --ro-bind /dev/null \"$PWD/.env\" -- node agent.js"
+      "pairing_command": "bwrap --unshare-all --share-net --ro-bind /usr /usr --ro-bind-try /bin /bin --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64 --ro-bind-try /etc /etc --dev /dev --proc /proc --tmpfs /tmp --bind ./src /workspace/src --ro-bind ./package.json /workspace/package.json --chdir /workspace -- node src/agent.js"
     }
   ]
 }

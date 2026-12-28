@@ -4362,9 +4362,15 @@ export function runGuardsCli(rawArgs = process.argv.slice(2), rawBin = process.a
 
   if (
     binBase === 'create-guards' ||
+    binBase === 'create-guard' ||
     binBase === 'create-guards-md' ||
     binBase === 'create-guardrails' ||
-    binBase === 'create-guardrails-md'
+    binBase === 'create-guardrails-md' ||
+    binBase === 'create-ai-guards' ||
+    binBase === 'create-ai-guardrails' ||
+    binBase === 'create-agent-guards' ||
+    binBase === 'create-agent-guardrails' ||
+    binBase.startsWith('create-')
   ) {
     if (rawArgs[0] === '--help' || rawArgs[0] === '-h') {
       printHelp(binBase);

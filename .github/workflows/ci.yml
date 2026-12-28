@@ -669,7 +669,7 @@ jobs:
             const dlProc = createStreamProcessor({ holdbackChars: 32, denylist: [longMarker] });
             const dlChunks = [("prefix " + longMarker + " suffix").slice(0, 65), ("prefix " + longMarker + " suffix").slice(65)];
             const dlOut = dlChunks.map((c) => dlProc.push(c)).join("") + dlProc.flush();
-            if (dlOut !== "prefix [REDACTED] suffix") {
+            if (dlOut !== "prefix [CUSTOM_DENYLIST_REDACTED] suffix") {
               throw new Error("Long split custom denylist failed: " + dlOut);
             }
 

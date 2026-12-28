@@ -314,7 +314,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
 
             # Split ANSI SGR sequence across 64-char read boundary in pipe
             secret_tok = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
-            pad = "a" * 62
+            pad = ("a" * 61) + "="
             ansi_payload = f"{pad}\x1b[31m{secret_tok}\x1b[0m\n"
             buf_ansi = io.StringIO()
             with mock.patch("sys.stdin", io.StringIO(ansi_payload)), contextlib.redirect_stdout(buf_ansi):

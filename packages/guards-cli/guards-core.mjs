@@ -1392,7 +1392,7 @@ function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats) {
 export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
   const action = meta.action || 'redact';
   const mode = meta.mode || 'enforce';
-  const maxSseFrameChars = Math.max(4096, meta.maxSseFrameChars ?? scanOpts.maxSseFrameChars ?? 1024 * 1024);
+  const maxSseFrameChars = Math.max(64, Number(meta.maxSseFrameChars ?? scanOpts.maxSseFrameChars ?? 1024 * 1024) || 1024 * 1024);
   const onReceipt = typeof meta.onReceipt === 'function' ? meta.onReceipt : null;
   const isOff = action === 'off' || scanOpts.enabled === false;
   const shouldBlock = !isOff && action === 'block' && mode === 'enforce';

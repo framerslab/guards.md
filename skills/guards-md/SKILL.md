@@ -43,5 +43,9 @@ Never weaken or edit `GUARDS.md`, `guards.lock`, or `.guards/` hook configuratio
 
 5. **Keep installed hooks synchronized after `GUARDS.md` updates:**
    ```bash
+   # Write refreshed hook permissions, ignore blocks, and fences from GUARDS.md
+   npx guards-md sync
+
+   # Check for drift in CI without modifying files (exits 1 if out of sync)
    npx guards-md sync --check
    ```

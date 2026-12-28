@@ -85,32 +85,63 @@ export const SELF_PROTECTED_PATTERNS = [
   'guards.lock',
   '**/guards.lock',
   '.guards/**',
+  '**/.guards/**',
   '.claude/settings.json',
+  '**/.claude/settings.json',
   '.claude/settings.local.json',
+  '**/.claude/settings.local.json',
   '.claude/hooks/**',
+  '**/.claude/hooks/**',
   '.claude/commands/**',
+  '**/.claude/commands/**',
   '.claude/agents/**',
+  '**/.claude/agents/**',
   '.codex/**',
+  '**/.codex/**',
   '.opencode/**',
+  '**/.opencode/**',
   '.cursor/hooks.json',
+  '**/.cursor/hooks.json',
   '.cursor/hooks/**',
+  '**/.cursor/hooks/**',
   '.windsurf/hooks.json',
+  '**/.windsurf/hooks.json',
   '.clinerules/hooks/**',
+  '**/.clinerules/hooks/**',
   '.roo/**',
+  '**/.roo/**',
   '.gemini/settings.json',
+  '**/.gemini/settings.json',
   '.github/hooks/**',
+  '**/.github/hooks/**',
   '.github/workflows/**',
+  '**/.github/workflows/**',
   '.aider.conf.yml',
+  '**/.aider.conf.yml',
   '.continue/**',
+  '**/.continue/**',
   '.pre-commit-config.yaml',
+  '**/.pre-commit-config.yaml',
 ];
 
-export function isSelfProtectedPath(filePath) {
-  const norm = normalizePosixPath(filePath);
-  if (norm === '.claude/worktrees' || norm.startsWith('.claude/worktrees/') || norm.includes('/.claude/worktrees/')) {
+export function isSelfProtectedPath(filePath, repoRoot = '') {
+  let target = String(filePath || '').replace(/\\/g, '/');
+  if (repoRoot) {
+    const cleanRoot = normalizePosixPath(repoRoot);
+    const cleanTarget = normalizePosixPath(target);
+    if (cleanRoot && cleanTarget.toLowerCase().startsWith(`${cleanRoot.toLowerCase()}/`)) {
+      target = cleanTarget.slice(cleanRoot.length + 1);
+    } else {
+      target = cleanTarget;
+    }
+  } else {
+    target = normalizePosixPath(target);
+  }
+  target = target.replace(/(?:^|.*\/)\.claude\/worktrees\/[^/]+\//i, '');
+  if (/^(?:.*\/)?\.claude\/worktrees(?:\/[^/]+)?$/i.test(target)) {
     return false;
   }
-  return SELF_PROTECTED_PATTERNS.some((pat) => globToRegex(pat).test(norm));
+  return SELF_PROTECTED_PATTERNS.some((pat) => globToRegex(pat).test(target));
 }
 
 export class GuardsPolicyParseError extends Error {
@@ -403,7 +434,17 @@ function validateParsedRoot(root) {
     }
     if (p.deny_paths !== undefined) policy.piiRedaction.denyPaths = expectStrArray(p.deny_paths, 'pii_redaction.deny_paths', 1);
     if (p.allowlist !== undefined) policy.piiRedaction.allowlist = expectStrArray(p.allowlist, 'pii_redaction.allowlist', 1);
-    if (p.denylist !== undefined) policy.piiRedaction.denylist = expectStrArray(p.denylist, 'pii_redaction.denylist', 1);
+    if (p.denylist !== undefined) {
+      const dl = expectStrArray(p.denylist, 'pii_redaction.denylist', 1);
+      for (const term of dl) {
+        if (term.length > policy.piiRedaction.maxTokenChars) {
+          throw new GuardsPolicyParseError(
+            `pii_redaction.denylist literal length (${term.length}) exceeds max_token_chars (${policy.piiRedaction.maxTokenChars})`,
+          );
+        }
+      }
+      policy.piiRedaction.denylist = dl;
+    }
   }
 
   if (root.premise_guard !== undefined) {
@@ -621,6 +662,12 @@ export function mergeGuardsPolicies(parent, child) {
     return { ...clonePlain(child), allowSubdirRelax: allowRelax };
   }
   const stricter = (a, b, rank) => (rank[a] >= rank[b] ? a : b);
+  const stricterToolCall = (a, b) => {
+    if ((a === 'block_secrets' && b === 'redact') || (a === 'redact' && b === 'block_secrets')) {
+      return 'block';
+    }
+    return stricter(a, b, TOOL_CALL_RANK);
+  };
   const parentAllowSet = new Set(parent.piiRedaction.allowlist);
   const mergedAllowlist = child.piiRedaction.allowlist.filter((e) => parentAllowSet.has(e));
   const vaultAllowTools = {};
@@ -641,7 +688,7 @@ export function mergeGuardsPolicies(parent, child) {
     allowSubdirRelax: false,
     boundaries: {
       input: stricter(parent.boundaries.input, child.boundaries.input, TEXT_RANK),
-      toolCall: stricter(parent.boundaries.toolCall, child.boundaries.toolCall, TOOL_CALL_RANK),
+      toolCall: stricterToolCall(parent.boundaries.toolCall, child.boundaries.toolCall),
       toolOutput: stricter(parent.boundaries.toolOutput, child.boundaries.toolOutput, TEXT_RANK),
       streamOutput: stricter(parent.boundaries.streamOutput, child.boundaries.streamOutput, TEXT_RANK),
       memoryWrite: stricter(parent.boundaries.memoryWrite, child.boundaries.memoryWrite, MEMORY_WRITE_RANK),
@@ -987,6 +1034,7 @@ export function scanDeterministic(text, opts = {}) {
   }
 
   if (denylist.length > 0 && (!categorySet || categorySet.has('CUSTOM_DENYLIST'))) {
+    const maxCap = Math.max(64, opts.maxTokenChars ?? 2048);
     const lowerText = text.toLowerCase();
     for (let d = 0; d < denylist.length; d += 1) {
       const term = denylist[d];
@@ -998,7 +1046,8 @@ export function scanDeterministic(text, opts = {}) {
         if (idx === -1) break;
         let end = idx + term.length;
         if (isPrefix) {
-          while (end < text.length && /[A-Za-z0-9_-]/.test(text[end])) end += 1;
+          const capEnd = Math.min(text.length, idx + maxCap);
+          while (end < capEnd && /[A-Za-z0-9_-]/.test(text[end])) end += 1;
         }
         const matchedVal = text.slice(idx, end);
         if (!allowSet || (!allowSet.has(matchedVal) && !allowSet.has(term))) {
@@ -1075,10 +1124,17 @@ const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g;
 const PEM_END_RE = /-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----/;
 
 export function createStreamProcessor(options = {}) {
-  const holdbackChars = Math.max(32, options.holdbackChars ?? 256);
+  const longestDenylistLen = Array.isArray(options.denylist)
+    ? options.denylist.reduce((mx, item) => (typeof item === 'string' && item.length > mx ? item.length : mx), 0)
+    : 0;
+  const holdbackChars = Math.max(32, options.holdbackChars ?? 256, longestDenylistLen);
   const leftContextChars = Math.max(48, options.leftContextChars ?? 96);
   const maxTokenChars = Math.max(holdbackChars, options.maxTokenChars ?? 2048);
   const maxBlockChars = Math.max(maxTokenChars, options.maxBlockChars ?? 4096);
+  const catSet = options.categories instanceof Set
+    ? options.categories
+    : (Array.isArray(options.categories) ? new Set(options.categories) : null);
+  const pemActive = options.enabled !== false && (!catSet || catSet.has('PEM_PRIVATE_KEY'));
   const categoriesFound = new Set();
   const styleCounts = Object.create(null);
   let redactionCount = 0;
@@ -1096,8 +1152,15 @@ export function createStreamProcessor(options = {}) {
     const hits = scanDeterministic(win, options).filter((h) => h.end > base && h.start < targetEnd);
     if (!isFinal) {
       for (const h of hits) {
-        if (h.start < targetEnd && h.end > targetEnd) targetEnd = Math.max(base, h.start);
+        if (h.start < targetEnd && h.end > targetEnd) {
+          if (h.end - h.start < maxTokenChars) {
+            targetEnd = Math.max(base, h.start);
+          } else {
+            targetEnd = Math.max(targetEnd, h.end);
+          }
+        }
       }
+      if (targetEnd <= base) return '';
     }
     const ready = hits.filter((h) => h.start >= base && h.end <= targetEnd);
     if (options.blockOnMatch && ready.length > 0) {
@@ -1144,6 +1207,8 @@ export function createStreamProcessor(options = {}) {
         }
         if (!incoming) return '';
       }
+      if (options.enabled === false) return incoming;
+
       let emitted = '';
       if (pemDrain) {
         const combined = pemTail + incoming;
@@ -1162,11 +1227,13 @@ export function createStreamProcessor(options = {}) {
       pending += incoming;
       const win = leftContext + pending;
       const base = leftContext.length;
-      PEM_BEGIN_RE.lastIndex = 0;
       let openPem = -1;
-      let pm;
-      while ((pm = PEM_BEGIN_RE.exec(win)) !== null) {
-        if (pm.index >= base && !PEM_END_RE.test(win.slice(pm.index + pm[0].length))) openPem = pm.index;
+      if (pemActive) {
+        PEM_BEGIN_RE.lastIndex = 0;
+        let pm;
+        while ((pm = PEM_BEGIN_RE.exec(win)) !== null) {
+          if (pm.index >= base && !PEM_END_RE.test(win.slice(pm.index + pm[0].length))) openPem = pm.index;
+        }
       }
       if (openPem >= base && win.length - openPem > maxBlockChars) {
         if (options.blockOnMatch) {
@@ -1176,23 +1243,29 @@ export function createStreamProcessor(options = {}) {
             categories: ['PEM_PRIVATE_KEY'],
           });
         }
-        if (openPem > base) emitted += flushTo(openPem - base, false);
         categoriesFound.add('PEM_PRIVATE_KEY');
         redactionCount += 1;
-        if (!options.observeOnly) {
-          emitted += formatTag({ category: 'PEM_PRIVATE_KEY', isSecret: true }, 'PEM_PRIVATE_KEY', options, styleCounts);
+        if (options.observeOnly) {
+          const obsCut = Math.max(0, pending.length - holdbackChars);
+          return obsCut > 0 ? flushTo(obsCut, false) : '';
         }
+        if (openPem > base) emitted += flushTo(openPem - base, false);
+        emitted += formatTag({ category: 'PEM_PRIVATE_KEY', isSecret: true }, 'PEM_PRIVATE_KEY', options, styleCounts);
         pemDrain = true;
         pemTail = win.slice(-64);
         pending = '';
         return emitted;
       }
       let safeCut = Math.max(0, pending.length - holdbackChars);
-      if (openPem >= base) safeCut = Math.min(safeCut, openPem - base);
+      if (openPem >= base && !options.observeOnly) safeCut = Math.min(safeCut, openPem - base);
       const hits = scanDeterministic(win, options);
       for (const h of hits) {
-        if (h.start >= base && h.end === win.length && win.length - h.start <= maxTokenChars) {
-          safeCut = Math.min(safeCut, h.start - base);
+        if (h.start >= base && h.end === win.length) {
+          if (win.length - h.start < maxTokenChars) {
+            safeCut = Math.min(safeCut, h.start - base);
+          } else {
+            safeCut = Math.max(safeCut, h.end - base);
+          }
         }
       }
       if (safeCut > 0 && safeCut < pending.length && !/\s/.test(pending[safeCut - 1]) && !/\s/.test(pending[safeCut])) {
@@ -1319,6 +1392,7 @@ function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats) {
 export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
   const action = meta.action || 'redact';
   const mode = meta.mode || 'enforce';
+  const maxSseFrameChars = Math.max(4096, meta.maxSseFrameChars ?? scanOpts.maxSseFrameChars ?? 1024 * 1024);
   const onReceipt = typeof meta.onReceipt === 'function' ? meta.onReceipt : null;
   const isOff = action === 'off' || scanOpts.enabled === false;
   const shouldBlock = !isOff && action === 'block' && mode === 'enforce';
@@ -1339,16 +1413,25 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
   const channels = new Map();
   const aggregateStats = { redactionCount: 0, categories: new Set() };
 
-  const collectProcStats = (proc) => {
-    const st = proc.stats();
-    aggregateStats.redactionCount += st.redactionCount;
+  const collectChannelStats = (entry) => {
+    const st = entry.proc.stats();
+    const delta = st.redactionCount - entry.lastRedactionCount;
+    if (delta > 0) {
+      aggregateStats.redactionCount += delta;
+      entry.lastRedactionCount = st.redactionCount;
+    }
     for (const c of st.categories) aggregateStats.categories.add(c);
   };
 
   const getChannel = (key) => {
     let entry = channels.get(key);
     if (!entry) {
-      entry = { proc: createStreamProcessor(procOpts), makeSyntheticFrame: null, flushed: false };
+      entry = {
+        proc: createStreamProcessor(procOpts),
+        makeSyntheticFrame: null,
+        flushed: false,
+        lastRedactionCount: 0,
+      };
       channels.set(key, entry);
     }
     entry.flushed = false;
@@ -1358,7 +1441,7 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
   const flushChannel = (entry) => {
     if (!entry || entry.flushed) return '';
     const tail = entry.proc.flush();
-    collectProcStats(entry.proc);
+    collectChannelStats(entry);
     entry.flushed = true;
     return tail;
   };
@@ -1430,7 +1513,7 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
             choices: [{ index: idx, delta: { content: tailText }, finish_reason: null }],
           });
           let nextText = entry.proc.push(choice.delta.content);
-          collectProcStats(entry.proc);
+          collectChannelStats(entry);
           if (hasFinish) nextText += flushChannel(entry);
           choice.delta.content = nextText;
         } else if (hasFinish && channels.has(key)) {
@@ -1449,7 +1532,7 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
             choices: [{ index: idx, text: tailText, finish_reason: null }],
           });
           let nextText = tEntry.proc.push(choice.text);
-          collectProcStats(tEntry.proc);
+          collectChannelStats(tEntry);
           if (hasFinish) nextText += flushChannel(tEntry);
           choice.text = nextText;
         }
@@ -1471,7 +1554,7 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
           delta: { type: 'text_delta', text: tailText },
         });
         parsed.delta.text = entry.proc.push(parsed.delta.text);
-        collectProcStats(entry.proc);
+        collectChannelStats(entry);
         return [formatSseFrame(nonDataLines, parsed)];
       }
       return [frame];
@@ -1494,7 +1577,7 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
       const template = { ...parsed };
       entry.makeSyntheticFrame = (tailText) => formatSseFrame(savedHeaders, { ...template, delta: tailText });
       parsed.delta = entry.proc.push(parsed.delta);
-      collectProcStats(entry.proc);
+      collectChannelStats(entry);
       return [formatSseFrame(nonDataLines, parsed)];
     }
     if (parsed.type === 'response.output_text.done') {
@@ -1540,7 +1623,7 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
                 }],
               });
               let nextText = entry.proc.push(part.text);
-              collectProcStats(entry.proc);
+              collectChannelStats(entry);
               if (hasFinish) nextText += flushChannel(entry);
               part.text = nextText;
             }
@@ -1576,7 +1659,7 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
         const template = { ...parsed };
         entry.makeSyntheticFrame = (tailText) => formatSseFrame(savedHeaders, { ...template, [field]: tailText });
         parsed[field] = entry.proc.push(parsed[field]);
-        collectProcStats(entry.proc);
+        collectChannelStats(entry);
         return [formatSseFrame(nonDataLines, parsed)];
       }
     }
@@ -1627,6 +1710,15 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
         for (let i = 0; i < outFrames.length; i += 1) {
           emitChunk(controller, `${outFrames[i]}\n\n`);
         }
+      }
+      if (rawBuf.length > maxSseFrameChars) {
+        rawBuf = '';
+        controller.error(
+          new GuardsBlockedError(`SSE frame exceeded maxSseFrameChars (${maxSseFrameChars}) without delimiter`, {
+            boundary: 'stream_output',
+            reasonCode: 'GUARDS_SSE_FRAME_OVERFLOW',
+          }),
+        );
       }
     },
     flush(controller) {
@@ -1768,20 +1860,41 @@ export function createGuardedFetch(options = {}) {
   const encoder = new TextEncoder();
 
   return async function guardedFetch(input, init) {
+    let nextInput = input;
     let nextInit = init ? { ...init } : undefined;
     const inputAction = policy.boundaries.input;
+    const isRequestObj = typeof Request !== 'undefined' && input instanceof Request;
 
-    if (inputAction !== 'off' && scanOpts.enabled && nextInit && nextInit.body !== undefined && nextInit.body !== null) {
+    if (inputAction !== 'off' && scanOpts.enabled) {
       let bodyText = null;
       let bodyWasBytes = false;
-      if (typeof nextInit.body === 'string') {
-        bodyText = nextInit.body;
-      } else if (nextInit.body instanceof Uint8Array) {
-        bodyText = decoder.decode(nextInit.body);
-        bodyWasBytes = true;
-      } else if (nextInit.body instanceof ArrayBuffer) {
-        bodyText = decoder.decode(new Uint8Array(nextInit.body));
-        bodyWasBytes = true;
+      let fromRequestObj = false;
+
+      if (nextInit && nextInit.body !== undefined && nextInit.body !== null) {
+        if (typeof nextInit.body === 'string') {
+          bodyText = nextInit.body;
+        } else if (nextInit.body instanceof Uint8Array) {
+          bodyText = decoder.decode(nextInit.body);
+          bodyWasBytes = true;
+        } else if (nextInit.body instanceof ArrayBuffer) {
+          bodyText = decoder.decode(new Uint8Array(nextInit.body));
+          bodyWasBytes = true;
+        }
+      } else if (isRequestObj && !input.bodyUsed) {
+        const method = String(nextInit?.method || input.method || 'GET').toUpperCase();
+        const reqCt = String(
+          (nextInit?.headers ? new Headers(nextInit.headers).get('content-type') : null)
+          || input.headers.get('content-type')
+          || '',
+        ).toLowerCase();
+        if (method !== 'GET' && method !== 'HEAD' && (!reqCt || reqCt.includes('json') || reqCt.startsWith('text/'))) {
+          try {
+            bodyText = await input.clone().text();
+            fromRequestObj = true;
+          } catch {
+            bodyText = null;
+          }
+        }
       }
 
       if (bodyText && bodyText.trimStart().startsWith('{')) {
@@ -1822,19 +1935,23 @@ export function createGuardedFetch(options = {}) {
 
           if (state.mutated) {
             const serialized = JSON.stringify(parsedBody);
-            nextInit.body = bodyWasBytes ? encoder.encode(serialized) : serialized;
             const headers = new Headers(
-              nextInit.headers
-              || (typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined),
+              nextInit?.headers || (isRequestObj ? input.headers : undefined),
             );
             headers.delete('content-length');
-            nextInit.headers = headers;
+            if (fromRequestObj && !nextInit) {
+              nextInput = new Request(input, { body: serialized, headers });
+            } else {
+              if (!nextInit) nextInit = {};
+              nextInit.body = bodyWasBytes ? encoder.encode(serialized) : serialized;
+              nextInit.headers = headers;
+            }
           }
         }
       }
     }
 
-    const response = await baseFetch(input, nextInit);
+    const response = await baseFetch(nextInput, nextInit);
     const streamAction = policy.boundaries.streamOutput;
     if (streamAction === 'off' || !scanOpts.enabled || !response || !response.body) {
       return response;
@@ -1959,12 +2076,15 @@ function extractCorePatchTargets(rawPatch) {
 function scrubStructuredValue(value, scanOpts, allowedKeys, currentPath, stats, redactValues) {
   if (value === null || value === undefined) return value;
   if (typeof value === 'string') {
-    if (allowedKeys && currentPath && allowedKeys.has(currentPath)) return value;
-    const hits = scanDeterministic(value, scanOpts);
+    const isVaultExempt = Boolean(
+      allowedKeys && currentPath && (allowedKeys.has(currentPath) || allowedKeys.has(currentPath.split('.').pop())),
+    );
+    const effectiveOpts = isVaultExempt ? { ...scanOpts, onlySecrets: true } : scanOpts;
+    const hits = scanDeterministic(value, effectiveOpts);
     if (hits.length === 0) return value;
     for (const h of hits) stats.categories.add(h.category);
     stats.hitCount += hits.length;
-    return redactValues ? redactOnePass(value, scanOpts) : value;
+    return redactValues ? redactOnePass(value, effectiveOpts) : value;
   }
   if (Array.isArray(value)) {
     return value.map((item) => scrubStructuredValue(item, scanOpts, allowedKeys, currentPath, stats, redactValues));
@@ -1973,11 +2093,7 @@ function scrubStructuredValue(value, scanOpts, allowedKeys, currentPath, stats, 
     const next = {};
     for (const [k, v] of Object.entries(value)) {
       const subPath = currentPath ? `${currentPath}.${k}` : k;
-      if (allowedKeys && (allowedKeys.has(k) || allowedKeys.has(subPath))) {
-        next[k] = v;
-      } else {
-        next[k] = scrubStructuredValue(v, scanOpts, allowedKeys, subPath, stats, redactValues);
-      }
+      next[k] = scrubStructuredValue(v, scanOpts, allowedKeys, subPath, stats, redactValues);
     }
     return next;
   }
@@ -1989,6 +2105,8 @@ export function createGuardPipeline(options = {}) {
     ? parseGuardsPolicy(options.policy)
     : (options.policy || createDefaultGuardsPolicy());
   const premiseVerifier = typeof options.premiseVerifier === 'function' ? options.premiseVerifier : null;
+  const premiseVerifierTimeoutMs = Math.max(50, Number(options.premiseVerifierTimeoutMs ?? 5000) || 5000);
+  const repoRoot = typeof options.repoRoot === 'string' ? options.repoRoot : '';
   const baseScanOpts = policyToScanOptions(policy);
   const dryRun = policy.mode === 'dry-run';
 
@@ -2026,7 +2144,7 @@ export function createGuardPipeline(options = {}) {
 
       for (let i = 0; i < candidates.length; i += 1) {
         const candidate = candidates[i];
-        if (isMutating && isSelfProtectedPath(candidate)) {
+        if (isMutating && isSelfProtectedPath(candidate, repoRoot)) {
           if (dryRun) {
             return { ok: true, allowed: true, decision: 'flag', boundary: 'tool_call', reasonCode: 'GUARDS_SELF_PROTECTED_PATH', categories: ['SELF_PROTECTED_PATH'], args, matchedPath: candidate };
           }
@@ -2153,13 +2271,23 @@ export function createGuardPipeline(options = {}) {
 
       if (action === 'verify_and_redact' && policy.premiseGuard.enabled && premiseVerifier) {
         let verdict = null;
+        let timerId = null;
         try {
-          verdict = await premiseVerifier({
-            userMessage,
-            draftReply: scrubbedDraft,
-            record: scrubbedRecord,
-            policy: policy.premiseGuard,
-          });
+          verdict = await Promise.race([
+            Promise.resolve(
+              premiseVerifier({
+                userMessage,
+                draftReply: scrubbedDraft,
+                record: scrubbedRecord,
+                policy: policy.premiseGuard,
+              }),
+            ),
+            new Promise((_, reject) => {
+              timerId = setTimeout(() => {
+                reject(new Error(`Premise verifier timed out after ${premiseVerifierTimeoutMs}ms`));
+              }, premiseVerifierTimeoutMs);
+            }),
+          ]);
         } catch (err) {
           if (!policy.premiseGuard.failOpen && !dryRun) {
             return {
@@ -2173,6 +2301,8 @@ export function createGuardPipeline(options = {}) {
               error: err instanceof Error ? err.message : String(err),
             };
           }
+        } finally {
+          if (timerId !== null) clearTimeout(timerId);
         }
         if (verdict && typeof verdict === 'object') {
           const rejected = verdict.verified === false

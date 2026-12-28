@@ -36,8 +36,8 @@ runs:
         RC=$?
         set -e
 
-        FILES_CHECKED="$(node -e "const d = JSON.parse(process.argv[1]); console.log(d.filesChecked ?? 0);" "$OUT")"
-        OK="$(node -e "const d = JSON.parse(process.argv[1]); console.log(String(Boolean(d.ok)));" "$OUT")"
+        FILES_CHECKED="$(printf '%s' "$OUT" | node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(d.filesChecked ?? 0);')"
+        OK="$(printf '%s' "$OUT" | node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(String(Boolean(d.ok)));')"
 
         echo "files_checked=$FILES_CHECKED" >> "$GITHUB_OUTPUT"
         echo "valid=$OK" >> "$GITHUB_OUTPUT"

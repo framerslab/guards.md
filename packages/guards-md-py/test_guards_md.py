@@ -273,6 +273,56 @@ class GuardsMdConformanceTest(unittest.TestCase):
             self.assertEqual(rc_conf, 0)
             self.assertIn("CONFORMANCE PASS: 42 checks", conf_buf.getvalue())
 
+            # Unknown --* flags fail closed across subcommands
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(guards_md.main(["pipe", "--unknown-flag"]), 1)
+                self.assertEqual(guards_md.main(["convert-guardrails", str(legacy_file), "--unknown-flag"]), 1)
+                self.assertEqual(guards_md.main(["verify-conformance", "--unknown-flag"]), 1)
+
+    def test_monotonic_tool_call_merge_and_oversized_denylist_and_split_ansi_pipe(self) -> None:
+        parent = guards_md.parse_guards_policy(
+            '---\nguards_spec: "1.0"\nboundaries:\n  tool_call: block_secrets\n---\n'
+        )
+        child = guards_md.parse_guards_policy(
+            '---\nguards_spec: "1.0"\nboundaries:\n  tool_call: redact\n---\n'
+        )
+        merged = guards_md.merge_guards_policies(parent, child)
+        self.assertEqual(merged["boundaries"]["toolCall"], "block")
+
+        oversized = "X" * 90
+        with self.assertRaises(guards_md.GuardsPolicyParseError):
+            guards_md.parse_guards_policy(
+                f'---\nguards_spec: "1.0"\npii_redaction:\n  max_token_chars: 64\n  denylist: ["{oversized}"]\n---\n'
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            (tmp_path / "GUARDS.md").write_text(guards_md.CANONICAL_GUARDS_MD, encoding="utf-8")
+            sub = tmp_path / "packages" / "payments"
+            sub.mkdir(parents=True)
+            (sub / "GUARDS.md").write_text(
+                '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths: ["**/vault.secret"]\n---\n',
+                encoding="utf-8",
+            )
+            secret_file = sub / "vault.secret"
+            secret_file.write_text("placeholder\n", encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()):
+                rc_child_deny = guards_md.main(
+                    ["pre-commit", "--dir", str(tmp_path), "--files", str(secret_file)]
+                )
+            self.assertEqual(rc_child_deny, 1)
+
+            # Split ANSI SGR sequence across 64-char read boundary in pipe
+            secret_tok = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
+            pad = "a" * 62
+            ansi_payload = f"{pad}\x1b[31m{secret_tok}\x1b[0m\n"
+            buf_ansi = io.StringIO()
+            with mock.patch("sys.stdin", io.StringIO(ansi_payload)), contextlib.redirect_stdout(buf_ansi):
+                rc_ansi = guards_md.main(["pipe", "--dir", str(tmp_path)])
+            self.assertEqual(rc_ansi, 0)
+            self.assertIn("[OPENAI_KEY_REDACTED]", buf_ansi.getvalue())
+            self.assertNotIn(secret_tok[:10], buf_ansi.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

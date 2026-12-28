@@ -16,15 +16,24 @@
   },
   "type": "module",
   "main": "./mcp-guards.mjs",
-  "types": "./mcp-guards.d.ts",
+  "types": "./mcp-guards.d.mts",
+  "exports": {
+    ".": {
+      "types": "./mcp-guards.d.mts",
+      "default": "./mcp-guards.mjs"
+    }
+  },
   "bin": {
     "mcp-guards": "./mcp-guards.mjs"
   },
   "files": [
     "mcp-guards.mjs",
+    "mcp-guards.d.mts",
     "mcp-guards.d.ts",
     "guards-md.mjs",
     "guards-core.mjs",
+    "guards-md.d.mts",
+    "guards-core.d.mts",
     "guards-md.d.ts",
     "guards-core.d.ts",
     "catalog.json",

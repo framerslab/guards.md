@@ -71,6 +71,7 @@ export interface GuardsScanOptions {
   maxTokenChars?: number;
   maxBlockChars?: number;
   leftContextChars?: number;
+  maxSseFrameChars?: number;
   allowlist?: string[];
   denylist?: string[];
   style?: GuardsRedactionStyle;
@@ -99,6 +100,7 @@ export interface GuardsSseTransformMeta {
   action?: GuardsTextBoundaryAction;
   mode?: GuardsMode;
   binary?: boolean;
+  maxSseFrameChars?: number;
   onReceipt?: (receipt: GuardsReceipt) => void;
 }
 
@@ -132,8 +134,8 @@ export interface GuardsGateResult<T = unknown> {
   categories: string[];
   text?: string;
   args?: T;
-  output?: T;
-  record?: T;
+  output?: T | null;
+  record?: T | null;
   draftReply?: string;
   matchedPath?: string;
   premiseResult?: GuardsPremiseVerdict;
@@ -151,7 +153,7 @@ export interface GuardPipeline {
   guardToolOutput<T = unknown>(input: {
     toolName?: string;
     output?: T;
-  }): GuardsGateResult<T> & { text: string };
+  }): GuardsGateResult<T> & { output: T | null; text: string };
   guardStream(iterable: AsyncIterable<string> | Iterable<string>): AsyncGenerator<string, void, unknown>;
   toTransformStream(): TransformStream<string, string>;
   toSseTransformStream(meta?: GuardsSseTransformMeta): TransformStream<Uint8Array | string, Uint8Array | string>;
@@ -160,7 +162,7 @@ export interface GuardPipeline {
     userMessage?: string;
     draftReply?: string;
     record?: T;
-  }): Promise<GuardsGateResult<T>>;
+  }): Promise<GuardsGateResult<T> & { record: T | null }>;
 }
 
 export declare class GuardsPolicyParseError extends Error {
@@ -183,7 +185,7 @@ export declare function expandCategories(piiPolicy: GuardsPiiRedactionPolicy): s
 export declare function policyToScanOptions(policy?: GuardsPolicy, overrides?: Partial<GuardsScanOptions>): GuardsScanOptions;
 export declare function globToRegex(pattern: string): RegExp;
 export declare function normalizePosixPath(filePath: string): string;
-export declare function isSelfProtectedPath(filePath: string): boolean;
+export declare function isSelfProtectedPath(filePath: string, repoRoot?: string): boolean;
 export declare function stripAnsiSgr(text: string): string;
 export declare function formatTag(
   hit: GuardsScanHit,
@@ -210,5 +212,7 @@ export declare function createGuardedFetch(options?: GuardedFetchOptions): typeo
 export declare function createGuardPipeline(options?: {
   policy?: GuardsPolicy | string;
   premiseVerifier?: GuardsPremiseVerifier;
+  premiseVerifierTimeoutMs?: number;
+  repoRoot?: string;
 }): GuardPipeline;
 export declare function convertGuardrailsMd(sourceMarkdown: string): string;

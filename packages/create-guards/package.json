@@ -15,15 +15,24 @@
   },
   "type": "module",
   "main": "./create-guards.mjs",
-  "types": "./create-guards.d.ts",
+  "types": "./create-guards.d.mts",
+  "exports": {
+    ".": {
+      "types": "./create-guards.d.mts",
+      "default": "./create-guards.mjs"
+    }
+  },
   "bin": {
     "create-guards": "./create-guards.mjs"
   },
   "files": [
     "create-guards.mjs",
+    "create-guards.d.mts",
     "create-guards.d.ts",
     "guards-md.mjs",
     "guards-core.mjs",
+    "guards-md.d.mts",
+    "guards-core.d.mts",
     "guards-md.d.ts",
     "guards-core.d.ts",
     "catalog.json",

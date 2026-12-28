@@ -1,1 +1,1 @@
-export * from '../guards-cli/guards-md.d.ts';
+export * from '../guards-cli/guards-md.mjs';

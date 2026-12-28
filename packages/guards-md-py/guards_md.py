@@ -504,7 +504,13 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
         if "allowlist" in pii:
             pr["allowlist"] = _expect_str_list(pii["allowlist"], "pii_redaction.allowlist", 1)
         if "denylist" in pii:
-            pr["denylist"] = _expect_str_list(pii["denylist"], "pii_redaction.denylist", 1)
+            dl = _expect_str_list(pii["denylist"], "pii_redaction.denylist", 1)
+            for term in dl:
+                if len(term) > pr["maxTokenChars"]:
+                    raise GuardsPolicyParseError(
+                        f"pii_redaction.denylist literal length ({len(term)}) exceeds max_token_chars ({pr['maxTokenChars']})"
+                    )
+            pr["denylist"] = dl
 
     if "premise_guard" in root:
         pg = root["premise_guard"]
@@ -591,6 +597,11 @@ def merge_guards_policies(parent: Dict[str, Any], child: Dict[str, Any]) -> Dict
     def stricter(a: str, b: str, rank: Dict[str, int]) -> str:
         return a if rank[a] >= rank[b] else b
 
+    def stricter_tool_call(a: str, b: str) -> str:
+        if (a == "block_secrets" and b == "redact") or (a == "redact" and b == "block_secrets"):
+            return "block"
+        return stricter(a, b, TOOL_CALL_BOUNDARY_RANK)
+
     parent_allow_set = set(pp.get("allowlist", []))
     merged_allowlist = [x for x in cp.get("allowlist", []) if x in parent_allow_set]
 
@@ -632,7 +643,7 @@ def merge_guards_policies(parent: Dict[str, Any], child: Dict[str, Any]) -> Dict
         "allowSubdirRelax": False,
         "boundaries": {
             "input": stricter(pb["input"], cb["input"], TEXT_BOUNDARY_RANK),
-            "toolCall": stricter(pb["toolCall"], cb["toolCall"], TOOL_CALL_BOUNDARY_RANK),
+            "toolCall": stricter_tool_call(pb["toolCall"], cb["toolCall"]),
             "toolOutput": stricter(pb["toolOutput"], cb["toolOutput"], TEXT_BOUNDARY_RANK),
             "streamOutput": stricter(pb["streamOutput"], cb["streamOutput"], TEXT_BOUNDARY_RANK),
             "memoryWrite": stricter(pb["memoryWrite"], cb["memoryWrite"], MEMORY_WRITE_BOUNDARY_RANK),
@@ -1584,15 +1595,34 @@ def _cmd_py_check(args: Sequence[str]) -> int:
     return 0 if res["ok"] else 1
 
 
+def _collect_effective_policy_for_rel(root_dir: Path, rel_path: str) -> Dict[str, Any]:
+    clean = rel_path.replace("\\", "/").lstrip("./")
+    parts = [p for p in clean.split("/") if p]
+    dirs = [root_dir]
+    cur = root_dir
+    for seg in parts[:-1]:
+        cur = cur / seg
+        dirs.append(cur)
+    eff: Optional[Dict[str, Any]] = None
+    for d in dirs:
+        cand = d / "GUARDS.md"
+        if cand.exists():
+            parsed = parse_guards_policy(cand.read_text(encoding="utf-8"))
+            eff = merge_guards_policies(eff, parsed) if eff is not None else parsed
+    return eff if eff is not None else create_default_guards_policy()
+
+
 def _cmd_py_pipe(args: Sequence[str]) -> int:
     target_dir = Path.cwd()
     i = 0
     while i < len(args):
-        if args[i] == "--dir" and i + 1 < len(args):
+        a = args[i]
+        if a == "--dir" and i + 1 < len(args):
             target_dir = Path(args[i + 1]).resolve()
             i += 2
         else:
-            i += 1
+            sys.stderr.write(f'Unknown option "{a}" for pipe\n')
+            return 1
     guards_path = target_dir / "GUARDS.md"
     policy = create_default_guards_policy()
     if guards_path.exists():
@@ -1607,11 +1637,27 @@ def _cmd_py_pipe(args: Sequence[str]) -> int:
     mb = policy["piiRedaction"]["maxBlockChars"]
 
     def stdin_chunks() -> Iterator[str]:
+        ansi_carry = ""
+        partial_re = re.compile(r"\x1b(?:\[[0-9;]*)?$")
         while True:
             piece = sys.stdin.read(64)
             if not piece:
+                if ansi_carry:
+                    cleaned_tail = re.sub(r"\x1b\[[0-9;]*m", "", ansi_carry)
+                    if cleaned_tail:
+                        yield cleaned_tail
                 break
-            yield re.sub(r"\x1b\[[0-9;]*m", "", piece)
+            combined = ansi_carry + piece
+            ansi_carry = ""
+            m = partial_re.search(combined)
+            if m and (len(combined) - m.start()) <= 16:
+                ansi_carry = combined[m.start() :]
+                head_part = combined[: m.start()]
+            else:
+                head_part = combined
+            cleaned = re.sub(r"\x1b\[[0-9;]*m", "", head_part)
+            if cleaned:
+                yield cleaned
 
     try:
         for safe_chunk in guard_stream(stdin_chunks(), holdback_chars=hb, max_token_chars=mt, max_block_chars=mb):
@@ -1657,14 +1703,9 @@ def _cmd_py_pre_commit(args: Sequence[str]) -> int:
                 sys.stderr.write(f"GUARDS.md error: {err}\n")
             return 2
 
-    guards_path = target_dir / "GUARDS.md"
-    policy = (
-        parse_guards_policy(guards_path.read_text(encoding="utf-8"))
-        if guards_path.exists()
-        else create_default_guards_policy()
-    )
-    deny_paths = policy["piiRedaction"]["denyPaths"]
+    root_policy = _collect_effective_policy_for_rel(target_dir, "")
     findings: List[str] = []
+    hard_enforce = root_policy["mode"] == "enforce"
 
     if explicit_mode:
         for raw_f in explicit_files:
@@ -1674,25 +1715,35 @@ def _cmd_py_pre_commit(args: Sequence[str]) -> int:
             except ValueError:
                 rel_p = str(abs_p).replace("\\", "/")
             raw_rel = raw_f.replace("\\", "/")
+            eff_file_pol = (
+                root_policy
+                if rel_p.startswith("../")
+                else _collect_effective_policy_for_rel(target_dir, rel_p)
+            )
+            if eff_file_pol["mode"] == "enforce":
+                hard_enforce = True
+            deny_paths = eff_file_pol["piiRedaction"]["denyPaths"]
             if match_deny_path(raw_rel, deny_paths) or (not rel_p.startswith("../") and match_deny_path(rel_p, deny_paths)):
                 findings.append(f"{raw_rel}: path matches GUARDS.md deny_paths")
                 continue
             orig_p = Path(raw_f) if os.path.isabs(raw_f) else (target_dir / raw_f)
             if orig_p.is_symlink():
                 target = os.readlink(str(orig_p))
-                if match_deny_path(target, deny_paths):
+                resolved_target = posixpath.normpath(posixpath.join(posixpath.dirname(rel_p), target))
+                if match_deny_path(target, deny_paths) or match_deny_path(resolved_target, deny_paths):
                     findings.append(f"{raw_rel}: symlink target matches GUARDS.md deny_paths")
                     continue
             if orig_p.is_file():
                 data = orig_p.read_bytes()
                 if b"\x00" in data:
                     continue
-                eff_pol = (
-                    {**policy, "piiRedaction": {**policy["piiRedaction"], "denylist": []}}
-                    if raw_rel == "GUARDS.md" or raw_rel.endswith("/GUARDS.md")
-                    else policy
+                is_guards_file = raw_rel == "GUARDS.md" or raw_rel.endswith("/GUARDS.md") or rel_p == "GUARDS.md" or rel_p.endswith("/GUARDS.md")
+                scan_pol = (
+                    {**eff_file_pol, "piiRedaction": {**eff_file_pol["piiRedaction"], "denylist": []}}
+                    if is_guards_file
+                    else eff_file_pol
                 )
-                cats = _scan_text_with_policy(data.decode("utf-8", errors="replace"), eff_pol, include_pii=include_pii)
+                cats = _scan_text_with_policy(data.decode("utf-8", errors="replace"), scan_pol, include_pii=include_pii)
                 if cats:
                     findings.append(f"{raw_rel}: detected {', '.join(cats)}")
     else:
@@ -1722,29 +1773,62 @@ def _cmd_py_pre_commit(args: Sequence[str]) -> int:
             else:
                 idx += 2
         for sp in staged:
-            if match_deny_path(sp, deny_paths):
+            eff_sp_pol = _collect_effective_policy_for_rel(target_dir, sp)
+            if eff_sp_pol["mode"] == "enforce":
+                hard_enforce = True
+            if match_deny_path(sp, eff_sp_pol["piiRedaction"]["denyPaths"]):
                 findings.append(f"{sp}: staged path matches GUARDS.md deny_paths")
-        non_policy_staged = [s for s in staged if s != "GUARDS.md" and not s.endswith("/GUARDS.md")]
-        if non_policy_staged:
+        if staged:
             diff_proc = subprocess.run(
-                ["git", "diff", "--cached", "-U0", "--no-color", "--"] + non_policy_staged,
+                ["git", "diff", "--cached", "--no-prefix", "-U0", "--no-color", "--"] + staged,
                 cwd=str(target_dir),
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            added = [
-                line[1:]
-                for line in diff_proc.stdout.splitlines()
-                if line.startswith("+") and not line.startswith("+++")
-            ]
-            cats = _scan_text_with_policy("\n".join(added), policy, include_pii=include_pii)
-            if cats:
-                findings.append(f"staged diff: detected {', '.join(cats)}")
+            if diff_proc.returncode != 0:
+                sys.stderr.write("guards-md pre-commit: git diff --cached failed\n")
+                return 2
+            cur_file = "<staged>"
+            cur_hunk: List[str] = []
+            in_hunk = False
+
+            def flush_py_hunk() -> None:
+                if not cur_hunk:
+                    return
+                eff_h_pol = (
+                    _collect_effective_policy_for_rel(target_dir, cur_file)
+                    if cur_file != "<staged>"
+                    else root_policy
+                )
+                is_guards = cur_file == "GUARDS.md" or cur_file.endswith("/GUARDS.md")
+                scan_pol = (
+                    {**eff_h_pol, "piiRedaction": {**eff_h_pol["piiRedaction"], "denylist": []}}
+                    if is_guards
+                    else eff_h_pol
+                )
+                cats = _scan_text_with_policy("\n".join(cur_hunk), scan_pol, include_pii=include_pii)
+                if cats:
+                    findings.append(f"{cur_file}: staged diff hunk contains {', '.join(cats)}")
+                cur_hunk.clear()
+
+            for line in diff_proc.stdout.splitlines():
+                if line.startswith("diff --git "):
+                    flush_py_hunk()
+                    in_hunk = False
+                elif not in_hunk and line.startswith("+++ "):
+                    flush_py_hunk()
+                    cur_file = line[4:].strip()
+                elif line.startswith("@@ "):
+                    flush_py_hunk()
+                    in_hunk = True
+                elif in_hunk and line.startswith("+"):
+                    cur_hunk.append(line[1:])
+            flush_py_hunk()
 
     if not findings:
         return 0
-    if policy["mode"] == "dry-run":
+    if not hard_enforce:
         for f in findings:
             sys.stderr.write(f"[dry-run] {f}\n")
         return 0
@@ -1775,7 +1859,8 @@ def _cmd_py_convert(args: Sequence[str]) -> int:
             source = a
             i += 1
         else:
-            i += 1
+            sys.stderr.write(f'Unknown option "{a}" for convert-guardrails\n')
+            return 1
     if not source:
         sys.stderr.write("Usage: guards-md convert-guardrails <source> [--out <dest>] [--dry-run] [--force]\n")
         return 1
@@ -1814,11 +1899,13 @@ def _cmd_py_verify_conformance(args: Sequence[str]) -> int:
     fixtures_path = default_fixtures
     i = 0
     while i < len(args):
-        if args[i] == "--fixtures" and i + 1 < len(args):
+        a = args[i]
+        if a == "--fixtures" and i + 1 < len(args):
             fixtures_path = Path(args[i + 1]).resolve()
             i += 2
         else:
-            i += 1
+            sys.stderr.write(f'Unknown option "{a}" for verify-conformance\n')
+            return 1
     if not fixtures_path.exists():
         sys.stderr.write(f"Fixtures file not found: {fixtures_path}\n")
         return 1

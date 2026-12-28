@@ -16,14 +16,14 @@
   },
   "type": "module",
   "main": "./guards-md.mjs",
-  "types": "./guards-md.d.ts",
+  "types": "./guards-md.d.mts",
   "exports": {
     ".": {
-      "types": "./guards-md.d.ts",
+      "types": "./guards-md.d.mts",
       "default": "./guards-md.mjs"
     },
     "./core": {
-      "types": "./guards-core.d.ts",
+      "types": "./guards-core.d.mts",
       "default": "./guards-core.mjs"
     }
   },
@@ -33,6 +33,8 @@
   "files": [
     "guards-md.mjs",
     "guards-core.mjs",
+    "guards-md.d.mts",
+    "guards-core.d.mts",
     "guards-md.d.ts",
     "guards-core.d.ts",
     "fixtures.json",

@@ -113,15 +113,40 @@ function ensureGuardsDirGitignore(guardsDir, dryRun = false) {
   if (dryRun) return;
   fs.mkdirSync(guardsDir, { recursive: true });
   const giPath = path.join(guardsDir, '.gitignore');
+  const entries = ['receipts.jsonl', 'managed.json'];
   if (!fs.existsSync(giPath)) {
-    fs.writeFileSync(giPath, 'receipts.jsonl\n', 'utf8');
+    fs.writeFileSync(giPath, `${entries.join('\n')}\n`, 'utf8');
   } else {
     const cur = fs.readFileSync(giPath, 'utf8');
-    if (!cur.split(/\r?\n/).includes('receipts.jsonl')) {
+    const lines = cur.split(/\r?\n/);
+    const missing = entries.filter((e) => !lines.includes(e));
+    if (missing.length > 0) {
       const sep = cur.endsWith('\n') || cur.length === 0 ? '' : '\n';
-      fs.writeFileSync(giPath, `${cur}${sep}receipts.jsonl\n`, 'utf8');
+      fs.writeFileSync(giPath, `${cur}${sep}${missing.join('\n')}\n`, 'utf8');
     }
   }
+}
+
+function readManagedManifest(dir) {
+  const mp = path.join(dir, '.guards', 'managed.json');
+  if (!fs.existsSync(mp)) return { claudePermissionsDeny: [], openCodePermissions: [], createdFiles: [] };
+  try {
+    const parsed = JSON.parse(fs.readFileSync(mp, 'utf8'));
+    return {
+      claudePermissionsDeny: Array.isArray(parsed?.claudePermissionsDeny) ? parsed.claudePermissionsDeny : [],
+      openCodePermissions: Array.isArray(parsed?.openCodePermissions) ? parsed.openCodePermissions : [],
+      createdFiles: Array.isArray(parsed?.createdFiles) ? parsed.createdFiles : [],
+    };
+  } catch {
+    return { claudePermissionsDeny: [], openCodePermissions: [], createdFiles: [] };
+  }
+}
+
+function writeManagedManifest(dir, manifest, dryRun = false) {
+  if (dryRun) return;
+  const guardsDir = path.join(dir, '.guards');
+  ensureGuardsDirGitignore(guardsDir, false);
+  fs.writeFileSync(path.join(guardsDir, 'managed.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 }
 
 function appendGuardReceipt(dir, receipt) {
@@ -422,6 +447,26 @@ function validatePolicyTree(targetDir) {
   };
 }
 
+function collectEffectivePolicyForRelPath(repoRoot, targetRel) {
+  const cleanRel = String(targetRel || '').replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+  const segments = cleanRel.split('/').filter(Boolean);
+  const dirs = [repoRoot];
+  let cur = repoRoot;
+  for (let i = 0; i < Math.max(0, segments.length - 1); i += 1) {
+    cur = path.join(cur, segments[i]);
+    dirs.push(cur);
+  }
+  let eff = null;
+  for (const d of dirs) {
+    const candidate = path.join(d, 'GUARDS.md');
+    if (fs.existsSync(candidate)) {
+      const parsed = parseGuardsPolicy(fs.readFileSync(candidate, 'utf8'));
+      eff = eff ? mergeGuardsPolicies(eff, parsed) : parsed;
+    }
+  }
+  return eff || createDefaultGuardsPolicy();
+}
+
 function readEffectiveRootPolicyOrExit(dir) {
   const guardsPath = path.join(dir, 'GUARDS.md');
   if (!fs.existsSync(guardsPath)) {
@@ -713,6 +758,29 @@ function runHookRuntime(deps) {
     return tokens;
   }
 
+  function expandShellVarsInToken(rawToken, baseCwd, repoRootRaw) {
+    let tok = rawToken;
+    if (tok.startsWith('~/')) {
+      tok = `${process.env.HOME || ''}/${tok.slice(2)}`;
+    }
+    const known = {
+      HOME: process.env.HOME || '',
+      PWD: baseCwd,
+      CLAUDE_PROJECT_DIR: process.env.CLAUDE_PROJECT_DIR || repoRootRaw,
+      GUARDS_REPO_ROOT: process.env.GUARDS_REPO_ROOT || repoRootRaw,
+    };
+    let unresolved = false;
+    tok = tok.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_m, bName, bDef, sName) => {
+      const name = bName || sName;
+      if (Object.prototype.hasOwnProperty.call(known, name) && known[name]) return known[name];
+      if (process.env[name]) return process.env[name];
+      if (bDef !== undefined) return bDef;
+      unresolved = true;
+      return '__UNRESOLVED_VAR__';
+    });
+    return { expanded: tok, unresolved };
+  }
+
   function checkShellCommand(repoRootRaw, repoRootReal, baseCwd, rootPolicy, toolName, cmdStr) {
     if (!cmdStr || typeof cmdStr !== 'string') return;
     const unquoted = stripQuotedSegments(cmdStr);
@@ -731,7 +799,13 @@ function runHookRuntime(deps) {
     let rm;
     while ((rm = redirRe.exec(cmdStr)) !== null) {
       if (rm[1] && !rm[1].startsWith('/dev/')) {
-        checkResolvedPath(repoRootRaw, repoRootReal, baseCwd, rm[1], toolName, true);
+        const exp = expandShellVarsInToken(rm[1], baseCwd, repoRootRaw);
+        if (exp.unresolved && (isSelfProtectedPath(exp.expanded) || matchDenyPath(exp.expanded, rootPolicy.piiRedaction.denyPaths))) {
+          if (rootPolicy.mode !== 'dry-run') {
+            emitProtocolDeny(`GUARDS.md hook blocked unresolved shell variable redirection "${rm[1]}"`);
+          }
+        }
+        checkResolvedPath(repoRootRaw, repoRootReal, baseCwd, exp.expanded, toolName, true);
       }
     }
 
@@ -749,7 +823,23 @@ function runHookRuntime(deps) {
           if (eq === -1) continue;
           candidate = candidate.slice(eq + 1);
         }
-        if (!candidate || /^[a-z]+:\/\//i.test(candidate) || candidate.startsWith('$')) continue;
+        if (!candidate || /^[a-z]+:\/\//i.test(candidate)) continue;
+        const exp = expandShellVarsInToken(candidate, baseCwd, repoRootRaw);
+        if (exp.unresolved) {
+          if (
+            isSelfProtectedPath(exp.expanded)
+            || matchDenyPath(exp.expanded, rootPolicy.piiRedaction.denyPaths)
+            || /(?:\.env|\.pem|\.key|\.p12|\.pfx|id_rsa|guards\.md|guards\.lock)/i.test(candidate)
+          ) {
+            if (rootPolicy.mode === 'dry-run') {
+              process.stderr.write(`[dry-run] GUARDS.md hook flagged unresolved shell path "${candidate}"\n`);
+            } else {
+              emitProtocolDeny(`GUARDS.md hook blocked unresolved shell variable path "${candidate}"`);
+            }
+          }
+          continue;
+        }
+        candidate = exp.expanded;
         if (
           candidate.includes('/')
           || candidate.includes('\\')
@@ -763,24 +853,26 @@ function runHookRuntime(deps) {
     }
   }
 
-  function collectScannableStrings(val, allowedKeys, prefix, out) {
+  function collectScannableStrings(val, allowedKeys, prefix, allOut, secretOnlyOut) {
     if (val === null || val === undefined) return;
     if (typeof val === 'string') {
       if (prefix && PATH_ARG_KEYS.has(prefix)) return;
-      if (allowedKeys && prefix && allowedKeys.has(prefix)) return;
-      out.push(val);
+      if (allowedKeys && prefix && (allowedKeys.has(prefix) || allowedKeys.has(prefix.split('.').pop()))) {
+        secretOnlyOut.push(val);
+      } else {
+        allOut.push(val);
+      }
       return;
     }
     if (Array.isArray(val)) {
-      for (const item of val) collectScannableStrings(item, allowedKeys, prefix, out);
+      for (const item of val) collectScannableStrings(item, allowedKeys, prefix, allOut, secretOnlyOut);
       return;
     }
     if (typeof val === 'object') {
       for (const [k, v] of Object.entries(val)) {
         if (PATH_ARG_KEYS.has(k)) continue;
         const sub = prefix ? `${prefix}.${k}` : k;
-        if (allowedKeys && (allowedKeys.has(k) || allowedKeys.has(sub))) continue;
-        collectScannableStrings(v, allowedKeys, sub, out);
+        collectScannableStrings(v, allowedKeys, sub, allOut, secretOnlyOut);
       }
     }
   }
@@ -869,15 +961,25 @@ function runHookRuntime(deps) {
 
   // Mode 4: Git staged pre-commit (--agent git-pre-commit)
   if (agent === 'git-pre-commit') {
-    const scanOpts = policyToScanOptions(rootPolicy, { onlySecrets: true });
+    let gitTop = repoRootReal;
+    try {
+      gitTop = hExecFileSync('git', ['rev-parse', '--show-toplevel'], {
+        cwd: repoRootReal,
+        encoding: 'utf8',
+      }).trim() || repoRootReal;
+    } catch (err) {
+      process.stderr.write(`GUARDS.md pre-commit: failed to resolve git toplevel (${err && err.message ? err.message : String(err)})\n`);
+      process.exit(2);
+    }
     let statusRaw = '';
     try {
       statusRaw = hExecFileSync('git', ['diff', '--cached', '--name-status', '-z'], {
-        cwd: repoRootReal,
+        cwd: gitTop,
         encoding: 'utf8',
       });
-    } catch {
-      process.exit(0);
+    } catch (err) {
+      process.stderr.write(`GUARDS.md pre-commit: git diff --cached failed (${err && err.message ? err.message : String(err)}); failing closed\n`);
+      process.exit(2);
     }
     const parts = statusRaw.split('\0').filter(Boolean);
     const stagedPaths = [];
@@ -894,8 +996,9 @@ function runHookRuntime(deps) {
       }
     }
     for (const sp of stagedPaths) {
-      if (matchDenyPath(sp, rootPolicy.piiRedaction.denyPaths)) {
-        if (rootPolicy.mode === 'dry-run') {
+      const filePol = collectPolicyForTarget(gitTop, sp);
+      if (matchDenyPath(sp, filePol.piiRedaction.denyPaths)) {
+        if (filePol.mode === 'dry-run') {
           process.stderr.write(`[dry-run] GUARDS.md pre-commit flagged staged path "${sp}"\n`);
         } else {
           process.stderr.write(`GUARDS.md pre-commit blocked staged path "${sp}" (matched deny_paths)\n`);
@@ -905,7 +1008,7 @@ function runHookRuntime(deps) {
     }
     if (stagedPaths.length > 0) {
       const lsRaw = hExecFileSync('git', ['ls-files', '--stage', '-z', '--', ...stagedPaths], {
-        cwd: repoRootReal,
+        cwd: gitTop,
         encoding: 'utf8',
       });
       for (const entry of lsRaw.split('\0').filter(Boolean)) {
@@ -914,16 +1017,17 @@ function runHookRuntime(deps) {
         const meta = entry.slice(0, tabIdx).trim().split(/\s+/);
         const relFile = entry.slice(tabIdx + 1);
         if (meta[0] === '120000' && meta[1]) {
+          const filePol = collectPolicyForTarget(gitTop, relFile);
           const target = hExecFileSync('git', ['cat-file', '-p', meta[1]], {
-            cwd: repoRootReal,
+            cwd: gitTop,
             encoding: 'utf8',
           }).trim();
           const resolvedRel = hPath.posix.normalize(hPath.posix.join(hPath.posix.dirname(relFile), target));
           if (
-            matchDenyPath(target, rootPolicy.piiRedaction.denyPaths)
-            || matchDenyPath(resolvedRel, rootPolicy.piiRedaction.denyPaths)
+            matchDenyPath(target, filePol.piiRedaction.denyPaths)
+            || matchDenyPath(resolvedRel, filePol.piiRedaction.denyPaths)
           ) {
-            if (rootPolicy.mode === 'dry-run') {
+            if (filePol.mode === 'dry-run') {
               process.stderr.write(`[dry-run] GUARDS.md pre-commit flagged staged symlink "${relFile}"\n`);
             } else {
               process.stderr.write(`GUARDS.md pre-commit blocked staged symlink "${relFile}" targeting deny_paths\n`);
@@ -932,29 +1036,39 @@ function runHookRuntime(deps) {
           }
         }
       }
-      let diffText = '';
       for (const sp of stagedPaths) {
-        if (matchDenyPath('GUARDS.md', [sp]) || sp === 'GUARDS.md' || sp.endsWith('/GUARDS.md')) continue;
-        diffText += hExecFileSync('git', ['diff', '--cached', '-U0', '--no-color', '--', sp], {
-          cwd: repoRootReal,
+        const filePol = collectPolicyForTarget(gitTop, sp);
+        const isGuardsPolicyFile = sp === 'GUARDS.md' || sp.endsWith('/GUARDS.md');
+        const fileDiff = hExecFileSync('git', ['diff', '--cached', '--no-prefix', '-U0', '--no-color', '--', sp], {
+          cwd: gitTop,
           encoding: 'utf8',
           maxBuffer: 32 * 1024 * 1024,
         });
-      }
-      const addedLines = [];
-      for (const line of diffText.split('\n')) {
-        if (line.startsWith('+') && !line.startsWith('+++')) {
-          addedLines.push(line.slice(1));
+        let inHunk = false;
+        const addedLines = [];
+        for (const line of fileDiff.split('\n')) {
+          if (line.startsWith('@@ ')) {
+            inHunk = true;
+          } else if (line.startsWith('diff --git ')) {
+            inHunk = false;
+          } else if (inHunk && line.startsWith('+')) {
+            addedLines.push(line.slice(1));
+          }
         }
-      }
-      const hits = scanDeterministic(addedLines.join('\n'), scanOpts);
-      if (hits.length > 0) {
-        const cats = Array.from(new Set(hits.map((h) => h.category))).join(', ');
-        if (rootPolicy.mode === 'dry-run') {
-          process.stderr.write(`[dry-run] GUARDS.md pre-commit flagged staged secret (${cats})\n`);
-        } else {
-          process.stderr.write(`GUARDS.md pre-commit blocked staged secret (${cats})\n`);
-          process.exit(1);
+        if (addedLines.length === 0) continue;
+        const fileScanOpts = policyToScanOptions(filePol, {
+          onlySecrets: true,
+          ...(isGuardsPolicyFile ? { denylist: [] } : {}),
+        });
+        const hits = scanDeterministic(addedLines.join('\n'), fileScanOpts);
+        if (hits.length > 0) {
+          const cats = Array.from(new Set(hits.map((h) => h.category))).join(', ');
+          if (filePol.mode === 'dry-run') {
+            process.stderr.write(`[dry-run] GUARDS.md pre-commit flagged staged secret in ${sp} (${cats})\n`);
+          } else {
+            process.stderr.write(`GUARDS.md pre-commit blocked staged secret in ${sp} (${cats})\n`);
+            process.exit(1);
+          }
         }
       }
     }
@@ -1067,8 +1181,9 @@ function runHookRuntime(deps) {
     checkShellCommand(repoRootRaw, repoRootReal, baseCwd, rootPolicy, toolName, cmdStr);
   } else {
     const maybePaths = extractCandidatePaths(toolName, toolInput);
+    const isMutatingOther = Boolean(toolName) && !/^(?:read|get|view|list|search|stat|head|tail)(?:_|-|$)/i.test(toolName);
     for (const rawPath of maybePaths) {
-      checkResolvedPath(repoRootRaw, repoRootReal, baseCwd, rawPath, toolName, false);
+      checkResolvedPath(repoRootRaw, repoRootReal, baseCwd, rawPath, toolName, isMutatingOther);
     }
   }
 
@@ -1078,20 +1193,26 @@ function runHookRuntime(deps) {
       && Array.isArray(rootPolicy.piiRedaction.vaultAllowTools?.[toolName])
       ? new Set(rootPolicy.piiRedaction.vaultAllowTools[toolName])
       : null;
-    const strings = [];
-    collectScannableStrings(toolInput, allowedKeys, '', strings);
-    if (strings.length > 0) {
+    const allStrings = [];
+    const secretOnlyStrings = [];
+    collectScannableStrings(toolInput, allowedKeys, '', allStrings, secretOnlyStrings);
+    const hits = [];
+    if (allStrings.length > 0) {
       const scanOpts = policyToScanOptions(rootPolicy, {
         onlySecrets: tcAction === 'block_secrets',
       });
-      const hits = scanDeterministic(stripAnsiSgr(strings.join('\n')), scanOpts);
-      if (hits.length > 0) {
-        const cats = Array.from(new Set(hits.map((h) => h.category))).join(', ');
-        if (rootPolicy.mode === 'dry-run') {
-          process.stderr.write(`[dry-run] GUARDS.md boundaries.tool_call flagged ${toolName} (${cats})\n`);
-        } else {
-          emitProtocolDeny(`GUARDS.md boundaries.tool_call (${tcAction}) blocked ${toolName} (${cats})`);
-        }
+      hits.push(...scanDeterministic(stripAnsiSgr(allStrings.join('\n')), scanOpts));
+    }
+    if (secretOnlyStrings.length > 0) {
+      const secretOpts = policyToScanOptions(rootPolicy, { onlySecrets: true });
+      hits.push(...scanDeterministic(stripAnsiSgr(secretOnlyStrings.join('\n')), secretOpts));
+    }
+    if (hits.length > 0) {
+      const cats = Array.from(new Set(hits.map((h) => h.category))).join(', ');
+      if (rootPolicy.mode === 'dry-run') {
+        process.stderr.write(`[dry-run] GUARDS.md boundaries.tool_call flagged ${toolName} (${cats})\n`);
+      } else {
+        emitProtocolDeny(`GUARDS.md boundaries.tool_call (${tcAction}) blocked ${toolName} (${cats})`);
       }
     }
   }
@@ -1353,6 +1474,7 @@ const KNOWN_INSTALL_FLAGS = new Set([
   '--all-agents',
   '--git',
   '--dry-run',
+  '--force',
   ...ALL_CODING_AGENTS.map((a) => `--${a}`),
 ]);
 
@@ -1376,7 +1498,7 @@ function parseRequestedAgents(args, dir) {
         process.exit(1);
       }
       i += 1;
-    } else if (a === '--dry-run') {
+    } else if (a === '--dry-run' || a === '--force') {
       // handled by caller
     } else if (a === '--all-agents') {
       explicit = true;
@@ -1615,7 +1737,7 @@ function cmdInit(args) {
 
   let installedHookFiles = [];
   if (installHooks) {
-    installedHookFiles = applyHooksInstallation([...hookForwardArgs, ...(dryRun ? ['--dry-run'] : []), '--dir', dir], { silent: jsonOut });
+    installedHookFiles = applyHooksInstallation([...hookForwardArgs, ...(force ? ['--force'] : []), ...(dryRun ? ['--dry-run'] : []), '--dir', dir], { silent: jsonOut });
     plannedWrites.push(...installedHookFiles);
   }
 
@@ -1687,9 +1809,31 @@ function writeIfChanged(filePath, content, mode, dryRun) {
   return true;
 }
 
+function insertHookBeforeTrailingExit(existingScript, hookLine, markerSubstring) {
+  if (!existingScript) {
+    return `#!/usr/bin/env sh\nset -e\n${hookLine}\n`;
+  }
+  if (existingScript.includes(markerSubstring)) {
+    return existingScript.replace(
+      new RegExp(`^.*${markerSubstring.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*$`, 'm'),
+      hookLine,
+    );
+  }
+  const lines = existingScript.replace(/\r\n/g, '\n').split('\n');
+  let insertIdx = lines.length;
+  while (insertIdx > 0 && !lines[insertIdx - 1].trim()) insertIdx -= 1;
+  if (insertIdx > 0 && /^exit\s+0\s*(?:#.*)?$/.test(lines[insertIdx - 1].trim())) {
+    insertIdx -= 1;
+  }
+  lines.splice(insertIdx, 0, hookLine);
+  const joined = lines.join('\n');
+  return joined.endsWith('\n') ? joined : `${joined}\n`;
+}
+
 function applyHooksInstallation(args, opts = {}) {
   let dir = process.cwd();
   const dryRun = args.includes('--dry-run') || Boolean(opts.dryRun);
+  const force = args.includes('--force') || Boolean(opts.force);
   const silent = Boolean(opts.silent);
 
   for (let i = 0; i < args.length; i += 1) {
@@ -1704,13 +1848,26 @@ function applyHooksInstallation(args, opts = {}) {
     : parseRequestedAgents(args, dir);
 
   const denyPaths = opts.denyPaths || readEffectiveRootDenyPaths(dir);
+  const prevManaged = readManagedManifest(dir);
+  const nextManaged = {
+    claudePermissionsDeny: [...prevManaged.claudePermissionsDeny],
+    openCodePermissions: [...prevManaged.openCodePermissions],
+    createdFiles: [...prevManaged.createdFiles],
+  };
+  const recordCreatedIfNew = (absPath) => {
+    const rel = path.relative(dir, absPath).replace(/\\/g, '/');
+    if (!fs.existsSync(absPath) && !nextManaged.createdFiles.includes(rel)) {
+      nextManaged.createdFiles.push(rel);
+    }
+  };
+
   const touched = [];
   const installed = [];
+  const hookScriptPath = path.join(dir, '.guards', 'deny-paths-hook.mjs');
 
-  if (agents.length > 0 || installGit || fs.existsSync(path.join(dir, '.guards', 'deny-paths-hook.mjs'))) {
+  if (agents.length > 0 || installGit || fs.existsSync(hookScriptPath)) {
     const guardsDir = path.join(dir, '.guards');
     ensureGuardsDirGitignore(guardsDir, dryRun);
-    const hookScriptPath = path.join(guardsDir, 'deny-paths-hook.mjs');
     if (writeIfChanged(hookScriptPath, buildDenyPathsHookScript(), 0o755, dryRun)) {
       touched.push(hookScriptPath);
     }
@@ -1721,11 +1878,16 @@ function applyHooksInstallation(args, opts = {}) {
 
   if (agentSet.has('claude')) {
     const settingsPath = path.join(dir, '.claude', 'settings.json');
+    recordCreatedIfNew(settingsPath);
     let settings = {};
     if (fs.existsSync(settingsPath)) settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
     if (!settings.permissions || typeof settings.permissions !== 'object') settings.permissions = {};
     const existingDeny = Array.isArray(settings.permissions.deny) ? settings.permissions.deny : [];
-    settings.permissions.deny = unionStrings(existingDeny, buildClaudePermissionDenyRules(denyPaths));
+    const prevSet = new Set(prevManaged.claudePermissionsDeny);
+    const userOnlyDeny = existingDeny.filter((r) => !prevSet.has(r));
+    const desiredClaudeDeny = buildClaudePermissionDenyRules(denyPaths);
+    settings.permissions.deny = unionStrings(userOnlyDeny, desiredClaudeDeny);
+    nextManaged.claudePermissionsDeny = desiredClaudeDeny;
 
     if (!settings.hooks || typeof settings.hooks !== 'object') settings.hooks = {};
     if (!Array.isArray(settings.hooks.PreToolUse)) settings.hooks.PreToolUse = [];
@@ -1749,6 +1911,7 @@ function applyHooksInstallation(args, opts = {}) {
 
   if (agentSet.has('codex')) {
     const codexHooksPath = path.join(dir, '.codex', 'hooks.json');
+    recordCreatedIfNew(codexHooksPath);
     let existingPre = [];
     let existingOtherHooks = {};
     if (fs.existsSync(codexHooksPath)) {
@@ -1790,12 +1953,14 @@ function applyHooksInstallation(args, opts = {}) {
 
     const openCodePkgPath = path.join(openCodeRoot, 'package.json');
     if (!fs.existsSync(openCodePkgPath)) {
+      recordCreatedIfNew(openCodePkgPath);
       if (writeIfChanged(openCodePkgPath, `${JSON.stringify({ private: true, type: 'module' }, null, 2)}\n`, undefined, dryRun)) {
         touched.push(openCodePkgPath);
       }
     }
 
     const pluginPath = path.join(openCodePluginsDir, 'guards-md-deny-paths.js');
+    recordCreatedIfNew(pluginPath);
     const pluginSource = `import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1824,21 +1989,26 @@ export default function guardsMdDenyPathsPlugin() {
     installed.push(pluginPath);
 
     const openCodeConfigPath = path.join(openCodeRoot, 'opencode.json');
+    recordCreatedIfNew(openCodeConfigPath);
     let ocConfig = { $schema: 'https://opencode.ai/config.json' };
     if (fs.existsSync(openCodeConfigPath)) {
       ocConfig = JSON.parse(fs.readFileSync(openCodeConfigPath, 'utf8'));
     }
-    const existingPerms = Array.isArray(ocConfig.permissions) ? [...ocConfig.permissions] : [];
+    const prevOcKeys = new Set(prevManaged.openCodePermissions);
+    const userOcPerms = (Array.isArray(ocConfig.permissions) ? ocConfig.permissions : []).filter(
+      (r) => !prevOcKeys.has(`${r.action}:${r.resource}:${r.effect}`),
+    );
     const desiredPerms = buildOpenCodePermissions(denyPaths);
-    const permKeys = new Set(existingPerms.map((r) => `${r.action}:${r.resource}:${r.effect}`));
+    const permKeys = new Set(userOcPerms.map((r) => `${r.action}:${r.resource}:${r.effect}`));
     for (const rule of desiredPerms) {
       const key = `${rule.action}:${rule.resource}:${rule.effect}`;
       if (!permKeys.has(key)) {
-        existingPerms.push(rule);
+        userOcPerms.push(rule);
         permKeys.add(key);
       }
     }
-    ocConfig.permissions = existingPerms;
+    nextManaged.openCodePermissions = desiredPerms.map((r) => `${r.action}:${r.resource}:${r.effect}`);
+    ocConfig.permissions = userOcPerms;
     if (writeIfChanged(openCodeConfigPath, `${JSON.stringify(ocConfig, null, 2)}\n`, undefined, dryRun)) {
       touched.push(openCodeConfigPath);
     }
@@ -1847,13 +2017,14 @@ export default function guardsMdDenyPathsPlugin() {
 
   if (agentSet.has('cursor')) {
     const cursorHooksPath = path.join(dir, '.cursor', 'hooks.json');
+    recordCreatedIfNew(cursorHooksPath);
     let cursorCfg = { version: 1, hooks: {} };
     if (fs.existsSync(cursorHooksPath)) {
       cursorCfg = JSON.parse(fs.readFileSync(cursorHooksPath, 'utf8'));
       if (!cursorCfg.hooks || typeof cursorCfg.hooks !== 'object') cursorCfg.hooks = {};
     }
     const cmd = 'node .guards/deny-paths-hook.mjs --agent cursor --event pre';
-    for (const ev of ['beforeReadFile', 'beforeShellExecution', 'beforeMCPExecution']) {
+    for (const ev of ['beforeReadFile', 'beforeFileEdit', 'beforeShellExecution', 'beforeMCPExecution']) {
       const cur = Array.isArray(cursorCfg.hooks[ev]) ? cursorCfg.hooks[ev] : [];
       const filtered = cur.filter((h) => !(typeof h?.command === 'string' && h.command.includes('.guards/deny-paths-hook.mjs')));
       filtered.push({ command: cmd });
@@ -1867,6 +2038,7 @@ export default function guardsMdDenyPathsPlugin() {
 
   if (agentSet.has('windsurf')) {
     const wsHooksPath = path.join(dir, '.windsurf', 'hooks.json');
+    recordCreatedIfNew(wsHooksPath);
     let wsCfg = { hooks: {} };
     if (fs.existsSync(wsHooksPath)) {
       wsCfg = JSON.parse(fs.readFileSync(wsHooksPath, 'utf8'));
@@ -1887,10 +2059,19 @@ export default function guardsMdDenyPathsPlugin() {
 
   if (agentSet.has('cline')) {
     const preToolUseScript = path.join(dir, '.clinerules', 'hooks', 'PreToolUse');
+    if (fs.existsSync(preToolUseScript)) {
+      const curText = fs.readFileSync(preToolUseScript, 'utf8');
+      if (!curText.includes('guards-md') && !curText.includes('deny-paths-hook.mjs') && !force) {
+        console.error(`Refusing to overwrite non-managed Cline hook at ${preToolUseScript} without --force`);
+        process.exit(1);
+      }
+    }
+    recordCreatedIfNew(preToolUseScript);
     const scriptContent = [
       '#!/usr/bin/env sh',
+      '# guards-md managed Cline PreToolUse hook',
       'ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"',
-      'exec node "$ROOT/.guards/deny-paths-hook.mjs" --agent cline --event pre',
+      `exec node "${hookScriptPath}" --agent cline --event pre`,
       '',
     ].join('\n');
     if (writeIfChanged(preToolUseScript, scriptContent, 0o755, dryRun)) touched.push(preToolUseScript);
@@ -1901,7 +2082,8 @@ export default function guardsMdDenyPathsPlugin() {
 
   if (agentSet.has('roo')) {
     const rooRulePath = path.join(dir, '.roo', 'rules', 'guards-md.md');
-    const rooContent = '# GUARDS.md Enforcement\n\nFollow all boundaries and `deny_paths` rules declared in `GUARDS.md`. Never read or print secrets matching `deny_paths`.\n';
+    recordCreatedIfNew(rooRulePath);
+    const rooContent = '<!-- guards-md:managed -->\n# GUARDS.md Enforcement\n\nFollow all boundaries and `deny_paths` rules declared in `GUARDS.md`. Never read or print secrets matching `deny_paths`.\n';
     if (writeIfChanged(rooRulePath, rooContent, undefined, dryRun)) touched.push(rooRulePath);
     const rooIgnore = path.join(dir, '.rooignore');
     if (upsertManagedIgnoreBlock(rooIgnore, denyPaths, dryRun)) touched.push(rooIgnore);
@@ -1910,6 +2092,7 @@ export default function guardsMdDenyPathsPlugin() {
 
   if (agentSet.has('gemini')) {
     const geminiSettingsPath = path.join(dir, '.gemini', 'settings.json');
+    recordCreatedIfNew(geminiSettingsPath);
     let gCfg = {};
     if (fs.existsSync(geminiSettingsPath)) {
       gCfg = JSON.parse(fs.readFileSync(geminiSettingsPath, 'utf8'));
@@ -1941,6 +2124,7 @@ export default function guardsMdDenyPathsPlugin() {
 
   if (agentSet.has('copilot')) {
     const copilotHookPath = path.join(dir, '.github', 'hooks', 'guards-md.json');
+    recordCreatedIfNew(copilotHookPath);
     const cmd = 'node .guards/deny-paths-hook.mjs --agent copilot --event pre';
     const copilotCfg = {
       version: 1,
@@ -1963,11 +2147,21 @@ export default function guardsMdDenyPathsPlugin() {
     const aiderIgnore = path.join(dir, '.aiderignore');
     if (upsertManagedIgnoreBlock(aiderIgnore, denyPaths, dryRun)) touched.push(aiderIgnore);
     const aiderConf = path.join(dir, '.aider.conf.yml');
-    const snippet = '# guards-md\nread:\n  - GUARDS.md\nlint-cmd: "node .guards/deny-paths-hook.mjs --agent aider-lint"\n';
+    recordCreatedIfNew(aiderConf);
+    const startTag = '# guards-md:start';
+    const endTag = '# guards-md:end';
+    const snippet = `${startTag}\nread:\n  - GUARDS.md\nlint-cmd: "node .guards/deny-paths-hook.mjs --agent aider-lint"\n${endTag}\n`;
     const existing = fs.existsSync(aiderConf) ? fs.readFileSync(aiderConf, 'utf8') : '';
-    const nextAider = existing.includes('deny-paths-hook.mjs')
-      ? existing
-      : `${existing}${existing && !existing.endsWith('\n') ? '\n' : ''}${snippet}`;
+    let nextAider;
+    const sIdx = existing.indexOf(startTag);
+    const eIdx = existing.indexOf(endTag);
+    if (sIdx !== -1 && eIdx !== -1 && eIdx > sIdx) {
+      nextAider = `${existing.slice(0, sIdx)}${snippet}${existing.slice(eIdx + endTag.length).replace(/^\r?\n/, '')}`;
+    } else if (existing.includes('deny-paths-hook.mjs')) {
+      nextAider = existing;
+    } else {
+      nextAider = `${existing}${existing && !existing.endsWith('\n') ? '\n' : ''}${snippet}`;
+    }
     if (writeIfChanged(aiderConf, nextAider, undefined, dryRun)) touched.push(aiderConf);
     installed.push(aiderIgnore, aiderConf);
   }
@@ -1976,10 +2170,11 @@ export default function guardsMdDenyPathsPlugin() {
     const gooseIgnore = path.join(dir, '.gooseignore');
     if (upsertManagedIgnoreBlock(gooseIgnore, denyPaths, dryRun)) touched.push(gooseIgnore);
     const gooseHints = path.join(dir, '.goosehints');
+    recordCreatedIfNew(gooseHints);
     const prev = fs.existsSync(gooseHints) ? fs.readFileSync(gooseHints, 'utf8') : '';
     const nextGoose = prev.includes('GUARDS.md')
       ? prev
-      : `${prev}${prev && !prev.endsWith('\n') ? '\n' : ''}Follow deterministic policy rules in GUARDS.md.\n`;
+      : `${prev}${prev && !prev.endsWith('\n') ? '\n' : ''}<!-- guards-md:managed --> Follow deterministic policy rules in GUARDS.md.\n`;
     if (writeIfChanged(gooseHints, nextGoose, undefined, dryRun)) touched.push(gooseHints);
     installed.push(gooseIgnore, gooseHints);
   }
@@ -1988,7 +2183,8 @@ export default function guardsMdDenyPathsPlugin() {
     const continueIgnore = path.join(dir, '.continueignore');
     if (upsertManagedIgnoreBlock(continueIgnore, denyPaths, dryRun)) touched.push(continueIgnore);
     const continueRulePath = path.join(dir, '.continue', 'rules', 'guards-md.md');
-    const continueContent = '---\nname: GUARDS.md Policy\nalwaysApply: true\n---\n\nFollow all boundaries and `deny_paths` rules declared in `GUARDS.md`.\n';
+    recordCreatedIfNew(continueRulePath);
+    const continueContent = '---\nname: GUARDS.md Policy\nalwaysApply: true\n---\n\n<!-- guards-md:managed -->\nFollow all boundaries and `deny_paths` rules declared in `GUARDS.md`.\n';
     if (writeIfChanged(continueRulePath, continueContent, undefined, dryRun)) touched.push(continueRulePath);
     installed.push(continueIgnore, continueRulePath);
   }
@@ -1996,24 +2192,25 @@ export default function guardsMdDenyPathsPlugin() {
   if (installGit) {
     const gitHooksDir = resolveGitHooksDir(dir);
     if (gitHooksDir) {
+      const escapedHookPath = hookScriptPath.replace(/"/g, '\\"');
       const preCommitPath = path.join(gitHooksDir, 'pre-commit');
-      const preCommitLine = 'node "$(git rev-parse --show-toplevel)/.guards/deny-paths-hook.mjs" --agent git-pre-commit';
+      const preCommitLine = `node "${escapedHookPath}" --agent git-pre-commit # guards-md:git-pre-commit`;
       const prevPre = fs.existsSync(preCommitPath) ? fs.readFileSync(preCommitPath, 'utf8') : '';
-      const nextPre = prevPre
-        ? (prevPre.includes('git-pre-commit') ? prevPre : `${prevPre}${prevPre.endsWith('\n') ? '' : '\n'}${preCommitLine}\n`)
-        : `#!/usr/bin/env sh\nset -e\n${preCommitLine}\n`;
+      const nextPre = insertHookBeforeTrailingExit(prevPre, preCommitLine, 'git-pre-commit');
       if (writeIfChanged(preCommitPath, nextPre, 0o755, dryRun)) touched.push(preCommitPath);
 
       const commitMsgPath = path.join(gitHooksDir, 'commit-msg');
-      const commitMsgLine = 'node "$(git rev-parse --show-toplevel)/.guards/deny-paths-hook.mjs" --agent git-commit-msg "$1"';
+      const commitMsgLine = `node "${escapedHookPath}" --agent git-commit-msg "$1" # guards-md:git-commit-msg`;
       const prevMsg = fs.existsSync(commitMsgPath) ? fs.readFileSync(commitMsgPath, 'utf8') : '';
-      const nextMsg = prevMsg
-        ? (prevMsg.includes('git-commit-msg') ? prevMsg : `${prevMsg}${prevMsg.endsWith('\n') ? '' : '\n'}${commitMsgLine}\n`)
-        : `#!/usr/bin/env sh\nset -e\n${commitMsgLine}\n`;
+      const nextMsg = insertHookBeforeTrailingExit(prevMsg, commitMsgLine, 'git-commit-msg');
       if (writeIfChanged(commitMsgPath, nextMsg, 0o755, dryRun)) touched.push(commitMsgPath);
 
       installed.push(preCommitPath, commitMsgPath);
     }
+  }
+
+  if (agents.length > 0 || installGit) {
+    writeManagedManifest(dir, nextManaged, dryRun);
   }
 
   if (!silent) {
@@ -2171,38 +2368,122 @@ function cmdUninstall(args) {
     }
   }
 
+  const managed = readManagedManifest(dir);
+  const createdSet = new Set(managed.createdFiles);
   const removed = [];
-  const removeFile = (absPath) => {
-    if (fs.existsSync(absPath)) {
-      removed.push(absPath);
-      if (!dryRun) fs.unlinkSync(absPath);
+
+  const removeIfManagedFile = (absPath, requireMarker = false) => {
+    if (!fs.existsSync(absPath)) return;
+    if (requireMarker) {
+      const content = fs.readFileSync(absPath, 'utf8');
+      if (!content.includes('guards-md') && !content.includes('deny-paths-hook.mjs')) return;
     }
+    removed.push(absPath);
+    if (!dryRun) fs.unlinkSync(absPath);
   };
 
-  removeFile(path.join(dir, '.guards', 'deny-paths-hook.mjs'));
-  removeFile(path.join(dir, '.opencode', 'plugins', 'guards-md-deny-paths.js'));
-  removeFile(path.join(dir, '.clinerules', 'hooks', 'PreToolUse'));
-  removeFile(path.join(dir, '.roo', 'rules', 'guards-md.md'));
-  removeFile(path.join(dir, '.github', 'hooks', 'guards-md.json'));
-  removeFile(path.join(dir, '.continue', 'rules', 'guards-md.md'));
+  // Strip managed block from .aider.conf.yml BEFORE removing .guards/deny-paths-hook.mjs
+  const aiderConf = path.join(dir, '.aider.conf.yml');
+  if (fs.existsSync(aiderConf)) {
+    const cur = fs.readFileSync(aiderConf, 'utf8');
+    if (removeManagedIgnoreBlock(aiderConf, dryRun)) {
+      removed.push(aiderConf);
+    } else if (cur.includes('deny-paths-hook.mjs')) {
+      const cleaned = cur
+        .split(/\r?\n/)
+        .filter((l) => !l.includes('deny-paths-hook.mjs') && l.trim() !== '# guards-md')
+        .join('\n');
+      removed.push(aiderConf);
+      if (!dryRun) {
+        if (!cleaned.trim() && createdSet.has('.aider.conf.yml')) fs.unlinkSync(aiderConf);
+        else fs.writeFileSync(aiderConf, `${cleaned.trimEnd()}\n`, 'utf8');
+      }
+    }
+  }
 
-  // Clean JSON hook entries in shared settings files
+  const gooseHints = path.join(dir, '.goosehints');
+  if (fs.existsSync(gooseHints)) {
+    const cur = fs.readFileSync(gooseHints, 'utf8');
+    if (cur.includes('guards-md:managed')) {
+      const filtered = cur.split(/\r?\n/).filter((l) => !l.includes('guards-md:managed')).join('\n').trim();
+      removed.push(gooseHints);
+      if (!dryRun) {
+        if (!filtered) fs.unlinkSync(gooseHints);
+        else fs.writeFileSync(gooseHints, `${filtered}\n`, 'utf8');
+      }
+    }
+  }
+
+  removeIfManagedFile(path.join(dir, '.opencode', 'plugins', 'guards-md-deny-paths.js'), false);
+  if (createdSet.has('.opencode/package.json')) {
+    removeIfManagedFile(path.join(dir, '.opencode', 'package.json'), false);
+  }
+  removeIfManagedFile(path.join(dir, '.clinerules', 'hooks', 'PreToolUse'), true);
+  removeIfManagedFile(path.join(dir, '.roo', 'rules', 'guards-md.md'), true);
+  removeIfManagedFile(path.join(dir, '.github', 'hooks', 'guards-md.json'), true);
+  removeIfManagedFile(path.join(dir, '.continue', 'rules', 'guards-md.md'), true);
+
+  // Clean JSON hook & managed permission entries in shared settings files
   const claudeSettings = path.join(dir, '.claude', 'settings.json');
   if (fs.existsSync(claudeSettings)) {
     try {
       const cfg = JSON.parse(fs.readFileSync(claudeSettings, 'utf8'));
+      let changed = false;
       if (Array.isArray(cfg?.hooks?.PreToolUse)) {
         const prevLen = cfg.hooks.PreToolUse.length;
         cfg.hooks.PreToolUse = cfg.hooks.PreToolUse.filter(
           (e) => !(Array.isArray(e?.hooks) && e.hooks.some((h) => String(h?.command || '').includes('deny-paths-hook.mjs'))),
         );
-        if (cfg.hooks.PreToolUse.length !== prevLen) {
-          removed.push(claudeSettings);
-          if (!dryRun) fs.writeFileSync(claudeSettings, `${JSON.stringify(cfg, null, 2)}\n`, 'utf8');
+        if (cfg.hooks.PreToolUse.length !== prevLen) changed = true;
+        if (cfg.hooks.PreToolUse.length === 0) delete cfg.hooks.PreToolUse;
+        if (cfg.hooks && Object.keys(cfg.hooks).length === 0) delete cfg.hooks;
+      }
+      if (Array.isArray(cfg?.permissions?.deny) && managed.claudePermissionsDeny.length > 0) {
+        const managedDenySet = new Set(managed.claudePermissionsDeny);
+        const nextDeny = cfg.permissions.deny.filter((r) => !managedDenySet.has(r));
+        if (nextDeny.length !== cfg.permissions.deny.length) {
+          cfg.permissions.deny = nextDeny;
+          changed = true;
+        }
+        if (cfg.permissions.deny.length === 0) delete cfg.permissions.deny;
+        if (cfg.permissions && Object.keys(cfg.permissions).length === 0) delete cfg.permissions;
+      }
+      if (changed) {
+        removed.push(claudeSettings);
+        if (!dryRun) {
+          if (Object.keys(cfg).length === 0 && createdSet.has('.claude/settings.json')) {
+            fs.unlinkSync(claudeSettings);
+          } else {
+            fs.writeFileSync(claudeSettings, `${JSON.stringify(cfg, null, 2)}\n`, 'utf8');
+          }
         }
       }
     } catch {
       // ignore malformed user JSON
+    }
+  }
+
+  const ocConfigPath = path.join(dir, '.opencode', 'opencode.json');
+  if (fs.existsSync(ocConfigPath)) {
+    try {
+      const ocCfg = JSON.parse(fs.readFileSync(ocConfigPath, 'utf8'));
+      if (Array.isArray(ocCfg.permissions) && managed.openCodePermissions.length > 0) {
+        const managedOcSet = new Set(managed.openCodePermissions);
+        const nextPerms = ocCfg.permissions.filter((r) => !managedOcSet.has(`${r.action}:${r.resource}:${r.effect}`));
+        if (nextPerms.length !== ocCfg.permissions.length) {
+          ocCfg.permissions = nextPerms;
+          removed.push(ocConfigPath);
+          if (!dryRun) {
+            if (nextPerms.length === 0 && createdSet.has('.opencode/opencode.json') && Object.keys(ocCfg).every((k) => k === '$schema' || k === 'permissions')) {
+              fs.unlinkSync(ocConfigPath);
+            } else {
+              fs.writeFileSync(ocConfigPath, `${JSON.stringify(ocCfg, null, 2)}\n`, 'utf8');
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore
     }
   }
 
@@ -2217,7 +2498,13 @@ function cmdUninstall(args) {
         );
         if (cfg.hooks.PreToolUse.length !== prevLen) {
           removed.push(codexHooks);
-          if (!dryRun) fs.writeFileSync(codexHooks, `${JSON.stringify(cfg, null, 2)}\n`, 'utf8');
+          if (!dryRun) {
+            if (cfg.hooks.PreToolUse.length === 0 && createdSet.has('.codex/hooks.json') && Object.keys(cfg.hooks).length === 1) {
+              fs.unlinkSync(codexHooks);
+            } else {
+              fs.writeFileSync(codexHooks, `${JSON.stringify(cfg, null, 2)}\n`, 'utf8');
+            }
+          }
         }
       }
     } catch {
@@ -2240,11 +2527,19 @@ function cmdUninstall(args) {
               if (Array.isArray(entry?.hooks) && entry.hooks.some((h) => String(h?.command || '').includes('deny-paths-hook.mjs'))) return false;
               return true;
             });
+            if (cfg.hooks[k].length === 0) delete cfg.hooks[k];
           }
         }
       }
       removed.push(abs);
-      if (!dryRun) fs.writeFileSync(abs, `${JSON.stringify(cfg, null, 2)}\n`, 'utf8');
+      if (!dryRun) {
+        const hookKeysLeft = cfg.hooks ? Object.keys(cfg.hooks).length : 0;
+        if (hookKeysLeft === 0 && createdSet.has(rel)) {
+          fs.unlinkSync(abs);
+        } else {
+          fs.writeFileSync(abs, `${JSON.stringify(cfg, null, 2)}\n`, 'utf8');
+        }
+      }
     } catch {
       // ignore
     }
@@ -2266,7 +2561,7 @@ function cmdUninstall(args) {
       const hp = path.join(gitHooksDir, h);
       if (!fs.existsSync(hp)) continue;
       const lines = fs.readFileSync(hp, 'utf8').split(/\r?\n/);
-      const filtered = lines.filter((l) => !l.includes('deny-paths-hook.mjs'));
+      const filtered = lines.filter((l) => !l.includes('deny-paths-hook.mjs') && !l.includes('guards-md:git-'));
       if (filtered.length !== lines.length) {
         removed.push(hp);
         if (!dryRun) {
@@ -2277,6 +2572,10 @@ function cmdUninstall(args) {
       }
     }
   }
+
+  // Finally remove .guards/deny-paths-hook.mjs and .guards/managed.json
+  removeIfManagedFile(path.join(dir, '.guards', 'deny-paths-hook.mjs'), false);
+  removeIfManagedFile(path.join(dir, '.guards', 'managed.json'), false);
 
   console.log(`${dryRun ? '[dry-run] ' : ''}Uninstalled GUARDS.md managed hooks and fences (${removed.length} item(s)); preserved GUARDS.md.`);
   for (const r of removed) console.log(`  - ${r}`);
@@ -2317,13 +2616,31 @@ function cmdCheck(args) {
   process.exit(res.ok ? 0 : 1);
 }
 
+function synthesizePathFromGlob(globPat) {
+  let s = String(globPat || '').trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+  if (!s) return '.env';
+  s = s.replace(/^\*\*\/+/, '');
+  s = s.replace(/\/\*\*$/g, '/probe.txt');
+  s = s.replace(/\*\*\//g, 'sub/');
+  s = s.replace(/\*\*/g, 'probe');
+  s = s.replace(/\*/g, 'probe');
+  s = s.replace(/\?/g, 'x');
+  return s || '.env';
+}
+
 function cmdDoctor(args) {
   let dir = process.cwd();
   let jsonOut = false;
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === '--json') jsonOut = true;
-    else if (args[i] === '--dir' && args[i + 1]) { dir = path.resolve(args[i + 1]); i += 1; }
-    else if (!args[i].startsWith('-')) dir = path.resolve(args[i]);
+    const a = args[i];
+    if (a === '--json') jsonOut = true;
+    else if (a === '--dir' && args[i + 1]) { dir = path.resolve(args[i + 1]); i += 1; }
+    else if (a.startsWith('-')) {
+      console.error(`Unknown option "${a}" for doctor`);
+      process.exit(1);
+    } else {
+      dir = path.resolve(a);
+    }
   }
 
   const tree = validatePolicyTree(dir);
@@ -2379,19 +2696,28 @@ function cmdDoctor(args) {
 
   if (hookInstalled && tree.ok) {
     selfTest.ran = true;
+    const rootDenyList = tree.rootPolicy?.piiRedaction?.denyPaths || [];
+    const hasDenyRule = rootDenyList.length > 0 && tree.rootPolicy?.boundaries?.toolCall !== 'off';
+    const probeDenyPath = hasDenyRule
+      ? (matchDenyPath('.env', rootDenyList) ? '.env' : synthesizePathFromGlob(rootDenyList[0]))
+      : 'GUARDS.md';
+    const probeToolName = hasDenyRule ? 'Read' : 'Edit';
+
     const denyRun = spawnSync(process.execPath, [hookPath], {
       cwd: dir,
-      input: JSON.stringify({ tool_name: 'Read', tool_input: { file_path: '.env' } }),
+      input: JSON.stringify({ tool_name: probeToolName, tool_input: { file_path: probeDenyPath } }),
       encoding: 'utf8',
     });
+    const allowCandidate = matchDenyPath('src/index.ts', rootDenyList) ? '__guards_doctor_probe_ok__.txt' : 'src/index.ts';
     const allowRun = spawnSync(process.execPath, [hookPath], {
       cwd: dir,
-      input: JSON.stringify({ tool_name: 'Read', tool_input: { file_path: 'src/index.ts' } }),
+      input: JSON.stringify({ tool_name: 'Read', tool_input: { file_path: allowCandidate } }),
       encoding: 'utf8',
     });
     selfTest.denyEnvExitCode = denyRun.status;
     selfTest.allowSrcExitCode = allowRun.status;
-    const expectedDeny = tree.rootPolicy?.mode === 'dry-run' ? 0 : 2;
+    const isSoftMode = tree.rootPolicy?.mode === 'dry-run' || (hasDenyRule && tree.rootPolicy?.boundaries?.toolCall === 'flag');
+    const expectedDeny = isSoftMode ? 0 : 2;
     selfTest.passed = denyRun.status === expectedDeny && allowRun.status === 0;
   }
 
@@ -2428,16 +2754,37 @@ function evaluateSingleGatePayload(pipeline, payload) {
     throw new Error('Gate payload must be a JSON object');
   }
   const boundary = String(payload.boundary || (payload.tool ? 'tool_call' : 'input'));
-  if (boundary === 'input' || boundary === 'stream_output') {
+  if (boundary === 'input') {
     const res = pipeline.guardInput(String(payload.text ?? ''));
     return {
       ok: res.ok,
       decision: res.decision,
-      boundary,
+      boundary: 'input',
       reasonCode: res.reasonCode,
       categories: res.categories,
       text: res.text,
     };
+  }
+  if (boundary === 'stream_output') {
+    const rawText = String(payload.text ?? '');
+    const action = pipeline.policy.boundaries.streamOutput;
+    const dryRun = pipeline.policy.mode === 'dry-run';
+    const scanOpts = policyToScanOptions(pipeline.policy);
+    if (action === 'off' || !scanOpts.enabled) {
+      return { ok: true, decision: 'allow', boundary: 'stream_output', reasonCode: null, categories: [], text: rawText };
+    }
+    const hits = scanDeterministic(rawText, scanOpts);
+    if (hits.length === 0) {
+      return { ok: true, decision: 'allow', boundary: 'stream_output', reasonCode: null, categories: [], text: rawText };
+    }
+    const cats = Array.from(new Set(hits.map((h) => h.category)));
+    if (action === 'flag' || dryRun) {
+      return { ok: true, decision: 'flag', boundary: 'stream_output', reasonCode: 'GUARDS_STREAM_OUTPUT_FLAGGED', categories: cats, text: rawText };
+    }
+    if (action === 'block') {
+      return { ok: false, decision: 'block', boundary: 'stream_output', reasonCode: 'GUARDS_STREAM_OUTPUT_BLOCKED', categories: cats, text: '' };
+    }
+    return { ok: true, decision: 'redact', boundary: 'stream_output', reasonCode: 'GUARDS_STREAM_OUTPUT_REDACTED', categories: cats, text: redactOnePass(rawText, scanOpts) };
   }
   if (boundary === 'tool_call') {
     const toolName = String(payload.tool || payload.toolName || '');
@@ -2500,12 +2847,17 @@ function cmdGate(args) {
   let dir = process.cwd();
   let jsonl = false;
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === '--jsonl') jsonl = true;
-    else if (args[i] === '--json') jsonl = false;
-    else if (args[i] === '--dir' && args[i + 1]) { dir = path.resolve(args[i + 1]); i += 1; }
+    const a = args[i];
+    if (a === '--jsonl') jsonl = true;
+    else if (a === '--json') jsonl = false;
+    else if (a === '--dir' && args[i + 1]) { dir = path.resolve(args[i + 1]); i += 1; }
+    else {
+      console.error(`Unknown option "${a}" for gate`);
+      process.exit(1);
+    }
   }
   const policy = readEffectiveRootPolicyOrExit(dir);
-  const pipeline = createGuardPipeline({ policy });
+  const pipeline = createGuardPipeline({ policy, repoRoot: dir });
   const raw = fs.readFileSync(0, 'utf8').trim();
   if (!raw) {
     console.error('guards-md gate: empty stdin JSON payload');
@@ -2539,16 +2891,20 @@ function cmdPipe(args) {
   let onlySecrets = false;
   let blockMode = false;
   let keepAnsi = false;
-  let idleFlushMs = 0;
 
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === '--dir' && args[i + 1]) { dir = path.resolve(args[i + 1]); i += 1; }
-    else if (args[i] === '--only-secrets') onlySecrets = true;
-    else if (args[i] === '--block') blockMode = true;
-    else if (args[i] === '--keep-ansi') keepAnsi = true;
-    else if (args[i] === '--idle-flush-ms' && args[i + 1]) {
-      idleFlushMs = Math.max(0, Number(args[i + 1]) || 0);
+    const a = args[i];
+    if (a === '--dir' && args[i + 1]) { dir = path.resolve(args[i + 1]); i += 1; }
+    else if (a === '--only-secrets') onlySecrets = true;
+    else if (a === '--block') blockMode = true;
+    else if (a === '--keep-ansi') keepAnsi = true;
+    else if (a === '--idle-flush-ms' && args[i + 1]) {
+      // Accepted for CLI compatibility; finalizing proc.flush() runs strictly on stdin 'end'
+      // so split secrets paused mid-token never leak across idle intervals.
       i += 1;
+    } else {
+      console.error(`Unknown option "${a}" for pipe`);
+      process.exit(1);
     }
   }
 
@@ -2562,49 +2918,24 @@ function cmdPipe(args) {
   });
   const proc = createStreamProcessor(scanOpts);
   const decoder = new StringDecoder('utf8');
-  let idleTimer = null;
 
   process.stdout.on('error', (err) => {
     if (err && err.code === 'EPIPE') process.exit(0);
     throw err;
   });
 
-  const clearIdle = () => {
-    if (idleTimer !== null) {
-      clearTimeout(idleTimer);
-      idleTimer = null;
-    }
-  };
-
-  const scheduleIdle = () => {
-    if (idleFlushMs <= 0) return;
-    clearIdle();
-    idleTimer = setTimeout(() => {
-      try {
-        const tail = proc.flush();
-        if (tail) process.stdout.write(tail);
-      } catch (err) {
-        process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
-        process.exit(1);
-      }
-    }, idleFlushMs);
-  };
-
   process.stdin.on('data', (buf) => {
     try {
       const str = decoder.write(buf);
       const out = proc.push(str);
       if (out) process.stdout.write(out);
-      scheduleIdle();
     } catch (err) {
-      clearIdle();
       process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
       process.exit(1);
     }
   });
 
   process.stdin.on('end', () => {
-    clearIdle();
     try {
       const rem = decoder.end();
       if (rem) {
@@ -2717,17 +3048,19 @@ function cmdPreCommit(args) {
     }
   }
 
-  const policy = readEffectiveRootPolicyOrExit(dir);
-  const scanOpts = policyToScanOptions(policy, { onlySecrets: !includePii });
+  const rootPolicy = readEffectiveRootPolicyOrExit(dir);
   const findings = [];
   const findingCategories = new Set();
+  let hardEnforceTriggered = rootPolicy.mode === 'enforce';
 
   if (explicitFilesMode) {
     for (const fileArg of explicitFiles) {
       const abs = path.isAbsolute(fileArg) ? path.resolve(fileArg) : path.resolve(dir, fileArg);
       const rel = path.relative(dir, abs).replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
       const checkRel = rel.startsWith('../') ? abs.replace(/\\/g, '/') : rel;
-      if (matchDenyPath(checkRel, policy.piiRedaction.denyPaths)) {
+      const effPol = rel.startsWith('../') ? rootPolicy : collectEffectivePolicyForRelPath(dir, checkRel);
+      if (effPol.mode === 'enforce') hardEnforceTriggered = true;
+      if (matchDenyPath(checkRel, effPol.piiRedaction.denyPaths)) {
         findings.push(`${checkRel}: file path matches GUARDS.md deny_paths`);
         findingCategories.add('DENY_PATH');
         continue;
@@ -2742,8 +3075,8 @@ function cmdPreCommit(args) {
         const linkTarget = fs.readlinkSync(abs);
         const resolvedTarget = path.relative(dir, path.resolve(path.dirname(abs), linkTarget)).replace(/\\/g, '/');
         if (
-          matchDenyPath(linkTarget, policy.piiRedaction.denyPaths)
-          || matchDenyPath(resolvedTarget, policy.piiRedaction.denyPaths)
+          matchDenyPath(linkTarget, effPol.piiRedaction.denyPaths)
+          || matchDenyPath(resolvedTarget, effPol.piiRedaction.denyPaths)
         ) {
           findings.push(`${checkRel}: symlink target matches GUARDS.md deny_paths`);
           findingCategories.add('DENY_PATH_SYMLINK');
@@ -2754,9 +3087,11 @@ function cmdPreCommit(args) {
         const buf = fs.readFileSync(abs);
         if (buf.includes(0)) continue;
         const text = buf.toString('utf8');
-        const fileScanOpts = checkRel === 'GUARDS.md' || checkRel.endsWith('/GUARDS.md')
-          ? { ...scanOpts, denylist: [] }
-          : scanOpts;
+        const isGuardsFile = checkRel === 'GUARDS.md' || checkRel.endsWith('/GUARDS.md');
+        const fileScanOpts = policyToScanOptions(effPol, {
+          onlySecrets: !includePii,
+          ...(isGuardsFile ? { denylist: [] } : {}),
+        });
         const hits = scanDeterministic(text, fileScanOpts);
         if (hits.length > 0) {
           const cats = Array.from(new Set(hits.map((h) => h.category)));
@@ -2793,7 +3128,9 @@ function cmdPreCommit(args) {
     }
 
     for (const sp of stagedPaths) {
-      if (matchDenyPath(sp, policy.piiRedaction.denyPaths)) {
+      const effPol = collectEffectivePolicyForRelPath(dir, sp);
+      if (effPol.mode === 'enforce') hardEnforceTriggered = true;
+      if (matchDenyPath(sp, effPol.piiRedaction.denyPaths)) {
         findings.push(`${sp}: staged file path matches GUARDS.md deny_paths`);
         findingCategories.add('DENY_PATH');
       }
@@ -2810,14 +3147,16 @@ function cmdPreCommit(args) {
         const meta = entry.slice(0, tabIdx).trim().split(/\s+/);
         const relFile = entry.slice(tabIdx + 1);
         if (meta[0] === '120000' && meta[1]) {
+          const effPol = collectEffectivePolicyForRelPath(dir, relFile);
+          if (effPol.mode === 'enforce') hardEnforceTriggered = true;
           const rawTarget = execFileSync('git', ['cat-file', '-p', meta[1]], {
             cwd: dir,
             encoding: 'utf8',
           }).trim();
           const resolvedRel = path.posix.normalize(path.posix.join(path.posix.dirname(relFile), rawTarget));
           if (
-            matchDenyPath(rawTarget, policy.piiRedaction.denyPaths)
-            || matchDenyPath(resolvedRel, policy.piiRedaction.denyPaths)
+            matchDenyPath(rawTarget, effPol.piiRedaction.denyPaths)
+            || matchDenyPath(resolvedRel, effPol.piiRedaction.denyPaths)
           ) {
             findings.push(`${relFile}: staged 120000 symlink target matches GUARDS.md deny_paths`);
             findingCategories.add('DENY_PATH_SYMLINK');
@@ -2832,11 +3171,16 @@ function cmdPreCommit(args) {
       });
       let currentFile = '<staged>';
       let currentHunk = [];
+      let inHunk = false;
       const flushHunk = () => {
         if (currentHunk.length === 0) return;
-        const fileScanOpts = currentFile === 'GUARDS.md' || currentFile.endsWith('/GUARDS.md')
-          ? { ...scanOpts, denylist: [] }
-          : scanOpts;
+        const effPol = currentFile !== '<staged>' ? collectEffectivePolicyForRelPath(dir, currentFile) : rootPolicy;
+        if (effPol.mode === 'enforce') hardEnforceTriggered = true;
+        const isGuardsFile = currentFile === 'GUARDS.md' || currentFile.endsWith('/GUARDS.md');
+        const fileScanOpts = policyToScanOptions(effPol, {
+          onlySecrets: !includePii,
+          ...(isGuardsFile ? { denylist: [] } : {}),
+        });
         const hits = scanDeterministic(currentHunk.join('\n'), fileScanOpts);
         if (hits.length > 0) {
           const cats = Array.from(new Set(hits.map((h) => h.category)));
@@ -2848,12 +3192,14 @@ function cmdPreCommit(args) {
       for (const line of diffRaw.split('\n')) {
         if (line.startsWith('diff --git ')) {
           flushHunk();
-        } else if (line.startsWith('+++ ')) {
+          inHunk = false;
+        } else if (!inHunk && line.startsWith('+++ ')) {
           flushHunk();
           currentFile = line.slice(4).trim();
         } else if (line.startsWith('@@ ')) {
           flushHunk();
-        } else if (line.startsWith('+') && !line.startsWith('+++')) {
+          inHunk = true;
+        } else if (inHunk && line.startsWith('+')) {
           currentHunk.push(line.slice(1));
         }
       }
@@ -2867,13 +3213,13 @@ function cmdPreCommit(args) {
   const uniqueFindings = Array.from(new Set(findings));
   appendGuardReceipt(dir, {
     boundary: 'pre_commit',
-    decision: policy.mode === 'dry-run' ? 'flag' : 'block',
+    decision: !hardEnforceTriggered ? 'flag' : 'block',
     reasonCode: 'GUARDS_PRE_COMMIT_BLOCKED',
     categories: Array.from(findingCategories),
     ruleCount: uniqueFindings.length,
   });
 
-  if (policy.mode === 'dry-run') {
+  if (!hardEnforceTriggered) {
     for (const f of uniqueFindings) process.stderr.write(`[dry-run] GUARDS.md pre-commit: ${f}\n`);
     process.exit(0);
   }
@@ -2995,19 +3341,36 @@ function uriOrPathToRelCheckPaths(dir, rawCandidate) {
   return Array.from(out);
 }
 
+const MCP_PATH_KEY_SET = new Set([
+  'path', 'file_path', 'filePath', 'uri', 'file', 'target', 'target_file',
+  'targetFile', 'source', 'destination', 'directory', 'notebook_path', 'notebookPath',
+]);
+
+const MCP_READONLY_TOOL_RE = /^(?:read|get|view|list|search|stat|head|tail|inspect|describe|find|grep)(?:_|-|$)/i;
+
 function extractMcpPathCandidates(args) {
-  if (!args || typeof args !== 'object') return [];
   const out = [];
-  const pathKeys = ['path', 'file_path', 'filePath', 'uri', 'file', 'target', 'target_file', 'source', 'destination', 'directory'];
-  for (const k of pathKeys) {
-    if (typeof args[k] === 'string' && args[k]) out.push(args[k]);
-  }
-  if (Array.isArray(args.paths)) {
-    for (const p of args.paths) {
-      if (typeof p === 'string' && p) out.push(p);
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
     }
-  }
-  return out;
+    for (const [k, v] of Object.entries(node)) {
+      if (MCP_PATH_KEY_SET.has(k) && typeof v === 'string' && v) {
+        out.push(v);
+      } else if ((k === 'paths' || k === 'files' || k === 'uris') && Array.isArray(v)) {
+        for (const p of v) {
+          if (typeof p === 'string' && p) out.push(p);
+          else if (p && typeof p === 'object') walk(p);
+        }
+      } else if (v && typeof v === 'object') {
+        walk(v);
+      }
+    }
+  };
+  walk(args);
+  return Array.from(new Set(out));
 }
 
 function scrubMcpValue(val, scanOpts, stats, shouldRedact) {
@@ -3025,23 +3388,23 @@ function scrubMcpValue(val, scanOpts, stats, shouldRedact) {
   if (typeof val === 'object') {
     const next = {};
     for (const [k, v] of Object.entries(val)) {
-      if (k === 'mimeType' || k === 'type' || k === 'uri' || k === 'name') {
-        next[k] = v;
-      } else {
-        next[k] = scrubMcpValue(v, scanOpts, stats, shouldRedact);
-      }
+      next[k] = scrubMcpValue(v, scanOpts, stats, shouldRedact);
     }
     return next;
   }
   return val;
 }
 
-function scrubEmbeddedResource(resObj, dir, denyPaths, scanOpts, stats, shouldRedact) {
+function scrubEmbeddedResource(resObj, dir, denyPaths, scanOpts, stats, shouldRedact, dryRun = false) {
   if (!resObj || typeof resObj !== 'object') return { resource: resObj, deniedUri: null };
   if (typeof resObj.uri === 'string') {
     const candidates = uriOrPathToRelCheckPaths(dir, resObj.uri);
     if (candidates.some((c) => matchDenyPath(c, denyPaths))) {
-      return { resource: null, deniedUri: resObj.uri };
+      if (dryRun) {
+        process.stderr.write(`[dry-run] GUARDS.md deny_paths flagged embedded MCP resource "${resObj.uri}"\n`);
+      } else {
+        return { resource: null, deniedUri: resObj.uri };
+      }
     }
   }
   const next = { ...resObj };
@@ -3074,15 +3437,19 @@ function cmdMcpWrap(args) {
   let cmdArgs = [];
 
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === '--') {
+    const a = args[i];
+    if (a === '--') {
       cmdArgs = args.slice(i + 1);
       break;
-    } else if (args[i] === '--dir' && args[i + 1]) {
+    } else if (a === '--dir' && args[i + 1]) {
       dir = path.resolve(args[i + 1]);
       i += 1;
-    } else if (args[i] === '--jsonrpc-errors') {
+    } else if (a === '--jsonrpc-errors') {
       jsonrpcErrors = true;
-    } else if (!args[i].startsWith('-')) {
+    } else if (a.startsWith('-')) {
+      console.error(`Unknown option "${a}" for mcp-wrap (pass "--" before wrapped command arguments)`);
+      process.exit(1);
+    } else {
       cmdArgs = args.slice(i);
       break;
     }
@@ -3123,12 +3490,12 @@ function cmdMcpWrap(args) {
     if (msg.method === 'tools/call' && isRequest) {
       const toolName = String(msg.params?.name || '');
       const toolArgs = msg.params?.arguments ?? {};
-      const isMutating = /(?:write|edit|create|delete|remove|move|rename|patch|update)/i.test(toolName);
+      const isReadOnlyTool = MCP_READONLY_TOOL_RE.test(toolName);
       const pathCandidates = extractMcpPathCandidates(toolArgs);
 
       for (const rawCand of pathCandidates) {
         const checkPaths = uriOrPathToRelCheckPaths(dir, rawCand);
-        if (isMutating && checkPaths.some((p) => isSelfProtectedPath(p))) {
+        if (!isReadOnlyTool && checkPaths.some((p) => isSelfProtectedPath(p, dir))) {
           const reason = `GUARDS.md self-protection blocked MCP tool "${toolName}" on "${rawCand}"`;
           if (!dryRun) {
             if (jsonrpcErrors) {
@@ -3225,7 +3592,7 @@ function cmdMcpWrap(args) {
             return { ...item, text: scrubMcpValue(item.text, scanOpts, stats, shouldRedact) };
           }
           if (item.type === 'resource' && item.resource) {
-            const emb = scrubEmbeddedResource(item.resource, dir, policy.piiRedaction.denyPaths, scanOpts, stats, shouldRedact);
+            const emb = scrubEmbeddedResource(item.resource, dir, policy.piiRedaction.denyPaths, scanOpts, stats, shouldRedact, dryRun);
             if (emb.deniedUri) {
               deniedEmbeddedUri = emb.deniedUri;
               return { type: 'text', text: `[GUARDS_DENY_PATH_REDACTED: ${emb.deniedUri}]` };
@@ -3243,7 +3610,7 @@ function cmdMcpWrap(args) {
       if (Array.isArray(msg.result.contents)) {
         const nextContents = [];
         for (const c of msg.result.contents) {
-          const emb = scrubEmbeddedResource(c, dir, policy.piiRedaction.denyPaths, scanOpts, stats, shouldRedact);
+          const emb = scrubEmbeddedResource(c, dir, policy.piiRedaction.denyPaths, scanOpts, stats, shouldRedact, dryRun);
           if (emb.deniedUri) {
             deniedEmbeddedUri = emb.deniedUri;
           } else {
@@ -3272,6 +3639,28 @@ function cmdMcpWrap(args) {
           sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
         }
         return;
+      }
+    }
+
+    if (msg.error && typeof msg.error === 'object' && outAction !== 'off' && scanOpts.enabled) {
+      const shouldRedact = outAction === 'redact' && !dryRun;
+      const shouldBlock = outAction === 'block' && !dryRun;
+      const errStats = { hitCount: 0, categories: new Set() };
+      const nextErr = { ...msg.error };
+      if (typeof nextErr.message === 'string') {
+        nextErr.message = scrubMcpValue(nextErr.message, scanOpts, errStats, shouldRedact);
+      }
+      if (nextErr.data !== undefined) {
+        nextErr.data = scrubMcpValue(nextErr.data, scanOpts, errStats, shouldRedact);
+      }
+      if (shouldBlock && errStats.hitCount > 0) {
+        const cats = Array.from(errStats.categories).join(', ');
+        msg.error = {
+          code: typeof nextErr.code === 'number' ? nextErr.code : -32002,
+          message: `GUARDS.md boundaries.tool_output blocked MCP error payload (${cats})`,
+        };
+      } else {
+        msg.error = nextErr;
       }
     }
 
@@ -3318,9 +3707,13 @@ function loadApprovedCatalogObject() {
 function cmdMcpServer(args) {
   let dir = process.cwd();
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === '--dir' && args[i + 1]) {
+    const a = args[i];
+    if (a === '--dir' && args[i + 1]) {
       dir = path.resolve(args[i + 1]);
       i += 1;
+    } else {
+      console.error(`Unknown option "${a}" for mcp-server`);
+      process.exit(1);
     }
   }
 
@@ -3607,8 +4000,14 @@ function cmdMcpWrapConfig(args) {
   let targetFile = null;
   let dryRun = false;
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === '--dry-run') dryRun = true;
-    else if (!args[i].startsWith('-')) targetFile = path.resolve(args[i]);
+    const a = args[i];
+    if (a === '--dry-run') dryRun = true;
+    else if (a.startsWith('-')) {
+      console.error(`Unknown option "${a}" for mcp-wrap-config`);
+      process.exit(1);
+    } else {
+      targetFile = path.resolve(a);
+    }
   }
   if (!targetFile) {
     console.error('Usage: mcp-guards wrap-config <mcp.json> [--dry-run]');

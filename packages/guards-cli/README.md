@@ -21,7 +21,8 @@ npx guards-md discover --json
 # Run self-tests on GUARDS.md policy tree and installed hooks
 npx guards-md doctor --json
 
-# Sync installed hooks and fences when GUARDS.md changes
+# Sync installed hooks and fences when GUARDS.md changes (add --check in CI to verify drift without writing)
+npx guards-md sync
 npx guards-md sync --check
 
 # Wrap any stdio MCP server with deterministic path and secret enforcement

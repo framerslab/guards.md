@@ -1595,8 +1595,70 @@ def _cmd_py_check(args: Sequence[str]) -> int:
     return 0 if res["ok"] else 1
 
 
+def _strip_dot_slash(path_str: str) -> str:
+    s = path_str.replace("\\", "/")
+    while s.startswith("./"):
+        s = s[2:]
+    return s.lstrip("/")
+
+
+def unescape_git_diff_path(raw_header: str, strip_b_prefix: bool = False) -> str:
+    """Decode C-quoted git diff header paths (octal UTF-8 bytes and control escapes)."""
+    s = (raw_header or "").strip()
+    if not s:
+        return ""
+    if s.startswith('"'):
+        out_bytes = bytearray()
+        i = 1
+        n = len(s)
+        while i < n:
+            ch = s[i]
+            if ch == '"':
+                break
+            if ch == "\\" and i + 1 < n:
+                nxt = s[i + 1]
+                if "0" <= nxt <= "7":
+                    oct_s = nxt
+                    i += 1
+                    if i + 1 < n and "0" <= s[i + 1] <= "7":
+                        oct_s += s[i + 1]
+                        i += 1
+                    if i + 1 < n and "0" <= s[i + 1] <= "7":
+                        oct_s += s[i + 1]
+                        i += 1
+                    out_bytes.append(int(oct_s, 8) & 0xFF)
+                else:
+                    i += 1
+                    esc_map = {
+                        "\\": 0x5C,
+                        '"': 0x22,
+                        "t": 0x09,
+                        "n": 0x0A,
+                        "r": 0x0D,
+                        "a": 0x07,
+                        "b": 0x08,
+                        "f": 0x0C,
+                        "v": 0x0B,
+                    }
+                    if nxt in esc_map:
+                        out_bytes.append(esc_map[nxt])
+                    else:
+                        out_bytes.extend(nxt.encode("utf-8"))
+            else:
+                out_bytes.extend(ch.encode("utf-8"))
+            i += 1
+        s = bytes(out_bytes).decode("utf-8", errors="replace")
+    else:
+        tab_idx = s.find("\t")
+        if tab_idx != -1:
+            s = s[:tab_idx]
+    if strip_b_prefix and s.startswith("b/"):
+        s = s[2:]
+    return s
+
+
 def _collect_effective_policy_for_rel(root_dir: Path, rel_path: str) -> Dict[str, Any]:
-    clean = rel_path.replace("\\", "/").lstrip("./")
+    clean = _strip_dot_slash(rel_path)
     parts = [p for p in clean.split("/") if p]
     dirs = [root_dir]
     cur = root_dir
@@ -1703,52 +1765,89 @@ def _cmd_py_pre_commit(args: Sequence[str]) -> int:
                 sys.stderr.write(f"GUARDS.md error: {err}\n")
             return 2
 
-    root_policy = _collect_effective_policy_for_rel(target_dir, "")
-    findings: List[str] = []
-    hard_enforce = root_policy["mode"] == "enforce"
+    root_real = os.path.realpath(str(target_dir))
+    root_real_path = Path(root_real)
+    root_policy = _collect_effective_policy_for_rel(root_real_path, "")
+    blocking_findings: List[str] = []
+    dry_run_findings: List[str] = []
+
+    def record_py_finding(eff_mode: str, msg: str) -> None:
+        if eff_mode == "dry-run":
+            dry_run_findings.append(msg)
+        else:
+            blocking_findings.append(msg)
 
     if explicit_mode:
         for raw_f in explicit_files:
-            abs_p = (Path(raw_f) if os.path.isabs(raw_f) else (target_dir / raw_f)).resolve()
+            orig_lex = os.path.abspath(raw_f if os.path.isabs(raw_f) else os.path.join(str(target_dir), raw_f))
+            parent_real = os.path.realpath(os.path.dirname(orig_lex))
+            own_abs = os.path.join(parent_real, os.path.basename(orig_lex))
             try:
-                rel_p = os.path.relpath(str(abs_p), str(target_dir)).replace("\\", "/")
+                own_rel = os.path.relpath(own_abs, root_real).replace("\\", "/")
             except ValueError:
-                rel_p = str(abs_p).replace("\\", "/")
+                own_rel = own_abs.replace("\\", "/")
+            own_inside = own_rel != ".." and not own_rel.startswith("../") and not os.path.isabs(own_rel)
             raw_rel = raw_f.replace("\\", "/")
-            eff_file_pol = (
-                root_policy
-                if rel_p.startswith("../")
-                else _collect_effective_policy_for_rel(target_dir, rel_p)
-            )
-            if eff_file_pol["mode"] == "enforce":
-                hard_enforce = True
-            deny_paths = eff_file_pol["piiRedaction"]["denyPaths"]
-            if match_deny_path(raw_rel, deny_paths) or (not rel_p.startswith("../") and match_deny_path(rel_p, deny_paths)):
-                findings.append(f"{raw_rel}: path matches GUARDS.md deny_paths")
+            own_pol = _collect_effective_policy_for_rel(root_real_path, own_rel) if own_inside else root_policy
+            own_deny = own_pol["piiRedaction"]["denyPaths"]
+            if match_deny_path(raw_rel, own_deny) or (own_inside and match_deny_path(own_rel, own_deny)):
+                record_py_finding(own_pol["mode"], f"{raw_rel}: path matches GUARDS.md deny_paths")
                 continue
-            orig_p = Path(raw_f) if os.path.isabs(raw_f) else (target_dir / raw_f)
-            if orig_p.is_symlink():
-                target = os.readlink(str(orig_p))
-                resolved_target = posixpath.normpath(posixpath.join(posixpath.dirname(rel_p), target))
-                if match_deny_path(target, deny_paths) or match_deny_path(resolved_target, deny_paths):
-                    findings.append(f"{raw_rel}: symlink target matches GUARDS.md deny_paths")
+            if os.path.islink(own_abs):
+                raw_target = os.readlink(own_abs)
+                base_dir_rel = posixpath.dirname(own_rel if own_inside else _strip_dot_slash(raw_rel))
+                lex_target_rel = posixpath.normpath(posixpath.join(base_dir_rel, raw_target.replace("\\", "/")))
+                real_target_abs = os.path.realpath(own_abs)
+                try:
+                    real_target_rel = os.path.relpath(real_target_abs, root_real).replace("\\", "/")
+                except ValueError:
+                    real_target_rel = real_target_abs.replace("\\", "/")
+                target_inside = (
+                    real_target_rel != ".."
+                    and not real_target_rel.startswith("../")
+                    and not os.path.isabs(real_target_rel)
+                )
+                target_pol = _collect_effective_policy_for_rel(root_real_path, real_target_rel) if target_inside else root_policy
+                matched_own = (
+                    match_deny_path(raw_target, own_deny)
+                    or match_deny_path(lex_target_rel, own_deny)
+                    or (target_inside and match_deny_path(real_target_rel, own_deny))
+                )
+                matched_target = target_inside and (
+                    match_deny_path(real_target_rel, target_pol["piiRedaction"]["denyPaths"])
+                    or match_deny_path(lex_target_rel, target_pol["piiRedaction"]["denyPaths"])
+                )
+                if matched_own or matched_target:
+                    eff_mode = (
+                        "enforce"
+                        if (matched_own and own_pol["mode"] == "enforce")
+                        or (matched_target and target_pol["mode"] == "enforce")
+                        else "dry-run"
+                    )
+                    record_py_finding(eff_mode, f"{raw_rel}: symlink target matches GUARDS.md deny_paths")
                     continue
-            if orig_p.is_file():
-                data = orig_p.read_bytes()
+            if os.path.isfile(own_abs):
+                with open(own_abs, "rb") as fh:
+                    data = fh.read()
                 if b"\x00" in data:
                     continue
-                is_guards_file = raw_rel == "GUARDS.md" or raw_rel.endswith("/GUARDS.md") or rel_p == "GUARDS.md" or rel_p.endswith("/GUARDS.md")
+                is_guards_file = (
+                    raw_rel == "GUARDS.md"
+                    or raw_rel.endswith("/GUARDS.md")
+                    or own_rel == "GUARDS.md"
+                    or own_rel.endswith("/GUARDS.md")
+                )
                 scan_pol = (
-                    {**eff_file_pol, "piiRedaction": {**eff_file_pol["piiRedaction"], "denylist": []}}
+                    {**own_pol, "piiRedaction": {**own_pol["piiRedaction"], "denylist": []}}
                     if is_guards_file
-                    else eff_file_pol
+                    else own_pol
                 )
                 cats = _scan_text_with_policy(data.decode("utf-8", errors="replace"), scan_pol, include_pii=include_pii)
                 if cats:
-                    findings.append(f"{raw_rel}: detected {', '.join(cats)}")
+                    record_py_finding(own_pol["mode"], f"{raw_rel}: detected {', '.join(cats)}")
     else:
         proc = subprocess.run(
-            ["git", "diff", "--cached", "--name-status", "-z"],
+            ["git", "-c", "core.quotepath=false", "diff", "--cached", "--name-status", "-z"],
             cwd=str(target_dir),
             capture_output=True,
             text=True,
@@ -1773,14 +1872,61 @@ def _cmd_py_pre_commit(args: Sequence[str]) -> int:
             else:
                 idx += 2
         for sp in staged:
-            eff_sp_pol = _collect_effective_policy_for_rel(target_dir, sp)
-            if eff_sp_pol["mode"] == "enforce":
-                hard_enforce = True
+            eff_sp_pol = _collect_effective_policy_for_rel(root_real_path, sp)
             if match_deny_path(sp, eff_sp_pol["piiRedaction"]["denyPaths"]):
-                findings.append(f"{sp}: staged path matches GUARDS.md deny_paths")
+                record_py_finding(eff_sp_pol["mode"], f"{sp}: staged path matches GUARDS.md deny_paths")
         if staged:
+            staged_set = set(staged)
+            ls_proc = subprocess.run(
+                ["git", "ls-files", "--stage", "-z", "--"] + staged,
+                cwd=str(target_dir),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if ls_proc.returncode == 0:
+                for entry in ls_proc.stdout.split("\0"):
+                    if "\t" not in entry:
+                        continue
+                    meta_str, rel_file = entry.split("\t", 1)
+                    meta = meta_str.strip().split()
+                    if len(meta) >= 2 and meta[0] == "120000":
+                        own_pol = _collect_effective_policy_for_rel(root_real_path, rel_file)
+                        cat_proc = subprocess.run(
+                            ["git", "cat-file", "-p", meta[1]],
+                            cwd=str(target_dir),
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        )
+                        if cat_proc.returncode == 0:
+                            raw_target = cat_proc.stdout.strip()
+                            resolved_rel = posixpath.normpath(posixpath.join(posixpath.dirname(rel_file), raw_target))
+                            target_inside = resolved_rel != ".." and not resolved_rel.startswith("../")
+                            target_pol = (
+                                _collect_effective_policy_for_rel(root_real_path, resolved_rel)
+                                if target_inside
+                                else root_policy
+                            )
+                            matched_own = match_deny_path(raw_target, own_pol["piiRedaction"]["denyPaths"]) or match_deny_path(
+                                resolved_rel, own_pol["piiRedaction"]["denyPaths"]
+                            )
+                            matched_target = target_inside and match_deny_path(
+                                resolved_rel, target_pol["piiRedaction"]["denyPaths"]
+                            )
+                            if matched_own or matched_target:
+                                eff_mode = (
+                                    "enforce"
+                                    if (matched_own and own_pol["mode"] == "enforce")
+                                    or (matched_target and target_pol["mode"] == "enforce")
+                                    else "dry-run"
+                                )
+                                record_py_finding(
+                                    eff_mode, f"{rel_file}: staged 120000 symlink target matches GUARDS.md deny_paths"
+                                )
+
             diff_proc = subprocess.run(
-                ["git", "diff", "--cached", "--no-prefix", "-U0", "--no-color", "--"] + staged,
+                ["git", "-c", "core.quotepath=false", "diff", "--cached", "--no-prefix", "-U0", "--no-color", "--"] + staged,
                 cwd=str(target_dir),
                 capture_output=True,
                 text=True,
@@ -1797,7 +1943,7 @@ def _cmd_py_pre_commit(args: Sequence[str]) -> int:
                 if not cur_hunk:
                     return
                 eff_h_pol = (
-                    _collect_effective_policy_for_rel(target_dir, cur_file)
+                    _collect_effective_policy_for_rel(root_real_path, cur_file)
                     if cur_file != "<staged>"
                     else root_policy
                 )
@@ -1809,7 +1955,7 @@ def _cmd_py_pre_commit(args: Sequence[str]) -> int:
                 )
                 cats = _scan_text_with_policy("\n".join(cur_hunk), scan_pol, include_pii=include_pii)
                 if cats:
-                    findings.append(f"{cur_file}: staged diff hunk contains {', '.join(cats)}")
+                    record_py_finding(eff_h_pol["mode"], f"{cur_file}: staged diff hunk contains {', '.join(cats)}")
                 cur_hunk.clear()
 
             for line in diff_proc.stdout.splitlines():
@@ -1818,7 +1964,10 @@ def _cmd_py_pre_commit(args: Sequence[str]) -> int:
                     in_hunk = False
                 elif not in_hunk and line.startswith("+++ "):
                     flush_py_hunk()
-                    cur_file = line[4:].strip()
+                    decoded_hdr = unescape_git_diff_path(line[4:])
+                    if decoded_hdr not in staged_set and decoded_hdr.startswith("b/") and decoded_hdr[2:] in staged_set:
+                        decoded_hdr = decoded_hdr[2:]
+                    cur_file = decoded_hdr
                 elif line.startswith("@@ "):
                     flush_py_hunk()
                     in_hunk = True
@@ -1826,15 +1975,13 @@ def _cmd_py_pre_commit(args: Sequence[str]) -> int:
                     cur_hunk.append(line[1:])
             flush_py_hunk()
 
-    if not findings:
+    for df in dry_run_findings:
+        sys.stderr.write(f"[dry-run] {df}\n")
+    if not blocking_findings:
         return 0
-    if not hard_enforce:
-        for f in findings:
-            sys.stderr.write(f"[dry-run] {f}\n")
-        return 0
-    sys.stderr.write(f"GUARDS.md pre-commit blocked {len(findings)} violation(s):\n")
-    for f in findings:
-        sys.stderr.write(f"  - {f}\n")
+    sys.stderr.write(f"GUARDS.md pre-commit blocked {len(blocking_findings)} violation(s):\n")
+    for bf in blocking_findings:
+        sys.stderr.write(f"  - {bf}\n")
     return 1
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -322,6 +323,97 @@ class GuardsMdConformanceTest(unittest.TestCase):
             self.assertEqual(rc_ansi, 0)
             self.assertIn("[OPENAI_KEY_REDACTED]", buf_ansi.getvalue())
             self.assertNotIn(secret_tok[:10], buf_ansi.getvalue())
+
+    def test_dot_dir_policy_symlink_own_policy_per_finding_mode_and_git_unescape(self) -> None:
+        self.assertEqual(
+            guards_md.unescape_git_diff_path('"caf\\303\\251/data.txt"'),
+            "café/data.txt",
+        )
+        self.assertEqual(
+            guards_md.unescape_git_diff_path('"b/caf\\303\\251/GUARDS.md"', strip_b_prefix=True),
+            "café/GUARDS.md",
+        )
+        self.assertEqual(
+            guards_md.unescape_git_diff_path('"dir\\\\sub/\\"quoted\\".txt"'),
+            'dir\\sub/"quoted".txt',
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            # Root dry-run policy; .config and strict child directories tighten to enforce
+            (tmp_path / "GUARDS.md").write_text(
+                '---\nguards_spec: "1.0"\nmode: dry-run\n---\n',
+                encoding="utf-8",
+            )
+
+            # 1. Leading-dot directory (.config/GUARDS.md) must resolve even with ./.config/... argument
+            dot_cfg = tmp_path / ".config"
+            dot_cfg.mkdir()
+            (dot_cfg / "GUARDS.md").write_text(
+                '---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths: ["**/vault.secret"]\n---\n',
+                encoding="utf-8",
+            )
+            dot_secret = dot_cfg / "vault.secret"
+            dot_secret.write_text("x=1\n", encoding="utf-8")
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(str(tmp_path))
+                with contextlib.redirect_stderr(io.StringIO()):
+                    rc_dot = guards_md.main(["pre-commit", "--dir", str(tmp_path), "--files", "./.config/vault.secret"])
+            finally:
+                os.chdir(old_cwd)
+            self.assertEqual(rc_dot, 1)
+
+            # 2. Symlink own-location policy: payments/GUARDS.md denies **/link.txt while target ../safe.txt is clean
+            safe_file = tmp_path / "safe.txt"
+            safe_file.write_text("ok = 1\n", encoding="utf-8")
+            payments = tmp_path / "payments"
+            payments.mkdir()
+            (payments / "GUARDS.md").write_text(
+                '---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths: ["**/link.txt"]\n---\n',
+                encoding="utf-8",
+            )
+            sym_path = payments / "link.txt"
+            os.symlink("../safe.txt", str(sym_path))
+            with contextlib.redirect_stderr(io.StringIO()):
+                rc_sym_own = guards_md.main(["pre-commit", "--dir", str(tmp_path), "--files", str(sym_path)])
+            self.assertEqual(rc_sym_own, 1)
+
+            # Reverse symlink check: root symlink pointing into .config/vault.secret blocked by target directory policy
+            rev_sym = tmp_path / "sneaky_ref.txt"
+            os.symlink(".config/vault.secret", str(rev_sym))
+            with contextlib.redirect_stderr(io.StringIO()):
+                rc_sym_target = guards_md.main(["pre-commit", "--dir", str(tmp_path), "--files", str(rev_sym)])
+            self.assertEqual(rc_sym_target, 1)
+
+            # 3. Per-finding dry-run vs enforce: dry-run root violation + clean enforce child file MUST exit 0
+            strict_dir = tmp_path / "strict"
+            strict_dir.mkdir()
+            (strict_dir / "GUARDS.md").write_text(
+                '---\nguards_spec: "1.0"\nmode: enforce\n---\n',
+                encoding="utf-8",
+            )
+            secret_tok = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
+            root_leak = tmp_path / "root_leak.py"
+            root_leak.write_text(f"KEY = '{secret_tok}'\n", encoding="utf-8")
+            strict_clean = strict_dir / "clean.py"
+            strict_clean.write_text("clean = True\n", encoding="utf-8")
+            dry_err = io.StringIO()
+            with contextlib.redirect_stderr(dry_err):
+                rc_dry_only = guards_md.main(
+                    ["pre-commit", "--dir", str(tmp_path), "--files", str(root_leak), str(strict_clean)]
+                )
+            self.assertEqual(rc_dry_only, 0)
+            self.assertIn("[dry-run]", dry_err.getvalue())
+
+            # Enforce child violation MUST exit 1
+            strict_leak = strict_dir / "leak.py"
+            strict_leak.write_text(f"KEY = '{secret_tok}'\n", encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()):
+                rc_strict_leak = guards_md.main(
+                    ["pre-commit", "--dir", str(tmp_path), "--files", str(root_leak), str(strict_leak)]
+                )
+            self.assertEqual(rc_strict_leak, 1)
 
 
 if __name__ == "__main__":

@@ -720,6 +720,61 @@ export function mergeGuardsPolicies(parent, child) {
   };
 }
 
+const UTF8_ENCODER = new TextEncoder();
+const UTF8_DECODER = new TextDecoder('utf-8');
+
+/**
+ * Unescape a git diff header path (such as `+++ "caf\303\251/data.txt"`), decoding
+ * C-style octal UTF-8 byte escapes and control escapes before optional `b/` prefix stripping.
+ */
+export function unescapeGitDiffPath(rawHeader, opts = {}) {
+  let s = String(rawHeader || '').trim();
+  if (!s) return '';
+  if (s.startsWith('"')) {
+    const out = [];
+    for (let i = 1; i < s.length; i += 1) {
+      const ch = s[i];
+      if (ch === '"') break;
+      if (ch === '\\' && i + 1 < s.length) {
+        const next = s[i + 1];
+        if (next >= '0' && next <= '7') {
+          let oct = next;
+          i += 1;
+          if (i + 1 < s.length && s[i + 1] >= '0' && s[i + 1] <= '7') { oct += s[i + 1]; i += 1; }
+          if (i + 1 < s.length && s[i + 1] >= '0' && s[i + 1] <= '7') { oct += s[i + 1]; i += 1; }
+          out.push(parseInt(oct, 8) & 0xff);
+        } else {
+          i += 1;
+          if (next === '\\') out.push(0x5c);
+          else if (next === '"') out.push(0x22);
+          else if (next === 't') out.push(0x09);
+          else if (next === 'n') out.push(0x0a);
+          else if (next === 'r') out.push(0x0d);
+          else if (next === 'a') out.push(0x07);
+          else if (next === 'b') out.push(0x08);
+          else if (next === 'f') out.push(0x0c);
+          else if (next === 'v') out.push(0x0b);
+          else {
+            const bytes = UTF8_ENCODER.encode(next);
+            for (let b = 0; b < bytes.length; b += 1) out.push(bytes[b]);
+          }
+        }
+      } else {
+        const bytes = UTF8_ENCODER.encode(ch);
+        for (let b = 0; b < bytes.length; b += 1) out.push(bytes[b]);
+      }
+    }
+    s = UTF8_DECODER.decode(new Uint8Array(out));
+  } else {
+    const tabIdx = s.indexOf('\t');
+    if (tabIdx !== -1) s = s.slice(0, tabIdx);
+  }
+  if (opts && opts.stripBPrefix && s.startsWith('b/')) {
+    s = s.slice(2);
+  }
+  return s;
+}
+
 export function globToRegex(pattern) {
   const norm = String(pattern).replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
   let out = '^';
@@ -1034,7 +1089,6 @@ export function scanDeterministic(text, opts = {}) {
   }
 
   if (denylist.length > 0 && (!categorySet || categorySet.has('CUSTOM_DENYLIST'))) {
-    const maxCap = Math.max(64, opts.maxTokenChars ?? 2048);
     const lowerText = text.toLowerCase();
     for (let d = 0; d < denylist.length; d += 1) {
       const term = denylist[d];
@@ -1046,12 +1100,11 @@ export function scanDeterministic(text, opts = {}) {
         if (idx === -1) break;
         let end = idx + term.length;
         if (isPrefix) {
-          const capEnd = Math.min(text.length, idx + maxCap);
-          while (end < capEnd && /[A-Za-z0-9_-]/.test(text[end])) end += 1;
+          while (end < text.length && /[A-Za-z0-9_-]/.test(text[end])) end += 1;
         }
         const matchedVal = text.slice(idx, end);
         if (!allowSet || (!allowSet.has(matchedVal) && !allowSet.has(term))) {
-          hits.push({ category: 'CUSTOM_DENYLIST', isSecret: true, start: idx, end });
+          hits.push({ category: 'CUSTOM_DENYLIST', isSecret: true, start: idx, end, isPrefix });
         }
         pos = Math.max(idx + 1, end);
       }
@@ -1122,6 +1175,17 @@ export function redactOnePass(text, opts = {}) {
 
 const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g;
 const PEM_END_RE = /-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----/;
+const DRAIN_CUSTOM_IDENT_RE = /^[A-Za-z0-9_-]+/;
+const DRAIN_URI_RE = /^[^\s"'`<>]+/;
+const DRAIN_ENV_VAL_RE = /^[^\s'"`,;]+/;
+const DRAIN_GENERIC_TOKEN_RE = /^[^\s"'`<>()[\]{},;]+/;
+
+function getOversizedTokenDrainRe(hit) {
+  if (hit.category === 'CUSTOM_DENYLIST') return DRAIN_CUSTOM_IDENT_RE;
+  if (hit.category === 'DATABASE_URI') return DRAIN_URI_RE;
+  if (hit.category === 'ENV_SECRET_ASSIGNMENT') return DRAIN_ENV_VAL_RE;
+  return DRAIN_GENERIC_TOKEN_RE;
+}
 
 export function createStreamProcessor(options = {}) {
   const longestDenylistLen = Array.isArray(options.denylist)
@@ -1143,6 +1207,8 @@ export function createStreamProcessor(options = {}) {
   let ansiCarry = '';
   let pemDrain = false;
   let pemTail = '';
+  let drainingTokenRe = null;
+  let drainingObserveOnly = false;
 
   const flushTo = (targetPendingLen, isFinal) => {
     if (targetPendingLen <= 0 && !isFinal) return '';
@@ -1224,6 +1290,19 @@ export function createStreamProcessor(options = {}) {
           return '';
         }
       }
+      if (drainingTokenRe) {
+        const dm = drainingTokenRe.exec(incoming);
+        if (dm) {
+          const drainedText = drainingObserveOnly ? dm[0] : '';
+          if (dm[0].length === incoming.length) {
+            return drainedText;
+          }
+          emitted += drainedText;
+          incoming = incoming.slice(dm[0].length);
+        }
+        drainingTokenRe = null;
+        drainingObserveOnly = false;
+      }
       pending += incoming;
       const win = leftContext + pending;
       const base = leftContext.length;
@@ -1261,10 +1340,32 @@ export function createStreamProcessor(options = {}) {
       const hits = scanDeterministic(win, options);
       for (const h of hits) {
         if (h.start >= base && h.end === win.length) {
+          const canGrowFurther = h.category !== 'CUSTOM_DENYLIST' || Boolean(h.isPrefix);
+          if (!canGrowFurther) continue;
           if (win.length - h.start < maxTokenChars) {
             safeCut = Math.min(safeCut, h.start - base);
           } else {
-            safeCut = Math.max(safeCut, h.end - base);
+            if (options.blockOnMatch) {
+              throw new GuardsBlockedError('Stream output blocked by GUARDS.md policy', {
+                boundary: 'stream_output',
+                reasonCode: 'GUARDS_STREAM_BLOCKED',
+                categories: [h.category],
+              });
+            }
+            if (h.start > base) emitted += flushTo(h.start - base, false);
+            categoriesFound.add(h.category);
+            redactionCount += 1;
+            const matchedSlice = pending;
+            if (options.observeOnly) {
+              emitted += matchedSlice;
+            } else {
+              emitted += formatTag(h, matchedSlice, options, styleCounts);
+            }
+            leftContext = (leftContext + matchedSlice.slice(0, 32)).slice(-leftContextChars);
+            pending = '';
+            drainingTokenRe = getOversizedTokenDrainRe(h);
+            drainingObserveOnly = Boolean(options.observeOnly);
+            return emitted;
           }
         }
       }
@@ -1287,6 +1388,18 @@ export function createStreamProcessor(options = {}) {
         pending += stripAnsiSgr(ansiCarry);
         ansiCarry = '';
       }
+      if (drainingTokenRe && pending) {
+        const dm = drainingTokenRe.exec(pending);
+        if (dm) {
+          const passthrough = drainingObserveOnly ? dm[0] : '';
+          pending = pending.slice(dm[0].length);
+          drainingTokenRe = null;
+          drainingObserveOnly = false;
+          return passthrough + (pending ? flushTo(pending.length, true) : '');
+        }
+      }
+      drainingTokenRe = null;
+      drainingObserveOnly = false;
       if (pemDrain || !pending) {
         pending = '';
         return '';

@@ -387,6 +387,54 @@ jobs:
           # Re-install default hooks on all12 for subsequent gate/pipe assertions
           node "$CLI" install-hooks --dir "$TMP/all12"
 
+          # Verify pre-existing user deny rules stay unmanaged, post-install user keys survive uninstall, and preflight aborts before disk mutation
+          mkdir -p "$TMP/preuser/.claude" "$TMP/preuser/.opencode"
+          printf '%s\n' '---' 'guards_spec: "1.0"' '---' > "$TMP/preuser/GUARDS.md"
+          printf '{"permissions":{"deny":["Read(./.env)"]}}\n' > "$TMP/preuser/.claude/settings.json"
+          printf '{"$schema":"https://opencode.ai/config.json","permissions":[{"action":"read","resource":".env","effect":"deny"}]}\n' > "$TMP/preuser/.opencode/opencode.json"
+          node "$CLI" install-hooks --dir "$TMP/preuser" --agent claude,opencode,gemini,cursor
+          node -e '
+            const fs = require("fs");
+            const dir = process.argv[1];
+            const m = JSON.parse(fs.readFileSync(dir + "/.guards/managed.json", "utf8"));
+            if (m.claudePermissionsDeny.includes("Read(./.env)")) throw new Error("Pre-existing Claude rule wrongly marked managed");
+            if (!m.claudePermissionsDeny.includes("Read(./.env.*)")) throw new Error("Newly added Claude rule missing from managed");
+            if (m.openCodePermissions.includes("read:.env:deny")) throw new Error("Pre-existing OpenCode rule wrongly marked managed");
+            const gem = JSON.parse(fs.readFileSync(dir + "/.gemini/settings.json", "utf8"));
+            gem.theme = "dark";
+            fs.writeFileSync(dir + "/.gemini/settings.json", JSON.stringify(gem, null, 2) + "\n");
+            const cur = JSON.parse(fs.readFileSync(dir + "/.cursor/hooks.json", "utf8"));
+            cur.customUserFlag = true;
+            fs.writeFileSync(dir + "/.cursor/hooks.json", JSON.stringify(cur, null, 2) + "\n");
+          ' "$TMP/preuser"
+          node "$CLI" uninstall --dir "$TMP/preuser"
+          node -e '
+            const fs = require("fs");
+            const dir = process.argv[1];
+            const cl = JSON.parse(fs.readFileSync(dir + "/.claude/settings.json", "utf8"));
+            if (!cl.permissions?.deny?.includes("Read(./.env)") || cl.permissions.deny.includes("Read(./.env.*)")) {
+              throw new Error("Claude pre-existing rule preservation failed: " + JSON.stringify(cl));
+            }
+            const oc = JSON.parse(fs.readFileSync(dir + "/.opencode/opencode.json", "utf8"));
+            if (!oc.permissions?.some((r) => r.action === "read" && r.resource === ".env" && r.effect === "deny")) {
+              throw new Error("OpenCode pre-existing rule preservation failed: " + JSON.stringify(oc));
+            }
+            const gem = JSON.parse(fs.readFileSync(dir + "/.gemini/settings.json", "utf8"));
+            if (gem.theme !== "dark" || gem.hooks) throw new Error("Gemini post-install user key not preserved cleanly: " + JSON.stringify(gem));
+            const cur = JSON.parse(fs.readFileSync(dir + "/.cursor/hooks.json", "utf8"));
+            if (cur.customUserFlag !== true || cur.hooks) throw new Error("Cursor post-install user key not preserved cleanly: " + JSON.stringify(cur));
+          ' "$TMP/preuser"
+
+          mkdir -p "$TMP/preflight/.claude"
+          printf '%s\n' '---' 'guards_spec: "1.0"' '---' > "$TMP/preflight/GUARDS.md"
+          printf '{broken-json\n' > "$TMP/preflight/.claude/settings.json"
+          set +e
+          node "$CLI" install-hooks --dir "$TMP/preflight" >/dev/null 2>&1
+          RC_PREFLIGHT=$?
+          set -e
+          test "$RC_PREFLIGHT" -eq 1
+          test ! -f "$TMP/preflight/.guards/deny-paths-hook.mjs"
+
           # Verify doctor passes on custom deny_paths policy that omits .env
           mkdir -p "$TMP/customdoc"
           printf '%s\n' \
@@ -506,6 +554,34 @@ jobs:
             set -e
             test "$RC_GUARDS_SECRET" -eq 1
             git checkout -- GUARDS.md
+
+            # Per-finding dry-run vs enforce + .config dot-dir + explicit symlink own-location policy in Node pre-commit
+            mkdir -p "$TMP/mixedmode/.config" "$TMP/mixedmode/payments" "$TMP/mixedmode/strict"
+            printf '%s\n' '---' 'guards_spec: "1.0"' 'mode: dry-run' '---' > "$TMP/mixedmode/GUARDS.md"
+            printf '%s\n' '---' 'guards_spec: "1.0"' 'mode: enforce' 'pii_redaction:' '  deny_paths: ["**/vault.secret"]' '---' > "$TMP/mixedmode/.config/GUARDS.md"
+            printf '%s\n' '---' 'guards_spec: "1.0"' 'mode: enforce' 'pii_redaction:' '  deny_paths: ["**/link.txt"]' '---' > "$TMP/mixedmode/payments/GUARDS.md"
+            printf '%s\n' '---' 'guards_spec: "1.0"' 'mode: enforce' '---' > "$TMP/mixedmode/strict/GUARDS.md"
+            printf 'x=1\n' > "$TMP/mixedmode/.config/vault.secret"
+            printf 'ok=1\n' > "$TMP/mixedmode/safe.txt"
+            ln -s ../safe.txt "$TMP/mixedmode/payments/link.txt"
+            printf 'const k = "%s";\n' "$TOK" > "$TMP/mixedmode/root-leak.js"
+            printf 'export const ok = 1;\n' > "$TMP/mixedmode/strict/clean.js"
+            printf 'const k = "%s";\n' "$TOK" > "$TMP/mixedmode/strict/leak.js"
+
+            # Dry-run root violation + clean enforce child file MUST exit 0
+            node "$CLI" pre-commit --dir "$TMP/mixedmode" --files "$TMP/mixedmode/root-leak.js" "$TMP/mixedmode/strict/clean.js"
+            # Enforce child violation, .config/GUARDS.md deny, and payments/link.txt symlink own-policy MUST exit 1
+            set +e
+            node "$CLI" pre-commit --dir "$TMP/mixedmode" --files "$TMP/mixedmode/root-leak.js" "$TMP/mixedmode/strict/leak.js" >/dev/null 2>&1
+            RC_MIX_STRICT=$?
+            node "$CLI" pre-commit --dir "$TMP/mixedmode" --files "$TMP/mixedmode/.config/vault.secret" >/dev/null 2>&1
+            RC_DOT_CFG=$?
+            node "$CLI" pre-commit --dir "$TMP/mixedmode" --files "$TMP/mixedmode/payments/link.txt" >/dev/null 2>&1
+            RC_SYM_OWN=$?
+            set -e
+            test "$RC_MIX_STRICT" -eq 1
+            test "$RC_DOT_CFG" -eq 1
+            test "$RC_SYM_OWN" -eq 1
 
             # Commit-msg denylist check: blocks prohibited term (exit 1 + logs receipt), allows clean technical message (exit 0)
             printf 'fix(parser): handle trailing CRLF in frontmatter\n' > "$TMP/msg-clean.txt"
@@ -648,8 +724,11 @@ jobs:
               throw new Error("Expected bounded premiseVerifierTimeoutMs block: " + JSON.stringify(timeoutRes));
             }
 
-            // Monotonic mergeGuardsPolicies: (block_secrets, redact) -> block, and oversized denylist rejection
-            const { mergeGuardsPolicies, createSseGuardTransformStream, GuardsPolicyParseError } = await import("./packages/guards-cli/guards-core.mjs");
+            // Monotonic mergeGuardsPolicies: (block_secrets, redact) -> block, oversized denylist rejection, and unescapeGitDiffPath
+            const { mergeGuardsPolicies, createSseGuardTransformStream, GuardsPolicyParseError, guardStream, unescapeGitDiffPath } = await import("./packages/guards-cli/guards-core.mjs");
+            if (unescapeGitDiffPath("\"caf\\303\\251/data.txt\"") !== "café/data.txt") {
+              throw new Error("unescapeGitDiffPath failed on UTF-8 octal escape");
+            }
             const parentPol = parseGuardsPolicy("---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: block_secrets\n---\n");
             const childPol = parseGuardsPolicy("---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: redact\n---\n");
             const mergedPol = mergeGuardsPolicies(parentPol, childPol);
@@ -664,13 +743,29 @@ jobs:
             }
             if (!threwOversized) throw new Error("Expected GuardsPolicyParseError on denylist literal > max_token_chars");
 
-            // Custom denylist longer than holdbackChars split across chunks
+            // Custom denylist longer than holdbackChars split across chunks + oversized prefix token drain (zero trailing A leak)
             const longMarker = "CONFIDENTIAL_TOKEN_" + "X".repeat(120) + "_END";
             const dlProc = createStreamProcessor({ holdbackChars: 32, denylist: [longMarker] });
             const dlChunks = [("prefix " + longMarker + " suffix").slice(0, 65), ("prefix " + longMarker + " suffix").slice(65)];
             const dlOut = dlChunks.map((c) => dlProc.push(c)).join("") + dlProc.flush();
             if (dlOut !== "prefix [CUSTOM_DENYLIST_REDACTED] suffix") {
               throw new Error("Long split custom denylist failed: " + dlOut);
+            }
+
+            const oversizedCorp = "corp_" + "A".repeat(80);
+            const onePassCorp = redactOnePass(oversizedCorp, { denylist: ["corp_"], maxTokenChars: 64 });
+            if (onePassCorp !== "[CUSTOM_DENYLIST_REDACTED]" || onePassCorp.includes("AA")) {
+              throw new Error("redactOnePass leaked oversized prefix suffix: " + onePassCorp);
+            }
+            const corpFramed = "pre " + oversizedCorp + " post";
+            const corpChunks5 = [];
+            for (let i = 0; i < corpFramed.length; i += 5) corpChunks5.push(corpFramed.slice(i, i + 5));
+            let streamedCorp = "";
+            for await (const piece of guardStream(corpChunks5, { denylist: ["corp_"], holdbackChars: 32, maxTokenChars: 64 })) {
+              streamedCorp += piece;
+            }
+            if (streamedCorp !== "pre [CUSTOM_DENYLIST_REDACTED] post" || streamedCorp.includes("AA")) {
+              throw new Error("guardStream 5-byte chunks leaked oversized prefix suffix: " + streamedCorp);
             }
 
             // vault_allow_tools exempts non-secret PII but NEVER exempts secrets, and absolute self-protected paths block
@@ -734,22 +829,42 @@ jobs:
               throw new Error("Expected exact deduplicated stream redactionCount=1, got " + totalStreamRedactions);
             }
 
-            // maxSseFrameChars cap errors cleanly on unbounded frame without \n\n
+            // maxSseFrameChars cap errors cleanly on unbounded frame without \n\n (128 low-cap + 4096 overflow + 4096 below-limit pass)
             const enc = new TextEncoder();
-            const cappedSse = new ReadableStream({
+            const dec = new TextDecoder();
+            for (const [cap, len] of [[128, 300], [4096, 4300]]) {
+              const cappedSse = new ReadableStream({
+                start(c) {
+                  c.enqueue(enc.encode("data: " + "A".repeat(len)));
+                  c.close();
+                },
+              }).pipeThrough(createSseGuardTransformStream({}, { maxSseFrameChars: cap }));
+              let sseOverflowCaught = false;
+              try {
+                const rdr = cappedSse.getReader();
+                while (!(await rdr.read()).done) {}
+              } catch (e) {
+                sseOverflowCaught = String(e.message || e).includes("exceeded");
+              }
+              if (!sseOverflowCaught) throw new Error("Expected maxSseFrameChars=" + cap + " overflow error");
+            }
+            const valid4096Frame = `data: ${JSON.stringify({ id: "ok", choices: [{ index: 0, delta: { content: "B".repeat(2000) }, finish_reason: "stop" }] })}\n\n`;
+            const belowCapStream = new ReadableStream({
               start(c) {
-                c.enqueue(enc.encode("data: " + "A".repeat(300)));
+                c.enqueue(enc.encode(valid4096Frame));
                 c.close();
               },
-            }).pipeThrough(createSseGuardTransformStream({}, { maxSseFrameChars: 128 }));
-            let sseOverflowCaught = false;
-            try {
-              const rdr = cappedSse.getReader();
-              while (!(await rdr.read()).done) {}
-            } catch (e) {
-              sseOverflowCaught = String(e.message || e).includes("exceeded");
+            }).pipeThrough(createSseGuardTransformStream({}, { maxSseFrameChars: 4096 }));
+            let belowCapOut = "";
+            const belowRdr = belowCapStream.getReader();
+            while (true) {
+              const step = await belowRdr.read();
+              if (step.done) break;
+              belowCapOut += typeof step.value === "string" ? step.value : dec.decode(step.value, { stream: true });
             }
-            if (!sseOverflowCaught) throw new Error("Expected maxSseFrameChars overflow error");
+            if (!belowCapOut.includes("B".repeat(2000))) {
+              throw new Error("Expected below-limit 4096 SSE frame to complete cleanly");
+            }
 
             console.log("createGuardedFetch, style modes, and createGuardPipeline PASS");
           '

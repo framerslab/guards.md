@@ -4,6 +4,8 @@
   entry: guards-md check .
   language: node
   files: (^|/)GUARDS\.md$
+  types: []
+  types_or: [file, symlink]
   pass_filenames: false
 
 - id: guards-md-pre-commit
@@ -11,6 +13,7 @@
   description: Block commits containing secrets or paths/symlinks matching GUARDS.md deny_paths.
   entry: guards-md pre-commit --files
   language: node
+  types: []
   types_or: [file, symlink]
   require_serial: true
 
@@ -26,5 +29,6 @@
   description: Pure-Python stdlib pre-commit scanner for repositories without Node.js.
   entry: guards-md-py pre-commit --files
   language: python
+  types: []
   types_or: [file, symlink]
   require_serial: true

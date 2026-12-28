@@ -114,14 +114,14 @@ jobs:
             fi
           }
 
-          # Unscoped primary packages
+          # Unscoped primary packages (all 7 required for complete release)
           publish_pkg_as "packages/guards-cli" "guards-md" "" "required"
           publish_pkg_as "packages/create-guards" "create-guards" '{"create-guards":"./create-guards.mjs"}' "required"
-          publish_pkg_as "packages/guards-core" "guards-core" "" "optional"
-          publish_pkg_as "packages/guards-sdk" "guards-sdk" "" "optional"
-          publish_pkg_as "packages/mcp-guards" "mcp-guards" '{"mcp-guards":"./mcp-guards.mjs"}' "optional"
-          publish_pkg_as "packages/guards-cli" "guards-cli" '{"guards-md":"./guards-md.mjs","guards-cli":"./guards-md.mjs"}' "optional"
-          publish_pkg_as "packages/create-guards" "create-guards-md" '{"create-guards-md":"./create-guards.mjs"}' "optional"
+          publish_pkg_as "packages/guards-core" "guards-core" "" "required"
+          publish_pkg_as "packages/guards-sdk" "guards-sdk" "" "required"
+          publish_pkg_as "packages/mcp-guards" "mcp-guards" '{"mcp-guards":"./mcp-guards.mjs"}' "required"
+          publish_pkg_as "packages/guards-cli" "guards-cli" '{"guards-md":"./guards-md.mjs","guards-cli":"./guards-md.mjs"}' "required"
+          publish_pkg_as "packages/create-guards" "create-guards-md" '{"create-guards-md":"./create-guards.mjs"}' "required"
 
           # Optional @framers/* org-scoped mirrors
           publish_pkg_as "packages/guards-cli" "@framers/guards-md" "" "optional"

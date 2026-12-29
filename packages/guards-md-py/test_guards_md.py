@@ -787,16 +787,26 @@ class GuardsMdConformanceTest(unittest.TestCase):
         self.assertIn(uuid, out)
         self.assertEqual(out, guards_md.redact_one_pass(raw, policy=policy))
 
-        # Verify convert_guardrails_md also extracts guardrails: "0.1" filesystem.read deny resources
+        # Verify convert_guardrails_md extracts guardrails: "0.1" filesystem.read deny resources
+        # across inline lists, block-list resources followed by allow/write rules, inline comments,
+        # and rejects malformed quoted paths instead of dropping them silently.
         v01_guardrails = (
             "---\n"
             'guardrails: "0.1"\n'
             "default: ask\n"
-            "rules:\n"
+            "rules: # filesystem restrictions\n"
             "  - id: protect-vault\n"
             "    effect: deny\n"
             "    action: filesystem.read\n"
-            '    resources: ["**/.env", "config/prod.p12"]\n'
+            "    resources:\n"
+            '      - "**/.env"\n'
+            '      - "config/prod.p12"\n'
+            '      - "**/payroll.csv"\n'
+            "  - id: allow-docs\n"
+            "    effect: allow\n"
+            "    action: filesystem.read\n"
+            "    resources:\n"
+            '      - "docs/**"\n'
             "  - id: write-only-deny\n"
             "    effect: deny\n"
             "    action: filesystem.write\n"
@@ -807,7 +817,16 @@ class GuardsMdConformanceTest(unittest.TestCase):
         converted = guards_md.convert_guardrails_md(v01_guardrails)
         conv_policy = guards_md.parse_guards_policy(converted)
         self.assertIn("config/prod.p12", conv_policy["piiRedaction"]["denyPaths"])
+        self.assertIn("**/payroll.csv", conv_policy["piiRedaction"]["denyPaths"])
+        self.assertNotIn("docs/**", conv_policy["piiRedaction"]["denyPaths"])
         self.assertNotIn("src/readonly/**", conv_policy["piiRedaction"]["denyPaths"])
+
+        for bad_src in (
+            '---\ndeny_paths:\n  - "unterminated/secret.pem\n---\n',
+            '---\nrules:\n  - id: bad\n    effect: deny\n    resources:\n      - "unterminated.key\n---\n',
+        ):
+            with self.assertRaises(guards_md.GuardsPolicyParseError):
+                guards_md.convert_guardrails_md(bad_src)
 
 
 if __name__ == "__main__":

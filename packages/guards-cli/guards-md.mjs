@@ -5196,7 +5196,7 @@ function cmdMcpServer(args) {
         type: 'object',
         properties: {
           text: { type: 'string', description: 'Input text to scan and redact.' },
-          markdown: { type: 'string', description: 'Optional GUARDS.md policy markdown.' },
+          markdown: { type: 'string', description: 'Optional child GUARDS.md policy markdown merged monotonically on top of the repository GUARDS.md.' },
           onlySecrets: { type: 'boolean', description: 'When true, redact only secret credentials.' },
           chunkSize: { type: 'string', enum: ['4-char', '16-char', '64-char', 'full'] },
         },
@@ -5211,7 +5211,7 @@ function cmdMcpServer(args) {
         type: 'object',
         properties: {
           path: { type: 'string', description: 'Repository-relative or absolute path to check.' },
-          markdown: { type: 'string', description: 'Optional GUARDS.md policy markdown.' },
+          markdown: { type: 'string', description: 'Optional child GUARDS.md policy markdown merged monotonically on top of the repository GUARDS.md.' },
           write: { type: 'boolean', description: 'Whether the intended operation mutates the file.' },
         },
         required: ['path'],
@@ -5301,23 +5301,23 @@ function cmdMcpServer(args) {
         }
 
         if (toolName === 'guards_validate' || toolName === 'guards_validate_policy') {
+          let customCount = 0;
+          if (tArgs.customDetectors !== undefined && tArgs.customDetectors !== null) {
+            const cd = validateCustomDetectorsConfig(tArgs.customDetectors);
+            if (!cd.ok) {
+              const cdOut = { ok: false, valid: false, error: `customDetectors: ${cd.error}` };
+              reply({
+                jsonrpc: '2.0',
+                id: msg.id,
+                result: { isError: true, content: [{ type: 'text', text: JSON.stringify(cdOut) }], structuredContent: cdOut },
+              });
+              return;
+            }
+            customCount = cd.detectors.length;
+          }
           if (typeof tArgs.markdown === 'string') {
             try {
               const policy = parseGuardsPolicy(tArgs.markdown);
-              let customCount = 0;
-              if (tArgs.customDetectors !== undefined && tArgs.customDetectors !== null) {
-                const cd = validateCustomDetectorsConfig(tArgs.customDetectors);
-                if (!cd.ok) {
-                  const cdOut = { ok: false, valid: false, error: `customDetectors: ${cd.error}` };
-                  reply({
-                    jsonrpc: '2.0',
-                    id: msg.id,
-                    result: { isError: true, content: [{ type: 'text', text: JSON.stringify(cdOut) }], structuredContent: cdOut },
-                  });
-                  return;
-                }
-                customCount = cd.detectors.length;
-              }
               const out = { ok: true, valid: true, customDetectorsCount: customCount, policy };
               reply({
                 jsonrpc: '2.0',
@@ -5340,6 +5340,8 @@ function cmdMcpServer(args) {
           const tree = validatePolicyTree(target);
           const out = {
             ok: tree.ok,
+            valid: tree.ok,
+            customDetectorsCount: customCount,
             rootDir: tree.rootDir,
             filesChecked: tree.filesChecked,
             errors: tree.errors,
@@ -5356,11 +5358,13 @@ function cmdMcpServer(args) {
         if (toolName === 'guards_redact' || toolName === 'guards_redact_sample') {
           const text = String(tArgs.text ?? '');
           const guardsPath = path.join(dir, 'GUARDS.md');
+          const repoPolicy = fs.existsSync(guardsPath)
+            ? parseGuardsPolicy(fs.readFileSync(guardsPath, 'utf8'))
+            : createDefaultGuardsPolicy();
+          const basePolicy = { ...repoPolicy, allowSubdirRelax: false };
           const policy = typeof tArgs.markdown === 'string' && tArgs.markdown.trim()
-            ? parseGuardsPolicy(tArgs.markdown)
-            : (fs.existsSync(guardsPath)
-              ? parseGuardsPolicy(fs.readFileSync(guardsPath, 'utf8'))
-              : createDefaultGuardsPolicy());
+            ? mergeGuardsPolicies(basePolicy, parseGuardsPolicy(tArgs.markdown))
+            : basePolicy;
           const customRes = loadRepoCustomDetectorsResult(dir);
           if (!customRes.ok) {
             reply({
@@ -5377,10 +5381,20 @@ function cmdMcpServer(args) {
             onlySecrets: Boolean(tArgs.onlySecrets),
             customDetectors: customRes.detectors,
           });
+          const chunkMode = ['4-char', '16-char', '64-char', 'full'].includes(tArgs.chunkSize)
+            ? tArgs.chunkSize
+            : 'full';
           const hits = scanDeterministic(text, scanOpts);
-          const redactedText = hits.length > 0 ? redactOnePass(text, scanOpts) : text;
+          let redactedText = hits.length > 0 ? redactOnePass(text, scanOpts) : text;
+          if (chunkMode !== 'full') {
+            const step = chunkMode === '4-char' ? 4 : (chunkMode === '64-char' ? 64 : 16);
+            const chunks = [];
+            for (let i = 0; i < text.length; i += step) chunks.push(text.slice(i, i + step));
+            redactedText = Array.from(guardStreamSync(chunks, scanOpts)).join('');
+          }
           const out = {
             redactedText,
+            chunkMode,
             hitCount: hits.length,
             categories: Array.from(new Set(hits.map((h) => h.category))),
           };
@@ -5396,11 +5410,13 @@ function cmdMcpServer(args) {
           const rawPath = String(tArgs.path ?? '');
           const isWrite = Boolean(tArgs.write);
           const guardsPath = path.join(dir, 'GUARDS.md');
+          const repoPolicy = fs.existsSync(guardsPath)
+            ? parseGuardsPolicy(fs.readFileSync(guardsPath, 'utf8'))
+            : createDefaultGuardsPolicy();
+          const basePolicy = { ...repoPolicy, allowSubdirRelax: false };
           const policy = typeof tArgs.markdown === 'string' && tArgs.markdown.trim()
-            ? parseGuardsPolicy(tArgs.markdown)
-            : (fs.existsSync(guardsPath)
-              ? parseGuardsPolicy(fs.readFileSync(guardsPath, 'utf8'))
-              : createDefaultGuardsPolicy());
+            ? mergeGuardsPolicies(basePolicy, parseGuardsPolicy(tArgs.markdown))
+            : basePolicy;
           const checkPaths = uriOrPathToRelCheckPaths(dir, rawPath);
           const selfBlocked = isWrite && checkPaths.some((p) => isSelfProtectedPath(p));
           const denyBlocked = checkPaths.some((p) => matchDenyPath(p, policy.piiRedaction.denyPaths));

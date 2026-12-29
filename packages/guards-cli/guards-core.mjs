@@ -3149,7 +3149,10 @@ export function convertGuardrailsMd(sourceMarkdown) {
       const fmLines = lines.slice(1, endIdx);
       body = lines.slice(endIdx + 1).join('\n').trim();
       let inDeny = false;
+      let denyIndent = 0;
       let inRules = false;
+      let ruleItemIndent = -1;
+      let resourcesIndent = 0;
       let ruleEffect = '';
       let ruleAction = '';
       let ruleResources = [];
@@ -3166,42 +3169,71 @@ export function convertGuardrailsMd(sourceMarkdown) {
         ruleAction = '';
         ruleResources = [];
         inRuleResources = false;
+        resourcesIndent = 0;
       };
-      for (const line of fmLines) {
+      for (let idx = 0; idx < fmLines.length; idx += 1) {
+        const line = fmLines[idx];
+        const lineNum = idx + 2;
         const t = line.trim();
         if (!t || t.startsWith('#')) continue;
         const indent = line.length - line.trimStart().length;
-        if (indent === 0 && t !== 'rules:' && !t.startsWith('- ')) {
+        const cleanLine = stripInlineComment(t);
+
+        if (inDeny && (!t.startsWith('- ') || indent < denyIndent)) {
+          inDeny = false;
+        }
+        if (inRuleResources && (!t.startsWith('- ') || indent < resourcesIndent)) {
+          inRuleResources = false;
+        }
+        if (indent === 0 && cleanLine !== 'rules:' && !t.startsWith('- ')) {
           flushRule();
           inRules = false;
+          ruleItemIndent = -1;
         }
+
         if (t.startsWith('mode:')) {
           const val = stripInlineComment(t.slice(5)).replace(/^["']|["']$/g, '');
           if (val === 'enforce' || val === 'dry-run') mode = val;
           inDeny = false;
         } else if (t.startsWith('deny_paths:')) {
           const rest = stripInlineComment(t.slice('deny_paths:'.length));
-          if (rest.startsWith('[') && rest.endsWith(']')) {
-            try {
-              const parsed = parseScalar(rest, 1);
-              if (Array.isArray(parsed)) extraDeny.push(...parsed.filter((x) => typeof x === 'string'));
-            } catch {}
-            inDeny = false;
-          } else {
+          if (!rest) {
             inDeny = true;
+            denyIndent = indent;
+          } else {
+            const parsed = parseScalar(rest, lineNum);
+            if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
+              extraDeny.push(...parsed);
+            } else if (typeof parsed === 'string' && parsed) {
+              extraDeny.push(parsed);
+            } else {
+              throw new GuardsPolicyParseError('Invalid deny_paths value in source policy', lineNum);
+            }
+            inDeny = false;
           }
         } else if (inDeny && t.startsWith('- ')) {
-          try {
-            const val = parseScalar(t.slice(2), 1);
-            if (typeof val === 'string') extraDeny.push(val);
-          } catch {}
-        } else if (indent === 0 && t === 'rules:') {
+          const val = parseScalar(t.slice(2).trim(), lineNum);
+          if (typeof val !== 'string') {
+            throw new GuardsPolicyParseError('Invalid deny_paths item in source policy', lineNum);
+          }
+          extraDeny.push(val);
+        } else if (indent === 0 && cleanLine === 'rules:') {
           inDeny = false;
           inRules = true;
+          ruleItemIndent = -1;
         } else if (inRules) {
+          if (inRuleResources && indent >= resourcesIndent && t.startsWith('- ')) {
+            const val = parseScalar(t.slice(2).trim(), lineNum);
+            if (typeof val !== 'string') {
+              throw new GuardsPolicyParseError('Invalid rule resource item in source policy', lineNum);
+            }
+            ruleResources.push(val);
+            continue;
+          }
           let entry = t;
-          if (!inRuleResources && t.startsWith('- ')) {
+          if (t.startsWith('- ') && (ruleItemIndent === -1 || indent <= ruleItemIndent)) {
             flushRule();
+            ruleItemIndent = indent;
             entry = t.slice(2).trim();
           }
           if (entry.startsWith('effect:')) {
@@ -3212,25 +3244,21 @@ export function convertGuardrailsMd(sourceMarkdown) {
             inRuleResources = false;
           } else if (entry.startsWith('resources:')) {
             const rest = stripInlineComment(entry.slice('resources:'.length));
-            if (rest.startsWith('[') && rest.endsWith(']')) {
-              try {
-                const parsed = parseScalar(rest, 1);
-                if (Array.isArray(parsed)) ruleResources.push(...parsed.filter((x) => typeof x === 'string'));
-              } catch {}
-              inRuleResources = false;
-            } else {
+            if (!rest) {
               inRuleResources = true;
+              resourcesIndent = t.startsWith('- ') ? indent + 2 : indent;
+            } else {
+              const parsed = parseScalar(rest, lineNum);
+              if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
+                ruleResources.push(...parsed);
+              } else if (typeof parsed === 'string' && parsed) {
+                ruleResources.push(parsed);
+              } else {
+                throw new GuardsPolicyParseError('Invalid rule resources value in source policy', lineNum);
+              }
+              inRuleResources = false;
             }
-          } else if (inRuleResources && t.startsWith('- ')) {
-            try {
-              const val = parseScalar(t.slice(2), 1);
-              if (typeof val === 'string') ruleResources.push(val);
-            } catch {}
-          } else {
-            inRuleResources = false;
           }
-        } else {
-          inDeny = false;
         }
       }
       flushRule();

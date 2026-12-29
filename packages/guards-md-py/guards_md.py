@@ -2037,14 +2037,17 @@ def convert_guardrails_md(source_markdown: str) -> str:
             fm_lines = lines[1:end_idx]
             body = "\n".join(lines[end_idx + 1 :]).strip()
             in_deny = False
+            deny_indent = 0
             in_rules = False
+            rule_item_indent = -1
+            resources_indent = 0
             rule_effect = ""
             rule_action = ""
             rule_resources: List[str] = []
             in_rule_resources = False
 
             def flush_rule() -> None:
-                nonlocal rule_effect, rule_action, rule_resources, in_rule_resources
+                nonlocal rule_effect, rule_action, rule_resources, in_rule_resources, resources_indent
                 if (
                     rule_effect == "deny"
                     and (not rule_action or rule_action in ("filesystem.read", "filesystem.*", "*"))
@@ -2055,15 +2058,25 @@ def convert_guardrails_md(source_markdown: str) -> str:
                 rule_action = ""
                 rule_resources = []
                 in_rule_resources = False
+                resources_indent = 0
 
-            for line in fm_lines:
+            for idx, line in enumerate(fm_lines):
+                line_num = idx + 2
                 t = line.strip()
                 if not t or t.startswith("#"):
                     continue
                 indent = len(line) - len(line.lstrip())
-                if indent == 0 and t != "rules:" and not t.startswith("- "):
+                clean_line = _strip_inline_comment(t)
+
+                if in_deny and (not t.startswith("- ") or indent < deny_indent):
+                    in_deny = False
+                if in_rule_resources and (not t.startswith("- ") or indent < resources_indent):
+                    in_rule_resources = False
+                if indent == 0 and clean_line != "rules:" and not t.startswith("- "):
                     flush_rule()
                     in_rules = False
+                    rule_item_indent = -1
+
                 if t.startswith("mode:"):
                     val = _strip_inline_comment(t.split(":", 1)[1]).strip("\"'")
                     if val in ("enforce", "dry-run"):
@@ -2071,30 +2084,44 @@ def convert_guardrails_md(source_markdown: str) -> str:
                     in_deny = False
                 elif t.startswith("deny_paths:"):
                     rest = _strip_inline_comment(t.split(":", 1)[1])
-                    if rest.startswith("[") and rest.endswith("]"):
-                        try:
-                            parsed = _parse_scalar(rest, 1)
-                            if isinstance(parsed, list):
-                                extra_deny.extend(x for x in parsed if isinstance(x, str))
-                        except GuardsPolicyParseError:
-                            pass
-                        in_deny = False
-                    else:
+                    if not rest:
                         in_deny = True
+                        deny_indent = indent
+                    else:
+                        parsed = _parse_scalar(rest, line_num)
+                        if isinstance(parsed, list) and all(isinstance(x, str) for x in parsed):
+                            extra_deny.extend(parsed)
+                        elif isinstance(parsed, str) and parsed:
+                            extra_deny.append(parsed)
+                        else:
+                            raise GuardsPolicyParseError(
+                                "Invalid deny_paths value in source policy", line_num
+                            )
+                        in_deny = False
                 elif in_deny and t.startswith("- "):
-                    try:
-                        val = _parse_scalar(t[2:], 1)
-                        if isinstance(val, str):
-                            extra_deny.append(val)
-                    except GuardsPolicyParseError:
-                        pass
-                elif indent == 0 and t == "rules:":
+                    val = _parse_scalar(t[2:].strip(), line_num)
+                    if not isinstance(val, str):
+                        raise GuardsPolicyParseError(
+                            "Invalid deny_paths item in source policy", line_num
+                        )
+                    extra_deny.append(val)
+                elif indent == 0 and clean_line == "rules:":
                     in_deny = False
                     in_rules = True
+                    rule_item_indent = -1
                 elif in_rules:
+                    if in_rule_resources and indent >= resources_indent and t.startswith("- "):
+                        val = _parse_scalar(t[2:].strip(), line_num)
+                        if not isinstance(val, str):
+                            raise GuardsPolicyParseError(
+                                "Invalid rule resource item in source policy", line_num
+                            )
+                        rule_resources.append(val)
+                        continue
                     entry = t
-                    if not in_rule_resources and t.startswith("- "):
+                    if t.startswith("- ") and (rule_item_indent == -1 or indent <= rule_item_indent):
                         flush_rule()
+                        rule_item_indent = indent
                         entry = t[2:].strip()
                     if entry.startswith("effect:"):
                         rule_effect = _strip_inline_comment(entry.split(":", 1)[1]).strip("\"'")
@@ -2104,27 +2131,20 @@ def convert_guardrails_md(source_markdown: str) -> str:
                         in_rule_resources = False
                     elif entry.startswith("resources:"):
                         rest = _strip_inline_comment(entry.split(":", 1)[1])
-                        if rest.startswith("[") and rest.endswith("]"):
-                            try:
-                                parsed = _parse_scalar(rest, 1)
-                                if isinstance(parsed, list):
-                                    rule_resources.extend(x for x in parsed if isinstance(x, str))
-                            except GuardsPolicyParseError:
-                                pass
-                            in_rule_resources = False
-                        else:
+                        if not rest:
                             in_rule_resources = True
-                    elif in_rule_resources and t.startswith("- "):
-                        try:
-                            val = _parse_scalar(t[2:], 1)
-                            if isinstance(val, str):
-                                rule_resources.append(val)
-                        except GuardsPolicyParseError:
-                            pass
-                    else:
-                        in_rule_resources = False
-                else:
-                    in_deny = False
+                            resources_indent = indent + 2 if t.startswith("- ") else indent
+                        else:
+                            parsed = _parse_scalar(rest, line_num)
+                            if isinstance(parsed, list) and all(isinstance(x, str) for x in parsed):
+                                rule_resources.extend(parsed)
+                            elif isinstance(parsed, str) and parsed:
+                                rule_resources.append(parsed)
+                            else:
+                                raise GuardsPolicyParseError(
+                                    "Invalid rule resources value in source policy", line_num
+                                )
+                            in_rule_resources = False
             flush_rule()
 
     deny_paths = _union_preserve(

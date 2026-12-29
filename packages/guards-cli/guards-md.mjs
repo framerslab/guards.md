@@ -999,9 +999,9 @@ function runHookRuntime(deps) {
         const made = substitution(src, i);
         refer(made.ref, false, '');
         i = made.end;
-      } else if (ch === '$' && /^\$(?:IFS(?!\w)|\{IFS[^}]*\})/.test(src.slice(i, i + 40))) {
+      } else if (ch === '$' && /^\$(?:IFS(?!\w)|\{IFS(?!\w)[^}]*\})/.test(src.slice(i, i + 40))) {
         endWord();
-        i += /^\$(?:IFS|\{IFS[^}]*\})/.exec(src.slice(i, i + 40))[0].length - 1;
+        i += /^\$(?:IFS|\{IFS(?!\w)[^}]*\})/.exec(src.slice(i, i + 40))[0].length - 1;
       } else if (ch === '$') {
         const end = variable(src, i, true, false);
         if (end === -1) add('$', false);
@@ -1551,6 +1551,7 @@ function runHookRuntime(deps) {
   function checkShellCommand(repoRootRaw, repoRootReal, baseCwd, rootPolicy, toolName, cmdStr) {
     if (!cmdStr || typeof cmdStr !== 'string') return;
     const dryRun = rootPolicy.mode === 'dry-run';
+    const powerShell = /^(?:powershell|pwsh)$/i.test(toolName);
     const dotted = /dotglob|globdots|glob_dots/i.test(cmdStr);
     const vars = new Map(); // every value a variable may have by now
     const run = { ids: 0 }; // so that no two commands or substitutions share a number
@@ -1645,12 +1646,14 @@ function runHookRuntime(deps) {
       }
       const fixed = new Map([['PWD', cwd], ['HOME', process.env.HOME], ['CLAUDE_PROJECT_DIR', process.env.CLAUDE_PROJECT_DIR || repoRootRaw], ['GUARDS_REPO_ROOT', process.env.GUARDS_REPO_ROOT || repoRootRaw]]);
       const outside = Object.prototype.hasOwnProperty.call(process.env, ref.name) ? process.env[ref.name] : '';
-      let values = vars.has(ref.name) ? Array.from(vars.get(ref.name)) : [fixed.get(ref.name) || outside].filter(Boolean);
+      let values = vars.has(ref.name) ? Array.from(vars.get(ref.name)) : [fixed.get(ref.name) || outside].filter(Boolean); // none: it is not set
       if (ref.sigil === '#') return ['0'];
       if (ref.sigil === '!') values = values.flatMap((name) => valuesOf({ name, op: '', arg: '' }, cwd));
       const arg = () => textIn(ref.arg, cwd);
-      if (/^:?[-=]$/.test(ref.op)) return values.some(Boolean) ? values.filter(Boolean) : [arg()];
-      if (/^:?\+$/.test(ref.op)) return [arg()];
+      // ${x:-a} and ${x:+a} ask each value by itself: with the colon an empty one counts as not set.
+      const isSet = (value) => value !== '' || ref.op[0] !== ':';
+      if (/^:?[-=]$/.test(ref.op)) return values.length === 0 ? [arg()] : values.flatMap((value) => (value.includes(UNKNOWN) ? [value, arg()] : [isSet(value) ? value : arg()]));
+      if (/^:?\+$/.test(ref.op)) return values.length === 0 ? [''] : values.map((value) => (isSet(value) ? arg() : ''));
       if (values.length === 0) return [UNKNOWN];
       return ref.op && !/\?$/.test(ref.op) ? values.map((value) => changeValue(value, ref.op, arg())) : values;
     };
@@ -1704,7 +1707,8 @@ function runHookRuntime(deps) {
         else if (!isTemplate(rel, '') && (there ? /^[\w./~-]+$/.test(text) && deniedByName(text) : deniedByName(text) || SECRET_NAME_RE.test(rel))) refuseRead(`${toolName} on ${given}`);
         return;
       }
-      const must = there || /[\s"'()|$=;,<]/.test(text); // more a sentence, a program or a setting than a path
+      // What is more a sentence, a program or a setting than a path has to be on disk; a file that is made need not be.
+      const must = !changes && (there || /[\s"'()|$=;,<]/.test(text));
       const at = (file, only) => {
         if (!/^(?:\.{1,2}\/?)?$/.test(file) && (!only || exists(cwd, file))) look(cwd, file, changes);
       };
@@ -1903,16 +1907,27 @@ function runHookRuntime(deps) {
         while (!dirs.has(at)) at = at.slice(0, at.lastIndexOf('.'));
         return dirs.get(at);
       };
-      // The texts a command is handed on its standard input, as far as they are written here.
-      const textsInto = (u) => {
+      // The texts a command is handed on its standard input, as far as they are written here. With `files`, also what
+      // stands in a file it is handed: a list of names.
+      const textsInto = (u, files = false) => {
         const cwd = u.dirs[0];
-        const texts = [...u.c.stdin, ...u.c.loops.flatMap((id) => (ends.has(id) ? ends.get(id).stdin : []))].map((w) => textOf(w, cwd));
+        const closing = u.c.loops.filter((id) => ends.has(id)).map((id) => ends.get(id)); // done < names
+        const texts = [u.c, ...closing].flatMap((c) => c.stdin).map((w) => textOf(w, cwd));
+        for (const w of files ? [u.c, ...closing].flatMap((c) => c.from).flatMap((one) => expand(one, cwd).flat()) : []) {
+          const text = !w.text.includes(UNKNOWN) && readText(hPath.resolve(cwd, w.text), 256 * 1024);
+          if (text && !text.includes('\0')) texts.push(text);
+        }
         for (const v of units) {
           if (v.c.pipe !== u.c.pipe || v.c.n >= u.c.n) continue;
           if (v.head === 'echo' || v.head === 'printf') texts.push(v.own.slice(1).map((w) => w.text).join(' '));
           else if (v.head === 'cat' || v.head === 'tee') texts.push(...v.c.stdin.map((w) => textOf(w, cwd)));
         }
         return texts;
+      };
+      // Of a long list, the names that matter: denied ones, the policy's, folders.
+      const whatMatters = (all, cwd) => {
+        const some = all.length > 300 ? all.filter((file) => deniedByName(file) || OWN_HINT_RE.test(file) || isFolder(hPath.resolve(cwd, file))) : all;
+        return some.length > 0 ? some : all.slice(0, 1);
       };
       for (const c of commands) {
         const here = dirsOf(c.scope);
@@ -1922,7 +1937,7 @@ function runHookRuntime(deps) {
         const alone = c.scope === '' && c.words.every((w) => RESERVED_RE.test(w.text) || ASSIGNS_RE.test(w.text) || DECLARES_RE.test(c.words[0].text));
         const keep = (variable, values, replaces = c.sure && alone) => {
           sets.push(variable);
-          vars.set(variable, new Set([...(replaces || !vars.has(variable) ? [] : vars.get(variable)), ...values].slice(0, VALUES_MAX)));
+          vars.set(variable, new Set([...(replaces ? [] : vars.get(variable) || ['']), ...values].slice(0, VALUES_MAX)));
         };
         const assign = (word) => {
           const m = ASSIGNS_RE.exec(word.text);
@@ -1950,15 +1965,14 @@ function runHookRuntime(deps) {
         const first = rest[0] && rest[0].refs.length === 0 ? rest[0].text : '';
         if (/^(?:for|foreach|select)$/.test(first) && rest[1]) {
           const all = rest.slice(rest[2] && rest[2].text === 'in' ? 3 : 2).flatMap((w) => expand(w, cwd).flat()).flatMap((w) => here.flatMap((dir) => pathsOf(w, dir)));
-          const matter = all.length > 300 ? all.filter((file) => deniedByName(file) || OWN_HINT_RE.test(file) || isFolder(hPath.resolve(cwd, file))) : all;
-          keep(rest[1].text, matter.length > 0 ? matter : all.slice(0, 1));
+          keep(rest[1].text, whatMatters(all, cwd));
           add({ head: 'for' });
           continue;
         }
         if (/^(?:read|mapfile|readarray)$/.test(first)) {
           const names = rest.slice(1).map((w) => w.text).filter((text) => /^[A-Za-z_]\w*$/.test(text));
-          const said = textsInto({ c, dirs: here }).flatMap((text) => [...text.split('\n').map((line) => line.trim()), ...text.split(/[\s,:;]+/)]).filter(Boolean);
-          for (const one of names.length > 0 ? names : [first === 'read' ? 'REPLY' : 'MAPFILE']) keep(one, said.length > 0 ? said : [UNKNOWN]);
+          const said = textsInto({ c, dirs: here }, true).flatMap((text) => [...text.split('\n').map((line) => line.trim()), ...text.split(/[\s,:;]+/)]).filter(Boolean);
+          for (const one of names.length > 0 ? names : [first === 'read' ? 'REPLY' : 'MAPFILE']) keep(one, said.length > 0 ? whatMatters(said, cwd) : [UNKNOWN]);
           add({ head: first });
           continue;
         }
@@ -2021,10 +2035,22 @@ function runHookRuntime(deps) {
         };
         const intoStdin = (v) => {
           const lists = v.own.some((w, i) => i > 0 && (/^(?:-@|-T-|--files-from=-)$/.test(w.text) || (w.text === '-' && /^(?:-T|--files-from)$/.test(v.own[i - 1].text))));
-          const objects = PIPES_OBJECTS_RE.test(v.head) || (/^(?:gci|get-childitem|get-item|gi)$/i.test(u.head) && /^(?:cat|type|del|rm|erase)$/i.test(v.head));
+          const objects = PIPES_OBJECTS_RE.test(v.head) || ((/^(?:gci|get-childitem|get-item|gi|dir)$/i.test(u.head) || (powerShell && u.head === 'ls')) && /^(?:cat|type|del|rm|erase)$/i.test(v.head));
           if (v.xargs || v.head === 'cpio' || lists || objects) take(v, { args: true });
           else if (/^(?:read|mapfile|readarray)$/.test(v.head)) handOn(v.sets, v.c.n);
+          if (v.c.ends !== undefined) for (const r of units) if (r.c.loops.includes(v.c.ends) && /^(?:read|mapfile|readarray)$/.test(r.head)) handOn(r.sets, r.c.n);
         };
+        // find . > names && xargs cat < names
+        const at = (v, text) => hPath.resolve(v.dirs[0], text);
+        const pipe = units.filter((v) => v === u || (v.c.pipe === u.c.pipe && v.c.n > u.c.n));
+        const kept = pipe.flatMap((v) => [...v.to, ...(v.head === 'tee' ? v.own.slice(1) : [])].map((w) => at(v, w.text))).filter((file) => !file.startsWith('/dev/'));
+        for (const v of kept.length > 0 ? units : []) {
+          if (v.c.n <= u.c.n || pipe.includes(v)) continue;
+          if (v.from.some((w) => kept.includes(at(v, w.text)))) intoStdin(v);
+          if (![...v.before, ...v.own].some((w) => kept.includes(at(v, w.text.replace(/^(?:-a|-T|--arg-file=|--files-from=)(?=.)/, ''))))) continue;
+          if (v.xargs || v.own.some((w) => /^(?:-T|--files-from)/.test(w.text))) take(v, { args: true });
+          else if (/^(?:cat|sort|uniq|head|tail|grep|sed|awk|cut|tr)$/.test(v.head)) found.push(...takers(v, been));
+        }
         for (const v of units) {
           if (v.c.pipe !== u.c.pipe || v.c.n <= u.c.n) continue;
           intoStdin(v);
@@ -2035,10 +2061,7 @@ function runHookRuntime(deps) {
         for (const v of units) {
           if (!u.c.owner || v.c !== u.c.owner || prints.has(u.c.sub)) continue; // what is known to be printed is judged as that word
           const holds = (list) => list.some((w) => w.refs.some((r) => r.sub === u.c.sub));
-          if (holds([...v.c.from, ...v.c.stdin])) {
-            intoStdin(v);
-            if (v.c.ends !== undefined) for (const r of units) if (r.c.loops.includes(v.c.ends) && /^(?:read|mapfile|readarray)$/.test(r.head)) handOn(r.sets, r.c.n);
-          }
+          if (holds([...v.c.from, ...v.c.stdin])) intoStdin(v);
           if (!holds(v.c.words)) continue;
           if (/^(?:echo|printf)$/.test(v.head)) found.push(...takers(v, been));
           else if (v.own.length > 0) take(v, { args: true });
@@ -2114,9 +2137,9 @@ function runHookRuntime(deps) {
 
         if (u.xargs) {
           const writes = does(u, changesFiles);
-          const given = [...c.stdin, ...c.loops.flatMap((id) => (ends.has(id) ? ends.get(id).stdin : []))].map((w) => textOf(w, cwd));
           const holes = args.filter((w) => w.text.includes('{}'));
-          for (const text of writes || does(u, opensNames) ? given.join(' ').split(/\s+/) : []) {
+          const given = writes || does(u, opensNames) ? whatMatters(textsInto({ c: { ...c, pipe: -1 }, dirs: [cwd] }, true).join(' ').split(/\s+/), cwd) : [];
+          for (const text of given) {
             name({ text, glob: '', raw: text }, cwd, writes);
             for (const w of holes) name({ text: w.text.replace('{}', text), glob: w.glob.replace('{}', escapeGlob(text)), raw: '' }, cwd, writes);
           }
@@ -2332,7 +2355,7 @@ function runHookRuntime(deps) {
             const kept = rest.flatMap((w, i) => (/^(?:-e|--exclude)$/.test(w.text) && rest[i + 1] ? [rest[i + 1].text] : /^(?:-e.|--exclude=)/.test(w.text) ? [w.text.replace(/^(?:-e|--exclude=)/, '')] : []));
             const only = pathspecs(rest.filter((w, i) => !/^(?:push|save)$/.test(w.text) && !(i > 0 && /^(?:-e|--exclude)$/.test(rest[i - 1].text))));
             const listed = dry ? [] : listedByGit(dir, ['--others', ...(ignored === 'only' ? ['--ignored', '--exclude-standard'] : ignored ? [] : ['--exclude-standard'])]) || [];
-            const gone = listed.find((rel) => !/(?:^|\/)\.guards\/(?:receipts\.jsonl|managed\.json|\.gitignore)$/.test(rel) && isOwn(dir, rel) && (folders || !rel.includes('/')) && (only.length === 0 || only.some(takesIn(rel))) && !kept.some((k) => rgGlob(k, rel, true)));
+            const gone = listed.find((rel) => !/(?:^|\/)\.guards\/(?:receipts\.jsonl|managed\.json)$/.test(rel) && isOwn(dir, rel) && (folders || !rel.includes('/')) && (only.length === 0 || only.some(takesIn(rel))) && !kept.some((k) => rgGlob(k, rel, true)));
             if (gone) refuseChange(`git ${sub}: "${gone}" is not committed yet and would be ${sub === 'clean' ? 'deleted' : 'put away'}. Commit GUARDS.md, .guards and the agent settings first`);
             return;
           }
@@ -2416,7 +2439,7 @@ function runHookRuntime(deps) {
           });
           const handed = /^(?:test|\[|\[\[|which|whereis|mkdir|test-path)$/i.test(head) ? { read: false, changed: false } : handedOn(u);
           if (!handed.read && !handed.changed) return;
-          const objects = /^(?:gci|get-childitem|dir)$/i.test(head);
+          const objects = /^(?:gci|get-childitem|dir)$/i.test(head) || (powerShell && head === 'ls');
           const deep = head === 'tree' || head === 'du' || has(objects ? /^(?:-r|-recurse|\/s)$/i : /^-(?!-)[A-Za-z]*R/);
           const all = objects || head === 'du' || has(/^-(?!-)[A-Za-z]*[aAf]|^--(?:all|almost-all)$/);
           const filters = objects ? args.filter((_w, i) => i > 0 && /^-(?:filter|include)$/i.test(args[i - 1].text)).map((w) => shellPattern(w.text)) : [];
@@ -4002,6 +4025,7 @@ export default function guardsMdDenyPathsPlugin() {
     console.log(`${dryRun ? '[dry-run] ' : ''}Installed GUARDS.md native permissions and fail-closed hooks (${agents.join(', ') || 'none'}${installGit ? ', git' : ''}):`);
     for (const p of installed) console.log(`  - ${p}`);
     console.log('Next: commit GUARDS.md, .guards and the files above. Until then git clean or git stash -u, run by anybody, takes them away.');
+    if (agentSet.has('claude')) console.log('Claude Code before 2.1.295 lets a call through when the hook itself cannot start. Later versions refuse it.');
     console.log('Note: Native permissions and hooks enforce deny_paths and protect GUARDS.md. Run unrestricted shell tools inside an OS or container sandbox.');
   }
 

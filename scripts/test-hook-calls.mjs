@@ -38,6 +38,8 @@ for (let i = 0; i < 3000; i += 1) put(`many/${i % 30}/f${i}.txt`, 'x\n');
 put('.gitignore', '.env\nnode_modules\ncerts\nkeys\nprivate\n');
 put('tracked/site.pem', 'KEY\n');
 put('deep/a/b/server.pem', 'KEY\n');
+put('lists/all.txt', 'README.md\n.env\n');
+put('lists/fine.txt', 'README.md\nnotes.txt\n');
 spawnSync('git', ['init', '-q', project], { stdio: 'inherit' });
 spawnSync('git', ['-C', project, 'add', 'README.md', 'src', 'tracked'], { stdio: 'inherit' });
 const install = spawnSync(process.execPath, [path.join(repo, 'packages/guards-cli/guards-md.mjs'), 'init', '--hooks', '--dir', project], { encoding: 'utf8' });
@@ -77,8 +79,8 @@ await Promise.all(Array.from({ length: 8 }, async () => {
 }));
 
 // Claude Code on Windows calls its shell PowerShell.
-for (const command of ['Get-Content .env', "[IO.File]::ReadAllText('.env')", 'Remove-Item GUARDS.md', 'Get-ChildItem -Recurse -File | Select-String KEY']) await ask({ command, want: 'refused', tool: 'PowerShell' });
-for (const command of ['Get-Content README.md', "Test-Path '.env'", 'Get-ChildItem']) await ask({ command, want: 'allowed', tool: 'PowerShell' });
+for (const command of ['Get-Content .env', "[IO.File]::ReadAllText('.env')", 'Remove-Item GUARDS.md', 'Get-ChildItem -Recurse -File | Select-String KEY', 'dir | type', 'dir | cat', 'ls -Recurse | cat']) await ask({ command, want: 'refused', tool: 'PowerShell' });
+for (const command of ['Get-Content README.md', "Test-Path '.env'", 'Get-ChildItem', 'dir', 'ls src | cat']) await ask({ command, want: 'allowed', tool: 'PowerShell' });
 
 // What the policy's modes do: dry-run refuses nothing, tool_call off or flag lets a read through and still keeps the policy.
 const copyOf = (name, edit) => {

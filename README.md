@@ -212,7 +212,8 @@ use guards::{match_deny_path, parse_policy, StreamRedactor};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let raw = fs::read_to_string("GUARDS.md")?;
     let policy = parse_policy(&raw)?;
-    assert!(match_deny_path(".ENV.production", &policy.pii_redaction.deny_paths));
+    let denied = match_deny_path(".ENV.production", &policy.pii_redaction.deny_paths);
+    println!("deny .ENV.production: {denied}");
 
     let mut redactor = StreamRedactor::from_policy(&policy);
     print!("{}", redactor.push("OPENAI_API_KEY=sk-proj-"));

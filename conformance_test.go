@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"guards.md"
+	"guards.md/internal/core"
 )
 
 type fixtureSuite struct {
@@ -161,6 +163,9 @@ func runStreamChunks(chunks []string, opts guards.StreamOptions) string {
 }
 
 func TestRootGuardsMDParses(t *testing.T) {
+	if guards.Version != "1.3.0" {
+		t.Fatalf("expected guards.Version 1.3.0, got %q", guards.Version)
+	}
 	raw, err := os.ReadFile("GUARDS.md")
 	if err != nil {
 		t.Fatalf("read root GUARDS.md: %v", err)
@@ -189,7 +194,7 @@ func TestRootGuardsMDParses(t *testing.T) {
 	}
 }
 
-func TestConformanceFixturesAll42(t *testing.T) {
+func TestConformanceFixturesAll46(t *testing.T) {
 	suite := loadFixtures(t)
 	checked := 0
 
@@ -316,12 +321,12 @@ func TestConformanceFixturesAll42(t *testing.T) {
 		checked++
 	}
 
-	if checked != 42 {
-		t.Fatalf("expected 42 conformance checks, ran %d", checked)
+	if checked != 46 {
+		t.Fatalf("expected 46 conformance checks, ran %d", checked)
 	}
 }
 
-func TestCIExtraEndToEndAndAll35Detectors(t *testing.T) {
+func TestCIExtraEndToEndAndAll36Detectors(t *testing.T) {
 	if got := guards.Redact("Wire BE68539007547034 USD"); got != "Wire [IBAN] USD" {
 		t.Fatalf("IBAN trailing currency mismatch: %q", got)
 	}
@@ -375,8 +380,8 @@ func TestCIExtraEndToEndAndAll35Detectors(t *testing.T) {
 		{"GROQ_KEY=gsk_" + strings.Repeat("wZ2k", 13), "[API_KEY_REDACTED]"},
 		{"https://hooks.slack.com/services/T12345678/B87654321/" + strings.Repeat("AbCdEf12", 3), "[SLACK_TOKEN_REDACTED]"},
 		{"SLACK=xoxb-" + strings.Repeat("1234abcd", 4), "[SLACK_TOKEN_REDACTED]"},
-		{"POSTGRES_PASSWORD=correct-horse-battery-staple", "[ENV_SECRET_ASSIGNMENT_REDACTED]"},
-		{"DB_PASSWORD=Tr0ub4dor&3!xK#9pLq$2", "[ENV_SECRET_ASSIGNMENT_REDACTED]"},
+		{"POSTGRES_PASSWORD=correct-horse-battery-staple", "[PASSWORD_REDACTED]"},
+		{"DB_PASSWORD=Tr0ub4dor&3!xK#9pLq$2", "[PASSWORD_REDACTED]"},
 		{`apiKey: "` + strings.Repeat("Zy9X", 10) + `"`, "[ENV_SECRET_ASSIGNMENT_REDACTED]"},
 		{`"client_secret": "` + strings.Repeat("Lm4N", 10) + `"`, "[ENV_SECRET_ASSIGNMENT_REDACTED]"},
 		{"AccountKey=" + strings.Repeat("Pq7R", 21) + "==", "[ENV_SECRET_ASSIGNMENT_REDACTED]"},
@@ -651,4 +656,397 @@ func TestConcurrentDetectorAndRedactorSafety(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestPasswordDetectorPositivesAndNegatives(t *testing.T) {
+	positives := []struct {
+		input string
+		want  string
+	}{
+		{
+			"POSTGRES_PASSWORD=correct-horse-battery-staple",
+			"POSTGRES_PASSWORD=[PASSWORD_REDACTED]",
+		},
+		{
+			"DB_PASSWORD=Tr0ub4dor&3!xK#9pLq$2",
+			"DB_PASSWORD=[PASSWORD_REDACTED]",
+		},
+		{
+			`{"dbPassword": "CorrectHorseBattery99!", "userPassphrase": "Winter2026!Passphrase"}`,
+			`{"dbPassword": "[PASSWORD_REDACTED]", "userPassphrase": "[PASSWORD_REDACTED]"}`,
+		},
+		{
+			"auth-password: SuperSecretYaml99!\nspring.datasource.password = SuperSecretProp99!",
+			"auth-password: [PASSWORD_REDACTED]\nspring.datasource.password = [PASSWORD_REDACTED]",
+		},
+		{
+			`adminPassword := "GoShortVarPass99!"`,
+			`adminPassword := "[PASSWORD_REDACTED]"`,
+		},
+		{
+			`password = "password9876!"`,
+			`password = "[PASSWORD_REDACTED]"`,
+		},
+		{
+			`db_pwd=ProdDbSecret99! DB_PWD=ProdDbSecret88! dbPwd="ProdDbSecret77!" pwd="ExactLowerPwd99!" Pwd="TitleCasePwd99!"`,
+			`db_pwd=[PASSWORD_REDACTED] DB_PWD=[PASSWORD_REDACTED] dbPwd="[PASSWORD_REDACTED]" pwd="[PASSWORD_REDACTED]" Pwd="[PASSWORD_REDACTED]"`,
+		},
+		{
+			"cli --password=Winter2026!Pass --passwd \"QuotedCliPass99!\" --passphrase 'SingleCliPass88!' --pwd=PipePass99!|cat",
+			"cli --password=[PASSWORD_REDACTED] --passwd \"[PASSWORD_REDACTED]\" --passphrase '[PASSWORD_REDACTED]' --pwd=[PASSWORD_REDACTED]|cat",
+		},
+		{
+			`mysql -u admin -pMySqlRoot99! && mysqldump -h db -p"DumpSecret88!" app && mariadb -u root -pMariaSecret77!`,
+			`mysql -u admin -p[PASSWORD_REDACTED] && mysqldump -h db -p"[PASSWORD_REDACTED]" app && mariadb -u root -p[PASSWORD_REDACTED]`,
+		},
+		{
+			"https://api.internal/login?password=UrlQueryPass88!&next=/app",
+			"https://api.internal/login?password=[PASSWORD_REDACTED]&next=/app",
+		},
+		{
+			"https://api.internal/auth?user=alice&passwd=SecondPass88!&pwd=ThirdPass99!#done",
+			"https://api.internal/auth?user=alice&passwd=[PASSWORD_REDACTED]&pwd=[PASSWORD_REDACTED]#done",
+		},
+		{
+			`password="abcdefgh SECRET_TAIL"`,
+			`password="[PASSWORD_REDACTED]"`,
+		},
+		{
+			`passphrase: "correct horse battery staple"`,
+			`passphrase: "[PASSWORD_REDACTED]"`,
+		},
+		{
+			`cli --password "correct12 horse battery staple" --ok`,
+			`cli --password "[PASSWORD_REDACTED]" --ok`,
+		},
+		{
+			"DB_PASSWORD=prod.db.secret.2024",
+			"DB_PASSWORD=[PASSWORD_REDACTED]",
+		},
+		{
+			"DB_PASSWORD=new-Prod-Secret-2024",
+			"DB_PASSWORD=[PASSWORD_REDACTED]",
+		},
+		{
+			`password="null-safe-pass-2026"`,
+			`password="[PASSWORD_REDACTED]"`,
+		},
+		{
+			"DB_PASSWORD=Tr0ub4dor(1)[2]Prod",
+			"DB_PASSWORD=[PASSWORD_REDACTED]",
+		},
+	}
+
+	for _, tc := range positives {
+		if got := guards.Redact(tc.input); got != tc.want {
+			t.Fatalf("Redact(%q):\ngot:  %q\nwant: %q", tc.input, got, tc.want)
+		}
+		for _, mode := range []string{"1-rune", "3-rune", "random"} {
+			got := runStreamChunks(splitRuneChunks(tc.input, mode), guards.StreamOptions{})
+			if got != tc.want {
+				t.Fatalf("StreamRedactor(%s) on %q:\ngot:  %q\nwant: %q", mode, tc.input, got, tc.want)
+			}
+		}
+	}
+
+	oversizedPass := "POSTGRES_PASSWORD=" + strings.Repeat("P9x!", 25) + " next=ok"
+	smallOpts := guards.StreamOptions{
+		HoldbackChars: 32,
+		MaxTokenChars: 64,
+	}
+	if got := runStreamChunks(splitRuneChunks(oversizedPass, "4-rune"), smallOpts); got != "POSTGRES_PASSWORD=[PASSWORD_REDACTED] next=ok" {
+		t.Fatalf("oversized PASSWORD drain mismatch: %q", got)
+	}
+	oversizedScreaming := []string{
+		"DB_PASSWORD=Tr0ub4dor(1)[2]" + strings.Repeat("Z", 70),
+		" next=ok",
+	}
+	if got := runStreamChunks(oversizedScreaming, smallOpts); got != "DB_PASSWORD=[PASSWORD_REDACTED] next=ok" {
+		t.Fatalf("oversized screaming PASSWORD drain mismatch: %q", got)
+	}
+	oversizedQuoted := `json "dbPassword": "` + strings.Repeat("P ", 45) + `" ok`
+	if got := runStreamChunks(splitRuneChunks(oversizedQuoted, "4-rune"), smallOpts); got != `json "dbPassword": "[PASSWORD_REDACTED]" ok` {
+		t.Fatalf("oversized quoted PASSWORD drain mismatch: %q", got)
+	}
+	oversizedURL := []string{
+		"https://api.internal/login?password=" + strings.Repeat("A", 80),
+		strings.Repeat("B", 20) + "&next=ok",
+	}
+	if got := runStreamChunks(oversizedURL, smallOpts); got != "https://api.internal/login?password=[PASSWORD_REDACTED]&next=ok" {
+		t.Fatalf("oversized URL PASSWORD drain mismatch: %q", got)
+	}
+
+	legacyCatPol, err := guards.ParsePolicy("---\nguards_spec: \"1.0\"\npii_redaction:\n  categories: [\"ENV_SECRET_ASSIGNMENT\"]\n---\n")
+	if err != nil {
+		t.Fatalf("parse legacy categories policy: %v", err)
+	}
+	legacyOpts := guards.StreamOptionsFromPolicy(legacyCatPol)
+	if got := guards.RedactWithOptions("DB_PASSWORD=prod.db.secret.2024", legacyOpts); got != "DB_PASSWORD=[PASSWORD_REDACTED]" {
+		t.Fatalf("legacy ENV_SECRET_ASSIGNMENT category compatibility mismatch: %q", got)
+	}
+	if got := runStreamChunks(splitRuneChunks("DB_PASSWORD=prod.db.secret.2024", "3-rune"), legacyOpts); got != "DB_PASSWORD=[PASSWORD_REDACTED]" {
+		t.Fatalf("legacy ENV_SECRET_ASSIGNMENT stream mismatch: %q", got)
+	}
+
+	negatives := []string{
+		"PWD=/srv/app/current\nOLDPWD=/srv/app/previous",
+		"db_pwd=/var/lib/postgresql/data\npwd=./scripts/run.sh\ndbPwd=~/secrets/db\npwd=C:\\Users\\admin\\app",
+		"mkdir -p dist/assets/icons\ndocker run -p 8080:8080 mysql\nmysql -u root -P 33061234",
+		`password := os.Getenv("DB_PASS")`,
+		"password = process.env.DB_PASSWORD",
+		`password = std::env::var("DB_PASSWORD")`,
+		"if password == confirmPassword { return }",
+		"if password === confirmPassword { return }",
+		`if password != "SuperSecret99!" { return }`,
+		`password = "YOUR_PASSWORD"`,
+		`password = "replace-me"`,
+		`autocomplete="current-password" and "new-password"`,
+		"type Login struct { password: string }",
+		`db_pwd = "<password>"`,
+		`password = "{password}"`,
+		`password = "[PASSWORD_REDACTED]"`,
+		`password = "$DB_PASSWORD"`,
+		`password = "${DB_PASSWORD}"`,
+		`password = "{{ secrets.DB_PASSWORD }}"`,
+		`password = "${{ secrets.DB_PASSWORD }}"`,
+		`password = "%DB_PASSWORD%"`,
+		`password = "op://prod/postgres/password"`,
+		`password = "vault:secret/data/db#password"`,
+		`password = "arn:aws:secretsmanager:us-east-1:123456789012:secret:db"`,
+		`password = "/run/secrets/postgres_password"`,
+		`password = "********"`,
+		`password = "xxxxxxxx"`,
+		`password = "••••••••"`,
+		`password = "--------"`,
+		"password = confirmPassword",
+		`password = "short7!"`,
+		"https://api.internal/sso?password=" + strings.Repeat("A1b2", 35) + "&next=/app",
+	}
+
+	for _, neg := range negatives {
+		if got := guards.Redact(neg); got != neg {
+			t.Fatalf("expected negative PASSWORD input untouched:\nin:  %q\ngot: %q", neg, got)
+		}
+	}
+}
+
+func TestInsertOrUpdateEarlyFenceAndInitCLI(t *testing.T) {
+	// 1. Bare init in directory without AGENTS.md writes GUARDS.md and leaves AGENTS.md absent.
+	bareDir := t.TempDir()
+	var outBuf, errBuf bytes.Buffer
+	if rc := core.RunInitCLI([]string{"--dir", bareDir}, &outBuf, &errBuf); rc != 0 {
+		t.Fatalf("bare init failed (rc=%d): %s", rc, errBuf.String())
+	}
+	guardsBytes, err := os.ReadFile(filepath.Join(bareDir, "GUARDS.md"))
+	if err != nil {
+		t.Fatalf("expected GUARDS.md written: %v", err)
+	}
+	if _, err := guards.ParsePolicy(string(guardsBytes)); err != nil {
+		t.Fatalf("written GUARDS.md failed ParsePolicy: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(bareDir, "AGENTS.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected AGENTS.md absent on bare init, got err=%v", err)
+	}
+
+	// 2. Existing AGENTS.md (even mentioning GUARDS.md in prose) is updated early in place after H1 + intro paragraph.
+	existingDir := t.TempDir()
+	initialAgents := "# Repository Guide\n\nThis service uses GUARDS.md conventions.\nKeep builds reproducible.\n\n## Development\n\nPush branches to run CI.\n"
+	agentsFile := filepath.Join(existingDir, "AGENTS.md")
+	if err := os.WriteFile(agentsFile, []byte(initialAgents), 0o644); err != nil {
+		t.Fatalf("write initial AGENTS.md: %v", err)
+	}
+	outBuf.Reset()
+	errBuf.Reset()
+	if rc := core.RunInitCLI([]string{existingDir}, &outBuf, &errBuf); rc != 0 {
+		t.Fatalf("init with existing AGENTS.md failed (rc=%d): %s", rc, errBuf.String())
+	}
+	updatedBytes, err := os.ReadFile(agentsFile)
+	if err != nil {
+		t.Fatalf("read updated AGENTS.md: %v", err)
+	}
+	wantEarly := "# Repository Guide\n\nThis service uses GUARDS.md conventions.\nKeep builds reproducible.\n\n" +
+		core.AgentsMDLinkBlock +
+		"\n## Development\n\nPush branches to run CI.\n"
+	if string(updatedBytes) != wantEarly {
+		t.Fatalf("early AGENTS.md placement mismatch:\ngot:\n%s\nwant:\n%s", string(updatedBytes), wantEarly)
+	}
+	// Re-running init must be idempotent.
+	outBuf.Reset()
+	errBuf.Reset()
+	if rc := core.RunInitCLI([]string{existingDir}, &outBuf, &errBuf); rc != 0 {
+		t.Fatalf("second init failed (rc=%d): %s", rc, errBuf.String())
+	}
+	secondBytes, err := os.ReadFile(agentsFile)
+	if err != nil {
+		t.Fatalf("read second AGENTS.md: %v", err)
+	}
+	if string(secondBytes) != wantEarly {
+		t.Fatalf("idempotent init changed AGENTS.md:\ngot:\n%s", string(secondBytes))
+	}
+
+	// 3. BOM + CRLF + frontmatter + immediate bullet list + fenced code block containing marker text.
+	bomCRLFInput := "\uFEFF---\r\ntitle: Agent Rules\r\n---\r\n\r\n# Agent Rules\r\n\r\n- Run CI.\r\n\r\n```markdown\r\n<!-- guards-md:start -->\r\nexample\r\n<!-- guards-md:end -->\r\n```\r\n"
+	gotBOM, err := core.InsertOrUpdateEarlyFence(bomCRLFInput)
+	if err != nil {
+		t.Fatalf("InsertOrUpdateEarlyFence BOM+CRLF error: %v", err)
+	}
+	if !strings.HasPrefix(gotBOM, "\uFEFF---\r\ntitle: Agent Rules\r\n---\r\n\r\n# Agent Rules\r\n\r\n<!-- guards-md:start -->\r\n") {
+		t.Fatalf("unexpected BOM+CRLF prefix:\n%q", gotBOM)
+	}
+	if strings.Contains(strings.ReplaceAll(gotBOM, "\r\n", ""), "\n") {
+		t.Fatalf("expected uniform CRLF line endings in %q", gotBOM)
+	}
+
+	// 4. Legacy bottom block after ## heading migrates cleanly to early position.
+	legacyDoc := "# Monorepo\n\n## Testing\n\nUse CI.\n\n<!-- guards-md:start -->\n## Guardrails\n\n- Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md) and enforced externally.\n<!-- guards-md:end -->\n"
+	migrated, err := core.InsertOrUpdateEarlyFence(legacyDoc)
+	if err != nil {
+		t.Fatalf("legacy migration error: %v", err)
+	}
+	wantMigrated := "# Monorepo\n\n" + core.AgentsMDLinkBlock + "\n## Testing\n\nUse CI.\n"
+	if migrated != wantMigrated {
+		t.Fatalf("legacy migration mismatch:\ngot:\n%s\nwant:\n%s", migrated, wantMigrated)
+	}
+
+	// 5. --link-agents-md creates AGENTS.md when absent; --no-link-agents-md leaves existing AGENTS.md untouched.
+	createAgentsDir := t.TempDir()
+	outBuf.Reset()
+	errBuf.Reset()
+	if rc := core.RunInitCLI([]string{"--dir", createAgentsDir, "--link-agents-md"}, &outBuf, &errBuf); rc != 0 {
+		t.Fatalf("init --link-agents-md failed (rc=%d): %s", rc, errBuf.String())
+	}
+	createdAgents, err := os.ReadFile(filepath.Join(createAgentsDir, "AGENTS.md"))
+	if err != nil {
+		t.Fatalf("read created AGENTS.md: %v", err)
+	}
+	wantCreated := "# AGENTS.md\n\n" + core.AgentsMDLinkBlock
+	if string(createdAgents) != wantCreated {
+		t.Fatalf("created AGENTS.md mismatch:\n%q", string(createdAgents))
+	}
+
+	noLinkDir := t.TempDir()
+	origNoLink := "# Keep Me Untouched\n"
+	if err := os.WriteFile(filepath.Join(noLinkDir, "AGENTS.md"), []byte(origNoLink), 0o644); err != nil {
+		t.Fatalf("write no-link AGENTS.md: %v", err)
+	}
+	outBuf.Reset()
+	errBuf.Reset()
+	if rc := core.RunInitCLI([]string{"--dir", noLinkDir, "--no-link-agents-md"}, &outBuf, &errBuf); rc != 0 {
+		t.Fatalf("init --no-link-agents-md failed (rc=%d): %s", rc, errBuf.String())
+	}
+	afterNoLink, err := os.ReadFile(filepath.Join(noLinkDir, "AGENTS.md"))
+	if err != nil {
+		t.Fatalf("read no-link AGENTS.md: %v", err)
+	}
+	if string(afterNoLink) != origNoLink {
+		t.Fatalf("expected --no-link-agents-md not to edit AGENTS.md, got %q", string(afterNoLink))
+	}
+
+	// 6. Conflicting flags, duplicate target dirs, unknown flags, and malformed fences fail closed with exit code 1.
+	errBuf.Reset()
+	if rc := core.RunInitCLI([]string{"--dir", t.TempDir(), "--link-agents-md", "--no-link-agents-md"}, &outBuf, &errBuf); rc != 1 {
+		t.Fatalf("expected rc=1 on conflicting flags, got %d", rc)
+	}
+	errBuf.Reset()
+	if rc := core.RunInitCLI([]string{"--dir", t.TempDir(), t.TempDir()}, &outBuf, &errBuf); rc != 1 {
+		t.Fatalf("expected rc=1 on duplicate --dir and positional dir, got %d", rc)
+	}
+	errBuf.Reset()
+	if rc := core.RunInitCLI([]string{"--dir", t.TempDir(), "--dir", t.TempDir()}, &outBuf, &errBuf); rc != 1 {
+		t.Fatalf("expected rc=1 on duplicate --dir flags, got %d", rc)
+	}
+	errBuf.Reset()
+	if rc := core.RunInitCLI([]string{"--dir", t.TempDir(), "--unknown-flag"}, &outBuf, &errBuf); rc != 1 {
+		t.Fatalf("expected rc=1 on unknown flag, got %d", rc)
+	}
+
+	for _, badDoc := range []string{
+		"# Bad\n<!-- guards-md:start -->\nunclosed\n",
+		"# Bad\n<!-- guards-md:end -->\n<!-- guards-md:start -->\n",
+		"# Bad\n<!-- guards-md:start -->\na\n<!-- guards-md:end -->\n<!-- guards-md:start -->\nb\n<!-- guards-md:end -->\n",
+	} {
+		badDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(badDir, "AGENTS.md"), []byte(badDoc), 0o644); err != nil {
+			t.Fatalf("write malformed AGENTS.md: %v", err)
+		}
+		outBuf.Reset()
+		errBuf.Reset()
+		if rc := core.RunInitCLI([]string{"--dir", badDir}, &outBuf, &errBuf); rc != 1 {
+			t.Fatalf("expected rc=1 on malformed AGENTS.md %q, got %d", badDoc, rc)
+		}
+		if !strings.Contains(errBuf.String(), "Refusing to edit AGENTS.md: malformed or duplicate guards-md fence markers") {
+			t.Fatalf("unexpected malformed fence stderr: %q", errBuf.String())
+		}
+	}
+
+	// 7. Symlink escaping outside targetDir (and broken symlink) rejected; in-repo symlink written through.
+	outerDir := t.TempDir()
+	outsideFile := filepath.Join(outerDir, "outside-agents.md")
+	if err := os.WriteFile(outsideFile, []byte("# Outside\n"), 0o644); err != nil {
+		t.Fatalf("write outside file: %v", err)
+	}
+	repoDir := filepath.Join(outerDir, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatalf("mkdir repoDir: %v", err)
+	}
+	escapeLink := filepath.Join(repoDir, "AGENTS.md")
+	if symErr := os.Symlink(outsideFile, escapeLink); symErr != nil {
+		if runtime.GOOS == "windows" {
+			t.Logf("skipping symlink checks on windows without symlink privilege: %v", symErr)
+			return
+		}
+		t.Fatalf("create escaping symlink: %v", symErr)
+	}
+	outBuf.Reset()
+	errBuf.Reset()
+	if rc := core.RunInitCLI([]string{"--dir", repoDir}, &outBuf, &errBuf); rc != 1 {
+		t.Fatalf("expected rc=1 on escaping AGENTS.md symlink, got %d", rc)
+	}
+	outsideAfter, err := os.ReadFile(outsideFile)
+	if err != nil {
+		t.Fatalf("read outside file: %v", err)
+	}
+	if string(outsideAfter) != "# Outside\n" {
+		t.Fatalf("escaping symlink target was modified: %q", string(outsideAfter))
+	}
+
+	// Broken symlink inside repo must also fail closed.
+	brokenDir := t.TempDir()
+	if err := os.Symlink(filepath.Join(brokenDir, "MISSING.md"), filepath.Join(brokenDir, "AGENTS.md")); err != nil {
+		t.Fatalf("create broken symlink: %v", err)
+	}
+	errBuf.Reset()
+	if rc := core.RunInitCLI([]string{"--dir", brokenDir}, &outBuf, &errBuf); rc != 1 {
+		t.Fatalf("expected rc=1 on broken AGENTS.md symlink, got %d", rc)
+	}
+
+	// Valid in-repo symlink (AGENTS.md -> CLAUDE.md) updates CLAUDE.md without unlinking AGENTS.md.
+	inRepoDir := t.TempDir()
+	claudePath := filepath.Join(inRepoDir, "CLAUDE.md")
+	if err := os.WriteFile(claudePath, []byte("# Claude Instructions\n\n## Rules\n\nStay safe.\n"), 0o644); err != nil {
+		t.Fatalf("write CLAUDE.md: %v", err)
+	}
+	inRepoLink := filepath.Join(inRepoDir, "AGENTS.md")
+	if err := os.Symlink("CLAUDE.md", inRepoLink); err != nil {
+		t.Fatalf("create in-repo symlink: %v", err)
+	}
+	outBuf.Reset()
+	errBuf.Reset()
+	if rc := core.RunInitCLI([]string{"--dir", inRepoDir}, &outBuf, &errBuf); rc != 0 {
+		t.Fatalf("expected rc=0 on in-repo symlink, got %d: %s", rc, errBuf.String())
+	}
+	linkInfo, err := os.Lstat(inRepoLink)
+	if err != nil {
+		t.Fatalf("lstat AGENTS.md symlink: %v", err)
+	}
+	if linkInfo.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("expected AGENTS.md to remain a symlink, mode=%v", linkInfo.Mode())
+	}
+	claudeUpdated, err := os.ReadFile(claudePath)
+	if err != nil {
+		t.Fatalf("read updated CLAUDE.md: %v", err)
+	}
+	if !strings.Contains(string(claudeUpdated), "<!-- guards-md:start -->") {
+		t.Fatalf("expected CLAUDE.md updated through symlink, got:\n%s", string(claudeUpdated))
+	}
 }

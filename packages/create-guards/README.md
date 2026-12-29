@@ -8,8 +8,11 @@ Zero-dependency project initializer for `GUARDS.md` 1.0 deterministic policy fil
 ## Usage
 
 ```bash
-# Write GUARDS.md with read-only repo discovery notes
+# Write GUARDS.md and link any existing AGENTS.md early in place
 npm create guards
+
+# Write GUARDS.md without editing an existing AGENTS.md
+npm create guards -- --no-link-agents-md
 
 # Also available across pnpm, yarn, and bun
 pnpm create guards

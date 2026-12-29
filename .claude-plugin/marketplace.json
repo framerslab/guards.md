@@ -7,14 +7,14 @@
   },
   "metadata": {
     "description": "Deterministic GUARDS.md 1.0 policy validator, hook and ignore-file installer for 12 coding agents, MCP firewall proxy, and streaming secret/PII redactor.",
-    "version": "1.1.0",
+    "version": "1.3.0",
     "homepage": "https://www.guards.md/"
   },
   "plugins": [
     {
       "name": "guards-md",
       "description": "Set up, validate, sync, and enforce deterministic GUARDS.md 1.0 repository guardrails and MCP server firewalls.",
-      "version": "1.1.0",
+      "version": "1.3.0",
       "author": {
         "name": "Framers Lab, Inc.",
         "email": "team@manic.agency"

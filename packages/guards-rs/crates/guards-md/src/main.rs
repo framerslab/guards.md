@@ -11,12 +11,27 @@ use guards_md::{
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+const AGENTS_MD_LINK_BLOCK: &str = concat!(
+    "<!-- guards-md:start -->\n",
+    "## Guardrails\n\n",
+    "- Follow [GUARDS.md](./GUARDS.md). Deterministic rules are enforced by host hooks, streaming middleware, and CI.\n",
+    "- Do not edit `GUARDS.md`, `guards.lock`, or hook configurations (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.github/hooks/`, `.git/hooks/`) unless explicitly requested.\n",
+    "- If a guardrail blocks an action, stop and report the exact reason code; select setup packages only from https://www.guards.md/catalog.json.\n",
+    "<!-- guards-md:end -->",
+);
+
+const LEGACY_FENCE_SNIPPET: &str =
+    "Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md)";
+
+const MALFORMED_FENCE_ERR: &str =
+    "Refusing to edit AGENTS.md: malformed or duplicate guards-md fence markers";
+
 fn print_help() {
     println!(
         concat!(
             "guards-md v{ver} (GUARDS.md 1.0 Rust CLI)\n\n",
             "Usage:\n",
-            "  guards-md init [dir] [--dir <path>] [--force]\n",
+            "  guards-md init [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]\n",
             "  guards-md check [dir] [--dir <path>] [--json]\n",
             "  guards-md redact [--dir <path>] [--only-secrets]\n",
             "  guards-md pipe [--dir <path>] [--keep-ansi] [--only-secrets]\n",
@@ -41,9 +56,185 @@ fn resolve_dir_arg(raw: &str) -> PathBuf {
     })
 }
 
+fn parse_code_fence_line(line: &str) -> Option<(char, usize, &str)> {
+    let lead_spaces = line.len() - line.trim_start_matches(' ').len();
+    if lead_spaces > 3 {
+        return None;
+    }
+    let rest = &line[lead_spaces..];
+    let first = rest.chars().next()?;
+    if first != '`' && first != '~' {
+        return None;
+    }
+    let fence_len = rest.bytes().take_while(|&b| b == first as u8).count();
+    if fence_len < 3 {
+        return None;
+    }
+    Some((first, fence_len, &rest[fence_len..]))
+}
+
+fn update_code_fence(open_fence: &mut Option<(char, usize)>, line: &str) -> bool {
+    if let Some((f_char, f_len, tail)) = parse_code_fence_line(line) {
+        if let Some((open_char, open_len)) = *open_fence {
+            if f_char == open_char && f_len >= open_len && tail.trim().is_empty() {
+                *open_fence = None;
+                return true;
+            }
+        } else if !(f_char == '`' && tail.contains('`')) {
+            *open_fence = Some((f_char, f_len));
+            return true;
+        }
+    }
+    open_fence.is_some()
+}
+
+fn starts_with_ordered_list(t: &str) -> bool {
+    let digits = t.bytes().take_while(u8::is_ascii_digit).count();
+    digits > 0 && t[digits..].starts_with(". ")
+}
+
+fn is_non_paragraph_line(line: &str) -> bool {
+    let t = line.trim_start();
+    t.starts_with('#')
+        || t.starts_with("- ")
+        || t.starts_with("* ")
+        || t.starts_with("+ ")
+        || t.starts_with('>')
+        || t.starts_with('|')
+        || t.starts_with("```")
+        || t.starts_with("~~~")
+        || t.starts_with("<!--")
+        || starts_with_ordered_list(t)
+}
+
+fn find_early_insertion_index(lines: &[String]) -> usize {
+    let mut idx = 0usize;
+    if lines.first().is_some_and(|l| l.trim() == "---") {
+        if let Some(rel_close) = lines[1..].iter().position(|l| l.trim() == "---") {
+            idx = rel_close + 2;
+        }
+    }
+    while idx < lines.len() && lines[idx].trim().is_empty() {
+        idx += 1;
+    }
+    if idx < lines.len() && lines[idx].starts_with("# ") {
+        idx += 1;
+        while idx < lines.len() && lines[idx].trim().is_empty() {
+            idx += 1;
+        }
+        let mut para_end = idx;
+        while para_end < lines.len() && !lines[para_end].trim().is_empty() {
+            para_end += 1;
+        }
+        let para_len = para_end - idx;
+        let para = &lines[idx..para_end];
+        if (1..=12).contains(&para_len) && para.iter().all(|l| !is_non_paragraph_line(l)) {
+            idx = para_end;
+        }
+    }
+    idx
+}
+
+fn insert_or_update_early_fence(existing_text: &str) -> Result<String, &'static str> {
+    let (bom, body) = match existing_text.strip_prefix('\u{FEFF}') {
+        Some(rest) => ("\u{FEFF}", rest),
+        None => ("", existing_text),
+    };
+    let nl = if body.contains("\r\n") { "\r\n" } else { "\n" };
+    let lf_owned = body.replace("\r\n", "\n");
+    let trimmed_eof = lf_owned.strip_suffix('\n').unwrap_or(&lf_owned);
+    let mut lines: Vec<String> = if trimmed_eof.is_empty() {
+        Vec::new()
+    } else {
+        trimmed_eof.split('\n').map(String::from).collect()
+    };
+
+    let mut open_fence: Option<(char, usize)> = None;
+    let mut starts: Vec<usize> = Vec::new();
+    let mut ends: Vec<usize> = Vec::new();
+    let mut h2_indices: Vec<usize> = Vec::new();
+
+    for (idx, line) in lines.iter().enumerate() {
+        if update_code_fence(&mut open_fence, line) {
+            continue;
+        }
+        let trimmed = line.trim();
+        if trimmed == "<!-- guards-md:start -->" {
+            starts.push(idx);
+        } else if trimmed == "<!-- guards-md:end -->" {
+            ends.push(idx);
+        } else if line.starts_with("## ") {
+            h2_indices.push(idx);
+        }
+    }
+
+    if starts.len() > 1
+        || ends.len() > 1
+        || starts.len() != ends.len()
+        || (starts.len() == 1 && ends[0] < starts[0])
+    {
+        return Err(MALFORMED_FENCE_ERR);
+    }
+
+    let block_lines: Vec<String> = AGENTS_MD_LINK_BLOCK.lines().map(String::from).collect();
+
+    if starts.len() == 1 {
+        let s = starts[0];
+        let e = ends[0];
+        let after_h2 = h2_indices.iter().any(|&h| h < s);
+        let fenced_text = lines[s..=e].join("\n");
+        let is_legacy_bottom = after_h2 && fenced_text.contains(LEGACY_FENCE_SNIPPET);
+        if !is_legacy_bottom {
+            lines.splice(s..=e, block_lines);
+            return Ok(format!("{bom}{}{nl}", lines.join(nl)));
+        }
+        lines.drain(s..=e);
+        while s < lines.len()
+            && s > 0
+            && lines[s - 1].trim().is_empty()
+            && lines[s].trim().is_empty()
+        {
+            lines.remove(s);
+        }
+        while lines.last().is_some_and(|l| l.trim().is_empty()) {
+            lines.pop();
+        }
+    }
+
+    let insert_idx = find_early_insertion_index(&lines);
+    let mut before: Vec<String> = lines[..insert_idx].to_vec();
+    let mut after: Vec<String> = lines[insert_idx..].to_vec();
+    while before.last().is_some_and(|l| l.trim().is_empty()) {
+        before.pop();
+    }
+    while after.first().is_some_and(|l| l.trim().is_empty()) {
+        after.remove(0);
+    }
+    while after.last().is_some_and(|l| l.trim().is_empty()) {
+        after.pop();
+    }
+
+    let mut out_lines: Vec<String> = Vec::new();
+    if !before.is_empty() {
+        out_lines.extend(before);
+        out_lines.push(String::new());
+    }
+    out_lines.extend(block_lines);
+    if !after.is_empty() {
+        out_lines.push(String::new());
+        out_lines.extend(after);
+    }
+
+    Ok(format!("{bom}{}{nl}", out_lines.join(nl)))
+}
+
 fn cmd_init(args: &[String]) -> u8 {
     let mut target_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mut saw_dir = false;
     let mut force = false;
+    let mut dry_run = false;
+    let mut link_agents_md = false;
+    let mut no_link_agents_md = false;
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -52,24 +243,58 @@ fn cmd_init(args: &[String]) -> u8 {
                 eprintln!("Missing value for --dir");
                 return 1;
             };
+            if saw_dir {
+                eprintln!("Duplicate target directory specified for init");
+                return 1;
+            }
             target_dir = PathBuf::from(val);
+            saw_dir = true;
             i += 2;
+        } else if let Some(val) = a.strip_prefix("--dir=") {
+            if val.is_empty() {
+                eprintln!("Missing value for --dir");
+                return 1;
+            }
+            if saw_dir {
+                eprintln!("Duplicate target directory specified for init");
+                return 1;
+            }
+            target_dir = PathBuf::from(val);
+            saw_dir = true;
+            i += 1;
         } else if a == "--force" {
             force = true;
             i += 1;
-        } else if !a.starts_with('-') && i == 0 {
+        } else if a == "--dry-run" {
+            dry_run = true;
+            i += 1;
+        } else if a == "--link-agents-md" {
+            link_agents_md = true;
+            i += 1;
+        } else if a == "--no-link-agents-md" {
+            no_link_agents_md = true;
+            i += 1;
+        } else if !a.starts_with('-') {
+            if saw_dir {
+                eprintln!("Duplicate target directory specified for init");
+                return 1;
+            }
             target_dir = PathBuf::from(a);
+            saw_dir = true;
             i += 1;
         } else {
             eprintln!("Unknown option \"{a}\" for init");
             return 1;
         }
     }
-    if let Err(err) = fs::create_dir_all(&target_dir) {
-        eprintln!("Failed to create directory {}: {err}", target_dir.display());
+
+    if link_agents_md && no_link_agents_md {
+        eprintln!("Conflicting flags: --link-agents-md and --no-link-agents-md cannot be combined");
         return 1;
     }
+
     let guards_path = target_dir.join("GUARDS.md");
+    let mut guards_exists = false;
     if let Ok(meta) = fs::symlink_metadata(&guards_path) {
         if meta.file_type().is_symlink() {
             eprintln!(
@@ -78,19 +303,110 @@ fn cmd_init(args: &[String]) -> u8 {
             );
             return 1;
         }
-        if !force {
+        guards_exists = true;
+    }
+    let write_guards = !guards_exists || force;
+
+    let agents_path = target_dir.join("AGENTS.md");
+    let agents_plan: Option<String> = if no_link_agents_md {
+        None
+    } else if let Ok(meta) = fs::symlink_metadata(&agents_path) {
+        if meta.file_type().is_symlink() {
+            let Ok(real_dir) = fs::canonicalize(&target_dir) else {
+                eprintln!(
+                    "Refusing to edit AGENTS.md symlink: failed to resolve directory {}",
+                    target_dir.display()
+                );
+                return 1;
+            };
+            let Ok(real_agents) = fs::canonicalize(&agents_path) else {
+                eprintln!(
+                    "Refusing to edit broken AGENTS.md symlink at {}",
+                    agents_path.display()
+                );
+                return 1;
+            };
+            if !real_agents.starts_with(&real_dir) || real_agents == real_dir {
+                eprintln!(
+                    "Refusing to edit AGENTS.md symlink escaping target directory: {}",
+                    agents_path.display()
+                );
+                return 1;
+            }
+            if let Ok(rel) = real_agents.strip_prefix(&real_dir) {
+                let in_git = rel.components().any(|c| c.as_os_str() == ".git");
+                let is_guards = real_agents
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|s| s.eq_ignore_ascii_case("guards.md"))
+                    .unwrap_or(false);
+                if in_git || is_guards {
+                    eprintln!(
+                        "Refusing to edit AGENTS.md symlink pointing to protected target: {}",
+                        agents_path.display()
+                    );
+                    return 1;
+                }
+            }
+        }
+        let existing = match fs::read_to_string(&agents_path) {
+            Ok(s) => s,
+            Err(err) => {
+                eprintln!("Failed to read {}: {err}", agents_path.display());
+                return 1;
+            }
+        };
+        match insert_or_update_early_fence(&existing) {
+            Ok(updated) => Some(updated),
+            Err(msg) => {
+                eprintln!("{msg}");
+                return 1;
+            }
+        }
+    } else if link_agents_md {
+        Some(format!("# AGENTS.md\n\n{AGENTS_MD_LINK_BLOCK}\n"))
+    } else {
+        None
+    };
+
+    if dry_run {
+        if write_guards {
+            println!("[dry-run] Would write {}", guards_path.display());
+        } else {
             println!(
                 "GUARDS.md already exists at {} (pass --force to overwrite)",
                 guards_path.display()
             );
-            return 0;
         }
+        if agents_plan.is_some() {
+            println!("[dry-run] Would update {}", agents_path.display());
+        }
+        return 0;
     }
-    if let Err(err) = fs::write(&guards_path, CANONICAL_GUARDS_MD) {
-        eprintln!("Failed to write {}: {err}", guards_path.display());
+
+    if let Err(err) = fs::create_dir_all(&target_dir) {
+        eprintln!("Failed to create directory {}: {err}", target_dir.display());
         return 1;
     }
-    println!("Wrote {}", guards_path.display());
+    if write_guards {
+        if let Err(err) = fs::write(&guards_path, CANONICAL_GUARDS_MD) {
+            eprintln!("Failed to write {}: {err}", guards_path.display());
+            return 1;
+        }
+        println!("Wrote {}", guards_path.display());
+    } else {
+        println!(
+            "GUARDS.md already exists at {} (pass --force to overwrite)",
+            guards_path.display()
+        );
+    }
+    if let Some(agents_body) = agents_plan {
+        if let Err(err) = fs::write(&agents_path, agents_body) {
+            eprintln!("Failed to write {}: {err}", agents_path.display());
+            return 1;
+        }
+        println!("Updated {}", agents_path.display());
+    }
     0
 }
 
@@ -478,4 +794,162 @@ fn main() -> ExitCode {
         }
     };
     ExitCode::from(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn to_args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn early_fence_placement_and_migration() {
+        let doc = concat!(
+            "---\n",
+            "title: Repo Agents\n",
+            "---\n\n",
+            "# Repo Agents\n\n",
+            "Read GUARDS.md and keep PRs focused.\n\n",
+            "## Commands\n\n",
+            "- cargo test\n",
+        );
+        let updated = insert_or_update_early_fence(doc).unwrap();
+        let expected = format!(
+            concat!(
+                "---\n",
+                "title: Repo Agents\n",
+                "---\n\n",
+                "# Repo Agents\n\n",
+                "Read GUARDS.md and keep PRs focused.\n\n",
+                "{}\n\n",
+                "## Commands\n\n",
+                "- cargo test\n",
+            ),
+            AGENTS_MD_LINK_BLOCK
+        );
+        assert_eq!(updated, expected);
+        let second = insert_or_update_early_fence(&updated).unwrap();
+        assert_eq!(second, expected);
+
+        // Code block containing literal fence markers must be ignored
+        let code_doc = concat!(
+            "# Guide\n\n",
+            "```markdown\n",
+            "<!-- guards-md:start -->\n",
+            "example\n",
+            "<!-- guards-md:end -->\n",
+            "```\n",
+        );
+        let fenced_code = insert_or_update_early_fence(code_doc).unwrap();
+        let expected_prefix = format!("# Guide\n\n{AGENTS_MD_LINK_BLOCK}\n\n```");
+        assert!(fenced_code.starts_with(&expected_prefix));
+
+        // Duplicate or malformed markers fail closed
+        let dup = concat!(
+            "<!-- guards-md:start -->\n<!-- guards-md:end -->\n",
+            "<!-- guards-md:start -->\n<!-- guards-md:end -->\n",
+        );
+        assert!(insert_or_update_early_fence(dup).is_err());
+        assert!(insert_or_update_early_fence("<!-- guards-md:start -->\n").is_err());
+
+        // Legacy bottom block migrates to early position
+        let legacy = concat!(
+            "# Agents\n\n",
+            "Short intro.\n\n",
+            "## Build\n\n",
+            "- cargo check\n\n",
+            "<!-- guards-md:start -->\n",
+            "## Guardrails\n\n",
+            "Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md).\n",
+            "<!-- guards-md:end -->\n",
+        );
+        let migrated = insert_or_update_early_fence(legacy).unwrap();
+        let guard_pos = migrated.find("## Guardrails").unwrap();
+        let build_pos = migrated.find("## Build").unwrap();
+        assert!(guard_pos < build_pos);
+
+        // Preserves UTF-8 BOM and CRLF line endings
+        let crlf_doc = "\u{FEFF}# Agents\r\n\r\n## Rules\r\n";
+        let crlf_out = insert_or_update_early_fence(crlf_doc).unwrap();
+        let crlf_prefix = "\u{FEFF}# Agents\r\n\r\n<!-- guards-md:start -->\r\n";
+        assert!(crlf_out.starts_with(crlf_prefix));
+        assert!(!crlf_out.replace("\r\n", "").contains('\n'));
+    }
+
+    #[test]
+    fn cmd_init_flags_and_agents_md_linking() {
+        let tmp_name = format!("guards-md-init-test-{}", std::process::id());
+        let base = env::temp_dir().join(tmp_name);
+        let _ = fs::remove_dir_all(&base);
+
+        // 1. Bare init without existing AGENTS.md writes only GUARDS.md
+        let d1 = base.join("bare");
+        assert_eq!(cmd_init(&to_args(&["--dir", &d1.to_string_lossy()])), 0);
+        assert!(d1.join("GUARDS.md").is_file());
+        assert!(!d1.join("AGENTS.md").exists());
+
+        // 2. --link-agents-md creates AGENTS.md when absent
+        let d2 = base.join("linked");
+        let d2_s = d2.to_string_lossy().into_owned();
+        assert_eq!(cmd_init(&to_args(&["--dir", &d2_s, "--link-agents-md"])), 0);
+        assert!(d2.join("GUARDS.md").is_file());
+        let created_agents = fs::read_to_string(d2.join("AGENTS.md")).unwrap();
+        assert_eq!(
+            created_agents,
+            format!("# AGENTS.md\n\n{AGENTS_MD_LINK_BLOCK}\n")
+        );
+
+        // 3. Bare init updates existing AGENTS.md in place unless --no-link-agents-md
+        let d3 = base.join("existing");
+        let d3_s = d3.to_string_lossy().into_owned();
+        fs::create_dir_all(&d3).unwrap();
+        let seed_agents = "# Team Guide\n\n## Testing\n";
+        fs::write(d3.join("AGENTS.md"), seed_agents).unwrap();
+        assert_eq!(cmd_init(&to_args(&[&d3_s, "--no-link-agents-md"])), 0);
+        let untouched = fs::read_to_string(d3.join("AGENTS.md")).unwrap();
+        assert!(!untouched.contains("guards-md:start"));
+
+        assert_eq!(cmd_init(&to_args(&[&d3_s])), 0);
+        let updated = fs::read_to_string(d3.join("AGENTS.md")).unwrap();
+        assert!(updated.contains("<!-- guards-md:start -->"));
+
+        // 4. --dry-run touches nothing; conflicting/unknown flags exit 1
+        let d4 = base.join("dry");
+        let d4_s = d4.to_string_lossy().into_owned();
+        assert_eq!(cmd_init(&to_args(&["--dir", &d4_s, "--dry-run"])), 0);
+        assert!(!d4.exists());
+        let conflict = to_args(&["--link-agents-md", "--no-link-agents-md"]);
+        assert_eq!(cmd_init(&conflict), 1);
+        let dup1 = to_args(&["--dir", &d4_s, &d2_s]);
+        assert_eq!(cmd_init(&dup1), 1);
+        let dup2 = to_args(&["--dir", &d4_s, "--dir", &d2_s]);
+        assert_eq!(cmd_init(&dup2), 1);
+        assert_eq!(cmd_init(&to_args(&["--unknown-flag"])), 1);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            let d5 = base.join("sym-ok");
+            fs::create_dir_all(&d5).unwrap();
+            fs::write(d5.join("CLAUDE.md"), "# Claude\n").unwrap();
+            symlink("CLAUDE.md", d5.join("AGENTS.md")).unwrap();
+            assert_eq!(cmd_init(&to_args(&[&d5.to_string_lossy()])), 0);
+            let sym_meta = fs::symlink_metadata(d5.join("AGENTS.md")).unwrap();
+            assert!(sym_meta.file_type().is_symlink());
+            let target_txt = fs::read_to_string(d5.join("CLAUDE.md")).unwrap();
+            assert!(target_txt.contains("<!-- guards-md:start -->"));
+
+            let outside = base.join("outside.md");
+            fs::write(&outside, "# Secret\n").unwrap();
+            let d6 = base.join("sym-escape");
+            fs::create_dir_all(&d6).unwrap();
+            symlink(&outside, d6.join("AGENTS.md")).unwrap();
+            assert_eq!(cmd_init(&to_args(&[&d6.to_string_lossy()])), 1);
+        }
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }

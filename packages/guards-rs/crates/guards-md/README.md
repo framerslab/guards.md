@@ -15,8 +15,11 @@ cargo add guards-md
 ## CLI Usage
 
 ```bash
-# Write a canonical GUARDS.md policy in the current directory
+# Write a canonical GUARDS.md policy (and update AGENTS.md if present)
 guards-md init
+
+# Also create AGENTS.md when absent
+guards-md init --link-agents-md
 
 # Validate root and nested GUARDS.md files with monotonic inheritance
 guards-md check . --json
@@ -27,7 +30,7 @@ your-command | guards-md redact
 # Stream-redact ANSI-colored terminal output
 your-command | guards-md pipe
 
-# Run all 42 cross-language GUARDS.md 1.0 conformance checks
+# Run all 46 cross-language GUARDS.md 1.0 conformance checks
 guards-md verify-conformance
 ```
 

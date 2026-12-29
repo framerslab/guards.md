@@ -9,6 +9,7 @@ import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -20,7 +21,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Executable JAR command-line entrypoint ({@code java -jar guards-md-1.2.0.jar <subcommand>}).
+ * Executable JAR command-line entrypoint ({@code java -jar guards-md-1.3.0.jar <subcommand>}).
  *
  * <p>Supported subcommands:
  * <ul>
@@ -28,13 +29,24 @@ import java.util.Set;
  *   <li>{@code check [dir] [--dir <path>] [--json]}</li>
  *   <li>{@code redact [--dir <path>] [--strip-ansi]} (aliases: {@code pipe}, {@code stream-redact})</li>
  *   <li>{@code convert-guardrails <source> [--out <dest>] [--dry-run] [--force]}</li>
- *   <li>{@code init [--dir <path>] [--force]}</li>
+ *   <li>{@code init [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]}</li>
  * </ul>
  */
 public final class Cli {
 
     /** Package version reported by {@code --version}. */
-    public static final String VERSION = "1.2.0";
+    public static final String VERSION = "1.3.0";
+
+    static final String AGENTS_MD_LINK_BLOCK =
+            "<!-- guards-md:start -->\n"
+                    + "## Guardrails\n\n"
+                    + "- Follow [GUARDS.md](./GUARDS.md). Deterministic rules are enforced by host hooks, streaming middleware, and CI.\n"
+                    + "- Do not edit `GUARDS.md`, `guards.lock`, or hook configurations (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.github/hooks/`, `.git/hooks/`) unless explicitly requested.\n"
+                    + "- If a guardrail blocks an action, stop and report the exact reason code; select setup packages only from https://www.guards.md/catalog.json.\n"
+                    + "<!-- guards-md:end -->";
+
+    private static final String LEGACY_FENCE_SNIPPET =
+            "Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md)";
 
     private static final Set<String> SKIP_DIRS =
             Set.of(
@@ -95,7 +107,7 @@ public final class Cli {
                             + ".jar convert-guardrails <source> [--out <dest>] [--dry-run] [--force]\n"
                             + "  java -jar guards-md-"
                             + VERSION
-                            + ".jar init [--dir <path>] [--force]");
+                            + ".jar init [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]");
             return 0;
         }
 
@@ -104,7 +116,7 @@ public final class Cli {
         System.arraycopy(args, 1, rest, 0, rest.length);
 
         return switch (cmd) {
-            case "-v", "--version" -> {
+            case "version", "-v", "--version" -> {
                 out.println(VERSION);
                 yield 0;
             }
@@ -385,18 +397,58 @@ public final class Cli {
 
     private static int cmdInit(String[] args, PrintStream out, PrintStream err) {
         Path targetDir = Path.of("").toAbsolutePath().normalize();
+        boolean sawDir = false;
         boolean force = false;
+        boolean dryRun = false;
+        boolean linkAgentsMd = false;
+        boolean noLinkAgentsMd = false;
         int i = 0;
         while (i < args.length) {
             String a = args[i];
-            if ("--dir".equals(a) && i + 1 < args.length) {
+            if ("--dir".equals(a)) {
+                if (i + 1 >= args.length) {
+                    err.println("Missing value for --dir");
+                    return 1;
+                }
+                if (sawDir) {
+                    err.println("Duplicate target directory specified for init");
+                    return 1;
+                }
                 targetDir = Path.of(args[i + 1]).toAbsolutePath().normalize();
+                sawDir = true;
                 i += 2;
+            } else if (a.startsWith("--dir=")) {
+                String val = a.substring("--dir=".length());
+                if (val.isEmpty()) {
+                    err.println("Missing value for --dir");
+                    return 1;
+                }
+                if (sawDir) {
+                    err.println("Duplicate target directory specified for init");
+                    return 1;
+                }
+                targetDir = Path.of(val).toAbsolutePath().normalize();
+                sawDir = true;
+                i++;
             } else if ("--force".equals(a)) {
                 force = true;
                 i++;
-            } else if (!a.startsWith("-") && i == 0) {
+            } else if ("--dry-run".equals(a)) {
+                dryRun = true;
+                i++;
+            } else if ("--link-agents-md".equals(a)) {
+                linkAgentsMd = true;
+                i++;
+            } else if ("--no-link-agents-md".equals(a)) {
+                noLinkAgentsMd = true;
+                i++;
+            } else if (!a.startsWith("-")) {
+                if (sawDir) {
+                    err.println("Duplicate target directory specified for init");
+                    return 1;
+                }
                 targetDir = Path.of(a).toAbsolutePath().normalize();
+                sawDir = true;
                 i++;
             } else {
                 err.println("Unknown option \"" + a + "\" for init");
@@ -404,23 +456,323 @@ public final class Cli {
             }
         }
 
+        if (linkAgentsMd && noLinkAgentsMd) {
+            err.println(
+                    "Conflicting flags: --link-agents-md and --no-link-agents-md cannot be combined");
+            return 1;
+        }
+
         try {
-            Files.createDirectories(targetDir);
             Path guardsPath = targetDir.resolve("GUARDS.md");
-            if (Files.exists(guardsPath) && !force) {
+            if (Files.isSymbolicLink(guardsPath)) {
+                err.println("Refusing to write through symlink destination " + guardsPath);
+                return 1;
+            }
+            boolean guardsExists = Files.exists(guardsPath, LinkOption.NOFOLLOW_LINKS);
+            boolean writeGuards = !guardsExists || force;
+
+            Path agentsPath = targetDir.resolve("AGENTS.md");
+            String agentsPlan = null;
+            if (!noLinkAgentsMd) {
+                boolean agentsExists =
+                        Files.isSymbolicLink(agentsPath)
+                                || Files.exists(agentsPath, LinkOption.NOFOLLOW_LINKS);
+                if (agentsExists) {
+                    if (Files.isSymbolicLink(agentsPath)) {
+                        final Path realDir;
+                        final Path realAgents;
+                        try {
+                            realDir = targetDir.toRealPath();
+                            realAgents = agentsPath.toRealPath();
+                        } catch (IOException symEx) {
+                            err.println(
+                                    "Refusing to edit broken AGENTS.md symlink at " + agentsPath);
+                            return 1;
+                        }
+                        if (!realAgents.startsWith(realDir) || realAgents.equals(realDir)) {
+                            err.println(
+                                    "Refusing to edit AGENTS.md symlink escaping target directory: "
+                                            + agentsPath);
+                            return 1;
+                        }
+                        Path relAgents = realDir.relativize(realAgents);
+                        boolean inGit = false;
+                        for (Path comp : relAgents) {
+                            if (".git".equals(comp.toString())) {
+                                inGit = true;
+                                break;
+                            }
+                        }
+                        String baseName =
+                                realAgents.getFileName() != null
+                                        ? realAgents.getFileName().toString()
+                                        : "";
+                        if (inGit || "guards.md".equalsIgnoreCase(baseName)) {
+                            err.println(
+                                    "Refusing to edit AGENTS.md symlink pointing to protected target: "
+                                            + agentsPath);
+                            return 1;
+                        }
+                    }
+                    String existing = Files.readString(agentsPath, StandardCharsets.UTF_8);
+                    try {
+                        agentsPlan = insertOrUpdateEarlyFence(existing);
+                    } catch (IllegalArgumentException fenceEx) {
+                        err.println(fenceEx.getMessage());
+                        return 1;
+                    }
+                } else if (linkAgentsMd) {
+                    agentsPlan = "# AGENTS.md\n\n" + AGENTS_MD_LINK_BLOCK + "\n";
+                }
+            }
+
+            if (dryRun) {
+                if (writeGuards) {
+                    out.println("[dry-run] Would write " + guardsPath);
+                } else {
+                    out.println(
+                            "GUARDS.md already exists at "
+                                    + guardsPath
+                                    + " (pass --force to overwrite)");
+                }
+                if (agentsPlan != null) {
+                    out.println("[dry-run] Would update " + agentsPath);
+                }
+                return 0;
+            }
+
+            Files.createDirectories(targetDir);
+            if (writeGuards) {
+                Files.writeString(guardsPath, Guards.CANONICAL_GUARDS_MD, StandardCharsets.UTF_8);
+                out.println("Wrote " + guardsPath);
+            } else {
                 out.println(
                         "GUARDS.md already exists at "
                                 + guardsPath
                                 + " (pass --force to overwrite)");
-                return 0;
             }
-            Files.writeString(guardsPath, Guards.CANONICAL_GUARDS_MD, StandardCharsets.UTF_8);
-            out.println("Wrote " + guardsPath);
+            if (agentsPlan != null) {
+                Files.writeString(agentsPath, agentsPlan, StandardCharsets.UTF_8);
+                out.println("Updated " + agentsPath);
+            }
             return 0;
         } catch (IOException ex) {
             err.println("Init error: " + ex.getMessage());
             return 1;
         }
+    }
+
+    static String insertOrUpdateEarlyFence(String existingText) {
+        String bom = "";
+        String body = existingText != null ? existingText : "";
+        if (body.startsWith("\uFEFF")) {
+            bom = "\uFEFF";
+            body = body.substring(1);
+        }
+        String nl = body.contains("\r\n") ? "\r\n" : "\n";
+        String lf = body.replace("\r\n", "\n");
+        if (lf.endsWith("\n")) {
+            lf = lf.substring(0, lf.length() - 1);
+        }
+        List<String> lines = new ArrayList<>();
+        if (!lf.isEmpty()) {
+            for (String rl : lf.split("\n", -1)) {
+                lines.add(rl);
+            }
+        }
+
+        char openFenceChar = 0;
+        int openFenceLen = 0;
+        List<Integer> starts = new ArrayList<>();
+        List<Integer> ends = new ArrayList<>();
+        List<Integer> h2Indices = new ArrayList<>();
+
+        for (int idx = 0; idx < lines.size(); idx++) {
+            String line = lines.get(idx);
+            int[] fence = parseCodeFenceLine(line);
+            if (fence != null) {
+                char fChar = (char) fence[0];
+                int fLen = fence[1];
+                String tail = line.substring(fence[2]);
+                if (openFenceLen > 0) {
+                    if (fChar == openFenceChar && fLen >= openFenceLen && tail.trim().isEmpty()) {
+                        openFenceChar = 0;
+                        openFenceLen = 0;
+                    }
+                    continue;
+                } else if (!(fChar == '`' && tail.indexOf('`') >= 0)) {
+                    openFenceChar = fChar;
+                    openFenceLen = fLen;
+                    continue;
+                }
+            }
+            if (openFenceLen > 0) {
+                continue;
+            }
+            String trimmed = line.trim();
+            if ("<!-- guards-md:start -->".equals(trimmed)) {
+                starts.add(idx);
+            } else if ("<!-- guards-md:end -->".equals(trimmed)) {
+                ends.add(idx);
+            } else if (line.startsWith("## ")) {
+                h2Indices.add(idx);
+            }
+        }
+
+        if (starts.size() > 1
+                || ends.size() > 1
+                || starts.size() != ends.size()
+                || (starts.size() == 1 && ends.get(0) < starts.get(0))) {
+            throw new IllegalArgumentException(
+                    "Refusing to edit AGENTS.md: malformed or duplicate guards-md fence markers");
+        }
+
+        List<String> blockLines = List.of(AGENTS_MD_LINK_BLOCK.split("\n", -1));
+
+        if (starts.size() == 1) {
+            int s = starts.get(0);
+            int e = ends.get(0);
+            boolean afterH2 = false;
+            for (int h2 : h2Indices) {
+                if (h2 < s) {
+                    afterH2 = true;
+                    break;
+                }
+            }
+            String fencedText = String.join("\n", lines.subList(s, e + 1));
+            boolean isLegacyBottom = afterH2 && fencedText.contains(LEGACY_FENCE_SNIPPET);
+            if (!isLegacyBottom) {
+                List<String> replaced = new ArrayList<>(lines.size() + blockLines.size());
+                replaced.addAll(lines.subList(0, s));
+                replaced.addAll(blockLines);
+                replaced.addAll(lines.subList(e + 1, lines.size()));
+                return bom + String.join(nl, replaced) + nl;
+            }
+            lines.subList(s, e + 1).clear();
+            while (s < lines.size()
+                    && s > 0
+                    && lines.get(s - 1).trim().isEmpty()
+                    && lines.get(s).trim().isEmpty()) {
+                lines.remove(s);
+            }
+            while (!lines.isEmpty() && lines.get(lines.size() - 1).trim().isEmpty()) {
+                lines.remove(lines.size() - 1);
+            }
+        }
+
+        int insertIdx = findEarlyInsertionIndex(lines);
+        List<String> before = new ArrayList<>(lines.subList(0, insertIdx));
+        List<String> after = new ArrayList<>(lines.subList(insertIdx, lines.size()));
+        while (!before.isEmpty() && before.get(before.size() - 1).trim().isEmpty()) {
+            before.remove(before.size() - 1);
+        }
+        while (!after.isEmpty() && after.get(0).trim().isEmpty()) {
+            after.remove(0);
+        }
+        while (!after.isEmpty() && after.get(after.size() - 1).trim().isEmpty()) {
+            after.remove(after.size() - 1);
+        }
+
+        List<String> outLines =
+                new ArrayList<>(before.size() + blockLines.size() + after.size() + 2);
+        if (!before.isEmpty()) {
+            outLines.addAll(before);
+            outLines.add("");
+        }
+        outLines.addAll(blockLines);
+        if (!after.isEmpty()) {
+            outLines.add("");
+            outLines.addAll(after);
+        }
+        return bom + String.join(nl, outLines) + nl;
+    }
+
+    private static int findEarlyInsertionIndex(List<String> lines) {
+        int idx = 0;
+        if (!lines.isEmpty() && "---".equals(lines.get(0).trim())) {
+            for (int j = 1; j < lines.size(); j++) {
+                if ("---".equals(lines.get(j).trim())) {
+                    idx = j + 1;
+                    break;
+                }
+            }
+        }
+        while (idx < lines.size() && lines.get(idx).trim().isEmpty()) {
+            idx++;
+        }
+        if (idx < lines.size() && lines.get(idx).startsWith("# ")) {
+            idx++;
+            while (idx < lines.size() && lines.get(idx).trim().isEmpty()) {
+                idx++;
+            }
+            int paraEnd = idx;
+            while (paraEnd < lines.size() && !lines.get(paraEnd).trim().isEmpty()) {
+                paraEnd++;
+            }
+            int paraLen = paraEnd - idx;
+            if (paraLen >= 1 && paraLen <= 12) {
+                boolean plain = true;
+                for (int k = idx; k < paraEnd; k++) {
+                    if (isNonParagraphLine(lines.get(k))) {
+                        plain = false;
+                        break;
+                    }
+                }
+                if (plain) {
+                    idx = paraEnd;
+                }
+            }
+        }
+        return idx;
+    }
+
+    private static int[] parseCodeFenceLine(String line) {
+        int lead = 0;
+        while (lead < line.length() && line.charAt(lead) == ' ') {
+            lead++;
+        }
+        if (lead > 3 || lead >= line.length()) {
+            return null;
+        }
+        char first = line.charAt(lead);
+        if (first != '`' && first != '~') {
+            return null;
+        }
+        int cur = lead;
+        while (cur < line.length() && line.charAt(cur) == first) {
+            cur++;
+        }
+        int fenceLen = cur - lead;
+        if (fenceLen < 3) {
+            return null;
+        }
+        return new int[] {first, fenceLen, cur};
+    }
+
+    private static boolean isNonParagraphLine(String line) {
+        int i = 0;
+        while (i < line.length() && Character.isWhitespace(line.charAt(i))) {
+            i++;
+        }
+        String t = line.substring(i);
+        return t.startsWith("#")
+                || t.startsWith("- ")
+                || t.startsWith("* ")
+                || t.startsWith("+ ")
+                || t.startsWith(">")
+                || t.startsWith("|")
+                || t.startsWith("```")
+                || t.startsWith("~~~")
+                || t.startsWith("<!--")
+                || startsWithOrderedList(t);
+    }
+
+    private static boolean startsWithOrderedList(String t) {
+        int digits = 0;
+        while (digits < t.length() && t.charAt(digits) >= '0' && t.charAt(digits) <= '9') {
+            digits++;
+        }
+        return digits > 0 && t.startsWith(". ", digits);
     }
 
     private static GuardsPolicy resolveEffectivePolicyForDir(Path targetDir) throws IOException {

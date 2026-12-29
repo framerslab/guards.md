@@ -9,9 +9,12 @@ import (
 )
 
 var (
-	pendingJWTRe  = regexp.MustCompile("(?:^|[ \\t\\r\\n\\v\\f\"'`(=,:])(eyJ[A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]*){0,2})$")
-	pendingURIRe  = regexp.MustCompile("(?i)(?:^|[ \\t\\r\\n\\v\\f\"'`(=,])((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?)://[^ \\t\\r\\n\\v\\f'\"]*)$")
-	partialANSIRe = regexp.MustCompile(`\x1b(?:\[[0-9;]*)?$`)
+	pendingJWTRe    = regexp.MustCompile("(?:^|[ \\t\\r\\n\\v\\f\"'`(=,:])(eyJ[A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]*){0,2})$")
+	pendingURIRe    = regexp.MustCompile("(?i)(?:^|[ \\t\\r\\n\\v\\f\"'`(=,])((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?)://[^ \\t\\r\\n\\v\\f'\"]*)$")
+	pendingPwdP1Re  = regexp.MustCompile("[\"']?([A-Za-z0-9_.-]{0,32}(?i:password|passwd|passphrase|pwd))[\"']?[ \\t]{0,16}(?::=|=|:)[ \\t]{0,16}(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$")
+	pendingPwdP2aRe = regexp.MustCompile("(--(?i:password|passwd|passphrase|pwd))(?:=|[ \\t]{1,8})(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$")
+	pendingPwdP2bRe = regexp.MustCompile("(-p)(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$")
+	partialANSIRe   = regexp.MustCompile(`\x1b(?:\[[0-9;]*)?$`)
 )
 
 // StreamOptions configures bounded-lookahead streaming redaction.
@@ -66,9 +69,12 @@ func StreamOptionsFromPolicy(p *Policy) StreamOptions {
 func (o StreamOptions) ToScanOptions() ScanOptions {
 	var catMap map[string]bool
 	if len(o.Categories) > 0 {
-		catMap = make(map[string]bool, len(o.Categories)+1)
+		catMap = make(map[string]bool, len(o.Categories)+2)
 		for _, c := range o.Categories {
 			catMap[c] = true
+		}
+		if catMap["ENV_SECRET_ASSIGNMENT"] {
+			catMap["PASSWORD"] = true
 		}
 		if len(o.Denylist) > 0 {
 			catMap["CUSTOM_DENYLIST"] = true
@@ -115,6 +121,7 @@ type StreamRedactor struct {
 	pemActive   bool
 	jwtActive   bool
 	uriActive   bool
+	pwdActive   bool
 	leftContext []rune
 	buf         []rune
 	ansiCarry   string
@@ -156,6 +163,7 @@ func NewStreamRedactor(opts StreamOptions) *StreamRedactor {
 	pemActive := scanOpts.Categories == nil || scanOpts.Categories["PEM_PRIVATE_KEY"]
 	jwtActive := scanOpts.Categories == nil || scanOpts.Categories["JWT_BEARER"]
 	uriActive := scanOpts.Categories == nil || scanOpts.Categories["DATABASE_URI"]
+	pwdActive := scanOpts.Categories == nil || scanOpts.Categories["PASSWORD"] || scanOpts.Categories["ENV_SECRET_ASSIGNMENT"]
 
 	var counts map[string]int
 	if scanOpts.Style == "indexed-placeholder" {
@@ -172,6 +180,7 @@ func NewStreamRedactor(opts StreamOptions) *StreamRedactor {
 		pemActive:   pemActive,
 		jwtActive:   jwtActive,
 		uriActive:   uriActive,
+		pwdActive:   pwdActive,
 		styleCounts: counts,
 	}
 }
@@ -206,11 +215,119 @@ func isTokenDrainStopRune(r rune) bool {
 
 func isEnvDrainStopRune(r rune) bool {
 	switch r {
-	case ' ', '\t', '\r', '\n', '\v', '\f', '\'', '"', '`', ',', ';':
+	case ' ', '\t', '\r', '\n', '\v', '\f', '\'', '"', '`', ',', ';', '&', '|', '<', '>':
 		return true
 	default:
 		return false
 	}
+}
+
+func headRunesStr(s string, maxRunes int) string {
+	count := 0
+	for idx := range s {
+		if count == maxRunes {
+			return s[:idx]
+		}
+		count++
+	}
+	return s
+}
+
+type pendingQuotedPwd struct {
+	matchStartByte int
+	valStartByte   int
+	quote          rune
+	maxPwdLen      int
+	isPwd          bool
+	isScreaming    bool
+}
+
+func findPendingQuotedPassword(winStr string) (pendingQuotedPwd, bool) {
+	for pos := 0; pos < len(winStr); {
+		loc := pendingPwdP1Re.FindStringSubmatchIndex(winStr[pos:])
+		if loc == nil || len(loc) < 8 {
+			break
+		}
+		mStart := pos + loc[0]
+		kStart, kEnd := pos+loc[2], pos+loc[3]
+		if kStart >= pos && kEnd >= kStart && passwordKeyLeftCheck(winStr, kStart) {
+			rawKey := winStr[kStart:kEnd]
+			ok, isPwd := IsValidPasswordKey(rawKey)
+			if ok {
+				valStart := -1
+				quote := '"'
+				if loc[4] >= 0 {
+					valStart = pos + loc[4]
+				} else if loc[6] >= 0 {
+					valStart = pos + loc[6]
+					quote = '\''
+				}
+				if valStart >= kEnd {
+					between := winStr[kEnd:valStart]
+					badOp := false
+					for _, op := range []string{"==", "!=", "<=", ">=", "=>", "::"} {
+						if strings.Contains(between, op) {
+							badOp = true
+							break
+						}
+					}
+					if !badOp {
+						return pendingQuotedPwd{
+							matchStartByte: mStart,
+							valStartByte:   valStart,
+							quote:          quote,
+							maxPwdLen:      256,
+							isPwd:          isPwd,
+							isScreaming:    screamingEnvKeyRe.MatchString(rawKey),
+						}, true
+					}
+				}
+			}
+		}
+		pos = advanceOneRune(winStr, mStart)
+	}
+	if loc := pendingPwdP2aRe.FindStringSubmatchIndex(winStr); loc != nil && len(loc) >= 8 {
+		flagStart := loc[2]
+		if flagStart >= 0 && cliLongFlagLeftCheck(winStr, flagStart) {
+			valStart := loc[4]
+			quote := '"'
+			if valStart < 0 {
+				valStart = loc[6]
+				quote = '\''
+			}
+			if valStart >= 0 {
+				return pendingQuotedPwd{
+					matchStartByte: loc[0],
+					valStartByte:   valStart,
+					quote:          quote,
+					maxPwdLen:      256,
+				}, true
+			}
+		}
+	}
+	if loc := pendingPwdP2bRe.FindStringSubmatchIndex(winStr); loc != nil && len(loc) >= 8 {
+		flagStart := loc[2]
+		if flagStart >= 0 && mysqlShortFlagLeftCheck(winStr, flagStart) {
+			left := sliceRunesLeft(winStr, flagStart, 64)
+			if mysqlContextCueRe.MatchString(left) {
+				valStart := loc[4]
+				quote := '"'
+				if valStart < 0 {
+					valStart = loc[6]
+					quote = '\''
+				}
+				if valStart >= 0 {
+					return pendingQuotedPwd{
+						matchStartByte: loc[0],
+						valStartByte:   valStart,
+						quote:          quote,
+						maxPwdLen:      128,
+					}, true
+				}
+			}
+		}
+	}
+	return pendingQuotedPwd{}, false
 }
 
 func isStreamSpaceRune(r rune) bool {
@@ -232,7 +349,7 @@ func drainModeForCategory(cat string) string {
 		return "custom_ident"
 	case "DATABASE_URI":
 		return "uri"
-	case "ENV_SECRET_ASSIGNMENT":
+	case "ENV_SECRET_ASSIGNMENT", "PASSWORD":
 		return "env_val"
 	default:
 		return "token"
@@ -273,6 +390,24 @@ func (s *StreamRedactor) applyDrain(incoming []rune) ([]rune, bool) {
 	case "env_val":
 		for i, r := range incoming {
 			if isEnvDrainStopRune(r) {
+				s.drainMode = ""
+				s.drainTail = nil
+				return incoming[i:], false
+			}
+		}
+		return nil, true
+	case "env_val_double":
+		for i, r := range incoming {
+			if r == '"' || r == '\r' || r == '\n' {
+				s.drainMode = ""
+				s.drainTail = nil
+				return incoming[i:], false
+			}
+		}
+		return nil, true
+	case "env_val_single":
+		for i, r := range incoming {
+			if r == '\'' || r == '\r' || r == '\n' {
 				s.drainMode = ""
 				s.drainTail = nil
 				return incoming[i:], false
@@ -466,6 +601,13 @@ func (s *StreamRedactor) Push(chunk string) string {
 				}
 				out.WriteString(FormatTag(rm.match, rm.rawValue, s.scanOpts.Style, s.styleCounts))
 				s.drainMode = drainModeForCategory(rm.match.Category)
+				if s.drainMode == "env_val" && rm.startRune > 0 {
+					if winRunes[rm.startRune-1] == '"' {
+						s.drainMode = "env_val_double"
+					} else if winRunes[rm.startRune-1] == '\'' {
+						s.drainMode = "env_val_single"
+					}
+				}
 				s.drainTail = nil
 				matchedSlice := s.buf[prefixLen:]
 				if len(matchedSlice) > 32 {
@@ -480,6 +622,49 @@ func (s *StreamRedactor) Push(chunk string) string {
 			}
 			if rm.startRune-base < safeCut {
 				safeCut = rm.startRune - base
+			}
+		}
+	}
+
+	if s.pwdActive {
+		if pq, ok := findPendingQuotedPassword(winStr); ok {
+			valStartRune := utf8.RuneCountInString(winStr[:pq.valStartByte])
+			if valStartRune >= base {
+				pqVal := winStr[pq.valStartByte:]
+				pqRunes := len(winRunes) - valStartRune
+				if s.effMaxToken <= pq.maxPwdLen && pqRunes >= s.effMaxToken {
+					sample := headRunesStr(pqVal, pq.maxPwdLen)
+					if isValidPasswordVal(sample, true, pq.isPwd, pq.isScreaming) {
+						prefixLen := valStartRune - base
+						var out strings.Builder
+						if prefixLen > 0 {
+							out.WriteString(s.renderPrefix(prefixLen, bufMatches, base))
+						}
+						out.WriteString(FormatTag(Match{Category: "PASSWORD", IsSecret: true}, pqVal, s.scanOpts.Style, s.styleCounts))
+						if pq.quote == '"' {
+							s.drainMode = "env_val_double"
+						} else {
+							s.drainMode = "env_val_single"
+						}
+						s.drainTail = nil
+						matchedSlice := s.buf[prefixLen:]
+						if len(matchedSlice) > 32 {
+							matchedSlice = matchedSlice[:32]
+						}
+						if prefixLen > 0 {
+							s.leftContext = appendTrimTailRunes(s.leftContext, s.buf[:prefixLen], s.effLeft)
+						}
+						s.leftContext = appendTrimTailRunes(s.leftContext, matchedSlice, s.effLeft)
+						s.buf = s.buf[:0]
+						return out.String()
+					}
+				} else if pqRunes <= pq.maxPwdLen {
+					matchStartRune := utf8.RuneCountInString(winStr[:pq.matchStartByte])
+					holdCut := max(0, matchStartRune-base)
+					if holdCut < safeCut {
+						safeCut = holdCut
+					}
+				}
 			}
 		}
 	}

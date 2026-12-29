@@ -13,6 +13,7 @@ import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,15 +34,15 @@ class ConformanceTest {
     private static final Path ROOT_GUARDS_MD = REPO_ROOT.resolve("GUARDS.md");
 
     @Test
-    void bundledAndCanonicalFixturesPassAll42Checks() throws IOException {
+    void bundledAndCanonicalFixturesPassAll46Checks() throws IOException {
         Conformance.Result bundled = Conformance.verifyBundled();
         assertTrue(bundled.ok(), () -> "Bundled failures: " + bundled.failures());
-        assertEquals(42, bundled.checksPassed());
+        assertEquals(46, bundled.checksPassed());
 
         try (InputStream fis = Files.newInputStream(CANONICAL_FIXTURES)) {
             Conformance.Result external = Conformance.verify(fis);
             assertTrue(external.ok(), () -> "Canonical failures: " + external.failures());
-            assertEquals(42, external.checksPassed());
+            assertEquals(46, external.checksPassed());
         }
     }
 
@@ -279,11 +280,11 @@ class ConformanceTest {
                         },
                         new String[] {
                             "POSTGRES_PASSWORD=correct-horse-battery-staple",
-                            "[ENV_SECRET_ASSIGNMENT_REDACTED]"
+                            "[PASSWORD_REDACTED]"
                         },
                         new String[] {
                             "DB_PASSWORD=Tr0ub4dor&3!xK#9pLq$2",
-                            "[ENV_SECRET_ASSIGNMENT_REDACTED]"
+                            "[PASSWORD_REDACTED]"
                         },
                         new String[] {
                             "apiKey: \"" + "Zy9X".repeat(10) + "\"",
@@ -422,6 +423,9 @@ class ConformanceTest {
         patterns.add(Detectors.PEM_END_RE.pattern());
         patterns.add(Detectors.PENDING_JWT_RE.pattern());
         patterns.add(Detectors.PENDING_URI_RE.pattern());
+        patterns.add(Detectors.PENDING_PWD_P1_RE.pattern());
+        patterns.add(Detectors.PENDING_PWD_P2A_RE.pattern());
+        patterns.add(Detectors.PENDING_PWD_P2B_RE.pattern());
 
         for (String pat : patterns) {
             assertFalse(pat.contains("\\d"), "Forbidden \\d in regex: " + pat);
@@ -477,7 +481,8 @@ class ConformanceTest {
         // verify-conformance
         CliRunResult confRes = runCli("verify-conformance");
         assertEquals(0, confRes.exitCode(), confRes.err());
-        assertTrue(confRes.out().contains("CONFORMANCE PASS: 42 checks"));
+        assertTrue(confRes.out().contains("CONFORMANCE PASS: 46 checks"));
+        assertEquals("1.3.0", Cli.VERSION);
 
         // Unknown flags fail closed
         assertEquals(1, runCli("verify-conformance", "--unknown").exitCode());
@@ -649,6 +654,280 @@ class ConformanceTest {
                             publicLink,
                             tempDir,
                             Guards.defaultPolicy().piiRedaction().denyPaths()));
+        } catch (java.nio.file.FileSystemException | UnsupportedOperationException ignored) {
+            // Unprivileged Windows filesystems without symlink privilege skip symlink creation.
+        }
+    }
+
+    @Test
+    void passwordDetectorPositiveNegativeAndOversizedStreamingDrain() {
+        assertEquals(19, Guards.SECRET_CATEGORIES.size());
+        assertEquals(37, Guards.ALL_CATEGORIES.size());
+
+        List<String[]> positives =
+                List.of(
+                        new String[] {
+                            "POSTGRES_PASSWORD=Tr0ub4dor&3!Prod99",
+                            "POSTGRES_PASSWORD=[PASSWORD_REDACTED]"
+                        },
+                        new String[] {
+                            "\"dbPassword\": \"CorrectHorseBattery99!\"",
+                            "\"dbPassword\": \"[PASSWORD_REDACTED]\""
+                        },
+                        new String[] {
+                            "user-password: 'Winter2026!Pass'",
+                            "user-password: '[PASSWORD_REDACTED]'"
+                        },
+                        new String[] {
+                            "auth.passphrase = \"Hunter2Passphrase99!\"",
+                            "auth.passphrase = \"[PASSWORD_REDACTED]\""
+                        },
+                        new String[] {
+                            "password := \"GoServicePass99!\"",
+                            "password := \"[PASSWORD_REDACTED]\""
+                        },
+                        new String[] {
+                            "db_pwd = \"PgPoolSecret99!\"", "db_pwd = \"[PASSWORD_REDACTED]\""
+                        },
+                        new String[] {"dbPwd: PgPoolSecret99!", "dbPwd: [PASSWORD_REDACTED]"},
+                        new String[] {
+                            "cli --password=Winter2026!Pass --verbose",
+                            "cli --password=[PASSWORD_REDACTED] --verbose"
+                        },
+                        new String[] {
+                            "cli --passphrase \"Winter2026!Pass\" ok",
+                            "cli --passphrase \"[PASSWORD_REDACTED]\" ok"
+                        },
+                        new String[] {
+                            "mysql -u admin -pMySqlRoot99! app_db",
+                            "mysql -u admin -p[PASSWORD_REDACTED] app_db"
+                        },
+                        new String[] {
+                            "mysqldump -h localhost -p\"DumpPass99!\" > out.sql",
+                            "mysqldump -h localhost -p\"[PASSWORD_REDACTED]\" > out.sql"
+                        },
+                        new String[] {
+                            "https://api.internal/login?password=UrlQueryPass88!&next=/app",
+                            "https://api.internal/login?password=[PASSWORD_REDACTED]&next=/app"
+                        },
+                        new String[] {
+                            "https://api.internal/cb?u=1&pwd=UrlQueryPass88!#done",
+                            "https://api.internal/cb?u=1&pwd=[PASSWORD_REDACTED]#done"
+                        },
+                        new String[] {
+                            "password=\"abcdefgh SECRET_TAIL\"",
+                            "password=\"[PASSWORD_REDACTED]\""
+                        },
+                        new String[] {
+                            "passphrase: \"correct horse battery staple\"",
+                            "passphrase: \"[PASSWORD_REDACTED]\""
+                        },
+                        new String[] {
+                            "cli --password \"correct12 horse battery staple\" --ok",
+                            "cli --password \"[PASSWORD_REDACTED]\" --ok"
+                        },
+                        new String[] {
+                            "DB_PASSWORD=prod.db.secret.2024",
+                            "DB_PASSWORD=[PASSWORD_REDACTED]"
+                        },
+                        new String[] {
+                            "DB_PASSWORD=new-Prod-Secret-2024",
+                            "DB_PASSWORD=[PASSWORD_REDACTED]"
+                        },
+                        new String[] {
+                            "password=\"null-safe-pass-2026\"",
+                            "password=\"[PASSWORD_REDACTED]\""
+                        });
+
+        for (String[] pair : positives) {
+            assertEquals(pair[1], Guards.redact(pair[0]), pair[0]);
+            assertEquals(
+                    pair[1],
+                    String.join("", Guards.redactStream(splitFixedCharUnits(pair[0], 3))),
+                    "stream: " + pair[0]);
+        }
+
+        List<String> negatives =
+                List.of(
+                        "PWD=/srv/app/current",
+                        "OLDPWD=/srv/app/prev",
+                        "db_pwd = \"/var/lib/postgresql/data\"",
+                        "pwd = \"./local/workdir\"",
+                        "mkdir -p dist/assets/icons",
+                        "docker run -p 8080:8080 nginx",
+                        "mysql -h db.internal -P3306456789",
+                        "password = \"YOUR_PASSWORD\"",
+                        "password = \"<password>\"",
+                        "password = \"{password}\"",
+                        "password = \"[PASSWORD_REDACTED]\"",
+                        "password = \"$DB_PASSWORD\"",
+                        "password = \"%DB_PASSWORD%\"",
+                        "password = \"op://prod/db/password\"",
+                        "password = \"************\"",
+                        "password = \"\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\"",
+                        "password = confirmPassword",
+                        "password := os.Getenv(\"DB_PASS\")",
+                        "password = std::env::var",
+                        "if password === confirmPassword {",
+                        "mypassword = \"SuperSecret99!\"",
+                        "foo-pwd = \"SuperSecret99!\"",
+                        "https://api.internal/login?password=" + "A".repeat(140));
+
+        for (String neg : negatives) {
+            assertEquals(neg, Guards.redact(neg), "Unexpected redaction on: " + neg);
+        }
+
+        StreamRedactor smallPwdSr = new StreamRedactor(32, 96, 64, 4096);
+        String oversizedOut =
+                smallPwdSr.push("DB_PASSWORD=Tr0ub4dor(1)[2]" + "Z".repeat(70))
+                        + smallPwdSr.push(" next=ok")
+                        + smallPwdSr.flush();
+        assertEquals("DB_PASSWORD=[PASSWORD_REDACTED] next=ok", oversizedOut);
+
+        StreamRedactor smallUrlSr = new StreamRedactor(32, 96, 64, 4096);
+        String oversizedUrlOut =
+                smallUrlSr.push("https://api.internal/login?password=" + "A".repeat(80))
+                        + smallUrlSr.push("B".repeat(20) + "&next=ok")
+                        + smallUrlSr.flush();
+        assertEquals(
+                "https://api.internal/login?password=[PASSWORD_REDACTED]&next=ok",
+                oversizedUrlOut);
+
+        StreamRedactor smallQuotedSr = new StreamRedactor(32, 96, 64, 4096);
+        String oversizedQuotedOut =
+                smallQuotedSr.push("json \"dbPassword\": \"" + "P ".repeat(45))
+                        + smallQuotedSr.push("\" ok")
+                        + smallQuotedSr.flush();
+        assertEquals("json \"dbPassword\": \"[PASSWORD_REDACTED]\" ok", oversizedQuotedOut);
+
+        GuardsPolicy legacyCatPol =
+                Guards.parsePolicy(
+                        "---\n"
+                                + "guards_spec: \"1.0\"\n"
+                                + "pii_redaction:\n"
+                                + "  categories: [\"ENV_SECRET_ASSIGNMENT\"]\n"
+                                + "---\n");
+        assertEquals(
+                "DB_PASSWORD=[PASSWORD_REDACTED]",
+                Guards.redact("DB_PASSWORD=prod.db.secret.2024", legacyCatPol));
+        assertEquals(
+                "DB_PASSWORD=[PASSWORD_REDACTED]",
+                String.join(
+                        "",
+                        Guards.redactStream(
+                                splitFixedCharUnits("DB_PASSWORD=prod.db.secret.2024", 3),
+                                legacyCatPol)));
+    }
+
+    @Test
+    void cliInitEarlyAgentsMdFenceEditingAndFlags(@TempDir Path tempDir) throws IOException {
+        // 1. Bare init without existing AGENTS.md leaves AGENTS.md absent
+        Path d1 = tempDir.resolve("bare");
+        CliRunResult r1 = runCli("init", d1.toString());
+        assertEquals(0, r1.exitCode(), r1.err());
+        assertTrue(Files.isRegularFile(d1.resolve("GUARDS.md")));
+        assertFalse(Files.exists(d1.resolve("AGENTS.md"), LinkOption.NOFOLLOW_LINKS));
+
+        // 2. --link-agents-md creates AGENTS.md when absent
+        Path d2 = tempDir.resolve("linked");
+        CliRunResult r2 = runCli("init", "--dir", d2.toString(), "--link-agents-md");
+        assertEquals(0, r2.exitCode(), r2.err());
+        assertTrue(Files.isRegularFile(d2.resolve("GUARDS.md")));
+        assertEquals(
+                "# AGENTS.md\n\n" + Cli.AGENTS_MD_LINK_BLOCK + "\n",
+                Files.readString(d2.resolve("AGENTS.md"), StandardCharsets.UTF_8));
+
+        // 3. Early placement after frontmatter + H1 + intro paragraph, and --no-link-agents-md
+        Path d3 = tempDir.resolve("existing");
+        Files.createDirectories(d3);
+        String seedAgents =
+                "---\n"
+                        + "title: Repo Agents\n"
+                        + "---\n\n"
+                        + "# Repo Agents\n\n"
+                        + "Read GUARDS.md and keep PRs focused.\n\n"
+                        + "## Commands\n\n"
+                        + "- mvn test\n";
+        Files.writeString(d3.resolve("AGENTS.md"), seedAgents, StandardCharsets.UTF_8);
+
+        CliRunResult noLinkRes = runCli("init", d3.toString(), "--no-link-agents-md");
+        assertEquals(0, noLinkRes.exitCode(), noLinkRes.err());
+        assertEquals(
+                seedAgents, Files.readString(d3.resolve("AGENTS.md"), StandardCharsets.UTF_8));
+
+        CliRunResult defaultUpdateRes = runCli("init", d3.toString());
+        assertEquals(0, defaultUpdateRes.exitCode(), defaultUpdateRes.err());
+        String expectedEarly =
+                "---\n"
+                        + "title: Repo Agents\n"
+                        + "---\n\n"
+                        + "# Repo Agents\n\n"
+                        + "Read GUARDS.md and keep PRs focused.\n\n"
+                        + Cli.AGENTS_MD_LINK_BLOCK
+                        + "\n\n"
+                        + "## Commands\n\n"
+                        + "- mvn test\n";
+        String actualEarly = Files.readString(d3.resolve("AGENTS.md"), StandardCharsets.UTF_8);
+        assertEquals(expectedEarly, actualEarly);
+        assertEquals(expectedEarly, Cli.insertOrUpdateEarlyFence(actualEarly));
+
+        // 4. Code fences containing literal markers are ignored; malformed markers exit 1
+        String codeBlockDoc =
+                "# Guide\n\n```markdown\n<!-- guards-md:start -->\nexample\n<!-- guards-md:end -->\n```\n";
+        String fencedCodeOut = Cli.insertOrUpdateEarlyFence(codeBlockDoc);
+        assertTrue(fencedCodeOut.startsWith("# Guide\n\n" + Cli.AGENTS_MD_LINK_BLOCK + "\n\n```"));
+
+        Path dBad = tempDir.resolve("bad-fence");
+        Files.createDirectories(dBad);
+        Files.writeString(
+                dBad.resolve("AGENTS.md"), "<!-- guards-md:start -->\n", StandardCharsets.UTF_8);
+        assertEquals(1, runCli("init", dBad.toString()).exitCode());
+        assertFalse(Files.exists(dBad.resolve("GUARDS.md")));
+
+        // 5. Legacy bottom block migration + BOM & CRLF preservation
+        String legacyDoc =
+                "# Agents\n\n"
+                        + "Intro line.\n\n"
+                        + "## Build\n\n"
+                        + "- mvn verify\n\n"
+                        + "<!-- guards-md:start -->\n"
+                        + "## Guardrails\n\n"
+                        + "Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md).\n"
+                        + "<!-- guards-md:end -->\n";
+        String migrated = Cli.insertOrUpdateEarlyFence(legacyDoc);
+        assertTrue(migrated.indexOf("## Guardrails") < migrated.indexOf("## Build"));
+
+        String crlfOut = Cli.insertOrUpdateEarlyFence("\uFEFF# Agents\r\n\r\n## Rules\r\n");
+        assertTrue(crlfOut.startsWith("\uFEFF# Agents\r\n\r\n<!-- guards-md:start -->\r\n"));
+        assertFalse(crlfOut.replace("\r\n", "").contains("\n"));
+
+        // 6. --dry-run touches nothing; conflicting and unknown flags exit 1
+        Path dDry = tempDir.resolve("dry");
+        assertEquals(0, runCli("init", "--dir", dDry.toString(), "--dry-run").exitCode());
+        assertFalse(Files.exists(dDry));
+        assertEquals(1, runCli("init", "--link-agents-md", "--no-link-agents-md").exitCode());
+        assertEquals(1, runCli("init", "--dir", dDry.toString(), d1.toString()).exitCode());
+        assertEquals(1, runCli("init", "--dir", dDry.toString(), "--dir", d1.toString()).exitCode());
+        assertEquals(1, runCli("init", "--unknown-flag").exitCode());
+
+        // 7. Symlink inside targetDir writes through; symlink outside targetDir refuses (exit 1)
+        try {
+            Path dSymOk = tempDir.resolve("sym-ok");
+            Files.createDirectories(dSymOk);
+            Files.writeString(dSymOk.resolve("CLAUDE.md"), "# Claude\n", StandardCharsets.UTF_8);
+            Files.createSymbolicLink(dSymOk.resolve("AGENTS.md"), Path.of("CLAUDE.md"));
+            assertEquals(0, runCli("init", dSymOk.toString()).exitCode());
+            assertTrue(Files.isSymbolicLink(dSymOk.resolve("AGENTS.md")));
+            assertTrue(
+                    Files.readString(dSymOk.resolve("CLAUDE.md"), StandardCharsets.UTF_8)
+                            .contains("<!-- guards-md:start -->"));
+
+            Path outside = tempDir.resolve("outside.md");
+            Files.writeString(outside, "# Outside\n", StandardCharsets.UTF_8);
+            Path dSymEsc = tempDir.resolve("sym-esc");
+            Files.createDirectories(dSymEsc);
+            Files.createSymbolicLink(dSymEsc.resolve("AGENTS.md"), outside);
+            assertEquals(1, runCli("init", dSymEsc.toString()).exitCode());
         } catch (java.nio.file.FileSystemException | UnsupportedOperationException ignored) {
             // Unprivileged Windows filesystems without symlink privilege skip symlink creation.
         }

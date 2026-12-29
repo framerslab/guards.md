@@ -1,6 +1,6 @@
 # guards
 
-Deterministic Rust runtime for the `GUARDS.md` 1.0 open policy format, monotonic directory inheritance, `deny_paths` glob matching, `GUARDRAILS.md` conversion, and bounded-lookahead streaming secret and PII redaction across 35 built-in detectors. All regular expressions execute in guaranteed linear time on `regex-lite` with zero transitive runtime dependencies and explicit code-point window tracking.
+Deterministic Rust runtime for the `GUARDS.md` 1.0 open policy format, monotonic directory inheritance, `deny_paths` glob matching, `GUARDRAILS.md` conversion, and bounded-lookahead streaming secret and PII redaction across 36 built-in detectors. All regular expressions execute in guaranteed linear time on `regex-lite` with zero transitive runtime dependencies and explicit code-point window tracking.
 
 ## Install
 
@@ -29,14 +29,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Conformance
 
-Run the 42 cross-language `GUARDS.md` 1.0 conformance checks in code or via `cargo test`:
+Run the 46 cross-language `GUARDS.md` 1.0 conformance checks in code or via `cargo test`:
 
 ```rust
 use guards::{verify_conformance, EMBEDDED_FIXTURES_JSON};
 
 let report = verify_conformance(EMBEDDED_FIXTURES_JSON);
 assert!(report.is_ok());
-assert_eq!(report.passed, 42);
+assert_eq!(report.passed, 46);
 ```
 
 ```bash

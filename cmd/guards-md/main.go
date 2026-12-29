@@ -31,6 +31,8 @@ func run(args []string) int {
 	case "version", "-v", "--version":
 		fmt.Println(guards.Version)
 		return 0
+	case "init":
+		return cmdInit(rest)
 	case "check":
 		return cmdCheck(rest)
 	case "redact", "pipe", "stream-redact":
@@ -48,12 +50,17 @@ func run(args []string) int {
 func printHelp() {
 	fmt.Printf("guards-md v%s (Go zero-dependency CLI)\n\n", guards.Version)
 	fmt.Println("Usage:")
+	fmt.Println("  guards-md init [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]")
 	fmt.Println("  guards-md check [dir] [--dir <path>] [--json]")
 	fmt.Println("  guards-md verify-conformance [--fixtures <path>]")
 	fmt.Println("  guards-md redact [--dir <path>] [--keep-ansi]")
 	fmt.Println("  guards-md pipe [--dir <path>] [--keep-ansi]")
 	fmt.Println("  guards-md convert-guardrails <source> [--out <dest>] [--dry-run] [--force]")
 	fmt.Println("  guards-md version")
+}
+
+func cmdInit(args []string) int {
+	return core.RunInitCLI(args, os.Stdout, os.Stderr)
 }
 
 func cmdCheck(args []string) int {

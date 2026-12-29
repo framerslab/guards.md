@@ -104,6 +104,16 @@
           "denyPaths": ["**/.env", "**/*.pem"]
         }
       }
+    },
+    {
+      "id": "valid-password-category",
+      "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  categories: [\"PASSWORD\", \"EMAIL\"]\n---\n",
+      "expected": {
+        "guardsSpec": "1.0",
+        "piiRedaction": {
+          "categories": ["PASSWORD", "EMAIL"]
+        }
+      }
     }
   ],
   "parseInvalid": [
@@ -227,7 +237,7 @@
       "id": "merge-categories-union-with-presets",
       "parentMarkdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  presets: [secrets, pii]\n---\n",
       "childMarkdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  categories: [\"EMAIL\"]\n---\n",
-      "expectedContainsCategories": ["EMAIL", "OPENAI_KEY", "ENV_SECRET_ASSIGNMENT", "SSN"]
+      "expectedContainsCategories": ["EMAIL", "OPENAI_KEY", "ENV_SECRET_ASSIGNMENT", "PASSWORD", "SSN"]
     }
   ],
   "denyPathCases": [
@@ -290,6 +300,21 @@
       "id": "stream-10-clean-code-diff",
       "payloadParts": ["commit 50d1bdd8916a70320743b33e746a4817513fbe7d\nconst req = \"550e8400-e29b-41d4-a716-446655440000\";\nlisten(\"127.0.0.1\", 3000); // v1.2.3"],
       "expected": "commit 50d1bdd8916a70320743b33e746a4817513fbe7d\nconst req = \"550e8400-e29b-41d4-a716-446655440000\";\nlisten(\"127.0.0.1\", 3000); // v1.2.3"
+    },
+    {
+      "id": "stream-11-password-assignments",
+      "payloadParts": ["env POSTGRES_PASSWORD=", "Tr0ub4dor", "&3!Prod99", " and json \"dbPassword\": \"", "CorrectHorse", "Battery99!", "\" ok."],
+      "expected": "env POSTGRES_PASSWORD=[PASSWORD_REDACTED] and json \"dbPassword\": \"[PASSWORD_REDACTED]\" ok."
+    },
+    {
+      "id": "stream-12-password-cli-and-url",
+      "payloadParts": ["run --password=", "Winter2026!Pass", " and mysql -u admin -p", "MySqlRoot99!", " url https://api.internal/login?password=", "UrlQueryPass88!", "&next=/app"],
+      "expected": "run --password=[PASSWORD_REDACTED] and mysql -u admin -p[PASSWORD_REDACTED] url https://api.internal/login?password=[PASSWORD_REDACTED]&next=/app"
+    },
+    {
+      "id": "stream-13-password-code-immunity",
+      "payloadParts": ["PWD=/srv/app/current\nmkdir -p dist/assets\npassword := os.Getenv(\"DB_PASS\")\nif password === confirmPassword {\n  password_hash = \"sha256_9f86d081884c7d659a2feaa0c55ad015\"\n  password = \"YOUR_PASSWORD\"\n  db_pwd = \"<password>\"\n}"],
+      "expected": "PWD=/srv/app/current\nmkdir -p dist/assets\npassword := os.Getenv(\"DB_PASS\")\nif password === confirmPassword {\n  password_hash = \"sha256_9f86d081884c7d659a2feaa0c55ad015\"\n  password = \"YOUR_PASSWORD\"\n  db_pwd = \"<password>\"\n}"
     }
   ],
   "convertGuardrailsCases": [

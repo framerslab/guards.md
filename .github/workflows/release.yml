@@ -294,7 +294,7 @@ jobs:
 
   publish-pypi:
     name: Publish PyPI (guards-md + optional aliases)
-    if: ${{ inputs.publish_pypi == true }}
+    if: ${{ (github.event_name == 'release' && github.event.release.prerelease != true) || inputs.publish_pypi == true }}
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -309,7 +309,16 @@ jobs:
         working-directory: packages/guards-md-py
         env:
           BUILD_ALIASES: ${{ inputs.publish_pypi_aliases == true && 'true' || 'false' }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || '' }}
         run: |
+          if [ -n "$RELEASE_TAG" ]; then
+            EXPECTED_VER="${RELEASE_TAG#v}"
+            PY_VER="$(python -c 'import pathlib, re; m = re.search(r"^version\s*=\s*\"([^\"]+)\"", pathlib.Path("pyproject.toml").read_text(), re.M); print(m.group(1) if m else "")')"
+            if [ "$EXPECTED_VER" != "$PY_VER" ]; then
+              echo "Release tag ($RELEASE_TAG -> $EXPECTED_VER) does not match pyproject.toml version ($PY_VER)" >&2
+              exit 1
+            fi
+          fi
           python -m pip install --upgrade build
           python -m unittest discover -s . -p "test_*.py" -v
           rm -rf dist dist-aliases

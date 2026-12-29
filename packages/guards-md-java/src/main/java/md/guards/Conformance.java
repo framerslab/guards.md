@@ -30,6 +30,10 @@ public final class Conformance {
 
         /**
          * Defensively copies the failures list to ensure immutability.
+         *
+         * @param ok {@code true} when every conformance vector passed with zero failures
+         * @param checksPassed Number of conformance vectors that passed
+         * @param failures Failure descriptions
          */
         public Result {
             failures = List.copyOf(Objects.requireNonNull(failures, "failures"));

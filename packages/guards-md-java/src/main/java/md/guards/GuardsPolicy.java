@@ -37,6 +37,17 @@ public record GuardsPolicy(
 
     /**
      * Validates non-null components for an immutable {@link GuardsPolicy}.
+     *
+     * @param guardsSpec Specification version string ({@code "1.0"})
+     * @param issuer Policy issuer identifier
+     * @param standard Guardrail standard identifier
+     * @param license Policy license identifier
+     * @param mode Enforcement mode ({@code "enforce"} or {@code "dry-run"})
+     * @param preset Top-level policy preset name
+     * @param allowSubdirRelax Whether child directories are allowed to relax parent settings
+     * @param boundaries Enforcement actions across the five agent execution boundaries
+     * @param piiRedaction Tier-0 PII and secret redaction configuration
+     * @param premiseGuard Premise verification configuration for memory writes
      */
     public GuardsPolicy {
         Objects.requireNonNull(guardsSpec, "guardsSpec");
@@ -68,6 +79,12 @@ public record GuardsPolicy(
 
         /**
          * Validates non-null boundary action names.
+         *
+         * @param input Action on inbound user messages
+         * @param toolCall Action on outbound tool arguments
+         * @param toolOutput Action on tool outputs
+         * @param streamOutput Action on streamed assistant tokens
+         * @param memoryWrite Action on persistent memory writes
          */
         public Boundaries {
             Objects.requireNonNull(input, "input");
@@ -127,6 +144,20 @@ public record GuardsPolicy(
 
         /**
          * Defensively copies all collection and map fields to ensure deep immutability.
+         *
+         * @param enabled Whether deterministic redaction is enabled
+         * @param presets Active preset groups
+         * @param categories Optional explicit category allowlist, or {@code null}
+         * @param style Replacement formatting style
+         * @param codeDiffImmunity Whether code artifacts are exempted from post-stage PII matches
+         * @param holdbackChars Streaming lookahead window size in Unicode code points
+         * @param maxTokenChars Maximum single-token buffer length in Unicode code points
+         * @param maxBlockChars Maximum multi-line PEM block buffer length in Unicode code points
+         * @param vaultEnabled Whether tool-scoped PII vault exemptions are enabled
+         * @param vaultAllowTools Tool-name to allowed argument-key list mapping
+         * @param denyPaths Case-insensitive repository path globs blocked from file access
+         * @param allowlist Exact literals exempted from redaction
+         * @param denylist Custom sensitive literals or prefixes added to redaction
          */
         public PiiRedaction {
             presets = List.copyOf(Objects.requireNonNull(presets, "presets"));
@@ -218,6 +249,12 @@ public record GuardsPolicy(
 
         /**
          * Validates non-null premise-guard revision policy.
+         *
+         * @param enabled Whether premise verification is active
+         * @param cueGate Whether verification triggers only on retrospective cue phrases
+         * @param minConfidence Minimum verifier confidence threshold in {@code [0.0, 1.0]}
+         * @param revisions Revision policy ({@code "allow"} or {@code "deny"})
+         * @param failOpen Whether verifier timeouts or errors fail open instead of blocking
          */
         public PremiseGuard {
             Objects.requireNonNull(revisions, "revisions");

@@ -325,7 +325,7 @@ var (
 			category: "ENV_SECRET_ASSIGNMENT",
 			isSecret: true,
 			stage:    "pre",
-			re:       regexp.MustCompile(
+			re: regexp.MustCompile(
 				"[\"']?([A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|POSTGRES_PASSWORD|MYSQL_PASSWORD|REDIS_PASSWORD|MONGO_PASSWORD|DB_PASSWORD|DATABASE_PASSWORD|ADMIN_PASSWORD|MASTER_PASSWORD|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)|password)[\"']?[ \\t]{0,16}[:=][ \\t]{0,16}[\"']?([^ \\t\\r\\n\\v\\f'\"`,;]{12,256})[\"']?",
 			),
 			boundaryGroup: 1,
@@ -458,7 +458,7 @@ var (
 			category: "IP_ADDRESS",
 			isSecret: false,
 			stage:    "post",
-			re:       regexp.MustCompile(
+			re: regexp.MustCompile(
 				`((?:` + ipv4OctetPat + `\.){3}` + ipv4OctetPat + `)(?:$|[^.0-9A-Za-z])`,
 			),
 			boundaryGroup: 1,

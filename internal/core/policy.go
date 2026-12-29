@@ -316,7 +316,7 @@ func DefaultPolicy() *Policy {
 		Mode:             "enforce",
 		Preset:           "coding-agent",
 		AllowSubdirRelax: false,
-		Boundaries:       Boundaries{
+		Boundaries: Boundaries{
 			Input:        "redact",
 			ToolCall:     "block_secrets",
 			ToolOutput:   "redact",
@@ -1193,7 +1193,7 @@ func MergePolicies(parent, child *Policy) *Policy {
 		Mode:             mode,
 		Preset:           preset,
 		AllowSubdirRelax: false,
-		Boundaries:       Boundaries{
+		Boundaries: Boundaries{
 			Input:        stricter(parent.Boundaries.Input, child.Boundaries.Input, textBoundaryRank),
 			ToolCall:     stricterToolCall(parent.Boundaries.ToolCall, child.Boundaries.ToolCall),
 			ToolOutput:   stricter(parent.Boundaries.ToolOutput, child.Boundaries.ToolOutput, textBoundaryRank),

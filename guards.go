@@ -283,7 +283,7 @@ func toCorePolicy(p *Policy) *core.Policy {
 		Mode:             p.Mode,
 		Preset:           p.Preset,
 		AllowSubdirRelax: p.AllowSubdirRelax,
-		Boundaries:       core.Boundaries{
+		Boundaries: core.Boundaries{
 			Input:        p.Boundaries.Input,
 			ToolCall:     p.Boundaries.ToolCall,
 			ToolOutput:   p.Boundaries.ToolOutput,
@@ -329,7 +329,7 @@ func fromCorePolicy(p *core.Policy) *Policy {
 		Preset:           cp.Preset,
 		AllowSubdirRelax: cp.AllowSubdirRelax,
 		Boundaries:       Boundaries(cp.Boundaries),
-		PIIRedaction:     PIIRedaction{
+		PIIRedaction: PIIRedaction{
 			Enabled:          cp.PIIRedaction.Enabled,
 			Presets:          cp.PIIRedaction.Presets,
 			Categories:       cp.PIIRedaction.Categories,

@@ -46,7 +46,13 @@ func main() {
 
 	validSet := make(map[string]bool, len(checked.Valid))
 	for _, f := range checked.Valid {
-		slash := filepath.ToSlash(f)
+		rel := f
+		if filepath.IsAbs(f) {
+			if r, relErr := filepath.Rel(absDir, f); relErr == nil {
+				rel = r
+			}
+		}
+		slash := filepath.ToSlash(rel)
 		validSet[slash] = true
 		if filepath.Base(slash) == "guards.md" {
 			fmt.Fprintf(os.Stderr, "modcheck: forbidden lowercase guards.md path %s\n", slash)

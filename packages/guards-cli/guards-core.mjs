@@ -1427,19 +1427,35 @@ const UNCLOSED_QUOTED_PASSWORD_P1_P2A_RE =
 const UNCLOSED_QUOTED_PASSWORD_P2B_RE =
   /(?<=[ \t])-p(?:"[^"\r\n]{0,128}|'[^'\r\n]{0,128})$/;
 const DRAIN_CUSTOM_IDENT_RE = /^[A-Za-z0-9_-]+/;
+const DRAIN_JWT_TOKEN_RE = /^[A-Za-z0-9_-]+/;
 const DRAIN_URI_RE = /^[^\s"'`<>]+/;
-const DRAIN_ENV_VAL_RE = /^[^\s'"`,;&|<>]+/;
+const DRAIN_ENV_VAL_RE = /^[^\s'"`,;]+/;
+const DRAIN_CLI_FLAG_VAL_RE = /^[^\s'"`;|&<>]+/;
+const DRAIN_URL_QUERY_VAL_RE = /^[^&#\s'"`<>]+/;
 const DRAIN_DOUBLE_QUOTED_VAL_RE = /^[^"\r\n]+/;
 const DRAIN_SINGLE_QUOTED_VAL_RE = /^[^'\r\n]+/;
 const DRAIN_GENERIC_TOKEN_RE = /^[^\s"'`<>()[\]{},;]+/;
 
 function getOversizedTokenDrainRe(hit, winText) {
   if (hit.category === 'CUSTOM_DENYLIST') return DRAIN_CUSTOM_IDENT_RE;
+  if (hit.category === 'JWT_BEARER') return DRAIN_JWT_TOKEN_RE;
   if (hit.category === 'DATABASE_URI') return DRAIN_URI_RE;
   if (hit.category === 'ENV_SECRET_ASSIGNMENT' || hit.category === 'PASSWORD') {
     const prevCh = winText && hit.start > 0 ? winText[hit.start - 1] : '';
     if (prevCh === '"') return DRAIN_DOUBLE_QUOTED_VAL_RE;
     if (prevCh === "'") return DRAIN_SINGLE_QUOTED_VAL_RE;
+    const leftSlice = winText ? winText.slice(Math.max(0, hit.start - 72), hit.start) : '';
+    if (hit.category === 'PASSWORD' && /[?&](?:password|passwd|passphrase|pwd)=$/i.test(leftSlice)) {
+      return DRAIN_URL_QUERY_VAL_RE;
+    }
+    if (
+      hit.category === 'PASSWORD'
+      && /(?:--[A-Za-z0-9_.-]*(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})|-D[A-Za-z0-9_.-]+\.(?:password|passwd|passphrase|pwd)=|[ \t]-p)$/i.test(
+        leftSlice,
+      )
+    ) {
+      return DRAIN_CLI_FLAG_VAL_RE;
+    }
     return DRAIN_ENV_VAL_RE;
   }
   return DRAIN_GENERIC_TOKEN_RE;
@@ -1607,7 +1623,7 @@ export function createStreamProcessor(options = {}) {
       if (openPem >= base && !options.observeOnly) safeCut = Math.min(safeCut, openPem - base);
       if (passwordActive) {
         const uq = UNCLOSED_QUOTED_PASSWORD_P1_P2A_RE.exec(win) || UNCLOSED_QUOTED_PASSWORD_P2B_RE.exec(win);
-        if (uq && win.length - Math.max(base, uq.index) < maxTokenChars) {
+        if (uq && win.length - Math.max(base, uq.index) <= Math.max(maxTokenChars, 336)) {
           safeCut = Math.min(safeCut, Math.max(0, uq.index - base));
         }
       }

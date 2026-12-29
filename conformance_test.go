@@ -531,6 +531,38 @@ func TestStreamingDrainOversizedAndStyles(t *testing.T) {
 	if _, err := guards.ParsePolicy("---\n$schema: 123\nguards_spec: \"1.0\"\n---\n"); err == nil {
 		t.Fatal("expected ParseError on non-string $schema")
 	}
+
+	// 6. Split OpenAI key with 32-rune holdback must not emit partial prefix before reaching 40-char threshold.
+	sr32 := guards.NewStreamRedactor(guards.StreamOptions{HoldbackChars: 32})
+	part1 := sr32.Push("sk-" + strings.Repeat("A", 33))
+	part2 := sr32.Push(strings.Repeat("B", 20) + "!")
+	part3 := sr32.Flush()
+	if got := part1 + part2 + part3; got != "[OPENAI_KEY_REDACTED]!" {
+		t.Fatalf("32-rune holdback split key leaked: %q", got)
+	}
+
+	// 7. ConvertGuardrails strips inline comment on legacy mode: dry-run # observe only.
+	convInline, err := guards.ConvertGuardrails("---\nmode: dry-run # observe only\n---\n\n# Body\n")
+	if err != nil {
+		t.Fatalf("ConvertGuardrails inline comment error: %v", err)
+	}
+	parsedInline, err := guards.ParsePolicy(convInline)
+	if err != nil {
+		t.Fatalf("ParsePolicy converted inline comment error: %v", err)
+	}
+	if parsedInline.Mode != "dry-run" {
+		t.Fatalf("expected converted mode dry-run, got %q", parsedInline.Mode)
+	}
+
+	// 8. Misindented block list items must fail closed instead of attaching to prior list.
+	misindentedVault := "---\nguards_spec: \"1.0\"\npii_redaction:\n  vault_allow_tools:\n    \"tickets.read\":\n      - \"customer_email\"\n- \"injected_field\"\n---\n"
+	if _, err := guards.ParsePolicy(misindentedVault); err == nil {
+		t.Fatal("expected ParseError on misindented top-level list item after vault_allow_tools")
+	}
+	misindentedDeny := "---\nguards_spec: \"1.0\"\npii_redaction:\n  deny_paths:\n    - \"**/.env\"\n      - \"**/*.pem\"\n---\n"
+	if _, err := guards.ParsePolicy(misindentedDeny); err == nil {
+		t.Fatal("expected ParseError on inconsistent block list item indentation")
+	}
 }
 
 func TestNewReaderNeverSplitsUTF8Runes(t *testing.T) {

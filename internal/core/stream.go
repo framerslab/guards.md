@@ -213,6 +213,15 @@ func isEnvDrainStopRune(r rune) bool {
 	}
 }
 
+func isStreamSpaceRune(r rune) bool {
+	switch r {
+	case ' ', '\t', '\r', '\n', '\v', '\f':
+		return true
+	default:
+		return false
+	}
+}
+
 func isCustomIdentRune(r rune) bool {
 	return isASCIIWord(r) || r == '-'
 }
@@ -528,6 +537,16 @@ func (s *StreamRedactor) Push(chunk string) string {
 					safeCut = startRune - base
 				}
 			}
+		}
+	}
+
+	if safeCut > 0 && safeCut < len(s.buf) && !isStreamSpaceRune(s.buf[safeCut-1]) && !isStreamSpaceRune(s.buf[safeCut]) {
+		probe := safeCut
+		for probe > 0 && !isStreamSpaceRune(s.buf[probe-1]) && safeCut-probe <= 64 {
+			probe--
+		}
+		if safeCut-probe <= 64 && (probe == 0 || isStreamSpaceRune(s.buf[probe-1])) {
+			safeCut = probe
 		}
 	}
 

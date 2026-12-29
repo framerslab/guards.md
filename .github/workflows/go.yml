@@ -87,6 +87,21 @@ jobs:
           PIPED="$(printf 'key=\033[31m%s\033[0m\n' "$TOK" | go run ./cmd/guards-md pipe | tr -d '\r')"
           test "$PIPED" = "key=[OPENAI_KEY_REDACTED]"
 
+          TMP_DIR="$(mktemp -d)"
+          mkdir -p "$TMP_DIR/child"
+          printf -- '---\nguards_spec: "1.0"\npii_redaction:\n  enabled: true\n---\n' > "$TMP_DIR/GUARDS.md"
+          printf -- '---\nguards_spec: "1.0"\npii_redaction:\n  enabled: false\n---\n' > "$TMP_DIR/child/GUARDS.md"
+          CHILD_OUT="$(printf 'key=%s\n' "$TOK" | go run ./cmd/guards-md redact --dir "$TMP_DIR/child" | tr -d '\r')"
+          test "$CHILD_OUT" = "key=[OPENAI_KEY_REDACTED]"
+
+          printf '{}\n' > "$TMP_DIR/empty.json"
+          set +e
+          go run ./cmd/guards-md verify-conformance --fixtures "$TMP_DIR/empty.json" >/dev/null 2>&1
+          RC_EMPTY_FIX=$?
+          set -e
+          test "$RC_EMPTY_FIX" -eq 1
+          rm -rf "$TMP_DIR"
+
       - name: Check Go module zip constraints for guards.md@v1.2.0
         shell: bash
         run: cd .github/tools/modcheck && go run . ../../..

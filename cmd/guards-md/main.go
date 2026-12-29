@@ -130,27 +130,35 @@ func cmdRedact(cmdName string, args []string) int {
 		}
 	}
 
-	policy := guards.DefaultPolicy()
-	guardsPath := filepath.Join(targetDir, "GUARDS.md")
-	if rawBytes, readErr := os.ReadFile(guardsPath); readErr == nil {
-		parsed, parseErr := guards.ParsePolicy(string(rawBytes))
-		if parseErr != nil {
-			fmt.Fprintf(os.Stderr, "Malformed GUARDS.md: %v\n", parseErr)
-			return 2
-		}
-		policy = parsed
+	corePolicy, loadErr := core.LoadEffectivePolicy(targetDir)
+	if loadErr != nil {
+		fmt.Fprintf(os.Stderr, "Malformed GUARDS.md: %v\n", loadErr)
+		return 2
 	}
 
-	if !policy.PIIRedaction.Enabled {
-		_, _ = io.Copy(os.Stdout, os.Stdin)
+	if !corePolicy.PIIRedaction.Enabled {
+		if _, copyErr := io.Copy(os.Stdout, os.Stdin); copyErr != nil && !isBrokenPipeError(copyErr) {
+			fmt.Fprintf(os.Stderr, "%s I/O error: %v\n", cmdName, copyErr)
+			return 1
+		}
 		return 0
 	}
 
-	opts := guards.StreamOptionsFromPolicy(policy)
+	opts := core.StreamOptionsFromPolicy(corePolicy)
 	opts.StripANSI = !keepANSI
-	reader := guards.NewReader(os.Stdin, opts)
-	_, _ = io.Copy(os.Stdout, reader)
+	reader := core.NewReader(os.Stdin, opts)
+	if _, copyErr := io.Copy(os.Stdout, reader); copyErr != nil && !isBrokenPipeError(copyErr) {
+		fmt.Fprintf(os.Stderr, "%s I/O error: %v\n", cmdName, copyErr)
+		return 1
+	}
 	return 0
+}
+
+func isBrokenPipeError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "broken pipe")
 }
 
 func cmdConvert(args []string) int {
@@ -403,6 +411,15 @@ func cmdVerifyConformance(args []string) int {
 	var fixtures conformanceFixtures
 	if err := json.Unmarshal(rawBytes, &fixtures); err != nil {
 		fmt.Fprintf(os.Stderr, "Malformed fixtures JSON: %v\n", err)
+		return 1
+	}
+	if len(fixtures.ParseValid) == 0 ||
+		len(fixtures.ParseInvalid) == 0 ||
+		len(fixtures.MergeMonotonic) == 0 ||
+		len(fixtures.DenyPathCases) == 0 ||
+		len(fixtures.StreamingVectors) == 0 ||
+		len(fixtures.ConvertGuardrailsCases) == 0 {
+		fmt.Fprintf(os.Stderr, "Incomplete conformance fixtures in %s\n", fixturesPath)
 		return 1
 	}
 

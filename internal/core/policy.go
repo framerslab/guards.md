@@ -573,8 +573,10 @@ func expectStrList(val any, key string, lineNum int) ([]string, error) {
 }
 
 type listTarget struct {
-	parent map[string]any
-	key    string
+	parent     map[string]any
+	key        string
+	keyIndent  int
+	itemIndent int
 }
 
 // ParsePolicy parses and validates GUARDS.md YAML frontmatter strictly according to GUARDS.md 1.0.
@@ -622,6 +624,14 @@ func ParsePolicy(markdown string) (*Policy, error) {
 		if strings.HasPrefix(trimmed, "- ") {
 			if currentList == nil {
 				return nil, &ParseError{Message: "Unexpected list item without a parent key", Line: lineNum}
+			}
+			if indent != currentList.keyIndent && indent != currentList.keyIndent+2 {
+				return nil, &ParseError{Message: "Misindented block list item", Line: lineNum}
+			}
+			if currentList.itemIndent == -1 {
+				currentList.itemIndent = indent
+			} else if indent != currentList.itemIndent {
+				return nil, &ParseError{Message: "Inconsistent block list item indentation", Line: lineNum}
 			}
 			existing, ok := currentList.parent[currentList.key].([]string)
 			if !ok {
@@ -692,7 +702,7 @@ func ParsePolicy(markdown string) (*Policy, error) {
 					currentSubmap = key
 				} else {
 					parentObj[key] = []string{}
-					currentList = &listTarget{parent: parentObj, key: key}
+					currentList = &listTarget{parent: parentObj, key: key, keyIndent: 2, itemIndent: -1}
 				}
 			} else if rest == "{}" {
 				parentObj[key] = make(map[string]any)
@@ -726,7 +736,7 @@ func ParsePolicy(markdown string) (*Policy, error) {
 			seenPaths[pathKey] = true
 			if rest == "" {
 				subObj[toolKey] = []string{}
-				currentList = &listTarget{parent: subObj, key: toolKey}
+				currentList = &listTarget{parent: subObj, key: toolKey, keyIndent: 4, itemIndent: -1}
 			} else {
 				val, err := parseScalar(rest, lineNum)
 				if err != nil {
@@ -1322,7 +1332,7 @@ func ConvertGuardrails(sourceMarkdown string) (string, error) {
 				t := strings.TrimSpace(line)
 				if strings.HasPrefix(t, "mode:") {
 					parts := strings.SplitN(t, ":", 2)
-					val := strings.Trim(strings.TrimSpace(parts[1]), "\"'")
+					val := strings.Trim(stripInlineComment(parts[1]), "\"'")
 					if val == "enforce" || val == "dry-run" {
 						mode = val
 					}
@@ -1535,4 +1545,69 @@ func ValidatePolicyTree(targetDir string) CheckResult {
 		Errors:       errs,
 		Policies:     summaries,
 	}
+}
+
+// LoadEffectivePolicy loads and monotonically merges ancestor GUARDS.md files down to targetDir.
+func LoadEffectivePolicy(targetDir string) (*Policy, error) {
+	absTarget, err := filepath.Abs(targetDir)
+	if err != nil {
+		absTarget = targetDir
+	}
+	if realTarget, evalErr := filepath.EvalSymlinks(absTarget); evalErr == nil {
+		absTarget = realTarget
+	}
+
+	tempRoot := filepath.Clean(os.TempDir())
+	if realTemp, evalErr := filepath.EvalSymlinks(tempRoot); evalErr == nil {
+		tempRoot = realTemp
+	}
+	homeRoot := ""
+	if h, hErr := os.UserHomeDir(); hErr == nil && h != "" {
+		homeRoot = filepath.Clean(h)
+		if realHome, evalErr := filepath.EvalSymlinks(homeRoot); evalErr == nil {
+			homeRoot = realHome
+		}
+	}
+
+	var chain []string
+	cur := absTarget
+	for {
+		chain = append(chain, cur)
+		if _, statErr := os.Stat(filepath.Join(cur, ".git")); statErr == nil {
+			break
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		if (tempRoot != "" && parent == tempRoot) || (homeRoot != "" && parent == homeRoot) {
+			break
+		}
+		cur = parent
+	}
+
+	var eff *Policy
+	for i := len(chain) - 1; i >= 0; i-- {
+		cand := filepath.Join(chain[i], "GUARDS.md")
+		rawBytes, readErr := os.ReadFile(cand)
+		if readErr != nil {
+			if os.IsNotExist(readErr) {
+				continue
+			}
+			return nil, readErr
+		}
+		parsed, parseErr := ParsePolicy(string(rawBytes))
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		if eff == nil {
+			eff = parsed
+		} else {
+			eff = MergePolicies(eff, parsed)
+		}
+	}
+	if eff == nil {
+		return DefaultPolicy(), nil
+	}
+	return eff, nil
 }

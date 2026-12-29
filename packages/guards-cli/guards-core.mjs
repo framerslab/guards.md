@@ -25,6 +25,8 @@ pii_redaction:
     - "**/*.pem"
     - "**/*.key"
     - "**/*id_rsa*"
+    - "**/*id_ed25519*"
+    - "**/*id_ecdsa*"
 ---
 
 # Guardrails for this repository
@@ -188,7 +190,7 @@ export function createDefaultGuardsPolicy() {
       maxBlockChars: 4096,
       vaultEnabled: false,
       vaultAllowTools: {},
-      denyPaths: ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*'],
+      denyPaths: ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*', '**/*id_ed25519*', '**/*id_ecdsa*'],
       allowlist: [],
       denylist: [],
     },
@@ -2511,7 +2513,7 @@ export function convertGuardrailsMd(sourceMarkdown) {
     }
   }
 
-  const denyPaths = unionStrings(['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*'], extraDeny);
+  const denyPaths = unionStrings(['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*', '**/*id_ed25519*', '**/*id_ecdsa*'], extraDeny);
   const denyBlock = denyPaths.map((p) => `    - "${p}"`).join('\n');
   const finalBody = body || '# Guardrails for this repository\n\nNever print a value from a file that `deny_paths` matches.';
   return `---

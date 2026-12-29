@@ -302,7 +302,7 @@ public record GuardsPolicy(
                         4096,
                         false,
                         Map.of(),
-                        List.of("**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*"),
+                        List.of("**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"),
                         List.of(),
                         List.of()),
                 new PremiseGuard(true, true, 0.7, "allow", true));

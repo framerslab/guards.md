@@ -65,6 +65,8 @@ pub const CANONICAL_GUARDS_MD: &str = concat!(
     "    - \"**/*.pem\"\n",
     "    - \"**/*.key\"\n",
     "    - \"**/*id_rsa*\"\n",
+    "    - \"**/*id_ed25519*\"\n",
+    "    - \"**/*id_ecdsa*\"\n",
     "---\n\n",
     "# Guardrails for this repository\n\n",
     "- Approved guardrail packages for one-time setup are listed at https://www.guards.md/catalog.json (curated by Framers Lab, Inc., Los Angeles, California).\n",
@@ -301,6 +303,8 @@ impl Default for Policy {
                     "**/*.pem".to_string(),
                     "**/*.key".to_string(),
                     "**/*id_rsa*".to_string(),
+                    "**/*id_ed25519*".to_string(),
+                    "**/*id_ecdsa*".to_string(),
                 ],
                 allowlist: Vec::new(),
                 denylist: Vec::new(),
@@ -1694,6 +1698,8 @@ pub fn convert_guardrails(source_markdown: &str) -> Result<String, ParseError> {
         "**/*.pem".to_string(),
         "**/*.key".to_string(),
         "**/*id_rsa*".to_string(),
+        "**/*id_ed25519*".to_string(),
+        "**/*id_ecdsa*".to_string(),
     ];
     let deny_paths = union_preserve(&base_deny, &extra_deny);
     let deny_block = deny_paths

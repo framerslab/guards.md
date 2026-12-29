@@ -2,7 +2,7 @@
   "name": "guards-md",
   "version": "1.1.0",
   "mcpName": "io.github.framerslab/guards-md",
-  "description": "Zero-dependency CLI, 12-agent hook installer, MCP firewall proxy, and streaming secret/PII redactor for GUARDS.md 1.0 deterministic AI agent guardrails.",
+  "description": "Zero-dependency CLI, hook and ignore-file installer for 12 coding agents, MCP firewall proxy, and streaming secret/PII redactor for GUARDS.md 1.0 deterministic AI agent guardrails.",
   "license": "Apache-2.0",
   "author": "Framers Lab, Inc. <team@manic.agency> (https://frame.dev)",
   "homepage": "https://www.guards.md/",

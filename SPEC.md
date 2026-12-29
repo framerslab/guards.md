@@ -27,6 +27,8 @@ pii_redaction:
     - "**/*.pem"
     - "**/*.key"
     - "**/*id_rsa*"
+    - "**/*id_ed25519*"
+    - "**/*id_ecdsa*"
 ---
 
 # Guardrails for this repository
@@ -126,7 +128,7 @@ Parsers **MUST** fail closed on:
   - `max_block_chars`: Integer `256..65536`, default `4096`.
   - `vault_enabled`: Boolean, default `false`.
   - `vault_allow_tools`: Map of tool names to arrays of allowed argument keys, default `{}`.
-  - `deny_paths`: Array of case-insensitive glob patterns (default `["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*"]`).
+  - `deny_paths`: Array of case-insensitive glob patterns (default `["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]`).
   - `allowlist`: Array of exact literal strings exempted from redaction, default `[]`.
   - `denylist`: Array of custom literal strings or prefix tokens matched as `CUSTOM_DENYLIST` (each at most `max_token_chars` long), default `[]`.
 - `premise_guard` (optional object; optional mutually-exclusive alias `anti_gaslighting` in `@framers/agentos` and `www.guards.md`):
@@ -229,7 +231,7 @@ New `GUARDS.md` 1.0 ports (such as Go, Rust, Java, C#, or Python) **MUST** follo
 
 `GUARDS.md` separates one-time human-reviewed setup from runtime enforcement:
 
-- **Setup time (human-reviewed):** A maintainer (or a coding agent instructed during setup, subject to human lockfile and diff review) creates `GUARDS.md` (`npm create guards` or `npx guards-md init`), wires native coding-agent permissions, fail-closed `PreToolUse` hooks, and a fenced `guards-md:start` block in `AGENTS.md` (`npx guards-md init --hooks` for default and detected agents, or `--all-agents` across all 12 supported harnesses), converts any legacy `GUARDRAILS.md` path list (`npx guards-md convert-guardrails GUARDRAILS.md`), and selects pinned runtime packages (`--save-exact --ignore-scripts`) from the Framers Lab Approved Guardrails Catalog (`https://www.guards.md/catalog.json` / `npx guards-md catalog`). Autonomous agents reading repository Markdown at runtime **MUST NOT** execute unreviewed package installs.
+- **Setup time (human-reviewed):** A maintainer (or a coding agent instructed during setup, subject to human lockfile and diff review) creates `GUARDS.md` (`npm create guards` or `npx guards-md init`), wires native coding-agent permissions, fail-closed `PreToolUse` hooks, and a fenced `guards-md:start` block in `AGENTS.md` (`npx guards-md init --hooks` for default and detected agents, or `--all-agents` for all 12 supported coding agents: eight get a hook, and Roo Code, Continue, Goose, and Aider get an ignore file), converts any legacy `GUARDRAILS.md` path list (`npx guards-md convert-guardrails GUARDRAILS.md`), and selects pinned runtime packages (`--save-exact --ignore-scripts`) from the Framers Lab Approved Guardrails Catalog (`https://www.guards.md/catalog.json` / `npx guards-md catalog`). Autonomous agents reading repository Markdown at runtime **MUST NOT** execute unreviewed package installs.
 - **Runtime (programmatic and deterministic):** At application startup, host code parses and compiles `GUARDS.md` frontmatter once into a fixed check pipeline (`parseGuardsPolicy` -> `createGuardPipeline` / `guardStream`). On every turn, host code and hooks run all five check points programmatically without relying on prompt instructions.
 
 ---
@@ -237,7 +239,7 @@ New `GUARDS.md` 1.0 ports (such as Go, Rust, Java, C#, or Python) **MUST** follo
 ## 11. Known limits and v1.1 drafts
 
 - Built-in pattern detectors match 35 structured formats and do not detect free-text person names, company names, clinical diagnoses, or unlabeled custom tokens. Add a local named-entity recognition classifier or `denylist` entries where needed.
-- File-tool hooks gate file tools and simple shell reads; unrestricted shell execution still requires an OS or container sandbox.
+- Coding-agent hooks gate file tools, shell commands that name a denied file or search a folder that holds one, and one-line programs that name one. They cannot see inside a script that an agent writes to a file and then runs, and they let a command copy or pack a whole folder; unrestricted shell execution still requires an OS or container sandbox.
 - Guardrails are technical controls and do not by themselves establish HIPAA, PCI-DSS, GDPR, or SOC 2 compliance.
 - Declarative `guards.lock` rule packs (`self-protect`, `destructive-ops`, `mcp-pin`, `egress-allowlist`, `taint-flow`, `done-proof`, `tenant-bind`, `loop-budget`) are tracked as **v1.1 draft proposals** in `github.com/framerslab/guards.md/issues`; teams enforce them in middleware hooks today.
 

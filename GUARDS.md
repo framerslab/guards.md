@@ -15,6 +15,8 @@ pii_redaction:
     - "**/*.pem"
     - "**/*.key"
     - "**/*id_rsa*"
+    - "**/*id_ed25519*"
+    - "**/*id_ecdsa*"
 ---
 
 # Guardrails for this repository

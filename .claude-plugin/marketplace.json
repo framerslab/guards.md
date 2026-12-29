@@ -6,7 +6,7 @@
     "url": "https://frame.dev"
   },
   "metadata": {
-    "description": "Deterministic GUARDS.md 1.0 policy validator, 12-agent hook installer, MCP firewall proxy, and streaming secret/PII redactor.",
+    "description": "Deterministic GUARDS.md 1.0 policy validator, hook and ignore-file installer for 12 coding agents, MCP firewall proxy, and streaming secret/PII redactor.",
     "version": "1.1.0",
     "homepage": "https://www.guards.md/"
   },

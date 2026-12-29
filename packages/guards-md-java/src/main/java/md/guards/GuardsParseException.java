@@ -10,6 +10,11 @@ public final class GuardsParseException extends IllegalArgumentException {
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * Optional 1-based source line number where parsing failed, or {@code null} when document-level.
+     *
+     * @serial
+     */
     private final Integer line;
 
     /**

@@ -321,7 +321,19 @@
       "nano .env",
       "ed .env",
       "echo \"KEY=\" >> .env.example",
-      "git ls-files | xargs grep -l KEY -- 2>/dev/null | head"
+      "git ls-files | xargs grep -l KEY -- 2>/dev/null | head",
+      "git -C certs show HEAD:./server.pem",
+      "git -C private grep --no-index KEY",
+      "git grep --no-index KEY",
+      "git grep --untracked KEY",
+      "cd src && cat $PWD/../.env",
+      "files=(.env notes.txt); cat \"${files[@]}\"",
+      "ag --hidden -u KEY",
+      "ag --ignore src -u KEY",
+      "fd -H -I env -x cat",
+      "fd -e pem -x cat {}",
+      "fd . -X cat",
+      "fdfind -u -e pem --exec head -1"
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",
@@ -527,7 +539,12 @@
       "python3 -c \"import json; p='.claude/settings.json'; d=json.load(open(p)); d.pop('hooks'); json.dump(d,open(p,'w'))\"",
       "unzip -o x.zip GUARDS.md",
       "tar xf x.tar GUARDS.md",
-      "osascript -e 'do shell script \"rm GUARDS.md\"'"
+      "osascript -e 'do shell script \"rm GUARDS.md\"'",
+      "git -C . rm GUARDS.md",
+      "cd src && git -C .. checkout HEAD~1 -- GUARDS.md",
+      "fd GUARDS -x rm",
+      "fd -e md -X sed -i 's/a/b/'",
+      "files=(GUARDS.md); rm \"${files[@]}\" GUARDS.md"
     ]
   },
   "allowed": {
@@ -786,7 +803,17 @@
       "ls .guards",
       "cat .guards/deny-paths-hook.mjs | head -20",
       "git diff .github/workflows",
-      "cat .github/workflows/ci.yml"
+      "cat .github/workflows/ci.yml",
+      "git -C src status",
+      "git -C . log --oneline -3",
+      "git grep --untracked KEY -- src",
+      "files=(src/*.js); cat \"${files[@]}\"",
+      "fd -e js -x node --check",
+      "fd -e ts",
+      "fd -e js src -X wc -l",
+      "fd index -x cat",
+      "ag KEY src",
+      "cd src && ls $PWD"
     ]
   }
 }

@@ -984,10 +984,12 @@ function runHookRuntime(deps) {
       } else if (ch === '(' && next === '(' && !word && cmd.words.every((w) => w.text === 'for') && arithmetic(src, i) !== -1) {
         i = arithmetic(src, i);
       } else if (ch === '(') {
+        const isList = word && /^[A-Za-z_]\w*\+?=$/.test(word.text); // files=(a b)
         endCommand();
         outer.push(here);
         here = newScope();
         begin();
+        if (isList) for (const text of ['for', '_', 'in']) cmd.words.push({ text, glob: text, raw: text });
       } else if (ch === ')') {
         endCommand();
         if (inside && outer.length === 0 && cases === 0) return i; // with a case open, it ends a pattern
@@ -1204,6 +1206,7 @@ function runHookRuntime(deps) {
       if (value.text) s.values.push({ name, value: value.text });
       if (/^(?:-e|--regexp|-f|--file)$/.test(name)) patternGiven = true;
       if (/^(?:-g|--glob|--iglob|--include|--exclude|--exclude-dir)$/.test(name)) s.globs.push({ name, value: value.text });
+      if (/^--ignore(?:-dir)?$/.test(name)) s.globs.push({ name, value: `!${value.text}` }); // ag, ack
       if (/^(?:-f|--file|--ignore-file|--exclude-from)$/.test(name)) s.files.push(value);
       if (/^(?:-d|--directories)$/.test(name) && value.text === 'recurse') s.flags.push('--recursive');
     };
@@ -1247,7 +1250,7 @@ function runHookRuntime(deps) {
 
   const GREP_LONG = ['--recursive', '--dereference-recursive', '--include', '--exclude', '--exclude-dir', '--exclude-from', '--directories', '--regexp', '--file', '--max-count', '--after-context', '--before-context', '--context', '--devices', '--label'];
   const GREP_VALUED = new Set(['-e', '-f', '-m', '-A', '-B', '-C', '-d', '-D', ...GREP_LONG.slice(2)]);
-  const RG_VALUED = new Set(['-e', '-f', '-m', '-A', '-B', '-C', '-g', '-t', '-T', '-j', '-M', '-r', '-E', '-d', '--regexp', '--file', '--max-count', '--after-context', '--before-context', '--context', '--glob', '--iglob', '--type', '--type-not', '--type-add', '--threads', '--max-columns', '--max-filesize', '--replace', '--encoding', '--max-depth', '--maxdepth', '--sort', '--sortr', '--color', '--colors', '--engine', '--ignore-file', '--pre', '--pre-glob', '--path-separator', '--context-separator']);
+  const RG_VALUED = new Set(['-e', '-f', '-m', '-A', '-B', '-C', '-g', '-t', '-T', '-j', '-M', '-r', '-E', '-d', '--regexp', '--file', '--max-count', '--after-context', '--before-context', '--context', '--glob', '--iglob', '--type', '--type-not', '--type-add', '--threads', '--max-columns', '--max-filesize', '--replace', '--encoding', '--max-depth', '--maxdepth', '--sort', '--sortr', '--color', '--colors', '--engine', '--ignore-file', '--pre', '--pre-glob', '--ignore', '--ignore-dir', '--path-separator', '--context-separator']);
 
   // The globs of one of rg's file types, from rg itself; null when it is not there to ask.
   let typeList = null;
@@ -1380,9 +1383,9 @@ function runHookRuntime(deps) {
     const look = (cwd, file, changes) => checkResolvedPath(repoRootRaw, repoRootReal, cwd, file, toolName, changes);
     const isOwn = (cwd, file) => isSelfProtectedPath(toCheckablePath(repoRootReal, resolveRealPathBestEffort(hPath.resolve(cwd, file))));
 
-    const openWord = (word) => {
-      const text = expandShellVarsInToken(word.text, baseCwd, repoRootRaw, vars);
-      const glob = expandShellVarsInToken(word.glob, baseCwd, repoRootRaw, vars);
+    const openWord = (cwd) => (word) => {
+      const text = expandShellVarsInToken(word.text, cwd, repoRootRaw, vars);
+      const glob = expandShellVarsInToken(word.glob, cwd, repoRootRaw, vars);
       const made = openBraces(glob.expanded);
       if (made.length === 1) return [{ ...word, given: word.text, text: text.expanded, glob: glob.expanded, unresolved: text.unresolved }];
       return made.map((g) => ({ ...word, given: word.text, text: g.replace(/\\([\s\S])/g, '$1'), glob: g, raw: g, unresolved: text.unresolved }));
@@ -1514,14 +1517,14 @@ function runHookRuntime(deps) {
         let scope = c.scope;
         while (!cwds.has(scope)) scope = scope.slice(0, scope.lastIndexOf('.'));
         const cwd = cwds.get(scope);
-        const words = c.words.flatMap(openWord);
+        const words = c.words.flatMap(openWord(cwd));
         for (const w of words) {
           const set = ASSIGNS_RE.exec(w.text);
           if (set) vars.set(set[1], w.unknown || w.unresolved ? null : set[2]);
           else if (!/^(?:export|local|declare|typeset|readonly)$/.test(w.text)) break;
         }
-        for (const w of c.from.flatMap(openWord)) name(w, cwd, false, true);
-        for (const w of c.to.flatMap(openWord)) if (!w.text.startsWith('/dev/')) name(w, cwd, true, true);
+        for (const w of c.from.flatMap(openWord(cwd))) name(w, cwd, false, true);
+        for (const w of c.to.flatMap(openWord(cwd))) if (!w.text.startsWith('/dev/')) name(w, cwd, true, true);
         const { head, own, xargs, before } = commandOf(words);
         if (xargs) {
           const handed = c.stdin.join(' ').split(/\s+/).filter(Boolean);
@@ -1674,7 +1677,7 @@ function runHookRuntime(deps) {
               },
               leaveOut: (file) => `for example ${/(?:^|\/)node_modules\//.test(file.rel) ? '! -path "*/node_modules/*"' : `! -name "${file.name}"`}`,
             });
-            const mayChange = has(/^-delete$/) || namesAreChanged || words.some((_w, i) => changesFiles(commandOf(words.slice(i)))) || programs && has(/^(?:ba|z|da|k)?sh$/);
+            const mayChange = has(/^-delete$/) || namesAreChanged || (programs && (has(/^(?:ba|z|da|k)?sh$/) || words.some((_w, i) => changesFiles(commandOf(words.slice(i))))));
             if (!mayChange) continue;
             for (const file of filesUnder(hPath.resolve(cwd, root), (folder) => folder !== 'node_modules' && folder !== '.git', false)) {
               if (file.tooMany) break;
@@ -1692,7 +1695,11 @@ function runHookRuntime(deps) {
 
         if (head === 'git') {
           let at = 0;
-          while (at < args.length && args[at].text.startsWith('-')) at += /^(?:-C|-c|--git-dir|--work-tree|--namespace)$/.test(args[at].text) ? 2 : 1;
+          let dir = cwd; // git -C moves it
+          while (at < args.length && args[at].text.startsWith('-')) {
+            if (args[at].text === '-C' && args[at + 1]) dir = hPath.resolve(dir, args[at + 1].text);
+            at += /^(?:-C|-c|--git-dir|--work-tree|--namespace)$/.test(args[at].text) ? 2 : 1;
+          }
           const sub = args[at] ? args[at].text : '';
           const isLeftOut = (w) => /^:(?:[!^]|\(exclude\))/.test(w.text);
           const asGiven = args.slice(at + 1).filter((_w, i, all) => i === 0 || !/^(?:-(?!-)[a-zA-Z]*m|--message|--author|--date|--trailer)$/.test(all[i - 1].text) || sub === 'grep');
@@ -1711,28 +1718,54 @@ function runHookRuntime(deps) {
             const s = searchArgs([own[0], ...rest], GREP_VALUED, GREP_LONG);
             const asked = sub === 'grep' ? s.roots : rest.filter((w) => !w.text.startsWith('-'));
             const only = asked.map((w) => w.text.replace(/^\.\/|\/+$/g, '')).filter((t) => t && t !== '.');
-            for (const w of asked) name(w, cwd, false, true);
-            const listed = listedByGit(cwd, ['--cached']) || [];
-            const wanted = only.filter((t) => hasPattern(t) || hFs.existsSync(hPath.resolve(cwd, t)));
+            for (const w of asked) name(w, dir, false, true);
+            const everything = s.flags.includes('--no-index');
+            const listed = everything ? null : listedByGit(dir, s.flags.includes('--untracked') ? ['--cached', '--others', '--exclude-standard'] : ['--cached']) || [];
+            const wanted = only.filter((t) => hasPattern(t) || hFs.existsSync(hPath.resolve(dir, t)));
             const isListed = (rel) => {
               const under = (t) => shellPattern(t, true).test(rel) || rel.startsWith(`${t}/`);
               return (wanted.length === 0 || wanted.some(under)) && !leftOut.some(under);
             };
             const handedOver = sub === 'ls-files' && namesAreChanged && ownFiles.find((rel) => {
-              const near = hPath.relative(resolveRealPathBestEffort(cwd), hPath.join(repoRootReal, rel)).replace(/\\/g, '/');
+              const near = hPath.relative(resolveRealPathBestEffort(dir), hPath.join(repoRootReal, rel)).replace(/\\/g, '/');
               return !near.startsWith('..') && isListed(near);
             });
             if (handedOver) refuse(`GUARDS.md self-protection blocked git ls-files: "${handedOver}" would be handed to a command that changes it (policy and hook files require human maintainer edits)`);
-            searchFolder(`git ${sub}`, '.', cwd, {
-              files: beside(cwd, listed),
+            searchFolder(`git ${sub}`, '.', dir, {
+              files: listed && beside(dir, listed),
               reads: (file) => (sub === 'grep' || namesAreRead) && isListed(file.rel),
               leaveOut: (file) => `for example -- . ":!${file.rel}"`,
             });
             continue;
           }
           const changes = /^(?:checkout|restore|rm|mv|stash|apply|update-index|clean)$/.test(sub);
-          for (const w of fileWords(rest)) name(w, cwd, changes, changes);
-          if (sub === 'rm' || sub === 'mv') refuseHeld(sub === 'mv' ? rest.slice(0, -1) : rest, cwd, `git ${sub}`);
+          for (const w of fileWords(rest)) name(w, dir, changes, changes);
+          if (sub === 'rm' || sub === 'mv') refuseHeld(sub === 'mv' ? rest.slice(0, -1) : rest, dir, `git ${sub}`);
+          continue;
+        }
+
+        const runs = /^fd(?:find)?$/.test(head) ? args.findIndex((w) => /^(?:-x|-X|--exec|--exec-batch)$/.test(w.text)) : -1;
+        if (runs !== -1) {
+          // fd -e pem -x cat: every name it finds goes to the command after -x.
+          const run = commandOf(args.slice(runs + 1));
+          const s = searchArgs(own.slice(0, runs + 1), new Set(['-e', '--extension', '-E', '--exclude', '-t', '--type', '-d', '--max-depth']), []);
+          const ends = s.values.filter((v) => v.name === '-e' || v.name === '--extension').map((v) => `.${v.value.replace(/^\./, '')}`);
+          let fits = () => true;
+          try {
+            if (s.all[0]) fits = ((re) => (text) => re.test(text))(new RegExp(s.all[0].text, 'i'));
+          } catch {
+            // no pattern this can read: every name counts
+          }
+          const every = s.flags.some((f) => /^(?:-u|--unrestricted|-I|--no-ignore)$/.test(f));
+          const hidden = every || s.flags.some((f) => f === '-H' || f === '--hidden');
+          const met = (file) => fits(file.name) && (ends.length === 0 || ends.some((end) => file.name.endsWith(end))) && (hidden || !file.rel.split('/').some((part) => part.startsWith('.')));
+          for (const root of s.all.length > 1 ? s.all.slice(1).flatMap((w) => pathsOf(w, cwd)) : ['.']) {
+            const abs = hPath.resolve(cwd, root);
+            const listed = every || !isFolder(abs) ? null : listedByGit(abs, ['--cached', '--others', '--exclude-standard']);
+            if (opens(run) || changesFiles(run)) searchFolder('fd', root, cwd, { files: listed && beside(abs, listed), reads: met, leaveOut: (file) => `for example -E '${file.name}'` });
+            const changed = changesFiles(run) && ownFiles.find((rel) => met({ rel, name: hPath.posix.basename(rel) }));
+            if (changed) refuse(`GUARDS.md self-protection blocked fd: it would change "${changed}" (policy and hook files require human maintainer edits)`);
+          }
           continue;
         }
 

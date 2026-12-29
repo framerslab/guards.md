@@ -35,12 +35,21 @@ guards-md verify-conformance
 ## Programmatic Usage
 
 ```python
-from pathlib import Path
-from guards_md import guard_stream, match_deny_path, merge_guards_policies, parse_guards_policy
+from guards_md import (
+    guard_async_stream,
+    guard_stream,
+    load_policy_for_dir,
+    match_deny_path,
+)
 
-policy = parse_guards_policy(Path("GUARDS.md").read_text(encoding="utf-8"))
+policy = load_policy_for_dir(".")
 assert match_deny_path("apps/web/.env.production", policy["piiRedaction"]["denyPaths"])
 
-for safe_chunk in guard_stream(token_iterator, holdback_chars=policy["piiRedaction"]["holdbackChars"]):
+# Synchronous iterator streaming
+for safe_chunk in guard_stream(token_iterator, policy=policy):
     emit_to_client(safe_chunk)
+
+# Async iterator streaming (FastAPI / Starlette StreamingResponse)
+async for safe_chunk in guard_async_stream(async_token_iterator, policy=policy):
+    await emit_async(safe_chunk)
 ```

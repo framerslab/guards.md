@@ -270,7 +270,7 @@ impl Default for Policy {
         Self {
             guards_spec: "1.0".to_string(),
             issuer: "Framers Lab, Inc.".to_string(),
-            standard: "AgentOS Guardrails".to_string(),
+            standard: "GUARDS.md 1.0".to_string(),
             license: "Apache-2.0".to_string(),
             mode: "enforce".to_string(),
             preset: "coding-agent".to_string(),

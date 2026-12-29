@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import io
 import json
@@ -9,7 +10,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, AsyncIterator, Dict, List
 from unittest import mock
 
 import guards_md
@@ -742,6 +743,90 @@ class GuardsMdConformanceTest(unittest.TestCase):
                 )
             self.assertFalse((dir_dry / "GUARDS.md").exists())
             self.assertFalse((dir_dry / "AGENTS.md").exists())
+
+    def test_guard_async_stream_4char_split_credentials_and_load_policy_for_dir(self) -> None:
+        self.assertIn("guard_async_stream", guards_md.__all__)
+        self.assertIn("StreamRedactor", guards_md.__all__)
+        self.assertIn("load_policy_for_dir", guards_md.__all__)
+
+        policy = guards_md.load_policy_for_dir(REPO_ROOT)
+        self.assertEqual(policy["guardsSpec"], "1.0")
+        self.assertEqual(policy["standard"], "GUARDS.md 1.0")
+
+        key = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
+        pwd = "Tr0ub4dor&3!xK#9pLq$2"
+        sha = "a571293084dc9f7e8348b866c89e089e6fd2aef1"
+        uuid = "550e8400-e29b-41d4-a716-446655440000"
+        raw = (
+            f"commit {sha}\n"
+            f"req={uuid}\n"
+            f"OPENAI_API_KEY={key}\n"
+            f'DB_PASSWORD="{pwd}"\n'
+            "mail=alice@company.org\n"
+        )
+        chunks_4 = [raw[i : i + 4] for i in range(0, len(raw), 4)]
+
+        async def gen_4char() -> AsyncIterator[str]:
+            for piece in chunks_4:
+                await asyncio.sleep(0)
+                yield piece
+
+        async def collect() -> str:
+            parts: List[str] = []
+            async for safe in guards_md.guard_async_stream(gen_4char(), policy=policy):
+                parts.append(safe)
+            return "".join(parts)
+
+        out = asyncio.run(collect())
+        self.assertIn("[OPENAI_KEY_REDACTED]", out)
+        self.assertIn("[PASSWORD_REDACTED]", out)
+        self.assertIn("[EMAIL]", out)
+        self.assertNotIn(key[:10], out)
+        self.assertNotIn(pwd[:8], out)
+        self.assertIn(sha, out)
+        self.assertIn(uuid, out)
+        self.assertEqual(out, guards_md.redact_one_pass(raw, policy=policy))
+
+        # Verify convert_guardrails_md extracts guardrails: "0.1" filesystem.read deny resources
+        # across inline lists, block-list resources followed by allow/write rules, inline comments,
+        # and rejects malformed quoted paths instead of dropping them silently.
+        v01_guardrails = (
+            "---\n"
+            'guardrails: "0.1"\n'
+            "default: ask\n"
+            "rules: # filesystem restrictions\n"
+            "  - id: protect-vault\n"
+            "    effect: deny\n"
+            "    action: filesystem.read\n"
+            "    resources:\n"
+            '      - "**/.env"\n'
+            '      - "config/prod.p12"\n'
+            '      - "**/payroll.csv"\n'
+            "  - id: allow-docs\n"
+            "    effect: allow\n"
+            "    action: filesystem.read\n"
+            "    resources:\n"
+            '      - "docs/**"\n'
+            "  - id: write-only-deny\n"
+            "    effect: deny\n"
+            "    action: filesystem.write\n"
+            '    resources: ["src/readonly/**"]\n'
+            "---\n\n"
+            "# Action rules\n"
+        )
+        converted = guards_md.convert_guardrails_md(v01_guardrails)
+        conv_policy = guards_md.parse_guards_policy(converted)
+        self.assertIn("config/prod.p12", conv_policy["piiRedaction"]["denyPaths"])
+        self.assertIn("**/payroll.csv", conv_policy["piiRedaction"]["denyPaths"])
+        self.assertNotIn("docs/**", conv_policy["piiRedaction"]["denyPaths"])
+        self.assertNotIn("src/readonly/**", conv_policy["piiRedaction"]["denyPaths"])
+
+        for bad_src in (
+            '---\ndeny_paths:\n  - "unterminated/secret.pem\n---\n',
+            '---\nrules:\n  - id: bad\n    effect: deny\n    resources:\n      - "unterminated.key\n---\n',
+        ):
+            with self.assertRaises(guards_md.GuardsPolicyParseError):
+                guards_md.convert_guardrails_md(bad_src)
 
 
 if __name__ == "__main__":

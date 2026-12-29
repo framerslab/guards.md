@@ -1,12 +1,12 @@
 {
   "name": "guards-md",
-  "version": "1.1.0",
+  "version": "1.3.0",
   "description": "Deterministic GUARDS.md 1.0 policy validator, BeforeTool/AfterTool hook installer, and stdio MCP guardrail server.",
   "contextFileName": "GUARDS.md",
   "mcpServers": {
     "guards-md": {
       "command": "npx",
-      "args": ["-y", "guards-md@1.1.0", "mcp-server"]
+      "args": ["-y", "guards-md@1.3.0", "mcp-server"]
     }
   }
 }

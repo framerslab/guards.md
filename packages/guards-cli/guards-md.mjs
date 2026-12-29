@@ -5161,7 +5161,7 @@ function cmdMcpServer(args) {
   const tools = [
     {
       name: 'guards_compile_policy',
-      description: 'Compile a plain-English stack and threat description offline into a schema-verified GUARDS.md 1.0 policy.',
+      description: 'Compile a plain-English stack and threat description into a schema-verified GUARDS.md 1.0 policy (offline deterministic facet compiler; scrubs credentials locally before extraction).',
       inputSchema: {
         type: 'object',
         properties: {
@@ -5178,12 +5178,13 @@ function cmdMcpServer(args) {
     },
     {
       name: 'guards_validate',
-      description: 'Validate GUARDS.md 1.0 YAML frontmatter or verify monotonic directory policy inheritance.',
+      description: 'Validate GUARDS.md 1.0 YAML frontmatter, optional BYOG custom-detectors.json, or monotonic directory policy inheritance.',
       inputSchema: {
         type: 'object',
         properties: {
           directory: { type: 'string', description: 'Optional directory path to scan for GUARDS.md files.' },
           markdown: { type: 'string', description: 'Optional raw GUARDS.md markdown content to validate directly.' },
+          customDetectors: { type: 'object', description: 'Optional .guards/custom-detectors.json object.' },
         },
         additionalProperties: false,
       },
@@ -5195,7 +5196,9 @@ function cmdMcpServer(args) {
         type: 'object',
         properties: {
           text: { type: 'string', description: 'Input text to scan and redact.' },
+          markdown: { type: 'string', description: 'Optional child GUARDS.md policy markdown merged monotonically on top of the repository GUARDS.md.' },
           onlySecrets: { type: 'boolean', description: 'When true, redact only secret credentials.' },
+          chunkSize: { type: 'string', enum: ['4-char', '16-char', '64-char', 'full'] },
         },
         required: ['text'],
         additionalProperties: false,
@@ -5208,6 +5211,7 @@ function cmdMcpServer(args) {
         type: 'object',
         properties: {
           path: { type: 'string', description: 'Repository-relative or absolute path to check.' },
+          markdown: { type: 'string', description: 'Optional child GUARDS.md policy markdown merged monotonically on top of the repository GUARDS.md.' },
           write: { type: 'boolean', description: 'Whether the intended operation mutates the file.' },
         },
         required: ['path'],
@@ -5297,17 +5301,31 @@ function cmdMcpServer(args) {
         }
 
         if (toolName === 'guards_validate' || toolName === 'guards_validate_policy') {
+          let customCount = 0;
+          if (tArgs.customDetectors !== undefined && tArgs.customDetectors !== null) {
+            const cd = validateCustomDetectorsConfig(tArgs.customDetectors);
+            if (!cd.ok) {
+              const cdOut = { ok: false, valid: false, error: `customDetectors: ${cd.error}` };
+              reply({
+                jsonrpc: '2.0',
+                id: msg.id,
+                result: { isError: true, content: [{ type: 'text', text: JSON.stringify(cdOut) }], structuredContent: cdOut },
+              });
+              return;
+            }
+            customCount = cd.detectors.length;
+          }
           if (typeof tArgs.markdown === 'string') {
             try {
               const policy = parseGuardsPolicy(tArgs.markdown);
-              const out = { ok: true, policy };
+              const out = { ok: true, valid: true, customDetectorsCount: customCount, policy };
               reply({
                 jsonrpc: '2.0',
                 id: msg.id,
                 result: { isError: false, content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out },
               });
             } catch (err) {
-              const out = { ok: false, error: err instanceof Error ? err.message : String(err) };
+              const out = { ok: false, valid: false, error: err instanceof Error ? err.message : String(err) };
               reply({
                 jsonrpc: '2.0',
                 id: msg.id,
@@ -5322,6 +5340,8 @@ function cmdMcpServer(args) {
           const tree = validatePolicyTree(target);
           const out = {
             ok: tree.ok,
+            valid: tree.ok,
+            customDetectorsCount: customCount,
             rootDir: tree.rootDir,
             filesChecked: tree.filesChecked,
             errors: tree.errors,
@@ -5338,9 +5358,13 @@ function cmdMcpServer(args) {
         if (toolName === 'guards_redact' || toolName === 'guards_redact_sample') {
           const text = String(tArgs.text ?? '');
           const guardsPath = path.join(dir, 'GUARDS.md');
-          const policy = fs.existsSync(guardsPath)
+          const repoPolicy = fs.existsSync(guardsPath)
             ? parseGuardsPolicy(fs.readFileSync(guardsPath, 'utf8'))
             : createDefaultGuardsPolicy();
+          const basePolicy = { ...repoPolicy, allowSubdirRelax: false };
+          const policy = typeof tArgs.markdown === 'string' && tArgs.markdown.trim()
+            ? mergeGuardsPolicies(basePolicy, parseGuardsPolicy(tArgs.markdown))
+            : basePolicy;
           const customRes = loadRepoCustomDetectorsResult(dir);
           if (!customRes.ok) {
             reply({
@@ -5357,10 +5381,20 @@ function cmdMcpServer(args) {
             onlySecrets: Boolean(tArgs.onlySecrets),
             customDetectors: customRes.detectors,
           });
+          const chunkMode = ['4-char', '16-char', '64-char', 'full'].includes(tArgs.chunkSize)
+            ? tArgs.chunkSize
+            : 'full';
           const hits = scanDeterministic(text, scanOpts);
-          const redactedText = hits.length > 0 ? redactOnePass(text, scanOpts) : text;
+          let redactedText = hits.length > 0 ? redactOnePass(text, scanOpts) : text;
+          if (chunkMode !== 'full') {
+            const step = chunkMode === '4-char' ? 4 : (chunkMode === '64-char' ? 64 : 16);
+            const chunks = [];
+            for (let i = 0; i < text.length; i += step) chunks.push(text.slice(i, i + step));
+            redactedText = Array.from(guardStreamSync(chunks, scanOpts)).join('');
+          }
           const out = {
             redactedText,
+            chunkMode,
             hitCount: hits.length,
             categories: Array.from(new Set(hits.map((h) => h.category))),
           };
@@ -5376,9 +5410,13 @@ function cmdMcpServer(args) {
           const rawPath = String(tArgs.path ?? '');
           const isWrite = Boolean(tArgs.write);
           const guardsPath = path.join(dir, 'GUARDS.md');
-          const policy = fs.existsSync(guardsPath)
+          const repoPolicy = fs.existsSync(guardsPath)
             ? parseGuardsPolicy(fs.readFileSync(guardsPath, 'utf8'))
             : createDefaultGuardsPolicy();
+          const basePolicy = { ...repoPolicy, allowSubdirRelax: false };
+          const policy = typeof tArgs.markdown === 'string' && tArgs.markdown.trim()
+            ? mergeGuardsPolicies(basePolicy, parseGuardsPolicy(tArgs.markdown))
+            : basePolicy;
           const checkPaths = uriOrPathToRelCheckPaths(dir, rawPath);
           const selfBlocked = isWrite && checkPaths.some((p) => isSelfProtectedPath(p));
           const denyBlocked = checkPaths.some((p) => matchDenyPath(p, policy.piiRedaction.denyPaths));

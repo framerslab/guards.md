@@ -2585,6 +2585,11 @@ function inspectAgentsMdTargetOrExit(dir, agentsPath) {
       console.error(`Refusing to edit AGENTS.md: symlink at ${agentsPath} resolves outside ${dirReal}`);
       process.exit(1);
     }
+    const relParts = rel.split(path.sep);
+    if (relParts.includes('.git') || path.basename(targetReal).toLowerCase() === 'guards.md') {
+      console.error(`Refusing to edit AGENTS.md: symlink at ${agentsPath} points to protected target ${rel}`);
+      process.exit(1);
+    }
     let targetStat = null;
     try {
       targetStat = fs.statSync(targetReal);
@@ -5337,9 +5342,20 @@ function cmdMcpServer(args) {
             ? parseGuardsPolicy(fs.readFileSync(guardsPath, 'utf8'))
             : createDefaultGuardsPolicy();
           const customRes = loadRepoCustomDetectorsResult(dir);
+          if (!customRes.ok) {
+            reply({
+              jsonrpc: '2.0',
+              id: msg.id,
+              result: {
+                isError: true,
+                content: [{ type: 'text', text: customRes.error }],
+              },
+            });
+            return;
+          }
           const scanOpts = policyToScanOptions(policy, {
             onlySecrets: Boolean(tArgs.onlySecrets),
-            customDetectors: customRes.ok ? customRes.detectors : [],
+            customDetectors: customRes.detectors,
           });
           const hits = scanDeterministic(text, scanOpts);
           const redactedText = hits.length > 0 ? redactOnePass(text, scanOpts) : text;

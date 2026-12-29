@@ -2233,7 +2233,8 @@ export function createGuardedFetch(options = {}) {
     throw new Error('createGuardedFetch requires a fetch implementation');
   }
   const onReceipt = typeof options.onReceipt === 'function' ? options.onReceipt : null;
-  const scanOpts = policyToScanOptions(policy);
+  const normalizedCustomDetectors = normalizePipelineCustomDetectors(options.customDetectors);
+  const scanOpts = policyToScanOptions(policy, { customDetectors: normalizedCustomDetectors });
   const decoder = new TextDecoder('utf-8');
   const encoder = new TextEncoder();
 
@@ -2507,6 +2508,9 @@ export function createGuardPipeline(options = {}) {
       let verdict;
       try {
         verdict = g.check({ boundary: boundaryName, text: cur.text, decision: cur.decision, policy });
+        if (verdict && typeof verdict.then === 'function') {
+          throw new TypeError(`Synchronous customGuards.check() (${g.id || 'guard'}) must not return a Promise`);
+        }
       } catch {
         if (g.failClosed !== false && !dryRun) {
           return {
@@ -2851,7 +2855,11 @@ export function createGuardPipeline(options = {}) {
     },
 
     guardFetch(fetchImpl) {
-      return createGuardedFetch({ policy, fetch: fetchImpl });
+      return createGuardedFetch({
+        policy,
+        fetch: fetchImpl,
+        customDetectors: normalizedCustomDetectors,
+      });
     },
 
     async guardMemoryWrite({ userMessage = '', draftReply = '', record } = {}) {

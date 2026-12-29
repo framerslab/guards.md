@@ -1980,6 +1980,17 @@ func RunInitCLI(args []string, stdout, stderr io.Writer) int {
 					fmt.Fprintf(stderr, "Refusing to edit symlink %s: %v\n", agentsPath, evalErr)
 					return 1
 				}
+				realRoot, rootErr := filepath.EvalSymlinks(absDir)
+				if rootErr != nil {
+					realRoot = absDir
+				}
+				if relToRoot, relErr := filepath.Rel(realRoot, realAgents); relErr == nil {
+					slashed := filepath.ToSlash(relToRoot)
+					if slashed == ".git" || strings.HasPrefix(slashed, ".git/") || strings.Contains(slashed, "/.git/") || strings.EqualFold(filepath.Base(realAgents), "GUARDS.md") {
+						fmt.Fprintf(stderr, "Refusing to edit symlink %s pointing to protected target %s\n", agentsPath, relToRoot)
+						return 1
+					}
+				}
 				agentsDestPath = realAgents
 				if targetInfo, statErr := os.Stat(realAgents); statErr == nil {
 					agentsPerm = targetInfo.Mode().Perm()

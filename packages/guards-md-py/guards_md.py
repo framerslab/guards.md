@@ -1603,7 +1603,7 @@ def guard_stream(
     )
 
     eff_holdback = max(32, holdback_chars)
-    eff_left = max(64, left_context_chars)
+    eff_left = max(96, left_context_chars)
     eff_max_token = max(eff_holdback, max_token_chars)
     eff_max_block = max(eff_max_token, max_block_chars)
     left_context = ""
@@ -2279,6 +2279,10 @@ def _cmd_py_init(args: Sequence[str]) -> int:
                     rel = resolved_agents.as_posix()
                 if rel == "." or rel == ".." or rel.startswith(".." + os.sep) or os.path.isabs(rel):
                     sys.stderr.write("Refusing to edit AGENTS.md: symlink target escapes target directory\n")
+                    return 1
+                rel_parts = rel.replace("\\", "/").split("/")
+                if ".git" in rel_parts or resolved_agents.name.lower() == "guards.md":
+                    sys.stderr.write("Refusing to edit AGENTS.md: symlink points to protected target\n")
                     return 1
                 agents_dest_path = resolved_agents
             if agents_dest_path.is_dir():

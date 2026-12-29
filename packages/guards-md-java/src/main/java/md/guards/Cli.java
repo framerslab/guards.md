@@ -495,6 +495,24 @@ public final class Cli {
                                             + agentsPath);
                             return 1;
                         }
+                        Path relAgents = realDir.relativize(realAgents);
+                        boolean inGit = false;
+                        for (Path comp : relAgents) {
+                            if (".git".equals(comp.toString())) {
+                                inGit = true;
+                                break;
+                            }
+                        }
+                        String baseName =
+                                realAgents.getFileName() != null
+                                        ? realAgents.getFileName().toString()
+                                        : "";
+                        if (inGit || "guards.md".equalsIgnoreCase(baseName)) {
+                            err.println(
+                                    "Refusing to edit AGENTS.md symlink pointing to protected target: "
+                                            + agentsPath);
+                            return 1;
+                        }
                     }
                     String existing = Files.readString(agentsPath, StandardCharsets.UTF_8);
                     try {

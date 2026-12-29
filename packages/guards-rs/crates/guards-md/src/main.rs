@@ -333,6 +333,21 @@ fn cmd_init(args: &[String]) -> u8 {
                 );
                 return 1;
             }
+            if let Ok(rel) = real_agents.strip_prefix(&real_dir) {
+                let in_git = rel.components().any(|c| c.as_os_str() == ".git");
+                let is_guards = real_agents
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|s| s.eq_ignore_ascii_case("guards.md"))
+                    .unwrap_or(false);
+                if in_git || is_guards {
+                    eprintln!(
+                        "Refusing to edit AGENTS.md symlink pointing to protected target: {}",
+                        agents_path.display()
+                    );
+                    return 1;
+                }
+            }
         }
         let existing = match fs::read_to_string(&agents_path) {
             Ok(s) => s,

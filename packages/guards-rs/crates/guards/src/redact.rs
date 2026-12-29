@@ -1306,16 +1306,12 @@ fn is_valid_password_value(
             return false;
         }
     }
-    if is_pwd
+    !(is_pwd
         && (val.starts_with('/')
             || val.starts_with("./")
             || val.starts_with("../")
             || val.starts_with("~/")
-            || is_windows_drive_path(val))
-    {
-        return false;
-    }
-    true
+            || is_windows_drive_path(val)))
 }
 
 struct MatchCtx<'a> {

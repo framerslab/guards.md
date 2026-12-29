@@ -22,10 +22,42 @@ on:
     types: [published]
 
 permissions:
-  contents: read
+  contents: write
   id-token: write
 
 jobs:
+  attach-jvm-jars:
+    name: Build and attach zero-dependency Java 17 JARs to GitHub Release
+    if: ${{ github.event_name == 'release' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: packages/guards-md-java/pom.xml
+      - name: Build and verify Java 17 release JARs
+        working-directory: packages/guards-md-java
+        run: |
+          mvn -B -ntp verify
+          mvn -B -ntp -P release -Dgpg.skip=true package
+          java -jar target/guards-md-1.2.0.jar verify-conformance
+          sha256sum target/guards-md-1.2.0.jar target/guards-md-1.2.0-sources.jar target/guards-md-1.2.0-javadoc.jar > target/guards-md-1.2.0.jar.sha256
+      - name: Upload JAR assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.event.release.tag_name }}
+        working-directory: packages/guards-md-java/target
+        run: |
+          gh release upload "$TAG_NAME" \
+            guards-md-1.2.0.jar \
+            guards-md-1.2.0-sources.jar \
+            guards-md-1.2.0-javadoc.jar \
+            guards-md-1.2.0.jar.sha256 \
+            --clobber
+
   publish-npm:
     name: Publish npm distribution suite (unscoped primary + global aliases + @framers mirrors)
     if: ${{ github.event_name == 'release' || inputs.publish_npm == true }}

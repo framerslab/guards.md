@@ -9,12 +9,12 @@ const DOC_STRIPE_SAMPLE: &str = concat!("sk", "_test_", "4eC39HqLyjWDarjtT1zdp7d
 const DOC_AWS_SAMPLE: &str = concat!("AKIA", "IOSFODNN7EXAMPLE");
 
 const VALID_EIN_PREFIXES: &[&str] = &[
-    "01", "02", "03", "04", "05", "06", "10", "11", "12", "13", "14", "15", "16", "20", "21",
-    "22", "23", "24", "25", "26", "27", "30", "32", "33", "34", "35", "36", "37", "38", "39",
-    "40", "41", "42", "43", "44", "45", "46", "47", "48", "50", "51", "52", "53", "54", "55",
-    "56", "57", "58", "59", "60", "61", "62", "63", "64", "65", "66", "67", "68", "71", "72",
-    "73", "74", "75", "76", "77", "80", "81", "82", "83", "84", "85", "86", "87", "88", "90",
-    "91", "92", "93", "94", "95", "98", "99",
+    "01", "02", "03", "04", "05", "06", "10", "11", "12", "13", "14", "15", "16", "20", "21", "22",
+    "23", "24", "25", "26", "27", "30", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41",
+    "42", "43", "44", "45", "46", "47", "48", "50", "51", "52", "53", "54", "55", "56", "57", "58",
+    "59", "60", "61", "62", "63", "64", "65", "66", "67", "68", "71", "72", "73", "74", "75", "76",
+    "77", "80", "81", "82", "83", "84", "85", "86", "87", "88", "90", "91", "92", "93", "94", "95",
+    "98", "99",
 ];
 
 fn iban_expected_len(country: &str) -> Option<usize> {
@@ -843,7 +843,9 @@ pub fn is_valid_iban(raw: &str) -> bool {
         || !bytes[1].is_ascii_uppercase()
         || !bytes[2].is_ascii_digit()
         || !bytes[3].is_ascii_digit()
-        || !bytes[4..].iter().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        || !bytes[4..]
+            .iter()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
     {
         return false;
     }
@@ -988,9 +990,9 @@ fn validate_candidate(
         ValidatorKind::NotDocAws => val != DOC_AWS_SAMPLE,
         ValidatorKind::NotDocStripe => val != DOC_STRIPE_SAMPLE,
         ValidatorKind::EnvSecret => is_valid_env_secret_value(val, eng),
-        ValidatorKind::TwilioContext => {
-            eng.twilio_cue.is_match(char_window_around(full_text, start, 48, 48))
-        }
+        ValidatorKind::TwilioContext => eng
+            .twilio_cue
+            .is_match(char_window_around(full_text, start, 48, 48)),
         ValidatorKind::CreditCardLuhn => {
             let digits: String = val.chars().filter(char::is_ascii_digit).collect();
             let is_unix_ms = digits.len() == 13
@@ -1133,9 +1135,8 @@ fn scan_internal(text: &str, options: &ScanOptions) -> (Vec<InternalHit>, Vec<(u
         }
     }
 
-    let overlaps_immune = |s: usize, e: usize| -> bool {
-        immune.iter().any(|&(is, ie)| ie > s && is < e)
-    };
+    let overlaps_immune =
+        |s: usize, e: usize| -> bool { immune.iter().any(|&(is, ie)| ie > s && is < e) };
 
     let mut candidates: Vec<InternalHit> = Vec::new();
 
@@ -1154,10 +1155,10 @@ fn scan_internal(text: &str, options: &ScanOptions) -> (Vec<InternalHit>, Vec<(u
             let mut matched_end = None;
             if let Some(em) = eng.pem_end.find(rest) {
                 let inner_chars = char_count(&rest[..em.start()]);
-                if (1..=16384).contains(&inner_chars) {
+                if inner_chars >= 1 {
                     matched_end = Some(bm.end() + em.end());
                 }
-            } else if char_count(rest) <= 16384 {
+            } else {
                 matched_end = Some(text.len());
             }
             if let Some(end) = matched_end {
@@ -1316,9 +1317,9 @@ fn scan_internal(text: &str, options: &ScanOptions) -> (Vec<InternalHit>, Vec<(u
                     }
                 }
                 let matched_val = &text[idx..end];
-                let allowed = allow_set
-                    .as_ref()
-                    .map_or(false, |s| s.contains(matched_val) || s.contains(term.as_str()));
+                let allowed = allow_set.as_ref().map_or(false, |s| {
+                    s.contains(matched_val) || s.contains(term.as_str())
+                });
                 if !allowed {
                     candidates.push(InternalHit {
                         category: "CUSTOM_DENYLIST".to_string(),
@@ -1343,7 +1344,10 @@ fn scan_internal(text: &str, options: &ScanOptions) -> (Vec<InternalHit>, Vec<(u
 
     let mut kept: Vec<InternalHit> = Vec::new();
     for cand in candidates {
-        if !kept.iter().any(|k| cand.start < k.end && cand.end > k.start) {
+        if !kept
+            .iter()
+            .any(|k| cand.start < k.end && cand.end > k.start)
+        {
             kept.push(cand);
         }
     }
@@ -1359,9 +1363,7 @@ fn find_case_insensitive_ascii_or_utf8(haystack: &str, needle: &str) -> Vec<(usi
         let h_bytes = haystack.as_bytes();
         let mut pos = 0;
         while pos + n_bytes.len() <= h_bytes.len() {
-            if !haystack.is_char_boundary(pos)
-                || !haystack.is_char_boundary(pos + n_bytes.len())
-            {
+            if !haystack.is_char_boundary(pos) || !haystack.is_char_boundary(pos + n_bytes.len()) {
                 pos += 1;
                 continue;
             }
@@ -1556,7 +1558,18 @@ impl DrainMode {
                 ch.is_whitespace()
                     || matches!(
                         ch,
-                        '"' | '\'' | '`' | '<' | '>' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';'
+                        '"' | '\''
+                            | '`'
+                            | '<'
+                            | '>'
+                            | '('
+                            | ')'
+                            | '['
+                            | ']'
+                            | '{'
+                            | '}'
+                            | ','
+                            | ';'
                     )
             }
             Self::CustomIdent => !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'),
@@ -1597,7 +1610,7 @@ fn find_pending_uri_start(win: &str) -> Option<usize> {
     {
         return None;
     }
-    let schemes = [
+    let db_schemes = [
         "postgresql",
         "postgres",
         "mongodb+srv",
@@ -1611,7 +1624,7 @@ fn find_pending_uri_start(win: &str) -> Option<usize> {
     ];
     let before = &win[..sep];
     let before_lower = before.to_ascii_lowercase();
-    for scheme in schemes {
+    for scheme in db_schemes {
         if before_lower.ends_with(scheme) {
             let start = sep - scheme.len();
             let prev_ok = match prev_char(win, start) {
@@ -1620,6 +1633,28 @@ fn find_pending_uri_start(win: &str) -> Option<usize> {
             };
             if prev_ok {
                 return Some(start);
+            }
+        }
+    }
+    for http_scheme in ["https", "http"] {
+        if before_lower.ends_with(http_scheme) && !after.contains('/') && !after.contains('@') {
+            if let Some((user_part, pass_part)) = after.split_once(':') {
+                let has_cred_shape = !user_part.is_empty()
+                    && user_part.len() <= 64
+                    && !pass_part.is_empty()
+                    && !pass_part.bytes().all(|b| b.is_ascii_digit());
+                if has_cred_shape {
+                    let start = sep - http_scheme.len();
+                    let prev_ok = match prev_char(win, start) {
+                        None => true,
+                        Some(c) => {
+                            c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '(' | '=' | ',')
+                        }
+                    };
+                    if prev_ok {
+                        return Some(start);
+                    }
+                }
             }
         }
     }
@@ -1807,8 +1842,7 @@ impl StreamRedactor {
         let base = self.left_context.len();
 
         let (all_hits, immune) = scan_internal(&win, &self.scan_options);
-        let buf_hits: Vec<InternalHit> =
-            all_hits.into_iter().filter(|h| h.start >= base).collect();
+        let buf_hits: Vec<InternalHit> = all_hits.into_iter().filter(|h| h.start >= base).collect();
 
         let buf_chars = char_count(&self.buf);
         let safe_cut_chars = buf_chars.saturating_sub(self.eff_holdback);
@@ -1862,8 +1896,7 @@ impl StreamRedactor {
                         &self.scan_options.style,
                         &mut self.style_counts,
                     ));
-                    let head_ctx =
-                        &matched_slice[..byte_index_of_char(&matched_slice, 32)];
+                    let head_ctx = &matched_slice[..byte_index_of_char(&matched_slice, 32)];
                     self.update_left_context(head_ctx);
                     self.buf.clear();
                     self.drain_mode = Some(match h.category.as_str() {
@@ -1975,8 +2008,7 @@ impl StreamRedactor {
         let win = format!("{}{}", self.left_context, self.buf);
         let base = self.left_context.len();
         let (all_hits, _) = scan_internal(&win, &self.scan_options);
-        let buf_hits: Vec<InternalHit> =
-            all_hits.into_iter().filter(|h| h.start >= base).collect();
+        let buf_hits: Vec<InternalHit> = all_hits.into_iter().filter(|h| h.start >= base).collect();
         let len = self.buf.len();
         self.emit_buf_prefix(len, &buf_hits)
     }

@@ -53,9 +53,12 @@ jobs:
         run: |
           cmp crates/guards/fixtures.json ../../conformance/guards-md-v1/fixtures.json
 
-      - name: Check formatting and Clippy lints
+      - name: Check formatting
         run: |
           cargo fmt --all -- --check
+
+      - name: Check Clippy lints
+        run: |
           cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Run workspace unit, conformance, and integration tests

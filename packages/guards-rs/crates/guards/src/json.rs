@@ -224,10 +224,13 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_hex4(&mut self) -> Result<u16, String> {
-        if self.pos + 4 > self.bytes.len() {
+        let Some(slice) = self.bytes.get(self.pos..self.pos + 4) else {
             return Err("unterminated unicode escape".to_string());
+        };
+        if !slice.iter().all(u8::is_ascii_hexdigit) {
+            return Err("invalid hex escape".to_string());
         }
-        let hex = &self.src[self.pos..self.pos + 4];
+        let hex = std::str::from_utf8(slice).map_err(|_| "invalid hex escape".to_string())?;
         self.pos += 4;
         u16::from_str_radix(hex, 16).map_err(|e| format!("invalid hex escape '{hex}': {e}"))
     }

@@ -12,11 +12,10 @@ mod redact;
 pub use conformance::{verify_conformance, ConformanceReport, EMBEDDED_FIXTURES_JSON};
 pub use policy::{
     convert_guardrails, discover_guards_files, is_self_protected_path, match_deny_path,
-    merge_policies, normalize_posix_path, parse_policy, parse_policy_safe,
-    unescape_git_diff_path, validate_policy_tree, Boundaries, ParseError, PiiRedaction, Policy,
-    PolicySummary, PolicyTreeReport, PremiseGuard, SafeParseResult, CANONICAL_GUARDS_MD,
-    CLINICAL_PII_CATEGORIES, FINANCIAL_PII_CATEGORIES, PERSONAL_PII_CATEGORIES,
-    SECRET_PII_CATEGORIES,
+    merge_policies, normalize_posix_path, parse_policy, parse_policy_safe, unescape_git_diff_path,
+    validate_policy_tree, Boundaries, ParseError, PiiRedaction, Policy, PolicySummary,
+    PolicyTreeReport, PremiseGuard, SafeParseResult, CANONICAL_GUARDS_MD, CLINICAL_PII_CATEGORIES,
+    FINANCIAL_PII_CATEGORIES, PERSONAL_PII_CATEGORIES, SECRET_PII_CATEGORIES,
 };
 pub use redact::{
     is_valid_aba, is_valid_iban, is_valid_luhn, is_valid_npi, redact, redact_with_options,

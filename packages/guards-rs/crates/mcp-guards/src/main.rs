@@ -3,9 +3,11 @@ use std::env;
 use std::fs;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use guards::{
     is_self_protected_path, match_deny_path, normalize_posix_path, parse_policy,
@@ -14,6 +16,8 @@ use guards::{
 use serde_json::{json, Map, Value};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
+const MAX_HEADER_BYTES: usize = 16 * 1024;
 
 const MCP_PATH_KEYS: &[&str] = &[
     "path",
@@ -31,9 +35,62 @@ const MCP_PATH_KEYS: &[&str] = &[
     "notebookPath",
 ];
 
+const PATH_KEY_SUFFIXES: &[&str] = &[
+    "_path",
+    "Path",
+    "_paths",
+    "Paths",
+    "_file",
+    "File",
+    "_files",
+    "Files",
+    "_uri",
+    "Uri",
+    "_uris",
+    "Uris",
+    "_dir",
+    "Dir",
+    "_directory",
+    "Directory",
+];
+
 const READONLY_PREFIXES: &[&str] = &[
-    "read", "get", "view", "list", "search", "stat", "head", "tail", "inspect", "describe",
-    "find", "grep",
+    "read", "get", "view", "list", "search", "stat", "head", "tail", "inspect", "describe", "find",
+    "grep",
+];
+
+const MUTATING_SEGMENTS: &[&str] = &[
+    "write",
+    "edit",
+    "save",
+    "put",
+    "set",
+    "update",
+    "create",
+    "delete",
+    "remove",
+    "rm",
+    "unlink",
+    "mv",
+    "move",
+    "rename",
+    "patch",
+    "append",
+    "overwrite",
+    "truncate",
+    "chmod",
+    "chown",
+    "exec",
+    "run",
+];
+
+const PROTOCOL_PASSTHROUGH_KEYS: &[&str] = &[
+    "jsonrpc",
+    "id",
+    "type",
+    "mimeType",
+    "role",
+    "protocolVersion",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,19 +115,34 @@ fn strip_win_verbatim(s: &str) -> &str {
     s.strip_prefix(r"\\?\").unwrap_or(s)
 }
 
-fn resolve_dir(raw: &Path) -> PathBuf {
-    match fs::canonicalize(raw) {
-        Ok(c) => PathBuf::from(strip_win_verbatim(&c.to_string_lossy())),
-        Err(_) => {
-            if raw.is_absolute() {
-                raw.to_path_buf()
-            } else {
-                env::current_dir()
-                    .unwrap_or_else(|_| PathBuf::from("."))
-                    .join(raw)
+fn canonicalize_or_deepest_ancestor(path: &Path) -> PathBuf {
+    if let Ok(c) = fs::canonicalize(path) {
+        return PathBuf::from(strip_win_verbatim(&c.to_string_lossy()));
+    }
+    for anc in path.ancestors().skip(1) {
+        if anc.as_os_str().is_empty() {
+            break;
+        }
+        if let Ok(canon_anc) = fs::canonicalize(anc) {
+            let clean_anc = PathBuf::from(strip_win_verbatim(&canon_anc.to_string_lossy()));
+            if let Ok(rem) = path.strip_prefix(anc) {
+                return clean_anc.join(rem);
             }
+            return clean_anc;
         }
     }
+    path.to_path_buf()
+}
+
+fn resolve_dir(raw: &Path) -> PathBuf {
+    let base = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(raw)
+    };
+    canonicalize_or_deepest_ancestor(&base)
 }
 
 fn load_effective_root_policy(dir: &Path) -> Result<Policy, String> {
@@ -141,10 +213,7 @@ fn uri_or_path_to_rel_check_paths(dir: &Path, raw_candidate: &str) -> Vec<String
     } else {
         dir.join(cand_path)
     };
-    let real = match fs::canonicalize(&abs) {
-        Ok(r) => PathBuf::from(strip_win_verbatim(&r.to_string_lossy())),
-        Err(_) => abs.clone(),
-    };
+    let real = canonicalize_or_deepest_ancestor(&abs);
 
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -166,9 +235,7 @@ fn uri_or_path_to_rel_check_paths(dir: &Path, raw_candidate: &str) -> Vec<String
     for target in [&abs, &real] {
         let target_str = strip_win_verbatim(&target.to_string_lossy()).replace('\\', "/");
         let target_norm = normalize_posix_path(&target_str);
-        if !dir_norm.is_empty()
-            && target_norm.to_ascii_lowercase().starts_with(&dir_prefix)
-        {
+        if !dir_norm.is_empty() && target_norm.to_ascii_lowercase().starts_with(&dir_prefix) {
             push_unique(target_norm[dir_norm.len() + 1..].to_string());
         } else if let Ok(rel) = target.strip_prefix(dir) {
             let rel_s = rel.to_string_lossy().replace('\\', "/");
@@ -184,17 +251,45 @@ fn uri_or_path_to_rel_check_paths(dir: &Path, raw_candidate: &str) -> Vec<String
 
 fn is_readonly_tool(tool_name: &str) -> bool {
     let lower = tool_name.to_ascii_lowercase();
-    for prefix in READONLY_PREFIXES {
-        if lower == *prefix {
-            return true;
-        }
-        if let Some(rest) = lower.strip_prefix(prefix) {
-            if rest.starts_with('_') || rest.starts_with('-') {
-                return true;
+    let segments: Vec<&str> = lower
+        .split(|c: char| c == '_' || c == '-' || c == '.' || c == '/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    let Some(&first) = segments.first() else {
+        return false;
+    };
+    if !READONLY_PREFIXES.contains(&first) {
+        return false;
+    }
+    !segments.iter().any(|seg| MUTATING_SEGMENTS.contains(seg))
+}
+
+fn is_path_key_name(key: &str) -> bool {
+    if MCP_PATH_KEYS.contains(&key) || matches!(key, "paths" | "files" | "uris") {
+        return true;
+    }
+    PATH_KEY_SUFFIXES.iter().any(|sfx| key.ends_with(sfx))
+}
+
+fn collect_all_strings(node: &Value, out: &mut Vec<String>, seen: &mut HashSet<String>) {
+    match node {
+        Value::String(s) => {
+            if !s.is_empty() && seen.insert(s.clone()) {
+                out.push(s.clone());
             }
         }
+        Value::Array(items) => {
+            for item in items {
+                collect_all_strings(item, out, seen);
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values() {
+                collect_all_strings(v, out, seen);
+            }
+        }
+        _ => {}
     }
-    false
 }
 
 fn extract_mcp_path_candidates(args: &Value) -> Vec<String> {
@@ -210,24 +305,8 @@ fn extract_mcp_path_candidates(args: &Value) -> Vec<String> {
             }
             Value::Object(map) => {
                 for (k, v) in map {
-                    if MCP_PATH_KEYS.contains(&k.as_str()) {
-                        if let Some(s) = v.as_str() {
-                            if !s.is_empty() && seen.insert(s.to_string()) {
-                                out.push(s.to_string());
-                            }
-                        }
-                    } else if matches!(k.as_str(), "paths" | "files" | "uris") {
-                        if let Some(arr) = v.as_array() {
-                            for entry in arr {
-                                if let Some(s) = entry.as_str() {
-                                    if !s.is_empty() && seen.insert(s.to_string()) {
-                                        out.push(s.to_string());
-                                    }
-                                } else {
-                                    walk(entry, out, seen);
-                                }
-                            }
-                        }
+                    if is_path_key_name(k) {
+                        collect_all_strings(v, out, seen);
                     } else {
                         walk(v, out, seen);
                     }
@@ -255,7 +334,19 @@ impl ScrubStats {
     }
 
     fn categories_csv(&self) -> String {
-        self.categories.keys().cloned().collect::<Vec<_>>().join(", ")
+        self.categories
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+fn sanitize_label(raw: &str, scan_opts: &ScanOptions) -> String {
+    if scan_opts.enabled {
+        redact_with_options(raw, scan_opts)
+    } else {
+        raw.to_string()
     }
 }
 
@@ -264,6 +355,25 @@ fn scrub_mcp_value(
     scan_opts: &ScanOptions,
     stats: &mut ScrubStats,
     should_redact: bool,
+) -> Value {
+    scrub_mcp_value_inner(val, scan_opts, stats, should_redact, false)
+}
+
+fn scrub_mcp_value_preserving_protocol(
+    val: &Value,
+    scan_opts: &ScanOptions,
+    stats: &mut ScrubStats,
+    should_redact: bool,
+) -> Value {
+    scrub_mcp_value_inner(val, scan_opts, stats, should_redact, true)
+}
+
+fn scrub_mcp_value_inner(
+    val: &Value,
+    scan_opts: &ScanOptions,
+    stats: &mut ScrubStats,
+    should_redact: bool,
+    preserve_protocol_keys: bool,
 ) -> Value {
     match val {
         Value::String(s) => {
@@ -284,16 +394,34 @@ fn scrub_mcp_value(
         Value::Array(items) => Value::Array(
             items
                 .iter()
-                .map(|item| scrub_mcp_value(item, scan_opts, stats, should_redact))
+                .map(|item| {
+                    scrub_mcp_value_inner(
+                        item,
+                        scan_opts,
+                        stats,
+                        should_redact,
+                        preserve_protocol_keys,
+                    )
+                })
                 .collect(),
         ),
         Value::Object(map) => {
             let mut next = Map::with_capacity(map.len());
             for (k, v) in map {
-                next.insert(
-                    k.clone(),
-                    scrub_mcp_value(v, scan_opts, stats, should_redact),
-                );
+                if preserve_protocol_keys && PROTOCOL_PASSTHROUGH_KEYS.contains(&k.as_str()) {
+                    next.insert(k.clone(), v.clone());
+                } else {
+                    next.insert(
+                        k.clone(),
+                        scrub_mcp_value_inner(
+                            v,
+                            scan_opts,
+                            stats,
+                            should_redact,
+                            preserve_protocol_keys,
+                        ),
+                    );
+                }
             }
             Value::Object(next)
         }
@@ -301,40 +429,45 @@ fn scrub_mcp_value(
     }
 }
 
-fn scrub_embedded_resource(
-    res_obj: &Value,
-    dir: &Path,
-    deny_paths: &[String],
-    scan_opts: &ScanOptions,
-    stats: &mut ScrubStats,
+struct ResourceScrubCtx<'a> {
+    dir: &'a Path,
+    deny_paths: &'a [String],
+    scan_opts: &'a ScanOptions,
     should_redact: bool,
     dry_run: bool,
+}
+
+fn scrub_embedded_resource(
+    res_obj: &Value,
+    ctx: &ResourceScrubCtx<'_>,
+    stats: &mut ScrubStats,
 ) -> (Option<Value>, Option<String>) {
     let Some(map) = res_obj.as_object() else {
         return (Some(res_obj.clone()), None);
     };
     if let Some(uri) = map.get("uri").and_then(Value::as_str) {
-        let candidates = uri_or_path_to_rel_check_paths(dir, uri);
-        if candidates.iter().any(|c| match_deny_path(c, deny_paths)) {
-            if dry_run {
+        let candidates = uri_or_path_to_rel_check_paths(ctx.dir, uri);
+        if candidates
+            .iter()
+            .any(|c| match_deny_path(c, ctx.deny_paths))
+        {
+            let safe_uri = sanitize_label(uri, ctx.scan_opts);
+            if ctx.dry_run {
                 eprintln!(
-                    "[dry-run] GUARDS.md deny_paths flagged embedded MCP resource \"{uri}\""
+                    "[dry-run] GUARDS.md deny_paths flagged embedded MCP resource \"{safe_uri}\""
                 );
             } else {
-                return (None, Some(uri.to_string()));
+                return (None, Some(safe_uri));
             }
         }
     }
-    let mut next = map.clone();
-    if let Some(text_val) = next.get("text").cloned() {
-        if text_val.is_string() {
-            next.insert(
-                "text".to_string(),
-                scrub_mcp_value(&text_val, scan_opts, stats, should_redact),
-            );
-        }
-    }
-    (Some(Value::Object(next)), None)
+    let scrubbed = scrub_mcp_value_preserving_protocol(
+        res_obj,
+        ctx.scan_opts,
+        stats,
+        ctx.should_redact,
+    );
+    (Some(scrubbed), None)
 }
 
 fn has_jsonrpc_id(msg: &Value) -> bool {
@@ -395,10 +528,12 @@ fn parse_content_length_header(header: &str) -> Option<usize> {
 fn read_jsonrpc_stream<R, F>(mut reader: R, label: &str, mut on_message: F)
 where
     R: Read,
-    F: FnMut(Value, Framing),
+    F: FnMut(Value, Framing) -> bool,
 {
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 4096];
+    let mut pending_cl: Option<(usize, usize)> = None;
+    let mut ndjson_scan_from: usize = 0;
 
     loop {
         let n = match reader.read(&mut chunk) {
@@ -410,15 +545,38 @@ where
         buf.extend_from_slice(&chunk[..n]);
 
         loop {
-            let lead = buf
-                .iter()
-                .take_while(|&&b| matches!(b, b'\r' | b'\n' | b' ' | b'\t'))
-                .count();
-            if lead > 0 {
-                buf.drain(..lead);
+            if pending_cl.is_none() {
+                let lead = buf
+                    .iter()
+                    .take_while(|&&b| matches!(b, b'\r' | b'\n' | b' ' | b'\t'))
+                    .count();
+                if lead > 0 {
+                    buf.drain(..lead);
+                    ndjson_scan_from = ndjson_scan_from.saturating_sub(lead);
+                }
+                if buf.is_empty() {
+                    ndjson_scan_from = 0;
+                    break;
+                }
             }
-            if buf.is_empty() {
-                break;
+
+            if let Some((body_start, total_needed)) = pending_cl {
+                if buf.len() < total_needed {
+                    break;
+                }
+                pending_cl = None;
+                ndjson_scan_from = 0;
+                let body_bytes = buf[body_start..total_needed].to_vec();
+                buf.drain(..total_needed);
+                match serde_json::from_slice::<Value>(&body_bytes) {
+                    Ok(val) => {
+                        if !on_message(val, Framing::ContentLength) {
+                            return;
+                        }
+                    }
+                    Err(err) => eprintln!("mcp-guards {label} frame parse error: {err}"),
+                }
+                continue;
             }
 
             let probe_len = buf.len().min(32);
@@ -429,34 +587,51 @@ where
                 .starts_with("content-length");
 
             if is_cl {
-                let crlf_pos = find_subslice(&buf, b"\r\n\r\n");
-                let lf_pos = find_subslice(&buf, b"\n\n");
+                let search_window = &buf[..buf.len().min(MAX_HEADER_BYTES)];
+                let crlf_pos = find_subslice(search_window, b"\r\n\r\n");
+                let lf_pos = find_subslice(search_window, b"\n\n");
                 let (sep_idx, sep_len) = match (crlf_pos, lf_pos) {
                     (Some(c), Some(l)) if l < c => (l, 2),
                     (Some(c), _) => (c, 4),
                     (None, Some(l)) => (l, 2),
-                    (None, None) => break,
+                    (None, None) => {
+                        if buf.len() >= MAX_HEADER_BYTES {
+                            eprintln!("mcp-guards {label} frame error: header exceeds limit");
+                            buf.clear();
+                            ndjson_scan_from = 0;
+                        }
+                        break;
+                    }
                 };
                 let header_str = String::from_utf8_lossy(&buf[..sep_idx]);
+                let body_start = sep_idx + sep_len;
                 let Some(byte_len) = parse_content_length_header(&header_str) else {
                     eprintln!("mcp-guards {label} frame error: invalid Content-Length header");
-                    buf.drain(..sep_idx + sep_len);
+                    buf.drain(..body_start);
+                    ndjson_scan_from = 0;
                     continue;
                 };
-                let total_needed = sep_idx + sep_len + byte_len;
-                if buf.len() < total_needed {
-                    break;
+                let Some(total_needed) = body_start.checked_add(byte_len) else {
+                    eprintln!("mcp-guards {label} frame error: Content-Length overflow");
+                    return;
+                };
+                if byte_len > MAX_FRAME_BYTES {
+                    eprintln!("mcp-guards {label} frame error: Content-Length exceeds limit");
+                    return;
                 }
-                let body_bytes = buf[sep_idx + sep_len..total_needed].to_vec();
-                buf.drain(..total_needed);
-                match serde_json::from_slice::<Value>(&body_bytes) {
-                    Ok(val) => on_message(val, Framing::ContentLength),
-                    Err(err) => eprintln!("mcp-guards {label} frame parse error: {err}"),
-                }
+                pending_cl = Some((body_start, total_needed));
             } else {
-                let Some(nl_idx) = buf.iter().position(|&b| b == b'\n') else {
+                let rel_nl = buf[ndjson_scan_from..].iter().position(|&b| b == b'\n');
+                let Some(rel) = rel_nl else {
+                    ndjson_scan_from = buf.len();
+                    if buf.len() > MAX_FRAME_BYTES {
+                        eprintln!("mcp-guards {label} frame error: NDJSON line exceeds limit");
+                        return;
+                    }
                     break;
                 };
+                let nl_idx = ndjson_scan_from + rel;
+                ndjson_scan_from = 0;
                 let line_bytes = buf[..nl_idx].to_vec();
                 buf.drain(..=nl_idx);
                 let line_str = String::from_utf8_lossy(&line_bytes);
@@ -465,7 +640,11 @@ where
                     continue;
                 }
                 match serde_json::from_str::<Value>(trimmed) {
-                    Ok(val) => on_message(val, Framing::Ndjson),
+                    Ok(val) => {
+                        if !on_message(val, Framing::Ndjson) {
+                            return;
+                        }
+                    }
                     Err(err) => eprintln!("mcp-guards {label} frame parse error: {err}"),
                 }
             }
@@ -500,6 +679,415 @@ fn make_blocked_reply(id: &Value, reason: &str, as_jsonrpc_error: bool) -> Value
     }
 }
 
+struct ProxyConfig {
+    dir: PathBuf,
+    dir_str: String,
+    policy: Policy,
+    base_scan_opts: ScanOptions,
+    dry_run: bool,
+    jsonrpc_errors: bool,
+}
+
+fn process_child_object(
+    mut msg: Value,
+    cfg: &ProxyConfig,
+    pending_requests: &Mutex<HashMap<String, String>>,
+) -> Value {
+    let msg_id = msg.get("id").cloned().unwrap_or(Value::Null);
+    let req_method = if has_jsonrpc_id(&msg) {
+        pending_requests
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(&rpc_id_key(&msg_id)))
+    } else {
+        None
+    };
+
+    let out_action = cfg.policy.boundaries.tool_output.as_str();
+    if out_action == "off" || !cfg.base_scan_opts.enabled {
+        return msg;
+    }
+
+    let should_redact = out_action == "redact" && !cfg.dry_run;
+    let should_block = out_action == "block" && !cfg.dry_run;
+    let use_rpc_err = req_method.as_deref() == Some("resources/read") || cfg.jsonrpc_errors;
+
+    let res_ctx = ResourceScrubCtx {
+        dir: &cfg.dir,
+        deny_paths: &cfg.policy.pii_redaction.deny_paths,
+        scan_opts: &cfg.base_scan_opts,
+        should_redact,
+        dry_run: cfg.dry_run,
+    };
+
+    if msg.get("result").is_some() {
+        let mut stats = ScrubStats::new();
+        let mut denied_embedded_uri: Option<String> = None;
+
+        if let Some(res_obj) = msg.get_mut("result").and_then(Value::as_object_mut) {
+            if let Some(content_arr) = res_obj.get("content").and_then(Value::as_array).cloned() {
+                let mut next_content = Vec::with_capacity(content_arr.len());
+                for item in content_arr {
+                    let item_type = item.get("type").and_then(Value::as_str).unwrap_or("");
+                    if item_type == "resource" {
+                        if let Some(res_field) = item.get("resource") {
+                            let (scrubbed_res, denied_uri) =
+                                scrub_embedded_resource(res_field, &res_ctx, &mut stats);
+                            if let Some(d_uri) = denied_uri {
+                                denied_embedded_uri = Some(d_uri.clone());
+                                next_content.push(json!({
+                                    "type": "text",
+                                    "text": format!("[GUARDS_DENY_PATH_REDACTED: {d_uri}]"),
+                                }));
+                            } else if let (Some(mut item_map), Some(sr)) =
+                                (item.as_object().cloned(), scrubbed_res)
+                            {
+                                item_map.insert("resource".to_string(), sr);
+                                next_content.push(Value::Object(item_map));
+                            } else {
+                                next_content.push(item);
+                            }
+                        } else {
+                            next_content.push(item);
+                        }
+                    } else {
+                        next_content.push(scrub_mcp_value_preserving_protocol(
+                            &item,
+                            &cfg.base_scan_opts,
+                            &mut stats,
+                            should_redact,
+                        ));
+                    }
+                }
+                res_obj.insert("content".to_string(), Value::Array(next_content));
+            }
+
+            if let Some(contents_arr) = res_obj.get("contents").and_then(Value::as_array).cloned() {
+                let mut next_contents = Vec::new();
+                for c_item in contents_arr {
+                    let (scrubbed_res, denied_uri) =
+                        scrub_embedded_resource(&c_item, &res_ctx, &mut stats);
+                    if let Some(d_uri) = denied_uri {
+                        denied_embedded_uri = Some(d_uri);
+                    } else if let Some(sr) = scrubbed_res {
+                        next_contents.push(sr);
+                    }
+                }
+                res_obj.insert("contents".to_string(), Value::Array(next_contents));
+            }
+
+            let extra_keys: Vec<String> = res_obj
+                .keys()
+                .filter(|k| !matches!(k.as_str(), "content" | "contents"))
+                .cloned()
+                .collect();
+            for k in extra_keys {
+                if let Some(val) = res_obj.get(&k).cloned() {
+                    res_obj.insert(
+                        k,
+                        scrub_mcp_value_preserving_protocol(
+                            &val,
+                            &cfg.base_scan_opts,
+                            &mut stats,
+                            should_redact,
+                        ),
+                    );
+                }
+            }
+        } else if let Some(res_scalar) = msg.get("result").cloned() {
+            let scrubbed =
+                scrub_mcp_value(&res_scalar, &cfg.base_scan_opts, &mut stats, should_redact);
+            if let Some(top) = msg.as_object_mut() {
+                top.insert("result".to_string(), scrubbed);
+            }
+        }
+
+        if let Some(d_uri) = denied_embedded_uri {
+            if !cfg.dry_run {
+                let reason =
+                    format!("GUARDS.md deny_paths blocked embedded MCP resource \"{d_uri}\"");
+                return make_blocked_reply(&msg_id, &reason, use_rpc_err);
+            }
+        }
+
+        if should_block && stats.hit_count > 0 {
+            let cats = stats.categories_csv();
+            let reason = format!("GUARDS.md boundaries.tool_output blocked MCP response ({cats})");
+            return make_blocked_reply(&msg_id, &reason, use_rpc_err);
+        }
+    }
+
+    if let Some(err_obj) = msg.get_mut("error").and_then(Value::as_object_mut) {
+        let mut err_stats = ScrubStats::new();
+        let keys: Vec<String> = err_obj
+            .keys()
+            .filter(|k| k.as_str() != "code")
+            .cloned()
+            .collect();
+        for k in keys {
+            if let Some(v) = err_obj.get(&k).cloned() {
+                err_obj.insert(
+                    k,
+                    scrub_mcp_value(&v, &cfg.base_scan_opts, &mut err_stats, should_redact),
+                );
+            }
+        }
+        if should_block && err_stats.hit_count > 0 {
+            let code = err_obj
+                .get("code")
+                .and_then(Value::as_i64)
+                .unwrap_or(-32002);
+            let cats = err_stats.categories_csv();
+            let mut replacement = Map::new();
+            replacement.insert("code".to_string(), json!(code));
+            replacement.insert(
+                "message".to_string(),
+                Value::String(format!(
+                    "GUARDS.md boundaries.tool_output blocked MCP error payload ({cats})"
+                )),
+            );
+            *err_obj = replacement;
+        }
+    }
+
+    if msg.get("method").is_some() {
+        if let Some(params_val) = msg.get("params").cloned() {
+            let mut notif_stats = ScrubStats::new();
+            let scrubbed_params = scrub_mcp_value_preserving_protocol(
+                &params_val,
+                &cfg.base_scan_opts,
+                &mut notif_stats,
+                should_redact,
+            );
+            if should_block && notif_stats.hit_count > 0 {
+                if has_jsonrpc_id(&msg) {
+                    let cats = notif_stats.categories_csv();
+                    let reason = format!(
+                        "GUARDS.md boundaries.tool_output blocked server request ({cats})"
+                    );
+                    return make_blocked_reply(&msg_id, &reason, true);
+                }
+                return Value::Null;
+            }
+            if let Some(top) = msg.as_object_mut() {
+                top.insert("params".to_string(), scrubbed_params);
+            }
+        }
+    }
+
+    msg
+}
+
+fn process_client_object(
+    mut msg: Value,
+    cfg: &ProxyConfig,
+    pending_requests: &Mutex<HashMap<String, String>>,
+) -> (Option<Value>, Option<Value>) {
+    let method_opt = msg.get("method").and_then(Value::as_str).map(String::from);
+    let has_id = has_jsonrpc_id(&msg);
+    let msg_id = msg.get("id").cloned().unwrap_or(Value::Null);
+
+    let block_or_drop = |reason: &str, as_rpc_err: bool| -> (Option<Value>, Option<Value>) {
+        if has_id {
+            (Some(make_blocked_reply(&msg_id, reason, as_rpc_err)), None)
+        } else {
+            (None, None)
+        }
+    };
+
+    if let Some(ref method) = method_opt {
+        if method == "tools/call" {
+            let tool_name = msg
+                .get("params")
+                .and_then(|p| p.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let tool_args = msg
+                .get("params")
+                .and_then(|p| p.get("arguments"))
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let readonly = is_readonly_tool(&tool_name);
+            let path_candidates = extract_mcp_path_candidates(&tool_args);
+
+            for raw_cand in &path_candidates {
+                let check_paths = uri_or_path_to_rel_check_paths(&cfg.dir, raw_cand);
+                let safe_cand = sanitize_label(raw_cand, &cfg.base_scan_opts);
+                if !readonly
+                    && check_paths
+                        .iter()
+                        .any(|p| is_self_protected_path(p, &cfg.dir_str))
+                {
+                    let reason = format!(
+                        "GUARDS.md self-protection blocked MCP tool \"{tool_name}\" on \"{safe_cand}\""
+                    );
+                    if !cfg.dry_run {
+                        return block_or_drop(&reason, cfg.jsonrpc_errors);
+                    }
+                    eprintln!("[dry-run] {reason}");
+                }
+
+                if cfg.policy.boundaries.tool_call != "off"
+                    && check_paths
+                        .iter()
+                        .any(|p| match_deny_path(p, &cfg.policy.pii_redaction.deny_paths))
+                {
+                    let reason = format!(
+                        "GUARDS.md deny_paths blocked MCP tool \"{tool_name}\" on \"{safe_cand}\""
+                    );
+                    if !cfg.dry_run && cfg.policy.boundaries.tool_call != "flag" {
+                        return block_or_drop(&reason, cfg.jsonrpc_errors);
+                    }
+                    eprintln!("[dry-run] {reason}");
+                }
+            }
+
+            let tc_action = cfg.policy.boundaries.tool_call.as_str();
+            if tc_action != "off" && cfg.base_scan_opts.enabled {
+                let mut tc_scan_opts = cfg.base_scan_opts.clone();
+                if tc_action == "block_secrets" {
+                    tc_scan_opts.only_secrets = true;
+                }
+                let mut stats = ScrubStats::new();
+                let should_redact_args = tc_action == "redact" && !cfg.dry_run;
+                let scrubbed_args =
+                    scrub_mcp_value(&tool_args, &tc_scan_opts, &mut stats, should_redact_args);
+                if stats.hit_count > 0 {
+                    let cats = stats.categories_csv();
+                    if (tc_action == "block_secrets" || tc_action == "block") && !cfg.dry_run {
+                        let reason = format!(
+                            "GUARDS.md boundaries.tool_call ({tc_action}) blocked MCP tool \"{tool_name}\" ({cats})"
+                        );
+                        return block_or_drop(&reason, cfg.jsonrpc_errors);
+                    }
+                    if should_redact_args {
+                        if let Some(params_obj) =
+                            msg.get_mut("params").and_then(Value::as_object_mut)
+                        {
+                            params_obj.insert("arguments".to_string(), scrubbed_args);
+                        }
+                    }
+                }
+            }
+        } else if method == "resources/read" {
+            let uri = msg
+                .get("params")
+                .and_then(|p| p.get("uri"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let check_paths = uri_or_path_to_rel_check_paths(&cfg.dir, uri);
+            if cfg.policy.boundaries.tool_call != "off"
+                && check_paths
+                    .iter()
+                    .any(|p| match_deny_path(p, &cfg.policy.pii_redaction.deny_paths))
+            {
+                let safe_uri = sanitize_label(uri, &cfg.base_scan_opts);
+                let reason = format!("GUARDS.md deny_paths blocked MCP resource \"{safe_uri}\"");
+                if !cfg.dry_run && cfg.policy.boundaries.tool_call != "flag" {
+                    if has_id {
+                        return (
+                            Some(json!({
+                                "jsonrpc": "2.0",
+                                "id": msg_id,
+                                "error": {
+                                    "code": -32002,
+                                    "message": reason,
+                                    "data": {
+                                        "uri": safe_uri,
+                                        "reasonCode": "GUARDS_DENY_PATH",
+                                    }
+                                }
+                            })),
+                            None,
+                        );
+                    }
+                    return (None, None);
+                }
+                eprintln!("[dry-run] {reason}");
+            }
+        } else if let Some(params_val) = msg.get("params").cloned() {
+            let path_candidates = extract_mcp_path_candidates(&params_val);
+            for raw_cand in &path_candidates {
+                let check_paths = uri_or_path_to_rel_check_paths(&cfg.dir, raw_cand);
+                if cfg.policy.boundaries.tool_call != "off"
+                    && check_paths
+                        .iter()
+                        .any(|p| match_deny_path(p, &cfg.policy.pii_redaction.deny_paths))
+                {
+                    let safe_cand = sanitize_label(raw_cand, &cfg.base_scan_opts);
+                    let reason = format!(
+                        "GUARDS.md deny_paths blocked MCP method \"{method}\" on \"{safe_cand}\""
+                    );
+                    if !cfg.dry_run && cfg.policy.boundaries.tool_call != "flag" {
+                        return block_or_drop(&reason, true);
+                    }
+                    eprintln!("[dry-run] {reason}");
+                }
+            }
+
+            let tc_action = cfg.policy.boundaries.tool_call.as_str();
+            if tc_action != "off" && cfg.base_scan_opts.enabled {
+                let mut tc_scan_opts = cfg.base_scan_opts.clone();
+                if tc_action == "block_secrets" {
+                    tc_scan_opts.only_secrets = true;
+                }
+                let mut stats = ScrubStats::new();
+                let should_redact = tc_action == "redact" && !cfg.dry_run;
+                let scrubbed_params = scrub_mcp_value_preserving_protocol(
+                    &params_val,
+                    &tc_scan_opts,
+                    &mut stats,
+                    should_redact,
+                );
+                if stats.hit_count > 0 {
+                    let cats = stats.categories_csv();
+                    if (tc_action == "block_secrets" || tc_action == "block") && !cfg.dry_run {
+                        let reason = format!(
+                            "GUARDS.md boundaries.tool_call ({tc_action}) blocked MCP method \"{method}\" ({cats})"
+                        );
+                        return block_or_drop(&reason, true);
+                    }
+                    if should_redact {
+                        if let Some(top) = msg.as_object_mut() {
+                            top.insert("params".to_string(), scrubbed_params);
+                        }
+                    }
+                }
+            }
+        }
+
+        if has_id {
+            if let Ok(mut map) = pending_requests.lock() {
+                map.insert(rpc_id_key(&msg_id), method.clone());
+            }
+        }
+    }
+
+    (None, Some(msg))
+}
+
+fn exit_code_from_status(status: ExitStatus) -> u8 {
+    if status.success() {
+        return 0;
+    }
+    status
+        .code()
+        .and_then(|c| u8::try_from(c).ok())
+        .filter(|&c| c != 0)
+        .unwrap_or(1)
+}
+
+fn wait_child_code(child_arc: &Mutex<Child>) -> u8 {
+    match child_arc.lock() {
+        Ok(mut guard) => match guard.wait() {
+            Ok(status) => exit_code_from_status(status),
+            Err(_) => 1,
+        },
+        Err(_) => 1,
+    }
+}
+
 fn run_proxy(dir: PathBuf, jsonrpc_errors: bool, cmd_args: Vec<String>) -> u8 {
     let policy = match load_effective_root_policy(&dir) {
         Ok(p) => p,
@@ -510,6 +1098,16 @@ fn run_proxy(dir: PathBuf, jsonrpc_errors: bool, cmd_args: Vec<String>) -> u8 {
     };
     let dry_run = policy.mode == "dry-run";
     let base_scan_opts = ScanOptions::from_policy(&policy);
+    let dir_str = dir.to_string_lossy().into_owned();
+
+    let cfg = Arc::new(ProxyConfig {
+        dir,
+        dir_str,
+        policy,
+        base_scan_opts,
+        dry_run,
+        jsonrpc_errors,
+    });
 
     let mut child = match Command::new(&cmd_args[0])
         .args(&cmd_args[1..])
@@ -534,232 +1132,77 @@ fn run_proxy(dir: PathBuf, jsonrpc_errors: bool, cmd_args: Vec<String>) -> u8 {
         return 2;
     };
 
+    let child_arc = Arc::new(Mutex::new(child));
+    let stdin_closed = Arc::new(AtomicBool::new(false));
     let client_stdout = Arc::new(Mutex::new(io::stdout()));
     let client_framing = Arc::new(Mutex::new(Framing::Ndjson));
     let child_framing = Arc::new(Mutex::new(None::<Framing>));
     let pending_requests: Arc<Mutex<HashMap<String, String>>> =
         Arc::new(Mutex::new(HashMap::new()));
 
-    let policy_child = policy.clone();
-    let scan_opts_child = base_scan_opts.clone();
-    let dir_child = dir.clone();
+    let cfg_child = Arc::clone(&cfg);
     let stdout_for_child = Arc::clone(&client_stdout);
     let client_framing_for_child = Arc::clone(&client_framing);
     let child_framing_for_child = Arc::clone(&child_framing);
     let pending_for_child = Arc::clone(&pending_requests);
+    let stdin_closed_for_child = Arc::clone(&stdin_closed);
+    let child_for_reader = Arc::clone(&child_arc);
 
     let child_reader_handle = thread::spawn(move || {
-        read_jsonrpc_stream(child_stdout, "server", |mut msg, framing| {
+        read_jsonrpc_stream(child_stdout, "server", |msg, framing| {
             if let Ok(mut cf) = child_framing_for_child.lock() {
                 *cf = Some(framing);
             }
-            if !msg.is_object() {
-                return;
-            }
-            let msg_id = msg.get("id").cloned().unwrap_or(Value::Null);
-            let req_method = if has_jsonrpc_id(&msg) {
-                pending_for_child
-                    .lock()
-                    .ok()
-                    .and_then(|mut map| map.remove(&rpc_id_key(&msg_id)))
-            } else {
-                None
-            };
-
-            let out_action = policy_child.boundaries.tool_output.as_str();
             let c_framing = client_framing_for_child
                 .lock()
                 .map(|f| *f)
                 .unwrap_or(Framing::Ndjson);
 
-            let send_client = |payload: &Value| {
-                if let Ok(mut out) = stdout_for_child.lock() {
-                    let _ = write_jsonrpc_message(&mut *out, payload, c_framing);
+            let out_payload = match msg {
+                Value::Object(_) => {
+                    let scrubbed = process_child_object(msg, &cfg_child, &pending_for_child);
+                    if scrubbed.is_null() {
+                        return true;
+                    }
+                    scrubbed
                 }
+                Value::Array(items) => {
+                    let mut out_items = Vec::with_capacity(items.len());
+                    for item in items {
+                        if item.is_object() {
+                            let s = process_child_object(item, &cfg_child, &pending_for_child);
+                            if !s.is_null() {
+                                out_items.push(s);
+                            }
+                        }
+                    }
+                    if out_items.is_empty() {
+                        return true;
+                    }
+                    Value::Array(out_items)
+                }
+                _ => return true,
             };
 
-            if out_action != "off" && scan_opts_child.enabled {
-                let should_redact = out_action == "redact" && !dry_run;
-                let should_block = out_action == "block" && !dry_run;
-
-                if msg.get("result").map_or(false, Value::is_object) {
-                    let mut stats = ScrubStats::new();
-                    let mut denied_embedded_uri: Option<String> = None;
-
-                    if let Some(res_obj) = msg.get_mut("result").and_then(Value::as_object_mut) {
-                        if let Some(content_arr) =
-                            res_obj.get("content").and_then(Value::as_array).cloned()
-                        {
-                            let mut next_content = Vec::with_capacity(content_arr.len());
-                            for item in content_arr {
-                                let item_type = item
-                                    .get("type")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("");
-                                if item_type == "text" {
-                                    if let Some(mut item_map) = item.as_object().cloned() {
-                                        if let Some(t) = item_map.get("text").cloned() {
-                                            item_map.insert(
-                                                "text".to_string(),
-                                                scrub_mcp_value(
-                                                    &t,
-                                                    &scan_opts_child,
-                                                    &mut stats,
-                                                    should_redact,
-                                                ),
-                                            );
-                                        }
-                                        next_content.push(Value::Object(item_map));
-                                    } else {
-                                        next_content.push(item);
-                                    }
-                                } else if item_type == "resource" {
-                                    if let Some(res_field) = item.get("resource") {
-                                        let (scrubbed_res, denied_uri) = scrub_embedded_resource(
-                                            res_field,
-                                            &dir_child,
-                                            &policy_child.pii_redaction.deny_paths,
-                                            &scan_opts_child,
-                                            &mut stats,
-                                            should_redact,
-                                            dry_run,
-                                        );
-                                        if let Some(d_uri) = denied_uri {
-                                            denied_embedded_uri = Some(d_uri.clone());
-                                            next_content.push(json!({
-                                                "type": "text",
-                                                "text": format!("[GUARDS_DENY_PATH_REDACTED: {d_uri}]"),
-                                            }));
-                                        } else if let (Some(mut item_map), Some(sr)) =
-                                            (item.as_object().cloned(), scrubbed_res)
-                                        {
-                                            item_map.insert("resource".to_string(), sr);
-                                            next_content.push(Value::Object(item_map));
-                                        } else {
-                                            next_content.push(item);
-                                        }
-                                    } else {
-                                        next_content.push(item);
-                                    }
-                                } else {
-                                    next_content.push(item);
-                                }
-                            }
-                            res_obj.insert("content".to_string(), Value::Array(next_content));
-                        }
-
-                        if let Some(sc) = res_obj.get("structuredContent").cloned() {
-                            if sc.is_object() || sc.is_array() {
-                                res_obj.insert(
-                                    "structuredContent".to_string(),
-                                    scrub_mcp_value(
-                                        &sc,
-                                        &scan_opts_child,
-                                        &mut stats,
-                                        should_redact,
-                                    ),
-                                );
-                            }
-                        }
-
-                        if let Some(contents_arr) =
-                            res_obj.get("contents").and_then(Value::as_array).cloned()
-                        {
-                            let mut next_contents = Vec::new();
-                            for c_item in contents_arr {
-                                let (scrubbed_res, denied_uri) = scrub_embedded_resource(
-                                    &c_item,
-                                    &dir_child,
-                                    &policy_child.pii_redaction.deny_paths,
-                                    &scan_opts_child,
-                                    &mut stats,
-                                    should_redact,
-                                    dry_run,
-                                );
-                                if let Some(d_uri) = denied_uri {
-                                    denied_embedded_uri = Some(d_uri);
-                                } else if let Some(sr) = scrubbed_res {
-                                    next_contents.push(sr);
-                                }
-                            }
-                            res_obj.insert("contents".to_string(), Value::Array(next_contents));
-                        }
-                    }
-
-                    let use_rpc_err =
-                        req_method.as_deref() == Some("resources/read") || jsonrpc_errors;
-
-                    if let Some(d_uri) = denied_embedded_uri {
-                        if !dry_run {
-                            let reason = format!(
-                                "GUARDS.md deny_paths blocked embedded MCP resource \"{d_uri}\""
-                            );
-                            send_client(&make_blocked_reply(&msg_id, &reason, use_rpc_err));
-                            return;
-                        }
-                    }
-
-                    if should_block && stats.hit_count > 0 {
-                        let cats = stats.categories_csv();
-                        let reason = format!(
-                            "GUARDS.md boundaries.tool_output blocked MCP response ({cats})"
-                        );
-                        send_client(&make_blocked_reply(&msg_id, &reason, use_rpc_err));
-                        return;
-                    }
-                }
-
-                if let Some(err_obj) = msg.get_mut("error").and_then(Value::as_object_mut) {
-                    let mut err_stats = ScrubStats::new();
-                    if let Some(m_val) = err_obj.get("message").cloned() {
-                        if m_val.is_string() {
-                            err_obj.insert(
-                                "message".to_string(),
-                                scrub_mcp_value(
-                                    &m_val,
-                                    &scan_opts_child,
-                                    &mut err_stats,
-                                    should_redact,
-                                ),
-                            );
-                        }
-                    }
-                    if let Some(d_val) = err_obj.get("data").cloned() {
-                        err_obj.insert(
-                            "data".to_string(),
-                            scrub_mcp_value(
-                                &d_val,
-                                &scan_opts_child,
-                                &mut err_stats,
-                                should_redact,
-                            ),
-                        );
-                    }
-                    if should_block && err_stats.hit_count > 0 {
-                        let code = err_obj
-                            .get("code")
-                            .and_then(Value::as_i64)
-                            .unwrap_or(-32002);
-                        let cats = err_stats.categories_csv();
-                        let mut replacement = Map::new();
-                        replacement.insert("code".to_string(), json!(code));
-                        replacement.insert(
-                            "message".to_string(),
-                            Value::String(format!(
-                                "GUARDS.md boundaries.tool_output blocked MCP error payload ({cats})"
-                            )),
-                        );
-                        *err_obj = replacement;
-                    }
-                }
+            if let Ok(mut out) = stdout_for_child.lock() {
+                let _ = write_jsonrpc_message(&mut *out, &out_payload, c_framing);
             }
-
-            send_client(&msg);
+            true
         });
+
+        if !stdin_closed_for_child.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(50));
+            if !stdin_closed_for_child.load(Ordering::SeqCst) {
+                let code = wait_child_code(&child_for_reader);
+                if let Ok(mut out) = stdout_for_child.lock() {
+                    let _ = out.flush();
+                }
+                std::process::exit(i32::from(code));
+            }
+        }
     });
 
-    let dir_str = dir.to_string_lossy().into_owned();
-    read_jsonrpc_stream(io::stdin().lock(), "client", |mut msg, framing| {
+    read_jsonrpc_stream(io::stdin().lock(), "client", |msg, framing| {
         if let Ok(mut cf) = client_framing.lock() {
             *cf = framing;
         }
@@ -769,145 +1212,96 @@ fn run_proxy(dir: PathBuf, jsonrpc_errors: bool, cmd_args: Vec<String>) -> u8 {
             .and_then(|f| *f)
             .unwrap_or(framing);
 
-        if !msg.is_object() {
-            return;
-        }
-        let method_opt = msg.get("method").and_then(Value::as_str).map(String::from);
-        let is_request = method_opt.is_some() && has_jsonrpc_id(&msg);
-        let msg_id = msg.get("id").cloned().unwrap_or(Value::Null);
-
         let send_client = |payload: &Value| {
             if let Ok(mut out) = client_stdout.lock() {
                 let _ = write_jsonrpc_message(&mut *out, payload, framing);
             }
         };
 
-        if let Some(ref method) = method_opt {
-            if method == "tools/call" && is_request {
-                let tool_name = msg
-                    .get("params")
-                    .and_then(|p| p.get("name"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let tool_args = msg
-                    .get("params")
-                    .and_then(|p| p.get("arguments"))
-                    .cloned()
-                    .unwrap_or_else(|| json!({}));
-                let readonly = is_readonly_tool(&tool_name);
-                let path_candidates = extract_mcp_path_candidates(&tool_args);
-
-                for raw_cand in &path_candidates {
-                    let check_paths = uri_or_path_to_rel_check_paths(&dir, raw_cand);
-                    if !readonly
-                        && check_paths
-                            .iter()
-                            .any(|p| is_self_protected_path(p, &dir_str))
-                    {
-                        let reason = format!(
-                            "GUARDS.md self-protection blocked MCP tool \"{tool_name}\" on \"{raw_cand}\""
-                        );
-                        if !dry_run {
-                            send_client(&make_blocked_reply(&msg_id, &reason, jsonrpc_errors));
-                            return;
-                        }
-                        eprintln!("[dry-run] {reason}");
-                    }
-
-                    if policy.boundaries.tool_call != "off"
-                        && check_paths
-                            .iter()
-                            .any(|p| match_deny_path(p, &policy.pii_redaction.deny_paths))
-                    {
-                        let reason = format!(
-                            "GUARDS.md deny_paths blocked MCP tool \"{tool_name}\" on \"{raw_cand}\""
-                        );
-                        if !dry_run && policy.boundaries.tool_call != "flag" {
-                            send_client(&make_blocked_reply(&msg_id, &reason, jsonrpc_errors));
-                            return;
-                        }
-                        eprintln!("[dry-run] {reason}");
-                    }
+        match msg {
+            Value::Object(_) => {
+                let (reply_opt, forward_opt) = process_client_object(msg, &cfg, &pending_requests);
+                if let Some(reply) = reply_opt {
+                    send_client(&reply);
                 }
-
-                let tc_action = policy.boundaries.tool_call.as_str();
-                if tc_action != "off" && base_scan_opts.enabled {
-                    let mut tc_scan_opts = base_scan_opts.clone();
-                    if tc_action == "block_secrets" {
-                        tc_scan_opts.only_secrets = true;
+                if let Some(fwd) = forward_opt {
+                    if write_jsonrpc_message(&mut child_stdin, &fwd, target_child_framing).is_err()
+                    {
+                        return false;
                     }
-                    let mut stats = ScrubStats::new();
-                    let should_redact_args = tc_action == "redact" && !dry_run;
-                    let scrubbed_args =
-                        scrub_mcp_value(&tool_args, &tc_scan_opts, &mut stats, should_redact_args);
-                    if stats.hit_count > 0 {
-                        let cats = stats.categories_csv();
-                        if (tc_action == "block_secrets" || tc_action == "block") && !dry_run {
-                            let reason = format!(
-                                "GUARDS.md boundaries.tool_call ({tc_action}) blocked MCP tool \"{tool_name}\" ({cats})"
-                            );
-                            send_client(&make_blocked_reply(&msg_id, &reason, jsonrpc_errors));
-                            return;
-                        }
-                        if should_redact_args {
-                            if let Some(params_obj) =
-                                msg.get_mut("params").and_then(Value::as_object_mut)
-                            {
-                                params_obj.insert("arguments".to_string(), scrubbed_args);
-                            }
-                        }
-                    }
-                }
-            } else if method == "resources/read" && is_request {
-                let uri = msg
-                    .get("params")
-                    .and_then(|p| p.get("uri"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                let check_paths = uri_or_path_to_rel_check_paths(&dir, uri);
-                if policy.boundaries.tool_call != "off"
-                    && check_paths
-                        .iter()
-                        .any(|p| match_deny_path(p, &policy.pii_redaction.deny_paths))
-                {
-                    let reason = format!("GUARDS.md deny_paths blocked MCP resource \"{uri}\"");
-                    if !dry_run && policy.boundaries.tool_call != "flag" {
-                        send_client(&json!({
-                            "jsonrpc": "2.0",
-                            "id": msg_id,
-                            "error": {
-                                "code": -32002,
-                                "message": reason,
-                                "data": {
-                                    "uri": uri,
-                                    "reasonCode": "GUARDS_DENY_PATH",
-                                }
-                            }
-                        }));
-                        return;
-                    }
-                    eprintln!("[dry-run] {reason}");
                 }
             }
-
-            if is_request {
-                if let Ok(mut map) = pending_requests.lock() {
-                    map.insert(rpc_id_key(&msg_id), method.clone());
+            Value::Array(items) => {
+                if items.is_empty() {
+                    send_client(&json!({
+                        "jsonrpc": "2.0",
+                        "id": null,
+                        "error": { "code": -32600, "message": "Invalid Request" }
+                    }));
+                    return true;
                 }
+                let mut replies = Vec::new();
+                let mut forwards = Vec::new();
+                for item in items {
+                    if item.is_object() {
+                        let (rep, fwd) = process_client_object(item, &cfg, &pending_requests);
+                        if let Some(r) = rep {
+                            replies.push(r);
+                        }
+                        if let Some(f) = fwd {
+                            forwards.push(f);
+                        }
+                    } else {
+                        replies.push(json!({
+                            "jsonrpc": "2.0",
+                            "id": null,
+                            "error": { "code": -32600, "message": "Invalid Request" }
+                        }));
+                    }
+                }
+                if forwards.is_empty() {
+                    if !replies.is_empty() {
+                        send_client(&Value::Array(replies));
+                    }
+                } else {
+                    for r in &replies {
+                        send_client(r);
+                    }
+                    let fwd_val = if forwards.len() == 1 && replies.is_empty() {
+                        Value::Array(forwards)
+                    } else {
+                        for f in forwards {
+                            if write_jsonrpc_message(&mut child_stdin, &f, target_child_framing)
+                                .is_err()
+                            {
+                                return false;
+                            }
+                        }
+                        return true;
+                    };
+                    if write_jsonrpc_message(&mut child_stdin, &fwd_val, target_child_framing)
+                        .is_err()
+                    {
+                        return false;
+                    }
+                }
+            }
+            _ => {
+                send_client(&json!({
+                    "jsonrpc": "2.0",
+                    "id": null,
+                    "error": { "code": -32600, "message": "Invalid Request" }
+                }));
             }
         }
-
-        let _ = write_jsonrpc_message(&mut child_stdin, &msg, target_child_framing);
+        true
     });
 
+    stdin_closed.store(true, Ordering::SeqCst);
     drop(child_stdin);
     let _ = child_reader_handle.join();
 
-    match child.wait() {
-        Ok(status) => status.code().and_then(|c| u8::try_from(c).ok()).unwrap_or(0),
-        Err(_) => 1,
-    }
+    wait_child_code(&child_arc)
 }
 
 fn main() -> ExitCode {
@@ -916,10 +1310,7 @@ fn main() -> ExitCode {
         print_help();
         return ExitCode::SUCCESS;
     }
-    if matches!(
-        raw_args[0].as_str(),
-        "version" | "-v" | "-V" | "--version"
-    ) {
+    if matches!(raw_args[0].as_str(), "version" | "-v" | "-V" | "--version") {
         println!("{VERSION}");
         return ExitCode::SUCCESS;
     }

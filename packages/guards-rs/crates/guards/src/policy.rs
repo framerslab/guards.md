@@ -29,12 +29,7 @@ pub const SECRET_PII_CATEGORIES: &[&str] = &[
     "API_KEY",
 ];
 
-pub const FINANCIAL_PII_CATEGORIES: &[&str] = &[
-    "CREDIT_CARD",
-    "IBAN",
-    "ROUTING_NUMBER",
-    "TIN_EIN",
-];
+pub const FINANCIAL_PII_CATEGORIES: &[&str] = &["CREDIT_CARD", "IBAN", "ROUTING_NUMBER", "TIN_EIN"];
 
 pub const CLINICAL_PII_CATEGORIES: &[&str] = &["NPI", "MRN"];
 
@@ -324,9 +319,7 @@ impl Default for Policy {
 impl Policy {
     pub fn effective_categories(&self) -> Vec<String> {
         let mut out = expand_categories(&self.pii_redaction);
-        if !self.pii_redaction.denylist.is_empty()
-            && !out.iter().any(|c| c == "CUSTOM_DENYLIST")
-        {
+        if !self.pii_redaction.denylist.is_empty() && !out.iter().any(|c| c == "CUSTOM_DENYLIST") {
             out.push("CUSTOM_DENYLIST".to_string());
         }
         out
@@ -334,7 +327,10 @@ impl Policy {
 
     pub(crate) fn to_json_value(&self) -> JsonValue {
         let mut b_map = BTreeMap::new();
-        b_map.insert("input".to_string(), JsonValue::Str(self.boundaries.input.clone()));
+        b_map.insert(
+            "input".to_string(),
+            JsonValue::Str(self.boundaries.input.clone()),
+        );
         b_map.insert(
             "toolCall".to_string(),
             JsonValue::Str(self.boundaries.tool_call.clone()),
@@ -359,7 +355,10 @@ impl Policy {
         }
 
         let mut p_map = BTreeMap::new();
-        p_map.insert("enabled".to_string(), JsonValue::Bool(self.pii_redaction.enabled));
+        p_map.insert(
+            "enabled".to_string(),
+            JsonValue::Bool(self.pii_redaction.enabled),
+        );
         p_map.insert(
             "presets".to_string(),
             JsonValue::Array(
@@ -377,7 +376,10 @@ impl Policy {
                 JsonValue::Array(cats.iter().cloned().map(JsonValue::Str).collect()),
             );
         }
-        p_map.insert("style".to_string(), JsonValue::Str(self.pii_redaction.style.clone()));
+        p_map.insert(
+            "style".to_string(),
+            JsonValue::Str(self.pii_redaction.style.clone()),
+        );
         p_map.insert(
             "codeDiffImmunity".to_string(),
             JsonValue::Bool(self.pii_redaction.code_diff_immunity),
@@ -434,8 +436,14 @@ impl Policy {
         );
 
         let mut pg_map = BTreeMap::new();
-        pg_map.insert("enabled".to_string(), JsonValue::Bool(self.premise_guard.enabled));
-        pg_map.insert("cueGate".to_string(), JsonValue::Bool(self.premise_guard.cue_gate));
+        pg_map.insert(
+            "enabled".to_string(),
+            JsonValue::Bool(self.premise_guard.enabled),
+        );
+        pg_map.insert(
+            "cueGate".to_string(),
+            JsonValue::Bool(self.premise_guard.cue_gate),
+        );
         pg_map.insert(
             "minConfidence".to_string(),
             JsonValue::Number(self.premise_guard.min_confidence),
@@ -450,9 +458,15 @@ impl Policy {
         );
 
         let mut root = BTreeMap::new();
-        root.insert("guardsSpec".to_string(), JsonValue::Str(self.guards_spec.clone()));
+        root.insert(
+            "guardsSpec".to_string(),
+            JsonValue::Str(self.guards_spec.clone()),
+        );
         root.insert("issuer".to_string(), JsonValue::Str(self.issuer.clone()));
-        root.insert("standard".to_string(), JsonValue::Str(self.standard.clone()));
+        root.insert(
+            "standard".to_string(),
+            JsonValue::Str(self.standard.clone()),
+        );
         root.insert("license".to_string(), JsonValue::Str(self.license.clone()));
         root.insert("mode".to_string(), JsonValue::Str(self.mode.clone()));
         root.insert("preset".to_string(), JsonValue::Str(self.preset.clone()));
@@ -568,7 +582,10 @@ fn strip_inline_comment(raw: &str) -> &str {
 fn unquote_string(val: &str, line_num: usize) -> Result<String, ParseError> {
     if val.starts_with('"') {
         if !val.ends_with('"') || val.len() < 2 {
-            return Err(ParseError::new("Unterminated double-quoted string", Some(line_num)));
+            return Err(ParseError::new(
+                "Unterminated double-quoted string",
+                Some(line_num),
+            ));
         }
         let inner = &val[1..val.len() - 1];
         let mut out = String::with_capacity(inner.len());
@@ -595,7 +612,10 @@ fn unquote_string(val: &str, line_num: usize) -> Result<String, ParseError> {
     }
     if val.starts_with('\'') {
         if !val.ends_with('\'') || val.len() < 2 {
-            return Err(ParseError::new("Unterminated single-quoted string", Some(line_num)));
+            return Err(ParseError::new(
+                "Unterminated single-quoted string",
+                Some(line_num),
+            ));
         }
         let inner = &val[1..val.len() - 1];
         return Ok(inner.replace("''", "'"));
@@ -684,7 +704,10 @@ fn parse_scalar(raw: &str, line_num: usize) -> Result<YamlVal, ParseError> {
 fn expect_bool(val: &YamlVal, key: &str) -> Result<bool, ParseError> {
     match val {
         YamlVal::Bool(b) => Ok(*b),
-        _ => Err(ParseError::new(format!("Expected boolean for {key}"), Some(1))),
+        _ => Err(ParseError::new(
+            format!("Expected boolean for {key}"),
+            Some(1),
+        )),
     }
 }
 
@@ -702,14 +725,17 @@ fn expect_pos_usize(val: &YamlVal, key: &str) -> Result<usize, ParseError> {
 fn expect_str_list(val: &YamlVal, key: &str) -> Result<Vec<String>, ParseError> {
     match val {
         YamlVal::List(items) => Ok(items.clone()),
-        _ => Err(ParseError::new(format!("Expected string array for {key}"), Some(1))),
+        _ => Err(ParseError::new(
+            format!("Expected string array for {key}"),
+            Some(1),
+        )),
     }
 }
 
 #[derive(Clone, Debug)]
 enum ListTarget {
-    Section(String, String),
-    Submap(String, String, String),
+    Section(String, String, usize),
+    Submap(String, String, String, usize),
 }
 
 pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
@@ -764,6 +790,15 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
                     Some(line_num),
                 ));
             };
+            let parent_indent = match target {
+                ListTarget::Section(_, _, indent) | ListTarget::Submap(_, _, _, indent) => *indent,
+            };
+            if leading_spaces != parent_indent && leading_spaces != parent_indent + 2 {
+                return Err(ParseError::new(
+                    "Invalid indentation for block list item",
+                    Some(line_num),
+                ));
+            }
             let item_str = match parse_scalar(item_raw, line_num)? {
                 YamlVal::Str(s) => s,
                 _ => {
@@ -774,7 +809,7 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
                 }
             };
             match target {
-                ListTarget::Section(sec, key) => {
+                ListTarget::Section(sec, key, _) => {
                     let Some(YamlVal::Map(sec_map)) = root.get_mut(sec) else {
                         return Err(ParseError::new("Invalid section map", Some(line_num)));
                     };
@@ -786,7 +821,7 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
                     };
                     arr.push(item_str);
                 }
-                ListTarget::Submap(sec, sub, tool) => {
+                ListTarget::Submap(sec, sub, tool, _) => {
                     let Some(YamlVal::Map(sec_map)) = root.get_mut(sec) else {
                         return Err(ParseError::new("Invalid section map", Some(line_num)));
                     };
@@ -870,7 +905,7 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
                     current_submap = Some(key);
                 } else {
                     parent_obj.insert(key.clone(), YamlVal::List(Vec::new()));
-                    current_list_target = Some(ListTarget::Section(sec, key));
+                    current_list_target = Some(ListTarget::Section(sec, key, 2));
                 }
             } else if rest == "{}" {
                 parent_obj.insert(key, YamlVal::Map(BTreeMap::new()));
@@ -906,7 +941,7 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
             };
             if rest.is_empty() {
                 sub_obj.insert(tool_key.clone(), YamlVal::List(Vec::new()));
-                current_list_target = Some(ListTarget::Submap(sec, sub, tool_key));
+                current_list_target = Some(ListTarget::Submap(sec, sub, tool_key, 4));
             } else {
                 sub_obj.insert(tool_key, parse_scalar(rest, line_num)?);
             }
@@ -1365,7 +1400,10 @@ pub fn merge_policies(parent: &Policy, child: &Policy) -> Policy {
     }
 
     let merged_categories = if pp.categories.is_some() || cp.categories.is_some() {
-        Some(union_preserve(&expand_categories(pp), &expand_categories(cp)))
+        Some(union_preserve(
+            &expand_categories(pp),
+            &expand_categories(cp),
+        ))
     } else {
         None
     };
@@ -1518,9 +1556,7 @@ pub fn is_self_protected_path(file_path: &str, repo_root: &str) -> bool {
         let clean_root = normalize_posix_path(repo_root);
         let clean_target = normalize_posix_path(&raw_target);
         let root_prefix = format!("{}/", clean_root.to_ascii_lowercase());
-        if !clean_root.is_empty()
-            && clean_target.to_ascii_lowercase().starts_with(&root_prefix)
-        {
+        if !clean_root.is_empty() && clean_target.to_ascii_lowercase().starts_with(&root_prefix) {
             clean_target[clean_root.len() + 1..].to_string()
         } else {
             clean_target
@@ -1737,7 +1773,10 @@ impl PolicyTreeReport {
             .iter()
             .map(|p| {
                 let mut b = BTreeMap::new();
-                b.insert("input".to_string(), JsonValue::Str(p.boundaries.input.clone()));
+                b.insert(
+                    "input".to_string(),
+                    JsonValue::Str(p.boundaries.input.clone()),
+                );
                 b.insert(
                     "toolCall".to_string(),
                     JsonValue::Str(p.boundaries.tool_call.clone()),
@@ -1778,14 +1817,20 @@ fn discover_guards_files_rec(dir: &Path, found: &mut Vec<PathBuf>) {
     };
     let mut subdirs = Vec::new();
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        if path.is_dir() {
+        if ft.is_dir() {
             if !SKIP_DIRS.contains(&name_str.as_ref()) {
                 subdirs.push(path);
             }
-        } else if name_str == "GUARDS.md" {
+        } else if ft.is_file() && name_str == "GUARDS.md" {
             found.push(path);
         }
     }
@@ -1863,10 +1908,7 @@ pub fn validate_policy_tree(target_dir: &Path) -> PolicyTreeReport {
         }
     }
 
-    let root_policy = parsed_by_dir
-        .get(target_dir)
-        .cloned()
-        .unwrap_or_default();
+    let root_policy = parsed_by_dir.get(target_dir).cloned().unwrap_or_default();
 
     PolicyTreeReport {
         ok: errors.is_empty(),

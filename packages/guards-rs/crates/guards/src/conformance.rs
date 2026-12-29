@@ -100,7 +100,10 @@ pub fn verify_conformance(fixtures_json: &str) -> ConformanceReport {
     if let Some(cases) = root.get("parseValid").and_then(JsonValue::as_array) {
         for case in cases {
             total += 1;
-            let id = case.get("id").and_then(JsonValue::as_str).unwrap_or("parseValid");
+            let id = case
+                .get("id")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("parseValid");
             let Some(markdown) = case.get("markdown").and_then(JsonValue::as_str) else {
                 failures.push(format!("{id}: missing markdown"));
                 continue;

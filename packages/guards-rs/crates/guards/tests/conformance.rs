@@ -289,15 +289,25 @@ fn widened_secret_formats_and_styles_and_strict_parser() {
     let bad_bool_doc = "---\nguards_spec: \"1.0\"\nallow_subdir_relax: \"true\"\n---\n";
     assert!(parse_policy(bad_bool_doc).is_err());
 
-    let parent = parse_policy(
-        "---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: block_secrets\n---\n",
-    )
-    .expect("valid parent");
-    let child = parse_policy(
-        "---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: redact\n---\n",
-    )
-    .expect("valid child");
-    assert_eq!(merge_policies(&parent, &child).boundaries.tool_call, "block");
+    let misindented_list = concat!(
+        "---\n",
+        "guards_spec: \"1.0\"\n",
+        "pii_redaction:\n",
+        "  presets:\n",
+        "- secrets\n",
+        "---\n",
+    );
+    assert!(parse_policy(misindented_list).is_err());
+
+    let parent =
+        parse_policy("---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: block_secrets\n---\n")
+            .expect("valid parent");
+    let child = parse_policy("---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: redact\n---\n")
+        .expect("valid child");
+    assert_eq!(
+        merge_policies(&parent, &child).boundaries.tool_call,
+        "block"
+    );
 
     let oversized_dl = format!(
         concat!(
@@ -324,4 +334,27 @@ fn widened_secret_formats_and_styles_and_strict_parser() {
         ".claude/worktrees/feat-a/GUARDS.md",
         ""
     ));
+
+    let bad_json_report = verify_conformance("{\"bad\":\"\\u\u{00e9}\u{20ac}\"}");
+    assert!(!bad_json_report.is_ok());
+
+    let huge_pem = format!(
+        "{}\n{}\n{}",
+        concat!("-----", "BEGIN PRIVATE KEY", "-----"),
+        "M".repeat(20_000),
+        concat!("-----", "END PRIVATE KEY", "-----")
+    );
+    assert_eq!(redact(&huge_pem), "[PEM_PRIVATE_KEY_REDACTED]");
+
+    let mut small_http = StreamOptions::default();
+    small_http.holdback_chars = 32;
+    small_http.max_token_chars = 64;
+    let http_cred_chunks = vec![
+        format!("https://deploy:{}", "P".repeat(80)),
+        "@git.internal.corp/repo.git ok".to_string(),
+    ];
+    assert_eq!(
+        stream_all(&http_cred_chunks, small_http),
+        "[DATABASE_URI_REDACTED] ok"
+    );
 }

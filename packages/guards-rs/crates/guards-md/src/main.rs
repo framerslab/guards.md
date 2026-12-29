@@ -70,12 +70,21 @@ fn cmd_init(args: &[String]) -> u8 {
         return 1;
     }
     let guards_path = target_dir.join("GUARDS.md");
-    if guards_path.exists() && !force {
-        println!(
-            "GUARDS.md already exists at {} (pass --force to overwrite)",
-            guards_path.display()
-        );
-        return 0;
+    if let Ok(meta) = fs::symlink_metadata(&guards_path) {
+        if meta.file_type().is_symlink() {
+            eprintln!(
+                "Refusing to write through symlink destination {}",
+                guards_path.display()
+            );
+            return 1;
+        }
+        if !force {
+            println!(
+                "GUARDS.md already exists at {} (pass --force to overwrite)",
+                guards_path.display()
+            );
+            return 0;
+        }
     }
     if let Err(err) = fs::write(&guards_path, CANONICAL_GUARDS_MD) {
         eprintln!("Failed to write {}: {err}", guards_path.display());
@@ -362,12 +371,21 @@ fn cmd_convert_guardrails(args: &[String]) -> u8 {
             .unwrap_or_else(|| Path::new("."))
             .join("GUARDS.md")
     });
-    if dest.exists() && !force {
-        eprintln!(
-            "Refusing to overwrite existing {} without --force",
-            dest.display()
-        );
-        return 1;
+    if let Ok(meta) = fs::symlink_metadata(&dest) {
+        if meta.file_type().is_symlink() {
+            eprintln!(
+                "Refusing to write through symlink destination {}",
+                dest.display()
+            );
+            return 1;
+        }
+        if !force {
+            eprintln!(
+                "Refusing to overwrite existing {} without --force",
+                dest.display()
+            );
+            return 1;
+        }
     }
     if let Err(err) = fs::write(&dest, converted) {
         eprintln!("Failed to write {}: {err}", dest.display());

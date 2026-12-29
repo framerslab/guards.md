@@ -155,6 +155,24 @@ fn main() {
                 "arguments": { "body": format!("secret={leak_key}") }
             }
         }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "tools/call",
+            "params": {
+                "name": "read_write",
+                "arguments": { "output_path": "GUARDS.md" }
+            }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {
+                "name": "read_many",
+                "arguments": { "path": [".env"] }
+            }
+        }),
     ];
 
     for req in &requests {
@@ -193,7 +211,10 @@ fn main() {
     let r3_text = replies[&3]["result"]["content"][0]["text"]
         .as_str()
         .unwrap_or("");
-    assert!(r3_text.contains("[OPENAI_KEY_REDACTED]"), "r3_text={r3_text}");
+    assert!(
+        r3_text.contains("[OPENAI_KEY_REDACTED]"),
+        "r3_text={r3_text}"
+    );
     assert_eq!(
         replies[&3]["result"]["structuredContent"]["token"],
         "[OPENAI_KEY_REDACTED]"
@@ -208,8 +229,13 @@ fn main() {
 
     let r6_msg = replies[&6]["error"]["message"].as_str().unwrap_or("");
     assert!(r6_msg.contains("[OPENAI_KEY_REDACTED]"), "r6_msg={r6_msg}");
-    assert_eq!(replies[&6]["error"]["data"]["detail"], "[OPENAI_KEY_REDACTED]");
+    assert_eq!(
+        replies[&6]["error"]["data"]["detail"],
+        "[OPENAI_KEY_REDACTED]"
+    );
 
     assert_eq!(replies[&7]["result"]["isError"], true);
+    assert_eq!(replies[&8]["result"]["isError"], true);
+    assert_eq!(replies[&9]["result"]["isError"], true);
     println!("mcp-guards firewall smoke test: ok");
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * guards-md.mjs: Zero-dependency Node 18+ CLI, repo discovery engine,
- * 12-agent hook installer, stdio MCP firewall proxy and server, git
+ * hook and ignore-file installer for 12 coding agents, stdio MCP firewall proxy and server, git
  * pre-commit & commit-msg scanner, UNIX pipe redactor, and reference
  * runtime for GUARDS.md 1.0.
  */
@@ -89,7 +89,7 @@ const ALL_CODING_AGENTS = [
 
 const DEFAULT_CORE_AGENTS = ['claude', 'codex', 'opencode'];
 
-const DEFAULT_CANONICAL_DENY_PATHS = ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*'];
+const DEFAULT_CANONICAL_DENY_PATHS = ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*', '**/*id_ed25519*', '**/*id_ecdsa*'];
 
 function renderCanonicalGuardsMd(denyPaths = DEFAULT_CANONICAL_DENY_PATHS) {
   const merged = unionStrings(DEFAULT_CANONICAL_DENY_PATHS, denyPaths);
@@ -823,15 +823,18 @@ function runHookRuntime(deps) {
         if (candidate.startsWith('-')) {
           const eq = candidate.indexOf('=');
           if (eq === -1) continue;
+          // `--exclude=.env` leaves the file out: the opposite of a read.
+          if (/^--(?:exclude|exclude-dir|ignore|ignore-dir|ignore-file)$/.test(candidate.slice(0, eq))) continue;
           candidate = candidate.slice(eq + 1);
         }
-        if (!candidate || /^[a-z]+:\/\//i.test(candidate)) continue;
+        // So does a search glob that starts with `!`.
+        if (!candidate || candidate.startsWith('!') || /^[a-z]+:\/\//i.test(candidate)) continue;
         const exp = expandShellVarsInToken(candidate, baseCwd, repoRootRaw);
         if (exp.unresolved) {
           if (
             isSelfProtectedPath(exp.expanded)
             || matchDenyPath(exp.expanded, rootPolicy.piiRedaction.denyPaths)
-            || /(?:\.env|\.pem|\.key|\.p12|\.pfx|id_rsa|guards\.md|guards\.lock)/i.test(candidate)
+            || /(?:\.env|\.pem|\.key|\.p12|\.pfx|id_(?:rsa|ed25519|ecdsa|dsa)|guards\.md|guards\.lock)/i.test(candidate)
           ) {
             if (rootPolicy.mode === 'dry-run') {
               process.stderr.write(`[dry-run] GUARDS.md hook flagged unresolved shell path "${candidate}"\n`);
@@ -847,10 +850,257 @@ function runHookRuntime(deps) {
           || candidate.includes('\\')
           || candidate.startsWith('.')
           || /\.(?:env|pem|key|p12|pfx|yml|yaml|json|md|mjs|js|lock)/i.test(candidate)
-          || /id_rsa/i.test(candidate)
+          || /id_(?:rsa|ed25519|ecdsa|dsa)/i.test(candidate)
         ) {
           checkResolvedPath(repoRootRaw, repoRootReal, baseCwd, candidate, toolName, isMutatingCmd);
         }
+      }
+    }
+    checkFolderReads(repoRootRaw, repoRootReal, baseCwd, toolName, cmdStr);
+    checkOneLiners(repoRootRaw, repoRootReal, baseCwd, toolName, cmdStr);
+  }
+
+  // A command that reads a whole folder reads the denied files in it (`grep -r KEY .`, `rg --hidden KEY`,
+  // `find . -exec cat {} +`, `cat .e*`), and a one-line program names a file inside its own quotes
+  // (`python3 -c "open('GUARDS.md','w')"`). Both are looked into here. A script the agent writes to a file and then
+  // runs is not: that needs an operating system or container sandbox (SPEC.md, section 6).
+  const FOLDER_WALK_MAX = 20000;
+  const FOLDER_WALK_SKIP = new Set(['.git', 'node_modules']);
+  const TEMPLATE_ENV_RE = /\.(?:example|sample|template|defaults|dist|schema)$/i;
+  const CONTENT_READER_RE = /^(?:cat|head|tail|less|more|grep|egrep|fgrep|rg|sed|awk|gawk|cut|sort|uniq|strings|xxd|od|hexdump|base64|cp|tar|zip|tee)$/;
+  const INTERPRETER_RE = /^(?:python[0-9.]*|node|nodejs|deno|bun|perl|ruby|php)$/;
+
+  // Every file under a folder, as a path beside the folder; bounded, and never through a linked folder.
+  function* filesUnder(absRoot) {
+    const queue = [''];
+    let seen = 0;
+    while (queue.length > 0) {
+      const relDir = queue.shift();
+      let entries;
+      try {
+        entries = hFs.readdirSync(hPath.join(absRoot, relDir), { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        seen += 1;
+        if (seen > FOLDER_WALK_MAX) return;
+        const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          if (!FOLDER_WALK_SKIP.has(entry.name)) queue.push(rel);
+        } else {
+          yield rel;
+        }
+      }
+    }
+  }
+
+  // The first file under `root` that deny_paths matches and `reads(rel, name)` says the command would read.
+  function firstDeniedUnder(repoRootRaw, repoRootReal, baseCwd, root, reads) {
+    const absRoot = hPath.isAbsolute(root) ? hPath.resolve(root) : hPath.resolve(baseCwd, root);
+    let stat;
+    try {
+      stat = hFs.statSync(absRoot);
+    } catch {
+      return null;
+    }
+    if (!stat.isDirectory()) return null;
+    for (const rel of filesUnder(absRoot)) {
+      const name = hPath.posix.basename(rel);
+      if (TEMPLATE_ENV_RE.test(name) || !reads(rel, name)) continue;
+      const checkable = toCheckablePath(repoRootRaw, hPath.join(absRoot, rel));
+      const eff = collectPolicyForTarget(repoRootReal, checkable);
+      if (eff.boundaries.toolCall === 'off') continue;
+      const pat = eff.piiRedaction.denyPaths.find((p) => globToRegex(p).test(checkable));
+      if (pat) return { path: checkable, name, pat, soft: eff.mode === 'dry-run' || eff.boundaries.toolCall === 'flag' };
+    }
+    return null;
+  }
+
+  function refuseFolderRead(toolName, what, root, hit) {
+    const msg = `GUARDS.md deny_paths blocked ${toolName}: ${what} over "${root}" would read "${hit.path}" (matched "${hit.pat}"). Name the folders you need, or leave the file out (for example --exclude="${hit.name}")`;
+    if (hit.soft) process.stderr.write(`[dry-run] ${msg}\n`);
+    else emitProtocolDeny(msg);
+  }
+
+  // Words of a command with its leading `VAR=value`, sudo, env, time and the like taken off.
+  function commandWords(segment) {
+    const words = tokenizeShellWords(segment.trim());
+    while (words.length > 0 && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]) || /^(?:sudo|env|command|time|nohup|exec)$/.test(words[0]))) words.shift();
+    return words;
+  }
+
+  // The command cut at ; & | and line ends that stand outside quotes.
+  function shellSegments(cmdStr) {
+    const out = [];
+    let cur = '';
+    let quote = '';
+    for (let i = 0; i < cmdStr.length; i += 1) {
+      const ch = cmdStr[i];
+      if (quote) {
+        if (ch === '\\' && quote === '"') {
+          cur += ch + (cmdStr[i + 1] || '');
+          i += 1;
+          continue;
+        }
+        if (ch === quote) quote = '';
+        cur += ch;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+        cur += ch;
+      } else if (ch === ';' || ch === '&' || ch === '|' || ch === '\n') {
+        out.push(cur);
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur);
+    return out.map((s) => s.trim()).filter(Boolean);
+  }
+
+  // grep's and rg's words: the folders they are given, the file names they are told to take or leave, their flags.
+  function searchWords(words, valued) {
+    const flags = [];
+    const rest = [];
+    const take = [];
+    const leave = [];
+    let patternGiven = false;
+    for (let i = 1; i < words.length; i += 1) {
+      const w = words[i];
+      if (w === '--') {
+        rest.push(...words.slice(i + 1));
+        break;
+      }
+      if (!w.startsWith('-') || w === '-') {
+        rest.push(w);
+        continue;
+      }
+      const eq = w.startsWith('--') ? w.indexOf('=') : -1;
+      const key = eq === -1 ? w : w.slice(0, eq);
+      const short = !w.startsWith('--') && w.length > 2 && valued.has(w.slice(0, 2)) ? w.slice(0, 2) : '';
+      const needs = valued.has(key) || Boolean(short);
+      let value = eq === -1 ? '' : w.slice(eq + 1);
+      if (short) value = w.slice(2);
+      else if (needs && eq === -1) {
+        value = words[i + 1] || '';
+        i += 1;
+      }
+      value = value.replace(/^(["'])(.*)\1$/, '$2');
+      const name = short || key;
+      flags.push(name);
+      if (name === '-e' || name === '-f' || name === '--regexp' || name === '--file') patternGiven = true;
+      if (name === '--include') take.push(value);
+      if (name === '--exclude' || name === '--exclude-dir') leave.push(value);
+      if (name === '-g' || name === '--glob' || name === '--iglob') (value.startsWith('!') ? leave : take).push(value.replace(/^!/, ''));
+    }
+    const roots = patternGiven ? rest : rest.slice(1);
+    return { flags, roots: roots.length > 0 ? roots : ['.'], take, leave };
+  }
+
+  const nameMatches = (glob, rel, name) => {
+    const clean = String(glob).replace(/^\/+|\/+$/g, '');
+    const re = globToRegex(clean);
+    return re.test(name) || re.test(rel) || rel.split('/').some((part) => re.test(part));
+  };
+
+  function checkFolderReads(repoRootRaw, repoRootReal, baseCwd, toolName, cmdStr) {
+    const segments = shellSegments(cmdStr);
+    const pipesToReader = segments.some((s) => {
+      const w = commandWords(s);
+      return hPath.basename(w[0] || '') === 'xargs' && w.slice(1).some((x) => CONTENT_READER_RE.test(hPath.basename(x)));
+    });
+    for (const segment of segments) {
+      const words = commandWords(segment);
+      if (words.length === 0) continue;
+      const head = hPath.basename(words[0]);
+
+      if (/^(?:grep|egrep|fgrep|zgrep|ggrep)$/.test(head)) {
+        const valued = new Set(['-e', '-f', '-m', '-A', '-B', '-C', '-d', '-D', '--regexp', '--file', '--max-count', '--after-context', '--before-context', '--context', '--include', '--exclude', '--exclude-dir', '--exclude-from', '--directories', '--devices', '--label', '--color', '--colour']);
+        const s = searchWords(words, valued);
+        const recursive = s.flags.some((f) => f === '--recursive' || f === '--dereference-recursive' || /^-(?!-)[A-Za-z]*[rR]/.test(f))
+          || /(?:^|\s)(?:-d\s*recurse|--directories[= ]recurse)(?:\s|$)/.test(segment);
+        if (!recursive) continue;
+        for (const root of s.roots) {
+          const hit = firstDeniedUnder(repoRootRaw, repoRootReal, baseCwd, root, (rel, name) =>
+            (s.take.length === 0 || s.take.some((g) => nameMatches(g, rel, name))) && !s.leave.some((g) => nameMatches(g, rel, name)));
+          if (hit) refuseFolderRead(toolName, 'a recursive grep', root, hit);
+        }
+      } else if (head === 'rg') {
+        const valued = new Set(['-e', '-f', '-m', '-A', '-B', '-C', '-g', '-t', '-T', '-j', '-M', '-r', '-E', '-d', '--regexp', '--file', '--max-count', '--after-context', '--before-context', '--context', '--glob', '--iglob', '--type', '--type-not', '--threads', '--max-columns', '--replace', '--encoding', '--max-depth', '--sort', '--sortr', '--color', '--colors', '--engine', '--ignore-file', '--pre']);
+        const s = searchWords(words, valued);
+        if (s.flags.includes('--files')) continue;
+        const unrestricted = s.flags.reduce((n, f) => n + (f === '--unrestricted' ? 1 : /^-u+$/.test(f) ? f.length - 1 : 0), 0);
+        const hidden = unrestricted >= 2 || s.flags.some((f) => f === '--hidden' || f === '-.');
+        const ignored = unrestricted >= 1 || s.flags.some((f) => f === '--no-ignore' || f === '--no-ignore-vcs');
+        for (const root of s.roots) {
+          const absRoot = hPath.isAbsolute(root) ? hPath.resolve(root) : hPath.resolve(baseCwd, root);
+          const hit = firstDeniedUnder(repoRootRaw, repoRootReal, baseCwd, root, (rel, name) => {
+            if (!hidden && rel.split('/').some((part) => part.startsWith('.'))) return false;
+            if (s.take.length > 0 && !s.take.some((g) => nameMatches(g, rel, name))) return false;
+            if (s.leave.some((g) => nameMatches(g, rel, name))) return false;
+            if (ignored) return true;
+            try {
+              hExecFileSync('git', ['-C', absRoot, 'check-ignore', '-q', rel], { stdio: 'ignore' });
+              return false; // git ignores it, and so does rg
+            } catch {
+              return true;
+            }
+          });
+          if (hit) refuseFolderRead(toolName, 'rg', root, hit);
+        }
+      } else if (head === 'find') {
+        const execAt = words.findIndex((w) => /^-(?:exec|execdir|ok|okdir)$/.test(w));
+        const execReads = execAt !== -1 && words.slice(execAt + 1).some((w) => CONTENT_READER_RE.test(hPath.basename(w)) || INTERPRETER_RE.test(hPath.basename(w)) || /^(?:sh|bash|zsh)$/.test(hPath.basename(w)));
+        if (!execReads && !pipesToReader) continue;
+        const names = [];
+        for (let i = 1; i < words.length - 1; i += 1) if (/^-(?:name|iname|path|ipath|wholename)$/.test(words[i]) && !/^(?:!|-not)$/.test(words[i - 1])) names.push(words[i + 1]);
+        const firstTest = words.findIndex((w, i) => i > 0 && (w.startsWith('-') || w === '(' || w === '!'));
+        const roots = words.slice(1, firstTest === -1 ? undefined : firstTest);
+        for (const root of roots.length > 0 ? roots : ['.']) {
+          const hit = firstDeniedUnder(repoRootRaw, repoRootReal, baseCwd, root, (rel, name) => names.length === 0 || names.some((g) => nameMatches(g.replace(/^\.\//, ''), rel, name)));
+          if (hit) refuseFolderRead(toolName, 'find', root, hit);
+        }
+      } else if (CONTENT_READER_RE.test(head)) {
+        // A pattern the shell opens before the command runs: `cat .e*`, `head config/*.pem`.
+        for (const word of words.slice(1)) {
+          if (word.startsWith('-') || !/[*?[]/.test(word)) continue;
+          const clean = word.replace(/^\.\//, '').replace(/\[[^\]]*\]/g, '?');
+          const parts = clean.split('/');
+          const fixed = [];
+          while (parts.length > 1 && !/[*?]/.test(parts[0])) fixed.push(parts.shift());
+          const root = `${word.startsWith('/') ? '/' : ''}${fixed.filter(Boolean).join('/')}` || '.';
+          const re = globToRegex(parts.join('/'));
+          const dotted = parts[parts.length - 1].startsWith('.');
+          const hit = firstDeniedUnder(repoRootRaw, repoRootReal, baseCwd, root, (rel, name) => re.test(rel) && (dotted || !name.startsWith('.')));
+          if (hit) refuseFolderRead(toolName, `${head} ${word}`, root, hit);
+        }
+      }
+    }
+  }
+
+  function checkOneLiners(repoRootRaw, repoRootReal, baseCwd, toolName, cmdStr) {
+    const programs = [];
+    for (const segment of shellSegments(cmdStr)) {
+      const words = commandWords(segment);
+      if (words.length === 0 || !INTERPRETER_RE.test(hPath.basename(words[0]))) continue;
+      const at = words.findIndex((w) => /^(?:-[A-Za-z]*[cepr]|--eval|--print|eval)$/.test(w));
+      if (at !== -1 && words[at + 1]) programs.push(words[at + 1]);
+    }
+    // A program handed over on standard input: python3 - <<'EOF' … EOF
+    const heredoc = /\b(python[0-9.]*|node|nodejs|deno|bun|perl|ruby|php)\b[^\n]*<<-?\s*(["']?)([A-Za-z_][A-Za-z0-9_]*)\2[^\n]*\n([\s\S]*?)\n\s*\3(?=\s|$)/g;
+    let doc;
+    while ((doc = heredoc.exec(cmdStr)) !== null) programs.push(doc[4]);
+
+    for (const program of programs) {
+      const writes = /\b(?:write|writeFile|writeFileSync|appendFile|appendFileSync|write_text|write_bytes|unlink|unlinkSync|remove|rm|rmSync|rename|renameSync|replace|truncate|truncateSync|copy|copyFile|copyFileSync|move|chmod|symlink)\b|open\s*\([^)]*,\s*(?:mode\s*=\s*)?\\?["'][^"']*[wax+]/.test(program);
+      const named = /\\?(["'`])((?:(?!\\?\1)[^\n])+?)\\?\1/g;
+      let m;
+      while ((m = named.exec(program)) !== null) {
+        const text = m[2].trim();
+        if (!text || /\s/.test(text) || /^[a-z]+:\/\//i.test(text)) continue;
+        if (!/[./]/.test(text) && !/id_(?:rsa|ed25519|ecdsa|dsa)/i.test(text)) continue;
+        checkResolvedPath(repoRootRaw, repoRootReal, baseCwd, text, toolName, writes);
       }
     }
   }
@@ -2114,8 +2364,9 @@ export default function guardsMdDenyPathsPlugin() {
       const scriptContent = [
         '#!/usr/bin/env sh',
         '# guards-md managed Cline PreToolUse hook',
-        'ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"',
-        `exec node "${hookScriptPath}" --agent cline --event pre`,
+        '# Found from where this file stands, so a second copy of the repository runs its own hook.',
+        'ROOT="$(cd "$(dirname "$0")/../.." && pwd)"',
+        'exec node "$ROOT/.guards/deny-paths-hook.mjs" --agent cline --event pre',
         '',
       ].join('\n');
       if (writeManagedFile(preToolUseScript, scriptContent, 0o755)) touched.push(preToolUseScript);

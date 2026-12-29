@@ -1,0 +1,2015 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+
+use regex_lite::Regex;
+
+use crate::policy::Policy;
+
+const DOC_STRIPE_SAMPLE: &str = concat!("sk", "_test_", "4eC39HqLyjWDarjtT1zdp7dc");
+const DOC_AWS_SAMPLE: &str = concat!("AKIA", "IOSFODNN7EXAMPLE");
+
+const VALID_EIN_PREFIXES: &[&str] = &[
+    "01", "02", "03", "04", "05", "06", "10", "11", "12", "13", "14", "15", "16", "20", "21", "22",
+    "23", "24", "25", "26", "27", "30", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41",
+    "42", "43", "44", "45", "46", "47", "48", "50", "51", "52", "53", "54", "55", "56", "57", "58",
+    "59", "60", "61", "62", "63", "64", "65", "66", "67", "68", "71", "72", "73", "74", "75", "76",
+    "77", "80", "81", "82", "83", "84", "85", "86", "87", "88", "90", "91", "92", "93", "94", "95",
+    "98", "99",
+];
+
+fn iban_expected_len(country: &str) -> Option<usize> {
+    match country {
+        "NO" => Some(15),
+        "BE" => Some(16),
+        "DK" | "FO" | "FI" | "GL" | "NL" | "SD" => Some(18),
+        "MK" | "SI" => Some(19),
+        "AT" | "BA" | "EE" | "KZ" | "XK" | "LT" | "LU" => Some(20),
+        "HR" | "LV" | "LI" | "CH" => Some(21),
+        "BH" | "BG" | "CR" | "GE" | "DE" | "IE" | "ME" | "RS" | "GB" | "VA" => Some(22),
+        "TL" | "GI" | "IQ" | "IL" | "AE" => Some(23),
+        "AD" | "CZ" | "MD" | "PK" | "RO" | "SA" | "SK" | "ES" | "SE" | "TN" | "VG" => Some(24),
+        "PT" | "ST" => Some(25),
+        "IS" | "TR" => Some(26),
+        "FR" | "GR" | "IT" | "MR" | "MC" | "SM" => Some(27),
+        "AL" | "AZ" | "BY" | "CY" | "DO" | "SV" | "GT" | "HU" | "LB" | "PL" => Some(28),
+        "BR" | "PS" | "QA" | "UA" => Some(29),
+        "JO" | "KW" | "MU" => Some(30),
+        "MT" | "SC" => Some(31),
+        "LC" => Some(32),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EdgeRule {
+    None,
+    Word,
+    SlackLeft,
+    Semver,
+    HexHashLeft,
+    HexHashRight,
+    JwtEdge,
+    BearerRight,
+    CreditCard,
+    Digit,
+    Ssn,
+    IpEdge,
+    SriRight,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    Pre,
+    Post,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ValidatorKind {
+    None,
+    NotSynthetic,
+    NotDocAws,
+    NotDocStripe,
+    EnvSecret,
+    TwilioContext,
+    CreditCardLuhn,
+    Iban,
+    RoutingAba,
+    TinEin,
+    Npi,
+    Ssn,
+    Email,
+    FourDigits,
+    CryptoEthContext,
+}
+
+struct ImmuneRule {
+    re: Regex,
+    left: EdgeRule,
+    right: EdgeRule,
+}
+
+struct DetectorRule {
+    category: &'static str,
+    is_secret: bool,
+    stage: Stage,
+    re: Regex,
+    left: EdgeRule,
+    right: EdgeRule,
+    value_group: Option<usize>,
+    validator: ValidatorKind,
+}
+
+struct CompiledEngine {
+    immune: Vec<ImmuneRule>,
+    detectors: Vec<DetectorRule>,
+    pem_begin: Regex,
+    pem_end: Regex,
+    synth_re: Regex,
+    code_expr_re: Regex,
+    twilio_cue: Regex,
+    routing_cue: Regex,
+    ein_cue: Regex,
+    npi_cue: Regex,
+    ssn_cue: Regex,
+    eth_cue: Regex,
+    four_digits: Regex,
+    ansi_sgr: Regex,
+    ansi_partial: Regex,
+}
+
+fn engine() -> &'static CompiledEngine {
+    static ENGINE: OnceLock<CompiledEngine> = OnceLock::new();
+    ENGINE.get_or_init(build_engine)
+}
+
+fn must_re(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("valid built-in detector regex")
+}
+
+fn build_engine() -> CompiledEngine {
+    let octet = "(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])";
+    let loopback_pat = format!(
+        "(?:127\\.{o}\\.{o}\\.{o}|0\\.0\\.0\\.0|192\\.0\\.2\\.{o}|198\\.51\\.100\\.{o}|203\\.0\\.113\\.{o})",
+        o = octet
+    );
+    let doc_pat = format!(
+        "(?:YOUR_API_KEY|YOUR_SECRET_KEY|sk-test-example-0000|{}|{})",
+        DOC_STRIPE_SAMPLE, DOC_AWS_SAMPLE
+    );
+    let ipv4_pat = format!("{o}(?:\\.{o}){{3}}", o = octet);
+
+    let immune = vec![
+        ImmuneRule {
+            re: must_re(
+                "(?i)[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+            ),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+        },
+        ImmuneRule {
+            re: must_re("sha(?:256|384|512)-[A-Za-z0-9+/]{43,88}={0,2}"),
+            left: EdgeRule::Word,
+            right: EdgeRule::SriRight,
+        },
+        ImmuneRule {
+            re: must_re(
+                "(?i)(?:index [0-9a-f]{7,64}\\.\\.[0-9a-f]{7,64}(?: [0-9]{6})?|commit [0-9a-f]{40})",
+            ),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+        },
+        ImmuneRule {
+            re: must_re("@@ -[0-9]{1,7}(?:,[0-9]{1,7})? \\+[0-9]{1,7}(?:,[0-9]{1,7})? @@"),
+            left: EdgeRule::None,
+            right: EdgeRule::None,
+        },
+        ImmuneRule {
+            re: must_re(
+                "(?:v|\\^|~|@)?[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}(?:-[A-Za-z0-9.-]{1,32})?",
+            ),
+            left: EdgeRule::Semver,
+            right: EdgeRule::Semver,
+        },
+        ImmuneRule {
+            re: must_re("(?:[0-9a-f]{64}|[0-9a-f]{40})"),
+            left: EdgeRule::HexHashLeft,
+            right: EdgeRule::HexHashRight,
+        },
+        ImmuneRule {
+            re: must_re(&loopback_pat),
+            left: EdgeRule::IpEdge,
+            right: EdgeRule::IpEdge,
+        },
+        ImmuneRule {
+            re: must_re(&doc_pat),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+        },
+    ];
+
+    let env_keys_pat = concat!(
+        "(?:[A-Za-z0-9_]{0,32}(?:",
+        "API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|",
+        "PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|",
+        "POSTGRES_PASSWORD|MYSQL_PASSWORD|REDIS_PASSWORD|MONGO_PASSWORD|DB_PASSWORD|",
+        "DATABASE_PASSWORD|ADMIN_PASSWORD|MASTER_PASSWORD|JWT_SECRET|jwtSecret|",
+        "SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)|password)",
+        "[\"']?[ \\t]{0,16}[:=][ \\t]{0,16}[\"']?([^\\t\\n\\x0b\\x0c\\r '\"`,;]{12,256})"
+    );
+
+    let street_pat = concat!(
+        "[0-9]{1,6}[ \\t]{1,4}(?:[A-Za-z0-9.]{1,20}[ \\t]{1,4}){1,4}",
+        "(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|",
+        "Way|Terrace|Ter|Circle|Cir|Trail|Trl)",
+        "(?:\\.?[ \\t]{0,4},?[ \\t]{0,4}(?:Apt|Suite|Ste|Unit|#)[ \\t]{0,4}",
+        "[A-Za-z0-9-]{0,9}[A-Za-z0-9])?"
+    );
+
+    let detectors = vec![
+        DetectorRule {
+            category: "ANTHROPIC_KEY",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(
+                "sk-ant-(?:api[0-9]{2}|admin[0-9]{2}|oat[0-9]{2}|sid[0-9]{2})-[A-Za-z0-9_-]{23,159}[A-Za-z0-9_]",
+            ),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "OPENAI_KEY",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(
+                "sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{23,199}[A-Za-z0-9_]|sk-[A-Za-z0-9]{40,64}",
+            ),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::NotSynthetic,
+        },
+        DetectorRule {
+            category: "GITHUB_PAT",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re("(?:gh[pousr]_[A-Za-z0-9]{30,80}|github_pat_[A-Za-z0-9_]{30,120})"),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "AWS_KEY",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re("(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}"),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::NotDocAws,
+        },
+        DetectorRule {
+            category: "AWS_KEY",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(
+                "(?i)(?:aws_secret_access_key|aws_session_token|SecretAccessKey)[\"']?[ \\t]{0,16}[:=][ \\t]{0,16}[\"']?([A-Za-z0-9+/=_-]{24,512})",
+            ),
+            left: EdgeRule::Word,
+            right: EdgeRule::None,
+            value_group: Some(1),
+            validator: ValidatorKind::EnvSecret,
+        },
+        DetectorRule {
+            category: "GCP_API_KEY",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re("AIza[0-9A-Za-z_-]{35}"),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "STRIPE_KEY",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re("(?:sk_live|rk_live|sk_test|rk_test|whsec)_[A-Za-z0-9]{16,120}"),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::NotDocStripe,
+        },
+        DetectorRule {
+            category: "SLACK_TOKEN",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(
+                "xox[abprs]-[0-9A-Za-z-]{15,119}[0-9A-Za-z]|https://hooks\\.slack\\.com/services/T[A-Z0-9]{8,12}/B[A-Z0-9]{8,12}/[A-Za-z0-9]{20,40}",
+            ),
+            left: EdgeRule::SlackLeft,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "NPM_TOKEN",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re("npm_[A-Za-z0-9]{30,60}"),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "SENDGRID_KEY",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re("SG\\.[A-Za-z0-9_-]{16,40}\\.[A-Za-z0-9_-]{29,63}[A-Za-z0-9_]"),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "HUGGINGFACE_TOKEN",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re("hf_[A-Za-z0-9]{24,64}"),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "DOCKER_PAT",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re("dckr_pat_[A-Za-z0-9_-]{23,63}[A-Za-z0-9_]"),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "DIGITALOCEAN_TOKEN",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re("dop_v1_[a-f0-9]{64}"),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "TWILIO_KEY",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re("SK[0-9a-f]{32}"),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::TwilioContext,
+        },
+        DetectorRule {
+            category: "DATABASE_URI",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(
+                "(?i)(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?|https?)://[^:\\t\\n\\x0b\\x0c\\r '\"/@]{1,64}:[^\\t\\n\\x0b\\x0c\\r '\"/@]{8,128}@[^\\t\\n\\x0b\\x0c\\r '\"`<>]{3,200}",
+            ),
+            left: EdgeRule::Word,
+            right: EdgeRule::None,
+            value_group: None,
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "JWT_BEARER",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(
+                "eyJ[A-Za-z0-9_-]{6,512}\\.eyJ[A-Za-z0-9_-]{6,1024}\\.[A-Za-z0-9_-]{16,512}",
+            ),
+            left: EdgeRule::JwtEdge,
+            right: EdgeRule::JwtEdge,
+            value_group: None,
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "API_KEY",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(
+                "(?:glpat-[A-Za-z0-9_-]{19,79}[A-Za-z0-9_]|GOCSPX-[A-Za-z0-9_-]{19,79}[A-Za-z0-9_]|xai-[A-Za-z0-9_-]{31,159}[A-Za-z0-9_]|gsk_[A-Za-z0-9]{32,120})",
+            ),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "API_KEY",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re("(?:Bearer|Basic)[ \\t]{1,8}([A-Za-z0-9._~+/-]{16,256}={0,2})"),
+            left: EdgeRule::Word,
+            right: EdgeRule::BearerRight,
+            value_group: Some(1),
+            validator: ValidatorKind::EnvSecret,
+        },
+        DetectorRule {
+            category: "ENV_SECRET_ASSIGNMENT",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(env_keys_pat),
+            left: EdgeRule::Word,
+            right: EdgeRule::None,
+            value_group: Some(1),
+            validator: ValidatorKind::EnvSecret,
+        },
+        DetectorRule {
+            category: "CREDIT_CARD",
+            is_secret: false,
+            stage: Stage::Post,
+            re: must_re("(?:[0-9][ -]?){13,18}[0-9]"),
+            left: EdgeRule::CreditCard,
+            right: EdgeRule::CreditCard,
+            value_group: None,
+            validator: ValidatorKind::CreditCardLuhn,
+        },
+        DetectorRule {
+            category: "IBAN",
+            is_secret: false,
+            stage: Stage::Post,
+            re: must_re("[A-Z]{2}[0-9]{2}[A-Z0-9 ]{11,38}"),
+            left: EdgeRule::Word,
+            right: EdgeRule::None,
+            value_group: None,
+            validator: ValidatorKind::Iban,
+        },
+        DetectorRule {
+            category: "ROUTING_NUMBER",
+            is_secret: false,
+            stage: Stage::Post,
+            re: must_re("[0-9]{9}"),
+            left: EdgeRule::Digit,
+            right: EdgeRule::Digit,
+            value_group: None,
+            validator: ValidatorKind::RoutingAba,
+        },
+        DetectorRule {
+            category: "TIN_EIN",
+            is_secret: false,
+            stage: Stage::Post,
+            re: must_re("[0-9]{2}-[0-9]{7}"),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::TinEin,
+        },
+        DetectorRule {
+            category: "NPI",
+            is_secret: false,
+            stage: Stage::Post,
+            re: must_re("[12][0-9]{9}"),
+            left: EdgeRule::Digit,
+            right: EdgeRule::Digit,
+            value_group: None,
+            validator: ValidatorKind::Npi,
+        },
+        DetectorRule {
+            category: "MRN",
+            is_secret: false,
+            stage: Stage::Post,
+            re: must_re(
+                "(?i)(?:mrn|medical[ \\t]+record(?:[ \\t]+number|[ \\t]+id)?|patient[ \\t]+id)[ \\t]{0,4}[:#-]?[ \\t]{0,8}([A-Z]{0,3}[0-9]{5,12})",
+            ),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: Some(1),
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "SSN",
+            is_secret: false,
+            stage: Stage::Post,
+            re: must_re("(?:[0-9]{3}[- \\t\\r\\n][0-9]{2}[- \\t\\r\\n][0-9]{4}|[0-9]{9})"),
+            left: EdgeRule::Ssn,
+            right: EdgeRule::Ssn,
+            value_group: None,
+            validator: ValidatorKind::Ssn,
+        },
+        DetectorRule {
+            category: "EMAIL",
+            is_secret: false,
+            stage: Stage::Post,
+            re: must_re(
+                "[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\\.[A-Za-z0-9-]{1,63}){0,6}\\.[A-Za-z]{2,16}",
+            ),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::Email,
+        },
+        DetectorRule {
+            category: "PHONE",
+            is_secret: false,
+            stage: Stage::Post,
+            re: must_re(
+                "(?:\\+?1[-. \\t\\r\\n]?)?(?:\\([2-9][0-9]{2}\\)|[2-9][0-9]{2})[-. \\t\\r\\n][2-9][0-9]{2}[-. \\t\\r\\n][0-9]{4}",
+            ),
+            left: EdgeRule::Digit,
+            right: EdgeRule::Digit,
+            value_group: None,
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "IP_ADDRESS",
+            is_secret: false,
+            stage: Stage::Post,
+            re: must_re(&ipv4_pat),
+            left: EdgeRule::IpEdge,
+            right: EdgeRule::IpEdge,
+            value_group: None,
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "MAC_ADDRESS",
+            is_secret: false,
+            stage: Stage::Post,
+            re: must_re("(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}"),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "DATE_OF_BIRTH",
+            is_secret: false,
+            stage: Stage::Post,
+            re: must_re(
+                "(?i)(?:dob|date[ \\t]{1,4}of[ \\t]{1,4}birth|born(?:[ \\t]{1,4}on)?)[ \\t]{0,4}[:=-]?[ \\t]{0,8}([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}/[0-9]{1,2}/[0-9]{2,4})",
+            ),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: Some(1),
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "PASSPORT",
+            is_secret: false,
+            stage: Stage::Post,
+            re: must_re(
+                "(?i)passport(?:[ \\t]{0,4}(?:no\\.?|number|#|id))?[ \\t]{0,4}[:=-]?[ \\t]{0,8}([A-Z0-9]{6,12})",
+            ),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: Some(1),
+            validator: ValidatorKind::FourDigits,
+        },
+        DetectorRule {
+            category: "DRIVERS_LICENSE",
+            is_secret: false,
+            stage: Stage::Post,
+            re: must_re(
+                "(?i)(?:driver'?s?[ \\t]{1,4}license|dl(?:[ \\t]{0,4}#|[ \\t]{0,4}no\\.?)?)[ \\t]{0,4}[:=-]?[ \\t]{0,8}([A-Z0-9-]{5,15}[A-Z0-9])",
+            ),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: Some(1),
+            validator: ValidatorKind::FourDigits,
+        },
+        DetectorRule {
+            category: "STREET_ADDRESS",
+            is_secret: false,
+            stage: Stage::Post,
+            re: must_re(street_pat),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "SOCIAL_HANDLE",
+            is_secret: false,
+            stage: Stage::Post,
+            re: must_re(
+                "(?:https?://(?:www\\.)?(?:x\\.com|twitter\\.com|instagram\\.com|tiktok\\.com|linkedin\\.com/in)/[A-Za-z0-9_.-]{1,39}[A-Za-z0-9_]|u/[A-Za-z0-9_-]{2,23}[A-Za-z0-9_])",
+            ),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::None,
+        },
+        DetectorRule {
+            category: "CRYPTO_ADDRESS",
+            is_secret: false,
+            stage: Stage::Post,
+            re: must_re(
+                "(?:bc1[ac-hj-np-z02-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[a-fA-F0-9]{40})",
+            ),
+            left: EdgeRule::Word,
+            right: EdgeRule::Word,
+            value_group: None,
+            validator: ValidatorKind::CryptoEthContext,
+        },
+    ];
+
+    let synth_pat = format!(
+        "(?i)^(?:YOUR[_-]?API[_-]?KEY|YOUR[_-]?SECRET(?:[_-]?KEY)?|YOUR[_-]?TOKEN|REPLACE[_-]?ME|sk-test-example-0000|{}|{}|process\\.env\\.[0-9A-Za-z_.]{{1,64}})$",
+        DOC_STRIPE_SAMPLE, DOC_AWS_SAMPLE
+    );
+
+    let code_expr_pat = concat!(
+        "(?i)^(?:process\\.env|import\\.meta\\.env|os\\.environ|os\\.getenv|std::env|",
+        "\\$\\{?[A-Za-z_]|<[A-Za-z_]|https?://|",
+        "(?:await|return|typeof|new|null|undefined|true|false)(?:$|[^0-9A-Za-z_])|",
+        "[A-Za-z_$][0-9A-Za-z_$]*(?:\\.[A-Za-z_$][0-9A-Za-z_$]*)+|",
+        "[A-Za-z_$][0-9A-Za-z_$]*\\()"
+    );
+
+    CompiledEngine {
+        immune,
+        detectors,
+        pem_begin: must_re("-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----"),
+        pem_end: must_re("-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----"),
+        synth_re: must_re(&synth_pat),
+        code_expr_re: must_re(code_expr_pat),
+        twilio_cue: must_re("(?i)(?:^|[^0-9A-Za-z_])twilio(?:$|[^0-9A-Za-z_])"),
+        routing_cue: must_re(
+            "(?i)(?:^|[^0-9A-Za-z_])(?:routing|aba|rtn|wire|ach|bank)(?:$|[^0-9A-Za-z_])",
+        ),
+        ein_cue: must_re(
+            "(?i)(?:^|[^0-9A-Za-z_])(?:ein|tin|tax[ \\t\\r\\n]*id|employer[ \\t\\r\\n]*id|fein)(?:$|[^0-9A-Za-z_])",
+        ),
+        npi_cue: must_re(
+            "(?i)(?:^|[^0-9A-Za-z_])(?:npi(?:$|[^0-9A-Za-z_])|provider[ \\t\\r\\n]*(?:(?:id|number)(?:$|[^0-9A-Za-z_])|#))",
+        ),
+        ssn_cue: must_re(
+            "(?i)(?:^|[^0-9A-Za-z_])(?:ssn|social[ \\t]+security(?:[ \\t]+number)?)[ \\t:=#-]{0,12}$",
+        ),
+        eth_cue: must_re(
+            "(?i)(?:^|[^0-9A-Za-z_])(?:eth|ethereum|wallet|address|crypto|usdc|usdt)(?:$|[^0-9A-Za-z_])",
+        ),
+        four_digits: must_re("[0-9]{4}"),
+        ansi_sgr: must_re("\\x1b\\[[0-9;]*m"),
+        ansi_partial: must_re("\\x1b(?:\\[[0-9;]*)?$"),
+    }
+}
+
+fn is_ascii_word(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '_'
+}
+
+fn prev_char(text: &str, byte_idx: usize) -> Option<char> {
+    text[..byte_idx].chars().next_back()
+}
+
+fn next_char(text: &str, byte_idx: usize) -> Option<char> {
+    text[byte_idx..].chars().next()
+}
+
+fn next_char_boundary(text: &str, byte_idx: usize) -> usize {
+    if byte_idx >= text.len() {
+        return text.len();
+    }
+    match text[byte_idx..].chars().next() {
+        Some(ch) => byte_idx + ch.len_utf8(),
+        None => text.len(),
+    }
+}
+
+fn char_count(s: &str) -> usize {
+    s.chars().count()
+}
+
+fn byte_index_of_char(s: &str, char_idx: usize) -> usize {
+    if char_idx == 0 {
+        return 0;
+    }
+    s.char_indices()
+        .nth(char_idx)
+        .map_or(s.len(), |(byte_idx, _)| byte_idx)
+}
+
+fn tail_chars(s: &str, max_chars: usize) -> &str {
+    if max_chars == 0 {
+        return "";
+    }
+    let total = char_count(s);
+    if total <= max_chars {
+        return s;
+    }
+    let skip = total - max_chars;
+    &s[byte_index_of_char(s, skip)..]
+}
+
+fn char_window_around(text: &str, center_byte: usize, before: usize, after: usize) -> &str {
+    let start_byte = if before == 0 {
+        center_byte
+    } else {
+        text[..center_byte]
+            .char_indices()
+            .rev()
+            .nth(before - 1)
+            .map_or(0, |(idx, _)| idx)
+    };
+    let end_byte = center_byte + byte_index_of_char(&text[center_byte..], after);
+    &text[start_byte..end_byte]
+}
+
+fn check_left_edge(rule: EdgeRule, text: &str, start: usize, matched: &str) -> bool {
+    let prev = prev_char(text, start);
+    match rule {
+        EdgeRule::None => true,
+        EdgeRule::Word => {
+            let left_w = prev.is_some_and(is_ascii_word);
+            let right_w = matched.chars().next().is_some_and(is_ascii_word);
+            left_w != right_w
+        }
+        EdgeRule::SlackLeft => {
+            if matched.starts_with("https://") {
+                true
+            } else {
+                !prev.is_some_and(is_ascii_word)
+            }
+        }
+        EdgeRule::Semver => !matches!(prev, Some(c) if c == '.' || c.is_ascii_digit()),
+        EdgeRule::HexHashLeft => {
+            !matches!(prev, Some(c) if c.is_ascii_alphanumeric() || matches!(c, '_' | '=' | '-'))
+        }
+        EdgeRule::JwtEdge => {
+            !matches!(prev, Some(c) if c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        }
+        EdgeRule::CreditCard => !matches!(
+            prev,
+            Some(c) if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
+        ),
+        EdgeRule::Digit => !matches!(prev, Some(c) if c.is_ascii_digit()),
+        EdgeRule::Ssn => !matches!(prev, Some(c) if c.is_ascii_alphanumeric() || c == '-'),
+        EdgeRule::IpEdge => {
+            !matches!(prev, Some(c) if c.is_ascii_alphanumeric() || c == '_' || c == '.')
+        }
+        EdgeRule::HexHashRight | EdgeRule::BearerRight | EdgeRule::SriRight => true,
+    }
+}
+
+fn check_right_edge(rule: EdgeRule, text: &str, end: usize, matched: &str) -> bool {
+    let next = next_char(text, end);
+    match rule {
+        EdgeRule::None => true,
+        EdgeRule::Word => {
+            let left_w = matched.chars().next_back().is_some_and(is_ascii_word);
+            let right_w = next.is_some_and(is_ascii_word);
+            left_w != right_w
+        }
+        EdgeRule::Semver => !matches!(next, Some(c) if c == '.' || c.is_ascii_digit()),
+        EdgeRule::HexHashRight => !matches!(
+            next,
+            Some(c) if c.is_ascii_alphanumeric() || matches!(c, '_' | '=' | '@' | '.' | '-')
+        ),
+        EdgeRule::JwtEdge => {
+            !matches!(next, Some(c) if c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        }
+        EdgeRule::BearerRight => !matches!(
+            next,
+            Some(c) if c.is_ascii_alphanumeric()
+                || matches!(c, '.' | '_' | '~' | '+' | '/' | '-' | '=')
+        ),
+        EdgeRule::CreditCard => !matches!(
+            next,
+            Some(c) if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
+        ),
+        EdgeRule::Digit => !matches!(next, Some(c) if c.is_ascii_digit()),
+        EdgeRule::Ssn => !matches!(next, Some(c) if c.is_ascii_alphanumeric() || c == '-'),
+        EdgeRule::IpEdge => {
+            !matches!(next, Some(c) if c.is_ascii_alphanumeric() || c == '_' || c == '.')
+        }
+        EdgeRule::SriRight => {
+            !matches!(next, Some(c) if c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
+        }
+        EdgeRule::SlackLeft | EdgeRule::HexHashLeft => true,
+    }
+}
+
+pub fn is_valid_luhn(digits: &str) -> bool {
+    if !(13..=19).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let mut total: u32 = 0;
+    let mut dbl = false;
+    for b in digits.bytes().rev() {
+        let mut n = (b - b'0') as u32;
+        if dbl {
+            n *= 2;
+            if n > 9 {
+                n -= 9;
+            }
+        }
+        total += n;
+        dbl = !dbl;
+    }
+    total % 10 == 0
+}
+
+pub fn is_valid_aba(digits: &str) -> bool {
+    if digits.len() != 9 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let Ok(prefix) = digits[..2].parse::<u32>() else {
+        return false;
+    };
+    let valid_prefix = (1..=12).contains(&prefix)
+        || (21..=32).contains(&prefix)
+        || (61..=72).contains(&prefix)
+        || prefix == 80;
+    if !valid_prefix {
+        return false;
+    }
+    let weights = [3u32, 7, 1];
+    let sum: u32 = digits
+        .bytes()
+        .enumerate()
+        .map(|(idx, b)| ((b - b'0') as u32) * weights[idx % 3])
+        .sum();
+    sum % 10 == 0
+}
+
+pub fn is_valid_npi(digits: &str) -> bool {
+    if digits.len() != 10 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let first = digits.as_bytes()[0];
+    if first != b'1' && first != b'2' {
+        return false;
+    }
+    is_valid_luhn(&format!("80840{digits}"))
+}
+
+pub fn is_valid_iban(raw: &str) -> bool {
+    let clean: String = raw
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if !(15..=34).contains(&clean.len()) {
+        return false;
+    }
+    let bytes = clean.as_bytes();
+    if !bytes[0].is_ascii_uppercase()
+        || !bytes[1].is_ascii_uppercase()
+        || !bytes[2].is_ascii_digit()
+        || !bytes[3].is_ascii_digit()
+        || !bytes[4..]
+            .iter()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    {
+        return false;
+    }
+    if let Some(exp_len) = iban_expected_len(&clean[..2]) {
+        if clean.len() != exp_len {
+            return false;
+        }
+    }
+    let rearranged = format!("{}{}", &clean[4..], &clean[..4]);
+    let mut rem: u32 = 0;
+    for b in rearranged.bytes() {
+        rem = if b.is_ascii_digit() {
+            (rem * 10 + (b - b'0') as u32) % 97
+        } else {
+            (rem * 100 + (b - b'A' + 10) as u32) % 97
+        };
+    }
+    rem == 1
+}
+
+fn extract_valid_iban_end(text: &str, start: usize) -> Option<usize> {
+    if start + 15 > text.len() {
+        return None;
+    }
+    let rest = &text[start..];
+    if !rest.is_char_boundary(2) || !rest.is_char_boundary(4) {
+        return None;
+    }
+    let expected_len = iban_expected_len(&rest[..2])?;
+    if !rest[2..4].bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let mut alnum = String::with_capacity(expected_len);
+    let mut prev_space = false;
+    for (scanned, (rel_byte, ch)) in rest.char_indices().enumerate() {
+        if scanned >= 48 {
+            break;
+        }
+        if ch.is_ascii_uppercase() || ch.is_ascii_digit() {
+            alnum.push(ch);
+            prev_space = false;
+            if alnum.len() == expected_len {
+                let end_pos = start + rel_byte + ch.len_utf8();
+                if next_char(text, end_pos).is_some_and(char::is_alphanumeric) {
+                    return None;
+                }
+                return if is_valid_iban(&alnum) {
+                    Some(end_pos)
+                } else {
+                    None
+                };
+            }
+        } else if ch == ' ' && !prev_space && alnum.len() >= 4 {
+            prev_space = true;
+        } else {
+            break;
+        }
+    }
+    None
+}
+
+fn is_valid_ssn(val: &str, full_text: &str, start: usize, eng: &CompiledEngine) -> bool {
+    let (a, g, s) = if val.contains('-') || val.chars().any(char::is_whitespace) {
+        let parts: Vec<&str> = val
+            .split(|c: char| c == '-' || c.is_whitespace())
+            .filter(|p| !p.is_empty())
+            .collect();
+        if parts.len() != 3 {
+            return false;
+        }
+        let (Ok(a), Ok(g), Ok(s)) = (
+            parts[0].parse::<u32>(),
+            parts[1].parse::<u32>(),
+            parts[2].parse::<u32>(),
+        ) else {
+            return false;
+        };
+        (a, g, s)
+    } else if val.len() == 9 && val.bytes().all(|b| b.is_ascii_digit()) {
+        let left = char_window_around(full_text, start, 32, 0);
+        if !eng.ssn_cue.is_match(left) {
+            return false;
+        }
+        let (Ok(a), Ok(g), Ok(s)) = (
+            val[..3].parse::<u32>(),
+            val[3..5].parse::<u32>(),
+            val[5..9].parse::<u32>(),
+        ) else {
+            return false;
+        };
+        (a, g, s)
+    } else {
+        return false;
+    };
+    a != 0 && a != 666 && a < 900 && g != 0 && s != 0
+}
+
+fn is_valid_env_secret_value(val: &str, eng: &CompiledEngine) -> bool {
+    if eng.synth_re.is_match(val) || eng.code_expr_re.is_match(val) {
+        return false;
+    }
+    val != DOC_STRIPE_SAMPLE && val != DOC_AWS_SAMPLE
+}
+
+fn is_valid_email(val: &str, full_text: &str, end: usize) -> bool {
+    let lower = val.to_ascii_lowercase();
+    for suffix in &[
+        "@example.com",
+        "@example.org",
+        "@example.net",
+        "@localhost",
+        "@test.local",
+    ] {
+        if lower.ends_with(suffix) {
+            return false;
+        }
+    }
+    if lower.starts_with("git@") && full_text[end..].starts_with(':') {
+        return false;
+    }
+    for retina in &["@1x.", "@2x.", "@3x.", "@4x."] {
+        if let Some((_, ext)) = lower.rsplit_once(retina) {
+            if matches!(ext, "png" | "jpg" | "jpeg" | "svg" | "webp" | "gif") {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn validate_candidate(
+    kind: ValidatorKind,
+    val: &str,
+    full_text: &str,
+    start: usize,
+    end: usize,
+    eng: &CompiledEngine,
+) -> bool {
+    match kind {
+        ValidatorKind::None | ValidatorKind::Iban => true,
+        ValidatorKind::NotSynthetic => !eng.synth_re.is_match(val),
+        ValidatorKind::NotDocAws => val != DOC_AWS_SAMPLE,
+        ValidatorKind::NotDocStripe => val != DOC_STRIPE_SAMPLE,
+        ValidatorKind::EnvSecret => is_valid_env_secret_value(val, eng),
+        ValidatorKind::TwilioContext => eng
+            .twilio_cue
+            .is_match(char_window_around(full_text, start, 48, 48)),
+        ValidatorKind::CreditCardLuhn => {
+            let digits: String = val.chars().filter(char::is_ascii_digit).collect();
+            let is_unix_ms = digits.len() == 13
+                && digits.starts_with('1')
+                && matches!(digits.as_bytes().get(1), Some(b'6'..=b'9'));
+            !is_unix_ms && is_valid_luhn(&digits)
+        }
+        ValidatorKind::RoutingAba => {
+            eng.routing_cue
+                .is_match(char_window_around(full_text, start, 36, 0))
+                && is_valid_aba(val)
+        }
+        ValidatorKind::TinEin => {
+            val.len() >= 2
+                && VALID_EIN_PREFIXES.contains(&&val[..2])
+                && eng
+                    .ein_cue
+                    .is_match(char_window_around(full_text, start, 48, 0))
+        }
+        ValidatorKind::Npi => {
+            eng.npi_cue
+                .is_match(char_window_around(full_text, start, 32, 0))
+                && is_valid_npi(val)
+        }
+        ValidatorKind::Ssn => is_valid_ssn(val, full_text, start, eng),
+        ValidatorKind::Email => is_valid_email(val, full_text, end),
+        ValidatorKind::FourDigits => eng.four_digits.is_match(val),
+        ValidatorKind::CryptoEthContext => {
+            if val.starts_with("0x") {
+                eng.eth_cue
+                    .is_match(char_window_around(full_text, start, 48, 48))
+            } else {
+                true
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Detection {
+    pub category: String,
+    pub is_secret: bool,
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Debug)]
+struct InternalHit {
+    category: String,
+    is_secret: bool,
+    start: usize,
+    end: usize,
+    is_prefix: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScanOptions {
+    pub enabled: bool,
+    pub categories: Option<HashSet<String>>,
+    pub only_secrets: bool,
+    pub code_diff_immunity: bool,
+    pub style: String,
+    pub allowlist: Vec<String>,
+    pub denylist: Vec<String>,
+    pub strip_ansi: bool,
+}
+
+impl Default for ScanOptions {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            categories: None,
+            only_secrets: false,
+            code_diff_immunity: true,
+            style: "placeholder".to_string(),
+            allowlist: Vec::new(),
+            denylist: Vec::new(),
+            strip_ansi: false,
+        }
+    }
+}
+
+impl ScanOptions {
+    pub fn from_policy(policy: &Policy) -> Self {
+        let cats: HashSet<String> = policy.effective_categories().into_iter().collect();
+        Self {
+            enabled: policy.pii_redaction.enabled,
+            categories: Some(cats),
+            only_secrets: false,
+            code_diff_immunity: policy.pii_redaction.code_diff_immunity,
+            style: policy.pii_redaction.style.clone(),
+            allowlist: policy.pii_redaction.allowlist.clone(),
+            denylist: policy.pii_redaction.denylist.clone(),
+            strip_ansi: false,
+        }
+    }
+}
+
+pub fn strip_ansi_sgr(text: &str) -> String {
+    if text.contains("\x1b[") {
+        engine().ansi_sgr.replace_all(text, "").into_owned()
+    } else {
+        text.to_string()
+    }
+}
+
+fn scan_internal(text: &str, options: &ScanOptions) -> (Vec<InternalHit>, Vec<(usize, usize)>) {
+    if text.is_empty() || !options.enabled {
+        return (Vec::new(), Vec::new());
+    }
+    let eng = engine();
+    let allow_set: Option<HashSet<&str>> = if options.allowlist.is_empty() {
+        None
+    } else {
+        Some(options.allowlist.iter().map(String::as_str).collect())
+    };
+
+    let mut immune = Vec::new();
+    if options.code_diff_immunity {
+        for ir in &eng.immune {
+            let mut pos = 0;
+            while pos < text.len() {
+                let Some(m) = ir.re.find_at(text, pos) else {
+                    break;
+                };
+                if m.start() == m.end() {
+                    pos = next_char_boundary(text, m.start());
+                    continue;
+                }
+                let matched = m.as_str();
+                if check_left_edge(ir.left, text, m.start(), matched)
+                    && check_right_edge(ir.right, text, m.end(), matched)
+                {
+                    immune.push((m.start(), m.end()));
+                    pos = m.end();
+                } else {
+                    pos = next_char_boundary(text, m.start());
+                }
+            }
+        }
+    }
+
+    let overlaps_immune =
+        |s: usize, e: usize| -> bool { immune.iter().any(|&(is, ie)| ie > s && is < e) };
+
+    let mut candidates: Vec<InternalHit> = Vec::new();
+
+    // PEM_PRIVATE_KEY linear two-anchor scan (avoids 16384-state repetition NFA)
+    let pem_allowed = options
+        .categories
+        .as_ref()
+        .map_or(true, |set| set.contains("PEM_PRIVATE_KEY"));
+    if pem_allowed {
+        let mut pos = 0;
+        while pos < text.len() {
+            let Some(bm) = eng.pem_begin.find_at(text, pos) else {
+                break;
+            };
+            let rest = &text[bm.end()..];
+            let mut matched_end = None;
+            if let Some(em) = eng.pem_end.find(rest) {
+                let inner_chars = char_count(&rest[..em.start()]);
+                if inner_chars >= 1 {
+                    matched_end = Some(bm.end() + em.end());
+                }
+            } else {
+                matched_end = Some(text.len());
+            }
+            if let Some(end) = matched_end {
+                let val = &text[bm.start()..end];
+                let allowed = allow_set.as_ref().is_some_and(|s| s.contains(val));
+                if !allowed {
+                    candidates.push(InternalHit {
+                        category: "PEM_PRIVATE_KEY".to_string(),
+                        is_secret: true,
+                        start: bm.start(),
+                        end,
+                        is_prefix: false,
+                    });
+                }
+                pos = end.max(next_char_boundary(text, bm.start()));
+            } else {
+                pos = next_char_boundary(text, bm.start());
+            }
+        }
+    }
+
+    for rule in &eng.detectors {
+        if options.only_secrets && !rule.is_secret {
+            continue;
+        }
+        if let Some(cat_set) = &options.categories {
+            if !cat_set.contains(rule.category) {
+                continue;
+            }
+        }
+
+        if let Some(group_idx) = rule.value_group {
+            let mut locs = rule.re.capture_locations();
+            let mut pos = 0;
+            while pos < text.len() {
+                let Some(full_m) = rule.re.captures_read_at(&mut locs, text, pos) else {
+                    break;
+                };
+                if full_m.start() == full_m.end() {
+                    pos = next_char_boundary(text, full_m.start());
+                    continue;
+                }
+                let full_str = full_m.as_str();
+                if !check_left_edge(rule.left, text, full_m.start(), full_str)
+                    || !check_right_edge(rule.right, text, full_m.end(), full_str)
+                {
+                    pos = next_char_boundary(text, full_m.start());
+                    continue;
+                }
+                let Some((g_start, g_end)) = locs.get(group_idx) else {
+                    pos = next_char_boundary(text, full_m.start());
+                    continue;
+                };
+                let val = &text[g_start..g_end];
+                if let Some(aset) = &allow_set {
+                    if aset.contains(val) || aset.contains(full_str) {
+                        pos = full_m.end();
+                        continue;
+                    }
+                }
+                if rule.stage == Stage::Post
+                    && options.code_diff_immunity
+                    && overlaps_immune(g_start, g_end)
+                {
+                    pos = next_char_boundary(text, full_m.start());
+                    continue;
+                }
+                if !validate_candidate(rule.validator, val, text, g_start, g_end, eng) {
+                    pos = next_char_boundary(text, full_m.start());
+                    continue;
+                }
+                candidates.push(InternalHit {
+                    category: rule.category.to_string(),
+                    is_secret: rule.is_secret,
+                    start: g_start,
+                    end: g_end,
+                    is_prefix: false,
+                });
+                pos = full_m.end();
+            }
+        } else {
+            let mut pos = 0;
+            while pos < text.len() {
+                let Some(m) = rule.re.find_at(text, pos) else {
+                    break;
+                };
+                if m.start() == m.end() {
+                    pos = next_char_boundary(text, m.start());
+                    continue;
+                }
+                let start = m.start();
+                let mut end = m.end();
+                let matched = m.as_str();
+                if !check_left_edge(rule.left, text, start, matched) {
+                    pos = next_char_boundary(text, start);
+                    continue;
+                }
+                if rule.validator == ValidatorKind::Iban {
+                    let Some(iban_end) = extract_valid_iban_end(text, start) else {
+                        pos = next_char_boundary(text, start);
+                        continue;
+                    };
+                    end = iban_end;
+                } else if !check_right_edge(rule.right, text, end, matched) {
+                    pos = next_char_boundary(text, start);
+                    continue;
+                }
+                let val = &text[start..end];
+                if let Some(aset) = &allow_set {
+                    if aset.contains(val) {
+                        pos = end;
+                        continue;
+                    }
+                }
+                if rule.stage == Stage::Post
+                    && options.code_diff_immunity
+                    && overlaps_immune(start, end)
+                {
+                    pos = next_char_boundary(text, start);
+                    continue;
+                }
+                if !validate_candidate(rule.validator, val, text, start, end, eng) {
+                    pos = next_char_boundary(text, start);
+                    continue;
+                }
+                candidates.push(InternalHit {
+                    category: rule.category.to_string(),
+                    is_secret: rule.is_secret,
+                    start,
+                    end,
+                    is_prefix: false,
+                });
+                pos = end;
+            }
+        }
+    }
+
+    let custom_allowed = options
+        .categories
+        .as_ref()
+        .map_or(true, |set| set.contains("CUSTOM_DENYLIST"));
+    if !options.denylist.is_empty() && custom_allowed {
+        for term in &options.denylist {
+            if term.is_empty() {
+                continue;
+            }
+            let is_prefix = term.ends_with('-') || term.ends_with('_');
+            for (idx, mut end) in find_case_insensitive_ascii_or_utf8(text, term) {
+                if is_prefix {
+                    while let Some(ch) = next_char(text, end) {
+                        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+                            end += ch.len_utf8();
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                let matched_val = &text[idx..end];
+                let allowed = allow_set
+                    .as_ref()
+                    .is_some_and(|s| s.contains(matched_val) || s.contains(term.as_str()));
+                if !allowed {
+                    candidates.push(InternalHit {
+                        category: "CUSTOM_DENYLIST".to_string(),
+                        is_secret: true,
+                        start: idx,
+                        end,
+                        is_prefix,
+                    });
+                }
+            }
+        }
+    }
+
+    candidates.sort_by(|a, b| {
+        let sec_ord = b.is_secret.cmp(&a.is_secret);
+        let len_a = a.end - a.start;
+        let len_b = b.end - b.start;
+        sec_ord
+            .then_with(|| len_b.cmp(&len_a))
+            .then_with(|| a.start.cmp(&b.start))
+    });
+
+    let mut kept: Vec<InternalHit> = Vec::new();
+    for cand in candidates {
+        if !kept
+            .iter()
+            .any(|k| cand.start < k.end && cand.end > k.start)
+        {
+            kept.push(cand);
+        }
+    }
+    kept.sort_by_key(|c| c.start);
+    (kept, immune)
+}
+
+fn find_case_insensitive_ascii_or_utf8(haystack: &str, needle: &str) -> Vec<(usize, usize)> {
+    let mut results = Vec::new();
+    if needle.is_ascii() {
+        let needle_lower = needle.to_ascii_lowercase();
+        let n_bytes = needle_lower.as_bytes();
+        let h_bytes = haystack.as_bytes();
+        let mut pos = 0;
+        while pos + n_bytes.len() <= h_bytes.len() {
+            if !haystack.is_char_boundary(pos) || !haystack.is_char_boundary(pos + n_bytes.len()) {
+                pos += 1;
+                continue;
+            }
+            let slice = &h_bytes[pos..pos + n_bytes.len()];
+            if slice
+                .iter()
+                .zip(n_bytes.iter())
+                .all(|(a, b)| a.to_ascii_lowercase() == *b)
+            {
+                results.push((pos, pos + n_bytes.len()));
+                pos += n_bytes.len().max(1);
+            } else {
+                pos = next_char_boundary(haystack, pos);
+            }
+        }
+    } else {
+        let needle_chars: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+        let hay_indices: Vec<(usize, char)> = haystack.char_indices().collect();
+        let mut idx = 0;
+        while idx < hay_indices.len() {
+            let start_byte = hay_indices[idx].0;
+            let mut matched_chars = Vec::new();
+            let mut end_idx = idx;
+            while end_idx < hay_indices.len() && matched_chars.len() < needle_chars.len() {
+                matched_chars.extend(hay_indices[end_idx].1.to_lowercase());
+                end_idx += 1;
+            }
+            if matched_chars == needle_chars {
+                let end_byte = if end_idx < hay_indices.len() {
+                    hay_indices[end_idx].0
+                } else {
+                    haystack.len()
+                };
+                results.push((start_byte, end_byte));
+                idx = end_idx.max(idx + 1);
+            } else {
+                idx += 1;
+            }
+        }
+    }
+    results
+}
+
+pub fn scan(text: &str, options: &ScanOptions) -> Vec<Detection> {
+    let normalized;
+    let target = if options.strip_ansi && text.contains("\x1b[") {
+        normalized = strip_ansi_sgr(text);
+        normalized.as_str()
+    } else {
+        text
+    };
+    let (hits, _) = scan_internal(target, options);
+    hits.into_iter()
+        .map(|h| Detection {
+            category: h.category,
+            is_secret: h.is_secret,
+            start: h.start,
+            end: h.end,
+        })
+        .collect()
+}
+
+fn fnv1a_hex(val: &str) -> String {
+    let mut h: u32 = 0x811c_9dc5;
+    for unit in val.encode_utf16() {
+        h ^= unit as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    format!("{h:08x}")
+}
+
+fn format_tag(
+    category: &str,
+    is_secret: bool,
+    value: &str,
+    style: &str,
+    counts: &mut HashMap<String, usize>,
+) -> String {
+    match style {
+        "category-tag" => format!("[{category}]"),
+        "indexed-placeholder" => {
+            let entry = counts.entry(category.to_string()).or_insert(0);
+            *entry += 1;
+            format!("[{category}_{entry}]")
+        }
+        "mask" => {
+            if is_secret {
+                format!("[{category}_REDACTED]")
+            } else {
+                let prefix: String = value.chars().take(3).collect();
+                format!("{prefix}***")
+            }
+        }
+        "hash" => format!("[{category}_{}]", fnv1a_hex(value)),
+        _ => {
+            if is_secret {
+                format!("[{category}_REDACTED]")
+            } else {
+                format!("[{category}]")
+            }
+        }
+    }
+}
+
+pub fn redact(text: &str) -> String {
+    redact_with_options(text, &ScanOptions::default())
+}
+
+pub fn redact_with_policy(text: &str, policy: &Policy) -> String {
+    redact_with_options(text, &ScanOptions::from_policy(policy))
+}
+
+pub fn redact_with_options(text: &str, options: &ScanOptions) -> String {
+    let normalized;
+    let target = if options.strip_ansi && text.contains("\x1b[") {
+        normalized = strip_ansi_sgr(text);
+        normalized.as_str()
+    } else {
+        text
+    };
+    let (hits, _) = scan_internal(target, options);
+    if hits.is_empty() {
+        return target.to_string();
+    }
+    let mut counts = HashMap::new();
+    let mut out = String::with_capacity(target.len());
+    let mut cur = 0;
+    for h in hits {
+        out.push_str(&target[cur..h.start]);
+        out.push_str(&format_tag(
+            &h.category,
+            h.is_secret,
+            &target[h.start..h.end],
+            &options.style,
+            &mut counts,
+        ));
+        cur = h.end;
+    }
+    out.push_str(&target[cur..]);
+    out
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamOptions {
+    pub holdback_chars: usize,
+    pub left_context_chars: usize,
+    pub max_token_chars: usize,
+    pub max_block_chars: usize,
+    pub scan_options: ScanOptions,
+}
+
+impl Default for StreamOptions {
+    fn default() -> Self {
+        Self {
+            holdback_chars: 256,
+            left_context_chars: 96,
+            max_token_chars: 2048,
+            max_block_chars: 4096,
+            scan_options: ScanOptions::default(),
+        }
+    }
+}
+
+impl StreamOptions {
+    pub fn from_policy(policy: &Policy) -> Self {
+        Self {
+            holdback_chars: policy.pii_redaction.holdback_chars,
+            left_context_chars: 96,
+            max_token_chars: policy.pii_redaction.max_token_chars,
+            max_block_chars: policy.pii_redaction.max_block_chars,
+            scan_options: ScanOptions::from_policy(policy),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DrainMode {
+    Pem,
+    Uri,
+    EnvVal,
+    Token,
+    CustomIdent,
+}
+
+impl DrainMode {
+    fn is_stop_char(self, ch: char) -> bool {
+        match self {
+            Self::Pem => false,
+            Self::Uri => ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | '<' | '>'),
+            Self::EnvVal => ch.is_whitespace() || matches!(ch, '\'' | '"' | '`' | ',' | ';'),
+            Self::Token => {
+                ch.is_whitespace()
+                    || matches!(
+                        ch,
+                        '"' | '\''
+                            | '`'
+                            | '<'
+                            | '>'
+                            | '('
+                            | ')'
+                            | '['
+                            | ']'
+                            | '{'
+                            | '}'
+                            | ','
+                            | ';'
+                    )
+            }
+            Self::CustomIdent => !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'),
+        }
+    }
+}
+
+fn find_pending_jwt_start(win: &str) -> Option<usize> {
+    let idx = win.rfind("eyJ")?;
+    let prev_ok = match prev_char(win, idx) {
+        None => true,
+        Some(c) => c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '(' | '=' | ',' | ':'),
+    };
+    if !prev_ok {
+        return None;
+    }
+    let tail = &win[idx + 3..];
+    let mut dots = 0usize;
+    for ch in tail.chars() {
+        if ch == '.' {
+            dots += 1;
+            if dots > 2 {
+                return None;
+            }
+        } else if !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-') {
+            return None;
+        }
+    }
+    Some(idx)
+}
+
+fn find_pending_uri_start(win: &str) -> Option<usize> {
+    let sep = win.rfind("://")?;
+    let after = &win[sep + 3..];
+    if after
+        .chars()
+        .any(|c| c.is_whitespace() || c == '\'' || c == '"')
+    {
+        return None;
+    }
+    let db_schemes = [
+        "postgresql",
+        "postgres",
+        "mongodb+srv",
+        "mongodb",
+        "mariadb",
+        "mysql",
+        "rediss",
+        "redis",
+        "amqps",
+        "amqp",
+    ];
+    let before = &win[..sep];
+    let before_lower = before.to_ascii_lowercase();
+    for scheme in db_schemes {
+        if before_lower.ends_with(scheme) {
+            let start = sep - scheme.len();
+            let prev_ok = match prev_char(win, start) {
+                None => true,
+                Some(c) => c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '(' | '=' | ','),
+            };
+            if prev_ok {
+                return Some(start);
+            }
+        }
+    }
+    for http_scheme in ["https", "http"] {
+        if before_lower.ends_with(http_scheme) && !after.contains('/') && !after.contains('@') {
+            if let Some((user_part, pass_part)) = after.split_once(':') {
+                let has_cred_shape = !user_part.is_empty()
+                    && user_part.len() <= 64
+                    && !pass_part.is_empty()
+                    && !pass_part.bytes().all(|b| b.is_ascii_digit());
+                if has_cred_shape {
+                    let start = sep - http_scheme.len();
+                    let prev_ok = match prev_char(win, start) {
+                        None => true,
+                        Some(c) => {
+                            c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '(' | '=' | ',')
+                        }
+                    };
+                    if prev_ok {
+                        return Some(start);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+pub struct StreamRedactor {
+    eff_holdback: usize,
+    eff_left: usize,
+    eff_max_token: usize,
+    eff_max_block: usize,
+    scan_options: ScanOptions,
+    pem_active: bool,
+    jwt_active: bool,
+    uri_active: bool,
+    left_context: String,
+    buf: String,
+    ansi_carry: String,
+    drain_mode: Option<DrainMode>,
+    drain_tail: String,
+    style_counts: HashMap<String, usize>,
+}
+
+impl Default for StreamRedactor {
+    fn default() -> Self {
+        Self::new(StreamOptions::default())
+    }
+}
+
+impl StreamRedactor {
+    pub fn new(options: StreamOptions) -> Self {
+        let longest_denylist = options
+            .scan_options
+            .denylist
+            .iter()
+            .map(|s| char_count(s))
+            .max()
+            .unwrap_or(0);
+        let eff_holdback = options.holdback_chars.max(32).max(longest_denylist);
+        let eff_left = options.left_context_chars.max(48);
+        let eff_max_token = options.max_token_chars.max(eff_holdback);
+        let eff_max_block = options.max_block_chars.max(eff_max_token);
+
+        let cat_check = |name: &str| -> bool {
+            options.scan_options.enabled
+                && options
+                    .scan_options
+                    .categories
+                    .as_ref()
+                    .map_or(true, |set| set.contains(name))
+        };
+
+        Self {
+            eff_holdback,
+            eff_left,
+            eff_max_token,
+            eff_max_block,
+            pem_active: cat_check("PEM_PRIVATE_KEY"),
+            jwt_active: cat_check("JWT_BEARER"),
+            uri_active: cat_check("DATABASE_URI"),
+            scan_options: options.scan_options,
+            left_context: String::new(),
+            buf: String::new(),
+            ansi_carry: String::new(),
+            drain_mode: None,
+            drain_tail: String::new(),
+            style_counts: HashMap::new(),
+        }
+    }
+
+    pub fn from_policy(policy: &Policy) -> Self {
+        Self::new(StreamOptions::from_policy(policy))
+    }
+
+    fn update_left_context(&mut self, appended: &str) {
+        let combined = format!("{}{}", self.left_context, appended);
+        self.left_context = tail_chars(&combined, self.eff_left).to_string();
+    }
+
+    fn emit_buf_prefix(&mut self, cut_byte_in_buf: usize, buf_hits: &[InternalHit]) -> String {
+        if cut_byte_in_buf == 0 {
+            return String::new();
+        }
+        let base = self.left_context.len();
+        let cut_w = base + cut_byte_in_buf;
+        let raw = &self.buf[..cut_byte_in_buf];
+        let mut out = String::with_capacity(raw.len());
+        let mut cur = 0usize;
+        for h in buf_hits {
+            if h.end > cut_w || h.start < base {
+                continue;
+            }
+            let rs = h.start - base;
+            let re = h.end - base;
+            if rs < cur || re > raw.len() {
+                continue;
+            }
+            out.push_str(&raw[cur..rs]);
+            out.push_str(&format_tag(
+                &h.category,
+                h.is_secret,
+                &raw[rs..re],
+                &self.scan_options.style,
+                &mut self.style_counts,
+            ));
+            cur = re;
+        }
+        out.push_str(&raw[cur..]);
+        let consumed = raw.to_string();
+        self.update_left_context(&consumed);
+        self.buf.drain(..cut_byte_in_buf);
+        out
+    }
+
+    pub fn push(&mut self, chunk: &str) -> String {
+        if chunk.is_empty() {
+            return String::new();
+        }
+        let eng = engine();
+        let incoming_owned;
+        let mut incoming = chunk;
+
+        if self.scan_options.strip_ansi {
+            let combined_ansi = format!("{}{}", self.ansi_carry, incoming);
+            self.ansi_carry.clear();
+            if let Some(pm) = eng.ansi_partial.find(&combined_ansi) {
+                if char_count(&combined_ansi[pm.start()..]) <= 16 {
+                    self.ansi_carry = combined_ansi[pm.start()..].to_string();
+                    incoming_owned = strip_ansi_sgr(&combined_ansi[..pm.start()]);
+                } else {
+                    incoming_owned = strip_ansi_sgr(&combined_ansi);
+                }
+            } else {
+                incoming_owned = strip_ansi_sgr(&combined_ansi);
+            }
+            if incoming_owned.is_empty() {
+                return String::new();
+            }
+            incoming = incoming_owned.as_str();
+        }
+
+        if !self.scan_options.enabled {
+            return incoming.to_string();
+        }
+
+        let reassembled;
+        if let Some(mode) = self.drain_mode {
+            match mode {
+                DrainMode::Pem => {
+                    reassembled = format!("{}{}", self.drain_tail, incoming);
+                    if let Some(em) = eng.pem_end.find(&reassembled) {
+                        self.update_left_context(em.as_str());
+                        self.drain_mode = None;
+                        self.drain_tail.clear();
+                        incoming = &reassembled[em.end()..];
+                        if incoming.is_empty() {
+                            return String::new();
+                        }
+                    } else {
+                        self.drain_tail = tail_chars(&reassembled, 64).to_string();
+                        return String::new();
+                    }
+                }
+                other_mode => {
+                    let mut stop_byte = None;
+                    for (b_idx, ch) in incoming.char_indices() {
+                        if other_mode.is_stop_char(ch) {
+                            stop_byte = Some(b_idx);
+                            break;
+                        }
+                    }
+                    if let Some(sb) = stop_byte {
+                        self.drain_mode = None;
+                        self.drain_tail.clear();
+                        incoming = &incoming[sb..];
+                    } else {
+                        return String::new();
+                    }
+                }
+            }
+        }
+
+        self.buf.push_str(incoming);
+        let win = format!("{}{}", self.left_context, self.buf);
+        let base = self.left_context.len();
+
+        let (all_hits, immune) = scan_internal(&win, &self.scan_options);
+        let buf_hits: Vec<InternalHit> = all_hits.into_iter().filter(|h| h.start >= base).collect();
+
+        let buf_chars = char_count(&self.buf);
+        let safe_cut_chars = buf_chars.saturating_sub(self.eff_holdback);
+        let mut safe_cut = byte_index_of_char(&self.buf, safe_cut_chars);
+
+        let mut open_pem_start = None;
+        if self.pem_active {
+            let mut pos = base;
+            while pos < win.len() {
+                let Some(pm) = eng.pem_begin.find_at(&win, pos) else {
+                    break;
+                };
+                if pm.start() >= base && !eng.pem_end.is_match(&win[pm.end()..]) {
+                    open_pem_start = Some(pm.start());
+                    safe_cut = safe_cut.min(pm.start() - base);
+                }
+                pos = pm.end().max(next_char_boundary(&win, pm.start()));
+            }
+        }
+
+        if let Some(pem_s) = open_pem_start {
+            if char_count(&win[pem_s..]) > self.eff_max_block {
+                let mut emitted = self.emit_buf_prefix(pem_s - base, &buf_hits);
+                emitted.push_str(&format_tag(
+                    "PEM_PRIVATE_KEY",
+                    true,
+                    "PEM_PRIVATE_KEY",
+                    &self.scan_options.style,
+                    &mut self.style_counts,
+                ));
+                self.drain_mode = Some(DrainMode::Pem);
+                self.drain_tail = tail_chars(&win, 64).to_string();
+                self.buf.clear();
+                return emitted;
+            }
+        }
+
+        for h in &buf_hits {
+            if h.end == win.len() {
+                let can_grow = h.category != "CUSTOM_DENYLIST" || h.is_prefix;
+                if !can_grow {
+                    continue;
+                }
+                if char_count(&win[h.start..]) >= self.eff_max_token {
+                    let mut emitted = self.emit_buf_prefix(h.start - base, &buf_hits);
+                    let matched_slice = self.buf.clone();
+                    emitted.push_str(&format_tag(
+                        &h.category,
+                        h.is_secret,
+                        &matched_slice,
+                        &self.scan_options.style,
+                        &mut self.style_counts,
+                    ));
+                    let head_ctx = &matched_slice[..byte_index_of_char(&matched_slice, 32)];
+                    self.update_left_context(head_ctx);
+                    self.buf.clear();
+                    self.drain_mode = Some(match h.category.as_str() {
+                        "CUSTOM_DENYLIST" => DrainMode::CustomIdent,
+                        "DATABASE_URI" => DrainMode::Uri,
+                        "ENV_SECRET_ASSIGNMENT" => DrainMode::EnvVal,
+                        _ => DrainMode::Token,
+                    });
+                    return emitted;
+                }
+                safe_cut = safe_cut.min(h.start - base);
+            }
+        }
+
+        if self.jwt_active {
+            if let Some(jwt_s) = find_pending_jwt_start(&win) {
+                if jwt_s >= base {
+                    if char_count(&win[jwt_s..]) > self.eff_max_token {
+                        let mut emitted = self.emit_buf_prefix(jwt_s - base, &buf_hits);
+                        emitted.push_str(&format_tag(
+                            "JWT_BEARER",
+                            true,
+                            &win[jwt_s..],
+                            &self.scan_options.style,
+                            &mut self.style_counts,
+                        ));
+                        self.drain_mode = Some(DrainMode::Token);
+                        self.buf.clear();
+                        return emitted;
+                    }
+                    safe_cut = safe_cut.min(jwt_s - base);
+                }
+            }
+        }
+
+        if self.uri_active {
+            if let Some(uri_s) = find_pending_uri_start(&win) {
+                if uri_s >= base {
+                    if char_count(&win[uri_s..]) > self.eff_max_token {
+                        let mut emitted = self.emit_buf_prefix(uri_s - base, &buf_hits);
+                        emitted.push_str(&format_tag(
+                            "DATABASE_URI",
+                            true,
+                            &win[uri_s..],
+                            &self.scan_options.style,
+                            &mut self.style_counts,
+                        ));
+                        self.drain_mode = Some(DrainMode::Uri);
+                        self.buf.clear();
+                        return emitted;
+                    }
+                    safe_cut = safe_cut.min(uri_s - base);
+                }
+            }
+        }
+
+        if safe_cut > 0 {
+            let cut_w = base + safe_cut;
+            for h in &buf_hits {
+                if h.start < cut_w && cut_w < h.end {
+                    if h.end < win.len() {
+                        safe_cut = h.end - base;
+                    } else {
+                        safe_cut = safe_cut.min(h.start - base);
+                    }
+                    break;
+                }
+            }
+            let next_cut_w = base + safe_cut;
+            for &(is, ie) in &immune {
+                if is < next_cut_w
+                    && next_cut_w < ie
+                    && is >= base
+                    && char_count(&win[is..ie]) <= 128
+                {
+                    safe_cut = safe_cut.min(is - base);
+                    break;
+                }
+            }
+        }
+
+        if safe_cut > 0 {
+            self.emit_buf_prefix(safe_cut, &buf_hits)
+        } else {
+            String::new()
+        }
+    }
+
+    pub fn flush(&mut self) -> String {
+        if !self.ansi_carry.is_empty() {
+            let cleaned = strip_ansi_sgr(&self.ansi_carry);
+            self.ansi_carry.clear();
+            self.buf.push_str(&cleaned);
+        }
+        if matches!(self.drain_mode, Some(DrainMode::Pem)) {
+            self.drain_mode = None;
+            self.drain_tail.clear();
+            self.buf.clear();
+            return String::new();
+        }
+        self.drain_mode = None;
+        self.drain_tail.clear();
+        if self.buf.is_empty() {
+            return String::new();
+        }
+        if !self.scan_options.enabled {
+            return std::mem::take(&mut self.buf);
+        }
+        let win = format!("{}{}", self.left_context, self.buf);
+        let base = self.left_context.len();
+        let (all_hits, _) = scan_internal(&win, &self.scan_options);
+        let buf_hits: Vec<InternalHit> = all_hits.into_iter().filter(|h| h.start >= base).collect();
+        let len = self.buf.len();
+        self.emit_buf_prefix(len, &buf_hits)
+    }
+}

@@ -1,0 +1,21 @@
+[package]
+name = "guards-md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "CLI and library for GUARDS.md 1.0 policy validation, conformance verification, GUARDRAILS.md conversion, and streaming secret and PII redaction."
+readme = "README.md"
+documentation = "https://docs.rs/guards-md"
+keywords = ["guardrails", "ai-agents", "pii", "redaction", "mcp"]
+categories = ["command-line-utilities", "text-processing"]
+
+[[bin]]
+name = "guards-md"
+path = "src/main.rs"
+
+[dependencies]
+guards = { version = "1.2.0", path = "../guards" }

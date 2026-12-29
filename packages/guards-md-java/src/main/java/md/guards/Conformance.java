@@ -73,8 +73,13 @@ public final class Conformance {
         int passed = 0;
         List<String> failures = new ArrayList<>();
 
+        Object specVer = fixtures.get("specVersion");
+        if (!"1.0".equals(specVer)) {
+            failures.add("Unsupported or missing fixtures specVersion: " + specVer);
+        }
+
         // 1. parseValid (5 checks)
-        for (Map<String, Object> c : listOfMaps(fixtures.get("parseValid"))) {
+        for (Map<String, Object> c : requireSectionMaps(fixtures, "parseValid", failures)) {
             String id = String.valueOf(c.get("id"));
             try {
                 GuardsPolicy pol = Guards.parsePolicy(String.valueOf(c.get("markdown")));
@@ -86,7 +91,7 @@ public final class Conformance {
         }
 
         // 2. parseInvalid (14 checks)
-        for (Map<String, Object> c : listOfMaps(fixtures.get("parseInvalid"))) {
+        for (Map<String, Object> c : requireSectionMaps(fixtures, "parseInvalid", failures)) {
             String id = String.valueOf(c.get("id"));
             try {
                 Guards.parsePolicy(String.valueOf(c.get("markdown")));
@@ -99,7 +104,7 @@ public final class Conformance {
         }
 
         // 3. mergeMonotonic (3 checks)
-        for (Map<String, Object> c : listOfMaps(fixtures.get("mergeMonotonic"))) {
+        for (Map<String, Object> c : requireSectionMaps(fixtures, "mergeMonotonic", failures)) {
             String id = String.valueOf(c.get("id"));
             try {
                 GuardsPolicy parent = Guards.parsePolicy(String.valueOf(c.get("parentMarkdown")));
@@ -126,7 +131,7 @@ public final class Conformance {
         }
 
         // 4. denyPathCases (8 checks)
-        for (Map<String, Object> c : listOfMaps(fixtures.get("denyPathCases"))) {
+        for (Map<String, Object> c : requireSectionMaps(fixtures, "denyPathCases", failures)) {
             String path = String.valueOf(c.get("path"));
             List<String> patterns = listOfStrings(c.get("patterns"));
             boolean expectedDenied = Boolean.TRUE.equals(c.get("denied"));
@@ -145,7 +150,7 @@ public final class Conformance {
         }
 
         // 5. streamingVectors (10 checks)
-        for (Map<String, Object> c : listOfMaps(fixtures.get("streamingVectors"))) {
+        for (Map<String, Object> c : requireSectionMaps(fixtures, "streamingVectors", failures)) {
             String id = String.valueOf(c.get("id"));
             List<String> parts = listOfStrings(c.get("payloadParts"));
             String expected = String.valueOf(c.get("expected"));
@@ -176,7 +181,8 @@ public final class Conformance {
         }
 
         // 6. convertGuardrailsCases (2 checks)
-        for (Map<String, Object> c : listOfMaps(fixtures.get("convertGuardrailsCases"))) {
+        for (Map<String, Object> c :
+                requireSectionMaps(fixtures, "convertGuardrailsCases", failures)) {
             String id = String.valueOf(c.get("id"));
             try {
                 String converted = Guards.convertGuardrails(String.valueOf(c.get("sourceMarkdown")));
@@ -203,7 +209,10 @@ public final class Conformance {
             }
         }
 
-        return new Result(failures.isEmpty(), passed, failures);
+        if (passed == 0 && failures.isEmpty()) {
+            failures.add("Fixtures suite contained zero checks");
+        }
+        return new Result(failures.isEmpty() && passed > 0, passed, failures);
     }
 
     @SuppressWarnings("unchecked")
@@ -268,14 +277,29 @@ public final class Conformance {
     }
 
     @SuppressWarnings("unchecked")
-    private static List<Map<String, Object>> listOfMaps(Object raw) {
+    private static List<Map<String, Object>> requireSectionMaps(
+            Map<String, Object> fixtures, String sectionName, List<String> failures) {
+        if (!fixtures.containsKey(sectionName)) {
+            failures.add("Missing required fixtures section: " + sectionName);
+            return List.of();
+        }
+        Object raw = fixtures.get(sectionName);
         if (!(raw instanceof List<?> list)) {
+            failures.add("Fixtures section " + sectionName + " must be a JSON array");
             return List.of();
         }
         List<Map<String, Object>> out = new ArrayList<>(list.size());
-        for (Object item : list) {
+        for (int idx = 0; idx < list.size(); idx++) {
+            Object item = list.get(idx);
             if (item instanceof Map<?, ?> m) {
                 out.add((Map<String, Object>) m);
+            } else {
+                failures.add(
+                        "Fixtures section "
+                                + sectionName
+                                + "["
+                                + idx
+                                + "] must be a JSON object");
             }
         }
         return out;

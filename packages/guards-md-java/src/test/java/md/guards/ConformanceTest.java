@@ -133,7 +133,7 @@ class ConformanceTest {
                         + key
                         + " "
                         + emojiSuffix
-                        + " SSN \uD83D\uDD12: 412889341 end "
+                        + " \uD83D\uDD12 SSN: 412889341 end "
                         + "\uD83C\uDF0D".repeat(150);
 
         String expected =
@@ -141,7 +141,7 @@ class ConformanceTest {
                         + emojiPrefix
                         + " [OPENAI_KEY_REDACTED] "
                         + emojiSuffix
-                        + " SSN \uD83D\uDD12: [SSN] end "
+                        + " \uD83D\uDD12 SSN: [SSN] end "
                         + "\uD83C\uDF0D".repeat(150);
 
         assertEquals(expected, Guards.redact(payload));
@@ -483,6 +483,175 @@ class ConformanceTest {
         assertEquals(1, runCli("verify-conformance", "--unknown").exitCode());
         assertEquals(1, runCli("redact", "--unknown").exitCode());
         assertEquals(1, runCli("check", "--unknown").exitCode());
+
+        // Ancestor policy inheritance in CLI redact --dir child
+        Path rootRepo = tempDir.resolve("nested-repo");
+        Path childDir = rootRepo.resolve("services").resolve("billing");
+        Files.createDirectories(rootRepo.resolve(".git"));
+        Files.createDirectories(childDir);
+        Files.writeString(
+                rootRepo.resolve("GUARDS.md"),
+                "---\nguards_spec: \"1.0\"\npii_redaction:\n  denylist: [\"company-internal-token\"]\n---\n",
+                StandardCharsets.UTF_8);
+        Files.writeString(
+                childDir.resolve("GUARDS.md"),
+                "---\nguards_spec: \"1.0\"\nmode: enforce\n---\n",
+                StandardCharsets.UTF_8);
+        CliRunResult inheritedRedact =
+                runCliWithInput(
+                        "leak=company-internal-token\n", "redact", "--dir", childDir.toString());
+        assertEquals(0, inheritedRedact.exitCode(), inheritedRedact.err());
+        assertEquals("leak=[CUSTOM_DENYLIST_REDACTED]\n", inheritedRedact.out());
+
+        // Malformed ancestor GUARDS.md fails closed with exit code 2
+        Files.writeString(
+                rootRepo.resolve("GUARDS.md"),
+                "---\nguards_spec: \"2.0\"\n---\n",
+                StandardCharsets.UTF_8);
+        CliRunResult badAncestor =
+                runCliWithInput("hello\n", "redact", "--dir", childDir.toString());
+        assertEquals(2, badAncestor.exitCode());
+    }
+
+    @Test
+    void edgeCaseRegressionsForPemIbanDenylistEscapesAnsiAndStreamingBounds(
+            @TempDir Path tempDir) throws IOException {
+        // 1. Complete PEM block exceeding 16,384 characters in one-pass and single-chunk streaming
+        String largePem =
+                "-----BEGIN PRIVATE KEY-----\n"
+                        + "M".repeat(20000)
+                        + "\n-----END PRIVATE KEY-----";
+        assertEquals("pre [PEM_PRIVATE_KEY_REDACTED] post", Guards.redact("pre " + largePem + " post"));
+        StreamRedactor pemSr = new StreamRedactor();
+        assertEquals(
+                "pre [PEM_PRIVATE_KEY_REDACTED] post",
+                pemSr.push("pre " + largePem + " post") + pemSr.flush());
+
+        // 2. Consecutive IBANs and invalid IBAN prefix followed by valid IBAN
+        assertEquals(
+                "[IBAN] [IBAN]",
+                Guards.redact("BE68539007547034 BE68539007547034"));
+        assertEquals(
+                "XX00 [IBAN]",
+                Guards.redact("XX00 BE68539007547034"));
+
+        // 3. Case-insensitive denylist after Unicode char whose lowercasing changes UTF-16 length
+        GuardsPolicy unicodeDenyPol =
+                Guards.parsePolicy(
+                        "---\nguards_spec: \"1.0\"\npii_redaction:\n  denylist: [\"secret\"]\n---\n");
+        assertEquals(
+                "\u0130[CUSTOM_DENYLIST_REDACTED]",
+                Guards.redact("\u0130secret", unicodeDenyPol));
+
+        // 4. YAML double-quoted Unicode escapes and fail-closed unknown escapes
+        GuardsPolicy escapedYamlPol =
+                Guards.parsePolicy(
+                        "---\nguards_spec: \"1.0\"\npii_redaction:\n  denylist: [\"S\\u0045CRET\"]\n---\n");
+        assertEquals("[CUSTOM_DENYLIST_REDACTED]", Guards.redact("SECRET", escapedYamlPol));
+        assertThrows(
+                GuardsParseException.class,
+                () ->
+                        Guards.parsePolicy(
+                                "---\nguards_spec: \"1.0\"\npii_redaction:\n  denylist: [\"bad\\qescape\"]\n---\n"));
+
+        // 5. Split 19-char true-color ANSI SGR sequence across chunk boundary
+        StreamRedactor ansiSr = new StreamRedactor(Guards.defaultPolicy(), true);
+        String ansiSplit =
+                ansiSr.push("sk-" + "proj-\u001B[38;2;255;255;255")
+                        + ansiSr.push("m" + "A".repeat(24) + " ")
+                        + ansiSr.flush();
+        assertEquals("[OPENAI_KEY_REDACTED] ", ansiSplit);
+
+        // 6. Right-edge growing allowlist prefix vs non-allowlisted extension
+        String allowedExact = "corp_" + "A".repeat(100);
+        GuardsPolicy growAllowPol =
+                Guards.parsePolicy(
+                        "---\n"
+                                + "guards_spec: \"1.0\"\n"
+                                + "pii_redaction:\n"
+                                + "  holdback_chars: 64\n"
+                                + "  denylist: [\"corp_\"]\n"
+                                + "  allowlist: [\""
+                                + allowedExact
+                                + "\"]\n"
+                                + "---\n");
+        StreamRedactor growRedactSr = new StreamRedactor(growAllowPol);
+        assertEquals(
+                "[CUSTOM_DENYLIST_REDACTED] ",
+                growRedactSr.push(allowedExact) + growRedactSr.push("B ") + growRedactSr.flush());
+        StreamRedactor growKeepSr = new StreamRedactor(growAllowPol);
+        assertEquals(
+                allowedExact + " ",
+                growKeepSr.push(allowedExact) + growKeepSr.push(" ") + growKeepSr.flush());
+
+        // 7. Incomplete 65-char DIGITALOCEAN_TOKEN prefix with holdback_chars: 64
+        GuardsPolicy hb64Pol =
+                Guards.parsePolicy(
+                        "---\nguards_spec: \"1.0\"\npii_redaction:\n  holdback_chars: 64\n---\n");
+        StreamRedactor doSr = new StreamRedactor(hb64Pol);
+        assertEquals(
+                "[DIGITALOCEAN_TOKEN_REDACTED] ",
+                doSr.push("dop_v1_" + "a".repeat(58))
+                        + doSr.push("a".repeat(6) + " ")
+                        + doSr.flush());
+
+        // 8. Denylist hit overlapping UUID immunity span
+        GuardsPolicy overlapPol =
+                Guards.parsePolicy(
+                        "---\n"
+                                + "guards_spec: \"1.0\"\n"
+                                + "pii_redaction:\n"
+                                + "  holdback_chars: 64\n"
+                                + "  denylist: [\"x 550e8400\"]\n"
+                                + "---\n");
+        StreamRedactor overlapSr = new StreamRedactor(overlapPol);
+        String overlapInput = "x 550e8400-e29b-41d4-a716-446655440000" + " ".repeat(27);
+        assertEquals(
+                Guards.redact(overlapInput, overlapPol),
+                overlapSr.push(overlapInput) + overlapSr.flush());
+
+        // 9. Oversized single-chunk pending JWT (>16,385 chars) triggers fail-closed drain
+        StreamRedactor hugeJwtSr = new StreamRedactor(64, 96, 128, 4096);
+        assertEquals(
+                "[JWT_BEARER_REDACTED];ok",
+                hugeJwtSr.push("eyJhbGciOiJIUzI1NiJ9." + "a".repeat(20000))
+                        + hugeJwtSr.push(";ok")
+                        + hugeJwtSr.flush());
+
+        // 10. Conformance.verify rejects empty or incomplete fixture objects
+        Conformance.Result emptyFixtures =
+                Conformance.verify(
+                        new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)));
+        assertFalse(emptyFixtures.ok());
+        assertEquals(0, emptyFixtures.checksPassed());
+
+        // 11. convertGuardrails escapes quotes and backslashes in legacy deny_paths
+        String migrated =
+                Guards.convertGuardrails(
+                        "---\ndeny_paths:\n  - 'secret\\\"file'\n---\n\n# Body\n");
+        GuardsPolicy migratedPol = Guards.parsePolicy(migrated);
+        assertTrue(migratedPol.piiRedaction().denyPaths().contains("secret\\\"file"));
+
+        // 12. ssh://git@host/path and git@host:path remain untouched by EMAIL detector
+        assertEquals(
+                "clone ssh://git@github.com/framerslab/guards.md.git and git@github.com:framerslab/guards.md.git",
+                Guards.redact(
+                        "clone ssh://git@github.com/framerslab/guards.md.git and git@github.com:framerslab/guards.md.git"));
+
+        // 13. Filesystem Path overload of matchDenyPath resolves symlinks to denied targets
+        Path secretEnv = tempDir.resolve(".env.production");
+        Files.writeString(secretEnv, "SECRET=1\n", StandardCharsets.UTF_8);
+        Path publicLink = tempDir.resolve("innocent.txt");
+        try {
+            Files.createSymbolicLink(publicLink, secretEnv.getFileName());
+            assertTrue(
+                    Guards.matchDenyPath(
+                            publicLink,
+                            tempDir,
+                            Guards.defaultPolicy().piiRedaction().denyPaths()));
+        } catch (java.nio.file.FileSystemException | UnsupportedOperationException ignored) {
+            // Unprivileged Windows filesystems without symlink privilege skip symlink creation.
+        }
     }
 
     private record CliRunResult(int exitCode, String out, String err) {}

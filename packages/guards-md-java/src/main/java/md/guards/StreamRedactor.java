@@ -42,6 +42,7 @@ public final class StreamRedactor {
     private boolean hasSurrogateCarry;
     private char surrogateCarry;
     private String ansiCarry = "";
+    private boolean ansiSgrDrain;
     private String leftContext = "";
     private String buf = "";
     private DrainMode drainMode = DrainMode.NONE;
@@ -175,12 +176,39 @@ public final class StreamRedactor {
         }
 
         if (stripAnsi) {
+            if (ansiSgrDrain) {
+                int k = 0;
+                while (k < incoming.length()) {
+                    char c = incoming.charAt(k);
+                    if ((c >= '0' && c <= '9') || c == ';') {
+                        k++;
+                    } else {
+                        break;
+                    }
+                }
+                if (k == incoming.length()) {
+                    return "";
+                }
+                if (incoming.charAt(k) == 'm') {
+                    k++;
+                }
+                ansiSgrDrain = false;
+                incoming = incoming.substring(k);
+                if (incoming.isEmpty()) {
+                    return "";
+                }
+            }
             String combinedAnsi = ansiCarry + incoming;
             ansiCarry = "";
             Matcher pm = Detectors.PARTIAL_ANSI_RE.matcher(combinedAnsi);
-            if (pm.find() && (combinedAnsi.length() - pm.start()) <= 16) {
-                ansiCarry = combinedAnsi.substring(pm.start());
+            if (pm.find()) {
+                int tailLen = combinedAnsi.length() - pm.start();
                 incoming = Detectors.stripAnsiSgr(combinedAnsi.substring(0, pm.start()));
+                if (tailLen <= 64) {
+                    ansiCarry = combinedAnsi.substring(pm.start());
+                } else {
+                    ansiSgrDrain = true;
+                }
             } else {
                 incoming = Detectors.stripAnsiSgr(combinedAnsi);
             }
@@ -374,28 +402,50 @@ public final class StreamRedactor {
             }
         }
 
+        // Retain any incomplete right-edge printable-ASCII token up to effMaxToken so detectors
+        // whose minimum length exceeds holdbackChars (and growing allowlisted prefixes) complete
+        // before emission while unspaced CJK/emoji streams continue flushing immediately.
+        int trailingAsciiStart = findTrailingPrintableAsciiTokenStart(buf);
+        if (trailingAsciiStart < buf.length()
+                && CodePoints.count(buf, trailingAsciiStart, buf.length()) < effMaxToken) {
+            safeCut = Math.min(safeCut, trailingAsciiStart);
+        }
+
         if (safeCut > 0) {
-            int cutW = base + safeCut;
-            for (Detectors.Hit m : bufMatches) {
-                if (m.start() < cutW && cutW < m.end()) {
-                    safeCut =
-                            (m.end() < win.length())
-                                    ? (m.end() - base)
-                                    : Math.min(safeCut, m.start() - base);
-                    break;
+            boolean adjusted = true;
+            while (adjusted && safeCut > 0) {
+                adjusted = false;
+                int cutW = base + safeCut;
+                for (Detectors.Hit m : bufMatches) {
+                    if (m.start() < cutW && cutW < m.end()) {
+                        int nextCut = Math.max(0, Math.min(safeCut, m.start() - base));
+                        if (nextCut < safeCut) {
+                            safeCut = nextCut;
+                            adjusted = true;
+                        }
+                        break;
+                    }
+                }
+                cutW = base + safeCut;
+                for (Detectors.Span sp : scan.immuneSpans()) {
+                    if (sp.start() < cutW
+                            && cutW < sp.end()
+                            && sp.start() >= base
+                            && CodePoints.count(win, sp.start(), sp.end()) <= 128) {
+                        int nextCut = Math.max(0, Math.min(safeCut, sp.start() - base));
+                        if (nextCut < safeCut) {
+                            safeCut = nextCut;
+                            adjusted = true;
+                        }
+                        break;
+                    }
+                }
+                int clamped = CodePoints.clampNotBetweenSurrogates(buf, safeCut);
+                if (clamped < safeCut) {
+                    safeCut = clamped;
+                    adjusted = true;
                 }
             }
-            int nextCutW = base + safeCut;
-            for (Detectors.Span sp : scan.immuneSpans()) {
-                if (sp.start() < nextCutW
-                        && nextCutW < sp.end()
-                        && sp.start() >= base
-                        && CodePoints.count(win, sp.start(), sp.end()) <= 128) {
-                    safeCut = Math.min(safeCut, sp.start() - base);
-                    break;
-                }
-            }
-            safeCut = CodePoints.clampNotBetweenSurrogates(buf, safeCut);
         }
 
         if (safeCut > 0) {
@@ -433,6 +483,7 @@ public final class StreamRedactor {
      * @return Redacted remainder of the buffered stream, or {@code ""} if empty
      */
     public String flush() {
+        ansiSgrDrain = false;
         if (stripAnsi && !ansiCarry.isEmpty()) {
             String tailAnsi = Detectors.stripAnsiSgr(ansiCarry);
             ansiCarry = "";
@@ -534,6 +585,19 @@ public final class StreamRedactor {
             }
         }
         return -1;
+    }
+
+    private static int findTrailingPrintableAsciiTokenStart(String s) {
+        int i = s.length();
+        while (i > 0) {
+            char ch = s.charAt(i - 1);
+            if (ch > 0x20 && ch < 0x7F) {
+                i--;
+            } else {
+                break;
+            }
+        }
+        return i;
     }
 
     private static boolean isAsciiWhitespace(char ch) {

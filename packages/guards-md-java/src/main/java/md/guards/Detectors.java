@@ -6,7 +6,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -40,14 +39,14 @@ final class Detectors {
             Pattern.compile(
                     "(?:^|["
                             + WS
-                            + "\"'`(=,:])(eyJ[A-Za-z0-9_-]{0,16385}(?:\\.[A-Za-z0-9_-]{0,16385}){0,2})$");
+                            + "\"'`(=,:])(eyJ[A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]*){0,2})$");
     static final Pattern PENDING_URI_RE =
             Pattern.compile(
                     "(?:^|["
                             + WS
                             + "\"'`(=,])((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?)://[^"
                             + WS
-                            + "'\"]{0,16385})$",
+                            + "'\"]*)$",
                     Pattern.CASE_INSENSITIVE);
 
     static final Pattern ANSI_SGR_RE = Pattern.compile("\\u001B\\[[0-9;]*m");
@@ -202,15 +201,6 @@ final class Detectors {
     private static List<Rule> buildRules() {
         List<Rule> r = new ArrayList<>();
 
-        r.add(
-                new Rule(
-                        "PEM_PRIVATE_KEY",
-                        true,
-                        false,
-                        Pattern.compile(
-                                "-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----(?:[\\s\\S]{1,16384}?-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|[\\s\\S]{0,16384}$)"),
-                        0,
-                        null));
         r.add(
                 new Rule(
                         "ANTHROPIC_KEY",
@@ -442,7 +432,7 @@ final class Detectors {
                         "IBAN",
                         false,
                         true,
-                        Pattern.compile(WB + "[A-Z]{2}[0-9]{2}[A-Z0-9 ]{11,38}"),
+                        Pattern.compile(WB + "[A-Z]{2}[0-9]{2}(?=[A-Z0-9 ]{11})"),
                         0,
                         null));
         r.add(
@@ -521,10 +511,19 @@ final class Detectors {
                             if (EMAIL_EXAMPLE_RE.matcher(m).find()) {
                                 return false;
                             }
-                            if (m.regionMatches(true, 0, "git@", 0, 4)
-                                    && s + m.length() < f.length()
-                                    && f.charAt(s + m.length()) == ':') {
-                                return false;
+                            if (m.regionMatches(true, 0, "git@", 0, 4)) {
+                                char nextCh =
+                                        s + m.length() < f.length()
+                                                ? f.charAt(s + m.length())
+                                                : '\0';
+                                if (nextCh == ':') {
+                                    return false;
+                                }
+                                if ((nextCh == '/' || nextCh == ':')
+                                        && s >= 6
+                                        && f.regionMatches(true, s - 6, "ssh://", 0, 6)) {
+                                    return false;
+                                }
                             }
                             return !EMAIL_ASSET_RE.matcher(m).find();
                         }));
@@ -661,24 +660,56 @@ final class Detectors {
         Set<String> allow = opts.allowlist();
         List<Hit> candidates = new ArrayList<>();
 
+        // Marker-based linear-time PEM private key scanning without a fixed body-size cap
+        if (catFilter == null || catFilter.contains("PEM_PRIVATE_KEY")) {
+            Matcher beginM = PEM_BEGIN_RE.matcher(text);
+            int pemPos = 0;
+            while (pemPos < text.length() && beginM.find(pemPos)) {
+                int start = beginM.start();
+                Matcher endM = PEM_END_RE.matcher(text);
+                int end = endM.find(beginM.end()) ? endM.end() : text.length();
+                String val = text.substring(start, end);
+                if (allow.isEmpty() || !allow.contains(val)) {
+                    candidates.add(new Hit("PEM_PRIVATE_KEY", true, start, end, false));
+                }
+                if (end >= text.length()) {
+                    break;
+                }
+                pemPos = end;
+            }
+        }
+
         for (Rule rule : RULES) {
             if (catFilter != null && !catFilter.contains(rule.category())) {
                 continue;
             }
             Matcher m = rule.pattern().matcher(text);
+            if ("IBAN".equals(rule.category())) {
+                int searchFrom = 0;
+                while (searchFrom < text.length() && m.find(searchFrom)) {
+                    int ibanEnd = extractValidIbanEnd(text, m.start());
+                    if (ibanEnd < 0) {
+                        searchFrom = m.start() + 1;
+                        continue;
+                    }
+                    int start = m.start();
+                    String val = text.substring(start, ibanEnd);
+                    searchFrom = ibanEnd;
+                    if (!allow.isEmpty() && allow.contains(val)) {
+                        continue;
+                    }
+                    if (opts.codeDiffImmunity() && overlapsImmune(start, ibanEnd, immune)) {
+                        continue;
+                    }
+                    candidates.add(new Hit("IBAN", false, start, ibanEnd, false));
+                }
+                continue;
+            }
             while (m.find()) {
                 int start;
                 int end;
                 String val;
-                if ("IBAN".equals(rule.category())) {
-                    int ibanEnd = extractValidIbanEnd(text, m.start());
-                    if (ibanEnd < 0) {
-                        continue;
-                    }
-                    start = m.start();
-                    end = ibanEnd;
-                    val = text.substring(start, end);
-                } else if (rule.valueGroup() > 0 && m.group(rule.valueGroup()) != null) {
+                if (rule.valueGroup() > 0 && m.group(rule.valueGroup()) != null) {
                     start = m.start(rule.valueGroup());
                     end = m.end(rule.valueGroup());
                     val = m.group(rule.valueGroup());
@@ -703,16 +734,15 @@ final class Detectors {
 
         List<String> denylist = opts.denylist();
         if (!denylist.isEmpty() && (catFilter == null || catFilter.contains("CUSTOM_DENYLIST"))) {
-            String lowerText = text.toLowerCase(Locale.ROOT);
             for (String term : denylist) {
                 if (term == null || term.isEmpty()) {
                     continue;
                 }
-                String lowerTerm = term.toLowerCase(Locale.ROOT);
                 boolean isPrefix = term.endsWith("-") || term.endsWith("_");
                 int pos = 0;
-                while (pos < lowerText.length()) {
-                    int idx = lowerText.indexOf(lowerTerm, pos);
+                int maxStart = text.length() - term.length();
+                while (pos <= maxStart) {
+                    int idx = indexOfIgnoreCaseExactCoords(text, term, pos);
                     if (idx < 0) {
                         break;
                     }
@@ -722,13 +752,11 @@ final class Detectors {
                             end++;
                         }
                     }
-                    if (end <= text.length()) {
-                        String matchedVal = text.substring(idx, end);
-                        if (allow.isEmpty()
-                                || (!allow.contains(matchedVal) && !allow.contains(term))) {
-                            candidates.add(
-                                    new Hit("CUSTOM_DENYLIST", true, idx, end, isPrefix));
-                        }
+                    String matchedVal = text.substring(idx, end);
+                    if (allow.isEmpty()
+                            || (!allow.contains(matchedVal) && !allow.contains(term))) {
+                        candidates.add(
+                                new Hit("CUSTOM_DENYLIST", true, idx, end, isPrefix));
                     }
                     pos = Math.max(idx + 1, end);
                 }
@@ -820,6 +848,17 @@ final class Detectors {
             h *= 0x01000193;
         }
         return String.format("%08x", Integer.toUnsignedLong(h));
+    }
+
+    private static int indexOfIgnoreCaseExactCoords(String text, String term, int fromIndex) {
+        int max = text.length() - term.length();
+        int len = term.length();
+        for (int i = Math.max(0, fromIndex); i <= max; i++) {
+            if (text.regionMatches(true, i, term, 0, len)) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private static boolean overlapsImmune(int start, int end, List<Span> immune) {

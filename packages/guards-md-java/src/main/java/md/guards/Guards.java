@@ -501,6 +501,83 @@ public final class Guards {
     }
 
     /**
+     * Checks whether a filesystem {@link Path} or its resolved symbolic-link target matches any
+     * {@code deny_paths} glob pattern relative to {@code repoRoot}.
+     *
+     * @param filePath Filesystem path to inspect (need not exist on disk yet)
+     * @param repoRoot Workspace or repository root directory used to relativize resolved paths
+     * @param patterns Glob patterns from {@code pii_redaction.deny_paths}
+     * @return {@code true} if the lexical path or any resolved symlink target matches a pattern
+     */
+    public static boolean matchDenyPath(Path filePath, Path repoRoot, List<String> patterns) {
+        if (filePath == null || patterns == null || patterns.isEmpty()) {
+            return false;
+        }
+        Path absRoot =
+                repoRoot != null
+                        ? repoRoot.toAbsolutePath().normalize()
+                        : Path.of("").toAbsolutePath().normalize();
+        Path realRoot = absRoot;
+        try {
+            if (Files.exists(absRoot)) {
+                realRoot = absRoot.toRealPath();
+            }
+        } catch (IOException ignored) {
+            // Fall back to normalized lexical root when realpath is unavailable.
+        }
+
+        Path absFile =
+                filePath.isAbsolute()
+                        ? filePath.normalize()
+                        : absRoot.resolve(filePath).normalize();
+        String lexRel =
+                absFile.startsWith(absRoot)
+                        ? absRoot.relativize(absFile).toString()
+                        : filePath.toString();
+        if (matchDenyPath(lexRel, patterns) || matchDenyPath(filePath.toString(), patterns)) {
+            return true;
+        }
+
+        if (Files.isSymbolicLink(absFile)) {
+            try {
+                Path rawTarget = Files.readSymbolicLink(absFile);
+                if (matchDenyPath(rawTarget.toString(), patterns)) {
+                    return true;
+                }
+                Path resolvedLex =
+                        absFile.getParent() != null
+                                ? absFile.getParent().resolve(rawTarget).normalize()
+                                : rawTarget.normalize();
+                String targetLexRel =
+                        resolvedLex.startsWith(absRoot)
+                                ? absRoot.relativize(resolvedLex).toString()
+                                : resolvedLex.toString();
+                if (matchDenyPath(targetLexRel, patterns)) {
+                    return true;
+                }
+            } catch (IOException ignored) {
+                return true;
+            }
+        }
+
+        if (Files.exists(absFile)) {
+            try {
+                Path realTarget = absFile.toRealPath();
+                String realRel =
+                        realTarget.startsWith(realRoot)
+                                ? realRoot.relativize(realTarget).toString()
+                                : realTarget.toString();
+                if (matchDenyPath(realRel, patterns)) {
+                    return true;
+                }
+            } catch (IOException ignored) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Synchronously redacts all 35 built-in Tier-0 secret and structured PII categories in a
      * complete string using default GUARDS.md 1.0 settings.
      *
@@ -652,7 +729,10 @@ public final class Guards {
             if (i > 0) {
                 denyBlock.append('\n');
             }
-            denyBlock.append("    - \"").append(denyPaths.get(i)).append('"');
+            denyBlock
+                    .append("    - \"")
+                    .append(escapeDoubleQuotedYaml(denyPaths.get(i)))
+                    .append('"');
         }
         if (body.isEmpty()) {
             body =
@@ -1082,6 +1162,22 @@ public final class Guards {
         return raw.trim();
     }
 
+    private static String escapeDoubleQuotedYaml(String s) {
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            switch (ch) {
+                case '\\' -> sb.append("\\\\");
+                case '"' -> sb.append("\\\"");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> sb.append(ch);
+            }
+        }
+        return sb.toString();
+    }
+
     private static String unquoteString(String val, int lineNum) {
         if (val.startsWith("\"")) {
             if (!val.endsWith("\"") || val.length() < 2) {
@@ -1091,13 +1187,52 @@ public final class Guards {
             StringBuilder sb = new StringBuilder(inner.length());
             for (int i = 0; i < inner.length(); i++) {
                 char ch = inner.charAt(i);
-                if (ch == '\\' && i + 1 < inner.length()) {
-                    char next = inner.charAt(i + 1);
-                    if (next == '"' || next == '\\') {
-                        sb.append(next);
-                        i++;
-                        continue;
+                if (ch == '\\') {
+                    if (i + 1 >= inner.length()) {
+                        throw new GuardsParseException(
+                                "Trailing backslash in double-quoted string", lineNum);
                     }
+                    char next = inner.charAt(++i);
+                    switch (next) {
+                        case '"' -> sb.append('"');
+                        case '\\' -> sb.append('\\');
+                        case '/' -> sb.append('/');
+                        case '0' -> sb.append('\0');
+                        case 'a' -> sb.append('\u0007');
+                        case 'b' -> sb.append('\b');
+                        case 't' -> sb.append('\t');
+                        case 'n' -> sb.append('\n');
+                        case 'v' -> sb.append('\u000B');
+                        case 'f' -> sb.append('\f');
+                        case 'r' -> sb.append('\r');
+                        case 'e' -> sb.append('\u001B');
+                        case ' ' -> sb.append(' ');
+                        case 'x' -> {
+                            int cp = parseHexEscape(inner, i + 1, 2, lineNum);
+                            sb.append((char) cp);
+                            i += 2;
+                        }
+                        case 'u' -> {
+                            int cp = parseHexEscape(inner, i + 1, 4, lineNum);
+                            sb.append((char) cp);
+                            i += 4;
+                        }
+                        case 'U' -> {
+                            int cp = parseHexEscape(inner, i + 1, 8, lineNum);
+                            if (!Character.isValidCodePoint(cp)) {
+                                throw new GuardsParseException(
+                                        "Invalid Unicode code point in \\U escape", lineNum);
+                            }
+                            sb.append(Character.toChars(cp));
+                            i += 8;
+                        }
+                        default -> throw new GuardsParseException(
+                                "Unsupported escape sequence '\\"
+                                        + next
+                                        + "' in double-quoted string",
+                                lineNum);
+                    }
+                    continue;
                 }
                 sb.append(ch);
             }
@@ -1110,6 +1245,24 @@ public final class Guards {
             return val.substring(1, val.length() - 1).replace("''", "'");
         }
         return val;
+    }
+
+    private static int parseHexEscape(String inner, int start, int digits, int lineNum) {
+        if (start + digits > inner.length()) {
+            throw new GuardsParseException(
+                    "Incomplete hexadecimal escape in double-quoted string", lineNum);
+        }
+        String hex = inner.substring(start, start + digits);
+        for (int k = 0; k < hex.length(); k++) {
+            char c = hex.charAt(k);
+            boolean ok =
+                    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!ok) {
+                throw new GuardsParseException(
+                        "Invalid hexadecimal escape in double-quoted string", lineNum);
+            }
+        }
+        return Integer.parseUnsignedInt(hex, 16);
     }
 
     private static String stripWrappingQuotes(String val) {

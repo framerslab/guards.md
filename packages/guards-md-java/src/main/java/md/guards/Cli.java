@@ -196,13 +196,14 @@ public final class Cli {
             }
         }
 
-        List<Path> files = discoverGuardsFiles(targetDir);
         List<String> errors = new ArrayList<>();
+        List<Path> files = discoverGuardsFiles(targetDir, errors);
         List<Map<String, Object>> policies = new ArrayList<>();
 
-        if (files.isEmpty()) {
+        if (files.isEmpty() && errors.isEmpty()) {
             errors.add("No GUARDS.md found");
-        } else {
+        }
+        if (!files.isEmpty()) {
             Map<Path, GuardsPolicy> parsedByDir = new LinkedHashMap<>();
             for (Path fpath : files) {
                 String rel = targetDir.relativize(fpath).toString().replace('\\', '/');
@@ -288,15 +289,12 @@ public final class Cli {
             }
         }
 
-        GuardsPolicy policy = Guards.defaultPolicy();
-        Path guardsPath = targetDir.resolve("GUARDS.md");
-        if (Files.isRegularFile(guardsPath)) {
-            try {
-                policy = Guards.parsePolicy(guardsPath);
-            } catch (IOException | RuntimeException ex) {
-                err.println("Malformed GUARDS.md: " + ex.getMessage());
-                return 2;
-            }
+        GuardsPolicy policy;
+        try {
+            policy = resolveEffectivePolicyForDir(targetDir);
+        } catch (IOException | RuntimeException ex) {
+            err.println("Malformed GUARDS.md: " + ex.getMessage());
+            return 2;
         }
 
         StreamRedactor redactor = new StreamRedactor(policy, stripAnsi);
@@ -425,7 +423,28 @@ public final class Cli {
         }
     }
 
-    private static List<Path> discoverGuardsFiles(Path rootDir) {
+    private static GuardsPolicy resolveEffectivePolicyForDir(Path targetDir) throws IOException {
+        List<Path> dirsBottomUp = new ArrayList<>();
+        Path cur = targetDir.toAbsolutePath().normalize();
+        while (cur != null) {
+            dirsBottomUp.add(cur);
+            if (Files.exists(cur.resolve(".git"))) {
+                break;
+            }
+            cur = cur.getParent();
+        }
+        GuardsPolicy effective = null;
+        for (int i = dirsBottomUp.size() - 1; i >= 0; i--) {
+            Path candidate = dirsBottomUp.get(i).resolve("GUARDS.md");
+            if (Files.isRegularFile(candidate)) {
+                GuardsPolicy parsed = Guards.parsePolicy(candidate);
+                effective = effective != null ? Guards.mergePolicies(effective, parsed) : parsed;
+            }
+        }
+        return effective != null ? effective : Guards.defaultPolicy();
+    }
+
+    private static List<Path> discoverGuardsFiles(Path rootDir, List<String> walkErrors) {
         List<Path> found = new ArrayList<>();
         if (!Files.exists(rootDir)) {
             return found;
@@ -454,9 +473,19 @@ public final class Cli {
                             }
                             return FileVisitResult.CONTINUE;
                         }
+
+                        @Override
+                        public FileVisitResult visitFileFailed(Path file, IOException exc) {
+                            String rel =
+                                    file.startsWith(rootDir)
+                                            ? rootDir.relativize(file).toString().replace('\\', '/')
+                                            : file.toString().replace('\\', '/');
+                            walkErrors.add(rel + ": " + exc.getMessage());
+                            return FileVisitResult.CONTINUE;
+                        }
                     });
-        } catch (IOException ignored) {
-            return found;
+        } catch (IOException ex) {
+            walkErrors.add(ex.getMessage());
         }
         found.sort(
                 Comparator.<Path>comparingInt(Path::getNameCount)

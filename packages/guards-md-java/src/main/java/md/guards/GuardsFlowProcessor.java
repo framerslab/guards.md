@@ -12,12 +12,14 @@ public final class GuardsFlowProcessor implements Flow.Processor<String, String>
 
     private final StreamRedactor redactor;
     private final Object lock = new Object();
+    private final Object signalLock = new Object();
 
     private Flow.Subscription upstream;
     private Flow.Subscriber<? super String> downstream;
     private long downstreamDemand;
     private boolean upstreamCompleted;
     private boolean terminated;
+    private boolean downstreamDone;
     private String pendingFlushTail;
     private Throwable deferredError;
     private boolean upstreamSubscribed;
@@ -139,14 +141,12 @@ public final class GuardsFlowProcessor implements Flow.Processor<String, String>
             if (up != null) {
                 up.cancel();
             }
-            if (target != null) {
-                target.onError(errToReport);
-            }
+            deliverError(target, errToReport);
             return;
         }
 
         if (emitted != null && target != null) {
-            target.onNext(emitted);
+            deliverNext(target, emitted);
         } else if (pullAnother && up != null) {
             up.request(1);
         }
@@ -167,9 +167,7 @@ public final class GuardsFlowProcessor implements Flow.Processor<String, String>
                 deferredError = throwable;
             }
         }
-        if (target != null) {
-            target.onError(throwable);
-        }
+        deliverError(target, throwable);
     }
 
     @Override
@@ -208,20 +206,19 @@ public final class GuardsFlowProcessor implements Flow.Processor<String, String>
             }
         }
 
-        if (errToReport != null && target != null) {
-            target.onError(errToReport);
+        if (errToReport != null) {
+            deliverError(target, errToReport);
             return;
         }
         if (immediateTail != null && target != null) {
-            target.onNext(immediateTail);
-        }
-        if (completeNow && target != null) {
-            target.onComplete();
+            deliverNextAndComplete(target, immediateTail);
+        } else if (completeNow && target != null) {
+            deliverComplete(target);
         }
     }
 
     private void deliverDownstreamSubscription(Flow.Subscriber<? super String> subscriber) {
-        subscriber.onSubscribe(
+        Flow.Subscription downstreamSub =
                 new Flow.Subscription() {
                     @Override
                     public void request(long n) {
@@ -232,12 +229,14 @@ public final class GuardsFlowProcessor implements Flow.Processor<String, String>
                                     return;
                                 }
                                 terminated = true;
+                                pendingFlushTail = null;
                                 up = upstream;
                             }
                             if (up != null) {
                                 up.cancel();
                             }
-                            subscriber.onError(
+                            deliverError(
+                                    subscriber,
                                     new IllegalArgumentException(
                                             "Flow.Subscription.request requires n > 0, got " + n));
                             return;
@@ -274,10 +273,9 @@ public final class GuardsFlowProcessor implements Flow.Processor<String, String>
                         }
 
                         if (flushToSend != null) {
-                            subscriber.onNext(flushToSend);
-                        }
-                        if (sendComplete) {
-                            subscriber.onComplete();
+                            deliverNextAndComplete(subscriber, flushToSend);
+                        } else if (sendComplete) {
+                            deliverComplete(subscriber);
                         } else if (upToRequest != null) {
                             upToRequest.request(n);
                         }
@@ -285,6 +283,9 @@ public final class GuardsFlowProcessor implements Flow.Processor<String, String>
 
                     @Override
                     public void cancel() {
+                        synchronized (signalLock) {
+                            downstreamDone = true;
+                        }
                         Flow.Subscription up;
                         synchronized (lock) {
                             if (terminated) {
@@ -298,7 +299,11 @@ public final class GuardsFlowProcessor implements Flow.Processor<String, String>
                             up.cancel();
                         }
                     }
-                });
+                };
+
+        synchronized (signalLock) {
+            subscriber.onSubscribe(downstreamSub);
+        }
 
         Throwable err = null;
         boolean sendImmediateComplete = false;
@@ -311,9 +316,63 @@ public final class GuardsFlowProcessor implements Flow.Processor<String, String>
             }
         }
         if (err != null) {
-            subscriber.onError(err);
+            deliverError(subscriber, err);
         } else if (sendImmediateComplete) {
-            subscriber.onComplete();
+            deliverComplete(subscriber);
+        }
+    }
+
+    private void deliverNext(Flow.Subscriber<? super String> sub, String item) {
+        if (sub == null) {
+            return;
+        }
+        synchronized (signalLock) {
+            if (downstreamDone) {
+                return;
+            }
+            sub.onNext(item);
+        }
+    }
+
+    private void deliverNextAndComplete(Flow.Subscriber<? super String> sub, String item) {
+        if (sub == null) {
+            return;
+        }
+        synchronized (signalLock) {
+            if (downstreamDone) {
+                return;
+            }
+            sub.onNext(item);
+            if (!downstreamDone) {
+                downstreamDone = true;
+                sub.onComplete();
+            }
+        }
+    }
+
+    private void deliverComplete(Flow.Subscriber<? super String> sub) {
+        if (sub == null) {
+            return;
+        }
+        synchronized (signalLock) {
+            if (downstreamDone) {
+                return;
+            }
+            downstreamDone = true;
+            sub.onComplete();
+        }
+    }
+
+    private void deliverError(Flow.Subscriber<? super String> sub, Throwable err) {
+        if (sub == null) {
+            return;
+        }
+        synchronized (signalLock) {
+            if (downstreamDone) {
+                return;
+            }
+            downstreamDone = true;
+            sub.onError(err);
         }
     }
 }

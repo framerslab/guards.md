@@ -706,15 +706,15 @@ fn check_left_edge(rule: EdgeRule, text: &str, start: usize, matched: &str) -> b
     match rule {
         EdgeRule::None => true,
         EdgeRule::Word => {
-            let left_w = prev.map_or(false, is_ascii_word);
-            let right_w = matched.chars().next().map_or(false, is_ascii_word);
+            let left_w = prev.is_some_and(is_ascii_word);
+            let right_w = matched.chars().next().is_some_and(is_ascii_word);
             left_w != right_w
         }
         EdgeRule::SlackLeft => {
             if matched.starts_with("https://") {
                 true
             } else {
-                !prev.map_or(false, is_ascii_word)
+                !prev.is_some_and(is_ascii_word)
             }
         }
         EdgeRule::Semver => !matches!(prev, Some(c) if c == '.' || c.is_ascii_digit()),
@@ -742,8 +742,8 @@ fn check_right_edge(rule: EdgeRule, text: &str, end: usize, matched: &str) -> bo
     match rule {
         EdgeRule::None => true,
         EdgeRule::Word => {
-            let left_w = matched.chars().next_back().map_or(false, is_ascii_word);
-            let right_w = next.map_or(false, is_ascii_word);
+            let left_w = matched.chars().next_back().is_some_and(is_ascii_word);
+            let right_w = next.is_some_and(is_ascii_word);
             left_w != right_w
         }
         EdgeRule::Semver => !matches!(next, Some(c) if c == '.' || c.is_ascii_digit()),
@@ -889,7 +889,7 @@ fn extract_valid_iban_end(text: &str, start: usize) -> Option<usize> {
             prev_space = false;
             if alnum.len() == expected_len {
                 let end_pos = start + rel_byte + ch.len_utf8();
-                if next_char(text, end_pos).map_or(false, char::is_alphanumeric) {
+                if next_char(text, end_pos).is_some_and(char::is_alphanumeric) {
                     return None;
                 }
                 return if is_valid_iban(&alnum) {
@@ -1163,7 +1163,7 @@ fn scan_internal(text: &str, options: &ScanOptions) -> (Vec<InternalHit>, Vec<(u
             }
             if let Some(end) = matched_end {
                 let val = &text[bm.start()..end];
-                let allowed = allow_set.as_ref().map_or(false, |s| s.contains(val));
+                let allowed = allow_set.as_ref().is_some_and(|s| s.contains(val));
                 if !allowed {
                     candidates.push(InternalHit {
                         category: "PEM_PRIVATE_KEY".to_string(),
@@ -1317,7 +1317,7 @@ fn scan_internal(text: &str, options: &ScanOptions) -> (Vec<InternalHit>, Vec<(u
                     }
                 }
                 let matched_val = &text[idx..end];
-                let allowed = allow_set.as_ref().map_or(false, |s| {
+                let allowed = allow_set.as_ref().is_some_and(|s| {
                     s.contains(matched_val) || s.contains(term.as_str())
                 });
                 if !allowed {

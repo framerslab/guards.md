@@ -469,7 +469,7 @@ fn scrub_embedded_resource(
 fn has_jsonrpc_id(msg: &Value) -> bool {
     msg.as_object()
         .and_then(|m| m.get("id"))
-        .map_or(false, |id| !id.is_null())
+        .is_some_and(|id| !id.is_null())
 }
 
 fn rpc_id_key(id: &Value) -> String {

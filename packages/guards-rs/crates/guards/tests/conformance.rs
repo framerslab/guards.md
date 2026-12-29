@@ -82,10 +82,12 @@ fn canonical_policy_and_ci_end_to_end_assertions() {
 
 #[test]
 fn unicode_scalar_window_and_cjk_stream_safety() {
-    let mut cjk_opts = StreamOptions::default();
-    cjk_opts.holdback_chars = 64;
+    let cjk_opts = StreamOptions {
+        holdback_chars: 64,
+        ..StreamOptions::default()
+    };
     let mut cjk_proc = StreamRedactor::new(cjk_opts);
-    let long_cjk: String = std::iter::repeat('漢').take(300).collect();
+    let long_cjk = "漢".repeat(300);
     let emitted = cjk_proc.push(&long_cjk);
     assert!(
         emitted.chars().count() >= 200,
@@ -131,9 +133,11 @@ fn pem_uri_jwt_and_denylist_drain_modes() {
         "x[PEM_PRIVATE_KEY_REDACTED][OPENAI_KEY_REDACTED] "
     );
 
-    let mut small_opts = StreamOptions::default();
-    small_opts.holdback_chars = 32;
-    small_opts.max_token_chars = 64;
+    let small_opts = StreamOptions {
+        holdback_chars: 32,
+        max_token_chars: 64,
+        ..StreamOptions::default()
+    };
 
     let uri_chunks = vec![
         format!("postgres://u:{}", "A".repeat(80)),
@@ -154,8 +158,10 @@ fn pem_uri_jwt_and_denylist_drain_modes() {
     );
 
     let oversized_corp = format!("corp_{}", "A".repeat(80));
-    let mut dl_scan = ScanOptions::default();
-    dl_scan.denylist = vec!["corp_".to_string()];
+    let dl_scan = ScanOptions {
+        denylist: vec!["corp_".to_string()],
+        ..ScanOptions::default()
+    };
     assert_eq!(
         redact_with_options(&oversized_corp, &dl_scan),
         "[CUSTOM_DENYLIST_REDACTED]"
@@ -163,10 +169,12 @@ fn pem_uri_jwt_and_denylist_drain_modes() {
 
     let framed = format!("pre {oversized_corp} post");
     let chunks5 = split_n_chars(&framed, 5);
-    let mut dl_stream = StreamOptions::default();
-    dl_stream.holdback_chars = 32;
-    dl_stream.max_token_chars = 64;
-    dl_stream.scan_options = dl_scan;
+    let dl_stream = StreamOptions {
+        holdback_chars: 32,
+        max_token_chars: 64,
+        scan_options: dl_scan,
+        ..StreamOptions::default()
+    };
     let streamed_corp = stream_all(&chunks5, dl_stream);
     assert_eq!(streamed_corp, "pre [CUSTOM_DENYLIST_REDACTED] post");
 }
@@ -263,15 +271,19 @@ fn widened_secret_formats_and_styles_and_strict_parser() {
         assert_eq!(streamed, one_pass);
     }
 
-    let mut idx_opts = ScanOptions::default();
-    idx_opts.style = "indexed-placeholder".to_string();
+    let idx_opts = ScanOptions {
+        style: "indexed-placeholder".to_string(),
+        ..ScanOptions::default()
+    };
     assert_eq!(
         redact_with_options("Reach alice@company.org and bob@company.org", &idx_opts),
         "Reach [EMAIL_1] and [EMAIL_2]"
     );
 
-    let mut mask_opts = ScanOptions::default();
-    mask_opts.style = "mask".to_string();
+    let mask_opts = ScanOptions {
+        style: "mask".to_string(),
+        ..ScanOptions::default()
+    };
     assert_eq!(
         redact_with_options("Email alice@company.org", &mask_opts),
         "Email ali***"
@@ -346,9 +358,11 @@ fn widened_secret_formats_and_styles_and_strict_parser() {
     );
     assert_eq!(redact(&huge_pem), "[PEM_PRIVATE_KEY_REDACTED]");
 
-    let mut small_http = StreamOptions::default();
-    small_http.holdback_chars = 32;
-    small_http.max_token_chars = 64;
+    let small_http = StreamOptions {
+        holdback_chars: 32,
+        max_token_chars: 64,
+        ..StreamOptions::default()
+    };
     let http_cred_chunks = vec![
         format!("https://deploy:{}", "P".repeat(80)),
         "@git.internal.corp/repo.git ok".to_string(),

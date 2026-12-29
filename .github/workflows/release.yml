@@ -22,7 +22,7 @@ on:
     types: [published]
 
 permissions:
-  contents: write
+  contents: read
   id-token: write
 
 jobs:
@@ -30,6 +30,8 @@ jobs:
     name: Build and attach zero-dependency Java 17 JARs to GitHub Release
     if: ${{ github.event_name == 'release' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -38,24 +40,31 @@ jobs:
           java-version: "17"
           cache: maven
           cache-dependency-path: packages/guards-md-java/pom.xml
-      - name: Build and verify Java 17 release JARs
+      - name: Build, verify POM version matches release tag, and upload JAR assets
         working-directory: packages/guards-md-java
-        run: |
-          mvn -B -ntp verify
-          mvn -B -ntp -P release -Dgpg.skip=true package
-          java -jar target/guards-md-1.2.0.jar verify-conformance
-          sha256sum target/guards-md-1.2.0.jar target/guards-md-1.2.0-sources.jar target/guards-md-1.2.0-javadoc.jar > target/guards-md-1.2.0.jar.sha256
-      - name: Upload JAR assets to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.event.release.tag_name }}
-        working-directory: packages/guards-md-java/target
         run: |
+          POM_VER="$(mvn -B -ntp help:evaluate -Dexpression=project.version -q -DforceStdout)"
+          EXPECTED_VER="${TAG_NAME#v}"
+          if [ "$POM_VER" != "$EXPECTED_VER" ]; then
+            echo "ERROR: pom.xml version ($POM_VER) does not match release tag ($TAG_NAME)."
+            exit 1
+          fi
+          mvn -B -ntp verify
+          mvn -B -ntp -P release -Dgpg.skip=true package
+          JAR="guards-md-${POM_VER}.jar"
+          SRC_JAR="guards-md-${POM_VER}-sources.jar"
+          DOC_JAR="guards-md-${POM_VER}-javadoc.jar"
+          SHA_FILE="${JAR}.sha256"
+          java -jar "target/${JAR}" verify-conformance
+          (cd target && sha256sum "$JAR" "$SRC_JAR" "$DOC_JAR" > "$SHA_FILE")
           gh release upload "$TAG_NAME" \
-            guards-md-1.2.0.jar \
-            guards-md-1.2.0-sources.jar \
-            guards-md-1.2.0-javadoc.jar \
-            guards-md-1.2.0.jar.sha256 \
+            "target/${JAR}" \
+            "target/${SRC_JAR}" \
+            "target/${DOC_JAR}" \
+            "target/${SHA_FILE}" \
             --clobber
 
   publish-npm:

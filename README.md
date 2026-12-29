@@ -234,6 +234,7 @@ One `java.base`-only Java 17 JAR serves Java 17+, Scala 2.13, Scala 3, and Kotli
 
 ```java
 import java.nio.file.Path;
+import java.util.List;
 import md.guards.Guards;
 import md.guards.GuardsPolicy;
 import md.guards.StreamRedactor;
@@ -241,7 +242,10 @@ import md.guards.StreamRedactor;
 GuardsPolicy policy = Guards.parsePolicy(Path.of("GUARDS.md"));
 boolean denied = Guards.matchDenyPath(".ENV.production", policy.piiRedaction().denyPaths());
 StreamRedactor redactor = StreamRedactor.fromPolicy(policy);
-String safe = redactor.push(chunk) + redactor.flush();
+for (String chunk : List.of("OPENAI_API_KEY=sk-proj-", "abc123def456ghi789jkl012mno345pqr\n")) {
+  System.out.print(redactor.push(chunk));
+}
+System.out.print(redactor.flush());
 ```
 
 ### 8. GitHub Actions and `pre-commit` Integration

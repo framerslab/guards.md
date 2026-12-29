@@ -180,8 +180,18 @@ jobs:
       - name: Verify cargo package across all three crates
         run: |
           cargo package -p guards
-          cargo package -p guards-md --no-verify
-          cargo package -p mcp-guards --no-verify
+          rm -rf target/ci-vendor
+          cargo vendor target/ci-vendor >/dev/null
+          tar -xzf target/package/guards-1.2.0.crate -C target/ci-vendor
+          printf '{"files":{}}\n' > target/ci-vendor/guards-1.2.0/.cargo-checksum.json
+          VENDOR_DIR="$(node -p 'require("node:path").resolve("target/ci-vendor").replace(/\\/g, "/")')"
+          cargo --config "source.crates-io.replace-with='ci-vendor'" \
+                --config "source.ci-vendor.directory='${VENDOR_DIR}'" \
+                package -p guards-md --no-verify
+          cargo --config "source.crates-io.replace-with='ci-vendor'" \
+                --config "source.ci-vendor.directory='${VENDOR_DIR}'" \
+                package -p mcp-guards --no-verify
+          rm -rf target/ci-vendor
 
   publish:
     name: Publish crates to crates.io

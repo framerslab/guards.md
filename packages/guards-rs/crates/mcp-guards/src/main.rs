@@ -252,7 +252,7 @@ fn uri_or_path_to_rel_check_paths(dir: &Path, raw_candidate: &str) -> Vec<String
 fn is_readonly_tool(tool_name: &str) -> bool {
     let lower = tool_name.to_ascii_lowercase();
     let segments: Vec<&str> = lower
-        .split(|c: char| c == '_' || c == '-' || c == '.' || c == '/')
+        .split(['_', '-', '.', '/'])
         .filter(|s| !s.is_empty())
         .collect();
     let Some(&first) = segments.first() else {

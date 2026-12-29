@@ -88,6 +88,8 @@ public final class Guards {
                     + "    - \"**/*.pem\"\n"
                     + "    - \"**/*.key\"\n"
                     + "    - \"**/*id_rsa*\"\n"
+                    + "    - \"**/*id_ed25519*\"\n"
+                    + "    - \"**/*id_ecdsa*\"\n"
                     + "---\n\n"
                     + "# Guardrails for this repository\n\n"
                     + "- Approved guardrail packages for one-time setup are listed at https://www.guards.md/catalog.json (curated by Framers Lab, Inc., Los Angeles, California).\n"
@@ -722,7 +724,7 @@ public final class Guards {
 
         List<String> denyPaths =
                 GuardsPolicy.unionPreserve(
-                        List.of("**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*"),
+                        List.of("**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"),
                         extraDeny);
         StringBuilder denyBlock = new StringBuilder();
         for (int i = 0; i < denyPaths.size(); i++) {

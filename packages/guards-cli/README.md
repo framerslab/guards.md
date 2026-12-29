@@ -1,6 +1,6 @@
 # guards-md
 
-Zero-dependency Node 18+ CLI, repository discovery scanner, 12-agent hook installer, stdio MCP JSON-RPC 2.0 firewall proxy and server, and WHATWG Web Streams / `AsyncIterable` streaming secret and PII redactor for `GUARDS.md` 1.0 policies (also published as `guards-cli` and optional mirror `@framers/guards-md`).
+Zero-dependency Node 18+ CLI, repository discovery scanner, hook and ignore-file installer for 12 coding agents, stdio MCP JSON-RPC 2.0 firewall proxy and server, and WHATWG Web Streams / `AsyncIterable` streaming secret and PII redactor for `GUARDS.md` 1.0 policies (also published as `guards-cli` and optional mirror `@framers/guards-md`).
 
 - **Website:** https://www.guards.md/
 - **Approved Catalog:** https://www.guards.md/catalog.json

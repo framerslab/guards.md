@@ -1317,9 +1317,9 @@ fn scan_internal(text: &str, options: &ScanOptions) -> (Vec<InternalHit>, Vec<(u
                     }
                 }
                 let matched_val = &text[idx..end];
-                let allowed = allow_set.as_ref().is_some_and(|s| {
-                    s.contains(matched_val) || s.contains(term.as_str())
-                });
+                let allowed = allow_set
+                    .as_ref()
+                    .is_some_and(|s| s.contains(matched_val) || s.contains(term.as_str()));
                 if !allowed {
                     candidates.push(InternalHit {
                         category: "CUSTOM_DENYLIST".to_string(),

@@ -97,7 +97,7 @@ Parsers **MUST** fail closed on:
 - Indentation that is not a multiple of 2 spaces, or mapping keys indented deeper than 4 spaces (block list items under 4-space tool keys in `vault_allow_tools` may use 6 spaces)
 - Duplicate keys or unknown top-level or nested keys (typos such as `toolcall: block` **MUST** raise a parse error so weaker defaults cannot take effect)
 - Prototype-pollution keys (`__proto__`, `prototype`, `constructor`) at any nesting level
-- Quoted boolean strings (such as `allow_subdir_relax: "true"`), out-of-range numeric values, `denylist` entries longer than `max_token_chars`, or non-empty list values for `vault_allow_tools`
+- Quoted boolean strings (such as `allow_subdir_relax: "true"`), out-of-range numeric values, `denylist` entries longer than `max_token_chars`, or passing a bare list directly to `vault_allow_tools` instead of a tool-name map (such as `vault_allow_tools: ["billing.lookup"]`)
 - Unsupported enum values for `mode` (`enforce`, `dry-run`), `preset`, `pii_redaction.presets`, `pii_redaction.categories`, `pii_redaction.style`, `premise_guard.revisions`, or any boundary action
 - Declaring both `premise_guard` and its legacy alias `anti_gaslighting` in the same file
 
@@ -107,7 +107,7 @@ Parsers **MUST** fail closed on:
 - `guards_spec` (required string): `"1.0"`.
 - `mode` (optional string): `"enforce"` (default) or `"dry-run"`.
 - `preset` (optional string): `"coding-agent"` (default), `"support-vault"`, `"clinical-building-block"`, or `"custom"`.
-- `issuer`, `standard`, `license` (optional strings; blank values keep defaults): Document metadata fields (defaults `"Framers Lab, Inc."`, `"AgentOS Guardrails"`, `"Apache-2.0"`).
+- `issuer`, `standard`, `license` (optional non-empty strings; omitting a field keeps its default): Document metadata fields (defaults `"Framers Lab, Inc."`, `"AgentOS Guardrails"`, `"Apache-2.0"`).
 - `allow_subdir_relax` (optional boolean): `false` (default).
 - `boundaries` (optional object):
   - `input`: `"off" | "flag" | "redact" | "block"` (default `"redact"`).
@@ -134,7 +134,7 @@ Parsers **MUST** fail closed on:
   - `cue_gate`: Boolean, default `true` (checks 8 prior-claim phrase groups before calling the verifier).
   - `min_confidence`: Number `0..1`, default `0.7`.
   - `revisions`: `"allow"` (default) or `"deny"`.
-  - `fail_open`: Boolean, default `true` (when `true`, verifier timeouts or errors fall back to local pattern redaction without aborting the turn; when `false`, verifier timeouts or errors block the memory write).
+  - `fail_open`: Boolean, default `true` (when `true`, verifier timeouts or errors withhold the memory write and let the turn continue; when `false`, verifier timeouts or errors abort the turn and block the memory write).
 
 ---
 

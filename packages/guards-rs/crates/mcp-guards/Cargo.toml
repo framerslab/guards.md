@@ -1,0 +1,26 @@
+[package]
+name = "mcp-guards"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Native stdio JSON-RPC MCP firewall enforcing GUARDS.md 1.0 deny_paths, self-protection, tool_call secret blocking, and tool_output redaction."
+readme = "README.md"
+documentation = "https://docs.rs/mcp-guards"
+keywords = ["mcp", "guardrails", "ai-agents", "pii", "redaction"]
+categories = ["command-line-utilities"]
+
+[[bin]]
+name = "mcp-guards"
+path = "src/main.rs"
+
+[[test]]
+name = "firewall_smoke"
+harness = false
+
+[dependencies]
+guards = { version = "1.2.0", path = "../guards" }
+serde_json = "1.0"

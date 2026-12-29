@@ -1,0 +1,21 @@
+[package]
+name = "guards"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Deterministic GUARDS.md 1.0 policy parser, monotonic directory inheritance, deny_paths glob matcher, and linear-time streaming secret and PII redactor."
+readme = "README.md"
+documentation = "https://docs.rs/guards"
+keywords = ["guardrails", "ai-agents", "pii", "redaction", "mcp"]
+categories = ["text-processing"]
+include = ["src/**/*", "tests/**/*", "fixtures.json", "README.md", "Cargo.toml"]
+
+[dependencies]
+regex-lite = "0.1"
+
+[dev-dependencies]
+serde_json = "1.0"

@@ -1,0 +1,327 @@
+use guards::{
+    is_self_protected_path, match_deny_path, merge_policies, parse_policy, redact,
+    redact_with_options, unescape_git_diff_path, verify_conformance, ScanOptions, StreamOptions,
+    StreamRedactor, CANONICAL_GUARDS_MD, EMBEDDED_FIXTURES_JSON,
+};
+
+fn stream_all<S: AsRef<str>>(chunks: &[S], options: StreamOptions) -> String {
+    let mut redactor = StreamRedactor::new(options);
+    let mut out = String::new();
+    for chunk in chunks {
+        out.push_str(&redactor.push(chunk.as_ref()));
+    }
+    out.push_str(&redactor.flush());
+    out
+}
+
+fn split_n_chars(text: &str, step: usize) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    chars
+        .chunks(step)
+        .map(|slice| slice.iter().collect())
+        .collect()
+}
+
+#[test]
+fn embedded_conformance_42_checks_pass() {
+    let parsed: serde_json::Value =
+        serde_json::from_str(EMBEDDED_FIXTURES_JSON).expect("valid embedded fixtures.json");
+    assert_eq!(parsed["specVersion"], "1.0");
+
+    let report = verify_conformance(EMBEDDED_FIXTURES_JSON);
+    assert!(
+        report.is_ok(),
+        "conformance failures: {:?}",
+        report.failures
+    );
+    assert_eq!(report.passed, 42);
+    assert_eq!(report.total, 42);
+}
+
+#[test]
+fn canonical_policy_and_ci_end_to_end_assertions() {
+    let policy = parse_policy(CANONICAL_GUARDS_MD).expect("canonical GUARDS.md parses");
+    assert_eq!(policy.guards_spec, "1.0");
+    assert_eq!(policy.mode, "enforce");
+    assert_eq!(policy.boundaries.tool_call, "block_secrets");
+
+    assert!(match_deny_path(
+        ".env.production",
+        &policy.pii_redaction.deny_paths
+    ));
+    assert!(match_deny_path(
+        ".ENV.production",
+        &policy.pii_redaction.deny_paths
+    ));
+    assert!(!match_deny_path(
+        "src/index.ts",
+        &policy.pii_redaction.deny_paths
+    ));
+
+    assert_eq!(redact("Wire BE68539007547034 USD"), "Wire [IBAN] USD");
+    assert_eq!(
+        redact("Account BE68 5390 0754 7034 EUR"),
+        "Account [IBAN] EUR"
+    );
+    assert_eq!(
+        redact("Mail alice@company.rs and bob@firm.py"),
+        "Mail [EMAIL] and [EMAIL]"
+    );
+
+    let key = concat!("sk-", "proj-", "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m");
+    let sha = "a571293084dc9f7e8348b866c89e089e6fd2aef1";
+    let uuid = "550e8400-e29b-41d4-a716-446655440000";
+    let raw = format!("commit {sha}\nreq={uuid}\nOPENAI_API_KEY={key}\n");
+    let chunks = split_n_chars(&raw, 4);
+    let out = stream_all(&chunks, StreamOptions::from_policy(&policy));
+    assert!(out.contains("[OPENAI_KEY_REDACTED]"), "output was: {out}");
+    assert!(!out.contains(&key[..12]), "leaked prefix in: {out}");
+    assert!(out.contains(sha), "missing sha in: {out}");
+    assert!(out.contains(uuid), "missing uuid in: {out}");
+}
+
+#[test]
+fn unicode_scalar_window_and_cjk_stream_safety() {
+    let mut cjk_opts = StreamOptions::default();
+    cjk_opts.holdback_chars = 64;
+    let mut cjk_proc = StreamRedactor::new(cjk_opts);
+    let long_cjk: String = std::iter::repeat('漢').take(300).collect();
+    let emitted = cjk_proc.push(&long_cjk);
+    assert!(
+        emitted.chars().count() >= 200,
+        "CJK stream stalled: {} chars",
+        emitted.chars().count()
+    );
+    let rest = cjk_proc.flush();
+    assert_eq!(emitted.chars().count() + rest.chars().count(), 300);
+
+    let key = concat!("sk-", "proj-", "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m");
+    let unicode_payload = format!("🔐 café 漢字 token={key} 🚀 done");
+    let expected = "🔐 café 漢字 token=[OPENAI_KEY_REDACTED] 🚀 done";
+    assert_eq!(redact(&unicode_payload), expected);
+    for step in [1usize, 2, 3, 5, 11] {
+        let chunks = split_n_chars(&unicode_payload, step);
+        assert_eq!(stream_all(&chunks, StreamOptions::default()), expected);
+    }
+}
+
+#[test]
+fn pem_uri_jwt_and_denylist_drain_modes() {
+    let pem_begin = concat!("-----", "BEGIN PRIVATE KEY", "-----");
+    let pem_end = concat!("-----", "END PRIVATE KEY", "-----");
+    let following_key = format!("{}{}", concat!("sk-", "proj-"), "B".repeat(24));
+    let body_a = "A".repeat(4096);
+
+    let chunks = vec![
+        format!("x{pem_begin}\n{body_a}"),
+        format!("{pem_end}{following_key} "),
+    ];
+    assert_eq!(
+        stream_all(&chunks, StreamOptions::default()),
+        "x[PEM_PRIVATE_KEY_REDACTED][OPENAI_KEY_REDACTED] "
+    );
+
+    let split_footer = vec![
+        format!("x{pem_begin}\n{body_a}"),
+        pem_end.to_string(),
+        format!("{following_key} "),
+    ];
+    assert_eq!(
+        stream_all(&split_footer, StreamOptions::default()),
+        "x[PEM_PRIVATE_KEY_REDACTED][OPENAI_KEY_REDACTED] "
+    );
+
+    let mut small_opts = StreamOptions::default();
+    small_opts.holdback_chars = 32;
+    small_opts.max_token_chars = 64;
+
+    let uri_chunks = vec![
+        format!("postgres://u:{}", "A".repeat(80)),
+        format!(";{}@db/app ", "B".repeat(20)),
+    ];
+    assert_eq!(
+        stream_all(&uri_chunks, small_opts.clone()),
+        "[DATABASE_URI_REDACTED] "
+    );
+
+    let jwt_chunks = vec![
+        format!("eyJhbGciOiJIUzI1NiJ9.{}", "a".repeat(80)),
+        ";next=ok".to_string(),
+    ];
+    assert_eq!(
+        stream_all(&jwt_chunks, small_opts),
+        "[JWT_BEARER_REDACTED];next=ok"
+    );
+
+    let oversized_corp = format!("corp_{}", "A".repeat(80));
+    let mut dl_scan = ScanOptions::default();
+    dl_scan.denylist = vec!["corp_".to_string()];
+    assert_eq!(
+        redact_with_options(&oversized_corp, &dl_scan),
+        "[CUSTOM_DENYLIST_REDACTED]"
+    );
+
+    let framed = format!("pre {oversized_corp} post");
+    let chunks5 = split_n_chars(&framed, 5);
+    let mut dl_stream = StreamOptions::default();
+    dl_stream.holdback_chars = 32;
+    dl_stream.max_token_chars = 64;
+    dl_stream.scan_options = dl_scan;
+    let streamed_corp = stream_all(&chunks5, dl_stream);
+    assert_eq!(streamed_corp, "pre [CUSTOM_DENYLIST_REDACTED] post");
+}
+
+#[test]
+fn widened_secret_formats_and_styles_and_strict_parser() {
+    let samples: Vec<(String, &str)> = vec![
+        (
+            format!("aws_secret_access_key = {}", "q7Zr".repeat(10)),
+            "[AWS_KEY_REDACTED]",
+        ),
+        (
+            format!("\"SecretAccessKey\": \"{}\"", "k9Lm".repeat(10)),
+            "[AWS_KEY_REDACTED]",
+        ),
+        (
+            format!("AWS_SESSION_TOKEN={}", "S8nP".repeat(95)),
+            "[AWS_KEY_REDACTED]",
+        ),
+        (
+            format!(
+                "CLAUDE_CODE_OAUTH_TOKEN={}{}",
+                concat!("sk-ant-", "oat01-"),
+                "aB3d".repeat(24)
+            ),
+            "[ANTHROPIC_KEY_REDACTED]",
+        ),
+        (
+            format!("GITLAB_TOKEN=glpat-{}", "Xy7K".repeat(6)),
+            "[API_KEY_REDACTED]",
+        ),
+        (
+            format!("GOOGLE_SECRET=GOCSPX-{}", "mN4p".repeat(7)),
+            "[API_KEY_REDACTED]",
+        ),
+        (
+            format!("XAI_KEY=xai-{}", "rT8v".repeat(20)),
+            "[API_KEY_REDACTED]",
+        ),
+        (
+            format!("GROQ_KEY=gsk_{}", "wZ2k".repeat(13)),
+            "[API_KEY_REDACTED]",
+        ),
+        (
+            format!(
+                "https://hooks.slack.com/services/T12345678/B87654321/{}",
+                "AbCdEf12".repeat(3)
+            ),
+            "[SLACK_TOKEN_REDACTED]",
+        ),
+        (
+            "POSTGRES_PASSWORD=correct-horse-battery-staple".to_string(),
+            "[ENV_SECRET_ASSIGNMENT_REDACTED]",
+        ),
+        (
+            "DB_PASSWORD=Tr0ub4dor&3!xK#9pLq$2".to_string(),
+            "[ENV_SECRET_ASSIGNMENT_REDACTED]",
+        ),
+        (
+            format!("apiKey: \"{}\"", "Zy9X".repeat(10)),
+            "[ENV_SECRET_ASSIGNMENT_REDACTED]",
+        ),
+        (
+            format!("\"client_secret\": \"{}\"", "Lm4N".repeat(10)),
+            "[ENV_SECRET_ASSIGNMENT_REDACTED]",
+        ),
+        (
+            format!("AccountKey={}==", "Pq7R".repeat(21)),
+            "[ENV_SECRET_ASSIGNMENT_REDACTED]",
+        ),
+        (
+            format!("Authorization: Basic {}==", "Uv5W".repeat(10)),
+            "[API_KEY_REDACTED]",
+        ),
+        (
+            format!(
+                "git clone https://deploy:{}@git.internal.corp/repo.git",
+                "Gh6J".repeat(5)
+            ),
+            "[DATABASE_URI_REDACTED]",
+        ),
+        ("SSN: 412889341".to_string(), "[SSN]"),
+    ];
+
+    for (raw_line, expected_tag) in samples {
+        let full = format!("Config line:\n{raw_line}\nEnd.\n");
+        let one_pass = redact(&full);
+        assert!(
+            one_pass.contains(expected_tag),
+            "missing {expected_tag} in {one_pass}"
+        );
+        let chunks16 = split_n_chars(&full, 16);
+        let streamed = stream_all(&chunks16, StreamOptions::default());
+        assert_eq!(streamed, one_pass);
+    }
+
+    let mut idx_opts = ScanOptions::default();
+    idx_opts.style = "indexed-placeholder".to_string();
+    assert_eq!(
+        redact_with_options("Reach alice@company.org and bob@company.org", &idx_opts),
+        "Reach [EMAIL_1] and [EMAIL_2]"
+    );
+
+    let mut mask_opts = ScanOptions::default();
+    mask_opts.style = "mask".to_string();
+    assert_eq!(
+        redact_with_options("Email alice@company.org", &mask_opts),
+        "Email ali***"
+    );
+
+    let schema_doc = concat!(
+        "---\n",
+        "\"$schema\": \"https://www.guards.md/schemas/guards.policy.schema.json\"\n",
+        "guards_spec: \"1.0\"\n",
+        "mode: enforce\n",
+        "---\n",
+    );
+    assert!(parse_policy(schema_doc).is_ok());
+    assert!(parse_policy("---\n$schema: 123\nguards_spec: \"1.0\"\n---\n").is_err());
+    let bad_bool_doc = "---\nguards_spec: \"1.0\"\nallow_subdir_relax: \"true\"\n---\n";
+    assert!(parse_policy(bad_bool_doc).is_err());
+
+    let parent = parse_policy(
+        "---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: block_secrets\n---\n",
+    )
+    .expect("valid parent");
+    let child = parse_policy(
+        "---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: redact\n---\n",
+    )
+    .expect("valid child");
+    assert_eq!(merge_policies(&parent, &child).boundaries.tool_call, "block");
+
+    let oversized_dl = format!(
+        concat!(
+            "---\nguards_spec: \"1.0\"\npii_redaction:\n",
+            "  max_token_chars: 64\n  denylist: [\"{}\"]\n---\n"
+        ),
+        "Z".repeat(80)
+    );
+    assert!(parse_policy(&oversized_dl).is_err());
+
+    assert_eq!(
+        unescape_git_diff_path("\"caf\\303\\251/data.txt\"", false),
+        "café/data.txt"
+    );
+    assert!(is_self_protected_path(
+        "/workspace/app/.claude/settings.json",
+        "/workspace/app"
+    ));
+    assert!(!is_self_protected_path(
+        ".claude/worktrees/feat-a/src/app.ts",
+        ""
+    ));
+    assert!(is_self_protected_path(
+        ".claude/worktrees/feat-a/GUARDS.md",
+        ""
+    ));
+}

@@ -1,0 +1,231 @@
+name: Rust Crates CI & Publish
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish guards, guards-md, and mcp-guards to crates.io (main branch only)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-ci:
+    name: Rust (${{ matrix.os }}, ${{ matrix.rust }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rust: stable
+          - os: macos-latest
+            rust: stable
+          - os: windows-latest
+            rust: stable
+          - os: ubuntu-latest
+            rust: '1.74'
+    defaults:
+      run:
+        shell: bash
+        working-directory: packages/guards-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.rust }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/guards-rs
+
+      - name: Verify embedded fixtures.json matches canonical conformance fixtures
+        run: |
+          cmp crates/guards/fixtures.json ../../conformance/guards-md-v1/fixtures.json
+
+      - name: Check formatting and Clippy lints
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run workspace unit, conformance, and integration tests
+        run: |
+          cargo test --workspace
+
+      - name: Run guards-md verify-conformance, check, redact, and mcp-guards CLI smoke tests
+        run: |
+          cargo build --workspace --bins
+
+          OUT_EMBED="$(cargo run -q -p guards-md -- verify-conformance)"
+          echo "$OUT_EMBED"
+          echo "$OUT_EMBED" | grep -q "CONFORMANCE PASS: 42 checks verified against"
+
+          OUT_FILE="$(cargo run -q -p guards-md -- verify-conformance --fixtures ../../conformance/guards-md-v1/fixtures.json)"
+          echo "$OUT_FILE"
+          echo "$OUT_FILE" | grep -q "CONFORMANCE PASS: 42 checks verified against"
+
+          cargo run -q -p guards-md -- check ../.. --json
+
+          TOK="sk-""proj-""9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
+          SHA="a571293084dc9f7e8348b866c89e089e6fd2aef1"
+          REDACTED="$(printf 'commit %s\nkey=%s\nmail=alice@company.rs\n' "$SHA" "$TOK" | cargo run -q -p guards-md -- redact --dir ../..)"
+          echo "$REDACTED"
+          echo "$REDACTED" | grep -q '\[OPENAI_KEY_REDACTED\]'
+          echo "$REDACTED" | grep -q '\[EMAIL\]'
+          echo "$REDACTED" | grep -q "$SHA"
+          if echo "$REDACTED" | grep -q "sk-proj-"; then
+            echo "FAIL: secret prefix leaked in guards-md redact output"
+            exit 1
+          fi
+
+          node -e '
+            const { spawn } = require("node:child_process");
+            const fs = require("node:fs");
+            const os = require("node:os");
+            const path = require("node:path");
+
+            const ext = process.platform === "win32" ? ".exe" : "";
+            const bin = path.resolve("target", "debug", "mcp-guards" + ext);
+            const repoRoot = path.resolve("../..");
+            const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rust-mcp-ci-"));
+            const fakeMcp = path.join(tmp, "fake-mcp.js");
+            const key = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m";
+
+            fs.writeFileSync(fakeMcp, [
+              "const readline = require(\"node:readline\");",
+              "const rl = readline.createInterface({ input: process.stdin });",
+              "const secret = " + JSON.stringify(key) + ";",
+              "rl.on(\"line\", (line) => {",
+              "  if (!line.trim()) return;",
+              "  const msg = JSON.parse(line);",
+              "  if (msg.method === \"tools/call\") {",
+              "    process.stdout.write(JSON.stringify({",
+              "      jsonrpc: \"2.0\",",
+              "      id: msg.id,",
+              "      result: {",
+              "        content: [{ type: \"text\", text: \"Token \" + secret }],",
+              "        structuredContent: { apiKey: secret }",
+              "      }",
+              "    }) + \"\\n\");",
+              "  } else {",
+              "    process.stdout.write(JSON.stringify({ jsonrpc: \"2.0\", id: msg.id, result: { pong: true } }) + \"\\n\");",
+              "  }",
+              "});"
+            ].join("\n"));
+
+            const proc = spawn(bin, ["--dir", repoRoot, "--", process.execPath, fakeMcp], {
+              stdio: ["pipe", "pipe", "inherit"]
+            });
+
+            const msgs = [
+              { jsonrpc: "2.0", id: 0, method: "ping" },
+              { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_file", arguments: { path: ".env" } } },
+              { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "read_file", arguments: { path: "README.md" } } }
+            ];
+
+            const replies = new Map();
+            let buf = "";
+            proc.stdout.on("data", (d) => {
+              buf += d.toString("utf8");
+              let nl;
+              while ((nl = buf.indexOf("\n")) !== -1) {
+                const line = buf.slice(0, nl).trim();
+                buf = buf.slice(nl + 1);
+                if (!line) continue;
+                const parsed = JSON.parse(line);
+                replies.set(parsed.id, parsed);
+                if (replies.size === msgs.length) {
+                  proc.stdin.end();
+                }
+              }
+            });
+
+            proc.on("exit", (code) => {
+              fs.rmSync(tmp, { recursive: true, force: true });
+              if (!replies.get(0)?.result?.pong) {
+                console.error("FAIL: ping pass-through failed", replies.get(0));
+                process.exit(1);
+              }
+              if (replies.get(1)?.result?.isError !== true) {
+                console.error("FAIL: expected .env tools/call blocked", replies.get(1));
+                process.exit(1);
+              }
+              const txt = replies.get(2)?.result?.content?.[0]?.text || "";
+              const sc = replies.get(2)?.result?.structuredContent?.apiKey || "";
+              if (!txt.includes("[OPENAI_KEY_REDACTED]") || sc !== "[OPENAI_KEY_REDACTED]" || txt.includes("sk-proj-")) {
+                console.error("FAIL: expected tool_output secret redaction", replies.get(2));
+                process.exit(1);
+              }
+              console.log("mcp-guards CLI smoke test PASS (exit " + code + ")");
+            });
+
+            for (const m of msgs) {
+              proc.stdin.write(JSON.stringify(m) + "\n");
+            }
+          '
+
+      - name: Verify cargo package across all three crates
+        run: |
+          cargo package -p guards
+          cargo package -p guards-md --no-verify
+          cargo package -p mcp-guards --no-verify
+
+  publish:
+    name: Publish crates to crates.io
+    needs: [rust-ci]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Note: Initial crates.io creation uses CARGO_REGISTRY_TOKEN. After the first release
+    # creates guards, guards-md, and mcp-guards on crates.io, switch this job to crates.io
+    # Trusted Publishing (rust-lang/crates-io-auth-action@v1 with permissions `id-token: write`).
+    defaults:
+      run:
+        shell: bash
+        working-directory: packages/guards-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Publish guards, wait for sparse index, then publish guards-md and mcp-guards
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
+            echo "CARGO_REGISTRY_TOKEN secret is required for crates.io publishing"
+            exit 1
+          fi
+
+          VER="1.2.0"
+          echo "Publishing guards v${VER}..."
+          cargo publish -p guards
+
+          echo "Waiting for crates.io sparse index (https://index.crates.io/gu/ar/guards) to list ${VER}..."
+          INDEXED=0
+          for attempt in $(seq 1 36); do
+            if curl -fsSL -H "Cache-Control: no-cache" "https://index.crates.io/gu/ar/guards" | grep -q "\"vers\":\"${VER}\""; then
+              echo "guards v${VER} visible in crates.io sparse index on attempt ${attempt}"
+              INDEXED=1
+              break
+            fi
+            sleep 5
+          done
+          if [ "$INDEXED" -ne 1 ]; then
+            echo "Timed out waiting for guards v${VER} in crates.io sparse index"
+            exit 1
+          fi
+
+          echo "Publishing guards-md v${VER}..."
+          cargo publish -p guards-md
+
+          echo "Publishing mcp-guards v${VER}..."
+          cargo publish -p mcp-guards

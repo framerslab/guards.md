@@ -64,8 +64,29 @@ final class Detectors {
 
     private static final Pattern CODE_EXPR_VALUE_RE =
             Pattern.compile(
-                    "^(?:process\\.env|import\\.meta\\.env|os\\.environ|os\\.getenv|std::env|\\$\\{?[A-Za-z_]|<[A-Za-z_]|https?://|(?:await|return|typeof|new|null|undefined|true|false)(?![A-Za-z0-9_])|[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)+|[A-Za-z_$][A-Za-z0-9_$.:]*\\()",
+                    "^(?:process\\.env|import\\.meta\\.env|os\\.environ|os\\.getenv|system\\.getenv|std::env|\\$\\{?[A-Za-z_]|<[A-Za-z_]|https?://|(?:await|return|typeof|new)[ \\t\\r\\n(]|[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)+|[A-Za-z_$][A-Za-z0-9_$.:]*\\()",
                     Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern SCREAMING_ENV_KEY_RE =
+            Pattern.compile("^[A-Z0-9_]*[A-Z][A-Z0-9_]*$");
+
+    private static final Pattern SCREAMING_CODE_REF_RE =
+            Pattern.compile(
+                    "^(?:process\\.env\\.|import\\.meta\\.env\\.|os\\.environ|os\\.getenv\\(|std::env::|system\\.getenv\\()",
+                    Pattern.CASE_INSENSITIVE);
+
+    static final Pattern PENDING_PWD_P1_RE =
+            Pattern.compile(
+                    "(?<![A-Za-z0-9_.?&-])([A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(?:password|passwd|passphrase|pwd)|(?:password|passwd|passphrase|pwd))[\"']?[ \\t]{0,16}(?::=|=|:)[ \\t]{0,16}(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$",
+                    Pattern.CASE_INSENSITIVE);
+
+    static final Pattern PENDING_PWD_P2A_RE =
+            Pattern.compile(
+                    "(?<![^ \\t\\r\\n'\"(])--(?:password|passwd|passphrase|pwd)(?:=|[ \\t]{1,8})(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$",
+                    Pattern.CASE_INSENSITIVE);
+
+    static final Pattern PENDING_PWD_P2B_RE =
+            Pattern.compile("(?<=[ \\t])-p(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$");
 
     private static final String PWD_PREFIX_ALT =
             "(?:db|database|mysql|postgres|pg|redis|mongo|smtp|ldap|bind|auth|user|admin|root|svc|api)";
@@ -274,6 +295,9 @@ final class Detectors {
             }
             GuardsPolicy.PiiRedaction pr = policy.piiRedaction();
             Set<String> cats = new LinkedHashSet<>(pr.effectiveCategories());
+            if (cats.contains("ENV_SECRET_ASSIGNMENT")) {
+                cats.add("PASSWORD");
+            }
             Set<String> allow =
                     pr.allowlist().isEmpty() ? Set.of() : new HashSet<>(pr.allowlist());
             return new ScanOptions(
@@ -497,16 +521,22 @@ final class Detectors {
                                         + "'\"`,;]{12,256})[\"']?"),
                         1,
                         (m, f, s) -> isValidEnvSecretValue(m)));
+        String pwdKvPrefix =
+                "(?<![A-Za-z0-9_.?&-])([A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(?:password|passwd|passphrase|pwd)|(?:password|passwd|passphrase|pwd))[\"']?[ \\t]{0,16}(?::=|=|:)[ \\t]{0,16}";
         r.add(
                 new Rule(
                         "PASSWORD",
                         true,
                         false,
-                        Pattern.compile(
-                                "(?<![A-Za-z0-9_.?&-])([A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(?:password|passwd|passphrase|pwd)|(?:password|passwd|passphrase|pwd))[\"']?[ \\t]{0,16}(?::=|=|:)[ \\t]{0,16}[\"']?([^"
-                                        + WS
-                                        + "'\"`,;]{8,256})[\"']?",
-                                Pattern.CASE_INSENSITIVE),
+                        Pattern.compile(pwdKvPrefix + "\"([^\"\\r\\n]{8,512})\"", Pattern.CASE_INSENSITIVE),
+                        2,
+                        (MatcherValidator) Detectors::validatePasswordKv));
+        r.add(
+                new Rule(
+                        "PASSWORD",
+                        true,
+                        false,
+                        Pattern.compile(pwdKvPrefix + "'([^'\\r\\n]{8,512})'", Pattern.CASE_INSENSITIVE),
                         2,
                         (MatcherValidator) Detectors::validatePasswordKv));
         r.add(
@@ -515,10 +545,27 @@ final class Detectors {
                         true,
                         false,
                         Pattern.compile(
-                                "(?<![^ \\t\\r\\n'\"(])--(?:password|passwd|passphrase|pwd)(?:=|[ \\t]{1,8})[\"']?([^"
-                                        + WS
-                                        + "'\"`;|&<>]{8,256})[\"']?",
+                                pwdKvPrefix + "([^" + WS + "'\"`,;]{8,512})",
                                 Pattern.CASE_INSENSITIVE),
+                        2,
+                        (MatcherValidator) Detectors::validatePasswordKv));
+
+        String pwdCliPrefix =
+                "(?<![^ \\t\\r\\n'\"(])--(?:password|passwd|passphrase|pwd)(?:=|[ \\t]{1,8})";
+        r.add(
+                new Rule(
+                        "PASSWORD",
+                        true,
+                        false,
+                        Pattern.compile(pwdCliPrefix + "\"([^\"\\r\\n]{8,512})\"", Pattern.CASE_INSENSITIVE),
+                        1,
+                        (m, f, s) -> isValidPasswordValue(m, isQuotedAt(f, s), false)));
+        r.add(
+                new Rule(
+                        "PASSWORD",
+                        true,
+                        false,
+                        Pattern.compile(pwdCliPrefix + "'([^'\\r\\n]{8,512})'", Pattern.CASE_INSENSITIVE),
                         1,
                         (m, f, s) -> isValidPasswordValue(m, isQuotedAt(f, s), false)));
         r.add(
@@ -527,21 +574,53 @@ final class Detectors {
                         true,
                         false,
                         Pattern.compile(
-                                "(?<=[ \\t])-p[\"']?([^"
+                                pwdCliPrefix + "([^" + WS + "'\"`;|&<>]{8,512})",
+                                Pattern.CASE_INSENSITIVE),
+                        1,
+                        (m, f, s) -> isValidPasswordValue(m, isQuotedAt(f, s), false)));
+
+        MatcherValidator mysqlValidator =
+                (m, f, s, mr) -> {
+                    int cp = CodePoints.count(m);
+                    if (cp < 8 || cp > 128) {
+                        return false;
+                    }
+                    int flagStart = mr.start();
+                    int lo = CodePoints.stepBack(f, flagStart, 64);
+                    if (!MYSQL_CUE_RE.matcher(f.substring(lo, flagStart)).find()) {
+                        return false;
+                    }
+                    return isValidPasswordValue(m, isQuotedAt(f, s), false);
+                };
+        r.add(
+                new Rule(
+                        "PASSWORD",
+                        true,
+                        false,
+                        Pattern.compile("(?<=[ \\t])-p\"([^\"\\r\\n]{8,256})\""),
+                        1,
+                        mysqlValidator));
+        r.add(
+                new Rule(
+                        "PASSWORD",
+                        true,
+                        false,
+                        Pattern.compile("(?<=[ \\t])-p'([^'\\r\\n]{8,256})'"),
+                        1,
+                        mysqlValidator));
+        r.add(
+                new Rule(
+                        "PASSWORD",
+                        true,
+                        false,
+                        Pattern.compile(
+                                "(?<=[ \\t])-p([^"
                                         + WS
                                         + "'\"`;|&<>-][^"
                                         + WS
-                                        + "'\"`;|&<>]{7,127})[\"']?"),
+                                        + "'\"`;|&<>]{7,255})"),
                         1,
-                        (MatcherValidator)
-                                (m, f, s, mr) -> {
-                                    int flagStart = mr.start();
-                                    int lo = CodePoints.stepBack(f, flagStart, 64);
-                                    if (!MYSQL_CUE_RE.matcher(f.substring(lo, flagStart)).find()) {
-                                        return false;
-                                    }
-                                    return isValidPasswordValue(m, isQuotedAt(f, s), false);
-                                }));
+                        mysqlValidator));
         r.add(
                 new Rule(
                         "PASSWORD",
@@ -830,7 +909,10 @@ final class Detectors {
         }
 
         for (Rule rule : RULES) {
-            if (catFilter != null && !catFilter.contains(rule.category())) {
+            if (catFilter != null
+                    && !catFilter.contains(rule.category())
+                    && !("PASSWORD".equals(rule.category())
+                            && catFilter.contains("ENV_SECRET_ASSIGNMENT"))) {
                 continue;
             }
             Matcher m = rule.pattern().matcher(text);
@@ -1308,6 +1390,59 @@ final class Detectors {
         return new PasswordKeyCheck(false, false);
     }
 
+    record PendingQuotedPassword(
+            int matchStart,
+            int valStart,
+            char quote,
+            int maxCpLen,
+            boolean isPwd,
+            boolean isScreamingEnvKey) {}
+
+    static PendingQuotedPassword findPendingQuotedPassword(String win) {
+        Matcher m1 = PENDING_PWD_P1_RE.matcher(win);
+        int searchPos = 0;
+        while (searchPos < win.length() && m1.find(searchPos)) {
+            String rawKey = m1.group(1);
+            PasswordKeyCheck kc = isValidPasswordKey(rawKey);
+            int keyEnd = m1.end(1);
+            int valStart = m1.group(2) != null ? m1.start(2) : m1.start(3);
+            char quote = m1.group(2) != null ? '"' : '\'';
+            if (kc.ok() && keyEnd >= 0 && keyEnd <= valStart) {
+                String between = win.substring(keyEnd, valStart);
+                if (!between.contains("==")
+                        && !between.contains("!=")
+                        && !between.contains("<=")
+                        && !between.contains(">=")
+                        && !between.contains("=>")
+                        && !between.contains("::")) {
+                    boolean screaming = SCREAMING_ENV_KEY_RE.matcher(rawKey).matches();
+                    return new PendingQuotedPassword(
+                            m1.start(), valStart, quote, 256, kc.isPwd(), screaming);
+                }
+            }
+            searchPos = CodePoints.stepForward(win, m1.start(), 1);
+        }
+
+        Matcher m2a = PENDING_PWD_P2A_RE.matcher(win);
+        if (m2a.find()) {
+            int valStart = m2a.group(1) != null ? m2a.start(1) : m2a.start(2);
+            char quote = m2a.group(1) != null ? '"' : '\'';
+            return new PendingQuotedPassword(m2a.start(), valStart, quote, 256, false, false);
+        }
+
+        Matcher m2b = PENDING_PWD_P2B_RE.matcher(win);
+        if (m2b.find()) {
+            int flagStart = m2b.start();
+            int lo = CodePoints.stepBack(win, flagStart, 64);
+            if (MYSQL_CUE_RE.matcher(win.substring(lo, flagStart)).find()) {
+                int valStart = m2b.group(1) != null ? m2b.start(1) : m2b.start(2);
+                char quote = m2b.group(1) != null ? '"' : '\'';
+                return new PendingQuotedPassword(flagStart, valStart, quote, 128, false, false);
+            }
+        }
+        return null;
+    }
+
     private static boolean validatePasswordKv(
             String val, String fullText, int valueStart, Matcher matcher) {
         String rawKey = matcher.group(1);
@@ -1325,7 +1460,9 @@ final class Detectors {
                 || between.contains("::")) {
             return false;
         }
-        return isValidPasswordValue(val, isQuotedAt(fullText, valueStart), keyCheck.isPwd());
+        boolean screaming = SCREAMING_ENV_KEY_RE.matcher(rawKey).matches();
+        return isValidPasswordValue(
+                val, isQuotedAt(fullText, valueStart), keyCheck.isPwd(), screaming);
     }
 
     private static boolean isPercentPlaceholder(String val) {
@@ -1371,6 +1508,11 @@ final class Detectors {
     }
 
     static boolean isValidPasswordValue(String val, boolean isQuoted, boolean isPwd) {
+        return isValidPasswordValue(val, isQuoted, isPwd, false);
+    }
+
+    static boolean isValidPasswordValue(
+            String val, boolean isQuoted, boolean isPwd, boolean isScreamingEnvKey) {
         if (val == null) {
             return false;
         }
@@ -1395,7 +1537,9 @@ final class Detectors {
                 || lower.startsWith("/run/secrets/")
                 || lower.startsWith("$(")
                 || lower.startsWith("${{")
-                || lower.startsWith("{{")) {
+                || lower.startsWith("{{")
+                || lower.startsWith("http://")
+                || lower.startsWith("https://")) {
             return false;
         }
         char last = val.charAt(val.length() - 1);
@@ -1409,14 +1553,20 @@ final class Detectors {
         if (isRepeatedMask(val)) {
             return false;
         }
-        if (CODE_EXPR_VALUE_RE.matcher(val).find() || PWD_RUST_PATH_RE.matcher(val).find()) {
-            return false;
-        }
-        if (!isQuoted
-                && (val.indexOf('(') >= 0
-                        || val.indexOf(')') >= 0
-                        || PWD_CAMEL_VAL_RE.matcher(val).matches())) {
-            return false;
+        if (isScreamingEnvKey) {
+            if (SCREAMING_CODE_REF_RE.matcher(val).find()) {
+                return false;
+            }
+        } else {
+            if (CODE_EXPR_VALUE_RE.matcher(val).find() || PWD_RUST_PATH_RE.matcher(val).find()) {
+                return false;
+            }
+            if (!isQuoted
+                    && (val.indexOf('(') >= 0
+                            || val.indexOf(')') >= 0
+                            || PWD_CAMEL_VAL_RE.matcher(val).matches())) {
+                return false;
+            }
         }
         if (isPwd
                 && (val.startsWith("/")

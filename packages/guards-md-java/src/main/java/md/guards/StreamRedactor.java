@@ -25,6 +25,8 @@ public final class StreamRedactor {
         PEM,
         URI,
         ENV_VAL,
+        ENV_VAL_DOUBLE,
+        ENV_VAL_SINGLE,
         TOKEN,
         CUSTOM_IDENT
     }
@@ -38,6 +40,7 @@ public final class StreamRedactor {
     private final boolean pemActive;
     private final boolean jwtActive;
     private final boolean uriActive;
+    private final boolean pwdActive;
     private final Map<String, Integer> styleCounts;
 
     private boolean hasSurrogateCarry;
@@ -135,6 +138,11 @@ public final class StreamRedactor {
                 scanOptions.enabled() && (cats == null || cats.contains("PEM_PRIVATE_KEY"));
         this.jwtActive = scanOptions.enabled() && (cats == null || cats.contains("JWT_BEARER"));
         this.uriActive = scanOptions.enabled() && (cats == null || cats.contains("DATABASE_URI"));
+        this.pwdActive =
+                scanOptions.enabled()
+                        && (cats == null
+                                || cats.contains("PASSWORD")
+                                || cats.contains("ENV_SECRET_ASSIGNMENT"));
         this.styleCounts =
                 "indexed-placeholder".equals(scanOptions.style()) ? new HashMap<>() : null;
     }
@@ -255,6 +263,24 @@ public final class StreamRedactor {
             } else {
                 return "";
             }
+        } else if (drainMode == DrainMode.ENV_VAL_DOUBLE) {
+            int stopIdx = findQuotedEnvDrainStop(incoming, '"');
+            if (stopIdx >= 0) {
+                incoming = incoming.substring(stopIdx);
+                drainMode = DrainMode.NONE;
+                drainTail = "";
+            } else {
+                return "";
+            }
+        } else if (drainMode == DrainMode.ENV_VAL_SINGLE) {
+            int stopIdx = findQuotedEnvDrainStop(incoming, '\'');
+            if (stopIdx >= 0) {
+                incoming = incoming.substring(stopIdx);
+                drainMode = DrainMode.NONE;
+                drainTail = "";
+            } else {
+                return "";
+            }
         } else if (drainMode == DrainMode.TOKEN) {
             int stopIdx = findTokenDrainStop(incoming);
             if (stopIdx >= 0) {
@@ -340,7 +366,16 @@ public final class StreamRedactor {
                             switch (m.category()) {
                                 case "CUSTOM_DENYLIST" -> DrainMode.CUSTOM_IDENT;
                                 case "DATABASE_URI" -> DrainMode.URI;
-                                case "ENV_SECRET_ASSIGNMENT", "PASSWORD" -> DrainMode.ENV_VAL;
+                                case "ENV_SECRET_ASSIGNMENT", "PASSWORD" -> {
+                                    char prev = m.start() > 0 ? win.charAt(m.start() - 1) : '\0';
+                                    if (prev == '"') {
+                                        yield DrainMode.ENV_VAL_DOUBLE;
+                                    } else if (prev == '\'') {
+                                        yield DrainMode.ENV_VAL_SINGLE;
+                                    } else {
+                                        yield DrainMode.ENV_VAL;
+                                    }
+                                }
                                 default -> DrainMode.TOKEN;
                             };
                     drainTail = "";
@@ -354,6 +389,46 @@ public final class StreamRedactor {
                     return emitted.toString();
                 }
                 safeCut = Math.min(safeCut, m.start() - base);
+            }
+        }
+
+        if (pwdActive) {
+            Detectors.PendingQuotedPassword pq = Detectors.findPendingQuotedPassword(win);
+            if (pq != null && pq.valStart() >= base) {
+                int pqCp = CodePoints.count(win, pq.valStart(), win.length());
+                if (effMaxToken <= pq.maxCpLen() && pqCp >= effMaxToken) {
+                    String pqVal = win.substring(pq.valStart());
+                    String sample = CodePoints.headCodePoints(pqVal, pq.maxCpLen());
+                    if (Detectors.isValidPasswordValue(
+                            sample, true, pq.isPwd(), pq.isScreamingEnvKey())) {
+                        StringBuilder emitted = new StringBuilder();
+                        String prefix = buf.substring(0, pq.valStart() - base);
+                        if (!prefix.isEmpty()) {
+                            emitted.append(redactBufferWithLeftContext(leftContext, prefix));
+                        }
+                        Detectors.Hit pwdHit =
+                                new Detectors.Hit(
+                                        "PASSWORD", true, pq.valStart(), win.length(), false);
+                        emitted.append(
+                                Detectors.formatTag(
+                                        pwdHit, pqVal, scanOptions.style(), styleCounts));
+                        drainMode =
+                                pq.quote() == '"'
+                                        ? DrainMode.ENV_VAL_DOUBLE
+                                        : DrainMode.ENV_VAL_SINGLE;
+                        drainTail = "";
+                        leftContext =
+                                CodePoints.tailCodePoints(
+                                        leftContext
+                                                + prefix
+                                                + CodePoints.headCodePoints(pqVal, 32),
+                                        effLeft);
+                        buf = "";
+                        return emitted.toString();
+                    }
+                } else if (pqCp <= pq.maxCpLen()) {
+                    safeCut = Math.min(safeCut, Math.max(0, pq.matchStart() - base));
+                }
             }
         }
 
@@ -583,7 +658,21 @@ public final class StreamRedactor {
                     || ch == '"'
                     || ch == '`'
                     || ch == ','
-                    || ch == ';') {
+                    || ch == ';'
+                    || ch == '&'
+                    || ch == '|'
+                    || ch == '<'
+                    || ch == '>') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int findQuotedEnvDrainStop(String s, char quote) {
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch == quote || ch == '\r' || ch == '\n') {
                 return i;
             }
         }

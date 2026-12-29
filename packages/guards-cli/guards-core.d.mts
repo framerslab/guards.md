@@ -119,6 +119,7 @@ export interface GuardsScanOptions {
   observeOnly?: boolean;
   stripAnsi?: boolean;
   customDetectors?: GuardsCustomDetectorSpec[];
+  transformEmittedChunk?: (chunk: string) => string;
 }
 
 export interface GuardsCustomDetectorSpec {
@@ -138,6 +139,8 @@ export interface GuardsCustomDetectorSpec {
   isSecret?: boolean;
   must_match?: string[];
   must_not_match?: string[];
+  mustMatch?: string[];
+  mustNotMatch?: string[];
   scan?: (text: string) => Array<{ category?: string; isSecret?: boolean; start: number; end: number }>;
 }
 
@@ -301,7 +304,7 @@ export declare function validateCustomDetectorsConfig(rawInput: unknown): { ok: 
 export declare function scanCustomDetectors(text: string, compiledDetectors: readonly GuardsCustomDetectorSpec[]): Array<GuardsScanHit & { value: string }>;
 export declare function compilePolicyFromPrompt(
   rawPrompt: string,
-  options?: { extraNote?: string },
+  options?: { template?: string; extraNote?: string },
 ): {
   ok: boolean;
   error?: string;

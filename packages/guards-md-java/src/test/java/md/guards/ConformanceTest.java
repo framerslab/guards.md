@@ -423,6 +423,9 @@ class ConformanceTest {
         patterns.add(Detectors.PEM_END_RE.pattern());
         patterns.add(Detectors.PENDING_JWT_RE.pattern());
         patterns.add(Detectors.PENDING_URI_RE.pattern());
+        patterns.add(Detectors.PENDING_PWD_P1_RE.pattern());
+        patterns.add(Detectors.PENDING_PWD_P2A_RE.pattern());
+        patterns.add(Detectors.PENDING_PWD_P2B_RE.pattern());
 
         for (String pat : patterns) {
             assertFalse(pat.contains("\\d"), "Forbidden \\d in regex: " + pat);
@@ -710,6 +713,30 @@ class ConformanceTest {
                         new String[] {
                             "https://api.internal/cb?u=1&pwd=UrlQueryPass88!#done",
                             "https://api.internal/cb?u=1&pwd=[PASSWORD_REDACTED]#done"
+                        },
+                        new String[] {
+                            "password=\"abcdefgh SECRET_TAIL\"",
+                            "password=\"[PASSWORD_REDACTED]\""
+                        },
+                        new String[] {
+                            "passphrase: \"correct horse battery staple\"",
+                            "passphrase: \"[PASSWORD_REDACTED]\""
+                        },
+                        new String[] {
+                            "cli --password \"correct12 horse battery staple\" --ok",
+                            "cli --password \"[PASSWORD_REDACTED]\" --ok"
+                        },
+                        new String[] {
+                            "DB_PASSWORD=prod.db.secret.2024",
+                            "DB_PASSWORD=[PASSWORD_REDACTED]"
+                        },
+                        new String[] {
+                            "DB_PASSWORD=new-Prod-Secret-2024",
+                            "DB_PASSWORD=[PASSWORD_REDACTED]"
+                        },
+                        new String[] {
+                            "password=\"null-safe-pass-2026\"",
+                            "password=\"[PASSWORD_REDACTED]\""
                         });
 
         for (String[] pair : positives) {
@@ -756,6 +783,40 @@ class ConformanceTest {
                         + smallPwdSr.push(" next=ok")
                         + smallPwdSr.flush();
         assertEquals("DB_PASSWORD=[PASSWORD_REDACTED] next=ok", oversizedOut);
+
+        StreamRedactor smallUrlSr = new StreamRedactor(32, 96, 64, 4096);
+        String oversizedUrlOut =
+                smallUrlSr.push("https://api.internal/login?password=" + "A".repeat(80))
+                        + smallUrlSr.push("B".repeat(20) + "&next=ok")
+                        + smallUrlSr.flush();
+        assertEquals(
+                "https://api.internal/login?password=[PASSWORD_REDACTED]&next=ok",
+                oversizedUrlOut);
+
+        StreamRedactor smallQuotedSr = new StreamRedactor(32, 96, 64, 4096);
+        String oversizedQuotedOut =
+                smallQuotedSr.push("json \"dbPassword\": \"" + "P ".repeat(45))
+                        + smallQuotedSr.push("\" ok")
+                        + smallQuotedSr.flush();
+        assertEquals("json \"dbPassword\": \"[PASSWORD_REDACTED]\" ok", oversizedQuotedOut);
+
+        GuardsPolicy legacyCatPol =
+                Guards.parsePolicy(
+                        "---\n"
+                                + "guards_spec: \"1.0\"\n"
+                                + "pii_redaction:\n"
+                                + "  categories: [\"ENV_SECRET_ASSIGNMENT\"]\n"
+                                + "---\n");
+        assertEquals(
+                "DB_PASSWORD=[PASSWORD_REDACTED]",
+                Guards.redact("DB_PASSWORD=prod.db.secret.2024", legacyCatPol));
+        assertEquals(
+                "DB_PASSWORD=[PASSWORD_REDACTED]",
+                String.join(
+                        "",
+                        Guards.redactStream(
+                                splitFixedCharUnits("DB_PASSWORD=prod.db.secret.2024", 3),
+                                legacyCatPol)));
     }
 
     @Test
@@ -845,6 +906,8 @@ class ConformanceTest {
         assertEquals(0, runCli("init", "--dir", dDry.toString(), "--dry-run").exitCode());
         assertFalse(Files.exists(dDry));
         assertEquals(1, runCli("init", "--link-agents-md", "--no-link-agents-md").exitCode());
+        assertEquals(1, runCli("init", "--dir", dDry.toString(), d1.toString()).exitCode());
+        assertEquals(1, runCli("init", "--dir", dDry.toString(), "--dir", d1.toString()).exitCode());
         assertEquals(1, runCli("init", "--unknown-flag").exitCode());
 
         // 7. Symlink inside targetDir writes through; symlink outside targetDir refuses (exit 1)

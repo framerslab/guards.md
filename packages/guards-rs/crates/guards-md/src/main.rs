@@ -230,7 +230,7 @@ fn insert_or_update_early_fence(existing_text: &str) -> Result<String, &'static 
 
 fn cmd_init(args: &[String]) -> u8 {
     let mut target_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let mut saw_positional = false;
+    let mut saw_dir = false;
     let mut force = false;
     let mut dry_run = false;
     let mut link_agents_md = false;
@@ -243,8 +243,25 @@ fn cmd_init(args: &[String]) -> u8 {
                 eprintln!("Missing value for --dir");
                 return 1;
             };
+            if saw_dir {
+                eprintln!("Duplicate target directory specified for init");
+                return 1;
+            }
             target_dir = PathBuf::from(val);
+            saw_dir = true;
             i += 2;
+        } else if let Some(val) = a.strip_prefix("--dir=") {
+            if val.is_empty() {
+                eprintln!("Missing value for --dir");
+                return 1;
+            }
+            if saw_dir {
+                eprintln!("Duplicate target directory specified for init");
+                return 1;
+            }
+            target_dir = PathBuf::from(val);
+            saw_dir = true;
+            i += 1;
         } else if a == "--force" {
             force = true;
             i += 1;
@@ -257,9 +274,13 @@ fn cmd_init(args: &[String]) -> u8 {
         } else if a == "--no-link-agents-md" {
             no_link_agents_md = true;
             i += 1;
-        } else if !a.starts_with('-') && !saw_positional {
+        } else if !a.starts_with('-') {
+            if saw_dir {
+                eprintln!("Duplicate target directory specified for init");
+                return 1;
+            }
             target_dir = PathBuf::from(a);
-            saw_positional = true;
+            saw_dir = true;
             i += 1;
         } else {
             eprintln!("Unknown option \"{a}\" for init");
@@ -268,9 +289,7 @@ fn cmd_init(args: &[String]) -> u8 {
     }
 
     if link_agents_md && no_link_agents_md {
-        eprintln!(
-            "Conflicting flags: --link-agents-md and --no-link-agents-md cannot be combined"
-        );
+        eprintln!("Conflicting flags: --link-agents-md and --no-link-agents-md cannot be combined");
         return 1;
     }
 
@@ -888,6 +907,10 @@ mod tests {
         assert!(!d4.exists());
         let conflict = to_args(&["--link-agents-md", "--no-link-agents-md"]);
         assert_eq!(cmd_init(&conflict), 1);
+        let dup1 = to_args(&["--dir", &d4_s, &d2_s]);
+        assert_eq!(cmd_init(&dup1), 1);
+        let dup2 = to_args(&["--dir", &d4_s, "--dir", &d2_s]);
+        assert_eq!(cmd_init(&dup2), 1);
         assert_eq!(cmd_init(&to_args(&["--unknown-flag"])), 1);
 
         #[cfg(unix)]

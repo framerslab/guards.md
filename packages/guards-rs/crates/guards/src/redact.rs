@@ -176,6 +176,11 @@ struct CompiledEngine {
     pwd_short_camel: Regex,
     pwd_rust_path: Regex,
     pwd_camel_val: Regex,
+    screaming_env_key: Regex,
+    screaming_code_ref: Regex,
+    pending_pwd_kv: Regex,
+    pending_pwd_cli: Regex,
+    pending_pwd_mysql: Regex,
     twilio_cue: Regex,
     routing_cue: Regex,
     ein_cue: Regex,
@@ -265,23 +270,29 @@ fn build_engine() -> CompiledEngine {
         "[\"']?[ \\t]{0,16}[:=][ \\t]{0,16}[\"']?([^\\t\\n\\x0b\\x0c\\r '\"`,;]{12,256})"
     );
 
-    let pwd_kv_pat = concat!(
+    let pwd_kv_prefix = concat!(
         "(?i)([A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(?:password|passwd|passphrase|pwd)|",
         "(?:password|passwd|passphrase|pwd))",
-        "[\"']?[ \\t]{0,16}(?::=|=|:)[ \\t]{0,16}[\"']?",
-        "([^ \\t\\r\\n\\x0b\\x0c'\"`,;]{8,256})[\"']?"
+        "[\"']?[ \\t]{0,16}(?::=|=|:)[ \\t]{0,16}"
     );
+    let pwd_kv_dq = format!("{pwd_kv_prefix}\"([^\"\\r\\n]{{8,256}})\"");
+    let pwd_kv_sq = format!("{pwd_kv_prefix}'([^'\\r\\n]{{8,256}})'");
+    let pwd_kv_uq = format!("{pwd_kv_prefix}([^ \\t\\r\\n\\x0b\\x0c'\"`,;]{{8,256}})");
+    let pwd_kv_pend = format!("{pwd_kv_prefix}(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$");
 
-    let pwd_cli_pat = concat!(
-        "(?i)--(?:password|passwd|passphrase|pwd)(?:=|[ \\t]{1,8})[\"']?",
-        "([^ \\t\\r\\n\\x0b\\x0c'\"`;|&<>]{8,256})[\"']?"
-    );
+    let pwd_cli_prefix = "(?i)--(?:password|passwd|passphrase|pwd)(?:=|[ \\t]{1,8})";
+    let pwd_cli_dq = format!("{pwd_cli_prefix}\"([^\"\\r\\n]{{8,256}})\"");
+    let pwd_cli_sq = format!("{pwd_cli_prefix}'([^'\\r\\n]{{8,256}})'");
+    let pwd_cli_uq = format!("{pwd_cli_prefix}([^ \\t\\r\\n\\x0b\\x0c'\"`;|&<>]{{8,256}})");
+    let pwd_cli_pend = format!("{pwd_cli_prefix}(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$");
 
-    let pwd_mysql_pat = concat!(
-        "-p[\"']?",
-        "([^ \\t\\r\\n\\x0b\\x0c'\"`;|&<>-][^ \\t\\r\\n\\x0b\\x0c'\"`;|&<>]{7,127})",
-        "[\"']?"
+    let pwd_mysql_dq = "-p\"([^\"\\r\\n]{8,128})\"";
+    let pwd_mysql_sq = "-p'([^'\\r\\n]{8,128})'";
+    let pwd_mysql_uq = concat!(
+        "-p([^ \\t\\r\\n\\x0b\\x0c'\"`;|&<>-]",
+        "[^ \\t\\r\\n\\x0b\\x0c'\"`;|&<>]{7,127})"
     );
+    let pwd_mysql_pend = "-p(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$";
 
     let pwd_url_pat = concat!(
         "(?i)[?&](?:password|passwd|passphrase|pwd)=",
@@ -505,7 +516,7 @@ fn build_engine() -> CompiledEngine {
             category: "PASSWORD",
             is_secret: true,
             stage: Stage::Pre,
-            re: must_re(pwd_kv_pat),
+            re: must_re(&pwd_kv_dq),
             left: EdgeRule::PasswordKeyLeft,
             right: EdgeRule::None,
             value_group: Some(2),
@@ -515,7 +526,27 @@ fn build_engine() -> CompiledEngine {
             category: "PASSWORD",
             is_secret: true,
             stage: Stage::Pre,
-            re: must_re(pwd_cli_pat),
+            re: must_re(&pwd_kv_sq),
+            left: EdgeRule::PasswordKeyLeft,
+            right: EdgeRule::None,
+            value_group: Some(2),
+            validator: ValidatorKind::PasswordKv,
+        },
+        DetectorRule {
+            category: "PASSWORD",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(&pwd_kv_uq),
+            left: EdgeRule::PasswordKeyLeft,
+            right: EdgeRule::None,
+            value_group: Some(2),
+            validator: ValidatorKind::PasswordKv,
+        },
+        DetectorRule {
+            category: "PASSWORD",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(&pwd_cli_dq),
             left: EdgeRule::CliLongFlagLeft,
             right: EdgeRule::None,
             value_group: Some(1),
@@ -525,7 +556,47 @@ fn build_engine() -> CompiledEngine {
             category: "PASSWORD",
             is_secret: true,
             stage: Stage::Pre,
-            re: must_re(pwd_mysql_pat),
+            re: must_re(&pwd_cli_sq),
+            left: EdgeRule::CliLongFlagLeft,
+            right: EdgeRule::None,
+            value_group: Some(1),
+            validator: ValidatorKind::PasswordCliLong,
+        },
+        DetectorRule {
+            category: "PASSWORD",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(&pwd_cli_uq),
+            left: EdgeRule::CliLongFlagLeft,
+            right: EdgeRule::None,
+            value_group: Some(1),
+            validator: ValidatorKind::PasswordCliLong,
+        },
+        DetectorRule {
+            category: "PASSWORD",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(pwd_mysql_dq),
+            left: EdgeRule::SpaceOrTabLeft,
+            right: EdgeRule::None,
+            value_group: Some(1),
+            validator: ValidatorKind::PasswordMysqlShort,
+        },
+        DetectorRule {
+            category: "PASSWORD",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(pwd_mysql_sq),
+            left: EdgeRule::SpaceOrTabLeft,
+            right: EdgeRule::None,
+            value_group: Some(1),
+            validator: ValidatorKind::PasswordMysqlShort,
+        },
+        DetectorRule {
+            category: "PASSWORD",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(pwd_mysql_uq),
             left: EdgeRule::SpaceOrTabLeft,
             right: EdgeRule::None,
             value_group: Some(1),
@@ -735,11 +806,17 @@ fn build_engine() -> CompiledEngine {
     );
 
     let code_expr_pat = concat!(
-        "(?i)^(?:process\\.env|import\\.meta\\.env|os\\.environ|os\\.getenv|std::env|",
+        "(?i)^(?:process\\.env|import\\.meta\\.env|os\\.environ|",
+        "os\\.getenv|system\\.getenv|std::env|",
         "\\$\\{?[A-Za-z_]|<[A-Za-z_]|https?://|",
-        "(?:await|return|typeof|new|null|undefined|true|false)(?:$|[^0-9A-Za-z_])|",
+        "(?:await|return|typeof|new)[ \\t\\r\\n(]|",
         "[A-Za-z_$][0-9A-Za-z_$]*(?:\\.[A-Za-z_$][0-9A-Za-z_$]*)+|",
         "[A-Za-z_$][0-9A-Za-z_$.:]*\\()"
+    );
+
+    let screaming_ref_pat = concat!(
+        "(?i)^(?:process\\.env\\.|import\\.meta\\.env\\.|os\\.environ|",
+        "os\\.getenv\\(|std::env::|system\\.getenv\\()"
     );
 
     let pwd_prefix_pat =
@@ -760,6 +837,11 @@ fn build_engine() -> CompiledEngine {
         pwd_short_camel: must_re(&format!("^{pwd_prefix_pat}Pwd$")),
         pwd_rust_path: must_re("^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+"),
         pwd_camel_val: must_re("^[a-z]+(?:[A-Z][a-z]+)+$"),
+        screaming_env_key: must_re("^[A-Z0-9_]*[A-Z][A-Z0-9_]*$"),
+        screaming_code_ref: must_re(screaming_ref_pat),
+        pending_pwd_kv: must_re(&pwd_kv_pend),
+        pending_pwd_cli: must_re(&pwd_cli_pend),
+        pending_pwd_mysql: must_re(pwd_mysql_pend),
         twilio_cue: must_re("(?i)(?:^|[^0-9A-Za-z_])twilio(?:$|[^0-9A-Za-z_])"),
         routing_cue: must_re(
             "(?i)(?:^|[^0-9A-Za-z_])(?:routing|aba|rtn|wire|ach|bank)(?:$|[^0-9A-Za-z_])",
@@ -1167,7 +1249,13 @@ fn is_windows_drive_path(val: &str) -> bool {
         && (bytes[2] == b'\\' || bytes[2] == b'/')
 }
 
-fn is_valid_password_value(val: &str, quoted: bool, is_pwd: bool, eng: &CompiledEngine) -> bool {
+fn is_valid_password_value(
+    val: &str,
+    quoted: bool,
+    is_pwd: bool,
+    screaming_env: bool,
+    eng: &CompiledEngine,
+) -> bool {
     let cp_len = char_count(val);
     if !(8..=256).contains(&cp_len) {
         return false;
@@ -1189,6 +1277,8 @@ fn is_valid_password_value(val: &str, quoted: bool, is_pwd: bool, eng: &Compiled
         || lower.starts_with("$(")
         || lower.starts_with("${{")
         || lower.starts_with("{{")
+        || lower.starts_with("http://")
+        || lower.starts_with("https://")
     {
         return false;
     }
@@ -1203,11 +1293,18 @@ fn is_valid_password_value(val: &str, quoted: bool, is_pwd: bool, eng: &Compiled
     if is_repeated_mask(val) {
         return false;
     }
-    if eng.code_expr_re.is_match(val) || eng.pwd_rust_path.is_match(val) {
-        return false;
-    }
-    if !quoted && (val.contains('(') || val.contains(')') || eng.pwd_camel_val.is_match(val)) {
-        return false;
+    if screaming_env {
+        if eng.screaming_code_ref.is_match(val) {
+            return false;
+        }
+    } else {
+        if eng.code_expr_re.is_match(val) || eng.pwd_rust_path.is_match(val) {
+            return false;
+        }
+        let has_paren = val.contains('(') || val.contains(')');
+        if !quoted && (has_paren || eng.pwd_camel_val.is_match(val)) {
+            return false;
+        }
     }
     if is_pwd
         && (val.starts_with('/')
@@ -1250,7 +1347,8 @@ fn validate_password_kv(ctx: &MatchCtx<'_>, eng: &CompiledEngine) -> bool {
         return false;
     }
     let quoted = matches!(prev_char(ctx.full_text, ctx.start), Some('"' | '\''));
-    is_valid_password_value(ctx.val, quoted, is_pwd, eng)
+    let is_env = eng.screaming_env_key.is_match(raw_key);
+    is_valid_password_value(ctx.val, quoted, is_pwd, is_env, eng)
 }
 
 fn is_valid_email(val: &str, full_text: &str, end: usize) -> bool {
@@ -1293,16 +1391,18 @@ fn validate_candidate(kind: ValidatorKind, ctx: &MatchCtx<'_>, eng: &CompiledEng
         ValidatorKind::PasswordKv => validate_password_kv(ctx, eng),
         ValidatorKind::PasswordCliLong => {
             let quoted = matches!(prev_char(full_text, start), Some('"' | '\''));
-            is_valid_password_value(val, quoted, false, eng)
+            is_valid_password_value(val, quoted, false, false, eng)
         }
         ValidatorKind::PasswordMysqlShort => {
+            let cp_len = char_count(val);
             let left = char_window_around(full_text, ctx.full_start, 64, 0);
             let quoted = matches!(prev_char(full_text, start), Some('"' | '\''));
-            eng.mysql_cue.is_match(left) && is_valid_password_value(val, quoted, false, eng)
+            let ok_val = is_valid_password_value(val, quoted, false, false, eng);
+            (8..=128).contains(&cp_len) && eng.mysql_cue.is_match(left) && ok_val
         }
         ValidatorKind::PasswordUrlQuery => {
             let cp_len = char_count(val);
-            (8..=128).contains(&cp_len) && is_valid_password_value(val, false, false, eng)
+            (8..=128).contains(&cp_len) && is_valid_password_value(val, false, false, false, eng)
         }
         ValidatorKind::TwilioContext => eng
             .twilio_cue
@@ -1499,7 +1599,10 @@ fn scan_internal(text: &str, options: &ScanOptions) -> (Vec<InternalHit>, Vec<(u
             continue;
         }
         if let Some(cat_set) = &options.categories {
-            if !cat_set.contains(rule.category) {
+            let has_cat = cat_set.contains(rule.category);
+            let env_compat =
+                rule.category == "PASSWORD" && cat_set.contains("ENV_SECRET_ASSIGNMENT");
+            if !has_cat && !env_compat {
                 continue;
             }
         }
@@ -1875,6 +1978,8 @@ enum DrainMode {
     Pem,
     Uri,
     EnvVal,
+    EnvValDouble,
+    EnvValSingle,
     Token,
     CustomIdent,
 }
@@ -1884,7 +1989,13 @@ impl DrainMode {
         match self {
             Self::Pem => false,
             Self::Uri => ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | '<' | '>'),
-            Self::EnvVal => ch.is_whitespace() || matches!(ch, '\'' | '"' | '`' | ',' | ';'),
+            Self::EnvVal => {
+                let q_or_sep = matches!(ch, '\'' | '"' | '`' | ',' | ';');
+                let shell_op = matches!(ch, '&' | '|' | '<' | '>');
+                ch.is_whitespace() || q_or_sep || shell_op
+            }
+            Self::EnvValDouble => matches!(ch, '"' | '\r' | '\n'),
+            Self::EnvValSingle => matches!(ch, '\'' | '\r' | '\n'),
             Self::Token => {
                 ch.is_whitespace()
                     || matches!(
@@ -1992,6 +2103,117 @@ fn find_pending_uri_start(win: &str) -> Option<usize> {
     None
 }
 
+struct PendingQuotedPwd {
+    match_start: usize,
+    val_start: usize,
+    quote: char,
+    max_len: usize,
+    is_pwd: bool,
+    is_env: bool,
+}
+
+fn find_pending_quoted_pwd(win: &str, eng: &CompiledEngine) -> Option<PendingQuotedPwd> {
+    let mut locs = eng.pending_pwd_kv.capture_locations();
+    let mut pos = 0;
+    while pos < win.len() {
+        let Some(m) = eng.pending_pwd_kv.captures_read_at(&mut locs, win, pos) else {
+            break;
+        };
+        let full_s = m.as_str();
+        if check_left_edge(EdgeRule::PasswordKeyLeft, win, m.start(), full_s) {
+            if let Some((ks, ke)) = locs.get(1) {
+                let raw_key = &win[ks..ke];
+                let (ok, is_pwd) = is_valid_password_key(raw_key, eng);
+                if ok {
+                    let (vs, quote) = if let Some((s2, _)) = locs.get(2) {
+                        (s2, '"')
+                    } else if let Some((s3, _)) = locs.get(3) {
+                        (s3, '\'')
+                    } else {
+                        break;
+                    };
+                    let between = &win[ke..vs];
+                    let bad_op = between.contains("==")
+                        || between.contains("!=")
+                        || between.contains("<=")
+                        || between.contains(">=")
+                        || between.contains("=>")
+                        || between.contains("::");
+                    if !bad_op {
+                        let is_env = eng.screaming_env_key.is_match(raw_key);
+                        return Some(PendingQuotedPwd {
+                            match_start: m.start(),
+                            val_start: vs,
+                            quote,
+                            max_len: 256,
+                            is_pwd,
+                            is_env,
+                        });
+                    }
+                }
+            }
+        }
+        pos = next_char_boundary(win, m.start());
+    }
+
+    let mut cli_locs = eng.pending_pwd_cli.capture_locations();
+    let mut cli_pos = 0;
+    while cli_pos < win.len() {
+        let Some(m) = eng.pending_pwd_cli.captures_read_at(&mut cli_locs, win, cli_pos) else {
+            break;
+        };
+        if check_left_edge(EdgeRule::CliLongFlagLeft, win, m.start(), m.as_str()) {
+            let (vs, quote) = if let Some((s1, _)) = cli_locs.get(1) {
+                (s1, '"')
+            } else if let Some((s2, _)) = cli_locs.get(2) {
+                (s2, '\'')
+            } else {
+                break;
+            };
+            return Some(PendingQuotedPwd {
+                match_start: m.start(),
+                val_start: vs,
+                quote,
+                max_len: 256,
+                is_pwd: false,
+                is_env: false,
+            });
+        }
+        cli_pos = next_char_boundary(win, m.start());
+    }
+
+    let mut my_locs = eng.pending_pwd_mysql.capture_locations();
+    let mut my_pos = 0;
+    while my_pos < win.len() {
+        let Some(m) = eng.pending_pwd_mysql.captures_read_at(&mut my_locs, win, my_pos) else {
+            break;
+        };
+        if check_left_edge(EdgeRule::SpaceOrTabLeft, win, m.start(), m.as_str()) {
+            let left = char_window_around(win, m.start(), 64, 0);
+            if eng.mysql_cue.is_match(left) {
+                let (vs, quote) = if let Some((s1, _)) = my_locs.get(1) {
+                    (s1, '"')
+                } else if let Some((s2, _)) = my_locs.get(2) {
+                    (s2, '\'')
+                } else {
+                    break;
+                };
+                return Some(PendingQuotedPwd {
+                    match_start: m.start(),
+                    val_start: vs,
+                    quote,
+                    max_len: 128,
+                    is_pwd: false,
+                    is_env: false,
+                });
+            }
+        }
+        my_pos = next_char_boundary(win, m.start());
+    }
+
+    None
+}
+
 pub struct StreamRedactor {
     eff_holdback: usize,
     eff_left: usize,
@@ -2001,6 +2223,7 @@ pub struct StreamRedactor {
     pem_active: bool,
     jwt_active: bool,
     uri_active: bool,
+    pwd_active: bool,
     left_context: String,
     buf: String,
     ansi_carry: String,
@@ -2037,6 +2260,7 @@ impl StreamRedactor {
                     .as_ref()
                     .map_or(true, |set| set.contains(name))
         };
+        let pwd_active = cat_check("PASSWORD") || cat_check("ENV_SECRET_ASSIGNMENT");
 
         Self {
             eff_holdback,
@@ -2046,6 +2270,7 @@ impl StreamRedactor {
             pem_active: cat_check("PEM_PRIVATE_KEY"),
             jwt_active: cat_check("JWT_BEARER"),
             uri_active: cat_check("DATABASE_URI"),
+            pwd_active,
             scan_options: options.scan_options,
             left_context: String::new(),
             buf: String::new(),
@@ -2233,12 +2458,52 @@ impl StreamRedactor {
                     self.drain_mode = Some(match h.category.as_str() {
                         "CUSTOM_DENYLIST" => DrainMode::CustomIdent,
                         "DATABASE_URI" => DrainMode::Uri,
-                        "ENV_SECRET_ASSIGNMENT" | "PASSWORD" => DrainMode::EnvVal,
+                        "ENV_SECRET_ASSIGNMENT" | "PASSWORD" => match prev_char(&win, h.start) {
+                            Some('"') => DrainMode::EnvValDouble,
+                            Some('\'') => DrainMode::EnvValSingle,
+                            _ => DrainMode::EnvVal,
+                        },
                         _ => DrainMode::Token,
                     });
                     return emitted;
                 }
                 safe_cut = safe_cut.min(h.start - base);
+            }
+        }
+
+        if self.pwd_active {
+            if let Some(pq) = find_pending_quoted_pwd(&win, eng) {
+                if pq.val_start >= base {
+                    let pq_val = &win[pq.val_start..];
+                    let pq_chars = char_count(pq_val);
+                    if self.eff_max_token <= pq.max_len && pq_chars >= self.eff_max_token {
+                        let sample_end = byte_index_of_char(pq_val, pq.max_len);
+                        let sample = &pq_val[..sample_end];
+                        let ok = is_valid_password_value(sample, true, pq.is_pwd, pq.is_env, eng);
+                        if ok {
+                            let mut emitted = self.emit_buf_prefix(pq.val_start - base, &buf_hits);
+                            let matched_slice = self.buf.clone();
+                            emitted.push_str(&format_tag(
+                                "PASSWORD",
+                                true,
+                                &matched_slice,
+                                &self.scan_options.style,
+                                &mut self.style_counts,
+                            ));
+                            let head_end = byte_index_of_char(&matched_slice, 32);
+                            self.update_left_context(&matched_slice[..head_end]);
+                            self.buf.clear();
+                            self.drain_mode = Some(match pq.quote {
+                                '"' => DrainMode::EnvValDouble,
+                                _ => DrainMode::EnvValSingle,
+                            });
+                            return emitted;
+                        }
+                    } else if pq_chars <= pq.max_len {
+                        let hold = pq.match_start.saturating_sub(base);
+                        safe_cut = safe_cut.min(hold);
+                    }
+                }
             }
         }
 

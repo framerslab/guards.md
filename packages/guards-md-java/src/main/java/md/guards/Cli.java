@@ -397,7 +397,7 @@ public final class Cli {
 
     private static int cmdInit(String[] args, PrintStream out, PrintStream err) {
         Path targetDir = Path.of("").toAbsolutePath().normalize();
-        boolean sawPositional = false;
+        boolean sawDir = false;
         boolean force = false;
         boolean dryRun = false;
         boolean linkAgentsMd = false;
@@ -410,8 +410,26 @@ public final class Cli {
                     err.println("Missing value for --dir");
                     return 1;
                 }
+                if (sawDir) {
+                    err.println("Duplicate target directory specified for init");
+                    return 1;
+                }
                 targetDir = Path.of(args[i + 1]).toAbsolutePath().normalize();
+                sawDir = true;
                 i += 2;
+            } else if (a.startsWith("--dir=")) {
+                String val = a.substring("--dir=".length());
+                if (val.isEmpty()) {
+                    err.println("Missing value for --dir");
+                    return 1;
+                }
+                if (sawDir) {
+                    err.println("Duplicate target directory specified for init");
+                    return 1;
+                }
+                targetDir = Path.of(val).toAbsolutePath().normalize();
+                sawDir = true;
+                i++;
             } else if ("--force".equals(a)) {
                 force = true;
                 i++;
@@ -424,9 +442,13 @@ public final class Cli {
             } else if ("--no-link-agents-md".equals(a)) {
                 noLinkAgentsMd = true;
                 i++;
-            } else if (!a.startsWith("-") && !sawPositional) {
+            } else if (!a.startsWith("-")) {
+                if (sawDir) {
+                    err.println("Duplicate target directory specified for init");
+                    return 1;
+                }
                 targetDir = Path.of(a).toAbsolutePath().normalize();
-                sawPositional = true;
+                sawDir = true;
                 i++;
             } else {
                 err.println("Unknown option \"" + a + "\" for init");

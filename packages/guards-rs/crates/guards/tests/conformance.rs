@@ -432,6 +432,30 @@ fn password_detector_positive_negative_and_streaming() {
             "https://api.internal/cb?u=1&pwd=UrlQueryPass88!#done",
             "https://api.internal/cb?u=1&pwd=[PASSWORD_REDACTED]#done",
         ),
+        (
+            "password=\"abcdefgh SECRET_TAIL\"",
+            "password=\"[PASSWORD_REDACTED]\"",
+        ),
+        (
+            "passphrase: \"correct horse battery staple\"",
+            "passphrase: \"[PASSWORD_REDACTED]\"",
+        ),
+        (
+            "cli --password \"correct12 horse battery staple\" --ok",
+            "cli --password \"[PASSWORD_REDACTED]\" --ok",
+        ),
+        (
+            "DB_PASSWORD=prod.db.secret.2024",
+            "DB_PASSWORD=[PASSWORD_REDACTED]",
+        ),
+        (
+            "DB_PASSWORD=new-Prod-Secret-2024",
+            "DB_PASSWORD=[PASSWORD_REDACTED]",
+        ),
+        (
+            "password=\"null-safe-pass-2026\"",
+            "password=\"[PASSWORD_REDACTED]\"",
+        ),
     ];
 
     for &(input, expected) in positives {
@@ -485,7 +509,36 @@ fn password_detector_positive_negative_and_streaming() {
         " next=ok".to_string(),
     ];
     assert_eq!(
-        stream_all(&oversized_pwd, small_pwd_opts),
+        stream_all(&oversized_pwd, small_pwd_opts.clone()),
         "DB_PASSWORD=[PASSWORD_REDACTED] next=ok"
     );
+
+    let oversized_url = vec![
+        format!("https://api.internal/login?password={}", "A".repeat(80)),
+        format!("{}&next=ok", "B".repeat(20)),
+    ];
+    let got_url = stream_all(&oversized_url, small_pwd_opts.clone());
+    let want_url = "https://api.internal/login?password=[PASSWORD_REDACTED]&next=ok";
+    assert_eq!(got_url, want_url);
+
+    let oversized_quoted = vec![
+        format!("json \"dbPassword\": \"{}", "P ".repeat(45)),
+        "\" ok".to_string(),
+    ];
+    let got_quoted = stream_all(&oversized_quoted, small_pwd_opts);
+    let want_quoted = "json \"dbPassword\": \"[PASSWORD_REDACTED]\" ok";
+    assert_eq!(got_quoted, want_quoted);
+
+    let legacy_doc = concat!(
+        "---\nguards_spec: \"1.0\"\npii_redaction:\n",
+        "  categories: [\"ENV_SECRET_ASSIGNMENT\"]\n---\n"
+    );
+    let legacy_pol = parse_policy(legacy_doc).expect("valid legacy policy");
+    let legacy_scan = ScanOptions::from_policy(&legacy_pol);
+    let got_legacy = redact_with_options("DB_PASSWORD=prod.db.secret.2024", &legacy_scan);
+    assert_eq!(got_legacy, "DB_PASSWORD=[PASSWORD_REDACTED]");
+    let legacy_chunks = split_n_chars("DB_PASSWORD=prod.db.secret.2024", 3);
+    let legacy_stream = StreamOptions::from_policy(&legacy_pol);
+    let got_legacy_stream = stream_all(&legacy_chunks, legacy_stream);
+    assert_eq!(got_legacy_stream, "DB_PASSWORD=[PASSWORD_REDACTED]");
 }

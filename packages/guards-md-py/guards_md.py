@@ -16,8 +16,9 @@ import posixpath
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
-from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
+from typing import AbstractSet, Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 SECRET_PII_CATEGORIES: Tuple[str, ...] = (
     "PEM_PRIVATE_KEY",
@@ -566,7 +567,10 @@ def _union_preserve(a: Sequence[str], b: Sequence[str]) -> List[str]:
 
 def _expand_categories(pii_policy: Dict[str, Any]) -> List[str]:
     if "categories" in pii_policy and pii_policy["categories"] is not None:
-        return _union_preserve(pii_policy["categories"], [])
+        cats = _union_preserve(pii_policy["categories"], [])
+        if "ENV_SECRET_ASSIGNMENT" in cats and "PASSWORD" not in cats:
+            cats.append("PASSWORD")
+        return cats
     out: List[str] = []
     for preset in pii_policy.get("presets", []):
         if preset == "secrets":
@@ -732,7 +736,12 @@ _SYNTH_RE = re.compile(
     re.I,
 )
 _CODE_EXPR_VALUE_RE = re.compile(
-    r"^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|std::env|\$\{?[A-Za-z_]|<[A-Za-z_]|https?://|(?:await|return|typeof|new|null|undefined|true|false)\b|[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+|[A-Za-z_$][A-Za-z0-9_$.:]*\()",
+    r"^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|system\.getenv|std::env|\$\{?[A-Za-z_]|<[A-Za-z_]|https?://|(?:await|return|typeof|new)[ \t\r\n(]|[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+|[A-Za-z_$][A-Za-z0-9_$.:]*\()",
+    re.I,
+)
+_SCREAMING_ENV_KEY_RE = re.compile(r"^[A-Z0-9_]*[A-Z][A-Z0-9_]*$")
+_SCREAMING_ENV_CODE_REF_RE = re.compile(
+    r"^(?:process\.env\.|import\.meta\.env\.|os\.environ|os\.getenv\(|std::env::|system\.getenv\()",
     re.I,
 )
 _RUST_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+")
@@ -977,7 +986,12 @@ def _is_valid_password_key(raw_key: str) -> Tuple[bool, bool]:
     return (False, False)
 
 
-def _is_valid_password_value(val: str, is_quoted: bool, is_pwd: bool) -> bool:
+def _is_valid_password_value(
+    val: str,
+    is_quoted: bool,
+    is_pwd: bool,
+    is_screaming_env_key: bool = False,
+) -> bool:
     if len(val) < 8 or len(val) > 256:
         return False
     if val[0] in ("=", ">", ":"):
@@ -987,7 +1001,7 @@ def _is_valid_password_value(val: str, is_quoted: bool, is_pwd: bool) -> bool:
     lower = val.lower()
     if lower in _PASSWORD_STOPWORDS:
         return False
-    if lower.startswith(("op://", "vault:", "arn:aws:", "/run/secrets/", "$(", "${{", "{{")):
+    if lower.startswith(("op://", "vault:", "arn:aws:", "/run/secrets/", "$(", "${{", "{{", "http://", "https://")):
         return False
     if (
         (val.startswith("<") and val.endswith(">"))
@@ -999,13 +1013,17 @@ def _is_valid_password_value(val: str, is_quoted: bool, is_pwd: bool) -> bool:
         return False
     if _PASSWORD_MASK_RE.fullmatch(val) is not None:
         return False
-    if _CODE_EXPR_VALUE_RE.match(val) is not None or _RUST_PATH_RE.match(val) is not None:
-        return False
-    if not is_quoted:
-        if "(" in val or ")" in val:
+    if is_screaming_env_key:
+        if _SCREAMING_ENV_CODE_REF_RE.match(val) is not None:
             return False
-        if _CAMEL_IDENT_RE.fullmatch(val) is not None:
+    else:
+        if _CODE_EXPR_VALUE_RE.match(val) is not None or _RUST_PATH_RE.match(val) is not None:
             return False
+        if not is_quoted:
+            if "(" in val or ")" in val:
+                return False
+            if _CAMEL_IDENT_RE.fullmatch(val) is not None:
+                return False
     if is_pwd:
         if val.startswith(("/", "./", "../", "~/")) or _WIN_DRIVE_PATH_RE.match(val) is not None:
             return False
@@ -1029,7 +1047,8 @@ def _validate_password_p1(val: str, full_text: str, value_start: int, match: re.
     if any(op in between for op in ("==", "!=", "<=", ">=", "=>", "::")):
         return False
     is_quoted = value_start > 0 and full_text[value_start - 1] in ('"', "'")
-    return _is_valid_password_value(val, is_quoted, is_pwd)
+    is_screaming = _SCREAMING_ENV_KEY_RE.fullmatch(raw_key) is not None
+    return _is_valid_password_value(val, is_quoted, is_pwd, is_screaming)
 
 
 def _validate_password_p2a(val: str, full_text: str, value_start: int, _match: re.Match[str]) -> bool:
@@ -1038,6 +1057,8 @@ def _validate_password_p2a(val: str, full_text: str, value_start: int, _match: r
 
 
 def _validate_password_p2b(val: str, full_text: str, value_start: int, match: re.Match[str]) -> bool:
+    if len(val) < 8 or len(val) > 128:
+        return False
     flag_start = match.start()
     left_ctx = full_text[max(0, flag_start - 64) : flag_start]
     if _MYSQL_CLI_CONTEXT_RE.search(left_ctx) is None:
@@ -1162,7 +1183,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         True,
         "pre",
         re.compile(
-            r"(?<![A-Za-z0-9_.?&-])[\"']?((?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31})?(?:password|passwd|passphrase|pwd))[\"']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}[\"']?([^ \t\r\n\x0b\x0c'\"`,;]{8,256})[\"']?",
+            r'(?<![A-Za-z0-9_.?&-])["\']?((?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31})?(?:password|passwd|passphrase|pwd))["\']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}"([^"\r\n]{8,256})"',
             re.I,
         ),
         2,
@@ -1173,7 +1194,29 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         True,
         "pre",
         re.compile(
-            r"(?:^|(?<=[ \t\r\n'\"(]))--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})[\"']?([^ \t\r\n\x0b\x0c'\"`;|&<>]{8,256})[\"']?",
+            r"(?<![A-Za-z0-9_.?&-])[\"']?((?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31})?(?:password|passwd|passphrase|pwd))[\"']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}'([^'\r\n]{8,256})'",
+            re.I,
+        ),
+        2,
+        _validate_password_p1,
+    ),
+    (
+        "PASSWORD",
+        True,
+        "pre",
+        re.compile(
+            r"(?<![A-Za-z0-9_.?&-])[\"']?((?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31})?(?:password|passwd|passphrase|pwd))[\"']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}([^ \t\r\n\x0b\x0c'\"`,;]{8,256})",
+            re.I,
+        ),
+        2,
+        _validate_password_p1,
+    ),
+    (
+        "PASSWORD",
+        True,
+        "pre",
+        re.compile(
+            r'(?:^|(?<=[ \t\r\n\'"(]))--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})"([^"\r\n]{8,256})"',
             re.I,
         ),
         1,
@@ -1184,7 +1227,45 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         True,
         "pre",
         re.compile(
-            r"(?<=[ \t])-p[\"']?([^ \t\r\n\x0b\x0c'\"`;|&<>-][^ \t\r\n\x0b\x0c'\"`;|&<>]{7,127})[\"']?"
+            r"(?:^|(?<=[ \t\r\n'\"(]))--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})'([^'\r\n]{8,256})'",
+            re.I,
+        ),
+        1,
+        _validate_password_p2a,
+    ),
+    (
+        "PASSWORD",
+        True,
+        "pre",
+        re.compile(
+            r"(?:^|(?<=[ \t\r\n'\"(]))--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})([^ \t\r\n\x0b\x0c'\"`;|&<>]{8,256})",
+            re.I,
+        ),
+        1,
+        _validate_password_p2a,
+    ),
+    (
+        "PASSWORD",
+        True,
+        "pre",
+        re.compile(r'(?<=[ \t])-p"([^"\r\n]{8,128})"'),
+        1,
+        _validate_password_p2b,
+    ),
+    (
+        "PASSWORD",
+        True,
+        "pre",
+        re.compile(r"(?<=[ \t])-p'([^'\r\n]{8,128})'"),
+        1,
+        _validate_password_p2b,
+    ),
+    (
+        "PASSWORD",
+        True,
+        "pre",
+        re.compile(
+            r"(?<=[ \t])-p([^ \t\r\n\x0b\x0c'\"`;|&<>-][^ \t\r\n\x0b\x0c'\"`;|&<>]{7,127})"
         ),
         1,
         _validate_password_p2b,
@@ -1341,7 +1422,84 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
 )
 
 
-def _scan_deterministic(text: str) -> Tuple[List[Tuple[str, bool, int, int]], List[Tuple[int, int]]]:
+_PENDING_PWD_P1_RE = re.compile(
+    r'(?<![A-Za-z0-9_.?&-])["\']?((?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31})?(?:password|passwd|passphrase|pwd))["\']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}(?:"([^"\r\n]*)|\'([^\'\r\n]*))$',
+    re.I,
+)
+_PENDING_PWD_P2A_RE = re.compile(
+    r'(?:^|(?<=[ \t\r\n\'"(]))--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})(?:"([^"\r\n]*)|\'([^\'\r\n]*))$',
+    re.I,
+)
+_PENDING_PWD_P2B_RE = re.compile(
+    r'(?<=[ \t])-p(?:"([^"\r\n]*)|\'([^\'\r\n]*))$',
+)
+
+
+def _find_pending_quoted_password(
+    win: str,
+) -> Optional[Tuple[int, int, str, int, bool, bool]]:
+    pos = 0
+    while pos < len(win):
+        m1 = _PENDING_PWD_P1_RE.search(win, pos)
+        if m1 is None:
+            break
+        raw_key = m1.group(1)
+        key_start = m1.start(1)
+        left_ok = True
+        if key_start > 0:
+            prev = win[key_start - 1]
+            if prev in ('"', "'"):
+                if key_start >= 2 and _is_ascii_word(win[key_start - 2]):
+                    left_ok = False
+            elif _is_ascii_word(prev) or prev in ("-", ".", "?", "&"):
+                left_ok = False
+        if left_ok:
+            ok, is_pwd = _is_valid_password_key(raw_key)
+            if ok:
+                val_start = m1.start(2) if m1.group(2) is not None else m1.start(3)
+                quote_ch = '"' if m1.group(2) is not None else "'"
+                between = win[m1.end(1) : val_start]
+                if not any(op in between for op in ("==", "!=", "<=", ">=", "=>", "::")):
+                    is_screaming = _SCREAMING_ENV_KEY_RE.fullmatch(raw_key) is not None
+                    return (m1.start(), val_start, quote_ch, 256, is_pwd, is_screaming)
+        pos = m1.start() + 1
+
+    m2a = _PENDING_PWD_P2A_RE.search(win)
+    if m2a is not None:
+        val_start = m2a.start(1) if m2a.group(1) is not None else m2a.start(2)
+        quote_ch = '"' if m2a.group(1) is not None else "'"
+        return (m2a.start(), val_start, quote_ch, 256, False, False)
+
+    m2b = _PENDING_PWD_P2B_RE.search(win)
+    if m2b is not None:
+        flag_start = m2b.start()
+        left_ctx = win[max(0, flag_start - 64) : flag_start]
+        if _MYSQL_CLI_CONTEXT_RE.search(left_ctx) is not None:
+            val_start = m2b.start(1) if m2b.group(1) is not None else m2b.start(2)
+            quote_ch = '"' if m2b.group(1) is not None else "'"
+            return (flag_start, val_start, quote_ch, 128, False, False)
+
+    return None
+
+
+def _normalize_active_categories(
+    policy: Optional[Dict[str, Any]] = None,
+    categories: Optional[Sequence[str]] = None,
+) -> Optional[AbstractSet[str]]:
+    if categories is not None:
+        cats = set(categories)
+        if "ENV_SECRET_ASSIGNMENT" in cats:
+            cats.add("PASSWORD")
+        return frozenset(cats)
+    if policy is not None and "piiRedaction" in policy:
+        return frozenset(_expand_categories(policy["piiRedaction"]))
+    return None
+
+
+def _scan_deterministic(
+    text: str,
+    active_categories: Optional[AbstractSet[str]] = None,
+) -> Tuple[List[Tuple[str, bool, int, int]], List[Tuple[int, int]]]:
     immune: List[Tuple[int, int]] = []
     for regex in _IMMUNE_RES:
         for m in regex.finditer(text):
@@ -1353,6 +1511,9 @@ def _scan_deterministic(text: str) -> Tuple[List[Tuple[str, bool, int, int]], Li
 
     candidates: List[Tuple[str, bool, int, int]] = []
     for cat, is_secret, stage, regex, val_group, validator in _RULES:
+        if active_categories is not None and cat not in active_categories:
+            if not (cat == "PASSWORD" and "ENV_SECRET_ASSIGNMENT" in active_categories):
+                continue
         for m in regex.finditer(text):
             if cat == "IBAN":
                 iban_end = _extract_valid_iban_end(text, m.start())
@@ -1388,9 +1549,16 @@ def _placeholder(cat: str, is_secret: bool) -> str:
     return f"[{cat}_REDACTED]" if is_secret else f"[{cat}]"
 
 
-def redact_one_pass(text: str) -> str:
+def redact_one_pass(
+    text: str,
+    policy: Optional[Dict[str, Any]] = None,
+    categories: Optional[Sequence[str]] = None,
+) -> str:
     """Synchronously redact Tier-0 secrets and structured PII in a complete string."""
-    matches, _ = _scan_deterministic(text)
+    if policy is not None and not policy.get("piiRedaction", {}).get("enabled", True):
+        return text
+    active_cats = _normalize_active_categories(policy=policy, categories=categories)
+    matches, _ = _scan_deterministic(text, active_categories=active_cats)
     if not matches:
         return text
     out: List[str] = []
@@ -1409,6 +1577,8 @@ def guard_stream(
     left_context_chars: int = 96,
     max_token_chars: int = 2048,
     max_block_chars: int = 4096,
+    policy: Optional[Dict[str, Any]] = None,
+    categories: Optional[Sequence[str]] = None,
 ) -> Iterator[str]:
     """Bounded sliding-window streaming redactor preserving Partition-Equivalence across split chunks.
 
@@ -1416,6 +1586,22 @@ def guard_stream(
     unbounded JWT/URI token exceeds ``max_token_chars`` so memory stays strictly bounded and no
     partial secret bytes leak.
     """
+    if policy is not None and not policy.get("piiRedaction", {}).get("enabled", True):
+        for chunk in chunks:
+            if chunk:
+                yield chunk
+        return
+
+    active_cats = _normalize_active_categories(policy=policy, categories=categories)
+    pem_active = active_cats is None or "PEM_PRIVATE_KEY" in active_cats
+    jwt_active = active_cats is None or "JWT_BEARER" in active_cats
+    uri_active = active_cats is None or "DATABASE_URI" in active_cats
+    pwd_active = (
+        active_cats is None
+        or "PASSWORD" in active_cats
+        or "ENV_SECRET_ASSIGNMENT" in active_cats
+    )
+
     eff_holdback = max(32, holdback_chars)
     eff_left = max(64, left_context_chars)
     eff_max_token = max(eff_holdback, max_token_chars)
@@ -1424,6 +1610,25 @@ def guard_stream(
     buf = ""
     drain_mode: Optional[str] = None
     drain_tail = ""
+
+    def render_buf_prefix(cut_len: int, buf_hits: Sequence[Tuple[str, bool, int, int]], base_idx: int) -> str:
+        if cut_len <= 0:
+            return ""
+        raw_p = buf[:cut_len]
+        cut_win = base_idx + cut_len
+        done_p = [m for m in buf_hits if m[3] <= cut_win]
+        out_p: List[str] = []
+        cur_p = 0
+        for cat_p, sec_p, st_p, en_p in done_p:
+            rs_p = st_p - base_idx
+            re_p = en_p - base_idx
+            if rs_p < cur_p or re_p > len(raw_p):
+                continue
+            out_p.append(raw_p[cur_p:rs_p])
+            out_p.append(_placeholder(cat_p, sec_p))
+            cur_p = re_p
+        out_p.append(raw_p[cur_p:])
+        return "".join(out_p)
 
     for chunk in chunks:
         if not chunk:
@@ -1450,7 +1655,23 @@ def guard_stream(
             else:
                 continue
         elif drain_mode == "env_val":
-            stop_m = re.search(r"[\s'\"`,;]", chunk)
+            stop_m = re.search(r"[\s'\"`,;&|<>]", chunk)
+            if stop_m:
+                chunk = chunk[stop_m.start() :]
+                drain_mode = None
+                drain_tail = ""
+            else:
+                continue
+        elif drain_mode == "env_val_double":
+            stop_m = re.search(r'["\r\n]', chunk)
+            if stop_m:
+                chunk = chunk[stop_m.start() :]
+                drain_mode = None
+                drain_tail = ""
+            else:
+                continue
+        elif drain_mode == "env_val_single":
+            stop_m = re.search(r"['\r\n]", chunk)
             if stop_m:
                 chunk = chunk[stop_m.start() :]
                 drain_mode = None
@@ -1469,7 +1690,7 @@ def guard_stream(
         buf += chunk
         win = left_context + buf
         base = len(left_context)
-        matches, immune = _scan_deterministic(win)
+        matches, immune = _scan_deterministic(win, active_categories=active_cats)
         buf_matches = [m for m in matches if m[2] >= base]
 
         # Hold back trailing bytes so split secrets, PII, and cue-gated matches complete before flush
@@ -1477,19 +1698,22 @@ def guard_stream(
 
         # Hold open PEM blocks until the closing marker arrives, or fail closed into PEM drain at max_block_chars
         open_pem_start = -1
-        for pm in _PEM_BEGIN_RE.finditer(win):
-            if pm.start() >= base and not _PEM_END_RE.search(win[pm.end() :]):
-                open_pem_start = pm.start()
-                safe_cut = min(safe_cut, pm.start() - base)
+        if pem_active:
+            for pm in _PEM_BEGIN_RE.finditer(win):
+                if pm.start() >= base and not _PEM_END_RE.search(win[pm.end() :]):
+                    open_pem_start = pm.start()
+                    safe_cut = min(safe_cut, pm.start() - base)
 
         if open_pem_start >= base and (len(win) - open_pem_start) > eff_max_block:
-            prefix = buf[: open_pem_start - base]
-            if prefix:
-                yield redact_one_pass(prefix)
+            prefix_len = open_pem_start - base
+            if prefix_len > 0:
+                piece = render_buf_prefix(prefix_len, buf_matches, base)
+                if piece:
+                    yield piece
             yield "[PEM_PRIVATE_KEY_REDACTED]"
             drain_mode = "pem"
             drain_tail = win[-64:]
-            left_context = (left_context + prefix)[-eff_left:]
+            left_context = (left_context + buf[:prefix_len])[-eff_left:]
             buf = ""
             continue
 
@@ -1503,49 +1727,84 @@ def guard_stream(
 
         if oversized_hit is not None:
             o_cat, o_secret, o_start, _o_end = oversized_hit
-            prefix = buf[: o_start - base]
-            if prefix:
-                yield redact_one_pass(prefix)
+            prefix_len = o_start - base
+            if prefix_len > 0:
+                piece = render_buf_prefix(prefix_len, buf_matches, base)
+                if piece:
+                    yield piece
             yield _placeholder(o_cat, o_secret)
             if o_cat == "DATABASE_URI":
                 drain_mode = "uri"
             elif o_cat in ("ENV_SECRET_ASSIGNMENT", "PASSWORD"):
-                drain_mode = "env_val"
+                if o_start > 0 and win[o_start - 1] == '"':
+                    drain_mode = "env_val_double"
+                elif o_start > 0 and win[o_start - 1] == "'":
+                    drain_mode = "env_val_single"
+                else:
+                    drain_mode = "env_val"
             else:
                 drain_mode = "token"
-            left_context = (left_context + prefix + buf[o_start - base : o_start - base + 32])[-eff_left:]
+            left_context = (left_context + buf[:prefix_len] + buf[prefix_len : prefix_len + 32])[-eff_left:]
             buf = ""
             continue
 
-        jwt_p = _PENDING_JWT_RE.search(win)
-        if jwt_p and jwt_p.group(1):
-            start = len(win) - len(jwt_p.group(1))
-            if start >= base:
-                if len(jwt_p.group(1)) > eff_max_token:
-                    prefix = buf[: start - base]
-                    if prefix:
-                        yield redact_one_pass(prefix)
-                    yield "[JWT_BEARER_REDACTED]"
-                    drain_mode = "token"
-                    left_context = (left_context + prefix)[-eff_left:]
-                    buf = ""
-                    continue
-                safe_cut = min(safe_cut, start - base)
+        if pwd_active:
+            pq = _find_pending_quoted_password(win)
+            if pq is not None:
+                pq_match_start, pq_val_start, pq_quote, pq_max_len, pq_is_pwd, pq_is_screaming = pq
+                if pq_val_start >= base:
+                    pq_val = win[pq_val_start:]
+                    pq_len = len(pq_val)
+                    if eff_max_token <= pq_max_len and pq_len >= eff_max_token:
+                        if _is_valid_password_value(pq_val[:pq_max_len], True, pq_is_pwd, pq_is_screaming):
+                            prefix_len = pq_val_start - base
+                            if prefix_len > 0:
+                                piece = render_buf_prefix(prefix_len, buf_matches, base)
+                                if piece:
+                                    yield piece
+                            yield _placeholder("PASSWORD", True)
+                            drain_mode = "env_val_double" if pq_quote == '"' else "env_val_single"
+                            left_context = (left_context + buf[:prefix_len] + pq_val[:32])[-eff_left:]
+                            buf = ""
+                            continue
+                    elif pq_len <= pq_max_len:
+                        safe_cut = min(safe_cut, max(0, pq_match_start - base))
 
-        uri_p = _PENDING_URI_RE.search(win)
-        if uri_p and uri_p.group(1):
-            start = len(win) - len(uri_p.group(1))
-            if start >= base:
-                if len(uri_p.group(1)) > eff_max_token:
-                    prefix = buf[: start - base]
-                    if prefix:
-                        yield redact_one_pass(prefix)
-                    yield "[DATABASE_URI_REDACTED]"
-                    drain_mode = "uri"
-                    left_context = (left_context + prefix)[-eff_left:]
-                    buf = ""
-                    continue
-                safe_cut = min(safe_cut, start - base)
+        if jwt_active:
+            jwt_p = _PENDING_JWT_RE.search(win)
+            if jwt_p and jwt_p.group(1):
+                start = len(win) - len(jwt_p.group(1))
+                if start >= base:
+                    if len(jwt_p.group(1)) > eff_max_token:
+                        prefix_len = start - base
+                        if prefix_len > 0:
+                            piece = render_buf_prefix(prefix_len, buf_matches, base)
+                            if piece:
+                                yield piece
+                        yield "[JWT_BEARER_REDACTED]"
+                        drain_mode = "token"
+                        left_context = (left_context + buf[:prefix_len])[-eff_left:]
+                        buf = ""
+                        continue
+                    safe_cut = min(safe_cut, start - base)
+
+        if uri_active:
+            uri_p = _PENDING_URI_RE.search(win)
+            if uri_p and uri_p.group(1):
+                start = len(win) - len(uri_p.group(1))
+                if start >= base:
+                    if len(uri_p.group(1)) > eff_max_token:
+                        prefix_len = start - base
+                        if prefix_len > 0:
+                            piece = render_buf_prefix(prefix_len, buf_matches, base)
+                            if piece:
+                                yield piece
+                        yield "[DATABASE_URI_REDACTED]"
+                        drain_mode = "uri"
+                        left_context = (left_context + buf[:prefix_len])[-eff_left:]
+                        buf = ""
+                        continue
+                    safe_cut = min(safe_cut, start - base)
 
         if safe_cut > 0:
             cut_w = base + safe_cut
@@ -1560,30 +1819,16 @@ def guard_stream(
                     break
 
         if safe_cut > 0:
-            raw = buf[:safe_cut]
-            cut_w = base + safe_cut
-            done = [m for m in buf_matches if m[3] <= cut_w]
-            out: List[str] = []
-            cur = 0
-            for cat, is_secret, start, end in done:
-                rs = start - base
-                re_ = end - base
-                if rs < cur or re_ > len(raw):
-                    continue
-                out.append(raw[cur:rs])
-                out.append(_placeholder(cat, is_secret))
-                cur = re_
-            out.append(raw[cur:])
-            piece = "".join(out)
+            piece = render_buf_prefix(safe_cut, buf_matches, base)
             if piece:
                 yield piece
-            left_context = (left_context + raw)[-eff_left:]
+            left_context = (left_context + buf[:safe_cut])[-eff_left:]
             buf = buf[safe_cut:]
 
     if buf and drain_mode is None:
         win = left_context + buf
         base = len(left_context)
-        matches, _ = _scan_deterministic(win)
+        matches, _ = _scan_deterministic(win, active_categories=active_cats)
         done = [m for m in matches if m[2] >= base]
         out = []
         cur = 0
@@ -1770,7 +2015,10 @@ def _validate_policy_tree(target_dir: Path) -> Dict[str, Any]:
 
 
 def _scan_text_with_policy(text: str, policy: Dict[str, Any], include_pii: bool = False) -> List[str]:
-    matches, _ = _scan_deterministic(text)
+    if not policy.get("piiRedaction", {}).get("enabled", True):
+        return []
+    active_cats = _normalize_active_categories(policy=policy)
+    matches, _ = _scan_deterministic(text, active_categories=active_cats)
     cats: List[str] = []
     for cat, is_secret, _s, _e in matches:
         if not include_pii and not is_secret:
@@ -1876,7 +2124,7 @@ def insert_or_update_early_fence(existing_text: str) -> str:
         while before_rem and before_rem[-1].strip() == "":
             before_rem.pop()
         while after_rem and after_rem[0].strip() == "":
-            after_rem.pop()
+            after_rem.pop(0)
         if before_rem and after_rem:
             lines = before_rem + [""] + after_rem
         else:
@@ -1918,6 +2166,8 @@ def insert_or_update_early_fence(existing_text: str) -> str:
     while before and before[-1].strip() == "":
         before.pop()
     while after and after[0].strip() == "":
+        after.pop(0)
+    while after and after[-1].strip() == "":
         after.pop()
 
     assembled: List[str] = []
@@ -1933,13 +2183,30 @@ def insert_or_update_early_fence(existing_text: str) -> str:
     return ("\ufeff" + out) if has_bom else out
 
 
+def _write_text_atomic(dest_path: Path, content: str, existing_mode: Optional[int] = None) -> None:
+    dest_parent = dest_path.parent
+    dest_parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".agents-md-", suffix=".tmp", dir=str(dest_parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(content)
+        os.chmod(tmp_name, existing_mode if existing_mode is not None else 0o644)
+        os.replace(tmp_name, str(dest_path))
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
 def _cmd_py_init(args: Sequence[str]) -> int:
     target_dir = Path.cwd()
     link_agents_md = False
     no_link_agents_md = False
     force = False
     dry_run = False
-    positional_seen = False
+    dir_specified = False
     i = 0
     while i < len(args):
         a = args[i]
@@ -1947,8 +2214,23 @@ def _cmd_py_init(args: Sequence[str]) -> int:
             if i + 1 >= len(args):
                 sys.stderr.write("Missing value for --dir\n")
                 return 1
+            if dir_specified:
+                sys.stderr.write("Duplicate target directory specified for init\n")
+                return 1
             target_dir = Path(args[i + 1]).resolve()
+            dir_specified = True
             i += 2
+        elif a.startswith("--dir="):
+            val = a[len("--dir=") :]
+            if not val:
+                sys.stderr.write("Missing value for --dir\n")
+                return 1
+            if dir_specified:
+                sys.stderr.write("Duplicate target directory specified for init\n")
+                return 1
+            target_dir = Path(val).resolve()
+            dir_specified = True
+            i += 1
         elif a == "--link-agents-md":
             link_agents_md = True
             i += 1
@@ -1961,9 +2243,12 @@ def _cmd_py_init(args: Sequence[str]) -> int:
         elif a == "--dry-run":
             dry_run = True
             i += 1
-        elif not a.startswith("-") and not positional_seen:
+        elif not a.startswith("-"):
+            if dir_specified:
+                sys.stderr.write("Duplicate target directory specified for init\n")
+                return 1
             target_dir = Path(a).resolve()
-            positional_seen = True
+            dir_specified = True
             i += 1
         else:
             sys.stderr.write(f'Unknown option "{a}" for init\n')
@@ -1974,6 +2259,8 @@ def _cmd_py_init(args: Sequence[str]) -> int:
         return 1
 
     agents_path = target_dir / "AGENTS.md"
+    agents_dest_path = agents_path
+    agents_existing_mode: Optional[int] = None
     agents_action: Optional[Tuple[str, str]] = None
     if not no_link_agents_md:
         agents_is_link = os.path.islink(str(agents_path))
@@ -1990,13 +2277,18 @@ def _cmd_py_init(args: Sequence[str]) -> int:
                     rel = os.path.relpath(str(resolved_agents), str(resolved_root))
                 except ValueError:
                     rel = resolved_agents.as_posix()
-                if rel == ".." or rel.startswith(".." + os.sep) or os.path.isabs(rel):
+                if rel == "." or rel == ".." or rel.startswith(".." + os.sep) or os.path.isabs(rel):
                     sys.stderr.write("Refusing to edit AGENTS.md: symlink target escapes target directory\n")
                     return 1
-            if agents_path.is_dir():
+                agents_dest_path = resolved_agents
+            if agents_dest_path.is_dir():
                 sys.stderr.write("Refusing to edit AGENTS.md: path is a directory\n")
                 return 1
-            with open(agents_path, "r", encoding="utf-8", newline="") as fh:
+            try:
+                agents_existing_mode = os.stat(str(agents_dest_path)).st_mode & 0o777
+            except OSError:
+                agents_existing_mode = None
+            with open(agents_dest_path, "r", encoding="utf-8", newline="") as fh:
                 existing_agents = fh.read()
             try:
                 next_agents = insert_or_update_early_fence(existing_agents)
@@ -2026,8 +2318,7 @@ def _cmd_py_init(args: Sequence[str]) -> int:
             verb = "Would write" if kind == "create" else "Would update"
             print(f"[dry-run] {verb} {agents_path}")
         else:
-            with open(agents_path, "w", encoding="utf-8", newline="") as fh:
-                fh.write(next_content)
+            _write_text_atomic(agents_dest_path, next_content, agents_existing_mode)
             verb = "Wrote" if kind == "create" else "Updated"
             print(f"{verb} {agents_path}")
 
@@ -2198,7 +2489,13 @@ def _cmd_py_pipe(args: Sequence[str]) -> int:
                 yield cleaned
 
     try:
-        for safe_chunk in guard_stream(stdin_chunks(), holdback_chars=hb, max_token_chars=mt, max_block_chars=mb):
+        for safe_chunk in guard_stream(
+            stdin_chunks(),
+            holdback_chars=hb,
+            max_token_chars=mt,
+            max_block_chars=mb,
+            policy=policy,
+        ):
             sys.stdout.write(safe_chunk)
         sys.stdout.flush()
     except BrokenPipeError:

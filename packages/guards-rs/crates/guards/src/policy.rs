@@ -1328,7 +1328,13 @@ fn union_preserve(a: &[String], b: &[String]) -> Vec<String> {
 
 fn expand_categories(pii: &PiiRedaction) -> Vec<String> {
     if let Some(cats) = &pii.categories {
-        return union_preserve(cats, &[]);
+        let mut out = union_preserve(cats, &[]);
+        let has_env = out.iter().any(|c| c == "ENV_SECRET_ASSIGNMENT");
+        let has_pwd = out.iter().any(|c| c == "PASSWORD");
+        if has_env && !has_pwd {
+            out.push("PASSWORD".to_string());
+        }
+        return out;
     }
     let mut out: Vec<String> = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();

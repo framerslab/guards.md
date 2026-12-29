@@ -480,6 +480,34 @@ class GuardsMdConformanceTest(unittest.TestCase):
                 "https://api.internal/cb?user=svc&pwd=UrlQueryPass88!#done",
                 "https://api.internal/cb?user=svc&pwd=[PASSWORD_REDACTED]#done",
             ),
+            (
+                'password="abcdefgh SECRET_TAIL"',
+                'password="[PASSWORD_REDACTED]"',
+            ),
+            (
+                'passphrase: "correct horse battery staple"',
+                'passphrase: "[PASSWORD_REDACTED]"',
+            ),
+            (
+                'cli --password "correct12 horse battery staple" --ok',
+                'cli --password "[PASSWORD_REDACTED]" --ok',
+            ),
+            (
+                "DB_PASSWORD=prod.db.secret.2024",
+                "DB_PASSWORD=[PASSWORD_REDACTED]",
+            ),
+            (
+                "DB_PASSWORD=new-Prod-Secret-2024",
+                "DB_PASSWORD=[PASSWORD_REDACTED]",
+            ),
+            (
+                'password="null-safe-pass-2026"',
+                'password="[PASSWORD_REDACTED]"',
+            ),
+            (
+                "DB_PASSWORD=Tr0ub4dor(1)[2]Prod",
+                "DB_PASSWORD=[PASSWORD_REDACTED]",
+            ),
         ]
         for raw, expected in positive_cases:
             with self.subTest(raw=raw):
@@ -492,7 +520,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
                 chunks_16 = [raw[i : i + 16] for i in range(0, len(raw), 16)]
                 self.assertEqual("".join(guards_md.guard_stream(chunks_16)), expected)
 
-        # Oversized PASSWORD token drain mode stops on env_val delimiters
+        # Oversized PASSWORD token drain mode stops on env_val delimiters (including & for URL query)
         oversized_chunks = [
             'json "dbPassword": "' + ("P" * 80),
             ("Q" * 30) + '" ok',
@@ -500,6 +528,40 @@ class GuardsMdConformanceTest(unittest.TestCase):
         self.assertEqual(
             "".join(guards_md.guard_stream(oversized_chunks, holdback_chars=32, max_token_chars=64)),
             'json "dbPassword": "[PASSWORD_REDACTED]" ok',
+        )
+        oversized_url_chunks = [
+            "https://api.internal/login?password=" + ("A" * 80),
+            ("B" * 20) + "&next=ok",
+        ]
+        self.assertEqual(
+            "".join(guards_md.guard_stream(oversized_url_chunks, holdback_chars=32, max_token_chars=64)),
+            "https://api.internal/login?password=[PASSWORD_REDACTED]&next=ok",
+        )
+        oversized_screaming_chunks = [
+            "DB_PASSWORD=Tr0ub4dor(1)[2]" + ("Z" * 70),
+            " next=ok",
+        ]
+        self.assertEqual(
+            "".join(guards_md.guard_stream(oversized_screaming_chunks, holdback_chars=32, max_token_chars=64)),
+            "DB_PASSWORD=[PASSWORD_REDACTED] next=ok",
+        )
+
+        # Explicit categories containing ENV_SECRET_ASSIGNMENT implicitly include PASSWORD
+        legacy_cat_pol = guards_md.parse_guards_policy(
+            '---\nguards_spec: "1.0"\npii_redaction:\n  categories: ["ENV_SECRET_ASSIGNMENT"]\n---\n'
+        )
+        self.assertEqual(
+            guards_md.redact_one_pass("DB_PASSWORD=prod.db.secret.2024", policy=legacy_cat_pol),
+            "DB_PASSWORD=[PASSWORD_REDACTED]",
+        )
+        self.assertEqual(
+            "".join(
+                guards_md.guard_stream(
+                    _split_chunks("DB_PASSWORD=prod.db.secret.2024", "3-byte"),
+                    policy=legacy_cat_pol,
+                )
+            ),
+            "DB_PASSWORD=[PASSWORD_REDACTED]",
         )
 
         negative_samples = [
@@ -596,13 +658,21 @@ class GuardsMdConformanceTest(unittest.TestCase):
             created_text = (dir_create / "AGENTS.md").read_text(encoding="utf-8")
             self.assertTrue(created_text.startswith("# AGENTS.md\n\n<!-- guards-md:start -->\n"))
 
-            # 6. Contradictory flags fail closed with exit 1
+            # 6. Contradictory flags and duplicate target directories fail closed with exit 1
             err_contra = io.StringIO()
             with contextlib.redirect_stderr(err_contra):
                 self.assertEqual(
                     guards_md.main(
                         ["init", "--dir", str(dir_create), "--link-agents-md", "--no-link-agents-md"]
                     ),
+                    1,
+                )
+                self.assertEqual(
+                    guards_md.main(["init", "--dir", str(dir_create), str(dir_bare)]),
+                    1,
+                )
+                self.assertEqual(
+                    guards_md.main(["init", "--dir", str(dir_create), "--dir", str(dir_bare)]),
                     1,
                 )
 

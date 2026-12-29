@@ -1092,7 +1092,14 @@ func unionPreserve(a, b []string) []string {
 // ExpandCategories expands active PII detector categories from explicit categories or presets.
 func ExpandCategories(pr PIIRedaction) []string {
 	if pr.Categories != nil {
-		return unionPreserve(pr.Categories, nil)
+		cats := unionPreserve(pr.Categories, nil)
+		for _, c := range cats {
+			if c == "ENV_SECRET_ASSIGNMENT" {
+				cats = unionPreserve(cats, []string{"PASSWORD"})
+				break
+			}
+		}
+		return cats
 	}
 	out := []string{}
 	for _, preset := range pr.Presets {
@@ -1850,6 +1857,40 @@ func checkSymlinkInsideDir(targetDir, filePath string) error {
 	return nil
 }
 
+func writeFileAtomic(dest string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".agents-md-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, dest); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
 // RunInitCLI executes the `guards-md init` subcommand against args, writing output to stdout and errors to stderr.
 func RunInitCLI(args []string, stdout, stderr io.Writer) int {
 	targetDir, err := os.Getwd()
@@ -1860,7 +1901,7 @@ func RunInitCLI(args []string, stdout, stderr io.Writer) int {
 	noLinkAgentsMD := false
 	force := false
 	dryRun := false
-	positionalSet := false
+	dirSet := false
 
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -1870,7 +1911,12 @@ func RunInitCLI(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintln(stderr, "Missing value for --dir")
 				return 1
 			}
+			if dirSet {
+				fmt.Fprintln(stderr, "Duplicate target directory specified for init")
+				return 1
+			}
 			targetDir = args[i+1]
+			dirSet = true
 			i++
 		case strings.HasPrefix(a, "--dir="):
 			val := strings.TrimPrefix(a, "--dir=")
@@ -1878,7 +1924,12 @@ func RunInitCLI(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintln(stderr, "Missing value for --dir")
 				return 1
 			}
+			if dirSet {
+				fmt.Fprintln(stderr, "Duplicate target directory specified for init")
+				return 1
+			}
 			targetDir = val
+			dirSet = true
 		case a == "--link-agents-md":
 			linkAgentsMD = true
 		case a == "--no-link-agents-md":
@@ -1891,12 +1942,12 @@ func RunInitCLI(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "Unknown option %q for init\n", a)
 			return 1
 		default:
-			if positionalSet {
-				fmt.Fprintf(stderr, "Unexpected positional argument %q for init\n", a)
+			if dirSet {
+				fmt.Fprintf(stderr, "Duplicate target directory %q for init\n", a)
 				return 1
 			}
 			targetDir = a
-			positionalSet = true
+			dirSet = true
 		}
 	}
 
@@ -1911,6 +1962,8 @@ func RunInitCLI(args []string, stdout, stderr io.Writer) int {
 	}
 
 	agentsPath := filepath.Join(absDir, "AGENTS.md")
+	agentsDestPath := agentsPath
+	agentsPerm := os.FileMode(0o644)
 	writeAgents := false
 	nextAgentsContent := ""
 
@@ -1922,11 +1975,22 @@ func RunInitCLI(args []string, stdout, stderr io.Writer) int {
 					fmt.Fprintln(stderr, symErr.Error())
 					return 1
 				}
+				realAgents, evalErr := filepath.EvalSymlinks(agentsPath)
+				if evalErr != nil {
+					fmt.Fprintf(stderr, "Refusing to edit symlink %s: %v\n", agentsPath, evalErr)
+					return 1
+				}
+				agentsDestPath = realAgents
+				if targetInfo, statErr := os.Stat(realAgents); statErr == nil {
+					agentsPerm = targetInfo.Mode().Perm()
+				}
 			} else if info.IsDir() {
 				fmt.Fprintf(stderr, "Refusing to edit %s: path is a directory\n", agentsPath)
 				return 1
+			} else {
+				agentsPerm = info.Mode().Perm()
 			}
-			rawAgents, readErr := os.ReadFile(agentsPath)
+			rawAgents, readErr := os.ReadFile(agentsDestPath)
 			if readErr != nil {
 				fmt.Fprintf(stderr, "Failed to read %s: %v\n", agentsPath, readErr)
 				return 1
@@ -2000,7 +2064,7 @@ func RunInitCLI(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if writeAgents {
-		if wErr := os.WriteFile(agentsPath, []byte(nextAgentsContent), 0o644); wErr != nil {
+		if wErr := writeFileAtomic(agentsDestPath, []byte(nextAgentsContent), agentsPerm); wErr != nil {
 			fmt.Fprintf(stderr, "Failed to write %s: %v\n", agentsPath, wErr)
 			return 1
 		}

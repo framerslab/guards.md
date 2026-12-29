@@ -707,6 +707,34 @@ func TestPasswordDetectorPositivesAndNegatives(t *testing.T) {
 			"https://api.internal/auth?user=alice&passwd=SecondPass88!&pwd=ThirdPass99!#done",
 			"https://api.internal/auth?user=alice&passwd=[PASSWORD_REDACTED]&pwd=[PASSWORD_REDACTED]#done",
 		},
+		{
+			`password="abcdefgh SECRET_TAIL"`,
+			`password="[PASSWORD_REDACTED]"`,
+		},
+		{
+			`passphrase: "correct horse battery staple"`,
+			`passphrase: "[PASSWORD_REDACTED]"`,
+		},
+		{
+			`cli --password "correct12 horse battery staple" --ok`,
+			`cli --password "[PASSWORD_REDACTED]" --ok`,
+		},
+		{
+			"DB_PASSWORD=prod.db.secret.2024",
+			"DB_PASSWORD=[PASSWORD_REDACTED]",
+		},
+		{
+			"DB_PASSWORD=new-Prod-Secret-2024",
+			"DB_PASSWORD=[PASSWORD_REDACTED]",
+		},
+		{
+			`password="null-safe-pass-2026"`,
+			`password="[PASSWORD_REDACTED]"`,
+		},
+		{
+			"DB_PASSWORD=Tr0ub4dor(1)[2]Prod",
+			"DB_PASSWORD=[PASSWORD_REDACTED]",
+		},
 	}
 
 	for _, tc := range positives {
@@ -728,6 +756,36 @@ func TestPasswordDetectorPositivesAndNegatives(t *testing.T) {
 	}
 	if got := runStreamChunks(splitRuneChunks(oversizedPass, "4-rune"), smallOpts); got != "POSTGRES_PASSWORD=[PASSWORD_REDACTED] next=ok" {
 		t.Fatalf("oversized PASSWORD drain mismatch: %q", got)
+	}
+	oversizedScreaming := []string{
+		"DB_PASSWORD=Tr0ub4dor(1)[2]" + strings.Repeat("Z", 70),
+		" next=ok",
+	}
+	if got := runStreamChunks(oversizedScreaming, smallOpts); got != "DB_PASSWORD=[PASSWORD_REDACTED] next=ok" {
+		t.Fatalf("oversized screaming PASSWORD drain mismatch: %q", got)
+	}
+	oversizedQuoted := `json "dbPassword": "` + strings.Repeat("P ", 45) + `" ok`
+	if got := runStreamChunks(splitRuneChunks(oversizedQuoted, "4-rune"), smallOpts); got != `json "dbPassword": "[PASSWORD_REDACTED]" ok` {
+		t.Fatalf("oversized quoted PASSWORD drain mismatch: %q", got)
+	}
+	oversizedURL := []string{
+		"https://api.internal/login?password=" + strings.Repeat("A", 80),
+		strings.Repeat("B", 20) + "&next=ok",
+	}
+	if got := runStreamChunks(oversizedURL, smallOpts); got != "https://api.internal/login?password=[PASSWORD_REDACTED]&next=ok" {
+		t.Fatalf("oversized URL PASSWORD drain mismatch: %q", got)
+	}
+
+	legacyCatPol, err := guards.ParsePolicy("---\nguards_spec: \"1.0\"\npii_redaction:\n  categories: [\"ENV_SECRET_ASSIGNMENT\"]\n---\n")
+	if err != nil {
+		t.Fatalf("parse legacy categories policy: %v", err)
+	}
+	legacyOpts := guards.StreamOptionsFromPolicy(legacyCatPol)
+	if got := guards.RedactWithOptions("DB_PASSWORD=prod.db.secret.2024", legacyOpts); got != "DB_PASSWORD=[PASSWORD_REDACTED]" {
+		t.Fatalf("legacy ENV_SECRET_ASSIGNMENT category compatibility mismatch: %q", got)
+	}
+	if got := runStreamChunks(splitRuneChunks("DB_PASSWORD=prod.db.secret.2024", "3-rune"), legacyOpts); got != "DB_PASSWORD=[PASSWORD_REDACTED]" {
+		t.Fatalf("legacy ENV_SECRET_ASSIGNMENT stream mismatch: %q", got)
 	}
 
 	negatives := []string{
@@ -884,10 +942,18 @@ func TestInsertOrUpdateEarlyFenceAndInitCLI(t *testing.T) {
 		t.Fatalf("expected --no-link-agents-md not to edit AGENTS.md, got %q", string(afterNoLink))
 	}
 
-	// 6. Conflicting flags, unknown flags, and malformed fences fail closed with exit code 1.
+	// 6. Conflicting flags, duplicate target dirs, unknown flags, and malformed fences fail closed with exit code 1.
 	errBuf.Reset()
 	if rc := core.RunInitCLI([]string{"--dir", t.TempDir(), "--link-agents-md", "--no-link-agents-md"}, &outBuf, &errBuf); rc != 1 {
 		t.Fatalf("expected rc=1 on conflicting flags, got %d", rc)
+	}
+	errBuf.Reset()
+	if rc := core.RunInitCLI([]string{"--dir", t.TempDir(), t.TempDir()}, &outBuf, &errBuf); rc != 1 {
+		t.Fatalf("expected rc=1 on duplicate --dir and positional dir, got %d", rc)
+	}
+	errBuf.Reset()
+	if rc := core.RunInitCLI([]string{"--dir", t.TempDir(), "--dir", t.TempDir()}, &outBuf, &errBuf); rc != 1 {
+		t.Fatalf("expected rc=1 on duplicate --dir flags, got %d", rc)
 	}
 	errBuf.Reset()
 	if rc := core.RunInitCLI([]string{"--dir", t.TempDir(), "--unknown-flag"}, &outBuf, &errBuf); rc != 1 {

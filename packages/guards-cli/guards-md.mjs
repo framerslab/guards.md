@@ -2845,6 +2845,7 @@ const KNOWN_INIT_FLAGS = new Set([
 
 function cmdInit(args) {
   let dir = process.cwd();
+  let sawDirFlag = false;
   let sawPositionalDir = false;
   let linkAgentsMd = false;
   let explicitLinkAgents = false;
@@ -2869,6 +2870,15 @@ function cmdInit(args) {
         console.error('Missing value for --dir');
         process.exit(1);
       }
+      if (sawPositionalDir) {
+        console.error('Cannot specify both a positional target directory and --dir for init');
+        process.exit(1);
+      }
+      if (sawDirFlag) {
+        console.error('Cannot specify --dir more than once for init');
+        process.exit(1);
+      }
+      sawDirFlag = true;
       dir = path.resolve(args[i + 1]);
       i += 1;
     } else if (a === '--policy-url') {
@@ -2909,12 +2919,17 @@ function cmdInit(args) {
       dryRun = true;
     } else if (a === '--json') {
       jsonOut = true;
-    } else if (!a.startsWith('-') && !sawPositionalDir) {
+    } else if (!a.startsWith('-')) {
+      if (sawDirFlag) {
+        console.error(`Cannot specify both --dir and positional target directory "${a}" for init`);
+        process.exit(1);
+      }
+      if (sawPositionalDir) {
+        console.error(`Unexpected extra positional argument "${a}" for init`);
+        process.exit(1);
+      }
       dir = path.resolve(a);
       sawPositionalDir = true;
-    } else if (!a.startsWith('-')) {
-      console.error(`Unexpected positional argument "${a}" for init`);
-      process.exit(1);
     }
   }
 
@@ -5145,7 +5160,12 @@ function cmdMcpServer(args) {
       inputSchema: {
         type: 'object',
         properties: {
-          prompt: { type: 'string', description: 'Plain-English description of your application stack, sensitive paths, tools, and risks (<= 4 KB).' },
+          prompt: { type: 'string', description: 'Plain-English description of your application stack, sensitive paths, tools, and risks (<= 4096 chars).' },
+          template: {
+            type: 'string',
+            enum: ['coding-agent', 'fintech-pci', 'healthcare-clinical', 'support-vault', 'byog-custom', 'air-gapped'],
+            description: 'Optional starter workload template baseline to tighten monotonically.',
+          },
         },
         required: ['prompt'],
         additionalProperties: false,
@@ -5262,7 +5282,7 @@ function cmdMcpServer(args) {
 
       try {
         if (toolName === 'guards_compile_policy' || toolName === 'guards_compile') {
-          const compiled = compilePolicyFromPrompt(String(tArgs.prompt ?? ''));
+          const compiled = compilePolicyFromPrompt(String(tArgs.prompt ?? ''), { template: tArgs.template });
           reply({
             jsonrpc: '2.0',
             id: msg.id,
@@ -5487,6 +5507,9 @@ async function cmdCatalog(args) {
     if (/^https:\/\//i.test(source)) {
       try {
         const res = await fetch(source, { headers: { Accept: 'application/json' } });
+        if (res.url && !res.url.toLowerCase().startsWith('https://')) {
+          throw new Error(`Refusing insecure HTTPS-to-HTTP redirect to ${res.url}`);
+        }
         if (!res.ok) {
           console.error(`Failed to fetch catalog from ${source}: HTTP ${res.status}`);
           process.exit(1);
@@ -5532,6 +5555,7 @@ async function cmdCatalog(args) {
 function cmdCompile(args) {
   let promptParts = [];
   let outPath = null;
+  let template = undefined;
   let writeCustom = false;
   let jsonOut = false;
   let dryRun = false;
@@ -5539,6 +5563,7 @@ function cmdCompile(args) {
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i];
     if (a === '--out' && args[i + 1]) { outPath = path.resolve(args[i + 1]); i += 1; }
+    else if (a === '--template' && args[i + 1]) { template = args[i + 1]; i += 1; }
     else if (a === '--write-custom-detectors') writeCustom = true;
     else if (a === '--json') jsonOut = true;
     else if (a === '--dry-run') dryRun = true;
@@ -5552,10 +5577,10 @@ function cmdCompile(args) {
   }
   const prompt = promptParts.join(' ').trim();
   if (!prompt) {
-    console.error('Usage: guards-md compile "<stack and risk description>" [--out <path>] [--write-custom-detectors] [--json] [--dry-run] [--force]');
+    console.error('Usage: guards-md compile "<stack and risk description>" [--template <id>] [--out <path>] [--write-custom-detectors] [--json] [--dry-run] [--force]');
     process.exit(1);
   }
-  const compiled = compilePolicyFromPrompt(prompt);
+  const compiled = compilePolicyFromPrompt(prompt, { template });
   if (!compiled.ok) {
     console.error(`Compile failed: ${compiled.error}`);
     process.exit(1);
@@ -5568,16 +5593,107 @@ function cmdCompile(args) {
     process.stdout.write(compiled.markdown);
     return;
   }
-  if (fs.existsSync(outPath) && !force) {
-    console.error(`Refusing to overwrite existing ${outPath} without --force`);
-    process.exit(1);
+  const outDir = path.dirname(outPath);
+  let outStat = null;
+  try {
+    outStat = fs.lstatSync(outPath);
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') {
+      console.error(`Failed to inspect ${outPath}: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
   }
-  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  if (outStat) {
+    if (outStat.isSymbolicLink()) {
+      console.error(`Refusing to write GUARDS.md through symlink at ${outPath}`);
+      process.exit(1);
+    }
+    if (!force) {
+      console.error(`Refusing to overwrite existing ${outPath} without --force`);
+      process.exit(1);
+    }
+  }
+
+  const hasCustomToWrite = Boolean(
+    writeCustom && compiled.customDetectors && Array.isArray(compiled.customDetectors.detectors) && compiled.customDetectors.detectors.length > 0,
+  );
+  const guardsDir = path.join(outDir, '.guards');
+  const cdPath = path.join(guardsDir, 'custom-detectors.json');
+
+  if (hasCustomToWrite) {
+    let guardsDirStat = null;
+    try {
+      guardsDirStat = fs.lstatSync(guardsDir);
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') {
+        console.error(`Failed to inspect ${guardsDir}: ${err instanceof Error ? err.message : String(err)}`);
+        process.exit(1);
+      }
+    }
+    if (guardsDirStat) {
+      if (guardsDirStat.isSymbolicLink()) {
+        console.error(`Refusing to write custom detectors: ${guardsDir} is a symlink`);
+        process.exit(1);
+      }
+      if (!guardsDirStat.isDirectory()) {
+        console.error(`Refusing to write custom detectors: ${guardsDir} is not a directory`);
+        process.exit(1);
+      }
+    }
+
+    let cdStat = null;
+    try {
+      cdStat = fs.lstatSync(cdPath);
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') {
+        console.error(`Failed to inspect ${cdPath}: ${err instanceof Error ? err.message : String(err)}`);
+        process.exit(1);
+      }
+    }
+    if (cdStat) {
+      if (cdStat.isSymbolicLink()) {
+        console.error(`Refusing to write custom detectors: ${cdPath} is a symlink`);
+        process.exit(1);
+      }
+      if (!force) {
+        console.error(`Refusing to overwrite existing ${cdPath} without --force`);
+        process.exit(1);
+      }
+    }
+  }
+
+  fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(outPath, compiled.markdown, 'utf8');
   console.log(`Compiled GUARDS.md -> ${outPath} (compiler=${compiled.compiler}, facets=${compiled.facets.map((f) => f.id).join(',') || 'floor'})`);
-  if (writeCustom && compiled.customDetectors && compiled.customDetectors.detectors.length > 0) {
-    const cdPath = path.join(path.dirname(outPath), '.guards', 'custom-detectors.json');
-    fs.mkdirSync(path.dirname(cdPath), { recursive: true });
+
+  if (hasCustomToWrite) {
+    fs.mkdirSync(guardsDir, { recursive: true });
+    let outDirReal;
+    let guardsDirReal;
+    try {
+      outDirReal = fs.realpathSync(outDir);
+      guardsDirReal = fs.realpathSync(guardsDir);
+    } catch (err) {
+      console.error(`Failed to verify resolved custom-detectors directory: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+    const relParent = path.relative(outDirReal, guardsDirReal);
+    if (!relParent || relParent === '..' || relParent.startsWith(`..${path.sep}`) || path.isAbsolute(relParent)) {
+      console.error(`Refusing to write custom detectors: resolved parent ${guardsDirReal} escapes ${outDirReal}`);
+      process.exit(1);
+    }
+    try {
+      const postCheck = fs.lstatSync(cdPath);
+      if (postCheck.isSymbolicLink()) {
+        console.error(`Refusing to write custom detectors: ${cdPath} is a symlink`);
+        process.exit(1);
+      }
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') {
+        console.error(`Failed to inspect ${cdPath}: ${err instanceof Error ? err.message : String(err)}`);
+        process.exit(1);
+      }
+    }
     fs.writeFileSync(cdPath, `${JSON.stringify(compiled.customDetectors, null, 2)}\n`, 'utf8');
     console.log(`Wrote BYOG custom detectors -> ${cdPath}`);
   }

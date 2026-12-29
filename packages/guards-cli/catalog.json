@@ -426,7 +426,7 @@
         "GuardsFlowProcessor",
         "Conformance.verifyBundled"
       ],
-      "install_command": "implementation(\"md.guards:guards-md:1.2.0\")",
+      "install_command": "curl -LO https://github.com/framerslab/guards.md/releases/download/v1.2.0/guards-md-1.2.0.jar",
       "setup_command": "java -jar guards-md-1.2.0.jar init",
       "verification_command": "java -jar guards-md-1.2.0.jar verify-conformance"
     },

@@ -1,0 +1,725 @@
+package core
+
+import (
+	"io"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode/utf8"
+)
+
+var (
+	pendingJWTRe  = regexp.MustCompile("(?:^|[ \\t\\r\\n\\v\\f\"'`(=,:])(eyJ[A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]*){0,2})$")
+	pendingURIRe  = regexp.MustCompile("(?i)(?:^|[ \\t\\r\\n\\v\\f\"'`(=,])((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?)://[^ \\t\\r\\n\\v\\f'\"]*)$")
+	partialANSIRe = regexp.MustCompile(`\x1b(?:\[[0-9;]*)?$`)
+)
+
+// StreamOptions configures bounded-lookahead streaming redaction.
+type StreamOptions struct {
+	// HoldbackChars sets the trailing sliding-window holdback in Unicode runes (default 256).
+	HoldbackChars int
+	// LeftContextChars sets the retained left context window in Unicode runes (default 96).
+	LeftContextChars int
+	// MaxTokenChars bounds pending unbounded tokens in Unicode runes before fail-closed drain (default 2048).
+	MaxTokenChars int
+	// MaxBlockChars bounds open PEM blocks in Unicode runes before fail-closed drain (default 4096).
+	MaxBlockChars int
+	// Categories optionally restricts detection to the listed category names.
+	Categories []string
+	// OnlySecrets restricts detection to Tier-0 secret categories when true.
+	OnlySecrets bool
+	// Allowlist lists exact literal strings exempted from redaction.
+	Allowlist []string
+	// Denylist lists custom literal strings or prefixes (ending in '-' or '_') to redact.
+	Denylist []string
+	// Style selects replacement formatting ("placeholder", "indexed-placeholder", "mask", "hash", "category-tag").
+	Style string
+	// DisableCodeDiffImmunity disables git SHA, UUID, diff header, semver, and loopback IP immunity when true.
+	DisableCodeDiffImmunity bool
+	// StripANSI strips ANSI SGR color escape sequences across chunk boundaries when true.
+	StripANSI bool
+}
+
+// StreamOptionsFromPolicy derives StreamOptions from a parsed GUARDS.md Policy.
+func StreamOptionsFromPolicy(p *Policy) StreamOptions {
+	if p == nil {
+		p = DefaultPolicy()
+	}
+	pr := p.PIIRedaction
+	cats := ExpandCategories(pr)
+	return StreamOptions{
+		HoldbackChars:           pr.HoldbackChars,
+		LeftContextChars:        96,
+		MaxTokenChars:           pr.MaxTokenChars,
+		MaxBlockChars:           pr.MaxBlockChars,
+		Categories:              cats,
+		OnlySecrets:             false,
+		Allowlist:               cloneStringSliceNonNil(pr.Allowlist),
+		Denylist:                cloneStringSliceNonNil(pr.Denylist),
+		Style:                   pr.Style,
+		DisableCodeDiffImmunity: !pr.CodeDiffImmunity,
+		StripANSI:               false,
+	}
+}
+
+// ToScanOptions converts StreamOptions into ScanOptions for one-pass or window scanning.
+func (o StreamOptions) ToScanOptions() ScanOptions {
+	var catMap map[string]bool
+	if len(o.Categories) > 0 {
+		catMap = make(map[string]bool, len(o.Categories)+1)
+		for _, c := range o.Categories {
+			catMap[c] = true
+		}
+		if len(o.Denylist) > 0 {
+			catMap["CUSTOM_DENYLIST"] = true
+		}
+	}
+	var allowMap map[string]bool
+	if len(o.Allowlist) > 0 {
+		allowMap = make(map[string]bool, len(o.Allowlist))
+		for _, a := range o.Allowlist {
+			allowMap[a] = true
+		}
+	}
+	style := o.Style
+	if style == "" {
+		style = "placeholder"
+	}
+	return ScanOptions{
+		Disable:                 false,
+		Categories:              catMap,
+		OnlySecrets:             o.OnlySecrets,
+		DisableCodeDiffImmunity: o.DisableCodeDiffImmunity,
+		Allowlist:               allowMap,
+		Denylist:                o.Denylist,
+		Style:                   style,
+		StripANSI:               o.StripANSI,
+	}
+}
+
+type runeMatch struct {
+	match     Match
+	startRune int
+	endRune   int
+	rawValue  string
+}
+
+// StreamRedactor performs bounded sliding-window streaming PII and secret redaction counted in Unicode runes.
+type StreamRedactor struct {
+	scanOpts    ScanOptions
+	effHoldback int
+	effLeft     int
+	effMaxToken int
+	effMaxBlock int
+	stripANSI   bool
+	pemActive   bool
+	jwtActive   bool
+	uriActive   bool
+	leftContext []rune
+	buf         []rune
+	ansiCarry   string
+	drainMode   string
+	drainTail   []rune
+	styleCounts map[string]int
+}
+
+// NewStreamRedactor creates a bounded-lookahead StreamRedactor using Unicode rune counts.
+func NewStreamRedactor(opts StreamOptions) *StreamRedactor {
+	scanOpts := opts.ToScanOptions()
+	holdback := opts.HoldbackChars
+	if holdback <= 0 {
+		holdback = 256
+	}
+	maxTok := opts.MaxTokenChars
+	if maxTok <= 0 {
+		maxTok = 2048
+	}
+	for _, term := range opts.Denylist {
+		n := utf8.RuneCountInString(term)
+		if n > holdback && n <= maxTok {
+			holdback = n
+		}
+	}
+	effHoldback := max(32, holdback)
+	leftCtx := opts.LeftContextChars
+	if leftCtx <= 0 {
+		leftCtx = 96
+	}
+	effLeft := max(48, leftCtx)
+	effMaxToken := max(effHoldback, maxTok)
+	maxBlk := opts.MaxBlockChars
+	if maxBlk <= 0 {
+		maxBlk = 4096
+	}
+	effMaxBlock := max(effMaxToken, maxBlk)
+
+	pemActive := scanOpts.Categories == nil || scanOpts.Categories["PEM_PRIVATE_KEY"]
+	jwtActive := scanOpts.Categories == nil || scanOpts.Categories["JWT_BEARER"]
+	uriActive := scanOpts.Categories == nil || scanOpts.Categories["DATABASE_URI"]
+
+	var counts map[string]int
+	if scanOpts.Style == "indexed-placeholder" {
+		counts = make(map[string]int)
+	}
+
+	return &StreamRedactor{
+		scanOpts:    scanOpts,
+		effHoldback: effHoldback,
+		effLeft:     effLeft,
+		effMaxToken: effMaxToken,
+		effMaxBlock: effMaxBlock,
+		stripANSI:   opts.StripANSI,
+		pemActive:   pemActive,
+		jwtActive:   jwtActive,
+		uriActive:   uriActive,
+		styleCounts: counts,
+	}
+}
+
+func appendTrimTailRunes(dst, extra []rune, maxLen int) []rune {
+	combined := make([]rune, 0, len(dst)+len(extra))
+	combined = append(combined, dst...)
+	combined = append(combined, extra...)
+	if len(combined) > maxLen {
+		combined = append([]rune(nil), combined[len(combined)-maxLen:]...)
+	}
+	return combined
+}
+
+func isURIDrainStopRune(r rune) bool {
+	switch r {
+	case ' ', '\t', '\r', '\n', '\v', '\f', '"', '\'', '`', '<', '>':
+		return true
+	default:
+		return false
+	}
+}
+
+func isTokenDrainStopRune(r rune) bool {
+	switch r {
+	case ' ', '\t', '\r', '\n', '\v', '\f', '"', '\'', '`', '<', '>', '(', ')', '[', ']', '{', '}', ',', ';':
+		return true
+	default:
+		return false
+	}
+}
+
+func isEnvDrainStopRune(r rune) bool {
+	switch r {
+	case ' ', '\t', '\r', '\n', '\v', '\f', '\'', '"', '`', ',', ';':
+		return true
+	default:
+		return false
+	}
+}
+
+func isCustomIdentRune(r rune) bool {
+	return isASCIIWord(r) || r == '-'
+}
+
+func drainModeForCategory(cat string) string {
+	switch cat {
+	case "CUSTOM_DENYLIST":
+		return "custom_ident"
+	case "DATABASE_URI":
+		return "uri"
+	case "ENV_SECRET_ASSIGNMENT":
+		return "env_val"
+	default:
+		return "token"
+	}
+}
+
+func (s *StreamRedactor) applyDrain(incoming []rune) ([]rune, bool) {
+	switch s.drainMode {
+	case "pem":
+		combinedRunes := make([]rune, 0, len(s.drainTail)+len(incoming))
+		combinedRunes = append(combinedRunes, s.drainTail...)
+		combinedRunes = append(combinedRunes, incoming...)
+		combinedStr := string(combinedRunes)
+		loc := pemEndRe.FindStringIndex(combinedStr)
+		if loc != nil {
+			footer := []rune(combinedStr[loc[0]:loc[1]])
+			s.leftContext = appendTrimTailRunes(s.leftContext, footer, s.effLeft)
+			rest := []rune(combinedStr[loc[1]:])
+			s.drainMode = ""
+			s.drainTail = nil
+			return rest, len(rest) == 0
+		}
+		if len(combinedRunes) > 64 {
+			s.drainTail = append([]rune(nil), combinedRunes[len(combinedRunes)-64:]...)
+		} else {
+			s.drainTail = combinedRunes
+		}
+		return nil, true
+	case "uri":
+		for i, r := range incoming {
+			if isURIDrainStopRune(r) {
+				s.drainMode = ""
+				s.drainTail = nil
+				return incoming[i:], false
+			}
+		}
+		return nil, true
+	case "env_val":
+		for i, r := range incoming {
+			if isEnvDrainStopRune(r) {
+				s.drainMode = ""
+				s.drainTail = nil
+				return incoming[i:], false
+			}
+		}
+		return nil, true
+	case "custom_ident":
+		for i, r := range incoming {
+			if !isCustomIdentRune(r) {
+				s.drainMode = ""
+				s.drainTail = nil
+				return incoming[i:], false
+			}
+		}
+		return nil, true
+	case "token":
+		for i, r := range incoming {
+			if isTokenDrainStopRune(r) {
+				s.drainMode = ""
+				s.drainTail = nil
+				return incoming[i:], false
+			}
+		}
+		return nil, true
+	default:
+		return incoming, false
+	}
+}
+
+func (s *StreamRedactor) scanWindow() (string, []rune, []runeMatch, [][2]int) {
+	winRunes := make([]rune, 0, len(s.leftContext)+len(s.buf))
+	winRunes = append(winRunes, s.leftContext...)
+	winRunes = append(winRunes, s.buf...)
+	winStr := string(winRunes)
+	// Normalize winRunes from winStr so any surrogate code points match UTF-8 rune indices 1:1.
+	normRunes := []rune(winStr)
+	byteOffsets := make([]int, 0, len(normRunes)+1)
+	for bIdx := range winStr {
+		byteOffsets = append(byteOffsets, bIdx)
+	}
+	byteOffsets = append(byteOffsets, len(winStr))
+
+	toRune := func(byteIdx int) int {
+		return sort.SearchInts(byteOffsets, byteIdx)
+	}
+
+	rawOpts := s.scanOpts
+	rawOpts.StripANSI = false
+	matches, immuneBytes := ScanDeterministic(winStr, rawOpts)
+
+	rMatches := make([]runeMatch, 0, len(matches))
+	for _, m := range matches {
+		sr := toRune(m.Start)
+		er := toRune(m.End)
+		rMatches = append(rMatches, runeMatch{
+			match:     m,
+			startRune: sr,
+			endRune:   er,
+			rawValue:  winStr[m.Start:m.End],
+		})
+	}
+
+	rImmune := make([][2]int, 0, len(immuneBytes))
+	for _, sp := range immuneBytes {
+		rImmune = append(rImmune, [2]int{toRune(sp[0]), toRune(sp[1])})
+	}
+
+	return winStr, normRunes, rMatches, rImmune
+}
+
+func (s *StreamRedactor) renderPrefix(prefixLen int, bufMatches []runeMatch, base int) string {
+	if prefixLen <= 0 {
+		return ""
+	}
+	raw := s.buf[:prefixLen]
+	cutW := base + prefixLen
+	var b strings.Builder
+	cur := 0
+	for _, rm := range bufMatches {
+		if rm.endRune > cutW {
+			continue
+		}
+		rs := rm.startRune - base
+		re := rm.endRune - base
+		if rs < cur || re > len(raw) {
+			continue
+		}
+		b.WriteString(string(raw[cur:rs]))
+		b.WriteString(FormatTag(rm.match, rm.rawValue, s.scanOpts.Style, s.styleCounts))
+		cur = re
+	}
+	b.WriteString(string(raw[cur:]))
+	return b.String()
+}
+
+// Push feeds a text chunk into the sliding-window redactor and returns any safe redacted output ready for emission.
+func (s *StreamRedactor) Push(chunk string) string {
+	if chunk == "" {
+		return ""
+	}
+	incomingStr := chunk
+	if s.stripANSI {
+		combined := s.ansiCarry + incomingStr
+		s.ansiCarry = ""
+		loc := partialANSIRe.FindStringIndex(combined)
+		if loc != nil && len(combined)-loc[0] <= 16 {
+			s.ansiCarry = combined[loc[0]:]
+			incomingStr = StripANSISGR(combined[:loc[0]])
+		} else {
+			incomingStr = StripANSISGR(combined)
+		}
+		if incomingStr == "" {
+			return ""
+		}
+	}
+
+	incomingRunes := []rune(incomingStr)
+	if s.drainMode != "" {
+		var consumedAll bool
+		incomingRunes, consumedAll = s.applyDrain(incomingRunes)
+		if consumedAll || len(incomingRunes) == 0 {
+			return ""
+		}
+	}
+
+	s.buf = append(s.buf, incomingRunes...)
+	winStr, winRunes, allMatches, immune := s.scanWindow()
+	base := len(s.leftContext)
+
+	var bufMatches []runeMatch
+	for _, rm := range allMatches {
+		if rm.startRune >= base {
+			bufMatches = append(bufMatches, rm)
+		}
+	}
+
+	safeCut := max(0, len(s.buf)-s.effHoldback)
+
+	openPemStart := -1
+	if s.pemActive {
+		pos := 0
+		for pos < len(winStr) {
+			bLoc := pemBeginRe.FindStringIndex(winStr[pos:])
+			if bLoc == nil {
+				break
+			}
+			bStartByte := pos + bLoc[0]
+			bEndByte := pos + bLoc[1]
+			bStartRune := utf8.RuneCountInString(winStr[:bStartByte])
+			if bStartRune >= base && pemEndRe.FindStringIndex(winStr[bEndByte:]) == nil {
+				openPemStart = bStartRune
+				if bStartRune-base < safeCut {
+					safeCut = bStartRune - base
+				}
+			}
+			pos = bEndByte
+		}
+	}
+
+	if openPemStart >= base && len(winRunes)-openPemStart > s.effMaxBlock {
+		prefixLen := openPemStart - base
+		var out strings.Builder
+		if prefixLen > 0 {
+			out.WriteString(s.renderPrefix(prefixLen, bufMatches, base))
+		}
+		out.WriteString(FormatTag(Match{Category: "PEM_PRIVATE_KEY", IsSecret: true}, "PEM_PRIVATE_KEY", s.scanOpts.Style, s.styleCounts))
+		s.drainMode = "pem"
+		if len(winRunes) > 64 {
+			s.drainTail = append([]rune(nil), winRunes[len(winRunes)-64:]...)
+		} else {
+			s.drainTail = append([]rune(nil), winRunes...)
+		}
+		if prefixLen > 0 {
+			s.leftContext = appendTrimTailRunes(s.leftContext, s.buf[:prefixLen], s.effLeft)
+		}
+		s.buf = s.buf[:0]
+		return out.String()
+	}
+
+	for _, rm := range bufMatches {
+		if rm.endRune == len(winRunes) {
+			canGrow := rm.match.Category != "CUSTOM_DENYLIST" || rm.match.IsPrefix
+			if !canGrow {
+				continue
+			}
+			if rm.endRune-rm.startRune >= s.effMaxToken {
+				prefixLen := rm.startRune - base
+				var out strings.Builder
+				if prefixLen > 0 {
+					out.WriteString(s.renderPrefix(prefixLen, bufMatches, base))
+				}
+				out.WriteString(FormatTag(rm.match, rm.rawValue, s.scanOpts.Style, s.styleCounts))
+				s.drainMode = drainModeForCategory(rm.match.Category)
+				s.drainTail = nil
+				matchedSlice := s.buf[prefixLen:]
+				if len(matchedSlice) > 32 {
+					matchedSlice = matchedSlice[:32]
+				}
+				if prefixLen > 0 {
+					s.leftContext = appendTrimTailRunes(s.leftContext, s.buf[:prefixLen], s.effLeft)
+				}
+				s.leftContext = appendTrimTailRunes(s.leftContext, matchedSlice, s.effLeft)
+				s.buf = s.buf[:0]
+				return out.String()
+			}
+			if rm.startRune-base < safeCut {
+				safeCut = rm.startRune - base
+			}
+		}
+	}
+
+	if s.jwtActive {
+		if loc := pendingJWTRe.FindStringSubmatchIndex(winStr); loc != nil && loc[2] >= 0 {
+			jwtToken := winStr[loc[2]:loc[3]]
+			jwtRunes := utf8.RuneCountInString(jwtToken)
+			startRune := len(winRunes) - jwtRunes
+			if startRune >= base {
+				if jwtRunes > s.effMaxToken {
+					prefixLen := startRune - base
+					var out strings.Builder
+					if prefixLen > 0 {
+						out.WriteString(s.renderPrefix(prefixLen, bufMatches, base))
+					}
+					out.WriteString(FormatTag(Match{Category: "JWT_BEARER", IsSecret: true}, jwtToken, s.scanOpts.Style, s.styleCounts))
+					s.drainMode = "token"
+					s.drainTail = nil
+					if prefixLen > 0 {
+						s.leftContext = appendTrimTailRunes(s.leftContext, s.buf[:prefixLen], s.effLeft)
+					}
+					s.buf = s.buf[:0]
+					return out.String()
+				}
+				if startRune-base < safeCut {
+					safeCut = startRune - base
+				}
+			}
+		}
+	}
+
+	if s.uriActive {
+		if loc := pendingURIRe.FindStringSubmatchIndex(winStr); loc != nil && loc[2] >= 0 {
+			uriToken := winStr[loc[2]:loc[3]]
+			uriRunes := utf8.RuneCountInString(uriToken)
+			startRune := len(winRunes) - uriRunes
+			if startRune >= base {
+				if uriRunes > s.effMaxToken {
+					prefixLen := startRune - base
+					var out strings.Builder
+					if prefixLen > 0 {
+						out.WriteString(s.renderPrefix(prefixLen, bufMatches, base))
+					}
+					out.WriteString(FormatTag(Match{Category: "DATABASE_URI", IsSecret: true}, uriToken, s.scanOpts.Style, s.styleCounts))
+					s.drainMode = "uri"
+					s.drainTail = nil
+					if prefixLen > 0 {
+						s.leftContext = appendTrimTailRunes(s.leftContext, s.buf[:prefixLen], s.effLeft)
+					}
+					s.buf = s.buf[:0]
+					return out.String()
+				}
+				if startRune-base < safeCut {
+					safeCut = startRune - base
+				}
+			}
+		}
+	}
+
+	if safeCut > 0 {
+		cutW := base + safeCut
+		for _, rm := range bufMatches {
+			if rm.startRune < cutW && cutW < rm.endRune {
+				if rm.endRune < len(winRunes) {
+					safeCut = rm.endRune - base
+				} else if rm.startRune-base < safeCut {
+					safeCut = rm.startRune - base
+				}
+				break
+			}
+		}
+		nextCutW := base + safeCut
+		for _, sp := range immune {
+			if sp[0] < nextCutW && nextCutW < sp[1] && sp[0] >= base && sp[1]-sp[0] <= 128 {
+				if sp[0]-base < safeCut {
+					safeCut = sp[0] - base
+				}
+				break
+			}
+		}
+	}
+
+	if safeCut <= 0 {
+		return ""
+	}
+
+	piece := s.renderPrefix(safeCut, bufMatches, base)
+	s.leftContext = appendTrimTailRunes(s.leftContext, s.buf[:safeCut], s.effLeft)
+	s.buf = append([]rune(nil), s.buf[safeCut:]...)
+	return piece
+}
+
+// Flush finalizes any buffered trailing runes at end-of-stream and resets pending buffer state.
+func (s *StreamRedactor) Flush() string {
+	if s.stripANSI && s.ansiCarry != "" {
+		cleaned := StripANSISGR(s.ansiCarry)
+		s.ansiCarry = ""
+		if cleaned != "" {
+			r := []rune(cleaned)
+			if s.drainMode != "" {
+				var consumedAll bool
+				r, consumedAll = s.applyDrain(r)
+				if !consumedAll && len(r) > 0 {
+					s.buf = append(s.buf, r...)
+				}
+			} else {
+				s.buf = append(s.buf, r...)
+			}
+		}
+	}
+	if s.drainMode != "" || len(s.buf) == 0 {
+		s.drainMode = ""
+		s.drainTail = nil
+		s.buf = s.buf[:0]
+		return ""
+	}
+	_, _, allMatches, _ := s.scanWindow()
+	base := len(s.leftContext)
+	var bufMatches []runeMatch
+	for _, rm := range allMatches {
+		if rm.startRune >= base {
+			bufMatches = append(bufMatches, rm)
+		}
+	}
+	tail := s.renderPrefix(len(s.buf), bufMatches, base)
+	s.leftContext = appendTrimTailRunes(s.leftContext, s.buf, s.effLeft)
+	s.buf = s.buf[:0]
+	return tail
+}
+
+type redactingReader struct {
+	src        io.Reader
+	redactor   *StreamRedactor
+	readBuf    []byte
+	utf8Carry  [utf8.UTFMax]byte
+	carryLen   int
+	outBuf     []byte
+	eof        bool
+	pendingErr error
+}
+
+// NewReader wraps r in a streaming redacting io.Reader that preserves multi-byte UTF-8 sequences across Read boundaries.
+func NewReader(r io.Reader, opts StreamOptions) io.Reader {
+	return &redactingReader{
+		src:      r,
+		redactor: NewStreamRedactor(opts),
+		readBuf:  make([]byte, 4096),
+	}
+}
+
+func findCompleteUTF8Prefix(raw []byte) int {
+	if len(raw) == 0 {
+		return 0
+	}
+	start := len(raw) - 1
+	for start >= 0 && len(raw)-start < utf8.UTFMax && !utf8.RuneStart(raw[start]) {
+		start--
+	}
+	if start >= 0 && len(raw)-start < utf8.UTFMax && utf8.RuneStart(raw[start]) {
+		if !utf8.FullRune(raw[start:]) {
+			return start
+		}
+	}
+	return len(raw)
+}
+
+func trimOutgoingUTF8Boundary(src []byte, maxBytes int) int {
+	if maxBytes >= len(src) {
+		return len(src)
+	}
+	// If maxBytes cuts mid-rune, back up to the start of that rune when at least 1 byte remains.
+	if utf8.RuneStart(src[maxBytes]) {
+		return maxBytes
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(src[cut]) {
+		cut--
+	}
+	if cut > 0 {
+		return cut
+	}
+	return maxBytes
+}
+
+func (rr *redactingReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	for len(rr.outBuf) == 0 {
+		if rr.eof {
+			if rr.pendingErr != nil {
+				err := rr.pendingErr
+				rr.pendingErr = nil
+				return 0, err
+			}
+			return 0, io.EOF
+		}
+
+		copy(rr.readBuf[:rr.carryLen], rr.utf8Carry[:rr.carryLen])
+		n, err := rr.src.Read(rr.readBuf[rr.carryLen:])
+		total := rr.carryLen + n
+		rr.carryLen = 0
+
+		if total > 0 {
+			raw := rr.readBuf[:total]
+			cut := len(raw)
+			if err == nil {
+				cut = findCompleteUTF8Prefix(raw)
+			}
+			if cut < len(raw) {
+				rr.carryLen = copy(rr.utf8Carry[:], raw[cut:])
+			}
+			if cut > 0 {
+				emitted := rr.redactor.Push(string(raw[:cut]))
+				if emitted != "" {
+					rr.outBuf = append(rr.outBuf, emitted...)
+				}
+			}
+		}
+
+		if err != nil {
+			rr.eof = true
+			if rr.carryLen > 0 {
+				emitted := rr.redactor.Push(string(rr.utf8Carry[:rr.carryLen]))
+				rr.carryLen = 0
+				if emitted != "" {
+					rr.outBuf = append(rr.outBuf, emitted...)
+				}
+			}
+			flushed := rr.redactor.Flush()
+			if flushed != "" {
+				rr.outBuf = append(rr.outBuf, flushed...)
+			}
+			if err != io.EOF {
+				rr.pendingErr = err
+			}
+		}
+	}
+
+	toCopy := trimOutgoingUTF8Boundary(rr.outBuf, len(p))
+	copied := copy(p, rr.outBuf[:toCopy])
+	rr.outBuf = rr.outBuf[copied:]
+	if len(rr.outBuf) == 0 && rr.eof {
+		if rr.pendingErr != nil {
+			err := rr.pendingErr
+			rr.pendingErr = nil
+			return copied, err
+		}
+	}
+	return copied, nil
+}

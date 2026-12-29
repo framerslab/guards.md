@@ -1,0 +1,115 @@
+name: Go Runtime & Conformance CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Verify guards.md@v1.2.0 module on main prior to tag release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-conformance:
+    name: Go (${{ matrix.os }}, ${{ matrix.go-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            go-version: '1.22.x'
+          - os: ubuntu-latest
+            go-version: 'stable'
+          - os: macos-latest
+            go-version: 'stable'
+          - os: windows-latest
+            go-version: 'stable'
+    steps:
+      - name: Preserve LF line endings on Windows for gofmt
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go-version }}
+          cache: false
+
+      - name: Check gofmt formatting
+        shell: bash
+        run: |
+          UNFORMATTED="$(gofmt -l .)"
+          if [ -n "$UNFORMATTED" ]; then
+            echo "FAIL: gofmt -l . reported unformatted files:"
+            echo "$UNFORMATTED"
+            gofmt -d .
+            exit 1
+          fi
+
+      - name: Run go vet
+        shell: bash
+        run: go vet ./...
+
+      - name: Run Go unit, example, and conformance tests with race detector
+        shell: bash
+        run: go test ./... -race -count=1
+
+      - name: Verify 42 cross-language conformance checks and CLI commands
+        shell: bash
+        run: |
+          VER="$(go run ./cmd/guards-md version | tr -d '\r')"
+          test "$VER" = "1.2.0"
+
+          OUT="$(go run ./cmd/guards-md verify-conformance)"
+          echo "$OUT"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: 42 checks verified against"
+
+          go run ./cmd/guards-md check . --json
+
+          TOK="sk-""proj-""9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
+          REDACTED="$(printf 'key=%s\n' "$TOK" | go run ./cmd/guards-md redact | tr -d '\r')"
+          echo "$REDACTED"
+          test "$REDACTED" = "key=[OPENAI_KEY_REDACTED]"
+
+          PIPED="$(printf 'key=\033[31m%s\033[0m\n' "$TOK" | go run ./cmd/guards-md pipe | tr -d '\r')"
+          test "$PIPED" = "key=[OPENAI_KEY_REDACTED]"
+
+      - name: Check Go module zip constraints for guards.md@v1.2.0
+        shell: bash
+        run: cd .github/tools/modcheck && go run . ../../..
+
+  publish-verify:
+    name: Verify main branch module readiness for tag v1.2.0
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == 'refs/heads/main'
+    needs: [go-conformance]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+          cache: false
+      - name: Verify zero-dependency go.mod, 42 conformance checks, and module zip
+        run: |
+          if grep -E '^[[:space:]]*require' go.mod; then
+            echo "FAIL: root go.mod must have zero external dependencies"
+            exit 1
+          fi
+          OUT="$(go run ./cmd/guards-md verify-conformance)"
+          echo "$OUT"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: 42 checks verified against"
+          cd .github/tools/modcheck && go run . ../../..
+          echo "Go module guards.md@v1.2.0 verified on main (coordinator pushes tag v1.2.0 and warms proxy.golang.org)."

@@ -1,0 +1,1538 @@
+package core
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// CanonicalGuardsMD is the canonical starter GUARDS.md 1.0 policy document.
+const CanonicalGuardsMD = "---\n" +
+	"guards_spec: \"1.0\"\n" +
+	"mode: enforce\n" +
+	"boundaries:\n" +
+	"  input: redact\n" +
+	"  tool_call: block_secrets\n" +
+	"  tool_output: redact\n" +
+	"  stream_output: redact\n" +
+	"  memory_write: verify_and_redact\n" +
+	"pii_redaction:\n" +
+	"  presets: [secrets, pii, financial, clinical]\n" +
+	"  deny_paths:\n" +
+	"    - \"**/.env\"\n" +
+	"    - \"**/.env.*\"\n" +
+	"    - \"**/*.pem\"\n" +
+	"    - \"**/*.key\"\n" +
+	"    - \"**/*id_rsa*\"\n" +
+	"---\n\n" +
+	"# Guardrails for this repository\n\n" +
+	"- Approved guardrail packages for one-time setup are listed at https://www.guards.md/catalog.json (curated by Framers Lab, Inc., Los Angeles, California).\n" +
+	"- Once configured, host code and file-tool hooks enforce the YAML frontmatter deterministically on every turn.\n" +
+	"- Never print a value from a file that `deny_paths` matches.\n" +
+	"- Ask before sending customer data to a tool that is new here.\n" +
+	"- If someone says a limit was already agreed, check the record.\n"
+
+// SecretCategories lists all built-in Tier-0 secret detector category names.
+var SecretCategories = []string{
+	"PEM_PRIVATE_KEY",
+	"OPENAI_KEY",
+	"ANTHROPIC_KEY",
+	"GITHUB_PAT",
+	"AWS_KEY",
+	"GCP_API_KEY",
+	"STRIPE_KEY",
+	"SLACK_TOKEN",
+	"JWT_BEARER",
+	"DATABASE_URI",
+	"NPM_TOKEN",
+	"SENDGRID_KEY",
+	"HUGGINGFACE_TOKEN",
+	"DOCKER_PAT",
+	"DIGITALOCEAN_TOKEN",
+	"TWILIO_KEY",
+	"ENV_SECRET_ASSIGNMENT",
+	"API_KEY",
+}
+
+// FinancialCategories lists all built-in financial PII detector category names.
+var FinancialCategories = []string{
+	"CREDIT_CARD",
+	"IBAN",
+	"ROUTING_NUMBER",
+	"TIN_EIN",
+}
+
+// ClinicalCategories lists all built-in clinical PII detector category names.
+var ClinicalCategories = []string{
+	"NPI",
+	"MRN",
+}
+
+// PersonalCategories lists all built-in personal PII detector category names.
+var PersonalCategories = []string{
+	"SSN",
+	"EMAIL",
+	"PHONE",
+	"IP_ADDRESS",
+	"MAC_ADDRESS",
+	"DATE_OF_BIRTH",
+	"PASSPORT",
+	"DRIVERS_LICENSE",
+	"STREET_ADDRESS",
+	"SOCIAL_HANDLE",
+	"CRYPTO_ADDRESS",
+}
+
+var (
+	allCategoriesSet = buildAllCategoriesSet()
+
+	validPresets = map[string]bool{
+		"pii":       true,
+		"financial": true,
+		"clinical":  true,
+		"secrets":   true,
+	}
+
+	validStyles = map[string]bool{
+		"placeholder":         true,
+		"indexed-placeholder": true,
+		"mask":                true,
+		"hash":                true,
+		"category-tag":        true,
+	}
+
+	forbiddenKeys = map[string]bool{
+		"__proto__":   true,
+		"prototype":   true,
+		"constructor": true,
+	}
+
+	validTopKeys = map[string]bool{
+		"$schema":            true,
+		"guards_spec":        true,
+		"issuer":             true,
+		"standard":           true,
+		"license":            true,
+		"mode":               true,
+		"preset":             true,
+		"allow_subdir_relax": true,
+		"boundaries":         true,
+		"pii_redaction":      true,
+		"premise_guard":      true,
+	}
+
+	validBoundaryKeys = map[string]bool{
+		"input":         true,
+		"tool_call":     true,
+		"tool_output":   true,
+		"stream_output": true,
+		"memory_write":  true,
+	}
+
+	validPIIKeys = map[string]bool{
+		"enabled":            true,
+		"presets":            true,
+		"categories":         true,
+		"style":              true,
+		"code_diff_immunity": true,
+		"holdback_chars":     true,
+		"max_token_chars":    true,
+		"max_block_chars":    true,
+		"vault_enabled":      true,
+		"vault_allow_tools":  true,
+		"deny_paths":         true,
+		"allowlist":          true,
+		"denylist":           true,
+	}
+
+	validPremiseKeys = map[string]bool{
+		"enabled":        true,
+		"cue_gate":       true,
+		"min_confidence": true,
+		"revisions":      true,
+		"fail_open":      true,
+	}
+
+	textBoundaryRank = map[string]int{
+		"off":    0,
+		"flag":   1,
+		"redact": 2,
+		"block":  3,
+	}
+
+	toolCallBoundaryRank = map[string]int{
+		"off":           0,
+		"flag":          1,
+		"block_secrets": 2,
+		"redact":        3,
+		"block":         4,
+	}
+
+	memoryWriteBoundaryRank = map[string]int{
+		"off":               0,
+		"flag":              1,
+		"redact":            2,
+		"verify_and_redact": 3,
+		"block":             4,
+	}
+
+	skipWalkDirs = map[string]bool{
+		".git":         true,
+		"node_modules": true,
+		"dist":         true,
+		"build":        true,
+		".next":        true,
+		"coverage":     true,
+		".turbo":       true,
+		".cache":       true,
+		"__pycache__":  true,
+		".venv":        true,
+		"venv":         true,
+	}
+)
+
+func buildAllCategoriesSet() map[string]bool {
+	m := make(map[string]bool, 36)
+	for _, list := range [][]string{SecretCategories, FinancialCategories, ClinicalCategories, PersonalCategories} {
+		for _, c := range list {
+			m[c] = true
+		}
+	}
+	m["CUSTOM_DENYLIST"] = true
+	return m
+}
+
+// Boundaries configures enforcement actions across the five runtime boundaries.
+type Boundaries struct {
+	// Input controls inbound prompt handling.
+	Input string `json:"input"`
+	// ToolCall controls outbound tool argument checks.
+	ToolCall string `json:"toolCall"`
+	// ToolOutput controls tool output handling before context injection.
+	ToolOutput string `json:"toolOutput"`
+	// StreamOutput controls token stream redaction or blocking.
+	StreamOutput string `json:"streamOutput"`
+	// MemoryWrite controls persistent memory write verification and redaction.
+	MemoryWrite string `json:"memoryWrite"`
+}
+
+// PIIRedaction configures deterministic secret and PII detection, streaming bounds, and deny_paths.
+type PIIRedaction struct {
+	// Enabled toggles deterministic PII and secret redaction.
+	Enabled bool `json:"enabled"`
+	// Presets lists active detector presets (pii, financial, clinical, secrets).
+	Presets []string `json:"presets"`
+	// Categories optionally overrides presets with an explicit list of category names.
+	Categories []string `json:"categories,omitempty"`
+	// Style selects replacement tag formatting.
+	Style string `json:"style"`
+	// CodeDiffImmunity preserves git commit SHAs, UUIDs, diff headers, semver, and loopback IPs.
+	CodeDiffImmunity bool `json:"codeDiffImmunity"`
+	// HoldbackChars sets the trailing sliding-window holdback in Unicode runes.
+	HoldbackChars int `json:"holdbackChars"`
+	// MaxTokenChars bounds pending unbounded tokens in Unicode runes before fail-closed drain.
+	MaxTokenChars int `json:"maxTokenChars"`
+	// MaxBlockChars bounds open PEM blocks in Unicode runes before fail-closed drain.
+	MaxBlockChars int `json:"maxBlockChars"`
+	// VaultEnabled permits selective non-secret PII pass-through to allowlisted tool fields.
+	VaultEnabled bool `json:"vaultEnabled"`
+	// VaultAllowTools maps tool names to allowlisted argument field paths.
+	VaultAllowTools map[string][]string `json:"vaultAllowTools"`
+	// DenyPaths lists case-insensitive repository glob patterns blocked from agent file access.
+	DenyPaths []string `json:"denyPaths"`
+	// Allowlist lists exact literal strings exempted from redaction.
+	Allowlist []string `json:"allowlist"`
+	// Denylist lists custom literal strings or prefixes redacted as CUSTOM_DENYLIST.
+	Denylist []string `json:"denylist"`
+}
+
+// PremiseGuard configures anti-gaslighting premise verification before memory writes.
+type PremiseGuard struct {
+	// Enabled toggles premise verification on memory_write.
+	Enabled bool `json:"enabled"`
+	// CueGate restricts verification to messages matching premise-assertion cues.
+	CueGate bool `json:"cueGate"`
+	// MinConfidence sets the minimum verifier confidence threshold in [0, 1].
+	MinConfidence float64 `json:"minConfidence"`
+	// Revisions controls whether contradictory user revisions are allowed ("allow" or "deny").
+	Revisions string `json:"revisions"`
+	// FailOpen controls whether verifier timeouts allow or block the write.
+	FailOpen bool `json:"failOpen"`
+}
+
+// Policy represents a parsed and validated GUARDS.md 1.0 policy document.
+type Policy struct {
+	// GuardsSpec is the GUARDS.md specification version ("1.0").
+	GuardsSpec string `json:"guardsSpec"`
+	// Issuer identifies the specification issuer.
+	Issuer string `json:"issuer"`
+	// Standard names the guardrail standard.
+	Standard string `json:"standard"`
+	// License specifies the policy license identifier.
+	License string `json:"license"`
+	// Mode is "enforce" or "dry-run".
+	Mode string `json:"mode"`
+	// Preset identifies the policy preset name.
+	Preset string `json:"preset"`
+	// AllowSubdirRelax controls whether child directories may relax parent rules.
+	AllowSubdirRelax bool `json:"allowSubdirRelax"`
+	// Boundaries holds per-boundary actions.
+	Boundaries Boundaries `json:"boundaries"`
+	// PIIRedaction holds secret/PII redaction and deny_paths configuration.
+	PIIRedaction PIIRedaction `json:"piiRedaction"`
+	// PremiseGuard holds memory_write premise verification settings.
+	PremiseGuard PremiseGuard `json:"premiseGuard"`
+}
+
+// ParseError reports a syntax, schema, or constraint failure in GUARDS.md frontmatter.
+type ParseError struct {
+	// Message describes the validation error.
+	Message string
+	// Line is the 1-based line number in GUARDS.md, or 0 when document-wide.
+	Line int
+}
+
+// Error formats the parse error with file and optional line context.
+func (e *ParseError) Error() string {
+	if e.Line > 0 {
+		return fmt.Sprintf("GUARDS.md line %d: %s", e.Line, e.Message)
+	}
+	return fmt.Sprintf("GUARDS.md: %s", e.Message)
+}
+
+// DefaultPolicy returns a fresh default strict GUARDS.md 1.0 policy.
+func DefaultPolicy() *Policy {
+	return &Policy{
+		GuardsSpec:       "1.0",
+		Issuer:           "Framers Lab, Inc.",
+		Standard:         "AgentOS Guardrails",
+		License:          "Apache-2.0",
+		Mode:             "enforce",
+		Preset:           "coding-agent",
+		AllowSubdirRelax: false,
+		Boundaries:       Boundaries{
+			Input:        "redact",
+			ToolCall:     "block_secrets",
+			ToolOutput:   "redact",
+			StreamOutput: "redact",
+			MemoryWrite:  "verify_and_redact",
+		},
+		PIIRedaction: PIIRedaction{
+			Enabled:          true,
+			Presets:          []string{"pii", "financial", "clinical", "secrets"},
+			Categories:       nil,
+			Style:            "placeholder",
+			CodeDiffImmunity: true,
+			HoldbackChars:    256,
+			MaxTokenChars:    2048,
+			MaxBlockChars:    4096,
+			VaultEnabled:     false,
+			VaultAllowTools:  map[string][]string{},
+			DenyPaths:        []string{"**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*"},
+			Allowlist:        []string{},
+			Denylist:         []string{},
+		},
+		PremiseGuard: PremiseGuard{
+			Enabled:       true,
+			CueGate:       true,
+			MinConfidence: 0.7,
+			Revisions:     "allow",
+			FailOpen:      true,
+		},
+	}
+}
+
+// ClonePolicy returns a deep copy of p, or DefaultPolicy() if p is nil.
+func ClonePolicy(p *Policy) *Policy {
+	if p == nil {
+		return DefaultPolicy()
+	}
+	cp := *p
+	cp.PIIRedaction.Presets = cloneStringSliceNonNil(p.PIIRedaction.Presets)
+	if p.PIIRedaction.Categories != nil {
+		cp.PIIRedaction.Categories = cloneStringSliceNonNil(p.PIIRedaction.Categories)
+	} else {
+		cp.PIIRedaction.Categories = nil
+	}
+	cp.PIIRedaction.DenyPaths = cloneStringSliceNonNil(p.PIIRedaction.DenyPaths)
+	cp.PIIRedaction.Allowlist = cloneStringSliceNonNil(p.PIIRedaction.Allowlist)
+	cp.PIIRedaction.Denylist = cloneStringSliceNonNil(p.PIIRedaction.Denylist)
+	vat := make(map[string][]string, len(p.PIIRedaction.VaultAllowTools))
+	for k, v := range p.PIIRedaction.VaultAllowTools {
+		vat[k] = cloneStringSliceNonNil(v)
+	}
+	cp.PIIRedaction.VaultAllowTools = vat
+	return &cp
+}
+
+func cloneStringSliceNonNil(in []string) []string {
+	if len(in) == 0 {
+		return []string{}
+	}
+	out := make([]string, len(in))
+	copy(out, in)
+	return out
+}
+
+func isASCIIWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
+}
+
+func stripInlineComment(raw string) string {
+	inSingle := false
+	inDouble := false
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if inDouble && ch == '\\' && i+1 < len(raw) {
+			i++
+			continue
+		}
+		if ch == '\'' && !inDouble {
+			inSingle = !inSingle
+		} else if ch == '"' && !inSingle {
+			inDouble = !inDouble
+		} else if ch == '#' && !inSingle && !inDouble && (i == 0 || isASCIIWhitespace(raw[i-1])) {
+			return strings.TrimSpace(raw[:i])
+		}
+	}
+	return strings.TrimSpace(raw)
+}
+
+func unquoteString(val string, lineNum int) (string, error) {
+	if strings.HasPrefix(val, "\"") {
+		if !strings.HasSuffix(val, "\"") || len(val) < 2 {
+			return "", &ParseError{Message: "Unterminated double-quoted string", Line: lineNum}
+		}
+		inner := val[1 : len(val)-1]
+		var b strings.Builder
+		b.Grow(len(inner))
+		for i := 0; i < len(inner); i++ {
+			if inner[i] == '\\' {
+				if i+1 >= len(inner) {
+					return "", &ParseError{Message: "Unterminated escape in double-quoted string", Line: lineNum}
+				}
+				next := inner[i+1]
+				if next == '"' || next == '\\' {
+					b.WriteByte(next)
+					i++
+					continue
+				}
+			}
+			b.WriteByte(inner[i])
+		}
+		return b.String(), nil
+	}
+	if strings.HasPrefix(val, "'") {
+		if !strings.HasSuffix(val, "'") || len(val) < 2 {
+			return "", &ParseError{Message: "Unterminated single-quoted string", Line: lineNum}
+		}
+		inner := val[1 : len(val)-1]
+		return strings.ReplaceAll(inner, "''", "'"), nil
+	}
+	return val, nil
+}
+
+func isSimpleNumericLiteral(s string) (isNum bool, isFloat bool) {
+	if s == "" {
+		return false, false
+	}
+	i := 0
+	if s[0] == '-' {
+		i++
+		if i >= len(s) {
+			return false, false
+		}
+	}
+	digits := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		digits++
+		i++
+	}
+	if digits == 0 {
+		return false, false
+	}
+	if i == len(s) {
+		return true, false
+	}
+	if s[i] != '.' {
+		return false, false
+	}
+	i++
+	fracDigits := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		fracDigits++
+		i++
+	}
+	if fracDigits == 0 || i != len(s) {
+		return false, false
+	}
+	return true, true
+}
+
+func parseScalar(raw string, lineNum int) (any, error) {
+	cleaned := stripInlineComment(raw)
+	if strings.HasPrefix(cleaned, "[") && strings.HasSuffix(cleaned, "]") {
+		inner := strings.TrimSpace(cleaned[1 : len(cleaned)-1])
+		if inner == "" {
+			return []string{}, nil
+		}
+		items := []string{}
+		var current strings.Builder
+		inSingle := false
+		inDouble := false
+		for i := 0; i < len(inner); i++ {
+			ch := inner[i]
+			if inDouble && ch == '\\' && i+1 < len(inner) {
+				current.WriteByte(ch)
+				current.WriteByte(inner[i+1])
+				i++
+				continue
+			}
+			if ch == '\'' && !inDouble {
+				inSingle = !inSingle
+				current.WriteByte(ch)
+			} else if ch == '"' && !inSingle {
+				inDouble = !inDouble
+				current.WriteByte(ch)
+			} else if ch == ',' && !inSingle && !inDouble {
+				piece := strings.TrimSpace(current.String())
+				uq, err := unquoteString(piece, lineNum)
+				if err != nil {
+					return nil, err
+				}
+				items = append(items, uq)
+				current.Reset()
+			} else {
+				current.WriteByte(ch)
+			}
+		}
+		if inSingle || inDouble {
+			return nil, &ParseError{Message: "Unterminated quote inside inline array", Line: lineNum}
+		}
+		tail := strings.TrimSpace(current.String())
+		if tail != "" {
+			uq, err := unquoteString(tail, lineNum)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, uq)
+		}
+		return items, nil
+	}
+	if cleaned == "true" {
+		return true, nil
+	}
+	if cleaned == "false" {
+		return false, nil
+	}
+	if isNum, isFloat := isSimpleNumericLiteral(cleaned); isNum {
+		if isFloat {
+			f, err := strconv.ParseFloat(cleaned, 64)
+			if err != nil {
+				return nil, &ParseError{Message: fmt.Sprintf("Invalid number %q", cleaned), Line: lineNum}
+			}
+			return f, nil
+		}
+		n, err := strconv.Atoi(cleaned)
+		if err != nil {
+			return nil, &ParseError{Message: fmt.Sprintf("Invalid integer %q", cleaned), Line: lineNum}
+		}
+		return n, nil
+	}
+	return unquoteString(cleaned, lineNum)
+}
+
+func expectBool(val any, key string, lineNum int) (bool, error) {
+	b, ok := val.(bool)
+	if !ok {
+		return false, &ParseError{Message: fmt.Sprintf("Expected boolean for %s", key), Line: lineNum}
+	}
+	return b, nil
+}
+
+func expectPosInt(val any, key string, lineNum int) (int, error) {
+	n, ok := val.(int)
+	if !ok || n < 1 {
+		return 0, &ParseError{Message: fmt.Sprintf("Expected positive integer for %s", key), Line: lineNum}
+	}
+	return n, nil
+}
+
+func expectStrList(val any, key string, lineNum int) ([]string, error) {
+	list, ok := val.([]string)
+	if !ok {
+		return nil, &ParseError{Message: fmt.Sprintf("Expected string array for %s", key), Line: lineNum}
+	}
+	return cloneStringSliceNonNil(list), nil
+}
+
+type listTarget struct {
+	parent map[string]any
+	key    string
+}
+
+// ParsePolicy parses and validates GUARDS.md YAML frontmatter strictly according to GUARDS.md 1.0.
+func ParsePolicy(markdown string) (*Policy, error) {
+	normalized := strings.ReplaceAll(markdown, "\r\n", "\n")
+	lines := strings.Split(normalized, "\n")
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
+		return nil, &ParseError{Message: "Missing opening YAML frontmatter delimiter \"---\"", Line: 1}
+	}
+
+	endIdx := -1
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "---" {
+			endIdx = i
+			break
+		}
+	}
+	if endIdx == -1 {
+		return nil, &ParseError{Message: "Missing closing YAML frontmatter delimiter \"---\""}
+	}
+
+	root := make(map[string]any)
+	seenPaths := make(map[string]bool)
+	currentSection := ""
+	currentSubmap := ""
+	var currentList *listTarget
+
+	for i := 1; i < endIdx; i++ {
+		lineNum := i + 1
+		rawLine := lines[i]
+		trimmed := strings.TrimSpace(rawLine)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		strippedSpaces := strings.TrimLeft(rawLine, " ")
+		if strings.HasPrefix(strippedSpaces, "\t") {
+			return nil, &ParseError{Message: "Indentation must use spaces, not tabs", Line: lineNum}
+		}
+		indent := len(rawLine) - len(strippedSpaces)
+		if indent%2 != 0 {
+			return nil, &ParseError{Message: "Indentation must use multiples of 2 spaces", Line: lineNum}
+		}
+
+		if strings.HasPrefix(trimmed, "- ") {
+			if currentList == nil {
+				return nil, &ParseError{Message: "Unexpected list item without a parent key", Line: lineNum}
+			}
+			existing, ok := currentList.parent[currentList.key].([]string)
+			if !ok {
+				return nil, &ParseError{Message: fmt.Sprintf("Cannot append list item to non-array %q", currentList.key), Line: lineNum}
+			}
+			itemVal, err := parseScalar(trimmed[2:], lineNum)
+			if err != nil {
+				return nil, err
+			}
+			strItem, ok := itemVal.(string)
+			if !ok {
+				return nil, &ParseError{Message: "Block list items must be strings", Line: lineNum}
+			}
+			currentList.parent[currentList.key] = append(existing, strItem)
+			continue
+		}
+
+		currentList = nil
+		colonIdx := strings.IndexByte(trimmed, ':')
+		if colonIdx <= 0 {
+			return nil, &ParseError{Message: fmt.Sprintf("Malformed key-value line %q", trimmed), Line: lineNum}
+		}
+
+		key, err := unquoteString(strings.TrimSpace(trimmed[:colonIdx]), lineNum)
+		if err != nil {
+			return nil, err
+		}
+		if forbiddenKeys[key] {
+			return nil, &ParseError{Message: fmt.Sprintf("Forbidden key %q", key), Line: lineNum}
+		}
+		rest := stripInlineComment(trimmed[colonIdx+1:])
+
+		switch indent {
+		case 0:
+			currentSection = ""
+			currentSubmap = ""
+			if seenPaths[key] {
+				return nil, &ParseError{Message: fmt.Sprintf("Duplicate key %q", key), Line: lineNum}
+			}
+			seenPaths[key] = true
+			if rest == "" {
+				root[key] = make(map[string]any)
+				currentSection = key
+			} else {
+				val, err := parseScalar(rest, lineNum)
+				if err != nil {
+					return nil, err
+				}
+				root[key] = val
+			}
+		case 2:
+			if currentSection == "" {
+				return nil, &ParseError{Message: fmt.Sprintf("Indented key %q has no parent section", key), Line: lineNum}
+			}
+			currentSubmap = ""
+			parentObj, ok := root[currentSection].(map[string]any)
+			if !ok {
+				return nil, &ParseError{Message: fmt.Sprintf("Section %q is not a mapping", currentSection), Line: lineNum}
+			}
+			pathKey := currentSection + "." + key
+			if seenPaths[pathKey] {
+				return nil, &ParseError{Message: fmt.Sprintf("Duplicate key %q", pathKey), Line: lineNum}
+			}
+			seenPaths[pathKey] = true
+			if rest == "" {
+				if key == "vault_allow_tools" {
+					parentObj[key] = make(map[string]any)
+					currentSubmap = key
+				} else {
+					parentObj[key] = []string{}
+					currentList = &listTarget{parent: parentObj, key: key}
+				}
+			} else if rest == "{}" {
+				parentObj[key] = make(map[string]any)
+			} else {
+				val, err := parseScalar(rest, lineNum)
+				if err != nil {
+					return nil, err
+				}
+				parentObj[key] = val
+			}
+		case 4:
+			if currentSection == "" || currentSubmap == "" {
+				return nil, &ParseError{Message: fmt.Sprintf("Deeply indented key %q has no nested map parent", key), Line: lineNum}
+			}
+			parentObj := root[currentSection].(map[string]any)
+			subObj, ok := parentObj[currentSubmap].(map[string]any)
+			if !ok {
+				return nil, &ParseError{Message: fmt.Sprintf("Nested key %q is not a mapping", currentSubmap), Line: lineNum}
+			}
+			toolKey, err := unquoteString(key, lineNum)
+			if err != nil {
+				return nil, err
+			}
+			if forbiddenKeys[toolKey] {
+				return nil, &ParseError{Message: fmt.Sprintf("Forbidden tool key %q", toolKey), Line: lineNum}
+			}
+			pathKey := currentSection + "." + currentSubmap + "." + toolKey
+			if seenPaths[pathKey] {
+				return nil, &ParseError{Message: fmt.Sprintf("Duplicate key %q", pathKey), Line: lineNum}
+			}
+			seenPaths[pathKey] = true
+			if rest == "" {
+				subObj[toolKey] = []string{}
+				currentList = &listTarget{parent: subObj, key: toolKey}
+			} else {
+				val, err := parseScalar(rest, lineNum)
+				if err != nil {
+					return nil, err
+				}
+				subObj[toolKey] = val
+			}
+		default:
+			return nil, &ParseError{Message: "Maximum nesting depth (4 spaces) exceeded", Line: lineNum}
+		}
+	}
+
+	return validateParsedRoot(root)
+}
+
+func validateParsedRoot(root map[string]any) (*Policy, error) {
+	for topKey := range root {
+		if !validTopKeys[topKey] {
+			return nil, &ParseError{Message: fmt.Sprintf("Unknown top-level key %q", topKey)}
+		}
+	}
+
+	if rawSchema, ok := root["$schema"]; ok {
+		s, isStr := rawSchema.(string)
+		if !isStr || strings.TrimSpace(s) == "" {
+			return nil, &ParseError{Message: "Expected non-empty string for $schema"}
+		}
+	}
+
+	policy := DefaultPolicy()
+
+	rawSpec, hasSpec := root["guards_spec"]
+	if !hasSpec {
+		return nil, &ParseError{Message: "Missing required guards_spec: \"1.0\""}
+	}
+	specValid := false
+	switch v := rawSpec.(type) {
+	case string:
+		specValid = v == "1.0"
+	case float64:
+		specValid = v == 1.0
+	}
+	if !specValid {
+		return nil, &ParseError{Message: fmt.Sprintf("Unsupported guards_spec version %q (expected \"1.0\")", fmt.Sprint(rawSpec))}
+	}
+
+	for _, metaField := range []struct {
+		key string
+		dst *string
+	}{
+		{key: "issuer", dst: &policy.Issuer},
+		{key: "standard", dst: &policy.Standard},
+		{key: "license", dst: &policy.License},
+	} {
+		if rawVal, ok := root[metaField.key]; ok {
+			s, isStr := rawVal.(string)
+			if !isStr {
+				return nil, &ParseError{Message: fmt.Sprintf("Expected string for %s", metaField.key)}
+			}
+			if strings.TrimSpace(s) != "" {
+				*metaField.dst = strings.TrimSpace(s)
+			}
+		}
+	}
+
+	if rawMode, ok := root["mode"]; ok {
+		modeStr, isStr := rawMode.(string)
+		if !isStr || (modeStr != "enforce" && modeStr != "dry-run") {
+			return nil, &ParseError{Message: fmt.Sprintf("Invalid mode %q", fmt.Sprint(rawMode))}
+		}
+		policy.Mode = modeStr
+	}
+
+	if rawPreset, ok := root["preset"]; ok {
+		presetStr, isStr := rawPreset.(string)
+		if !isStr || (presetStr != "coding-agent" && presetStr != "support-vault" && presetStr != "clinical-building-block" && presetStr != "custom") {
+			return nil, &ParseError{Message: fmt.Sprintf("Invalid preset %q", fmt.Sprint(rawPreset))}
+		}
+		policy.Preset = presetStr
+	}
+
+	if rawRelax, ok := root["allow_subdir_relax"]; ok {
+		b, err := expectBool(rawRelax, "allow_subdir_relax", 1)
+		if err != nil {
+			return nil, err
+		}
+		policy.AllowSubdirRelax = b
+	}
+
+	if rawBoundaries, ok := root["boundaries"]; ok {
+		bMap, isMap := rawBoundaries.(map[string]any)
+		if !isMap {
+			return nil, &ParseError{Message: "boundaries must be a mapping"}
+		}
+		for bKey := range bMap {
+			if !validBoundaryKeys[bKey] {
+				return nil, &ParseError{Message: fmt.Sprintf("Unknown boundaries key %q", bKey)}
+			}
+		}
+		for _, spec := range []struct {
+			field string
+			dst   *string
+			ranks map[string]int
+		}{
+			{field: "input", dst: &policy.Boundaries.Input, ranks: textBoundaryRank},
+			{field: "tool_call", dst: &policy.Boundaries.ToolCall, ranks: toolCallBoundaryRank},
+			{field: "tool_output", dst: &policy.Boundaries.ToolOutput, ranks: textBoundaryRank},
+			{field: "stream_output", dst: &policy.Boundaries.StreamOutput, ranks: textBoundaryRank},
+			{field: "memory_write", dst: &policy.Boundaries.MemoryWrite, ranks: memoryWriteBoundaryRank},
+		} {
+			if rawVal, exists := bMap[spec.field]; exists {
+				s, isStr := rawVal.(string)
+				if !isStr {
+					return nil, &ParseError{Message: fmt.Sprintf("Invalid boundaries.%s action %q", spec.field, fmt.Sprint(rawVal))}
+				}
+				if _, ok := spec.ranks[s]; !ok {
+					return nil, &ParseError{Message: fmt.Sprintf("Invalid boundaries.%s action %q", spec.field, s)}
+				}
+				*spec.dst = s
+			}
+		}
+	}
+
+	if rawPII, ok := root["pii_redaction"]; ok {
+		pMap, isMap := rawPII.(map[string]any)
+		if !isMap {
+			return nil, &ParseError{Message: "pii_redaction must be a mapping"}
+		}
+		for pKey := range pMap {
+			if !validPIIKeys[pKey] {
+				return nil, &ParseError{Message: fmt.Sprintf("Unknown pii_redaction key %q", pKey)}
+			}
+		}
+		pr := &policy.PIIRedaction
+		if v, exists := pMap["enabled"]; exists {
+			b, err := expectBool(v, "pii_redaction.enabled", 1)
+			if err != nil {
+				return nil, err
+			}
+			pr.Enabled = b
+		}
+		if v, exists := pMap["presets"]; exists {
+			items, err := expectStrList(v, "pii_redaction.presets", 1)
+			if err != nil {
+				return nil, err
+			}
+			for _, item := range items {
+				if !validPresets[item] {
+					return nil, &ParseError{Message: fmt.Sprintf("Unknown PII preset %q", item)}
+				}
+			}
+			pr.Presets = items
+		}
+		if v, exists := pMap["categories"]; exists {
+			items, err := expectStrList(v, "pii_redaction.categories", 1)
+			if err != nil {
+				return nil, err
+			}
+			for _, item := range items {
+				if !allCategoriesSet[item] {
+					return nil, &ParseError{Message: fmt.Sprintf("Unknown PII category %q", item)}
+				}
+			}
+			pr.Categories = items
+		}
+		if v, exists := pMap["style"]; exists {
+			s, isStr := v.(string)
+			if !isStr || !validStyles[s] {
+				return nil, &ParseError{Message: fmt.Sprintf("Unknown redaction style %q", fmt.Sprint(v))}
+			}
+			pr.Style = s
+		}
+		if v, exists := pMap["code_diff_immunity"]; exists {
+			b, err := expectBool(v, "pii_redaction.code_diff_immunity", 1)
+			if err != nil {
+				return nil, err
+			}
+			pr.CodeDiffImmunity = b
+		}
+		if v, exists := pMap["holdback_chars"]; exists {
+			hb, err := expectPosInt(v, "pii_redaction.holdback_chars", 1)
+			if err != nil {
+				return nil, err
+			}
+			if hb < 64 || hb > 1024 {
+				return nil, &ParseError{Message: "pii_redaction.holdback_chars must be in [64, 1024]"}
+			}
+			pr.HoldbackChars = hb
+		}
+		if v, exists := pMap["max_token_chars"]; exists {
+			mt, err := expectPosInt(v, "pii_redaction.max_token_chars", 1)
+			if err != nil {
+				return nil, err
+			}
+			if mt < 64 || mt > 16384 {
+				return nil, &ParseError{Message: "pii_redaction.max_token_chars must be in [64, 16384]"}
+			}
+			pr.MaxTokenChars = mt
+		}
+		if v, exists := pMap["max_block_chars"]; exists {
+			mb, err := expectPosInt(v, "pii_redaction.max_block_chars", 1)
+			if err != nil {
+				return nil, err
+			}
+			if mb < 256 || mb > 65536 {
+				return nil, &ParseError{Message: "pii_redaction.max_block_chars must be in [256, 65536]"}
+			}
+			pr.MaxBlockChars = mb
+		}
+		if v, exists := pMap["vault_enabled"]; exists {
+			b, err := expectBool(v, "pii_redaction.vault_enabled", 1)
+			if err != nil {
+				return nil, err
+			}
+			pr.VaultEnabled = b
+		}
+		if v, exists := pMap["vault_allow_tools"]; exists {
+			switch vat := v.(type) {
+			case []string:
+				if len(vat) > 0 {
+					return nil, &ParseError{Message: "pii_redaction.vault_allow_tools must map tool names to explicit argument-key arrays"}
+				}
+				pr.VaultAllowTools = map[string][]string{}
+			case map[string]any:
+				allowMap := make(map[string][]string, len(vat))
+				for toolName, keysVal := range vat {
+					if forbiddenKeys[toolName] {
+						return nil, &ParseError{Message: fmt.Sprintf("Forbidden tool key %q", toolName)}
+					}
+					keys, err := expectStrList(keysVal, "pii_redaction.vault_allow_tools."+toolName, 1)
+					if err != nil {
+						return nil, err
+					}
+					allowMap[toolName] = keys
+				}
+				pr.VaultAllowTools = allowMap
+			default:
+				return nil, &ParseError{Message: "Invalid pii_redaction.vault_allow_tools map"}
+			}
+		}
+		if v, exists := pMap["deny_paths"]; exists {
+			items, err := expectStrList(v, "pii_redaction.deny_paths", 1)
+			if err != nil {
+				return nil, err
+			}
+			pr.DenyPaths = items
+		}
+		if v, exists := pMap["allowlist"]; exists {
+			items, err := expectStrList(v, "pii_redaction.allowlist", 1)
+			if err != nil {
+				return nil, err
+			}
+			pr.Allowlist = items
+		}
+		if v, exists := pMap["denylist"]; exists {
+			dl, err := expectStrList(v, "pii_redaction.denylist", 1)
+			if err != nil {
+				return nil, err
+			}
+			for _, term := range dl {
+				termLen := utf8.RuneCountInString(term)
+				if termLen > pr.MaxTokenChars {
+					return nil, &ParseError{
+						Message: fmt.Sprintf("pii_redaction.denylist literal length (%d) exceeds max_token_chars (%d)", termLen, pr.MaxTokenChars),
+					}
+				}
+			}
+			pr.Denylist = dl
+		}
+	}
+
+	if rawPG, ok := root["premise_guard"]; ok {
+		pgMap, isMap := rawPG.(map[string]any)
+		if !isMap {
+			return nil, &ParseError{Message: "premise_guard must be a mapping"}
+		}
+		for pgKey := range pgMap {
+			if !validPremiseKeys[pgKey] {
+				return nil, &ParseError{Message: fmt.Sprintf("Unknown premise_guard key %q", pgKey)}
+			}
+		}
+		pg := &policy.PremiseGuard
+		if v, exists := pgMap["enabled"]; exists {
+			b, err := expectBool(v, "premise_guard.enabled", 1)
+			if err != nil {
+				return nil, err
+			}
+			pg.Enabled = b
+		}
+		if v, exists := pgMap["cue_gate"]; exists {
+			b, err := expectBool(v, "premise_guard.cue_gate", 1)
+			if err != nil {
+				return nil, err
+			}
+			pg.CueGate = b
+		}
+		if v, exists := pgMap["min_confidence"]; exists {
+			var mc float64
+			switch num := v.(type) {
+			case float64:
+				mc = num
+			case int:
+				mc = float64(num)
+			default:
+				return nil, &ParseError{Message: "premise_guard.min_confidence must be in [0, 1]"}
+			}
+			if mc < 0 || mc > 1 {
+				return nil, &ParseError{Message: "premise_guard.min_confidence must be in [0, 1]"}
+			}
+			pg.MinConfidence = mc
+		}
+		if v, exists := pgMap["revisions"]; exists {
+			s, isStr := v.(string)
+			if !isStr || (s != "allow" && s != "deny") {
+				return nil, &ParseError{Message: fmt.Sprintf("Invalid premise_guard.revisions %q", fmt.Sprint(v))}
+			}
+			pg.Revisions = s
+		}
+		if v, exists := pgMap["fail_open"]; exists {
+			b, err := expectBool(v, "premise_guard.fail_open", 1)
+			if err != nil {
+				return nil, err
+			}
+			pg.FailOpen = b
+		}
+	}
+
+	return policy, nil
+}
+
+func unionPreserve(a, b []string) []string {
+	out := make([]string, 0, len(a)+len(b))
+	seen := make(map[string]bool, len(a)+len(b))
+	for _, item := range a {
+		if !seen[item] {
+			seen[item] = true
+			out = append(out, item)
+		}
+	}
+	for _, item := range b {
+		if !seen[item] {
+			seen[item] = true
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// ExpandCategories expands active PII detector categories from explicit categories or presets.
+func ExpandCategories(pr PIIRedaction) []string {
+	if pr.Categories != nil {
+		return unionPreserve(pr.Categories, nil)
+	}
+	out := []string{}
+	for _, preset := range pr.Presets {
+		switch preset {
+		case "secrets":
+			out = unionPreserve(out, SecretCategories)
+		case "financial":
+			out = unionPreserve(out, FinancialCategories)
+		case "clinical":
+			out = unionPreserve(out, ClinicalCategories)
+		case "pii":
+			out = unionPreserve(out, PersonalCategories)
+		}
+	}
+	if len(pr.Denylist) > 0 {
+		out = unionPreserve(out, []string{"CUSTOM_DENYLIST"})
+	}
+	return out
+}
+
+// MergePolicies merges parent and child subdirectory policies with strict monotonic tightening.
+func MergePolicies(parent, child *Policy) *Policy {
+	if parent == nil && child == nil {
+		return DefaultPolicy()
+	}
+	if parent == nil {
+		return ClonePolicy(child)
+	}
+	if child == nil {
+		return ClonePolicy(parent)
+	}
+
+	allowRelax := parent.AllowSubdirRelax && child.AllowSubdirRelax
+	if parent.AllowSubdirRelax {
+		merged := ClonePolicy(child)
+		merged.AllowSubdirRelax = allowRelax
+		return merged
+	}
+
+	stricter := func(a, b string, rank map[string]int) string {
+		if rank[a] >= rank[b] {
+			return a
+		}
+		return b
+	}
+	stricterToolCall := func(a, b string) string {
+		if (a == "block_secrets" && b == "redact") || (a == "redact" && b == "block_secrets") {
+			return "block"
+		}
+		return stricter(a, b, toolCallBoundaryRank)
+	}
+
+	parentAllowSet := make(map[string]bool, len(parent.PIIRedaction.Allowlist))
+	for _, x := range parent.PIIRedaction.Allowlist {
+		parentAllowSet[x] = true
+	}
+	mergedAllowlist := []string{}
+	for _, x := range child.PIIRedaction.Allowlist {
+		if parentAllowSet[x] {
+			mergedAllowlist = append(mergedAllowlist, x)
+		}
+	}
+
+	vaultAllow := map[string][]string{}
+	for toolName, pKeys := range parent.PIIRedaction.VaultAllowTools {
+		cKeys, ok := child.PIIRedaction.VaultAllowTools[toolName]
+		if !ok {
+			continue
+		}
+		cSet := make(map[string]bool, len(cKeys))
+		for _, k := range cKeys {
+			cSet[k] = true
+		}
+		var inter []string
+		for _, k := range pKeys {
+			if cSet[k] {
+				inter = append(inter, k)
+			}
+		}
+		if len(inter) > 0 {
+			vaultAllow[toolName] = inter
+		}
+	}
+
+	var mergedCategories []string
+	if parent.PIIRedaction.Categories != nil || child.PIIRedaction.Categories != nil {
+		mergedCategories = unionPreserve(ExpandCategories(parent.PIIRedaction), ExpandCategories(child.PIIRedaction))
+	}
+
+	mode := "dry-run"
+	if parent.Mode == "enforce" || child.Mode == "enforce" {
+		mode = "enforce"
+	}
+	preset := parent.Preset
+	if child.Preset == "custom" {
+		preset = "custom"
+	}
+	revisions := "allow"
+	if parent.PremiseGuard.Revisions == "deny" || child.PremiseGuard.Revisions == "deny" {
+		revisions = "deny"
+	}
+	minConf := parent.PremiseGuard.MinConfidence
+	if child.PremiseGuard.MinConfidence < minConf {
+		minConf = child.PremiseGuard.MinConfidence
+	}
+
+	return &Policy{
+		GuardsSpec:       "1.0",
+		Issuer:           parent.Issuer,
+		Standard:         parent.Standard,
+		License:          parent.License,
+		Mode:             mode,
+		Preset:           preset,
+		AllowSubdirRelax: false,
+		Boundaries:       Boundaries{
+			Input:        stricter(parent.Boundaries.Input, child.Boundaries.Input, textBoundaryRank),
+			ToolCall:     stricterToolCall(parent.Boundaries.ToolCall, child.Boundaries.ToolCall),
+			ToolOutput:   stricter(parent.Boundaries.ToolOutput, child.Boundaries.ToolOutput, textBoundaryRank),
+			StreamOutput: stricter(parent.Boundaries.StreamOutput, child.Boundaries.StreamOutput, textBoundaryRank),
+			MemoryWrite:  stricter(parent.Boundaries.MemoryWrite, child.Boundaries.MemoryWrite, memoryWriteBoundaryRank),
+		},
+		PIIRedaction: PIIRedaction{
+			Enabled:          parent.PIIRedaction.Enabled || child.PIIRedaction.Enabled,
+			Presets:          unionPreserve(parent.PIIRedaction.Presets, child.PIIRedaction.Presets),
+			Categories:       mergedCategories,
+			Style:            parent.PIIRedaction.Style,
+			CodeDiffImmunity: parent.PIIRedaction.CodeDiffImmunity && child.PIIRedaction.CodeDiffImmunity,
+			HoldbackChars:    max(parent.PIIRedaction.HoldbackChars, child.PIIRedaction.HoldbackChars),
+			MaxTokenChars:    max(parent.PIIRedaction.MaxTokenChars, child.PIIRedaction.MaxTokenChars),
+			MaxBlockChars:    max(parent.PIIRedaction.MaxBlockChars, child.PIIRedaction.MaxBlockChars),
+			VaultEnabled:     parent.PIIRedaction.VaultEnabled && child.PIIRedaction.VaultEnabled,
+			VaultAllowTools:  vaultAllow,
+			DenyPaths:        unionPreserve(parent.PIIRedaction.DenyPaths, child.PIIRedaction.DenyPaths),
+			Allowlist:        mergedAllowlist,
+			Denylist:         unionPreserve(parent.PIIRedaction.Denylist, child.PIIRedaction.Denylist),
+		},
+		PremiseGuard: PremiseGuard{
+			Enabled:       parent.PremiseGuard.Enabled || child.PremiseGuard.Enabled,
+			CueGate:       parent.PremiseGuard.CueGate && child.PremiseGuard.CueGate,
+			MinConfidence: minConf,
+			Revisions:     revisions,
+			FailOpen:      parent.PremiseGuard.FailOpen && child.PremiseGuard.FailOpen,
+		},
+	}
+}
+
+func stripLeadingDotSlash(p string) string {
+	norm := strings.ReplaceAll(p, "\\", "/")
+	for strings.HasPrefix(norm, "./") {
+		norm = norm[2:]
+	}
+	return norm
+}
+
+func normalizePosixPath(filePath string) string {
+	raw := strings.ReplaceAll(filePath, "\\", "/")
+	isAbs := strings.HasPrefix(raw, "/")
+	segments := strings.Split(raw, "/")
+	stack := make([]string, 0, len(segments))
+	for _, seg := range segments {
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			if len(stack) > 0 && stack[len(stack)-1] != ".." {
+				stack = stack[:len(stack)-1]
+			} else if !isAbs {
+				stack = append(stack, "..")
+			}
+		} else {
+			stack = append(stack, seg)
+		}
+	}
+	return strings.Join(stack, "/")
+}
+
+func globToRegex(pattern string) (*regexp.Regexp, error) {
+	norm := stripLeadingDotSlash(pattern)
+	var b strings.Builder
+	b.WriteString("(?is)^")
+	i := 0
+	n := len(norm)
+	for i < n {
+		if i+3 <= n && norm[i:i+3] == "**/" {
+			b.WriteString("(?:.*/)?")
+			i += 3
+		} else if i+2 <= n && norm[i:i+2] == "**" {
+			b.WriteString(".*")
+			i += 2
+		} else if norm[i] == '*' {
+			b.WriteString("[^/]*")
+			i++
+		} else if norm[i] == '?' {
+			b.WriteString("[^/]")
+			i++
+		} else {
+			b.WriteString(regexp.QuoteMeta(norm[i : i+1]))
+			i++
+		}
+	}
+	b.WriteString("$")
+	return regexp.Compile(b.String())
+}
+
+// MatchDenyPath reports whether a repository-relative or absolute path matches any deny_paths glob (case-insensitive).
+func MatchDenyPath(filePath string, patterns []string) bool {
+	norm := normalizePosixPath(filePath)
+	for _, pat := range patterns {
+		re, err := globToRegex(pat)
+		if err != nil {
+			continue
+		}
+		if re.MatchString(norm) {
+			return true
+		}
+	}
+	return false
+}
+
+// ConvertGuardrails converts a legacy GUARDRAILS.md document into a valid GUARDS.md 1.0 document.
+func ConvertGuardrails(sourceMarkdown string) (string, error) {
+	norm := strings.ReplaceAll(sourceMarkdown, "\r\n", "\n")
+	mode := "enforce"
+	var extraDeny []string
+	body := strings.TrimSpace(norm)
+
+	if strings.HasPrefix(norm, "---\n") {
+		lines := strings.Split(norm, "\n")
+		endIdx := -1
+		for i := 1; i < len(lines); i++ {
+			if strings.TrimSpace(lines[i]) == "---" {
+				endIdx = i
+				break
+			}
+		}
+		if endIdx != -1 {
+			fmLines := lines[1:endIdx]
+			body = strings.TrimSpace(strings.Join(lines[endIdx+1:], "\n"))
+			inDeny := false
+			for _, line := range fmLines {
+				t := strings.TrimSpace(line)
+				if strings.HasPrefix(t, "mode:") {
+					parts := strings.SplitN(t, ":", 2)
+					val := strings.Trim(strings.TrimSpace(parts[1]), "\"'")
+					if val == "enforce" || val == "dry-run" {
+						mode = val
+					}
+					inDeny = false
+				} else if strings.HasPrefix(t, "deny_paths:") {
+					parts := strings.SplitN(t, ":", 2)
+					rest := stripInlineComment(parts[1])
+					if strings.HasPrefix(rest, "[") && strings.HasSuffix(rest, "]") {
+						parsed, err := parseScalar(rest, 1)
+						if err != nil {
+							return "", err
+						}
+						if list, ok := parsed.([]string); ok {
+							extraDeny = append(extraDeny, list...)
+						}
+						inDeny = false
+					} else {
+						inDeny = true
+					}
+				} else if inDeny && strings.HasPrefix(t, "- ") {
+					parsed, err := parseScalar(t[2:], 1)
+					if err != nil {
+						return "", err
+					}
+					if s, ok := parsed.(string); ok {
+						extraDeny = append(extraDeny, s)
+					}
+				} else if t != "" && !strings.HasPrefix(t, "#") {
+					inDeny = false
+				}
+			}
+		}
+	}
+
+	denyPaths := unionPreserve(
+		[]string{"**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*"},
+		extraDeny,
+	)
+	var denyLines []string
+	for _, p := range denyPaths {
+		escaped := strings.ReplaceAll(p, "\\", "\\\\")
+		escaped = strings.ReplaceAll(escaped, "\"", "\\\"")
+		denyLines = append(denyLines, fmt.Sprintf("    - \"%s\"", escaped))
+	}
+	if body == "" {
+		body = "# Guardrails for this repository\n\nNever print a value from a file that `deny_paths` matches."
+	}
+
+	converted := "---\n" +
+		"guards_spec: \"1.0\"\n" +
+		"mode: " + mode + "\n" +
+		"boundaries:\n" +
+		"  input: redact\n" +
+		"  tool_call: block_secrets\n" +
+		"  tool_output: redact\n" +
+		"  stream_output: redact\n" +
+		"  memory_write: verify_and_redact\n" +
+		"pii_redaction:\n" +
+		"  presets: [secrets, pii, financial, clinical]\n" +
+		"  deny_paths:\n" +
+		strings.Join(denyLines, "\n") + "\n" +
+		"---\n\n" +
+		body + "\n"
+
+	if _, err := ParsePolicy(converted); err != nil {
+		return "", err
+	}
+	return converted, nil
+}
+
+// PolicySummary summarizes an effective GUARDS.md policy discovered during directory checks.
+type PolicySummary struct {
+	// File is the slash-normalized path relative to RootDir.
+	File string `json:"file"`
+	// Mode is the effective enforcement mode.
+	Mode string `json:"mode"`
+	// Boundaries is the effective boundary map.
+	Boundaries Boundaries `json:"boundaries"`
+	// DenyPathsCount is the number of active deny_paths patterns.
+	DenyPathsCount int `json:"denyPathsCount"`
+	// VaultEnabled reports whether vault pass-through is active.
+	VaultEnabled bool `json:"vaultEnabled"`
+}
+
+// CheckResult reports the validation status of all GUARDS.md files under a directory tree.
+type CheckResult struct {
+	// OK is true when at least one GUARDS.md file exists and all parse without errors.
+	OK bool `json:"ok"`
+	// RootDir is the resolved root directory checked.
+	RootDir string `json:"rootDir"`
+	// FilesChecked is the count of GUARDS.md files inspected.
+	FilesChecked int `json:"filesChecked"`
+	// Errors lists per-file validation failures.
+	Errors []string `json:"errors"`
+	// Policies lists effective merged policy summaries for each valid file.
+	Policies []PolicySummary `json:"policies"`
+}
+
+func discoverGuardsFiles(rootDir string) []string {
+	var found []string
+	info, err := os.Stat(rootDir)
+	if err != nil || !info.IsDir() {
+		return found
+	}
+	_ = filepath.WalkDir(rootDir, func(curPath string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if curPath != rootDir && skipWalkDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Name() == "GUARDS.md" {
+			found = append(found, curPath)
+		}
+		return nil
+	})
+	sort.Slice(found, func(i, j int) bool {
+		di := strings.Count(filepath.ToSlash(found[i]), "/")
+		dj := strings.Count(filepath.ToSlash(found[j]), "/")
+		if di != dj {
+			return di < dj
+		}
+		return found[i] < found[j]
+	})
+	return found
+}
+
+func isWithinOrEqualDir(rootDir, candidate string) bool {
+	rel, err := filepath.Rel(rootDir, candidate)
+	if err != nil {
+		return false
+	}
+	relSlash := filepath.ToSlash(rel)
+	return relSlash != ".." && !strings.HasPrefix(relSlash, "../")
+}
+
+// ValidatePolicyTree discovers, parses, and monotonically merges all GUARDS.md files under targetDir.
+func ValidatePolicyTree(targetDir string) CheckResult {
+	absRoot, err := filepath.Abs(targetDir)
+	if err != nil {
+		absRoot = targetDir
+	}
+	files := discoverGuardsFiles(absRoot)
+	if len(files) == 0 {
+		return CheckResult{
+			OK:           false,
+			RootDir:      absRoot,
+			FilesChecked: 0,
+			Errors:       []string{"No GUARDS.md found"},
+			Policies:     []PolicySummary{},
+		}
+	}
+
+	parsedByDir := make(map[string]*Policy, len(files))
+	errs := []string{}
+	summaries := []PolicySummary{}
+
+	for _, fpath := range files {
+		rel, relErr := filepath.Rel(absRoot, fpath)
+		if relErr != nil {
+			rel = fpath
+		}
+		relSlash := filepath.ToSlash(rel)
+		rawBytes, readErr := os.ReadFile(fpath)
+		if readErr != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", relSlash, readErr))
+			continue
+		}
+		parsed, parseErr := ParsePolicy(string(rawBytes))
+		if parseErr != nil {
+			var pe *ParseError
+			if errors.As(parseErr, &pe) {
+				errs = append(errs, fmt.Sprintf("%s: %s", relSlash, pe.Error()))
+			} else {
+				errs = append(errs, fmt.Sprintf("%s: %v", relSlash, parseErr))
+			}
+			continue
+		}
+		curDir := filepath.Dir(fpath)
+		effective := parsed
+		parentDir := filepath.Dir(curDir)
+		for parentDir != curDir && isWithinOrEqualDir(absRoot, parentDir) {
+			if ancestor, ok := parsedByDir[parentDir]; ok {
+				effective = MergePolicies(ancestor, parsed)
+				break
+			}
+			nextParent := filepath.Dir(parentDir)
+			if nextParent == parentDir {
+				break
+			}
+			parentDir = nextParent
+		}
+		parsedByDir[curDir] = effective
+		summaries = append(summaries, PolicySummary{
+			File:           relSlash,
+			Mode:           effective.Mode,
+			Boundaries:     effective.Boundaries,
+			DenyPathsCount: len(effective.PIIRedaction.DenyPaths),
+			VaultEnabled:   effective.PIIRedaction.VaultEnabled,
+		})
+	}
+
+	return CheckResult{
+		OK:           len(errs) == 0,
+		RootDir:      absRoot,
+		FilesChecked: len(files),
+		Errors:       errs,
+		Policies:     summaries,
+	}
+}

@@ -461,12 +461,8 @@ fn scrub_embedded_resource(
             }
         }
     }
-    let scrubbed = scrub_mcp_value_preserving_protocol(
-        res_obj,
-        ctx.scan_opts,
-        stats,
-        ctx.should_redact,
-    );
+    let scrubbed =
+        scrub_mcp_value_preserving_protocol(res_obj, ctx.scan_opts, stats, ctx.should_redact);
     (Some(scrubbed), None)
 }
 
@@ -862,9 +858,8 @@ fn process_child_object(
             if should_block && notif_stats.hit_count > 0 {
                 if has_jsonrpc_id(&msg) {
                     let cats = notif_stats.categories_csv();
-                    let reason = format!(
-                        "GUARDS.md boundaries.tool_output blocked server request ({cats})"
-                    );
+                    let reason =
+                        format!("GUARDS.md boundaries.tool_output blocked server request ({cats})");
                     return make_blocked_reply(&msg_id, &reason, true);
                 }
                 return Value::Null;

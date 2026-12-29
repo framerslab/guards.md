@@ -1191,12 +1191,13 @@ function runHookRuntime(deps) {
 
   // The arguments of grep and rg: flags, name patterns in their order, files they are told to read, and what they search.
   function searchArgs(words, valued, longNames) {
-    const s = { flags: [], globs: [], files: [], roots: [] };
+    const s = { flags: [], values: [], globs: [], files: [], roots: [] };
     const rest = [];
     let patternGiven = false;
     const took = (given, value) => {
       const name = longNames.includes(given) ? given : longNames.find((n) => given.length > 3 && n.startsWith(given)) || given;
       s.flags.push(name);
+      if (value.text) s.values.push({ name, value: value.text });
       if (/^(?:-e|--regexp|-f|--file)$/.test(name)) patternGiven = true;
       if (/^(?:-g|--glob|--iglob|--include|--exclude|--exclude-dir)$/.test(name)) s.globs.push({ name, value: value.text });
       if (/^(?:-f|--file|--ignore-file|--exclude-from)$/.test(name)) s.files.push(value);
@@ -1242,7 +1243,21 @@ function runHookRuntime(deps) {
 
   const GREP_LONG = ['--recursive', '--dereference-recursive', '--include', '--exclude', '--exclude-dir', '--exclude-from', '--directories', '--regexp', '--file', '--max-count', '--after-context', '--before-context', '--context', '--devices', '--label'];
   const GREP_VALUED = new Set(['-e', '-f', '-m', '-A', '-B', '-C', '-d', '-D', ...GREP_LONG.slice(2)]);
-  const RG_VALUED = new Set(['-e', '-f', '-m', '-A', '-B', '-C', '-g', '-t', '-T', '-j', '-M', '-r', '-E', '-d', '--regexp', '--file', '--max-count', '--after-context', '--before-context', '--context', '--glob', '--iglob', '--type', '--type-not', '--type-add', '--threads', '--max-columns', '--max-filesize', '--replace', '--encoding', '--max-depth', '--sort', '--sortr', '--color', '--colors', '--engine', '--ignore-file', '--pre', '--pre-glob', '--path-separator', '--context-separator']);
+  const RG_VALUED = new Set(['-e', '-f', '-m', '-A', '-B', '-C', '-g', '-t', '-T', '-j', '-M', '-r', '-E', '-d', '--regexp', '--file', '--max-count', '--after-context', '--before-context', '--context', '--glob', '--iglob', '--type', '--type-not', '--type-add', '--threads', '--max-columns', '--max-filesize', '--replace', '--encoding', '--max-depth', '--maxdepth', '--sort', '--sortr', '--color', '--colors', '--engine', '--ignore-file', '--pre', '--pre-glob', '--path-separator', '--context-separator']);
+
+  // The globs of one of rg's file types, from rg itself; null when it is not there to ask.
+  let typeList = null;
+  function rgTypeGlobs(type) {
+    if (typeList === null) {
+      try {
+        typeList = hExecFileSync('rg', ['--no-config', '--type-list'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      } catch {
+        typeList = '';
+      }
+    }
+    const line = typeList.split('\n').find((l) => l.startsWith(`${type}:`));
+    return line ? line.slice(type.length + 1).split(',').map((g) => g.trim()) : null;
+  }
 
   // One glob of rg against a path beside the working folder. Without a slash in it, it is a name at any depth.
   function rgGlob(glob, rel, orFolder) {
@@ -1374,7 +1389,7 @@ function runHookRuntime(deps) {
     // A word that names a file: as it stands, what follows = : ; , or @ in it, and what its pattern opens to.
     const name = (word, cwd, changes, opens) => {
       const text = word.text.replace(/^file:\/\/(?:localhost)?/i, '');
-      if (!text || text.startsWith('!') || /^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return;
+      if (!text || /^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return;
       if (word.unresolved) {
         const secret = /(?:\.env|\.pem|\.key|\.p12|\.pfx|id_(?:rsa|ed25519|ecdsa|dsa)|guards\.md|guards\.lock)/i;
         if (isSelfProtectedPath(text) || matchDenyPath(text, rootPolicy.piiRedaction.denyPaths) || secret.test(word.given || '')) {
@@ -1573,6 +1588,9 @@ function runHookRuntime(deps) {
           const everything = u >= 1 || s.flags.some((f) => f.startsWith('--no-ignore'));
           const globs = s.globs.map((g) => ({ out: g.value.startsWith('!'), glob: g.value.replace(/^!/, '') }));
           const taking = globs.some((g) => !g.out);
+          const deepest = s.values.filter((v) => /^(?:-d|--max-?depth)$/.test(v.name)).map((v) => Number(v.value)).pop();
+          const types = s.flags.includes('--type-add') ? [] : s.values.filter((v) => v.name === '-t' || v.name === '--type').map((v) => v.value);
+          const isType = (file) => types.length === 0 || types.some((t) => (rgTypeGlobs(t) || ['*']).some((g) => rgGlob(g, file.name, false)));
           for (const root of roots.length > 0 ? roots.flatMap((w) => pathsOf(w, cwd)) : ['.']) {
             const abs = hPath.resolve(cwd, root);
             let files = null;
@@ -1586,10 +1604,11 @@ function runHookRuntime(deps) {
               files,
               links: s.flags.some((f) => f === '-L' || f === '--follow'),
               reads: (file) => {
+                if (file.rel.split('/').length > deepest) return false;
                 const rel = hPath.relative(cwd, file.abs).replace(/\\/g, '/');
                 const said = globs.reduce((last, g) => (rgGlob(g.glob, rel, g.out) ? !g.out : last), null);
                 if (said !== null) return said;
-                return !taking && (hidden || !file.rel.split('/').some((part) => part.startsWith('.')));
+                return !taking && isType(file) && (hidden || !file.rel.split('/').some((part) => part.startsWith('.')));
               },
               leaveOut: (file) => (head === 'rg' ? `for example -g '!${file.name}'` : `for example --ignore="${file.name}"`),
             });
@@ -1660,7 +1679,10 @@ function runHookRuntime(deps) {
           let at = 0;
           while (at < args.length && args[at].text.startsWith('-')) at += /^(?:-C|-c|--git-dir|--work-tree|--namespace)$/.test(args[at].text) ? 2 : 1;
           const sub = args[at] ? args[at].text : '';
-          const rest = args.slice(at + 1).filter((_w, i, all) => i === 0 || !/^(?:-(?!-)[a-zA-Z]*m|--message|--author|--date|--trailer)$/.test(all[i - 1].text) || sub === 'grep');
+          const isLeftOut = (w) => /^:(?:[!^]|\(exclude\))/.test(w.text);
+          const asGiven = args.slice(at + 1).filter((_w, i, all) => i === 0 || !/^(?:-(?!-)[a-zA-Z]*m|--message|--author|--date|--trailer)$/.test(all[i - 1].text) || sub === 'grep');
+          const rest = asGiven.filter((w) => !isLeftOut(w));
+          const leftOut = asGiven.filter(isLeftOut).map((w) => w.text.replace(/^:(?:[!^]|\(exclude\))/, '').replace(/^\.\/|\/+$/g, ''));
           if (sub === 'commit' && rest.some((w) => /^--no-veri(?:fy?)?$/.test(w.text) || /^-(?!-)[aeiopqsvz]*n/.test(w.text))) {
             refuse('GUARDS.md self-protection blocked git commit --no-verify bypass');
           }
@@ -1679,7 +1701,10 @@ function runHookRuntime(deps) {
             const wanted = only.filter((t) => hasPattern(t) || hFs.existsSync(hPath.resolve(cwd, t)));
             searchFolder(`git ${sub}`, '.', cwd, {
               files: beside(cwd, listed),
-              reads: (file) => wanted.length === 0 || wanted.some((t) => shellPattern(t, true).test(file.rel) || file.rel.startsWith(`${t}/`)),
+              reads: (file) => {
+                const under = (t) => shellPattern(t, true).test(file.rel) || file.rel.startsWith(`${t}/`);
+                return (wanted.length === 0 || wanted.some(under)) && !leftOut.some(under);
+              },
               leaveOut: (file) => `for example -- . ":!${file.rel}"`,
             });
             continue;

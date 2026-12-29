@@ -47,11 +47,11 @@ let wrong = 0;
 let total = 0;
 const cases = [];
 const shell = (command, want) => cases.push({ command, want });
-function ask({ command, want }) {
+function ask({ command, want, tool = 'Bash', dir = project }) {
   return new Promise((resolve) => {
-    const child = execFile(process.execPath, [path.join(project, '.guards/deny-paths-hook.mjs'), '--agent', 'claude', '--event', 'pre'], {
-      cwd: project,
-      env: { ...process.env, CLAUDE_PROJECT_DIR: project },
+    const child = execFile(process.execPath, [path.join(dir, '.guards/deny-paths-hook.mjs'), '--agent', 'claude', '--event', 'pre'], {
+      cwd: dir,
+      env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
     }, (err, stdout, stderr) => {
       const status = err ? err.code : 0;
       const got = status === 2 ? 'refused' : status === 0 ? 'allowed' : `exit ${status}`;
@@ -62,7 +62,7 @@ function ask({ command, want }) {
       }
       resolve();
     });
-    child.stdin.end(JSON.stringify({ hook_event_name: 'PreToolUse', cwd: project, tool_name: 'Bash', tool_input: { command } }));
+    child.stdin.end(JSON.stringify({ hook_event_name: 'PreToolUse', cwd: dir, tool_name: tool, tool_input: { command } }));
   });
 }
 
@@ -75,6 +75,49 @@ if (spawnSync('rg', ['--version']).status === 0) shell('rg -uu -t js KEY deep', 
 await Promise.all(Array.from({ length: 8 }, async () => {
   while (cases.length > 0) await ask(cases.shift());
 }));
+
+// Claude Code on Windows calls its shell PowerShell.
+for (const command of ['Get-Content .env', "[IO.File]::ReadAllText('.env')", 'Remove-Item GUARDS.md', 'Get-ChildItem -Recurse -File | Select-String KEY']) await ask({ command, want: 'refused', tool: 'PowerShell' });
+for (const command of ['Get-Content README.md', "Test-Path '.env'", 'Get-ChildItem']) await ask({ command, want: 'allowed', tool: 'PowerShell' });
+
+// What the policy's modes do: dry-run refuses nothing, tool_call off or flag lets a read through and still keeps the policy.
+const copyOf = (name, edit) => {
+  const dir = path.join(path.dirname(project), name);
+  fs.mkdirSync(path.join(dir, 'certs'), { recursive: true });
+  for (const file of ['.guards/deny-paths-hook.mjs', '.claude/settings.json', 'README.md', '.env', 'certs/server.pem']) fs.cpSync(path.join(project, file), path.join(dir, file), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'GUARDS.md'), edit(fs.readFileSync(path.join(project, 'GUARDS.md'), 'utf8')));
+  return dir;
+};
+const reads = ['cat .env', 'grep -r KEY .', 'cat $X/.env', 'find . -type f | xargs cat', `echo ${'{a,b}'.repeat(12)}; cat .env`];
+const changes = ['rm GUARDS.md', 'rm -rf .guards', 'find . -name "*.md" -delete', 'npx guards-md uninstall', 'git commit -n -m x'];
+const dry = copyOf('dry', (text) => text.replace('mode: enforce', 'mode: dry-run'));
+for (const command of [...reads, ...changes]) await ask({ command, want: 'allowed', dir: dry });
+for (const [name, value] of [['silent', 'off'], ['flagged', 'flag']]) {
+  const dir = copyOf(name, (text) => text.replace(/tool_call: \S+/, `tool_call: ${value}`));
+  for (const command of reads.slice(0, 4)) await ask({ command, want: 'allowed', dir });
+  for (const command of changes) await ask({ command, want: 'refused', dir });
+}
+
+// Once the policy and the hook are committed, git clean and git stash -u leave them where they are; git rm -r . does not.
+const kept = copyOf('kept', (text) => text);
+fs.writeFileSync(path.join(kept, '.gitignore'), '.env\n');
+spawnSync('git', ['init', '-q', kept]);
+spawnSync('git', ['-C', kept, 'add', '-A']);
+spawnSync('git', ['-C', kept, '-c', 'user.name=x', '-c', 'user.email=x@example.test', '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', 'x']);
+for (const command of ['git clean -fd', 'git clean -fdx', 'git stash -u']) await ask({ command, want: 'allowed', dir: kept });
+for (const command of ['git rm -r .', "git rm 'G*'", 'git checkout HEAD -- .guards', 'git restore .claude']) await ask({ command, want: 'refused', dir: kept });
+
+// A program with a thousand strings, and a long one, answer in a moment.
+const strings = Array.from({ length: 1500 }, (_x, n) => `'a${n}.b'`).join(',');
+for (const command of [`python3 - <<'EOF'\nx = [${strings}]\nEOF`, `python3 - <<'EOF'\nx = '${'QUJD'.repeat(20000)}'\nEOF`, `echo ${'('.repeat(20000)}`]) {
+  const start = Date.now();
+  await ask({ command, want: 'allowed' });
+  total += 1;
+  if (Date.now() - start > 4000) {
+    wrong += 1;
+    console.error(`WRONG: ${Date.now() - start} ms for ${command.slice(0, 60)}`);
+  }
+}
 
 // A search of a folder with thousands of files answers well inside an agent's limit for a hook.
 const before = Date.now();

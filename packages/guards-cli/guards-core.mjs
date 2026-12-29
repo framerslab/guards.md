@@ -126,6 +126,8 @@ export const SELF_PROTECTED_PATTERNS = [
   '**/.pre-commit-config.yaml',
 ];
 
+const SELF_PROTECTED_TESTS = SELF_PROTECTED_PATTERNS.map((pat) => globToRegex(pat));
+
 export function isSelfProtectedPath(filePath, repoRoot = '') {
   let target = String(filePath || '').replace(/\\/g, '/');
   if (repoRoot) {
@@ -143,7 +145,7 @@ export function isSelfProtectedPath(filePath, repoRoot = '') {
   if (/^(?:.*\/)?\.claude\/worktrees(?:\/[^/]+)?$/i.test(target)) {
     return false;
   }
-  return SELF_PROTECTED_PATTERNS.some((pat) => globToRegex(pat).test(target));
+  return SELF_PROTECTED_TESTS.some((test) => test.test(target));
 }
 
 export class GuardsPolicyParseError extends Error {

@@ -1,6 +1,6 @@
 ---
 name: guards-md
-description: Set up, validate, sync, and enforce deterministic GUARDS.md 1.0 repository guardrails, 12-agent file-tool hooks, git pre-commit checks, and stdio MCP firewall proxies.
+description: Set up, validate, sync, and enforce deterministic GUARDS.md 1.0 repository guardrails, file-tool hooks and ignore files for 12 coding agents, git pre-commit checks, and stdio MCP firewall proxies.
 ---
 
 # GUARDS.md Skill

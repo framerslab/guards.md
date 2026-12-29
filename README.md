@@ -68,9 +68,8 @@ go install guards.md/cmd/guards-md@v1.3.0
 cargo add --git https://github.com/framerslab/guards.md --tag v1.3.0 guards
 cargo install --git https://github.com/framerslab/guards.md --tag v1.3.0 guards-md mcp-guards
 
-# 9. Add the zero-dependency Java 17+ JAR (Java, Scala 2.13/3, and Kotlin: md.guards:guards-md:1.3.0)
-# Gradle: implementation("md.guards:guards-md:1.3.0")
-# sbt:    libraryDependencies += "md.guards" % "guards-md" % "1.3.0"
+# 9. Download the zero-dependency Java 17+ JAR (Java, Scala 2.13/3, and Kotlin) from the GitHub release; not on Maven Central yet
+curl -LO https://github.com/framerslab/guards.md/releases/download/v1.3.0/guards-md-1.3.0.jar
 
 # 10. Wrap any stdio MCP server with deterministic deny_paths and output redaction
 npx mcp-guards -- npx -y @modelcontextprotocol/server-filesystem .
@@ -88,7 +87,7 @@ Modern LLM and coding-agent APIs stream output deltas and tool-call frames over 
 | Mode | Active Boundaries | Standard APIs | Deterministic Runtime Behavior |
 | --- | --- | --- | --- |
 | **1. Streamed reply chunks** | `stream_output` | WHATWG `TransformStream<string, string>`, `createSseGuardTransformStream`, JS `AsyncIterable<string>`, Python `Iterator[str]`, Go `io.Reader` / `guards.StreamRedactor`, Rust `guards::StreamRedactor`, Java `Flow.Processor<String, String>` | Retains 96 characters of emitted left context and holds back 256 trailing characters by default (extending up to `max_token_chars` for active tokens) so credentials or SSNs split across 1-byte or 16-char SSE chunks match single-pass redaction without buffering the whole response. |
-| **2. Complete messages and tool frames** | `input`, `tool_call`, `tool_output` | `createGuardedFetch`, `guardInput`, `guardToolCall`, `guardToolOutput`, `mcp-guards`, native hooks across 12 coding agents | Evaluates complete user messages, assembled JSON tool arguments at `content_block_stop` / `function_call_arguments.done`, and tool results synchronously before execution or return to the model. |
+| **2. Complete messages and tool frames** | `input`, `tool_call`, `tool_output` | `createGuardedFetch`, `guardInput`, `guardToolCall`, `guardToolOutput`, `mcp-guards`, `PreToolUse` hooks in 8 coding agents | Evaluates complete user messages, assembled JSON tool arguments at `content_block_stop` / `function_call_arguments.done`, and tool results synchronously before execution or return to the model. |
 | **3. When saving memory after a stream** | `memory_write` | `await guardMemoryWrite({ userMessage, draftReply, record })` at stream `flush()` | Runs local pattern scrubbing plus an optional single-call LLM judge (`PremiseGuard`, default `maxCalls = 1`, `tools: []`) after response streaming finishes and before durable memory storage, adding `0 ms` to Time-To-First-Token unless synchronous `stream_output: block` buffering is configured. |
 
 ---
@@ -118,9 +117,9 @@ const inputGate = pipeline.guardInput(userPrompt);
 const toolGate = pipeline.guardToolCall({ toolName: 'read_file', args: { path: 'src/index.ts' } });
 ```
 
-### 2. Coding-Agent Hooks Across 12 Agents, Repo Discovery, and UNIX Pipes (`guards-md`)
+### 2. Rules for 12 Coding Agents, Repo Discovery, and UNIX Pipes (`guards-md`)
 
-`guards-md` discovers existing `.gitignore` credential globs, negative-read instructions in `AGENTS.md` / `CLAUDE.md` / `.cursorrules`, and `.mcp.json` servers without reading secret files, and wires native rules and fail-closed hooks across **Claude Code, Codex, OpenCode, Cursor, Windsurf, Cline, Roo Code, Gemini CLI, GitHub Copilot, Aider, Goose, and Continue**:
+`guards-md` discovers existing `.gitignore` credential globs, negative-read instructions in `AGENTS.md` / `CLAUDE.md` / `.cursorrules`, and `.mcp.json` servers without reading secret files, and sets up 12 coding agents. **Claude Code, Codex, OpenCode, Cursor, Windsurf, Cline, Gemini CLI, and GitHub Copilot** get a fail-closed hook; **Roo Code, Aider, Goose, and Continue** get an ignore file. The hook refuses a denied file by name, a shell command that would read it with the rest of a folder (`grep -r KEY .`), a one-line program that opens it, and the agent's edits to `GUARDS.md` and to the hook. It cannot see inside a script the agent writes to a file and then runs, so give an agent with unrestricted shell access a sandbox as well:
 
 ```bash
 # Preview what the CLI found without changing any files
@@ -238,9 +237,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 One `java.base`-only Java 17 JAR serves Java 17+, Scala 2.13, Scala 3, and Kotlin without Jackson or Gson dependency conflicts, counting streaming windows in Unicode code points without splitting UTF-16 surrogate pairs:
 
 ```kotlin
-// Gradle (Kotlin DSL): implementation("md.guards:guards-md:1.3.0")
-// sbt (Scala 2.13 & 3): libraryDependencies += "md.guards" % "guards-md" % "1.3.0"
-// Scala CLI:            //> using dep md.guards:guards-md:1.3.0
+// With guards-md-1.3.0.jar from the GitHub release in libs/ (it is not on Maven Central yet):
+// Gradle (Kotlin DSL): implementation(files("libs/guards-md-1.3.0.jar"))
+// sbt (Scala 2.13 & 3): Compile / unmanagedJars += file("libs/guards-md-1.3.0.jar")
+// Scala CLI:            //> using jar libs/guards-md-1.3.0.jar
 ```
 
 ```java

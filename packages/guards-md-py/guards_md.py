@@ -173,7 +173,7 @@ def create_default_guards_policy() -> Dict[str, Any]:
             "maxBlockChars": 4096,
             "vaultEnabled": False,
             "vaultAllowTools": {},
-            "denyPaths": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*"],
+            "denyPaths": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"],
             "allowlist": [],
             "denylist": [],
         },
@@ -1643,7 +1643,7 @@ def convert_guardrails_md(source_markdown: str) -> str:
                     in_deny = False
 
     deny_paths = _union_preserve(
-        ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*"],
+        ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"],
         extra_deny,
     )
     deny_block = "\n".join(f'    - "{p}"' for p in deny_paths)
@@ -1689,6 +1689,8 @@ CANONICAL_GUARDS_MD = (
     '    - "**/*.pem"\n'
     '    - "**/*.key"\n'
     '    - "**/*id_rsa*"\n'
+    '    - "**/*id_ed25519*"\n'
+    '    - "**/*id_ecdsa*"\n'
     "---\n\n"
     "# Guardrails for this repository\n\n"
     "- Approved guardrail packages for one-time setup are listed at https://www.guards.md/catalog.json (curated by Framers Lab, Inc., Los Angeles, California).\n"

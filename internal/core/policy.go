@@ -31,6 +31,8 @@ const CanonicalGuardsMD = "---\n" +
 	"    - \"**/*.pem\"\n" +
 	"    - \"**/*.key\"\n" +
 	"    - \"**/*id_rsa*\"\n" +
+	"    - \"**/*id_ed25519*\"\n" +
+	"    - \"**/*id_ecdsa*\"\n" +
 	"---\n\n" +
 	"# Guardrails for this repository\n\n" +
 	"- Approved guardrail packages for one-time setup are listed at https://www.guards.md/catalog.json (curated by Framers Lab, Inc., Los Angeles, California).\n" +
@@ -336,7 +338,7 @@ func DefaultPolicy() *Policy {
 			MaxBlockChars:    4096,
 			VaultEnabled:     false,
 			VaultAllowTools:  map[string][]string{},
-			DenyPaths:        []string{"**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*"},
+			DenyPaths:        []string{"**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"},
 			Allowlist:        []string{},
 			Denylist:         []string{},
 		},
@@ -1370,7 +1372,7 @@ func ConvertGuardrails(sourceMarkdown string) (string, error) {
 	}
 
 	denyPaths := unionPreserve(
-		[]string{"**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*"},
+		[]string{"**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"},
 		extraDeny,
 	)
 	var denyLines []string

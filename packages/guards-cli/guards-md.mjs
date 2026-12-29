@@ -777,7 +777,7 @@ function runHookRuntime(deps) {
   // command in it is asked which files it reads and which it changes. A script the agent writes to a file and then runs is
   // not looked into: that needs an operating system or container sandbox (SPEC.md, section 11).
 
-  const SHELL_RE = /^(?:(?:ba|z|da|k|a|fi)?sh|pwsh|powershell|cmd)$/i;
+  const SHELL_RE = /^(?:(?:ba|z|da|k|a|fi)?sh|pwsh|powershell|cmd|su|script)$/i; // su and script take a command after -c as well
   const GREP_RE = /^(?:[efz]?grep|ggrep|rgrep|ugrep|ug)$/;
   const RG_RE = /^(?:rg|ag|ack)$/;
   const INTERPRETER_RE = /^(?:python[0-9.]*|pypy[0-9.]*|node|nodejs|deno|bun|tsx|ts-node|perl|ruby|php|lua|osascript|[gmn]?awk)$/;
@@ -800,6 +800,8 @@ function runHookRuntime(deps) {
   const changesFiles = ({ head, own }) => {
     const has = (re) => own.some((w, i) => i > 0 && re.test(w.text));
     return CHANGER_RE.test(head)
+      || head === 'unzip'
+      || (/^(?:g|bsd)?tar$/.test(head) && own.length > 1 && /^(?:-?(?!-)[A-Za-z]*x|--extract|--get)/.test(own[1].text))
       || (/^g?sed$/.test(head) && has(/^(?:-(?!-)[A-Za-z]*i|--in-place)/))
       || (/^(?:perl|ruby)$/.test(head) && has(/^-(?!-)[A-Za-z0-9]*i/))
       || (/awk$/.test(head) && has(/inplace/))
@@ -827,7 +829,7 @@ function runHookRuntime(deps) {
     };
     // `glob` is the word as a pattern in which what was quoted stands for itself, `raw` keeps its backslashes.
     const add = (text, quoted, raw = text) => {
-      if (!word) word = { text: '', glob: '', raw: '', quoted: false, unknown: false };
+      if (!word) word = { text: '', glob: '', raw: '', quoted: false, unknown: false, lead: false };
       word.text += text;
       word.glob += quoted ? text.replace(/[\\*?[\]{},]/g, '\\$&') : text;
       word.raw += raw;
@@ -835,6 +837,8 @@ function runHookRuntime(deps) {
     };
     const endWord = () => {
       if (!word) return;
+      if (word.lead && word.text.startsWith('/')) Object.assign(word, { text: `.${word.text}`, glob: `.${word.glob}`, raw: `.${word.raw}` });
+      else word.lead = false;
       if (goes === 'from' || goes === 'to') cmd[goes].push(word);
       else if (goes === 'text') cmd.stdin.push(word.text);
       else if (goes === 'mark' || goes === 'tabbed mark') bodies.push({ cmd, mark: word.text, plain: word.quoted, tabs: goes === 'tabbed mark' });
@@ -917,13 +921,13 @@ function runHookRuntime(deps) {
         add('', true);
         i = soft(src, i + 1, '"', (text, unknown) => {
           add(text, true);
-          if (unknown) word.unknown = true;
+          if (unknown) Object.assign(word, { unknown: true, lead: word.text === '' });
         });
       } else if (ch === '$' && (next === "'" || next === '"')) {
         continue; // $'…' and $"…" are quotes too
       } else if (ch === '`' || (ch === '$' && next === '(')) {
         add('', false);
-        word.unknown = true;
+        Object.assign(word, { unknown: true, lead: word.text === '' });
         i = substitution(src, i);
       } else if (ch === ' ' || ch === '\t' || ch === '\r') {
         endWord();
@@ -1361,6 +1365,7 @@ function runHookRuntime(deps) {
     [/\bopen\s*\(\s*$/, /^\s*(?:,\s*(?:mode\s*=\s*)?["']r[bt]?["']\s*)?(?:,\s*encoding\s*=\s*["'][\w-]*["']\s*)?\)/],
     [/\b(?:readFileSync|readFile|readTextFileSync|readTextFile|file_get_contents)\s*\(\s*$/, /^\s*(?:,[^()]*)?\)/],
     [/\b(?:require|File\.read|File\.readlines|IO\.read)\s*\(?\s*$/, /^\s*(?:\)|$|[;\n.])/],
+    [/\b(?:readdirSync|readdir|existsSync|statSync|listdir|exists|isfile|isdir|glob)\s*\(\s*$/, /^\s*(?:,[^()]*)?\)/],
     [/\bPath\s*\(\s*$/, /^\s*\)\s*\.\s*read_(?:text|bytes)\b/],
   ];
 
@@ -1388,6 +1393,7 @@ function runHookRuntime(deps) {
     };
     // A word that names a file: as it stands, what follows = : ; , or @ in it, and what its pattern opens to.
     const name = (word, cwd, changes, opens) => {
+      if (word.lead && cwd !== repoRootRaw) name({ ...word, lead: false }, repoRootRaw, changes, opens);
       const text = word.text.replace(/^file:\/\/(?:localhost)?/i, '');
       if (!text || /^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return;
       if (word.unresolved) {
@@ -1412,8 +1418,10 @@ function runHookRuntime(deps) {
         const cut = (n) => files.push({ ...words[i], text: text.slice(n), glob: '', raw: raw.slice(n), written });
         if (LEFT_OUT_RE.test(text)) i += 1;
         else if (!text.startsWith('-')) files.push({ ...words[i], written });
+        else if (text.startsWith('--') && eq !== -1 && !LEFT_OUT_RE.test(text.slice(0, eq))) cut(eq + 1);
+        else if (/^-[oO]./.test(text)) files.push({ ...words[i], text: text.slice(2), glob: '', raw: raw.slice(2), written: true }); // wget -Oname
+        else if (/^-[A-Za-z][@./~]/.test(text)) cut(2);
         else if (eq !== -1 && !LEFT_OUT_RE.test(text.slice(0, eq))) cut(eq + 1);
-        else if (eq === -1 && /^-[A-Za-z][@./~]/.test(text)) cut(2);
       }
       return files;
     };
@@ -1463,7 +1471,7 @@ function runHookRuntime(deps) {
           if (!file || /^[a-z][a-z0-9+.-]*:\/\//i.test(file)) continue;
           const before = text.slice(0, m.index - 1).replace(/\\$/, '');
           const after = text.slice(m.index + m[0].length + 1);
-          if (isOwn(cwd, file) && !ONLY_READS.some(([call, end]) => call.test(before) && end.test(after))) {
+          if ((isOwn(cwd, file) || (!/^[./]+$/.test(file) && heldBy(cwd, file))) && !ONLY_READS.some(([call, end]) => call.test(before) && end.test(after))) {
             refuse(`GUARDS.md self-protection blocked a one-line program that names "${file}" and could change it. Read it with cat instead`);
           }
           look(cwd, file, false);
@@ -1514,7 +1522,11 @@ function runHookRuntime(deps) {
         }
         for (const w of c.from.flatMap(openWord)) name(w, cwd, false, true);
         for (const w of c.to.flatMap(openWord)) if (!w.text.startsWith('/dev/')) name(w, cwd, true, true);
-        const { head, own, before } = commandOf(words);
+        const { head, own, xargs, before } = commandOf(words);
+        if (xargs) {
+          const handed = c.stdin.join(' ').split(/\s+/).filter(Boolean);
+          for (const text of handed) name({ text, glob: text, raw: text }, cwd, changesFiles({ head, own }), true);
+        }
         for (const w of fileWords(before)) name(w, cwd, false, false);
         if (own.length === 0) continue;
         const args = own.slice(1);
@@ -1545,8 +1557,8 @@ function runHookRuntime(deps) {
           continue;
         }
 
-        if (head === 'eval') {
-          inner(args.map((w) => w.text).join(' '), cwd);
+        if (head === 'eval' || head === 'trap') {
+          inner(head === 'trap' ? (args[0] ? args[0].text : '') : args.map((w) => w.text).join(' '), cwd);
           continue;
         }
 
@@ -1638,7 +1650,7 @@ function runHookRuntime(deps) {
             if (!SHELL_RE.test(it.head) || !it.own[at + 1]) return false;
             const more = [];
             readShell(it.own[at + 1].text, more);
-            return more.some((m) => test(commandOf(m.words)));
+            return more.some((m) => test(commandOf(m.words)) || (test === changesFiles && m.to.some((w) => w.text.includes('$'))));
           };
           for (const root of roots.length > 0 ? roots.flatMap((w) => pathsOf(w, cwd)) : ['.']) {
             const printed = (rel) => `${root.replace(/\/+$/, '') || '/'}/${rel}`;
@@ -1651,7 +1663,7 @@ function runHookRuntime(deps) {
             };
             const above = (rel) => rel.split('/').slice(0, -1).map((_p, i, all) => all.slice(0, i + 1).join('/'));
             const reached = (rel) => has(/^-(?:depth|delete)$/) || !above(rel).some((dir) => ask(dir, false, true).pruned);
-            const changedBy = (done) => done.deletes || (done.prints && namesAreChanged) || done.runs.some((run) => runsOne(run, changesFiles));
+            const changedBy = (done, folder = false) => (done.deletes && !folder) || (done.prints && namesAreChanged) || done.runs.some((run) => runsOne(run, changesFiles));
             searchFolder('find', root, cwd, {
               links: true, // a linked file is opened by what find runs; a linked folder is entered only with -L
               files: filesUnder(hPath.resolve(cwd, root), () => true, links),
@@ -1667,7 +1679,10 @@ function runHookRuntime(deps) {
             for (const file of filesUnder(hPath.resolve(cwd, root), (folder) => folder !== 'node_modules' && folder !== '.git', false)) {
               if (file.tooMany) break;
               if (!OWN_HINT_RE.test(file.abs) || !isOwn(cwd, file.abs)) continue;
-              if (reached(file.rel) && [...above(file.rel).map((dir) => ask(dir, false, true)), ask(file.rel, false, false)].some(changedBy)) {
+              const folders = above(file.rel).map((dir) => ask(dir, false, true));
+              const stop = has(/^-(?:depth|delete)$/) ? -1 : folders.findIndex((done) => done.pruned);
+              const met = stop === -1 ? folders : folders.slice(0, stop + 1);
+              if (met.some((done) => changedBy(done, true)) || (stop === -1 && changedBy(ask(file.rel, false, false)))) {
                 refuse(`GUARDS.md self-protection blocked find: it would change "${file.rel}" (policy and hook files require human maintainer edits). Leave it out with ! -name "${file.name}"`);
               }
             }
@@ -1691,7 +1706,7 @@ function runHookRuntime(deps) {
             refuse('GUARDS.md self-protection blocked a change of git core.hooksPath, which would switch the commit hooks off');
           }
           if (/^(?:check-ignore|check-attr|status)$/.test(sub)) continue; // names only, never what is in the file
-          if (sub === 'ls-files' && !namesAreRead) continue;
+          if (sub === 'ls-files' && !namesAreRead && !namesAreChanged) continue;
           if (sub === 'grep' || sub === 'ls-files') {
             const s = searchArgs([own[0], ...rest], GREP_VALUED, GREP_LONG);
             const asked = sub === 'grep' ? s.roots : rest.filter((w) => !w.text.startsWith('-'));
@@ -1699,12 +1714,18 @@ function runHookRuntime(deps) {
             for (const w of asked) name(w, cwd, false, true);
             const listed = listedByGit(cwd, ['--cached']) || [];
             const wanted = only.filter((t) => hasPattern(t) || hFs.existsSync(hPath.resolve(cwd, t)));
+            const isListed = (rel) => {
+              const under = (t) => shellPattern(t, true).test(rel) || rel.startsWith(`${t}/`);
+              return (wanted.length === 0 || wanted.some(under)) && !leftOut.some(under);
+            };
+            const handedOver = sub === 'ls-files' && namesAreChanged && ownFiles.find((rel) => {
+              const near = hPath.relative(resolveRealPathBestEffort(cwd), hPath.join(repoRootReal, rel)).replace(/\\/g, '/');
+              return !near.startsWith('..') && isListed(near);
+            });
+            if (handedOver) refuse(`GUARDS.md self-protection blocked git ls-files: "${handedOver}" would be handed to a command that changes it (policy and hook files require human maintainer edits)`);
             searchFolder(`git ${sub}`, '.', cwd, {
               files: beside(cwd, listed),
-              reads: (file) => {
-                const under = (t) => shellPattern(t, true).test(file.rel) || file.rel.startsWith(`${t}/`);
-                return (wanted.length === 0 || wanted.some(under)) && !leftOut.some(under);
-              },
+              reads: (file) => (sub === 'grep' || namesAreRead) && isListed(file.rel),
               leaveOut: (file) => `for example -- . ":!${file.rel}"`,
             });
             continue;
@@ -1715,14 +1736,22 @@ function runHookRuntime(deps) {
           continue;
         }
 
-        if ((head === 'ls' || head === 'fd' || head === 'fdfind') && namesAreRead) {
+        if ((head === 'ls' || head === 'fd' || head === 'fdfind') && (namesAreRead || namesAreChanged)) {
+          for (const w of fileWords(args)) name(w, cwd, namesAreChanged, true);
+          if (has(/^-(?!-)[A-Za-z]*d|^--directory$/) && head === 'ls') continue; // the names themselves, no folder's content
+          const isListed = (rel) => has(/^-(?!-)[A-Za-z]*[aAH]|^--(?:all|almost-all|hidden)$/) || !rel.split('/').some((part) => part.startsWith('.'));
           const roots = args.filter((w) => !w.text.startsWith('-')).flatMap((w) => pathsOf(w, cwd)).filter((p) => isFolder(hPath.resolve(cwd, p)));
           for (const root of roots.length > 0 ? roots : ['.']) {
             searchFolder(`${head} handed to another command`, root, cwd, {
               enter: () => head !== 'ls' || has(/^-(?!-)[A-Za-z]*R/),
-              reads: (file) => has(/^-(?!-)[A-Za-z]*[aAH]|^--(?:all|almost-all|hidden)$/) || !file.rel.split('/').some((part) => part.startsWith('.')),
+              reads: (file) => namesAreRead && isListed(file.rel),
               leaveOut: () => 'name the files instead',
             });
+            const handedOver = namesAreChanged && ownFiles.find((rel) => {
+              const beside = hPath.relative(resolveRealPathBestEffort(hPath.resolve(cwd, root)), hPath.join(repoRootReal, rel)).replace(/\\/g, '/');
+              return !beside.startsWith('..') && isListed(beside) && (head !== 'ls' || !beside.includes('/') || has(/^-(?!-)[A-Za-z]*R/));
+            });
+            if (handedOver) refuse(`GUARDS.md self-protection blocked ${head}: "${handedOver}" would be handed to a command that changes it (policy and hook files require human maintainer edits)`);
           }
         }
 
@@ -1768,12 +1797,14 @@ function runHookRuntime(deps) {
 
     // This project's own policy and hook files that are on disk.
     const ownFiles = SELF_PROTECTED_PATTERNS.filter((pat) => !pat.startsWith('**')).map((pat) => pat.replace(/\/\*\*$/, '')).filter((rel) => hFs.existsSync(hPath.join(repoRootReal, rel)));
+    const heldBy = (cwd, file) => {
+      const abs = resolveRealPathBestEffort(hPath.resolve(cwd, file));
+      return ownFiles.find((rel) => hPath.join(repoRootReal, rel) === abs || hPath.join(repoRootReal, rel).startsWith(`${abs.replace(/[\\/]+$/, '')}${hPath.sep}`));
+    };
     // rm -r .guards, mv .claude elsewhere: a folder that holds those files.
     const refuseHeld = (words, cwd, what) => {
-      for (const file of words.flatMap((w) => pathsOf(w, cwd))) {
-        if (!file) continue;
-        const abs = resolveRealPathBestEffort(hPath.resolve(cwd, file));
-        const held = ownFiles.find((rel) => hPath.join(repoRootReal, rel) === abs || hPath.join(repoRootReal, rel).startsWith(`${abs}${hPath.sep}`));
+      for (const [base, file] of words.flatMap((w) => (w.lead ? [cwd, repoRootRaw] : [cwd]).flatMap((dir) => pathsOf(w, dir).map((p) => [dir, p])))) {
+        const held = file && heldBy(base, file);
         if (held) refuse(`GUARDS.md self-protection blocked ${what} on "${file}": it holds "${held}" (policy and hook files require human maintainer edits)`);
       }
     };

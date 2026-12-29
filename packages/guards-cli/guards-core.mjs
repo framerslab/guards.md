@@ -168,7 +168,7 @@ export function createDefaultGuardsPolicy() {
   return {
     guardsSpec: '1.0',
     issuer: 'Framers Lab, Inc.',
-    standard: 'AgentOS Guardrails',
+    standard: 'GUARDS.md 1.0',
     license: 'Apache-2.0',
     mode: 'enforce',
     preset: 'coding-agent',
@@ -3149,9 +3149,32 @@ export function convertGuardrailsMd(sourceMarkdown) {
       const fmLines = lines.slice(1, endIdx);
       body = lines.slice(endIdx + 1).join('\n').trim();
       let inDeny = false;
+      let inRules = false;
+      let ruleEffect = '';
+      let ruleAction = '';
+      let ruleResources = [];
+      let inRuleResources = false;
+      const flushRule = () => {
+        if (
+          ruleEffect === 'deny'
+          && (!ruleAction || ruleAction === 'filesystem.read' || ruleAction === 'filesystem.*' || ruleAction === '*')
+          && ruleResources.length > 0
+        ) {
+          extraDeny.push(...ruleResources);
+        }
+        ruleEffect = '';
+        ruleAction = '';
+        ruleResources = [];
+        inRuleResources = false;
+      };
       for (const line of fmLines) {
         const t = line.trim();
         if (!t || t.startsWith('#')) continue;
+        const indent = line.length - line.trimStart().length;
+        if (indent === 0 && t !== 'rules:' && !t.startsWith('- ')) {
+          flushRule();
+          inRules = false;
+        }
         if (t.startsWith('mode:')) {
           const val = stripInlineComment(t.slice(5)).replace(/^["']|["']$/g, '');
           if (val === 'enforce' || val === 'dry-run') mode = val;
@@ -3159,24 +3182,63 @@ export function convertGuardrailsMd(sourceMarkdown) {
         } else if (t.startsWith('deny_paths:')) {
           const rest = stripInlineComment(t.slice('deny_paths:'.length));
           if (rest.startsWith('[') && rest.endsWith(']')) {
-            const parsed = parseScalar(rest, 1);
-            if (Array.isArray(parsed)) extraDeny.push(...parsed);
+            try {
+              const parsed = parseScalar(rest, 1);
+              if (Array.isArray(parsed)) extraDeny.push(...parsed.filter((x) => typeof x === 'string'));
+            } catch {}
             inDeny = false;
           } else {
             inDeny = true;
           }
         } else if (inDeny && t.startsWith('- ')) {
-          const val = parseScalar(t.slice(2), 1);
-          if (typeof val === 'string') extraDeny.push(val);
+          try {
+            const val = parseScalar(t.slice(2), 1);
+            if (typeof val === 'string') extraDeny.push(val);
+          } catch {}
+        } else if (indent === 0 && t === 'rules:') {
+          inDeny = false;
+          inRules = true;
+        } else if (inRules) {
+          let entry = t;
+          if (!inRuleResources && t.startsWith('- ')) {
+            flushRule();
+            entry = t.slice(2).trim();
+          }
+          if (entry.startsWith('effect:')) {
+            ruleEffect = stripInlineComment(entry.slice(7)).replace(/^["']|["']$/g, '').trim();
+            inRuleResources = false;
+          } else if (entry.startsWith('action:')) {
+            ruleAction = stripInlineComment(entry.slice(7)).replace(/^["']|["']$/g, '').trim();
+            inRuleResources = false;
+          } else if (entry.startsWith('resources:')) {
+            const rest = stripInlineComment(entry.slice('resources:'.length));
+            if (rest.startsWith('[') && rest.endsWith(']')) {
+              try {
+                const parsed = parseScalar(rest, 1);
+                if (Array.isArray(parsed)) ruleResources.push(...parsed.filter((x) => typeof x === 'string'));
+              } catch {}
+              inRuleResources = false;
+            } else {
+              inRuleResources = true;
+            }
+          } else if (inRuleResources && t.startsWith('- ')) {
+            try {
+              const val = parseScalar(t.slice(2), 1);
+              if (typeof val === 'string') ruleResources.push(val);
+            } catch {}
+          } else {
+            inRuleResources = false;
+          }
         } else {
           inDeny = false;
         }
       }
+      flushRule();
     }
   }
 
   const denyPaths = unionStrings(['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*', '**/*id_ed25519*', '**/*id_ecdsa*'], extraDeny);
-  const denyBlock = denyPaths.map((p) => `    - "${p}"`).join('\n');
+  const denyBlock = denyPaths.map((p) => `    - "${String(p).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join('\n');
   const finalBody = body || '# Guardrails for this repository\n\nNever print a value from a file that `deny_paths` matches.';
   return `---
 guards_spec: "1.0"

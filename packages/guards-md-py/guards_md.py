@@ -18,7 +18,53 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import AbstractSet, Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
+from typing import (
+    AbstractSet,
+    Any,
+    AsyncIterable,
+    AsyncIterator,
+    Dict,
+    Iterable,
+    Iterator,
+    List,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
+
+__all__ = [
+    "AGENTS_MD_FENCE_END",
+    "AGENTS_MD_FENCE_START",
+    "AGENTS_MD_LINK_BLOCK",
+    "ALL_PII_CATEGORIES",
+    "CANONICAL_GUARDS_MD",
+    "CLINICAL_PII_CATEGORIES",
+    "FINANCIAL_PII_CATEGORIES",
+    "FORBIDDEN_KEYS",
+    "GuardsPolicyParseError",
+    "MEMORY_WRITE_BOUNDARY_RANK",
+    "PERSONAL_PII_CATEGORIES",
+    "SECRET_PII_CATEGORIES",
+    "StreamRedactor",
+    "TEXT_BOUNDARY_RANK",
+    "TOOL_CALL_BOUNDARY_RANK",
+    "VALID_PRESETS",
+    "VALID_STYLES",
+    "convert_guardrails_md",
+    "create_default_guards_policy",
+    "guard_async_stream",
+    "guard_stream",
+    "insert_or_update_early_fence",
+    "load_policy_for_dir",
+    "main",
+    "match_deny_path",
+    "merge_guards_policies",
+    "parse_guards_policy",
+    "parse_guards_policy_safe",
+    "redact_one_pass",
+    "unescape_git_diff_path",
+]
 
 SECRET_PII_CATEGORIES: Tuple[str, ...] = (
     "PEM_PRIVATE_KEY",
@@ -152,7 +198,7 @@ def create_default_guards_policy() -> Dict[str, Any]:
     return {
         "guardsSpec": "1.0",
         "issuer": "Framers Lab, Inc.",
-        "standard": "AgentOS Guardrails",
+        "standard": "GUARDS.md 1.0",
         "license": "Apache-2.0",
         "mode": "enforce",
         "preset": "coding-agent",
@@ -694,6 +740,24 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
             i += 1
     parts.append("$")
     return re.compile("".join(parts), re.IGNORECASE)
+
+
+def load_policy_for_dir(directory: Union[str, os.PathLike[str]] = ".") -> Dict[str, Any]:
+    """Load and monotonically merge GUARDS.md files from the repository root down to ``directory``."""
+    target = Path(directory).resolve()
+    chain: List[Path] = [target]
+    cur = target
+    while cur.parent != cur and not (cur / ".git").exists():
+        cur = cur.parent
+        chain.append(cur)
+    chain.reverse()
+    eff: Optional[Dict[str, Any]] = None
+    for d in chain:
+        cand = d / "GUARDS.md"
+        if cand.is_file():
+            parsed = parse_guards_policy(cand.read_text(encoding="utf-8"))
+            eff = merge_guards_policies(eff, parsed) if eff is not None else parsed
+    return eff if eff is not None else create_default_guards_policy()
 
 
 def match_deny_path(file_path: str, patterns: Sequence[str]) -> bool:
@@ -1571,50 +1635,73 @@ def redact_one_pass(
     return "".join(out)
 
 
-def guard_stream(
-    chunks: Iterable[str],
-    holdback_chars: int = 256,
-    left_context_chars: int = 96,
-    max_token_chars: int = 2048,
-    max_block_chars: int = 4096,
-    policy: Optional[Dict[str, Any]] = None,
-    categories: Optional[Sequence[str]] = None,
-) -> Iterator[str]:
-    """Bounded sliding-window streaming redactor preserving Partition-Equivalence across split chunks.
+class StreamRedactor:
+    """Stateful bounded-lookahead streaming redactor (`push(chunk) -> flush()`).
 
     Fails closed into drain mode if an unterminated PEM block exceeds ``max_block_chars`` or an
-    unbounded JWT/URI token exceeds ``max_token_chars`` so memory stays strictly bounded and no
-    partial secret bytes leak.
+    unbounded JWT/URI/password token exceeds ``max_token_chars`` so memory stays strictly bounded
+    and no partial secret bytes leak.
     """
-    if policy is not None and not policy.get("piiRedaction", {}).get("enabled", True):
-        for chunk in chunks:
-            if chunk:
-                yield chunk
-        return
 
-    active_cats = _normalize_active_categories(policy=policy, categories=categories)
-    pem_active = active_cats is None or "PEM_PRIVATE_KEY" in active_cats
-    jwt_active = active_cats is None or "JWT_BEARER" in active_cats
-    uri_active = active_cats is None or "DATABASE_URI" in active_cats
-    pwd_active = (
-        active_cats is None
-        or "PASSWORD" in active_cats
-        or "ENV_SECRET_ASSIGNMENT" in active_cats
-    )
+    def __init__(
+        self,
+        *,
+        policy: Optional[Dict[str, Any]] = None,
+        holdback_chars: Optional[int] = None,
+        left_context_chars: int = 96,
+        max_token_chars: Optional[int] = None,
+        max_block_chars: Optional[int] = None,
+        categories: Optional[Sequence[str]] = None,
+    ) -> None:
+        pii_cfg = policy.get("piiRedaction", {}) if policy is not None else {}
+        self._enabled = bool(pii_cfg.get("enabled", True)) if policy is not None else True
+        resolved_holdback = (
+            int(holdback_chars)
+            if holdback_chars is not None
+            else int(pii_cfg.get("holdbackChars", 256))
+        )
+        resolved_max_token = (
+            int(max_token_chars)
+            if max_token_chars is not None
+            else int(pii_cfg.get("maxTokenChars", 2048))
+        )
+        resolved_max_block = (
+            int(max_block_chars)
+            if max_block_chars is not None
+            else int(pii_cfg.get("maxBlockChars", 4096))
+        )
+        self._active_cats = _normalize_active_categories(policy=policy, categories=categories)
+        self._pem_active = self._active_cats is None or "PEM_PRIVATE_KEY" in self._active_cats
+        self._jwt_active = self._active_cats is None or "JWT_BEARER" in self._active_cats
+        self._uri_active = self._active_cats is None or "DATABASE_URI" in self._active_cats
+        self._pwd_active = (
+            self._active_cats is None
+            or "PASSWORD" in self._active_cats
+            or "ENV_SECRET_ASSIGNMENT" in self._active_cats
+        )
+        self._eff_holdback = max(32, resolved_holdback)
+        self._eff_left = max(96, left_context_chars)
+        self._eff_max_token = max(self._eff_holdback, resolved_max_token)
+        self._eff_max_block = max(self._eff_max_token, resolved_max_block)
+        self._left_context = ""
+        self._buf = ""
+        self._drain_mode: Optional[str] = None
+        self._drain_tail = ""
 
-    eff_holdback = max(32, holdback_chars)
-    eff_left = max(96, left_context_chars)
-    eff_max_token = max(eff_holdback, max_token_chars)
-    eff_max_block = max(eff_max_token, max_block_chars)
-    left_context = ""
-    buf = ""
-    drain_mode: Optional[str] = None
-    drain_tail = ""
+    @classmethod
+    def from_policy(cls, policy: Dict[str, Any]) -> "StreamRedactor":
+        """Construct a StreamRedactor configured from a parsed GUARDS.md policy dict."""
+        return cls(policy=policy)
 
-    def render_buf_prefix(cut_len: int, buf_hits: Sequence[Tuple[str, bool, int, int]], base_idx: int) -> str:
+    def _render_buf_prefix(
+        self,
+        cut_len: int,
+        buf_hits: Sequence[Tuple[str, bool, int, int]],
+        base_idx: int,
+    ) -> str:
         if cut_len <= 0:
             return ""
-        raw_p = buf[:cut_len]
+        raw_p = self._buf[:cut_len]
         cut_win = base_idx + cut_len
         done_p = [m for m in buf_hits if m[3] <= cut_win]
         out_p: List[str] = []
@@ -1630,187 +1717,208 @@ def guard_stream(
         out_p.append(raw_p[cur_p:])
         return "".join(out_p)
 
-    for chunk in chunks:
+    def push(self, chunk: str) -> str:
+        """Feed one incoming text chunk and return any prefix cleared past the holdback window."""
         if not chunk:
-            continue
-        if drain_mode == "pem":
-            combined = drain_tail + chunk
+            return ""
+        if not self._enabled:
+            return chunk
+
+        if self._drain_mode == "pem":
+            combined = self._drain_tail + chunk
             end_m = _PEM_END_RE.search(combined)
             if end_m:
-                left_context = (left_context + end_m.group(0))[-eff_left:]
+                self._left_context = (self._left_context + end_m.group(0))[-self._eff_left:]
                 chunk = combined[end_m.end() :]
-                drain_mode = None
-                drain_tail = ""
+                self._drain_mode = None
+                self._drain_tail = ""
                 if not chunk:
-                    continue
+                    return ""
             else:
-                drain_tail = combined[-64:]
-                continue
-        elif drain_mode == "uri":
+                self._drain_tail = combined[-64:]
+                return ""
+        elif self._drain_mode == "uri":
             stop_m = re.search(r"[\s\"'`<>]", chunk)
             if stop_m:
                 chunk = chunk[stop_m.start() :]
-                drain_mode = None
-                drain_tail = ""
+                self._drain_mode = None
+                self._drain_tail = ""
             else:
-                continue
-        elif drain_mode == "env_val":
+                return ""
+        elif self._drain_mode == "env_val":
             stop_m = re.search(r"[\s'\"`,;&|<>]", chunk)
             if stop_m:
                 chunk = chunk[stop_m.start() :]
-                drain_mode = None
-                drain_tail = ""
+                self._drain_mode = None
+                self._drain_tail = ""
             else:
-                continue
-        elif drain_mode == "env_val_double":
+                return ""
+        elif self._drain_mode == "env_val_double":
             stop_m = re.search(r'["\r\n]', chunk)
             if stop_m:
                 chunk = chunk[stop_m.start() :]
-                drain_mode = None
-                drain_tail = ""
+                self._drain_mode = None
+                self._drain_tail = ""
             else:
-                continue
-        elif drain_mode == "env_val_single":
+                return ""
+        elif self._drain_mode == "env_val_single":
             stop_m = re.search(r"['\r\n]", chunk)
             if stop_m:
                 chunk = chunk[stop_m.start() :]
-                drain_mode = None
-                drain_tail = ""
+                self._drain_mode = None
+                self._drain_tail = ""
             else:
-                continue
-        elif drain_mode == "token":
+                return ""
+        elif self._drain_mode == "token":
             stop_m = re.search(r"[\s\"'`<>()\[\]{},;]", chunk)
             if stop_m:
                 chunk = chunk[stop_m.start() :]
-                drain_mode = None
-                drain_tail = ""
+                self._drain_mode = None
+                self._drain_tail = ""
             else:
-                continue
+                return ""
 
-        buf += chunk
-        win = left_context + buf
-        base = len(left_context)
-        matches, immune = _scan_deterministic(win, active_categories=active_cats)
+        self._buf += chunk
+        win = self._left_context + self._buf
+        base = len(self._left_context)
+        matches, immune = _scan_deterministic(win, active_categories=self._active_cats)
         buf_matches = [m for m in matches if m[2] >= base]
 
-        # Hold back trailing bytes so split secrets, PII, and cue-gated matches complete before flush
-        safe_cut = max(0, len(buf) - eff_holdback)
+        safe_cut = max(0, len(self._buf) - self._eff_holdback)
 
-        # Hold open PEM blocks until the closing marker arrives, or fail closed into PEM drain at max_block_chars
         open_pem_start = -1
-        if pem_active:
+        if self._pem_active:
             for pm in _PEM_BEGIN_RE.finditer(win):
                 if pm.start() >= base and not _PEM_END_RE.search(win[pm.end() :]):
                     open_pem_start = pm.start()
                     safe_cut = min(safe_cut, pm.start() - base)
 
-        if open_pem_start >= base and (len(win) - open_pem_start) > eff_max_block:
+        if open_pem_start >= base and (len(win) - open_pem_start) > self._eff_max_block:
+            emitted: List[str] = []
             prefix_len = open_pem_start - base
             if prefix_len > 0:
-                piece = render_buf_prefix(prefix_len, buf_matches, base)
+                piece = self._render_buf_prefix(prefix_len, buf_matches, base)
                 if piece:
-                    yield piece
-            yield "[PEM_PRIVATE_KEY_REDACTED]"
-            drain_mode = "pem"
-            drain_tail = win[-64:]
-            left_context = (left_context + buf[:prefix_len])[-eff_left:]
-            buf = ""
-            continue
+                    emitted.append(piece)
+            emitted.append("[PEM_PRIVATE_KEY_REDACTED]")
+            self._drain_mode = "pem"
+            self._drain_tail = win[-64:]
+            self._left_context = (self._left_context + self._buf[:prefix_len])[-self._eff_left:]
+            self._buf = ""
+            return "".join(emitted)
 
         oversized_hit: Optional[Tuple[str, bool, int, int]] = None
         for m in buf_matches:
             if m[3] == len(win):
-                if (m[3] - m[2]) >= eff_max_token:
+                if (m[3] - m[2]) >= self._eff_max_token:
                     oversized_hit = m
                     break
                 safe_cut = min(safe_cut, m[2] - base)
 
         if oversized_hit is not None:
+            emitted = []
             o_cat, o_secret, o_start, _o_end = oversized_hit
             prefix_len = o_start - base
             if prefix_len > 0:
-                piece = render_buf_prefix(prefix_len, buf_matches, base)
+                piece = self._render_buf_prefix(prefix_len, buf_matches, base)
                 if piece:
-                    yield piece
-            yield _placeholder(o_cat, o_secret)
+                    emitted.append(piece)
+            emitted.append(_placeholder(o_cat, o_secret))
             if o_cat == "DATABASE_URI":
-                drain_mode = "uri"
+                self._drain_mode = "uri"
             elif o_cat in ("ENV_SECRET_ASSIGNMENT", "PASSWORD"):
                 if o_start > 0 and win[o_start - 1] == '"':
-                    drain_mode = "env_val_double"
+                    self._drain_mode = "env_val_double"
                 elif o_start > 0 and win[o_start - 1] == "'":
-                    drain_mode = "env_val_single"
+                    self._drain_mode = "env_val_single"
                 else:
-                    drain_mode = "env_val"
+                    self._drain_mode = "env_val"
             else:
-                drain_mode = "token"
-            left_context = (left_context + buf[:prefix_len] + buf[prefix_len : prefix_len + 32])[-eff_left:]
-            buf = ""
-            continue
+                self._drain_mode = "token"
+            self._left_context = (
+                self._left_context + self._buf[:prefix_len] + self._buf[prefix_len : prefix_len + 32]
+            )[-self._eff_left:]
+            self._buf = ""
+            return "".join(emitted)
 
-        if pwd_active:
+        if self._pwd_active:
             pq = _find_pending_quoted_password(win)
             if pq is not None:
                 pq_match_start, pq_val_start, pq_quote, pq_max_len, pq_is_pwd, pq_is_screaming = pq
                 if pq_val_start >= base:
                     pq_val = win[pq_val_start:]
                     pq_len = len(pq_val)
-                    if eff_max_token <= pq_max_len and pq_len >= eff_max_token:
-                        if _is_valid_password_value(pq_val[:pq_max_len], True, pq_is_pwd, pq_is_screaming):
+                    if self._eff_max_token <= pq_max_len and pq_len >= self._eff_max_token:
+                        if _is_valid_password_value(
+                            pq_val[:pq_max_len], True, pq_is_pwd, pq_is_screaming
+                        ):
+                            emitted = []
                             prefix_len = pq_val_start - base
                             if prefix_len > 0:
-                                piece = render_buf_prefix(prefix_len, buf_matches, base)
+                                piece = self._render_buf_prefix(prefix_len, buf_matches, base)
                                 if piece:
-                                    yield piece
-                            yield _placeholder("PASSWORD", True)
-                            drain_mode = "env_val_double" if pq_quote == '"' else "env_val_single"
-                            left_context = (left_context + buf[:prefix_len] + pq_val[:32])[-eff_left:]
-                            buf = ""
-                            continue
+                                    emitted.append(piece)
+                            emitted.append(_placeholder("PASSWORD", True))
+                            self._drain_mode = (
+                                "env_val_double" if pq_quote == '"' else "env_val_single"
+                            )
+                            self._left_context = (
+                                self._left_context + self._buf[:prefix_len] + pq_val[:32]
+                            )[-self._eff_left:]
+                            self._buf = ""
+                            return "".join(emitted)
                     elif pq_len <= pq_max_len:
                         safe_cut = min(safe_cut, max(0, pq_match_start - base))
 
-        if jwt_active:
+        if self._jwt_active:
             jwt_p = _PENDING_JWT_RE.search(win)
             if jwt_p and jwt_p.group(1):
                 start = len(win) - len(jwt_p.group(1))
                 if start >= base:
-                    if len(jwt_p.group(1)) > eff_max_token:
+                    if len(jwt_p.group(1)) > self._eff_max_token:
+                        emitted = []
                         prefix_len = start - base
                         if prefix_len > 0:
-                            piece = render_buf_prefix(prefix_len, buf_matches, base)
+                            piece = self._render_buf_prefix(prefix_len, buf_matches, base)
                             if piece:
-                                yield piece
-                        yield "[JWT_BEARER_REDACTED]"
-                        drain_mode = "token"
-                        left_context = (left_context + buf[:prefix_len])[-eff_left:]
-                        buf = ""
-                        continue
+                                emitted.append(piece)
+                        emitted.append("[JWT_BEARER_REDACTED]")
+                        self._drain_mode = "token"
+                        self._left_context = (self._left_context + self._buf[:prefix_len])[
+                            -self._eff_left:
+                        ]
+                        self._buf = ""
+                        return "".join(emitted)
                     safe_cut = min(safe_cut, start - base)
 
-        if uri_active:
+        if self._uri_active:
             uri_p = _PENDING_URI_RE.search(win)
             if uri_p and uri_p.group(1):
                 start = len(win) - len(uri_p.group(1))
                 if start >= base:
-                    if len(uri_p.group(1)) > eff_max_token:
+                    if len(uri_p.group(1)) > self._eff_max_token:
+                        emitted = []
                         prefix_len = start - base
                         if prefix_len > 0:
-                            piece = render_buf_prefix(prefix_len, buf_matches, base)
+                            piece = self._render_buf_prefix(prefix_len, buf_matches, base)
                             if piece:
-                                yield piece
-                        yield "[DATABASE_URI_REDACTED]"
-                        drain_mode = "uri"
-                        left_context = (left_context + buf[:prefix_len])[-eff_left:]
-                        buf = ""
-                        continue
+                                emitted.append(piece)
+                        emitted.append("[DATABASE_URI_REDACTED]")
+                        self._drain_mode = "uri"
+                        self._left_context = (self._left_context + self._buf[:prefix_len])[
+                            -self._eff_left:
+                        ]
+                        self._buf = ""
+                        return "".join(emitted)
                     safe_cut = min(safe_cut, start - base)
 
         if safe_cut > 0:
             cut_w = base + safe_cut
             for m in buf_matches:
                 if m[2] < cut_w < m[3]:
-                    safe_cut = (m[3] - base) if m[3] < len(win) else min(safe_cut, m[2] - base)
+                    safe_cut = (
+                        (m[3] - base) if m[3] < len(win) else min(safe_cut, m[2] - base)
+                    )
                     break
             next_cut_w = base + safe_cut
             for is_, ie in immune:
@@ -1819,31 +1927,96 @@ def guard_stream(
                     break
 
         if safe_cut > 0:
-            piece = render_buf_prefix(safe_cut, buf_matches, base)
-            if piece:
-                yield piece
-            left_context = (left_context + buf[:safe_cut])[-eff_left:]
-            buf = buf[safe_cut:]
+            piece = self._render_buf_prefix(safe_cut, buf_matches, base)
+            self._left_context = (self._left_context + self._buf[:safe_cut])[-self._eff_left:]
+            self._buf = self._buf[safe_cut:]
+            return piece
+        return ""
 
-    if buf and drain_mode is None:
-        win = left_context + buf
-        base = len(left_context)
-        matches, _ = _scan_deterministic(win, active_categories=active_cats)
-        done = [m for m in matches if m[2] >= base]
-        out = []
-        cur = 0
-        for cat, is_secret, start, end in done:
-            rs = start - base
-            re_ = end - base
-            if rs < cur or re_ > len(buf):
-                continue
-            out.append(buf[cur:rs])
-            out.append(_placeholder(cat, is_secret))
-            cur = re_
-        out.append(buf[cur:])
-        tail = "".join(out)
-        if tail:
-            yield tail
+    def flush(self) -> str:
+        """Scan and flush all remaining buffered characters at end of stream."""
+        if not self._enabled:
+            tail = self._buf
+            self._buf = ""
+            return tail
+        if self._buf and self._drain_mode is None:
+            win = self._left_context + self._buf
+            base = len(self._left_context)
+            matches, _ = _scan_deterministic(win, active_categories=self._active_cats)
+            done = [m for m in matches if m[2] >= base]
+            out: List[str] = []
+            cur = 0
+            for cat, is_secret, start, end in done:
+                rs = start - base
+                re_ = end - base
+                if rs < cur or re_ > len(self._buf):
+                    continue
+                out.append(self._buf[cur:rs])
+                out.append(_placeholder(cat, is_secret))
+                cur = re_
+            out.append(self._buf[cur:])
+            self._left_context = (self._left_context + self._buf)[-self._eff_left:]
+            self._buf = ""
+            return "".join(out)
+        self._buf = ""
+        self._drain_mode = None
+        self._drain_tail = ""
+        return ""
+
+
+def guard_stream(
+    chunks: Iterable[str],
+    holdback_chars: Optional[int] = None,
+    left_context_chars: int = 96,
+    max_token_chars: Optional[int] = None,
+    max_block_chars: Optional[int] = None,
+    policy: Optional[Dict[str, Any]] = None,
+    categories: Optional[Sequence[str]] = None,
+) -> Iterator[str]:
+    """Bounded sliding-window streaming redactor preserving Partition-Equivalence across split chunks."""
+    sr = StreamRedactor(
+        policy=policy,
+        holdback_chars=holdback_chars,
+        left_context_chars=left_context_chars,
+        max_token_chars=max_token_chars,
+        max_block_chars=max_block_chars,
+        categories=categories,
+    )
+    for chunk in chunks:
+        out = sr.push(chunk)
+        if out:
+            yield out
+    tail = sr.flush()
+    if tail:
+        yield tail
+
+
+async def guard_async_stream(
+    chunks: AsyncIterable[str],
+    *,
+    policy: Optional[Dict[str, Any]] = None,
+    holdback_chars: Optional[int] = None,
+    left_context_chars: int = 96,
+    max_token_chars: Optional[int] = None,
+    max_block_chars: Optional[int] = None,
+    categories: Optional[Sequence[str]] = None,
+) -> AsyncIterator[str]:
+    """Async bounded sliding-window streaming redactor for ASGI / FastAPI ``StreamingResponse``."""
+    sr = StreamRedactor(
+        policy=policy,
+        holdback_chars=holdback_chars,
+        left_context_chars=left_context_chars,
+        max_token_chars=max_token_chars,
+        max_block_chars=max_block_chars,
+        categories=categories,
+    )
+    async for chunk in chunks:
+        out = sr.push(chunk)
+        if out:
+            yield out
+    tail = sr.flush()
+    if tail:
+        yield tail
 
 
 def convert_guardrails_md(source_markdown: str) -> str:
@@ -1864,34 +2037,104 @@ def convert_guardrails_md(source_markdown: str) -> str:
             fm_lines = lines[1:end_idx]
             body = "\n".join(lines[end_idx + 1 :]).strip()
             in_deny = False
+            in_rules = False
+            rule_effect = ""
+            rule_action = ""
+            rule_resources: List[str] = []
+            in_rule_resources = False
+
+            def flush_rule() -> None:
+                nonlocal rule_effect, rule_action, rule_resources, in_rule_resources
+                if (
+                    rule_effect == "deny"
+                    and (not rule_action or rule_action in ("filesystem.read", "filesystem.*", "*"))
+                    and rule_resources
+                ):
+                    extra_deny.extend(rule_resources)
+                rule_effect = ""
+                rule_action = ""
+                rule_resources = []
+                in_rule_resources = False
+
             for line in fm_lines:
                 t = line.strip()
+                if not t or t.startswith("#"):
+                    continue
+                indent = len(line) - len(line.lstrip())
+                if indent == 0 and t != "rules:" and not t.startswith("- "):
+                    flush_rule()
+                    in_rules = False
                 if t.startswith("mode:"):
-                    val = t.split(":", 1)[1].strip().strip("\"'")
+                    val = _strip_inline_comment(t.split(":", 1)[1]).strip("\"'")
                     if val in ("enforce", "dry-run"):
                         mode = val
                     in_deny = False
                 elif t.startswith("deny_paths:"):
                     rest = _strip_inline_comment(t.split(":", 1)[1])
                     if rest.startswith("[") and rest.endswith("]"):
-                        parsed = _parse_scalar(rest, 1)
-                        if isinstance(parsed, list):
-                            extra_deny.extend(parsed)
+                        try:
+                            parsed = _parse_scalar(rest, 1)
+                            if isinstance(parsed, list):
+                                extra_deny.extend(x for x in parsed if isinstance(x, str))
+                        except GuardsPolicyParseError:
+                            pass
                         in_deny = False
                     else:
                         in_deny = True
                 elif in_deny and t.startswith("- "):
-                    val = _parse_scalar(t[2:], 1)
-                    if isinstance(val, str):
-                        extra_deny.append(val)
-                elif t and not t.startswith("#"):
+                    try:
+                        val = _parse_scalar(t[2:], 1)
+                        if isinstance(val, str):
+                            extra_deny.append(val)
+                    except GuardsPolicyParseError:
+                        pass
+                elif indent == 0 and t == "rules:":
                     in_deny = False
+                    in_rules = True
+                elif in_rules:
+                    entry = t
+                    if not in_rule_resources and t.startswith("- "):
+                        flush_rule()
+                        entry = t[2:].strip()
+                    if entry.startswith("effect:"):
+                        rule_effect = _strip_inline_comment(entry.split(":", 1)[1]).strip("\"'")
+                        in_rule_resources = False
+                    elif entry.startswith("action:"):
+                        rule_action = _strip_inline_comment(entry.split(":", 1)[1]).strip("\"'")
+                        in_rule_resources = False
+                    elif entry.startswith("resources:"):
+                        rest = _strip_inline_comment(entry.split(":", 1)[1])
+                        if rest.startswith("[") and rest.endswith("]"):
+                            try:
+                                parsed = _parse_scalar(rest, 1)
+                                if isinstance(parsed, list):
+                                    rule_resources.extend(x for x in parsed if isinstance(x, str))
+                            except GuardsPolicyParseError:
+                                pass
+                            in_rule_resources = False
+                        else:
+                            in_rule_resources = True
+                    elif in_rule_resources and t.startswith("- "):
+                        try:
+                            val = _parse_scalar(t[2:], 1)
+                            if isinstance(val, str):
+                                rule_resources.append(val)
+                        except GuardsPolicyParseError:
+                            pass
+                    else:
+                        in_rule_resources = False
+                else:
+                    in_deny = False
+            flush_rule()
 
     deny_paths = _union_preserve(
         ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"],
         extra_deny,
     )
-    deny_block = "\n".join(f'    - "{p}"' for p in deny_paths)
+    deny_block = "\n".join(
+        '    - "' + str(p).replace("\\", "\\\\").replace('"', '\\"') + '"'
+        for p in deny_paths
+    )
     if not body:
         body = (
             "# Guardrails for this repository\n\n"

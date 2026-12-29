@@ -315,7 +315,7 @@ func DefaultPolicy() *Policy {
 	return &Policy{
 		GuardsSpec:       "1.0",
 		Issuer:           "Framers Lab, Inc.",
-		Standard:         "AgentOS Guardrails",
+		Standard:         "GUARDS.md 1.0",
 		License:          "Apache-2.0",
 		Mode:             "enforce",
 		Preset:           "coding-agent",

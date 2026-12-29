@@ -109,7 +109,7 @@ Parsers **MUST** fail closed on:
 - `guards_spec` (required string): `"1.0"`.
 - `mode` (optional string): `"enforce"` (default) or `"dry-run"`.
 - `preset` (optional string): `"coding-agent"` (default), `"support-vault"`, `"clinical-building-block"`, or `"custom"`.
-- `issuer`, `standard`, `license` (optional non-empty strings; omitting a field keeps its default): Document metadata fields (defaults `"Framers Lab, Inc."`, `"AgentOS Guardrails"`, `"Apache-2.0"`).
+- `issuer`, `standard`, `license` (optional non-empty strings; omitting a field keeps its default): Document metadata fields (defaults `"Framers Lab, Inc."`, `"GUARDS.md 1.0"`, `"Apache-2.0"`).
 - `allow_subdir_relax` (optional boolean): `false` (default).
 - `boundaries` (optional object):
   - `input`: `"off" | "flag" | "redact" | "block"` (default `"redact"`).

@@ -50,10 +50,22 @@ npm i guards-md
 # 4. Install the pure-Python stdlib CLI and runtime (Python 3.9+, zero dependencies)
 pip install guards-md
 
-# 5. Wrap any stdio MCP server with deterministic deny_paths and output redaction
+# 5. Install the zero-dependency Go 1.22+ module and CLI
+go get guards.md@v1.2.0
+go install guards.md/cmd/guards-md@v1.2.0
+
+# 6. Install the Rust 1.74+ library, CLI, and native stdio MCP firewall
+cargo add --git https://github.com/framerslab/guards.md --tag v1.2.0 guards
+cargo install --git https://github.com/framerslab/guards.md --tag v1.2.0 guards-md mcp-guards
+
+# 7. Add the zero-dependency Java 17+ JAR (Java, Scala 2.13/3, and Kotlin: md.guards:guards-md:1.2.0)
+# Gradle: implementation("md.guards:guards-md:1.2.0")
+# sbt:    libraryDependencies += "md.guards" % "guards-md" % "1.2.0"
+
+# 8. Wrap any stdio MCP server with deterministic deny_paths and output redaction
 npx mcp-guards -- npx -y @modelcontextprotocol/server-filesystem .
 
-# 6. Install GUARDS.md skills for Claude Code, Cursor, Codex, and Gemini CLI
+# 9. Install GUARDS.md skills for Claude Code, Cursor, Codex, and Gemini CLI
 npx skills add framerslab/guards.md
 ```
 
@@ -65,7 +77,7 @@ Modern LLM and coding-agent APIs stream output deltas and tool-call frames over 
 
 | Mode | Active Boundaries | Standard APIs | Deterministic Runtime Behavior |
 | --- | --- | --- | --- |
-| **1. Streamed reply chunks** | `stream_output` | WHATWG `TransformStream<string, string>`, `createSseGuardTransformStream`, JS `AsyncIterable<string>`, Python `Iterator[str]` | Retains 96 characters of emitted left context and holds back 256 trailing characters by default (extending up to `max_token_chars` for active tokens) so credentials or SSNs split across 1-byte or 16-char SSE chunks match single-pass redaction without buffering the whole response. |
+| **1. Streamed reply chunks** | `stream_output` | WHATWG `TransformStream<string, string>`, `createSseGuardTransformStream`, JS `AsyncIterable<string>`, Python `Iterator[str]`, Go `io.Reader` / `guards.StreamRedactor`, Rust `guards::StreamRedactor`, Java `Flow.Processor<String, String>` | Retains 96 characters of emitted left context and holds back 256 trailing characters by default (extending up to `max_token_chars` for active tokens) so credentials or SSNs split across 1-byte or 16-char SSE chunks match single-pass redaction without buffering the whole response. |
 | **2. Complete messages and tool frames** | `input`, `tool_call`, `tool_output` | `createGuardedFetch`, `guardInput`, `guardToolCall`, `guardToolOutput`, `mcp-guards`, 12-agent `PreToolUse` hooks | Evaluates complete user messages, assembled JSON tool arguments at `content_block_stop` / `function_call_arguments.done`, and tool results synchronously before execution or return to the model. |
 | **3. When saving memory after a stream** | `memory_write` | `await guardMemoryWrite({ userMessage, draftReply, record })` at stream `flush()` | Runs local pattern scrubbing plus an optional single-call LLM judge (`PremiseGuard`, default `maxCalls = 1`, `tools: []`) after response streaming finishes and before durable memory storage, adding `0 ms` to Time-To-First-Token unless synchronous `stream_output: block` buffering is configured. |
 
@@ -150,7 +162,94 @@ for safe_chunk in guard_stream(token_stream, holdback_chars=policy["piiRedaction
     yield safe_chunk
 ```
 
-### 5. GitHub Actions and `pre-commit` Integration
+### 5. Go 1.22+ Standard-Library Module and CLI (`guards.md`)
+
+All 35 built-in detectors compile to Go's linear-time RE2 engine without backtracking, and streaming windows count holdback bounds in Unicode runes without splitting multi-byte UTF-8 sequences:
+
+```bash
+go get guards.md@v1.2.0
+go install guards.md/cmd/guards-md@v1.2.0
+```
+
+```go
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+
+	"guards.md"
+)
+
+func main() {
+	raw, err := os.ReadFile("GUARDS.md")
+	if err != nil {
+		panic(err)
+	}
+	policy, err := guards.ParsePolicy(string(raw))
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(guards.MatchDenyPath(".ENV.production", policy.PIIRedaction.DenyPaths)) // true
+	_, _ = io.Copy(os.Stdout, guards.NewReader(os.Stdin, guards.StreamOptionsFromPolicy(policy)))
+}
+```
+
+### 6. Rust 1.74+ Crates and Native MCP Stdio Proxy (`guards`, `guards-md`, `mcp-guards`)
+
+Uses `regex-lite` for linear-time DFA/NFA scanning with zero transitive runtime dependencies in `guards`, counting streaming windows in Unicode scalar values:
+
+```bash
+cargo add --git https://github.com/framerslab/guards.md --tag v1.2.0 guards
+cargo install --git https://github.com/framerslab/guards.md --tag v1.2.0 guards-md mcp-guards
+```
+
+```rust
+use std::fs;
+use guards::{match_deny_path, parse_policy, StreamRedactor};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let raw = fs::read_to_string("GUARDS.md")?;
+    let policy = parse_policy(&raw)?;
+    let denied = match_deny_path(".ENV.production", &policy.pii_redaction.deny_paths);
+    println!("deny .ENV.production: {denied}");
+
+    let mut redactor = StreamRedactor::from_policy(&policy);
+    print!("{}", redactor.push("OPENAI_API_KEY=sk-proj-"));
+    print!("{}", redactor.push("abc123def456ghi789jkl012mno345pqr\n"));
+    print!("{}", redactor.flush());
+    Ok(())
+}
+```
+
+### 7. Java 17+, Scala 2.13/3, and Kotlin Zero-Dependency JAR (`md.guards:guards-md`)
+
+One `java.base`-only Java 17 JAR serves Java 17+, Scala 2.13, Scala 3, and Kotlin without Jackson or Gson dependency conflicts, counting streaming windows in Unicode code points without splitting UTF-16 surrogate pairs:
+
+```kotlin
+// Gradle (Kotlin DSL): implementation("md.guards:guards-md:1.2.0")
+// sbt (Scala 2.13 & 3): libraryDependencies += "md.guards" % "guards-md" % "1.2.0"
+// Scala CLI:            //> using dep md.guards:guards-md:1.2.0
+```
+
+```java
+import java.nio.file.Path;
+import java.util.List;
+import md.guards.Guards;
+import md.guards.GuardsPolicy;
+import md.guards.StreamRedactor;
+
+GuardsPolicy policy = Guards.parsePolicy(Path.of("GUARDS.md"));
+boolean denied = Guards.matchDenyPath(".ENV.production", policy.piiRedaction().denyPaths());
+StreamRedactor redactor = StreamRedactor.fromPolicy(policy);
+for (String chunk : List.of("OPENAI_API_KEY=sk-proj-", "abc123def456ghi789jkl012mno345pqr\n")) {
+  System.out.print(redactor.push(chunk));
+}
+System.out.print(redactor.flush());
+```
+
+### 8. GitHub Actions and `pre-commit` Integration
 
 GitHub Actions workflow check:
 
@@ -165,7 +264,7 @@ GitHub Actions workflow check:
 ```yaml
 repos:
   - repo: https://github.com/framerslab/guards.md
-    rev: v1.1.0
+    rev: v1.2.0
     hooks:
       - id: guards-md-check
       - id: guards-md-pre-commit
@@ -190,7 +289,10 @@ repos:
 | [`server.json`](./server.json) | Official MCP Registry manifest (`io.github.framerslab/guards-md`) |
 | [`skills/`](./skills/) | Agent skills (`guards-md` and `streaming-pii-redaction`) for `npx skills add` and Claude/Gemini marketplaces |
 | [`schemas/guards.policy.schema.json`](./schemas/guards.policy.schema.json) | JSON Schema (Draft-07) for `GUARDS.md` 1.0 frontmatter and JSON policies |
-| [`conformance/guards-md-v1/fixtures.json`](./conformance/guards-md-v1/fixtures.json) | 42 language-neutral JSON test vectors verified across TypeScript, Node CLI, and Python |
+| [`conformance/guards-md-v1/fixtures.json`](./conformance/guards-md-v1/fixtures.json) | 42 language-neutral JSON test vectors verified across TypeScript, Node CLI, Python, Go, Rust, Java 17/21, Scala 2.13/3, and Kotlin |
+| [`go.mod`](./go.mod) · [`guards.go`](./guards.go) · [`cmd/guards-md/`](./cmd/guards-md/) | Zero-dependency Go 1.22+ root module (`import "guards.md"`) and CLI (`go install guards.md/cmd/guards-md@v1.2.0`) |
+| [`packages/guards-rs/`](./packages/guards-rs/) | Rust 1.74+ Cargo workspace: `guards` library, `guards-md` CLI, and `mcp-guards` native stdio MCP firewall |
+| [`packages/guards-md-java/`](./packages/guards-md-java/) | Zero-dependency Java 17+ runtime JAR (`md.guards:guards-md:1.2.0`) for Java, Scala 2.13/3, and Kotlin |
 | [`packages/guards-cli/`](./packages/guards-cli/) | Zero-dependency Node 18+ CLI (`guards-md` and `guards-cli`) and Web Streams core |
 | [`packages/create-guards/`](./packages/create-guards/) | `npm create guards` project initializer (`create-guards` and `create-guards-md`) |
 | [`packages/guards-core/`](./packages/guards-core/) | Pure Edge/Browser/Workers/Node runtime (`guards-core`) |

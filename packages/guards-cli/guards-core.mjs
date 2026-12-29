@@ -852,9 +852,9 @@ const SYNTHETIC_PLACEHOLDER_RE = new RegExp(
 const ENV_REF_OR_KEYWORD_RE =
   /^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|std::env|\$\{?[A-Za-z_]|<[A-Za-z_]|https?:\/\/|(?:await|return|typeof|new)(?=[\s(]))/i;
 const GENERIC_MEMBER_OR_CALL_RE =
-  /^(?:[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+|[A-Za-z_$][A-Za-z0-9_$.:]*\()/;
+  /^(?:[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+(?=$|[ \t]*[;,)\]}])|[A-Za-z_$][A-Za-z0-9_$.:]*\()/;
 const CODE_EXPR_VALUE_RE =
-  /^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|std::env|\$\{?[A-Za-z_]|<[A-Za-z_]|https?:\/\/|(?:await|return|typeof|new)(?=[\s(])|[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+|[A-Za-z_$][A-Za-z0-9_$.:]*\()/i;
+  /^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|std::env|\$\{?[A-Za-z_]|<[A-Za-z_]|https?:\/\/|(?:await|return|typeof|new)(?=[\s(])|(?:null|undefined|true|false)(?=$|[\s,;)?:\]}])|[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+(?=$|[ \t]*[;,)\]}])|[A-Za-z_$][A-Za-z0-9_$.:]*\()/i;
 
 const VALID_EIN_PREFIXES = new Set([
   '01', '02', '03', '04', '05', '06', '10', '11', '12', '13', '14', '15', '16',
@@ -1061,9 +1061,13 @@ function isValidPasswordValue(val, isQuoted, isPwd, isScreamingEnvKey = false) {
   ) {
     return false;
   }
+  if (!isQuoted && /^(?:null|undefined|true|false)(?=$|[\s,;)?:\]}])/i.test(val)) {
+    return false;
+  }
   if (!isScreamingEnvKey) {
     if (GENERIC_MEMBER_OR_CALL_RE.test(val)) return false;
     if (!isQuoted) {
+      if (CODE_EXPR_VALUE_RE.test(val)) return false;
       if (val.includes('(') || val.includes(')')) return false;
       if (/^[a-z]+(?:[A-Z][a-z0-9]*)+$/.test(val)) return false;
     }
@@ -1141,7 +1145,7 @@ const STREAM_RULES = [
   },
   {
     category: 'PASSWORD', isSecret: true, stage: 'pre',
-    re: /(?<![A-Za-z0-9_.?&-])["']?([A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(?:password|passwd|passphrase|pwd)|(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}(?:"([^"\r\n]{8,256})"|'([^'\r\n]{8,256})'|(?<!["'])([^ \t\r\n\x0b\x0c'"`,;]{8,256})(?![^ \t\r\n\x0b\x0c,;]))/gi,
+    re: /(?<![A-Za-z0-9_.?&-])["']?([A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(?:password|passwd|passphrase|pwd)|(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}(?:"([^"\r\n]{8,256})"|'([^'\r\n]{8,256})'|(?<!["'])([^ \t\r\n\x0b\x0c'"`,;]{8,256})(?![^ \t\r\n\x0b\x0c,;'"`]))/gi,
     extractSpan: (match) => {
       const rawKey = match && match[1] ? match[1] : '';
       const keyCheck = isValidPasswordKey(rawKey);
@@ -1172,7 +1176,7 @@ const STREAM_RULES = [
   },
   {
     category: 'PASSWORD', isSecret: true, stage: 'pre',
-    re: /(?<=^|[ \t\r\n'"(])--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})(?:"([^"\r\n]{8,256})"|'([^'\r\n]{8,256})'|(?<!["'])([^ \t\r\n\x0b\x0c'"`;|&<>]{8,256})(?![^ \t\r\n\x0b\x0c;|&<>]))/gi,
+    re: /(?<=^|[ \t\r\n'"(`])(?:--(?!no[-_.]|without[-_.]|skip[-_.]|disable[-_.]|enable[-_.]|prompt[-_.]|ask[-_.])(?:[A-Za-z0-9]+[-_.]){0,4}(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})|-D[A-Za-z0-9_.-]{1,48}\.(?:password|passwd|passphrase|pwd)=)(?:"([^"\r\n]{8,256})"|'([^'\r\n]{8,256})'|(?<!["'])([^ \t\r\n\x0b\x0c'"`;|&<>-][^ \t\r\n\x0b\x0c'"`;|&<>]{7,255})(?![^ \t\r\n\x0b\x0c;|&<>'"`]))/gi,
     extractSpan: (match) => {
       const isQuoted = match[1] !== undefined || match[2] !== undefined;
       const val = match[1] ?? match[2] ?? match[3];
@@ -1184,7 +1188,7 @@ const STREAM_RULES = [
   },
   {
     category: 'PASSWORD', isSecret: true, stage: 'pre',
-    re: /(?<=[ \t])-p(?:"([^"\r\n]{8,128})"|'([^'\r\n]{8,128})'|(?<!["'])([^ \t\r\n\x0b\x0c'"`;|&<>-][^ \t\r\n\x0b\x0c'"`;|&<>]{7,127})(?![^ \t\r\n\x0b\x0c;|&<>]))/g,
+    re: /(?<=[ \t])-p(?:"([^"\r\n]{8,128})"|'([^'\r\n]{8,128})'|(?<!["'])([^ \t\r\n\x0b\x0c'"`;|&<>-][^ \t\r\n\x0b\x0c'"`;|&<>]{7,127})(?![^ \t\r\n\x0b\x0c;|&<>'"`]))/g,
     extractSpan: (match, full) => {
       const left64 = sliceLeftCodePoints(full, match.index, 64);
       if (!MYSQL_CLI_CONTEXT_RE.test(left64)) return null;
@@ -1344,7 +1348,13 @@ export function scanDeterministic(text, opts = {}) {
       if (onlySecrets && !ch.isSecret) continue;
       if (allowSet && allowSet.has(ch.value)) continue;
       if (!ch.isSecret && applyImmunity && immune.some((sp) => ch.start < sp.end && ch.end > sp.start)) continue;
-      hits.push({ category: ch.category, isSecret: ch.isSecret, start: ch.start, end: ch.end });
+      hits.push({
+        category: ch.category,
+        isSecret: ch.isSecret,
+        start: ch.start,
+        end: ch.end,
+        ...(ch.isLiteral ? { isLiteral: true } : {}),
+      });
     }
   }
 
@@ -1413,7 +1423,7 @@ export function redactOnePass(text, opts = {}) {
 const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g;
 const PEM_END_RE = /-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----/;
 const UNCLOSED_QUOTED_PASSWORD_P1_P2A_RE =
-  /(?:(?<![A-Za-z0-9_.?&-])["']?(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(?:password|passwd|passphrase|pwd)|(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}|(?<=^|[ \t\r\n'"(])--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8}))(?:"[^"\r\n]{0,256}|'[^'\r\n]{0,256})$/i;
+  /(?:(?<![A-Za-z0-9_.?&-])["']?(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(?:password|passwd|passphrase|pwd)|(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}|(?<=^|[ \t\r\n'"(`])(?:--(?!no[-_.]|without[-_.]|skip[-_.]|disable[-_.]|enable[-_.]|prompt[-_.]|ask[-_.])(?:[A-Za-z0-9]+[-_.]){0,4}(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})|-D[A-Za-z0-9_.-]{1,48}\.(?:password|passwd|passphrase|pwd)=))(?:"[^"\r\n]{0,256}|'[^'\r\n]{0,256})$/i;
 const UNCLOSED_QUOTED_PASSWORD_P2B_RE =
   /(?<=[ \t])-p(?:"[^"\r\n]{0,128}|'[^'\r\n]{0,128})$/;
 const DRAIN_CUSTOM_IDENT_RE = /^[A-Za-z0-9_-]+/;
@@ -1475,7 +1485,7 @@ export function createStreamProcessor(options = {}) {
     if (!isFinal) {
       for (const h of hits) {
         if (h.start < targetEnd && h.end > targetEnd) {
-          if (h.end - h.start < maxTokenChars) {
+          if (h.end - h.start < (h.category === 'PEM_PRIVATE_KEY' ? maxBlockChars : maxTokenChars)) {
             targetEnd = Math.max(base, h.start);
           } else {
             targetEnd = Math.max(targetEnd, h.end);
@@ -1604,7 +1614,7 @@ export function createStreamProcessor(options = {}) {
       const hits = scanDeterministic(win, options);
       for (const h of hits) {
         if (h.start >= base && h.end === win.length) {
-          const canGrowFurther = h.category !== 'CUSTOM_DENYLIST' || Boolean(h.isPrefix);
+          const canGrowFurther = h.category !== 'PEM_PRIVATE_KEY' && (h.category !== 'CUSTOM_DENYLIST' || Boolean(h.isPrefix)) && !h.isLiteral;
           if (!canGrowFurther) continue;
           if (win.length - h.start < maxTokenChars) {
             safeCut = Math.min(safeCut, h.start - base);
@@ -3231,7 +3241,7 @@ export function scanCustomDetectors(text, compiledDetectors) {
         const leftOk = !detWordBoundary || idx === 0 || !isAsciiWordChar(text[idx - 1]);
         const rightOk = !detWordBoundary || end >= text.length || !isAsciiWordChar(text[end]);
         if (leftOk && rightOk) {
-          hits.push({ category: det.id, isSecret: detSecret, start: idx, end, value: needle });
+          hits.push({ category: det.id, isSecret: detSecret, start: idx, end, value: needle, isLiteral: true });
           pos = end;
         } else {
           pos = idx + 1;
@@ -3860,11 +3870,13 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
   const bStreamOut = stricter(basePolicy.boundaries.streamOutput, facetStreamOut, TEXT_RANK);
   const bMemWrite = stricter(basePolicy.boundaries.memoryWrite, facetMemWrite, MEMORY_WRITE_RANK);
 
-  const presetsSet = new Set(basePolicy.piiRedaction.presets);
-  presetsSet.add('secrets');
-  presetsSet.add('pii');
-  if (facetSet.has('financial')) presetsSet.add('financial');
-  if (facetSet.has('clinical')) presetsSet.add('clinical');
+  const presetsSet = new Set([
+    'secrets',
+    'pii',
+    'financial',
+    'clinical',
+    ...(Array.isArray(basePolicy.piiRedaction.presets) ? basePolicy.piiRedaction.presets : []),
+  ]);
   const mergedPresets = Array.from(presetsSet);
 
   const codeDiffImmunity = basePolicy.piiRedaction.codeDiffImmunity && true;
@@ -3881,7 +3893,8 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
   const facetRevisions = facetSet.has('deny_revisions') || facetSet.has('clinical') || facetSet.has('financial') ? 'deny' : 'allow';
   const facetFailOpen = !(facetSet.has('fail_closed_premise') || facetSet.has('clinical') || facetSet.has('financial'));
 
-  const premEnabled = Boolean(basePolicy.premiseGuard.enabled || true);
+  // Prompt compilation is tighten-only and always keeps premise_guard enabled.
+  const premEnabled = true;
   const premCueGate = Boolean(basePolicy.premiseGuard.cueGate && !facetSet.has('fail_closed_premise'));
   const minConf = Math.min(basePolicy.premiseGuard.minConfidence, facetMinConf);
   const revisions = basePolicy.premiseGuard.revisions === 'deny' || facetRevisions === 'deny' ? 'deny' : 'allow';
@@ -3970,6 +3983,10 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
     custom_detectors_spec: '1.0',
     detectors: detectorList,
   };
+  const customCheck = validateCustomDetectorsConfig(customDetectors);
+  if (!customCheck.ok) {
+    return { ok: false, error: `Compiled custom detectors invalid: ${customCheck.error}` };
+  }
 
   return {
     ok: true,

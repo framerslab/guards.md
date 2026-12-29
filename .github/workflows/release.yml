@@ -294,7 +294,7 @@ jobs:
 
   publish-pypi:
     name: Publish PyPI (guards-md + optional aliases)
-    if: ${{ inputs.publish_pypi == true }}
+    if: ${{ github.event_name == 'release' || inputs.publish_pypi == true }}
     runs-on: ubuntu-latest
     environment: pypi
     permissions:

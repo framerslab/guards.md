@@ -1,10 +1,11 @@
 // Package guards implements the zero-dependency Go runtime for the GUARDS.md 1.0
 // open guardrail policy format and bounded-lookahead streaming PII and secret redactor.
 //
-// Install the module and CLI with the standard Go toolchain:
+// Install the module and CLI with the standard Go toolchain, or initialize a repository directly:
 //
-//	go get guards.md@v1.2.0
-//	go install guards.md/cmd/guards-md@v1.2.0
+//	go get guards.md@v1.3.0
+//	go install guards.md/cmd/guards-md@v1.3.0
+//	go run guards.md/cmd/guards-md@latest init
 //
 // Every built-in detector compiles to Go's standard regexp RE2 engine so scanning
 // executes in linear time without catastrophic backtracking, and streaming windows
@@ -21,7 +22,7 @@
 //	reader := guards.NewReader(os.Stdin, guards.StreamOptionsFromPolicy(policy))
 //	_, _ = io.Copy(os.Stdout, reader)
 //
-// Run the 42 cross-language conformance checks from a checkout of the repository:
+// Run the 46 cross-language conformance checks from a checkout of the repository:
 //
 //	go run ./cmd/guards-md verify-conformance
 package guards

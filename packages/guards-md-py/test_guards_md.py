@@ -185,8 +185,8 @@ class GuardsMdConformanceTest(unittest.TestCase):
             ("XAI_KEY=xai-" + ("rT8v" * 20), "[API_KEY_REDACTED]"),
             ("GROQ_KEY=gsk_" + ("wZ2k" * 13), "[API_KEY_REDACTED]"),
             ("https://hooks.slack.com/services/T12345678/B87654321/" + ("AbCdEf12" * 3), "[SLACK_TOKEN_REDACTED]"),
-            ("POSTGRES_PASSWORD=correct-horse-battery-staple", "[ENV_SECRET_ASSIGNMENT_REDACTED]"),
-            ("DB_PASSWORD=Tr0ub4dor&3!xK#9pLq$2", "[ENV_SECRET_ASSIGNMENT_REDACTED]"),
+            ("POSTGRES_PASSWORD=correct-horse-battery-staple", "[PASSWORD_REDACTED]"),
+            ("DB_PASSWORD=Tr0ub4dor&3!xK#9pLq$2", "[PASSWORD_REDACTED]"),
             ('apiKey: "' + ("Zy9X" * 10) + '"', "[ENV_SECRET_ASSIGNMENT_REDACTED]"),
             ('"client_secret": "' + ("Lm4N" * 10) + '"', "[ENV_SECRET_ASSIGNMENT_REDACTED]"),
             ("AccountKey=" + ("Pq7R" * 21) + "==", "[ENV_SECRET_ASSIGNMENT_REDACTED]"),
@@ -272,7 +272,12 @@ class GuardsMdConformanceTest(unittest.TestCase):
             with contextlib.redirect_stdout(conf_buf):
                 rc_conf = guards_md.main(["verify-conformance", "--fixtures", str(FIXTURES_PATH)])
             self.assertEqual(rc_conf, 0)
-            self.assertIn("CONFORMANCE PASS: 42 checks", conf_buf.getvalue())
+            self.assertIn("CONFORMANCE PASS: 46 checks", conf_buf.getvalue())
+
+            ver_buf = io.StringIO()
+            with contextlib.redirect_stdout(ver_buf):
+                self.assertEqual(guards_md.main(["--version"]), 0)
+            self.assertEqual(ver_buf.getvalue().strip(), "1.3.0")
 
             # Unknown --* flags fail closed across subcommands
             with contextlib.redirect_stderr(io.StringIO()):
@@ -414,6 +419,259 @@ class GuardsMdConformanceTest(unittest.TestCase):
                     ["pre-commit", "--dir", str(tmp_path), "--files", str(root_leak), str(strict_leak)]
                 )
             self.assertEqual(rc_strict_leak, 1)
+
+    def test_password_detector_positive_and_negative_immunity(self) -> None:
+        self.assertEqual(len(guards_md.SECRET_PII_CATEGORIES), 19)
+        self.assertIn("PASSWORD", guards_md.SECRET_PII_CATEGORIES)
+        env_idx = guards_md.SECRET_PII_CATEGORIES.index("ENV_SECRET_ASSIGNMENT")
+        self.assertEqual(guards_md.SECRET_PII_CATEGORIES[env_idx + 1], "PASSWORD")
+        self.assertEqual(guards_md.SECRET_PII_CATEGORIES[env_idx + 2], "API_KEY")
+
+        positive_cases = [
+            (
+                "POSTGRES_PASSWORD=Tr0ub4dor&3!Prod99",
+                "POSTGRES_PASSWORD=[PASSWORD_REDACTED]",
+            ),
+            (
+                '{"dbPassword": "CorrectHorseBattery99!"}',
+                '{"dbPassword": "[PASSWORD_REDACTED]"}',
+            ),
+            (
+                'adminPassphrase: "CorrectHorseBattery99!"',
+                'adminPassphrase: "[PASSWORD_REDACTED]"',
+            ),
+            (
+                'db.password = "CorrectHorseBattery99!"',
+                'db.password = "[PASSWORD_REDACTED]"',
+            ),
+            (
+                'dbPassword := "GopherPass2026!"',
+                'dbPassword := "[PASSWORD_REDACTED]"',
+            ),
+            (
+                'password = "password_Prod99!"',
+                'password = "[PASSWORD_REDACTED]"',
+            ),
+            (
+                "db_pwd=ProdDbPwd99!",
+                "db_pwd=[PASSWORD_REDACTED]",
+            ),
+            (
+                "app --password=Winter2026!Pass --verbose",
+                "app --password=[PASSWORD_REDACTED] --verbose",
+            ),
+            (
+                'cli --passphrase "Winter2026!Pass"',
+                'cli --passphrase "[PASSWORD_REDACTED]"',
+            ),
+            (
+                "mysql -u admin -pMySqlRoot99! app_db",
+                "mysql -u admin -p[PASSWORD_REDACTED] app_db",
+            ),
+            (
+                'mysqldump -h db.internal -u root -p"DumpPass99!"',
+                'mysqldump -h db.internal -u root -p"[PASSWORD_REDACTED]"',
+            ),
+            (
+                "https://api.internal/login?password=UrlQueryPass88!&next=/app",
+                "https://api.internal/login?password=[PASSWORD_REDACTED]&next=/app",
+            ),
+            (
+                "https://api.internal/cb?user=svc&pwd=UrlQueryPass88!#done",
+                "https://api.internal/cb?user=svc&pwd=[PASSWORD_REDACTED]#done",
+            ),
+        ]
+        for raw, expected in positive_cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(guards_md.redact_one_pass(raw), expected)
+                for mode in ("1-byte", "3-byte", "random"):
+                    self.assertEqual(
+                        "".join(guards_md.guard_stream(_split_chunks(raw, mode))),
+                        expected,
+                    )
+                chunks_16 = [raw[i : i + 16] for i in range(0, len(raw), 16)]
+                self.assertEqual("".join(guards_md.guard_stream(chunks_16)), expected)
+
+        # Oversized PASSWORD token drain mode stops on env_val delimiters
+        oversized_chunks = [
+            'json "dbPassword": "' + ("P" * 80),
+            ("Q" * 30) + '" ok',
+        ]
+        self.assertEqual(
+            "".join(guards_md.guard_stream(oversized_chunks, holdback_chars=32, max_token_chars=64)),
+            'json "dbPassword": "[PASSWORD_REDACTED]" ok',
+        )
+
+        negative_samples = [
+            "PWD=/srv/app/current",
+            "OLDPWD=/srv/app/previous",
+            "db_pwd=/var/run/secrets/db_pass",
+            "pwd=./relative/workdir",
+            "mkdir -p dist/assets/icons",
+            "docker run -p 8080:8080 nginx",
+            "mysql -h db.internal -P 330612345",
+            'password := os.Getenv("DB_PASS")',
+            "password = process.env.DB_PASSWORD",
+            'password = std::env::var("DB_PASS")',
+            "if password === confirmPassword {",
+            "if password == userPassword {",
+            "if dbPassword != oldPassword {",
+            'password_hash = "sha256_9f86d081884c7d659a2feaa0c55ad015"',
+            'password = "YOUR_PASSWORD"',
+            'db_pwd = "<password>"',
+            'password = "{password}"',
+            'password = "[PASSWORD_REDACTED]"',
+            'password = "$DB_PASSWORD"',
+            'password = "%DB_PASSWORD%"',
+            'password = "********"',
+            'password = "op://prod/db/password"',
+            'password = "vault:secret/data/mysql"',
+            "https://api.internal/login?password=" + ("A" * 130) + "&next=/app",
+        ]
+        joined_neg = "\n".join(negative_samples)
+        self.assertEqual(guards_md.redact_one_pass(joined_neg), joined_neg)
+        self.assertEqual(
+            "".join(guards_md.guard_stream(_split_chunks(joined_neg, "3-byte"))),
+            joined_neg,
+        )
+
+    def test_init_early_agents_md_fenced_editing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+
+            # 1. Bare init without AGENTS.md writes GUARDS.md and leaves AGENTS.md absent
+            dir_bare = base / "bare"
+            dir_bare.mkdir()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(guards_md.main(["init", str(dir_bare)]), 0)
+            self.assertTrue((dir_bare / "GUARDS.md").exists())
+            self.assertFalse((dir_bare / "AGENTS.md").exists())
+
+            # 2. Bare init with existing AGENTS.md inserts after H1 + intro paragraph and before first ##
+            dir_existing = base / "existing"
+            dir_existing.mkdir()
+            initial_agents = (
+                "# Service Agents\n\n"
+                "This repository hosts the billing worker.\n"
+                "Keep changes small and deterministic.\n\n"
+                "## Commands\n\n"
+                "- Run tests in CI.\n"
+            )
+            agents_file = dir_existing / "AGENTS.md"
+            agents_file.write_text(initial_agents, encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(guards_md.main(["init", "--dir", str(dir_existing)]), 0)
+            updated = agents_file.read_text(encoding="utf-8")
+            intro_pos = updated.index("Keep changes small and deterministic.")
+            fence_pos = updated.index("<!-- guards-md:start -->")
+            commands_pos = updated.index("## Commands")
+            self.assertLess(intro_pos, fence_pos)
+            self.assertLess(fence_pos, commands_pos)
+            self.assertIn("Follow [GUARDS.md](./GUARDS.md).", updated)
+
+            # 3. Idempotency: running init again leaves AGENTS.md byte-for-byte identical
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(guards_md.main(["init", "--dir", str(dir_existing)]), 0)
+            self.assertEqual(agents_file.read_text(encoding="utf-8"), updated)
+
+            # 4. --no-link-agents-md leaves existing AGENTS.md untouched
+            dir_nolink = base / "nolink"
+            dir_nolink.mkdir()
+            (dir_nolink / "AGENTS.md").write_text(initial_agents, encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    guards_md.main(["init", "--dir", str(dir_nolink), "--no-link-agents-md"]),
+                    0,
+                )
+            self.assertEqual((dir_nolink / "AGENTS.md").read_text(encoding="utf-8"), initial_agents)
+
+            # 5. --link-agents-md creates AGENTS.md when absent
+            dir_create = base / "create_agents"
+            dir_create.mkdir()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    guards_md.main(["init", "--dir", str(dir_create), "--link-agents-md"]),
+                    0,
+                )
+            created_text = (dir_create / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertTrue(created_text.startswith("# AGENTS.md\n\n<!-- guards-md:start -->\n"))
+
+            # 6. Contradictory flags fail closed with exit 1
+            err_contra = io.StringIO()
+            with contextlib.redirect_stderr(err_contra):
+                self.assertEqual(
+                    guards_md.main(
+                        ["init", "--dir", str(dir_create), "--link-agents-md", "--no-link-agents-md"]
+                    ),
+                    1,
+                )
+
+            # 7. Malformed or duplicate fence markers fail closed with exit 1 (code-fenced examples ignored)
+            code_fenced_doc = (
+                "# Guide\n\n"
+                "```markdown\n"
+                "<!-- guards-md:start -->\n"
+                "```\n\n"
+                "## Section\n"
+            )
+            fenced_res = guards_md.insert_or_update_early_fence(code_fenced_doc)
+            self.assertEqual(fenced_res.count("<!-- guards-md:start -->"), 2)
+
+            dir_malformed = base / "malformed"
+            dir_malformed.mkdir()
+            bad_agents = "# Guide\n\n<!-- guards-md:start -->\nunclosed\n"
+            (dir_malformed / "AGENTS.md").write_text(bad_agents, encoding="utf-8")
+            err_mal = io.StringIO()
+            with contextlib.redirect_stderr(err_mal):
+                self.assertEqual(guards_md.main(["init", "--dir", str(dir_malformed)]), 1)
+            self.assertIn("malformed or duplicate guards-md fence markers", err_mal.getvalue())
+            self.assertEqual((dir_malformed / "AGENTS.md").read_text(encoding="utf-8"), bad_agents)
+
+            # 8. Legacy bottom fence migrates to early position and BOM/CRLF are preserved
+            legacy_crlf = (
+                "\ufeff# Repo\r\n\r\nIntro paragraph.\r\n\r\n## Build\r\n\r\nRun build.\r\n\r\n"
+                "<!-- guards-md:start -->\r\n"
+                "Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md).\r\n"
+                "<!-- guards-md:end -->\r\n"
+            )
+            migrated = guards_md.insert_or_update_early_fence(legacy_crlf)
+            self.assertTrue(migrated.startswith("\ufeff# Repo\r\n"))
+            self.assertIn("\r\n", migrated)
+            self.assertLess(migrated.index("<!-- guards-md:start -->"), migrated.index("## Build"))
+            self.assertEqual(migrated.count("<!-- guards-md:start -->"), 1)
+
+            # 9. Out-of-repo symlink rejected; in-repo symlink updated through target without unlinking
+            outside_target = base / "outside.md"
+            outside_target.write_text("# Outside\n", encoding="utf-8")
+            dir_escape = base / "escape_sym"
+            dir_escape.mkdir()
+            os.symlink(str(outside_target), str(dir_escape / "AGENTS.md"))
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(guards_md.main(["init", "--dir", str(dir_escape)]), 1)
+            self.assertEqual(outside_target.read_text(encoding="utf-8"), "# Outside\n")
+
+            dir_inrepo_sym = base / "inrepo_sym"
+            dir_inrepo_sym.mkdir()
+            (dir_inrepo_sym / "CLAUDE.md").write_text("# Claude Guide\n\n## Rules\n", encoding="utf-8")
+            os.symlink("CLAUDE.md", str(dir_inrepo_sym / "AGENTS.md"))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(guards_md.main(["init", "--dir", str(dir_inrepo_sym)]), 0)
+            self.assertTrue(os.path.islink(str(dir_inrepo_sym / "AGENTS.md")))
+            self.assertIn(
+                "<!-- guards-md:start -->",
+                (dir_inrepo_sym / "CLAUDE.md").read_text(encoding="utf-8"),
+            )
+
+            # 10. --dry-run does not touch disk
+            dir_dry = base / "dry_run_dir"
+            dir_dry.mkdir()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    guards_md.main(["init", "--dir", str(dir_dry), "--link-agents-md", "--dry-run"]),
+                    0,
+                )
+            self.assertFalse((dir_dry / "GUARDS.md").exists())
+            self.assertFalse((dir_dry / "AGENTS.md").exists())
 
 
 if __name__ == "__main__":

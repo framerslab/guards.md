@@ -42,6 +42,7 @@ public final class Guards {
                     "DIGITALOCEAN_TOKEN",
                     "TWILIO_KEY",
                     "ENV_SECRET_ASSIGNMENT",
+                    "PASSWORD",
                     "API_KEY");
 
     /** Built-in Tier-0 financial PII detector category identifiers. */
@@ -578,7 +579,7 @@ public final class Guards {
     }
 
     /**
-     * Synchronously redacts all 35 built-in Tier-0 secret and structured PII categories in a
+     * Synchronously redacts all 36 built-in Tier-0 secret and structured PII categories in a
      * complete string using default GUARDS.md 1.0 settings.
      *
      * @param text Input string to redact

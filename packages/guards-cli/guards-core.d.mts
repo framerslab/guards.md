@@ -1,3 +1,43 @@
+/** All 36 built-in deterministic detector categories plus CUSTOM_DENYLIST. */
+export type GuardsBuiltInCategory =
+  | 'PEM_PRIVATE_KEY'
+  | 'OPENAI_KEY'
+  | 'ANTHROPIC_KEY'
+  | 'GITHUB_PAT'
+  | 'AWS_KEY'
+  | 'GCP_API_KEY'
+  | 'STRIPE_KEY'
+  | 'SLACK_TOKEN'
+  | 'JWT_BEARER'
+  | 'DATABASE_URI'
+  | 'NPM_TOKEN'
+  | 'SENDGRID_KEY'
+  | 'HUGGINGFACE_TOKEN'
+  | 'DOCKER_PAT'
+  | 'DIGITALOCEAN_TOKEN'
+  | 'TWILIO_KEY'
+  | 'ENV_SECRET_ASSIGNMENT'
+  | 'PASSWORD'
+  | 'API_KEY'
+  | 'CREDIT_CARD'
+  | 'IBAN'
+  | 'ROUTING_NUMBER'
+  | 'TIN_EIN'
+  | 'NPI'
+  | 'MRN'
+  | 'SSN'
+  | 'EMAIL'
+  | 'PHONE'
+  | 'IP_ADDRESS'
+  | 'MAC_ADDRESS'
+  | 'DATE_OF_BIRTH'
+  | 'PASSPORT'
+  | 'DRIVERS_LICENSE'
+  | 'STREET_ADDRESS'
+  | 'SOCIAL_HANDLE'
+  | 'CRYPTO_ADDRESS'
+  | 'CUSTOM_DENYLIST';
+
 export declare const OFFICIAL_CATALOG_URL: string;
 export declare const CANONICAL_GUARDS_MD: string;
 export declare const SECRET_CATEGORIES: readonly string[];
@@ -78,6 +118,44 @@ export interface GuardsScanOptions {
   blockOnMatch?: boolean;
   observeOnly?: boolean;
   stripAnsi?: boolean;
+  customDetectors?: GuardsCustomDetectorSpec[];
+}
+
+export interface GuardsCustomDetectorSpec {
+  id: string;
+  kind?: 'prefix' | 'literal';
+  prefix?: string;
+  literal?: string;
+  body_charset?: 'base62' | 'alnum_dash' | 'hex' | 'base64url' | 'digits';
+  bodyCharset?: 'base62' | 'alnum_dash' | 'hex' | 'base64url' | 'digits';
+  min_len?: number;
+  max_len?: number;
+  minLen?: number;
+  maxLen?: number;
+  word_boundary?: boolean;
+  wordBoundary?: boolean;
+  is_secret?: boolean;
+  isSecret?: boolean;
+  must_match?: string[];
+  must_not_match?: string[];
+  scan?: (text: string) => Array<{ category?: string; isSecret?: boolean; start: number; end: number }>;
+}
+
+export interface GuardsCustomGuardPlugin {
+  id: string;
+  boundaries?: GuardsBoundaryName[];
+  failClosed?: boolean;
+  check: (ctx: {
+    boundary: GuardsBoundaryName;
+    text: string;
+    decision: GuardsDecision;
+    policy: GuardsPolicy;
+  }) => {
+    decision: GuardsDecision;
+    text?: string;
+    reasonCode?: string;
+    categories?: string[];
+  } | null | undefined;
 }
 
 export interface GuardsScanHit {
@@ -215,5 +293,25 @@ export declare function createGuardPipeline(options?: {
   premiseVerifier?: GuardsPremiseVerifier;
   premiseVerifierTimeoutMs?: number;
   repoRoot?: string;
+  customDetectors?: GuardsCustomDetectorSpec[] | { custom_detectors_spec: '1.0'; detectors: GuardsCustomDetectorSpec[] };
+  customGuards?: GuardsCustomGuardPlugin[];
 }): GuardPipeline;
 export declare function convertGuardrailsMd(sourceMarkdown: string): string;
+export declare function validateCustomDetectorsConfig(rawInput: unknown): { ok: boolean; error?: string; detectors?: GuardsCustomDetectorSpec[] };
+export declare function scanCustomDetectors(text: string, compiledDetectors: readonly GuardsCustomDetectorSpec[]): Array<GuardsScanHit & { value: string }>;
+export declare function compilePolicyFromPrompt(
+  rawPrompt: string,
+  options?: { extraNote?: string },
+): {
+  ok: boolean;
+  error?: string;
+  spec?: '1.0';
+  compiler?: string;
+  facets?: Array<{ id: string; label: string; score: number }>;
+  extractedPrefixes?: string[];
+  markdown?: string;
+  policy?: GuardsPolicy;
+  customDetectors?: { $schema?: string; custom_detectors_spec: '1.0'; detectors: GuardsCustomDetectorSpec[] };
+  warnings?: Array<{ code: string; message: string }>;
+  suggestions?: string[];
+};

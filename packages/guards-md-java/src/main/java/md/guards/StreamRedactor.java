@@ -24,6 +24,7 @@ public final class StreamRedactor {
         NONE,
         PEM,
         URI,
+        ENV_VAL,
         TOKEN,
         CUSTOM_IDENT
     }
@@ -51,7 +52,7 @@ public final class StreamRedactor {
     /**
      * Creates a streaming redactor with default GUARDS.md 1.0 window sizes
      * ({@code holdbackChars = 256}, {@code leftContextChars = 96},
-     * {@code maxTokenChars = 2048}, {@code maxBlockChars = 4096}) across all 35 built-in detectors.
+     * {@code maxTokenChars = 2048}, {@code maxBlockChars = 4096}) across all 36 built-in detectors.
      */
     public StreamRedactor() {
         this(256, 96, 2048, 4096, Detectors.ScanOptions.DEFAULT, false);
@@ -245,6 +246,15 @@ public final class StreamRedactor {
             } else {
                 return "";
             }
+        } else if (drainMode == DrainMode.ENV_VAL) {
+            int stopIdx = findEnvValDrainStop(incoming);
+            if (stopIdx >= 0) {
+                incoming = incoming.substring(stopIdx);
+                drainMode = DrainMode.NONE;
+                drainTail = "";
+            } else {
+                return "";
+            }
         } else if (drainMode == DrainMode.TOKEN) {
             int stopIdx = findTokenDrainStop(incoming);
             if (stopIdx >= 0) {
@@ -327,11 +337,12 @@ public final class StreamRedactor {
                             Detectors.formatTag(
                                     m, matchedSlice, scanOptions.style(), styleCounts));
                     drainMode =
-                            "CUSTOM_DENYLIST".equals(m.category())
-                                    ? DrainMode.CUSTOM_IDENT
-                                    : ("DATABASE_URI".equals(m.category())
-                                            ? DrainMode.URI
-                                            : DrainMode.TOKEN);
+                            switch (m.category()) {
+                                case "CUSTOM_DENYLIST" -> DrainMode.CUSTOM_IDENT;
+                                case "DATABASE_URI" -> DrainMode.URI;
+                                case "ENV_SECRET_ASSIGNMENT", "PASSWORD" -> DrainMode.ENV_VAL;
+                                default -> DrainMode.TOKEN;
+                            };
                     drainTail = "";
                     leftContext =
                             CodePoints.tailCodePoints(
@@ -558,6 +569,21 @@ public final class StreamRedactor {
                     || ch == '`'
                     || ch == '<'
                     || ch == '>') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int findEnvValDrainStop(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (isAsciiWhitespace(ch)
+                    || ch == '\''
+                    || ch == '"'
+                    || ch == '`'
+                    || ch == ','
+                    || ch == ';') {
                 return i;
             }
         }

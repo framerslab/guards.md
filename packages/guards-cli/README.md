@@ -1,6 +1,6 @@
 # guards-md
 
-Zero-dependency Node 18+ CLI, repository discovery scanner, 12-agent hook installer, stdio MCP JSON-RPC 2.0 firewall proxy and server, and WHATWG Web Streams / `AsyncIterable` streaming secret and PII redactor for `GUARDS.md` 1.0 policies (also published as `guards-cli` and optional mirror `@framers/guards-md`).
+Zero-dependency Node 18+ CLI, repository discovery scanner, 12-agent hook installer, stdio MCP JSON-RPC 2.0 firewall proxy and server, and WHATWG Web Streams / `AsyncIterable` streaming secret and PII redactor (36 built-in deterministic detectors including `PASSWORD`) for `GUARDS.md` 1.0 policies (also published as `guards-cli` and optional mirror `@framers/guards-md`).
 
 - **Website:** https://www.guards.md/
 - **Approved Catalog:** https://www.guards.md/catalog.json
@@ -9,10 +9,13 @@ Zero-dependency Node 18+ CLI, repository discovery scanner, 12-agent hook instal
 ## CLI Commands
 
 ```bash
-# Write GUARDS.md with read-only repo discovery notes (no hidden folder writes by default)
+# Write GUARDS.md and link any existing AGENTS.md early in place (no hidden folder writes by default)
 npx guards-md init
 
-# Write GUARDS.md, link AGENTS.md, and install fail-closed coding-agent hooks
+# Write GUARDS.md without touching an existing AGENTS.md
+npx guards-md init --no-link-agents-md
+
+# Write GUARDS.md, link or create AGENTS.md, and install fail-closed coding-agent hooks
 npx guards-md init --hooks
 
 # Inspect repository signals (.gitignore secret globs, instruction rules, MCP configs)
@@ -31,7 +34,7 @@ npx guards-md mcp-wrap -- npx -y @modelcontextprotocol/server-filesystem .
 # Pipe live command or token output through the sliding-window redactor
 your-command | npx guards-md pipe
 
-# Run all 42 GUARDS.md 1.0 conformance checks
+# Run all 46 GUARDS.md 1.0 conformance checks
 npx guards-md verify-conformance
 ```
 

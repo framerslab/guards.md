@@ -1,16 +1,23 @@
-# guards-md (`packages/guards-md-py`)
+# guards-md (`packages/guards-md-py`, v1.3.0)
 
-Zero-dependency Python 3.9+ standard-library CLI and reference runtime for the `GUARDS.md` 1.0 open file format, monotonic directory policy inheritance, `deny_paths` glob matching, `GUARDRAILS.md` conversion, git pre-commit scanning, and bounded-lookahead streaming PII and secret redaction across all 35 built-in Tier-0 detectors.
+Zero-dependency Python 3.9+ standard-library CLI and reference runtime (`1.3.0`) for the `GUARDS.md` 1.0 open file format, monotonic directory policy inheritance, `deny_paths` glob matching, `GUARDRAILS.md` conversion, git pre-commit scanning, and bounded-lookahead streaming PII and secret redaction across all 36 built-in Tier-0 detectors (including `PASSWORD`), verified against all 46 cross-language conformance checks.
 
 ## Installation and CLI Usage
 
 ```bash
-pip install guards-md
+# Zero-install execution
+uvx guards-md init
+pipx run guards-md init
+
+# Or install from PyPI (1.3.0)
+pip install guards-md==1.3.0
 
 # Global PyPI aliases: guardrails-md, guards-cli, guards-core, guardrails-core
 
-# Initialize GUARDS.md
+# Initialize GUARDS.md (updates existing AGENTS.md near top in place; pass --link-agents-md to create AGENTS.md or --no-link-agents-md to skip)
 guards-md init
+guards-md init --link-agents-md
+guards-md init --no-link-agents-md --dry-run
 
 # Validate root and nested GUARDS.md files
 guards-md check . --json
@@ -20,6 +27,9 @@ your-command | guards-md pipe
 
 # Scan staged git commits or explicit files
 guards-md pre-commit
+
+# Run all 46 cross-language conformance checks
+guards-md verify-conformance
 ```
 
 ## Programmatic Usage

@@ -26,6 +26,7 @@ pub const SECRET_PII_CATEGORIES: &[&str] = &[
     "DIGITALOCEAN_TOKEN",
     "TWILIO_KEY",
     "ENV_SECRET_ASSIGNMENT",
+    "PASSWORD",
     "API_KEY",
 ];
 

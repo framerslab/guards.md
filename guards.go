@@ -9,7 +9,7 @@ import (
 )
 
 // Version is the released semantic version of the guards.md Go module and CLI.
-const Version = "1.2.0"
+const Version = "1.3.0"
 
 // CanonicalGuardsMD is the starter GUARDS.md 1.0 policy document.
 const CanonicalGuardsMD = core.CanonicalGuardsMD
@@ -168,7 +168,7 @@ func MatchDenyPath(path string, patterns []string) bool {
 	return core.MatchDenyPath(path, patterns)
 }
 
-// Redact synchronously redacts all 35 built-in Tier-0 secret and structured PII detectors in text.
+// Redact synchronously redacts all 36 built-in Tier-0 secret and structured PII detectors in text.
 func Redact(text string) string {
 	return core.RedactOnePass(text, core.ScanOptions{})
 }

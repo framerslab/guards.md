@@ -8,6 +8,63 @@ use crate::policy::Policy;
 const DOC_STRIPE_SAMPLE: &str = concat!("sk", "_test_", "4eC39HqLyjWDarjtT1zdp7dc");
 const DOC_AWS_SAMPLE: &str = concat!("AKIA", "IOSFODNN7EXAMPLE");
 
+const PASSWORD_REJECT_LOWER: &[&str] = &[
+    "your_password",
+    "your-password",
+    "yourpassword",
+    "your_passwd",
+    "your-passwd",
+    "your_passphrase",
+    "your-passphrase",
+    "example_password",
+    "dummy_password",
+    "sample_password",
+    "change_me_placeholder",
+    "replace_me",
+    "replace-me",
+    "current-password",
+    "new-password",
+    "one-time-code",
+    "redacted",
+    "password",
+    "passphrase",
+    "passwd",
+    "secret",
+    "string",
+    "str",
+    "int",
+    "integer",
+    "float",
+    "number",
+    "bool",
+    "boolean",
+    "bytes",
+    "byte",
+    "char",
+    "varchar",
+    "text",
+    "json",
+    "jsonb",
+    "uuid",
+    "object",
+    "any",
+    "unknown",
+    "never",
+    "void",
+    "nil",
+    "none",
+    "null",
+    "undefined",
+    "true",
+    "false",
+    "optional",
+    "required",
+    "hidden",
+    "masked",
+    "encrypted",
+    "hashed",
+];
+
 const VALID_EIN_PREFIXES: &[&str] = &[
     "01", "02", "03", "04", "05", "06", "10", "11", "12", "13", "14", "15", "16", "20", "21", "22",
     "23", "24", "25", "26", "27", "30", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41",
@@ -45,6 +102,9 @@ enum EdgeRule {
     None,
     Word,
     SlackLeft,
+    PasswordKeyLeft,
+    CliLongFlagLeft,
+    SpaceOrTabLeft,
     Semver,
     HexHashLeft,
     HexHashRight,
@@ -70,6 +130,10 @@ enum ValidatorKind {
     NotDocAws,
     NotDocStripe,
     EnvSecret,
+    PasswordKv,
+    PasswordCliLong,
+    PasswordMysqlShort,
+    PasswordUrlQuery,
     TwilioContext,
     CreditCardLuhn,
     Iban,
@@ -106,6 +170,12 @@ struct CompiledEngine {
     pem_end: Regex,
     synth_re: Regex,
     code_expr_re: Regex,
+    mysql_cue: Regex,
+    pwd_camel_key: Regex,
+    pwd_short_lower: Regex,
+    pwd_short_camel: Regex,
+    pwd_rust_path: Regex,
+    pwd_camel_val: Regex,
     twilio_cue: Regex,
     routing_cue: Regex,
     ein_cue: Regex,
@@ -188,13 +258,34 @@ fn build_engine() -> CompiledEngine {
     ];
 
     let env_keys_pat = concat!(
-        "(?:[A-Za-z0-9_]{0,32}(?:",
+        "[A-Za-z0-9_]{0,32}(?:",
         "API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|",
         "PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|",
-        "POSTGRES_PASSWORD|MYSQL_PASSWORD|REDIS_PASSWORD|MONGO_PASSWORD|DB_PASSWORD|",
-        "DATABASE_PASSWORD|ADMIN_PASSWORD|MASTER_PASSWORD|JWT_SECRET|jwtSecret|",
-        "SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)|password)",
+        "JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)",
         "[\"']?[ \\t]{0,16}[:=][ \\t]{0,16}[\"']?([^\\t\\n\\x0b\\x0c\\r '\"`,;]{12,256})"
+    );
+
+    let pwd_kv_pat = concat!(
+        "(?i)([A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(?:password|passwd|passphrase|pwd)|",
+        "(?:password|passwd|passphrase|pwd))",
+        "[\"']?[ \\t]{0,16}(?::=|=|:)[ \\t]{0,16}[\"']?",
+        "([^ \\t\\r\\n\\x0b\\x0c'\"`,;]{8,256})[\"']?"
+    );
+
+    let pwd_cli_pat = concat!(
+        "(?i)--(?:password|passwd|passphrase|pwd)(?:=|[ \\t]{1,8})[\"']?",
+        "([^ \\t\\r\\n\\x0b\\x0c'\"`;|&<>]{8,256})[\"']?"
+    );
+
+    let pwd_mysql_pat = concat!(
+        "-p[\"']?",
+        "([^ \\t\\r\\n\\x0b\\x0c'\"`;|&<>-][^ \\t\\r\\n\\x0b\\x0c'\"`;|&<>]{7,127})",
+        "[\"']?"
+    );
+
+    let pwd_url_pat = concat!(
+        "(?i)[?&](?:password|passwd|passphrase|pwd)=",
+        "([^&# \\t\\r\\n\\x0b\\x0c'\"`<>]{8,256})"
     );
 
     let street_pat = concat!(
@@ -411,6 +502,46 @@ fn build_engine() -> CompiledEngine {
             validator: ValidatorKind::EnvSecret,
         },
         DetectorRule {
+            category: "PASSWORD",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(pwd_kv_pat),
+            left: EdgeRule::PasswordKeyLeft,
+            right: EdgeRule::None,
+            value_group: Some(2),
+            validator: ValidatorKind::PasswordKv,
+        },
+        DetectorRule {
+            category: "PASSWORD",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(pwd_cli_pat),
+            left: EdgeRule::CliLongFlagLeft,
+            right: EdgeRule::None,
+            value_group: Some(1),
+            validator: ValidatorKind::PasswordCliLong,
+        },
+        DetectorRule {
+            category: "PASSWORD",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(pwd_mysql_pat),
+            left: EdgeRule::SpaceOrTabLeft,
+            right: EdgeRule::None,
+            value_group: Some(1),
+            validator: ValidatorKind::PasswordMysqlShort,
+        },
+        DetectorRule {
+            category: "PASSWORD",
+            is_secret: true,
+            stage: Stage::Pre,
+            re: must_re(pwd_url_pat),
+            left: EdgeRule::None,
+            right: EdgeRule::None,
+            value_group: Some(1),
+            validator: ValidatorKind::PasswordUrlQuery,
+        },
+        DetectorRule {
             category: "CREDIT_CARD",
             is_secret: false,
             stage: Stage::Post,
@@ -608,8 +739,11 @@ fn build_engine() -> CompiledEngine {
         "\\$\\{?[A-Za-z_]|<[A-Za-z_]|https?://|",
         "(?:await|return|typeof|new|null|undefined|true|false)(?:$|[^0-9A-Za-z_])|",
         "[A-Za-z_$][0-9A-Za-z_$]*(?:\\.[A-Za-z_$][0-9A-Za-z_$]*)+|",
-        "[A-Za-z_$][0-9A-Za-z_$]*\\()"
+        "[A-Za-z_$][0-9A-Za-z_$.:]*\\()"
     );
+
+    let pwd_prefix_pat =
+        "(?:db|database|mysql|postgres|pg|redis|mongo|smtp|ldap|bind|auth|user|admin|root|svc|api)";
 
     CompiledEngine {
         immune,
@@ -618,6 +752,14 @@ fn build_engine() -> CompiledEngine {
         pem_end: must_re("-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----"),
         synth_re: must_re(&synth_pat),
         code_expr_re: must_re(code_expr_pat),
+        mysql_cue: must_re(
+            "(?i)(?:^|[^0-9A-Za-z_])(?:mysql|mysqldump|mysqladmin|mariadb)(?:$|[^0-9A-Za-z_])",
+        ),
+        pwd_camel_key: must_re("^[a-z][A-Za-z0-9]{0,31}(?:Password|Passwd|Passphrase)$"),
+        pwd_short_lower: must_re(&format!("^{pwd_prefix_pat}[_.-]pwd$")),
+        pwd_short_camel: must_re(&format!("^{pwd_prefix_pat}Pwd$")),
+        pwd_rust_path: must_re("^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+"),
+        pwd_camel_val: must_re("^[a-z]+(?:[A-Z][a-z]+)+$"),
         twilio_cue: must_re("(?i)(?:^|[^0-9A-Za-z_])twilio(?:$|[^0-9A-Za-z_])"),
         routing_cue: must_re(
             "(?i)(?:^|[^0-9A-Za-z_])(?:routing|aba|rtn|wire|ach|bank)(?:$|[^0-9A-Za-z_])",
@@ -642,6 +784,14 @@ fn build_engine() -> CompiledEngine {
 
 fn is_ascii_word(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || ch == '_'
+}
+
+fn is_password_key_blocked_left(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-' | '?' | '&')
+}
+
+fn is_cli_flag_left_delim(ch: char) -> bool {
+    matches!(ch, ' ' | '\t' | '\r' | '\n' | '\'' | '"' | '(')
 }
 
 fn prev_char(text: &str, byte_idx: usize) -> Option<char> {
@@ -717,6 +867,9 @@ fn check_left_edge(rule: EdgeRule, text: &str, start: usize, matched: &str) -> b
                 !prev.is_some_and(is_ascii_word)
             }
         }
+        EdgeRule::PasswordKeyLeft => !prev.is_some_and(is_password_key_blocked_left),
+        EdgeRule::CliLongFlagLeft => prev.map_or(true, is_cli_flag_left_delim),
+        EdgeRule::SpaceOrTabLeft => matches!(prev, Some(' ' | '\t')),
         EdgeRule::Semver => !matches!(prev, Some(c) if c == '.' || c.is_ascii_digit()),
         EdgeRule::HexHashLeft => {
             !matches!(prev, Some(c) if c.is_ascii_alphanumeric() || matches!(c, '_' | '=' | '-'))
@@ -771,7 +924,11 @@ fn check_right_edge(rule: EdgeRule, text: &str, end: usize, matched: &str) -> bo
         EdgeRule::SriRight => {
             !matches!(next, Some(c) if c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
         }
-        EdgeRule::SlackLeft | EdgeRule::HexHashLeft => true,
+        EdgeRule::SlackLeft
+        | EdgeRule::PasswordKeyLeft
+        | EdgeRule::CliLongFlagLeft
+        | EdgeRule::SpaceOrTabLeft
+        | EdgeRule::HexHashLeft => true,
     }
 }
 
@@ -950,6 +1107,152 @@ fn is_valid_env_secret_value(val: &str, eng: &CompiledEngine) -> bool {
     val != DOC_STRIPE_SAMPLE && val != DOC_AWS_SAMPLE
 }
 
+fn is_valid_password_key(raw_key: &str, eng: &CompiledEngine) -> (bool, bool) {
+    let Some(&first) = raw_key.as_bytes().first() else {
+        return (false, false);
+    };
+    if !(first.is_ascii_alphanumeric() || first == b'_') {
+        return (false, false);
+    }
+    if raw_key == "PWD" || raw_key == "OLDPWD" {
+        return (false, false);
+    }
+    let lower = raw_key.to_ascii_lowercase();
+    if matches!(lower.as_str(), "password" | "passwd" | "passphrase")
+        || lower.ends_with("_password")
+        || lower.ends_with("-password")
+        || lower.ends_with(".password")
+        || lower.ends_with("_passwd")
+        || lower.ends_with("-passwd")
+        || lower.ends_with(".passwd")
+        || lower.ends_with("_passphrase")
+        || lower.ends_with("-passphrase")
+        || lower.ends_with(".passphrase")
+        || eng.pwd_camel_key.is_match(raw_key)
+    {
+        return (true, false);
+    }
+    if raw_key == "pwd"
+        || raw_key == "Pwd"
+        || eng.pwd_short_lower.is_match(&lower)
+        || eng.pwd_short_camel.is_match(raw_key)
+    {
+        return (true, true);
+    }
+    (false, false)
+}
+
+fn is_repeated_mask(val: &str) -> bool {
+    val.chars().all(|c| c == '*')
+        || val.chars().all(|c| c == 'x' || c == 'X')
+        || val.chars().all(|c| c == '.')
+        || val.chars().all(|c| c == '\u{2022}')
+        || val.chars().all(|c| c == '_')
+        || val.chars().all(|c| c == '-')
+}
+
+fn is_percent_placeholder(val: &str) -> bool {
+    if val.len() < 3 || !val.starts_with('%') || !val.ends_with('%') {
+        return false;
+    }
+    let inner = &val[1..val.len() - 1];
+    inner.chars().all(is_ascii_word)
+}
+
+fn is_windows_drive_path(val: &str) -> bool {
+    let bytes = val.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
+fn is_valid_password_value(val: &str, quoted: bool, is_pwd: bool, eng: &CompiledEngine) -> bool {
+    let cp_len = char_count(val);
+    if !(8..=256).contains(&cp_len) {
+        return false;
+    }
+    if val.starts_with('=') || val.starts_with('>') || val.starts_with(':') {
+        return false;
+    }
+    if val == DOC_STRIPE_SAMPLE || val == DOC_AWS_SAMPLE || eng.synth_re.is_match(val) {
+        return false;
+    }
+    let lower = val.to_lowercase();
+    if PASSWORD_REJECT_LOWER.contains(&lower.as_str()) {
+        return false;
+    }
+    if lower.starts_with("op://")
+        || lower.starts_with("vault:")
+        || lower.starts_with("arn:aws:")
+        || lower.starts_with("/run/secrets/")
+        || lower.starts_with("$(")
+        || lower.starts_with("${{")
+        || lower.starts_with("{{")
+    {
+        return false;
+    }
+    if (val.starts_with('<') && val.ends_with('>'))
+        || (val.starts_with('{') && val.ends_with('}'))
+        || (val.starts_with('[') && val.ends_with(']'))
+        || val.starts_with('$')
+        || is_percent_placeholder(val)
+    {
+        return false;
+    }
+    if is_repeated_mask(val) {
+        return false;
+    }
+    if eng.code_expr_re.is_match(val) || eng.pwd_rust_path.is_match(val) {
+        return false;
+    }
+    if !quoted && (val.contains('(') || val.contains(')') || eng.pwd_camel_val.is_match(val)) {
+        return false;
+    }
+    if is_pwd
+        && (val.starts_with('/')
+            || val.starts_with("./")
+            || val.starts_with("../")
+            || val.starts_with("~/")
+            || is_windows_drive_path(val))
+    {
+        return false;
+    }
+    true
+}
+
+struct MatchCtx<'a> {
+    val: &'a str,
+    full_text: &'a str,
+    start: usize,
+    end: usize,
+    full_start: usize,
+    key_span: Option<(usize, usize)>,
+}
+
+fn validate_password_kv(ctx: &MatchCtx<'_>, eng: &CompiledEngine) -> bool {
+    let Some((k_start, k_end)) = ctx.key_span else {
+        return false;
+    };
+    let raw_key = &ctx.full_text[k_start..k_end];
+    let (ok, is_pwd) = is_valid_password_key(raw_key, eng);
+    if !ok || k_end > ctx.start {
+        return false;
+    }
+    let between = &ctx.full_text[k_end..ctx.start];
+    if between.contains("==")
+        || between.contains("!=")
+        || between.contains("<=")
+        || between.contains(">=")
+        || between.contains("=>")
+        || between.contains("::")
+    {
+        return false;
+    }
+    let quoted = matches!(prev_char(ctx.full_text, ctx.start), Some('"' | '\''));
+    is_valid_password_value(ctx.val, quoted, is_pwd, eng)
+}
+
 fn is_valid_email(val: &str, full_text: &str, end: usize) -> bool {
     let lower = val.to_ascii_lowercase();
     for suffix in &[
@@ -976,20 +1279,31 @@ fn is_valid_email(val: &str, full_text: &str, end: usize) -> bool {
     true
 }
 
-fn validate_candidate(
-    kind: ValidatorKind,
-    val: &str,
-    full_text: &str,
-    start: usize,
-    end: usize,
-    eng: &CompiledEngine,
-) -> bool {
+fn validate_candidate(kind: ValidatorKind, ctx: &MatchCtx<'_>, eng: &CompiledEngine) -> bool {
+    let val = ctx.val;
+    let full_text = ctx.full_text;
+    let start = ctx.start;
+    let end = ctx.end;
     match kind {
         ValidatorKind::None | ValidatorKind::Iban => true,
         ValidatorKind::NotSynthetic => !eng.synth_re.is_match(val),
         ValidatorKind::NotDocAws => val != DOC_AWS_SAMPLE,
         ValidatorKind::NotDocStripe => val != DOC_STRIPE_SAMPLE,
         ValidatorKind::EnvSecret => is_valid_env_secret_value(val, eng),
+        ValidatorKind::PasswordKv => validate_password_kv(ctx, eng),
+        ValidatorKind::PasswordCliLong => {
+            let quoted = matches!(prev_char(full_text, start), Some('"' | '\''));
+            is_valid_password_value(val, quoted, false, eng)
+        }
+        ValidatorKind::PasswordMysqlShort => {
+            let left = char_window_around(full_text, ctx.full_start, 64, 0);
+            let quoted = matches!(prev_char(full_text, start), Some('"' | '\''));
+            eng.mysql_cue.is_match(left) && is_valid_password_value(val, quoted, false, eng)
+        }
+        ValidatorKind::PasswordUrlQuery => {
+            let cp_len = char_count(val);
+            (8..=128).contains(&cp_len) && is_valid_password_value(val, false, false, eng)
+        }
         ValidatorKind::TwilioContext => eng
             .twilio_cue
             .is_match(char_window_around(full_text, start, 48, 48)),
@@ -1226,7 +1540,16 @@ fn scan_internal(text: &str, options: &ScanOptions) -> (Vec<InternalHit>, Vec<(u
                     pos = next_char_boundary(text, full_m.start());
                     continue;
                 }
-                if !validate_candidate(rule.validator, val, text, g_start, g_end, eng) {
+                let key_span = (group_idx == 2).then(|| locs.get(1)).flatten();
+                let ctx = MatchCtx {
+                    val,
+                    full_text: text,
+                    start: g_start,
+                    end: g_end,
+                    full_start: full_m.start(),
+                    key_span,
+                };
+                if !validate_candidate(rule.validator, &ctx, eng) {
                     pos = next_char_boundary(text, full_m.start());
                     continue;
                 }
@@ -1280,7 +1603,15 @@ fn scan_internal(text: &str, options: &ScanOptions) -> (Vec<InternalHit>, Vec<(u
                     pos = next_char_boundary(text, start);
                     continue;
                 }
-                if !validate_candidate(rule.validator, val, text, start, end, eng) {
+                let ctx = MatchCtx {
+                    val,
+                    full_text: text,
+                    start,
+                    end,
+                    full_start: start,
+                    key_span: None,
+                };
+                if !validate_candidate(rule.validator, &ctx, eng) {
                     pos = next_char_boundary(text, start);
                     continue;
                 }
@@ -1902,7 +2233,7 @@ impl StreamRedactor {
                     self.drain_mode = Some(match h.category.as_str() {
                         "CUSTOM_DENYLIST" => DrainMode::CustomIdent,
                         "DATABASE_URI" => DrainMode::Uri,
-                        "ENV_SECRET_ASSIGNMENT" => DrainMode::EnvVal,
+                        "ENV_SECRET_ASSIGNMENT" | "PASSWORD" => DrainMode::EnvVal,
                         _ => DrainMode::Token,
                     });
                     return emitted;

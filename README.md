@@ -10,8 +10,11 @@
 **An open policy format and deterministic streaming runtime contract for the checks that run around an AI agent.**
 
 - **Website and Live Conformance Verifier:** https://www.guards.md/
+- **Interactive Policy Editor, Configurator & Validator:** https://www.guards.md/editor/
+- **Self-Hosting Guide & Open-Access Stack:** https://www.guards.md/self-host/
+- **Stateless Remote MCP Server:** `https://mcp.guards.md/mcp` (and local `npx mcp-guards --server`)
 - **Full Specification (v1.0):** [SPEC.md](./SPEC.md) · https://www.guards.md/spec/
-- **Official Approved Guardrails Catalog:** [catalog.json](./catalog.json) · https://www.guards.md/catalog.json
+- **Open-Source Guardrails Catalog:** [catalog.json](./catalog.json) · https://www.guards.md/catalog.json
 - **License:** Apache-2.0
 - **Maintainer:** Built and maintained by [Framers Lab, Inc.](https://frame.dev) (Los Angeles, California · [LinkedIn](https://www.linkedin.com/company/framerslab/))
 
@@ -36,36 +39,43 @@ Agent loop (model owns the steps):
 ## One-Command Entrypoints
 
 ```bash
-# 1. Initialize GUARDS.md cleanly with zero prior installation (global unscoped packages)
+# 1. Create GUARDS.md without installing the CLI first (updates existing AGENTS.md near the top)
 npm create guards
 
-# 2. Initialize GUARDS.md and wire fail-closed coding-agent hooks
+# 2. Initialize GUARDS.md and wire fail-closed coding-agent hooks across detected harnesses
 npx guards-md init --hooks
 
-# 3. Install the standalone SDK, pure Edge/Web core, or full CLI (all zero dependencies)
+# 3. Zero-install Python (uvx / pipx) and Go one-liners
+uvx guards-md init
+go run guards.md/cmd/guards-md@latest init
+
+# 4. Compile a plain-English stack description offline into a verified GUARDS.md policy
+npx guards-md compile "FastAPI clinical intake service with Postgres and custom clinic_live_ tokens" --out GUARDS.md
+
+# 5. Install the standalone SDK, pure Edge/Web core, or full CLI (all zero dependencies)
 npm i guards-sdk
 npm i guards-core
 npm i guards-md
 
-# 4. Install the pure-Python stdlib CLI and runtime (Python 3.9+, zero dependencies)
+# 6. Install the pure-Python stdlib CLI and runtime (Python 3.9+, zero dependencies)
 pip install guards-md
 
-# 5. Install the zero-dependency Go 1.22+ module and CLI
-go get guards.md@v1.2.0
-go install guards.md/cmd/guards-md@v1.2.0
+# 7. Install the zero-dependency Go 1.22+ module and CLI
+go get guards.md@v1.3.0
+go install guards.md/cmd/guards-md@v1.3.0
 
-# 6. Install the Rust 1.74+ library, CLI, and native stdio MCP firewall
-cargo add --git https://github.com/framerslab/guards.md --tag v1.2.0 guards
-cargo install --git https://github.com/framerslab/guards.md --tag v1.2.0 guards-md mcp-guards
+# 8. Install the Rust 1.74+ library, CLI, and native stdio MCP firewall
+cargo add --git https://github.com/framerslab/guards.md --tag v1.3.0 guards
+cargo install --git https://github.com/framerslab/guards.md --tag v1.3.0 guards-md mcp-guards
 
-# 7. Add the zero-dependency Java 17+ JAR (Java, Scala 2.13/3, and Kotlin: md.guards:guards-md:1.2.0)
-# Gradle: implementation("md.guards:guards-md:1.2.0")
-# sbt:    libraryDependencies += "md.guards" % "guards-md" % "1.2.0"
+# 9. Add the zero-dependency Java 17+ JAR (Java, Scala 2.13/3, and Kotlin: md.guards:guards-md:1.3.0)
+# Gradle: implementation("md.guards:guards-md:1.3.0")
+# sbt:    libraryDependencies += "md.guards" % "guards-md" % "1.3.0"
 
-# 8. Wrap any stdio MCP server with deterministic deny_paths and output redaction
+# 10. Wrap any stdio MCP server with deterministic deny_paths and output redaction
 npx mcp-guards -- npx -y @modelcontextprotocol/server-filesystem .
 
-# 9. Install GUARDS.md skills for Claude Code, Cursor, Codex, and Gemini CLI
+# 11. Install GUARDS.md skills for Claude Code, Cursor, Codex, and Gemini CLI
 npx skills add framerslab/guards.md
 ```
 
@@ -78,7 +88,7 @@ Modern LLM and coding-agent APIs stream output deltas and tool-call frames over 
 | Mode | Active Boundaries | Standard APIs | Deterministic Runtime Behavior |
 | --- | --- | --- | --- |
 | **1. Streamed reply chunks** | `stream_output` | WHATWG `TransformStream<string, string>`, `createSseGuardTransformStream`, JS `AsyncIterable<string>`, Python `Iterator[str]`, Go `io.Reader` / `guards.StreamRedactor`, Rust `guards::StreamRedactor`, Java `Flow.Processor<String, String>` | Retains 96 characters of emitted left context and holds back 256 trailing characters by default (extending up to `max_token_chars` for active tokens) so credentials or SSNs split across 1-byte or 16-char SSE chunks match single-pass redaction without buffering the whole response. |
-| **2. Complete messages and tool frames** | `input`, `tool_call`, `tool_output` | `createGuardedFetch`, `guardInput`, `guardToolCall`, `guardToolOutput`, `mcp-guards`, 12-agent `PreToolUse` hooks | Evaluates complete user messages, assembled JSON tool arguments at `content_block_stop` / `function_call_arguments.done`, and tool results synchronously before execution or return to the model. |
+| **2. Complete messages and tool frames** | `input`, `tool_call`, `tool_output` | `createGuardedFetch`, `guardInput`, `guardToolCall`, `guardToolOutput`, `mcp-guards`, native hooks across 12 coding agents | Evaluates complete user messages, assembled JSON tool arguments at `content_block_stop` / `function_call_arguments.done`, and tool results synchronously before execution or return to the model. |
 | **3. When saving memory after a stream** | `memory_write` | `await guardMemoryWrite({ userMessage, draftReply, record })` at stream `flush()` | Runs local pattern scrubbing plus an optional single-call LLM judge (`PremiseGuard`, default `maxCalls = 1`, `tools: []`) after response streaming finishes and before durable memory storage, adding `0 ms` to Time-To-First-Token unless synchronous `stream_output: block` buffering is configured. |
 
 ---
@@ -113,7 +123,7 @@ const toolGate = pipeline.guardToolCall({ toolName: 'read_file', args: { path: '
 `guards-md` discovers existing `.gitignore` credential globs, negative-read instructions in `AGENTS.md` / `CLAUDE.md` / `.cursorrules`, and `.mcp.json` servers without reading secret files, and wires native rules and fail-closed hooks across **Claude Code, Codex, OpenCode, Cursor, Windsurf, Cline, Roo Code, Gemini CLI, GitHub Copilot, Aider, Goose, and Continue**:
 
 ```bash
-# Inspect discovered repo signals (zero file mutations)
+# Preview what the CLI found without changing any files
 npx guards-md discover --json
 
 # Write GUARDS.md with discovered deny_paths and wire detected coding agents
@@ -141,7 +151,7 @@ npx mcp-guards -- npx -y @modelcontextprotocol/server-filesystem .
 # Wrap every unwrapped stdio server in .mcp.json or .cursor/mcp.json
 npx mcp-guards wrap-config .mcp.json --dry-run
 
-# Expose deterministic guards_validate, guards_redact, guards_check_path, and guards_catalog tools
+# Expose guards_compile_policy, guards_validate, guards_redact, guards_check_path, and guards_catalog tools
 npx mcp-guards --server
 ```
 
@@ -164,11 +174,11 @@ for safe_chunk in guard_stream(token_stream, holdback_chars=policy["piiRedaction
 
 ### 5. Go 1.22+ Standard-Library Module and CLI (`guards.md`)
 
-All 35 built-in detectors compile to Go's linear-time RE2 engine without backtracking, and streaming windows count holdback bounds in Unicode runes without splitting multi-byte UTF-8 sequences:
+All 36 built-in detectors compile to Go's linear-time RE2 engine without backtracking, and streaming windows count holdback bounds in Unicode runes without splitting multi-byte UTF-8 sequences:
 
 ```bash
-go get guards.md@v1.2.0
-go install guards.md/cmd/guards-md@v1.2.0
+go get guards.md@v1.3.0
+go run guards.md/cmd/guards-md@latest init
 ```
 
 ```go
@@ -201,8 +211,8 @@ func main() {
 Uses `regex-lite` for linear-time DFA/NFA scanning with zero transitive runtime dependencies in `guards`, counting streaming windows in Unicode scalar values:
 
 ```bash
-cargo add --git https://github.com/framerslab/guards.md --tag v1.2.0 guards
-cargo install --git https://github.com/framerslab/guards.md --tag v1.2.0 guards-md mcp-guards
+cargo add --git https://github.com/framerslab/guards.md --tag v1.3.0 guards
+cargo install --git https://github.com/framerslab/guards.md --tag v1.3.0 guards-md mcp-guards
 ```
 
 ```rust
@@ -228,9 +238,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 One `java.base`-only Java 17 JAR serves Java 17+, Scala 2.13, Scala 3, and Kotlin without Jackson or Gson dependency conflicts, counting streaming windows in Unicode code points without splitting UTF-16 surrogate pairs:
 
 ```kotlin
-// Gradle (Kotlin DSL): implementation("md.guards:guards-md:1.2.0")
-// sbt (Scala 2.13 & 3): libraryDependencies += "md.guards" % "guards-md" % "1.2.0"
-// Scala CLI:            //> using dep md.guards:guards-md:1.2.0
+// Gradle (Kotlin DSL): implementation("md.guards:guards-md:1.3.0")
+// sbt (Scala 2.13 & 3): libraryDependencies += "md.guards" % "guards-md" % "1.3.0"
+// Scala CLI:            //> using dep md.guards:guards-md:1.3.0
 ```
 
 ```java
@@ -264,7 +274,7 @@ GitHub Actions workflow check:
 ```yaml
 repos:
   - repo: https://github.com/framerslab/guards.md
-    rev: v1.2.0
+    rev: v1.3.0
     hooks:
       - id: guards-md-check
       - id: guards-md-pre-commit
@@ -280,19 +290,20 @@ repos:
 
 | Path | Purpose |
 | --- | --- |
-| [`SPEC.md`](./SPEC.md) | `GUARDS.md` 1.0 specification: Strict YAML format, five check points, 35 detectors, streaming redaction, and multi-language portability rules |
-| [`catalog.json`](./catalog.json) | Official Framers Lab, Inc. Approved Guardrails Catalog (`https://www.guards.md/catalog.json`) |
+| [`SPEC.md`](./SPEC.md) | `GUARDS.md` 1.0 specification: Strict YAML format, five check points, 36 detectors (including `PASSWORD`), BYOG custom detectors, streaming redaction, and multi-language portability rules |
+| [`site/`](./site/) | Authoritative `www.guards.md` static site, `/editor/` 4-tab workbench, `/self-host/` guide, `/api/v1/*`, and `mcp.guards.md` Worker (excluded from Go module zips by `site/go.mod`) |
+| [`catalog.json`](./catalog.json) | Open-Source Guardrails Catalog (`https://www.guards.md/catalog.json`, overrideable via `--catalog` or `GUARDS_CATALOG_URL`) |
 | [`GUARDS.md`](./GUARDS.md) | Canonical Apache-2.0 default policy file |
 | [`AGENTS.md`](./AGENTS.md) | Default companion advisory file for coding agents |
-| [`action.yml`](./action.yml) | Root composite GitHub Action (`uses: framerslab/guards.md@v1`) |
-| [`.pre-commit-hooks.yaml`](./.pre-commit-hooks.yaml) | Official `pre-commit` and `commit-msg` hooks (`Node` and `Python`) |
+| [`action.yml`](./action.yml) | Root composite GitHub Action (`uses: framerslab/guards.md@v1`), required at the repository root by GitHub Actions |
+| [`.pre-commit-hooks.yaml`](./.pre-commit-hooks.yaml) | Official `pre-commit` and `commit-msg` hooks (`Node` and `Python`), required at the repository root by `pre-commit` |
 | [`server.json`](./server.json) | Official MCP Registry manifest (`io.github.framerslab/guards-md`) |
 | [`skills/`](./skills/) | Agent skills (`guards-md` and `streaming-pii-redaction`) for `npx skills add` and Claude/Gemini marketplaces |
-| [`schemas/guards.policy.schema.json`](./schemas/guards.policy.schema.json) | JSON Schema (Draft-07) for `GUARDS.md` 1.0 frontmatter and JSON policies |
-| [`conformance/guards-md-v1/fixtures.json`](./conformance/guards-md-v1/fixtures.json) | 42 language-neutral JSON test vectors verified across TypeScript, Node CLI, Python, Go, Rust, Java 17/21, Scala 2.13/3, and Kotlin |
-| [`go.mod`](./go.mod) · [`guards.go`](./guards.go) · [`cmd/guards-md/`](./cmd/guards-md/) | Zero-dependency Go 1.22+ root module (`import "guards.md"`) and CLI (`go install guards.md/cmd/guards-md@v1.2.0`) |
+| [`schemas/`](./schemas/) | JSON Schemas for `GUARDS.md` 1.0 frontmatter (`guards-md-v1.schema.json`, `guards.policy.schema.json`) and BYOG `.guards/custom-detectors.json` (`custom-detectors-v1.schema.json`) |
+| [`conformance/guards-md-v1/fixtures.json`](./conformance/guards-md-v1/fixtures.json) | 46 language-neutral JSON test vectors verified across TypeScript, Node CLI, Python, Go, Rust, Java 17/21, Scala 2.13/3, and Kotlin |
+| [`go.mod`](./go.mod) · [`guards.go`](./guards.go) · [`doc.go`](./doc.go) · [`cmd/guards-md/`](./cmd/guards-md/) | Zero-dependency Go 1.22+ root module (`import "guards.md"`, required at the root for Go module resolution) and CLI (`go run guards.md/cmd/guards-md@latest init`) |
 | [`packages/guards-rs/`](./packages/guards-rs/) | Rust 1.74+ Cargo workspace: `guards` library, `guards-md` CLI, and `mcp-guards` native stdio MCP firewall |
-| [`packages/guards-md-java/`](./packages/guards-md-java/) | Zero-dependency Java 17+ runtime JAR (`md.guards:guards-md:1.2.0`) for Java, Scala 2.13/3, and Kotlin |
+| [`packages/guards-md-java/`](./packages/guards-md-java/) | Zero-dependency Java 17+ runtime JAR (`md.guards:guards-md:1.3.0`) for Java, Scala 2.13/3, and Kotlin |
 | [`packages/guards-cli/`](./packages/guards-cli/) | Zero-dependency Node 18+ CLI (`guards-md` and `guards-cli`) and Web Streams core |
 | [`packages/create-guards/`](./packages/create-guards/) | `npm create guards` project initializer (`create-guards` and `create-guards-md`) |
 | [`packages/guards-core/`](./packages/guards-core/) | Pure Edge/Browser/Workers/Node runtime (`guards-core`) |

@@ -1,6 +1,6 @@
 # guards-sdk
 
-Standalone zero-dependency five-boundary deterministic guardrail pipeline, SSE demultiplexer (`createSseGuardTransformStream`), and drop-in `createGuardedFetch` SDK for OpenAI, Anthropic, Vercel AI SDK, Mastra, Gemini, and OpenRouter.
+Standalone zero-dependency five-boundary deterministic guardrail pipeline (36 built-in detectors including `PASSWORD`), SSE demultiplexer (`createSseGuardTransformStream`), and drop-in `createGuardedFetch` SDK for OpenAI, Anthropic, Vercel AI SDK, Mastra, Gemini, and OpenRouter.
 
 Runs in Cloudflare Workers, Vercel Edge, Deno, Bun, browsers, and Node.js 18+ with zero `node:*` imports (also published under the optional org-scoped mirror `@framers/guardrails`).
 

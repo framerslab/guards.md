@@ -1,1 +1,1 @@
-export declare function runCreateGuards(args?: string[]): void;
+export declare function runCreateGuards(args?: string[], bin?: string): void;

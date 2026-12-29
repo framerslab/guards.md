@@ -2,7 +2,7 @@
 //!
 //! Provides strict YAML frontmatter parsing, monotonic directory policy inheritance,
 //! `deny_paths` glob matching, `GUARDRAILS.md` conversion, and linear-time streaming
-//! PII and secret redaction across all 35 built-in Tier-0 detectors.
+//! PII and secret redaction across all 36 built-in Tier-0 detectors.
 
 mod conformance;
 mod json;

@@ -57,6 +57,89 @@ var (
 
 	fourDigitsRe = regexp.MustCompile(`[0-9]{4,}`)
 
+	mysqlContextCueRe = regexp.MustCompile(
+		`(?i)(?:^|[^A-Za-z0-9_])(?:mysql|mysqldump|mysqladmin|mariadb)(?:$|[^A-Za-z0-9_])`,
+	)
+
+	camelPasswordKeyRe = regexp.MustCompile(
+		`^[a-z][A-Za-z0-9]{0,31}(?:Password|Passwd|Passphrase)$`,
+	)
+
+	sepPwdKeyRe = regexp.MustCompile(
+		`^(?:db|database|mysql|postgres|pg|redis|mongo|smtp|ldap|bind|auth|user|admin|root|svc|api)[_.-]pwd$`,
+	)
+
+	camelPwdKeyRe = regexp.MustCompile(
+		`^(?:db|database|mysql|postgres|pg|redis|mongo|smtp|ldap|bind|auth|user|admin|root|svc|api)Pwd$`,
+	)
+
+	winEnvPlaceholderRe = regexp.MustCompile(`^%[A-Za-z0-9_]+%$`)
+
+	passwordCodePathOrCallRe = regexp.MustCompile(
+		`^(?:[A-Za-z_$][A-Za-z0-9_$.:]*\(|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+)`,
+	)
+
+	pureCamelIdentRe = regexp.MustCompile(`^[a-z]+(?:[A-Z][a-z]+)+$`)
+
+	winDrivePathRe = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+
+	passwordPlaceholderSet = buildStringSet([]string{
+		"your_password",
+		"your-password",
+		"yourpassword",
+		"your_passwd",
+		"your-passwd",
+		"your_passphrase",
+		"your-passphrase",
+		"example_password",
+		"dummy_password",
+		"sample_password",
+		"change_me_placeholder",
+		"replace_me",
+		"replace-me",
+		"current-password",
+		"new-password",
+		"one-time-code",
+		"redacted",
+		"password",
+		"passphrase",
+		"passwd",
+		"secret",
+		"string",
+		"str",
+		"int",
+		"integer",
+		"float",
+		"number",
+		"bool",
+		"boolean",
+		"bytes",
+		"byte",
+		"char",
+		"varchar",
+		"text",
+		"json",
+		"jsonb",
+		"uuid",
+		"object",
+		"any",
+		"unknown",
+		"never",
+		"void",
+		"nil",
+		"none",
+		"null",
+		"undefined",
+		"true",
+		"false",
+		"optional",
+		"required",
+		"hidden",
+		"masked",
+		"encrypted",
+		"hashed",
+	})
+
 	ibanCountryLengths = map[string]int{
 		"AL": 28, "AD": 24, "AT": 20, "AZ": 28, "BH": 22, "BY": 28, "BE": 16, "BA": 20,
 		"BR": 29, "BG": 22, "CR": 22, "HR": 21, "CY": 28, "CZ": 24, "DK": 18, "DO": 28,
@@ -386,6 +469,135 @@ func IsValidEnvSecretValue(val string) bool {
 	}
 	if codeExprKeywordRe.MatchString(val) || codeExprPrefixRe.MatchString(val) {
 		return false
+	}
+	return true
+}
+
+func buildStringSet(items []string) map[string]bool {
+	m := make(map[string]bool, len(items))
+	for _, item := range items {
+		m[item] = true
+	}
+	return m
+}
+
+func isRepeatedMaskValue(s string) bool {
+	if s == "" {
+		return false
+	}
+	allStar := true
+	allX := true
+	allDot := true
+	allBullet := true
+	allUnderscore := true
+	allDash := true
+	for _, r := range s {
+		if r != '*' {
+			allStar = false
+		}
+		if r != 'x' && r != 'X' {
+			allX = false
+		}
+		if r != '.' {
+			allDot = false
+		}
+		if r != '•' {
+			allBullet = false
+		}
+		if r != '_' {
+			allUnderscore = false
+		}
+		if r != '-' {
+			allDash = false
+		}
+		if !allStar && !allX && !allDot && !allBullet && !allUnderscore && !allDash {
+			return false
+		}
+	}
+	return true
+}
+
+// IsValidPasswordKey validates a candidate password identifier and reports whether strict pwd path rules apply.
+func IsValidPasswordKey(rawKey string) (bool, bool) {
+	if rawKey == "" || rawKey == "PWD" || rawKey == "OLDPWD" {
+		return false, false
+	}
+	if rawKey[0] == '-' || rawKey[0] == '.' {
+		return false, false
+	}
+	lower := strings.ToLower(rawKey)
+	if lower == "password" || lower == "passwd" || lower == "passphrase" {
+		return true, false
+	}
+	for _, suffix := range []string{
+		"_password", "-password", ".password",
+		"_passwd", "-passwd", ".passwd",
+		"_passphrase", "-passphrase", ".passphrase",
+	} {
+		if strings.HasSuffix(lower, suffix) {
+			return true, false
+		}
+	}
+	if camelPasswordKeyRe.MatchString(rawKey) {
+		return true, false
+	}
+	if rawKey == "pwd" || rawKey == "Pwd" {
+		return true, true
+	}
+	if sepPwdKeyRe.MatchString(lower) || camelPwdKeyRe.MatchString(rawKey) {
+		return true, true
+	}
+	return false, false
+}
+
+// IsValidPasswordValue filters placeholders, masks, secret-manager refs, code expressions, and pwd paths.
+func IsValidPasswordValue(val string, isQuoted bool, isPwd bool) bool {
+	runeLen := utf8.RuneCountInString(val)
+	if runeLen < 8 || runeLen > 256 {
+		return false
+	}
+	switch val[0] {
+	case '=', '>', ':':
+		return false
+	}
+	if val == docStripeSample || val == docAWSSample || synthPlaceholderRe.MatchString(val) {
+		return false
+	}
+	lower := strings.ToLower(val)
+	if passwordPlaceholderSet[lower] {
+		return false
+	}
+	for _, pfx := range []string{"op://", "vault:", "arn:aws:", "/run/secrets/", "$(", "${{", "{{"} {
+		if strings.HasPrefix(lower, pfx) {
+			return false
+		}
+	}
+	if (strings.HasPrefix(val, "<") && strings.HasSuffix(val, ">")) ||
+		(strings.HasPrefix(val, "{") && strings.HasSuffix(val, "}")) ||
+		(strings.HasPrefix(val, "[") && strings.HasSuffix(val, "]")) ||
+		strings.HasPrefix(val, "$") ||
+		winEnvPlaceholderRe.MatchString(val) {
+		return false
+	}
+	if isRepeatedMaskValue(val) {
+		return false
+	}
+	if codeExprKeywordRe.MatchString(val) || codeExprPrefixRe.MatchString(val) || passwordCodePathOrCallRe.MatchString(val) {
+		return false
+	}
+	if !isQuoted {
+		if strings.ContainsAny(val, "()") || pureCamelIdentRe.MatchString(val) {
+			return false
+		}
+	}
+	if isPwd {
+		if strings.HasPrefix(val, "/") ||
+			strings.HasPrefix(val, "./") ||
+			strings.HasPrefix(val, "../") ||
+			strings.HasPrefix(val, "~/") ||
+			winDrivePathRe.MatchString(val) {
+			return false
+		}
 	}
 	return true
 }

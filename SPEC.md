@@ -78,7 +78,7 @@ Any runtime claiming conformance with `GUARDS.md` 1.0 **MUST** satisfy all seven
 
 The following designs hand step selection to the model and **MUST NOT** be claimed as conformant `GUARDS.md` guardrails:
 
-- **Open-ended critique-and-retry loops:** Feeding judge feedback back to the agent in an unbounded loop (`while (!approved)`) turns enforcement into negotiation with the model.
+- **Open-ended critique-and-retry loops:** Feeding judge feedback back to the agent in an unbounded loop (`while (!approved)`) lets the model keep retrying without a fixed limit.
 - **Judges with search or database tools:** Giving a judge web, file, or database tools turns the judge into a sub-agent. Host code **MUST** gather bounded evidence deterministically before calling the judge.
 - **Judges that choose policy or rewrite arbitrary text:** Allowing a judge to return `next_policy`, custom code, or unvalidated replacement text hands control to the model.
 - **Sending unredacted text to a remote judge:** Sending raw prompts or diffs to a remote judge before running local secret scrubbing leaks credentials to external APIs. Local secret checks **MUST** run first.
@@ -118,7 +118,7 @@ Parsers **MUST** fail closed on:
 - `pii_redaction` (optional object):
   - `enabled`: Boolean, default `true`.
   - `presets`: Array of `"secrets"`, `"pii"`, `"financial"`, `"clinical"` (default includes all four).
-  - `categories`: Explicit subset of the 35 built-in detectors plus `"CUSTOM_DENYLIST"` (when set, overrides `presets` expansion for that file).
+  - `categories`: Explicit subset of the 36 built-in detectors plus `"CUSTOM_DENYLIST"` (when set, overrides `presets` expansion for that file).
   - `style`: `"placeholder"` (default), `"indexed-placeholder"`, `"mask"`, `"hash"`, or `"category-tag"`.
   - `code_diff_immunity`: Boolean, default `true`.
   - `holdback_chars`: Integer `64..1024`, default `256`.
@@ -175,9 +175,9 @@ When `parent.allow_subdir_relax` is `false` (the default), merging **MUST** only
 
 ## 6. Built-in detectors and code artifacts left alone
 
-The four built-in `pii_redaction.presets` expand to 35 local pattern detectors that run with no model calls or network requests:
+The four built-in `pii_redaction.presets` expand to 36 local pattern detectors that run with no model calls or network requests:
 
-- **`secrets` (18; never vaulted):** `PEM_PRIVATE_KEY`, `OPENAI_KEY`, `ANTHROPIC_KEY`, `GITHUB_PAT`, `AWS_KEY`, `GCP_API_KEY`, `STRIPE_KEY`, `SLACK_TOKEN`, `JWT_BEARER`, `DATABASE_URI`, `NPM_TOKEN`, `SENDGRID_KEY`, `HUGGINGFACE_TOKEN`, `DOCKER_PAT`, `DIGITALOCEAN_TOKEN`, `TWILIO_KEY`, `ENV_SECRET_ASSIGNMENT`, `API_KEY`.
+- **`secrets` (19; never vaulted):** `PEM_PRIVATE_KEY`, `OPENAI_KEY`, `ANTHROPIC_KEY`, `GITHUB_PAT`, `AWS_KEY`, `GCP_API_KEY`, `STRIPE_KEY`, `SLACK_TOKEN`, `JWT_BEARER`, `DATABASE_URI`, `NPM_TOKEN`, `SENDGRID_KEY`, `HUGGINGFACE_TOKEN`, `DOCKER_PAT`, `DIGITALOCEAN_TOKEN`, `TWILIO_KEY`, `ENV_SECRET_ASSIGNMENT`, `PASSWORD` (env/JSON/YAML/TOML/INI/Go `:=` password assignments, CLI `--password` / `--passphrase` / MySQL `-p` flags, and URL `?password=` query parameters), `API_KEY`.
 - **`financial` (4; checksum or prefix+cue validated; vault optional):** `CREDIT_CARD` (Luhn-10), `IBAN` (ISO 13616 mod-97), `ROUTING_NUMBER` (ABA mod-10 + cue), `TIN_EIN` (IRS campus prefix + cue).
 - **`clinical` (2; checksum or cue validated; vault optional):** `NPI` (CMS 80840 Luhn-10 + cue), `MRN` (cue-matched medical record number).
 - **`pii` (11; structured formats; vault optional):** `SSN`, `EMAIL`, `PHONE`, `IP_ADDRESS`, `MAC_ADDRESS`, `DATE_OF_BIRTH`, `PASSPORT`, `DRIVERS_LICENSE`, `STREET_ADDRESS`, `SOCIAL_HANDLE`, `CRYPTO_ADDRESS`.
@@ -206,7 +206,7 @@ Across standard response payloads, splitting a UTF-8 or UTF-16 stream at arbitra
 
 ## 8. Session vault and memory writes
 
-- **Secrets are never vaulted:** All 18 `secrets` categories always redact one-way (`[<CATEGORY>_REDACTED]` in default `placeholder` style) and **MUST NOT** be stored in a reversible session vault or exempted through `vault_allow_tools`.
+- **Secrets are never vaulted:** All 19 `secrets` categories always redact one-way (`[<CATEGORY>_REDACTED]` in default `placeholder` style) and **MUST NOT** be stored in a reversible session vault or exempted through `vault_allow_tools`.
 - **Per-session handles:** Runtimes that implement reversible session vaulting (`vault_enabled: true`) assign random per-session hex nonces (such as `[EMAIL_a7f2_1]`) to non-secret PII, financial, and clinical matches and restore original values only for tool names and argument keys listed in `vault_allow_tools`.
 - **Escaping spoofed handles:** Vault-enabled runtimes **MUST** escape literal handle lookalikes in untrusted user input or tool outputs before scanning so indirect prompt injection cannot spoof active session handles.
 - **Saving to long-term memory:** Before saving turns to durable memory, secrets **MUST** be scrubbed one-way and any per-session vault handles **MUST** normalize to unindexed placeholders (`[EMAIL]`, `[PHONE]`).
@@ -221,22 +221,23 @@ New `GUARDS.md` 1.0 ports (such as Go, Rust, Java, C#, or Python) **MUST** follo
 2. **Use explicit ASCII character classes in ported patterns:** Ported detector regular expressions **MUST** use explicit ASCII ranges such as `[0-9]` and `[A-Za-z0-9_]` instead of Unicode-sensitive `\d`, `\w`, or `\b`, whose character tables and word-boundary rules differ across ECMAScript, Python, Go RE2, Rust, and JDK 19+ engines.
 3. **Check token edges in host code where lookarounds are absent:** In linear-time regular-expression engines without lookaround assertions (such as Go `regexp` and Rust `regex` or `regex-lite`), implementations **MUST** keep linear-time execution and enforce the same token-boundary checks in host code by inspecting the code point before the match start and after the match end.
 4. **Ship a strict built-in YAML subset parser:** Runtime packages **MUST** parse frontmatter with a dedicated strict subset parser and **MUST NOT** delegate policy parsing to a permissive general-purpose third-party YAML library (which may accept anchors, tags, implicit booleans such as `off` or `no`, arbitrary nesting, or duplicate keys). The parser **MUST** fail closed on every invalid fixture in the conformance suite.
-5. **Pass all 42 conformance checks:** Every implementation **MUST** pass all `42` test vectors in `conformance/guards-md-v1/fixtures.json` (`5` `parseValid`, `14` `parseInvalid`, `3` `mergeMonotonic`, `8` `denyPathCases`, `10` `streamingVectors`, and `2` `convertGuardrailsCases`). Standalone packages published outside the repository tree **SHOULD** bundle a byte-identical copy of `fixtures.json`, and the package's `verify-conformance` command or test target **MUST** print a line starting with `CONFORMANCE PASS: 42 checks` and exit `0` (or list failures and exit `1`).
+5. **Pass all 46 conformance checks:** Every implementation **MUST** pass all `46` test vectors in `conformance/guards-md-v1/fixtures.json` (`6` `parseValid`, `14` `parseInvalid`, `3` `mergeMonotonic`, `8` `denyPathCases`, `13` `streamingVectors`, and `2` `convertGuardrailsCases`). Standalone packages published outside the repository tree **SHOULD** bundle a byte-identical copy of `fixtures.json`, and the package's `verify-conformance` command or test target **MUST** print a line starting with `CONFORMANCE PASS: 46 checks` and exit `0` (or list failures and exit `1`).
 
 ---
 
-## 10. Set up once, then enforce on every turn
+## 10. Setup, custom rules, and runtime enforcement
 
 `GUARDS.md` separates one-time human-reviewed setup from runtime enforcement:
 
-- **Setup time (human-reviewed):** A maintainer (or a coding agent instructed during setup, subject to human lockfile and diff review) creates `GUARDS.md` (`npm create guards` or `npx guards-md init`), wires native coding-agent permissions, fail-closed `PreToolUse` hooks, and a fenced `guards-md:start` block in `AGENTS.md` (`npx guards-md init --hooks` for default and detected agents, or `--all-agents` across all 12 supported harnesses), converts any legacy `GUARDRAILS.md` path list (`npx guards-md convert-guardrails GUARDRAILS.md`), and selects pinned runtime packages (`--save-exact --ignore-scripts`) from the Framers Lab Approved Guardrails Catalog (`https://www.guards.md/catalog.json` / `npx guards-md catalog`). Autonomous agents reading repository Markdown at runtime **MUST NOT** execute unreviewed package installs.
+- **Setup time (human-reviewed):** A maintainer creates `GUARDS.md` (`npm create guards`, `npx guards-md init`, `uvx guards-md init`, or `go run guards.md/cmd/guards-md@latest init`). When an `AGENTS.md` file already exists in the target directory, `init` inserts or updates a fenced `<!-- guards-md:start -->` reference block near the top (immediately after the `#` title and introductory paragraph; pass `--no-link-agents-md` to skip editing `AGENTS.md`). Adding `--hooks` wires native coding-agent permissions and fail-closed `PreToolUse` hooks across detected agents (or `--all-agents` across all 12 supported harnesses). Maintainers select pinned runtime packages (`--save-exact --ignore-scripts`) from the open-source catalog (`https://www.guards.md/catalog.json` or a private `--catalog <file-or-https-url>` / `GUARDS_CATALOG_URL`). Autonomous agents reading repository Markdown at runtime **MUST NOT** execute unreviewed package installs.
+- **Bring your own guardrails (BYOG):** Repository-local custom token rules live in `.guards/custom-detectors.json` (`https://www.guards.md/schemas/custom-detectors-v1.schema.json`), which declares inert, linear-time `prefix` and `literal` detectors verified against `must_match` and `must_not_match` samples without executable scripts or backtracking regexes. Application code can also register programmatic linear-time `customDetectors` and bounded tighten-only `customGuards` in `createGuardPipeline({ policy, customDetectors, customGuards })`.
 - **Runtime (programmatic and deterministic):** At application startup, host code parses and compiles `GUARDS.md` frontmatter once into a fixed check pipeline (`parseGuardsPolicy` -> `createGuardPipeline` / `guardStream`). On every turn, host code and hooks run all five check points programmatically without relying on prompt instructions.
 
 ---
 
 ## 11. Known limits and v1.1 drafts
 
-- Built-in pattern detectors match 35 structured formats and do not detect free-text person names, company names, clinical diagnoses, or unlabeled custom tokens. Add a local named-entity recognition classifier or `denylist` entries where needed.
+- Built-in pattern detectors match 36 structured formats and do not detect free-text person names, company names, clinical diagnoses, or unlabeled custom tokens. Add `.guards/custom-detectors.json`, `denylist` entries, or a local named-entity recognition classifier (`customGuards`) where needed.
 - File-tool hooks gate file tools and simple shell reads; unrestricted shell execution still requires an OS or container sandbox.
 - Guardrails are technical controls and do not by themselves establish HIPAA, PCI-DSS, GDPR, or SOC 2 compliance.
 - Declarative `guards.lock` rule packs (`self-protect`, `destructive-ops`, `mcp-pin`, `egress-allowlist`, `taint-flow`, `done-proof`, `tenant-bind`, `loop-budget`) are tracked as **v1.1 draft proposals** in `github.com/framerslab/guards.md/issues`; teams enforce them in middleware hooks today.

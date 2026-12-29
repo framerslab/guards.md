@@ -232,7 +232,7 @@ func drainModeForCategory(cat string) string {
 		return "custom_ident"
 	case "DATABASE_URI":
 		return "uri"
-	case "ENV_SECRET_ASSIGNMENT":
+	case "ENV_SECRET_ASSIGNMENT", "PASSWORD":
 		return "env_val"
 	default:
 		return "token"

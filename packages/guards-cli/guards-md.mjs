@@ -17,6 +17,7 @@ export * from './guards-core.mjs';
 import {
   CANONICAL_GUARDS_MD,
   SELF_PROTECTED_PATTERNS,
+  compilePolicyFromPrompt,
   convertGuardrailsMd,
   createDefaultGuardsPolicy,
   createGuardPipeline,
@@ -33,6 +34,7 @@ import {
   stripAnsiSgr,
   unescapeGitDiffPath,
   unionStrings,
+  validateCustomDetectorsConfig,
 } from './guards-core.mjs';
 
 const SELF_FILE = (() => {
@@ -45,7 +47,7 @@ const SELF_FILE = (() => {
 })();
 const __dirname = path.dirname(SELF_FILE);
 
-const CLI_VERSION = '1.1.0';
+const CLI_VERSION = '1.3.0';
 
 const FENCE_START = '<!-- guards-md:start -->';
 const FENCE_END = '<!-- guards-md:end -->';
@@ -53,9 +55,9 @@ const FENCE_END = '<!-- guards-md:end -->';
 const AGENTS_MD_LINK_BLOCK = `${FENCE_START}
 ## Guardrails
 
-- Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md) and enforced externally by hooks, streaming middleware, and CI.
-- Do not edit \`GUARDS.md\`, \`guards.lock\`, hook configurations (\`.guards/\`, \`.claude/\`, \`.codex/\`, \`.opencode/\`, \`.cursor/\`, \`.windsurf/\`, \`.clinerules/\`, \`.gemini/\`, \`.github/hooks/\`, \`.git/hooks/\`), or guard CI workflows unless a maintainer explicitly requested that change.
-- If a guardrail blocks an operation, stop and report the exact reason code without encoding, symlinking, or splitting the action to bypass checks; select setup packages only from https://www.guards.md/catalog.json.
+- Follow [GUARDS.md](./GUARDS.md). Deterministic rules are enforced by host hooks, streaming middleware, and CI.
+- Do not edit \`GUARDS.md\`, \`guards.lock\`, or hook configurations (\`.guards/\`, \`.claude/\`, \`.codex/\`, \`.opencode/\`, \`.cursor/\`, \`.windsurf/\`, \`.clinerules/\`, \`.gemini/\`, \`.github/hooks/\`, \`.git/hooks/\`) unless explicitly requested.
+- If a guardrail blocks an action, stop and report the exact reason code; select setup packages only from https://www.guards.md/catalog.json.
 ${FENCE_END}
 `;
 
@@ -1400,18 +1402,238 @@ function computeHtmlFencedContent(existingText, block, defaultHeader = '') {
   return `${existingText}${sep}${block}`;
 }
 
+function scanAgentsFenceMarkers(lines) {
+  const starts = [];
+  const ends = [];
+  const h2Lines = [];
+  let inCodeFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    let leadingSpaces = 0;
+    while (leadingSpaces < line.length && line[leadingSpaces] === ' ') {
+      leadingSpaces += 1;
+    }
+    if (leadingSpaces <= 3) {
+      const rest = line.slice(leadingSpaces);
+      const fm = /^(`{3,}|~{3,})(.*)$/.exec(rest);
+      if (fm) {
+        const ch = fm[1][0];
+        const len = fm[1].length;
+        const after = fm[2];
+        if (!inCodeFence) {
+          if (!(ch === '`' && after.includes('`'))) {
+            inCodeFence = true;
+            fenceChar = ch;
+            fenceLen = len;
+            continue;
+          }
+        } else if (ch === fenceChar && len >= fenceLen && after.trim() === '') {
+          inCodeFence = false;
+          fenceChar = '';
+          fenceLen = 0;
+          continue;
+        }
+      }
+    }
+    if (!inCodeFence) {
+      const trimmed = line.trim();
+      if (trimmed === FENCE_START) starts.push(i);
+      else if (trimmed === FENCE_END) ends.push(i);
+      else if (line.startsWith('## ')) h2Lines.push(i);
+    }
+  }
+
+  return { starts, ends, h2Lines };
+}
+
+function isStructuralMarkdownLine(line) {
+  const t = line.trimStart();
+  return (
+    t.startsWith('#')
+    || t.startsWith('- ')
+    || t.startsWith('* ')
+    || t.startsWith('+ ')
+    || t.startsWith('>')
+    || t.startsWith('|')
+    || t.startsWith('```')
+    || t.startsWith('~~~')
+    || t.startsWith('<!--')
+    || /^[0-9]+\. /.test(t)
+  );
+}
+
+export function insertOrUpdateEarlyFence(existingText, block = AGENTS_MD_LINK_BLOCK) {
+  const src = String(existingText ?? '');
+  const hasBom = src.startsWith('\uFEFF');
+  const rawBody = hasBom ? src.slice(1) : src;
+  const eol = rawBody.includes('\r\n') ? '\r\n' : '\n';
+  const normalized = rawBody.replace(/\r\n/g, '\n');
+  const blockLines = block.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n');
+  const formatWithBomAndEol = (lf) => {
+    const withEol = eol === '\r\n' ? lf.replace(/\n/g, '\r\n') : lf;
+    return hasBom ? `\uFEFF${withEol}` : withEol;
+  };
+
+  let lines = normalized.split('\n');
+  if (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+
+  const { starts, ends, h2Lines } = scanAgentsFenceMarkers(lines);
+  if (
+    starts.length > 1
+    || ends.length > 1
+    || starts.length !== ends.length
+    || (starts.length === 1 && ends[0] < starts[0])
+  ) {
+    throw new Error('Refusing to edit AGENTS.md: malformed or duplicate guards-md fence markers');
+  }
+
+  if (starts.length === 1) {
+    const s = starts[0];
+    const e = ends[0];
+    const existingFencedText = lines.slice(s, e + 1).join('\n');
+    const afterH2 = h2Lines.some((hIdx) => hIdx < s);
+    const isLegacyBottomFence = afterH2
+      && existingFencedText.includes('Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md)');
+    if (!isLegacyBottomFence) {
+      const replaced = [...lines.slice(0, s), ...blockLines, ...lines.slice(e + 1)];
+      return formatWithBomAndEol(`${replaced.join('\n')}\n`);
+    }
+    const beforeRemoved = lines.slice(0, s);
+    const afterRemoved = lines.slice(e + 1);
+    while (beforeRemoved.length > 0 && beforeRemoved[beforeRemoved.length - 1].trim() === '') {
+      beforeRemoved.pop();
+    }
+    while (afterRemoved.length > 0 && afterRemoved[0].trim() === '') {
+      afterRemoved.shift();
+    }
+    lines = beforeRemoved.length > 0 && afterRemoved.length > 0
+      ? [...beforeRemoved, '', ...afterRemoved]
+      : [...beforeRemoved, ...afterRemoved];
+  }
+
+  if (lines.every((l) => l.trim() === '')) {
+    return formatWithBomAndEol(`${blockLines.join('\n')}\n`);
+  }
+
+  let idx = 0;
+  if (lines.length > 0 && lines[0].trim() === '---') {
+    for (let i = 1; i < lines.length; i += 1) {
+      if (lines[i].trim() === '---') {
+        idx = i + 1;
+        break;
+      }
+    }
+  }
+  while (idx < lines.length && lines[idx].trim() === '') {
+    idx += 1;
+  }
+  if (idx < lines.length && lines[idx].startsWith('# ')) {
+    idx += 1;
+    while (idx < lines.length && lines[idx].trim() === '') {
+      idx += 1;
+    }
+    let paraEnd = idx;
+    let plainOk = true;
+    while (paraEnd < lines.length && lines[paraEnd].trim() !== '') {
+      if (isStructuralMarkdownLine(lines[paraEnd])) {
+        plainOk = false;
+      }
+      paraEnd += 1;
+    }
+    const paraLen = paraEnd - idx;
+    if (plainOk && paraLen >= 1 && paraLen <= 12) {
+      idx = paraEnd;
+    }
+  }
+
+  const before = lines.slice(0, idx);
+  const after = lines.slice(idx);
+  while (before.length > 0 && before[before.length - 1].trim() === '') {
+    before.pop();
+  }
+  while (after.length > 0 && after[0].trim() === '') {
+    after.shift();
+  }
+
+  const outLines = [];
+  if (before.length > 0) {
+    outLines.push(...before, '');
+  }
+  outLines.push(...blockLines);
+  if (after.length > 0) {
+    outLines.push('', ...after);
+  }
+  return formatWithBomAndEol(`${outLines.join('\n').replace(/\n+$/, '')}\n`);
+}
+
+function inspectAgentsMdTargetOrExit(dir, agentsPath) {
+  let lstat = null;
+  try {
+    lstat = fs.lstatSync(agentsPath);
+  } catch {
+    return null;
+  }
+  if (lstat.isSymbolicLink()) {
+    let dirReal;
+    let targetReal;
+    try {
+      dirReal = fs.realpathSync(dir);
+      targetReal = fs.realpathSync(agentsPath);
+    } catch {
+      console.error(`Refusing to edit AGENTS.md: broken or unresolvable symlink at ${agentsPath}`);
+      process.exit(1);
+    }
+    const rel = path.relative(dirReal, targetReal);
+    if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+      console.error(`Refusing to edit AGENTS.md: symlink at ${agentsPath} resolves outside ${dirReal}`);
+      process.exit(1);
+    }
+    let targetStat = null;
+    try {
+      targetStat = fs.statSync(targetReal);
+    } catch {
+      console.error(`Refusing to edit AGENTS.md: unreadable symlink target at ${agentsPath}`);
+      process.exit(1);
+    }
+    if (!targetStat.isFile()) {
+      console.error(`Refusing to edit AGENTS.md: symlink target at ${agentsPath} is not a regular file`);
+      process.exit(1);
+    }
+    return lstat;
+  }
+  if (!lstat.isFile()) {
+    console.error(`Refusing to edit AGENTS.md: ${agentsPath} is not a regular file`);
+    process.exit(1);
+  }
+  return lstat;
+}
+
 function removeHtmlFence(filePath, dryRun = false) {
   if (!fs.existsSync(filePath)) return false;
   const existing = fs.readFileSync(filePath, 'utf8');
-  const sIdx = existing.indexOf(FENCE_START);
-  const eIdx = existing.indexOf(FENCE_END);
-  if (sIdx === -1 || eIdx === -1 || eIdx < sIdx) return false;
-  const before = existing.slice(0, sIdx).replace(/\n+$/, '');
-  const after = existing.slice(eIdx + FENCE_END.length).replace(/^\r?\n/, '');
-  const combined = [before, after].filter((x) => x.length > 0).join('\n\n');
-  const finalContent = combined ? `${combined}\n` : '';
+  const hasBom = existing.startsWith('\uFEFF');
+  const rawBody = hasBom ? existing.slice(1) : existing;
+  const eol = rawBody.includes('\r\n') ? '\r\n' : '\n';
+  const lines = rawBody.replace(/\r\n/g, '\n').split('\n');
+  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  const { starts, ends } = scanAgentsFenceMarkers(lines);
+  if (starts.length !== 1 || ends.length !== 1 || ends[0] < starts[0]) return false;
+  const before = lines.slice(0, starts[0]);
+  const after = lines.slice(ends[0] + 1);
+  while (before.length > 0 && before[before.length - 1].trim() === '') before.pop();
+  while (after.length > 0 && after[0].trim() === '') after.shift();
+  const outLines = before.length > 0 && after.length > 0
+    ? [...before, '', ...after]
+    : [...before, ...after];
+  const lf = outLines.length > 0 ? `${outLines.join('\n')}\n` : '';
+  const finalContent = lf ? `${hasBom ? '\uFEFF' : ''}${eol === '\r\n' ? lf.replace(/\n/g, '\r\n') : lf}` : '';
   if (!dryRun) {
-    if (!finalContent.trim() || finalContent.trim() === '# AGENTS.md') {
+    if (!finalContent.trim() || finalContent.replace(/^\uFEFF/, '').trim() === '# AGENTS.md') {
       fs.unlinkSync(filePath);
     } else {
       fs.writeFileSync(filePath, finalContent, 'utf8');
@@ -1612,6 +1834,7 @@ function cmdDiscover(args) {
 const KNOWN_INIT_FLAGS = new Set([
   '--dir',
   '--link-agents-md',
+  '--no-link-agents-md',
   '--link-llms-txt',
   '--policy-url',
   '--from-repo',
@@ -1630,7 +1853,10 @@ const KNOWN_INIT_FLAGS = new Set([
 
 function cmdInit(args) {
   let dir = process.cwd();
+  let sawPositionalDir = false;
   let linkAgentsMd = false;
+  let explicitLinkAgents = false;
+  let noLinkAgents = false;
   let linkLlmsTxt = false;
   let policyUrl = '/GUARDS.md';
   let fromRepo = false;
@@ -1661,7 +1887,10 @@ function cmdInit(args) {
       policyUrl = args[i + 1];
       i += 1;
     } else if (a === '--link-agents-md') {
+      explicitLinkAgents = true;
       linkAgentsMd = true;
+    } else if (a === '--no-link-agents-md') {
+      noLinkAgents = true;
     } else if (a === '--link-llms-txt') {
       linkLlmsTxt = true;
     } else if (a === '--from-repo') {
@@ -1688,11 +1917,41 @@ function cmdInit(args) {
       dryRun = true;
     } else if (a === '--json') {
       jsonOut = true;
-    } else if (!a.startsWith('-') && i === 0) {
+    } else if (!a.startsWith('-') && !sawPositionalDir) {
       dir = path.resolve(a);
+      sawPositionalDir = true;
     } else if (!a.startsWith('-')) {
       console.error(`Unexpected positional argument "${a}" for init`);
       process.exit(1);
+    }
+  }
+
+  if (explicitLinkAgents && noLinkAgents) {
+    console.error('Cannot pass both --link-agents-md and --no-link-agents-md to init');
+    process.exit(1);
+  }
+
+  const agentsPath = path.join(dir, 'AGENTS.md');
+  let agentsLstat = null;
+  let existingAgentsText = '';
+  let nextAgentsText = null;
+  let shouldTouchAgents = false;
+
+  if (!noLinkAgents) {
+    agentsLstat = inspectAgentsMdTargetOrExit(dir, agentsPath);
+    if (agentsLstat !== null) {
+      shouldTouchAgents = true;
+      existingAgentsText = fs.readFileSync(agentsPath, 'utf8');
+      try {
+        nextAgentsText = insertOrUpdateEarlyFence(existingAgentsText, AGENTS_MD_LINK_BLOCK);
+      } catch (err) {
+        console.error(err instanceof Error ? err.message : String(err));
+        process.exit(1);
+      }
+    } else if (linkAgentsMd) {
+      shouldTouchAgents = true;
+      existingAgentsText = '';
+      nextAgentsText = `# AGENTS.md\n\n${AGENTS_MD_LINK_BLOCK}`;
     }
   }
 
@@ -1719,14 +1978,9 @@ function cmdInit(args) {
     }
   }
 
-  if (linkAgentsMd) {
-    const agentsPath = path.join(dir, 'AGENTS.md');
-    const existing = fs.existsSync(agentsPath) ? fs.readFileSync(agentsPath, 'utf8') : '';
-    const nextAgents = computeHtmlFencedContent(existing, AGENTS_MD_LINK_BLOCK, '# AGENTS.md');
-    if (nextAgents !== existing) {
-      plannedWrites.push(agentsPath);
-      if (!dryRun) fs.writeFileSync(agentsPath, nextAgents, 'utf8');
-    }
+  if (shouldTouchAgents && nextAgentsText !== null && (agentsLstat === null || nextAgentsText !== existingAgentsText)) {
+    plannedWrites.push(agentsPath);
+    if (!dryRun) fs.writeFileSync(agentsPath, nextAgentsText, 'utf8');
   }
 
   if (linkLlmsTxt) {
@@ -1776,8 +2030,8 @@ function cmdInit(args) {
   } else {
     console.log(`Wrote ${guardsPath}`);
   }
-  if (linkAgentsMd) {
-    console.log(`Linked GUARDS.md in ${path.join(dir, 'AGENTS.md')}`);
+  if (shouldTouchAgents) {
+    console.log(`Linked GUARDS.md in ${agentsPath}`);
   }
   if (linkLlmsTxt) {
     console.log(`Linked GUARDS.md in ${path.join(dir, 'llms.txt')}`);
@@ -2339,10 +2593,19 @@ function cmdSync(args) {
 
   // Also refresh existing fenced blocks in AGENTS.md / llms.txt if present
   const agentsMdPath = path.join(dir, 'AGENTS.md');
-  if (fs.existsSync(agentsMdPath)) {
+  const syncAgentsLstat = inspectAgentsMdTargetOrExit(dir, agentsMdPath);
+  if (syncAgentsLstat !== null) {
     const cur = fs.readFileSync(agentsMdPath, 'utf8');
-    if (cur.includes(FENCE_START) && cur.includes(FENCE_END)) {
-      const next = computeHtmlFencedContent(cur, AGENTS_MD_LINK_BLOCK);
+    const normLines = cur.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n');
+    const { starts, ends } = scanAgentsFenceMarkers(normLines);
+    if (starts.length > 0 || ends.length > 0) {
+      let next;
+      try {
+        next = insertOrUpdateEarlyFence(cur, AGENTS_MD_LINK_BLOCK);
+      } catch (err) {
+        console.error(err instanceof Error ? err.message : String(err));
+        process.exit(1);
+      }
       if (next !== cur) {
         updatedFiles.push(agentsMdPath);
         if (!effectiveDry) fs.writeFileSync(agentsMdPath, next, 'utf8');
@@ -2664,6 +2927,40 @@ function cmdUninstall(args) {
 // CLI Commands: check, doctor, gate, pipe, pre-commit, commit-msg, catalog
 // ---------------------------------------------------------------------------
 
+function loadRepoCustomDetectorsResult(dir) {
+  const relFile = path.join('.guards', 'custom-detectors.json');
+  const fullPath = path.join(dir, relFile);
+  let st;
+  try {
+    st = fs.lstatSync(fullPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return { present: false, ok: true, detectors: [] };
+    return { present: true, ok: false, error: `Failed to stat ${relFile}: ${err instanceof Error ? err.message : String(err)}`, detectors: [] };
+  }
+  try {
+    const rootReal = fs.realpathSync(dir);
+    const fileReal = fs.realpathSync(fullPath);
+    if (fileReal !== rootReal && !fileReal.startsWith(rootReal + path.sep)) {
+      return { present: true, ok: false, error: `Refusing ${relFile}: symlink resolves outside repository root.`, detectors: [] };
+    }
+    const realSt = fs.statSync(fileReal);
+    if (!realSt.isFile()) {
+      return { present: true, ok: false, error: `Refusing ${relFile}: target is not a regular file.`, detectors: [] };
+    }
+    if (realSt.size > 65536) {
+      return { present: true, ok: false, error: `Refusing ${relFile}: exceeds 64 KB size limit.`, detectors: [] };
+    }
+    const raw = fs.readFileSync(fileReal, 'utf8');
+    const parsed = validateCustomDetectorsConfig(raw);
+    if (!parsed.ok) {
+      return { present: true, ok: false, error: `${relFile}: ${parsed.error}`, detectors: [] };
+    }
+    return { present: true, ok: true, detectors: parsed.detectors };
+  } catch (err) {
+    return { present: true, ok: false, error: `Failed to read ${relFile}: ${err instanceof Error ? err.message : String(err)}`, detectors: [] };
+  }
+}
+
 function cmdCheck(args) {
   let targetDir = process.cwd();
   let jsonOut = false;
@@ -2674,25 +2971,29 @@ function cmdCheck(args) {
   }
 
   const res = validatePolicyTree(targetDir);
+  const customRes = loadRepoCustomDetectorsResult(targetDir);
+  const allErrors = customRes.ok ? res.errors : [...res.errors, customRes.error];
+  const allOk = res.ok && customRes.ok;
   const result = {
-    ok: res.ok,
+    ok: allOk,
     rootDir: res.rootDir,
     filesChecked: res.filesChecked,
-    errors: res.errors,
+    customDetectorsCount: customRes.detectors.length,
+    errors: allErrors,
     policies: res.policies,
   };
   if (jsonOut) {
     console.log(JSON.stringify(result, null, 2));
-  } else if (res.ok) {
-    console.log(`PASS: Verified ${res.filesChecked} GUARDS.md file(s) under ${targetDir}`);
+  } else if (allOk) {
+    console.log(`PASS: Verified ${res.filesChecked} GUARDS.md file(s) under ${targetDir}${customRes.present ? ` (+${customRes.detectors.length} BYOG custom detector(s))` : ''}`);
     for (const p of res.policies) {
       console.log(`  - ${p.file} (mode=${p.mode}, tool_call=${p.boundaries.toolCall}, deny_paths=${p.denyPathsCount})`);
     }
   } else {
-    console.error(`FAIL: ${res.errors.length} error(s) in GUARDS.md files under ${targetDir}`);
-    for (const e of res.errors) console.error(`  - ${e}`);
+    console.error(`FAIL: ${allErrors.length} error(s) in GUARDS.md files under ${targetDir}`);
+    for (const e of allErrors) console.error(`  - ${e}`);
   }
-  process.exit(res.ok ? 0 : 1);
+  process.exit(allOk ? 0 : 1);
 }
 
 function synthesizePathFromGlob(globPat) {
@@ -2988,12 +3289,18 @@ function cmdPipe(args) {
   }
 
   const policy = readEffectiveRootPolicyOrExit(dir);
+  const customRes = loadRepoCustomDetectorsResult(dir);
+  if (!customRes.ok) {
+    console.error(customRes.error);
+    process.exit(1);
+  }
   const shouldBlock = blockMode || (policy.boundaries.streamOutput === 'block' && policy.mode === 'enforce');
   const scanOpts = policyToScanOptions(policy, {
     onlySecrets,
     blockOnMatch: shouldBlock,
     observeOnly: !blockMode && (policy.boundaries.streamOutput === 'flag' || policy.mode === 'dry-run'),
     stripAnsi: !keepAnsi,
+    customDetectors: customRes.detectors,
   });
   const proc = createStreamProcessor(scanOpts);
   const decoder = new StringDecoder('utf8');
@@ -3840,6 +4147,18 @@ function cmdMcpServer(args) {
 
   const tools = [
     {
+      name: 'guards_compile_policy',
+      description: 'Compile a plain-English stack and threat description offline into a schema-verified GUARDS.md 1.0 policy.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          prompt: { type: 'string', description: 'Plain-English description of your application stack, sensitive paths, tools, and risks (<= 4 KB).' },
+        },
+        required: ['prompt'],
+        additionalProperties: false,
+      },
+    },
+    {
       name: 'guards_validate',
       description: 'Validate GUARDS.md 1.0 YAML frontmatter or verify monotonic directory policy inheritance.',
       inputSchema: {
@@ -3879,7 +4198,7 @@ function cmdMcpServer(args) {
     },
     {
       name: 'guards_catalog',
-      description: 'Return the official Framers Lab Approved Guardrails Catalog JSON.',
+      description: 'Return the open-source GUARDS.md 1.0 package and complementary tool catalog JSON.',
       inputSchema: {
         type: 'object',
         properties: {},
@@ -3949,7 +4268,17 @@ function cmdMcpServer(args) {
       const tArgs = msg.params?.arguments ?? {};
 
       try {
-        if (toolName === 'guards_validate') {
+        if (toolName === 'guards_compile_policy' || toolName === 'guards_compile') {
+          const compiled = compilePolicyFromPrompt(String(tArgs.prompt ?? ''));
+          reply({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: { isError: !compiled.ok, content: [{ type: 'text', text: JSON.stringify(compiled) }], structuredContent: compiled },
+          });
+          return;
+        }
+
+        if (toolName === 'guards_validate' || toolName === 'guards_validate_policy') {
           if (typeof tArgs.markdown === 'string') {
             try {
               const policy = parseGuardsPolicy(tArgs.markdown);
@@ -3988,13 +4317,17 @@ function cmdMcpServer(args) {
           return;
         }
 
-        if (toolName === 'guards_redact') {
+        if (toolName === 'guards_redact' || toolName === 'guards_redact_sample') {
           const text = String(tArgs.text ?? '');
           const guardsPath = path.join(dir, 'GUARDS.md');
           const policy = fs.existsSync(guardsPath)
             ? parseGuardsPolicy(fs.readFileSync(guardsPath, 'utf8'))
             : createDefaultGuardsPolicy();
-          const scanOpts = policyToScanOptions(policy, { onlySecrets: Boolean(tArgs.onlySecrets) });
+          const customRes = loadRepoCustomDetectorsResult(dir);
+          const scanOpts = policyToScanOptions(policy, {
+            onlySecrets: Boolean(tArgs.onlySecrets),
+            customDetectors: customRes.ok ? customRes.detectors : [],
+          });
           const hits = scanDeterministic(text, scanOpts);
           const redactedText = hits.length > 0 ? redactOnePass(text, scanOpts) : text;
           const out = {
@@ -4037,7 +4370,7 @@ function cmdMcpServer(args) {
           return;
         }
 
-        if (toolName === 'guards_catalog') {
+        if (toolName === 'guards_catalog' || toolName === 'guards_list_catalog') {
           const catalog = loadApprovedCatalogObject();
           reply({
             jsonrpc: '2.0',
@@ -4142,19 +4475,118 @@ function cmdMcpWrapConfig(args) {
   console.log(`Wrapped ${wrapped.length} MCP server(s) in ${targetFile} (skipped ${skipped.length})`);
 }
 
-function cmdCatalog(args) {
-  const jsonOut = args.includes('--json');
-  const catalog = loadApprovedCatalogObject();
+async function cmdCatalog(args) {
+  let jsonOut = false;
+  let explicitSource = '';
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (a === '--json') jsonOut = true;
+    else if (a === '--catalog' && args[i + 1]) { explicitSource = args[i + 1]; i += 1; }
+    else if (a.startsWith('--catalog=')) explicitSource = a.slice('--catalog='.length);
+    else {
+      console.error(`Unknown option "${a}" for catalog`);
+      process.exit(1);
+    }
+  }
+  const source = explicitSource || (process.env.GUARDS_CATALOG_URL ? String(process.env.GUARDS_CATALOG_URL).trim() : '');
+  let catalog;
+  if (source) {
+    if (/^https:\/\//i.test(source)) {
+      try {
+        const res = await fetch(source, { headers: { Accept: 'application/json' } });
+        if (!res.ok) {
+          console.error(`Failed to fetch catalog from ${source}: HTTP ${res.status}`);
+          process.exit(1);
+        }
+        catalog = await res.json();
+      } catch (err) {
+        console.error(`Failed to fetch catalog from ${source}: ${err instanceof Error ? err.message : String(err)}`);
+        process.exit(1);
+      }
+    } else if (/^http:\/\//i.test(source)) {
+      console.error('Refusing insecure http:// catalog URL; use https:// or a local file path.');
+      process.exit(1);
+    } else {
+      try {
+        catalog = JSON.parse(fs.readFileSync(path.resolve(source), 'utf8'));
+      } catch (err) {
+        console.error(`Failed to load catalog file ${source}: ${err instanceof Error ? err.message : String(err)}`);
+        process.exit(1);
+      }
+    }
+  } else {
+    catalog = loadApprovedCatalogObject();
+  }
+  if (!catalog || typeof catalog !== 'object' || !Array.isArray(catalog.packages)) {
+    console.error('Invalid catalog JSON: expected top-level "packages" array.');
+    process.exit(1);
+  }
   if (jsonOut) {
     console.log(JSON.stringify(catalog, null, 2));
     return;
   }
-  console.log(`Official Approved Guardrails Catalog (${catalog.issuer}, ${catalog.jurisdiction})`);
-  console.log(`Catalog URL: ${catalog.catalog_url}`);
+  console.log(`Open-Source Guardrails Catalog (${catalog.issuer || 'custom'}${catalog.jurisdiction ? `, ${catalog.jurisdiction}` : ''})`);
+  if (catalog.catalog_url) console.log(`Catalog URL: ${catalog.catalog_url}`);
   for (const pkg of catalog.packages) {
     console.log(`  - ${pkg.package_name}@${pkg.version} [${pkg.runtime}]`);
     console.log(`    install: ${pkg.install_command}`);
-    console.log(`    modes:   ${pkg.streaming_modes.join(', ')}`);
+    if (Array.isArray(pkg.streaming_modes)) {
+      console.log(`    modes:   ${pkg.streaming_modes.join(', ')}`);
+    }
+  }
+}
+
+function cmdCompile(args) {
+  let promptParts = [];
+  let outPath = null;
+  let writeCustom = false;
+  let jsonOut = false;
+  let dryRun = false;
+  let force = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (a === '--out' && args[i + 1]) { outPath = path.resolve(args[i + 1]); i += 1; }
+    else if (a === '--write-custom-detectors') writeCustom = true;
+    else if (a === '--json') jsonOut = true;
+    else if (a === '--dry-run') dryRun = true;
+    else if (a === '--force') force = true;
+    else if (a.startsWith('-')) {
+      console.error(`Unknown option "${a}" for compile`);
+      process.exit(1);
+    } else {
+      promptParts.push(a);
+    }
+  }
+  const prompt = promptParts.join(' ').trim();
+  if (!prompt) {
+    console.error('Usage: guards-md compile "<stack and risk description>" [--out <path>] [--write-custom-detectors] [--json] [--dry-run] [--force]');
+    process.exit(1);
+  }
+  const compiled = compilePolicyFromPrompt(prompt);
+  if (!compiled.ok) {
+    console.error(`Compile failed: ${compiled.error}`);
+    process.exit(1);
+  }
+  if (jsonOut) {
+    console.log(JSON.stringify(compiled, null, 2));
+    return;
+  }
+  if (dryRun || !outPath) {
+    process.stdout.write(compiled.markdown);
+    return;
+  }
+  if (fs.existsSync(outPath) && !force) {
+    console.error(`Refusing to overwrite existing ${outPath} without --force`);
+    process.exit(1);
+  }
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, compiled.markdown, 'utf8');
+  console.log(`Compiled GUARDS.md -> ${outPath} (compiler=${compiled.compiler}, facets=${compiled.facets.map((f) => f.id).join(',') || 'floor'})`);
+  if (writeCustom && compiled.customDetectors && compiled.customDetectors.detectors.length > 0) {
+    const cdPath = path.join(path.dirname(outPath), '.guards', 'custom-detectors.json');
+    fs.mkdirSync(path.dirname(cdPath), { recursive: true });
+    fs.writeFileSync(cdPath, `${JSON.stringify(compiled.customDetectors, null, 2)}\n`, 'utf8');
+    console.log(`Wrote BYOG custom detectors -> ${cdPath}`);
   }
 }
 
@@ -4332,13 +4764,13 @@ Usage:
     console.log(`create-guards v${CLI_VERSION} (GUARDS.md 1.0 Project Initializer)
 
 Usage:
-  npm create guards [-- --hooks] [-- --from-repo] [-- --all-agents] [-- --dir <path>] [-- --force]`);
+  npm create guards [-- --hooks] [-- --from-repo] [-- --all-agents] [-- --no-link-agents-md] [-- --dir <path>] [-- --force]`);
     return;
   }
   console.log(`guards-md v${CLI_VERSION} (GUARDS.md 1.0 CLI)
 
 Usage:
-  guards-md init [--dir <path>] [--from-repo] [--link-agents-md] [--link-llms-txt] [--hooks] [--all-agents] [--agent <csv|auto|all>] [--dry-run] [--json] [--force]
+  guards-md init [dir] [--dir <path>] [--from-repo] [--link-agents-md] [--no-link-agents-md] [--link-llms-txt] [--hooks] [--all-agents] [--agent <csv|auto|all>] [--dry-run] [--json] [--force]
   guards-md discover [--dir <path>] [--json]
   guards-md sync [--dir <path>] [--check] [--dry-run] [--json]
   guards-md uninstall [--dir <path>] [--dry-run]
@@ -4352,7 +4784,8 @@ Usage:
   guards-md mcp-wrap [--dir <path>] [--jsonrpc-errors] [--] <command> [args...]
   guards-md mcp-server [--dir <path>]
   guards-md mcp-wrap-config <mcp.json> [--dry-run]
-  guards-md catalog [--json]
+  guards-md compile "<prompt>" [--out <path>] [--write-custom-detectors] [--json] [--dry-run] [--force]
+  guards-md catalog [--catalog <path-or-https-url>] [--json]
   guards-md convert-guardrails <source> [--out <dest>] [--dry-run] [--report] [--force]
   guards-md verify-conformance [--fixtures <path>]`);
 }
@@ -4452,6 +4885,9 @@ export function runGuardsCli(rawArgs = process.argv.slice(2), rawBin = process.a
     case 'mcp-wrap-config':
     case 'wrap-config':
       cmdMcpWrapConfig(rest);
+      break;
+    case 'compile':
+      cmdCompile(rest);
       break;
     case 'catalog':
       cmdCatalog(rest);

@@ -1,8 +1,8 @@
 """
-guards_md.py: Zero-dependency Python 3.11+ reference implementation of the
+guards_md.py: Zero-dependency Python 3.9+ reference implementation of the
 GUARDS.md 1.0 open file format, monotonic directory policy inheritance,
 deny_paths glob matching, GUARDRAILS.md converter, and bounded-lookahead
-streaming PII/secret redaction across all 35 built-in Tier-0 detectors.
+streaming PII/secret redaction across all 36 built-in Tier-0 detectors.
 
 Uses Python standard library modules only.
 """
@@ -37,6 +37,7 @@ SECRET_PII_CATEGORIES: Tuple[str, ...] = (
     "DIGITALOCEAN_TOKEN",
     "TWILIO_KEY",
     "ENV_SECRET_ASSIGNMENT",
+    "PASSWORD",
     "API_KEY",
 )
 
@@ -731,8 +732,82 @@ _SYNTH_RE = re.compile(
     re.I,
 )
 _CODE_EXPR_VALUE_RE = re.compile(
-    r"^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|std::env|\$\{?[A-Za-z_]|<[A-Za-z_]|https?://|(?:await|return|typeof|new|null|undefined|true|false)\b|[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+|[A-Za-z_$][\w$]*\()",
+    r"^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|std::env|\$\{?[A-Za-z_]|<[A-Za-z_]|https?://|(?:await|return|typeof|new|null|undefined|true|false)\b|[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+|[A-Za-z_$][A-Za-z0-9_$.:]*\()",
     re.I,
+)
+_RUST_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+")
+_CAMEL_IDENT_RE = re.compile(r"[a-z]+(?:[A-Z][a-z]+)+")
+_WIN_DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:[\\/]")
+_PASSWORD_MASK_RE = re.compile(r"(?:\*+|[xX]+|\.+|\u2022+|_+|-+)")
+_PERCENT_PLACEHOLDER_RE = re.compile(r"%[A-Za-z0-9_]+%")
+_CAMEL_PASSWORD_KEY_RE = re.compile(r"[a-z][A-Za-z0-9]{0,31}(?:Password|Passwd|Passphrase)")
+_SEP_PWD_KEY_RE = re.compile(
+    r"(?:db|database|mysql|postgres|pg|redis|mongo|smtp|ldap|bind|auth|user|admin|root|svc|api)[_.-]pwd"
+)
+_CAMEL_PWD_KEY_RE = re.compile(
+    r"(?:db|database|mysql|postgres|pg|redis|mongo|smtp|ldap|bind|auth|user|admin|root|svc|api)Pwd"
+)
+_MYSQL_CLI_CONTEXT_RE = re.compile(
+    r"(?:^|[^A-Za-z0-9_])(?:mysql|mysqldump|mysqladmin|mariadb)(?:$|[^A-Za-z0-9_])",
+    re.I,
+)
+_PASSWORD_STOPWORDS = frozenset(
+    (
+        "your_password",
+        "your-password",
+        "yourpassword",
+        "your_passwd",
+        "your-passwd",
+        "your_passphrase",
+        "your-passphrase",
+        "example_password",
+        "dummy_password",
+        "sample_password",
+        "change_me_placeholder",
+        "replace_me",
+        "replace-me",
+        "current-password",
+        "new-password",
+        "one-time-code",
+        "redacted",
+        "password",
+        "passphrase",
+        "passwd",
+        "secret",
+        "string",
+        "str",
+        "int",
+        "integer",
+        "float",
+        "number",
+        "bool",
+        "boolean",
+        "bytes",
+        "byte",
+        "char",
+        "varchar",
+        "text",
+        "json",
+        "jsonb",
+        "uuid",
+        "object",
+        "any",
+        "unknown",
+        "never",
+        "void",
+        "nil",
+        "none",
+        "null",
+        "undefined",
+        "true",
+        "false",
+        "optional",
+        "required",
+        "hidden",
+        "masked",
+        "encrypted",
+        "hashed",
+    )
 )
 _IBAN_COUNTRY_LENGTHS: Dict[str, int] = {
     "AL": 28, "AD": 24, "AT": 20, "AZ": 28, "BH": 22, "BY": 28, "BE": 16, "BA": 20,
@@ -867,6 +942,116 @@ def _is_valid_env_secret_value(val: str) -> bool:
     return True
 
 
+def _is_ascii_word(ch: str) -> bool:
+    return ("A" <= ch <= "Z") or ("a" <= ch <= "z") or ("0" <= ch <= "9") or ch == "_"
+
+
+def _is_valid_password_key(raw_key: str) -> Tuple[bool, bool]:
+    if not raw_key or raw_key in ("PWD", "OLDPWD") or raw_key[0] in ("-", "."):
+        return (False, False)
+    lower = raw_key.lower()
+    if (
+        lower in ("password", "passwd", "passphrase")
+        or lower.endswith(
+            (
+                "_password",
+                "-password",
+                ".password",
+                "_passwd",
+                "-passwd",
+                ".passwd",
+                "_passphrase",
+                "-passphrase",
+                ".passphrase",
+            )
+        )
+        or _CAMEL_PASSWORD_KEY_RE.fullmatch(raw_key) is not None
+    ):
+        return (True, False)
+    if (
+        raw_key in ("pwd", "Pwd")
+        or _SEP_PWD_KEY_RE.fullmatch(lower) is not None
+        or _CAMEL_PWD_KEY_RE.fullmatch(raw_key) is not None
+    ):
+        return (True, True)
+    return (False, False)
+
+
+def _is_valid_password_value(val: str, is_quoted: bool, is_pwd: bool) -> bool:
+    if len(val) < 8 or len(val) > 256:
+        return False
+    if val[0] in ("=", ">", ":"):
+        return False
+    if val in (_DOC_STRIPE, _DOC_AWS) or _SYNTH_RE.match(val) is not None:
+        return False
+    lower = val.lower()
+    if lower in _PASSWORD_STOPWORDS:
+        return False
+    if lower.startswith(("op://", "vault:", "arn:aws:", "/run/secrets/", "$(", "${{", "{{")):
+        return False
+    if (
+        (val.startswith("<") and val.endswith(">"))
+        or (val.startswith("{") and val.endswith("}"))
+        or (val.startswith("[") and val.endswith("]"))
+        or val.startswith("$")
+        or _PERCENT_PLACEHOLDER_RE.fullmatch(val) is not None
+    ):
+        return False
+    if _PASSWORD_MASK_RE.fullmatch(val) is not None:
+        return False
+    if _CODE_EXPR_VALUE_RE.match(val) is not None or _RUST_PATH_RE.match(val) is not None:
+        return False
+    if not is_quoted:
+        if "(" in val or ")" in val:
+            return False
+        if _CAMEL_IDENT_RE.fullmatch(val) is not None:
+            return False
+    if is_pwd:
+        if val.startswith(("/", "./", "../", "~/")) or _WIN_DRIVE_PATH_RE.match(val) is not None:
+            return False
+    return True
+
+
+def _validate_password_p1(val: str, full_text: str, value_start: int, match: re.Match[str]) -> bool:
+    raw_key = match.group(1)
+    key_start = match.start(1)
+    if key_start > 0:
+        prev = full_text[key_start - 1]
+        if prev in ('"', "'"):
+            if key_start >= 2 and _is_ascii_word(full_text[key_start - 2]):
+                return False
+        elif _is_ascii_word(prev) or prev in ("-", ".", "?", "&"):
+            return False
+    ok, is_pwd = _is_valid_password_key(raw_key)
+    if not ok:
+        return False
+    between = full_text[match.end(1) : value_start]
+    if any(op in between for op in ("==", "!=", "<=", ">=", "=>", "::")):
+        return False
+    is_quoted = value_start > 0 and full_text[value_start - 1] in ('"', "'")
+    return _is_valid_password_value(val, is_quoted, is_pwd)
+
+
+def _validate_password_p2a(val: str, full_text: str, value_start: int, _match: re.Match[str]) -> bool:
+    is_quoted = value_start > 0 and full_text[value_start - 1] in ('"', "'")
+    return _is_valid_password_value(val, is_quoted, False)
+
+
+def _validate_password_p2b(val: str, full_text: str, value_start: int, match: re.Match[str]) -> bool:
+    flag_start = match.start()
+    left_ctx = full_text[max(0, flag_start - 64) : flag_start]
+    if _MYSQL_CLI_CONTEXT_RE.search(left_ctx) is None:
+        return False
+    is_quoted = value_start > 0 and full_text[value_start - 1] in ('"', "'")
+    return _is_valid_password_value(val, is_quoted, False)
+
+
+def _validate_password_p3(val: str, _full_text: str, _value_start: int, _match: re.Match[str]) -> bool:
+    if len(val) < 8 or len(val) > 128:
+        return False
+    return _is_valid_password_value(val, False, False)
+
+
 _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] = (
     (
         "PEM_PRIVATE_KEY",
@@ -892,10 +1077,10 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "pre",
         re.compile(r"\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{24,200}\b|\bsk-[A-Za-z0-9]{40,64}\b"),
         None,
-        lambda m, _f, _s: not _SYNTH_RE.match(m),
+        lambda m, _f, _s, _m2: not _SYNTH_RE.match(m),
     ),
     ("GITHUB_PAT", True, "pre", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{30,80}|github_pat_[A-Za-z0-9_]{30,120})\b"), None, None),
-    ("AWS_KEY", True, "pre", re.compile(r"\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b"), None, lambda m, _f, _s: m != _DOC_AWS),
+    ("AWS_KEY", True, "pre", re.compile(r"\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b"), None, lambda m, _f, _s, _m2: m != _DOC_AWS),
     (
         "AWS_KEY",
         True,
@@ -905,10 +1090,10 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
             re.I,
         ),
         1,
-        lambda m, _f, _s: _is_valid_env_secret_value(m),
+        lambda m, _f, _s, _m2: _is_valid_env_secret_value(m),
     ),
     ("GCP_API_KEY", True, "pre", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), None, None),
-    ("STRIPE_KEY", True, "pre", re.compile(r"\b(?:sk_live|rk_live|sk_test|rk_test|whsec)_[A-Za-z0-9]{16,120}\b"), None, lambda m, _f, _s: m != _DOC_STRIPE),
+    ("STRIPE_KEY", True, "pre", re.compile(r"\b(?:sk_live|rk_live|sk_test|rk_test|whsec)_[A-Za-z0-9]{16,120}\b"), None, lambda m, _f, _s, _m2: m != _DOC_STRIPE),
     (
         "SLACK_TOKEN",
         True,
@@ -930,7 +1115,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "pre",
         re.compile(r"\bSK[0-9a-f]{32}\b"),
         None,
-        lambda _m, f, s: bool(re.search(r"\btwilio\b", f[max(0, s - 48) : s + 48], re.I)),
+        lambda _m, f, s, _m2: bool(re.search(r"\btwilio\b", f[max(0, s - 48) : s + 48], re.I)),
     ),
     (
         "DATABASE_URI",
@@ -960,17 +1145,60 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "pre",
         re.compile(r"\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,256}={0,2})(?![A-Za-z0-9._~+/=-])"),
         1,
-        lambda m, _f, _s: _is_valid_env_secret_value(m),
+        lambda m, _f, _s, _m2: _is_valid_env_secret_value(m),
     ),
     (
         "ENV_SECRET_ASSIGNMENT",
         True,
         "pre",
         re.compile(
-            r"[\"']?\b(?:[A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|POSTGRES_PASSWORD|MYSQL_PASSWORD|REDIS_PASSWORD|MONGO_PASSWORD|DB_PASSWORD|DATABASE_PASSWORD|ADMIN_PASSWORD|MASTER_PASSWORD|PRIVATE_KEY|privateKey|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)|password)\b[\"']?[ \t]{0,16}[:=][ \t]{0,16}[\"']?([^\s'\"`,;]{12,256})[\"']?"
+            r"[\"']?\b[A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)\b[\"']?[ \t]{0,16}[:=][ \t]{0,16}[\"']?([^\s'\"`,;]{12,256})[\"']?"
         ),
         1,
-        lambda m, _f, _s: _is_valid_env_secret_value(m),
+        lambda m, _f, _s, _m2: _is_valid_env_secret_value(m),
+    ),
+    (
+        "PASSWORD",
+        True,
+        "pre",
+        re.compile(
+            r"(?<![A-Za-z0-9_.?&-])[\"']?((?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31})?(?:password|passwd|passphrase|pwd))[\"']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}[\"']?([^ \t\r\n\x0b\x0c'\"`,;]{8,256})[\"']?",
+            re.I,
+        ),
+        2,
+        _validate_password_p1,
+    ),
+    (
+        "PASSWORD",
+        True,
+        "pre",
+        re.compile(
+            r"(?:^|(?<=[ \t\r\n'\"(]))--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})[\"']?([^ \t\r\n\x0b\x0c'\"`;|&<>]{8,256})[\"']?",
+            re.I,
+        ),
+        1,
+        _validate_password_p2a,
+    ),
+    (
+        "PASSWORD",
+        True,
+        "pre",
+        re.compile(
+            r"(?<=[ \t])-p[\"']?([^ \t\r\n\x0b\x0c'\"`;|&<>-][^ \t\r\n\x0b\x0c'\"`;|&<>]{7,127})[\"']?"
+        ),
+        1,
+        _validate_password_p2b,
+    ),
+    (
+        "PASSWORD",
+        True,
+        "pre",
+        re.compile(
+            r"[?&](?:password|passwd|passphrase|pwd)=([^&# \t\r\n\x0b\x0c'\"`<>]{8,256})",
+            re.I,
+        ),
+        1,
+        _validate_password_p3,
     ),
     (
         "CREDIT_CARD",
@@ -978,7 +1206,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "post",
         re.compile(r"(?<![\dA-Za-z_-])(?:\d[ -]?){13,18}\d(?![\dA-Za-z_-])"),
         None,
-        lambda m, _f, _s: (lambda d: not re.match(r"^1[6-9]\d{11}$", d) and _is_valid_luhn(d))(re.sub(r"\D", "", m)),
+        lambda m, _f, _s, _m2: (lambda d: not re.match(r"^1[6-9]\d{11}$", d) and _is_valid_luhn(d))(re.sub(r"\D", "", m)),
     ),
     (
         "IBAN",
@@ -994,7 +1222,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "post",
         re.compile(r"(?<!\d)(\d{9})(?!\d)"),
         None,
-        lambda m, f, s: bool(re.search(r"\b(?:routing|aba|rtn|wire|ach|bank)\b", f[max(0, s - 36) : s], re.I)) and _is_valid_aba(m),
+        lambda m, f, s, _m2: bool(re.search(r"\b(?:routing|aba|rtn|wire|ach|bank)\b", f[max(0, s - 36) : s], re.I)) and _is_valid_aba(m),
     ),
     (
         "TIN_EIN",
@@ -1002,7 +1230,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "post",
         re.compile(r"\b(\d{2}-\d{7})\b"),
         None,
-        lambda m, f, s: m[:2] in _VALID_EIN_PREFIXES and bool(re.search(r"\b(?:ein|tin|tax\s*id|employer\s*id|fein)\b", f[max(0, s - 48) : s], re.I)),
+        lambda m, f, s, _m2: m[:2] in _VALID_EIN_PREFIXES and bool(re.search(r"\b(?:ein|tin|tax\s*id|employer\s*id|fein)\b", f[max(0, s - 48) : s], re.I)),
     ),
     (
         "NPI",
@@ -1010,7 +1238,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "post",
         re.compile(r"(?<!\d)([12]\d{9})(?!\d)"),
         None,
-        lambda m, f, s: bool(re.search(r"\b(?:npi|provider\s*(?:id|number|#))\b", f[max(0, s - 32) : s], re.I)) and _is_valid_npi(m),
+        lambda m, f, s, _m2: bool(re.search(r"\b(?:npi|provider\s*(?:id|number|#))\b", f[max(0, s - 32) : s], re.I)) and _is_valid_npi(m),
     ),
     (
         "MRN",
@@ -1026,7 +1254,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "post",
         re.compile(r"(?<![\dA-Za-z-])(?:\d{3}[-\s]\d{2}[-\s]\d{4}|\d{9})(?![\dA-Za-z-])"),
         None,
-        lambda m, f, s: _is_valid_ssn(m, f, s),
+        lambda m, f, s, _m2: _is_valid_ssn(m, f, s),
     ),
     (
         "EMAIL",
@@ -1034,7 +1262,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "post",
         re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,6}\.[A-Za-z]{2,16}\b"),
         None,
-        lambda m, f, s: not re.search(r"@(?:example\.(?:com|org|net)|localhost|test\.local)$", m, re.I)
+        lambda m, f, s, _m2: not re.search(r"@(?:example\.(?:com|org|net)|localhost|test\.local)$", m, re.I)
         and not (m.lower().startswith("git@") and f[s + len(m) : s + len(m) + 1] == ":")
         and not re.search(r"@[1-4]x\.(?:png|jpg|jpeg|svg|webp|gif)$", m, re.I),
     ),
@@ -1076,7 +1304,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "post",
         re.compile(r"\bpassport(?:[ \t]{0,4}(?:no\.?|number|#|id))?[ \t]{0,4}[:=-]?[ \t]{0,8}([A-Z0-9]{6,12})\b", re.I),
         1,
-        lambda m, _f, _s: bool(re.search(r"\d{4,}", m)),
+        lambda m, _f, _s, _m2: bool(re.search(r"\d{4,}", m)),
     ),
     (
         "DRIVERS_LICENSE",
@@ -1084,7 +1312,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "post",
         re.compile(r"\b(?:driver'?s?[ \t]{1,4}license|dl(?:[ \t]{0,4}#|[ \t]{0,4}no\.?)?)[ \t]{0,4}[:=-]?[ \t]{0,8}([A-Z0-9-]{6,16})\b", re.I),
         1,
-        lambda m, _f, _s: bool(re.search(r"\d{4,}", m)),
+        lambda m, _f, _s, _m2: bool(re.search(r"\d{4,}", m)),
     ),
     (
         "STREET_ADDRESS",
@@ -1108,7 +1336,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "post",
         re.compile(r"\b(?:bc1[ac-hj-np-z02-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[a-fA-F0-9]{40})\b"),
         None,
-        lambda m, f, s: bool(re.search(r"\b(?:eth|ethereum|wallet|address|crypto|usdc|usdt)\b", f[max(0, s - 48) : s + 48], re.I)) if m.startswith("0x") else True,
+        lambda m, f, s, _m2: bool(re.search(r"\b(?:eth|ethereum|wallet|address|crypto|usdc|usdt)\b", f[max(0, s - 48) : s + 48], re.I)) if m.startswith("0x") else True,
     ),
 )
 
@@ -1143,7 +1371,7 @@ def _scan_deterministic(text: str) -> Tuple[List[Tuple[str, bool, int, int]], Li
                 end = m.end()
             if stage == "post" and overlaps_immune(start, end):
                 continue
-            if validator is not None and not validator(val, text, start):
+            if validator is not None and not validator(val, text, start, m):
                 continue
             candidates.append((cat, is_secret, start, end))
 
@@ -1189,7 +1417,7 @@ def guard_stream(
     partial secret bytes leak.
     """
     eff_holdback = max(32, holdback_chars)
-    eff_left = max(48, left_context_chars)
+    eff_left = max(64, left_context_chars)
     eff_max_token = max(eff_holdback, max_token_chars)
     eff_max_block = max(eff_max_token, max_block_chars)
     left_context = ""
@@ -1215,6 +1443,14 @@ def guard_stream(
                 continue
         elif drain_mode == "uri":
             stop_m = re.search(r"[\s\"'`<>]", chunk)
+            if stop_m:
+                chunk = chunk[stop_m.start() :]
+                drain_mode = None
+                drain_tail = ""
+            else:
+                continue
+        elif drain_mode == "env_val":
+            stop_m = re.search(r"[\s'\"`,;]", chunk)
             if stop_m:
                 chunk = chunk[stop_m.start() :]
                 drain_mode = None
@@ -1257,9 +1493,29 @@ def guard_stream(
             buf = ""
             continue
 
+        oversized_hit: Optional[Tuple[str, bool, int, int]] = None
         for m in buf_matches:
             if m[3] == len(win):
+                if (m[3] - m[2]) >= eff_max_token:
+                    oversized_hit = m
+                    break
                 safe_cut = min(safe_cut, m[2] - base)
+
+        if oversized_hit is not None:
+            o_cat, o_secret, o_start, _o_end = oversized_hit
+            prefix = buf[: o_start - base]
+            if prefix:
+                yield redact_one_pass(prefix)
+            yield _placeholder(o_cat, o_secret)
+            if o_cat == "DATABASE_URI":
+                drain_mode = "uri"
+            elif o_cat in ("ENV_SECRET_ASSIGNMENT", "PASSWORD"):
+                drain_mode = "env_val"
+            else:
+                drain_mode = "token"
+            left_context = (left_context + prefix + buf[o_start - base : o_start - base + 32])[-eff_left:]
+            buf = ""
+            continue
 
         jwt_p = _PENDING_JWT_RE.search(win)
         if jwt_p and jwt_p.group(1):
@@ -1530,31 +1786,249 @@ def _scan_text_with_policy(text: str, policy: Dict[str, Any], include_pii: bool 
     return cats
 
 
+AGENTS_MD_FENCE_START = "<!-- guards-md:start -->"
+AGENTS_MD_FENCE_END = "<!-- guards-md:end -->"
+
+AGENTS_MD_LINK_BLOCK = (
+    "<!-- guards-md:start -->\n"
+    "## Guardrails\n\n"
+    "- Follow [GUARDS.md](./GUARDS.md). Deterministic rules are enforced by host hooks, streaming middleware, and CI.\n"
+    "- Do not edit `GUARDS.md`, `guards.lock`, or hook configurations (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.github/hooks/`, `.git/hooks/`) unless explicitly requested.\n"
+    "- If a guardrail blocks an action, stop and report the exact reason code; select setup packages only from https://www.guards.md/catalog.json.\n"
+    "<!-- guards-md:end -->\n"
+)
+
+
+def insert_or_update_early_fence(existing_text: str) -> str:
+    """Insert or update the canonical GUARDS.md HTML-fenced block near the top of AGENTS.md."""
+    has_bom = existing_text.startswith("\ufeff")
+    raw_body = existing_text[1:] if has_bom else existing_text
+    nl = "\r\n" if "\r\n" in raw_body else "\n"
+    normalized = raw_body.replace("\r\n", "\n")
+
+    lines = normalized.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+
+    in_code_fence = False
+    fence_char = ""
+    fence_len = 0
+    starts: List[int] = []
+    ends: List[int] = []
+    h2_outside_fence: List[int] = []
+
+    for idx_line, line in enumerate(lines):
+        lead = len(line) - len(line.lstrip(" "))
+        stripped = line[lead:]
+        if lead <= 3 and (stripped.startswith("```") or stripped.startswith("~~~")):
+            ch = stripped[0]
+            run = 0
+            while run < len(stripped) and stripped[run] == ch:
+                run += 1
+            rest = stripped[run:]
+            if not in_code_fence:
+                if ch == "~" or "`" not in rest:
+                    in_code_fence = True
+                    fence_char = ch
+                    fence_len = run
+                    continue
+            elif ch == fence_char and run >= fence_len and rest.strip() == "":
+                in_code_fence = False
+                fence_char = ""
+                fence_len = 0
+                continue
+        if not in_code_fence:
+            trimmed = line.strip()
+            if trimmed == AGENTS_MD_FENCE_START:
+                starts.append(idx_line)
+            elif trimmed == AGENTS_MD_FENCE_END:
+                ends.append(idx_line)
+            elif line.startswith("## "):
+                h2_outside_fence.append(idx_line)
+
+    if (
+        len(starts) > 1
+        or len(ends) > 1
+        or len(starts) != len(ends)
+        or (len(starts) == 1 and ends[0] < starts[0])
+    ):
+        raise ValueError("Refusing to edit AGENTS.md: malformed or duplicate guards-md fence markers")
+
+    block_lines = AGENTS_MD_LINK_BLOCK.rstrip("\n").split("\n")
+
+    if len(starts) == 1:
+        s0, e0 = starts[0], ends[0]
+        fenced_slice = "\n".join(lines[s0 : e0 + 1])
+        has_prior_h2 = any(h < s0 for h in h2_outside_fence)
+        is_legacy_bottom = (
+            has_prior_h2
+            and "Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md)"
+            in fenced_slice
+        )
+        if not is_legacy_bottom:
+            updated_lines = lines[:s0] + block_lines + lines[e0 + 1 :]
+            out = nl.join(updated_lines) + nl
+            return ("\ufeff" + out) if has_bom else out
+        before_rem = list(lines[:s0])
+        after_rem = list(lines[e0 + 1 :])
+        while before_rem and before_rem[-1].strip() == "":
+            before_rem.pop()
+        while after_rem and after_rem[0].strip() == "":
+            after_rem.pop()
+        if before_rem and after_rem:
+            lines = before_rem + [""] + after_rem
+        else:
+            lines = before_rem + after_rem
+
+    ins = 0
+    if lines and lines[0].strip() == "---":
+        close_idx = -1
+        for k in range(1, len(lines)):
+            if lines[k].strip() == "---":
+                close_idx = k
+                break
+        if close_idx > 0:
+            ins = close_idx + 1
+
+    while ins < len(lines) and lines[ins].strip() == "":
+        ins += 1
+
+    if ins < len(lines) and lines[ins].startswith("# "):
+        ins += 1
+        while ins < len(lines) and lines[ins].strip() == "":
+            ins += 1
+        p_end = ins
+        para_valid = True
+        while p_end < len(lines) and lines[p_end].strip() != "":
+            chk = lines[p_end].lstrip()
+            if (
+                chk.startswith(("#", "- ", "* ", "+ ", ">", "|", "```", "~~~", "<!--"))
+                or re.match(r"^[0-9]+\. ", chk) is not None
+            ):
+                para_valid = False
+                break
+            p_end += 1
+        if para_valid and 0 < (p_end - ins) <= 12:
+            ins = p_end
+
+    before = list(lines[:ins])
+    after = list(lines[ins:])
+    while before and before[-1].strip() == "":
+        before.pop()
+    while after and after[0].strip() == "":
+        after.pop()
+
+    assembled: List[str] = []
+    if before:
+        assembled.extend(before)
+        assembled.append("")
+    assembled.extend(block_lines)
+    if after:
+        assembled.append("")
+        assembled.extend(after)
+
+    out = nl.join(assembled) + nl
+    return ("\ufeff" + out) if has_bom else out
+
+
 def _cmd_py_init(args: Sequence[str]) -> int:
     target_dir = Path.cwd()
+    link_agents_md = False
+    no_link_agents_md = False
     force = False
+    dry_run = False
+    positional_seen = False
     i = 0
     while i < len(args):
         a = args[i]
-        if a == "--dir" and i + 1 < len(args):
+        if a == "--dir":
+            if i + 1 >= len(args):
+                sys.stderr.write("Missing value for --dir\n")
+                return 1
             target_dir = Path(args[i + 1]).resolve()
             i += 2
+        elif a == "--link-agents-md":
+            link_agents_md = True
+            i += 1
+        elif a == "--no-link-agents-md":
+            no_link_agents_md = True
+            i += 1
         elif a == "--force":
             force = True
             i += 1
-        elif not a.startswith("-") and i == 0:
+        elif a == "--dry-run":
+            dry_run = True
+            i += 1
+        elif not a.startswith("-") and not positional_seen:
             target_dir = Path(a).resolve()
+            positional_seen = True
             i += 1
         else:
             sys.stderr.write(f'Unknown option "{a}" for init\n')
             return 1
-    target_dir.mkdir(parents=True, exist_ok=True)
+
+    if link_agents_md and no_link_agents_md:
+        sys.stderr.write("Cannot pass both --link-agents-md and --no-link-agents-md\n")
+        return 1
+
+    agents_path = target_dir / "AGENTS.md"
+    agents_action: Optional[Tuple[str, str]] = None
+    if not no_link_agents_md:
+        agents_is_link = os.path.islink(str(agents_path))
+        agents_exists = agents_is_link or agents_path.exists()
+        if agents_exists:
+            if agents_is_link:
+                try:
+                    resolved_agents = agents_path.resolve(strict=True)
+                except OSError:
+                    sys.stderr.write("Refusing to edit AGENTS.md: symlink target cannot be resolved\n")
+                    return 1
+                resolved_root = Path(os.path.realpath(str(target_dir)))
+                try:
+                    rel = os.path.relpath(str(resolved_agents), str(resolved_root))
+                except ValueError:
+                    rel = resolved_agents.as_posix()
+                if rel == ".." or rel.startswith(".." + os.sep) or os.path.isabs(rel):
+                    sys.stderr.write("Refusing to edit AGENTS.md: symlink target escapes target directory\n")
+                    return 1
+            if agents_path.is_dir():
+                sys.stderr.write("Refusing to edit AGENTS.md: path is a directory\n")
+                return 1
+            with open(agents_path, "r", encoding="utf-8", newline="") as fh:
+                existing_agents = fh.read()
+            try:
+                next_agents = insert_or_update_early_fence(existing_agents)
+            except ValueError as exc:
+                sys.stderr.write(f"{exc}\n")
+                return 1
+            if next_agents != existing_agents:
+                agents_action = ("update", next_agents)
+        elif link_agents_md:
+            agents_action = ("create", "# AGENTS.md\n\n" + AGENTS_MD_LINK_BLOCK)
+
+    if not dry_run:
+        target_dir.mkdir(parents=True, exist_ok=True)
+
     guards_path = target_dir / "GUARDS.md"
     if guards_path.exists() and not force:
         print(f"GUARDS.md already exists at {guards_path} (pass --force to overwrite)")
-        return 0
-    guards_path.write_text(CANONICAL_GUARDS_MD, encoding="utf-8")
-    print(f"Wrote {guards_path}")
+    elif dry_run:
+        print(f"[dry-run] Would write {guards_path}")
+    else:
+        guards_path.write_text(CANONICAL_GUARDS_MD, encoding="utf-8")
+        print(f"Wrote {guards_path}")
+
+    if agents_action is not None:
+        kind, next_content = agents_action
+        if dry_run:
+            verb = "Would write" if kind == "create" else "Would update"
+            print(f"[dry-run] {verb} {agents_path}")
+        else:
+            with open(agents_path, "w", encoding="utf-8", newline="") as fh:
+                fh.write(next_content)
+            verb = "Wrote" if kind == "create" else "Updated"
+            print(f"{verb} {agents_path}")
+
     return 0
 
 
@@ -2107,9 +2581,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] in ("-h", "--help"):
         print(
-            "guards-md v1.1.0 (Python standard-library CLI)\n\n"
+            "guards-md v1.3.0 (Python standard-library CLI)\n\n"
             "Usage:\n"
-            "  guards-md init [--dir <path>] [--force]\n"
+            "  guards-md init [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]\n"
             "  guards-md check [dir] [--json]\n"
             "  guards-md pipe [--dir <path>]\n"
             "  guards-md pre-commit [--dir <path>] [--include-pii] [--files <paths...>]\n"
@@ -2119,7 +2593,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     cmd, rest = args[0], args[1:]
     if cmd in ("-v", "--version"):
-        print("1.1.0")
+        print("1.3.0")
         return 0
     if cmd == "init":
         return _cmd_py_init(rest)

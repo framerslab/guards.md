@@ -2,7 +2,7 @@
 
 <p align="left">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/guards-md-mark-dark.svg" />
+    <source media="(prefers-color-scheme:dark)" srcset="./assets/guards-md-mark-dark.svg" />
     <img src="./assets/guards-md-mark.svg" alt="GUARDS.md Vaulted Boundary Gate mark" width="52" height="52" />
   </picture>
 </p>
@@ -21,13 +21,13 @@
 
 `llms.txt` indexes documentation for agents. `AGENTS.md` gives coding agents advisory instructions. **`GUARDS.md` defines the rules that deterministic host code enforces.**
 
-> **The Deterministic Guardrail Axiom:** A model may answer a question inside a guardrail. Host code decides when to ask, which answers are legal, and what each answer does.
+> **Core rule:** A model may answer a question inside a guardrail. Host code decides when to ask, which answers are allowed, and what each answer does.
 
 ```text
-Conformant guardrail (host code owns the arrows):
-  event -> Tier-0 rules -> [Bounded Oracle: pass | flag | block] -> fixed reducer -> action + receipt
+Conformant guardrail (host code owns the steps):
+  event -> local rules -> [LLM judge (default 1 call, no tools): pass | flag | block] -> fixed rule -> action + receipt
 
-Non-conformant agentic flow (model owns the arrows):
+Agent loop (model owns the steps):
   goal  -> [model] -> picks tool -> [model] -> picks next step -> ...
 ```
 
@@ -65,9 +65,9 @@ Modern LLM and coding-agent APIs stream output deltas and tool-call frames over 
 
 | Mode | Active Boundaries | Standard APIs | Deterministic Runtime Behavior |
 | --- | --- | --- | --- |
-| **1. Sliding-Window Chunk Transform** | `stream_output` | WHATWG `TransformStream<string, string>`, `createSseGuardTransformStream`, JS `AsyncIterable<string>`, Python `Iterator[str]` | Retains 96 characters of emitted left context and holds back 256 trailing characters (extending up to `max_token_chars` for active tokens) so credentials or SSNs split across 1-byte or 16-char SSE chunks match single-pass redaction without buffering the whole response. |
-| **2. Assembled Frame Gate** | `input`, `tool_call`, `tool_output` | `createGuardedFetch`, `guardInput`, `guardToolCall`, `guardToolOutput`, `mcp-guards`, 12-agent `PreToolUse` hooks | Evaluates complete user messages, assembled JSON tool arguments at `content_block_stop` / `function_call_arguments.done`, and tool results synchronously before execution or re-injection. |
-| **3. Post-Stream Commit Tee** | `memory_write` | `await guardMemoryWrite({ userMessage, draftReply, record })` at stream `flush()` | Runs Tier-0 scrubbing plus an optional bounded single-shot oracle (`PremiseGuard`, `maxCalls = 1`, `tools: []`) after response streaming finishes and before durable memory write-back, adding `0 ms` to Time-To-First-Token unless synchronous `stream_output: block` hold is configured. |
+| **1. Streamed reply chunks** | `stream_output` | WHATWG `TransformStream<string, string>`, `createSseGuardTransformStream`, JS `AsyncIterable<string>`, Python `Iterator[str]` | Retains 96 characters of emitted left context and holds back 256 trailing characters by default (extending up to `max_token_chars` for active tokens) so credentials or SSNs split across 1-byte or 16-char SSE chunks match single-pass redaction without buffering the whole response. |
+| **2. Complete messages and tool frames** | `input`, `tool_call`, `tool_output` | `createGuardedFetch`, `guardInput`, `guardToolCall`, `guardToolOutput`, `mcp-guards`, 12-agent `PreToolUse` hooks | Evaluates complete user messages, assembled JSON tool arguments at `content_block_stop` / `function_call_arguments.done`, and tool results synchronously before execution or return to the model. |
+| **3. When saving memory after a stream** | `memory_write` | `await guardMemoryWrite({ userMessage, draftReply, record })` at stream `flush()` | Runs local pattern scrubbing plus an optional single-call LLM judge (`PremiseGuard`, default `maxCalls = 1`, `tools: []`) after response streaming finishes and before durable memory storage, adding `0 ms` to Time-To-First-Token unless synchronous `stream_output: block` buffering is configured. |
 
 ---
 
@@ -181,7 +181,7 @@ repos:
 
 | Path | Purpose |
 | --- | --- |
-| [`SPEC.md`](./SPEC.md) | Normative `GUARDS.md` 1.0 specification, 7 Deterministic Invariants, and 3-Mode Streaming Contract |
+| [`SPEC.md`](./SPEC.md) | `GUARDS.md` 1.0 specification: Strict YAML format, five check points, 35 detectors, streaming redaction, and multi-language portability rules |
 | [`catalog.json`](./catalog.json) | Official Framers Lab, Inc. Approved Guardrails Catalog (`https://www.guards.md/catalog.json`) |
 | [`GUARDS.md`](./GUARDS.md) | Canonical Apache-2.0 default policy file |
 | [`AGENTS.md`](./AGENTS.md) | Default companion advisory file for coding agents |

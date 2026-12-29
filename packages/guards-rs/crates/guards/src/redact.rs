@@ -2159,7 +2159,10 @@ fn find_pending_quoted_pwd(win: &str, eng: &CompiledEngine) -> Option<PendingQuo
     let mut cli_locs = eng.pending_pwd_cli.capture_locations();
     let mut cli_pos = 0;
     while cli_pos < win.len() {
-        let Some(m) = eng.pending_pwd_cli.captures_read_at(&mut cli_locs, win, cli_pos) else {
+        let Some(m) = eng
+            .pending_pwd_cli
+            .captures_read_at(&mut cli_locs, win, cli_pos)
+        else {
             break;
         };
         if check_left_edge(EdgeRule::CliLongFlagLeft, win, m.start(), m.as_str()) {
@@ -2185,7 +2188,10 @@ fn find_pending_quoted_pwd(win: &str, eng: &CompiledEngine) -> Option<PendingQuo
     let mut my_locs = eng.pending_pwd_mysql.capture_locations();
     let mut my_pos = 0;
     while my_pos < win.len() {
-        let Some(m) = eng.pending_pwd_mysql.captures_read_at(&mut my_locs, win, my_pos) else {
+        let Some(m) = eng
+            .pending_pwd_mysql
+            .captures_read_at(&mut my_locs, win, my_pos)
+        else {
             break;
         };
         if check_left_edge(EdgeRule::SpaceOrTabLeft, win, m.start(), m.as_str()) {

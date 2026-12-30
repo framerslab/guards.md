@@ -43,6 +43,8 @@ export interface McpConfigDocument {
   [key: string]: unknown;
 }
 
+export declare function insertOrUpdateEarlyFence(existingText: string, block?: string): string;
+
 export declare function discoverRepoSignals(dir?: string): RepoDiscoverySignals;
 
 export declare function wrapMcpConfigObject(config: McpConfigDocument): {

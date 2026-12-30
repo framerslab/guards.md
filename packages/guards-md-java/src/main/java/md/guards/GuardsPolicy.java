@@ -285,7 +285,7 @@ public record GuardsPolicy(
         return new GuardsPolicy(
                 "1.0",
                 "Framers Lab, Inc.",
-                "AgentOS Guardrails",
+                "GUARDS.md 1.0",
                 "Apache-2.0",
                 "enforce",
                 "coding-agent",

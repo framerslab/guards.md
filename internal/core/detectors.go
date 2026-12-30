@@ -68,6 +68,17 @@ var (
 	ansiSGRRe  = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 	cardTeenRe = regexp.MustCompile(`^1[6-9][0-9]{11}$`)
 
+	tightCodeExprKeywordRe = regexp.MustCompile(
+		`(?i)^(?:await|return|typeof|new)[ \t\r\n(]`,
+	)
+	tightCodeExprPrefixRe = regexp.MustCompile(
+		`(?i)^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|system\.getenv|std::env|\$\{?[A-Za-z_]|<[A-Za-z_]|https?://|[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+|[A-Za-z_$][A-Za-z0-9_$.:]*\()`,
+	)
+	screamingEnvKeyRe     = regexp.MustCompile(`^[A-Z0-9_]*[A-Z][A-Z0-9_]*$`)
+	screamingEnvCodeRefRe = regexp.MustCompile(
+		`(?i)^(?:process\.env\.|import\.meta\.env\.|os\.environ|os\.getenv\(|std::env::|system\.getenv\()`,
+	)
+
 	immuneRules = []immuneRule{
 		{
 			re:        regexp.MustCompile(`(?i)([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})(?:$|[^A-Za-z0-9_])`),
@@ -174,7 +185,7 @@ var (
 			leftCheck:     wordBoundaryLeft,
 			rightCheck:    wordBoundaryRight,
 			validate: func(val, _ string, _ int, _ []int, _ int) bool {
-				return IsValidEnvSecretValue(val)
+				return isValidEnvSecretVal(val)
 			},
 		},
 		{
@@ -318,7 +329,7 @@ var (
 			valueGroup:    2,
 			leftCheck:     wordBoundaryLeft,
 			validate: func(val, _ string, _ int, _ []int, _ int) bool {
-				return IsValidEnvSecretValue(val)
+				return isValidEnvSecretVal(val)
 			},
 		},
 		{
@@ -326,14 +337,116 @@ var (
 			isSecret: true,
 			stage:    "pre",
 			re: regexp.MustCompile(
-				"[\"']?([A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|POSTGRES_PASSWORD|MYSQL_PASSWORD|REDIS_PASSWORD|MONGO_PASSWORD|DB_PASSWORD|DATABASE_PASSWORD|ADMIN_PASSWORD|MASTER_PASSWORD|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)|password)[\"']?[ \\t]{0,16}[:=][ \\t]{0,16}[\"']?([^ \\t\\r\\n\\v\\f'\"`,;]{12,256})[\"']?",
+				"[\"']?([A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey))[\"']?[ \\t]{0,16}[:=][ \\t]{0,16}[\"']?([^ \\t\\r\\n\\v\\f'\"`,;]{12,256})[\"']?",
 			),
 			boundaryGroup: 1,
 			valueGroup:    2,
 			leftCheck:     wordBoundaryLeft,
 			rightCheck:    wordBoundaryRight,
 			validate: func(val, _ string, _ int, _ []int, _ int) bool {
-				return IsValidEnvSecretValue(val)
+				return isValidEnvSecretVal(val)
+			},
+		},
+		{
+			category:      "PASSWORD",
+			isSecret:      true,
+			stage:         "pre",
+			re:            regexp.MustCompile("[\"']?([A-Za-z0-9_.-]{0,32}(?i:password|passwd|passphrase|pwd))[\"']?[ \\t]{0,16}(?::=|=|:)[ \\t]{0,16}\"([^\"\\r\\n]{8,256})\""),
+			boundaryGroup: 1,
+			valueGroup:    2,
+			leftCheck:     passwordKeyLeftCheck,
+			validate:      validatePasswordKVRule,
+		},
+		{
+			category:      "PASSWORD",
+			isSecret:      true,
+			stage:         "pre",
+			re:            regexp.MustCompile("[\"']?([A-Za-z0-9_.-]{0,32}(?i:password|passwd|passphrase|pwd))[\"']?[ \\t]{0,16}(?::=|=|:)[ \\t]{0,16}'([^'\\r\\n]{8,256})'"),
+			boundaryGroup: 1,
+			valueGroup:    2,
+			leftCheck:     passwordKeyLeftCheck,
+			validate:      validatePasswordKVRule,
+		},
+		{
+			category:      "PASSWORD",
+			isSecret:      true,
+			stage:         "pre",
+			re:            regexp.MustCompile("[\"']?([A-Za-z0-9_.-]{0,32}(?i:password|passwd|passphrase|pwd))[\"']?[ \\t]{0,16}(?::=|=|:)[ \\t]{0,16}([^ \\t\\r\\n\\v\\f'\"`,;]{8,256})"),
+			boundaryGroup: 1,
+			valueGroup:    2,
+			leftCheck:     passwordKeyLeftCheck,
+			validate:      validatePasswordKVRule,
+		},
+		{
+			category:      "PASSWORD",
+			isSecret:      true,
+			stage:         "pre",
+			re:            regexp.MustCompile("(--(?i:password|passwd|passphrase|pwd))(?:=|[ \\t]{1,8})\"([^\"\\r\\n]{8,256})\""),
+			boundaryGroup: 1,
+			valueGroup:    2,
+			leftCheck:     cliLongFlagLeftCheck,
+			validate:      validatePasswordCLIRule,
+		},
+		{
+			category:      "PASSWORD",
+			isSecret:      true,
+			stage:         "pre",
+			re:            regexp.MustCompile("(--(?i:password|passwd|passphrase|pwd))(?:=|[ \\t]{1,8})'([^'\\r\\n]{8,256})'"),
+			boundaryGroup: 1,
+			valueGroup:    2,
+			leftCheck:     cliLongFlagLeftCheck,
+			validate:      validatePasswordCLIRule,
+		},
+		{
+			category:      "PASSWORD",
+			isSecret:      true,
+			stage:         "pre",
+			re:            regexp.MustCompile("(--(?i:password|passwd|passphrase|pwd))(?:=|[ \\t]{1,8})([^ \\t\\r\\n\\v\\f'\"`;|&<>]{8,256})"),
+			boundaryGroup: 1,
+			valueGroup:    2,
+			leftCheck:     cliLongFlagLeftCheck,
+			validate:      validatePasswordCLIRule,
+		},
+		{
+			category:      "PASSWORD",
+			isSecret:      true,
+			stage:         "pre",
+			re:            regexp.MustCompile("(-p)\"([^\"\\r\\n]{8,128})\""),
+			boundaryGroup: 1,
+			valueGroup:    2,
+			leftCheck:     mysqlShortFlagLeftCheck,
+			validate:      validatePasswordMySQLRule,
+		},
+		{
+			category:      "PASSWORD",
+			isSecret:      true,
+			stage:         "pre",
+			re:            regexp.MustCompile("(-p)'([^'\\r\\n]{8,128})'"),
+			boundaryGroup: 1,
+			valueGroup:    2,
+			leftCheck:     mysqlShortFlagLeftCheck,
+			validate:      validatePasswordMySQLRule,
+		},
+		{
+			category:      "PASSWORD",
+			isSecret:      true,
+			stage:         "pre",
+			re:            regexp.MustCompile("(-p)([^ \\t\\r\\n\\v\\f'\"`;|&<>-][^ \\t\\r\\n\\v\\f'\"`;|&<>]{7,127})"),
+			boundaryGroup: 1,
+			valueGroup:    2,
+			leftCheck:     mysqlShortFlagLeftCheck,
+			validate:      validatePasswordMySQLRule,
+		},
+		{
+			category:      "PASSWORD",
+			isSecret:      true,
+			stage:         "pre",
+			re:            regexp.MustCompile("(?i)[?&](?:password|passwd|passphrase|pwd)=([^&# \\t\\r\\n\\v\\f'\"`<>]{8,256})"),
+			boundaryGroup: 1,
+			valueGroup:    1,
+			validate: func(val, _ string, _ int, _ []int, _ int) bool {
+				n := utf8.RuneCountInString(val)
+				return n >= 8 && n <= 128 && isValidPasswordVal(val, false, false, false)
 			},
 		},
 		{
@@ -579,6 +692,146 @@ func notIPNeighborLeft(s string, byteIdx int) bool {
 	return !ok || (!isASCIIAlphaNum(r) && r != '.')
 }
 
+func passwordKeyLeftCheck(s string, byteIdx int) bool {
+	r, ok := prevRune(s, byteIdx)
+	return !ok || (!isASCIIWord(r) && r != '-' && r != '?' && r != '&')
+}
+
+func cliLongFlagLeftCheck(s string, byteIdx int) bool {
+	r, ok := prevRune(s, byteIdx)
+	if !ok {
+		return true
+	}
+	switch r {
+	case ' ', '\t', '\r', '\n', '\'', '"', '(':
+		return true
+	default:
+		return false
+	}
+}
+
+func mysqlShortFlagLeftCheck(s string, byteIdx int) bool {
+	r, ok := prevRune(s, byteIdx)
+	return ok && (r == ' ' || r == '\t')
+}
+
+func isValidEnvSecretVal(val string) bool {
+	if val == docStripeSample || val == docAWSSample {
+		return false
+	}
+	if synthPlaceholderRe.MatchString(val) {
+		return false
+	}
+	if tightCodeExprKeywordRe.MatchString(val) || tightCodeExprPrefixRe.MatchString(val) {
+		return false
+	}
+	return true
+}
+
+func isValidPasswordVal(val string, isQuoted bool, isPwd bool, isScreamingEnvKey bool) bool {
+	runeLen := utf8.RuneCountInString(val)
+	if runeLen < 8 || runeLen > 256 {
+		return false
+	}
+	switch val[0] {
+	case '=', '>', ':':
+		return false
+	}
+	if val == docStripeSample || val == docAWSSample || synthPlaceholderRe.MatchString(val) {
+		return false
+	}
+	lower := strings.ToLower(val)
+	if passwordPlaceholderSet[lower] {
+		return false
+	}
+	for _, pfx := range []string{"op://", "vault:", "arn:aws:", "/run/secrets/", "$(", "${{", "{{", "http://", "https://"} {
+		if strings.HasPrefix(lower, pfx) {
+			return false
+		}
+	}
+	if (strings.HasPrefix(val, "<") && strings.HasSuffix(val, ">")) ||
+		(strings.HasPrefix(val, "{") && strings.HasSuffix(val, "}")) ||
+		(strings.HasPrefix(val, "[") && strings.HasSuffix(val, "]")) ||
+		strings.HasPrefix(val, "$") ||
+		winEnvPlaceholderRe.MatchString(val) {
+		return false
+	}
+	if isRepeatedMaskValue(val) {
+		return false
+	}
+	if isScreamingEnvKey {
+		if screamingEnvCodeRefRe.MatchString(val) {
+			return false
+		}
+	} else {
+		if tightCodeExprKeywordRe.MatchString(val) || tightCodeExprPrefixRe.MatchString(val) || passwordCodePathOrCallRe.MatchString(val) {
+			return false
+		}
+		if !isQuoted {
+			if strings.ContainsAny(val, "()") || pureCamelIdentRe.MatchString(val) {
+				return false
+			}
+		}
+	}
+	if isPwd {
+		if strings.HasPrefix(val, "/") ||
+			strings.HasPrefix(val, "./") ||
+			strings.HasPrefix(val, "../") ||
+			strings.HasPrefix(val, "~/") ||
+			winDrivePathRe.MatchString(val) {
+			return false
+		}
+	}
+	return true
+}
+
+func validatePasswordKVRule(val, fullText string, valStart int, submatches []int, offset int) bool {
+	if len(submatches) < 6 {
+		return false
+	}
+	kStart := offset + submatches[2]
+	kEnd := offset + submatches[3]
+	if kStart < 0 || kEnd < kStart || kEnd > valStart || valStart > len(fullText) {
+		return false
+	}
+	rawKey := fullText[kStart:kEnd]
+	ok, isPwd := IsValidPasswordKey(rawKey)
+	if !ok {
+		return false
+	}
+	between := fullText[kEnd:valStart]
+	for _, badOp := range []string{"==", "!=", "<=", ">=", "=>", "::"} {
+		if strings.Contains(between, badOp) {
+			return false
+		}
+	}
+	isQuoted := valStart > 0 && (fullText[valStart-1] == '"' || fullText[valStart-1] == '\'')
+	isScreaming := screamingEnvKeyRe.MatchString(rawKey)
+	return isValidPasswordVal(val, isQuoted, isPwd, isScreaming)
+}
+
+func validatePasswordCLIRule(val, fullText string, valStart int, _ []int, _ int) bool {
+	isQuoted := valStart > 0 && (fullText[valStart-1] == '"' || fullText[valStart-1] == '\'')
+	return isValidPasswordVal(val, isQuoted, false, false)
+}
+
+func validatePasswordMySQLRule(val, fullText string, valStart int, submatches []int, offset int) bool {
+	if len(submatches) < 4 {
+		return false
+	}
+	n := utf8.RuneCountInString(val)
+	if n < 8 || n > 128 {
+		return false
+	}
+	flagStart := offset + submatches[2]
+	left := sliceRunesLeft(fullText, flagStart, 64)
+	if !mysqlContextCueRe.MatchString(left) {
+		return false
+	}
+	isQuoted := valStart > 0 && (fullText[valStart-1] == '"' || fullText[valStart-1] == '\'')
+	return isValidPasswordVal(val, isQuoted, false, false)
+}
+
 func advanceOneRune(s string, byteIdx int) int {
 	if byteIdx >= len(s) {
 		return len(s)
@@ -690,13 +943,15 @@ func ScanDeterministic(text string, opts ScanOptions) ([]Match, [][2]int) {
 		}
 	}
 
-	// 2. Remaining 34 built-in detector categories (37 rules).
+	// 2. Remaining 35 built-in detector categories (41 rules).
 	for _, rule := range detectorRules {
 		if opts.OnlySecrets && !rule.isSecret {
 			continue
 		}
 		if opts.Categories != nil && !opts.Categories[rule.category] {
-			continue
+			if !(rule.category == "PASSWORD" && opts.Categories["ENV_SECRET_ASSIGNMENT"]) {
+				continue
+			}
 		}
 		pos := 0
 		for pos < len(text) {

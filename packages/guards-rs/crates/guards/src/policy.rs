@@ -26,6 +26,7 @@ pub const SECRET_PII_CATEGORIES: &[&str] = &[
     "DIGITALOCEAN_TOKEN",
     "TWILIO_KEY",
     "ENV_SECRET_ASSIGNMENT",
+    "PASSWORD",
     "API_KEY",
 ];
 
@@ -269,7 +270,7 @@ impl Default for Policy {
         Self {
             guards_spec: "1.0".to_string(),
             issuer: "Framers Lab, Inc.".to_string(),
-            standard: "AgentOS Guardrails".to_string(),
+            standard: "GUARDS.md 1.0".to_string(),
             license: "Apache-2.0".to_string(),
             mode: "enforce".to_string(),
             preset: "coding-agent".to_string(),
@@ -1327,7 +1328,13 @@ fn union_preserve(a: &[String], b: &[String]) -> Vec<String> {
 
 fn expand_categories(pii: &PiiRedaction) -> Vec<String> {
     if let Some(cats) = &pii.categories {
-        return union_preserve(cats, &[]);
+        let mut out = union_preserve(cats, &[]);
+        let has_env = out.iter().any(|c| c == "ENV_SECRET_ASSIGNMENT");
+        let has_pwd = out.iter().any(|c| c == "PASSWORD");
+        if has_env && !has_pwd {
+            out.push("PASSWORD".to_string());
+        }
+        return out;
     }
     let mut out: Vec<String> = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();

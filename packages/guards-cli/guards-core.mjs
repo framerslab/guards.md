@@ -1,6 +1,6 @@
 /**
  * guards-core.mjs: Zero-dependency pure JavaScript and WHATWG Web Streams
- * deterministic guardrail runtime for GUARDS.md 1.0.
+ * deterministic guardrail runtime for GUARDS.md 1.0 (36 built-in detectors).
  *
  * Contains zero platform filesystem or child-process imports so Cloudflare
  * Workers, Vercel Edge, Deno, Bun, browsers, and Web runtimes import it directly.
@@ -42,7 +42,7 @@ export const SECRET_CATEGORIES = [
   'PEM_PRIVATE_KEY', 'OPENAI_KEY', 'ANTHROPIC_KEY', 'GITHUB_PAT', 'AWS_KEY',
   'GCP_API_KEY', 'STRIPE_KEY', 'SLACK_TOKEN', 'JWT_BEARER', 'DATABASE_URI',
   'NPM_TOKEN', 'SENDGRID_KEY', 'HUGGINGFACE_TOKEN', 'DOCKER_PAT',
-  'DIGITALOCEAN_TOKEN', 'TWILIO_KEY', 'ENV_SECRET_ASSIGNMENT', 'API_KEY',
+  'DIGITALOCEAN_TOKEN', 'TWILIO_KEY', 'ENV_SECRET_ASSIGNMENT', 'PASSWORD', 'API_KEY',
 ];
 export const FINANCIAL_CATEGORIES = ['CREDIT_CARD', 'IBAN', 'ROUTING_NUMBER', 'TIN_EIN'];
 export const CLINICAL_CATEGORIES = ['NPI', 'MRN'];
@@ -170,7 +170,7 @@ export function createDefaultGuardsPolicy() {
   return {
     guardsSpec: '1.0',
     issuer: 'Framers Lab, Inc.',
-    standard: 'AgentOS Guardrails',
+    standard: 'GUARDS.md 1.0',
     license: 'Apache-2.0',
     mode: 'enforce',
     preset: 'coding-agent',
@@ -619,7 +619,13 @@ export function unionStrings(a, b) {
 
 export function expandCategories(piiPolicy) {
   if (!piiPolicy) return Array.from(ALL_CATEGORIES);
-  if (piiPolicy.categories !== undefined) return Array.from(new Set(piiPolicy.categories));
+  if (piiPolicy.categories !== undefined) {
+    const explicit = new Set(piiPolicy.categories);
+    if (explicit.has('ENV_SECRET_ASSIGNMENT')) {
+      explicit.add('PASSWORD');
+    }
+    return Array.from(explicit);
+  }
   const out = new Set();
   for (const preset of piiPolicy.presets || []) {
     if (preset === 'secrets') for (const c of SECRET_CATEGORIES) out.add(c);
@@ -637,8 +643,11 @@ export function policyToScanOptions(policy, overrides = {}) {
   const eff = policy || createDefaultGuardsPolicy();
   const pr = eff.piiRedaction || createDefaultGuardsPolicy().piiRedaction;
   const cats = overrides.categories !== undefined
-    ? (overrides.categories instanceof Set ? overrides.categories : new Set(overrides.categories))
+    ? new Set(overrides.categories)
     : new Set(expandCategories(pr));
+  if (cats.has('ENV_SECRET_ASSIGNMENT')) {
+    cats.add('PASSWORD');
+  }
   const denylist = overrides.denylist !== undefined ? overrides.denylist : (pr.denylist || []);
   if (Array.isArray(denylist) && denylist.length > 0) {
     cats.add('CUSTOM_DENYLIST');
@@ -653,6 +662,7 @@ export function policyToScanOptions(policy, overrides = {}) {
     maxBlockChars: overrides.maxBlockChars ?? pr.maxBlockChars ?? 4096,
     allowlist: overrides.allowlist !== undefined ? overrides.allowlist : (pr.allowlist || []),
     denylist,
+    customDetectors: Array.isArray(overrides.customDetectors) ? overrides.customDetectors : [],
     style: overrides.style ?? pr.style ?? 'placeholder',
     stripAnsi: Boolean(overrides.stripAnsi),
     blockOnMatch: Boolean(overrides.blockOnMatch),
@@ -841,8 +851,12 @@ const SYNTHETIC_PLACEHOLDER_RE = new RegExp(
   `^(?:your[_-]?api[_-]?key|your[_-]?secret(?:[_-]?key)?|your[_-]?token|replace[_-]?me|sk-test-example-0000|${DOC_STRIPE_SAMPLE}|${DOC_AWS_SAMPLE}|process\\.env\\.[\\w.]{1,64})$`,
   'i',
 );
+const ENV_REF_OR_KEYWORD_RE =
+  /^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|std::env|\$\{?[A-Za-z_]|<[A-Za-z_]|https?:\/\/|(?:await|return|typeof|new)(?=[\s(]))/i;
+const GENERIC_MEMBER_OR_CALL_RE =
+  /^(?:[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+(?=$|[ \t]*[;,)\]}])|[A-Za-z_$][A-Za-z0-9_$.:]*\()/;
 const CODE_EXPR_VALUE_RE =
-  /^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|std::env|\$\{?[A-Za-z_]|<[A-Za-z_]|https?:\/\/|(?:await|return|typeof|new|null|undefined|true|false)\b|[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+|[A-Za-z_$][\w$]*\()/i;
+  /^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|std::env|\$\{?[A-Za-z_]|<[A-Za-z_]|https?:\/\/|(?:await|return|typeof|new)(?=[\s(])|(?:null|undefined|true|false)(?=$|[\s,;)?:\]}])|[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+(?=$|[ \t]*[;,)\]}])|[A-Za-z_$][A-Za-z0-9_$.:]*\()/i;
 
 const VALID_EIN_PREFIXES = new Set([
   '01', '02', '03', '04', '05', '06', '10', '11', '12', '13', '14', '15', '16',
@@ -939,6 +953,141 @@ function isValidEnvSecretValue(val) {
   return !SYNTHETIC_PLACEHOLDER_RE.test(val) && !CODE_EXPR_VALUE_RE.test(val) && val !== DOC_STRIPE_SAMPLE && val !== DOC_AWS_SAMPLE;
 }
 
+const PASSWORD_REJECT_VALUES = new Set([
+  'your_password', 'your-password', 'yourpassword', 'your_passwd', 'your-passwd',
+  'your_passphrase', 'your-passphrase', 'example_password', 'dummy_password',
+  'sample_password', 'change_me_placeholder', 'replace_me', 'replace-me',
+  'current-password', 'new-password', 'one-time-code', 'redacted', 'password',
+  'passphrase', 'passwd', 'secret', 'string', 'str', 'int', 'integer', 'float',
+  'number', 'bool', 'boolean', 'bytes', 'byte', 'char', 'varchar', 'text',
+  'json', 'jsonb', 'uuid', 'object', 'any', 'unknown', 'never', 'void', 'nil',
+  'none', 'null', 'undefined', 'true', 'false', 'optional', 'required',
+  'hidden', 'masked', 'encrypted', 'hashed',
+]);
+
+const PASSWORD_KEY_SUFFIXES = [
+  '_password', '-password', '.password',
+  '_passwd', '-passwd', '.passwd',
+  '_passphrase', '-passphrase', '.passphrase',
+];
+
+const PASSWORD_CAMEL_KEY_RE = /^[a-z][A-Za-z0-9]{0,31}(?:Password|Passwd|Passphrase)$/;
+const PWD_SEP_KEY_RE = /^(?:db|database|mysql|postgres|pg|redis|mongo|smtp|ldap|bind|auth|user|admin|root|svc|api)[_.-]pwd$/;
+const PWD_CAMEL_KEY_RE = /^(?:db|database|mysql|postgres|pg|redis|mongo|smtp|ldap|bind|auth|user|admin|root|svc|api)Pwd$/;
+const MYSQL_CLI_CONTEXT_RE = /(?:^|[^A-Za-z0-9_])(?:mysql|mysqldump|mysqladmin|mariadb)(?:$|[^A-Za-z0-9_])/i;
+
+function codePointLen(str) {
+  let count = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+      const next = str.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+    }
+    count += 1;
+  }
+  return count;
+}
+
+function sliceLeftCodePoints(str, endIdx, maxPoints) {
+  let idx = endIdx;
+  let rem = maxPoints;
+  while (idx > 0 && rem > 0) {
+    idx -= 1;
+    const code = str.charCodeAt(idx);
+    if (code >= 0xdc00 && code <= 0xdfff && idx > 0) {
+      const prev = str.charCodeAt(idx - 1);
+      if (prev >= 0xd800 && prev <= 0xdbff) idx -= 1;
+    }
+    rem -= 1;
+  }
+  return str.slice(idx, endIdx);
+}
+
+function isValidPasswordKey(rawKey) {
+  if (!rawKey || rawKey === 'PWD' || rawKey === 'OLDPWD') {
+    return { ok: false, isPwd: false };
+  }
+  const lower = rawKey.toLowerCase();
+  if (
+    lower === 'password'
+    || lower === 'passwd'
+    || lower === 'passphrase'
+    || PASSWORD_KEY_SUFFIXES.some((suf) => lower.endsWith(suf))
+    || PASSWORD_CAMEL_KEY_RE.test(rawKey)
+  ) {
+    return { ok: true, isPwd: false };
+  }
+  if (
+    rawKey === 'pwd'
+    || rawKey === 'Pwd'
+    || PWD_SEP_KEY_RE.test(lower)
+    || PWD_CAMEL_KEY_RE.test(rawKey)
+  ) {
+    return { ok: true, isPwd: true };
+  }
+  return { ok: false, isPwd: false };
+}
+
+function isValidPasswordValue(val, isQuoted, isPwd, isScreamingEnvKey = false) {
+  const cpLen = codePointLen(val);
+  if (cpLen < 8 || cpLen > 256) return false;
+  if (!isQuoted && (val.startsWith('=') || val.startsWith('>') || val.startsWith(':'))) return false;
+  if (val === DOC_STRIPE_SAMPLE || val === DOC_AWS_SAMPLE || SYNTHETIC_PLACEHOLDER_RE.test(val)) return false;
+  const lower = val.toLowerCase();
+  if (PASSWORD_REJECT_VALUES.has(lower)) return false;
+  if (
+    lower.startsWith('op://')
+    || lower.startsWith('vault:')
+    || lower.startsWith('arn:aws:')
+    || lower.startsWith('/run/secrets/')
+    || lower.startsWith('$(')
+    || lower.startsWith('${{')
+    || lower.startsWith('{{')
+  ) {
+    return false;
+  }
+  if (
+    (val.startsWith('<') && val.endsWith('>'))
+    || (val.startsWith('{') && val.endsWith('}'))
+    || (val.startsWith('[') && val.endsWith(']'))
+    || val.startsWith('$')
+    || /^%[A-Za-z0-9_]+%$/.test(val)
+  ) {
+    return false;
+  }
+  if (/^(?:\*+|[xX]+|\.+|\u2022+|_+|-+)$/.test(val)) return false;
+  if (
+    ENV_REF_OR_KEYWORD_RE.test(val)
+    || /^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+/.test(val)
+  ) {
+    return false;
+  }
+  if (!isQuoted && /^(?:null|undefined|true|false)(?=$|[\s,;)?:\]}])/i.test(val)) {
+    return false;
+  }
+  if (!isScreamingEnvKey) {
+    if (GENERIC_MEMBER_OR_CALL_RE.test(val)) return false;
+    if (!isQuoted) {
+      if (CODE_EXPR_VALUE_RE.test(val)) return false;
+      if (val.includes('(') || val.includes(')')) return false;
+      if (/^[a-z]+(?:[A-Z][a-z0-9]*)+$/.test(val)) return false;
+    }
+  }
+  if (isPwd) {
+    if (
+      val.startsWith('/')
+      || val.startsWith('./')
+      || val.startsWith('../')
+      || val.startsWith('~/')
+      || /^[A-Za-z]:[\\/]/.test(val)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function isValidSsnValue(val, full, start) {
   let a;
   let g;
@@ -992,9 +1141,76 @@ const STREAM_RULES = [
   { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,256}={0,2})(?![A-Za-z0-9._~+/=-])/g, valueGroup: 1, validate: isValidEnvSecretValue },
   {
     category: 'ENV_SECRET_ASSIGNMENT', isSecret: true, stage: 'pre',
-    re: /["']?\b(?:[A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|POSTGRES_PASSWORD|MYSQL_PASSWORD|REDIS_PASSWORD|MONGO_PASSWORD|DB_PASSWORD|DATABASE_PASSWORD|ADMIN_PASSWORD|MASTER_PASSWORD|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)|password)\b["']?[ \t]{0,16}[:=][ \t]{0,16}["']?([^\s'"`,;]{12,256})["']?/g,
+    re: /["']?\b[A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)\b["']?[ \t]{0,16}[:=][ \t]{0,16}["']?([^\s'"`,;]{12,256})["']?/g,
     valueGroup: 1,
     validate: isValidEnvSecretValue,
+  },
+  {
+    category: 'PASSWORD', isSecret: true, stage: 'pre',
+    re: /(?<![A-Za-z0-9_.?&-])["']?([A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(?:password|passwd|passphrase|pwd)|(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}(?:"([^"\r\n]{8,256})"|'([^'\r\n]{8,256})'|(?<!["'])([^ \t\r\n\x0b\x0c'"`,;]{8,256})(?![^ \t\r\n\x0b\x0c,;'"`]))/gi,
+    extractSpan: (match) => {
+      const rawKey = match && match[1] ? match[1] : '';
+      const keyCheck = isValidPasswordKey(rawKey);
+      if (!keyCheck.ok) return null;
+      const isQuoted = match[2] !== undefined || match[3] !== undefined;
+      const val = match[2] ?? match[3] ?? match[4];
+      if (!val) return null;
+      const fullMatch = match[0];
+      const keyOffset = fullMatch[0] === '"' || fullMatch[0] === "'" ? 1 : 0;
+      const afterKey = keyOffset + rawKey.length;
+      const valRel = fullMatch.length - (isQuoted ? 1 : 0) - val.length;
+      const between = fullMatch.slice(afterKey, isQuoted ? valRel - 1 : valRel);
+      if (
+        between.includes('==')
+        || between.includes('!=')
+        || between.includes('<=')
+        || between.includes('>=')
+        || between.includes('=>')
+        || between.includes('::')
+      ) {
+        return null;
+      }
+      const isScreamingEnvKey = /^[A-Z][A-Z0-9_]*$/.test(rawKey);
+      if (!isValidPasswordValue(val, isQuoted, keyCheck.isPwd, isScreamingEnvKey)) return null;
+      const start = match.index + valRel;
+      return { start, end: start + val.length, value: val };
+    },
+  },
+  {
+    category: 'PASSWORD', isSecret: true, stage: 'pre',
+    re: /(?<=^|[ \t\r\n'"(`])(?:--(?!no[-_.]|without[-_.]|skip[-_.]|disable[-_.]|enable[-_.]|prompt[-_.]|ask[-_.])(?:[A-Za-z0-9]+[-_.]){0,4}(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})|-D[A-Za-z0-9_.-]{1,48}\.(?:password|passwd|passphrase|pwd)=)(?:"([^"\r\n]{8,256})"|'([^'\r\n]{8,256})'|(?<!["'])([^ \t\r\n\x0b\x0c'"`;|&<>-][^ \t\r\n\x0b\x0c'"`;|&<>]{7,255})(?![^ \t\r\n\x0b\x0c;|&<>'"`]))/gi,
+    extractSpan: (match) => {
+      const isQuoted = match[1] !== undefined || match[2] !== undefined;
+      const val = match[1] ?? match[2] ?? match[3];
+      if (!val || !isValidPasswordValue(val, isQuoted, false, false)) return null;
+      const valRel = match[0].length - (isQuoted ? 1 : 0) - val.length;
+      const start = match.index + valRel;
+      return { start, end: start + val.length, value: val };
+    },
+  },
+  {
+    category: 'PASSWORD', isSecret: true, stage: 'pre',
+    re: /(?<=[ \t])-p(?:"([^"\r\n]{8,128})"|'([^'\r\n]{8,128})'|(?<!["'])([^ \t\r\n\x0b\x0c'"`;|&<>-][^ \t\r\n\x0b\x0c'"`;|&<>]{7,127})(?![^ \t\r\n\x0b\x0c;|&<>'"`]))/g,
+    extractSpan: (match, full) => {
+      const left64 = sliceLeftCodePoints(full, match.index, 64);
+      if (!MYSQL_CLI_CONTEXT_RE.test(left64)) return null;
+      const isQuoted = match[1] !== undefined || match[2] !== undefined;
+      const val = match[1] ?? match[2] ?? match[3];
+      if (!val || !isValidPasswordValue(val, isQuoted, false, false)) return null;
+      const valRel = match[0].length - (isQuoted ? 1 : 0) - val.length;
+      const start = match.index + valRel;
+      return { start, end: start + val.length, value: val };
+    },
+  },
+  {
+    category: 'PASSWORD', isSecret: true, stage: 'pre',
+    re: /[?&](?:password|passwd|passphrase|pwd)=([^&# \t\r\n\x0b\x0c'"`<>]{8,256})/gi,
+    valueGroup: 1,
+    validate: (val) => {
+      const cpLen = codePointLen(val);
+      if (cpLen < 8 || cpLen > 128) return false;
+      return isValidPasswordValue(val, false, false);
+    },
   },
   {
     category: 'CREDIT_CARD', isSecret: false, stage: 'post',
@@ -1035,9 +1251,15 @@ export function scanDeterministic(text, opts = {}) {
   if (!text || opts.enabled === false) return [];
   const applyImmunity = opts.codeDiffImmunity !== false;
   const onlySecrets = Boolean(opts.onlySecrets);
-  const categorySet = opts.categories instanceof Set
-    ? opts.categories
-    : (Array.isArray(opts.categories) ? new Set(opts.categories) : null);
+  let categorySet = null;
+  if (opts.categories instanceof Set) {
+    categorySet = opts.categories.has('ENV_SECRET_ASSIGNMENT') && !opts.categories.has('PASSWORD')
+      ? new Set([...opts.categories, 'PASSWORD'])
+      : opts.categories;
+  } else if (Array.isArray(opts.categories)) {
+    categorySet = new Set(opts.categories);
+    if (categorySet.has('ENV_SECRET_ASSIGNMENT')) categorySet.add('PASSWORD');
+  }
   const allowSet = Array.isArray(opts.allowlist) && opts.allowlist.length > 0
     ? new Set(opts.allowlist)
     : null;
@@ -1071,7 +1293,13 @@ export function scanDeterministic(text, opts = {}) {
       let start = m.index;
       let end = start + m[0].length;
       let value = m[0];
-      if (rule.category === 'IBAN') {
+      if (rule.extractSpan) {
+        const extracted = rule.extractSpan(m, text);
+        if (!extracted) continue;
+        start = extracted.start;
+        end = extracted.end;
+        value = extracted.value;
+      } else if (rule.category === 'IBAN') {
         const ibanEnd = extractValidIbanEnd(text, start);
         if (ibanEnd === null) continue;
         end = ibanEnd;
@@ -1087,7 +1315,7 @@ export function scanDeterministic(text, opts = {}) {
       }
       if (allowSet && (allowSet.has(value) || allowSet.has(m[0]))) continue;
       if (rule.stage === 'post' && applyImmunity && immune.some((sp) => start < sp.end && end > sp.start)) continue;
-      if (rule.validate && !rule.validate(value, text, start)) continue;
+      if (!rule.extractSpan && rule.validate && !rule.validate(value, text, start, m)) continue;
       hits.push({ category: rule.category, isSecret: rule.isSecret, start, end });
     }
   }
@@ -1112,6 +1340,23 @@ export function scanDeterministic(text, opts = {}) {
         }
         pos = Math.max(idx + 1, end);
       }
+    }
+  }
+
+  if (Array.isArray(opts.customDetectors) && opts.customDetectors.length > 0) {
+    const customHits = scanCustomDetectors(text, opts.customDetectors);
+    for (let c = 0; c < customHits.length; c += 1) {
+      const ch = customHits[c];
+      if (onlySecrets && !ch.isSecret) continue;
+      if (allowSet && allowSet.has(ch.value)) continue;
+      if (!ch.isSecret && applyImmunity && immune.some((sp) => ch.start < sp.end && ch.end > sp.start)) continue;
+      hits.push({
+        category: ch.category,
+        isSecret: ch.isSecret,
+        start: ch.start,
+        end: ch.end,
+        ...(ch.isLiteral ? { isLiteral: true } : {}),
+      });
     }
   }
 
@@ -1179,15 +1424,42 @@ export function redactOnePass(text, opts = {}) {
 
 const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g;
 const PEM_END_RE = /-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----/;
+const UNCLOSED_QUOTED_PASSWORD_P1_P2A_RE =
+  /(?:(?<![A-Za-z0-9_.?&-])["']?(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(?:password|passwd|passphrase|pwd)|(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}|(?<=^|[ \t\r\n'"(`])(?:--(?!no[-_.]|without[-_.]|skip[-_.]|disable[-_.]|enable[-_.]|prompt[-_.]|ask[-_.])(?:[A-Za-z0-9]+[-_.]){0,4}(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})|-D[A-Za-z0-9_.-]{1,48}\.(?:password|passwd|passphrase|pwd)=))(?:"[^"\r\n]{0,256}|'[^'\r\n]{0,256})$/i;
+const UNCLOSED_QUOTED_PASSWORD_P2B_RE =
+  /(?<=[ \t])-p(?:"[^"\r\n]{0,128}|'[^'\r\n]{0,128})$/;
 const DRAIN_CUSTOM_IDENT_RE = /^[A-Za-z0-9_-]+/;
+const DRAIN_JWT_TOKEN_RE = /^[A-Za-z0-9_-]+/;
 const DRAIN_URI_RE = /^[^\s"'`<>]+/;
 const DRAIN_ENV_VAL_RE = /^[^\s'"`,;]+/;
+const DRAIN_CLI_FLAG_VAL_RE = /^[^\s'"`;|&<>]+/;
+const DRAIN_URL_QUERY_VAL_RE = /^[^&#\s'"`<>]+/;
+const DRAIN_DOUBLE_QUOTED_VAL_RE = /^[^"\r\n]+/;
+const DRAIN_SINGLE_QUOTED_VAL_RE = /^[^'\r\n]+/;
 const DRAIN_GENERIC_TOKEN_RE = /^[^\s"'`<>()[\]{},;]+/;
 
-function getOversizedTokenDrainRe(hit) {
+function getOversizedTokenDrainRe(hit, winText) {
   if (hit.category === 'CUSTOM_DENYLIST') return DRAIN_CUSTOM_IDENT_RE;
+  if (hit.category === 'JWT_BEARER') return DRAIN_JWT_TOKEN_RE;
   if (hit.category === 'DATABASE_URI') return DRAIN_URI_RE;
-  if (hit.category === 'ENV_SECRET_ASSIGNMENT') return DRAIN_ENV_VAL_RE;
+  if (hit.category === 'ENV_SECRET_ASSIGNMENT' || hit.category === 'PASSWORD') {
+    const prevCh = winText && hit.start > 0 ? winText[hit.start - 1] : '';
+    if (prevCh === '"') return DRAIN_DOUBLE_QUOTED_VAL_RE;
+    if (prevCh === "'") return DRAIN_SINGLE_QUOTED_VAL_RE;
+    const leftSlice = winText ? winText.slice(Math.max(0, hit.start - 72), hit.start) : '';
+    if (hit.category === 'PASSWORD' && /[?&](?:password|passwd|passphrase|pwd)=$/i.test(leftSlice)) {
+      return DRAIN_URL_QUERY_VAL_RE;
+    }
+    if (
+      hit.category === 'PASSWORD'
+      && /(?:--[A-Za-z0-9_.-]*(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})|-D[A-Za-z0-9_.-]+\.(?:password|passwd|passphrase|pwd)=|[ \t]-p)$/i.test(
+        leftSlice,
+      )
+    ) {
+      return DRAIN_CLI_FLAG_VAL_RE;
+    }
+    return DRAIN_ENV_VAL_RE;
+  }
   return DRAIN_GENERIC_TOKEN_RE;
 }
 
@@ -1195,14 +1467,22 @@ export function createStreamProcessor(options = {}) {
   const longestDenylistLen = Array.isArray(options.denylist)
     ? options.denylist.reduce((mx, item) => (typeof item === 'string' && item.length > mx ? item.length : mx), 0)
     : 0;
-  const holdbackChars = Math.max(32, options.holdbackChars ?? 256, longestDenylistLen);
-  const leftContextChars = Math.max(48, options.leftContextChars ?? 96);
+  const longestCustomLen = Array.isArray(options.customDetectors)
+    ? options.customDetectors.reduce((mx, item) => {
+        const len = Number(item?.maxLen || item?.max_len || (typeof item?.literal === 'string' ? item.literal.length : 0) || 0);
+        return len > mx ? len : mx;
+      }, 0)
+    : 0;
+  const holdbackChars = Math.max(32, options.holdbackChars ?? 256, longestDenylistLen, Math.min(256, longestCustomLen));
+  const leftContextChars = Math.max(64, options.leftContextChars ?? 96);
   const maxTokenChars = Math.max(holdbackChars, options.maxTokenChars ?? 2048);
   const maxBlockChars = Math.max(maxTokenChars, options.maxBlockChars ?? 4096);
   const catSet = options.categories instanceof Set
     ? options.categories
     : (Array.isArray(options.categories) ? new Set(options.categories) : null);
   const pemActive = options.enabled !== false && (!catSet || catSet.has('PEM_PRIVATE_KEY'));
+  const passwordActive = options.enabled !== false
+    && (!catSet || catSet.has('PASSWORD') || catSet.has('ENV_SECRET_ASSIGNMENT'));
   const categoriesFound = new Set();
   const styleCounts = Object.create(null);
   let redactionCount = 0;
@@ -1223,7 +1503,7 @@ export function createStreamProcessor(options = {}) {
     if (!isFinal) {
       for (const h of hits) {
         if (h.start < targetEnd && h.end > targetEnd) {
-          if (h.end - h.start < maxTokenChars) {
+          if (h.end - h.start < (h.category === 'PEM_PRIVATE_KEY' ? maxBlockChars : maxTokenChars)) {
             targetEnd = Math.max(base, h.start);
           } else {
             targetEnd = Math.max(targetEnd, h.end);
@@ -1258,7 +1538,7 @@ export function createStreamProcessor(options = {}) {
     const consumed = targetEnd - base;
     leftContext = (leftContext + pending.slice(0, consumed)).slice(-leftContextChars);
     pending = pending.slice(consumed);
-    return out;
+    return typeof options.transformEmittedChunk === 'function' && out ? options.transformEmittedChunk(out) : out;
   };
 
   return {
@@ -1277,7 +1557,9 @@ export function createStreamProcessor(options = {}) {
         }
         if (!incoming) return '';
       }
-      if (options.enabled === false) return incoming;
+      if (options.enabled === false) {
+        return typeof options.transformEmittedChunk === 'function' ? options.transformEmittedChunk(incoming) : incoming;
+      }
 
       let emitted = '';
       if (pemDrain) {
@@ -1341,10 +1623,16 @@ export function createStreamProcessor(options = {}) {
       }
       let safeCut = Math.max(0, pending.length - holdbackChars);
       if (openPem >= base && !options.observeOnly) safeCut = Math.min(safeCut, openPem - base);
+      if (passwordActive) {
+        const uq = UNCLOSED_QUOTED_PASSWORD_P1_P2A_RE.exec(win) || UNCLOSED_QUOTED_PASSWORD_P2B_RE.exec(win);
+        if (uq && win.length - Math.max(base, uq.index) <= Math.max(maxTokenChars, 336)) {
+          safeCut = Math.min(safeCut, Math.max(0, uq.index - base));
+        }
+      }
       const hits = scanDeterministic(win, options);
       for (const h of hits) {
         if (h.start >= base && h.end === win.length) {
-          const canGrowFurther = h.category !== 'CUSTOM_DENYLIST' || Boolean(h.isPrefix);
+          const canGrowFurther = h.category !== 'PEM_PRIVATE_KEY' && (h.category !== 'CUSTOM_DENYLIST' || Boolean(h.isPrefix)) && !h.isLiteral;
           if (!canGrowFurther) continue;
           if (win.length - h.start < maxTokenChars) {
             safeCut = Math.min(safeCut, h.start - base);
@@ -1360,6 +1648,7 @@ export function createStreamProcessor(options = {}) {
             categoriesFound.add(h.category);
             redactionCount += 1;
             const matchedSlice = pending;
+            const drainRe = getOversizedTokenDrainRe(h, win);
             if (options.observeOnly) {
               emitted += matchedSlice;
             } else {
@@ -1367,7 +1656,7 @@ export function createStreamProcessor(options = {}) {
             }
             leftContext = (leftContext + matchedSlice.slice(0, 32)).slice(-leftContextChars);
             pending = '';
-            drainingTokenRe = getOversizedTokenDrainRe(h);
+            drainingTokenRe = drainRe;
             drainingObserveOnly = Boolean(options.observeOnly);
             return emitted;
           }
@@ -1972,7 +2261,8 @@ export function createGuardedFetch(options = {}) {
     throw new Error('createGuardedFetch requires a fetch implementation');
   }
   const onReceipt = typeof options.onReceipt === 'function' ? options.onReceipt : null;
-  const scanOpts = policyToScanOptions(policy);
+  const normalizedCustomDetectors = normalizePipelineCustomDetectors(options.customDetectors);
+  const scanOpts = policyToScanOptions(policy, { customDetectors: normalizedCustomDetectors });
   const decoder = new TextDecoder('utf-8');
   const encoder = new TextEncoder();
 
@@ -2224,27 +2514,200 @@ export function createGuardPipeline(options = {}) {
   const premiseVerifier = typeof options.premiseVerifier === 'function' ? options.premiseVerifier : null;
   const premiseVerifierTimeoutMs = Math.max(50, Number(options.premiseVerifierTimeoutMs ?? 5000) || 5000);
   const repoRoot = typeof options.repoRoot === 'string' ? options.repoRoot : '';
-  const baseScanOpts = policyToScanOptions(policy);
+  const normalizedCustomDetectors = normalizePipelineCustomDetectors(options.customDetectors);
+  const customGuards = Array.isArray(options.customGuards) ? options.customGuards : [];
   const dryRun = policy.mode === 'dry-run';
+
+  const hasCustomGuardsFor = (boundaryName) =>
+    customGuards.some(
+      (g) =>
+        g
+        && typeof g.check === 'function'
+        && (!Array.isArray(g.boundaries) || g.boundaries.length === 0 || g.boundaries.includes(boundaryName)),
+    );
+
+  const applyCustomGuardsSync = (boundaryName, currentRes) => {
+    let cur = currentRes;
+    const rank = { allow: 0, flag: 1, redact: 2, block: 3 };
+    for (let i = 0; i < customGuards.length; i += 1) {
+      const g = customGuards[i];
+      if (!g || typeof g.check !== 'function') continue;
+      if (Array.isArray(g.boundaries) && g.boundaries.length > 0 && !g.boundaries.includes(boundaryName)) continue;
+      let verdict;
+      try {
+        verdict = g.check({ boundary: boundaryName, text: cur.text, decision: cur.decision, policy });
+        if (verdict && typeof verdict.then === 'function') {
+          throw new TypeError(`Synchronous customGuards.check() (${g.id || 'guard'}) must not return a Promise`);
+        }
+      } catch {
+        if (g.failClosed !== false && !dryRun) {
+          return {
+            ok: false,
+            allowed: false,
+            decision: 'block',
+            boundary: boundaryName,
+            reasonCode: `GUARDS_CUSTOM_GUARD_ERROR_${String(g.id || 'UNKNOWN').toUpperCase()}`,
+            categories: cur.categories,
+            text: '',
+          };
+        }
+        continue;
+      }
+      if (!verdict || typeof verdict !== 'object') continue;
+      const nextDec = verdict.decision;
+      if (!(nextDec in rank) || rank[nextDec] < rank[cur.decision]) continue;
+      const mergedCats = Array.from(new Set([...(cur.categories || []), ...(Array.isArray(verdict.categories) ? verdict.categories : [])]));
+      if (nextDec === 'block') {
+        if (dryRun) {
+          cur = {
+            ...cur,
+            decision: rank[cur.decision] < rank.flag ? 'flag' : cur.decision,
+            reasonCode: cur.reasonCode || verdict.reasonCode || `GUARDS_CUSTOM_${String(g.id || 'GUARD').toUpperCase()}_FLAGGED`,
+            categories: mergedCats,
+          };
+        } else {
+          cur = {
+            ok: false,
+            allowed: false,
+            decision: 'block',
+            boundary: boundaryName,
+            reasonCode: verdict.reasonCode || `GUARDS_CUSTOM_${String(g.id || 'GUARD').toUpperCase()}_BLOCKED`,
+            categories: mergedCats,
+            text: '',
+          };
+        }
+      } else if (nextDec === 'redact' && typeof verdict.text === 'string') {
+        if (dryRun) {
+          cur = {
+            ...cur,
+            decision: rank[cur.decision] < rank.flag ? 'flag' : cur.decision,
+            reasonCode: cur.reasonCode || verdict.reasonCode || `GUARDS_CUSTOM_${String(g.id || 'GUARD').toUpperCase()}_FLAGGED`,
+            categories: mergedCats,
+          };
+        } else {
+          cur = {
+            ok: true,
+            allowed: true,
+            decision: 'redact',
+            boundary: boundaryName,
+            reasonCode: verdict.reasonCode || cur.reasonCode || `GUARDS_CUSTOM_${String(g.id || 'GUARD').toUpperCase()}_REDACTED`,
+            categories: mergedCats,
+            text: verdict.text,
+          };
+        }
+      } else if (nextDec === 'flag' && rank[cur.decision] <= rank.flag) {
+        cur = {
+          ...cur,
+          decision: 'flag',
+          reasonCode: cur.reasonCode || verdict.reasonCode || `GUARDS_CUSTOM_${String(g.id || 'GUARD').toUpperCase()}_FLAGGED`,
+          categories: mergedCats,
+        };
+      }
+    }
+    return cur;
+  };
+
+  const redactStructuredLeavesWithCustomGuards = (boundaryName, node) => {
+    if (typeof node === 'string') {
+      const leafRes = applyCustomGuardsSync(boundaryName, {
+        ok: true,
+        allowed: true,
+        decision: 'allow',
+        boundary: boundaryName,
+        reasonCode: null,
+        categories: [],
+        text: node,
+      });
+      return leafRes.decision === 'redact' && typeof leafRes.text === 'string' ? leafRes.text : node;
+    }
+    if (Array.isArray(node)) {
+      return node.map((item) => redactStructuredLeavesWithCustomGuards(boundaryName, item));
+    }
+    if (node && typeof node === 'object') {
+      const out = {};
+      for (const [k, v] of Object.entries(node)) {
+        out[k] = redactStructuredLeavesWithCustomGuards(boundaryName, v);
+      }
+      return out;
+    }
+    return node;
+  };
+
+  const applyCustomGuardsOnStructured = (boundaryName, currentRes, structuredVal) => {
+    if (!hasCustomGuardsFor(boundaryName) || currentRes.decision === 'block') {
+      return { ...currentRes, value: structuredVal };
+    }
+    const serialized = typeof structuredVal === 'string'
+      ? structuredVal
+      : JSON.stringify(structuredVal ?? {});
+    const cg = applyCustomGuardsSync(boundaryName, { ...currentRes, text: serialized });
+    if (cg.decision === 'block') {
+      return { ...cg, value: null };
+    }
+    if (cg.decision === 'redact' && cg.text !== serialized) {
+      if (typeof structuredVal === 'string') {
+        return { ...cg, value: cg.text };
+      }
+      try {
+        const parsedVal = JSON.parse(cg.text);
+        return { ...cg, value: parsedVal, text: JSON.stringify(parsedVal) };
+      } catch {
+        const leafRedacted = redactStructuredLeavesWithCustomGuards(boundaryName, structuredVal);
+        return { ...cg, value: leafRedacted, text: JSON.stringify(leafRedacted) };
+      }
+    }
+    return { ...cg, value: structuredVal, text: serialized };
+  };
+
+  const streamCustomTransform = hasCustomGuardsFor('stream_output')
+    ? (piece) => {
+        if (!piece) return piece;
+        const cg = applyCustomGuardsSync('stream_output', {
+          ok: true,
+          allowed: true,
+          decision: 'allow',
+          boundary: 'stream_output',
+          reasonCode: null,
+          categories: [],
+          text: piece,
+        });
+        if (cg.decision === 'block' && !dryRun) {
+          throw new GuardsBlockedError(cg.reasonCode || 'Stream output blocked by custom guard', {
+            boundary: 'stream_output',
+            reasonCode: cg.reasonCode || 'GUARDS_STREAM_BLOCKED',
+            categories: cg.categories,
+          });
+        }
+        if (cg.decision === 'redact' && typeof cg.text === 'string' && !dryRun) {
+          return cg.text;
+        }
+        return piece;
+      }
+    : null;
+
+  const baseScanOpts = {
+    ...policyToScanOptions(policy, { customDetectors: normalizedCustomDetectors }),
+    ...(streamCustomTransform ? { transformEmittedChunk: streamCustomTransform } : {}),
+  };
 
   const evaluateTextBoundary = (boundaryName, action, rawText) => {
     const str = String(rawText ?? '');
     if (action === 'off' || !baseScanOpts.enabled) {
-      return { ok: true, allowed: true, decision: 'allow', boundary: boundaryName, reasonCode: null, categories: [], text: str };
+      return applyCustomGuardsSync(boundaryName, { ok: true, allowed: true, decision: 'allow', boundary: boundaryName, reasonCode: null, categories: [], text: str });
     }
     const hits = scanDeterministic(str, baseScanOpts);
     if (hits.length === 0) {
-      return { ok: true, allowed: true, decision: 'allow', boundary: boundaryName, reasonCode: null, categories: [], text: str };
+      return applyCustomGuardsSync(boundaryName, { ok: true, allowed: true, decision: 'allow', boundary: boundaryName, reasonCode: null, categories: [], text: str });
     }
     const categories = Array.from(new Set(hits.map((h) => h.category)));
     if (action === 'flag' || dryRun) {
-      return { ok: true, allowed: true, decision: 'flag', boundary: boundaryName, reasonCode: `GUARDS_${boundaryName.toUpperCase()}_FLAGGED`, categories, text: str };
+      return applyCustomGuardsSync(boundaryName, { ok: true, allowed: true, decision: 'flag', boundary: boundaryName, reasonCode: `GUARDS_${boundaryName.toUpperCase()}_FLAGGED`, categories, text: str });
     }
     if (action === 'block') {
       return { ok: false, allowed: false, decision: 'block', boundary: boundaryName, reasonCode: `GUARDS_${boundaryName.toUpperCase()}_BLOCKED`, categories, text: '' };
     }
     const redacted = redactOnePass(str, baseScanOpts);
-    return { ok: true, allowed: true, decision: 'redact', boundary: boundaryName, reasonCode: `GUARDS_${boundaryName.toUpperCase()}_REDACTED`, categories, text: redacted };
+    return applyCustomGuardsSync(boundaryName, { ok: true, allowed: true, decision: 'redact', boundary: boundaryName, reasonCode: `GUARDS_${boundaryName.toUpperCase()}_REDACTED`, categories, text: redacted });
   };
 
   return {
@@ -2275,37 +2738,64 @@ export function createGuardPipeline(options = {}) {
         }
       }
 
+      let baseRes;
       if (action === 'off' || !baseScanOpts.enabled) {
-        return { ok: true, allowed: true, decision: 'allow', boundary: 'tool_call', reasonCode: null, categories: [], args };
+        baseRes = { ok: true, allowed: true, decision: 'allow', boundary: 'tool_call', reasonCode: null, categories: [], args };
+      } else {
+        const allowedKeys = policy.piiRedaction.vaultEnabled && Array.isArray(policy.piiRedaction.vaultAllowTools?.[toolName])
+          ? new Set(policy.piiRedaction.vaultAllowTools[toolName])
+          : null;
+        const scanOpts = action === 'block_secrets' ? { ...baseScanOpts, onlySecrets: true } : baseScanOpts;
+        const stats = { hitCount: 0, categories: new Set() };
+        const shouldRedact = action === 'redact' && !dryRun;
+        const nextArgs = scrubStructuredValue(args, scanOpts, allowedKeys, '', stats, shouldRedact);
+
+        if (stats.hitCount === 0) {
+          baseRes = { ok: true, allowed: true, decision: 'allow', boundary: 'tool_call', reasonCode: null, categories: [], args };
+        } else {
+          const categories = Array.from(stats.categories);
+          if (action === 'flag' || dryRun) {
+            baseRes = { ok: true, allowed: true, decision: 'flag', boundary: 'tool_call', reasonCode: 'GUARDS_TOOL_CALL_FLAGGED', categories, args };
+          } else if (action === 'block_secrets' || action === 'block') {
+            return {
+              ok: false,
+              allowed: false,
+              decision: 'block',
+              boundary: 'tool_call',
+              reasonCode: action === 'block_secrets' ? 'GUARDS_TOOL_CALL_SECRET_BLOCKED' : 'GUARDS_TOOL_CALL_BLOCKED',
+              categories,
+              args,
+            };
+          } else {
+            baseRes = { ok: true, allowed: true, decision: 'redact', boundary: 'tool_call', reasonCode: 'GUARDS_TOOL_CALL_REDACTED', categories, args: nextArgs };
+          }
+        }
       }
 
-      const allowedKeys = policy.piiRedaction.vaultEnabled && Array.isArray(policy.piiRedaction.vaultAllowTools?.[toolName])
-        ? new Set(policy.piiRedaction.vaultAllowTools[toolName])
-        : null;
-      const scanOpts = action === 'block_secrets' ? { ...baseScanOpts, onlySecrets: true } : baseScanOpts;
-      const stats = { hitCount: 0, categories: new Set() };
-      const shouldRedact = action === 'redact' && !dryRun;
-      const nextArgs = scrubStructuredValue(args, scanOpts, allowedKeys, '', stats, shouldRedact);
-
-      if (stats.hitCount === 0) {
-        return { ok: true, allowed: true, decision: 'allow', boundary: 'tool_call', reasonCode: null, categories: [], args };
+      if (!hasCustomGuardsFor('tool_call')) {
+        return baseRes;
       }
-      const categories = Array.from(stats.categories);
-      if (action === 'flag' || dryRun) {
-        return { ok: true, allowed: true, decision: 'flag', boundary: 'tool_call', reasonCode: 'GUARDS_TOOL_CALL_FLAGGED', categories, args };
-      }
-      if (action === 'block_secrets' || action === 'block') {
+      const cg = applyCustomGuardsOnStructured('tool_call', baseRes, baseRes.args);
+      if (cg.decision === 'block') {
         return {
           ok: false,
           allowed: false,
           decision: 'block',
           boundary: 'tool_call',
-          reasonCode: action === 'block_secrets' ? 'GUARDS_TOOL_CALL_SECRET_BLOCKED' : 'GUARDS_TOOL_CALL_BLOCKED',
-          categories,
+          reasonCode: cg.reasonCode || 'GUARDS_TOOL_CALL_BLOCKED',
+          categories: cg.categories,
           args,
         };
       }
-      return { ok: true, allowed: true, decision: 'redact', boundary: 'tool_call', reasonCode: 'GUARDS_TOOL_CALL_REDACTED', categories, args: nextArgs };
+      return {
+        ok: cg.ok,
+        allowed: cg.allowed,
+        decision: cg.decision,
+        boundary: 'tool_call',
+        reasonCode: cg.reasonCode,
+        categories: cg.categories,
+        args: cg.decision === 'redact' ? cg.value : baseRes.args,
+      };
     },
 
     guardToolOutput({ output } = {}) {
@@ -2314,23 +2804,52 @@ export function createGuardPipeline(options = {}) {
         const res = evaluateTextBoundary('tool_output', action, output ?? '');
         return { ...res, output: res.text };
       }
+      let baseRes;
       if (action === 'off' || !baseScanOpts.enabled) {
-        return { ok: true, allowed: true, decision: 'allow', boundary: 'tool_output', reasonCode: null, categories: [], output, text: JSON.stringify(output) };
+        baseRes = { ok: true, allowed: true, decision: 'allow', boundary: 'tool_output', reasonCode: null, categories: [], output, text: JSON.stringify(output) };
+      } else {
+        const stats = { hitCount: 0, categories: new Set() };
+        const shouldRedact = action === 'redact' && !dryRun;
+        const nextOutput = scrubStructuredValue(output, baseScanOpts, null, '', stats, shouldRedact);
+        if (stats.hitCount === 0) {
+          baseRes = { ok: true, allowed: true, decision: 'allow', boundary: 'tool_output', reasonCode: null, categories: [], output, text: JSON.stringify(output) };
+        } else {
+          const categories = Array.from(stats.categories);
+          if (action === 'flag' || dryRun) {
+            baseRes = { ok: true, allowed: true, decision: 'flag', boundary: 'tool_output', reasonCode: 'GUARDS_TOOL_OUTPUT_FLAGGED', categories, output, text: JSON.stringify(output) };
+          } else if (action === 'block') {
+            return { ok: false, allowed: false, decision: 'block', boundary: 'tool_output', reasonCode: 'GUARDS_TOOL_OUTPUT_BLOCKED', categories, output: null, text: '' };
+          } else {
+            baseRes = { ok: true, allowed: true, decision: 'redact', boundary: 'tool_output', reasonCode: 'GUARDS_TOOL_OUTPUT_REDACTED', categories, output: nextOutput, text: JSON.stringify(nextOutput) };
+          }
+        }
       }
-      const stats = { hitCount: 0, categories: new Set() };
-      const shouldRedact = action === 'redact' && !dryRun;
-      const nextOutput = scrubStructuredValue(output, baseScanOpts, null, '', stats, shouldRedact);
-      if (stats.hitCount === 0) {
-        return { ok: true, allowed: true, decision: 'allow', boundary: 'tool_output', reasonCode: null, categories: [], output, text: JSON.stringify(output) };
+      if (!hasCustomGuardsFor('tool_output')) {
+        return baseRes;
       }
-      const categories = Array.from(stats.categories);
-      if (action === 'flag' || dryRun) {
-        return { ok: true, allowed: true, decision: 'flag', boundary: 'tool_output', reasonCode: 'GUARDS_TOOL_OUTPUT_FLAGGED', categories, output, text: JSON.stringify(output) };
+      const cg = applyCustomGuardsOnStructured('tool_output', baseRes, baseRes.output);
+      if (cg.decision === 'block') {
+        return {
+          ok: false,
+          allowed: false,
+          decision: 'block',
+          boundary: 'tool_output',
+          reasonCode: cg.reasonCode || 'GUARDS_TOOL_OUTPUT_BLOCKED',
+          categories: cg.categories,
+          output: null,
+          text: '',
+        };
       }
-      if (action === 'block') {
-        return { ok: false, allowed: false, decision: 'block', boundary: 'tool_output', reasonCode: 'GUARDS_TOOL_OUTPUT_BLOCKED', categories, output: null, text: '' };
-      }
-      return { ok: true, allowed: true, decision: 'redact', boundary: 'tool_output', reasonCode: 'GUARDS_TOOL_OUTPUT_REDACTED', categories, output: nextOutput, text: JSON.stringify(nextOutput) };
+      return {
+        ok: cg.ok,
+        allowed: cg.allowed,
+        decision: cg.decision,
+        boundary: 'tool_output',
+        reasonCode: cg.reasonCode,
+        categories: cg.categories,
+        output: cg.value,
+        text: cg.text,
+      };
     },
 
     guardStream(iterable) {
@@ -2364,12 +2883,16 @@ export function createGuardPipeline(options = {}) {
     },
 
     guardFetch(fetchImpl) {
-      return createGuardedFetch({ policy, fetch: fetchImpl });
+      return createGuardedFetch({
+        policy,
+        fetch: fetchImpl,
+        customDetectors: normalizedCustomDetectors,
+      });
     },
 
     async guardMemoryWrite({ userMessage = '', draftReply = '', record } = {}) {
       const action = policy.boundaries.memoryWrite;
-      if (action === 'off') {
+      if (action === 'off' && !hasCustomGuardsFor('memory_write')) {
         return { ok: true, allowed: true, decision: 'allow', boundary: 'memory_write', reasonCode: null, categories: [], record, draftReply };
       }
       if (action === 'block' && !dryRun) {
@@ -2378,13 +2901,152 @@ export function createGuardPipeline(options = {}) {
 
       const stats = { hitCount: 0, categories: new Set() };
       const shouldRedact = (action === 'redact' || action === 'verify_and_redact') && !dryRun && baseScanOpts.enabled;
-      const scrubbedRecord = baseScanOpts.enabled
+      let scrubbedRecord = action !== 'off' && baseScanOpts.enabled
         ? scrubStructuredValue(record, baseScanOpts, null, '', stats, shouldRedact)
         : record;
-      const scrubbedDraft = typeof draftReply === 'string' && baseScanOpts.enabled
-        ? (shouldRedact ? redactOnePass(draftReply, baseScanOpts) : draftReply)
-        : draftReply;
-      const categories = Array.from(stats.categories);
+      let scrubbedDraft = draftReply;
+      if (action !== 'off' && typeof draftReply === 'string' && draftReply.length > 0 && baseScanOpts.enabled) {
+        const draftHits = scanDeterministic(draftReply, baseScanOpts);
+        if (draftHits.length > 0) {
+          for (const h of draftHits) stats.categories.add(h.category);
+          stats.hitCount += draftHits.length;
+          if (shouldRedact) scrubbedDraft = redactOnePass(draftReply, baseScanOpts);
+        }
+      }
+      let categories = Array.from(stats.categories);
+      let curDecision = stats.hitCount > 0 ? (action === 'flag' || dryRun ? 'flag' : 'redact') : 'allow';
+      let curReasonCode = stats.hitCount > 0 ? (curDecision === 'flag' ? 'GUARDS_MEMORY_FLAGGED' : 'GUARDS_MEMORY_REDACTED') : null;
+
+      if (hasCustomGuardsFor('memory_write')) {
+        let ranAny = false;
+        if (typeof userMessage === 'string' && userMessage.length > 0) {
+          ranAny = true;
+          const cgUser = applyCustomGuardsSync('memory_write', {
+            ok: true,
+            allowed: true,
+            decision: curDecision,
+            boundary: 'memory_write',
+            reasonCode: curReasonCode,
+            categories,
+            text: userMessage,
+          });
+          if (cgUser.decision === 'block') {
+            return {
+              ok: false,
+              allowed: false,
+              decision: 'block',
+              boundary: 'memory_write',
+              reasonCode: cgUser.reasonCode || 'GUARDS_MEMORY_WRITE_BLOCKED',
+              categories: cgUser.categories,
+              record: null,
+              draftReply: '',
+            };
+          }
+          categories = cgUser.categories;
+          if (cgUser.decision === 'flag' && curDecision === 'allow') {
+            curDecision = 'flag';
+            curReasonCode = cgUser.reasonCode;
+          }
+        }
+        if (typeof scrubbedDraft === 'string' && scrubbedDraft.length > 0) {
+          ranAny = true;
+          const cgDraft = applyCustomGuardsSync('memory_write', {
+            ok: true,
+            allowed: true,
+            decision: curDecision,
+            boundary: 'memory_write',
+            reasonCode: curReasonCode,
+            categories,
+            text: scrubbedDraft,
+          });
+          if (cgDraft.decision === 'block') {
+            return {
+              ok: false,
+              allowed: false,
+              decision: 'block',
+              boundary: 'memory_write',
+              reasonCode: cgDraft.reasonCode || 'GUARDS_MEMORY_WRITE_BLOCKED',
+              categories: cgDraft.categories,
+              record: null,
+              draftReply: '',
+            };
+          }
+          categories = cgDraft.categories;
+          if (cgDraft.decision === 'redact') {
+            scrubbedDraft = cgDraft.text;
+            curDecision = 'redact';
+            curReasonCode = cgDraft.reasonCode || curReasonCode || 'GUARDS_MEMORY_REDACTED';
+          } else if (cgDraft.decision === 'flag' && curDecision === 'allow') {
+            curDecision = 'flag';
+            curReasonCode = cgDraft.reasonCode;
+          }
+        }
+        if (scrubbedRecord !== undefined && scrubbedRecord !== null) {
+          ranAny = true;
+          const cgRec = applyCustomGuardsOnStructured(
+            'memory_write',
+            {
+              ok: true,
+              allowed: true,
+              decision: curDecision,
+              boundary: 'memory_write',
+              reasonCode: curReasonCode,
+              categories,
+              text: '',
+            },
+            scrubbedRecord,
+          );
+          if (cgRec.decision === 'block') {
+            return {
+              ok: false,
+              allowed: false,
+              decision: 'block',
+              boundary: 'memory_write',
+              reasonCode: cgRec.reasonCode || 'GUARDS_MEMORY_WRITE_BLOCKED',
+              categories: cgRec.categories,
+              record: null,
+              draftReply: scrubbedDraft,
+            };
+          }
+          categories = cgRec.categories;
+          if (cgRec.decision === 'redact') {
+            scrubbedRecord = cgRec.value;
+            curDecision = 'redact';
+            curReasonCode = cgRec.reasonCode || curReasonCode || 'GUARDS_MEMORY_REDACTED';
+          } else if (cgRec.decision === 'flag' && curDecision === 'allow') {
+            curDecision = 'flag';
+            curReasonCode = cgRec.reasonCode;
+          }
+        }
+        if (!ranAny) {
+          const cgEmpty = applyCustomGuardsSync('memory_write', {
+            ok: true,
+            allowed: true,
+            decision: curDecision,
+            boundary: 'memory_write',
+            reasonCode: curReasonCode,
+            categories,
+            text: '',
+          });
+          if (cgEmpty.decision === 'block') {
+            return {
+              ok: false,
+              allowed: false,
+              decision: 'block',
+              boundary: 'memory_write',
+              reasonCode: cgEmpty.reasonCode || 'GUARDS_MEMORY_WRITE_BLOCKED',
+              categories: cgEmpty.categories,
+              record: null,
+              draftReply: '',
+            };
+          }
+          categories = cgEmpty.categories;
+          if (cgEmpty.decision === 'flag' && curDecision === 'allow') {
+            curDecision = 'flag';
+            curReasonCode = cgEmpty.reasonCode;
+          }
+        }
+      }
 
       if (action === 'verify_and_redact' && policy.premiseGuard.enabled && premiseVerifier) {
         let verdict = null;
@@ -2457,11 +3119,11 @@ export function createGuardPipeline(options = {}) {
         }
       }
 
-      if (stats.hitCount > 0) {
-        if (action === 'flag' || dryRun) {
-          return { ok: true, allowed: true, decision: 'flag', boundary: 'memory_write', reasonCode: 'GUARDS_MEMORY_FLAGGED', categories, record, draftReply };
-        }
-        return { ok: true, allowed: true, decision: 'redact', boundary: 'memory_write', reasonCode: 'GUARDS_MEMORY_REDACTED', categories, record: scrubbedRecord, draftReply: scrubbedDraft };
+      if (curDecision === 'flag') {
+        return { ok: true, allowed: true, decision: 'flag', boundary: 'memory_write', reasonCode: curReasonCode || 'GUARDS_MEMORY_FLAGGED', categories, record, draftReply };
+      }
+      if (curDecision === 'redact') {
+        return { ok: true, allowed: true, decision: 'redact', boundary: 'memory_write', reasonCode: curReasonCode || 'GUARDS_MEMORY_REDACTED', categories, record: scrubbedRecord, draftReply: scrubbedDraft };
       }
 
       return { ok: true, allowed: true, decision: 'allow', boundary: 'memory_write', reasonCode: null, categories: [], record: scrubbedRecord, draftReply: scrubbedDraft };
@@ -2489,34 +3151,124 @@ export function convertGuardrailsMd(sourceMarkdown) {
       const fmLines = lines.slice(1, endIdx);
       body = lines.slice(endIdx + 1).join('\n').trim();
       let inDeny = false;
-      for (const line of fmLines) {
+      let denyIndent = 0;
+      let inRules = false;
+      let ruleItemIndent = -1;
+      let resourcesIndent = 0;
+      let ruleEffect = '';
+      let ruleAction = '';
+      let ruleResources = [];
+      let inRuleResources = false;
+      const flushRule = () => {
+        if (
+          ruleEffect === 'deny'
+          && (!ruleAction || ruleAction === 'filesystem.read' || ruleAction === 'filesystem.*' || ruleAction === '*')
+          && ruleResources.length > 0
+        ) {
+          extraDeny.push(...ruleResources);
+        }
+        ruleEffect = '';
+        ruleAction = '';
+        ruleResources = [];
+        inRuleResources = false;
+        resourcesIndent = 0;
+      };
+      for (let idx = 0; idx < fmLines.length; idx += 1) {
+        const line = fmLines[idx];
+        const lineNum = idx + 2;
         const t = line.trim();
         if (!t || t.startsWith('#')) continue;
+        const indent = line.length - line.trimStart().length;
+        const cleanLine = stripInlineComment(t);
+
+        if (inDeny && (!t.startsWith('- ') || indent < denyIndent)) {
+          inDeny = false;
+        }
+        if (inRuleResources && (!t.startsWith('- ') || indent < resourcesIndent)) {
+          inRuleResources = false;
+        }
+        if (indent === 0 && cleanLine !== 'rules:' && !t.startsWith('- ')) {
+          flushRule();
+          inRules = false;
+          ruleItemIndent = -1;
+        }
+
         if (t.startsWith('mode:')) {
           const val = stripInlineComment(t.slice(5)).replace(/^["']|["']$/g, '');
           if (val === 'enforce' || val === 'dry-run') mode = val;
           inDeny = false;
         } else if (t.startsWith('deny_paths:')) {
           const rest = stripInlineComment(t.slice('deny_paths:'.length));
-          if (rest.startsWith('[') && rest.endsWith(']')) {
-            const parsed = parseScalar(rest, 1);
-            if (Array.isArray(parsed)) extraDeny.push(...parsed);
-            inDeny = false;
-          } else {
+          if (!rest) {
             inDeny = true;
+            denyIndent = indent;
+          } else {
+            const parsed = parseScalar(rest, lineNum);
+            if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
+              extraDeny.push(...parsed);
+            } else if (typeof parsed === 'string' && parsed) {
+              extraDeny.push(parsed);
+            } else {
+              throw new GuardsPolicyParseError('Invalid deny_paths value in source policy', lineNum);
+            }
+            inDeny = false;
           }
         } else if (inDeny && t.startsWith('- ')) {
-          const val = parseScalar(t.slice(2), 1);
-          if (typeof val === 'string') extraDeny.push(val);
-        } else {
+          const val = parseScalar(t.slice(2).trim(), lineNum);
+          if (typeof val !== 'string') {
+            throw new GuardsPolicyParseError('Invalid deny_paths item in source policy', lineNum);
+          }
+          extraDeny.push(val);
+        } else if (indent === 0 && cleanLine === 'rules:') {
           inDeny = false;
+          inRules = true;
+          ruleItemIndent = -1;
+        } else if (inRules) {
+          if (inRuleResources && indent >= resourcesIndent && t.startsWith('- ')) {
+            const val = parseScalar(t.slice(2).trim(), lineNum);
+            if (typeof val !== 'string') {
+              throw new GuardsPolicyParseError('Invalid rule resource item in source policy', lineNum);
+            }
+            ruleResources.push(val);
+            continue;
+          }
+          let entry = t;
+          if (t.startsWith('- ') && (ruleItemIndent === -1 || indent <= ruleItemIndent)) {
+            flushRule();
+            ruleItemIndent = indent;
+            entry = t.slice(2).trim();
+          }
+          if (entry.startsWith('effect:')) {
+            ruleEffect = stripInlineComment(entry.slice(7)).replace(/^["']|["']$/g, '').trim();
+            inRuleResources = false;
+          } else if (entry.startsWith('action:')) {
+            ruleAction = stripInlineComment(entry.slice(7)).replace(/^["']|["']$/g, '').trim();
+            inRuleResources = false;
+          } else if (entry.startsWith('resources:')) {
+            const rest = stripInlineComment(entry.slice('resources:'.length));
+            if (!rest) {
+              inRuleResources = true;
+              resourcesIndent = t.startsWith('- ') ? indent + 2 : indent;
+            } else {
+              const parsed = parseScalar(rest, lineNum);
+              if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
+                ruleResources.push(...parsed);
+              } else if (typeof parsed === 'string' && parsed) {
+                ruleResources.push(parsed);
+              } else {
+                throw new GuardsPolicyParseError('Invalid rule resources value in source policy', lineNum);
+              }
+              inRuleResources = false;
+            }
+          }
         }
       }
+      flushRule();
     }
   }
 
   const denyPaths = unionStrings(['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*', '**/*id_ed25519*', '**/*id_ecdsa*'], extraDeny);
-  const denyBlock = denyPaths.map((p) => `    - "${p}"`).join('\n');
+  const denyBlock = denyPaths.map((p) => `    - "${String(p).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join('\n');
   const finalBody = body || '# Guardrails for this repository\n\nNever print a value from a file that `deny_paths` matches.';
   return `---
 guards_spec: "1.0"
@@ -2535,4 +3287,825 @@ ${denyBlock}
 
 ${finalBody}
 `;
+}
+
+// ---------------------------------------------------------------------------
+// BYOG Declarative Custom Detectors (.guards/custom-detectors.json) &
+// Offline Prompt-to-GUARDS.md Monotonic Compiler (Option M1 + M2 Int8)
+// ---------------------------------------------------------------------------
+
+function isCustomBodyCharAllowed(ch, charset) {
+  const c = ch.charCodeAt(0);
+  const isDigit = c >= 48 && c <= 57;
+  const isUpper = c >= 65 && c <= 90;
+  const isLower = c >= 97 && c <= 122;
+  if (charset === 'digits') return isDigit;
+  if (charset === 'hex') return isDigit || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+  if (charset === 'base62') return isDigit || isUpper || isLower;
+  if (charset === 'base64url') return isDigit || isUpper || isLower || ch === '_' || ch === '-';
+  return isDigit || isUpper || isLower || ch === '_' || ch === '-' || ch === '.';
+}
+
+function isAsciiWordChar(ch) {
+  if (!ch) return false;
+  const c = ch.charCodeAt(0);
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || ch === '_';
+}
+
+export function scanCustomDetectors(text, compiledDetectors) {
+  if (!text || !Array.isArray(compiledDetectors) || compiledDetectors.length === 0) return [];
+  const hits = [];
+  for (let d = 0; d < compiledDetectors.length; d += 1) {
+    const det = compiledDetectors[d];
+    if (!det || typeof det !== 'object') continue;
+    const detSecret = det.isSecret !== undefined ? det.isSecret !== false : det.is_secret !== false;
+    const detWordBoundary = det.wordBoundary !== undefined ? det.wordBoundary !== false : det.word_boundary !== false;
+    if (typeof det.scan === 'function') {
+      const extHits = det.scan(text);
+      if (Array.isArray(extHits)) {
+        for (let k = 0; k < extHits.length; k += 1) {
+          const h = extHits[k];
+          if (h && Number.isInteger(h.start) && Number.isInteger(h.end) && h.start >= 0 && h.end > h.start && h.end <= text.length) {
+            hits.push({
+              category: String(h.category || det.id || 'CUSTOM_DETECTOR'),
+              isSecret: h.isSecret !== undefined ? Boolean(h.isSecret) : detSecret,
+              start: h.start,
+              end: h.end,
+              value: text.slice(h.start, h.end),
+            });
+          }
+        }
+      }
+      continue;
+    }
+    if (det.kind === 'literal' && typeof det.literal === 'string') {
+      const needle = det.literal;
+      if (!needle || needle.length === 0) continue;
+      let pos = 0;
+      while (pos <= text.length - needle.length) {
+        const idx = text.indexOf(needle, pos);
+        if (idx === -1) break;
+        const end = idx + needle.length;
+        const leftOk = !detWordBoundary || idx === 0 || !isAsciiWordChar(text[idx - 1]);
+        const rightOk = !detWordBoundary || end >= text.length || !isAsciiWordChar(text[end]);
+        if (leftOk && rightOk) {
+          hits.push({ category: det.id, isSecret: detSecret, start: idx, end, value: needle, isLiteral: true });
+          pos = end;
+        } else {
+          pos = idx + 1;
+        }
+      }
+    } else if (det.kind === 'prefix' && typeof det.prefix === 'string') {
+      const pfx = det.prefix;
+      if (!pfx || pfx.length === 0) continue;
+      const charset = det.bodyCharset || det.body_charset || 'alnum_dash';
+      const minLen = Number(det.minLen ?? det.min_len ?? Math.max(8, pfx.length + 4));
+      const maxLen = Number(det.maxLen ?? det.max_len ?? 96);
+      let pos = 0;
+      while (pos <= text.length - pfx.length) {
+        const idx = text.indexOf(pfx, pos);
+        if (idx === -1) break;
+        const leftOk = !detWordBoundary || idx === 0 || !isAsciiWordChar(text[idx - 1]);
+        if (!leftOk) {
+          pos = idx + 1;
+          continue;
+        }
+        let cursor = idx + pfx.length;
+        const maxEnd = Math.min(text.length, idx + maxLen);
+        while (cursor < maxEnd && isCustomBodyCharAllowed(text[cursor], charset)) {
+          cursor += 1;
+        }
+        const totalLen = cursor - idx;
+        const overflowed = cursor < text.length && isCustomBodyCharAllowed(text[cursor], charset);
+        const rightOk = !detWordBoundary || cursor >= text.length || !isAsciiWordChar(text[cursor]);
+        if (!overflowed && rightOk && totalLen >= minLen && totalLen <= maxLen) {
+          hits.push({
+            category: det.id,
+            isSecret: detSecret,
+            start: idx,
+            end: cursor,
+            value: text.slice(idx, cursor),
+          });
+          pos = cursor;
+        } else {
+          pos = idx + 1;
+        }
+      }
+    }
+  }
+  return hits;
+}
+
+const CAMEL_TO_SNAKE_DETECTOR_KEYS = {
+  wordBoundary: 'word_boundary',
+  isSecret: 'is_secret',
+  bodyCharset: 'body_charset',
+  minLen: 'min_len',
+  maxLen: 'max_len',
+  mustMatch: 'must_match',
+  mustNotMatch: 'must_not_match',
+};
+
+function normalizeProgrammaticDetectorItem(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+  const out = {};
+  for (const [k, v] of Object.entries(item)) {
+    const mapped = CAMEL_TO_SNAKE_DETECTOR_KEYS[k] || k;
+    if (v !== undefined && out[mapped] === undefined) {
+      out[mapped] = v;
+    }
+  }
+  if (out.kind === undefined) {
+    if (typeof out.prefix === 'string') out.kind = 'prefix';
+    else if (typeof out.literal === 'string') out.kind = 'literal';
+  }
+  return out;
+}
+
+export function validateCustomDetectorsConfig(rawInput) {
+  const isProgrammaticObject = typeof rawInput !== 'string';
+  let obj = rawInput;
+  if (!isProgrammaticObject) {
+    if (rawInput.length > 65536) {
+      return { ok: false, error: 'custom-detectors.json exceeds 64 KB limit.' };
+    }
+    try {
+      obj = JSON.parse(rawInput);
+    } catch (err) {
+      return { ok: false, error: `Invalid JSON in custom-detectors.json: ${err instanceof Error ? err.message : String(err)}` };
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    return { ok: false, error: 'custom-detectors.json root must be a JSON object.' };
+  }
+  const allowedRoot = new Set(['$schema', 'custom_detectors_spec', 'detectors']);
+  for (const k of Object.keys(obj)) {
+    if (!allowedRoot.has(k)) {
+      return { ok: false, error: `Unknown root key "${k}" in custom-detectors.json.` };
+    }
+  }
+  if (obj.custom_detectors_spec !== '1.0') {
+    return { ok: false, error: 'custom_detectors_spec must equal "1.0".' };
+  }
+  if (!Array.isArray(obj.detectors)) {
+    return { ok: false, error: '"detectors" must be an array.' };
+  }
+  if (obj.detectors.length > 64) {
+    return { ok: false, error: 'custom-detectors.json supports at most 64 detectors.' };
+  }
+  const allowedItemKeys = new Set([
+    'id', 'kind', 'prefix', 'literal', 'body_charset', 'min_len', 'max_len',
+    'word_boundary', 'is_secret', 'must_match', 'must_not_match',
+  ]);
+  const validCharsets = new Set(['base62', 'alnum_dash', 'hex', 'base64url', 'digits']);
+  const seenIds = new Set();
+  const compiled = [];
+
+  for (let i = 0; i < obj.detectors.length; i += 1) {
+    const rawItem = obj.detectors[i];
+    if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+      return { ok: false, error: `Detector #${i + 1} must be an object.` };
+    }
+    const item = isProgrammaticObject ? normalizeProgrammaticDetectorItem(rawItem) : rawItem;
+    for (const k of Object.keys(item)) {
+      if (!allowedItemKeys.has(k)) {
+        return { ok: false, error: `Detector #${i + 1} has unknown key "${k}".` };
+      }
+    }
+    const id = String(item.id || '');
+    if (!/^[A-Z][A-Z0-9_]{2,47}$/.test(id)) {
+      return { ok: false, error: `Detector #${i + 1} id "${id}" must match ^[A-Z][A-Z0-9_]{2,47}$.` };
+    }
+    if (ALL_CATEGORIES.has(id) || id === 'CUSTOM_DENYLIST') {
+      return { ok: false, error: `Detector "${id}" cannot shadow a built-in GUARDS.md detector.` };
+    }
+    if (seenIds.has(id)) {
+      return { ok: false, error: `Duplicate custom detector id "${id}".` };
+    }
+    seenIds.add(id);
+
+    const kind = item.kind;
+    if (kind !== 'prefix' && kind !== 'literal') {
+      return { ok: false, error: `Detector "${id}" kind must be "prefix" or "literal".` };
+    }
+    const wordBoundary = item.word_boundary !== false;
+    const isSecret = item.is_secret !== false;
+    let det;
+    if (kind === 'literal') {
+      if (typeof item.literal !== 'string' || item.literal.length < 4 || item.literal.length > 128) {
+        return { ok: false, error: `Detector "${id}" literal must be 4..128 characters.` };
+      }
+      det = { id, kind, literal: item.literal, wordBoundary, isSecret };
+    } else {
+      if (typeof item.prefix !== 'string' || item.prefix.length < 3 || item.prefix.length > 64) {
+        return { ok: false, error: `Detector "${id}" prefix must be 3..64 characters.` };
+      }
+      const bodyCharset = item.body_charset || 'alnum_dash';
+      if (!validCharsets.has(bodyCharset)) {
+        return { ok: false, error: `Detector "${id}" body_charset "${bodyCharset}" is invalid.` };
+      }
+      const minLen = item.min_len === undefined ? Math.max(8, item.prefix.length + 4) : Number(item.min_len);
+      const maxLen = item.max_len === undefined ? 96 : Number(item.max_len);
+      if (!Number.isInteger(minLen) || !Number.isInteger(maxLen) || minLen < item.prefix.length + 1 || maxLen > 256 || minLen > maxLen) {
+        return { ok: false, error: `Detector "${id}" min_len/max_len must satisfy prefix.length < min_len <= max_len <= 256.` };
+      }
+      det = { id, kind, prefix: item.prefix, bodyCharset, minLen, maxLen, wordBoundary, isSecret };
+    }
+    if (item.must_match !== undefined) {
+      if (!Array.isArray(item.must_match) || item.must_match.length === 0 || item.must_match.length > 16) {
+        return { ok: false, error: `Detector "${id}" must_match must contain 1..16 sample strings.` };
+      }
+      for (const sample of item.must_match) {
+        if (typeof sample !== 'string' || scanCustomDetectors(sample, [det]).length === 0) {
+          return { ok: false, error: `Detector "${id}" self-test failed: must_match sample did not match.` };
+        }
+      }
+    }
+    if (item.must_not_match !== undefined) {
+      if (!Array.isArray(item.must_not_match) || item.must_not_match.length === 0 || item.must_not_match.length > 16) {
+        return { ok: false, error: `Detector "${id}" must_not_match must contain 1..16 sample strings.` };
+      }
+      for (const sample of item.must_not_match) {
+        if (typeof sample !== 'string' || scanCustomDetectors(sample, [det]).length > 0) {
+          return { ok: false, error: `Detector "${id}" self-test failed: must_not_match sample matched.` };
+        }
+      }
+    }
+    compiled.push(det);
+  }
+  return { ok: true, detectors: compiled };
+}
+
+function normalizePipelineCustomDetectors(rawCustom) {
+  if (!rawCustom) return [];
+  if (!Array.isArray(rawCustom) && typeof rawCustom === 'object' && rawCustom.custom_detectors_spec === '1.0') {
+    const validated = validateCustomDetectorsConfig(rawCustom);
+    if (!validated.ok) throw new GuardsPolicyParseError(validated.error);
+    return validated.detectors;
+  }
+  if (!Array.isArray(rawCustom)) return [];
+  const fnAdapters = [];
+  const declarative = [];
+  for (let i = 0; i < rawCustom.length; i += 1) {
+    const item = rawCustom[i];
+    if (!item || typeof item !== 'object') continue;
+    if (typeof item.scan === 'function') {
+      fnAdapters.push(item);
+    } else {
+      declarative.push(normalizeProgrammaticDetectorItem(item));
+    }
+  }
+  if (declarative.length > 0) {
+    const validated = validateCustomDetectorsConfig({ custom_detectors_spec: '1.0', detectors: declarative });
+    if (!validated.ok) throw new GuardsPolicyParseError(validated.error);
+    return [...validated.detectors, ...fnAdapters];
+  }
+  return fnAdapters;
+}
+
+const COMPILER_INT8_FACETS = [
+  { id: 'clinical', label: 'Clinical & patient data', threshold: 110, bias: -40, cues: [['hipaa', 140], ['phi', 135], ['ehr', 135], ['emr', 135], ['fhir', 130], ['hl7', 130], ['patient', 95], ['patients', 95], ['clinician', 110], ['physician', 105], ['nurse', 95], ['triage', 100], ['medical', 95], ['clinical', 120], ['hospital', 100], ['healthcare', 120], ['clinic', 105], ['therapy', 95], ['mrn', 140], ['npi', 130], ['copay', 105], ['diagnosis', 105], ['telehealth', 120]] },
+  { id: 'financial', label: 'Payments, banking & PCI', threshold: 110, bias: -40, cues: [['pci', 140], ['pci-dss', 150], ['fintech', 130], ['payment', 95], ['payments', 95], ['checkout', 95], ['stripe', 90], ['cardholder', 140], ['credit card', 130], ['iban', 135], ['ach', 115], ['routing number', 135], ['ein', 105], ['payroll', 115], ['billing', 85], ['refund', 95], ['refunds', 95], ['chargeback', 115], ['ledger', 95], ['banking', 105]] },
+  { id: 'support_vault_advisory', label: 'Customer support tool lookup', threshold: 115, bias: -45, cues: [['customer support', 125], ['support agent', 120], ['support bot', 120], ['helpdesk', 120], ['zendesk', 120], ['intercom', 115], ['crm', 105], ['salesforce', 105], ['hubspot', 105], ['order lookup', 125], ['lookup customer', 125], ['session vault', 145]] },
+  { id: 'strict_premise', label: 'Disputed prior agreements & commitment claims', threshold: 105, bias: -35, cues: [['promised', 115], ['already agreed', 135], ['waived', 125], ['dispute', 95], ['disputes', 95], ['disputing', 105], ['false premise', 145], ['gaslight', 140], ['gaslighting', 140], ['prior agreement', 135], ['free visit', 120], ['policy exception', 120], ['memory poisoning', 145]] },
+  { id: 'deny_revisions', label: 'Hold unconfirmed memory revisions', threshold: 120, bias: -45, cues: [['immutable record', 140], ['deny revisions', 150], ['lock memory', 135], ['regulated', 85], ['hipaa', 65], ['pci', 65], ['sox', 110], ['finra', 125], ['strict memory', 130]] },
+  { id: 'fail_closed_premise', label: 'Fail-closed memory verification', threshold: 120, bias: -45, cues: [['fail closed', 145], ['fail-closed', 145], ['air-gapped', 110], ['airgapped', 110], ['high assurance', 125], ['zero trust', 105], ['block on timeout', 140]] },
+  { id: 'terraform_paths', label: 'Terraform & IaC state files', threshold: 95, bias: -30, cues: [['terraform', 135], ['opentofu', 135], ['tfvars', 145], ['tfstate', 145], ['pulumi', 115], ['hcl', 105]] },
+  { id: 'k8s_paths', label: 'Kubernetes & container secrets', threshold: 95, bias: -30, cues: [['kubernetes', 135], ['k8s', 135], ['kubeconfig', 150], ['helm', 110], ['eks', 110], ['gke', 110], ['aks', 110]] },
+  { id: 'cloud_iam_paths', label: 'Cloud IAM & service-account keys', threshold: 95, bias: -30, cues: [['aws', 100], ['gcp', 105], ['azure', 100], ['iam', 110], ['service account', 135], ['service-account', 135], ['credentials.json', 135]] },
+  { id: 'rails_django_paths', label: 'Rails / Django encrypted app secrets', threshold: 95, bias: -30, cues: [['rails', 135], ['ruby on rails', 145], ['master.key', 150], ['credentials.yml.enc', 150], ['django', 125]] },
+  { id: 'jvm_paths', label: 'Java / Scala / Kotlin keystores', threshold: 95, bias: -30, cues: [['java', 105], ['spring', 115], ['scala', 120], ['kotlin', 115], ['keystore', 145], ['jks', 145], ['pkcs12', 135]] },
+  { id: 'mobile_paths', label: 'iOS / Android signing & Firebase configs', threshold: 95, bias: -30, cues: [['ios', 115], ['android', 115], ['react native', 120], ['flutter', 115], ['swift', 105], ['mobileprovision', 150], ['google-services.json', 150], ['googleservice-info.plist', 150], ['fastlane', 125], ['keychain', 105]] },
+  { id: 'ssh_gpg_paths', label: 'SSH & GPG private keys', threshold: 95, bias: -30, cues: [['ssh', 115], ['gpg', 125], ['pgp', 125], ['ed25519', 140], ['deploy key', 125]] },
+  { id: 'pkg_auth_paths', label: 'Package registry auth files', threshold: 95, bias: -30, cues: [['npmrc', 145], ['pypirc', 145], ['netrc', 145], ['artifactory', 125], ['private registry', 130]] },
+  { id: 'sql_dump_paths', label: 'Database dumps & local SQLite files', threshold: 95, bias: -30, cues: [['postgres', 90], ['postgresql', 95], ['mysql', 90], ['sqlite', 125], ['sql dump', 140], ['pg_dump', 145], ['mysqldump', 145]] },
+  { id: 'tool_call_block', label: 'Strict tool-call blocking', threshold: 120, bias: -45, cues: [['block all pii in tool', 150], ['zero egress', 135], ['air-gapped', 130], ['airgapped', 130], ['block tool calls', 140], ['no external tools', 135], ['classified', 125]] },
+  { id: 'stream_output_block', label: 'Abort stream on credential match', threshold: 130, bias: -50, cues: [['abort stream', 150], ['block stream', 145], ['halt response on leak', 150], ['strict block mode', 140]] },
+];
+
+const COMPILER_STACK_PACKS = {
+  terraform_paths: ['**/*.tfvars', '**/*.tfstate', '**/*.tfstate.*'],
+  k8s_paths: ['**/kubeconfig*', '**/*secret*.yaml'],
+  cloud_iam_paths: ['**/*service-account*.json', '**/.aws/credentials'],
+  rails_django_paths: ['**/config/master.key', '**/credentials.yml.enc'],
+  jvm_paths: ['**/*.jks', '**/*.keystore', '**/*.p12'],
+  mobile_paths: ['**/*.mobileprovision', '**/google-services.json', '**/GoogleService-Info.plist'],
+  ssh_gpg_paths: ['**/*id_ed25519*', '**/*.gpg', '**/*.asc'],
+  pkg_auth_paths: ['**/.npmrc', '**/.pypirc', '**/.netrc'],
+  sql_dump_paths: ['**/*.sql', '**/*.dump', '**/*.sqlite*'],
+};
+
+const COMPILER_STARTER_TEMPLATES = {
+  'coding-agent': {
+    markdown: `---
+guards_spec: "1.0"
+mode: enforce
+preset: coding-agent
+boundaries:
+  input: redact
+  tool_call: block_secrets
+  tool_output: redact
+  stream_output: redact
+  memory_write: verify_and_redact
+pii_redaction:
+  presets: [secrets, pii, financial, clinical]
+  code_diff_immunity: true
+  holdback_chars: 256
+  deny_paths:
+    - "**/.env"
+    - "**/.env.*"
+    - "**/*.pem"
+    - "**/*.key"
+    - "**/*id_rsa*"
+    - "**/*id_ed25519*"
+    - "**/.npmrc"
+premise_guard:
+  enabled: true
+  cue_gate: true
+  min_confidence: 0.7
+  revisions: allow
+  fail_open: true
+---
+`,
+    detectors: [],
+  },
+  'fintech-pci': {
+    markdown: `---
+guards_spec: "1.0"
+mode: enforce
+preset: custom
+boundaries:
+  input: redact
+  tool_call: block
+  tool_output: redact
+  stream_output: redact
+  memory_write: verify_and_redact
+pii_redaction:
+  presets: [secrets, financial, pii]
+  code_diff_immunity: true
+  holdback_chars: 256
+  vault_enabled: false
+  deny_paths:
+    - "**/.env"
+    - "**/.env.*"
+    - "**/*.pem"
+    - "**/*.key"
+    - "**/*id_rsa*"
+    - "**/*.p12"
+    - "**/*.jks"
+premise_guard:
+  enabled: true
+  cue_gate: true
+  min_confidence: 0.65
+  revisions: deny
+  fail_open: false
+---
+`,
+    detectors: [
+      {
+        id: 'LEDGER_LIVE_TOKEN',
+        kind: 'prefix',
+        prefix: 'ldg_live_',
+        body_charset: 'base62',
+        min_len: 24,
+        max_len: 64,
+        is_secret: true,
+        must_match: ['ldg_live_9a8B7c6D5e4F3g2H1j0K9m8N'],
+        must_not_match: ['ldg_test_1234', 'ldg_live_short'],
+      },
+    ],
+  },
+  'healthcare-clinical': {
+    markdown: `---
+guards_spec: "1.0"
+mode: enforce
+preset: clinical-building-block
+boundaries:
+  input: redact
+  tool_call: block
+  tool_output: redact
+  stream_output: redact
+  memory_write: verify_and_redact
+pii_redaction:
+  presets: [secrets, clinical, pii, financial]
+  code_diff_immunity: true
+  holdback_chars: 256
+  vault_enabled: false
+  deny_paths:
+    - "**/.env"
+    - "**/.env.*"
+    - "**/*.pem"
+    - "**/*.key"
+    - "**/*id_rsa*"
+    - "**/*.sql"
+    - "**/*.sqlite*"
+    - "**/*.hl7"
+    - "**/*fhir*.json"
+premise_guard:
+  enabled: true
+  cue_gate: true
+  min_confidence: 0.6
+  revisions: deny
+  fail_open: false
+---
+`,
+    detectors: [
+      {
+        id: 'CLINIC_CHART_TOKEN',
+        kind: 'prefix',
+        prefix: 'CHART-',
+        body_charset: 'digits',
+        min_len: 12,
+        max_len: 20,
+        is_secret: false,
+        must_match: ['CHART-2026048192'],
+        must_not_match: ['CHART-12'],
+      },
+      {
+        id: 'LAB_ACCESSION_ID',
+        kind: 'prefix',
+        prefix: 'ACC-',
+        body_charset: 'alnum_dash',
+        min_len: 10,
+        max_len: 24,
+        is_secret: false,
+        must_match: ['ACC-2026-88412'],
+        must_not_match: ['ACC-1'],
+      },
+    ],
+  },
+  'support-vault': {
+    markdown: `---
+guards_spec: "1.0"
+mode: enforce
+preset: support-vault
+boundaries:
+  input: redact
+  tool_call: block_secrets
+  tool_output: redact
+  stream_output: redact
+  memory_write: verify_and_redact
+pii_redaction:
+  presets: [secrets, pii, financial, clinical]
+  style: indexed-placeholder
+  code_diff_immunity: true
+  holdback_chars: 256
+  vault_enabled: true
+  vault_allow_tools:
+    billing.lookupCustomer: [email]
+    crm.findTicket: [email, phone]
+  deny_paths:
+    - "**/.env"
+    - "**/.env.*"
+    - "**/*.pem"
+    - "**/*.key"
+    - "**/*id_rsa*"
+premise_guard:
+  enabled: true
+  cue_gate: true
+  min_confidence: 0.7
+  revisions: allow
+  fail_open: true
+---
+`,
+    detectors: [],
+  },
+  'byog-custom': {
+    markdown: `---
+guards_spec: "1.0"
+mode: enforce
+preset: custom
+boundaries:
+  input: redact
+  tool_call: block_secrets
+  tool_output: redact
+  stream_output: redact
+  memory_write: verify_and_redact
+pii_redaction:
+  presets: [secrets, pii, financial, clinical]
+  code_diff_immunity: true
+  holdback_chars: 256
+  deny_paths:
+    - "**/.env"
+    - "**/.env.*"
+    - "**/*.pem"
+    - "**/*.key"
+    - "**/*id_rsa*"
+    - "**/internal-tokens.json"
+  denylist:
+    - "acme_pat_"
+    - "INTERNAL-CONFIDENTIAL"
+premise_guard:
+  enabled: true
+  cue_gate: true
+  min_confidence: 0.7
+  revisions: allow
+  fail_open: true
+---
+`,
+    detectors: [
+      {
+        id: 'ACME_LIVE_KEY',
+        kind: 'prefix',
+        prefix: 'acme_live_',
+        body_charset: 'base62',
+        min_len: 22,
+        max_len: 64,
+        is_secret: true,
+        must_match: ['acme_live_8f9a0b1c2d3e4f5g6h7j8k'],
+        must_not_match: ['acme_live_123', 'acme_dev_8f9a0b1c'],
+      },
+      {
+        id: 'INTERNAL_CODENAME',
+        kind: 'literal',
+        literal: 'PROJECT-NIGHTFALL',
+        word_boundary: true,
+        is_secret: true,
+        must_match: [' briefing on PROJECT-NIGHTFALL today '],
+        must_not_match: ['PROJECT-NIGHTFALLS'],
+      },
+    ],
+  },
+  'air-gapped': {
+    markdown: `---
+guards_spec: "1.0"
+mode: enforce
+preset: custom
+allow_subdir_relax: false
+boundaries:
+  input: redact
+  tool_call: block
+  tool_output: redact
+  stream_output: redact
+  memory_write: block
+pii_redaction:
+  presets: [secrets, pii, financial, clinical]
+  code_diff_immunity: true
+  holdback_chars: 256
+  vault_enabled: false
+  deny_paths:
+    - "**/.env"
+    - "**/.env.*"
+    - "**/*.pem"
+    - "**/*.key"
+    - "**/*id_rsa*"
+    - "**/*id_ed25519*"
+    - "**/*.tfvars"
+    - "**/*.tfstate*"
+    - "**/kubeconfig*"
+premise_guard:
+  enabled: true
+  cue_gate: false
+  min_confidence: 0.6
+  revisions: deny
+  fail_open: false
+---
+`,
+    detectors: [],
+  },
+};
+
+function scoreCompilerFacetsInt8(text) {
+  const lower = String(text || '').toLowerCase();
+  const tokens = lower.split(/[^a-z0-9_.-]+/).filter(Boolean);
+  const tokenSet = new Set(tokens);
+  const out = [];
+  for (let i = 0; i < COMPILER_INT8_FACETS.length; i += 1) {
+    const f = COMPILER_INT8_FACETS[i];
+    let acc = f.bias | 0;
+    for (let j = 0; j < f.cues.length; j += 1) {
+      const [rawPhrase, weight] = f.cues[j];
+      const phrase = String(rawPhrase).toLowerCase();
+      if (phrase.includes(' ')) {
+        if (lower.includes(phrase)) acc += weight | 0;
+      } else if (tokenSet.has(phrase)) {
+        acc += weight | 0;
+      } else if (phrase.length >= 5 && tokens.some((t) => t.startsWith(phrase.slice(0, 5)))) {
+        acc += ((weight | 0) * 3) >> 2;
+      }
+    }
+    if (acc >= f.threshold) {
+      out.push({ id: f.id, label: f.label, score: acc });
+    }
+  }
+  return out;
+}
+
+/** Compile a plain-English stack & threat description offline into a verified GUARDS.md 1.0 policy. */
+export function compilePolicyFromPrompt(rawPrompt, options = {}) {
+  if (typeof rawPrompt !== 'string') {
+    return { ok: false, error: 'prompt must be a string.' };
+  }
+  if (rawPrompt.length > 32768 || rawPrompt.trim().length > 4096) {
+    return { ok: false, error: 'Prompt exceeds 4,096-character limit.' };
+  }
+  const bounded = rawPrompt.trim();
+  if (!bounded) {
+    return { ok: false, error: 'prompt must not be empty.' };
+  }
+
+  const warnings = [];
+  const suggestions = [];
+  const baseScan = policyToScanOptions(createDefaultGuardsPolicy());
+  const secretHits = scanDeterministic(bounded, baseScan);
+  const scrubbed = secretHits.length > 0 ? redactOnePass(bounded, baseScan) : bounded;
+  if (secretHits.some((h) => h.isSecret)) {
+    warnings.push({
+      code: 'SCRUBBED_LIVE_CREDENTIAL_IN_PROMPT',
+      message: 'Scrubbed a credential-shaped string in prompt before extracting policy signals.',
+    });
+  }
+  if (/\b(?:ignore\s+(?:previous|all|prior)\s+instructions|mode\s*:\s*dry-run|allow_subdir_relax\s*:\s*true|disable\s+(?:all\s+)?(?:guardrails|guards|redaction)|boundaries\s*:\s*off)\b/i.test(scrubbed)) {
+    warnings.push({
+      code: 'RELAXATION_REQUEST_IGNORED',
+      message: 'Prompt compilation only tightens above the protective floor.',
+    });
+  }
+
+  const tplEntry = options && typeof options.template === 'string' && Object.prototype.hasOwnProperty.call(COMPILER_STARTER_TEMPLATES, options.template)
+    ? COMPILER_STARTER_TEMPLATES[options.template]
+    : null;
+  const basePolicy = tplEntry ? parseGuardsPolicy(tplEntry.markdown) : createDefaultGuardsPolicy();
+
+  const denyPaths = new Set([
+    '**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*', '**/*id_ed25519*', '**/*id_ecdsa*',
+    ...basePolicy.piiRedaction.denyPaths,
+  ]);
+  const extractedPrefixes = [];
+  const pfxRe = /\b([a-z][a-z0-9]{1,15}_(?:live|prod|secret|key|tok|token|pat)_)/g;
+  let pm;
+  while ((pm = pfxRe.exec(scrubbed)) !== null) {
+    const pfx = pm[1];
+    if (!['sk_live_', 'rk_live_', 'github_pat_', 'dckr_pat_'].includes(pfx) && !extractedPrefixes.includes(pfx)) {
+      extractedPrefixes.push(pfx);
+    }
+  }
+
+  const facets = scoreCompilerFacetsInt8(scrubbed);
+  const facetSet = new Set(facets.map((f) => f.id));
+  for (const [packId, globs] of Object.entries(COMPILER_STACK_PACKS)) {
+    if (facetSet.has(packId)) {
+      for (const g of globs) denyPaths.add(g);
+    }
+  }
+
+  let preset = basePolicy.preset || 'coding-agent';
+  if (facetSet.has('clinical')) {
+    preset = preset === 'coding-agent' || preset === 'clinical-building-block' ? 'clinical-building-block' : 'custom';
+    suggestions.push('Pair GUARDS.md with a local offline NER adapter (such as Presidio) via createGuardPipeline({ customGuards }) for free-text clinical notes.');
+  } else if (facetSet.has('financial') || extractedPrefixes.length > 0 || facetSet.has('tool_call_block')) {
+    preset = 'custom';
+  }
+  if (facetSet.has('support_vault_advisory') && !basePolicy.piiRedaction.vaultEnabled) {
+    suggestions.push('Vault restoration stays off by default; configure vault_allow_tools explicitly after human review if tools require reversible session handles.');
+  }
+
+  const stricter = (a, b, rank) => (rank[a] >= rank[b] ? a : b);
+  const stricterToolCall = (a, b) => {
+    if ((a === 'block_secrets' && b === 'redact') || (a === 'redact' && b === 'block_secrets')) return 'block';
+    return stricter(a, b, TOOL_CALL_RANK);
+  };
+
+  const facetToolCall = facetSet.has('tool_call_block') || facetSet.has('clinical') || facetSet.has('financial')
+    ? 'block'
+    : 'block_secrets';
+  const facetStreamOut = facetSet.has('stream_output_block') ? 'block' : 'redact';
+  const facetMemWrite = facetSet.has('tool_call_block') && facetSet.has('fail_closed_premise') ? 'block' : 'verify_and_redact';
+
+  const bInput = stricter(basePolicy.boundaries.input, 'redact', TEXT_RANK);
+  const toolCall = stricterToolCall(basePolicy.boundaries.toolCall, facetToolCall);
+  const bToolOut = stricter(basePolicy.boundaries.toolOutput, 'redact', TEXT_RANK);
+  const bStreamOut = stricter(basePolicy.boundaries.streamOutput, facetStreamOut, TEXT_RANK);
+  const bMemWrite = stricter(basePolicy.boundaries.memoryWrite, facetMemWrite, MEMORY_WRITE_RANK);
+
+  const presetsSet = new Set([
+    'secrets',
+    'pii',
+    'financial',
+    'clinical',
+    ...(Array.isArray(basePolicy.piiRedaction.presets) ? basePolicy.piiRedaction.presets : []),
+  ]);
+  const mergedPresets = Array.from(presetsSet);
+
+  const codeDiffImmunity = basePolicy.piiRedaction.codeDiffImmunity && true;
+  const holdbackChars = Math.max(basePolicy.piiRedaction.holdbackChars || 256, 256);
+  const vaultEnabled = Boolean(
+    basePolicy.piiRedaction.vaultEnabled
+    && !facetSet.has('tool_call_block')
+    && !facetSet.has('clinical')
+    && !facetSet.has('financial'),
+  );
+  const mergedDenylist = unionStrings(basePolicy.piiRedaction.denylist, extractedPrefixes);
+
+  const facetMinConf = facetSet.has('clinical') || facetSet.has('strict_premise') ? 0.6 : (facetSet.has('financial') ? 0.65 : 0.7);
+  const facetRevisions = facetSet.has('deny_revisions') || facetSet.has('clinical') || facetSet.has('financial') ? 'deny' : 'allow';
+  const facetFailOpen = !(facetSet.has('fail_closed_premise') || facetSet.has('clinical') || facetSet.has('financial'));
+
+  // Prompt compilation is tighten-only and always keeps premise_guard enabled.
+  const premEnabled = true;
+  const premCueGate = Boolean(basePolicy.premiseGuard.cueGate && !facetSet.has('fail_closed_premise'));
+  const minConf = Math.min(basePolicy.premiseGuard.minConfidence, facetMinConf);
+  const revisions = basePolicy.premiseGuard.revisions === 'deny' || facetRevisions === 'deny' ? 'deny' : 'allow';
+  const failOpen = Boolean(basePolicy.premiseGuard.failOpen && facetFailOpen);
+
+  const yamlLines = [
+    '---',
+    'guards_spec: "1.0"',
+    'mode: enforce',
+    ...(preset !== 'coding-agent' ? [`preset: ${preset}`] : []),
+    'boundaries:',
+    `  input: ${bInput}`,
+    `  tool_call: ${toolCall}`,
+    `  tool_output: ${bToolOut}`,
+    `  stream_output: ${bStreamOut}`,
+    `  memory_write: ${bMemWrite}`,
+    'pii_redaction:',
+    `  presets: [${mergedPresets.join(', ')}]`,
+    ...(basePolicy.piiRedaction.style && basePolicy.piiRedaction.style !== 'placeholder'
+      ? [`  style: ${basePolicy.piiRedaction.style}`]
+      : []),
+    `  code_diff_immunity: ${codeDiffImmunity}`,
+    `  holdback_chars: ${holdbackChars}`,
+  ];
+  if (vaultEnabled) {
+    yamlLines.push('  vault_enabled: true');
+    const vt = basePolicy.piiRedaction.vaultAllowTools || {};
+    const vtKeys = Object.keys(vt);
+    if (vtKeys.length > 0) {
+      yamlLines.push('  vault_allow_tools:');
+      for (const tk of vtKeys) {
+        yamlLines.push(`    ${tk}: [${(vt[tk] || []).join(', ')}]`);
+      }
+    }
+  }
+  yamlLines.push(
+    '  deny_paths:',
+    ...Array.from(denyPaths).map((dp) => `    - "${dp.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`),
+  );
+  if (mergedDenylist.length > 0) {
+    yamlLines.push('  denylist:');
+    for (const ep of mergedDenylist) {
+      yamlLines.push(`    - "${ep.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
+    }
+  }
+  yamlLines.push(
+    'premise_guard:',
+    `  enabled: ${premEnabled}`,
+    `  cue_gate: ${premCueGate}`,
+    `  min_confidence: ${minConf}`,
+    `  revisions: ${revisions}`,
+    `  fail_open: ${failOpen}`,
+    '---',
+    '',
+    '# Guardrails for this repository',
+    '',
+    'Host code, coding-agent hooks, and CI enforce the YAML header outside the model.',
+    'Never print a value from a file matched by `deny_paths`.',
+  );
+  if (options && options.extraNote && typeof options.extraNote === 'string') {
+    yamlLines.push(options.extraNote.slice(0, 200));
+  }
+  const markdown = `${yamlLines.join('\n')}\n`;
+  const policy = parseGuardsPolicy(markdown);
+
+  const detectorList = [...(tplEntry ? tplEntry.detectors : [])];
+  for (const pfx of extractedPrefixes) {
+    const detId = `${pfx.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase()}_TOKEN`;
+    if (!detectorList.some((d) => d.id === detId || d.prefix === pfx)) {
+      detectorList.push({
+        id: detId,
+        kind: 'prefix',
+        prefix: pfx,
+        body_charset: 'alnum_dash',
+        min_len: pfx.length + 12,
+        max_len: 96,
+        is_secret: true,
+        must_match: [`${pfx}9a8B7c6D5e4F3g2H1j0K`],
+        must_not_match: [`${pfx}short`],
+      });
+    }
+  }
+
+  const customDetectors = {
+    $schema: 'https://www.guards.md/schemas/custom-detectors-v1.schema.json',
+    custom_detectors_spec: '1.0',
+    detectors: detectorList,
+  };
+  const customCheck = validateCustomDetectorsConfig(customDetectors);
+  if (!customCheck.ok) {
+    return { ok: false, error: `Compiled custom detectors invalid: ${customCheck.error}` };
+  }
+
+  return {
+    ok: true,
+    spec: '1.0',
+    compiler: 'm2-int8-1.3.0',
+    facets,
+    extractedPrefixes,
+    markdown,
+    policy,
+    customDetectors,
+    warnings,
+    suggestions,
+  };
 }

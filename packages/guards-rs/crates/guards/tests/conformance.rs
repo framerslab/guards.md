@@ -23,7 +23,7 @@ fn split_n_chars(text: &str, step: usize) -> Vec<String> {
 }
 
 #[test]
-fn embedded_conformance_42_checks_pass() {
+fn embedded_conformance_46_checks_pass() {
     let parsed: serde_json::Value =
         serde_json::from_str(EMBEDDED_FIXTURES_JSON).expect("valid embedded fixtures.json");
     assert_eq!(parsed["specVersion"], "1.0");
@@ -34,8 +34,8 @@ fn embedded_conformance_42_checks_pass() {
         "conformance failures: {:?}",
         report.failures
     );
-    assert_eq!(report.passed, 42);
-    assert_eq!(report.total, 42);
+    assert_eq!(report.passed, 46);
+    assert_eq!(report.total, 46);
 }
 
 #[test]
@@ -227,11 +227,11 @@ fn widened_secret_formats_and_styles_and_strict_parser() {
         ),
         (
             "POSTGRES_PASSWORD=correct-horse-battery-staple".to_string(),
-            "[ENV_SECRET_ASSIGNMENT_REDACTED]",
+            "[PASSWORD_REDACTED]",
         ),
         (
             "DB_PASSWORD=Tr0ub4dor&3!xK#9pLq$2".to_string(),
-            "[ENV_SECRET_ASSIGNMENT_REDACTED]",
+            "[PASSWORD_REDACTED]",
         ),
         (
             format!("apiKey: \"{}\"", "Zy9X".repeat(10)),
@@ -371,4 +371,174 @@ fn widened_secret_formats_and_styles_and_strict_parser() {
         stream_all(&http_cred_chunks, small_http),
         "[DATABASE_URI_REDACTED] ok"
     );
+}
+
+#[test]
+fn password_detector_positive_negative_and_streaming() {
+    assert_eq!(guards::SECRET_PII_CATEGORIES.len(), 19);
+    let total_cats = guards::SECRET_PII_CATEGORIES.len()
+        + guards::FINANCIAL_PII_CATEGORIES.len()
+        + guards::CLINICAL_PII_CATEGORIES.len()
+        + guards::PERSONAL_PII_CATEGORIES.len();
+    assert_eq!(total_cats, 36);
+
+    let positives: &[(&str, &str)] = &[
+        (
+            "POSTGRES_PASSWORD=Tr0ub4dor&3!Prod99",
+            "POSTGRES_PASSWORD=[PASSWORD_REDACTED]",
+        ),
+        (
+            "\"dbPassword\": \"CorrectHorseBattery99!\"",
+            "\"dbPassword\": \"[PASSWORD_REDACTED]\"",
+        ),
+        (
+            "user-password: 'Winter2026!Pass'",
+            "user-password: '[PASSWORD_REDACTED]'",
+        ),
+        (
+            "auth.passphrase = \"Hunter2Passphrase99!\"",
+            "auth.passphrase = \"[PASSWORD_REDACTED]\"",
+        ),
+        (
+            "password := \"GoServicePass99!\"",
+            "password := \"[PASSWORD_REDACTED]\"",
+        ),
+        (
+            "db_pwd = \"PgPoolSecret99!\"",
+            "db_pwd = \"[PASSWORD_REDACTED]\"",
+        ),
+        ("dbPwd: PgPoolSecret99!", "dbPwd: [PASSWORD_REDACTED]"),
+        (
+            "cli --password=Winter2026!Pass --verbose",
+            "cli --password=[PASSWORD_REDACTED] --verbose",
+        ),
+        (
+            "cli --passphrase \"Winter2026!Pass\" ok",
+            "cli --passphrase \"[PASSWORD_REDACTED]\" ok",
+        ),
+        (
+            "mysql -u admin -pMySqlRoot99! app_db",
+            "mysql -u admin -p[PASSWORD_REDACTED] app_db",
+        ),
+        (
+            "mysqldump -h localhost -p\"DumpPass99!\" > out.sql",
+            "mysqldump -h localhost -p\"[PASSWORD_REDACTED]\" > out.sql",
+        ),
+        (
+            "https://api.internal/login?password=UrlQueryPass88!&next=/app",
+            "https://api.internal/login?password=[PASSWORD_REDACTED]&next=/app",
+        ),
+        (
+            "https://api.internal/cb?u=1&pwd=UrlQueryPass88!#done",
+            "https://api.internal/cb?u=1&pwd=[PASSWORD_REDACTED]#done",
+        ),
+        (
+            "password=\"abcdefgh SECRET_TAIL\"",
+            "password=\"[PASSWORD_REDACTED]\"",
+        ),
+        (
+            "passphrase: \"correct horse battery staple\"",
+            "passphrase: \"[PASSWORD_REDACTED]\"",
+        ),
+        (
+            "cli --password \"correct12 horse battery staple\" --ok",
+            "cli --password \"[PASSWORD_REDACTED]\" --ok",
+        ),
+        (
+            "DB_PASSWORD=prod.db.secret.2024",
+            "DB_PASSWORD=[PASSWORD_REDACTED]",
+        ),
+        (
+            "DB_PASSWORD=new-Prod-Secret-2024",
+            "DB_PASSWORD=[PASSWORD_REDACTED]",
+        ),
+        (
+            "password=\"null-safe-pass-2026\"",
+            "password=\"[PASSWORD_REDACTED]\"",
+        ),
+    ];
+
+    for &(input, expected) in positives {
+        assert_eq!(redact(input), expected, "input={input}");
+        let chunks = split_n_chars(input, 3);
+        assert_eq!(
+            stream_all(&chunks, StreamOptions::default()),
+            expected,
+            "stream input={input}"
+        );
+    }
+
+    let overlong_url = format!("https://api.internal/login?password={}", "A".repeat(140));
+    let negatives: Vec<String> = vec![
+        "PWD=/srv/app/current".to_string(),
+        "OLDPWD=/srv/app/prev".to_string(),
+        "db_pwd = \"/var/lib/postgresql/data\"".to_string(),
+        "pwd = \"./local/workdir\"".to_string(),
+        "mkdir -p dist/assets/icons".to_string(),
+        "docker run -p 8080:8080 nginx".to_string(),
+        "mysql -h db.internal -P3306456789".to_string(),
+        "password = \"YOUR_PASSWORD\"".to_string(),
+        "password = \"<password>\"".to_string(),
+        "password = \"{password}\"".to_string(),
+        "password = \"[PASSWORD_REDACTED]\"".to_string(),
+        "password = \"$DB_PASSWORD\"".to_string(),
+        "password = \"%DB_PASSWORD%\"".to_string(),
+        "password = \"op://prod/db/password\"".to_string(),
+        "password = \"************\"".to_string(),
+        "password = \"••••••••••••\"".to_string(),
+        "password = confirmPassword".to_string(),
+        "password := os.Getenv(\"DB_PASS\")".to_string(),
+        "password = std::env::var".to_string(),
+        "if password === confirmPassword {".to_string(),
+        "mypassword = \"SuperSecret99!\"".to_string(),
+        "foo-pwd = \"SuperSecret99!\"".to_string(),
+        overlong_url,
+    ];
+
+    for neg in &negatives {
+        assert_eq!(redact(neg), *neg, "unexpected redaction on: {neg}");
+    }
+
+    let small_pwd_opts = StreamOptions {
+        holdback_chars: 32,
+        max_token_chars: 64,
+        ..StreamOptions::default()
+    };
+    let oversized_pwd = vec![
+        format!("DB_PASSWORD=Tr0ub4dor(1)[2]{}", "Z".repeat(70)),
+        " next=ok".to_string(),
+    ];
+    assert_eq!(
+        stream_all(&oversized_pwd, small_pwd_opts.clone()),
+        "DB_PASSWORD=[PASSWORD_REDACTED] next=ok"
+    );
+
+    let oversized_url = vec![
+        format!("https://api.internal/login?password={}", "A".repeat(80)),
+        format!("{}&next=ok", "B".repeat(20)),
+    ];
+    let got_url = stream_all(&oversized_url, small_pwd_opts.clone());
+    let want_url = "https://api.internal/login?password=[PASSWORD_REDACTED]&next=ok";
+    assert_eq!(got_url, want_url);
+
+    let oversized_quoted = vec![
+        format!("json \"dbPassword\": \"{}", "P ".repeat(45)),
+        "\" ok".to_string(),
+    ];
+    let got_quoted = stream_all(&oversized_quoted, small_pwd_opts);
+    let want_quoted = "json \"dbPassword\": \"[PASSWORD_REDACTED]\" ok";
+    assert_eq!(got_quoted, want_quoted);
+
+    let legacy_doc = concat!(
+        "---\nguards_spec: \"1.0\"\npii_redaction:\n",
+        "  categories: [\"ENV_SECRET_ASSIGNMENT\"]\n---\n"
+    );
+    let legacy_pol = parse_policy(legacy_doc).expect("valid legacy policy");
+    let legacy_scan = ScanOptions::from_policy(&legacy_pol);
+    let got_legacy = redact_with_options("DB_PASSWORD=prod.db.secret.2024", &legacy_scan);
+    assert_eq!(got_legacy, "DB_PASSWORD=[PASSWORD_REDACTED]");
+    let legacy_chunks = split_n_chars("DB_PASSWORD=prod.db.secret.2024", 3);
+    let legacy_stream = StreamOptions::from_policy(&legacy_pol);
+    let got_legacy_stream = stream_all(&legacy_chunks, legacy_stream);
+    assert_eq!(got_legacy_stream, "DB_PASSWORD=[PASSWORD_REDACTED]");
 }

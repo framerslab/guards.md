@@ -54,6 +54,7 @@ function ask({ command, want, tool = 'Bash', dir = project }) {
     const child = execFile(process.execPath, [path.join(dir, '.guards/deny-paths-hook.mjs'), '--agent', 'claude', '--event', 'pre'], {
       cwd: dir,
       env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+      timeout: 20_000, // a hook that never answers is a wrong answer
     }, (err, stdout, stderr) => {
       const status = err ? err.code : 0;
       const got = status === 2 ? 'refused' : status === 0 ? 'allowed' : `exit ${status}`;
@@ -107,7 +108,8 @@ spawnSync('git', ['init', '-q', kept]);
 spawnSync('git', ['-C', kept, 'add', '-A']);
 spawnSync('git', ['-C', kept, '-c', 'user.name=x', '-c', 'user.email=x@example.test', '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', 'x']);
 for (const command of ['git clean -fd', 'git clean -fdx', 'git stash -u']) await ask({ command, want: 'allowed', dir: kept });
-for (const command of ['git rm -r .', "git rm 'G*'", 'git checkout HEAD -- .guards', 'git restore .claude']) await ask({ command, want: 'refused', dir: kept });
+for (const command of ['git rm -r .', "git rm 'G*'", 'git checkout HEAD -- .guards', 'git restore .claude', 'git checkout HEAD~1 -- .', 'git restore --source=HEAD~2 .']) await ask({ command, want: 'refused', dir: kept });
+for (const command of ['git checkout -- .', 'git restore .', 'git stash', 'git reset --hard', 'git add -A && git stash']) await ask({ command, want: 'allowed', dir: kept });
 
 // A program with a thousand strings, and a long one, answer in a moment.
 const strings = Array.from({ length: 1500 }, (_x, n) => `'a${n}.b'`).join(',');

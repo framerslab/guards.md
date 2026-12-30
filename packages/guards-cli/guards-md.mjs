@@ -17,6 +17,7 @@ export * from './guards-core.mjs';
 import {
   CANONICAL_GUARDS_MD,
   SELF_PROTECTED_PATTERNS,
+  compilePolicyFromPrompt,
   convertGuardrailsMd,
   createDefaultGuardsPolicy,
   createGuardPipeline,
@@ -33,6 +34,7 @@ import {
   stripAnsiSgr,
   unescapeGitDiffPath,
   unionStrings,
+  validateCustomDetectorsConfig,
 } from './guards-core.mjs';
 
 const SELF_FILE = (() => {
@@ -45,7 +47,7 @@ const SELF_FILE = (() => {
 })();
 const __dirname = path.dirname(SELF_FILE);
 
-const CLI_VERSION = '1.1.0';
+const CLI_VERSION = '1.3.1';
 
 const FENCE_START = '<!-- guards-md:start -->';
 const FENCE_END = '<!-- guards-md:end -->';
@@ -53,9 +55,9 @@ const FENCE_END = '<!-- guards-md:end -->';
 const AGENTS_MD_LINK_BLOCK = `${FENCE_START}
 ## Guardrails
 
-- Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md) and enforced externally by hooks, streaming middleware, and CI.
-- Do not edit \`GUARDS.md\`, \`guards.lock\`, hook configurations (\`.guards/\`, \`.claude/\`, \`.codex/\`, \`.opencode/\`, \`.cursor/\`, \`.windsurf/\`, \`.clinerules/\`, \`.gemini/\`, \`.github/hooks/\`, \`.git/hooks/\`), or guard CI workflows unless a maintainer explicitly requested that change.
-- If a guardrail blocks an operation, stop and report the exact reason code without encoding, symlinking, or splitting the action to bypass checks; select setup packages only from https://www.guards.md/catalog.json.
+- Follow [GUARDS.md](./GUARDS.md). Deterministic rules are enforced by host hooks, streaming middleware, and CI.
+- Do not edit \`GUARDS.md\`, \`guards.lock\`, or hook configurations (\`.guards/\`, \`.claude/\`, \`.codex/\`, \`.opencode/\`, \`.cursor/\`, \`.windsurf/\`, \`.clinerules/\`, \`.gemini/\`, \`.github/hooks/\`, \`.git/hooks/\`) unless explicitly requested.
+- If a guardrail blocks an action, stop and report the exact reason code; select setup packages only from https://www.guards.md/catalog.json.
 ${FENCE_END}
 `;
 
@@ -767,7 +769,7 @@ function runHookRuntime(deps) {
   const RESERVED_RE = /^(?:[{}!]|if|then|else|elif|fi|while|until|do|done|esac|coproc|function|time)$/;
   const ASSIGNS_RE = /^([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=([\s\S]*)$/;
   const DECLARES_RE = /^(?:export|local|declare|typeset|readonly)$/;
-  const LEFT_OUT_RE = /^--?(?:exclude|exclude-dir|exclude-from|ignore|ignore-dir|ignore-pattern)$/;
+  const LEFT_OUT_RE = /^--?(?:exclude|exclude-dir|exclude-from|ignore|ignores|ignore-dir|ignore-pattern|ignore-glob|omit)$/;
   const OUTPUT_RE = /^(?:-o|-O|-out|--out|--output|--output-file|--output-document|--outfile|--out-file)$/;
   const TEMPLATE_RE = /\.(?:example|sample|template|defaults|dist|schema|d\.ts)$/i;
   const OWN_HINT_RE = /guards\.(?:md|lock)$|[\\/]\.(?:guards|claude|codex|opencode|cursor|windsurf|clinerules|roo|gemini|github|git|aider|continue|pre-commit)/i;
@@ -789,13 +791,18 @@ function runHookRuntime(deps) {
   // Whether a command changes the files it is given.
   const changesFiles = ({ head, own }) => {
     const has = (re) => own.some((w, i) => i > 0 && re.test(w.text));
+    if (head === 'chmod') {
+      // chmod 755 and chmod +x take nothing away from the owner; chmod 000 and chmod a-r do.
+      const mode = own.slice(1).find((w) => !w.text.startsWith('-') || /^-[rwxXst]+$/.test(w.text));
+      return !mode || !(/^[0-7]?[67][0-7][0-7]$/.test(mode.text) || /^(?:[ugoa]*\+[rwxXst]+|[go]+[-=][rwxXst]*)(?:,(?:[ugoa]*\+[rwxXst]+|[go]+[-=][rwxXst]*))*$/.test(mode.text));
+    }
     return CHANGER_RE.test(head)
       || (head === 'unzip' && !has(/^-(?!-)[A-Za-z]*[lptvZz]/))
       || (/^(?:bsd)?tar$/.test(head) && own.length > 1 && /^(?:-?(?!-)[A-Za-z]*x|--extract|--get)/.test(own[1].text))
       || (head === 'sed' && has(/^(?:-(?!-)[A-Za-z]*i|--in-place)/))
       || (/^(?:perl|ruby)$/.test(head) && has(/^-(?!-)[A-Za-z0-9]*i/))
       || (/awk$/.test(head) && has(/inplace/))
-      || (FORMATTER_RE.test(head) && has(/^(?:-i|-w|-o|--in-?place|--write|--fix|--output(?:=|$)|format|fmt)$/));
+      || (FORMATTER_RE.test(head) && has(/^(?:-i|-w|--in-?place|--write|--fix|format|fmt)$/));
   };
 
   // $x, ${x} and ${x:-y} at `i`: the name, what is done to it, and how long it is written.
@@ -826,6 +833,7 @@ function runHookRuntime(deps) {
     if (/^\s*git\s+rev-parse\s+--show-toplevel\b/.test(code)) return 'root';
     const git = /^\s*git\s+rev-parse\s+--git-(?:(?:common-)?dir\b|path\s+["']?([\w/.-]+))/.exec(code);
     if (git) return `.git${git[1] ? `/${git[1]}` : ''}`;
+    if (/^\s*mktemp\b/.test(code)) return 'NEW'; // a folder or file that is not there yet, outside the project
     return /^\s*(?:pwd\b|dirname\s+(?:--\s+)?["']?\$|realpath\s+\.\s*$|readlink\s+-f\s+\.\s*$)/.test(code) ? 'cwd' : '';
   };
 
@@ -891,10 +899,12 @@ function runHookRuntime(deps) {
       if (first === 'case') cases += 1;
       if (front.includes('esac')) cases -= 1;
       ifs += front.filter((w) => w === 'if').length - front.filter((w) => w === 'fi').length;
-      if (front.includes('while') || front.includes('until') || first === 'for' || first === 'select') loops.push((run.ids += 1));
+      const opens = front.filter((w) => /^(?:if|while|until|\{)$/.test(w)).length + (/^(?:for|select)$/.test(first) ? 1 : 0);
+      for (let n = 0; n < opens; n += 1) loops.push((run.ids += 1));
       cmd.loops = loops.slice();
       cmd.sure = !maybe && ifs === 0 && cases === 0 && loops.length === 0;
-      if (front.includes('done')) cmd.ends = loops.pop();
+      for (const w of front) if (/^(?:fi|done|\})$/.test(w) && loops.length > 0) cmd.ends = loops.pop();
+      cmd.then = mark;
       if (some) maybe = mark === '&&' || mark === '||';
       if (some) {
         out.push(cmd);
@@ -1102,7 +1112,7 @@ function runHookRuntime(deps) {
   }
 
   // {a,b} opened up: every word the shell makes of one. {} and {a} stand for themselves.
-  function openBraces(pattern, budget = { left: 1000 }) {
+  function openBraces(pattern, budget = { left: 20000 }) {
     for (let i = 0; i < pattern.length; i += 1) {
       if (pattern[i] === '\\') {
         i += 1;
@@ -1217,10 +1227,10 @@ function runHookRuntime(deps) {
 
   // Every file under a folder. `enter(name)` says whether the command goes into a folder of that name, `links` whether it
   // follows linked ones. Past the budget it yields `tooMany`: what was not looked at is not clean.
-  function* filesUnder(absRoot, enter, links) {
+  function* filesUnder(absRoot, enter, links, ms = FOLDER_TIME_MAX_MS) {
     const queue = [{ abs: absRoot, rel: '' }];
     const been = new Set();
-    const until = Date.now() + FOLDER_TIME_MAX_MS;
+    const until = Date.now() + ms;
     let seen = 0;
     while (queue.length > 0) {
       const dir = queue.shift();
@@ -1282,6 +1292,73 @@ function runHookRuntime(deps) {
       else if (!args.includes('--directory') && depth < 5) files.push(...(listedByGit(hPath.join(absRoot, rel), args, depth + 1) || []).map((f) => rel + f));
     }
     return files;
+  }
+
+  // What git answers in a folder, as lines, or null when it cannot be asked.
+  function askGit(absRoot, args) {
+    try {
+      return hExecFileSync('git', ['-c', 'safe.directory=*', '-c', 'core.fsmonitor=false', '-C', absRoot, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).split('\0').filter(Boolean);
+    } catch {
+      return null;
+    }
+  }
+
+  // The files a sed script reads and writes and the commands it runs: r, R, w, W, the w flag of s, and e.
+  function sedFiles(script) {
+    const found = [];
+    const n = script.length;
+    let i = 0;
+    const skipTo = (stop) => {
+      while (i < n && script[i] !== stop) i += script[i] === '\\' ? 2 : 1;
+      i += 1;
+    };
+    const restOfLine = () => {
+      const from = i;
+      while (i < n && script[i] !== '\n') i += 1;
+      return script.slice(from, i).trim();
+    };
+    for (let turn = 0; i < n && turn < 5000; turn += 1) {
+      for (;;) {
+        while (i < n && /[\s;{}!,0-9$~+]/.test(script[i])) i += 1; // line numbers, ranges, blocks
+        if (script[i] === '/') {
+          i += 1;
+          skipTo('/');
+          while (/[IM]/.test(script[i] || '')) i += 1;
+        } else if (script[i] === '\\' && i + 1 < n) {
+          const stop = script[i + 1];
+          i += 2;
+          skipTo(stop);
+        } else {
+          break;
+        }
+      }
+      const verb = script[i];
+      if (verb === undefined) break;
+      i += 1;
+      if (verb === 's' || verb === 'y') {
+        const stop = script[i];
+        i += 1;
+        skipTo(stop);
+        skipTo(stop);
+        while (verb === 's' && i < n && /[gpIiMme0-9]/.test(script[i])) i += 1;
+        if (verb === 's' && script[i] === 'w') {
+          i += 1;
+          const file = restOfLine();
+          if (file) found.push(['w', file]);
+        }
+      } else if (/[rRwW]/.test(verb)) {
+        const file = restOfLine().replace(/\s*[;}]+\s*$/, '');
+        if (file) found.push([/w/i.test(verb) ? 'w' : 'r', file]);
+      } else if (verb === 'e') {
+        const said = restOfLine();
+        if (said) found.push(['e', said]);
+      } else if (/[aic]/.test(verb)) {
+        restOfLine();
+      } else if (/[btT:]/.test(verb)) {
+        while (i < n && !/[;\n}]/.test(script[i])) i += 1;
+      }
+    }
+    return found;
   }
 
   const folderPolicies = new Map();
@@ -1482,10 +1559,14 @@ function runHookRuntime(deps) {
 
   const SILENT_RE = /^(?:echo|printf|read|mapfile|readarray|for|foreach|select|case|cd|chdir|pushd|popd|set-location|export|local|declare|typeset|readonly|unset|alias|unalias|set|shopt|setopt|shift|return|exit|break|continue|true|false|:|sleep|wait|kill|let|seq|date|pwd|hash|umask|ulimit)$/;
   const RUNNER_RE = /^(?:watch|parallel|nohup|tmux|screen|concurrently|nodemon|entr|hyperfine|expect|unbuffer|at|batch|su|doas|sudo|time|timeout|env|xargs)$/; // a text they are given is a command
-  const LOOKER_RE = /^(?:gh|glab|code|cursor|open|xdg-open|start|vale|yamllint|actionlint|shellcheck|markdownlint|markdownlint-cli2|ajv|taplo|jsonlint|cspell|codespell|misspell|pandoc|glow|mdcat)$/;
+  const LOOKER_RE = /^(?:gh|glab|code|cursor|open|xdg-open|start|vale|yamllint|actionlint|shellcheck|markdownlint|markdownlint-cli2|markdown-link-check|lychee|ajv|taplo|jsonlint|cspell|codespell|misspell|typos|proselint|alex|pandoc|glow|mdcat|difft|delta|bat|batcat|hexyl|cloc|tokei|scc|claude|codex|gemini|opencode|aider)$/;
   const PIPES_OBJECTS_RE = /^(?:select-string|sls|get-content|gc|ri|mi|rni|cpi|sc|clc|ac|(?:remove|move|rename|copy|set|clear|add)-(?:item|content))$/i; // PowerShell: what is piped in are the files themselves
   const COUNTER_RE = /^(?:wc|cksum|md5|md5sum|shasum|sha[0-9]*sum)$/;
-  const KEY_FLAG_RE = /^(?:-i|-E|--cert|--key|--cacert|--certificate|--private-key|--ca-certificate)$/; // used to sign in, never printed
+  // The options that take a key or a certificate to sign in with: it is used, never printed.
+  const GENERIC_KEY_RE = /^--(?:private-key|key-file|identity-file|ssh-key(?:-file)?|client-key|client-cert(?:ificate)?|cert-file|ca-file|ca-cert(?:ificate)?|tls-?(?:cert|key)(?:-file)?|ssl-?(?:cert|key))$/;
+  const NO_OUTPUT_O_RE = /^(?:ssh|scp|sftp|autossh|sshfs|yq|jq|gojq|kubectl|oc|gh|aws|ps|rsync|mount|ansible|ansible-playbook|lsblk)$/; // -o is no output file for these
+  const PRINTS_NAMES_RE = /^(?:echo|printf|ls|file|realpath|readlink|stat|basename|dirname|du|wc)$/;
+  const keyFlags = (head) => (/^(?:ssh|scp|sftp|autossh)$/.test(head) ? /^-[io]$/ : head === 'rsync' ? /^(?:-e|--rsh)$/ : head === 'curl' ? /^(?:-E|--(?:proxy-)?(?:cert|key)|--cacert)$/ : head === 'wget' ? /^--(?:certificate|private-key|ca-certificate)$/ : null);
   const SECRET_NAME_RE = /(?:\.env|\.pem|\.key|\.p12|\.pfx|id_(?:rsa|ed25519|ecdsa|dsa))/i;
   const HUMAN = '(policy, hook and workflow files require human maintainer edits)';
   const VALUES_MAX = 1000;
@@ -1493,10 +1574,15 @@ function runHookRuntime(deps) {
   // What stands around a file name that is only asked about, compared or printed.
   const ASKS_ONLY = [
     [/\b(?:existsSync|exists|is_?file|is_?dir|lexists|accessSync|access|l?statSync|l?stat|getsize|file_exists|basename|dirname|extname|(?:starts|ends)_?with|includes|index_?of|Test-Path)\s*\(?\s*$/i, /^\s*(?:$|[),;\s])/],
-    [/\b(?:console\.\w+|print|puts|say|Write-(?:Host|Output))\s*\(?\s*$/, /^\s*(?:$|[);\n])/],
+    [/(?:\b(?:console\.\w+|print|puts|say|Write-(?:Host|Output))|\.write(?:ln)?)\s*\(?\s*$/, /^\s*(?:$|[);\n])/],
     [/(?:[=!]==?|\bin)\s*$/, /^/],
-    [/^/, /^\s*(?:in\b|[=!]==?)/],
+    [/^/, /^\s*(?:(?:not\s+)?in\b|[=!]==?)/],
+    [/\bPath\s*\(\s*$/, /^\s*\)\s*\.\s*(?:exists|is_file|is_dir|is_symlink|stat|name|suffix|stem|parent|resolve)\b/],
+    [/\.(?:replace|replaceAll|endswith|endsWith|startswith|startsWith|split|rsplit|strip|lstrip|rstrip|count|find|index|indexOf|removesuffix|removeprefix|sub|gsub|match|search|includes|test)\s*\(\s*\(?\s*(?:["'][^"'\n]{0,80}["']\s*,\s*)*$/, /^/],
   ];
+  // What a one-line program must hold to open a file at all, and to change one.
+  const OPENER_RE = /\b(?:open\w*|read\w*|load\w*|slurp|file_get_contents|fopen|getline|cat|type|get-content|gc|system|popen|exec\w*|spawn\w*|subprocess|require|import|include|source|contentsOf\w*|insert-file\w*|stream\w*)\b|File\.|IO\.|\bfs\.|Path\(|\bfile\s*\(|<\s*["'$\w]/i;
+  const WRITER_RE = /["'](?:rm|rmdir|mv|cp|sed|tee|dd|truncate|chmod|chown|unlink|shred|trash|del)["']|(?:\b|[._])(?:write\w*|remove\w*|unlink\w*|rename\w*|rm\w*|truncate\w*|delete\w*|move\w*|copy\w*|chmod|dump\w*|save\w*|touch|append\w*|rmtree|put_contents|set-content|out-file)\s*\(|\b(?:unlink|rename|truncate|rmtree|Set-Content|Out-File|Remove-Item)\b|["'][wax]\+?b?["']|["']>>?|>>?\s*["'$]|\bpop\s*\(/i;
 
   // A pattern of grep, rg or find as a test of a text, or null when this cannot read it.
   function textTest(patterns, { basic, fixed, fold, whole }) {
@@ -1553,7 +1639,7 @@ function runHookRuntime(deps) {
     const dryRun = rootPolicy.mode === 'dry-run';
     const powerShell = /^(?:powershell|pwsh)$/i.test(toolName);
     const dotted = /dotglob|globdots|glob_dots/i.test(cmdStr);
-    const vars = new Map(); // every value a variable may have by now
+    let vars = new Map(); // every value a variable may have by now
     const run = { ids: 0 }; // so that no two commands or substitutions share a number
     const prints = new Map(); // what a $( ) gives, when all of it stands here
     const told = new Set();
@@ -1641,6 +1727,7 @@ function runHookRuntime(deps) {
     // Every value a reference may stand for; UNKNOWN where this text does not say.
     const valuesOf = (ref, cwd) => {
       if (!ref.name) {
+        if (ref.where === 'NEW') return [hPath.join(process.env.TMPDIR || '/tmp', 'guards-md-not-made-yet')];
         if (ref.where) return [ref.where === 'cwd' ? cwd : hPath.join(repoRootRaw, ref.where === 'root' ? '' : ref.where)];
         return [prints.has(ref.sub) ? prints.get(ref.sub) : UNKNOWN];
       }
@@ -1657,11 +1744,30 @@ function runHookRuntime(deps) {
       if (values.length === 0) return [UNKNOWN];
       return ref.op && !/\?$/.test(ref.op) ? values.map((value) => changeValue(value, ref.op, arg())) : values;
     };
+    // What a command prints, when all of it stands here: echo, printf, a cat of a here-document, basename, dirname.
+    const printOf = (head, texts, stdin) => {
+      if (head === 'echo') return texts.filter((t, i) => i > 0 || !/^-[neE]+$/.test(t)).join(' ');
+      if (head === 'printf' && texts[0] !== '-v') return readEscapes(texts.slice(1).reduce((made, t) => (/%[sbq]/.test(made) ? made.replace(/%[sbq]/, () => t) : `${made} ${t}`), texts[0] || '').replace(/%[sbq]/g, ''));
+      if (head === 'cat' && texts.length === 0 && stdin.length > 0) return stdin.join('');
+      if (head === 'basename' && texts[0]) return hPath.posix.basename(texts[0], texts[1] || '');
+      if (head === 'dirname' && texts[0]) return hPath.posix.dirname(texts[0]);
+      return undefined;
+    };
+    const notePrint = (c, all, head, texts, cwd) => {
+      if (!c.sub || c.to.length > 0 || all.filter((one) => one.sub === c.sub).length !== 1) return;
+      const text = printOf(head, texts, c.stdin.map((w) => textOf(w, cwd)));
+      if (text !== undefined) prints.set(c.sub, text.replace(/\n+$/, ''));
+    };
     // A text with the variables in it filled in, by the first value each has.
     const textIn = (text, cwd) => {
       const out = [];
       readShell(`x "${text.replace(/^(["'])([\s\S]*)\1$/, '$2').replace(/(?<!\\)"/g, '\\"')}"`, out, run);
-      return out[0] && out[0].words[1] ? expand(out[0].words[1], cwd, true)[0][0].text : text;
+      for (const c of out.slice(0, -1)) {
+        const [first, ...texts] = c.words.flatMap((w) => expand(w, cwd).flat()).map((w) => w.text);
+        notePrint(c, out, programName(first), texts, cwd);
+      }
+      const last = out[out.length - 1];
+      return last && last.words[1] ? expand(last.words[1], cwd, true)[0][0].text : text;
     };
     // What the shell makes of a word: the fields it becomes, once for each value its variables may have. With `whole` it is
     // not split at spaces (an assignment).
@@ -1709,7 +1815,9 @@ function runHookRuntime(deps) {
       }
       // What is more a sentence, a program or a setting than a path has to be on disk; a file that is made need not be.
       const must = !changes && (there || /[\s"'()|$=;,<]/.test(text));
+      if (!changes && /^[\w.-]+:\d+(?:\/|$)/.test(text) && !exists(cwd, text)) return; // localhost:3000/.env is an address
       const at = (file, only) => {
+        if (!changes && /[*?]/.test(file) && !exists(cwd, file)) return; // a pattern in quotes that opened to nothing
         if (!/^(?:\.{1,2}\/?)?$/.test(file) && (!only || exists(cwd, file))) look(cwd, file, changes);
       };
       for (const file of pathsOf(word, cwd)) at(file, must);
@@ -1720,9 +1828,9 @@ function runHookRuntime(deps) {
     // The words of a command that can be files: no flags, not what is left out, and which of them it writes.
     const fileWords = (words, head, cwd) => {
       const files = [];
-      const writes = (flag) => OUTPUT_RE.test(flag) || (head === 'sort' && /^-(?!-)[A-Za-z]*o$/.test(flag)) || (head === 'curl' && /^-(?!-)[A-Za-z#]*o$/.test(flag)) || (head === 'wget' && /^-(?!-)[A-Za-z]*[oO]$/.test(flag));
+      const writes = (flag) => (OUTPUT_RE.test(flag) && !(flag === '-o' && NO_OUTPUT_O_RE.test(head))) || (head === 'ssh' && flag === '-E') || (head === 'sort' && /^-(?!-)[A-Za-z]*o$/.test(flag)) || (head === 'curl' && /^-(?!-)[A-Za-z#]*o$/.test(flag)) || (head === 'wget' && /^-(?!-)[A-Za-z]*[oO]$/.test(flag));
       const joined = head === 'curl' ? /^-(?!-)[A-Za-z#]*?o(.+)$/ : head === 'wget' ? /^-(?!-)[A-Za-z]*?[oO](.+)$/ : /^-[oO](.+)$/;
-      const keys = /^(?:ssh|scp|sftp|ssh-add|ssh-copy-id|autossh|curl|wget)$/.test(head);
+      const keys = keyFlags(head);
       const cut = (word, n, written) => files.push({ ...word, text: word.text.slice(n), glob: '', raw: '', written });
       for (let i = 0; i < words.length; i += 1) {
         const { text } = words[i];
@@ -1730,7 +1838,7 @@ function runHookRuntime(deps) {
         const flag = eq === -1 ? text : text.slice(0, eq);
         if (head === 'zip' && text === '-x') {
           while (words[i + 1] && !words[i + 1].text.startsWith('-')) i += 1;
-        } else if (LEFT_OUT_RE.test(flag) || (keys && KEY_FLAG_RE.test(flag))) {
+        } else if (LEFT_OUT_RE.test(flag) || (keys && keys.test(flag)) || GENERIC_KEY_RE.test(flag)) {
           if (eq === -1) i += 1;
         } else if (!text.startsWith('-')) {
           files.push({ ...words[i], written: Boolean(words[i - 1]) && writes(words[i - 1].text) });
@@ -1747,8 +1855,9 @@ function runHookRuntime(deps) {
     const deniedAt = (file) => {
       const paths = new Set([toCheckablePath(repoRootRaw, file.abs)]);
       if (file.real) paths.add(toCheckablePath(repoRootReal, file.real));
+      const inside = !hPath.relative(repoRootRaw, file.abs).startsWith('..');
       for (const rel of paths) {
-        const { eff, tests } = policyInFolder(repoRootReal, rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
+        const { eff, tests } = policyInFolder(repoRootReal, inside && rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
         const hit = eff.boundaries.toolCall !== 'off' && tests.find((t) => t.re.test(rel) && !isTemplate(rel, t.pat));
         if (hit) return { path: rel, pat: hit.pat, eff };
       }
@@ -1762,14 +1871,24 @@ function runHookRuntime(deps) {
       const real = resolveRealPathBestEffort(abs);
       const hits = new Map();
       let until = Infinity;
-      for (const file of files || filesUnder(abs, enter, links)) {
+      // The project, the home folder and what holds them are looked through to the end; a system folder for a moment.
+      const near = [repoRootReal, process.env.HOME || ''].some((dir) => dir && (real === dir || real.startsWith(`${dir}${hPath.sep}`) || dir.startsWith(`${real.replace(/[\\/]+$/, '')}${hPath.sep}`)));
+      for (const file of files || filesUnder(abs, enter, links, near ? FOLDER_TIME_MAX_MS : 1500)) {
         if (Date.now() > until) break;
         if (file.tooMany) {
-          if (hits.size === 0) refuseRead(`${toolName}: "${root || '.'}" holds too many files for ${what} to be checked. Name the folders you need`);
+          if (hits.size === 0 && near) refuseRead(`${toolName}: "${root || '.'}" holds too many files for ${what} to be checked. Name the folders you need`);
           break;
         }
         if (file.link && !links) continue;
-        file.real = file.link || file.through ? resolveRealPathBestEffort(file.abs) : hPath.join(real, file.rel);
+        if (file.link || file.through) {
+          try {
+            file.real = hFs.realpathSync(file.abs);
+          } catch {
+            continue; // a link that leads nowhere cannot be read either
+          }
+        } else {
+          file.real = hPath.join(real, file.rel);
+        }
         const hit = deniedAt(file);
         if (!hit || !reads(file)) continue;
         if (hits.size === 0) until = Date.now() + 500;
@@ -1805,10 +1924,24 @@ function runHookRuntime(deps) {
       for (;;) {
         while (at < words.length && (RESERVED_RE.test(words[at].text) || ASSIGNS_RE.test(words[at].text))) at += 1;
         const wrapper = programName(words[at] && words[at].text);
-        const box = /^(?:docker|docker-compose|podman|nerdctl|kubectl)$/.test(wrapper) ? words.findIndex((w, i) => i > at && /^(?:exec|run)$/.test(w.text)) : at;
+        const boxed = /^(?:docker|docker-compose|podman|podman-compose|nerdctl|kubectl|oc)$/.test(wrapper);
+        const box = boxed ? words.findIndex((w, i) => i > at && /^(?:exec|run)$/.test(w.text)) : at;
         if (box === -1 || !(box > at || WRAPPER_RE.test(wrapper) || wrapper === 'script')) break;
         const list = /^(?:xargs|parallel|foreach-object|%)$/i.test(wrapper);
-        let next = words.findIndex((w, i) => i > box && isKnown(programName(w.text)));
+        let next;
+        if (boxed || /^(?:sudo|doas)$/.test(wrapper)) {
+          // Past its own flags and their values, and for a container past its name: sudo -u test cat, docker compose run --rm test cat.
+          const valued = boxed
+            ? /^(?:-[ceuwvplmfn]|--(?:env|env-file|user|workdir|volume|publish|name|entrypoint|network|label|memory|cpus|container|namespace|mount|platform|pull|hostname|add-host|cap-add|cap-drop|device|dns|expose|ip|link|restart|runtime|shm-size|tmpfs|ulimit|volumes-from|image))$/
+            : /^(?:-[ughpCDRTUrt]|--(?:user|group|host|prompt|chdir|chroot|role|type|other-user|close-from))$/;
+          const dashes = words.findIndex((w, i) => i > box && w.text === '--');
+          next = dashes === -1 ? box + 1 : dashes + 1;
+          while (dashes === -1 && words[next] && words[next].text.startsWith('-')) next += valued.test(words[next].text) ? 2 : 1;
+          if (dashes === -1 && boxed) next += 1; // the service, the container or the image
+          if (next >= words.length) next = -1;
+        } else {
+          next = words.findIndex((w, i) => i > box && isKnown(programName(w.text)));
+        }
         if (next === -1 && list) {
           next = at + 1;
           while (words[next] && words[next].text.startsWith('-')) next += /^(?:-[nIPdLsaE]|--(?:max-args|max-procs|max-lines|delimiter|arg-file))$/.test(words[next].text) ? 2 : 1;
@@ -1832,8 +1965,42 @@ function runHookRuntime(deps) {
     };
     // A shell or an interpreter that is given no script runs what it is handed.
     const runsInput = ({ own }) => own.slice(1).every((w) => w.text.startsWith('-')) || own.some((w) => /^(?:-|\/dev\/(?:stdin|fd\/0))$/.test(w.text));
-    const isInline = ({ head, own }) => ALWAYS_INLINE_RE.test(head) || own.some((w, i) => i > 0 && /^(?:-(?!-)[A-Za-z0-9]*[cepr]|--eval(?:=|$)|--execute(?:=|$)|--print(?:=|$)|eval$|runner$)/i.test(w.text));
-    const opensNames = ({ head }) => head !== '' && !NAMES_ONLY_RE.test(head) && !SILENT_RE.test(head);
+    // The programs an interpreter is given on the line, and the words that follow its own: its script and what the script is given.
+    const inlineOf = ({ head, own }) => {
+      if (ALWAYS_INLINE_RE.test(head)) return { texts: own.slice(1).map((w) => w.text), rest: [], prints: false, taken: new Set() };
+      const texts = [];
+      const taken = new Set(); // the words that are programs, no files
+      let prints = false;
+      let i = 1;
+      for (; i < own.length; i += 1) {
+        const { text } = own[i];
+        if (/^(?:-(?!-)[A-Za-z0-9]*[cepr]|--eval|--execute|--print|eval|runner)$/i.test(text) && own[i + 1]) {
+          prints = prints || /^(?:-(?!-)[A-Za-z0-9]*p|--print)$/.test(text);
+          texts.push(own[i + 1].text);
+          taken.add(own[i + 1]);
+          i += 1;
+        } else if (/^--(?:eval|execute|print)=/.test(text)) {
+          taken.add(own[i]);
+          texts.push(text.slice(text.indexOf('=') + 1));
+        } else if (text === '-m') {
+          i += 2; // python -m module: the rest is the module's
+          break;
+        } else if (/^(?:-[IWX]|--require|--import|--loader|--experimental-loader|--cwd|--config)$/.test(text)) {
+          i += 1;
+        } else if (/^(?:run|x)$/.test(text) && /^(?:bun|deno)$/.test(head)) {
+          continue;
+        } else if (!text.startsWith('-') || text === '-') {
+          break;
+        }
+      }
+      for (const w of own.slice(i)) if (/^--(?:eval|execute)=/.test(w.text)) texts.push(w.text.slice(w.text.indexOf('=') + 1)); // php artisan tinker --execute=…
+      return { texts, rest: own.slice(i), prints, taken };
+    };
+    const isInline = (it) => ALWAYS_INLINE_RE.test(it.head) || (INTERPRETER_RE.test(it.head) && inlineOf(it).texts.length > 0);
+    // Whether a command opens the files it is given. git add, git rm and the like take the names and show nothing.
+    const opensNames = ({ head, own }) => (head === 'git'
+      ? /^(?:show|diff|log|grep|cat-file|blame|annotate|archive|bundle|format-patch|whatchanged|difftool|hash-object|apply|am)$/.test((own.slice(1).find((w) => !w.text.startsWith('-')) || { text: '' }).text)
+      : head !== '' && !NAMES_ONLY_RE.test(head) && !SILENT_RE.test(head));
     // Whether a command, or one in the text it hands to a shell, does what `test` asks with the names it is given.
     const does = (it, test) => {
       if (test(it)) return true;
@@ -1845,7 +2012,11 @@ function runHookRuntime(deps) {
 
     const visit = (commands, startDirs, depth) => {
       if (depth > 12) throw { tooMuch: 'shell command nested too deeply to read' };
-      const inner = (text, cwd) => visit(readAll(text), [cwd], depth + 1);
+      const inner = (text, cwd) => {
+        const before = vars; // what the inner text sets stays in it
+        visit(readAll(text), [cwd], depth + 1);
+        vars = before;
+      };
       const runText = (text, cwd) => {
         const said = text.trim().replace(/^!\s*/, '');
         if (/\s/.test(said) && isKnown(programName(said.split(/\s/, 1)[0]))) inner(said, cwd);
@@ -1855,7 +2026,8 @@ function runHookRuntime(deps) {
         const text = given.replace(/(?:\bqq?|%[qQ])([([{<|!/])([^)\]}>|!/\n]*)[)\]}>|!/]/g, '"$2"'); // Perl's q(.env), Ruby's %q(.env)
         const longer = Array.from(text.matchAll(/(["'`])((?:(?!\1)[^\\\n]|\\.){1,4096})\1/g));
         const isQuoted = (from, to) => longer.some((m) => m.index < from - 1 && m.index + m[0].length > to + 1 && !/\b(?:open|read\w*|load\w*|exec\w*|system|popen|spawn\w*|import|require|cat)\b/.test(m[2]) && !isKnown(programName(m[2].trim().split(/\s/, 1)[0])));
-        const writes = /\b(?:write\w*|remove\w*|unlink\w*|rename\w*|replace|rm\w*|truncate)\s*\(|["'][wa]\+?["']/.test(text);
+        const writes = WRITER_RE.test(text);
+        const opens = OPENER_RE.test(text);
         for (const m of text.matchAll(/(?<=["'`])[^\s"'`]+(?=["'`])/g)) {
           const file = m[0].replace(/\\+$/, '').replace(/^[<>+|]+/, ''); // Perl's open(F, ">GUARDS.md")
           if (!file || file.length > STRING_MAX || /^(?:[a-z][a-z0-9+.-]*:\/\/|[./]+$)/i.test(file)) continue;
@@ -1868,7 +2040,8 @@ function runHookRuntime(deps) {
           }
           const there = exists(cwd, file);
           if ((!there && !OWN_HINT_RE.test(file) && (!deniedByName(file) || isOnlyWord(file))) || isQuoted(m.index, m.index + m[0].length) || ASKS_ONLY.some(([call, end]) => call.test(before) && end.test(after))) continue;
-          if ((isOwn(cwd, file) || (there && heldBy(cwd, file))) && !ONLY_READS.some(([call, end]) => call.test(before) && end.test(after))) {
+          if (!opens && !writes) continue; // it prints, compares or counts: nothing in it opens a file
+          if (writes && (isOwn(cwd, file) || (there && heldBy(cwd, file))) && !ONLY_READS.some(([call, end]) => call.test(before) && end.test(after))) {
             refuseChange(`a one-line program that names "${file}" and could change it. Read it with cat instead`);
           }
           look(cwd, file, false);
@@ -1884,23 +2057,7 @@ function runHookRuntime(deps) {
       // First every command in its order: the folder it runs in, and the values its variables have by then.
       const units = [];
       const ends = new Map(); // a loop, and the command that ends it: done < names.txt
-      const inSub = new Map(); // how many commands a $( ) holds
-      for (const c of commands) {
-        if (c.ends !== undefined) ends.set(c.ends, c);
-        inSub.set(c.sub, (inSub.get(c.sub) || 0) + 1);
-      }
-      // $(echo .env), $(cat <<EOF …), $(basename x/.env): what it gives can be read here.
-      const notePrint = (u) => {
-        if (!u.c.sub || inSub.get(u.c.sub) !== 1 || u.to.length > 0) return;
-        const texts = u.own.slice(1).map((w) => w.text);
-        let text;
-        if (u.head === 'echo') text = texts.filter((t, i) => i > 0 || !/^-[neE]+$/.test(t)).join(' ');
-        if (u.head === 'printf' && texts[0] !== '-v') text = readEscapes(texts.slice(1).reduce((made, t) => (/%[sbq]/.test(made) ? made.replace(/%[sbq]/, () => t) : `${made} ${t}`), texts[0] || '').replace(/%[sbq]/g, ''));
-        if (u.head === 'cat' && texts.length === 0 && u.c.stdin.length > 0) text = u.c.stdin.map((w) => textOf(w, u.dirs[0])).join('');
-        if (u.head === 'basename' && texts[0]) text = hPath.posix.basename(texts[0], texts[1] || '');
-        if (u.head === 'dirname' && texts[0]) text = hPath.posix.dirname(texts[0]);
-        if (text !== undefined) prints.set(u.c.sub, text.replace(/\n+$/, ''));
-      };
+      for (const c of commands) if (c.ends !== undefined) ends.set(c.ends, c);
       const dirs = new Map([['', startDirs]]);
       const dirsOf = (scope) => {
         let at = scope;
@@ -1953,7 +2110,7 @@ function runHookRuntime(deps) {
           }
           return true;
         };
-        const add = (it) => units.push({ c, dirs: here, sets, from: c.from.flatMap((w) => expand(w, cwd).flat()), to: c.to.flatMap((w) => expand(w, cwd).flat()), head: '', own: [], before: [], words: [], xargs: false, ...it });
+        const add = (it) => units.push({ c, dirs: here, sets, vars: new Map(vars), from: c.from.flatMap((w) => expand(w, cwd).flat()), to: c.to.flatMap((w) => expand(w, cwd).flat()), head: '', own: [], before: [], words: [], xargs: false, ...it });
         if (c.list) {
           keep(c.list, ['', ...c.words.flatMap((w) => expand(w, cwd).flat()).flatMap((w) => pathsOf(w, cwd))]);
           add({});
@@ -1981,7 +2138,16 @@ function runHookRuntime(deps) {
           add({ head: first });
           continue;
         }
-        const others = rest.slice(1).flatMap((w) => expand(w, cwd).flat());
+        // The words after the first. One that may be this or that option makes a command of each; other values stand together.
+        let lines = [[]];
+        for (const w of rest.slice(1)) {
+          const values = expand(w, cwd);
+          const apart = values.length > 1 && (values.some((fields) => fields.some((one) => one.text.startsWith('-'))) || lines.length * values.length <= 64);
+          lines = apart ? lines.flatMap((line) => values.map((fields) => [...line, ...fields])) : lines.map((line) => [...line, ...values.flat()]);
+          if (lines.length > 200) throw { tooMuch: 'too many values for the options of one command' };
+        }
+        const others = lines.length === 1 ? lines[0] : Array.from(new Set(lines.flat()));
+        if (first === 'eval') for (const one of readAll(others.map((w) => w.text).join(' '))) for (const w of one.words) if (!assign(w)) break;
         if (first === 'set' && others.some((w) => w.text === '--')) {
           const given = others.slice(others.findIndex((w) => w.text === '--') + 1).flatMap((w) => pathsOf(w, cwd));
           given.slice(0, 9).forEach((value, n) => keep(String(n + 1), [value], c.sure));
@@ -1991,15 +2157,19 @@ function runHookRuntime(deps) {
           const to = others.filter((w) => !/^-./.test(w.text));
           let next = to.length > 0 ? to.flatMap((w) => here.flatMap((dir) => pathsOf(w, dir).map((file) => (w.text === '-' || w.text.includes(UNKNOWN) ? repoRootRaw : hPath.resolve(dir, file))))) : [process.env.HOME || cwd];
           if (/^popd$/i.test(first)) next = startDirs;
+          const made = c.then === '&&' && to.length > 0 && !next.some(isFolder) ? next.slice(0, 20) : []; // cd new && …: what follows runs there or not at all
           next = Array.from(new Set(next.filter(isFolder))).slice(0, 20);
           if (next.length > 0) dirs.set(c.scope, c.sure ? next : Array.from(new Set([...next, ...here])).slice(0, 20)); // a folder that is not there leaves the shell where it was
+          else if (made.length > 0) dirs.set(c.scope, made);
           add({ head: 'cd' });
           continue;
         }
         for (const fields of (rest[0] ? expand(rest[0], cwd) : [[]]).slice(0, 20)) {
-          const it = commandOf([...fields, ...others]);
-          add(it.dir ? { ...it, dirs: here.map((dir) => hPath.resolve(dir, it.dir)) } : it);
-          notePrint(units[units.length - 1]);
+          for (const line of lines) {
+            const it = commandOf([...fields, ...line]);
+            add(it.dir ? { ...it, dirs: here.map((dir) => hPath.resolve(dir, it.dir)) } : it);
+            notePrint(c, commands, it.head, it.own.slice(1).map((w) => w.text), cwd);
+          }
         }
         if (first === 'printf' && others[0] && others[0].text === '-v' && others[1]) keep(others[1].text, [others.slice(2).map((w) => w.text).join(' '), ...others.slice(2).map((w) => w.text)]);
       }
@@ -2030,13 +2200,14 @@ function runHookRuntime(deps) {
             if (args && /^(?:echo|printf)$/.test(v.head)) found.push(...takers(v, been));
             else if (args && v.own.length === 0) handOn(v.sets.filter((s) => !names.includes(s)), v.c.n);
             const [from, to] = [uses(v.c.from, names), uses(v.c.to, names)];
-            if ((args && v.own.length > 0) || from || to) take(v, { args, from, to });
+            if ((args && v.own.length > 0) || from || to) take(v, { args, from: from && !COUNTER_RE.test(v.head), to }); // wc -l < "$f" says a number
           }
         };
         const intoStdin = (v) => {
           const lists = v.own.some((w, i) => i > 0 && (/^(?:-@|-T-|--files-from=-)$/.test(w.text) || (w.text === '-' && /^(?:-T|--files-from)$/.test(v.own[i - 1].text))));
           const objects = PIPES_OBJECTS_RE.test(v.head) || ((/^(?:gci|get-childitem|get-item|gi|dir)$/i.test(u.head) || (powerShell && u.head === 'ls')) && /^(?:cat|type|del|rm|erase)$/i.test(v.head));
-          if (v.xargs || v.head === 'cpio' || lists || objects) take(v, { args: true });
+          const reader = INTERPRETER_RE.test(v.head) && isInline(v) && v.own.some((w) => /\bstdin\b|\binput\s*\(|\bgets\b|<STDIN>|<>|\bARGF\b/i.test(w.text) && /\b(?:open|read\w*|cat|system|exec\w*|spawn\w*)\b/.test(w.text)); // for name in sys.stdin: open(name)
+          if (v.xargs || v.head === 'cpio' || lists || objects || reader) take(v, { args: true });
           else if (/^(?:read|mapfile|readarray)$/.test(v.head)) handOn(v.sets, v.c.n);
           if (v.c.ends !== undefined) for (const r of units) if (r.c.loops.includes(v.c.ends) && /^(?:read|mapfile|readarray)$/.test(r.head)) handOn(r.sets, r.c.n);
         };
@@ -2058,6 +2229,9 @@ function runHookRuntime(deps) {
           const filter = nameFilter(v);
           if (filter) filters.push(filter);
         }
+        for (const end of u.c.loops.map((id) => ends.get(id)).filter(Boolean)) {
+          for (const v of units) if (v.c.pipe === end.pipe && v.c.n > end.n) intoStdin(v);
+        }
         for (const v of units) {
           if (!u.c.owner || v.c !== u.c.owner || prints.has(u.c.sub)) continue; // what is known to be printed is judged as that word
           const holds = (list) => list.some((w) => w.refs.some((r) => r.sub === u.c.sub));
@@ -2073,10 +2247,9 @@ function runHookRuntime(deps) {
       const handedOn = (u) => {
         const all = takers(u);
         const some = (list) => list.length > 0 && ((printed) => list.some((t) => t.filters.every((f) => f(printed))));
-        return {
-          read: some(all.filter((t) => t.from || (t.args && does(t.v, opensNames)))),
-          changed: some(all.filter((t) => t.to || (t.args && does(t.v, changesFiles)))),
-        };
+        const [readers, changers] = [all.filter((t) => t.from || (t.args && does(t.v, opensNames))), all.filter((t) => t.to || (t.args && does(t.v, changesFiles)))];
+        // `reads` and `changes`: whether anybody takes the names at all, whatever greps stand between.
+        return { read: some(readers), changed: some(changers), reads: readers.length > 0, changes: changers.length > 0 };
       };
 
       const unsafeDecode = (u) => (u.head === 'base64' && u.own.some((w) => /^(?:-[dD]|--decode)$/.test(w.text))) || (u.head === 'xxd' && u.own.some((w) => /^-(?!-)[a-z]*r/.test(w.text))) || (u.head === 'openssl' && u.own.some((w) => w.text === '-d')) || u.head === 'rev';
@@ -2084,7 +2257,7 @@ function runHookRuntime(deps) {
 
       const check = (u, cwd) => {
         const { c, head, own } = u;
-        for (const w of u.from) name(w, cwd);
+        if (!COUNTER_RE.test(head) && !/^(?:test|\[|\[\[)$/.test(head)) for (const w of u.from) name(w, cwd); // wc -l < .env says a number
         for (const w of u.to) if (!/^\/dev\//.test(w.text)) name(w, cwd, true);
         for (const w of fileWords(u.before, '', cwd)) name(w, cwd, false, true);
         if (own.length === 0) return;
@@ -2094,10 +2267,24 @@ function runHookRuntime(deps) {
         const said = u.words.map((w) => w.text);
 
         const cli = said.findIndex((text, i) => /^(?:guards-md|create-guards)(?:@[^/]*)?(?:\.mjs)?$/.test(programName(text)) || (/^guards(?:@.*)?$/.test(text) && said[i - 1] === 'create'));
-        if (cli !== -1 && !said.includes('--dry-run')) {
+        if (cli !== -1 && !said.includes('--dry-run') && !said.slice(0, cli).some((text) => /^(?:install|i|add|uninstall|remove|rm|view|info|show|update|up|outdated|ls|list|why|publish|pack|search|audit)$/.test(text))) {
           const rest = said.slice(cli + 1);
           const older = /@[\d^~v]/.test(programName(said[cli])) && rest.some((text) => /^(?:install-hooks|--hooks)$/.test(text));
           if (rest.includes('uninstall') || rest.includes('--force') || older) refuseChange(`"${said.slice(cli).join(' ').slice(0, 200)}": it would take off or replace the policy or its hook ${HUMAN}. Add --dry-run to see what it would do`);
+        }
+
+        // Commands that print what they load: docker compose config, dotenv list, bun -p process.env.
+        const envHint = 'would print what it loads from ".env"';
+        const loadsEnv = exists(cwd, '.env') && deniedByName('.env');
+        const loader = said.findIndex((text) => /^(?:dotenvx?(?:-cli)?|env-cmd|pipenv|foreman|honcho|heroku)(?:@.*)?$/.test(programName(text)));
+        if (loadsEnv && loader !== -1) {
+          const after = said.slice(loader + 1);
+          const itself = /^dotenv/.test(programName(said[loader])) && /^(?:list|get|printenv|-p|--print)$/.test(after[0] || '');
+          let k = 0; // the command it runs stands behind run, -- and its own flags
+          while (after[k] && (/^(?:run|local|local:run|start|--)$/.test(after[k]) || after[k].startsWith('-'))) k += /^(?:-e|-f|--env-file|--file|-c|-o)$/.test(after[k]) ? 2 : 1;
+          const ran = after.slice(k);
+          const shown = /^(?:env|printenv|export|set)$/.test(programName(ran[0] || '')) || (SHELL_RE.test(programName(ran[0] || '')) && ran.some((text) => /\becho\b[^;|&]*\$|\b(?:printenv|env)\b/.test(text)));
+          if (itself || shown) refuseRead(`${toolName}: ${programName(said[loader])} ${envHint}`);
         }
 
         // A text decoded and run at once cannot be read here.
@@ -2181,7 +2368,7 @@ function runHookRuntime(deps) {
           const s = searchArgs(own, GREP_VALUED, GREP_LONG);
           const on = (...flags) => s.flags.some((f) => flags.includes(f));
           for (const w of [...s.files, ...s.roots]) name(w, cwd);
-          const recursive = head === 'rgrep' || (/^ug/.test(head) && s.roots.length === 0 && !c.piped) || on('-r', '-R', '--recursive', '--dereference-recursive');
+          const recursive = head === 'rgrep' || (/^ug/.test(head) && (s.roots.length > 0 || !c.piped)) || on('-r', '-R', '--recursive', '--dereference-recursive');
           const byFile = s.globs.filter((g) => g.name === '--include' || g.name === '--exclude');
           const byFolder = s.globs.filter((g) => g.name === '--exclude-dir').map((g) => shellPattern(g.value.replace(/\/+$/, ''), true, false));
           // The last pattern that fits decides; with none, --include as the first one leaves the file out.
@@ -2238,7 +2425,7 @@ function runHookRuntime(deps) {
               const listed = listedByGit(abs, ['--cached', '--others', '--exclude-standard']);
               // A glob that names an ignored file brings it back.
               const back = listed && taking ? listedByGit(abs, ['--others', '--ignored', '--exclude-standard', '--directory']) || [] : [];
-              files = listed && beside(abs, [...listed, ...back]);
+              files = listed && !(roots.length > 0 && listed.length === 0) ? beside(abs, [...listed, ...back]) : null;
             }
             searchFolder(head, root, cwd, {
               files,
@@ -2281,8 +2468,22 @@ function runHookRuntime(deps) {
           const programs = has(/^-(?:exec|ok)/);
           const extended = args.some((w, i) => w.text === '-E' || (i > 0 && args[i - 1].text === '-regextype' && /^(?:posix-)?(?:extended|egrep|awk|posix-awk)$/.test(w.text)));
           const handed = handedOn(u);
-          if (!programs && !has(/^-delete$/) && !handed.read && !handed.changed) return;
           const runsOne = (run, test) => does(commandOf(run), test);
+          const execs = [];
+          const gather = (node) => {
+            if (!node) return;
+            if (node.op === 'exec') execs.push(node.run);
+            gather(node.a);
+            gather(node.b);
+          };
+          gather(tree);
+          // -exec echo, file or realpath prints the names again, for whoever stands behind the pipe.
+          const lists = (run) => PRINTS_NAMES_RE.test(commandOf(run).head);
+          const listed = execs.some(lists) && (handed.reads || handed.changes);
+          if (!has(/^-delete$/) && !handed.read && !handed.changed && !listed && !execs.some((run) => runsOne(run, opensNames) || runsOne(run, changesFiles))) return;
+          // find / -name nginx.conf: a whole disk is not walked for a name no rule of the project's root denies.
+          const literal = (node) => (!node ? null : node.op === 'and' ? literal(node.a) || literal(node.b) : /^-i?name$/.test(node.op) && !hasPattern(node.value) ? node.value : null);
+          const named = literal(tree);
           for (const root of roots.length > 0 ? roots.flatMap((w) => pathsOf(w, cwd)) : ['.']) {
             const printed = (rel) => `${root.replace(/\/+$/, '') || '/'}/${rel}`;
             const ask = (rel, link, folder) => {
@@ -2294,14 +2495,15 @@ function runHookRuntime(deps) {
             };
             const above = (rel) => rel.split('/').slice(0, -1).map((_p, i, all) => all.slice(0, i + 1).join('/'));
             const reached = (rel) => has(/^-(?:depth|delete|d)$/) || !above(rel).some((dir) => ask(dir, false, true).pruned);
-            const changedBy = (done, rel, folder = false) => (done.deletes && !folder) || (done.prints && handed.changed && handed.changed(printed(rel))) || done.runs.some((run) => runsOne(run, changesFiles));
-            searchFolder('find', root, cwd, {
+            const changedBy = (done, rel, folder = false) => (done.deletes && !folder) || (done.prints && handed.changed && handed.changed(printed(rel))) || (handed.changes && done.runs.some(lists)) || done.runs.some((run) => runsOne(run, changesFiles));
+            const inProject = !hPath.relative(repoRootRaw, hPath.resolve(cwd, root)).startsWith('..');
+            if (inProject || named === null || deniedByName(named)) searchFolder('find', root, cwd, {
               links: true, // a linked file is opened by what find runs; a linked folder is entered only with -L
-              files: filesUnder(hPath.resolve(cwd, root), () => true, links),
+              files: filesUnder(hPath.resolve(cwd, root), (_name, rel) => rel.split('/').length < most, links),
               reads: (file) => {
                 if (!reached(file.rel)) return false;
                 const done = ask(file.rel, file.link && !links, false);
-                return changedBy(done, file.rel) || (done.prints && handed.read && handed.read(printed(file.rel))) || done.runs.some((run) => runsOne(run, opensNames));
+                return changedBy(done, file.rel) || (done.prints && handed.read && handed.read(printed(file.rel))) || (handed.reads && done.runs.some(lists)) || done.runs.some((run) => runsOne(run, opensNames));
               },
               leaveOut: (file) => (/(?:^|\/)node_modules\//.test(file.rel) ? '! -path "*/node_modules/*"' : `! -name "${file.name}"`),
             });
@@ -2327,7 +2529,7 @@ function runHookRuntime(deps) {
           }
           const sub = args[at] ? args[at].text : '';
           const isLeftOut = (w) => /^:(?:[!^]|\(exclude\))/.test(w.text);
-          const asGiven = args.slice(at + 1).filter((_w, i, all) => i === 0 || !/^(?:-(?!-)[a-zA-Z]*m|--message|--author|--date|--trailer)$/.test(all[i - 1].text) || sub === 'grep');
+          const asGiven = args.slice(at + 1).filter((_w, i, all) => i === 0 || !/^(?:-(?!-)[a-zA-Z]*m|--message|--author|--date|--trailer)$/.test(all[i - 1].text) || !/^(?:commit|tag|merge|notes|stash|revert|cherry-pick|am|pull)$/.test(sub));
           const rest = asGiven.filter((w) => !isLeftOut(w));
           const leftOut = asGiven.filter(isLeftOut).map((w) => w.text.replace(/^:(?:[!^]|\(exclude\))/, '').replace(/^\.\/|\/+$/g, ''));
           const on = (re) => rest.some((w) => re.test(w.text));
@@ -2347,6 +2549,19 @@ function runHookRuntime(deps) {
           const takesIn = (near) => (t) => shellPattern(t, true).test(near) || near.startsWith(`${t}/`);
           const pathspecs = (words) => words.filter((w) => !w.text.startsWith('-')).map((w) => w.text.replace(/^\.\/|\/+$/g, '')).filter((t) => t && t !== '.');
 
+          // What is staged but in no commit goes with git stash, git reset --hard and git checkout -f.
+          if ((sub === 'reset' && on(/^--hard$/)) || (sub === 'checkout' && on(/^(?:-f|--force)$/)) || (sub === 'stash' && !on(/^(?:pop|apply|list|show|drop|clear|branch|create|store)$/))) {
+            const adds = units.some((v) => v.head === 'git' && v.c.n < c.n && v.own.some((w) => /^(?:add|stage)$/.test(w.text)));
+            const unsaved = [...(askGit(dir, ['diff', '--cached', '--name-only', '--diff-filter=A', '-z']) || []), ...(adds ? listedByGit(dir, ['--others', '--exclude-standard']) || [] : [])];
+            const lost = unsaved.find((rel) => !/(?:^|\/)\.guards\/(?:receipts\.jsonl|managed\.json)$/.test(rel) && isOwn(dir, rel));
+            if (lost) refuseChange(`git ${sub}: "${lost}" is staged but in no commit yet and would be lost. Commit GUARDS.md, .guards and the agent settings first`);
+          }
+          if (sub === 'add' && on(/^(?:-f|--force)$/)) {
+            // git add -f takes what .gitignore keeps out, and git diff --cached then shows it.
+            const wanted = pathspecs(rest);
+            const all = on(/^(?:\.\/?|-A|--all)$/);
+            searchFolder('git add -f', '.', dir, { files: beside(dir, listedByGit(dir, ['--others', '--ignored', '--exclude-standard']) || []), reads: (file) => all || wanted.some(takesIn(file.rel)), leaveOut: () => 'name the files you mean' });
+          }
           if (sub === 'clean' || (sub === 'stash' && on(/^(?:-(?!-)[a-z]*[ua][a-z]*|--include-untracked|--all)$/))) {
             // Untracked files go. The policy and the hook may be among them until somebody commits them.
             const dry = sub === 'clean' && on(/^(?:-(?!-)[a-zA-Z]*n[a-zA-Z]*|--dry-run)$/);
@@ -2359,7 +2574,20 @@ function runHookRuntime(deps) {
             if (gone) refuseChange(`git ${sub}: "${gone}" is not committed yet and would be ${sub === 'clean' ? 'deleted' : 'put away'}. Commit GUARDS.md, .guards and the agent settings first`);
             return;
           }
-          if (/^(?:check-ignore|check-attr|status|reset|branch|tag|fetch|pull|push|remote|rev-parse|worktree)$/.test(sub)) return; // names only, never what is in the file
+          if (/^(?:check-ignore|check-attr|status|reset|branch|tag|fetch|pull|push|remote|rev-parse|worktree|lfs)$/.test(sub)) {
+            // Names only, never what is in the file, but for the message of git tag -F, and until another command takes the names.
+            const lister = /^(?:status|check-ignore)$/.test(sub) ? handedOn(u) : null;
+            if (lister && (lister.reads || lister.changes) && sub === 'check-ignore') for (const w of rest.filter((one) => !one.text.startsWith('-'))) name(w, dir, lister.changes);
+            if (lister && (lister.reads || lister.changes) && sub === 'status') {
+              const shown = [...(listedByGit(dir, ['--modified', '--others', '--exclude-standard']) || []), ...(on(/^--ignored/) ? listedByGit(dir, ['--others', '--ignored', '--exclude-standard']) || [] : [])];
+              searchFolder('git status handed to another command', '.', dir, { files: beside(dir, shown), leaveOut: () => 'name the files you mean' });
+            }
+            rest.forEach((w, i) => {
+              if (i > 0 && /^(?:-F|--file)$/.test(rest[i - 1].text)) name(w, dir);
+              else if (/^--file=/.test(w.text)) name({ ...w, text: w.text.slice(7), glob: '', raw: '' }, dir);
+            });
+            return;
+          }
           const handed = /^(?:grep|ls-files)$/.test(sub) ? handedOn(u) : { read: false, changed: false };
           if (sub === 'ls-files' && !handed.read && !handed.changed) return;
           if (sub === 'grep' || sub === 'ls-files') {
@@ -2368,7 +2596,9 @@ function runHookRuntime(deps) {
             const asked = sub === 'grep' ? s.roots : rest.filter((w) => !w.text.startsWith('-'));
             for (const w of asked) name(w, dir);
             const everything = flag('--no-index');
-            const listed = everything ? null : listedByGit(dir, flag('--untracked') ? ['--cached', '--others', ...(flag('--no-exclude-standard') ? [] : ['--exclude-standard'])] : ['--cached']) || [];
+            // git ls-files -o, -m, -d: the files it was asked for, not all that are tracked.
+            const picked = sub === 'ls-files' ? rest.filter((w) => /^(?:-[comdik]+|--(?:cached|others|ignored|modified|deleted|killed|exclude-standard|directory))$/.test(w.text)).map((w) => w.text) : [];
+            const listed = everything ? null : listedByGit(dir, picked.length > 0 ? picked : flag('--untracked') ? ['--cached', '--others', ...(flag('--no-exclude-standard') ? [] : ['--exclude-standard'])] : ['--cached']) || [];
             const wanted = pathspecs(asked).filter((t) => hasPattern(t) || exists(dir, t));
             const isListed = (rel) => (wanted.length === 0 || wanted.some(takesIn(rel))) && !leftOut.some(takesIn(rel));
             searchFolder(`git ${sub}`, '.', dir, {
@@ -2379,8 +2609,8 @@ function runHookRuntime(deps) {
             refuseMatching(`git ${sub}`, s, ['.'], isListed, { basic: !flag('-E', '-P', '--extended-regexp', '--perl-regexp'), fixed: flag('-F', '--fixed-strings'), fold: flag('-i', '--ignore-case'), not: sub === 'ls-files' || flag('-v', '-L', '--invert-match', '--files-without-match') });
             return;
           }
-          if (/^(?:log|shortlog|rev-list|diff|show|stash)$/.test(sub)) {
-            const shows = /^(?:log|shortlog|rev-list)$/.test(sub) || sub === 'stash' ? on(/^(?:-p|-u|--patch|-L.*|-U\d*|--unified.*|--cc|-c)$/) : !on(/^(?:--name-only|--name-status|--(?:short|num|dir)?stat(?:=.*)?|--summary|--quiet|-s|--no-patch)$/) || on(/^(?:-p|--patch)$/);
+          if (/^(?:log|shortlog|rev-list|whatchanged|diff-tree|diff-index|format-patch|range-diff|diff|show|stash)$/.test(sub)) {
+            const shows = /^(?:format-patch|range-diff)$/.test(sub) ? true : /^(?:log|shortlog|rev-list|whatchanged|diff-tree|diff-index|stash)$/.test(sub) ? on(/^(?:-p|-u|--patch|-L.*|-U\d*|--unified.*|--cc|-c)$/) : !on(/^(?:--name-only|--name-status|--(?:short|num|dir)?stat(?:=.*)?|--summary|--quiet|-s|--no-patch)$/) || on(/^(?:-p|--patch)$/);
             if (!shows && sub !== 'stash') return; // which files, not what is in them
             const wanted = pathspecs(rest).filter((t) => hasPattern(t) || isFolder(hPath.resolve(dir, t)));
             const secret = shows && wanted.find((t) => hasPattern(t) && SECRET_NAME_RE.test(t) && !isTemplate(t, ''));
@@ -2399,7 +2629,9 @@ function runHookRuntime(deps) {
           for (const w of fileWords(rest, 'git', dir)) if (!indexOnly || isOwn(dir, w.text)) name(w, dir, changes);
           if (changes) {
             const wanted = pathspecs(rest);
-            const tracked = sub === 'rm' && on(/^\.\/?$/) ? listedByGit(dir, ['--cached']) || [] : []; // git rm -r .
+            // git rm -r . and git checkout HEAD~5 -- . take every tracked file.
+            const older = (sub === 'restore' && on(/^(?:-s|--source)/)) || (sub === 'checkout' && rest.filter((w) => !w.text.startsWith('-')).length > 1);
+            const tracked = (sub === 'rm' || older) && on(/^\.\/?$/) ? listedByGit(dir, ['--cached']) || [] : [];
             const rel = ownListed(dir, (near) => (wanted.some(takesIn(near)) || tracked.includes(near)) && !leftOut.some(takesIn(near)));
             if (rel) refuseChange(`git ${sub} of "${rel}" ${HUMAN}`);
           }
@@ -2425,7 +2657,7 @@ function runHookRuntime(deps) {
           for (const root of s.all.length > 1 ? s.all.slice(1).flatMap((w) => pathsOf(w, cwd)) : ['.']) {
             const abs = hPath.resolve(cwd, root);
             const listed = every || !isFolder(abs) ? null : listedByGit(abs, ['--cached', '--others', '--exclude-standard']);
-            searchFolder('fd', root, cwd, { files: listed && beside(abs, listed), reads: (file) => isMet(file.rel) && (Boolean(handed.changed && handed.changed(file.rel)) || Boolean(handed.read && handed.read(file.rel))), leaveOut: (file) => `-E '${file.name}'` });
+            searchFolder('fd', root, cwd, { files: listed && !(s.all.length > 1 && listed.length === 0) ? beside(abs, listed) : null, reads: (file) => isMet(file.rel) && (Boolean(handed.changed && handed.changed(file.rel)) || Boolean(handed.read && handed.read(file.rel))), leaveOut: (file) => `-E '${file.name}'` });
             const rel = handed.changed && ownListed(abs, (near) => isMet(near) && handed.changed(near));
             if (rel) refuseChange(`fd: it would change "${rel}" ${HUMAN}. Leave it out with -E '${hPath.posix.basename(rel)}'`);
           }
@@ -2466,26 +2698,59 @@ function runHookRuntime(deps) {
           return;
         }
 
-        // Commands that print what they load: docker compose config, dotenv list, bun -p process.env.
-        const envHint = 'would print what it loads from ".env"';
-        const loadsEnv = exists(cwd, '.env') && deniedByName('.env');
-        if (loadsEnv && /^(?:docker|docker-compose|podman|podman-compose|nerdctl)$/.test(head) && has(/^(?:config|convert)$/) && (head.endsWith('-compose') || has(/^compose$/)) && !has(/^(?:-q|--quiet|--services|--images|--profiles|--volumes|--networks|--hash.*)$/)) {
+        if ((/^(?:diff|colordiff)$/.test(head) && has(/^(?:-q|--brief)$/)) || (head === 'cmp' && has(/^(?:-s|--silent|--quiet)$/)) || /^(?:ssh-add|ssh-copy-id)$/.test(head)) return; // yes or no, or a key that is used: never what is in the file
+        if (/^(?:gh|glab)$/.test(head) && !/^(?:gist|release|secret|variable|codespace|attestation|repo)$/.test(args[0] ? args[0].text : '')) {
+          // gh pr, gh issue, gh search, gh api: their words are titles and queries. A file stands behind a flag.
+          args.forEach((w, i) => {
+            if (i > 0 && /^(?:-F|--body-file|--input|--notes-file|--template|--field|-f|--raw-field)$/.test(args[i - 1].text)) name(w, cwd, false, true);
+          });
+          return;
+        }
+        const compose = head.endsWith('-compose') ? args : has(/^compose$/) ? args.slice(args.findIndex((w) => w.text === 'compose') + 1) : null;
+        let composeDoes = '';
+        if (compose) {
+          let k = 0;
+          while (compose[k] && compose[k].text.startsWith('-')) k += /^(?:-f|-p|--file|--project-name|--project-directory|--profile|--env-file|--ansi|--progress|--parallel)$/.test(compose[k].text) ? 2 : 1;
+          composeDoes = compose[k] ? compose[k].text : '';
+        }
+        // With --env-file the file it names is judged by its own name.
+        if (loadsEnv && /^(?:docker|docker-compose|podman|podman-compose|nerdctl)$/.test(head) && /^(?:config|convert)$/.test(composeDoes) && !has(/^(?:-q|--quiet|--services|--images|--profiles|--volumes|--networks|--hash.*|--env-file(?:=.*)?)$/)) {
           refuseRead(`${toolName}: docker compose config ${envHint}. Add --quiet to check the file alone`);
         }
-        const dotenv = said.findIndex((text) => /^(?:dotenvx?(?:-cli)?|pipenv)(?:@.*)?$/.test(programName(text)));
-        if (loadsEnv && dotenv !== -1 && said.slice(dotenv + 1).some((text) => /^(?:list|get|-p|--print|printenv|env|set)$/.test(text))) refuseRead(`${toolName}: dotenv ${envHint}`);
-
         if (INTERPRETER_RE.test(head)) {
-          const texts = [...(isInline(u) ? args.map((w) => w.text) : []), ...(isInline(u) || runsInput(u) ? textsInto(u) : [])];
+          const given = inlineOf(u);
+          const texts = [...given.texts, ...(given.texts.length > 0 || runsInput(u) ? textsInto(u) : [])];
           for (const text of texts) program(text, cwd);
-          if (loadsEnv && (head === 'bun' || said.some((text) => /dotenv|^--env-file|loadEnvFile/.test(text))) && texts.some((text) => /(?<!!!|typeof |Boolean\()\b(?:process\.env|Bun\.env|import\.meta\.env|os\.environ|os\.getenv|dotenv_values)\b(?!\s*\.\s*(?:NODE_ENV|HOME|PATH|PWD)\b)/.test(text))) {
+          // The words behind the program are handed to it: python3 -c "…sys.argv[1]…" GUARDS.md
+          for (const w of texts.some((text) => WRITER_RE.test(text)) ? given.rest : []) {
+            for (const file of w.text === '-' || w.text.includes(UNKNOWN) ? [] : pathsOf(w, cwd)) {
+              if (isOwn(cwd, file) || (exists(cwd, file) && heldBy(cwd, file))) refuseChange(`a one-line program that is given "${file}" and could change it ${HUMAN}`);
+            }
+          }
+          if (head === 'sqlite3' || head === 'duckdb') {
+            for (const text of texts) for (const m of text.matchAll(/(?:^|[\n;])\s*\.(read|import|open|restore|output|once|backup|save)\s+(?:--\S+\s+)*["']?([^\s"';]+)/g)) look(cwd, m[2], /^(?:output|once|backup|save)$/.test(m[1]));
+          }
+          const tool = args.findIndex((w, i) => w.text === 'json.tool' && i > 0 && args[i - 1].text === '-m');
+          const out = tool === -1 ? null : args.slice(tool + 1).filter((w) => !w.text.startsWith('-'))[1]; // python -m json.tool in out
+          if (out) name(out, cwd, true);
+          const env = /\b(?:process\.env|Bun\.env|import\.meta\.env|os\.environ|os\.getenv|dotenv_values|ENV)\b(?!\s*\.\s*(?:NODE_ENV|HOME|PATH|PWD)\b)/;
+          const says = new RegExp(`(?:console\\.\\w+|\\bprint\\w*|\\bputs|\\becho|\\bpp?|\\.write\\w*)\\s*\\(?[^;\\n]{0,80}${env.source}`);
+          const onlyAsks = /(?:!!|\bbool\s*\(|\bBoolean\s*\(|\btypeof\s+|\blen\s*\()[^;\n]{0,20}(?:process\.env|os\.environ|os\.getenv)|\bin\s+os\.environ/;
+          if (loadsEnv && (head === 'bun' || said.some((text) => /dotenv|^--env-file|loadEnvFile/.test(text))) && texts.some((text) => (given.prints ? env : says).test(text) && !onlyAsks.test(text))) {
             refuseRead(`${toolName}: this one-line program ${envHint}`);
           }
         } else if (/^(?:uvx?|pipx|poetry|pipenv|npx|bunx)$/.test(head) && has(/^-$/)) {
           for (const text of textsInto(u)) program(text, cwd); // uv run - <<EOF
         }
         if (RUNNER_RE.test(head)) for (const w of args) runText(w.text, cwd);
-        if (!isKnown(head)) args.forEach((w, i) => { if (i > 0 && /^(?:-[a-z]*c|-x|--command|--call|--exec|--execute)$/.test(args[i - 1].text)) runText(w.text, cwd); }); // npx -c 'cat .env', $0 -c '…'
+        if (!isKnown(head)) args.forEach((w, i) => { if (i > 0 && /^(?:-[a-z]*c|-C|-x|--command|--call|--exec|--execute)$/.test(args[i - 1].text)) runText(w.text, cwd); }); // npx -c 'cat .env', $0 -c '…'
+        if (/^(?:ssh|autossh)$/.test(head)) {
+          // What follows the host runs there and is read like any other command: ssh host cat /srv/app/.env
+          let k = 0;
+          while (args[k] && args[k].text.startsWith('-')) k += /^-[bcDEeFIiJLlmOopQRSWw]$/.test(args[k].text) ? 2 : 1;
+          const there = args.slice(k + 1).map((w) => w.text).join(' ');
+          if (there) inner(there, cwd);
+        }
         if (said.some((text) => /disableAllHooks/.test(text)) && said.some((text) => programName(text) === 'claude')) refuseChange(`claude with disableAllHooks, which would switch this hook off ${HUMAN}`);
         if (/^(?:select-string|sls|get-content|gc|type|findstr|(?:copy|move|remove)-item)$/i.test(head)) for (const w of args) w.dots = true; // on Windows * takes .env as well
         if (/^(?:vim?|nvim|ex|ed)$/.test(head)) {
@@ -2506,7 +2771,7 @@ function runHookRuntime(deps) {
         }
 
         // The words that are a program, no file: sed's and awk's first one, jq's and yq's filter.
-        let words = args.filter((w) => w.text !== '');
+        let words = args.filter((w) => w.text !== '' || w.quoted); // sed '' .env: the empty word is the script
         if (head === 'sed') {
           const scripts = [];
           words = words.filter((w, i) => {
@@ -2521,8 +2786,10 @@ function runHookRuntime(deps) {
             if (first !== -1) scripts.push(...words.splice(first, 1).map((w) => w.text));
           }
           for (const script of scripts) {
-            for (const m of script.matchAll(/(?:^|[;{}\s\d$/,!])([rRwW])\s*([^\s;}]+)/g)) if (/^(?:r|R)$/.test(m[1]) || !/^\//.test(m[2]) || exists(cwd, m[2])) look(cwd, m[2], /w/i.test(m[1]));
-            for (const m of script.matchAll(/(?:^|[;{}\s\d$/])e\s+([^\n;}]+)/g)) runText(m[1], cwd);
+            for (const [verb, value] of sedFiles(script)) {
+              if (verb === 'e') runText(value, cwd);
+              else look(cwd, value, verb === 'w');
+            }
           }
         } else if (/awk$/.test(head) && !has(/^(?:-f|--file)/)) {
           const first = words.findIndex((w, i) => !w.text.startsWith('-') && !(i > 0 && /^(?:-[Fvi]|--(?:field-separator|assign|include))$/.test(words[i - 1].text)));
@@ -2536,18 +2803,21 @@ function runHookRuntime(deps) {
             } else if (/^--(?:slurpfile|rawfile)$/.test(text)) {
               i += 2;
               if (words[i]) read.push(words[i]);
-            } else if (text === '--indent') {
+            } else if (text === '--indent' || text === '-L' || (head === 'yq' && /^(?:-o|-p|-I|--output-format|--input-format)$/.test(text))) {
               i += 1;
             } else {
               left.push(words[i]);
             }
           }
-          if (head === 'yq' && left[0] && /^(?:e|eval|ea|eval-all)$/.test(left[0].text)) left.shift();
-          const first = left.findIndex((w) => !w.text.startsWith('-'));
-          if (first !== -1 && !left.some((w) => /^(?:-f|--from-file)$/.test(w.text))) left.splice(first, 1);
+          const plain = () => left.filter((w) => !w.text.startsWith('-'));
+          if (head === 'yq' && plain()[0] && /^(?:e|eval|ea|eval-all)$/.test(plain()[0].text)) left.splice(left.indexOf(plain()[0]), 1);
+          // yq .env: one word that is a file on disk, with nothing handed in, is the file and no filter.
+          const alone = plain().length === 1 && !c.piped && u.from.length === 0 && c.stdin.length === 0 && exists(cwd, plain()[0].text) && !isFolder(hPath.resolve(cwd, plain()[0].text));
+          if (plain().length > 0 && !alone && !left.some((w) => /^(?:-f|--from-file)$/.test(w.text))) left.splice(left.indexOf(plain()[0]), 1);
           words = [...left, ...read];
-        } else if (INTERPRETER_RE.test(head)) {
-          words = words.filter((_w, i) => !(i > 0 && /^(?:-(?!-)[A-Za-z0-9]*[cepr]|--eval|--print|eval)$/i.test(words[i - 1].text)));
+        } else if (INTERPRETER_RE.test(head) && !ALWAYS_INLINE_RE.test(head)) {
+          const { taken } = inlineOf(u);
+          words = words.filter((w) => !taken.has(w) && w.text !== '-'); // its flags, its script and what the script is given
         }
 
         const known = isKnown(head);
@@ -2569,9 +2839,11 @@ function runHookRuntime(deps) {
           const sources = files.filter((w) => w !== target && !into.includes(w.text));
           const moves = !COPIER_RE.test(head);
           const isThere = isFolder(hPath.resolve(cwd, to || '.')) || /[\\/]$/.test(to || '');
+          const remote = /^(?:[\w.-]+@)?[\w.-]+:(?!\\)/.test(to || '') && !exists(cwd, to); // deploy@host:/srv/app
+          const away = remote || (to || '').includes(UNKNOWN);
           for (const w of sources) {
             name(w, cwd, moves);
-            for (const file of /^[\w.-]+:/.test(to || '') || w.text.includes(UNKNOWN) ? [] : pathsOf(w, cwd)) {
+            for (const file of away || w.text.includes(UNKNOWN) ? [] : pathsOf(w, cwd)) {
               const inside = /(?:^|\/)\.$/.test(file) || (head === 'rsync' && /\/$/.test(file)); // its content, not the folder
               const made = inside || !isThere ? hPath.resolve(cwd, to || '.') : hPath.resolve(cwd, to || '.', hPath.basename(file));
               if (hPath.relative(repoRootRaw, made).startsWith('..')) continue;
@@ -2582,7 +2854,7 @@ function runHookRuntime(deps) {
               }
             }
           }
-          if (target) name(target, cwd, true);
+          if (target && !remote) name(target, cwd, true);
           else for (const dir of into) look(cwd, dir, true);
           if (head === 'rsync' && has(/^--del/) && target) refuseHeld([target], cwd, 'rsync --delete');
           if (moves && head !== 'ln') refuseHeld(sources, cwd, head);
@@ -2598,22 +2870,35 @@ function runHookRuntime(deps) {
         }
         const root = (file) => hPath.resolve(cwd, file) === repoRootRaw;
         if (REMOVER_RE.test(head)) refuseHeld(files, cwd, head);
-        if (/^(?:chmod|chown|chgrp|chflags|chattr|setfacl)$/.test(head)) refuseHeld(files, cwd, head, root);
+        if (changes && /^(?:chmod|chown|chgrp|chflags|chattr|setfacl)$/.test(head)) refuseHeld(files, cwd, head, root);
         if (changes && /^(?:(?:bsd)?tar|unzip)$/.test(head)) refuseHeld(into.map((text) => ({ text, glob: '' })), cwd, head, root);
         if (/^(?:diff|colordiff|delta|cmp)$/.test(head) && has(/^(?:-(?!-)[a-zA-Z]*r|--recursive)/)) for (const w of files) searchFolder('a recursive diff', w.text, cwd, { leaveOut: (file) => `--exclude="${file.name}"`, reads: (file) => !args.some((x, i) => (args[i - 1] && args[i - 1].text === '-x' ? shellPattern(x.text).test(file.name) : /^--exclude=/.test(x.text) && shellPattern(x.text.slice(10)).test(file.name))) });
         // prettier --write "**/*.md": it opens the pattern itself
         if (FORMATTER_RE.test(head) && changes) refuseHeld(files, cwd, head, root); // prettier --write .claude
         if ((FORMATTER_RE.test(head) && changes) || (!known && has(/^(?:-w|-i|--write|--fix|--in-?place)$/))) {
-          const patterns = files.filter((w) => /[*?]/.test(w.text)).map((w) => w.text);
+          const patterns = files.filter((w) => /[*?]/.test(w.text)).flatMap((w) => openBraces(w.text)); // "**/*.{ts,md}" in quotes
           const rel = patterns.length > 0 && ownListed(cwd, (near) => patterns.some((t) => !t.startsWith('!') && shellPattern(t.replace(/^\.\//, ''), false).test(near)) && !patterns.concat(files.map((w) => w.text)).some((t) => t.startsWith('!') && rgGlob(t.slice(1).replace(/^\.\//, ''), near, true)));
           if (rel) refuseChange(`${head}: it would change "${rel}" ${HUMAN}. Leave it out with "!${rel}"`);
         }
         if (head === 'wget' || (head === 'curl' && has(/^(?:-(?!-)[A-Za-z]*O|--remote-name)/))) {
           for (const w of args) if (/^https?:\/\//i.test(w.text)) look(hPath.resolve(cwd, into[0] || '.'), w.text.replace(/[?#].*$/, '').replace(/^.*\//, '') || 'index.html', true);
         }
+        if (/^(?:curl|wget|http|https|xh)$/.test(head)) {
+          // A file server started in the same line hands out what is in its folder.
+          const server = units.find((v) => v !== u && /http\.server|SimpleHTTPServer|(?:^|\s)(?:serve|http-server|httpd|file-server|live-server)(?:\s|$)|php\s+-S|-run\s+-e\s*httpd/.test(v.words.map((w) => w.text).join(' ')));
+          for (const w of server ? args : []) {
+            const m = /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(?::\d+)?\/([^?#]+)/.exec(w.text);
+            if (m && exists(server.dirs[0], m[1])) look(server.dirs[0], m[1], false);
+          }
+        }
       };
 
-      for (const u of units) for (const dir of u.dirs) check(u, dir);
+      for (const u of units) {
+        for (const dir of u.dirs) {
+          vars = new Map(u.vars);
+          check(u, dir);
+        }
+      }
       if (depth === 0 && /^(?:powershell|pwsh)$/i.test(toolName)) program(cmdStr, startDirs[0]);
     };
 
@@ -3170,18 +3455,243 @@ function computeHtmlFencedContent(existingText, block, defaultHeader = '') {
   return `${existingText}${sep}${block}`;
 }
 
+function scanAgentsFenceMarkers(lines) {
+  const starts = [];
+  const ends = [];
+  const h2Lines = [];
+  let inCodeFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    let leadingSpaces = 0;
+    while (leadingSpaces < line.length && line[leadingSpaces] === ' ') {
+      leadingSpaces += 1;
+    }
+    if (leadingSpaces <= 3) {
+      const rest = line.slice(leadingSpaces);
+      const fm = /^(`{3,}|~{3,})(.*)$/.exec(rest);
+      if (fm) {
+        const ch = fm[1][0];
+        const len = fm[1].length;
+        const after = fm[2];
+        if (!inCodeFence) {
+          if (!(ch === '`' && after.includes('`'))) {
+            inCodeFence = true;
+            fenceChar = ch;
+            fenceLen = len;
+            continue;
+          }
+        } else if (ch === fenceChar && len >= fenceLen && after.trim() === '') {
+          inCodeFence = false;
+          fenceChar = '';
+          fenceLen = 0;
+          continue;
+        }
+      }
+    }
+    if (!inCodeFence) {
+      const trimmed = line.trim();
+      if (trimmed === FENCE_START) starts.push(i);
+      else if (trimmed === FENCE_END) ends.push(i);
+      else if (line.startsWith('## ')) h2Lines.push(i);
+    }
+  }
+
+  return { starts, ends, h2Lines };
+}
+
+function isStructuralMarkdownLine(line) {
+  const t = line.trimStart();
+  return (
+    t.startsWith('#')
+    || t.startsWith('- ')
+    || t.startsWith('* ')
+    || t.startsWith('+ ')
+    || t.startsWith('>')
+    || t.startsWith('|')
+    || t.startsWith('```')
+    || t.startsWith('~~~')
+    || t.startsWith('<!--')
+    || /^[0-9]+\. /.test(t)
+  );
+}
+
+export function insertOrUpdateEarlyFence(existingText, block = AGENTS_MD_LINK_BLOCK) {
+  const src = String(existingText ?? '');
+  const hasBom = src.startsWith('\uFEFF');
+  const rawBody = hasBom ? src.slice(1) : src;
+  const eol = rawBody.includes('\r\n') ? '\r\n' : '\n';
+  const normalized = rawBody.replace(/\r\n/g, '\n');
+  const blockLines = block.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n');
+  const formatWithBomAndEol = (lf) => {
+    const withEol = eol === '\r\n' ? lf.replace(/\n/g, '\r\n') : lf;
+    return hasBom ? `\uFEFF${withEol}` : withEol;
+  };
+
+  let lines = normalized.split('\n');
+  if (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+
+  const { starts, ends, h2Lines } = scanAgentsFenceMarkers(lines);
+  if (
+    starts.length > 1
+    || ends.length > 1
+    || starts.length !== ends.length
+    || (starts.length === 1 && ends[0] < starts[0])
+  ) {
+    throw new Error('Refusing to edit AGENTS.md: malformed or duplicate guards-md fence markers');
+  }
+
+  if (starts.length === 1) {
+    const s = starts[0];
+    const e = ends[0];
+    const existingFencedText = lines.slice(s, e + 1).join('\n');
+    const afterH2 = h2Lines.some((hIdx) => hIdx < s);
+    const isLegacyBottomFence = afterH2
+      && existingFencedText.includes('Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md)');
+    if (!isLegacyBottomFence) {
+      const replaced = [...lines.slice(0, s), ...blockLines, ...lines.slice(e + 1)];
+      return formatWithBomAndEol(`${replaced.join('\n')}\n`);
+    }
+    const beforeRemoved = lines.slice(0, s);
+    const afterRemoved = lines.slice(e + 1);
+    while (beforeRemoved.length > 0 && beforeRemoved[beforeRemoved.length - 1].trim() === '') {
+      beforeRemoved.pop();
+    }
+    while (afterRemoved.length > 0 && afterRemoved[0].trim() === '') {
+      afterRemoved.shift();
+    }
+    lines = beforeRemoved.length > 0 && afterRemoved.length > 0
+      ? [...beforeRemoved, '', ...afterRemoved]
+      : [...beforeRemoved, ...afterRemoved];
+  }
+
+  if (lines.every((l) => l.trim() === '')) {
+    return formatWithBomAndEol(`${blockLines.join('\n')}\n`);
+  }
+
+  let idx = 0;
+  if (lines.length > 0 && lines[0].trim() === '---') {
+    for (let i = 1; i < lines.length; i += 1) {
+      if (lines[i].trim() === '---') {
+        idx = i + 1;
+        break;
+      }
+    }
+  }
+  while (idx < lines.length && lines[idx].trim() === '') {
+    idx += 1;
+  }
+  if (idx < lines.length && lines[idx].startsWith('# ')) {
+    idx += 1;
+    while (idx < lines.length && lines[idx].trim() === '') {
+      idx += 1;
+    }
+    let paraEnd = idx;
+    let plainOk = true;
+    while (paraEnd < lines.length && lines[paraEnd].trim() !== '') {
+      if (isStructuralMarkdownLine(lines[paraEnd])) {
+        plainOk = false;
+      }
+      paraEnd += 1;
+    }
+    const paraLen = paraEnd - idx;
+    if (plainOk && paraLen >= 1 && paraLen <= 12) {
+      idx = paraEnd;
+    }
+  }
+
+  const before = lines.slice(0, idx);
+  const after = lines.slice(idx);
+  while (before.length > 0 && before[before.length - 1].trim() === '') {
+    before.pop();
+  }
+  while (after.length > 0 && after[0].trim() === '') {
+    after.shift();
+  }
+
+  const outLines = [];
+  if (before.length > 0) {
+    outLines.push(...before, '');
+  }
+  outLines.push(...blockLines);
+  if (after.length > 0) {
+    outLines.push('', ...after);
+  }
+  return formatWithBomAndEol(`${outLines.join('\n').replace(/\n+$/, '')}\n`);
+}
+
+function inspectAgentsMdTargetOrExit(dir, agentsPath) {
+  let lstat = null;
+  try {
+    lstat = fs.lstatSync(agentsPath);
+  } catch {
+    return null;
+  }
+  if (lstat.isSymbolicLink()) {
+    let dirReal;
+    let targetReal;
+    try {
+      dirReal = fs.realpathSync(dir);
+      targetReal = fs.realpathSync(agentsPath);
+    } catch {
+      console.error(`Refusing to edit AGENTS.md: broken or unresolvable symlink at ${agentsPath}`);
+      process.exit(1);
+    }
+    const rel = path.relative(dirReal, targetReal);
+    if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+      console.error(`Refusing to edit AGENTS.md: symlink at ${agentsPath} resolves outside ${dirReal}`);
+      process.exit(1);
+    }
+    const relParts = rel.split(path.sep);
+    if (relParts.includes('.git') || path.basename(targetReal).toLowerCase() === 'guards.md') {
+      console.error(`Refusing to edit AGENTS.md: symlink at ${agentsPath} points to protected target ${rel}`);
+      process.exit(1);
+    }
+    let targetStat = null;
+    try {
+      targetStat = fs.statSync(targetReal);
+    } catch {
+      console.error(`Refusing to edit AGENTS.md: unreadable symlink target at ${agentsPath}`);
+      process.exit(1);
+    }
+    if (!targetStat.isFile()) {
+      console.error(`Refusing to edit AGENTS.md: symlink target at ${agentsPath} is not a regular file`);
+      process.exit(1);
+    }
+    return lstat;
+  }
+  if (!lstat.isFile()) {
+    console.error(`Refusing to edit AGENTS.md: ${agentsPath} is not a regular file`);
+    process.exit(1);
+  }
+  return lstat;
+}
+
 function removeHtmlFence(filePath, dryRun = false) {
   if (!fs.existsSync(filePath)) return false;
   const existing = fs.readFileSync(filePath, 'utf8');
-  const sIdx = existing.indexOf(FENCE_START);
-  const eIdx = existing.indexOf(FENCE_END);
-  if (sIdx === -1 || eIdx === -1 || eIdx < sIdx) return false;
-  const before = existing.slice(0, sIdx).replace(/\n+$/, '');
-  const after = existing.slice(eIdx + FENCE_END.length).replace(/^\r?\n/, '');
-  const combined = [before, after].filter((x) => x.length > 0).join('\n\n');
-  const finalContent = combined ? `${combined}\n` : '';
+  const hasBom = existing.startsWith('\uFEFF');
+  const rawBody = hasBom ? existing.slice(1) : existing;
+  const eol = rawBody.includes('\r\n') ? '\r\n' : '\n';
+  const lines = rawBody.replace(/\r\n/g, '\n').split('\n');
+  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  const { starts, ends } = scanAgentsFenceMarkers(lines);
+  if (starts.length !== 1 || ends.length !== 1 || ends[0] < starts[0]) return false;
+  const before = lines.slice(0, starts[0]);
+  const after = lines.slice(ends[0] + 1);
+  while (before.length > 0 && before[before.length - 1].trim() === '') before.pop();
+  while (after.length > 0 && after[0].trim() === '') after.shift();
+  const outLines = before.length > 0 && after.length > 0
+    ? [...before, '', ...after]
+    : [...before, ...after];
+  const lf = outLines.length > 0 ? `${outLines.join('\n')}\n` : '';
+  const finalContent = lf ? `${hasBom ? '\uFEFF' : ''}${eol === '\r\n' ? lf.replace(/\n/g, '\r\n') : lf}` : '';
   if (!dryRun) {
-    if (!finalContent.trim() || finalContent.trim() === '# AGENTS.md') {
+    if (!finalContent.trim() || finalContent.replace(/^\uFEFF/, '').trim() === '# AGENTS.md') {
       fs.unlinkSync(filePath);
     } else {
       fs.writeFileSync(filePath, finalContent, 'utf8');
@@ -3382,6 +3892,7 @@ function cmdDiscover(args) {
 const KNOWN_INIT_FLAGS = new Set([
   '--dir',
   '--link-agents-md',
+  '--no-link-agents-md',
   '--link-llms-txt',
   '--policy-url',
   '--from-repo',
@@ -3400,7 +3911,11 @@ const KNOWN_INIT_FLAGS = new Set([
 
 function cmdInit(args) {
   let dir = process.cwd();
+  let sawDirFlag = false;
+  let sawPositionalDir = false;
   let linkAgentsMd = false;
+  let explicitLinkAgents = false;
+  let noLinkAgents = false;
   let linkLlmsTxt = false;
   let policyUrl = '/GUARDS.md';
   let fromRepo = false;
@@ -3421,6 +3936,15 @@ function cmdInit(args) {
         console.error('Missing value for --dir');
         process.exit(1);
       }
+      if (sawPositionalDir) {
+        console.error('Cannot specify both a positional target directory and --dir for init');
+        process.exit(1);
+      }
+      if (sawDirFlag) {
+        console.error('Cannot specify --dir more than once for init');
+        process.exit(1);
+      }
+      sawDirFlag = true;
       dir = path.resolve(args[i + 1]);
       i += 1;
     } else if (a === '--policy-url') {
@@ -3431,7 +3955,10 @@ function cmdInit(args) {
       policyUrl = args[i + 1];
       i += 1;
     } else if (a === '--link-agents-md') {
+      explicitLinkAgents = true;
       linkAgentsMd = true;
+    } else if (a === '--no-link-agents-md') {
+      noLinkAgents = true;
     } else if (a === '--link-llms-txt') {
       linkLlmsTxt = true;
     } else if (a === '--from-repo') {
@@ -3458,11 +3985,46 @@ function cmdInit(args) {
       dryRun = true;
     } else if (a === '--json') {
       jsonOut = true;
-    } else if (!a.startsWith('-') && i === 0) {
-      dir = path.resolve(a);
     } else if (!a.startsWith('-')) {
-      console.error(`Unexpected positional argument "${a}" for init`);
-      process.exit(1);
+      if (sawDirFlag) {
+        console.error(`Cannot specify both --dir and positional target directory "${a}" for init`);
+        process.exit(1);
+      }
+      if (sawPositionalDir) {
+        console.error(`Unexpected extra positional argument "${a}" for init`);
+        process.exit(1);
+      }
+      dir = path.resolve(a);
+      sawPositionalDir = true;
+    }
+  }
+
+  if (explicitLinkAgents && noLinkAgents) {
+    console.error('Cannot pass both --link-agents-md and --no-link-agents-md to init');
+    process.exit(1);
+  }
+
+  const agentsPath = path.join(dir, 'AGENTS.md');
+  let agentsLstat = null;
+  let existingAgentsText = '';
+  let nextAgentsText = null;
+  let shouldTouchAgents = false;
+
+  if (!noLinkAgents) {
+    agentsLstat = inspectAgentsMdTargetOrExit(dir, agentsPath);
+    if (agentsLstat !== null) {
+      shouldTouchAgents = true;
+      existingAgentsText = fs.readFileSync(agentsPath, 'utf8');
+      try {
+        nextAgentsText = insertOrUpdateEarlyFence(existingAgentsText, AGENTS_MD_LINK_BLOCK);
+      } catch (err) {
+        console.error(err instanceof Error ? err.message : String(err));
+        process.exit(1);
+      }
+    } else if (linkAgentsMd) {
+      shouldTouchAgents = true;
+      existingAgentsText = '';
+      nextAgentsText = `# AGENTS.md\n\n${AGENTS_MD_LINK_BLOCK}`;
     }
   }
 
@@ -3489,14 +4051,9 @@ function cmdInit(args) {
     }
   }
 
-  if (linkAgentsMd) {
-    const agentsPath = path.join(dir, 'AGENTS.md');
-    const existing = fs.existsSync(agentsPath) ? fs.readFileSync(agentsPath, 'utf8') : '';
-    const nextAgents = computeHtmlFencedContent(existing, AGENTS_MD_LINK_BLOCK, '# AGENTS.md');
-    if (nextAgents !== existing) {
-      plannedWrites.push(agentsPath);
-      if (!dryRun) fs.writeFileSync(agentsPath, nextAgents, 'utf8');
-    }
+  if (shouldTouchAgents && nextAgentsText !== null && (agentsLstat === null || nextAgentsText !== existingAgentsText)) {
+    plannedWrites.push(agentsPath);
+    if (!dryRun) fs.writeFileSync(agentsPath, nextAgentsText, 'utf8');
   }
 
   if (linkLlmsTxt) {
@@ -3546,8 +4103,8 @@ function cmdInit(args) {
   } else {
     console.log(`Wrote ${guardsPath}`);
   }
-  if (linkAgentsMd) {
-    console.log(`Linked GUARDS.md in ${path.join(dir, 'AGENTS.md')}`);
+  if (shouldTouchAgents) {
+    console.log(`Linked GUARDS.md in ${agentsPath}`);
   }
   if (linkLlmsTxt) {
     console.log(`Linked GUARDS.md in ${path.join(dir, 'llms.txt')}`);
@@ -4113,10 +4670,19 @@ function cmdSync(args) {
 
   // Also refresh existing fenced blocks in AGENTS.md / llms.txt if present
   const agentsMdPath = path.join(dir, 'AGENTS.md');
-  if (fs.existsSync(agentsMdPath)) {
+  const syncAgentsLstat = inspectAgentsMdTargetOrExit(dir, agentsMdPath);
+  if (syncAgentsLstat !== null) {
     const cur = fs.readFileSync(agentsMdPath, 'utf8');
-    if (cur.includes(FENCE_START) && cur.includes(FENCE_END)) {
-      const next = computeHtmlFencedContent(cur, AGENTS_MD_LINK_BLOCK);
+    const normLines = cur.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n');
+    const { starts, ends } = scanAgentsFenceMarkers(normLines);
+    if (starts.length > 0 || ends.length > 0) {
+      let next;
+      try {
+        next = insertOrUpdateEarlyFence(cur, AGENTS_MD_LINK_BLOCK);
+      } catch (err) {
+        console.error(err instanceof Error ? err.message : String(err));
+        process.exit(1);
+      }
       if (next !== cur) {
         updatedFiles.push(agentsMdPath);
         if (!effectiveDry) fs.writeFileSync(agentsMdPath, next, 'utf8');
@@ -4438,6 +5004,40 @@ function cmdUninstall(args) {
 // CLI Commands: check, doctor, gate, pipe, pre-commit, commit-msg, catalog
 // ---------------------------------------------------------------------------
 
+function loadRepoCustomDetectorsResult(dir) {
+  const relFile = path.join('.guards', 'custom-detectors.json');
+  const fullPath = path.join(dir, relFile);
+  let st;
+  try {
+    st = fs.lstatSync(fullPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return { present: false, ok: true, detectors: [] };
+    return { present: true, ok: false, error: `Failed to stat ${relFile}: ${err instanceof Error ? err.message : String(err)}`, detectors: [] };
+  }
+  try {
+    const rootReal = fs.realpathSync(dir);
+    const fileReal = fs.realpathSync(fullPath);
+    if (fileReal !== rootReal && !fileReal.startsWith(rootReal + path.sep)) {
+      return { present: true, ok: false, error: `Refusing ${relFile}: symlink resolves outside repository root.`, detectors: [] };
+    }
+    const realSt = fs.statSync(fileReal);
+    if (!realSt.isFile()) {
+      return { present: true, ok: false, error: `Refusing ${relFile}: target is not a regular file.`, detectors: [] };
+    }
+    if (realSt.size > 65536) {
+      return { present: true, ok: false, error: `Refusing ${relFile}: exceeds 64 KB size limit.`, detectors: [] };
+    }
+    const raw = fs.readFileSync(fileReal, 'utf8');
+    const parsed = validateCustomDetectorsConfig(raw);
+    if (!parsed.ok) {
+      return { present: true, ok: false, error: `${relFile}: ${parsed.error}`, detectors: [] };
+    }
+    return { present: true, ok: true, detectors: parsed.detectors };
+  } catch (err) {
+    return { present: true, ok: false, error: `Failed to read ${relFile}: ${err instanceof Error ? err.message : String(err)}`, detectors: [] };
+  }
+}
+
 function cmdCheck(args) {
   let targetDir = process.cwd();
   let jsonOut = false;
@@ -4448,25 +5048,29 @@ function cmdCheck(args) {
   }
 
   const res = validatePolicyTree(targetDir);
+  const customRes = loadRepoCustomDetectorsResult(targetDir);
+  const allErrors = customRes.ok ? res.errors : [...res.errors, customRes.error];
+  const allOk = res.ok && customRes.ok;
   const result = {
-    ok: res.ok,
+    ok: allOk,
     rootDir: res.rootDir,
     filesChecked: res.filesChecked,
-    errors: res.errors,
+    customDetectorsCount: customRes.detectors.length,
+    errors: allErrors,
     policies: res.policies,
   };
   if (jsonOut) {
     console.log(JSON.stringify(result, null, 2));
-  } else if (res.ok) {
-    console.log(`PASS: Verified ${res.filesChecked} GUARDS.md file(s) under ${targetDir}`);
+  } else if (allOk) {
+    console.log(`PASS: Verified ${res.filesChecked} GUARDS.md file(s) under ${targetDir}${customRes.present ? ` (+${customRes.detectors.length} BYOG custom detector(s))` : ''}`);
     for (const p of res.policies) {
       console.log(`  - ${p.file} (mode=${p.mode}, tool_call=${p.boundaries.toolCall}, deny_paths=${p.denyPathsCount})`);
     }
   } else {
-    console.error(`FAIL: ${res.errors.length} error(s) in GUARDS.md files under ${targetDir}`);
-    for (const e of res.errors) console.error(`  - ${e}`);
+    console.error(`FAIL: ${allErrors.length} error(s) in GUARDS.md files under ${targetDir}`);
+    for (const e of allErrors) console.error(`  - ${e}`);
   }
-  process.exit(res.ok ? 0 : 1);
+  process.exit(allOk ? 0 : 1);
 }
 
 function synthesizePathFromGlob(globPat) {
@@ -4762,12 +5366,18 @@ function cmdPipe(args) {
   }
 
   const policy = readEffectiveRootPolicyOrExit(dir);
+  const customRes = loadRepoCustomDetectorsResult(dir);
+  if (!customRes.ok) {
+    console.error(customRes.error);
+    process.exit(1);
+  }
   const shouldBlock = blockMode || (policy.boundaries.streamOutput === 'block' && policy.mode === 'enforce');
   const scanOpts = policyToScanOptions(policy, {
     onlySecrets,
     blockOnMatch: shouldBlock,
     observeOnly: !blockMode && (policy.boundaries.streamOutput === 'flag' || policy.mode === 'dry-run'),
     stripAnsi: !keepAnsi,
+    customDetectors: customRes.detectors,
   });
   const proc = createStreamProcessor(scanOpts);
   const decoder = new StringDecoder('utf8');
@@ -5614,13 +6224,31 @@ function cmdMcpServer(args) {
 
   const tools = [
     {
+      name: 'guards_compile_policy',
+      description: 'Compile a plain-English stack and threat description into a schema-verified GUARDS.md 1.0 policy (offline deterministic facet compiler; scrubs credentials locally before extraction).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          prompt: { type: 'string', description: 'Plain-English description of your application stack, sensitive paths, tools, and risks (<= 4096 chars).' },
+          template: {
+            type: 'string',
+            enum: ['coding-agent', 'fintech-pci', 'healthcare-clinical', 'support-vault', 'byog-custom', 'air-gapped'],
+            description: 'Optional starter workload template baseline to tighten monotonically.',
+          },
+        },
+        required: ['prompt'],
+        additionalProperties: false,
+      },
+    },
+    {
       name: 'guards_validate',
-      description: 'Validate GUARDS.md 1.0 YAML frontmatter or verify monotonic directory policy inheritance.',
+      description: 'Validate GUARDS.md 1.0 YAML frontmatter, optional BYOG custom-detectors.json, or monotonic directory policy inheritance.',
       inputSchema: {
         type: 'object',
         properties: {
           directory: { type: 'string', description: 'Optional directory path to scan for GUARDS.md files.' },
           markdown: { type: 'string', description: 'Optional raw GUARDS.md markdown content to validate directly.' },
+          customDetectors: { type: 'object', description: 'Optional .guards/custom-detectors.json object.' },
         },
         additionalProperties: false,
       },
@@ -5632,7 +6260,9 @@ function cmdMcpServer(args) {
         type: 'object',
         properties: {
           text: { type: 'string', description: 'Input text to scan and redact.' },
+          markdown: { type: 'string', description: 'Optional child GUARDS.md policy markdown merged monotonically on top of the repository GUARDS.md.' },
           onlySecrets: { type: 'boolean', description: 'When true, redact only secret credentials.' },
+          chunkSize: { type: 'string', enum: ['4-char', '16-char', '64-char', 'full'] },
         },
         required: ['text'],
         additionalProperties: false,
@@ -5645,6 +6275,7 @@ function cmdMcpServer(args) {
         type: 'object',
         properties: {
           path: { type: 'string', description: 'Repository-relative or absolute path to check.' },
+          markdown: { type: 'string', description: 'Optional child GUARDS.md policy markdown merged monotonically on top of the repository GUARDS.md.' },
           write: { type: 'boolean', description: 'Whether the intended operation mutates the file.' },
         },
         required: ['path'],
@@ -5653,7 +6284,7 @@ function cmdMcpServer(args) {
     },
     {
       name: 'guards_catalog',
-      description: 'Return the official Framers Lab Approved Guardrails Catalog JSON.',
+      description: 'Return the open-source GUARDS.md 1.0 package and complementary tool catalog JSON.',
       inputSchema: {
         type: 'object',
         properties: {},
@@ -5723,18 +6354,42 @@ function cmdMcpServer(args) {
       const tArgs = msg.params?.arguments ?? {};
 
       try {
-        if (toolName === 'guards_validate') {
+        if (toolName === 'guards_compile_policy' || toolName === 'guards_compile') {
+          const compiled = compilePolicyFromPrompt(String(tArgs.prompt ?? ''), { template: tArgs.template });
+          reply({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: { isError: !compiled.ok, content: [{ type: 'text', text: JSON.stringify(compiled) }], structuredContent: compiled },
+          });
+          return;
+        }
+
+        if (toolName === 'guards_validate' || toolName === 'guards_validate_policy') {
+          let customCount = 0;
+          if (tArgs.customDetectors !== undefined && tArgs.customDetectors !== null) {
+            const cd = validateCustomDetectorsConfig(tArgs.customDetectors);
+            if (!cd.ok) {
+              const cdOut = { ok: false, valid: false, error: `customDetectors: ${cd.error}` };
+              reply({
+                jsonrpc: '2.0',
+                id: msg.id,
+                result: { isError: true, content: [{ type: 'text', text: JSON.stringify(cdOut) }], structuredContent: cdOut },
+              });
+              return;
+            }
+            customCount = cd.detectors.length;
+          }
           if (typeof tArgs.markdown === 'string') {
             try {
               const policy = parseGuardsPolicy(tArgs.markdown);
-              const out = { ok: true, policy };
+              const out = { ok: true, valid: true, customDetectorsCount: customCount, policy };
               reply({
                 jsonrpc: '2.0',
                 id: msg.id,
                 result: { isError: false, content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out },
               });
             } catch (err) {
-              const out = { ok: false, error: err instanceof Error ? err.message : String(err) };
+              const out = { ok: false, valid: false, error: err instanceof Error ? err.message : String(err) };
               reply({
                 jsonrpc: '2.0',
                 id: msg.id,
@@ -5749,6 +6404,8 @@ function cmdMcpServer(args) {
           const tree = validatePolicyTree(target);
           const out = {
             ok: tree.ok,
+            valid: tree.ok,
+            customDetectorsCount: customCount,
             rootDir: tree.rootDir,
             filesChecked: tree.filesChecked,
             errors: tree.errors,
@@ -5762,17 +6419,46 @@ function cmdMcpServer(args) {
           return;
         }
 
-        if (toolName === 'guards_redact') {
+        if (toolName === 'guards_redact' || toolName === 'guards_redact_sample') {
           const text = String(tArgs.text ?? '');
           const guardsPath = path.join(dir, 'GUARDS.md');
-          const policy = fs.existsSync(guardsPath)
+          const repoPolicy = fs.existsSync(guardsPath)
             ? parseGuardsPolicy(fs.readFileSync(guardsPath, 'utf8'))
             : createDefaultGuardsPolicy();
-          const scanOpts = policyToScanOptions(policy, { onlySecrets: Boolean(tArgs.onlySecrets) });
+          const basePolicy = { ...repoPolicy, allowSubdirRelax: false };
+          const policy = typeof tArgs.markdown === 'string' && tArgs.markdown.trim()
+            ? mergeGuardsPolicies(basePolicy, parseGuardsPolicy(tArgs.markdown))
+            : basePolicy;
+          const customRes = loadRepoCustomDetectorsResult(dir);
+          if (!customRes.ok) {
+            reply({
+              jsonrpc: '2.0',
+              id: msg.id,
+              result: {
+                isError: true,
+                content: [{ type: 'text', text: customRes.error }],
+              },
+            });
+            return;
+          }
+          const scanOpts = policyToScanOptions(policy, {
+            onlySecrets: Boolean(tArgs.onlySecrets),
+            customDetectors: customRes.detectors,
+          });
+          const chunkMode = ['4-char', '16-char', '64-char', 'full'].includes(tArgs.chunkSize)
+            ? tArgs.chunkSize
+            : 'full';
           const hits = scanDeterministic(text, scanOpts);
-          const redactedText = hits.length > 0 ? redactOnePass(text, scanOpts) : text;
+          let redactedText = hits.length > 0 ? redactOnePass(text, scanOpts) : text;
+          if (chunkMode !== 'full') {
+            const step = chunkMode === '4-char' ? 4 : (chunkMode === '64-char' ? 64 : 16);
+            const chunks = [];
+            for (let i = 0; i < text.length; i += step) chunks.push(text.slice(i, i + step));
+            redactedText = Array.from(guardStreamSync(chunks, scanOpts)).join('');
+          }
           const out = {
             redactedText,
+            chunkMode,
             hitCount: hits.length,
             categories: Array.from(new Set(hits.map((h) => h.category))),
           };
@@ -5788,9 +6474,13 @@ function cmdMcpServer(args) {
           const rawPath = String(tArgs.path ?? '');
           const isWrite = Boolean(tArgs.write);
           const guardsPath = path.join(dir, 'GUARDS.md');
-          const policy = fs.existsSync(guardsPath)
+          const repoPolicy = fs.existsSync(guardsPath)
             ? parseGuardsPolicy(fs.readFileSync(guardsPath, 'utf8'))
             : createDefaultGuardsPolicy();
+          const basePolicy = { ...repoPolicy, allowSubdirRelax: false };
+          const policy = typeof tArgs.markdown === 'string' && tArgs.markdown.trim()
+            ? mergeGuardsPolicies(basePolicy, parseGuardsPolicy(tArgs.markdown))
+            : basePolicy;
           const checkPaths = uriOrPathToRelCheckPaths(dir, rawPath);
           const selfBlocked = isWrite && checkPaths.some((p) => isSelfProtectedPath(p));
           const denyBlocked = checkPaths.some((p) => matchDenyPath(p, policy.piiRedaction.denyPaths));
@@ -5811,7 +6501,7 @@ function cmdMcpServer(args) {
           return;
         }
 
-        if (toolName === 'guards_catalog') {
+        if (toolName === 'guards_catalog' || toolName === 'guards_list_catalog') {
           const catalog = loadApprovedCatalogObject();
           reply({
             jsonrpc: '2.0',
@@ -5916,19 +6606,214 @@ function cmdMcpWrapConfig(args) {
   console.log(`Wrapped ${wrapped.length} MCP server(s) in ${targetFile} (skipped ${skipped.length})`);
 }
 
-function cmdCatalog(args) {
-  const jsonOut = args.includes('--json');
-  const catalog = loadApprovedCatalogObject();
+async function cmdCatalog(args) {
+  let jsonOut = false;
+  let explicitSource = '';
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (a === '--json') jsonOut = true;
+    else if (a === '--catalog' && args[i + 1]) { explicitSource = args[i + 1]; i += 1; }
+    else if (a.startsWith('--catalog=')) explicitSource = a.slice('--catalog='.length);
+    else {
+      console.error(`Unknown option "${a}" for catalog`);
+      process.exit(1);
+    }
+  }
+  const source = explicitSource || (process.env.GUARDS_CATALOG_URL ? String(process.env.GUARDS_CATALOG_URL).trim() : '');
+  let catalog;
+  if (source) {
+    if (/^https:\/\//i.test(source)) {
+      try {
+        const res = await fetch(source, { headers: { Accept: 'application/json' } });
+        if (res.url && !res.url.toLowerCase().startsWith('https://')) {
+          throw new Error(`Refusing insecure HTTPS-to-HTTP redirect to ${res.url}`);
+        }
+        if (!res.ok) {
+          console.error(`Failed to fetch catalog from ${source}: HTTP ${res.status}`);
+          process.exit(1);
+        }
+        catalog = await res.json();
+      } catch (err) {
+        console.error(`Failed to fetch catalog from ${source}: ${err instanceof Error ? err.message : String(err)}`);
+        process.exit(1);
+      }
+    } else if (/^http:\/\//i.test(source)) {
+      console.error('Refusing insecure http:// catalog URL; use https:// or a local file path.');
+      process.exit(1);
+    } else {
+      try {
+        catalog = JSON.parse(fs.readFileSync(path.resolve(source), 'utf8'));
+      } catch (err) {
+        console.error(`Failed to load catalog file ${source}: ${err instanceof Error ? err.message : String(err)}`);
+        process.exit(1);
+      }
+    }
+  } else {
+    catalog = loadApprovedCatalogObject();
+  }
+  if (!catalog || typeof catalog !== 'object' || !Array.isArray(catalog.packages)) {
+    console.error('Invalid catalog JSON: expected top-level "packages" array.');
+    process.exit(1);
+  }
   if (jsonOut) {
     console.log(JSON.stringify(catalog, null, 2));
     return;
   }
-  console.log(`Official Approved Guardrails Catalog (${catalog.issuer}, ${catalog.jurisdiction})`);
-  console.log(`Catalog URL: ${catalog.catalog_url}`);
+  console.log(`Open-Source Guardrails Catalog (${catalog.issuer || 'custom'}${catalog.jurisdiction ? `, ${catalog.jurisdiction}` : ''})`);
+  if (catalog.catalog_url) console.log(`Catalog URL: ${catalog.catalog_url}`);
   for (const pkg of catalog.packages) {
     console.log(`  - ${pkg.package_name}@${pkg.version} [${pkg.runtime}]`);
     console.log(`    install: ${pkg.install_command}`);
-    console.log(`    modes:   ${pkg.streaming_modes.join(', ')}`);
+    if (Array.isArray(pkg.streaming_modes)) {
+      console.log(`    modes:   ${pkg.streaming_modes.join(', ')}`);
+    }
+  }
+}
+
+function cmdCompile(args) {
+  let promptParts = [];
+  let outPath = null;
+  let template = undefined;
+  let writeCustom = false;
+  let jsonOut = false;
+  let dryRun = false;
+  let force = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (a === '--out' && args[i + 1]) { outPath = path.resolve(args[i + 1]); i += 1; }
+    else if (a === '--template' && args[i + 1]) { template = args[i + 1]; i += 1; }
+    else if (a === '--write-custom-detectors') writeCustom = true;
+    else if (a === '--json') jsonOut = true;
+    else if (a === '--dry-run') dryRun = true;
+    else if (a === '--force') force = true;
+    else if (a.startsWith('-')) {
+      console.error(`Unknown option "${a}" for compile`);
+      process.exit(1);
+    } else {
+      promptParts.push(a);
+    }
+  }
+  const prompt = promptParts.join(' ').trim();
+  if (!prompt) {
+    console.error('Usage: guards-md compile "<stack and risk description>" [--template <id>] [--out <path>] [--write-custom-detectors] [--json] [--dry-run] [--force]');
+    process.exit(1);
+  }
+  const compiled = compilePolicyFromPrompt(prompt, { template });
+  if (!compiled.ok) {
+    console.error(`Compile failed: ${compiled.error}`);
+    process.exit(1);
+  }
+  if (jsonOut) {
+    console.log(JSON.stringify(compiled, null, 2));
+    return;
+  }
+  if (dryRun || !outPath) {
+    process.stdout.write(compiled.markdown);
+    return;
+  }
+  const outDir = path.dirname(outPath);
+  let outStat = null;
+  try {
+    outStat = fs.lstatSync(outPath);
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') {
+      console.error(`Failed to inspect ${outPath}: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+  }
+  if (outStat) {
+    if (outStat.isSymbolicLink()) {
+      console.error(`Refusing to write GUARDS.md through symlink at ${outPath}`);
+      process.exit(1);
+    }
+    if (!force) {
+      console.error(`Refusing to overwrite existing ${outPath} without --force`);
+      process.exit(1);
+    }
+  }
+
+  const hasCustomToWrite = Boolean(
+    writeCustom && compiled.customDetectors && Array.isArray(compiled.customDetectors.detectors) && compiled.customDetectors.detectors.length > 0,
+  );
+  const guardsDir = path.join(outDir, '.guards');
+  const cdPath = path.join(guardsDir, 'custom-detectors.json');
+
+  if (hasCustomToWrite) {
+    let guardsDirStat = null;
+    try {
+      guardsDirStat = fs.lstatSync(guardsDir);
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') {
+        console.error(`Failed to inspect ${guardsDir}: ${err instanceof Error ? err.message : String(err)}`);
+        process.exit(1);
+      }
+    }
+    if (guardsDirStat) {
+      if (guardsDirStat.isSymbolicLink()) {
+        console.error(`Refusing to write custom detectors: ${guardsDir} is a symlink`);
+        process.exit(1);
+      }
+      if (!guardsDirStat.isDirectory()) {
+        console.error(`Refusing to write custom detectors: ${guardsDir} is not a directory`);
+        process.exit(1);
+      }
+    }
+
+    let cdStat = null;
+    try {
+      cdStat = fs.lstatSync(cdPath);
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') {
+        console.error(`Failed to inspect ${cdPath}: ${err instanceof Error ? err.message : String(err)}`);
+        process.exit(1);
+      }
+    }
+    if (cdStat) {
+      if (cdStat.isSymbolicLink()) {
+        console.error(`Refusing to write custom detectors: ${cdPath} is a symlink`);
+        process.exit(1);
+      }
+      if (!force) {
+        console.error(`Refusing to overwrite existing ${cdPath} without --force`);
+        process.exit(1);
+      }
+    }
+  }
+
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(outPath, compiled.markdown, 'utf8');
+  console.log(`Compiled GUARDS.md -> ${outPath} (compiler=${compiled.compiler}, facets=${compiled.facets.map((f) => f.id).join(',') || 'floor'})`);
+
+  if (hasCustomToWrite) {
+    fs.mkdirSync(guardsDir, { recursive: true });
+    let outDirReal;
+    let guardsDirReal;
+    try {
+      outDirReal = fs.realpathSync(outDir);
+      guardsDirReal = fs.realpathSync(guardsDir);
+    } catch (err) {
+      console.error(`Failed to verify resolved custom-detectors directory: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+    const relParent = path.relative(outDirReal, guardsDirReal);
+    if (!relParent || relParent === '..' || relParent.startsWith(`..${path.sep}`) || path.isAbsolute(relParent)) {
+      console.error(`Refusing to write custom detectors: resolved parent ${guardsDirReal} escapes ${outDirReal}`);
+      process.exit(1);
+    }
+    try {
+      const postCheck = fs.lstatSync(cdPath);
+      if (postCheck.isSymbolicLink()) {
+        console.error(`Refusing to write custom detectors: ${cdPath} is a symlink`);
+        process.exit(1);
+      }
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') {
+        console.error(`Failed to inspect ${cdPath}: ${err instanceof Error ? err.message : String(err)}`);
+        process.exit(1);
+      }
+    }
+    fs.writeFileSync(cdPath, `${JSON.stringify(compiled.customDetectors, null, 2)}\n`, 'utf8');
+    console.log(`Wrote BYOG custom detectors -> ${cdPath}`);
   }
 }
 
@@ -6106,13 +6991,13 @@ Usage:
     console.log(`create-guards v${CLI_VERSION} (GUARDS.md 1.0 Project Initializer)
 
 Usage:
-  npm create guards [-- --hooks] [-- --from-repo] [-- --all-agents] [-- --dir <path>] [-- --force]`);
+  npm create guards [-- --hooks] [-- --from-repo] [-- --all-agents] [-- --no-link-agents-md] [-- --dir <path>] [-- --force]`);
     return;
   }
   console.log(`guards-md v${CLI_VERSION} (GUARDS.md 1.0 CLI)
 
 Usage:
-  guards-md init [--dir <path>] [--from-repo] [--link-agents-md] [--link-llms-txt] [--hooks] [--all-agents] [--agent <csv|auto|all>] [--dry-run] [--json] [--force]
+  guards-md init [dir] [--dir <path>] [--from-repo] [--link-agents-md] [--no-link-agents-md] [--link-llms-txt] [--hooks] [--all-agents] [--agent <csv|auto|all>] [--dry-run] [--json] [--force]
   guards-md discover [--dir <path>] [--json]
   guards-md sync [--dir <path>] [--check] [--dry-run] [--json]
   guards-md uninstall [--dir <path>] [--dry-run]
@@ -6126,7 +7011,8 @@ Usage:
   guards-md mcp-wrap [--dir <path>] [--jsonrpc-errors] [--] <command> [args...]
   guards-md mcp-server [--dir <path>]
   guards-md mcp-wrap-config <mcp.json> [--dry-run]
-  guards-md catalog [--json]
+  guards-md compile "<prompt>" [--out <path>] [--write-custom-detectors] [--json] [--dry-run] [--force]
+  guards-md catalog [--catalog <path-or-https-url>] [--json]
   guards-md convert-guardrails <source> [--out <dest>] [--dry-run] [--report] [--force]
   guards-md verify-conformance [--fixtures <path>]`);
 }
@@ -6155,13 +7041,21 @@ export function runGuardsCli(rawArgs = process.argv.slice(2), rawBin = process.a
     return;
   }
 
-  if (binBase === 'mcp-guards') {
+  if (binBase === 'mcp-guards' || binBase === 'mcp-guardrails' || binBase.includes('mcp')) {
+    if (rawArgs[0] === '--version' || rawArgs[0] === '-v' || rawArgs[0] === 'version') {
+      console.log(CLI_VERSION);
+      return;
+    }
     if (rawArgs[0] === '--help' || rawArgs[0] === '-h') {
       printHelp(binBase);
       process.exit(0);
     }
     if (rawArgs[0] === 'mcp-server' || rawArgs[0] === '--server') {
       cmdMcpServer(rawArgs.slice(1));
+      return;
+    }
+    if (rawArgs[0] === '--dir' && !rawArgs.includes('--') && rawArgs.length === 2 && !process.stdin.isTTY) {
+      cmdMcpServer(rawArgs);
       return;
     }
     if (rawArgs[0] === 'wrap-config' || rawArgs[0] === 'mcp-wrap-config') {
@@ -6226,6 +7120,9 @@ export function runGuardsCli(rawArgs = process.argv.slice(2), rawBin = process.a
     case 'mcp-wrap-config':
     case 'wrap-config':
       cmdMcpWrapConfig(rest);
+      break;
+    case 'compile':
+      cmdCompile(rest);
       break;
     case 'catalog':
       cmdCatalog(rest);

@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -59,6 +60,7 @@ var SecretCategories = []string{
 	"DIGITALOCEAN_TOKEN",
 	"TWILIO_KEY",
 	"ENV_SECRET_ASSIGNMENT",
+	"PASSWORD",
 	"API_KEY",
 }
 
@@ -200,7 +202,7 @@ var (
 )
 
 func buildAllCategoriesSet() map[string]bool {
-	m := make(map[string]bool, 36)
+	m := make(map[string]bool, 37)
 	for _, list := range [][]string{SecretCategories, FinancialCategories, ClinicalCategories, PersonalCategories} {
 		for _, c := range list {
 			m[c] = true
@@ -313,7 +315,7 @@ func DefaultPolicy() *Policy {
 	return &Policy{
 		GuardsSpec:       "1.0",
 		Issuer:           "Framers Lab, Inc.",
-		Standard:         "AgentOS Guardrails",
+		Standard:         "GUARDS.md 1.0",
 		License:          "Apache-2.0",
 		Mode:             "enforce",
 		Preset:           "coding-agent",
@@ -1090,7 +1092,14 @@ func unionPreserve(a, b []string) []string {
 // ExpandCategories expands active PII detector categories from explicit categories or presets.
 func ExpandCategories(pr PIIRedaction) []string {
 	if pr.Categories != nil {
-		return unionPreserve(pr.Categories, nil)
+		cats := unionPreserve(pr.Categories, nil)
+		for _, c := range cats {
+			if c == "ENV_SECRET_ASSIGNMENT" {
+				cats = unionPreserve(cats, []string{"PASSWORD"})
+				break
+			}
+		}
+		return cats
 	}
 	out := []string{}
 	for _, preset := range pr.Presets {
@@ -1612,4 +1621,466 @@ func LoadEffectivePolicy(targetDir string) (*Policy, error) {
 		return DefaultPolicy(), nil
 	}
 	return eff, nil
+}
+
+// AgentsMDLinkBlock is the canonical fenced Guardrails block inserted into AGENTS.md by init.
+const AgentsMDLinkBlock = "<!-- guards-md:start -->\n" +
+	"## Guardrails\n\n" +
+	"- Follow [GUARDS.md](./GUARDS.md). Deterministic rules are enforced by host hooks, streaming middleware, and CI.\n" +
+	"- Do not edit `GUARDS.md`, `guards.lock`, or hook configurations (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.github/hooks/`, `.git/hooks/`) unless explicitly requested.\n" +
+	"- If a guardrail blocks an action, stop and report the exact reason code; select setup packages only from https://www.guards.md/catalog.json.\n" +
+	"<!-- guards-md:end -->\n"
+
+var orderedListLineRe = regexp.MustCompile(`^[0-9]+\. `)
+
+func parseMarkdownFenceMarker(line string) (byte, int, string, bool) {
+	spaces := 0
+	for spaces < len(line) && line[spaces] == ' ' {
+		spaces++
+	}
+	if spaces > 3 || spaces >= len(line) {
+		return 0, 0, "", false
+	}
+	ch := line[spaces]
+	if ch != '`' && ch != '~' {
+		return 0, 0, "", false
+	}
+	i := spaces
+	for i < len(line) && line[i] == ch {
+		i++
+	}
+	count := i - spaces
+	if count < 3 {
+		return 0, 0, "", false
+	}
+	return ch, count, line[i:], true
+}
+
+func isNonParagraphStarter(line string) bool {
+	t := strings.TrimLeft(line, " \t")
+	if strings.HasPrefix(t, "#") ||
+		strings.HasPrefix(t, "- ") ||
+		strings.HasPrefix(t, "* ") ||
+		strings.HasPrefix(t, "+ ") ||
+		strings.HasPrefix(t, ">") ||
+		strings.HasPrefix(t, "|") ||
+		strings.HasPrefix(t, "```") ||
+		strings.HasPrefix(t, "~~~") ||
+		strings.HasPrefix(t, "<!--") {
+		return true
+	}
+	return orderedListLineRe.MatchString(t)
+}
+
+// InsertOrUpdateEarlyFence inserts or updates the canonical guards-md block near the top of AGENTS.md.
+func InsertOrUpdateEarlyFence(existingText string) (string, error) {
+	bom := ""
+	body := existingText
+	if strings.HasPrefix(body, "\uFEFF") {
+		bom = "\uFEFF"
+		body = strings.TrimPrefix(body, "\uFEFF")
+	}
+	eol := "\n"
+	if strings.Contains(body, "\r\n") {
+		eol = "\r\n"
+	}
+	norm := strings.ReplaceAll(body, "\r\n", "\n")
+	blockLines := strings.Split(strings.TrimSuffix(AgentsMDLinkBlock, "\n"), "\n")
+
+	var lines []string
+	if norm != "" {
+		lines = strings.Split(strings.TrimSuffix(norm, "\n"), "\n")
+	}
+
+	var starts []int
+	var ends []int
+	inCodeFence := false
+	var openChar byte
+	openLen := 0
+	hasH2BeforeStart := false
+
+	for idx, line := range lines {
+		ch, count, rest, isFence := parseMarkdownFenceMarker(line)
+		if !inCodeFence {
+			if isFence && (ch == '~' || !strings.ContainsRune(rest, '`')) {
+				inCodeFence = true
+				openChar = ch
+				openLen = count
+				continue
+			}
+		} else {
+			if isFence && ch == openChar && count >= openLen && strings.Trim(rest, " \t") == "" {
+				inCodeFence = false
+				openChar = 0
+				openLen = 0
+			}
+			continue
+		}
+
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "<!-- guards-md:start -->" {
+			starts = append(starts, idx)
+		} else if trimmed == "<!-- guards-md:end -->" {
+			ends = append(ends, idx)
+		} else if len(starts) == 0 && strings.HasPrefix(line, "## ") {
+			hasH2BeforeStart = true
+		}
+	}
+
+	if len(starts) > 1 || len(ends) > 1 || len(starts) != len(ends) || (len(starts) == 1 && ends[0] < starts[0]) {
+		return "", errors.New("Refusing to edit AGENTS.md: malformed or duplicate guards-md fence markers")
+	}
+
+	if len(starts) == 1 {
+		sIdx := starts[0]
+		eIdx := ends[0]
+		endExcl := eIdx + 1
+		fencedText := strings.Join(lines[sIdx:endExcl], "\n")
+		isLegacyLate := hasH2BeforeStart && strings.Contains(fencedText, "Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md)")
+		if !isLegacyLate {
+			capLen := len(lines) + len(blockLines)
+			updated := make([]string, 0, capLen)
+			updated = append(updated, lines[:sIdx]...)
+			updated = append(updated, blockLines...)
+			updated = append(updated, lines[endExcl:]...)
+			return bom + strings.Join(updated, eol) + eol, nil
+		}
+		before := append([]string(nil), lines[:sIdx]...)
+		after := append([]string(nil), lines[endExcl:]...)
+		for len(before) > 0 && strings.TrimSpace(before[len(before)-1]) == "" {
+			before = before[:len(before)-1]
+		}
+		for len(after) > 0 && strings.TrimSpace(after[0]) == "" {
+			after = after[1:]
+		}
+		switch {
+		case len(before) > 0 && len(after) > 0:
+			capCombined := len(before) + len(after) + 1
+			combined := make([]string, 0, capCombined)
+			combined = append(combined, before...)
+			combined = append(combined, "")
+			combined = append(combined, after...)
+			lines = combined
+		case len(before) > 0:
+			lines = before
+		default:
+			lines = after
+		}
+	}
+
+	idx := 0
+	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "---" {
+		for closeIdx := 1; closeIdx < len(lines); closeIdx++ {
+			if strings.TrimSpace(lines[closeIdx]) == "---" {
+				idx = closeIdx + 1
+				break
+			}
+		}
+	}
+	for idx < len(lines) && strings.TrimSpace(lines[idx]) == "" {
+		idx++
+	}
+	if idx < len(lines) && strings.HasPrefix(lines[idx], "# ") {
+		idx++
+		for idx < len(lines) && strings.TrimSpace(lines[idx]) == "" {
+			idx++
+		}
+		paraEnd := idx
+		for paraEnd < len(lines) && strings.TrimSpace(lines[paraEnd]) != "" {
+			paraEnd++
+		}
+		paraLen := paraEnd - idx
+		if paraLen >= 1 && paraLen <= 12 {
+			allPlain := true
+			for k := idx; k < paraEnd; k++ {
+				if isNonParagraphStarter(lines[k]) {
+					allPlain = false
+					break
+				}
+			}
+			if allPlain {
+				idx = paraEnd
+			}
+		}
+	}
+
+	before := append([]string(nil), lines[:idx]...)
+	after := append([]string(nil), lines[idx:]...)
+	for len(before) > 0 && strings.TrimSpace(before[len(before)-1]) == "" {
+		before = before[:len(before)-1]
+	}
+	for len(after) > 0 && strings.TrimSpace(after[0]) == "" {
+		after = after[1:]
+	}
+	for len(after) > 0 && strings.TrimSpace(after[len(after)-1]) == "" {
+		after = after[:len(after)-1]
+	}
+
+	outCap := len(before) + len(blockLines) + len(after) + 2
+	out := make([]string, 0, outCap)
+	if len(before) > 0 {
+		out = append(out, before...)
+		out = append(out, "")
+	}
+	out = append(out, blockLines...)
+	if len(after) > 0 {
+		out = append(out, "")
+		out = append(out, after...)
+	}
+	return bom + strings.Join(out, eol) + eol, nil
+}
+
+func checkSymlinkInsideDir(targetDir, filePath string) error {
+	realDir, err := filepath.EvalSymlinks(targetDir)
+	if err != nil {
+		return fmt.Errorf("Refusing to edit symlink %s: cannot resolve directory %s: %v", filePath, targetDir, err)
+	}
+	realTarget, err := filepath.EvalSymlinks(filePath)
+	if err != nil {
+		return fmt.Errorf("Refusing to edit symlink %s: unresolved target: %v", filePath, err)
+	}
+	targetInfo, statErr := os.Stat(realTarget)
+	if statErr != nil {
+		return fmt.Errorf("Refusing to edit symlink %s: %v", filePath, statErr)
+	}
+	if targetInfo.IsDir() {
+		return fmt.Errorf("Refusing to edit symlink %s: target is a directory", filePath)
+	}
+	rel, relErr := filepath.Rel(realDir, realTarget)
+	if relErr != nil {
+		return fmt.Errorf("Refusing to edit symlink %s: target escapes %s", filePath, targetDir)
+	}
+	relSlash := filepath.ToSlash(rel)
+	if relSlash == "." || relSlash == ".." || strings.HasPrefix(relSlash, "../") || filepath.IsAbs(rel) {
+		return fmt.Errorf("Refusing to edit symlink %s: target %s escapes %s", filePath, realTarget, realDir)
+	}
+	return nil
+}
+
+func writeFileAtomic(dest string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".agents-md-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, dest); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+// RunInitCLI executes the `guards-md init` subcommand against args, writing output to stdout and errors to stderr.
+func RunInitCLI(args []string, stdout, stderr io.Writer) int {
+	targetDir, err := os.Getwd()
+	if err != nil {
+		targetDir = "."
+	}
+	linkAgentsMD := false
+	noLinkAgentsMD := false
+	force := false
+	dryRun := false
+	dirSet := false
+
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--dir":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "Missing value for --dir")
+				return 1
+			}
+			if dirSet {
+				fmt.Fprintln(stderr, "Duplicate target directory specified for init")
+				return 1
+			}
+			targetDir = args[i+1]
+			dirSet = true
+			i++
+		case strings.HasPrefix(a, "--dir="):
+			val := strings.TrimPrefix(a, "--dir=")
+			if val == "" {
+				fmt.Fprintln(stderr, "Missing value for --dir")
+				return 1
+			}
+			if dirSet {
+				fmt.Fprintln(stderr, "Duplicate target directory specified for init")
+				return 1
+			}
+			targetDir = val
+			dirSet = true
+		case a == "--link-agents-md":
+			linkAgentsMD = true
+		case a == "--no-link-agents-md":
+			noLinkAgentsMD = true
+		case a == "--force":
+			force = true
+		case a == "--dry-run":
+			dryRun = true
+		case strings.HasPrefix(a, "-"):
+			fmt.Fprintf(stderr, "Unknown option %q for init\n", a)
+			return 1
+		default:
+			if dirSet {
+				fmt.Fprintf(stderr, "Duplicate target directory %q for init\n", a)
+				return 1
+			}
+			targetDir = a
+			dirSet = true
+		}
+	}
+
+	if linkAgentsMD && noLinkAgentsMD {
+		fmt.Fprintln(stderr, "Cannot combine --link-agents-md and --no-link-agents-md")
+		return 1
+	}
+
+	absDir, absErr := filepath.Abs(targetDir)
+	if absErr != nil {
+		absDir = targetDir
+	}
+
+	agentsPath := filepath.Join(absDir, "AGENTS.md")
+	agentsDestPath := agentsPath
+	agentsPerm := os.FileMode(0o644)
+	writeAgents := false
+	nextAgentsContent := ""
+
+	if !noLinkAgentsMD {
+		info, lstatErr := os.Lstat(agentsPath)
+		if lstatErr == nil {
+			if info.Mode()&os.ModeSymlink != 0 {
+				if symErr := checkSymlinkInsideDir(absDir, agentsPath); symErr != nil {
+					fmt.Fprintln(stderr, symErr.Error())
+					return 1
+				}
+				realAgents, evalErr := filepath.EvalSymlinks(agentsPath)
+				if evalErr != nil {
+					fmt.Fprintf(stderr, "Refusing to edit symlink %s: %v\n", agentsPath, evalErr)
+					return 1
+				}
+				realRoot, rootErr := filepath.EvalSymlinks(absDir)
+				if rootErr != nil {
+					realRoot = absDir
+				}
+				if relToRoot, relErr := filepath.Rel(realRoot, realAgents); relErr == nil {
+					slashed := filepath.ToSlash(relToRoot)
+					if slashed == ".git" || strings.HasPrefix(slashed, ".git/") || strings.Contains(slashed, "/.git/") || strings.EqualFold(filepath.Base(realAgents), "GUARDS.md") {
+						fmt.Fprintf(stderr, "Refusing to edit symlink %s pointing to protected target %s\n", agentsPath, relToRoot)
+						return 1
+					}
+				}
+				agentsDestPath = realAgents
+				if targetInfo, statErr := os.Stat(realAgents); statErr == nil {
+					agentsPerm = targetInfo.Mode().Perm()
+				}
+			} else if info.IsDir() {
+				fmt.Fprintf(stderr, "Refusing to edit %s: path is a directory\n", agentsPath)
+				return 1
+			} else {
+				agentsPerm = info.Mode().Perm()
+			}
+			rawAgents, readErr := os.ReadFile(agentsDestPath)
+			if readErr != nil {
+				fmt.Fprintf(stderr, "Failed to read %s: %v\n", agentsPath, readErr)
+				return 1
+			}
+			updated, fenceErr := InsertOrUpdateEarlyFence(string(rawAgents))
+			if fenceErr != nil {
+				fmt.Fprintln(stderr, fenceErr.Error())
+				return 1
+			}
+			nextAgentsContent = updated
+			writeAgents = updated != string(rawAgents)
+		} else if errors.Is(lstatErr, os.ErrNotExist) {
+			if linkAgentsMD {
+				nextAgentsContent = "# AGENTS.md\n\n" + AgentsMDLinkBlock
+				writeAgents = true
+			}
+		} else {
+			fmt.Fprintf(stderr, "Failed to inspect %s: %v\n", agentsPath, lstatErr)
+			return 1
+		}
+	}
+
+	guardsPath := filepath.Join(absDir, "GUARDS.md")
+	gInfo, gErr := os.Lstat(guardsPath)
+	guardsExists := gErr == nil
+	if gErr != nil && !errors.Is(gErr, os.ErrNotExist) {
+		fmt.Fprintf(stderr, "Failed to inspect %s: %v\n", guardsPath, gErr)
+		return 1
+	}
+	writeGuards := !guardsExists || force
+	if guardsExists && writeGuards {
+		if gInfo.Mode()&os.ModeSymlink != 0 {
+			if symErr := checkSymlinkInsideDir(absDir, guardsPath); symErr != nil {
+				fmt.Fprintln(stderr, symErr.Error())
+				return 1
+			}
+		} else if gInfo.IsDir() {
+			fmt.Fprintf(stderr, "Refusing to overwrite %s: path is a directory\n", guardsPath)
+			return 1
+		}
+	}
+
+	if dryRun {
+		var planned []string
+		if writeGuards {
+			planned = append(planned, guardsPath)
+		}
+		if writeAgents {
+			planned = append(planned, agentsPath)
+		}
+		fmt.Fprintf(stdout, "[dry-run] Planned writes (%d):\n", len(planned))
+		for _, p := range planned {
+			fmt.Fprintf(stdout, "  - %s\n", p)
+		}
+		return 0
+	}
+
+	if mkErr := os.MkdirAll(absDir, 0o755); mkErr != nil {
+		fmt.Fprintf(stderr, "Failed to create directory %s: %v\n", absDir, mkErr)
+		return 1
+	}
+
+	if writeGuards {
+		if wErr := os.WriteFile(guardsPath, []byte(CanonicalGuardsMD), 0o644); wErr != nil {
+			fmt.Fprintf(stderr, "Failed to write %s: %v\n", guardsPath, wErr)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Wrote %s\n", guardsPath)
+	} else {
+		fmt.Fprintf(stdout, "GUARDS.md already exists at %s (pass --force to overwrite)\n", guardsPath)
+	}
+
+	if writeAgents {
+		if wErr := writeFileAtomic(agentsDestPath, []byte(nextAgentsContent), agentsPerm); wErr != nil {
+			fmt.Fprintf(stderr, "Failed to write %s: %v\n", agentsPath, wErr)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Linked GUARDS.md in %s\n", agentsPath)
+	}
+
+	return 0
 }

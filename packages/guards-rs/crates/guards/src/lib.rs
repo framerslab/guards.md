@@ -1,8 +1,8 @@
 //! Deterministic Rust runtime for the `GUARDS.md` 1.0 open file format.
 //!
 //! Provides strict YAML frontmatter parsing, monotonic directory policy inheritance,
-//! `deny_paths` glob matching, `GUARDRAILS.md` conversion, and linear-time streaming
-//! PII and secret redaction across all 35 built-in Tier-0 detectors.
+//! `deny_paths` glob matching, legacy guardrail rule conversion, and linear-time streaming
+//! PII and secret redaction across all 36 built-in Tier-0 detectors.
 
 mod conformance;
 mod json;

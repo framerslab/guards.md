@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GUARDS.md FAQ: AGENTS.md Guardrails, BYOG, MCP Firewall &amp; CLI</title>
+  <meta name="description" content="Engineering FAQ on GUARDS.md 1.0: pairing with AGENTS.md, BYOG custom detectors, self-hosting, mcp.guards.md, streaming PII redaction, and limits." />
+  <link rel="canonical" href="https://www.guards.md/faq/" />
+  <link rel="alternate" hreflang="en" href="https://www.guards.md/faq/" />
+  <link rel="alternate" hreflang="x-default" href="https://www.guards.md/faq/" />
+  <meta name="theme-color" content="#050706" />
+  <meta property="og:title" content="GUARDS.md FAQ: AGENTS.md Guardrails, BYOG, MCP Firewall &amp; CLI" />
+  <meta property="og:description" content="Engineering FAQ on GUARDS.md 1.0: pairing with AGENTS.md, BYOG custom detectors, self-hosting, mcp.guards.md, streaming PII redaction, and limits." />
+  <meta name="twitter:title" content="GUARDS.md FAQ: AGENTS.md Guardrails, BYOG, MCP Firewall &amp; CLI" />
+  <meta name="twitter:description" content="Engineering FAQ on GUARDS.md 1.0: pairing with AGENTS.md, BYOG custom detectors, self-hosting, mcp.guards.md, streaming PII redaction, and limits." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://www.guards.md/faq/" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta property="og:site_name" content="GUARDS.md" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261229c" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261229c" />
+  <script src="/theme-init.js?v=20261230b"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261230b" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "What is GUARDS.md?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "GUARDS.md is an open Apache-2.0 Markdown file format and five-boundary runtime contract for AI agent guardrails. Host code, coding-agent hooks, and CI parse its YAML frontmatter across prompts, tool calls, tool outputs, streamed replies, and memory writes. When typed without punctuation as Guards MD or guards md, the .md suffix refers to the repository Markdown policy file (GUARDS.md) hosted at https://www.guards.md/."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Do these commands require a prior installation?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No prior package installation is required on any machine with Node.js 18 or newer, uv, or Go 1.22+. Commands such as npm create guards, npx guards-md init (or npx guards.md init), uvx guards-md init (or uvx guards.md init), and go run guards.md/cmd/guards-md@latest init (or go run guards.md/cmd/guards.md@latest init) fetch the CLI on demand and generate GUARDS.md in one command. Packages are also available for Rust, Java 17 / Scala / Kotlin, Ruby 3.1+ (guards-md and guards.md on RubyGems), .NET 8 / C# (Guards.Md and guards-md on NuGet), PHP 8.1+ (packages/guards-php), Homebrew (framerslab/tap/guards-md and framerslab/tap/guards.md), and GHCR containers."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Are all entries in catalog.json open-source without private signups?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. All 17 catalog packages in catalog.json (10 core catalog runtime entries across Node.js, Web/Edge, Python, Go, Rust, Java 17 / Scala / Kotlin, and the GitHub Action plus 7 optional guardrail and clinical PHI plugins) are open-source under Apache-2.0, and the seven independent complementary tools use open-source licenses (MIT, Apache-2.0, and LGPL-2.0-or-later). The repository also ships conformant Ruby 3.1+ (guards-md and guards.md on RubyGems), .NET 8 / C# (Guards.Md and guards-md on NuGet), PHP 8.1+ (packages/guards-php), Homebrew (framerslab/tap/guards-md and framerslab/tap/guards.md), and GHCR container packages under Apache-2.0. Every listed entry has a public GitHub repository and a direct public tarball, zip, or JAR download link. Private signups, waitlists, accounts, and proprietary API keys are disallowed."
+            }
+          }
+        ]
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "GUARDS.md", "item": "https://www.guards.md/" },
+          { "@type": "ListItem", "position": 2, "name": "FAQ", "item": "https://www.guards.md/faq/" }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="wordmark" href="/">
+        <svg class="wordmark-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M2 2h10v3H5v7H2V2ZM15 8h3v10H8v-3h7V8ZM8 8h4v4H8V8Z" />
+        </svg>
+        <span class="wordmark-text">GUARDS.md</span>
+      </a>
+      <div class="header-rail" data-header-carousel>
+        <button type="button" class="nav-arrow" data-header-prev aria-label="Scroll navigation left">‹</button>
+        <div class="header-scroll" data-header-strip>
+          <nav class="nav-links" aria-label="Primary navigation">
+            <a href="/spec/">Spec</a>
+            <a href="/editor/">Editor</a>
+            <a href="/#evals">Evals</a>
+            <a href="/self-host/">Self-Host</a>
+            <a href="/#catalog">Catalog</a>
+            <a href="/faq/" aria-current="page">FAQ</a>
+            <a href="/about/">About</a>
+          </nav>
+        </div>
+        <button type="button" class="nav-arrow" data-header-next aria-label="Scroll navigation right">›</button>
+      </div>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
+        <svg class="theme-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true" focusable="false">
+          <g class="sun-rays" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/>
+          </g>
+          <circle class="sun-core" cx="12" cy="12" r="4.6"/>
+          <path class="crescent" d="M8.71 4.71A8 8 0 1 0 19.29 15.29 8 8 0 0 1 8.71 4.71Z"/>
+        </svg>
+      </button>
+      <a class="github-cta" href="https://github.com/framerslab/guards.md" target="_blank" rel="noopener noreferrer" aria-label="framerslab/guards.md on GitHub">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+        </svg>
+        <span>GitHub</span>
+      </a>
+    </div>
+  </header>
+
+  <main>
+    <section class="doc-section">
+      <div class="wrap">
+        <p class="breadcrumb"><a href="/">GUARDS.md</a> / FAQ</p>
+        <h1>Frequently Asked Questions</h1>
+        <p class="prose">
+          How to set up <code>GUARDS.md</code>, run checks across languages, bring custom rules, and
+          understand scope limits.
+        </p>
+      </div>
+    </section>
+
+    <section class="doc-section">
+      <div class="wrap">
+        <div class="faq-list">
+          <article class="faq-item">
+            <h2>1. What is GUARDS.md?</h2>
+            <p class="prose"><code>GUARDS.md</code> is an open Apache-2.0 policy file format and five-boundary runtime contract for AI agent guardrails, maintained by Framers Lab, Inc. Host middleware, coding-agent hooks, and CI parse the YAML frontmatter and enforce rules across prompts, tool calls, tool outputs, streamed replies, and memory writes. When typed without punctuation as <code>Guards MD</code> or <code>guards md</code>, the <code>.md</code> suffix refers to the repository Markdown policy file (<code>GUARDS.md</code>) hosted at <a href="https://www.guards.md/">https://www.guards.md/</a>.</p>
+          </article>
+          <article class="faq-item">
+            <h2>2. Which tools are required to create GUARDS.md?</h2>
+            <p class="prose">No prior package install is needed. On Node.js 18 or newer, <code>npm create guards</code> and <code>npx guards-md init</code> (or <code>npx guards.md init</code>) download and run the zero-dependency initializer on the fly, write <code>GUARDS.md</code>, and insert an early fenced reference block if <code>AGENTS.md</code> exists. On Python 3.9+, run <code>uvx guards-md init</code> (or <code>pip install guards-md==1.3.1</code> / <code>pip install guards.md==1.3.1</code>); on Go 1.22+, run <code>go run guards.md/cmd/guards-md@latest init</code> (or <code>guards.md/cmd/guards.md@latest init</code>); on Rust 1.74+, add <code>guards</code> via Cargo; on Java 17+, Scala 2.13/3, or Kotlin, download <code>guards-md-1.3.1.jar</code> from the <a href="https://github.com/framerslab/guards.md/releases/tag/v1.3.1">GitHub release</a>; on Ruby 3.1+, run <code>gem install guards-md</code> (or <code>gem install guards.md</code>); on .NET 8 / C#, run <code>dotnet add package Guards.Md</code> (or <code>dotnet add package guards-md</code>); on PHP 8.1+, use <code>packages/guards-php</code>; and on macOS or Linux, install static binaries via <code>brew install framerslab/tap/guards-md</code> (or <code>framerslab/tap/guards.md</code>) or GHCR containers (<code>ghcr.io/framerslab/guards-md</code>).</p>
+          </article>
+          <article class="faq-item">
+            <h2>3. Are all entries in catalog.json open-source with public downloads?</h2>
+            <p class="prose">Yes. All 17 catalog packages in <a href="/catalog.json">catalog.json</a> (10 core catalog runtime entries across Node.js, Web/Edge, Python, Go, Rust, Java 17 / Scala / Kotlin, and the GitHub Action plus 7 optional guardrail and clinical PHI plugins) are open-source under Apache-2.0, and the seven complementary open-source tools carry their upstream licenses (<code>MIT</code>, <code>Apache-2.0</code>, and <code>LGPL-2.0-or-later</code>). The repository also ships conformant Ruby 3.1+ (<code>guards-md</code> and <code>guards.md</code> on RubyGems), .NET 8 / C# (<code>Guards.Md</code> and <code>guards-md</code> on NuGet), PHP 8.1+ (<code>packages/guards-php</code>), Homebrew (<code>framerslab/tap/guards-md</code> and <code>framerslab/tap/guards.md</code>), and GHCR container packages under Apache-2.0. Every entry provides a public GitHub source repository and a direct public npm <code>.tgz</code> tarball, PyPI <code>.tar.gz</code> sdist, Go module proxy <code>.zip</code>, or GitHub release <code>.jar</code> and archive link. No private signups, waitlists, accounts, or vendor API keys are required.</p>
+          </article>
+          <article class="faq-item">
+            <h2>4. How does GUARDS.md relate to AGENTS.md and llms.txt?</h2>
+            <p class="prose"><code>llms.txt</code> lists external documentation URLs for crawlers, <code>AGENTS.md</code> gives coding agents prompt-level workflow instructions, and <code>GUARDS.md</code> declares the YAML rules enforced outside prompts by host code, local hooks, and CI.</p>
+          </article>
+          <article class="faq-item">
+            <h2>5. Who decides which checks run?</h2>
+            <p class="prose">In an agentic loop, the model selects the next tool, branch, or retry count. In a conformant guardrail, trusted host code owns the fixed check order, call limits, deadlines, and final enforcement action.</p>
+          </article>
+          <article class="faq-item">
+            <h2>6. Can a guardrail call an LLM as a judge?</h2>
+            <p class="prose">Yes, when host code runs the judge under fixed limits. Host code enforces a fixed call budget (default <code>maxCalls = 1</code>), a pinned model, input and output byte caps, a hard deadline, <code>tools: []</code>, a fixed list of allowed answers, and strict ordering so the judge cannot weaken an earlier secret, path, or PII block.</p>
+          </article>
+          <article class="faq-item">
+            <h2>7. Does a GUARDS.md file enforce anything on its own?</h2>
+            <p class="prose">No. A Markdown file by itself is passive configuration. Enforcement runs when SDK middleware (<code>guards-sdk</code>, <code>guards-core</code>, Python <code>guards_md</code>, Go <code>guards.md</code>, Rust <code>guards</code>, Java/Scala/Kotlin <code>md.guards:guards-md</code>, Ruby <code>guards_md</code>, .NET 8 <code>Guards.Md</code>, or PHP <code>Framers\GuardsMd</code>), the stdio MCP policy proxy (<code>mcp-guards</code> / <code>mcp.guards</code>), coding-agent <code>PreToolUse</code> hooks, or the GitHub Action parse <code>GUARDS.md</code>.</p>
+          </article>
+          <article class="faq-item">
+            <h2>8. Can teams use their own guardrail packages or self-host without AgentOS?</h2>
+            <p class="prose">Yes. Conformance never requires AgentOS or any Framers Lab service. Conformance requires passing all 46 checks in <code>conformance/guards-md-v1/fixtures.json</code> plus the enforcement and portability rules in <a href="/spec/">SPEC.md</a>. Teams can add declarative linear-time custom rules in <code>.guards/custom-detectors.json</code>, pass programmatic classifiers in <code>createGuardPipeline({ customDetectors, customGuards })</code>, point <code>guards-md catalog --catalog</code> at a private catalog, and <a href="/self-host/">self-host the entire editor, API, and MCP server</a> under Apache-2.0.</p>
+          </article>
+          <article class="faq-item">
+            <h2>9. Why does per-chunk SSE regex miss split secrets?</h2>
+            <p class="prose">Token streams split API keys across small chunks. Stateless per-chunk regex never observes the complete credential and missed 17 of 17 split secrets in our CI benchmark. Holding back a 256-character sliding window caught 17 of 17 while leaving 312 of 312 code diffs unchanged.</p>
+          </article>
+          <article class="faq-item">
+            <h2>10. How do teams migrate an existing guardrail rule file?</h2>
+            <p class="prose">Run <code>npx guards-md convert-guardrails "path/to/legacy-rules.md"</code> in your repository root. The CLI converts path and <code>filesystem.read</code> <code>deny</code> rules from a legacy Markdown or YAML rule file into strict five-boundary <code>GUARDS.md</code> 1.0 YAML frontmatter, preserves your Markdown rationale, and validates the output before writing. Add <code>--dry-run</code> to preview the result.</p>
+          </article>
+          <article class="faq-item">
+            <h2>11. What are the limits of the built-in pattern detectors and file hooks?</h2>
+            <p class="prose">The built-in detectors match 36 fixed formats (including <code>PASSWORD</code>) and do not detect free-text person names, diagnoses, or custom internal tokens without <code>.guards/custom-detectors.json</code>, a denylist, or a local NER classifier. File hooks gate file tools and direct reads; arbitrary shell scripts require an OS or container sandbox. These controls do not by themselves establish HIPAA, PCI-DSS, GDPR, or SOC 2 compliance.</p>
+          </article>
+          <article class="faq-item">
+            <h2>12. Why use Markdown with YAML frontmatter instead of a plain YAML config file?</h2>
+            <p class="prose">Agents that read <code>GUARDS.md</code> alongside <code>AGENTS.md</code> can use its prose explanations to understand why a path is denied, while human reviewers inspect policy rationale inline in pull requests. Host SDKs, <code>PreToolUse</code> hooks, and <code>mcp-guards</code> parse only the strict <code>---</code> YAML frontmatter and fail closed on unknown keys.</p>
+          </article>
+          <article class="faq-item">
+            <h2>13. How do teams propose a specification change or report an issue?</h2>
+            <p class="prose">Open an RFC issue or pull request at <a href="https://github.com/framerslab/guards.md" target="_blank" rel="noopener noreferrer">github.com/framerslab/guards.md</a>. Report vulnerabilities privately via <a href="https://github.com/framerslab/guards.md/security/advisories/new" target="_blank" rel="noopener noreferrer">GitHub Private Vulnerability Reporting</a> or email <a href="mailto:team@manic.agency">team@manic.agency</a> with subject <code>[VULNERABILITY] guards.md</code>.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-rows">
+      <nav class="footer-links" aria-label="Specification files and references">
+        <a href="/">GUARDS.md overview</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/self-host/">Self-Host</a>
+        <a href="/GUARDS.md">Raw policy file</a>
+        <a href="/AGENTS.md">AGENTS.md</a>
+        <a href="/schemas/guards-md-v1.schema.json">Schema</a>
+        <a href="/schemas/custom-detectors-v1.schema.json">BYOG Schema</a>
+        <a href="/catalog.json">catalog.json</a>
+        <a href="/openapi.json">openapi.json</a>
+        <a href="/llms.txt">llms.txt</a>
+        <a href="https://www.npmjs.com/package/guards-md" target="_blank" rel="noopener noreferrer">npm</a>
+        <a href="https://pypi.org/project/guards-md/" target="_blank" rel="noopener noreferrer">PyPI</a>
+        <a href="https://pkg.go.dev/guards.md" target="_blank" rel="noopener noreferrer">pkg.go.dev</a>
+        <a href="https://github.com/framerslab/guards.md" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+      <nav class="footer-links" aria-label="Governance and resources">
+        <a href="/blog/">Engineering notes</a>
+        <a href="https://agentos.sh/blog/" target="_blank" rel="noopener noreferrer">AgentOS Research</a>
+        <a href="/faq/">FAQ</a>
+        <a href="/about/">About</a>
+        <a href="/contact/">Contact</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="/terms/">Terms</a>
+      </nav>
+      <p class="footer-meta">
+        GUARDS.md 1.0 · Apache-2.0 · Maintained by <a href="https://frame.dev" target="_blank" rel="noopener noreferrer">Framers Lab, Inc.</a>
+      </p>
+    </div>
+  </footer>
+
+  <script type="module" src="/app.js?v=20261230b"></script>
+</body>
+</html>

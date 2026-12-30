@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Cross-language conformance runner verifying all 42 GUARDS.md 1.0 vectors
+ * Cross-language conformance runner verifying all 46 GUARDS.md 1.0 vectors
  * ({@code parseValid}, {@code parseInvalid}, {@code mergeMonotonic}, {@code denyPathCases},
  * {@code streamingVectors}, and {@code convertGuardrailsCases}).
  */
@@ -82,7 +82,7 @@ public final class Conformance {
             failures.add("Unsupported or missing fixtures specVersion: " + specVer);
         }
 
-        // 1. parseValid (5 checks)
+        // 1. parseValid (6 checks)
         for (Map<String, Object> c : requireSectionMaps(fixtures, "parseValid", failures)) {
             String id = String.valueOf(c.get("id"));
             try {
@@ -153,7 +153,7 @@ public final class Conformance {
             }
         }
 
-        // 5. streamingVectors (10 checks)
+        // 5. streamingVectors (13 checks)
         for (Map<String, Object> c : requireSectionMaps(fixtures, "streamingVectors", failures)) {
             String id = String.valueOf(c.get("id"));
             List<String> parts = listOfStrings(c.get("payloadParts"));

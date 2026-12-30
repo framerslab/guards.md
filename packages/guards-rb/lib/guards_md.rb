@@ -170,9 +170,11 @@ module GuardsMd
 
   PENDING_QUOTED_PWD_RE = /["']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}(?:"[^"\r\n]{0,256}|'[^'\r\n]{0,256})\z/i
   PENDING_CLI_PWD_RE = /--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})(?:"[^"\r\n]{0,256}|'[^'\r\n]{0,256})\z/i
+  PENDING_MYSQL_PWD_RE = /(?<=[ \t])-p(?:"[^"\r\n]{0,128}|'[^'\r\n]{0,128})\z/
   PENDING_URI_RE = /(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^ \t\r\n'"]{0,256}\z/i
   PENDING_JWT_RE = /(?:^|[ \t\r\n'"(=,:])(eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2})\z/
   ROUTING_CUE_RE = /(?:routing|aba|rtn|ach|wire|bank)/i
+  MYSQL_CUE_RE = /(?:\A|[^A-Za-z0-9_])(?:mysql|mysqldump|mysqladmin|mariadb)(?:\z|[^A-Za-z0-9_])/i
 
   ENV_SECRET_REJECT_LOWER = %w[
     your_api_key your-api-key your_secret_key your-secret-key
@@ -335,7 +337,15 @@ module GuardsMd
       post: false,
       re: /(?:^|(?<=[ \t\r\n'"(]))(--(?:password|passwd|passphrase|pwd))(?:=|[ \t]{1,8})(?:"([^"\r\n]{6,256})"|'([^'\r\n]{6,256})'|([^ \t\r\n'"`;|&<>]{6,256}))/i,
       group: :first_non_nil_from_2,
-      validate: ->(val, _m, _txt) { GuardsMd.valid_password_value?(val) }
+      validate: ->(val, m, _txt) { GuardsMd.valid_password_value?(val, quoted: !m[2].nil? || !m[3].nil?) }
+    },
+    {
+      category: "PASSWORD",
+      secret: true,
+      post: false,
+      re: /(?<=[ \t])(-p)(?:"([^"\r\n]{8,128})"|'([^'\r\n]{8,128})'|([^ \t\r\n'"`;|&<>-][^ \t\r\n'"`;|&<>]{7,127}))/,
+      group: :first_non_nil_from_2,
+      validate: ->(val, m, txt) { GuardsMd.valid_mysql_password?(val, m, txt) }
     },
     {
       category: "PASSWORD",
@@ -343,7 +353,7 @@ module GuardsMd
       post: false,
       re: /[?&](?:password|passwd|passphrase|pwd)=([^&# \t\r\n'"`<>]{6,256})/i,
       group: 1,
-      validate: ->(val, _m, _txt) { GuardsMd.valid_password_value?(val) }
+      validate: ->(val, _m, _txt) { GuardsMd.valid_password_value?(val, quoted: false) }
     },
     {
       category: "CREDIT_CARD",
@@ -993,7 +1003,7 @@ module GuardsMd
         end
         next if oversized_prefix_emitted
 
-        [PENDING_QUOTED_PWD_RE, PENDING_CLI_PWD_RE, PENDING_URI_RE].each do |pending_re|
+        [PENDING_QUOTED_PWD_RE, PENDING_CLI_PWD_RE, PENDING_MYSQL_PWD_RE, PENDING_URI_RE].each do |pending_re|
           pm = pending_re.match(window)
           safe_cut = [safe_cut, pm.begin(0) - base].min if pm && pm.begin(0) >= base
         end
@@ -1105,17 +1115,110 @@ module GuardsMd
       between = full_text[match_data.end(1)...match_data.begin(2)]
       return false if between.include?("==") || between.include?("!=") || between.include?("<=") || between.include?(">=") || between.include?("=>")
 
-      valid_password_value?(val)
+      quoted = match_data.begin(2).positive? && ['"', "'"].include?(full_text[match_data.begin(2) - 1])
+      valid_password_value?(val, quoted: quoted)
     end
 
-    def valid_password_value?(val)
+    def valid_mysql_password?(val, match_data, full_text)
+      return false if val.nil? || val.length < 8 || val.length > 128
+
+      flag_start = match_data.begin(1)
+      cue_start = [0, flag_start - 64].max
+      return false unless MYSQL_CUE_RE.match?(full_text[cue_start...flag_start].to_s)
+
+      quoted = !match_data[2].nil? || !match_data[3].nil?
+      valid_password_value?(val, quoted: quoted)
+    end
+
+    def valid_password_value?(val, quoted: true)
       return false if val.nil? || val.strip.length < 6
+      return false if %w[= > :].include?(val[0])
       return false if PASSWORD_REJECT_LOWER[val.downcase]
-      return false if val.start_with?("${", "$", "/")
+      return false if val.start_with?("${", "$", "/", "op://", "vault:", "arn:aws:", "{{")
       return false if val.start_with?("<") && val.end_with?(">")
-      return false if /\A(?:os\.getenv|os\.environ|process\.env|system\.getenv|env\[|https?:\/\/)/i.match?(val)
+      return false if /\A(?:os\.getenv|os\.environ|process\.env|import\.meta\.env|system\.getenv|std::env|env\[|https?:\/\/)/i.match?(val)
+      if !quoted && (val.include?("(") || val.include?(")") || /\A[a-z]+(?:[A-Z][a-z]+)+\z/.match?(val))
+        return false
+      end
 
       true
+    end
+
+    def convert_guardrails(source_markdown)
+      raise ParseError.new("Source markdown must be a String", 1) unless source_markdown.is_a?(String)
+
+      norm = source_markdown.sub(/\A\uFEFF/, "").gsub("\r\n", "\n").tr("\r", "\n")
+      mode = "enforce"
+      extra_deny = []
+      body = norm.strip
+
+      if norm.start_with?("---\n")
+        lines = norm.split("\n", -1)
+        end_idx = (1...lines.length).find { |idx| lines[idx].strip == "---" }
+        if end_idx
+          fm_lines = lines[1...end_idx]
+          body = (lines[(end_idx + 1)..] || []).join("\n").strip
+          in_deny = false
+          fm_lines.each_with_index do |line, offset|
+            line_no = offset + 2
+            cleaned = strip_inline_comment(line).strip
+            next if cleaned.empty?
+
+            if cleaned.start_with?("mode:")
+              raw_mode = cleaned.split(":", 2)[1].to_s.strip
+              val = raw_mode.empty? ? "" : parse_yaml_string(raw_mode, line_no)
+              mode = val if %w[enforce dry-run].include?(val)
+              in_deny = false
+            elsif cleaned.start_with?("deny_paths:")
+              rest = cleaned.split(":", 2)[1].to_s.strip
+              if rest.empty?
+                in_deny = true
+              else
+                extra_deny.concat(parse_inline_list(rest, line_no))
+                in_deny = false
+              end
+            elsif in_deny && (cleaned == "-" || cleaned.start_with?("- "))
+              item_raw = cleaned.length > 1 ? cleaned[1..].strip : ""
+              extra_deny << parse_yaml_string(item_raw, line_no)
+            else
+              in_deny = false
+            end
+          end
+        end
+      end
+
+      deny_paths = union_preserve(
+        ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"],
+        extra_deny
+      )
+      deny_lines = deny_paths.map do |p|
+        escaped = p.gsub("\\") { "\\\\" }.gsub('"') { '\\"' }
+        "    - \"#{escaped}\""
+      end
+      body = "# Guardrails for this repository\n\nNever print a value from a file that `deny_paths` matches." if body.empty?
+
+      converted = [
+        "---",
+        'guards_spec: "1.0"',
+        "mode: #{mode}",
+        "boundaries:",
+        "  input: redact",
+        "  tool_call: block_secrets",
+        "  tool_output: redact",
+        "  stream_output: redact",
+        "  memory_write: verify_and_redact",
+        "pii_redaction:",
+        "  presets: [secrets, pii, financial, clinical]",
+        "  deny_paths:",
+        *deny_lines,
+        "---",
+        "",
+        body,
+        ""
+      ].join("\n")
+
+      parse_policy(converted)
+      converted
     end
 
     def valid_ssn?(val)
@@ -1351,6 +1454,7 @@ module GuardsMd
       list = []
       if pr["categories"]
         pr["categories"].each { |c| list << c unless list.include?(c) }
+        list << "PASSWORD" if list.include?("ENV_SECRET_ASSIGNMENT") && !list.include?("PASSWORD")
       else
         (pr["presets"] || []).each do |preset|
           group = case preset
@@ -1682,6 +1786,10 @@ module GuardsMd
           cmd_check(rest, stdout, stderr)
         when "pipe", "redact", "stream-redact"
           cmd_pipe(rest, stdin, stdout, stderr)
+        when "convert-guardrails"
+          cmd_convert_guardrails(rest, stdout, stderr)
+        when "verify-conformance"
+          cmd_verify_conformance(rest, stdout, stderr)
         when "mcp-server"
           cmd_mcp_server(rest, stdin, stdout, stderr)
         else
@@ -1698,6 +1806,8 @@ module GuardsMd
         out.puts("Usage:")
         out.puts("  guards-md init [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]")
         out.puts("  guards-md check [dir] [--dir <path>] [--json]")
+        out.puts("  guards-md verify-conformance [--fixtures <path>]")
+        out.puts("  guards-md convert-guardrails <source> [--out <dest>] [--dry-run] [--force]")
         out.puts("  guards-md pipe [--dir <path>]")
         out.puts("  guards-md redact [--dir <path>]")
         out.puts("  guards-md mcp-server [--dir <path>]")
@@ -2100,6 +2210,266 @@ module GuardsMd
           "isError" => is_error
         }
         stdout.puts(JSON.generate("jsonrpc" => "2.0", "id" => id, "result" => res))
+      end
+
+      def resolve_default_fixtures_path
+        bundled = File.expand_path("../fixtures.json", __dir__)
+        return bundled if File.exist?(bundled)
+
+        repo_rel = File.expand_path("../../../conformance/guards-md-v1/fixtures.json", __dir__)
+        return repo_rel if File.exist?(repo_rel)
+
+        File.expand_path("conformance/guards-md-v1/fixtures.json", Dir.pwd)
+      end
+
+      def assert_subset_error(actual, expected, label)
+        if expected.is_a?(Hash)
+          return "#{label}: expected Hash, got #{actual.class}" unless actual.is_a?(Hash)
+          if label.end_with?(".vaultAllowTools") && actual != expected
+            return "#{label}: expected #{expected.inspect}, got #{actual.inspect}"
+          end
+
+          expected.each do |k, v|
+            return "#{label}: missing key #{k}" unless actual.key?(k)
+
+            err = assert_subset_error(actual[k], v, "#{label}.#{k}")
+            return err if err
+          end
+          return nil
+        end
+
+        return "#{label}: expected #{expected.inspect}, got #{actual.inspect}" unless actual == expected
+
+        nil
+      end
+
+      def split_chunks_n(text, size)
+        out = []
+        idx = 0
+        while idx < text.length
+          out << text[idx, size]
+          idx += size
+        end
+        out
+      end
+
+      def cmd_convert_guardrails(args, stdout, stderr)
+        source = nil
+        out_path = nil
+        force = false
+        dry_run = false
+        i = 0
+        while i < args.length
+          a = args[i]
+          if a == "--out" && i + 1 < args.length
+            out_path = File.expand_path(args[i + 1])
+            i += 1
+          elsif a.start_with?("--out=")
+            out_path = File.expand_path(a.sub("--out=", ""))
+          elsif a == "--force"
+            force = true
+          elsif a == "--dry-run"
+            dry_run = true
+          elsif !a.start_with?("-") && source.nil?
+            source = File.expand_path(a)
+          else
+            stderr.puts("Unknown option #{a.inspect} for convert-guardrails")
+            return 1
+          end
+          i += 1
+        end
+
+        if source.nil?
+          stderr.puts("Usage: guards-md convert-guardrails <source> [--out <dest>] [--dry-run] [--force]")
+          return 1
+        end
+        unless File.exist?(source)
+          stderr.puts("Source file not found: #{source}")
+          return 1
+        end
+
+        begin
+          converted = GuardsMd.convert_guardrails(File.read(source, encoding: "UTF-8"))
+        rescue StandardError => e
+          stderr.puts("Conversion failed: #{e.message}")
+          return 1
+        end
+
+        if dry_run
+          stdout.write(converted)
+          return 0
+        end
+
+        dest = out_path || File.join(File.dirname(source), "GUARDS.md")
+        if File.exist?(dest) && !force
+          stderr.puts("Refusing to overwrite existing #{dest} without --force")
+          return 1
+        end
+        File.write(dest, converted)
+        stdout.puts("Converted #{source} -> #{dest}")
+        0
+      end
+
+      def cmd_verify_conformance(args, stdout, stderr)
+        fixtures_path = resolve_default_fixtures_path
+        i = 0
+        while i < args.length
+          a = args[i]
+          if a == "--fixtures" && i + 1 < args.length
+            fixtures_path = File.expand_path(args[i + 1])
+            i += 1
+          elsif a.start_with?("--fixtures=")
+            fixtures_path = File.expand_path(a.sub("--fixtures=", ""))
+          else
+            stderr.puts("Unknown option #{a.inspect} for verify-conformance")
+            return 1
+          end
+          i += 1
+        end
+
+        unless File.exist?(fixtures_path)
+          stderr.puts("Fixtures file not found: #{fixtures_path}")
+          return 1
+        end
+
+        begin
+          fixtures = JSON.parse(File.read(fixtures_path, encoding: "UTF-8"))
+        rescue StandardError => e
+          stderr.puts("Malformed fixtures JSON: #{e.message}")
+          return 1
+        end
+
+        required_sections = %w[
+          parseValid parseInvalid mergeMonotonic
+          denyPathCases streamingVectors convertGuardrailsCases
+        ]
+        unless fixtures.is_a?(Hash) && required_sections.all? { |k| fixtures[k].is_a?(Array) && !fixtures[k].empty? }
+          stderr.puts("Incomplete conformance fixtures in #{fixtures_path}")
+          return 1
+        end
+
+        failures = []
+        total = 0
+
+        fixtures["parseValid"].each do |c|
+          id = c["id"].to_s
+          begin
+            parsed = GuardsMd.parse_policy(c["markdown"])
+            err = assert_subset_error(parsed, c["expected"], id)
+            if err
+              failures << err
+            else
+              total += 1
+            end
+          rescue StandardError => e
+            failures << "#{id}: unexpected parse error: #{e.message}"
+          end
+        end
+
+        fixtures["parseInvalid"].each do |c|
+          id = c["id"].to_s
+          begin
+            GuardsMd.parse_policy(c["markdown"])
+            failures << "#{id}: expected GuardsMd::ParseError, but parsed without error"
+          rescue GuardsMd::ParseError
+            total += 1
+          rescue StandardError => e
+            failures << "#{id}: expected GuardsMd::ParseError, got #{e.class}: #{e.message}"
+          end
+        end
+
+        fixtures["mergeMonotonic"].each do |c|
+          id = c["id"].to_s
+          begin
+            parent = GuardsMd.parse_policy(c["parentMarkdown"])
+            child = GuardsMd.parse_policy(c["childMarkdown"])
+            merged = GuardsMd.merge_policies(parent, child)
+            err = nil
+            if c["expected"].is_a?(Hash) && !c["expected"].empty?
+              err = assert_subset_error(merged, c["expected"], id)
+            end
+            if err.nil? && c["expectedContainsCategories"].is_a?(Array) && !c["expectedContainsCategories"].empty?
+              cats = Array(merged.dig("piiRedaction", "categories"))
+              missing = c["expectedContainsCategories"].find { |cat| !cats.include?(cat) }
+              err = "#{id}: missing category #{missing}" if missing
+            end
+            if err
+              failures << err
+            else
+              total += 1
+            end
+          rescue StandardError => e
+            failures << "#{id}: merge error: #{e.message}"
+          end
+        end
+
+        fixtures["denyPathCases"].each do |c|
+          path_val = c["path"].to_s
+          actual = GuardsMd.match_deny_path?(path_val, c["patterns"])
+          if actual == c["denied"]
+            total += 1
+          else
+            failures << "denyPath #{path_val}: expected #{c['denied']}, got #{actual}"
+          end
+        end
+
+        fixtures["streamingVectors"].each do |c|
+          id = c["id"].to_s
+          parts = Array(c["payloadParts"]).map(&:to_s)
+          payload = parts.join
+          expected = c["expected"].to_s
+          one_pass = GuardsMd.redact_one_pass(payload)
+          if one_pass != expected
+            failures << "#{id} one-pass: expected #{expected.inspect}, got #{one_pass.inspect}"
+            next
+          end
+          part_stream = GuardsMd.guard_stream(parts).to_a.join
+          if part_stream != expected
+            failures << "#{id} payloadParts: expected #{expected.inspect}, got #{part_stream.inspect}"
+            next
+          end
+          char1_stream = GuardsMd.guard_stream(payload.chars).to_a.join
+          if char1_stream != expected
+            failures << "#{id} (1-char): expected #{expected.inspect}, got #{char1_stream.inspect}"
+            next
+          end
+          char3_stream = GuardsMd.guard_stream(split_chunks_n(payload, 3)).to_a.join
+          if char3_stream != expected
+            failures << "#{id} (3-char): expected #{expected.inspect}, got #{char3_stream.inspect}"
+            next
+          end
+          total += 1
+        end
+
+        fixtures["convertGuardrailsCases"].each do |c|
+          id = c["id"].to_s
+          begin
+            conv = GuardsMd.convert_guardrails(c["sourceMarkdown"])
+            parsed = GuardsMd.parse_policy(conv)
+            if parsed["mode"] != c["expectedMode"] || !conv.include?(c["expectedBodyContains"].to_s)
+              failures << "#{id}: convert mismatch (mode=#{parsed['mode']})"
+              next
+            end
+            deny_list = Array(parsed.dig("piiRedaction", "denyPaths"))
+            missing_dp = Array(c["expectedDenyPathsContain"]).find { |dp| !deny_list.include?(dp) }
+            if missing_dp
+              failures << "#{id}: missing deny_path #{missing_dp}"
+            else
+              total += 1
+            end
+          rescue StandardError => e
+            failures << "#{id}: convert error: #{e.message}"
+          end
+        end
+
+        if failures.any? || total.zero?
+          stderr.puts("CONFORMANCE FAIL (#{failures.length} failure(s)):")
+          failures.each { |f| stderr.puts("  - #{f}") }
+          return 1
+        end
+
+        stdout.puts("CONFORMANCE PASS: #{total} checks verified against #{fixtures_path}")
+        0
       end
     end
   end

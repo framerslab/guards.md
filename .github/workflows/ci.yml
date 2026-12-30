@@ -1189,7 +1189,8 @@ jobs:
           tools: composer:v2
       - name: Verify C# / .NET 8 NonBacktracking runtime and NuGet pack
         run: |
-          DOTNET_OUT="$(dotnet run --project packages/guards-dotnet/Guards.Md.Tests/Guards.Md.Tests.csproj -c Release)"
+          dotnet build packages/guards-dotnet/Guards.Md.Tests/Guards.Md.Tests.csproj -c Release
+          DOTNET_OUT="$(dotnet run --no-build --project packages/guards-dotnet/Guards.Md.Tests/Guards.Md.Tests.csproj -c Release)"
           echo "$DOTNET_OUT"
           echo "$DOTNET_OUT" | grep -q "DOTNET GUARDS.MD PASS"
           dotnet pack packages/guards-dotnet/Guards.Md/Guards.Md.csproj -c Release -o /tmp/nuget-ci

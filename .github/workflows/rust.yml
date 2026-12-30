@@ -2,12 +2,12 @@ name: Rust Crates CI & Publish
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish guards, guards-md, and mcp-guards to crates.io (main branch only)'
+        description: 'Publish guards, guards-md, and mcp-guards to crates.io (master branch only)'
         required: false
         default: false
         type: boolean
@@ -196,7 +196,7 @@ jobs:
   publish:
     name: Publish crates to crates.io
     needs: [rust-ci]
-    if: github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     # Note: Initial crates.io creation uses CARGO_REGISTRY_TOKEN. After the first release
     # creates guards, guards-md, and mcp-guards on crates.io, switch this job to crates.io

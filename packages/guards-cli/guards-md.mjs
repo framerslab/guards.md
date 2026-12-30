@@ -730,17 +730,23 @@ function runHookRuntime(deps) {
   function checkResolvedPath(repoRootRaw, repoRootReal, baseCwd, rawPath, toolName, isMutating, templates = false) {
     const abs = hPath.isAbsolute(rawPath) ? hPath.resolve(rawPath) : hPath.resolve(baseCwd, rawPath);
     const real = resolveRealPathBestEffort(abs);
-    for (const rel of new Set([toCheckablePath(repoRootRaw, abs), toCheckablePath(repoRootReal, real)])) {
-      const { eff, tests } = policyInFolder(repoRootReal, rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
-      if (isMutating && isOwnPath(rel)) {
+    const home = process.env.HOME || process.env.USERPROFILE || '';
+    for (const [root, file] of [[repoRootRaw, abs], [repoRootReal, real]]) {
+      const rel = toCheckablePath(root, file);
+      const inside = !hPath.relative(root, file).startsWith('..');
+      const { eff, tests } = policyInFolder(repoRootReal, inside && rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
+      // Outside the project only the agents' own settings in the home folder are kept: another project's GUARDS.md is not this one's.
+      const own = inside ? isOwnPath(rel) : Boolean(home) && !hPath.relative(home, file).startsWith('..') && CORE_OWN_RE.test(hPath.relative(home, file).replace(/\\/g, '/'));
+      if (isMutating && own) {
         if (eff.mode !== 'dry-run') emitProtocolDeny(`GUARDS.md self-protection blocked ${toolName} on "${rel}" (policy, hook and workflow files require human maintainer edits)`);
         process.stderr.write(`[dry-run] GUARDS.md self-protection flagged ${toolName} on "${rel}"\n`);
       }
       if (eff.boundaries.toolCall === 'off') continue;
       for (const { pat, re } of tests) {
         if (!re.test(rel) || (templates && !isMutating && isTemplate(rel, pat))) continue;
-        if (eff.mode !== 'dry-run' && eff.boundaries.toolCall !== 'flag') emitProtocolDeny(`GUARDS.md deny_paths blocked ${toolName} on "${rel}" (matched "${pat}")`);
-        process.stderr.write(`[dry-run] GUARDS.md deny_paths flagged ${toolName} on "${rel}" (matched "${pat}")\n`);
+        const soft = eff.mode === 'dry-run' ? 'dry-run' : eff.boundaries.toolCall === 'flag' ? 'flag' : '';
+        if (!soft) emitProtocolDeny(`GUARDS.md deny_paths blocked ${toolName} on "${rel}" (matched "${pat}")`);
+        process.stderr.write(`[${soft}] GUARDS.md deny_paths flagged ${toolName} on "${rel}" (matched "${pat}")\n`);
       }
     }
   }
@@ -777,7 +783,7 @@ function runHookRuntime(deps) {
   const CORE_OWN_RE = /(?:^|\/)(?:guards\.(?:md|lock)$|\.guards(?:\/|$)|\.claude\/(?:settings|hooks)|\.codex\/|\.cursor\/hooks|\.windsurf\/hooks|\.clinerules\/hooks|\.gemini\/settings|\.opencode\/|\.github\/hooks)/i;
   const ONLY_LOOKS_RE = /^(?:--check|--dry-run|--list-different|--diff|check|lint|validate|doctor|sync|verify-conformance|view|show|status)$/;
   const FOLDER_FILES_MAX = 200000;
-  const FOLDER_TIME_MAX_MS = 5000;
+  const FOLDER_TIME_MAX_MS = 2500;
   const STRING_MAX = 4096;
   const UNKNOWN = '__UNKNOWN__'; // what a variable nobody set stands for
 
@@ -1566,7 +1572,7 @@ function runHookRuntime(deps) {
   const GENERIC_KEY_RE = /^--(?:private-key|key-file|identity-file|ssh-key(?:-file)?|client-key|client-cert(?:ificate)?|cert-file|ca-file|ca-cert(?:ificate)?|tls-?(?:cert|key)(?:-file)?|ssl-?(?:cert|key))$/;
   const NO_OUTPUT_O_RE = /^(?:ssh|scp|sftp|autossh|sshfs|yq|jq|gojq|kubectl|oc|gh|aws|ps|rsync|mount|ansible|ansible-playbook|lsblk)$/; // -o is no output file for these
   const PRINTS_NAMES_RE = /^(?:echo|printf|ls|file|realpath|readlink|stat|basename|dirname|du|wc)$/;
-  const keyFlags = (head) => (/^(?:ssh|scp|sftp|autossh)$/.test(head) ? /^-[io]$/ : head === 'rsync' ? /^(?:-e|--rsh)$/ : head === 'curl' ? /^(?:-E|--(?:proxy-)?(?:cert|key)|--cacert)$/ : head === 'wget' ? /^--(?:certificate|private-key|ca-certificate)$/ : null);
+  const keyFlags = (head) => (/^(?:ssh|scp|sftp|autossh)$/.test(head) ? /^-[io]$/ : head === 'rsync' ? /^(?:-e|--rsh)$/ : head === 'openssl' ? /^-(?:CAfile|CApath|cert|key|certfile|CAkey|CA|signkey|inkey)$/ : head === 'curl' ? /^(?:-E|--(?:proxy-)?(?:cert|key)|--cacert)$/ : head === 'wget' ? /^--(?:certificate|private-key|ca-certificate)$/ : null);
   const SECRET_NAME_RE = /(?:\.env|\.pem|\.key|\.p12|\.pfx|id_(?:rsa|ed25519|ecdsa|dsa))/i;
   const HUMAN = '(policy, hook and workflow files require human maintainer edits)';
   const VALUES_MAX = 1000;
@@ -1643,15 +1649,16 @@ function runHookRuntime(deps) {
     const run = { ids: 0 }; // so that no two commands or substitutions share a number
     const prints = new Map(); // what a $( ) gives, when all of it stands here
     const told = new Set();
-    const tell = (msg, softly) => {
-      if (!softly) emitProtocolDeny(msg);
-      if (!told.has(msg)) process.stderr.write(`[dry-run] ${msg}\n`);
+    // `soft` is why a call is let through all the same: 'dry-run' or 'flag'. Empty, the call is refused.
+    const tell = (msg, soft) => {
+      if (!soft) emitProtocolDeny(msg);
+      if (!told.has(msg)) process.stderr.write(`[${soft}] ${msg.replace(' blocked ', ' flagged ')}\n`);
       told.add(msg);
     };
     // Self-protection holds whatever boundaries.tool_call says; deny_paths follow it.
-    const refuseChange = (what) => tell(`GUARDS.md self-protection blocked ${what}`, dryRun);
+    const refuseChange = (what) => tell(`GUARDS.md self-protection blocked ${what}`, dryRun ? 'dry-run' : '');
     const refuseRead = (what, eff = rootPolicy) => {
-      if (eff.boundaries.toolCall !== 'off') tell(`GUARDS.md deny_paths blocked ${what}`, eff.mode === 'dry-run' || eff.boundaries.toolCall === 'flag');
+      if (eff.boundaries.toolCall !== 'off') tell(`GUARDS.md deny_paths blocked ${what}`, eff.mode === 'dry-run' ? 'dry-run' : eff.boundaries.toolCall === 'flag' ? 'flag' : '');
     };
 
     const exists = (cwd, file) => {
@@ -1824,11 +1831,12 @@ function runHookRuntime(deps) {
       const parts = /\s/.test(text) ? [] : text.split(/[=:;,<@]/);
       for (const part of parts.length > 1 ? parts : []) at(part, there || (!changes && isOnlyWord(part)));
       if (word.raw && word.raw.includes('\\')) at(word.raw.replace(/\\/g, '/'), must);
+      if (word.given && word.given.includes('\\') && /\$\{?pwd\}?/i.test(word.given)) at(word.given.replace(/\$\{?pwd\}?/gi, cwd).replace(/\\/g, '/'), true); // $PWD\.env
     };
     // The words of a command that can be files: no flags, not what is left out, and which of them it writes.
     const fileWords = (words, head, cwd) => {
       const files = [];
-      const writes = (flag) => (OUTPUT_RE.test(flag) && !(flag === '-o' && NO_OUTPUT_O_RE.test(head))) || (head === 'ssh' && flag === '-E') || (head === 'sort' && /^-(?!-)[A-Za-z]*o$/.test(flag)) || (head === 'curl' && /^-(?!-)[A-Za-z#]*o$/.test(flag)) || (head === 'wget' && /^-(?!-)[A-Za-z]*[oO]$/.test(flag));
+      const writes = (flag) => (OUTPUT_RE.test(flag) && !(flag === '-o' && NO_OUTPUT_O_RE.test(head))) || (head === 'ssh' && flag === '-E') || (head === 'openssl' && flag === '-keyout') || (head === 'sort' && /^-(?!-)[A-Za-z]*o$/.test(flag)) || (head === 'curl' && /^-(?!-)[A-Za-z#]*o$/.test(flag)) || (head === 'wget' && /^-(?!-)[A-Za-z]*[oO]$/.test(flag));
       const joined = head === 'curl' ? /^-(?!-)[A-Za-z#]*?o(.+)$/ : head === 'wget' ? /^-(?!-)[A-Za-z]*?[oO](.+)$/ : /^-[oO](.+)$/;
       const keys = keyFlags(head);
       const cut = (word, n, written) => files.push({ ...word, text: word.text.slice(n), glob: '', raw: '', written });
@@ -2025,11 +2033,13 @@ function runHookRuntime(deps) {
       const program = (given, cwd) => {
         const text = given.replace(/(?:\bqq?|%[qQ])([([{<|!/])([^)\]}>|!/\n]*)[)\]}>|!/]/g, '"$2"'); // Perl's q(.env), Ruby's %q(.env)
         const longer = Array.from(text.matchAll(/(["'`])((?:(?!\1)[^\\\n]|\\.){1,4096})\1/g));
-        const isQuoted = (from, to) => longer.some((m) => m.index < from - 1 && m.index + m[0].length > to + 1 && !/\b(?:open|read\w*|load\w*|exec\w*|system|popen|spawn\w*|import|require|cat)\b/.test(m[2]) && !isKnown(programName(m[2].trim().split(/\s/, 1)[0])));
+        const isQuoted = (from, to) => longer.some((m) => m.index < from - 1 && m.index + m[0].length > to + 1 && m[1] !== '`' && !/(?:\b(?:eval|exec\w*|system|popen|Popen|spawn\w*|run|call|check_\w+|getoutput|sh|shell)\s*\(\s*\[?\s*|\b(?:system|exec|sh)\s+)$/.test(text.slice(Math.max(0, m.index - 40), m.index))); // text that only quotes the name, unless the program runs that text
         const writes = WRITER_RE.test(text);
         const opens = OPENER_RE.test(text);
         for (const m of text.matchAll(/(?<=["'`])[^\s"'`]+(?=["'`])/g)) {
-          const file = m[0].replace(/\\+$/, '').replace(/^[<>+|]+/, ''); // Perl's open(F, ">GUARDS.md")
+          const given1 = m[0].replace(/\\+$/, '').replace(/^[<>+|]+/, ''); // Perl's open(F, ">GUARDS.md")
+          const plain = given1.replace(/^(?:\$\{?pwd\}?|\$\(\s*(?:Get-Location|pwd)\s*\))[\\/]/i, '').replace(/\\(?=[\w.])/g, '/'); // PowerShell's "$PWD\.env"
+          const file = plain !== given1 && exists(cwd, plain) && !exists(cwd, given1) ? plain : given1;
           if (!file || file.length > STRING_MAX || /^(?:[a-z][a-z0-9+.-]*:\/\/|[./]+$)/i.test(file)) continue;
           const before = text.slice(Math.max(0, m.index - 80), m.index - 1).replace(/\\$/, '');
           const after = text.slice(m.index + m[0].length + 1, m.index + m[0].length + 200);
@@ -2048,8 +2058,11 @@ function runHookRuntime(deps) {
         }
         for (const m of longer) {
           const said = m[2].trim();
+          const before = text.slice(Math.max(0, m.index - 60), m.index);
+          // A string handed to a call may be run by it; one that is stored, printed or written to a file is text.
+          const called = m[1] === '`' || (/(?:[\w$\])]\s*\(\s*\[?\s*|\b(?:system|exec|sh|do\s+shell\s+script)\s+)$/.test(before) && !/(?:write\w*|print\w*|log|info|warn|error|puts|echo|dump\w*|append\w*|push|add|set\w*|replace\w*|sub|format|join|split|search|match|compile|loads?|parse|stringify|get|has|includes|indexOf|endswith|startswith)\s*\(\s*\[?\s*$/i.test(before));
           if (/^[<>+|]+\s/.test(said)) look(cwd, said.replace(/^[<>+|]+\s*/, ''), !said.startsWith('<'));
-          else runText(said.replace(/\\(["'`])/g, '$1'), cwd);
+          else if (called) runText(said.replace(/\\(["'`])/g, '$1'), cwd);
         }
         for (const m of text.matchAll(/(?:\bqx|%x)\s*[([{<|!/]([^)\]}>|!/]+)/g)) runText(m[1], cwd);
       };
@@ -2289,7 +2302,7 @@ function runHookRuntime(deps) {
 
         // A text decoded and run at once cannot be read here.
         if (unsafeDecode(u) && (units.some((v) => v.c.pipe === c.pipe && v.c.n > c.n && (SHELL_RE.test(v.head) || INTERPRETER_RE.test(v.head)) && runsInput(v)) || around.some((v) => runsTexts(v) || (INTERPRETER_RE.test(v.head) && isInline(v))))) {
-          tell(`GUARDS.md hook blocked ${toolName}: it would run a text that is only decoded on the way, which cannot be checked. Write the command out`, dryRun);
+          tell(`GUARDS.md hook blocked ${toolName}: it would run a text that is only decoded on the way, which cannot be checked. Write the command out`, dryRun ? 'dry-run' : '');
         }
         // sh -c "$(cat <<EOF …)", eval "$(echo …)", source <(echo …): what is printed is run.
         if (/^(?:cat|echo|printf|tee)$/.test(head) && around.length > 0) {
@@ -2698,7 +2711,7 @@ function runHookRuntime(deps) {
           return;
         }
 
-        if ((/^(?:diff|colordiff)$/.test(head) && has(/^(?:-q|--brief)$/)) || (head === 'cmp' && has(/^(?:-s|--silent|--quiet)$/)) || /^(?:ssh-add|ssh-copy-id)$/.test(head)) return; // yes or no, or a key that is used: never what is in the file
+        if ((/^(?:diff|colordiff)$/.test(head) && has(/^(?:-q|--brief)$/)) || (head === 'cmp' && has(/^(?:-s|--silent|--quiet)$/)) || /^(?:ssh-add|ssh-copy-id)$/.test(head) || (head === 'openssl' && args[0] && args[0].text === 'verify')) return; // yes or no, or a key that is used: never what is in the file
         if (/^(?:gh|glab)$/.test(head) && !/^(?:gist|release|secret|variable|codespace|attestation|repo)$/.test(args[0] ? args[0].text : '')) {
           // gh pr, gh issue, gh search, gh api: their words are titles and queries. A file stands behind a flag.
           args.forEach((w, i) => {
@@ -2899,14 +2912,16 @@ function runHookRuntime(deps) {
           check(u, dir);
         }
       }
-      if (depth === 0 && /^(?:powershell|pwsh)$/i.test(toolName)) program(cmdStr, startDirs[0]);
+      if (depth === 0 && (/^(?:powershell|pwsh)$/i.test(toolName) || /\]::\w+\(/.test(cmdStr))) program(cmdStr, startDirs[0]); // [IO.File]::ReadAllText(".env")
+      // cmd.exe: for /f %i in (.env) do @echo %i reads the files in its brackets.
+      if (depth === 0) for (const m of cmdStr.matchAll(/\bfor\s+\/f\b[^()\n]{0,200}\(([^)\n]{1,400})\)/gi)) for (const file of m[1].split(/[\s,;]+/)) if (file && !/^['"`]/.test(file)) look(startDirs[0], file, false);
     };
 
     try {
       visit(readAll(cmdStr), [baseCwd], 0);
     } catch (err) {
       if (!err || !err.tooMuch) throw err;
-      tell(`GUARDS.md hook: ${err.tooMuch} (failing closed)`, dryRun);
+      tell(`GUARDS.md hook: ${err.tooMuch} (failing closed)`, dryRun ? 'dry-run' : '');
     }
   }
 
@@ -3257,15 +3272,26 @@ function runHookRuntime(deps) {
     const secretOnlyStrings = [];
     collectScannableStrings(toolInput, allowedKeys, '', allStrings, secretOnlyStrings);
     const hits = [];
+    // A local development default is no secret: postgres://postgres:postgres@localhost, POSTGRES_PASSWORD=postgres.
+    const DEFAULT_PASSWORD_RE = /^(?:postgres(?:ql)?|mysecretpassword|password\d{0,3}|passw0rd|example|changeme|change-me|root|rootroot|admin|adminadmin|administrator|secret|testtest|test1234|12345678|localdev|development|devpassword|docker|guest)$/i;
+    const LOCAL_HOST_RE = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[?::1\]?|host\.docker\.internal|[a-z][a-z0-9_-]*)$/i;
+    const real = (text) => (hit) => {
+      const value = text.slice(hit.start, hit.end).replace(/^["']|["']$/g, '');
+      if (hit.category === 'PASSWORD') return !DEFAULT_PASSWORD_RE.test(value);
+      const uri = hit.category === 'DATABASE_URI' ? /^[a-z+]+:\/\/([^:@/]+):([^@]+)@\[?([^/:?\s\]]+)/i.exec(value) : null;
+      return !uri || !(uri[1] === uri[2] || DEFAULT_PASSWORD_RE.test(uri[2]) || LOCAL_HOST_RE.test(uri[3]));
+    };
     if (allStrings.length > 0) {
       const scanOpts = policyToScanOptions(rootPolicy, {
         onlySecrets: tcAction === 'block_secrets',
       });
-      hits.push(...scanDeterministic(stripAnsiSgr(allStrings.join('\n')), scanOpts));
+      const text = stripAnsiSgr(allStrings.join('\n'));
+      hits.push(...scanDeterministic(text, scanOpts).filter(real(text)));
     }
     if (secretOnlyStrings.length > 0) {
       const secretOpts = policyToScanOptions(rootPolicy, { onlySecrets: true });
-      hits.push(...scanDeterministic(stripAnsiSgr(secretOnlyStrings.join('\n')), secretOpts));
+      const text = stripAnsiSgr(secretOnlyStrings.join('\n'));
+      hits.push(...scanDeterministic(text, secretOpts).filter(real(text)));
     }
     if (hits.length > 0) {
       const cats = Array.from(new Set(hits.map((h) => h.category))).join(', ');

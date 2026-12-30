@@ -141,7 +141,13 @@ export function isSelfProtectedPath(filePath, repoRoot = '') {
   } else {
     target = normalizePosixPath(target);
   }
-  target = target.replace(/(?:^|.*\/)\.claude\/worktrees\/[^/]+\//i, '');
+  // Inside a worktree of Claude Code the path counts from the worktree's own folder.
+  const lowered = target.toLowerCase();
+  const worktree = lowered.lastIndexOf('.claude/worktrees/');
+  if (worktree !== -1 && (worktree === 0 || lowered[worktree - 1] === '/')) {
+    const rest = target.slice(worktree + '.claude/worktrees/'.length);
+    if (rest.indexOf('/') > 0) target = rest.slice(rest.indexOf('/') + 1);
+  }
   if (/^(?:.*\/)?\.claude\/worktrees(?:\/[^/]+)?$/i.test(target)) {
     return false;
   }

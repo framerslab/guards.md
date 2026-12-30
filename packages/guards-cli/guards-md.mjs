@@ -4556,7 +4556,7 @@ export default function guardsMdDenyPathsPlugin() {
     if (installGit) {
       const gitHooksDir = resolveGitHooksDir(dir);
       if (gitHooksDir) {
-        const escapedHookPath = hookScriptPath.replace(/"/g, '\\"');
+        const escapedHookPath = hookScriptPath.replace(/[\\"]/g, '\\$&');
         const preCommitPath = path.join(gitHooksDir, 'pre-commit');
         const preCommitLine = `node "${escapedHookPath}" --agent git-pre-commit # guards-md:git-pre-commit`;
         const prevPre = fs.existsSync(preCommitPath) ? fs.readFileSync(preCommitPath, 'utf8') : '';

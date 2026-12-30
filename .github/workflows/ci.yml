@@ -2,7 +2,7 @@ name: Conformance & Policy CI
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
 
 permissions:
@@ -119,6 +119,36 @@ jobs:
               const workerRaw = fs.readFileSync("site/_worker.js", "utf8");
               if (!workerRaw.includes("<meta name=\"go-import\" content=\"guards.md git https://github.com/framerslab/guards.md\" />")) {
                 throw new Error("Missing exact go-import meta tag in site/_worker.js");
+              }
+              if (!workerRaw.includes("Cache-Control") || !workerRaw.includes("public, no-cache")) {
+                throw new Error("Missing HTML public, no-cache revalidation in site/_worker.js");
+              }
+              const favRaw = fs.readFileSync("site/favicon.svg", "utf8");
+              if (!favRaw.includes("fill=\"#15854E\"") || !favRaw.includes("prefers-color-scheme: dark")) {
+                throw new Error("Missing direct fill or dark media rule in site/favicon.svg");
+              }
+              for (const p of [
+                "site/index.html",
+                "site/404.html",
+                "site/spec/index.html",
+                "site/editor/index.html",
+                "site/self-host/index.html",
+                "site/faq/index.html",
+                "site/about/index.html",
+                "site/contact/index.html",
+                "site/privacy/index.html",
+                "site/terms/index.html",
+                "site/blog/index.html",
+                "site/blog/guards-md-vs-agents-md-vs-llms-txt/index.html",
+                "site/blog/why-passwords-redact-one-way-session-vaults/index.html",
+              ]) {
+                const html = fs.readFileSync(p, "utf8");
+                if (!html.includes("class=\"theme-glyph\"") || !html.includes("href=\"/blog/\">Engineering notes</a>")) {
+                  throw new Error("Missing unified theme-glyph or Engineering notes footer link in " + p);
+                }
+                if (/\sstyle="/.test(html)) {
+                  throw new Error("Forbidden inline style attribute under CSP style-src self in " + p);
+                }
               }
               for (const [a, b] of [
                 ["catalog.json", "site/catalog.json"],

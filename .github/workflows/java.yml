@@ -2,12 +2,12 @@ name: Java 17, Scala & Kotlin Conformance CI
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish md.guards:guards-md to Maven Central (main branch only)'
+        description: 'Publish md.guards:guards-md to Maven Central (master branch only)'
         required: false
         default: false
         type: boolean
@@ -115,7 +115,7 @@ jobs:
 
   publish-central:
     name: Publish md.guards:guards-md to Maven Central
-    if: github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == 'refs/heads/master'
     needs: [java-verify, scala-smoke, kotlin-smoke]
     runs-on: ubuntu-latest
     steps:

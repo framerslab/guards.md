@@ -1,6 +1,6 @@
 # guards
 
-Deterministic Rust runtime for the `GUARDS.md` 1.0 open policy format, monotonic directory inheritance, `deny_paths` glob matching, `GUARDRAILS.md` conversion, and bounded-lookahead streaming secret and PII redaction across 36 built-in detectors. All regular expressions execute in guaranteed linear time on `regex-lite` with zero transitive runtime dependencies and explicit code-point window tracking.
+Deterministic Rust runtime for the `GUARDS.md` 1.0 open policy format, monotonic directory inheritance, `deny_paths` glob matching, legacy guardrail rule conversion, and bounded-lookahead streaming secret and PII redaction across 36 built-in detectors. All regular expressions execute in guaranteed linear time on `regex-lite` with zero transitive runtime dependencies and explicit code-point window tracking.
 
 ## Install
 

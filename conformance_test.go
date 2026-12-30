@@ -163,8 +163,8 @@ func runStreamChunks(chunks []string, opts guards.StreamOptions) string {
 }
 
 func TestRootGuardsMDParses(t *testing.T) {
-	if guards.Version != "1.3.0" {
-		t.Fatalf("expected guards.Version 1.3.0, got %q", guards.Version)
+	if guards.Version != "1.3.1" {
+		t.Fatalf("expected guards.Version 1.3.1, got %q", guards.Version)
 	}
 	raw, err := os.ReadFile("GUARDS.md")
 	if err != nil {

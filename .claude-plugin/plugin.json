@@ -1,6 +1,6 @@
 {
   "name": "guards-md",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Set up, validate, sync, and enforce GUARDS.md 1.0 repository guardrails, path rules for 12 coding agents, and stdio MCP server firewalls.",
   "author": {
     "name": "Framers Lab, Inc.",
@@ -17,7 +17,7 @@
   "mcpServers": {
     "guards-md": {
       "command": "npx",
-      "args": ["-y", "guards-md@1.3.0", "mcp-server"]
+      "args": ["-y", "guards-md@1.3.1", "mcp-server"]
     }
   }
 }

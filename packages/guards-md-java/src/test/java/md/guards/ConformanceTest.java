@@ -482,7 +482,7 @@ class ConformanceTest {
         CliRunResult confRes = runCli("verify-conformance");
         assertEquals(0, confRes.exitCode(), confRes.err());
         assertTrue(confRes.out().contains("CONFORMANCE PASS: 46 checks"));
-        assertEquals("1.3.0", Cli.VERSION);
+        assertEquals("1.3.1", Cli.VERSION);
 
         // Unknown flags fail closed
         assertEquals(1, runCli("verify-conformance", "--unknown").exitCode());

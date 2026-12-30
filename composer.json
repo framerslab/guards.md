@@ -1,0 +1,38 @@
+{
+  "name": "framerslab/guards-md",
+  "description": "Zero-dependency PHP 8.1+ policy parser, monotonic subdirectory policy inheritance, deny_paths glob matcher, and streaming secret and PII redactor for GUARDS.md 1.0.",
+  "type": "library",
+  "license": "Apache-2.0",
+  "homepage": "https://www.guards.md/",
+  "keywords": [
+    "guards.md",
+    "guards-md",
+    "guardrails",
+    "ai-agents",
+    "mcp",
+    "pii-redaction",
+    "secret-scanning"
+  ],
+  "authors": [
+    {
+      "name": "Framers Lab, Inc.",
+      "email": "team@manic.agency"
+    }
+  ],
+  "support": {
+    "issues": "https://github.com/framerslab/guards.md/issues",
+    "source": "https://github.com/framerslab/guards.md"
+  },
+  "require": {
+    "php": ">=8.1"
+  },
+  "autoload": {
+    "psr-4": {
+      "GuardsMd\\": "packages/guards-php/src/"
+    }
+  },
+  "provide": {
+    "guards/guards-md": "*",
+    "framerslab/guardrails-md": "*"
+  }
+}

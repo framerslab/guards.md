@@ -114,6 +114,9 @@ openai_key = "sk-proj-" + "9kLmN0pQrStUvWxYzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789
 anthropic_key = "sk-ant-api03-" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
 gh_key = "ghp_" + "1234567890abcdefghijklmnopqrstuvwxyz"
 aws_key = "AKIA" + "WXYZ1234567890AB"
+gcp_key = "AIza" + "SyDaGmWKa4JsXZ-0123456789abcdefGHIJ"
+jwt_tok = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+npm_tok = "npm_" + "1234567890abcdefghijklmnopqrstuvwxyz"
 slack_tok = "xoxb-" + "123456789012-123456789012-AbCdEfGhIjKlMnOpQrStUvWx"
 stripe_key = ["sk", "live", "51AbCdEfGhIjKlMnOpQrStUvWxYz"].join("_")
 pem_block = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQD1234567890\n-----END PRIVATE KEY-----"
@@ -125,6 +128,9 @@ sample = [
   "anthropic=#{anthropic_key}",
   "gh=#{gh_key}",
   "aws=#{aws_key}",
+  "gcp=#{gcp_key}",
+  "jwt=#{jwt_tok}",
+  "npm=#{npm_tok}",
   "slack=#{slack_tok}",
   "stripe=#{stripe_key}",
   "pem=#{pem_block}",
@@ -142,6 +148,9 @@ assert_true(one_pass.include?("[OPENAI_KEY_REDACTED]"), "OpenAI redacted")
 assert_true(one_pass.include?("[ANTHROPIC_KEY_REDACTED]"), "Anthropic redacted")
 assert_true(one_pass.include?("[GITHUB_PAT_REDACTED]"), "GitHub redacted")
 assert_true(one_pass.include?("[AWS_KEY_REDACTED]"), "AWS redacted")
+assert_true(one_pass.include?("[GCP_API_KEY_REDACTED]"), "GCP redacted")
+assert_true(one_pass.include?("[JWT_BEARER_REDACTED]"), "JWT redacted")
+assert_true(one_pass.include?("[NPM_TOKEN_REDACTED]"), "NPM redacted")
 assert_true(one_pass.include?("[SLACK_TOKEN_REDACTED]"), "Slack redacted")
 assert_true(one_pass.include?("[STRIPE_KEY_REDACTED]"), "Stripe redacted")
 assert_true(one_pass.include?("[PEM_PRIVATE_KEY_REDACTED]"), "PEM redacted")
@@ -162,8 +171,51 @@ assert_equal(one_pass, streamed_yield, "3-char guard_stream yield equivalence")
 streamed_enum = GuardsMd.guard_stream(split_chunks(sample, 3), policy: parsed).to_a.join
 assert_equal(one_pass, streamed_enum, "3-char guard_stream enumerator equivalence")
 
-# CLI init + check in Dir.mktmpdir
+# Fail-closed oversized (>5000 char) unterminated PEM stream
+oversized_pem = "lead-in -----BEGIN PRIVATE KEY-----\n" + ("M" * 5500)
+drained_pem = GuardsMd.guard_stream(split_chunks(oversized_pem, 64), policy: parsed).to_a.join
+assert_equal("lead-in [PEM_PRIVATE_KEY_REDACTED]", drained_pem, "Oversized unterminated PEM fails closed")
+assert_true(!drained_pem.include?("MMMM"), "Zero PEM key body leaked")
+
+# Unicode case-folding offset safety (U+0130 'İ') + large denylist holdback + oversized prefix drain
+unicode_policy = GuardsMd.parse_policy(<<~MD)
+  ---
+  guards_spec: "1.0"
+  pii_redaction:
+    max_token_chars: 4096
+    denylist: ["SENSITIVE", "#{'LONG_LIT_' + ('Z' * 3000) + '_END'}", "ACME-"]
+  ---
+MD
+
+dotted_i_text = ("İ" * 9) + " SENSITIVE tailtailtail"
+expected_dotted = ("İ" * 9) + " [CUSTOM_DENYLIST_REDACTED] tailtailtail"
+assert_equal(expected_dotted, GuardsMd.redact_one_pass(dotted_i_text, policy: unicode_policy), "U+0130 one-pass offsets")
+assert_equal(expected_dotted, GuardsMd.guard_stream(split_chunks(dotted_i_text, 4), policy: unicode_policy).to_a.join, "U+0130 stream offsets")
+
+long_lit = "LONG_LIT_" + ("Z" * 3000) + "_END"
+assert_equal(
+  "before [CUSTOM_DENYLIST_REDACTED] after",
+  GuardsMd.guard_stream(split_chunks("before #{long_lit} after", 97), policy: unicode_policy).to_a.join,
+  "3000-char denylist literal held back"
+)
+
+huge_prefix = "head ACME-" + ("A" * 20_000) + " tail"
+assert_equal(
+  "head [CUSTOM_DENYLIST_REDACTED] tail",
+  GuardsMd.guard_stream(split_chunks(huge_prefix, 128), policy: unicode_policy).to_a.join,
+  "20000-char denylist prefix drains cleanly"
+)
+
+%w[
+  .opencode/config.json .windsurf/hooks.json .clinerules .gemini/settings.json
+  .github/hooks/pre.sh .git/hooks/pre-commit guards.lock
+].each do |prot|
+  assert_true(GuardsMd.match_deny_path?(prot, GuardsMd::SELF_PROTECTED_PATTERNS), "#{prot} self-protected")
+end
+
+# CLI init + check + symlink loop protection + ancestor policy merge in Dir.mktmpdir
 Dir.mktmpdir("guards-rb-test") do |tmp|
+  Dir.mkdir(File.join(tmp, ".git"))
   out_init = StringIO.new
   err_init = StringIO.new
   rc_init = GuardsMd::CLI.run(["init", "--dir", tmp, "--link-agents-md"], stdout: out_init, stderr: err_init)
@@ -171,10 +223,15 @@ Dir.mktmpdir("guards-rb-test") do |tmp|
   assert_true(File.exist?(File.join(tmp, "GUARDS.md")), "GUARDS.md created")
   assert_true(File.exist?(File.join(tmp, "AGENTS.md")), "AGENTS.md created")
 
+  sub_dir = File.join(tmp, "packages", "sub")
+  Dir.mkdir(File.join(tmp, "packages"))
+  Dir.mkdir(sub_dir)
+  File.symlink(tmp, File.join(sub_dir, "cycle_link"))
+
   out_check = StringIO.new
   err_check = StringIO.new
   rc_check = GuardsMd::CLI.run(["check", tmp], stdout: out_check, stderr: err_check)
-  assert_equal(0, rc_check, "CLI check exit code")
+  assert_equal(0, rc_check, "CLI check exit code with symlink cycle")
   assert_true(out_check.string.include?("PASS:"), "CLI check PASS output")
 end
 

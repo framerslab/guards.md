@@ -129,11 +129,18 @@ module GuardsMd
   MEMORY_WRITE_RANK = { "off" => 0, "flag" => 1, "redact" => 2, "verify_and_redact" => 3, "block" => 4 }.freeze
 
   SELF_PROTECTED_PATTERNS = %w[
-    GUARDS.md **/GUARDS.md guards.lock **/guards.lock
-    .guards .guards/** **/.guards **/.guards/**
-    .claude .claude/** **/.claude **/.claude/**
-    .codex .codex/** **/.codex **/.codex/**
-    .cursor .cursor/** **/.cursor **/.cursor/**
+    GUARDS.md **/GUARDS.md
+    guards.lock **/guards.lock
+    .guards .guards/* .guards/** **/.guards **/.guards/**
+    .claude .claude/* .claude/** **/.claude **/.claude/**
+    .codex .codex/* .codex/** **/.codex **/.codex/**
+    .cursor .cursor/* .cursor/** **/.cursor **/.cursor/**
+    .opencode .opencode/* .opencode/** **/.opencode **/.opencode/**
+    .windsurf .windsurf/* .windsurf/** **/.windsurf **/.windsurf/**
+    .clinerules .clinerules/* .clinerules/** **/.clinerules **/.clinerules/**
+    .gemini .gemini/* .gemini/** **/.gemini **/.gemini/**
+    .github/hooks .github/hooks/* .github/hooks/** **/.github/hooks/**
+    .git/hooks .git/hooks/* .git/hooks/** **/.git/hooks/**
   ].freeze
 
   DOC_STRIPE_SAMPLE = ["sk", "test", "4eC39HqLyjWDarjtT1zdp7dc"].join("_").freeze
@@ -156,7 +163,7 @@ module GuardsMd
   PEM_END_RE = /-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----/
 
   UUID_RE = /(?<![A-Za-z0-9_])[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[1-8][0-9A-Fa-f]{3}-[89ABab][0-9A-Fa-f]{3}-[0-9A-Fa-f]{12}(?![A-Za-z0-9_])/
-  GIT_SHA_RE = /(?<![A-Za-z0-9_=-])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![A-Za-z0-9_])/
+  GIT_SHA_RE = /(?<![A-Za-z0-9_-])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![A-Za-z0-9_])/
   COMMIT_LINE_RE = /(?<![A-Za-z0-9_])(?:commit [0-9A-Fa-f]{40}|index [0-9A-Fa-f]{7,64}\.\.[0-9A-Fa-f]{7,64})(?![A-Za-z0-9_])/i
   SEMVER_RE = /(?<![.0-9])(?:v|\^|~|@)?[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:-[A-Za-z0-9.-]{1,32})?(?![.0-9])/
   LOOPBACK_IP_RE = /(?<![.0-9A-Za-z])(?:127\.#{IPV4_OCTET}\.#{IPV4_OCTET}\.#{IPV4_OCTET}|0\.0\.0\.0|192\.0\.2\.#{IPV4_OCTET}|198\.51\.100\.#{IPV4_OCTET}|203\.0\.113\.#{IPV4_OCTET})(?![.0-9A-Za-z])/
@@ -164,6 +171,15 @@ module GuardsMd
   PENDING_QUOTED_PWD_RE = /["']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}(?:"[^"\r\n]{0,256}|'[^'\r\n]{0,256})\z/i
   PENDING_CLI_PWD_RE = /--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})(?:"[^"\r\n]{0,256}|'[^'\r\n]{0,256})\z/i
   PENDING_URI_RE = /(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^ \t\r\n'"]{0,256}\z/i
+  PENDING_JWT_RE = /(?:^|[ \t\r\n'"(=,:])(eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2})\z/
+  ROUTING_CUE_RE = /(?:routing|aba|rtn|ach|wire|bank)/i
+
+  ENV_SECRET_REJECT_LOWER = %w[
+    your_api_key your-api-key your_secret_key your-secret-key
+    your_token your-token redacted replace_me replace-me
+    changeme change_me example dummy none null undefined
+    sk-test-example-0000
+  ].each_with_object({}) { |w, h| h[w] = true }.freeze
 
   DETECTOR_RULES = [
     {
@@ -197,6 +213,13 @@ module GuardsMd
       validate: ->(val, _m, _txt) { val != DOC_AWS_SAMPLE }
     },
     {
+      category: "GCP_API_KEY",
+      secret: true,
+      post: false,
+      re: /(?<![A-Za-z0-9_])(AIza[0-9A-Za-z_-]{35})(?![A-Za-z0-9_])/,
+      group: 1
+    },
+    {
       category: "SLACK_TOKEN",
       secret: true,
       post: false,
@@ -212,11 +235,75 @@ module GuardsMd
       validate: ->(val, _m, _txt) { val != DOC_STRIPE_SAMPLE }
     },
     {
+      category: "JWT_BEARER",
+      secret: true,
+      post: false,
+      re: /(?<![A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]{10,512}\.eyJ[A-Za-z0-9_-]{10,1024}\.[A-Za-z0-9_-]{10,512})(?![A-Za-z0-9_-])/,
+      group: 1
+    },
+    {
       category: "DATABASE_URI",
       secret: true,
       post: false,
       re: /(?<![A-Za-z0-9_])((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^: \t\r\n'"\/@]{1,64}:[^ \t\r\n'"\/@]{6,128}@[^ \t\r\n'"`<>]{3,160})/i,
       group: 1
+    },
+    {
+      category: "NPM_TOKEN",
+      secret: true,
+      post: false,
+      re: /(?<![A-Za-z0-9_])(npm_[A-Za-z0-9]{30,60})(?![A-Za-z0-9_])/,
+      group: 1
+    },
+    {
+      category: "SENDGRID_KEY",
+      secret: true,
+      post: false,
+      re: /(?<![A-Za-z0-9_])(SG\.[A-Za-z0-9_-]{16,64}\.[A-Za-z0-9_-]{16,64})(?![A-Za-z0-9_])/,
+      group: 1
+    },
+    {
+      category: "HUGGINGFACE_TOKEN",
+      secret: true,
+      post: false,
+      re: /(?<![A-Za-z0-9_])(hf_[A-Za-z0-9]{24,64})(?![A-Za-z0-9_])/,
+      group: 1
+    },
+    {
+      category: "DOCKER_PAT",
+      secret: true,
+      post: false,
+      re: /(?<![A-Za-z0-9_])(dckr_pat_[A-Za-z0-9_-]{24,64})(?![A-Za-z0-9_])/,
+      group: 1
+    },
+    {
+      category: "DIGITALOCEAN_TOKEN",
+      secret: true,
+      post: false,
+      re: /(?<![A-Za-z0-9_])(dop_v1_[a-f0-9]{64})(?![A-Za-z0-9_])/,
+      group: 1
+    },
+    {
+      category: "TWILIO_KEY",
+      secret: true,
+      post: false,
+      re: /(?<![A-Za-z0-9_])(SK[0-9a-f]{32})(?![A-Za-z0-9_])/,
+      group: 1
+    },
+    {
+      category: "API_KEY",
+      secret: true,
+      post: false,
+      re: /(?<![A-Za-z0-9_])((?:glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120}))(?![A-Za-z0-9_])/,
+      group: 1
+    },
+    {
+      category: "ENV_SECRET_ASSIGNMENT",
+      secret: true,
+      post: false,
+      re: /(?<![A-Za-z0-9_])(?:[A-Z0-9_]{1,40}_)?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET)[ \t]{0,8}=[ \t]{0,8}["']?([A-Za-z0-9_.\/+=-]{12,256})["']?/,
+      group: 1,
+      validate: ->(val, _m, _txt) { GuardsMd.valid_env_secret_value?(val) }
     },
     {
       category: "PASSWORD",
@@ -267,6 +354,43 @@ module GuardsMd
       validate: ->(val, _m, _txt) { GuardsMd.valid_luhn?(val) }
     },
     {
+      category: "IBAN",
+      secret: false,
+      post: true,
+      re: /(?<![A-Za-z0-9_])([A-Z]{2}[0-9]{2}[A-Z0-9]{11,30})(?![A-Za-z0-9_])/,
+      group: 1,
+      validate: ->(val, _m, _txt) { GuardsMd.valid_iban_mod97?(val) }
+    },
+    {
+      category: "ROUTING_NUMBER",
+      secret: false,
+      post: true,
+      re: /(?<![A-Za-z0-9_])([0-9]{9})(?![A-Za-z0-9_])/,
+      group: 1,
+      validate: ->(val, m, txt) { GuardsMd.valid_routing_number?(val, txt, m.begin(1)) }
+    },
+    {
+      category: "TIN_EIN",
+      secret: false,
+      post: true,
+      re: /(?<![A-Za-z0-9_])(?:EIN|TIN)[ \t:=#-]{1,6}([0-9]{2}-[0-9]{7})(?![A-Za-z0-9_])/i,
+      group: 1
+    },
+    {
+      category: "NPI",
+      secret: false,
+      post: true,
+      re: /(?<![A-Za-z0-9_])NPI[ \t:=#-]{1,6}([0-9]{10})(?![A-Za-z0-9_])/i,
+      group: 1
+    },
+    {
+      category: "MRN",
+      secret: false,
+      post: true,
+      re: /(?<![A-Za-z0-9_])MRN[ \t:=#-]{1,6}([A-Z0-9-]{6,16})(?![A-Za-z0-9_])/i,
+      group: 1
+    },
+    {
       category: "SSN",
       secret: false,
       post: true,
@@ -283,10 +407,66 @@ module GuardsMd
       validate: ->(val, m, txt) { GuardsMd.valid_email?(val, txt, m.end(1)) }
     },
     {
+      category: "PHONE",
+      secret: false,
+      post: true,
+      re: /(?<![0-9])((?:\+1[ -]?)?\([2-9][0-9]{2}\)[ -]?[2-9][0-9]{2}-[0-9]{4}|\+[1-9][0-9]{7,14})(?![0-9])/,
+      group: 1
+    },
+    {
       category: "IP_ADDRESS",
       secret: false,
       post: true,
       re: /(?<![.0-9A-Za-z])(#{IPV4_OCTET}(?:\.#{IPV4_OCTET}){3})(?![.0-9A-Za-z])/,
+      group: 1
+    },
+    {
+      category: "MAC_ADDRESS",
+      secret: false,
+      post: true,
+      re: /(?<![A-Za-z0-9_])((?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})(?![A-Za-z0-9_])/,
+      group: 1
+    },
+    {
+      category: "DATE_OF_BIRTH",
+      secret: false,
+      post: true,
+      re: /(?<![A-Za-z0-9_])(?:DOB|date[ _-]of[ _-]birth)[ \t:=]{1,6}([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{2}\/[0-9]{2}\/[0-9]{4})(?![A-Za-z0-9_])/i,
+      group: 1
+    },
+    {
+      category: "PASSPORT",
+      secret: false,
+      post: true,
+      re: /(?<![A-Za-z0-9_])passport[ \t:=#-]{1,8}([A-Z0-9]{6,9})(?![A-Za-z0-9_])/i,
+      group: 1
+    },
+    {
+      category: "DRIVERS_LICENSE",
+      secret: false,
+      post: true,
+      re: /(?<![A-Za-z0-9_])(?:DL|driver'?s?[ _-]license)[ \t:=#-]{1,8}([A-Z0-9-]{6,16})(?![A-Za-z0-9_])/i,
+      group: 1
+    },
+    {
+      category: "STREET_ADDRESS",
+      secret: false,
+      post: true,
+      re: /(?<![A-Za-z0-9_])([0-9]{1,5} [A-Z][A-Za-z0-9 .'-]{2,40} (?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr))(?![A-Za-z0-9_])/,
+      group: 1
+    },
+    {
+      category: "SOCIAL_HANDLE",
+      secret: false,
+      post: true,
+      re: /(?<![A-Za-z0-9_])(?:handle|twitter|x|github)[ \t:=]{1,6}(@[A-Za-z0-9_]{2,30})(?![A-Za-z0-9_])/i,
+      group: 1
+    },
+    {
+      category: "CRYPTO_ADDRESS",
+      secret: false,
+      post: true,
+      re: /(?<![A-Za-z0-9_])(0x[a-fA-F0-9]{40})(?![A-Za-z0-9_])/,
       group: 1
     }
   ].freeze
@@ -695,24 +875,56 @@ module GuardsMd
         return
       end
 
+      max_tok_raw = pr["maxTokenChars"].to_i
+      configured_max_tok = [[64, max_tok_raw.positive? ? max_tok_raw : 2048].max, 65_536].min
       hb = pr["holdbackChars"].to_i
       hb = 256 if hb <= 0
       (pr["denylist"] || []).each do |term|
-        hb = term.length if term && term.length > hb && term.length <= 2048
+        next if term.nil?
+
+        ceiling = [65_536, [configured_max_tok, term.length].max].min
+        hb = term.length if term.length > hb && term.length <= ceiling
       end
       holdback = [64, hb].max
-      max_block = [holdback, pr["maxBlockChars"].to_i.positive? ? pr["maxBlockChars"].to_i : 4096].max
+      max_token = [holdback, configured_max_tok].max
+      max_block = [max_token, pr["maxBlockChars"].to_i.positive? ? pr["maxBlockChars"].to_i : 4096].max
       left_limit = 96
       counts = pr["style"] == "indexed-placeholder" ? Hash.new(0) : nil
+      pem_active = expand_categories(pr).include?("PEM_PRIVATE_KEY")
 
       left_context = +""
       buf = +""
+      draining_pem = false
+      pem_drain_tail = +""
+      draining_prefix_token = false
 
       chunks.each do |raw_chunk|
         next if raw_chunk.nil?
 
         chunk = raw_chunk.to_s
         next if chunk.empty?
+
+        if draining_prefix_token
+          chunk = chunk.sub(/\A[A-Za-z0-9_-]+/, "")
+          next if chunk.empty?
+
+          draining_prefix_token = false
+        end
+
+        if draining_pem
+          combined = pem_drain_tail + chunk
+          em = PEM_END_RE.match(combined)
+          unless em
+            pem_drain_tail = combined.length > 48 ? combined[-48, 48] : combined
+            next
+          end
+          draining_pem = false
+          pem_drain_tail = +""
+          next_left = left_context + em[0]
+          left_context = next_left.length > left_limit ? next_left[-left_limit, left_limit] : next_left
+          chunk = combined[em.end(0)..] || +""
+          next if chunk.empty?
+        end
 
         buf << chunk
         next if buf.length <= holdback
@@ -724,29 +936,84 @@ module GuardsMd
 
         safe_cut = [0, buf.length - holdback].max
 
-        pem_pos = 0
-        while (pm = PEM_BEGIN_RE.match(window, pem_pos))
-          b_start = pm.begin(0)
-          b_end = pm.end(0)
-          if b_start >= base && PEM_END_RE.match(window, b_end).nil? && (window.length - b_start <= max_block)
-            safe_cut = [safe_cut, b_start - base].min
+        if pem_active
+          oversized_emitted = false
+          pem_pos = 0
+          while (pm = PEM_BEGIN_RE.match(window, pem_pos))
+            b_start = pm.begin(0)
+            b_end = pm.end(0)
+            if b_start >= base && PEM_END_RE.match(window, b_end).nil?
+              if window.length - b_start > max_block
+                prefix_len = b_start - base
+                emitted = +""
+                if prefix_len.positive?
+                  emitted << render_stream_prefix(buf, prefix_len, buf_matches, base, pr["style"], counts)
+                  combined_left = left_context + buf[0...prefix_len]
+                  left_context = combined_left.length > left_limit ? combined_left[-left_limit, left_limit] : combined_left
+                end
+                emitted << format_tag({ category: "PEM_PRIVATE_KEY", secret: true }, "PEM_PRIVATE_KEY", pr["style"], counts)
+                after_begin = window[b_end..] || +""
+                pem_drain_tail = after_begin.length > 48 ? after_begin[-48, 48] : after_begin
+                draining_pem = true
+                buf = +""
+                yield emitted unless emitted.empty?
+                oversized_emitted = true
+                break
+              end
+              safe_cut = [safe_cut, b_start - base].min
+            end
+            pem_pos = b_end
           end
-          pem_pos = b_end
+          next if oversized_emitted
         end
 
+        oversized_prefix_emitted = false
         buf_matches.each do |m|
-          safe_cut = [safe_cut, m[:start] - base].min if m[:finish] == window.length
+          next unless m[:finish] == window.length
+
+          if m[:category] == "CUSTOM_DENYLIST" && m[:prefix] && (m[:finish] - m[:start] >= max_token)
+            prefix_len = m[:start] - base
+            emitted = +""
+            if prefix_len.positive?
+              emitted << render_stream_prefix(buf, prefix_len, buf_matches, base, pr["style"], counts)
+              combined_left = left_context + buf[0...prefix_len]
+              left_context = combined_left.length > left_limit ? combined_left[-left_limit, left_limit] : combined_left
+            end
+            sample_matched = buf[prefix_len, 32].to_s
+            next_left = left_context + sample_matched
+            left_context = next_left.length > left_limit ? next_left[-left_limit, left_limit] : next_left
+            emitted << format_tag(m, window[m[:start]...m[:finish]], pr["style"], counts)
+            draining_prefix_token = true
+            buf = +""
+            yield emitted unless emitted.empty?
+            oversized_prefix_emitted = true
+            break
+          end
+          safe_cut = [safe_cut, m[:start] - base].min
         end
+        next if oversized_prefix_emitted
 
         [PENDING_QUOTED_PWD_RE, PENDING_CLI_PWD_RE, PENDING_URI_RE].each do |pending_re|
           pm = pending_re.match(window)
           safe_cut = [safe_cut, pm.begin(0) - base].min if pm && pm.begin(0) >= base
         end
+        if (p_jwt = PENDING_JWT_RE.match(window)) && p_jwt.begin(1) >= base && (p_jwt.end(1) - p_jwt.begin(1) <= max_token)
+          safe_cut = [safe_cut, p_jwt.begin(1) - base].min
+        end
 
         if safe_cut.positive? && safe_cut < buf.length && !stream_space?(buf[safe_cut - 1]) && !stream_space?(buf[safe_cut])
-          probe = safe_cut
-          probe -= 1 while probe.positive? && !stream_space?(buf[probe - 1]) && (safe_cut - probe <= 64)
-          safe_cut = probe if (safe_cut - probe <= 64) && (probe.zero? || stream_space?(buf[probe - 1]))
+          tok_start = safe_cut
+          tok_start -= 1 while tok_start.positive? && !stream_space?(buf[tok_start - 1]) && (safe_cut - tok_start < max_token)
+          if (safe_cut - tok_start <= 64) && (tok_start.zero? || stream_space?(buf[tok_start - 1]))
+            safe_cut = tok_start
+          else
+            tok_end = safe_cut
+            tok_end += 1 while tok_end < buf.length && !stream_space?(buf[tok_end]) && (tok_end - tok_start < max_token)
+            if tok_end == buf.length && (tok_end - tok_start < max_token) && (tok_start.zero? || stream_space?(buf[tok_start - 1]))
+              tok_slice = buf[tok_start...tok_end]
+              safe_cut = tok_start if tok_slice.include?("@") || tok_slice.include?("://")
+            end
+          end
         end
 
         if safe_cut.positive?
@@ -775,7 +1042,7 @@ module GuardsMd
         yield piece unless piece.empty?
       end
 
-      return if buf.empty?
+      return if draining_pem || draining_prefix_token || buf.empty?
 
       window = left_context + buf
       base = left_context.length
@@ -783,6 +1050,49 @@ module GuardsMd
       buf_matches = all_matches.select { |m| m[:start] >= base }
       tail = render_stream_prefix(buf, buf.length, buf_matches, base, pr["style"], counts)
       yield tail unless tail.empty?
+    end
+
+    def valid_env_secret_value?(val)
+      return false if val.nil? || val.length < 12 || val.length > 256
+      return false if val.start_with?("$")
+      return false if ENV_SECRET_REJECT_LOWER[val.downcase]
+
+      true
+    end
+
+    def valid_iban_mod97?(val)
+      return false if val.nil? || val.length < 15 || val.length > 34
+
+      rearranged = "#{val[4..]}#{val[0, 4]}"
+      rem = 0
+      rearranged.each_char do |ch|
+        if ch >= "0" && ch <= "9"
+          rem = (rem * 10 + (ch.ord - 48)) % 97
+        elsif ch >= "A" && ch <= "Z"
+          num = ch.ord - 65 + 10
+          rem = (rem * 100 + num) % 97
+        else
+          return false
+        end
+      end
+      rem == 1
+    end
+
+    def valid_routing_number?(val, full_text, start_idx)
+      return false if val.nil? || val.length != 9 || val == "000000000"
+
+      d = val.chars.map { |ch| ch.ord - 48 }
+      return false if d.any? { |n| n.negative? || n > 9 }
+
+      checksum = 3 * (d[0] + d[3] + d[6]) + 7 * (d[1] + d[4] + d[7]) + (d[2] + d[5] + d[8])
+      return false unless (checksum % 10).zero?
+
+      prefix = d[0] * 10 + d[1]
+      valid_fed = (prefix >= 1 && prefix <= 12) || (prefix >= 21 && prefix <= 32) || (prefix >= 61 && prefix <= 72) || prefix == 80
+      return true if valid_fed
+
+      cue_start = [0, start_idx - 40].max
+      ROUTING_CUE_RE.match?(full_text[cue_start...start_idx].to_s)
     end
 
     def valid_password_kv?(key, val, match_data, full_text)
@@ -967,21 +1277,19 @@ module GuardsMd
       end
 
       if active_cats["CUSTOM_DENYLIST"]
-        lower_text = text.downcase
         (pr["denylist"] || []).each do |term|
           next if term.nil? || term.empty?
 
           is_prefix = term.end_with?("-", "_")
-          lower_term = term.downcase
+          pat = is_prefix ? "#{Regexp.escape(term)}[A-Za-z0-9_-]*" : Regexp.escape(term)
+          re = Regexp.new(pat, Regexp::IGNORECASE)
           pos = 0
-          while (idx = lower_text.index(lower_term, pos))
-            finish = idx + term.length
-            if is_prefix
-              finish += 1 while finish < text.length && /[A-Za-z0-9_-]/.match?(text[finish])
-            end
-            matched_val = text[idx...finish]
+          while (m = re.match(text, pos))
+            idx = m.begin(0)
+            finish = m.end(0)
+            matched_val = m[0]
             unless allow_set[matched_val] || allow_set[term]
-              candidates << { category: "CUSTOM_DENYLIST", secret: true, start: idx, finish: finish }
+              candidates << { category: "CUSTOM_DENYLIST", secret: true, prefix: is_prefix, start: idx, finish: finish }
             end
             pos = finish > idx ? finish : idx + 1
           end
@@ -1519,7 +1827,7 @@ module GuardsMd
           Dir.children(dir).sort.each do |entry|
             full = File.join(dir, entry)
             if File.directory?(full)
-              next if SKIP_DIRS.include?(entry)
+              next if File.symlink?(full) || SKIP_DIRS.include?(entry)
 
               walk.call(full)
             elsif entry == "GUARDS.md"
@@ -1566,10 +1874,30 @@ module GuardsMd
       end
 
       def load_repo_policy(dir)
-        gpath = File.join(dir, "GUARDS.md")
-        base = File.exist?(gpath) ? GuardsMd.parse_policy(File.read(gpath)) : GuardsMd.default_policy
-        base["allowSubdirRelax"] = false
-        base
+        cur = File.expand_path(dir)
+        chain = []
+        loop do
+          chain << cur
+          break if File.exist?(File.join(cur, ".git"))
+
+          parent = File.dirname(cur)
+          break if parent == cur
+
+          cur = parent
+        end
+
+        eff = nil
+        chain.reverse_each do |cand_dir|
+          gpath = File.join(cand_dir, "GUARDS.md")
+          next unless File.exist?(gpath)
+
+          parsed = GuardsMd.parse_policy(File.read(gpath))
+          eff = eff.nil? ? parsed : GuardsMd.merge_policies(eff, parsed)
+        end
+
+        eff ||= GuardsMd.default_policy
+        eff["allowSubdirRelax"] = false
+        eff
       end
 
       def cmd_pipe(args, stdin, stdout, stderr)

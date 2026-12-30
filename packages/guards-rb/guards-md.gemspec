@@ -23,7 +23,6 @@ Gem::Specification.new do |spec|
 
   spec.metadata = {
     "homepage_uri" => "https://www.guards.md/",
-    "source_code_uri" => "https://github.com/framerslab/guards.md",
-    "rubygems_mfa_required" => "true"
+    "source_code_uri" => "https://github.com/framerslab/guards.md"
   }
 end

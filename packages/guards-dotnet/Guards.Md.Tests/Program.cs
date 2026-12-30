@@ -124,6 +124,9 @@ var openAiKey = "sk-proj-" + "9kLmN0pQrStUvWxYzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456
 var anthropicKey = "sk-ant-api03-" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
 var githubKey = "ghp_" + "1234567890abcdefghijklmnopqrstuvwxyz";
 var awsKey = "AKIA" + "WXYZ1234567890AB";
+var gcpKey = "AIza" + "SyDaGmWKa4JsXZ-0123456789abcdefGHIJ";
+var jwtTok = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+var npmTok = "npm_" + "1234567890abcdefghijklmnopqrstuvwxyz";
 var slackToken = "xoxb-" + "123456789012-123456789012-AbCdEfGhIjKlMnOpQrStUvWx";
 var stripeKey = string.Join("_", "sk", "live", "51AbCdEfGhIjKlMnOpQrStUvWxYz");
 var pemBlock = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQD1234567890\n-----END PRIVATE KEY-----";
@@ -135,6 +138,9 @@ var sample =
     $"anthropic={anthropicKey} " +
     $"gh={githubKey} " +
     $"aws={awsKey} " +
+    $"gcp={gcpKey} " +
+    $"jwt={jwtTok} " +
+    $"npm={npmTok} " +
     $"slack={slackToken} " +
     $"stripe={stripeKey} " +
     $"pem={pemBlock} " +
@@ -144,13 +150,16 @@ var sample =
     "email=alice@corp.internal " +
     "ip=10.24.38.99 " +
     "custom=ACME-SECRET-9988 " +
-    $"commit={gitSha} req={uuid} local=127.0.0.1";
+    $"commit {gitSha} req={uuid} local=127.0.0.1";
 
 var onePass = GuardsEngine.RedactOnePass(sample, parsed);
 Assert(onePass.Contains("[OPENAI_KEY_REDACTED]", StringComparison.Ordinal), "OpenAI redacted");
 Assert(onePass.Contains("[ANTHROPIC_KEY_REDACTED]", StringComparison.Ordinal), "Anthropic redacted");
 Assert(onePass.Contains("[GITHUB_PAT_REDACTED]", StringComparison.Ordinal), "GitHub redacted");
 Assert(onePass.Contains("[AWS_KEY_REDACTED]", StringComparison.Ordinal), "AWS redacted");
+Assert(onePass.Contains("[GCP_API_KEY_REDACTED]", StringComparison.Ordinal), "GCP redacted");
+Assert(onePass.Contains("[JWT_BEARER_REDACTED]", StringComparison.Ordinal), "JWT redacted");
+Assert(onePass.Contains("[NPM_TOKEN_REDACTED]", StringComparison.Ordinal), "NPM redacted");
 Assert(onePass.Contains("[SLACK_TOKEN_REDACTED]", StringComparison.Ordinal), "Slack redacted");
 Assert(onePass.Contains("[STRIPE_KEY_REDACTED]", StringComparison.Ordinal), "Stripe redacted");
 Assert(onePass.Contains("[PEM_PRIVATE_KEY_REDACTED]", StringComparison.Ordinal), "PEM redacted");
@@ -169,6 +178,35 @@ AssertEqual(onePass, streamed3, "3-char GuardStream equivalence");
 
 var streamed1 = string.Concat(GuardsEngine.GuardStream(SplitFixed(sample, 1), parsed));
 AssertEqual(onePass, streamed1, "1-char GuardStream equivalence");
+
+// 6. Fail-closed oversized (>5000 char) unterminated PEM stream
+var oversizedPem = "lead-in -----BEGIN PRIVATE KEY-----\n" + new string('M', 5500);
+var drainedPem = string.Concat(GuardsEngine.GuardStream(SplitFixed(oversizedPem, 64), parsed));
+AssertEqual("lead-in [PEM_PRIVATE_KEY_REDACTED]", drainedPem, "Oversized unterminated PEM fails closed without leaking body");
+Assert(!drainedPem.Contains("MMMM", StringComparison.Ordinal), "Zero PEM key body leaked");
+
+// 7. MySQL short -p<secret>, large denylist holdback (>2048), and oversized denylist prefix drain
+var mysqlCmd = "run --password=Winter2026!Pass and mysql -u admin -pMySqlRoot99! ok";
+var mysqlOnePass = GuardsEngine.RedactOnePass(mysqlCmd, parsed);
+AssertEqual("run --password=[PASSWORD_REDACTED] and mysql -u admin -p[PASSWORD_REDACTED] ok", mysqlOnePass, "MySQL -p redacted");
+var mysqlStream3 = string.Concat(GuardsEngine.GuardStream(SplitFixed(mysqlCmd, 3), parsed));
+AssertEqual(mysqlOnePass, mysqlStream3, "MySQL -p 3-char stream equivalence");
+
+var longLiteral = "LONG_LITERAL_" + new string('Z', 3000) + "_END";
+var longDenylistPolicy = GuardsEngine.ParsePolicy($"""
+---
+guards_spec: "1.0"
+pii_redaction:
+  max_token_chars: 4096
+  denylist: ["{longLiteral}", "ACME-"]
+---
+""");
+var longStreamed = string.Concat(GuardsEngine.GuardStream(SplitFixed($"before {longLiteral} after", 97), longDenylistPolicy));
+AssertEqual("before [CUSTOM_DENYLIST_REDACTED] after", longStreamed, "3000-char denylist literal held back under max_token_chars=4096");
+
+var hugePrefixStream = "head ACME-" + new string('A', 12000) + " tail";
+var drainedPrefix = string.Concat(GuardsEngine.GuardStream(SplitFixed(hugePrefixStream, 128), longDenylistPolicy));
+AssertEqual("head [CUSTOM_DENYLIST_REDACTED] tail", drainedPrefix, "Oversized denylist prefix drains in bounded memory");
 
 Console.WriteLine("DOTNET GUARDS.MD PASS");
 return 0;

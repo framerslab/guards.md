@@ -96,6 +96,17 @@ final class Guards
     private const PENDING_QUOTED_PWD_RE = '~["\']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["\']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}(?:"[^"\r\n]{0,256}|\'[^\'\r\n]{0,256})\z~i';
     private const PENDING_CLI_PWD_RE = '~--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})(?:"[^"\r\n]{0,256}|\'[^\'\r\n]{0,256})\z~i';
     private const PENDING_URI_RE = '~(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^ \t\r\n\'"]{0,256}\z~i';
+    private const PENDING_JWT_RE = '~(?:^|[ \t\r\n\'"(=,:])(eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2})\z~';
+    private const ROUTING_CUE_RE = '~(?:routing|aba|rtn|ach|wire|bank)~i';
+
+    private const ENV_SECRET_REJECT_LOWER = [
+        'your_api_key' => true, 'your-api-key' => true, 'your_secret_key' => true,
+        'your-secret-key' => true, 'your_token' => true, 'your-token' => true,
+        'redacted' => true, 'replace_me' => true, 'replace-me' => true,
+        'changeme' => true, 'change_me' => true, 'example' => true,
+        'dummy' => true, 'none' => true, 'null' => true, 'undefined' => true,
+        'sk-test-example-0000' => true,
+    ];
 
     private function __construct()
     {
@@ -623,30 +634,77 @@ final class Guards
             return;
         }
 
+        $maxTokRaw = (int) ($pr['maxTokenChars'] ?? 2048);
+        $configuredMaxTok = max(64, min(65536, $maxTokRaw > 0 ? $maxTokRaw : 2048));
         $hb = (int) ($pr['holdbackChars'] ?? 256);
         if ($hb <= 0) {
             $hb = 256;
         }
         foreach (($pr['denylist'] ?? []) as $term) {
-            if (is_string($term) && strlen($term) > $hb && strlen($term) <= 2048) {
-                $hb = strlen($term);
+            if (!is_string($term)) {
+                continue;
+            }
+            $tLen = strlen($term);
+            $ceiling = min(65536, max($configuredMaxTok, $tLen));
+            if ($tLen > $hb && $tLen <= $ceiling) {
+                $hb = $tLen;
             }
         }
         $holdback = max(64, $hb);
+        $maxToken = max($holdback, $configuredMaxTok);
         $maxBlockRaw = (int) ($pr['maxBlockChars'] ?? 4096);
-        $maxBlock = max($holdback, $maxBlockRaw > 0 ? $maxBlockRaw : 4096);
+        $maxBlock = max($maxToken, $maxBlockRaw > 0 ? $maxBlockRaw : 4096);
         $leftLimit = 96;
         $style = (string) ($pr['style'] ?? 'placeholder');
         $counts = [];
+        $pemActive = in_array('PEM_PRIVATE_KEY', self::expandCategories($pr), true);
 
         $leftContext = '';
         $buf = '';
+        $utf8Carry = '';
+        $drainingPem = false;
+        $pemDrainTail = '';
+        $drainingPrefixToken = false;
 
         foreach ($chunks as $rawChunk) {
-            $chunk = (string) $rawChunk;
+            $rawStr = (string) $rawChunk;
+            if ($rawStr === '') {
+                continue;
+            }
+            [$chunk, $utf8Carry] = self::splitCompleteUtf8($utf8Carry . $rawStr);
             if ($chunk === '') {
                 continue;
             }
+
+            if ($drainingPrefixToken) {
+                $idx = 0;
+                $cLen = strlen($chunk);
+                while ($idx < $cLen && (ctype_alnum($chunk[$idx]) || $chunk[$idx] === '_' || $chunk[$idx] === '-')) {
+                    $idx++;
+                }
+                if ($idx === $cLen) {
+                    continue;
+                }
+                $drainingPrefixToken = false;
+                $chunk = substr($chunk, $idx);
+            }
+
+            if ($drainingPem) {
+                $combined = $pemDrainTail . $chunk;
+                if (preg_match(self::PEM_END_RE, $combined, $em, PREG_OFFSET_CAPTURE) !== 1) {
+                    $pemDrainTail = self::trimLeftContextUtf8($combined, 48);
+                    continue;
+                }
+                $drainingPem = false;
+                $pemDrainTail = '';
+                $endAfterFooter = $em[0][1] + strlen($em[0][0]);
+                $leftContext = self::trimLeftContextUtf8($leftContext . $em[0][0], $leftLimit);
+                $chunk = substr($combined, $endAfterFooter);
+                if ($chunk === '') {
+                    continue;
+                }
+            }
+
             $buf .= $chunk;
             if (strlen($buf) <= $holdback) {
                 continue;
@@ -664,23 +722,71 @@ final class Guards
             }
 
             $safeCut = max(0, strlen($buf) - $holdback);
-
-            $pemPos = 0;
-            while (preg_match(self::PEM_BEGIN_RE, $window, $pm, PREG_OFFSET_CAPTURE, $pemPos) === 1) {
-                $bStart = $pm[0][1];
-                $bEnd = $bStart + strlen($pm[0][0]);
-                if ($bStart >= $base && preg_match(self::PEM_END_RE, $window, $unused, 0, $bEnd) !== 1) {
-                    if (strlen($window) - $bStart <= $maxBlock) {
-                        $safeCut = min($safeCut, $bStart - $base);
-                    }
-                }
-                $pemPos = $bEnd;
+            while ($safeCut > 0 && $safeCut < strlen($buf) && (ord($buf[$safeCut]) & 0xC0) === 0x80) {
+                $safeCut--;
             }
 
+            if ($pemActive) {
+                $oversizedEmitted = false;
+                $pemPos = 0;
+                while (preg_match(self::PEM_BEGIN_RE, $window, $pm, PREG_OFFSET_CAPTURE, $pemPos) === 1) {
+                    $bStart = $pm[0][1];
+                    $bEnd = $bStart + strlen($pm[0][0]);
+                    if ($bStart >= $base && preg_match(self::PEM_END_RE, $window, $unused, 0, $bEnd) !== 1) {
+                        if (strlen($window) - $bStart > $maxBlock) {
+                            $prefixLen = $bStart - $base;
+                            $emitted = '';
+                            if ($prefixLen > 0) {
+                                $emitted .= self::renderStreamPrefix($buf, $prefixLen, $bufMatches, $base, $style, $counts);
+                                $leftContext = self::trimLeftContextUtf8($leftContext . substr($buf, 0, $prefixLen), $leftLimit);
+                            }
+                            $pemMatch = ['category' => 'PEM_PRIVATE_KEY', 'secret' => true, 'start' => $bStart, 'end' => strlen($window)];
+                            $emitted .= self::formatTag($pemMatch, 'PEM_PRIVATE_KEY', $style, $counts);
+                            $afterBegin = substr($window, $bEnd);
+                            $pemDrainTail = self::trimLeftContextUtf8($afterBegin, 48);
+                            $drainingPem = true;
+                            $buf = '';
+                            if ($emitted !== '') {
+                                yield $emitted;
+                            }
+                            $oversizedEmitted = true;
+                            break;
+                        }
+                        $safeCut = min($safeCut, $bStart - $base);
+                    }
+                    $pemPos = $bEnd;
+                }
+                if ($oversizedEmitted) {
+                    continue;
+                }
+            }
+
+            $oversizedPrefixEmitted = false;
             foreach ($bufMatches as $m) {
                 if ($m['end'] === strlen($window)) {
+                    if ($m['category'] === 'CUSTOM_DENYLIST' && !empty($m['prefix']) && ($m['end'] - $m['start']) >= $maxToken) {
+                        $prefixLen = $m['start'] - $base;
+                        $emitted = '';
+                        if ($prefixLen > 0) {
+                            $emitted .= self::renderStreamPrefix($buf, $prefixLen, $bufMatches, $base, $style, $counts);
+                            $leftContext = self::trimLeftContextUtf8($leftContext . substr($buf, 0, $prefixLen), $leftLimit);
+                        }
+                        $sampleMatched = substr($buf, $prefixLen, min(32, strlen($buf) - $prefixLen));
+                        $leftContext = self::trimLeftContextUtf8($leftContext . $sampleMatched, $leftLimit);
+                        $emitted .= self::formatTag($m, substr($window, $m['start'], $m['end'] - $m['start']), $style, $counts);
+                        $drainingPrefixToken = true;
+                        $buf = '';
+                        if ($emitted !== '') {
+                            yield $emitted;
+                        }
+                        $oversizedPrefixEmitted = true;
+                        break;
+                    }
                     $safeCut = min($safeCut, $m['start'] - $base);
                 }
+            }
+            if ($oversizedPrefixEmitted) {
+                continue;
             }
 
             foreach ([self::PENDING_QUOTED_PWD_RE, self::PENDING_CLI_PWD_RE, self::PENDING_URI_RE] as $pendingRe) {
@@ -691,14 +797,32 @@ final class Guards
                     }
                 }
             }
+            if (preg_match(self::PENDING_JWT_RE, $window, $pJwt, PREG_OFFSET_CAPTURE) === 1) {
+                $jIdx = $pJwt[1][1];
+                if ($jIdx >= $base && strlen($pJwt[1][0]) <= $maxToken) {
+                    $safeCut = min($safeCut, $jIdx - $base);
+                }
+            }
 
             if ($safeCut > 0 && $safeCut < strlen($buf) && !self::isStreamSpace($buf[$safeCut - 1]) && !self::isStreamSpace($buf[$safeCut])) {
-                $probe = $safeCut;
-                while ($probe > 0 && !self::isStreamSpace($buf[$probe - 1]) && ($safeCut - $probe <= 64)) {
-                    $probe--;
+                $tokStart = $safeCut;
+                while ($tokStart > 0 && !self::isStreamSpace($buf[$tokStart - 1]) && ($safeCut - $tokStart < $maxToken)) {
+                    $tokStart--;
                 }
-                if (($safeCut - $probe <= 64) && ($probe === 0 || self::isStreamSpace($buf[$probe - 1]))) {
-                    $safeCut = $probe;
+                if (($safeCut - $tokStart <= 64) && ($tokStart === 0 || self::isStreamSpace($buf[$tokStart - 1]))) {
+                    $safeCut = $tokStart;
+                } else {
+                    $tokEnd = $safeCut;
+                    $bufLen = strlen($buf);
+                    while ($tokEnd < $bufLen && !self::isStreamSpace($buf[$tokEnd]) && ($tokEnd - $tokStart < $maxToken)) {
+                        $tokEnd++;
+                    }
+                    if ($tokEnd === $bufLen && ($tokEnd - $tokStart < $maxToken) && ($tokStart === 0 || self::isStreamSpace($buf[$tokStart - 1]))) {
+                        $tokenSlice = substr($buf, $tokStart, $tokEnd - $tokStart);
+                        if (str_contains($tokenSlice, '@') || str_contains($tokenSlice, '://')) {
+                            $safeCut = $tokStart;
+                        }
+                    }
                 }
             }
 
@@ -719,6 +843,9 @@ final class Guards
                         break;
                     }
                 }
+                while ($safeCut > 0 && $safeCut < strlen($buf) && (ord($buf[$safeCut]) & 0xC0) === 0x80) {
+                    $safeCut--;
+                }
             }
 
             if ($safeCut <= 0) {
@@ -726,17 +853,19 @@ final class Guards
             }
 
             $piece = self::renderStreamPrefix($buf, $safeCut, $bufMatches, $base, $style, $counts);
-            $combinedLeft = $leftContext . substr($buf, 0, $safeCut);
-            $leftContext = strlen($combinedLeft) > $leftLimit
-                ? substr($combinedLeft, -$leftLimit)
-                : $combinedLeft;
+            $leftContext = self::trimLeftContextUtf8($leftContext . substr($buf, 0, $safeCut), $leftLimit);
             $buf = substr($buf, $safeCut);
             if ($piece !== '') {
                 yield $piece;
             }
         }
 
-        if ($buf !== '') {
+        if ($utf8Carry !== '') {
+            $buf .= $utf8Carry;
+            $utf8Carry = '';
+        }
+
+        if (!$drainingPem && !$drainingPrefixToken && $buf !== '') {
             $window = $leftContext . $buf;
             $base = strlen($leftContext);
             [$allMatches, ] = self::scanSpans($window, $pr);
@@ -805,7 +934,7 @@ final class Guards
         if ($codeDiffImmunity) {
             $immunePatterns = [
                 '~(?<![A-Za-z0-9_])[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[1-8][0-9A-Fa-f]{3}-[89ABab][0-9A-Fa-f]{3}-[0-9A-Fa-f]{12}(?![A-Za-z0-9_])~',
-                '~(?<![A-Za-z0-9_=-])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![A-Za-z0-9_])~',
+                '~(?<![A-Za-z0-9_-])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![A-Za-z0-9_])~',
                 '~(?<![A-Za-z0-9_])(?:commit [0-9A-Fa-f]{40}|index [0-9A-Fa-f]{7,64}\.\.[0-9A-Fa-f]{7,64})(?![A-Za-z0-9_])~i',
                 '~(?<![.0-9])(?:v|\^|\~|@)?[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:-[A-Za-z0-9.-]{1,32})?(?![.0-9])~',
                 '~(?<![.0-9A-Za-z])(?:127\.' . self::IPV4_OCTET . '\.' . self::IPV4_OCTET . '\.' . self::IPV4_OCTET
@@ -892,6 +1021,14 @@ final class Guards
                 'check' => static fn(string $val): bool => $val !== $docAws,
             ],
             [
+                'category' => 'GCP_API_KEY',
+                'secret' => true,
+                'post' => false,
+                're' => '~(?<![A-Za-z0-9_])(AIza[0-9A-Za-z_-]{35})(?![A-Za-z0-9_])~',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
                 'category' => 'SLACK_TOKEN',
                 'secret' => true,
                 'post' => false,
@@ -908,12 +1045,84 @@ final class Guards
                 'check' => static fn(string $val): bool => $val !== $docStripe,
             ],
             [
+                'category' => 'JWT_BEARER',
+                'secret' => true,
+                'post' => false,
+                're' => '~(?<![A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]{10,512}\.eyJ[A-Za-z0-9_-]{10,1024}\.[A-Za-z0-9_-]{10,512})(?![A-Za-z0-9_-])~',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
                 'category' => 'DATABASE_URI',
                 'secret' => true,
                 'post' => false,
                 're' => '~(?<![A-Za-z0-9_])((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^: \t\r\n\'"/@]{1,64}:[^ \t\r\n\'"/@]{6,128}@[^ \t\r\n\'"`<>]{3,160})~i',
                 'group' => 1,
                 'check' => null,
+            ],
+            [
+                'category' => 'NPM_TOKEN',
+                'secret' => true,
+                'post' => false,
+                're' => '~(?<![A-Za-z0-9_])(npm_[A-Za-z0-9]{30,60})(?![A-Za-z0-9_])~',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
+                'category' => 'SENDGRID_KEY',
+                'secret' => true,
+                'post' => false,
+                're' => '~(?<![A-Za-z0-9_])(SG\.[A-Za-z0-9_-]{16,64}\.[A-Za-z0-9_-]{16,64})(?![A-Za-z0-9_])~',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
+                'category' => 'HUGGINGFACE_TOKEN',
+                'secret' => true,
+                'post' => false,
+                're' => '~(?<![A-Za-z0-9_])(hf_[A-Za-z0-9]{24,64})(?![A-Za-z0-9_])~',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
+                'category' => 'DOCKER_PAT',
+                'secret' => true,
+                'post' => false,
+                're' => '~(?<![A-Za-z0-9_])(dckr_pat_[A-Za-z0-9_-]{24,64})(?![A-Za-z0-9_])~',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
+                'category' => 'DIGITALOCEAN_TOKEN',
+                'secret' => true,
+                'post' => false,
+                're' => '~(?<![A-Za-z0-9_])(dop_v1_[a-f0-9]{64})(?![A-Za-z0-9_])~',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
+                'category' => 'TWILIO_KEY',
+                'secret' => true,
+                'post' => false,
+                're' => '~(?<![A-Za-z0-9_])(SK[0-9a-f]{32})(?![A-Za-z0-9_])~',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
+                'category' => 'API_KEY',
+                'secret' => true,
+                'post' => false,
+                're' => '~(?<![A-Za-z0-9_])((?:glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120}))(?![A-Za-z0-9_])~',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
+                'category' => 'ENV_SECRET_ASSIGNMENT',
+                'secret' => true,
+                'post' => false,
+                're' => '~(?<![A-Za-z0-9_])(?:[A-Z0-9_]{1,40}_)?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET)[ \t]{0,8}=[ \t]{0,8}["\']?([A-Za-z0-9_./+=-]{12,256})["\']?~',
+                'group' => 1,
+                'check' => 'env_secret',
             ],
             [
                 'category' => 'PASSWORD',
@@ -964,6 +1173,46 @@ final class Guards
                 'check' => 'luhn',
             ],
             [
+                'category' => 'IBAN',
+                'secret' => false,
+                'post' => true,
+                're' => '~(?<![A-Za-z0-9_])([A-Z]{2}[0-9]{2}[A-Z0-9]{11,30})(?![A-Za-z0-9_])~',
+                'group' => 1,
+                'check' => 'iban',
+            ],
+            [
+                'category' => 'ROUTING_NUMBER',
+                'secret' => false,
+                'post' => true,
+                're' => '~(?<![A-Za-z0-9_])([0-9]{9})(?![A-Za-z0-9_])~',
+                'group' => 1,
+                'check' => 'routing',
+            ],
+            [
+                'category' => 'TIN_EIN',
+                'secret' => false,
+                'post' => true,
+                're' => '~(?<![A-Za-z0-9_])(?:EIN|TIN)[ \t:=#-]{1,6}([0-9]{2}-[0-9]{7})(?![A-Za-z0-9_])~i',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
+                'category' => 'NPI',
+                'secret' => false,
+                'post' => true,
+                're' => '~(?<![A-Za-z0-9_])NPI[ \t:=#-]{1,6}([0-9]{10})(?![A-Za-z0-9_])~i',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
+                'category' => 'MRN',
+                'secret' => false,
+                'post' => true,
+                're' => '~(?<![A-Za-z0-9_])MRN[ \t:=#-]{1,6}([A-Z0-9-]{6,16})(?![A-Za-z0-9_])~i',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
                 'category' => 'SSN',
                 'secret' => false,
                 'post' => true,
@@ -980,10 +1229,74 @@ final class Guards
                 'check' => 'email',
             ],
             [
+                'category' => 'PHONE',
+                'secret' => false,
+                'post' => true,
+                're' => '~(?<![0-9])((?:\+1[ -]?)?\([2-9][0-9]{2}\)[ -]?[2-9][0-9]{2}-[0-9]{4}|\+[1-9][0-9]{7,14})(?![0-9])~',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
                 'category' => 'IP_ADDRESS',
                 'secret' => false,
                 'post' => true,
                 're' => '~(?<![.0-9A-Za-z])(' . self::IPV4_OCTET . '(?:\.' . self::IPV4_OCTET . '){3})(?![.0-9A-Za-z])~',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
+                'category' => 'MAC_ADDRESS',
+                'secret' => false,
+                'post' => true,
+                're' => '~(?<![A-Za-z0-9_])((?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})(?![A-Za-z0-9_])~',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
+                'category' => 'DATE_OF_BIRTH',
+                'secret' => false,
+                'post' => true,
+                're' => '~(?<![A-Za-z0-9_])(?:DOB|date[ _-]of[ _-]birth)[ \t:=]{1,6}([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{2}/[0-9]{2}/[0-9]{4})(?![A-Za-z0-9_])~i',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
+                'category' => 'PASSPORT',
+                'secret' => false,
+                'post' => true,
+                're' => '~(?<![A-Za-z0-9_])passport[ \t:=#-]{1,8}([A-Z0-9]{6,9})(?![A-Za-z0-9_])~i',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
+                'category' => 'DRIVERS_LICENSE',
+                'secret' => false,
+                'post' => true,
+                're' => '~(?<![A-Za-z0-9_])(?:DL|driver\'?s?[ _-]license)[ \t:=#-]{1,8}([A-Z0-9-]{6,16})(?![A-Za-z0-9_])~i',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
+                'category' => 'STREET_ADDRESS',
+                'secret' => false,
+                'post' => true,
+                're' => '~(?<![A-Za-z0-9_])([0-9]{1,5} [A-Z][A-Za-z0-9 .\'-]{2,40} (?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr))(?![A-Za-z0-9_])~',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
+                'category' => 'SOCIAL_HANDLE',
+                'secret' => false,
+                'post' => true,
+                're' => '~(?<![A-Za-z0-9_])(?:handle|twitter|x|github)[ \t:=]{1,6}(@[A-Za-z0-9_]{2,30})(?![A-Za-z0-9_])~i',
+                'group' => 1,
+                'check' => null,
+            ],
+            [
+                'category' => 'CRYPTO_ADDRESS',
+                'secret' => false,
+                'post' => true,
+                're' => '~(?<![A-Za-z0-9_])(0x[a-fA-F0-9]{40})(?![A-Za-z0-9_])~',
                 'group' => 1,
                 'check' => null,
             ],
@@ -1029,10 +1342,16 @@ final class Guards
                 $check = $rule['check'];
                 if ($check instanceof \Closure) {
                     $valid = $check($val);
+                } elseif ($check === 'env_secret') {
+                    $valid = self::isValidEnvSecretValue($val);
                 } elseif ($check === 'pwd_kv') {
                     $valid = self::isValidPasswordKv($m[1][0], $val, $text, $m[1][1] + strlen($m[1][0]), $vStart);
                 } elseif ($check === 'pwd_val') {
                     $valid = self::isValidPasswordValue($val);
+                } elseif ($check === 'iban') {
+                    $valid = self::isValidIbanMod97($val);
+                } elseif ($check === 'routing') {
+                    $valid = self::isValidRoutingNumber($val, $text, $vStart);
                 } elseif ($check === 'ssn') {
                     $valid = self::isValidSsn($val);
                 } elseif ($check === 'luhn') {
@@ -1075,6 +1394,7 @@ final class Guards
                         $candidates[] = [
                             'category' => 'CUSTOM_DENYLIST',
                             'secret' => true,
+                            'prefix' => $isPrefix,
                             'start' => $idx,
                             'end' => $end,
                         ];
@@ -1192,6 +1512,66 @@ final class Guards
         return $list;
     }
 
+    private static function isValidEnvSecretValue(string $val): bool
+    {
+        $len = strlen($val);
+        if ($len < 12 || $len > 256) {
+            return false;
+        }
+        if (str_starts_with($val, '$') || isset(self::ENV_SECRET_REJECT_LOWER[strtolower($val)])) {
+            return false;
+        }
+        return true;
+    }
+
+    private static function isValidIbanMod97(string $val): bool
+    {
+        $len = strlen($val);
+        if ($len < 15 || $len > 34) {
+            return false;
+        }
+        $rearranged = substr($val, 4) . substr($val, 0, 4);
+        $rem = 0;
+        $rLen = strlen($rearranged);
+        for ($i = 0; $i < $rLen; $i++) {
+            $ch = $rearranged[$i];
+            if ($ch >= '0' && $ch <= '9') {
+                $rem = ($rem * 10 + (ord($ch) - 48)) % 97;
+            } elseif ($ch >= 'A' && $ch <= 'Z') {
+                $num = ord($ch) - 65 + 10;
+                $rem = ($rem * 100 + $num) % 97;
+            } else {
+                return false;
+            }
+        }
+        return $rem === 1;
+    }
+
+    private static function isValidRoutingNumber(string $val, string $fullText, int $startIdx): bool
+    {
+        if (strlen($val) !== 9 || $val === '000000000' || !ctype_digit($val)) {
+            return false;
+        }
+        $d = [];
+        for ($i = 0; $i < 9; $i++) {
+            $d[] = ord($val[$i]) - 48;
+        }
+        $checksum = 3 * ($d[0] + $d[3] + $d[6]) + 7 * ($d[1] + $d[4] + $d[7]) + ($d[2] + $d[5] + $d[8]);
+        if (($checksum % 10) !== 0) {
+            return false;
+        }
+        $prefix = $d[0] * 10 + $d[1];
+        $validFed = ($prefix >= 1 && $prefix <= 12)
+            || ($prefix >= 21 && $prefix <= 32)
+            || ($prefix >= 61 && $prefix <= 72)
+            || $prefix === 80;
+        if ($validFed) {
+            return true;
+        }
+        $cueStart = max(0, $startIdx - 40);
+        return preg_match(self::ROUTING_CUE_RE, substr($fullText, $cueStart, $startIdx - $cueStart)) === 1;
+    }
+
     private static function isValidPasswordKv(string $key, string $val, string $fullText, int $keyEnd, int $valStart): bool
     {
         if ($key === '' || $key === 'PWD' || $key === 'OLDPWD') {
@@ -1298,6 +1678,51 @@ final class Guards
     private static function isStreamSpace(string $ch): bool
     {
         return $ch === ' ' || $ch === "\t" || $ch === "\r" || $ch === "\n" || $ch === "\v" || $ch === "\f";
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private static function splitCompleteUtf8(string $bytes): array
+    {
+        $len = strlen($bytes);
+        if ($len === 0) {
+            return ['', ''];
+        }
+        $cont = 0;
+        while ($cont < 3 && ($len - 1 - $cont) >= 0 && (ord($bytes[$len - 1 - $cont]) & 0xC0) === 0x80) {
+            $cont++;
+        }
+        $leadPos = $len - 1 - $cont;
+        if ($leadPos < 0) {
+            return [$bytes, ''];
+        }
+        $lead = ord($bytes[$leadPos]);
+        $expected = 1;
+        if ($lead >= 0xC2 && $lead <= 0xDF) {
+            $expected = 2;
+        } elseif ($lead >= 0xE0 && $lead <= 0xEF) {
+            $expected = 3;
+        } elseif ($lead >= 0xF0 && $lead <= 0xF4) {
+            $expected = 4;
+        }
+        if ($expected > 1 && ($cont + 1) < $expected) {
+            return [substr($bytes, 0, $leadPos), substr($bytes, $leadPos)];
+        }
+        return [$bytes, ''];
+    }
+
+    private static function trimLeftContextUtf8(string $combinedLeft, int $maxBytes): string
+    {
+        $len = strlen($combinedLeft);
+        if ($len <= $maxBytes) {
+            return $combinedLeft;
+        }
+        $start = $len - $maxBytes;
+        while ($start < $len && (ord($combinedLeft[$start]) & 0xC0) === 0x80) {
+            $start++;
+        }
+        return substr($combinedLeft, $start);
     }
 
     private static function normalizePosixPath(string $filePath): string

@@ -1,5 +1,10 @@
 FROM node:22-alpine
 
+RUN apk add --no-cache git
+
+ARG ENTRY_BIN=guards-md
+ENV GUARDS_ENTRY_BIN=${ENTRY_BIN}
+
 LABEL org.opencontainers.image.title="guards-md" \
       org.opencontainers.image.source="https://github.com/framerslab/guards.md" \
       org.opencontainers.image.url="https://www.guards.md/" \
@@ -39,6 +44,10 @@ RUN printf '%s\n' \
       'exec node /opt/guards-md/mcp-entry.mjs "$@"' \
       > /usr/local/bin/mcp-guards \
     && cp /usr/local/bin/mcp-guards /usr/local/bin/mcp-guardrails \
+    && printf '%s\n' \
+      '#!/bin/sh' \
+      'exec "/usr/local/bin/${GUARDS_ENTRY_BIN:-guards-md}" "$@"' \
+      > /usr/local/bin/docker-entrypoint.sh \
     && chmod 0755 \
       /opt/guards-md/guards-md.mjs \
       /opt/guards-md/mcp-entry.mjs \
@@ -46,11 +55,12 @@ RUN printf '%s\n' \
       /usr/local/bin/guardrails-md \
       /usr/local/bin/mcp-guards \
       /usr/local/bin/mcp-guardrails \
+      /usr/local/bin/docker-entrypoint.sh \
     && mkdir -p /workspace \
     && chown -R node:node /workspace /opt/guards-md
 
 WORKDIR /workspace
 USER node
 
-ENTRYPOINT ["guards-md"]
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["--help"]

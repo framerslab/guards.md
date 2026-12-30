@@ -130,6 +130,9 @@ $openAiKey = 'sk-proj-' . '9kLmN0pQrStUvWxYzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789
 $anthropicKey = 'sk-ant-api03-' . 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789';
 $ghKey = 'ghp_' . '1234567890abcdefghijklmnopqrstuvwxyz';
 $awsKey = 'AKIA' . 'WXYZ1234567890AB';
+$gcpKey = 'AIza' . 'SyDaGmWKa4JsXZ-0123456789abcdefGHIJ';
+$jwtTok = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
+$npmTok = 'npm_' . '1234567890abcdefghijklmnopqrstuvwxyz';
 $slackToken = 'xoxb-' . '123456789012-123456789012-AbCdEfGhIjKlMnOpQrStUvWx';
 $stripeKey = implode('_', ['sk', 'live', '51AbCdEfGhIjKlMnOpQrStUvWxYz']);
 $pemBlock = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQD1234567890\n-----END PRIVATE KEY-----";
@@ -141,6 +144,9 @@ $sample = implode(' ', [
     "anthropic={$anthropicKey}",
     "gh={$ghKey}",
     "aws={$awsKey}",
+    "gcp={$gcpKey}",
+    "jwt={$jwtTok}",
+    "npm={$npmTok}",
     "slack={$slackToken}",
     "stripe={$stripeKey}",
     "pem={$pemBlock}",
@@ -158,6 +164,9 @@ assertTrue(str_contains($onePass, '[OPENAI_KEY_REDACTED]'), 'OpenAI redacted');
 assertTrue(str_contains($onePass, '[ANTHROPIC_KEY_REDACTED]'), 'Anthropic redacted');
 assertTrue(str_contains($onePass, '[GITHUB_PAT_REDACTED]'), 'GitHub redacted');
 assertTrue(str_contains($onePass, '[AWS_KEY_REDACTED]'), 'AWS redacted');
+assertTrue(str_contains($onePass, '[GCP_API_KEY_REDACTED]'), 'GCP redacted');
+assertTrue(str_contains($onePass, '[JWT_BEARER_REDACTED]'), 'JWT redacted');
+assertTrue(str_contains($onePass, '[NPM_TOKEN_REDACTED]'), 'NPM redacted');
 assertTrue(str_contains($onePass, '[SLACK_TOKEN_REDACTED]'), 'Slack redacted');
 assertTrue(str_contains($onePass, '[STRIPE_KEY_REDACTED]'), 'Stripe redacted');
 assertTrue(str_contains($onePass, '[PEM_PRIVATE_KEY_REDACTED]'), 'PEM redacted');
@@ -182,5 +191,48 @@ foreach (Guards::guardStream(splitChunks($sample, 1), $parsed) as $piece) {
     $streamed1 .= $piece;
 }
 assertSameValue($onePass, $streamed1, '1-char guardStream equivalence');
+
+// Fail-closed oversized (>5000 char) unterminated PEM stream
+$oversizedPem = "lead-in -----BEGIN PRIVATE KEY-----\n" . str_repeat('M', 5500);
+$drainedPem = '';
+foreach (Guards::guardStream(splitChunks($oversizedPem, 64), $parsed) as $piece) {
+    $drainedPem .= $piece;
+}
+assertSameValue('lead-in [PEM_PRIVATE_KEY_REDACTED]', $drainedPem, 'Oversized unterminated PEM fails closed');
+assertTrue(!str_contains($drainedPem, 'MMMM'), 'Zero PEM key body leaked');
+
+// UTF-8 multi-byte character boundary safety across raw byte chunks (200 '€' chars = 600 bytes)
+$euroText = str_repeat('€', 200);
+$euroStreamed = '';
+foreach (Guards::guardStream(splitChunks($euroText, 5), $parsed) as $piece) {
+    assertTrue(preg_match('//u', $piece) === 1, 'Each emitted UTF-8 chunk must be valid UTF-8');
+    $euroStreamed .= $piece;
+}
+assertSameValue($euroText, $euroStreamed, '200 Euro characters preserved across 5-byte chunks');
+
+// Unfinished 389-byte RFC-valid email split at byte 321
+$longEmail = 'a@' . implode('.', array_fill(0, 6, str_repeat('b', 63))) . '.com';
+assertSameValue('[EMAIL]', Guards::redactOnePass($longEmail, $parsed), '389-byte email one-pass');
+$longEmailChunks = [substr($longEmail, 0, 321), substr($longEmail, 321)];
+$longEmailStreamed = '';
+foreach (Guards::guardStream($longEmailChunks, $parsed) as $piece) {
+    $longEmailStreamed .= $piece;
+}
+assertSameValue('[EMAIL]', $longEmailStreamed, '389-byte email split at byte 321 redacted without early leak');
+
+// Large denylist holdback (>2048) and oversized denylist prefix drain
+$longLiteral = 'LONG_LITERAL_' . str_repeat('Z', 3000) . '_END';
+$longPolicy = Guards::parsePolicy("---\nguards_spec: \"1.0\"\npii_redaction:\n  max_token_chars: 4096\n  denylist: [\"{$longLiteral}\", \"ACME-\"]\n---\n");
+$longLitOut = '';
+foreach (Guards::guardStream(splitChunks("before {$longLiteral} after", 97), $longPolicy) as $piece) {
+    $longLitOut .= $piece;
+}
+assertSameValue('before [CUSTOM_DENYLIST_REDACTED] after', $longLitOut, '3000-byte denylist literal held back');
+
+$hugePrefixOut = '';
+foreach (Guards::guardStream(splitChunks('head ACME-' . str_repeat('A', 12000) . ' tail', 128), $longPolicy) as $piece) {
+    $hugePrefixOut .= $piece;
+}
+assertSameValue('head [CUSTOM_DENYLIST_REDACTED] tail', $hugePrefixOut, 'Oversized denylist prefix drains cleanly');
 
 echo "PHP GUARDS.MD PASS\n";

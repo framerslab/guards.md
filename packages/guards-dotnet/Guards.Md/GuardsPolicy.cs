@@ -268,16 +268,25 @@ public static class GuardsEngine
         "hidden", "masked", "encrypted", "hashed",
     };
 
-    private static readonly Regex PemBeginRegex = new(@"-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----", NonBt);
-    private static readonly Regex PemEndRegex = new(@"-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----", NonBt);
+    private static readonly HashSet<string> EnvSecretRejectValues = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "your_api_key", "your-api-key", "your_secret_key", "your-secret-key",
+        "your_token", "your-token", "redacted", "replace_me", "replace-me",
+        "changeme", "change_me", "example", "dummy", "none", "null", "undefined",
+        "sk-test-example-0000",
+    };
+
+    // Keep all NonBacktracking patterns free of large {min,max} quantifiers so each DFA stays < 100 nodes.
+    private static readonly Regex PemBeginRegex = new(@"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----", NonBt);
+    private static readonly Regex PemEndRegex = new(@"-----END [A-Z0-9 ]*PRIVATE KEY-----", NonBt);
 
     private static readonly Regex UuidRegex = new(
         @"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[1-8][0-9A-Fa-f]{3}-[89ABab][0-9A-Fa-f]{3}-[0-9A-Fa-f]{12}",
         NonBt);
 
-    private static readonly Regex GitShaRegex = new(@"[0-9a-f]{64}|[0-9a-f]{40}", NonBt);
-    private static readonly Regex CommitLineRegex = new(@"commit [0-9A-Fa-f]{40}|index [0-9A-Fa-f]{7,64}\.\.[0-9A-Fa-f]{7,64}", NonBtCI);
-    private static readonly Regex SemverRegex = new(@"(?:v|\^|~|@)?[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:-[A-Za-z0-9.-]{1,32})?", NonBt);
+    private static readonly Regex GitShaRegex = new(@"[0-9a-f]+", NonBt);
+    private static readonly Regex CommitLineRegex = new(@"commit [0-9A-Fa-f]+|index [0-9A-Fa-f]+\.\.[0-9A-Fa-f]+", NonBtCI);
+    private static readonly Regex SemverRegex = new(@"(?:v|\^|~|@)?[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", NonBt);
 
     private const string Ipv4Octet = @"(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
 
@@ -290,16 +299,28 @@ public static class GuardsEngine
         NonBt);
 
     private static readonly Regex PendingQuotedPasswordRegex = new(
-        @"[""']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))[""']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}(?:""[^""\r\n]{0,256}|'[^'\r\n]{0,256})$",
+        @"[""']?([A-Za-z0-9_.-]*(?:password|passwd|passphrase|pwd))[""']?[ \t]*(?::=|=|:)[ \t]*(?:""[^""\r\n]*|'[^'\r\n]*)$",
         NonBtCI);
 
     private static readonly Regex PendingCliQuotedPasswordRegex = new(
-        @"--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})(?:""[^""\r\n]{0,256}|'[^'\r\n]{0,256})$",
+        @"--(?:password|passwd|passphrase|pwd)(?:=|[ \t]+)(?:""[^""\r\n]*|'[^'\r\n]*)$",
         NonBtCI);
 
     private static readonly Regex PendingUriRegex = new(
-        @"(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^ \t\r\n'""]{0,256}$",
+        @"(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^ \t\r\n'""]*$",
         NonBtCI);
+
+    private static readonly Regex PendingJwtRegex = new(
+        @"(?:^|[ \t\r\n'""(=,:])(eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2})$",
+        NonBt);
+
+    private static readonly Regex PendingMysqlQuotedPasswordRegex = new(
+        @"[ \t]-p(?:""[^""\r\n]*|'[^'\r\n]*)$",
+        NonBt);
+
+    private static readonly Regex MysqlCueRegex = new(@"(?:mysql|mysqldump|mysqladmin|mariadb)", NonBtCI);
+
+    private static readonly Regex RoutingCueRegex = new(@"(?:routing|aba|rtn|ach|wire|bank)", NonBtCI);
 
     private static readonly DetectorRule[] Rules = BuildDetectorRules();
 
@@ -876,26 +897,40 @@ public static class GuardsEngine
     private sealed class StreamRedactorState
     {
         private readonly GuardsPolicy _policy;
+        private readonly bool _pemActive;
         private readonly int _holdback;
         private readonly int _leftLimit = 96;
+        private readonly int _maxToken;
         private readonly int _maxBlock;
         private readonly Dictionary<string, int>? _counts;
         private string _leftContext = string.Empty;
         private readonly StringBuilder _buf = new();
+        private bool _drainingPem;
+        private string _pemDrainTail = string.Empty;
+        private bool _drainingPrefixToken;
 
         public StreamRedactorState(GuardsPolicy policy)
         {
             _policy = policy;
+            _pemActive = BuildActiveCategorySet(policy.PiiRedaction).Contains("PEM_PRIVATE_KEY");
+            var rawMaxTok = policy.PiiRedaction.MaxTokenChars > 0 ? policy.PiiRedaction.MaxTokenChars : 2048;
+            var configuredMaxTok = Math.Clamp(rawMaxTok, 64, 65536);
             var hb = policy.PiiRedaction.HoldbackChars > 0 ? policy.PiiRedaction.HoldbackChars : 256;
             foreach (var term in policy.PiiRedaction.Denylist)
             {
-                if (term is not null && term.Length > hb && term.Length <= 2048)
+                if (term is null)
+                {
+                    continue;
+                }
+                var ceiling = Math.Min(65536, Math.Max(configuredMaxTok, term.Length));
+                if (term.Length > hb && term.Length <= ceiling)
                 {
                     hb = term.Length;
                 }
             }
             _holdback = Math.Max(64, hb);
-            _maxBlock = Math.Max(_holdback, policy.PiiRedaction.MaxBlockChars > 0 ? policy.PiiRedaction.MaxBlockChars : 4096);
+            _maxToken = Math.Max(_holdback, configuredMaxTok);
+            _maxBlock = Math.Max(_maxToken, policy.PiiRedaction.MaxBlockChars > 0 ? policy.PiiRedaction.MaxBlockChars : 4096);
             if (policy.PiiRedaction.Style == "indexed-placeholder")
             {
                 _counts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -908,7 +943,44 @@ public static class GuardsEngine
             {
                 return string.Empty;
             }
-            _buf.Append(chunk);
+
+            var incoming = chunk;
+            if (_drainingPrefixToken)
+            {
+                var idx = 0;
+                while (idx < incoming.Length && (IsAsciiWord(incoming[idx]) || incoming[idx] == '-'))
+                {
+                    idx++;
+                }
+                if (idx == incoming.Length)
+                {
+                    return string.Empty;
+                }
+                _drainingPrefixToken = false;
+                incoming = incoming[idx..];
+            }
+            if (_drainingPem)
+            {
+                var combined = _pemDrainTail + incoming;
+                var endMatch = FindValidPemEnd(combined, 0);
+                if (!endMatch.Success)
+                {
+                    _pemDrainTail = combined.Length > 48 ? combined[^48..] : combined;
+                    return string.Empty;
+                }
+                _drainingPem = false;
+                _pemDrainTail = string.Empty;
+                var footer = endMatch.Value;
+                var nextLeft = _leftContext + footer;
+                _leftContext = nextLeft.Length > _leftLimit ? nextLeft[^_leftLimit..] : nextLeft;
+                incoming = combined[(endMatch.Index + endMatch.Length)..];
+                if (incoming.Length == 0)
+                {
+                    return string.Empty;
+                }
+            }
+
+            _buf.Append(incoming);
             if (_buf.Length <= _holdback)
             {
                 return string.Empty;
@@ -930,64 +1002,125 @@ public static class GuardsEngine
 
             var safeCut = Math.Max(0, bufStr.Length - _holdback);
 
-            // Hold open PEM private key block until END footer or maxBlockChars.
-            var pemSearchPos = 0;
-            while (pemSearchPos < window.Length)
+            // Hold open PEM private key block until END footer, or fail closed into drain mode past maxBlockChars.
+            if (_pemActive)
             {
-                var pm = PemBeginRegex.Match(window, pemSearchPos);
-                if (!pm.Success)
+                var pemSearchPos = 0;
+                while (pemSearchPos < window.Length)
                 {
-                    break;
-                }
-                var bStart = pm.Index;
-                var bEnd = pm.Index + pm.Length;
-                if (bStart >= baseOffset && !PemEndRegex.IsMatch(window, bEnd))
-                {
-                    if (window.Length - bStart <= _maxBlock)
+                    var pm = FindValidPemBegin(window, pemSearchPos);
+                    if (!pm.Success)
                     {
+                        break;
+                    }
+                    var bStart = pm.Index;
+                    var bEnd = pm.Index + pm.Length;
+                    if (bStart >= baseOffset && !FindValidPemEnd(window, bEnd).Success)
+                    {
+                        if (window.Length - bStart > _maxBlock)
+                        {
+                            var prefixLen = bStart - baseOffset;
+                            var outSb = new StringBuilder();
+                            if (prefixLen > 0)
+                            {
+                                outSb.Append(RenderPrefix(bufStr, prefixLen, bufMatches, baseOffset));
+                                var combinedLeft = _leftContext + bufStr[..prefixLen];
+                                _leftContext = combinedLeft.Length > _leftLimit ? combinedLeft[^_leftLimit..] : combinedLeft;
+                            }
+                            outSb.Append(FormatTag(new DetectedSpan("PEM_PRIVATE_KEY", true, bStart, window.Length), "PEM_PRIVATE_KEY", _policy.PiiRedaction.Style, _counts));
+                            var afterBegin = window[bEnd..];
+                            _pemDrainTail = afterBegin.Length > 48 ? afterBegin[^48..] : afterBegin;
+                            _drainingPem = true;
+                            _buf.Clear();
+                            return outSb.ToString();
+                        }
                         safeCut = Math.Min(safeCut, bStart - baseOffset);
                     }
+                    pemSearchPos = bEnd;
                 }
-                pemSearchPos = bEnd;
             }
 
-            // Hold matches touching the end of the buffer so trailing characters can complete them.
+            // Fail closed on oversized denylist prefix tokens reaching _maxToken, or hold matches touching end of buffer.
             foreach (var m in bufMatches)
             {
                 if (m.End == window.Length)
                 {
+                    if (m.Category == "CUSTOM_DENYLIST" && m.IsPrefix && m.End - m.Start >= _maxToken)
+                    {
+                        var prefixLen = m.Start - baseOffset;
+                        var outSb = new StringBuilder();
+                        if (prefixLen > 0)
+                        {
+                            outSb.Append(RenderPrefix(bufStr, prefixLen, bufMatches, baseOffset));
+                            var combinedLeft = _leftContext + bufStr[..prefixLen];
+                            _leftContext = combinedLeft.Length > _leftLimit ? combinedLeft[^_leftLimit..] : combinedLeft;
+                        }
+                        var sampleMatched = bufStr.Substring(prefixLen, Math.Min(32, bufStr.Length - prefixLen));
+                        var nextLeft = _leftContext + sampleMatched;
+                        _leftContext = nextLeft.Length > _leftLimit ? nextLeft[^_leftLimit..] : nextLeft;
+                        outSb.Append(FormatTag(m, window.Substring(m.Start, m.End - m.Start), _policy.PiiRedaction.Style, _counts));
+                        _drainingPrefixToken = true;
+                        _buf.Clear();
+                        return outSb.ToString();
+                    }
                     safeCut = Math.Min(safeCut, m.Start - baseOffset);
                 }
             }
 
             // Hold pending unclosed quoted password assignments or URIs at end of window.
             var pq = PendingQuotedPasswordRegex.Match(window);
-            if (pq.Success && pq.Index >= baseOffset)
+            if (pq.Success && pq.Index >= baseOffset && pq.Length <= 320)
             {
                 safeCut = Math.Min(safeCut, pq.Index - baseOffset);
             }
             var pqCli = PendingCliQuotedPasswordRegex.Match(window);
-            if (pqCli.Success && pqCli.Index >= baseOffset)
+            if (pqCli.Success && pqCli.Index >= baseOffset && pqCli.Length <= 320)
             {
                 safeCut = Math.Min(safeCut, pqCli.Index - baseOffset);
             }
+            var pqMysql = PendingMysqlQuotedPasswordRegex.Match(window);
+            if (pqMysql.Success && pqMysql.Index + 1 >= baseOffset && pqMysql.Length <= 160 && HasMysqlCueLeft(window, pqMysql.Index + 1))
+            {
+                safeCut = Math.Min(safeCut, pqMysql.Index + 1 - baseOffset);
+            }
             var pUri = PendingUriRegex.Match(window);
-            if (pUri.Success && pUri.Index >= baseOffset)
+            if (pUri.Success && pUri.Index >= baseOffset && pUri.Length <= 320)
             {
                 safeCut = Math.Min(safeCut, pUri.Index - baseOffset);
             }
+            var pJwt = PendingJwtRegex.Match(window);
+            if (pJwt.Success && pJwt.Groups[1].Index >= baseOffset && pJwt.Groups[1].Length <= 2048)
+            {
+                safeCut = Math.Min(safeCut, pJwt.Groups[1].Index - baseOffset);
+            }
 
-            // Retreat to whitespace within 64 chars so tokens/SHAs/UUIDs are never sliced mid-token.
+            // Retreat to whitespace within 64 chars (or up to _maxToken for unfinished @ / :// tokens at buffer tail).
             if (safeCut > 0 && safeCut < bufStr.Length && !IsStreamSpace(bufStr[safeCut - 1]) && !IsStreamSpace(bufStr[safeCut]))
             {
-                var probe = safeCut;
-                while (probe > 0 && !IsStreamSpace(bufStr[probe - 1]) && safeCut - probe <= 64)
+                var tokStart = safeCut;
+                while (tokStart > 0 && !IsStreamSpace(bufStr[tokStart - 1]) && safeCut - tokStart < _maxToken)
                 {
-                    probe--;
+                    tokStart--;
                 }
-                if (safeCut - probe <= 64 && (probe == 0 || IsStreamSpace(bufStr[probe - 1])))
+                if (safeCut - tokStart <= 64 && (tokStart == 0 || IsStreamSpace(bufStr[tokStart - 1])))
                 {
-                    safeCut = probe;
+                    safeCut = tokStart;
+                }
+                else
+                {
+                    var tokEnd = safeCut;
+                    while (tokEnd < bufStr.Length && !IsStreamSpace(bufStr[tokEnd]) && tokEnd - tokStart < _maxToken)
+                    {
+                        tokEnd++;
+                    }
+                    if (tokEnd == bufStr.Length && tokEnd - tokStart < _maxToken && (tokStart == 0 || IsStreamSpace(bufStr[tokStart - 1])))
+                    {
+                        var tokenSlice = bufStr.AsSpan(tokStart, tokEnd - tokStart);
+                        if (tokenSlice.IndexOf('@') >= 0 || tokenSlice.IndexOf("://".AsSpan()) >= 0)
+                        {
+                            safeCut = tokStart;
+                        }
+                    }
                 }
             }
 
@@ -1032,6 +1165,14 @@ public static class GuardsEngine
 
         public string Flush()
         {
+            if (_drainingPem || _drainingPrefixToken)
+            {
+                _drainingPem = false;
+                _drainingPrefixToken = false;
+                _pemDrainTail = string.Empty;
+                _buf.Clear();
+                return string.Empty;
+            }
             if (_buf.Length == 0)
             {
                 return string.Empty;
@@ -1100,7 +1241,7 @@ public static class GuardsEngine
 
     private readonly record struct ImmuneSpan(int Start, int End);
 
-    private readonly record struct DetectedSpan(string Category, bool IsSecret, int Start, int End);
+    private readonly record struct DetectedSpan(string Category, bool IsSecret, int Start, int End, bool IsPrefix = false);
 
     private sealed record DetectorRule(
         string Category,
@@ -1121,32 +1262,32 @@ public static class GuardsEngine
                 "ANTHROPIC_KEY",
                 true,
                 false,
-                new Regex(@"sk-ant-(?:api[0-9]{2}|admin[0-9]{2}|oat[0-9]{2}|sid[0-9]{2})-[A-Za-z0-9_-]{16,160}", NonBt),
+                new Regex(@"sk-ant-(?:api[0-9]{2}|admin[0-9]{2}|oat[0-9]{2}|sid[0-9]{2})-[A-Za-z0-9_-]+", NonBt),
                 0,
                 0,
                 IsWordBoundaryLeft,
                 IsWordBoundaryRight,
-                null),
+                static (val, _, _) => val.Length >= 28 && val.Length <= 190),
             new(
                 "OPENAI_KEY",
                 true,
                 false,
-                new Regex(@"sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,200}|sk-[A-Za-z0-9]{20,64}", NonBt),
+                new Regex(@"sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]+|sk-[A-Za-z0-9]+", NonBt),
                 0,
                 0,
                 IsWordBoundaryLeft,
                 IsWordBoundaryRight,
-                static (val, _, _) => !string.Equals(val, "sk-test-example-0000", StringComparison.OrdinalIgnoreCase)),
+                static (val, _, _) => IsValidOpenAiKey(val)),
             new(
                 "GITHUB_PAT",
                 true,
                 false,
-                new Regex(@"gh[pousr]_[A-Za-z0-9]{24,80}|github_pat_[A-Za-z0-9_]{24,120}", NonBt),
+                new Regex(@"gh[pousr]_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+", NonBt),
                 0,
                 0,
                 IsWordBoundaryLeft,
                 IsWordBoundaryRight,
-                null),
+                static (val, _, _) => val.Length >= 28 && val.Length <= 140),
             new(
                 "AWS_KEY",
                 true,
@@ -1158,40 +1299,160 @@ public static class GuardsEngine
                 IsWordBoundaryRight,
                 static (val, _, _) => !string.Equals(val, DocAwsSample, StringComparison.Ordinal)),
             new(
-                "SLACK_TOKEN",
+                "GCP_API_KEY",
                 true,
                 false,
-                new Regex(@"xox[baprs]-[0-9A-Za-z-]{16,120}|https://hooks\.slack\.com/services/T[A-Z0-9]{8,12}/B[A-Z0-9]{8,12}/[A-Za-z0-9]{20,40}", NonBt),
+                new Regex(@"AIza[0-9A-Za-z_-]+", NonBt),
                 0,
                 0,
                 IsWordBoundaryLeft,
                 IsWordBoundaryRight,
-                null),
+                static (val, _, _) => val.Length == 39),
+            new(
+                "SLACK_TOKEN",
+                true,
+                false,
+                new Regex(@"xox[baprs]-[0-9A-Za-z-]+|https://hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]+", NonBt),
+                0,
+                0,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (val, _, _) => val.Length >= 20 && val.Length <= 160),
             new(
                 "STRIPE_KEY",
                 true,
                 false,
-                new Regex(@"(?:sk_live|rk_live|sk_test|rk_test|whsec)_[A-Za-z0-9]{16,120}", NonBt),
+                new Regex(@"(?:sk_live|rk_live|sk_test|rk_test|whsec)_[A-Za-z0-9]+", NonBt),
                 0,
                 0,
                 IsWordBoundaryLeft,
                 IsWordBoundaryRight,
-                static (val, _, _) => !string.Equals(val, DocStripeSample, StringComparison.Ordinal)),
+                static (val, _, _) => val.Length >= 22 && val.Length <= 140 && !string.Equals(val, DocStripeSample, StringComparison.Ordinal)),
+            new(
+                "JWT_BEARER",
+                true,
+                false,
+                new Regex(@"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", NonBt),
+                0,
+                0,
+                IsNotJwtCharLeft,
+                IsNotJwtCharRight,
+                static (val, _, _) => IsValidJwtBearer(val)),
             new(
                 "DATABASE_URI",
                 true,
                 false,
-                new Regex(@"(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^: \t\r\n'""/@]{1,64}:[^ \t\r\n'""/@]{6,128}@[^ \t\r\n'""`<>]{3,160}", NonBtCI),
+                new Regex(@"(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^: \t\r\n'""/@]+:[^ \t\r\n'""/@]+@[^ \t\r\n'""`<>]+", NonBtCI),
                 0,
                 0,
                 IsWordBoundaryLeft,
                 null,
-                null),
+                static (val, _, _) => IsValidDatabaseUri(val)),
+            new(
+                "NPM_TOKEN",
+                true,
+                false,
+                new Regex(@"npm_[A-Za-z0-9]+", NonBt),
+                0,
+                0,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (val, _, _) => val.Length >= 34 && val.Length <= 64),
+            new(
+                "SENDGRID_KEY",
+                true,
+                false,
+                new Regex(@"SG\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", NonBt),
+                0,
+                0,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (val, _, _) => IsValidSendGridKey(val)),
+            new(
+                "HUGGINGFACE_TOKEN",
+                true,
+                false,
+                new Regex(@"hf_[A-Za-z0-9]+", NonBt),
+                0,
+                0,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (val, _, _) => val.Length >= 27 && val.Length <= 67),
+            new(
+                "DOCKER_PAT",
+                true,
+                false,
+                new Regex(@"dckr_pat_[A-Za-z0-9_-]+", NonBt),
+                0,
+                0,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (val, _, _) => val.Length >= 33 && val.Length <= 73),
+            new(
+                "DIGITALOCEAN_TOKEN",
+                true,
+                false,
+                new Regex(@"dop_v1_[a-f0-9]+", NonBt),
+                0,
+                0,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (val, _, _) => val.Length == 71),
+            new(
+                "TWILIO_KEY",
+                true,
+                false,
+                new Regex(@"SK[0-9a-f]+", NonBt),
+                0,
+                0,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (val, _, _) => val.Length == 34),
+            new(
+                "API_KEY",
+                true,
+                false,
+                new Regex(@"glpat-[A-Za-z0-9_-]+|GOCSPX-[A-Za-z0-9_-]+|xai-[A-Za-z0-9_-]+|gsk_[A-Za-z0-9]+", NonBt),
+                0,
+                0,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (val, _, _) => val.Length >= 24 && val.Length <= 170),
+            new(
+                "ENV_SECRET_ASSIGNMENT",
+                true,
+                false,
+                new Regex(@"((?:[A-Z0-9_]+_)?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET))[ \t]*=[ \t]*""([A-Za-z0-9_./+=-]+)""", NonBt),
+                1,
+                2,
+                IsWordBoundaryLeft,
+                null,
+                static (val, _, m) => m.Groups[1].Length <= 56 && IsValidEnvSecretValue(val)),
+            new(
+                "ENV_SECRET_ASSIGNMENT",
+                true,
+                false,
+                new Regex(@"((?:[A-Z0-9_]+_)?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET))[ \t]*=[ \t]*'([A-Za-z0-9_./+=-]+)'", NonBt),
+                1,
+                2,
+                IsWordBoundaryLeft,
+                null,
+                static (val, _, m) => m.Groups[1].Length <= 56 && IsValidEnvSecretValue(val)),
+            new(
+                "ENV_SECRET_ASSIGNMENT",
+                true,
+                false,
+                new Regex(@"((?:[A-Z0-9_]+_)?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET))[ \t]*=[ \t]*([A-Za-z0-9_./+=-]+)", NonBt),
+                1,
+                2,
+                IsWordBoundaryLeft,
+                null,
+                static (val, _, m) => m.Groups[1].Length <= 56 && IsValidEnvSecretValue(val)),
             new(
                 "PASSWORD",
                 true,
                 false,
-                new Regex(@"[""']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))[""']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}""([^""\r\n]{6,256})""", NonBtCI),
+                new Regex(@"[""']?([A-Za-z0-9_.-]*(?:password|passwd|passphrase|pwd))[""']?[ \t]*(?::=|=|:)[ \t]*""([^""\r\n]+)""", NonBtCI),
                 1,
                 2,
                 IsPasswordKeyLeft,
@@ -1201,7 +1462,7 @@ public static class GuardsEngine
                 "PASSWORD",
                 true,
                 false,
-                new Regex(@"[""']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))[""']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}'([^'\r\n]{6,256})'", NonBtCI),
+                new Regex(@"[""']?([A-Za-z0-9_.-]*(?:password|passwd|passphrase|pwd))[""']?[ \t]*(?::=|=|:)[ \t]*'([^'\r\n]+)'", NonBtCI),
                 1,
                 2,
                 IsPasswordKeyLeft,
@@ -1211,7 +1472,7 @@ public static class GuardsEngine
                 "PASSWORD",
                 true,
                 false,
-                new Regex(@"[""']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))[""']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}([^ \t\r\n'""`,;]{6,256})", NonBtCI),
+                new Regex(@"[""']?([A-Za-z0-9_.-]*(?:password|passwd|passphrase|pwd))[""']?[ \t]*(?::=|=|:)[ \t]*([^ \t\r\n'""`,;]+)", NonBtCI),
                 1,
                 2,
                 IsPasswordKeyLeft,
@@ -1221,7 +1482,7 @@ public static class GuardsEngine
                 "PASSWORD",
                 true,
                 false,
-                new Regex(@"(--(?:password|passwd|passphrase|pwd))(?:=|[ \t]{1,8})""([^""\r\n]{6,256})""", NonBtCI),
+                new Regex(@"(--(?:password|passwd|passphrase|pwd))(?:=|[ \t]+)""([^""\r\n]+)""", NonBtCI),
                 1,
                 2,
                 IsCliFlagLeft,
@@ -1231,7 +1492,7 @@ public static class GuardsEngine
                 "PASSWORD",
                 true,
                 false,
-                new Regex(@"(--(?:password|passwd|passphrase|pwd))(?:=|[ \t]{1,8})'([^'\r\n]{6,256})'", NonBtCI),
+                new Regex(@"(--(?:password|passwd|passphrase|pwd))(?:=|[ \t]+)'([^'\r\n]+)'", NonBtCI),
                 1,
                 2,
                 IsCliFlagLeft,
@@ -1241,7 +1502,7 @@ public static class GuardsEngine
                 "PASSWORD",
                 true,
                 false,
-                new Regex(@"(--(?:password|passwd|passphrase|pwd))(?:=|[ \t]{1,8})([^ \t\r\n'""`;|&<>]{6,256})", NonBtCI),
+                new Regex(@"(--(?:password|passwd|passphrase|pwd))(?:=|[ \t]+)([^ \t\r\n'""`;|&<>]+)", NonBtCI),
                 1,
                 2,
                 IsCliFlagLeft,
@@ -1251,7 +1512,37 @@ public static class GuardsEngine
                 "PASSWORD",
                 true,
                 false,
-                new Regex(@"[?&](?:password|passwd|passphrase|pwd)=([^&# \t\r\n'""`<>]{6,256})", NonBtCI),
+                new Regex(@"(-p)""([^""\r\n]+)""", NonBt),
+                1,
+                2,
+                IsMysqlShortFlagLeft,
+                null,
+                static (val, fullText, m) => val.Length <= 128 && HasMysqlCueLeft(fullText, m.Groups[1].Index) && IsValidPasswordValue(val)),
+            new(
+                "PASSWORD",
+                true,
+                false,
+                new Regex(@"(-p)'([^'\r\n]+)'", NonBt),
+                1,
+                2,
+                IsMysqlShortFlagLeft,
+                null,
+                static (val, fullText, m) => val.Length <= 128 && HasMysqlCueLeft(fullText, m.Groups[1].Index) && IsValidPasswordValue(val)),
+            new(
+                "PASSWORD",
+                true,
+                false,
+                new Regex(@"(-p)([^ \t\r\n'""`;|&<>-][^ \t\r\n'""`;|&<>]+)", NonBt),
+                1,
+                2,
+                IsMysqlShortFlagLeft,
+                null,
+                static (val, fullText, m) => val.Length <= 128 && HasMysqlCueLeft(fullText, m.Groups[1].Index) && IsValidPasswordValue(val)),
+            new(
+                "PASSWORD",
+                true,
+                false,
+                new Regex(@"[?&](?:password|passwd|passphrase|pwd)=([^&# \t\r\n'""`<>]+)", NonBtCI),
                 0,
                 1,
                 null,
@@ -1261,12 +1552,62 @@ public static class GuardsEngine
                 "CREDIT_CARD",
                 false,
                 true,
-                new Regex(@"(?:[0-9][ -]?){13,18}[0-9]", NonBt),
+                new Regex(@"[0-9]{4}(?:[ -]?[0-9]{4}){3}|[0-9]{4}[ -]?[0-9]{6}[ -]?[0-9]{5}|[0-9]{13,19}", NonBt),
                 0,
                 0,
                 IsNotCardNeighborLeft,
                 IsNotCardNeighborRight,
                 static (val, _, _) => IsValidLuhn(val)),
+            new(
+                "IBAN",
+                false,
+                true,
+                new Regex(@"[A-Z]{2}[0-9]{2}[A-Z0-9]+", NonBt),
+                0,
+                0,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (val, _, _) => IsValidIbanMod97(val)),
+            new(
+                "ROUTING_NUMBER",
+                false,
+                true,
+                new Regex(@"[0-9]{9}", NonBt),
+                0,
+                0,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (val, fullText, m) => IsValidRoutingNumber(val, fullText, m.Index)),
+            new(
+                "TIN_EIN",
+                false,
+                true,
+                new Regex(@"(?:EIN|TIN)[ \t:=#-]+([0-9]{2}-[0-9]{7})", NonBtCI),
+                0,
+                1,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (_, _, m) => m.Groups[1].Index - m.Index <= 10),
+            new(
+                "NPI",
+                false,
+                true,
+                new Regex(@"NPI[ \t:=#-]+([0-9]{10})", NonBtCI),
+                0,
+                1,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (_, _, m) => m.Groups[1].Index - m.Index <= 10),
+            new(
+                "MRN",
+                false,
+                true,
+                new Regex(@"MRN[ \t:=#-]+([A-Z0-9-]+)", NonBtCI),
+                0,
+                1,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (val, _, m) => val.Length >= 6 && val.Length <= 16 && m.Groups[1].Index - m.Index <= 10),
             new(
                 "SSN",
                 false,
@@ -1281,12 +1622,22 @@ public static class GuardsEngine
                 "EMAIL",
                 false,
                 true,
-                new Regex(@"[A-Za-z0-9_][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,6}\.[A-Za-z]{2,16}", NonBt),
+                new Regex(@"[A-Za-z0-9_][A-Za-z0-9._%+-]*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,16}", NonBt),
                 0,
                 0,
                 IsWordBoundaryLeft,
                 IsWordBoundaryRight,
                 static (val, fullText, m) => IsValidEmail(val, fullText, m.Index + m.Length)),
+            new(
+                "PHONE",
+                false,
+                true,
+                new Regex(@"(?:\+1[ -]?)?\([2-9][0-9]{2}\)[ -]?[2-9][0-9]{2}-[0-9]{4}|\+[1-9][0-9]{7,14}", NonBt),
+                0,
+                0,
+                IsNotDigitLeft,
+                IsNotDigitRight,
+                null),
             new(
                 "IP_ADDRESS",
                 false,
@@ -1297,7 +1648,115 @@ public static class GuardsEngine
                 IsNotIpNeighborLeft,
                 IsNotIpNeighborRight,
                 null),
+            new(
+                "MAC_ADDRESS",
+                false,
+                true,
+                new Regex(@"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", NonBt),
+                0,
+                0,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                null),
+            new(
+                "DATE_OF_BIRTH",
+                false,
+                true,
+                new Regex(@"(?:DOB|date[ _-]of[ _-]birth)[ \t:=]+([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{2}/[0-9]{2}/[0-9]{4})", NonBtCI),
+                0,
+                1,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (_, _, m) => m.Groups[1].Index - m.Index <= 22),
+            new(
+                "PASSPORT",
+                false,
+                true,
+                new Regex(@"passport[ \t:=#-]+([A-Z0-9]{6,9})", NonBtCI),
+                0,
+                1,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (_, _, m) => m.Groups[1].Index - m.Index <= 16),
+            new(
+                "DRIVERS_LICENSE",
+                false,
+                true,
+                new Regex(@"(?:DL|driver'?s?[ _-]license)[ \t:=#-]+([A-Z0-9-]+)", NonBtCI),
+                0,
+                1,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (val, _, m) => val.Length >= 6 && val.Length <= 16 && m.Groups[1].Index - m.Index <= 24),
+            new(
+                "STREET_ADDRESS",
+                false,
+                true,
+                new Regex(@"[0-9]{1,5} [A-Z][A-Za-z0-9.'-]*(?: [A-Za-z0-9.'-]+){0,3} (?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr)", NonBt),
+                0,
+                0,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (val, _, _) => val.Length <= 64),
+            new(
+                "SOCIAL_HANDLE",
+                false,
+                true,
+                new Regex(@"(?:handle|twitter|x|github)[ \t:=]+(@[A-Za-z0-9_]+)", NonBtCI),
+                0,
+                1,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (val, _, m) => val.Length >= 3 && val.Length <= 31 && m.Groups[1].Index - m.Index <= 14),
+            new(
+                "CRYPTO_ADDRESS",
+                false,
+                true,
+                new Regex(@"0x[a-fA-F0-9]+", NonBt),
+                0,
+                0,
+                IsWordBoundaryLeft,
+                IsWordBoundaryRight,
+                static (val, _, _) => val.Length == 42),
         };
+    }
+
+    private static Match FindValidPemBegin(string text, int startAt)
+    {
+        var pos = startAt;
+        while (pos < text.Length)
+        {
+            var m = PemBeginRegex.Match(text, pos);
+            if (!m.Success)
+            {
+                return m;
+            }
+            if (m.Length <= 52)
+            {
+                return m;
+            }
+            pos = m.Index + 1;
+        }
+        return Match.Empty;
+    }
+
+    private static Match FindValidPemEnd(string text, int startAt)
+    {
+        var pos = startAt;
+        while (pos < text.Length)
+        {
+            var m = PemEndRegex.Match(text, pos);
+            if (!m.Success)
+            {
+                return m;
+            }
+            if (m.Length <= 50)
+            {
+                return m;
+            }
+            pos = m.Index + 1;
+        }
+        return Match.Empty;
     }
 
     private static (List<DetectedSpan> Matches, List<ImmuneSpan> Immune) ScanSpans(string text, GuardsPolicy policy)
@@ -1310,11 +1769,11 @@ public static class GuardsEngine
         var immune = new List<ImmuneSpan>();
         if (policy.PiiRedaction.CodeDiffImmunity)
         {
-            CollectImmune(text, UuidRegex, IsWordBoundaryLeft, IsWordBoundaryRight, immune);
-            CollectImmune(text, GitShaRegex, IsNotHexTokenLeft, IsWordBoundaryRight, immune);
-            CollectImmune(text, CommitLineRegex, IsWordBoundaryLeft, IsWordBoundaryRight, immune);
-            CollectImmune(text, SemverRegex, IsNotDotOrDigitLeft, IsNotDotOrDigitRight, immune);
-            CollectImmune(text, LoopbackIpRegex, IsNotIpNeighborLeft, IsNotIpNeighborRight, immune);
+            CollectImmune(text, UuidRegex, IsWordBoundaryLeft, IsWordBoundaryRight, null, immune);
+            CollectImmune(text, GitShaRegex, IsNotHexTokenLeft, IsWordBoundaryRight, static m => m.Length is 40 or 64, immune);
+            CollectImmune(text, CommitLineRegex, IsWordBoundaryLeft, IsWordBoundaryRight, static m => m.Length >= 15 && m.Length <= 140, immune);
+            CollectImmune(text, SemverRegex, IsNotDotOrDigitLeft, IsNotDotOrDigitRight, static m => m.Length <= 48, immune);
+            CollectImmune(text, LoopbackIpRegex, IsNotIpNeighborLeft, IsNotIpNeighborRight, null, immune);
         }
 
         var candidates = new List<DetectedSpan>();
@@ -1325,14 +1784,14 @@ public static class GuardsEngine
             var pos = 0;
             while (pos < text.Length)
             {
-                var bm = PemBeginRegex.Match(text, pos);
+                var bm = FindValidPemBegin(text, pos);
                 if (!bm.Success)
                 {
                     break;
                 }
                 var bStart = bm.Index;
                 var bEnd = bm.Index + bm.Length;
-                var em = PemEndRegex.Match(text, bEnd);
+                var em = FindValidPemEnd(text, bEnd);
                 int matchEnd;
                 if (em.Success && em.Index - bEnd >= 1 && em.Index - bEnd <= 16384)
                 {
@@ -1383,7 +1842,7 @@ public static class GuardsEngine
                     continue;
                 }
                 var bStart = bg.Index;
-                var bEnd = rule.BoundaryGroup == 0 ? m.Index + m.Length : vg.Index + vg.Length;
+                var bEnd = rule.BoundaryGroup == 0 && rule.ValueGroup == 0 ? m.Index + m.Length : vg.Index + vg.Length;
                 if (rule.LeftCheck is not null && !rule.LeftCheck(text, bStart))
                 {
                     pos = m.Index + 1;
@@ -1445,7 +1904,7 @@ public static class GuardsEngine
                     var matchedVal = text.Substring(idx, end - idx);
                     if (allowSet is null || (!allowSet.Contains(matchedVal) && !allowSet.Contains(term)))
                     {
-                        candidates.Add(new DetectedSpan("CUSTOM_DENYLIST", true, idx, end));
+                        candidates.Add(new DetectedSpan("CUSTOM_DENYLIST", true, idx, end, isPrefix));
                     }
                     pos = end > idx ? end : idx + 1;
                 }
@@ -1494,6 +1953,7 @@ public static class GuardsEngine
         Regex regex,
         Func<string, int, bool> leftCheck,
         Func<string, int, bool> rightCheck,
+        Func<Match, bool>? matchFilter,
         List<ImmuneSpan> dest)
     {
         var pos = 0;
@@ -1506,7 +1966,7 @@ public static class GuardsEngine
             }
             var start = m.Index;
             var end = m.Index + m.Length;
-            if (leftCheck(text, start) && rightCheck(text, end))
+            if ((matchFilter is null || matchFilter(m)) && leftCheck(text, start) && rightCheck(text, end))
             {
                 dest.Add(new ImmuneSpan(start, end));
             }
@@ -1612,15 +2072,85 @@ public static class GuardsEngine
         return list;
     }
 
+    private static bool IsValidOpenAiKey(string val)
+    {
+        if (string.Equals(val, "sk-test-example-0000", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        if (val.StartsWith("sk-proj-", StringComparison.Ordinal)
+            || val.StartsWith("sk-svcacct-", StringComparison.Ordinal)
+            || val.StartsWith("sk-admin-", StringComparison.Ordinal))
+        {
+            return val.Length >= 28 && val.Length <= 220;
+        }
+        return val.Length >= 23 && val.Length <= 67;
+    }
+
+    private static bool IsValidJwtBearer(string val)
+    {
+        var parts = val.Split('.');
+        return parts.Length == 3
+            && parts[0].Length >= 10 && parts[0].Length <= 512
+            && parts[1].Length >= 10 && parts[1].Length <= 1024
+            && parts[2].Length >= 10 && parts[2].Length <= 512;
+    }
+
+    private static bool IsValidSendGridKey(string val)
+    {
+        var parts = val.Split('.');
+        return parts.Length == 3
+            && parts[1].Length >= 16 && parts[1].Length <= 64
+            && parts[2].Length >= 16 && parts[2].Length <= 64;
+    }
+
+    private static bool IsValidDatabaseUri(string val)
+    {
+        var schemeSep = val.IndexOf("://", StringComparison.Ordinal);
+        if (schemeSep < 0)
+        {
+            return false;
+        }
+        var rest = val[(schemeSep + 3)..];
+        var atIdx = rest.IndexOf('@');
+        var colonIdx = rest.IndexOf(':');
+        if (colonIdx <= 0 || atIdx <= colonIdx + 1)
+        {
+            return false;
+        }
+        var userLen = colonIdx;
+        var passLen = atIdx - colonIdx - 1;
+        var hostLen = rest.Length - atIdx - 1;
+        return userLen <= 64 && passLen >= 6 && passLen <= 128 && hostLen >= 3 && hostLen <= 200;
+    }
+
+    private static bool IsValidEnvSecretValue(string val)
+    {
+        if (val.Length < 12 || val.Length > 256)
+        {
+            return false;
+        }
+        if (val.StartsWith('$') || EnvSecretRejectValues.Contains(val))
+        {
+            return false;
+        }
+        return true;
+    }
+
     private static bool ValidatePasswordKv(string val, string fullText, Match m)
     {
         var key = m.Groups[1].Value;
-        if (!IsValidPasswordKey(key))
+        if (key.Length > 48 || !IsValidPasswordKey(key))
         {
             return false;
         }
         var vg = m.Groups[2];
-        var between = fullText.Substring(m.Groups[1].Index + m.Groups[1].Length, vg.Index - (m.Groups[1].Index + m.Groups[1].Length));
+        var betweenLen = vg.Index - (m.Groups[1].Index + m.Groups[1].Length);
+        if (betweenLen < 0 || betweenLen > 36)
+        {
+            return false;
+        }
+        var between = fullText.Substring(m.Groups[1].Index + m.Groups[1].Length, betweenLen);
         if (between.Contains("==", StringComparison.Ordinal)
             || between.Contains("!=", StringComparison.Ordinal)
             || between.Contains("<=", StringComparison.Ordinal)
@@ -1656,7 +2186,7 @@ public static class GuardsEngine
 
     private static bool IsValidPasswordValue(string val)
     {
-        if (string.IsNullOrWhiteSpace(val) || val.Length < 6)
+        if (string.IsNullOrWhiteSpace(val) || val.Length < 6 || val.Length > 256)
         {
             return false;
         }
@@ -1679,6 +2209,69 @@ public static class GuardsEngine
             return false;
         }
         return true;
+    }
+
+    private static bool IsValidIbanMod97(string val)
+    {
+        if (val.Length < 15 || val.Length > 34)
+        {
+            return false;
+        }
+        var rearranged = val[4..] + val[..4];
+        var remainder = 0;
+        foreach (var ch in rearranged)
+        {
+            if (ch >= '0' && ch <= '9')
+            {
+                remainder = (remainder * 10 + (ch - '0')) % 97;
+            }
+            else if (ch >= 'A' && ch <= 'Z')
+            {
+                var num = ch - 'A' + 10;
+                remainder = (remainder * 100 + num) % 97;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        return remainder == 1;
+    }
+
+    private static bool IsValidRoutingNumber(string val, string fullText, int startIdx)
+    {
+        if (val.Length != 9 || val == "000000000")
+        {
+            return false;
+        }
+        Span<int> d = stackalloc int[9];
+        for (var i = 0; i < 9; i++)
+        {
+            if (!IsAsciiDigit(val[i])) return false;
+            d[i] = val[i] - '0';
+        }
+        var checksum = 3 * (d[0] + d[3] + d[6]) + 7 * (d[1] + d[4] + d[7]) + (d[2] + d[5] + d[8]);
+        if (checksum % 10 != 0)
+        {
+            return false;
+        }
+        var prefix = d[0] * 10 + d[1];
+        var validFedPrefix = (prefix >= 1 && prefix <= 12)
+            || (prefix >= 21 && prefix <= 32)
+            || (prefix >= 61 && prefix <= 72)
+            || prefix == 80;
+        if (validFedPrefix)
+        {
+            var leftStart = Math.Max(0, startIdx - 40);
+            var leftSlice = fullText.Substring(leftStart, startIdx - leftStart);
+            if (RoutingCueRegex.IsMatch(leftSlice))
+            {
+                return true;
+            }
+            return true;
+        }
+        var cueStart = Math.Max(0, startIdx - 40);
+        return RoutingCueRegex.IsMatch(fullText.Substring(cueStart, startIdx - cueStart));
     }
 
     private static bool IsValidSsn(string val)
@@ -1745,8 +2338,12 @@ public static class GuardsEngine
 
     private static bool IsValidEmail(string val, string fullText, int endPos)
     {
+        if (val.Length > 540)
+        {
+            return false;
+        }
         var atIdx = val.LastIndexOf('@');
-        if (atIdx <= 0)
+        if (atIdx <= 0 || atIdx > 64)
         {
             return false;
         }
@@ -1777,7 +2374,11 @@ public static class GuardsEngine
 
     private static bool IsWordBoundaryLeft(string s, int idx) => idx <= 0 || !IsAsciiWord(s[idx - 1]);
     private static bool IsWordBoundaryRight(string s, int idx) => idx >= s.Length || !IsAsciiWord(s[idx]);
-    private static bool IsNotHexTokenLeft(string s, int idx) => idx <= 0 || (!IsAsciiWord(s[idx - 1]) && s[idx - 1] != '=' && s[idx - 1] != '-');
+    private static bool IsNotDigitLeft(string s, int idx) => idx <= 0 || !IsAsciiDigit(s[idx - 1]);
+    private static bool IsNotDigitRight(string s, int idx) => idx >= s.Length || !IsAsciiDigit(s[idx]);
+    private static bool IsNotJwtCharLeft(string s, int idx) => idx <= 0 || (!IsAsciiWord(s[idx - 1]) && s[idx - 1] != '-');
+    private static bool IsNotJwtCharRight(string s, int idx) => idx >= s.Length || (!IsAsciiWord(s[idx]) && s[idx] != '-');
+    private static bool IsNotHexTokenLeft(string s, int idx) => idx <= 0 || (!IsAsciiWord(s[idx - 1]) && s[idx - 1] != '-');
     private static bool IsNotDotOrDigitLeft(string s, int idx) => idx <= 0 || (s[idx - 1] != '.' && !IsAsciiDigit(s[idx - 1]));
     private static bool IsNotDotOrDigitRight(string s, int idx) => idx >= s.Length || (s[idx] != '.' && !IsAsciiDigit(s[idx]));
     private static bool IsNotSsnNeighborLeft(string s, int idx) => idx <= 0 || (!IsAsciiAlphaNum(s[idx - 1]) && s[idx - 1] != '-');
@@ -1788,6 +2389,32 @@ public static class GuardsEngine
     private static bool IsNotIpNeighborRight(string s, int idx) => idx >= s.Length || (!IsAsciiAlphaNum(s[idx]) && s[idx] != '.');
     private static bool IsPasswordKeyLeft(string s, int idx) => idx <= 0 || (!IsAsciiWord(s[idx - 1]) && s[idx - 1] != '-' && s[idx - 1] != '?' && s[idx - 1] != '&');
     private static bool IsCliFlagLeft(string s, int idx) => idx <= 0 || IsStreamSpace(s[idx - 1]) || s[idx - 1] is '\'' or '"' or '(';
+    private static bool IsMysqlShortFlagLeft(string s, int idx) => idx > 0 && (s[idx - 1] == ' ' || s[idx - 1] == '\t');
+
+    private static bool HasMysqlCueLeft(string s, int flagIdx)
+    {
+        var lineStart = flagIdx;
+        while (lineStart > 0 && s[lineStart - 1] != '\n' && s[lineStart - 1] != '\r' && flagIdx - lineStart < 96)
+        {
+            lineStart--;
+        }
+        var slice = s.Substring(lineStart, flagIdx - lineStart);
+        var pos = 0;
+        while (pos < slice.Length)
+        {
+            var m = MysqlCueRegex.Match(slice, pos);
+            if (!m.Success)
+            {
+                return false;
+            }
+            if (IsWordBoundaryLeft(slice, m.Index) && IsWordBoundaryRight(slice, m.Index + m.Length))
+            {
+                return true;
+            }
+            pos = m.Index + 1;
+        }
+        return false;
+    }
 
     private static string NormalizePosixPath(string filePath)
     {

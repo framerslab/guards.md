@@ -874,9 +874,56 @@ class GuardsMdConformanceTest(unittest.TestCase):
             sys.stdin = old_stdin
         replies = [json.loads(line) for line in mcp_out.getvalue().splitlines() if line.strip()]
         self.assertEqual(replies[0]["id"], 0)
-        self.assertEqual(len(replies[1]["result"]["tools"]), 3)
+        self.assertEqual(len(replies[1]["result"]["tools"]), 5)
         self.assertIn("[OPENAI_KEY_REDACTED]", replies[2]["result"]["structuredContent"]["redactedText"])
         self.assertTrue(replies[3]["result"]["structuredContent"]["denied"])
+
+        # Verify Content-Length LSP-framed MCP request round-trip
+        ping_body = '{"jsonrpc":"2.0","id":7,"method":"ping"}'
+        framed_in = f"Content-Length: {len(ping_body)}\r\n\r\n{ping_body}"
+        framed_out = io.StringIO()
+        try:
+            sys.stdin = io.StringIO(framed_in)
+            with contextlib.redirect_stdout(framed_out):
+                self.assertEqual(guards_md.main(["mcp-server", "--dir", str(REPO_ROOT)]), 0)
+        finally:
+            sys.stdin = old_stdin
+        self.assertTrue(framed_out.getvalue().startswith("Content-Length: "))
+        self.assertIn('"id":7', framed_out.getvalue())
+
+        # Verify self-protection (guards.lock + .git/hooks) and nested subdirectory GUARDS.md enforcement
+        with tempfile.TemporaryDirectory() as td:
+            root_d = Path(td)
+            (root_d / "GUARDS.md").write_text('---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n    - "private/**"\n---\n', encoding="utf-8")
+            (root_d / "public.txt").write_text("ok\n", encoding="utf-8")
+            (root_d / "private").mkdir()
+            try:
+                os.symlink(str(root_d / "public.txt"), str(root_d / "private" / "link.txt"))
+                has_sym = True
+            except OSError:
+                has_sym = False
+            (root_d / "payments").mkdir()
+            (root_d / "payments" / "GUARDS.md").write_text('---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n    - "**/vault.secret"\n---\n', encoding="utf-8")
+            sub_reqs = [
+                {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "guards_check_path", "arguments": {"path": "guards.lock", "write": True}}},
+                {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "guards_check_path", "arguments": {"path": ".git/hooks/pre-commit", "write": True}}},
+                {"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "guards_check_path", "arguments": {"path": "payments/vault.secret"}}},
+            ]
+            if has_sym:
+                sub_reqs.append({"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "guards_check_path", "arguments": {"path": str(root_d / "private" / "link.txt")}}})
+            sub_out = io.StringIO()
+            try:
+                sys.stdin = io.StringIO("\n".join(json.dumps(r) for r in sub_reqs) + "\n")
+                with contextlib.redirect_stdout(sub_out):
+                    self.assertEqual(guards_md.main(["mcp-server", "--dir", str(root_d)]), 0)
+            finally:
+                sys.stdin = old_stdin
+            sub_res = {r["id"]: r["result"]["structuredContent"] for r in (json.loads(l) for l in sub_out.getvalue().splitlines() if l.strip())}
+            self.assertEqual(sub_res[10]["reason"], "GUARDS_SELF_PROTECTED_PATH")
+            self.assertEqual(sub_res[11]["reason"], "GUARDS_SELF_PROTECTED_PATH")
+            self.assertEqual(sub_res[12]["reason"], "GUARDS_DENY_PATH")
+            if has_sym:
+                self.assertEqual(sub_res[13]["reason"], "GUARDS_DENY_PATH")
 
 
 if __name__ == "__main__":

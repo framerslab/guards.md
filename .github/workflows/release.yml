@@ -48,7 +48,7 @@ permissions:
 jobs:
   attach-jvm-jars:
     name: Build Java 17 JARs, attach to Release, and publish to GitHub Packages Maven
-    if: ${{ github.event_name == 'release' || inputs.publish_containers == true }}
+    if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_containers == true) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -95,6 +95,7 @@ jobs:
           printf '<settings><servers><server><id>github</id><username>%s</username><password>%s</password></server></servers></settings>\n' \
             "${GITHUB_ACTOR}" "${GH_TOKEN}" > ~/.m2/settings.xml
           for artifact_id in guards-md guardrails-md; do
+            set +e
             mvn -B -ntp deploy:deploy-file \
               -DgroupId=md.guards \
               -DartifactId="${artifact_id}" \
@@ -104,7 +105,17 @@ jobs:
               -Dsources="target/${SRC_JAR}" \
               -Djavadoc="target/${DOC_JAR}" \
               -DrepositoryId=github \
-              -Durl="https://maven.pkg.github.com/framerslab/guards.md" || echo "Notice: GitHub Packages Maven ${artifact_id}:${POM_VER} already exists or skipped."
+              -Durl="https://maven.pkg.github.com/framerslab/guards.md" > /tmp/mvn-deploy.log 2>&1
+            MVN_RC=$?
+            set -e
+            if [ "$MVN_RC" -ne 0 ]; then
+              if grep -qiE "409|Conflict" /tmp/mvn-deploy.log; then
+                echo "Notice: GitHub Packages Maven md.guards:${artifact_id}:${POM_VER} already exists (409 Conflict)."
+              else
+                cat /tmp/mvn-deploy.log >&2
+                exit "$MVN_RC"
+              fi
+            fi
           done
 
   attach-rust-binaries:
@@ -145,32 +156,30 @@ jobs:
 
   publish-ghcr:
     name: Publish OCI Containers to GitHub Container Registry (guards-md, guardrails-md, mcp-guards, mcp-guardrails)
-    if: ${{ github.event_name == 'release' || inputs.publish_containers == true }}
+    if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_containers == true) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v4
-      - name: Log in to ghcr.io and push 4 container namespaces
+      - name: Log in to ghcr.io and push 4 per-entrypoint container namespaces
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VER="$(node -p "require('./packages/guards-cli/package.json').version")"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker build -t "ghcr.io/framerslab/guards-md:${VER}" -t "ghcr.io/framerslab/guards-md:latest" .
-          for img in guardrails-md mcp-guards mcp-guardrails; do
-            docker tag "ghcr.io/framerslab/guards-md:${VER}" "ghcr.io/framerslab/${img}:${VER}"
-            docker tag "ghcr.io/framerslab/guards-md:${VER}" "ghcr.io/framerslab/${img}:latest"
-          done
           for img in guards-md guardrails-md mcp-guards mcp-guardrails; do
+            docker build --build-arg ENTRY_BIN="${img}" \
+              -t "ghcr.io/framerslab/${img}:${VER}" \
+              -t "ghcr.io/framerslab/${img}:latest" .
             docker push "ghcr.io/framerslab/${img}:${VER}"
             docker push "ghcr.io/framerslab/${img}:latest"
           done
 
   publish-npm:
     name: Publish 39 npm packages (unscoped primary + guardrails-md / mcp-* aliases + @framers mirrors)
-    if: ${{ github.event_name == 'release' || inputs.publish_npm == true }}
+    if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_npm == true) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -414,7 +423,7 @@ jobs:
 
   publish-pypi:
     name: Publish 28 PyPI packages (guards-md + guardrails-md, mcp-guards, mcp-guardrails-md, SDK & CLI aliases)
-    if: ${{ (github.event_name == 'release' && github.event.release.prerelease != true) || inputs.publish_pypi == true }}
+    if: ${{ (github.event_name == 'release' && github.event.release.prerelease != true) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_pypi == true) }}
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -504,7 +513,7 @@ jobs:
 
   publish-crates:
     name: Publish 16 Rust crates to crates.io (when CARGO_REGISTRY_TOKEN is configured)
-    if: ${{ github.event_name == 'release' || inputs.publish_crates == true }}
+    if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_crates == true) }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -602,7 +611,7 @@ jobs:
 
   publish-nuget:
     name: Publish 10 .NET 8 packages to NuGet.org (when NUGET_API_KEY is configured)
-    if: ${{ github.event_name == 'release' || inputs.publish_nuget == true }}
+    if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_nuget == true) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -626,7 +635,7 @@ jobs:
 
   publish-rubygems:
     name: Publish 12 Ruby gems to RubyGems.org (when RUBYGEMS_API_KEY is configured)
-    if: ${{ github.event_name == 'release' || inputs.publish_rubygems == true }}
+    if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_rubygems == true) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

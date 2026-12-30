@@ -63,4 +63,3 @@ WORKDIR /workspace
 USER node
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
-CMD ["--help"]

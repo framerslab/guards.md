@@ -5977,13 +5977,21 @@ export function runGuardsCli(rawArgs = process.argv.slice(2), rawBin = process.a
     return;
   }
 
-  if (binBase === 'mcp-guards') {
+  if (binBase === 'mcp-guards' || binBase === 'mcp-guardrails' || binBase.includes('mcp')) {
+    if (rawArgs[0] === '--version' || rawArgs[0] === '-v' || rawArgs[0] === 'version') {
+      console.log(CLI_VERSION);
+      return;
+    }
     if (rawArgs[0] === '--help' || rawArgs[0] === '-h') {
       printHelp(binBase);
       process.exit(0);
     }
     if (rawArgs[0] === 'mcp-server' || rawArgs[0] === '--server') {
       cmdMcpServer(rawArgs.slice(1));
+      return;
+    }
+    if (rawArgs[0] === '--dir' && !rawArgs.includes('--') && rawArgs.length === 2 && !process.stdin.isTTY) {
+      cmdMcpServer(rawArgs);
       return;
     }
     if (rawArgs[0] === 'wrap-config' || rawArgs[0] === 'mcp-wrap-config') {

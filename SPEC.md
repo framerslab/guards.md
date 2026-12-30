@@ -240,7 +240,8 @@ New `GUARDS.md` 1.0 ports (such as Go, Rust, Java, C#, or Python) **MUST** follo
 ## 11. Known limits and v1.1 drafts
 
 - Built-in pattern detectors match 36 structured formats and do not detect free-text person names, company names, clinical diagnoses, or unlabeled custom tokens. Add `.guards/custom-detectors.json`, `denylist` entries, or a local named-entity recognition classifier (`customGuards`) where needed.
-- Coding-agent hooks gate file tools, shell commands that name a denied file or search a folder that holds one, and one-line programs that name one. They cannot see inside a script that an agent writes to a file and then runs, and they let a command copy or pack a whole folder; unrestricted shell execution still requires an OS or container sandbox.
+- Coding-agent hooks gate file tools, shell commands that name a denied file, search a folder that holds one or hand its name to another command, and one-line programs that name one. They cannot see inside a script that an agent writes to a file and then runs. They do not follow a program that walks a folder by itself (`prettier --write .`, Python's `os.walk`), and they let a command copy or pack a whole folder. Unrestricted shell execution still requires an OS or container sandbox.
+- In a shell command, the hooks let a file made to be shown be read (`.env.example`, `.env.sample`, `id_ed25519.pub`) unless a `deny_paths` pattern names that ending.
 - Guardrails are technical controls and do not by themselves establish HIPAA, PCI-DSS, GDPR, or SOC 2 compliance.
 - Declarative `guards.lock` rule packs (`self-protect`, `destructive-ops`, `mcp-pin`, `egress-allowlist`, `taint-flow`, `done-proof`, `tenant-bind`, `loop-budget`) are tracked as **v1.1 draft proposals** in `github.com/framerslab/guards.md/issues`; teams enforce them in middleware hooks today.
 

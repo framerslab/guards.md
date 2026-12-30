@@ -15,6 +15,7 @@ Gem::Specification.new do |spec|
   spec.files = [
     "lib/guards_md.rb",
     "exe/guards-md",
+    "fixtures.json",
     "README.md"
   ]
   spec.bindir = "exe"

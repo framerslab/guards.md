@@ -233,6 +233,19 @@ Dir.mktmpdir("guards-rb-test") do |tmp|
   rc_check = GuardsMd::CLI.run(["check", tmp], stdout: out_check, stderr: err_check)
   assert_equal(0, rc_check, "CLI check exit code with symlink cycle")
   assert_true(out_check.string.include?("PASS:"), "CLI check PASS output")
+
+  empty_fix = File.join(tmp, "empty.json")
+  File.write(empty_fix, "{}\n")
+  out_empty = StringIO.new
+  err_empty = StringIO.new
+  rc_empty = GuardsMd::CLI.run(["verify-conformance", "--fixtures", empty_fix], stdout: out_empty, stderr: err_empty)
+  assert_equal(1, rc_empty, "CLI verify-conformance fails closed on empty fixtures")
 end
+
+out_vc = StringIO.new
+err_vc = StringIO.new
+rc_vc = GuardsMd::CLI.run(["verify-conformance"], stdout: out_vc, stderr: err_vc)
+assert_equal(0, rc_vc, "CLI verify-conformance exit code (#{err_vc.string})")
+assert_true(out_vc.string.include?("CONFORMANCE PASS: 46 checks"), "CLI verify-conformance 46 checks output")
 
 puts "RUBY GUARDS.MD PASS"

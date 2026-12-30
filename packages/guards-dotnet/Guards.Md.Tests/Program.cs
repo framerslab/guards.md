@@ -1,0 +1,174 @@
+using Guards.Md;
+
+static void Assert(bool condition, string message)
+{
+    if (!condition)
+    {
+        throw new InvalidOperationException($"Assertion failed: {message}");
+    }
+}
+
+static void AssertEqual<T>(T expected, T actual, string label)
+{
+    if (!EqualityComparer<T>.Default.Equals(expected, actual))
+    {
+        throw new InvalidOperationException($"{label}: expected '{expected}', got '{actual}'");
+    }
+}
+
+static void AssertThrowsParse(string markdown, string label)
+{
+    var threw = false;
+    try
+    {
+        GuardsEngine.ParsePolicy(markdown);
+    }
+    catch (GuardsPolicyParseException)
+    {
+        threw = true;
+    }
+    Assert(threw, $"{label}: expected GuardsPolicyParseException");
+}
+
+static IEnumerable<string> SplitFixed(string text, int step)
+{
+    for (var i = 0; i < text.Length; i += step)
+    {
+        var len = Math.Min(step, text.Length - i);
+        yield return text.Substring(i, len);
+    }
+}
+
+// 1. Valid ParsePolicy
+const string canonicalMd = """
+---
+guards_spec: "1.0"
+mode: enforce
+boundaries:
+  input: redact
+  tool_call: block_secrets
+  tool_output: redact
+  stream_output: redact
+  memory_write: verify_and_redact
+pii_redaction:
+  holdback_chars: 256
+  presets: [secrets, pii, financial, clinical]
+  deny_paths:
+    - "**/.env"
+    - "**/.env.*"
+    - "**/*.pem"
+    - "**/*.key"
+  allowlist: ["safe-token-123", "shared-allow"]
+  denylist: ["ACME-SECRET-"]
+---
+
+# Guardrails
+""";
+
+var parsed = GuardsEngine.ParsePolicy(canonicalMd);
+AssertEqual("1.0", parsed.GuardsSpec, "GuardsSpec");
+AssertEqual("enforce", parsed.Mode, "Mode");
+AssertEqual("block_secrets", parsed.Boundaries.ToolCall, "Boundaries.ToolCall");
+AssertEqual(256, parsed.PiiRedaction.HoldbackChars, "HoldbackChars");
+AssertEqual(4, parsed.PiiRedaction.DenyPaths.Count, "DenyPaths.Count");
+
+// 2. Invalid ParsePolicy cases
+AssertThrowsParse("guards_spec: \"1.0\"\n---\n", "missing opening delimiter");
+AssertThrowsParse("---\nguards_spec: \"1.0\"\nmode: enforce\n", "unclosed frontmatter");
+AssertThrowsParse("---\nguards_spec: \"2.0\"\n---\n", "unsupported guards_spec");
+AssertThrowsParse("---\nguards_spec: \"1.0\"\nmode: permissive\n---\n", "unknown mode");
+AssertThrowsParse("---\nguards_spec: \"1.0\"\npii_redaction:\n  holdback_chars: 16\n---\n", "holdback below 64");
+
+// 3. Monotonic MergePolicies
+const string childMd = """
+---
+guards_spec: "1.0"
+mode: dry-run
+allow_subdir_relax: true
+boundaries:
+  input: off
+  tool_call: redact
+pii_redaction:
+  enabled: false
+  holdback_chars: 320
+  deny_paths: ["**/*.p12"]
+  allowlist: ["shared-allow", "child-only-allow"]
+  denylist: ["SUBDIR_TOKEN"]
+---
+""";
+
+var child = GuardsEngine.ParsePolicy(childMd);
+var merged = GuardsEngine.MergePolicies(parsed, child);
+AssertEqual("enforce", merged.Mode, "Merged Mode");
+AssertEqual(false, merged.AllowSubdirRelax, "Merged AllowSubdirRelax");
+AssertEqual("redact", merged.Boundaries.Input, "Merged Boundaries.Input");
+AssertEqual("block", merged.Boundaries.ToolCall, "Merged Boundaries.ToolCall");
+AssertEqual(true, merged.PiiRedaction.Enabled, "Merged PiiRedaction.Enabled");
+AssertEqual(320, merged.PiiRedaction.HoldbackChars, "Merged HoldbackChars");
+Assert(merged.PiiRedaction.DenyPaths.Contains("**/.env") && merged.PiiRedaction.DenyPaths.Contains("**/*.p12"), "Merged DenyPaths union");
+Assert(merged.PiiRedaction.Denylist.Contains("ACME-SECRET-") && merged.PiiRedaction.Denylist.Contains("SUBDIR_TOKEN"), "Merged Denylist union");
+AssertEqual(1, merged.PiiRedaction.Allowlist.Count, "Merged Allowlist intersection count");
+AssertEqual("shared-allow", merged.PiiRedaction.Allowlist[0], "Merged Allowlist intersection item");
+
+// 4. MatchDenyPath
+var patterns = parsed.PiiRedaction.DenyPaths;
+Assert(GuardsEngine.MatchDenyPath(".env", patterns), ".env denied");
+Assert(GuardsEngine.MatchDenyPath(".ENV.production", patterns), ".ENV.production denied");
+Assert(GuardsEngine.MatchDenyPath(@"apps\api\.ENV.production", patterns), "backslash .ENV.production denied");
+Assert(GuardsEngine.MatchDenyPath("config/prod.key", patterns), "config/prod.key denied");
+Assert(GuardsEngine.MatchDenyPath("./certs/server.pem", patterns), "./certs/server.pem denied");
+Assert(!GuardsEngine.MatchDenyPath("src/config/env.ts", patterns), "src/config/env.ts allowed");
+
+// 5. RedactOnePass + 3-char split-chunk GuardStream equivalence + Git SHA & UUID preservation
+var openAiKey = "sk-proj-" + "9kLmN0pQrStUvWxYzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+var anthropicKey = "sk-ant-api03-" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
+var githubKey = "ghp_" + "1234567890abcdefghijklmnopqrstuvwxyz";
+var awsKey = "AKIA" + "WXYZ1234567890AB";
+var slackToken = "xoxb-" + "123456789012-123456789012-AbCdEfGhIjKlMnOpQrStUvWx";
+var stripeKey = string.Join("_", "sk", "live", "51AbCdEfGhIjKlMnOpQrStUvWxYz");
+var pemBlock = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQD1234567890\n-----END PRIVATE KEY-----";
+const string gitSha = "50d1bdd8916a70320743b33e746a4817513fbe7d";
+const string uuid = "550e8400-e29b-41d4-a716-446655440000";
+
+var sample =
+    $"openai={openAiKey} " +
+    $"anthropic={anthropicKey} " +
+    $"gh={githubKey} " +
+    $"aws={awsKey} " +
+    $"slack={slackToken} " +
+    $"stripe={stripeKey} " +
+    $"pem={pemBlock} " +
+    "DB_PASSWORD=Tr0ub4dor&3!Prod99 " +
+    "password=\"CorrectHorseBattery99!\" " +
+    "ssn=123-45-6789 " +
+    "email=alice@corp.internal " +
+    "ip=10.24.38.99 " +
+    "custom=ACME-SECRET-9988 " +
+    $"commit={gitSha} req={uuid} local=127.0.0.1";
+
+var onePass = GuardsEngine.RedactOnePass(sample, parsed);
+Assert(onePass.Contains("[OPENAI_KEY_REDACTED]", StringComparison.Ordinal), "OpenAI redacted");
+Assert(onePass.Contains("[ANTHROPIC_KEY_REDACTED]", StringComparison.Ordinal), "Anthropic redacted");
+Assert(onePass.Contains("[GITHUB_PAT_REDACTED]", StringComparison.Ordinal), "GitHub redacted");
+Assert(onePass.Contains("[AWS_KEY_REDACTED]", StringComparison.Ordinal), "AWS redacted");
+Assert(onePass.Contains("[SLACK_TOKEN_REDACTED]", StringComparison.Ordinal), "Slack redacted");
+Assert(onePass.Contains("[STRIPE_KEY_REDACTED]", StringComparison.Ordinal), "Stripe redacted");
+Assert(onePass.Contains("[PEM_PRIVATE_KEY_REDACTED]", StringComparison.Ordinal), "PEM redacted");
+Assert(onePass.Contains("DB_PASSWORD=[PASSWORD_REDACTED]", StringComparison.Ordinal), "DB_PASSWORD redacted");
+Assert(onePass.Contains("password=\"[PASSWORD_REDACTED]\"", StringComparison.Ordinal), "quoted password redacted");
+Assert(onePass.Contains("ssn=[SSN]", StringComparison.Ordinal), "SSN redacted");
+Assert(onePass.Contains("email=[EMAIL]", StringComparison.Ordinal), "Email redacted");
+Assert(onePass.Contains("ip=[IP_ADDRESS]", StringComparison.Ordinal), "IPv4 redacted");
+Assert(onePass.Contains("custom=[CUSTOM_DENYLIST_REDACTED]", StringComparison.Ordinal), "Custom denylist redacted");
+Assert(onePass.Contains(gitSha, StringComparison.Ordinal), "40-char Git SHA preserved");
+Assert(onePass.Contains(uuid, StringComparison.Ordinal), "UUID preserved");
+Assert(onePass.Contains("127.0.0.1", StringComparison.Ordinal), "Loopback IP preserved");
+
+var streamed3 = string.Concat(GuardsEngine.GuardStream(SplitFixed(sample, 3), parsed));
+AssertEqual(onePass, streamed3, "3-char GuardStream equivalence");
+
+var streamed1 = string.Concat(GuardsEngine.GuardStream(SplitFixed(sample, 1), parsed));
+AssertEqual(onePass, streamed1, "1-char GuardStream equivalence");
+
+Console.WriteLine("DOTNET GUARDS.MD PASS");
+return 0;

@@ -3142,24 +3142,260 @@ def _cmd_py_verify_conformance(args: Sequence[str]) -> int:
     return 0
 
 
+_PY_SELF_PROTECTED_GLOBS: Tuple[str, ...] = (
+    "GUARDS.md",
+    "**/GUARDS.md",
+    ".guards/**",
+    "**/.guards/**",
+    ".claude/settings.json",
+    "**/.claude/settings.json",
+    ".claude/hooks/**",
+    ".codex/**",
+    ".cursor/hooks.json",
+    ".windsurf/hooks.json",
+    ".clinerules/hooks/**",
+    ".gemini/settings.json",
+    ".github/hooks/**",
+    ".opencode/**",
+)
+
+
+def _cmd_py_mcp_server(args: Sequence[str], server_name: str = "guards-md") -> int:
+    target_dir = Path.cwd().resolve()
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--dir" and i + 1 < len(args):
+            target_dir = Path(args[i + 1]).resolve()
+            i += 2
+        elif a in ("--server", "mcp-server"):
+            i += 1
+        else:
+            sys.stderr.write(f'Unknown option "{a}" for mcp-server\n')
+            return 1
+
+    tools = [
+        {
+            "name": "guards_validate",
+            "description": "Validate GUARDS.md 1.0 YAML frontmatter or monotonic directory policy inheritance.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "directory": {"type": "string"},
+                    "markdown": {"type": "string"},
+                },
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "guards_redact",
+            "description": "Redact secrets and structured PII from text using the active deterministic GUARDS.md policy.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "markdown": {"type": "string"},
+                    "chunkSize": {"type": "string", "enum": ["4-char", "16-char", "64-char", "full"]},
+                },
+                "required": ["text"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "guards_check_path",
+            "description": "Check whether a file path is permitted or blocked by GUARDS.md deny_paths and self-protection rules.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "markdown": {"type": "string"},
+                    "write": {"type": "boolean"},
+                },
+                "required": ["path"],
+                "additionalProperties": False,
+            },
+        },
+    ]
+
+    def send_reply(payload: Dict[str, Any]) -> None:
+        sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
+        sys.stdout.flush()
+
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line or line.lower().startswith("content-length:"):
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception as exc:
+            send_reply({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}})
+            continue
+        if not isinstance(msg, dict):
+            continue
+        has_id = "id" in msg and msg["id"] is not None
+        msg_id = msg.get("id")
+        method = str(msg.get("method") or "")
+        params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+
+        if method == "initialize":
+            req_ver = params.get("protocolVersion") if isinstance(params.get("protocolVersion"), str) else "2024-11-05"
+            if has_id:
+                send_reply({
+                    "jsonrpc": "2.0",
+                    "id": msg_id,
+                    "result": {
+                        "protocolVersion": req_ver or "2024-11-05",
+                        "capabilities": {"tools": {"listChanged": False}},
+                        "serverInfo": {"name": server_name, "version": "1.3.1"},
+                    },
+                })
+            continue
+        if method.startswith("notifications/"):
+            continue
+        if method == "ping":
+            if has_id:
+                send_reply({"jsonrpc": "2.0", "id": msg_id, "result": {}})
+            continue
+        if method == "tools/list":
+            if has_id:
+                send_reply({"jsonrpc": "2.0", "id": msg_id, "result": {"tools": tools}})
+            continue
+        if method in ("resources/list", "prompts/list"):
+            key = "resources" if method == "resources/list" else "prompts"
+            if has_id:
+                send_reply({"jsonrpc": "2.0", "id": msg_id, "result": {key: []}})
+            continue
+        if method == "tools/call":
+            if not has_id:
+                continue
+            t_name = str(params.get("name") or "")
+            t_args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+            try:
+                if t_name in ("guards_validate", "guards_validate_policy"):
+                    if isinstance(t_args.get("markdown"), str):
+                        try:
+                            pol = parse_guards_policy(t_args["markdown"])
+                            out: Dict[str, Any] = {"ok": True, "valid": True, "policy": pol}
+                            is_err = False
+                        except Exception as exc:
+                            out = {"ok": False, "valid": False, "error": str(exc)}
+                            is_err = True
+                    else:
+                        sub = (target_dir / t_args["directory"]).resolve() if isinstance(t_args.get("directory"), str) and t_args["directory"] else target_dir
+                        tree = _validate_policy_tree(sub)
+                        out = {"ok": tree["ok"], "valid": tree["ok"], **tree}
+                        is_err = not tree["ok"]
+                    send_reply({
+                        "jsonrpc": "2.0",
+                        "id": msg_id,
+                        "result": {"isError": is_err, "content": [{"type": "text", "text": json.dumps(out)}], "structuredContent": out},
+                    })
+                    continue
+
+                if t_name in ("guards_redact", "guards_redact_sample"):
+                    text = str(t_args.get("text") or "")
+                    repo_pol = load_policy_for_dir(target_dir)
+                    base_pol = {**repo_pol, "allowSubdirRelax": False}
+                    md_arg = t_args.get("markdown")
+                    pol = merge_guards_policies(base_pol, parse_guards_policy(md_arg)) if isinstance(md_arg, str) and md_arg.strip() else base_pol
+                    chunk_mode = t_args.get("chunkSize") if t_args.get("chunkSize") in ("4-char", "16-char", "64-char", "full") else "full"
+                    if chunk_mode != "full":
+                        step = 4 if chunk_mode == "4-char" else (64 if chunk_mode == "64-char" else 16)
+                        pieces = [text[j : j + step] for j in range(0, len(text), step)]
+                        redacted = "".join(guard_stream(pieces, policy=pol))
+                    else:
+                        redacted = redact_one_pass(text, policy=pol)
+                    out = {"redactedText": redacted, "chunkMode": chunk_mode}
+                    send_reply({
+                        "jsonrpc": "2.0",
+                        "id": msg_id,
+                        "result": {"isError": False, "content": [{"type": "text", "text": json.dumps(out)}], "structuredContent": out},
+                    })
+                    continue
+
+                if t_name == "guards_check_path":
+                    raw_path = str(t_args.get("path") or "")
+                    is_write = bool(t_args.get("write"))
+                    repo_pol = load_policy_for_dir(target_dir)
+                    base_pol = {**repo_pol, "allowSubdirRelax": False}
+                    md_arg = t_args.get("markdown")
+                    pol = merge_guards_policies(base_pol, parse_guards_policy(md_arg)) if isinstance(md_arg, str) and md_arg.strip() else base_pol
+                    cand_p = Path(raw_path)
+                    try:
+                        rel_str = (cand_p if cand_p.is_absolute() else (target_dir / cand_p)).resolve().relative_to(target_dir).as_posix()
+                    except Exception:
+                        rel_str = raw_path.replace("\\", "/")
+                    self_blocked = is_write and (
+                        match_deny_path(raw_path, _PY_SELF_PROTECTED_GLOBS)
+                        or match_deny_path(rel_str, _PY_SELF_PROTECTED_GLOBS)
+                    )
+                    deny_blocked = (
+                        match_deny_path(raw_path, pol["piiRedaction"]["denyPaths"])
+                        or match_deny_path(rel_str, pol["piiRedaction"]["denyPaths"])
+                    )
+                    denied = self_blocked or deny_blocked
+                    reason = "GUARDS_SELF_PROTECTED_PATH" if self_blocked else ("GUARDS_DENY_PATH" if deny_blocked else None)
+                    out = {"allowed": not denied, "denied": denied, "path": raw_path, "reason": reason}
+                    send_reply({
+                        "jsonrpc": "2.0",
+                        "id": msg_id,
+                        "result": {"isError": False, "content": [{"type": "text", "text": json.dumps(out)}], "structuredContent": out},
+                    })
+                    continue
+
+                send_reply({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": f'Unknown tool "{t_name}"'}})
+            except Exception as exc:
+                send_reply({
+                    "jsonrpc": "2.0",
+                    "id": msg_id,
+                    "result": {"isError": True, "content": [{"type": "text", "text": str(exc)}]},
+                })
+            continue
+        if has_id:
+            send_reply({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": f"Method not found: {method}"}})
+    return 0
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Command-line entrypoint for Python `guards-md` / `python -m guards_md`."""
+    """Command-line entrypoint for Python `guards-md`, `guardrails-md`, `mcp-guards`, and aliases."""
     args = list(sys.argv[1:] if argv is None else argv)
+    bin_base = Path(sys.argv[0]).stem.lower() if argv is None and sys.argv else "guards-md"
+
+    if bin_base.startswith("create-"):
+        if args and args[0] in ("-h", "--help"):
+            print(f"{bin_base} v1.3.1 (GUARDS.md 1.0 Python project initializer)\n\nUsage:\n  {bin_base} [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]")
+            return 0
+        if args and args[0] in ("-v", "--version"):
+            print("1.3.1")
+            return 0
+        forward = args[1:] if args and args[0] == "init" else args
+        return _cmd_py_init(forward)
+
+    if "mcp" in bin_base:
+        if args and args[0] in ("-v", "--version"):
+            print("1.3.1")
+            return 0
+        if (args and args[0] in ("-h", "--help")) or (not args and sys.stdin.isatty()):
+            print(f"{bin_base} v1.3.1 (GUARDS.md 1.0 Python stdio MCP server)\n\nUsage:\n  {bin_base} [--server] [--dir <path>]")
+            return 0
+        return _cmd_py_mcp_server(args, server_name=bin_base)
+
     if not args or args[0] in ("-h", "--help"):
         print(
-            "guards-md v1.3.0 (Python standard-library CLI)\n\n"
+            "guards-md v1.3.1 (Python standard-library CLI)\n\n"
             "Usage:\n"
             "  guards-md init [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]\n"
             "  guards-md check [dir] [--json]\n"
             "  guards-md pipe [--dir <path>]\n"
             "  guards-md pre-commit [--dir <path>] [--include-pii] [--files <paths...>]\n"
+            "  guards-md mcp-server [--dir <path>]\n"
             "  guards-md convert-guardrails <source> [--out <dest>] [--dry-run] [--force]\n"
             "  guards-md verify-conformance [--fixtures <path>]"
         )
         return 0
     cmd, rest = args[0], args[1:]
     if cmd in ("-v", "--version"):
-        print("1.3.0")
+        print("1.3.1")
         return 0
     if cmd == "init":
         return _cmd_py_init(rest)
@@ -3169,6 +3405,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _cmd_py_pipe(rest)
     if cmd == "pre-commit":
         return _cmd_py_pre_commit(rest)
+    if cmd in ("mcp-server", "--server"):
+        return _cmd_py_mcp_server(rest)
     if cmd == "convert-guardrails":
         return _cmd_py_convert(rest)
     if cmd == "verify-conformance":

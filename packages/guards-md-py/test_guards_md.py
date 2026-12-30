@@ -278,7 +278,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
             ver_buf = io.StringIO()
             with contextlib.redirect_stdout(ver_buf):
                 self.assertEqual(guards_md.main(["--version"]), 0)
-            self.assertEqual(ver_buf.getvalue().strip(), "1.3.0")
+            self.assertEqual(ver_buf.getvalue().strip(), "1.3.1")
 
             # Unknown --* flags fail closed across subcommands
             with contextlib.redirect_stderr(io.StringIO()):
@@ -827,6 +827,55 @@ class GuardsMdConformanceTest(unittest.TestCase):
         ):
             with self.assertRaises(guards_md.GuardsPolicyParseError):
                 guards_md.convert_guardrails_md(bad_src)
+
+        # Verify Python stdio MCP server monotonic policy merge + 4-char stream redaction
+        mcp_reqs = "\n".join(
+            json.dumps(m)
+            for m in [
+                {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "guards_redact",
+                        "arguments": {
+                            "text": f"OPENAI_API_KEY={key}",
+                            "chunkSize": "4-char",
+                            "markdown": '---\nguards_spec: "1.0"\npii_redaction:\n  enabled: false\n---\n',
+                        },
+                    },
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "guards_check_path",
+                        "arguments": {
+                            "path": ".env.production",
+                            "markdown": '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths: []\n---\n',
+                        },
+                    },
+                },
+            ]
+        ) + "\n"
+        mcp_out = io.StringIO()
+        old_stdin = sys.stdin
+        try:
+            sys.stdin = io.StringIO(mcp_reqs)
+            with contextlib.redirect_stdout(mcp_out):
+                rc = guards_md.main(["mcp-server", "--dir", str(REPO_ROOT)])
+            self.assertEqual(rc, 0)
+        finally:
+            sys.stdin = old_stdin
+        replies = [json.loads(line) for line in mcp_out.getvalue().splitlines() if line.strip()]
+        self.assertEqual(replies[0]["id"], 0)
+        self.assertEqual(len(replies[1]["result"]["tools"]), 3)
+        self.assertIn("[OPENAI_KEY_REDACTED]", replies[2]["result"]["structuredContent"]["redactedText"])
+        self.assertTrue(replies[3]["result"]["structuredContent"]["denied"])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # guards-md
 
-Command-line tool and library re-export for the `GUARDS.md` 1.0 policy format, directory tree validation, `GUARDRAILS.md` migration, conformance verification, and streaming stdin-to-stdout secret and PII redaction.
+Command-line tool and library re-export for the `GUARDS.md` 1.0 policy format, directory tree validation, legacy guardrail rule migration, conformance verification, and streaming stdin-to-stdout secret and PII redaction.
 
 ## Install
 

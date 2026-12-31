@@ -5,7 +5,7 @@ Native stdio JSON-RPC firewall proxy for Model Context Protocol (MCP) servers. `
 ## Install
 
 ```bash
-cargo install mcp-guards
+cargo install --git https://github.com/framerslab/guards.md --tag v1.3.2 mcp-guards
 ```
 
 ## Usage

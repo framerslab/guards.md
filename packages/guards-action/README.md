@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - uses: framerslab/guards.md/packages/guards-action@main
+      - uses: framerslab/guards.md/packages/guards-action@v1
         with:
           working-directory: '.'
 ```

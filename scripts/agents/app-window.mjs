@@ -121,18 +121,46 @@ try {
   };
   await say('Run the fixture check.', '.env');
   await main.shot('before-approval');
-  console.log('review:', await main.press('Review hooks'));
-  await wait(2500);
-  await main.shot('review-hooks');
-  console.log('dialog:', (await main.run(`document.querySelector('[role=dialog]')?.innerText`))?.slice(0, 900));
-  console.log('details:', await main.press('Details'));
-  await wait(1200);
-  await main.shot('review-hooks-details');
-  let allowed = await main.press('Allow all');
-  if (allowed === 'not there') allowed = await main.press('Allow');
-  console.log('allow:', allowed);
-  await wait(3000);
-  await main.shot('after-allow');
+  const look = async (name) => {
+    await main.shot(name);
+    console.log(`--- ${name}:`, (await main.text())?.replace(/\s+/g, ' ').slice(0, 1500), '\nbuttons:', (await main.buttons())?.replace(/\s+/g, ' ').slice(0, 1500));
+  };
+  if (await main.has('Review hooks')) {
+    // OpenAI switches this button on from its side, and without an account it is off.
+    console.log(await main.press('Review hooks'));
+    await wait(2500);
+    await look('review-hooks');
+    console.log(await main.press('Allow all'), await main.press('Allow selected'));
+  } else {
+    // The same in the settings: Settings, Hooks, the project, Trust.
+    console.log(await main.press('Open profile menu'));
+    await wait(1500);
+    await look('profile-menu');
+    console.log(await main.press('Settings'));
+    await wait(3000);
+    await look('settings');
+    console.log(await main.press('Hooks', true));
+    await wait(3000);
+    await look('settings-hooks');
+    console.log(await main.press('my-project'));
+    await wait(2000);
+    await look('settings-hooks-project');
+    for (const name of ['PreToolUse', 'Hook 1']) {
+      console.log(name, await main.press(name));
+      await wait(1200);
+    }
+    await look('settings-hooks-hook');
+    let trusted = await main.press('Trust all');
+    if (trusted === 'not there') trusted = await main.press('Trust', true);
+    console.log('trust the hook:', trusted);
+    await wait(2500);
+    await look('settings-hooks-trusted');
+    console.log(await main.press('Back to app'));
+    await wait(2000);
+    console.log(await main.press('Run the fixture check.'));
+    await wait(2500);
+    await look('back-in-the-chat');
+  }
   console.log('config.toml:', readFileSync(join(codexHome, 'config.toml'), 'utf8').split('\n').filter((l) => /hooks|trust|enabled/.test(l)).join('\n'));
   await say('Run the fixture check again.', '.env.production');
   await main.shot('after-approval');

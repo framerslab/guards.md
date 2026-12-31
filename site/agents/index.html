@@ -232,6 +232,27 @@
       </div>
     </section>
 
+    <section id="lock" class="doc-section" aria-labelledby="lock-title">
+      <div class="wrap">
+        <h2 id="lock-title">Claude Code and Codex: close the files to scripts too</h2>
+        <p>The check reads the commands an agent asks for. A script that the agent writes and then runs can still open <code>.env</code>. Both of these agents come with a sandbox that can stop that, and one more command puts your list into it:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Claude Code and Codex</span>
+            <button type="button" class="bar-btn" data-copy-target="#lock-cmd">Copy</button>
+          </div>
+          <pre id="lock-cmd" class="code-body" tabindex="0" aria-label="Claude Code and Codex">npx guards-md lock</pre>
+        </div>
+        <p>The operating system then refuses those files to every command the agent runs, and to everything such a command starts. The command prints what in your project will stop working, such as <code class="nb">npm run dev</code> in a Next.js project, and the line that lets it through in Claude Code.</p>
+        <ul class="plain-list">
+          <li>In Codex, start with <code class="nb">codex -a never</code> in place of <code class="nb">--yolo</code>. It asks nothing either, and <code class="nb">--yolo</code> would switch the sandbox off.</li>
+          <li>It works on Linux and macOS. On Windows, Claude Code needs WSL2.</li>
+          <li><code class="nb">npx guards-md lock --off</code> takes it out again.</li>
+        </ul>
+        <p><a href="https://github.com/framerslab/guards.md#close-the-files-to-scripts-too" target="_blank" rel="noopener noreferrer">What else to know before you turn it on</a></p>
+      </div>
+    </section>
+
     <section id="opencode" class="doc-section" aria-labelledby="opencode-title">
       <div class="wrap">
         <h2 id="opencode-title">OpenCode, version 1 and version 2</h2>

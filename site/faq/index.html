@@ -99,7 +99,7 @@
             "name": "What does it not stop?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. Secrets that are already in environment variables or logs. And anything that is not about files, such as a wrong push. Use a container or a virtual machine as well when nobody is watching."
+              "text": "A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. Secrets that are already in environment variables or logs. And anything that is not about files, such as a wrong push. In Claude Code and Codex, npx guards-md lock closes the files to the first three. Use a container or a virtual machine as well when nobody is watching."
             }
           },
           {
@@ -107,7 +107,7 @@
             "name": "Is this a sandbox?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its .env with it. GUARDS.md closes that file. They work well together."
+              "text": "No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its .env with it. GUARDS.md closes that file. Claude Code and Codex have a sandbox of their own, and npx guards-md lock puts your list into it, so that scripts cannot open the file either."
             }
           },
           {
@@ -352,11 +352,11 @@
         </article>
         <article id="limits" class="faq-item">
           <h2>What does it not stop?</h2>
-          <p>A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. Secrets that are already in environment variables or logs. And anything that is not about files, such as a wrong push. Use a container or a virtual machine as well when nobody is watching.</p>
+          <p>A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. Secrets that are already in environment variables or logs. And anything that is not about files, such as a wrong push. In Claude Code and Codex, <a href="/agents/#lock">npx guards-md lock</a> closes the files to the first three. Use a container or a virtual machine as well when nobody is watching.</p>
         </article>
         <article id="sandbox" class="faq-item">
           <h2>Is this a sandbox?</h2>
-          <p>No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its <code>.env</code> with it. GUARDS.md closes that file. They work well together.</p>
+          <p>No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its <code>.env</code> with it. GUARDS.md closes that file. Claude Code and Codex have a sandbox of their own, and <a href="/agents/#lock">npx guards-md lock</a> puts your list into it, so that scripts cannot open the file either.</p>
         </article>
         <article id="edit" class="faq-item">
           <h2>Can the agent just edit GUARDS.md?</h2>

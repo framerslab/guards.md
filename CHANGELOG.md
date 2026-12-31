@@ -1,5 +1,20 @@
 # Changelog
 
+## Not released yet
+
+**New: `npx guards-md lock`** closes the files on your list to scripts too, in Claude Code and Codex.
+
+The check reads the commands an agent asks for, so a script that the agent writes and then runs could still open `.env`. Claude Code and Codex both come with a sandbox. `lock` puts your list into it, and the operating system then refuses those files to every command these two agents run and to everything such a command starts.
+
+- It is off until you run it. `init` does not turn it on.
+- It looks through the project first and prints what will stop working and what stays open, each with the line that changes it.
+- `--except "npm run dev"` lets one command through in Claude Code. `--free` opens commits, the network and the package caches in Codex.
+- `.env.example` and other templates stay open, and so do the public certificates that `pip` and others bring along.
+- `sync` keeps it in line with the list, `doctor` says whether it is on and tries it in Codex, `lock --off` and `uninstall` give the settings files back as they were.
+- Where it cannot work it writes nothing and says why: Claude Code on Windows itself, and Linux without `bubblewrap` and `socat`.
+
+It does not cover MCP servers and hooks, which run outside the sandbox, and Codex with `--yolo`. [What to know before you turn it on](./README.md#close-the-files-to-scripts-too)
+
 ## 1.3.6, 31 December 2026
 
 **If you installed 1.3.5 or earlier:** run `npx guards-md@latest sync` and commit the change.

@@ -7922,7 +7922,8 @@ function applyHooksInstallation(args, opts = {}) {
     ]);
     say('Good to know:', [
       ...(ctx.inGit && hooked.some((a) => ['claude', 'gemini'].includes(a)) ? ['Start the agent at the top of the repository. Started in a folder below it, Claude Code and Gemini CLI do not see the check.'] : []),
-      'A script that an agent writes and then runs is not looked into. For an agent nobody watches, use a container or a sandbox as well.',
+      // The lock is there for these two, and Claude Code has no sandbox on Windows itself.
+      `A script that an agent writes and then runs is not looked into. ${hooked.some((a) => a === 'codex' || (a === 'claude' && process.platform !== 'win32')) ? 'To close these files to scripts too, in Claude Code and Codex: npx guards-md lock. ' : ''}For an agent nobody watches, use a container as well.`,
       ...(hooked.includes('claude') ? ['Claude Code before 2.1.295 lets a call through when the check itself cannot start. Later versions refuse it.'] : []),
       ...(toldOnly.length > 0 ? [`${inWords(toldOnly)} ${toldOnly.length > 1 ? 'have' : 'has'} no hook that could refuse a call. ${toldOnly.length > 1 ? 'They get' : 'It gets'} an ignore file and instructions, and shell commands are not checked.`] : []),
     ]);

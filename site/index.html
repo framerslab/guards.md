@@ -381,6 +381,9 @@ Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></pre>
           <li>Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.</li>
         </ul>
         <p class="prose">
+          In Claude Code and Codex, <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> closes the files to the first two as well.
+        </p>
+        <p class="prose">
           If nobody is watching the agent, run it in a container or a virtual machine as well. Your project still sits inside that container, and GUARDS.md keeps its <code>.env</code> closed there too.
         </p>
       </div>

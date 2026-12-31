@@ -28,7 +28,7 @@ $ cat .env
 GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
 ```
 
-The check knows the usual ways to read a file: by name, with the rest of a folder (`grep -r KEY .`), from a one-line program, and with the agent's own file tool. It does not look inside a script that the agent writes to a file and then runs, or into a program that goes through a folder by itself. If nobody is watching the agent, run it in a container or a virtual machine as well. Your project still sits inside that container, and GUARDS.md keeps its `.env` closed there too.
+The check knows the usual ways to read a file: by name, with the rest of a folder (`grep -r KEY .`), from a one-line program, and with the agent's own file tool. It does not look inside a script that the agent writes to a file and then runs, or into a program that goes through a folder by itself. In Claude Code and Codex, [`npx guards-md lock`](#close-the-files-to-scripts-too) closes the files to those as well. If nobody is watching the agent, run it in a container or a virtual machine as well. Your project still sits inside that container, and GUARDS.md keeps its `.env` closed there too.
 
 - **What it writes, and how to take it out again:** [Install and remove](#install-and-remove)
 - **Which agents we start for real, and what each one needs:** [Running with prompts off](#running-with-prompts-off)
@@ -89,18 +89,53 @@ For Cursor and Cline, `--all-agents` writes the check in the place each vendor d
 
 A wider list for unattended runs is in [`examples/prompts-off`](./examples/prompts-off): cloud credentials, package tokens and Terraform state as well as `.env` and keys.
 
-**What this does not stop, with prompts on or off:**
+**What the check does not stop, with prompts on or off:**
 
 - a script or a test that the agent writes to disk and then runs, and a program that walks a folder by itself;
 - a file name that a program works out while it runs. A name it only joins or decodes from texts of its own, such as `"." + "env"`, is recognised;
-- a commit that is only known while the command runs: `git show $(git rev-parse x)` is judged by the files git tracks now;
 - a command that copies or packs the whole folder. The copy cannot be read by name afterwards, but the archive can be sent somewhere;
+- a commit that is only known while the command runs: `git show $(git rev-parse x)` is judged by the files git tracks now;
 - secrets that are already in environment variables, the keychain, shell history or logs;
 - anything that is not on the list: destructive commands, pushes, uploads.
 
 One thing that surprises people: a command that loads `.env` by name is refused (`source .env`, `node --env-file=.env`, `npx dotenv -e .env`), while `npm start` and `npm test` run whatever their scripts say. Put the loading in a script of the project and the agent can start it.
 
-For those, run the agent in a container or a virtual machine with only the repository mounted and the network limited. The agents' vendors say the same about their own no-prompt modes.
+In Claude Code and Codex, [`npx guards-md lock`](#close-the-files-to-scripts-too) closes the first three. For the rest, run the agent in a container or a virtual machine with only the repository mounted and the network limited. The agents' vendors say the same about their own no-prompt modes.
+
+---
+
+## Close the files to scripts too
+
+The check reads the commands an agent asks for. A script that the agent writes and then runs can still open `.env`. Claude Code and Codex both come with a sandbox that can stop that, and this puts your list into it:
+
+```bash
+npx guards-md lock
+```
+
+From then on the operating system refuses the closed files to every command these two agents run, and to everything such a command starts: a script, a test, a program that goes through the folder. Nobody has to answer a question, so it holds with the prompts off too.
+
+```text
+$ sh tools/show.sh
+cat: .env: Operation not permitted
+```
+
+It looks through your project first and prints what will stop working and what stays open, each with the line that changes it. In short:
+
+- **A command that needs `.env` itself stops,** for example `npm run dev` in a Next.js project. `npx guards-md lock --except "npm run dev"` lets that one through in Claude Code. Codex has no exception for a single command, so start it yourself there.
+- **Templates stay open** (`.env.example`), and so do the public certificates that `pip` and other tools bring along (`cacert.pem`).
+- **In Codex, `--yolo` switches the sandbox off, and the lock with it.** Start it with `codex -a never` and it asks nothing and keeps the lock. Codex then refuses a plain `rm -rf` by itself and holds back commits, the network and package installs. `npx guards-md lock --free` opens those three.
+- **MCP servers and hooks run outside the sandbox.** For MCP servers there is [`mcp-guards`](#mcp-servers).
+- **Everybody runs it once, on their own machine.** It writes `.claude/settings.local.json` and `.codex/config.toml`. After a change of the list, `npx guards-md sync` brings it in line, and `npx guards-md doctor` says whether it is on.
+- **To take it out:** `npx guards-md lock --off`. Both files are then as they were before.
+
+| | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| Claude Code | yes, with `bubblewrap` and `socat` installed | yes | in WSL2 |
+| Codex | yes | yes | written, not tried by us with the real program |
+
+We start both agents on Linux and macOS with the lock on, every week and on every change of it, and have them run small programs that go for the closed files, next to ordinary work such as tests, commits and an install ([`scripts/agents/lock.mjs`](./scripts/agents/lock.mjs)).
+
+A program that the agent leaves in the project runs outside the lock as soon as you start it. So for an agent nobody watches, a container is still a good idea.
 
 ---
 
@@ -118,6 +153,7 @@ For those, run the agent in a container or a virtual machine with only the repos
 | --- | --- |
 | `npx guards-md init --hooks` | Writes the file and sets up Claude Code, Codex and OpenCode. `--all-agents` adds the others, `--git` adds a check before each commit. |
 | `npx guards-md doctor` | Says whether the check works, and which agents have it. |
+| `npx guards-md lock` | Closes the files to scripts as well, in Claude Code and Codex. `lock --off` takes that out. [More](#close-the-files-to-scripts-too) |
 | `npx guards-md sync` | Run it after you change the list. With `--check` it changes nothing and fails when something is out of date, for CI. |
 | `npx guards-md check .` | Looks for mistakes in every `GUARDS.md` of the repository. |
 | `npx guards-md discover` | Shows which files your `.gitignore`, `AGENTS.md` and `.mcp.json` already treat as secret. `init --from-repo` puts them on the list. |

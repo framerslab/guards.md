@@ -15,7 +15,7 @@ GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
 
 **In Codex one step is left to you.** Start `codex` in the folder, trust the project, and approve the check in `/hooks`. Until then Codex skips it and says nothing.
 
-**What it does not stop.** It does not look inside a script that the agent writes to a file and then runs. If nobody is watching the agent, run it in a container or a virtual machine as well.
+**What it does not stop.** It does not look inside a script that the agent writes to a file and then runs. In Claude Code and Codex, `npx guards-md lock` closes the files to those as well, with the sandbox both agents already have. If nobody is watching the agent, run it in a container or a virtual machine too.
 
 ## Commands
 
@@ -23,6 +23,7 @@ GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
 | --- | --- |
 | `npx guards-md init --hooks` | Writes the file and sets up the agents. `--all-agents` adds Cursor, GitHub Copilot, Cline, Gemini CLI and others, `--git` adds a check before each commit. |
 | `npx guards-md doctor` | Says whether the check works, and which agents have it. |
+| `npx guards-md lock` | Closes the files to scripts as well, in Claude Code and Codex. It prints what will stop working and what stays open. `lock --off` takes it out. |
 | `npx guards-md sync` | Run it after you change the list. With `--check` it changes nothing and fails when something is out of date. |
 | `npx guards-md check .` | Looks for mistakes in every `GUARDS.md` of the repository. |
 | `npx guards-md discover` | Shows which files your `.gitignore`, `AGENTS.md` and `.mcp.json` already treat as secret. |

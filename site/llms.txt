@@ -2,7 +2,7 @@
 
 > A simple, open format for AI agent guardrails. One file at the top of a repository says what an AI agent may read, send and save: which files stay closed, and what happens to keys and personal data. A program checks the rules in coding agents (`npx guards-md init --hooks`), in front of MCP servers (`npx mcp-guards wrap-config .mcp.json`) and in an app (`npm install guards-sdk`).
 
-In a coding agent the check refuses a closed file before the agent opens it, also with permission prompts turned off. It does not look inside a script that the agent writes and then runs, so an agent that nobody watches should also work in a container or a virtual machine. In Codex the check runs only after a person has approved it in `/hooks`.
+In a coding agent the check refuses a closed file before the agent opens it, also with permission prompts turned off. It does not look inside a script that the agent writes and then runs. In Claude Code and Codex, `npx guards-md lock` closes the files to scripts as well, with the sandbox these two agents have. An agent that nobody watches should also work in a container or a virtual machine. In Codex the check runs only after a person has approved it in `/hooks`.
 
 ## Use it
 

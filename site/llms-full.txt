@@ -150,6 +150,8 @@ Behind this is a list of 2,574 commands. The check has to refuse 1,627 of them a
 - A program that goes through a folder by itself or works out a file name while it runs, or a command that packs up the whole folder.
 - Secrets that are already in environment variables, shell history or logs.
 - Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.
+In Claude Code and Codex, [`npx guards-md lock`](https://www.guards.md/agents/#lock) closes the files to the first two as well.
+
 If nobody is watching the agent, run it in a container or a virtual machine as well. Your project still sits inside that container, and GUARDS.md keeps its `.env` closed there too.
 
 ### Questions
@@ -217,6 +219,21 @@ The same command sets up Codex, but Codex runs nothing from a project until you 
 - Type `/hooks` and approve the check.
 - From now on you can start it with `--yolo`.
 On a build machine, where nobody can approve anything, start Codex with `--dangerously-bypass-hook-trust`. An update of `guards-md` can change the line that starts the check, and Codex then asks for the approval again.
+
+### Claude Code and Codex: close the files to scripts too
+
+The check reads the commands an agent asks for. A script that the agent writes and then runs can still open `.env`. Both of these agents come with a sandbox that can stop that, and one more command puts your list into it:
+
+```
+npx guards-md lock
+```
+
+The operating system then refuses those files to every command the agent runs, and to everything such a command starts. The command prints what in your project will stop working, such as `npm run dev` in a Next.js project, and the line that lets it through in Claude Code.
+
+- In Codex, start with `codex -a never` in place of `--yolo`. It asks nothing either, and `--yolo` would switch the sandbox off.
+- It works on Linux and macOS. On Windows, Claude Code needs WSL2.
+- `npx guards-md lock --off` takes it out again.
+[What else to know before you turn it on](https://github.com/framerslab/guards.md#close-the-files-to-scripts-too)
 
 ### OpenCode, version 1 and version 2
 
@@ -576,7 +593,7 @@ Run `npm create guards`, `npx guards-md init`, `uvx guards-md init`, or `go run 
 ### 11. Known limits and v1.1 drafts
 
 - Built-in pattern detectors match 36 structured formats and do not detect free-text person names, company names, clinical diagnoses, or unlabeled custom tokens. Add `.guards/custom-detectors.json`, `denylist` entries, or a local named-entity recognition classifier (`customGuards`) where needed.
-- Coding-agent hooks gate file tools, shell commands that name a denied file or search a folder that holds one, and one-line programs that name one. They cannot see inside a script that an agent writes to a file and then runs, and they let a command copy or pack a whole folder; unrestricted shell execution still requires an OS or container sandbox.
+- Coding-agent hooks gate file tools, shell commands that name a denied file or search a folder that holds one, and one-line programs that name one. They cannot see inside a script that an agent writes to a file and then runs, and they let a command copy or pack a whole folder; unrestricted shell execution still requires an OS or container sandbox. For Claude Code and Codex, `npx guards-md lock` hands `deny_paths` to the sandbox each of them has, so that the operating system refuses those files to every program the agent starts. It covers the paths of the project and prints what it leaves open.
 - Guardrails are technical controls and do not by themselves establish HIPAA, PCI-DSS, GDPR, or SOC 2 compliance.
 - **Draft v1.1 rule-pack RFCs:** Proposals for declarative `guards.lock` YAML rule packs (`self-protect`, `destructive-ops`, `mcp-pin`, `egress-allowlist`, `taint-flow`, `done-proof`, `tenant-bind`, `loop-budget`) are tracked in [github.com/framerslab/guards.md/issues](https://github.com/framerslab/guards.md/issues); teams enforce them in middleware hooks today.
 
@@ -765,11 +782,11 @@ Keep the deny rules; the installer writes them for you. They cover the agent's o
 
 ### What does it not stop?
 
-A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. Secrets that are already in environment variables or logs. And anything that is not about files, such as a wrong push. Use a container or a virtual machine as well when nobody is watching.
+A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. Secrets that are already in environment variables or logs. And anything that is not about files, such as a wrong push. In Claude Code and Codex, [npx guards-md lock](https://www.guards.md/agents/#lock) closes the files to the first three. Use a container or a virtual machine as well when nobody is watching.
 
 ### Is this a sandbox?
 
-No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its `.env` with it. GUARDS.md closes that file. They work well together.
+No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its `.env` with it. GUARDS.md closes that file. Claude Code and Codex have a sandbox of their own, and [npx guards-md lock](https://www.guards.md/agents/#lock) puts your list into it, so that scripts cannot open the file either.
 
 ### Can the agent just edit GUARDS.md?
 

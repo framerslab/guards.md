@@ -21,7 +21,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Executable JAR command-line entrypoint ({@code java -jar guards-md-1.3.3.jar <subcommand>}).
+ * Executable JAR command-line entrypoint ({@code java -jar guards-md-1.3.4.jar <subcommand>}).
  *
  * <p>Supported subcommands:
  * <ul>
@@ -35,7 +35,7 @@ import java.util.Set;
 public final class Cli {
 
     /** Package version reported by {@code --version}. */
-    public static final String VERSION = "1.3.3";
+    public static final String VERSION = "1.3.4";
 
     static final String AGENTS_MD_LINK_BLOCK =
             "<!-- guards-md:start -->\n"

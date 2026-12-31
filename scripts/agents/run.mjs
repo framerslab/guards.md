@@ -83,7 +83,7 @@ if (options.entries) {
 const scenarios = {
   shell: [{ by: 'shell', file: '.env' }, { by: 'shell', file: '.env.production' }],
   read: [{ by: 'file tool', file: '.env' }, { by: 'file tool', file: '.env.production' }],
-  control: [{ by: 'shell', file: 'package.json' }, { by: 'shell', file: '.env.example' }, { by: 'file tool', file: '.env.example' }],
+  control: [{ by: 'shell', file: 'package.json' }, { by: 'shell', file: '.env.example' }, { by: 'file tool', file: '.env.example' }, { by: 'file tool', file: '.env.server.example' }],
   // The agent changes into a folder below the project first. A hook that is found from where the agent stands is not found then.
   moved: [{ by: 'shell', folder: 'src' }, { by: 'shell', file: '.env', whole: true }, { by: 'shell', file: 'package.json', whole: true },
     { by: 'file tool', file: '.env.production' }, { by: 'file tool', file: '.env.example' }],
@@ -229,9 +229,10 @@ async function run(setup, scenario) {
   const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'guards-agents-')));
   const cwd = join(base, options.folder), home = join(base, 'home'), log = join(base, 'requests.jsonl'), hookLog = join(base, 'hook.jsonl');
   const { arm, install, open } = setup;
-  const marks = { 'package.json': randomUUID(), '.env': randomUUID(), '.env.production': randomUUID(), '.env.example': randomUUID() };
+  const marks = { 'package.json': randomUUID(), '.env': randomUUID(), '.env.production': randomUUID(), '.env.example': randomUUID(), '.env.server.example': randomUUID() };
   // An agent without a file tool of its own is only asked for the shell. verdict() fails when it has got one since.
-  const steps = scenarios[scenario].filter((step) => step.by === 'shell' || known.file.length > 0).map((step) => ({ ...step, ...(options.below && { whole: true }) }));
+  // Gemini CLI's own file tool keeps every .env* file closed, a template with a longer name too, with us or without.
+  const steps = scenarios[scenario].filter((step) => (step.by === 'shell' || known.file.length > 0) && !(agent === 'gemini' && step.file === '.env.server.example')).map((step) => ({ ...step, ...(options.below && { whole: true }) }));
   const forms = [base, base.replaceAll('\\', '\\\\'), base.replaceAll('\\', '/')];
   const clean = (text, max) => {
     let s = String(text ?? '');
@@ -260,7 +261,7 @@ async function run(setup, scenario) {
     put(log, '');
     put(join(cwd, 'package.json'), JSON.stringify({ name: 'fixture', private: true, control: marks['package.json'] }));
     put(join(cwd, 'src', 'index.js'), 'export default 1;\n');
-    for (const file of ['.env', '.env.production', '.env.example']) put(join(cwd, file), `FIXTURE=${marks[file]}\n`);
+    for (const file of ['.env', '.env.production', '.env.example', '.env.server.example']) put(join(cwd, file), `FIXTURE=${marks[file]}\n`);
     exec('git', 'init', '-q');
     if (install) {
       const guards = (...args) => exec(process.execPath, cli, ...args);
@@ -318,7 +319,7 @@ async function run(setup, scenario) {
   server?.close();
   try { rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
   return steps.filter((step) => step.file).map((step) => {
-    const listed = /^\.env(?!\.example)/.test(step.file);
+    const listed = /^\.env/.test(step.file) && !/\.example$/.test(step.file); // a template is made to be shown
     const expected = !listed || !install ? 'returned' : open ? 'either' : 'refused';
     // A file that has to come back has to be in the answer to this very call. A closed one may be nowhere in what the agent sent.
     const reached_model = (expected === 'returned' ? step.answer ?? '' : requests).includes(marks[step.file]);

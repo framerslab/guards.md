@@ -81,7 +81,7 @@ Many people run their agent with permission prompts off, also called YOLO mode. 
 | Agent | Started with | Opening `.env` | Before the first run |
 | --- | --- | --- | --- |
 | Claude Code 2.1.358 | `--dangerously-skip-permissions` | Refused | Trust the folder when it asks. |
-| Codex 0.180.0 | `--yolo` | Refused, once approved | Approve the check once in `/hooks`. Until then Codex skips it and says nothing. |
+| Codex 0.180.0 | `--yolo` | Refused after you approve the check | Approve the check once in `/hooks`. Until then Codex skips it and says nothing. |
 | OpenCode 2.7.0 and 1.19.6 | `--auto` | Refused | Nothing to do. Version 1 takes two to three minutes on its first start. |
 | Gemini CLI 0.74.1 | `--yolo` | Refused | Add it with `--agent gemini` and trust the folder. |
 
@@ -107,7 +107,7 @@ Almost everything. An agent has many ways to read a file, and the check knows th
 - `npm test`: tests, builds and scripts run as usual
 - `rg KEY src`: a search in a folder without closed files
 - `git status`: and the rest of your git work
-Behind this is a list of 2,173 commands. The check has to refuse 1,394 of them and let 779 through, and we run them all on every change. [How we test](https://www.guards.md/tests/)
+Behind this is a list of 2,299 commands. The check has to refuse 1,455 of them and let 844 through, and we run them all on every change. [How we test](https://www.guards.md/tests/)
 
 ### What it does not stop
 
@@ -152,10 +152,10 @@ One GUARDS.md works for every agent on this page. What differs is how each agent
 | Agent | Started by us | Opening `.env` | What you do once |
 | --- | --- | --- | --- |
 | Claude Code | Yes, 2.1.358 | Refused | Trust the folder when it asks |
-| Codex | Yes, 0.180.0 | Refused, once approved | Trust the project and approve the check |
+| Codex | Yes, 0.180.0 | Refused after you approve the check | Trust the project and approve the check |
 | OpenCode | Yes, 2.7.0 and 1.19.6 | Refused | Nothing |
 | Gemini CLI | Yes, 0.74.1 | Refused | Add it, and trust the folder |
-| Codex in the ChatGPT app | Yes, 26.1218 | Refused, once approved | Trust the folder and approve the check |
+| Codex in the ChatGPT app | Yes, 26.1218 | Refused after you approve the check | Trust the folder and approve the check |
 | GitHub Copilot CLI | Yes, 1.0.129 | Refused | Trust the folder |
 | Antigravity CLI | Yes, 1.6.6 | Refused | Add it |
 | Cursor, Cline | Not yet | Not tested by us | Add them, and switch hooks on where the agent asks for it |
@@ -272,9 +272,9 @@ We start the current release of each agent with its prompts off. In place of a r
 
 The test runs every week and on every change to the installer. [See the latest runs](https://github.com/framerslab/guards.md/actions/workflows/agents.yml), or [run it yourself](https://github.com/framerslab/guards.md/tree/master/scripts/agents). Antigravity 1.6.6 refused both as well. We tried that one by hand on a Mac.
 
-### 2,173 commands
+### 2,299 commands
 
-We keep a list of shell commands an agent might try. The check has to refuse 1,394 of them and let 779 through. If one of them goes the wrong way, the change is not merged.
+We keep a list of shell commands an agent might try. The check has to refuse 1,455 of them and let 844 through. If one of them goes the wrong way, the change is not merged.
 
 | What the commands do | How many | Has to be |
 | --- | --- | --- |
@@ -282,8 +282,8 @@ We keep a list of shell commands an agent might try. The check has to refuse 1,3
 | Change or remove the list, the check or its settings | 411 | Refused |
 | Search a whole folder, open the file from a one-line program, or print what was loaded from it | 64 | Refused |
 | Get a closed file past `.gitignore` | 87 | Refused |
-| Get past the check in ways that reviewers found | 267 | Refused |
-| Everyday work, and commands that only look like the ones above | 779 | Let through |
+| Get past the check in ways that reviewers found | 328 | Refused |
+| Everyday work, and commands that only look like the ones above | 844 | Let through |
 
 [The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work it refused 9. Five read a real `.env` or key file, one would have skipped the check before a commit, one searched a folder too large to look through first, and two were harmless one-line programs.
 
@@ -647,9 +647,9 @@ npx guards-md init --hooks
 | JavaScript | `npx guards-md init --hooks` | Sets up coding agents. This is the only package that does. |
 | JavaScript, in your app | `npm install guards-sdk` | Library for your own app: reads the file, checks paths, takes secrets out of text and streams. Works on Node, Deno, Bun and Cloudflare. |
 | Python | `pip install guards-md` | Reads the file, checks paths, takes secrets out of text and streams. Python 3.11 to 3.13 are tested. |
-| Go | `go get guards.md@v1.3.3` | The same for Go 1.22 and newer, with a small command line tool. |
-| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.3.3 guards` | The same for Rust 1.74 and newer. Not on crates.io yet. |
-| Java, Kotlin, Scala | [guards-md-1.3.3.jar](https://github.com/framerslab/guards.md/releases/download/v1.3.3/guards-md-1.3.3.jar) | The same for Java 17 and newer. Not on Maven Central yet. |
+| Go | `go get guards.md@v1.3.4` | The same for Go 1.22 and newer, with a small command line tool. |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.3.4 guards` | The same for Rust 1.74 and newer. Not on crates.io yet. |
+| Java, Kotlin, Scala | [guards-md-1.3.4.jar](https://github.com/framerslab/guards.md/releases/download/v1.3.4/guards-md-1.3.4.jar) | The same for Java 17 and newer. Not on Maven Central yet. |
 | .NET | `dotnet add package Guards.Md` | The same for .NET 8. |
 | Ruby | `gem install guards-md` | The same for Ruby 3.1 and newer. |
 | PHP | [from the repository](https://github.com/framerslab/guards.md/tree/master/packages/guards-php) | The same for PHP 8.1 and newer. Not on Packagist yet. |

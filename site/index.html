@@ -20,11 +20,11 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231b" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231c" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231b" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231c" />
   <meta property="og:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
   <meta property="og:description" content="One file in your repository says what an AI agent may read, send and save. It works in Claude Code, Codex and other coding agents, in front of MCP servers, and in your own app." />
   <meta name="twitter:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
@@ -79,10 +79,10 @@
         "name": "guards-md",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "macOS, Linux, Windows",
-        "softwareVersion": "1.3.3",
+        "softwareVersion": "1.3.4",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "url": "https://www.guards.md/",
-        "downloadUrl": "https://registry.npmjs.org/guards-md/-/guards-md-1.3.3.tgz",
+        "downloadUrl": "https://registry.npmjs.org/guards-md/-/guards-md-1.3.4.tgz",
         "author": {
           "@id": "https://frame.dev/#organization"
         },
@@ -298,7 +298,7 @@
               <tr>
                 <th scope="row">Codex <span class="version">0.180.0</span></th>
                 <td data-label="Started with"><code class="nb">--yolo</code></td>
-                <td data-label="Opening .env" class="result-good">Refused, once approved</td>
+                <td data-label="Opening .env" class="result-good">Refused after you approve the check</td>
                 <td data-label="Before the first run">Approve the check once in <code>/hooks</code>. Until then Codex skips it and says nothing.</td>
               </tr>
               <tr>
@@ -352,7 +352,7 @@
           </div>
         </div>
         <p class="prose">
-          Behind this is a list of 2,173 commands. The check has to refuse 1,394 of them and let 779 through, and we run them all on every change. <a href="/tests/">How we test</a>
+          Behind this is a list of 2,299 commands. The check has to refuse 1,455 of them and let 844 through, and we run them all on every change. <a href="/tests/">How we test</a>
         </p>
       </div>
     </section>

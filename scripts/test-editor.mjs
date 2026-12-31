@@ -34,9 +34,15 @@ class Element {
   close() { this.open = false; }
   focus() { document.activeElement = this; }
   scrollIntoView() {}
-  append(...children) { this.children.push(...children); }
+  get textContent() { return this.words ?? this.children.map((child) => (typeof child === 'string' ? child : child.textContent)).join(''); }
+  set textContent(value) { this.words = String(value); this.children = []; }
+  append(...children) {
+    if (this.words) this.children = [this.words];
+    this.words = undefined;
+    this.children.push(...children);
+  }
   appendChild(child) { this.append(child); }
-  replaceChildren(...children) { this.children = children; }
+  replaceChildren(...children) { this.words = undefined; this.children = children; }
   querySelector() { return null; }
 }
 const page = source => [...source.matchAll(/<(\w+)\s+([^>]+)>/g)].map(([, tag, attributes]) => new Element(tag, attributes));
@@ -45,7 +51,7 @@ const byId = id => elements.find(el => el.id === id);
 const all = selector => elements.filter(el => selector.includes('[') && selector.slice(selector.indexOf('[') + 1, -1) in el.attributes);
 const controls = elements.filter(el => el.id?.startsWith('cfg-') || el.getAttribute('data-cfg-preset'));
 // The stream preview is independent of these checks. Avoid running it for each keystroke.
-globalThis.document = { getElementById: id => id === 'val-naive-pre' ? null : byId(id), querySelectorAll: all, querySelector: () => null, createElement: tag => new Element(tag) };
+globalThis.document = { body: new Element('body'), getElementById: id => id === 'val-naive-pre' ? null : byId(id), querySelectorAll: all, querySelector: () => null, createElement: tag => new Element(tag) };
 const preferences = new Map();
 Object.defineProperty(globalThis, 'localStorage', {
   value: { getItem: key => preferences.get(key), setItem: (key, value) => preferences.set(key, value) },

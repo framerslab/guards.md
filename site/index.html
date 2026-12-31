@@ -32,7 +32,7 @@
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/" />
   <script src="/theme-init.js?v=20261230g"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261230g" />
+  <link rel="stylesheet" href="/styles.css?v=20261231d" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -225,20 +225,20 @@
 
         <h2 id="trace-title" class="visually-hidden">Four calls, the line of GUARDS.md each one meets, and what comes back</h2>
         <div class="trace" role="group" aria-labelledby="trace-title">
-          <div class="t-row" style="--r:1"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f t-name">GUARDS.md</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row" style="--r:2"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f">---</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row" style="--r:3"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f">guards_spec: "1.0"</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row" style="--r:4"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f">mode: enforce</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row" style="--r:5"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f">pii_redaction:</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row" style="--r:6"><div class="t-l t-place">Coding agents</div><div class="t-f">  deny_paths:</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row" style="--r:7"><div class="t-l"><span class="t-call"><span class="cmd-prompt" aria-hidden="true">$</span> cat .env</span></div><div class="t-f t-lit t-stop" data-parent="deny_paths:">    - "**/.env"</div><div class="t-r t-refused"><span class="t-val decision-deny">GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")</span></div></div>
-          <div class="t-row" style="--r:8"><div class="t-l t-next"><span class="t-call"><span class="cmd-prompt" aria-hidden="true">$</span> cat .env.example</span></div><div class="t-f t-through">&nbsp;</div><div class="t-r t-out"><span class="t-val">STRIPE_KEY=</span></div></div>
-          <div class="t-row" style="--r:9"><div class="t-l t-place">MCP servers</div><div class="t-f">boundaries:</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row" style="--r:10"><div class="t-l t-two"><span class="t-call">get_customer(42)</span><span class="t-before">"email": "ada@northwind.io"</span></div><div class="t-f t-lit" data-parent="boundaries:">  tool_output: redact</div><div class="t-r t-out"><span class="t-val">"email": "<span class="redact-token">[EMAIL]</span>"</span></div></div>
-          <div class="t-row" style="--r:11"><div class="t-f">&nbsp;</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row" style="--r:12"><div class="t-l t-place">Your own app</div><div class="t-f">&nbsp;</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row" style="--r:13"><div class="t-l"><span class="t-call">Your key is sk-proj-9K8m…</span></div><div class="t-f t-lit" data-parent="boundaries:">  stream_output: redact</div><div class="t-r t-out"><span class="t-val">Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></span></div></div>
-          <div class="t-row" style="--r:14"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f t-last">---</div><div class="t-r t-none" aria-hidden="true"></div></div>
+          <div class="t-row"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f t-name">GUARDS.md</div><div class="t-r t-none" aria-hidden="true"></div></div>
+          <div class="t-row"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f">---</div><div class="t-r t-none" aria-hidden="true"></div></div>
+          <div class="t-row"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f">guards_spec: "1.0"</div><div class="t-r t-none" aria-hidden="true"></div></div>
+          <div class="t-row"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f">mode: enforce</div><div class="t-r t-none" aria-hidden="true"></div></div>
+          <div class="t-row"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f">pii_redaction:</div><div class="t-r t-none" aria-hidden="true"></div></div>
+          <div class="t-row"><div class="t-l t-place">Coding agents</div><div class="t-f">  deny_paths:</div><div class="t-r t-none" aria-hidden="true"></div></div>
+          <div class="t-row"><div class="t-l"><span class="t-call"><span class="cmd-prompt" aria-hidden="true">$</span> cat .env</span></div><div class="t-f t-lit t-stop" data-parent="deny_paths:">    - "**/.env"</div><div class="t-r t-refused"><span class="t-val decision-deny">GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")</span></div></div>
+          <div class="t-row"><div class="t-l t-next"><span class="t-call"><span class="cmd-prompt" aria-hidden="true">$</span> cat .env.example</span></div><div class="t-f t-through">&nbsp;</div><div class="t-r t-out"><span class="t-val">STRIPE_KEY=</span></div></div>
+          <div class="t-row"><div class="t-l t-place">MCP servers</div><div class="t-f">boundaries:</div><div class="t-r t-none" aria-hidden="true"></div></div>
+          <div class="t-row"><div class="t-l t-two"><span class="t-call">get_customer(42)</span><span class="t-before">"email": "ada@northwind.io"</span></div><div class="t-f t-lit" data-parent="boundaries:">  tool_output: redact</div><div class="t-r t-out"><span class="t-val">"email": "<span class="redact-token">[EMAIL]</span>"</span></div></div>
+          <div class="t-row"><div class="t-f">&nbsp;</div><div class="t-r t-none" aria-hidden="true"></div></div>
+          <div class="t-row"><div class="t-l t-place">Your own app</div><div class="t-f">&nbsp;</div><div class="t-r t-none" aria-hidden="true"></div></div>
+          <div class="t-row"><div class="t-l"><span class="t-call">Your key is sk-proj-9K8m…</span></div><div class="t-f t-lit" data-parent="boundaries:">  stream_output: redact</div><div class="t-r t-out"><span class="t-val">Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></span></div></div>
+          <div class="t-row"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f t-last">---</div><div class="t-r t-none" aria-hidden="true"></div></div>
         </div>
       </div>
     </section>

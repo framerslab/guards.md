@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createSseGuardTransformStream, redactOnePass } from '../packages/guards-cli/guards-core.mjs';
+import { createGuardPipeline, createSseGuardTransformStream, redactOnePass } from '../packages/guards-cli/guards-core.mjs';
 import worker from '../site/_worker.js';
 import { redactOnePass as redactOnSite, runAgentosGuardStream } from '../site/tier0-engine.js';
 
@@ -15,7 +15,7 @@ async function readEvents(events, ending = '\n\n') {
   });
   let output = '';
   for await (const piece of input.pipeThrough(createSseGuardTransformStream())) output += piece;
-  return output.trim().split('\n\n').map(frame => JSON.parse(frame.slice('data: '.length)));
+  return output.trim().split('\n\n').map(frame => JSON.parse(frame.split('\n').find(line => line.startsWith('data: ')).slice('data: '.length)));
 }
 
 const keyParts = ['Before ghp_', 'abcdefghij'.repeat(2), 'klmnopqrst after'];
@@ -156,3 +156,48 @@ for (const style of ['placeholder', 'category-tag', 'indexed-placeholder', 'mask
     assert.equal(result.singlePassEquivalent, true);
   });
 }
+
+test('Text in place of an object is refused or looked at, never let through', async () => {
+  const guard = createGuardPipeline();
+  assert.throws(() => guard.guardToolCall('read_file', { path: '.env' }), /takes an object/);
+  await assert.rejects(() => guard.guardMemoryWrite('bob@acme.com'), /takes an object/);
+  assert.equal(guard.guardToolOutput('ask bob@acme.com').text, 'ask [EMAIL]');
+});
+
+// A made-up key cut in two, in every kind of text a provider streams. It may come out in no event, whole or in halves.
+const half = ['ghp_', 'aB3dE6gH9jK2mN5pQ8sT1vW4yZ7cF0hJ3lM6'];
+const whole = half.join('');
+const cut = [`note ${whole.slice(0, 19)}`, `${whole.slice(19)} end`];
+const streams = {
+  'Anthropic thinking': (text, last) => [{ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: text } }, ...(last ? [{ type: 'content_block_stop', index: 0 }] : [])],
+  'Anthropic text in the start of a block': (text, last) => (last ? [{ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }, { type: 'message_stop' }] : [{ type: 'content_block_start', index: 0, content_block: { type: 'text', text } }]),
+  'Chat reasoning_content': (text, last) => [{ choices: [{ index: 0, delta: { reasoning_content: text }, finish_reason: null }] }, ...(last ? [{ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }] : [])],
+  'Chat refusal': (text, last) => [{ choices: [{ index: 0, delta: { refusal: text }, finish_reason: last ? 'stop' : null }] }],
+  'Responses reasoning summary': (text, last) => [{ type: 'response.reasoning_summary_text.delta', item_id: 'r', output_index: 0, summary_index: 0, delta: text }, ...(last ? [{ type: 'response.reasoning_summary_text.done', item_id: 'r', output_index: 0, summary_index: 0, text: cut.join('') }] : [])],
+  'Responses refusal': (text, last) => [{ type: 'response.refusal.delta', item_id: 'r', output_index: 0, content_index: 0, delta: text }, ...(last ? [{ type: 'response.completed', response: {} }] : [])],
+  'Vercel reasoning': (text, last) => [{ type: 'reasoning-delta', id: 'r1', delta: text }, ...(last ? [{ type: 'reasoning-end', id: 'r1' }] : [])],
+};
+for (const [name, events] of Object.entries(streams)) {
+  test(`${name}: a key cut in two never comes out`, async () => {
+    const out = JSON.stringify(await readEvents([...events(cut[0], false), ...events(cut[1], true)]));
+    assert.ok(!out.includes(whole.slice(4, 19)) && !out.includes(whole.slice(19)), out);
+    assert.ok(out.includes('GITHUB_PAT_REDACTED') && out.includes('note ') && out.includes(' end'), out);
+  });
+}
+
+test('Text that is no JSON is looked through as well', async () => {
+  const input = new ReadableStream({ start(c) { c.enqueue(`data: ${cut[0]}\n\ndata: ${cut[1]}\n\ndata: [DONE]\n\n`); c.close(); } });
+  let out = '';
+  for await (const piece of input.pipeThrough(createSseGuardTransformStream())) out += piece;
+  assert.ok(!out.includes(whole.slice(4, 19)) && !out.includes(whole.slice(19)) && out.includes('GITHUB_PAT_REDACTED') && out.trimEnd().endsWith('data: [DONE]'), out);
+});
+
+test('The end of block 1 leaves block 10 alone', async () => {
+  const delta = (text) => ({ type: 'content_block_delta', index: 10, delta: { type: 'text_delta', text } });
+  const out = JSON.stringify(await readEvents([delta(cut[0]), { type: 'content_block_stop', index: 1 }, delta(cut[1]), { type: 'content_block_stop', index: 10 }]));
+  assert.ok(!out.includes(whole.slice(4, 19)) && out.includes('GITHUB_PAT_REDACTED'), out);
+});
+
+test('Detectors in a shape that cannot be read are an error', () => {
+  for (const given of ['{"detectors":[]}', { detectors: [] }]) assert.throws(() => createGuardPipeline({ customDetectors: given }), /customDetectors takes/);
+});

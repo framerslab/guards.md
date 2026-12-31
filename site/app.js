@@ -1,5 +1,5 @@
 // Shared by every page: the menu, copy buttons, install tabs, wide tables and the anonymous visit count.
-import { initStaticCodeHighlighting } from './syntax-highlight.js?v=20261230g';
+import { initStaticCodeHighlighting } from './syntax-highlight.js?v=20261231f';
 
 const PLAUSIBLE_IGNORE_KEY = 'plausible_ignore';
 

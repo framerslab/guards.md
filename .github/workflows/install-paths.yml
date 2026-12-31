@@ -93,8 +93,18 @@ jobs:
             bun*) npm i -g bun ;;
             deno) npm i -g deno ;;
             uvx) pip install -q uv ;;
-            pipx) pip install -q pipx; echo "PIPX_HOME=$RUNNER_TEMP/pipx" >> "$GITHUB_ENV"; echo "PIPX_BIN_DIR=$RUNNER_TEMP/pipx/bin" >> "$GITHUB_ENV" ;;
-            brew) [ -d /home/linuxbrew ] && echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH" ;;
+            pipx)
+              pip install -q pipx; echo "PIPX_HOME=$RUNNER_TEMP/pipx" >> "$GITHUB_ENV"; echo "PIPX_BIN_DIR=$RUNNER_TEMP/pipx/bin" >> "$GITHUB_ENV"
+              # pipx will not use an environment a second time when its Python sits under a folder that other accounts
+              # can write to. The Python from setup-python does: /opt on Linux, /Library/Frameworks/Python.framework/Versions
+              # on macOS. So pipx builds its environments from the system's own Python here, as on a person's computer.
+              case "$RUNNER_OS" in
+                Linux) PY=/usr/bin/python3 ;;
+                macOS) PY="$(brew --prefix)/bin/python3"; [ -x "$PY" ] || PY=/usr/bin/python3 ;;
+                *) PY='' ;;
+              esac
+              if [ -n "$PY" ]; then "$PY" --version; echo "PIPX_DEFAULT_PYTHON=$PY" >> "$GITHUB_ENV"; fi ;;
+            brew) if [ -d /home/linuxbrew ]; then echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"; fi ;; # macOS has brew on the path already
           esac
       - name: Install, block, configure, repeat, remove
         shell: bash

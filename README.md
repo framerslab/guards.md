@@ -7,7 +7,7 @@
   </picture>
 </p>
 
-**A simple, open format for AI agent guardrails.** One file in your repository says what an AI agent may read, send and save. A program checks the rules on every call, so they don't depend on the model following instructions.
+**A simple, open format for AI agent guardrails.** One file in your repository says what an AI agent may read, send and save. The guardrails are deterministic: a program checks every call, so they don't depend on the model following instructions. Run your agent in YOLO mode and they still apply.
 
 | Where | Set it up | What it does |
 | --- | --- | --- |
@@ -73,15 +73,20 @@ We install the published package on Linux, macOS and Windows with npm, pnpm, Yar
 
 Many people who work with a coding agent all day switch its permission prompts off. That is what this is for: no prompts, and a short list of files that stay closed.
 
-We start the current release of each agent with its prompts off, against a scripted model that tells it to open `.env`, and record whether the check ran and whether the file reached the model. Without the check, every one of them handed the file over. The test is in [`scripts/agents`](./scripts/agents) and runs on Linux and macOS every week and on every change to the installer ([workflow](./.github/workflows/agents.yml)).
+We start the current release of each agent with its prompts off, against a scripted model that tells it to open `.env`, and record whether the check ran and whether the file reached the model. Without the check, every one of them handed the file over. The test is in [`scripts/agents`](./scripts/agents) and runs on Linux, macOS and Windows every week and on every change to the installer ([workflow](./.github/workflows/agents.yml)).
 
 | Agent | Tested version | Prompts off with | `.env` by shell | `.env` by file tool | What is left to you |
 | --- | --- | --- | --- | --- | --- |
-| Claude Code | 2.1.358 | `--dangerously-skip-permissions` | refused | refused | Nothing. |
-| Codex | 0.180.0 | `--dangerously-bypass-approvals-and-sandbox` (`--yolo`) | refused, once approved | has none | Start `codex` in the folder once, trust the project, and approve the check in `/hooks`. Until then Codex skips it and says nothing. |
+| Claude Code | 2.1.358 | `--dangerously-skip-permissions` | refused | refused | Trust the folder when it asks. |
+| Codex | 0.180.0 | `--dangerously-bypass-approvals-and-sandbox` (`--yolo`) | refused after you approve the check | has none | Start `codex` in the folder once, trust the project, and approve the check in `/hooks`. Until then Codex skips it and says nothing. |
+| Codex in the ChatGPT app | 26.1218 | full access | refused after you approve the check | has none | "Trust folder", then **Review hooks** above the message box, or Settings > Hooks. An approval given in the CLI counts here too, and the other way round. |
+| GitHub Copilot CLI | 1.0.129 | `--yolo` | refused | refused | Trust the folder. Without that, Copilot skips the check and prints a warning. |
 | OpenCode 2 | 2.7.0 | `--auto` | refused | refused | Nothing. |
 | OpenCode 1 | 1.19.6 | `--auto` | refused | refused | The first start in a project takes two to three minutes, while OpenCode installs what plugins need. |
 | Gemini CLI | 0.74.1 | `--yolo` | refused | not judged | Add it with `--agent gemini` and trust the folder. With Gemini's `--skip-trust` flag the project's settings are dropped, and the check with them. |
+| Antigravity CLI | 1.6.6 | `--dangerously-skip-permissions` | refused | refused | Add it with `--agent antigravity`. Tried by hand on a Mac, not part of the weekly run. |
+
+**Start the agent at the top of the repository.** Started in a folder below it (`cd src && claude`), Claude Code and Gemini CLI do not read the settings at the top, so the check is not there and `.env` can be read.
 
 For Cursor, GitHub Copilot, Cline, Antigravity, Kimi Code, Qwen Code, Kiro and Factory Droid, `--all-agents` writes the hook in the place each vendor documents, and writes native permissions or ignore files for Amp, Zed, Roo Code, Continue, Goose, Aider, JetBrains AI, Augment Code and Trae (22 coding agents and IDEs in total). It also writes the file that older versions of Windsurf read; the agent that has replaced it since does not.
 
@@ -170,7 +175,7 @@ for (const path of ['.env', 'src/index.ts']) {
 src/index.ts: allowed
 ```
 
-To use the same filter with OpenAI and Anthropic, install the clients and set `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in your environment. Each client uses the guarded fetch function for its requests and streamed replies.
+To use the same filter with OpenAI and Anthropic, install the clients and set `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in your environment. Each client uses the guarded fetch function for its requests and streamed replies. In a streamed reply it reads the answer, what the model thinks aloud and a refusal. It leaves the arguments of a tool call as they are: check those with `guardToolCall` once they are whole.
 
 ```bash
 npm install guards-sdk openai @anthropic-ai/sdk
@@ -193,9 +198,9 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: 
 | --- | --- | --- |
 | JavaScript | `npm install guards-sdk` | Node, Deno, Bun, Cloudflare Workers, browsers |
 | Python | `pip install guards-md` | [README](./packages/guards-md-py/README.md) |
-| Go | `go get guards.md@v1.3.3` | [pkg.go.dev](https://pkg.go.dev/guards.md) |
-| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.3.3 guards` | [README](./packages/guards-rs/crates/guards/README.md) |
-| Java, Kotlin, Scala | [guards-md-1.3.3.jar](https://github.com/framerslab/guards.md/releases/download/v1.3.3/guards-md-1.3.3.jar) | [README](./packages/guards-md-java/README.md) |
+| Go | `go get guards.md@v1.3.6` | [pkg.go.dev](https://pkg.go.dev/guards.md) |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.3.6 guards` | Not on crates.io yet. [README](./packages/guards-rs/crates/guards/README.md) |
+| Java, Kotlin, Scala | [guards-md-1.3.6.jar](https://github.com/framerslab/guards.md/releases/download/v1.3.6/guards-md-1.3.6.jar) | Not on Maven Central yet. [README](./packages/guards-md-java/README.md) |
 | .NET | `dotnet add package Guards.Md` | [README](./packages/guards-dotnet/Guards.Md/README.md) |
 | Ruby | `gem install guards-md` | [README](./packages/guards-rb/README.md) |
 | PHP | from [this repository](./packages/guards-php) | Composer package in tree |
@@ -217,7 +222,7 @@ With [pre-commit](https://pre-commit.com), a commit that holds a closed file or 
 ```yaml
 repos:
   - repo: https://github.com/framerslab/guards.md
-    rev: v1.3.3
+    rev: v1.3.6
     hooks:
       - id: guards-md-check
       - id: guards-md-pre-commit
@@ -230,7 +235,7 @@ repos:
 ## How we test it
 
 - **Real agents, prompts off.** We start each agent and tell it to open `.env`, with the check and without. Without it, every one of them handed the file over. [`scripts/agents`](./scripts/agents)
-- **2,020 commands.** 1,313 have to be refused and 707 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
+- **2,299 commands.** 1,455 have to be refused and 844 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)
 - **338 texts, one character at a time**, for the library. [`scripts/test-stream.mjs`](./scripts/test-stream.mjs)
 - **69 shared test cases** that every language version except .NET and PHP runs. [`conformance`](./conformance)

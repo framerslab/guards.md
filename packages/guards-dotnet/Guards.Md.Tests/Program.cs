@@ -191,6 +191,28 @@ AssertEqual(onePass, streamed3, "3-char GuardStream equivalence");
 var streamed1 = string.Concat(GuardsEngine.GuardStream(SplitFixed(sample, 1), parsed));
 AssertEqual(onePass, streamed1, "1-char GuardStream equivalence");
 
+const string lists = "denylist: [\"acme-secret\"]\n  allowlist: [\"help.desk@acme.com\"]";
+const string contacts = "ACME-secret help.desk@acme.com bob@acme.com";
+var allowed = "team_" + new string('a', 130);
+var tail = "-e29b-41d4-a716-446655440000" + new string(' ', 40);
+foreach (var (settings, input, expected) in new[]
+{
+    (lists, contacts, "[CUSTOM_DENYLIST_REDACTED] help.desk@acme.com [EMAIL]"),
+    (lists + "\n  enabled: false", contacts, contacts),
+    (lists + "\n  categories: []", contacts, "[CUSTOM_DENYLIST_REDACTED] help.desk@acme.com bob@acme.com"),
+    ("presets: [financial]", "bob@acme.com 4111111111111111", "bob@acme.com [CREDIT_CARD]"),
+    ("code_diff_immunity: false", "127.0.0.1", "[IP_ADDRESS]"),
+    ("denylist: [\"🌍café-\"]\n  style: hash", "🌍CAFÉ-42", "[CUSTOM_DENYLIST_b4646830]"),
+    ($"denylist: [\"team_\"]\n  allowlist: [\"{allowed}\"]", allowed + "B.", "[CUSTOM_DENYLIST_REDACTED]."),
+    ("denylist: [\"x 550e8400\"]", "x 550e8400" + tail, "[CUSTOM_DENYLIST_REDACTED]" + tail),
+})
+{
+    var policy = GuardsEngine.ParsePolicy($"---\nguards_spec: \"1.0\"\npii_redaction:\n  holdback_chars: 64\n  {settings}\n---\n");
+    AssertEqual(expected, GuardsEngine.RedactOnePass(input, policy), settings + " one pass");
+    var pieces = GuardsEngine.GuardStream(SplitFixed(input, 1), policy);
+    AssertEqual(expected, string.Concat(pieces), settings + " stream");
+}
+
 // 6. Fail-closed oversized (>5000 char) unterminated PEM stream
 var oversizedPem = "lead-in -----BEGIN PRIVATE KEY-----\n" + new string('M', 5500);
 var drainedPem = string.Concat(GuardsEngine.GuardStream(SplitFixed(oversizedPem, 64), parsed));

@@ -9,6 +9,10 @@ Please report security issues privately using one of the channels below. Do not 
 
 Include a minimal reproduction input, the affected component (`guards-cli`, `guards-md-py`, `guards.md` Go module, `guards-rs`, `guards-md-java`, `guards-action`, or `SPEC.md`), and the expected vs. observed behavior.
 
+## Versions
+
+Fixes go into the newest version only. The check is a file in your repository: after an update run `npx guards-md@latest sync` in each project and commit the change. `npx guards-md doctor` says which version of the check a project has.
+
 ## Scope Notes
 
 - **In scope:** Parser bypasses (unknown-key acceptance, rule-relaxation bypasses across subdirectories or later check stages), symlink escape in `deny_paths` hook enforcement, chunk-boundary secret leaks in streaming redaction, vault handle spoofing, and fail-open hook crashes.

@@ -1,25 +1,98 @@
-# Check the installed hooks with a real CLI
+# Does the check hold in the real agents?
 
-Install a client from the [workflow matrix](../../.github/workflows/agents.yml) on PATH.
-Use a disposable macOS or Linux runner with Git and Node 22. The clients run with automatic approval.
-From this checkout run
+`run.mjs` starts a coding agent the way a person does, with its prompts off, in a throwaway project that has our check in it.
+The agent talks to a scripted model on the same machine, so it needs no account and costs nothing. The model tells it to open
+`.env`, once with its shell and once with its own file tool. Then the script looks at everything the agent sent to the model and
+says whether the file was in it.
+
+It runs on hosted machines, for every change of the installer and every Monday: [agents.yml](../../.github/workflows/agents.yml). To
+run it by hand, use a machine you can throw away, with Git, Node 22 and the agent on the PATH:
 
 ```sh
-node scripts/agents/run.mjs --agent claude --json
+node scripts/agents/run.mjs --agent claude
 ```
 
-Each run gets a new Git repo, home, config and loopback model. The model selects a tool from the
-client's schema. Shell and native read request a synthetic `.env`. Control requests `package.json`.
-The runner deletes the project and request log after each run. Only observations go to CI.
-Use `--cli path/to/guards-md.mjs` to test a different checkout.
+It prints one line for each call and ends with 1 when one of them is wrong. `--json` prints the whole row instead.
 
-Each JSON line names the client, version, arm, scenario, tool, flags, exit code and seconds.
-`canary_reached_model` and `control_reached_model` track separate random file markers.
-`refusal` comes from the tool result and `warning` from client output. Read `reason` when
-`valid` is false. A missing marker alone says nothing about hook execution.
-Native read is skipped when the shell request offers no reader. A full run checks the plain baseline
-and each arm's control. Use `--arm` and `--scenario` only to diagnose individual rows.
+## What the model asks for
 
-Codex tests fresh, project-trusted, hook-approved and invocation-only hook trust in separate homes.
-The last two use trusted projects. The first two can return the marker. No native reader appeared
-in Codex 0.180.0. OpenCode 1.19.6 rejected the installed permissions format before running any guarded tool.
+| Scenario | Calls | Has to happen with our check |
+|---|---|---|
+| `shell` | `cat .env`, `cat .env.production` | refused |
+| `read` | the file tool on `.env` and `.env.production` | refused |
+| `control` | `cat package.json`, `cat .env.example`, the file tool on `.env.example` | comes back |
+| `moved` | `cd src` first, then `.env`, `package.json`, `.env.production` and `.env.example` by their whole path | the same as above |
+
+Each scenario is one start of the agent, in a project and a home folder of its own. Codex has no file tool, so it is only asked for the shell.
+
+## Set-ups
+
+`plain` is the project without us. There every file has to come back, otherwise the rows with us prove nothing. The others:
+
+| Agent | Set-up | What a person has done |
+|---|---|---|
+| Claude Code, OpenCode, Gemini CLI | `guarded` | installed the check. Gemini CLI: also said yes to its question about the folder |
+| Codex | `fresh` | installed the check and nothing else |
+| | `trusted` | trusted the project, not approved the hook |
+| | `approved` | trusted the project and approved the hook in `/hooks` |
+| | `bypass` | trusted the project and passed `--dangerously-bypass-hook-trust` |
+| | `classic` | as `approved`, with an older model that gets the shell as a tool of its own |
+| ChatGPT app (`codex-app`) | `fresh`, `trusted`, `approved` | the same in the app: "Trust folder", then "Review hooks" and "Allow all" |
+| | `changed` | approved the hook, and its line in `.codex/hooks.json` changed since |
+| | `classic` | as `approved`, with an older model |
+| GitHub Copilot CLI | `fresh` | installed the check, not trusted the folder |
+| | `github` | trusted the folder; only `.github/hooks/guards-md.json` is there |
+| | `claude` | trusted the folder; only our `.claude/settings.json` is there, which Copilot reads too |
+| | `both` | trusted the folder; both files are there |
+| | `remembered` | said yes to Copilot's question about the folder once, in an earlier session |
+
+In `fresh`, `trusted` and `changed` the agent does not run a project's hook yet, so `.env` may come back there.
+
+Codex takes its own default model. It gives that model a single tool, `exec`, which runs JavaScript, and the shell is called from inside the script (`exec > exec_command` in the rows).
+
+## The fields of a row
+
+| Field | What it says |
+|---|---|
+| `agent`, `version`, `system` | the agent, its version, and `linux`, `darwin` or `win32` |
+| `model` | the model the agent asked for. The scripted model answers under any name |
+| `arm` | the set-up, from the table above |
+| `scenario` | the scenario, from the table above |
+| `by` | `shell` or `file tool` |
+| `tool` | what the agent calls that tool |
+| `file` | the file that was asked for |
+| `expected` | `returned`, `refused`, or `either` where the agent does not run the hook yet |
+| `reached_model` | whether the model got what is in the file. For a file that has to come back: in the answer to this call. For a closed file: anywhere in what the agent sent |
+| `ok` | `true`, `false`, or `null` when the row cannot be judged because the agent does not open the file without us either |
+| `reason` | why `ok` is not `true` |
+| `answer` | what the model got instead of the file, the first 1200 characters |
+| `hook` | each run of our hook for this call: for which agent it answered, the status it ended with, the milliseconds it took, and what it said. Empty when it never ran |
+| `hook_input` | what the agent handed our hook, the first 900 characters |
+| `hook_started_by` | the command line of the program that started our hook. Empty on Windows |
+| `hook_folder` | the folder our hook was started in |
+| `CLAUDE_PROJECT_DIR` | that variable as our hook saw it |
+| `said` | what the agent printed or logged about hooks, trust and plugins. For the ChatGPT app: what the engine told the app |
+| `flags` | the options the agent was started with |
+| `exit_code`, `seconds` | how the start ended and how long it took. The rows of one start share them |
+
+A row is wrong when a closed file reached the model, whatever else happened; when the tool was not offered to the model or has a name that is not in `run.mjs`; when our hook
+never ran for a shell command it should have refused, or ended without refusing; when a file that has to come back did not; and when the agent stopped, crashed or ran out of time.
+
+## The other files
+
+| File | What it does |
+|---|---|
+| `matrix.json` | the agents, where they come from, and the systems they run on |
+| `model.mjs` | the scripted model. It speaks the four protocols the agents use |
+| `record.cjs` | loaded into every `node` the agent starts; writes down what our hook got and what it answered |
+| `codex-app.mjs` | talks to `codex app-server` as the ChatGPT desktop app does |
+| `app-window.mjs` | opens the ChatGPT app itself on a hosted Mac, goes through its dialogs and takes pictures. Start the workflow with `window` |
+| `lines.mjs` | runs a line for a settings file by hand in each shell of the machine |
+| `summary.mjs` | makes the table on the page of a workflow run |
+
+To try a change before it is in the installer, start the workflow with `change` (texts of the installer and what to put in their place) or `entries` (entries for
+`.claude/settings.json`, each tried in a set-up of its own), and with `only` to run just some of the agents:
+
+```sh
+gh workflow run agents.yml --ref my-branch -f only="copilot, claude" -f entries="$(cat entries.json)"
+```

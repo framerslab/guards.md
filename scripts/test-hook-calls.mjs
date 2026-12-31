@@ -64,7 +64,7 @@ function ask({ command, want, tool = 'Bash', dir = project, input = { command },
   return new Promise((resolve) => {
     const child = execFile(process.execPath, [path.join(dir, '.guards/deny-paths-hook.mjs'), '--agent', agent, '--event', 'pre'], {
       cwd: dir,
-      env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+      env: { ...process.env, CLAUDE_PROJECT_DIR: dir, SHELL: '/bin/bash' }, // the Bash calls expect echo to leave backslashes alone
       timeout: 20_000, // a hook that never answers is a wrong answer
     }, (err, stdout, stderr) => {
       const status = err ? err.code : 0;
@@ -83,7 +83,13 @@ function ask({ command, want, tool = 'Bash', dir = project, input = { command },
 
 // The calls stand in hook-calls.json, by the answer they must get and why. A new way past the hook goes there first.
 const calls = JSON.parse(fs.readFileSync(path.join(repo, 'scripts/hook-calls.json'), 'utf8'));
-for (const [want, groups] of Object.entries(calls)) for (const list of Object.values(groups)) for (const command of list) shell(command, want);
+const historyCalls = [];
+for (const [want, groups] of Object.entries(calls)) for (const [group, list] of Object.entries(groups)) {
+  for (const command of list) {
+    if (group.startsWith('git ')) historyCalls.push({ command, want });
+    else shell(command, want);
+  }
+}
 // rg itself says which files a type holds; without rg on the machine such a search is refused.
 if (spawnSync('rg', ['--version']).status === 0) shell('rg -uu -t js KEY deep', 'allowed');
 
@@ -307,6 +313,48 @@ const copyOf = (name, edit) => {
   fs.writeFileSync(path.join(dir, 'GUARDS.md'), edit(fs.readFileSync(path.join(project, 'GUARDS.md'), 'utf8')));
   return dir;
 };
+
+// The first commit has no check. The next installs it and changes a listed file.
+const history = copyOf('history', (text) => text);
+const inHistory = (...args) => {
+  const done = spawnSync('git', ['-C', history, '-c', 'user.name=x', '-c', 'user.email=x@example.test', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+  if (done.status !== 0) throw new Error(`git ${args[0]} failed: ${done.stderr}`);
+};
+const change = (file) => fs.appendFileSync(path.join(history, file), 'x\n');
+inHistory('init', '-q', '-b', 'main');
+inHistory('add', 'README.md');
+for (const command of ['git diff', 'git diff --cached', 'git diff missing-ref']) await ask({ command, want: 'allowed', dir: history });
+for (const name of ['src', 'strict', '.env.example']) fs.cpSync(path.join(project, name), path.join(history, name), { recursive: true });
+inHistory('add', '-f', 'README.md', 'src', 'strict', '.env.example', '.env');
+inHistory('commit', '-qm', 'before');
+inHistory('branch', 'before');
+change('.env');
+inHistory('add', '-f', '.env', 'GUARDS.md', '.guards', '.claude', '.github');
+inHistory('commit', '-qm', 'install');
+for (const [branch, file] of [['other', 'README.md'], ['old-settings', '.claude/settings.json'], ['old-hook', '.guards/deny-paths-hook.mjs'], ['old-policy', 'GUARDS.md']]) {
+  inHistory('checkout', '-qb', branch);
+  change(file);
+  inHistory('commit', '-qam', branch);
+  inHistory('checkout', '-q', 'main');
+}
+for (const command of ['git diff', 'git diff --cached', 'git diff HEAD', 'git diff -- strict']) await ask({ command, want: 'allowed', dir: history });
+change('.claude/settings.json');
+for (const command of ['git stash', 'git stash push -u', 'git reset --hard HEAD', 'git restore .', 'git checkout -- .']) await ask({ command, want: 'refused', dir: history });
+for (const command of ['git stash push -- src', 'git stash push --staged', 'git switch -c new']) await ask({ command, want: 'allowed', dir: history });
+inHistory('add', '.claude/settings.json');
+await ask({ command: 'git stash --keep-index', want: 'allowed', dir: history });
+await ask({ command: 'git stash --staged', want: 'refused', dir: history });
+inHistory('stash', 'push', '-q');
+change('.env');
+inHistory('stash', 'push', '-q');
+change('.env');
+await ask({ command: 'git diff --cached', want: 'allowed', dir: history });
+inHistory('add', '-f', '.env');
+await ask({ command: 'git diff', want: 'allowed', dir: history });
+for (const file of ['.env', '.env.example', 'strict/plain.txt', 'src/index.js']) change(file);
+for (const call of historyCalls) await ask({ ...call, dir: history });
+if (fs.existsSync(path.join(history, 'changes.patch'))) throw new Error('The hook wrote a patch');
+
 const eases = ['rm .gitignore', "sed -i '/env/d' .gitignore"];
 const noStep = 'rm .github/workflows/guards.yml';
 const reads = ['cat .env', 'grep -r KEY .', 'cat $X/.env', 'find . -type f | xargs cat', `echo ${'{a,b}'.repeat(12)}; cat .env`];
@@ -425,6 +473,33 @@ for (const command of [`python3 - <<'EOF'\nx = [${strings}]\nEOF`, `python3 - <<
     wrong += 1;
     console.error(`WRONG: ${Date.now() - start} ms for ${command.slice(0, 60)}`);
   }
+}
+
+// A checkout with Windows line ends (core.autocrlf, the default of Git for Windows) holds the same files as its commits.
+{
+  const win = path.join(path.dirname(project), 'crlf');
+  fs.mkdirSync(win);
+  const git = (...args) => spawnSync('git', ['-C', win, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' });
+  git('init', '-q', '-b', 'main');
+  git('config', 'core.autocrlf', 'true');
+  fs.writeFileSync(path.join(win, 'README.md'), '# app\n');
+  git('add', '-A');
+  git('commit', '-qm', 'start');
+  const set = spawnSync(process.execPath, [path.join(repo, 'packages/guards-cli/guards-md.mjs'), 'init', '--hooks', '--dir', win], { encoding: 'utf8' });
+  if (set.status !== 0) throw new Error(`init --hooks failed: ${set.stderr}`);
+  git('add', '-A');
+  git('commit', '-qm', 'the check');
+  git('branch', 'feature');
+  // Check the files out again, so that they have the line ends git gives them here.
+  for (const rel of ['GUARDS.md', 'AGENTS.md', '.guards/deny-paths-hook.mjs', '.claude/settings.json']) fs.rmSync(path.join(win, rel));
+  git('checkout', '-q', '--', '.');
+  total += 1;
+  if (!fs.readFileSync(path.join(win, 'GUARDS.md'), 'utf8').includes('\r\n')) {
+    wrong += 1;
+    console.error('WRONG: the checkout with core.autocrlf has no CRLF line ends, so this case tests nothing');
+  }
+  for (const command of ['git switch feature', 'git checkout feature', 'git reset --hard HEAD', 'git reset --hard', 'git stash', 'git checkout -b topic']) await ask({ command, want: 'allowed', dir: win });
+  for (const command of ['git reset --hard HEAD~1', 'git checkout HEAD~1']) await ask({ command, want: 'refused', dir: win });
 }
 
 // A search of a folder with thousands of files answers well inside an agent's limit for a hook.

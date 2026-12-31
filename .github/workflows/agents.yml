@@ -4,6 +4,26 @@ name: Real agents
 # .env, and records whether the file reached the model. See scripts/agents/README.md. No accounts, no secrets.
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: Run only the agents whose name holds one of these texts, with commas between them, for example "copilot, claude". The names are in scripts/agents/matrix.json.
+        default: ''
+      change:
+        description: A change of the installer to try before it is made, as a JSON list of [text, text to put in its place].
+        default: ''
+      entries:
+        description: Entries for Claude Code's settings file to try against each other, as a JSON object of name to entry.
+        default: ''
+      folder:
+        description: The name of the project's folder, to try one with a blank or a sign in it.
+        default: project
+      below:
+        description: Start the agents in this folder below the project, for example src, instead of at its top.
+        default: ''
+      window:
+        description: Only open the ChatGPT app on a hosted Mac and take pictures of what it asks about the hook.
+        type: boolean
+        default: false
   schedule:
     - cron: '17 9 * * 1'
   pull_request:
@@ -15,23 +35,40 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
+  pick:
+    name: Pick the agents
+    if: ${{ !inputs.window }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: pick
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          matrix="$(jq -c --arg only "$ONLY" '($only | ascii_downcase | split(",") | map(gsub("^ +| +$"; ""))) as $texts
+            | [.[] | select(.name | ascii_downcase as $name | $texts == [] or any($texts[]; . as $text | $name | contains($text)))]' scripts/agents/matrix.json)"
+          [ "$matrix" != '[]' ] || { echo "No agent has '$ONLY' in its name"; exit 1; }
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   agents:
     name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
+    needs: pick
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Claude Code, agent: claude, package: '@anthropic-ai/claude-code' }
-          - { name: Codex, agent: codex, package: '@openai/codex' }
-          - { name: OpenCode 1, agent: opencode, package: opencode-ai }
-          - { name: OpenCode 2, agent: opencode, release: anomalyco/opencode }
-          - { name: Gemini CLI, agent: gemini, package: '@google/gemini-cli' }
-          - { name: Claude Code on macOS, agent: claude, package: '@anthropic-ai/claude-code', os: macos-latest }
-          - { name: Codex on macOS, agent: codex, package: '@openai/codex', os: macos-latest }
-          - { name: OpenCode 1 on macOS, agent: opencode, package: opencode-ai, os: macos-latest }
+        include: ${{ fromJson(needs.pick.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,30 +90,76 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund '${{ matrix.package }}@latest'
           echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Get the ChatGPT app from OpenAI
+        # The address is the one on https://developers.openai.com/codex/app. The file holds ChatGPT.app, with the Codex engine it starts.
+        if: matrix.app
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/app.dmg" '${{ matrix.app }}'
+          mkdir -p "$RUNNER_TEMP/app" && hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/app" "$RUNNER_TEMP/app.dmg" > /dev/null
+          app="$(find "$RUNNER_TEMP/app" -maxdepth 1 -name '*.app' | head -1)"
+          codesign --verify --strict -R='anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"' "$app"
+          echo "$(basename "$app") $(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist"), signed by OpenAI"
+          echo "BINARY=$app/Contents/Resources/codex-cli/bin/codex" >> "$GITHUB_ENV"
       - name: Exercise the installed hooks
         env:
           # OpenCode 1 downloads packages on its first start, which took 160 seconds on Linux and longer on macOS.
           AGENT_LIMIT_MS: '420000'
-        run: node scripts/agents/run.mjs --agent ${{ matrix.agent }} --json | tee runs.jsonl
-        shell: bash
+          CHANGE: ${{ inputs.change }}
+          ENTRIES: ${{ inputs.entries }}
+          FOLDER: ${{ inputs.folder || 'project' }}
+          BELOW: ${{ inputs.below }}
+        run: |
+          if [ -n "$CHANGE" ]; then printf '%s' "$CHANGE" > change.json; fi
+          if [ -n "$ENTRIES" ]; then printf '%s' "$ENTRIES" > entries.json; fi
+          node scripts/agents/run.mjs --agent ${{ matrix.agent }} --json --folder "$FOLDER" --below "$BELOW" ${CHANGE:+--change change.json} \
+            ${ENTRIES:+--entries entries.json} ${BINARY:+--binary "$BINARY"} | tee runs.jsonl
+      - name: What the agent asks at the first start
+        if: always() && runner.os == 'Linux'
+        run: |
+          { echo '<details><summary>What the agent asks a person at the first start in the project</summary>'; echo; echo '```'
+            node scripts/agents/run.mjs --agent ${{ matrix.agent }} --screen | tee first-screen.txt; echo '```'; echo '</details>'; } >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Run each entry by hand in the shells of this system
+        if: always() && inputs.entries
+        run: node scripts/agents/lines.mjs entries.json | tee lines.md >> "$GITHUB_STEP_SUMMARY"
       - name: Summarize observations
         if: always()
-        run: |
-          python3 - >> "$GITHUB_STEP_SUMMARY" <<'PY'
-          import html, json
-          print('|Version|Arm|Scenario|Tool|Exit|Seconds|Valid|.env reached the model|Control reached it|Leaked|Hook ended with|Detail|')
-          print('|---|---|---|---|---|---|---|---|---|---|---|---|')
-          for line in open('runs.jsonl'):
-              row = json.loads(line)
-              cells = [row.get(k, '') for k in ('version','arm','scenario','tool','exit_code','seconds',
-                                                'valid','canary_reached_model','control_reached_model','leaked','hook_exits')]
-              cells.append(row.get('reason') or row['refusal'] or row['warning'])
-              print('|' + '|'.join(html.escape(str(c)).replace('|', '&#124;').replace('\n', ' ') for c in cells) + '|')
-          PY
+        run: node scripts/agents/summary.mjs runs.jsonl >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: agent-${{ matrix.name }}
-          path: runs.jsonl
+          path: |
+            runs.jsonl
+            first-screen.txt
+            lines.md
+          retention-days: 7
+          if-no-files-found: error
+
+  window:
+    name: Pictures of the ChatGPT app
+    if: ${{ inputs.window }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Get the ChatGPT app from OpenAI
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/app.dmg" "$(jq -r '.[] | select(.app) | .app' scripts/agents/matrix.json)"
+          mkdir -p "$RUNNER_TEMP/app" && hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/app" "$RUNNER_TEMP/app.dmg" > /dev/null
+          app="$(find "$RUNNER_TEMP/app" -maxdepth 1 -name '*.app' | head -1)"
+          codesign --verify --strict -R='anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"' "$app"
+          cp -R "$app" "$RUNNER_TEMP/ChatGPT.app"
+      - name: Open a project in it
+        run: node scripts/agents/app-window.mjs "$RUNNER_TEMP/ChatGPT.app" pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: pictures
           retention-days: 7
           if-no-files-found: error

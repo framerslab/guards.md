@@ -2,7 +2,7 @@
 // Follow guards-md through a project's life, from a package or the local checkout.
 // install, block, configure, repeat, remove. Prints one JSON object; exit 1 when a step that must hold does not.
 //
-//   node scripts/install-paths.mjs --path npx --version 1.3.2
+//   node scripts/install-paths.mjs --path npx --version 1.3.6
 //   node scripts/install-paths.mjs --path local
 //   node scripts/install-paths.mjs --list
 //
@@ -39,7 +39,8 @@ const PATHS = {
   bunx: { init: `bunx guards-md@${V} init --hooks`, cli: `bunx guards-md@${V}`, hooks: true },
   'bun-create': { init: `bun create guards@${V} --hooks`, cli: `bunx guards-md@${V}`, hooks: true },
   deno: { init: `deno run -A npm:guards-md@${V} init --hooks`, cli: `deno run -A npm:guards-md@${V}`, hooks: true },
-  brew: { install: 'brew install framerslab/tap/guards-md', init: 'guards-md init --hooks', cli: 'guards-md', drop: 'brew uninstall guards-md', hooks: true },
+  // Homebrew installs the Rust program. It writes and checks the file and does not set up agents, so there is no --hooks to ask for.
+  brew: { install: 'brew install framerslab/tap/guards-md', init: 'guards-md init', cli: 'guards-md', drop: 'brew uninstall guards-md', hooks: false },
   uvx: { init: `uvx guards-md@${V} init`, cli: `uvx guards-md@${V}`, hooks: false },
   pipx: { init: `pipx run guards-md${pin} init`, cli: `pipx run guards-md${pin}`, hooks: false },
   pip: { install: `python -m venv .venv && ${venvBin}pip install -q guards-md${pin}`, init: `${venvBin}guards-md init`, cli: `${venvBin}guards-md`, drop: `${venvBin}pip uninstall -y guards-md`, hooks: false },

@@ -328,6 +328,10 @@ jobs:
           EXTRA_PACKAGE_NAMES: ${{ secrets.EXTRA_PACKAGE_NAMES }}
         run: |
           if [ -z "$NODE_AUTH_TOKEN" ]; then
+            if [ "$GITHUB_EVENT_NAME" = release ]; then
+              echo "::error::NPM_TOKEN is not configured, so nothing can be published to npm."
+              exit 1
+            fi
             echo "::notice::NPM_TOKEN not configured. Skipping the upload."
             exit 0
           fi

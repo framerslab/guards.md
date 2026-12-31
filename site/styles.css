@@ -300,13 +300,8 @@ a code {
   }
 }
 
-/* A narrow screen with very large text: the label stands above its value. */
+/* A narrow screen with very large text. */
 @media (max-width: 20em) {
-  .stack-table tbody td {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
-  }
-
   .hero-note code,
   :not(pre) > code.nb,
   .nb {
@@ -2656,6 +2651,14 @@ input[type="radio"] {
 
   .footer-links a {
     min-height: 44px;
+  }
+}
+
+/* With very large text the label stands above its value. */
+@media (max-width: 20em) {
+  .stack-table tbody td {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
   }
 }
 

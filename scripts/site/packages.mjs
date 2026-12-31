@@ -82,7 +82,7 @@ for (const l of examples) if (l.example[1] !== prints) throw new Error(`The exam
 const rows = examples.map((l) => `              <tr role="row">
                 <th role="rowheader" scope="row"><a href="#${l.id}">${l.name}</a></th>
                 <td role="cell" data-label="Install"><div class="copy-row"><code id="${l.id}-install">${command(l.install)}</code><button type="button" class="copy-key" data-copy-target="#${l.id}-install" aria-label="Copy the install command for ${l.title}">Copy</button></div></td>
-                <td role="cell" data-label="Good to know">${l.get}</td>
+                <td role="cell" data-label="Good to know"><span class="cell">${l.get}</span></td>
               </tr>`).join('\n');
 
 const sections = examples.map((l) => `        <article id="${l.id}" class="lang" aria-labelledby="${l.id}-title">

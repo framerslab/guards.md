@@ -248,6 +248,14 @@
     onReady();
   }
 
+  // The system changed its look while the page is open. A choice made on this site still wins.
+  if (typeof window.matchMedia === 'function') {
+    var systemLight = window.matchMedia('(prefers-color-scheme: light)');
+    if (typeof systemLight.addEventListener === 'function') {
+      systemLight.addEventListener('change', function () { applyTheme(readTheme(), false); });
+    }
+  }
+
   window.addEventListener('storage', function (ev) {
     if (!ev || ev.key === STORAGE_KEY || ev.key === LEGACY_STORAGE_KEY || ev.key === null) {
       applyTheme(readTheme(), false);

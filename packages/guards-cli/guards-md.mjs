@@ -10637,8 +10637,13 @@ const NPX_PROGRAMS = '~/.npm/_npx';
 // one sign of those in it: "**/[team]" is a folder of that name, and to the sandbox also every folder called "a".
 const claudeDenies = (paths, here) => [
   ...paths.inside.flatMap((p) => (process.platform === 'linux' ? inBothCases(p) : [asItIs(p)])).map((p) => `./${p}`), ...paths.outside, NPX_PROGRAMS,
+  ...secondNames(here).map((f) => `./${f}`),
   ...(process.platform === 'darwin' ? [...oneOfEachFolder([...here.files, ...here.folders]).map((f) => `./${f}`), ...usualNames(paths).map((name) => `/**/${name}`)] : here.bare.map((f) => `./${asItIs(f)}`)),
 ];
+
+// The other names that the listed files have in the project. Both sandboxes go by the name, so each of them has to be shut too.
+const secondNames = (here) => here.names.flatMap((n) => n.others);
+const SECOND_NAME = ' # the same file as a listed one, on this disk';
 
 // What it opens again: templates and public certificates. An entry counts inside a closed folder too. So where a folder is
 // listed with everything in it, a template opens at the top and where one lies now, and a certificate where packages lie.
@@ -10903,6 +10908,7 @@ function withCodexLock(text, file, paths, free, dir, here, keep) {
     // sandbox on Linux from starting (bwrap.rs, plan_read_only_mount), and commits stay held back there in any case.
     ...(free && !isFile(path.join(dir, '.git')) ? ['".git" = "write"', '".git/hooks" = "read"', '".git/config" = "read"'] : []),
     ...denied,
+    ...secondNames(here).map((f) => `${deny(byName ? asItIs(f) : asPattern(f))}${SECOND_NAME}`),
   ];
   return `${first}${block('default_permissions = "guards"')}${own ? eol + own : ''}${eol}${block(...body)}`;
 }
@@ -10963,7 +10969,8 @@ function planLock(dir, { agents, except, free }, note, keep) {
   plan.here = whatIsHere(dir, paths);
   const here = { ...plan.here };
   for (const key of ['files', 'folders', 'open']) here[key] = [...new Set([...here[key], ...(keep?.[key] || []).filter((f) => (key === 'open' ? paths.isOpen(f) : paths.closes(f) || paths.closes(`${f}/x`)))])].sort();
-  plan.note.here = { files: here.files, folders: here.folders, open: here.open };
+  here.names = [...here.names, ...(keep?.names || []).filter((n) => paths.closes(n.file) && !here.names.some((m) => m.file === n.file))];
+  plan.note.here = { files: here.files, folders: here.folders, open: here.open, ...(secondNames(here).length > 0 ? { names: here.names } : {}) };
   const earlier = (agent) => (lockStands(agent, dir, note) ? { earlier: true } : {});
   for (const agent of agents) {
     const file = path.join(dir, LOCK_FILES[agent]);
@@ -11286,7 +11293,7 @@ function tryCodexLock(dir, paths, here) {
       }
     }
     const onWindows = process.platform === 'win32';
-    const real = onWindows ? [] : here.files.slice(0, 40).map((f) => path.join(dir, ...f.split('/')));
+    const real = onWindows ? [] : [...secondNames(here), ...here.files].slice(0, 40).map((f) => path.join(dir, ...f.split('/')));
     if (closed.length + real.length === 0) return 'no listed file is here to try it with';
     const onPath = (process.env.PATH || '').split(path.delimiter).some((d) => d && ['codex', 'codex.cmd', 'codex.exe'].some((n) => fs.existsSync(path.join(d, n))));
     if (!onPath) return 'Codex is not on this machine';
@@ -11314,7 +11321,7 @@ const CODEX_FILES = 8192;
 // What lies on this disk. `files` and `folders`: what the list closes now, the topmost folder of each branch, and not in the
 // folders of packages and builds, which come and go. `open`: templates and certificates that stay open. `inside`: how many files
 // lie in the listed folders. And what the lock does not reach, though the list means it, since both sandboxes go by the name of
-// the real file. `names`: a listed file that has another name. `links`: a link whose own name is listed, and that leads to a file
+// the real file. `names`: a listed file that has another name, `others` in the project, `elsewhere` how many it has beside those. `links`: a link whose own name is listed, and that leads to a file
 // or a folder which is not. `bare`: a folder whose name is on the list without the slash at its end. The check takes that name for a
 // file, and Claude Code's sandbox for the folder with what is in it, so the lock shuts it whole for both agents. `deep`: a listed file further down than Codex looks on Linux and Windows, and with no line of its own.
 function whatIsHere(dir, paths) {
@@ -11371,13 +11378,17 @@ function whatIsHere(dir, paths) {
         if (listed && inside > CODEX_FILES) return;
         const { nlink, ino, dev } = fs.lstatSync(at);
         if (nlink < 2) continue;
-        if (isListed) closed.set(`${dev}:${ino}`, rel);
-        else others.push([`${dev}:${ino}`, rel]);
+        const id = `${dev}:${ino}`;
+        if (isListed) closed.set(id, { file: rel, nlink, listed: (closed.get(id)?.listed || 0) + 1 });
+        else others.push([id, rel]);
       }
     }
   };
   walk(dir, false, false);
-  return { files: files.sort(), folders: folders.sort(), open: open.sort(), inside, names: [...closed].map(([id, rel]) => ({ file: rel, others: others.filter(([o]) => o === id).map(([, r]) => r) })), links, bare, deep };
+  return { files: files.sort(), folders: folders.sort(), open: open.sort(), inside, names: [...closed].map(([id, c]) => {
+    const here = others.filter(([o]) => o === id).map(([, r]) => r);
+    return { file: c.file, others: here, elsewhere: c.nlink - c.listed - here.length };
+  }).filter((n) => n.others.length > 0 || n.elsewhere > 0), links, bare, deep };
 }
 
 // A path as a person writes it: from the home folder where it lies there.
@@ -11698,7 +11709,7 @@ function cmdLock(args, off = false) {
   };
   // What the list means and the sandbox does not reach, and what runs outside the sandbox by the settings, each with what to do about it.
   const still = [
-    ...names.map((n) => `${n.file} has another name on this disk${n.others.length > 0 ? `, ${inWords(n.others)},` : ''} and that name stays open. Delete it or list it.`),
+    ...names.filter((n) => n.elsewhere > 0).map((n) => `${n.file} has another name on this disk, outside this project or in a folder of packages or builds, and that name stays open. Delete it or list it.`),
     ...links.map((l) => (l.listable
       ? `${l.file} is a link to ${l.to}, which is not on the list, so what it holds stays open. Add "${l.to}" to deny_paths.`
       : `${l.file} is a link to ${l.to}, outside the project and your home folder, so what it holds stays open. The list cannot name that place. Keep the file in one of the two, and list it.`)),
@@ -11721,6 +11732,7 @@ function cmdLock(args, off = false) {
     console.log(`${dryRun ? '[dry-run] ' : ''}Locked for ${inWords(plan.done.map((a) => AGENT_NAMES[a]))}: commands they run, and what those commands start, can't read ${[...(near.length > 0 ? [`${few(near)} in this project`] : []), ...(far.length > 0 ? [few(far)] : [])].join(', or ')}${still.length > 0 ? ', apart from what is named under "Still open" below' : ''}.`);
     const [shown, certs] = [plan.paths.shown.filter((name) => !name.includes('*')), plan.paths.certs];
     if (shutNow.length > 0) console.log(`Shut now: ${few(shutNow)}.`);
+    for (const n of names.filter((x) => x.others.length > 0).slice(0, 3)) console.log(`Shut as well: ${inWords(n.others)}, the same file as ${n.file} under another name.`);
     if (shown.length + certs.length > 0) console.log(`Not shut: ${[...(shown.length > 0 ? [`templates (${shown.join(', ')})`] : []), ...(certs.length > 0 ? [`the public certificates that pip and others need (${certs.join(', ')})`] : [])].join(', and ')}.`);
     if (touched.length > 0) console.log(`${dryRun ? 'Would be written' : 'Written'}: ${inWords(touched.map(here))}. Start the agent again for it to count.`);
     else console.log('Everything was in place already, so nothing was written.');
@@ -11766,8 +11778,10 @@ function cmdLock(args, off = false) {
 }
 
 // Codex's file can be shared through git, and the cache folders that --free opens are those of one machine. So these lines,
-// and the sum that covers them, are no part of what is compared: on another machine the file is in line as it stands.
-const withoutCacheLines = (text) => text.replace(/^"~\/(?:[^"\r\n]*" = "write"|\.npm\/_npx" = "deny")\r?\n/gm, '').replace(/\(sum [0-9a-f]{12}\)/g, '');
+// the lines for a second name of a file on one disk, and the sum that covers them, are no part of what is compared: on another
+// machine the file is in line as it stands.
+const withoutCacheLines = (text, shared) => (shared ? text.replace(/^.* # the same file as a listed one, on this disk\r?\n/gm, '') : text)
+  .replace(/^"~\/(?:[^"\r\n]*" = "write"|\.npm\/_npx" = "deny")\r?\n/gm, '').replace(/\(sum [0-9a-f]{12}\)/g, '');
 
 // For sync, doctor and uninstall: which agents have the lock, and which files would change if it followed the policy of today.
 function lockState(dir) {
@@ -11787,7 +11801,7 @@ function lockState(dir) {
     const plan = planLock(dir, { agents, except: note?.except || [], free: codexLockIn(dir) === 'free' }, note, note?.here || {});
     const inLine = (file, text) => {
       const now = readOwnText(file);
-      return now === text || (now !== null && file === path.join(dir, LOCK_FILES.codex) && withoutCacheLines(now) === withoutCacheLines(text));
+      return now === text || (now !== null && file === path.join(dir, LOCK_FILES.codex) && withoutCacheLines(now, !codexByName(dir)) === withoutCacheLines(text, !codexByName(dir)));
     };
     return {
       agents, plan, behind: plan.writes.filter(([file, text]) => !inLine(file, text)).map(([file]) => file),

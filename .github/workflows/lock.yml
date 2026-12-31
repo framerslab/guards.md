@@ -11,6 +11,7 @@ on:
     paths:
       - 'packages/guards-cli/**'
       - 'scripts/agents/lock.mjs'
+      - 'scripts/agents/ways.*'
       - 'scripts/agents/model.mjs'
       - 'scripts/test-lock.mjs'
       - '.github/workflows/lock.yml'
@@ -77,7 +78,7 @@ jobs:
         # What Claude Code's own page says to do about Ubuntu: a profile for bubblewrap, in place of the one that holds it back.
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get install -y -qq bubblewrap socat
+          sudo apt-get install -y -qq bubblewrap socat ed rsync xxd jq
           for f in /etc/apparmor.d/bwrap-userns-restrict; do if [ -e "$f" ]; then sudo apparmor_parser -R "$f" || true; sudo mv "$f" /etc/apparmor.d/disable/ || true; fi; done
           printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n  include if exists <local/bwrap>\n}\n' | sudo tee /etc/apparmor.d/bwrap > /dev/null
           sudo apparmor_parser -r /etc/apparmor.d/bwrap
@@ -88,17 +89,28 @@ jobs:
           echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
       - name: With the check alone, then with the lock
         run: node scripts/agents/lock.mjs --agent ${{ matrix.agent }} --json | tee rows.jsonl
+      - name: Every way to print a closed file, with and without us
+        # The four set-ups side by side, each in a project and a home folder of its own. ways.json is a reviewer's list.
+        run: |
+          mkdir -p ways
+          own=${{ matrix.agent == 'claude' && '"its own deny rules"' || '"its own sandbox"' }}
+          i=0; for arm in 'nothing' "$own" 'the check' 'the check and the lock'; do i=$((i+1)); (code=0; node scripts/agents/ways.mjs --agent ${{ matrix.agent }} --arm "$arm" --json > "ways/$i.jsonl" 2> "ways/$i.txt" || code=$?; echo $code > "ways/$i.code") & done; wait
+          cat ways/*.txt | tee ways.txt
+          [ "$(cat ways/4.code)" = 0 ]
       - name: Say what happened
         if: always()
         run: |
           {
             echo '| Agent | Set-up | What was run | Result |'; echo '|---|---|---|---|'
             jq -r '"| \(.agent) \(.version) \(.system) | \(.arm) | \(.what) | \(if .ok then (.note // "ok") else "WRONG: " + .reason end | gsub("[|\n]"; " ")) |"' rows.jsonl
+            if [ -s ways.txt ]; then echo; echo '| Agent | Set-up | Every way to print a closed file |'; echo '|---|---|---|'; sed 's/^/| /; s/$/ |/' ways.txt; fi
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: lock-${{ matrix.agent }}-${{ matrix.os }}
-          path: rows.jsonl
+          path: |
+            rows.jsonl
+            ways
           retention-days: 14
           if-no-files-found: error

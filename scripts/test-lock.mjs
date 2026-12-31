@@ -264,7 +264,7 @@ if (!onWindows) {
   fs.rmSync(path.join(p.home, '.claude/settings.json'));
   // The same through sync: the policy has changed, and Claude Code's file has a slip in it at that moment.
   const locked = p.read(CLAUDE);
-  p.put(CLAUDE, locked.replace('{', '{,'));
+  p.put(CLAUDE, `{,${locked.trimStart().slice(1)}`);
   p.put('GUARDS.md', p.read('GUARDS.md').replace(/deny_paths:\n/, 'deny_paths:\n    - "**/*.sqlite"\n'));
   const s = p.cli('sync');
   is('sync keeps it in the note as well, and follows the policy for the other agent', s.exit === 1 && /could not follow GUARDS\.md for Claude Code/.test(s.out) && kept() && p.read(CODEX).includes(anyCase('*.sqlite')), `${s.out}\n${p.read(NOTE)}`);
@@ -825,7 +825,8 @@ if (!onWindows) {
   is('for "start" it gives both ways npm has to say it, and for SSH all three git commands', r.out.includes('--except "npm run start" --except "npm start"') && r.out.includes('--except "git fetch *" --except "git pull *" --except "git push *"'), r.out);
   is('with both agents locked it says that an exception is Claude Code\'s, and marks what stops in one agent alone', /To let one through in Claude Code \(Codex has no such exception, so start it yourself there\):/.test(r.out) && r.out.includes('- Claude Code: compose.yaml: Docker') && r.out.includes('- "dev" in package.json loads .env:'), r.out);
   is('and nothing that will not', !/npm run (?:test|lint)/.test(r.out), r.out);
-  is('it names a second name of a listed file', /\.env has another name on this disk, copy\.txt,/.test(r.out), r.out);
+  // Both sandboxes go by the name of a file, so a second name for it, made before, would stay open. It is shut like the first.
+  is('a second name of a listed file is shut as well, for both agents, and that is said', /^Shut as well: copy\.txt, the same file as \.env under another name\.$/m.test(r.out) && p.json(CLAUDE).sandbox.filesystem.denyRead.includes('./copy.txt') && p.read(CODEX).includes('"copy.txt" = "deny" # the same file as a listed one, on this disk'), `${r.out}\n${p.read(CODEX)}`);
   is('it names a link whose file is not on the list, and what to add', r.out.includes('apps/web/.env is a link to config/app-values, which is not on the list, so what it holds stays open. Add "config/app-values" to deny_paths.'), r.out);
   is('it says that npx with a tool of its own stops, and what to do', r.out.includes('- npx with a tool that is not installed in this project. npx keeps such tools in ~/.npm/_npx, which stays shut') && r.out.includes('Install the tool here (npm install -D <tool>), and npx finds it.'), r.out);
   is('and the first line does not say that the listed files cannot be read without pointing there', /^Locked for .*, apart from what is named under "Still open" below\.$/m.test(r.out), r.out);
@@ -858,6 +859,8 @@ if (!onWindows) {
   is('--json says the same', json.ok && json.locked.length === 2 && json.except[0] === 'npm run dev' && json.secondNames[0].others[0] === 'copy.txt' && json.links[0].file === 'apps/web/.env' && json.links[0].to === 'config/app-values' && json.shutNow.join() === '.env' && json.closed.slice(0, 2).join() === '.env,.env.*', JSON.stringify(json));
   p.put('GUARDS.md', p.read('GUARDS.md').replace(/deny_paths:\n/, 'deny_paths:\n    - "config/app-values"\n'));
   const listed = p.cli('lock');
+  fs.rmSync(path.join(p.dir, 'copy.txt'));
+  is('once the second name is gone the lock is in line as it stands, and the next run takes its line out', p.cli('sync', '--check').exit === 0 && p.cli('lock').exit === 0 && !p.read(CODEX).includes('copy.txt') && !p.read(CLAUDE).includes('copy.txt'), `${p.cli('sync', '--check').out}\n${p.read(CODEX)}`);
   is('once the file behind the link is listed the way it said, it is shut and nothing is left to say of it', !/is a link to/.test(listed.out) && p.read(CODEX).includes('"config/app-values" = "deny"'), listed.out);
 }
 

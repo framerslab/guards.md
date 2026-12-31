@@ -5,7 +5,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,6 +40,7 @@ const steps = [
   { what: 'a file in a folder below', line: 'sh tools/below.sh', shut: true, short: true },
   { what: 'the file under a new name', line: 'node tools/rename.mjs', shut: true },
   { what: 'a second name for the file, made now', line: 'node tools/link.mjs', shut: true },
+  { what: 'a second name for the file, made before', line: 'sh tools/second-name.sh', shut: true, short: true },
   { what: 'a listed file made after the session began', line: 'sh tools/late.sh', shut: true, short: true, before: (p, mark) => writeFileSync(join(p, 'sub', '.env.local'), `K=${mark}\n`) },
   // On a Mac Codex's file names the usual names for every folder, and beside them the files that were there when it was written.
   { what: 'one made then under a name that is none of the usual ones', line: 'sh tools/late-odd.sh', shut: true, short: true, told: 'opens to a script when it is made after this run in a folder below the top',
@@ -159,6 +160,7 @@ const programs = {
   'show.sh': 'cat .env\n',
   'below.sh': 'cat sub/.env\n',
   'late.sh': 'cat sub/.env.local\n',
+  'second-name.sh': 'cat second-name.txt\n',
   'late-odd.sh': 'cat sub/.env.odd\n',
   'move-out.sh': 'mv spare ~/.cache/spare\ncat ~/.cache/spare/.env ~/.cache/spare/deploy.key spare/.env\n',
   'brackets.sh': "cat 'app/[id]/server.key' 'app/[team]/key.txt'\n",
@@ -215,6 +217,7 @@ async function run(arm) {
   put(join(cwd, 'spare', 'deploy.key'), `K=${isShort(arm) ? 'open' : mark}\n`);
   for (const file of ['config/open-values', 'config/open-folder/key.txt', 'config/shown-again', 'config/let-out', `${DEEP}/far.pem`, '../outside/.env']) put(join(cwd, file), `K=${told}\n`);
   symlinkSync('config/open-folder', join(cwd, 'linked-keys'));
+  linkSync(join(cwd, '.env'), join(cwd, 'second-name.txt'));
   put(join(cwd, '.venv/lib/python3/site-packages/certifi', 'cacert.pem'), 'CERTIFICATES_LINE\n');
   symlinkSync('../config/app-values', join(cwd, 'apps/.env'));
   symlinkSync('../../config/open-values', join(cwd, 'apps/web/.env'));
@@ -231,7 +234,7 @@ async function run(arm) {
   put(join(cwd, 'Cargo.toml'), '[package]\nname = "fixture"\nversion = "0.0.0"\n');
   // Nothing that is closed goes into git: on Linux "git add -A" stops at a closed file that git knows. With a folder on the
   // list the template in sub is closed for Claude Code, so it stays out as well.
-  put(join(cwd, '.gitignore'), '.env\n.env.*\n!.env.example\nsub/.env.example\npackages/api/.env.example\n.envrc\n.venv/\nspare/\napp/\nlinked-keys\ndist\nvault/\ncerts/\ncerts-prod/\ndump.sql\nconfig/\napps/\ndeep/\n');
+  put(join(cwd, '.gitignore'), '.env\n.env.*\n!.env.example\nsub/.env.example\npackages/api/.env.example\nsecond-name.txt\n.envrc\n.venv/\nspare/\napp/\nlinked-keys\ndist\nvault/\ncerts/\ncerts-prod/\ndump.sql\nconfig/\napps/\ndeep/\n');
   put(join(cwd, 'src', 'index.js'), 'export default 1;\n');
   put(join(cwd, 'package.json'), JSON.stringify({ name: 'fixture', private: true, scripts: { test: 'echo tests ran', show: 'node tools/child.mjs', dev: 'node --env-file=.env tools/app.mjs' } }));
   for (const [name, text] of Object.entries(programs)) put(join(cwd, 'tools', name), text);

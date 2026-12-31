@@ -163,7 +163,12 @@ if (process.platform !== 'win32') {
   const inner = place('linux-inner', { as: 'linux', bin: { bwrap: '#!/bin/sh\ncase "$*" in *unshare\\ --user*) echo "unshare: write failed /proc/self/setgroups: Permission denied" >&2; exit 1;; esac\nexit 0\n', socat: '#!/bin/sh\n' } });
   const i = inner.cli('lock', '--agent', 'claude');
   is('Linux where bubblewrap starts and nothing runs in it: refused as well', i.exit === 1 && /setgroups/.test(i.out) && inner.read(CLAUDE) === null, i.out);
+  fs.mkdirSync(path.join(fine.home, '.config/git'), { recursive: true });
+  fs.writeFileSync(path.join(fine.home, '.config/git/ignore'), '*.swp\n');
   is('Linux with both: locked', fine.cli('lock', '--agent', 'claude').exit === 0 && fine.json(CLAUDE).sandbox.enabled === true);
+  const list = fine.read('.guards/lock.ignore');
+  is('Linux: the git commands of the agent pass by the placeholders of its sandbox, and what the person ignores everywhere', fine.json(CLAUDE).env.GIT_CONFIG_VALUE_0 === path.join(fine.dir, '.guards/lock.ignore') && /^\.bash_profile$/m.test(list) && /^\*\.swp$/m.test(list), list);
+  is('Linux: --off takes that out as well', fine.cli('lock', '--off').exit === 0 && fine.read(CLAUDE) === null && fine.read('.guards/lock.ignore') === null);
   const answers = { shut: 'echo guards-md-plain; echo "cat: denied" >&2; exit 1', open: 'echo guards-md-plain; echo guards-md-closed', broken: 'echo "no sandbox here" >&2; exit 1' };
   for (const [name, line] of Object.entries(answers)) {
     const c = place(`codex-${name}`, { bin: { codex: `#!/bin/sh\n${line}\n` } });
@@ -187,7 +192,10 @@ if (process.platform !== 'win32') {
     is(`Codex: ${JSON.stringify(text)} is left alone with the reason`, r.exit === 1 && why.test(r.out) && p.read(CODEX) === text, r.out);
   }
   p.put(CODEX, '[permissions.other]\nextends = ":read-only"');
-  is('Codex: a profile of another name is no obstacle', p.cli('lock', '--agent', 'codex').exit === 0, p.read(CODEX));
+  {
+    const r = p.cli('lock', '--agent', 'codex');
+    is('Codex: a profile of another name is no obstacle', r.exit === 0, `${r.out}\n${p.read(CODEX)}`);
+  }
   fs.mkdirSync(path.join(p.home, '.codex'), { recursive: true });
   fs.writeFileSync(path.join(p.home, '.codex/config.toml'), 'sandbox_mode = "danger-full-access"\n');
   const clone = place('codex-clone');

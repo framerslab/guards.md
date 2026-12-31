@@ -9147,6 +9147,10 @@ const isPlainObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArr
 // Claude Code's settings without what an earlier lock put in. A value the person has changed since stays as it is.
 function withoutClaudeLock(value, note) {
   const next = structuredClone(value);
+  if (note?.env && isPlainObject(next.env)) {
+    for (const [key, set] of Object.entries(note.env.set)) if (next.env[key] === set) delete next.env[key];
+    if (note.env.made && Object.keys(next.env).length === 0) delete next.env;
+  }
   if (!note || !isPlainObject(next.sandbox)) return next;
   const holderOf = (key) => {
     const parts = key.split('.');
@@ -9171,7 +9175,7 @@ function withoutClaudeLock(value, note) {
 }
 
 // The same settings with the lock in them, and what has to be remembered to take it out again.
-function withClaudeLock(opened, value, paths, except) {
+function withClaudeLock(opened, value, paths, except, dir) {
   const next = structuredClone(value);
   const note = { was: {}, added: {}, made: [] };
   const holderOf = (key) => {
@@ -9206,6 +9210,13 @@ function withClaudeLock(opened, value, paths, except) {
     note.added[key] = items.filter((x) => !there.includes(x));
     if (holder[name] === undefined) note.made.unshift(key);
     holder[name] = [...there, ...note.added[key]];
+  }
+  if (process.platform === 'linux') {
+    const env = settingAt(opened, next, 'env', 'object');
+    if (env.GIT_CONFIG_COUNT === undefined) {
+      note.env = { set: gitForAgent(dir), made: next.env === undefined };
+      next.env = { ...env, ...note.env.set };
+    }
   }
   return { value: next, note };
 }
@@ -9335,7 +9346,7 @@ function planLock(dir, { agents, except, free }, note) {
       if (fs.existsSync(file)) refuseUnwritable(file);
       if (agent === 'claude') {
         const opened = openSettings(file);
-        const { value, note: remember } = withClaudeLock(opened, withoutClaudeLock(opened.value, note?.claude), paths, except);
+        const { value, note: remember } = withClaudeLock(opened, withoutClaudeLock(opened.value, note?.claude), paths, except, dir);
         plan.writes.push([file, settingsText(opened, value)]);
         plan.note.claude = { ...remember, created: note?.claude ? note.claude.created : opened.text === null };
       } else {
@@ -9370,9 +9381,30 @@ function writeWhole(file, text) {
   }
 }
 
+// On Linux Claude Code's sandbox shows an empty placeholder for each name in the project that it keeps from being made, and for
+// each of our rules that begins with !. "git add -A" stops at the first of them. So the git commands the agent runs, and no
+// others, get a list of names to pass by, with the person's own global list behind it.
+const LOCK_IGNORE = '.guards/lock.ignore';
+const PLACEHOLDERS = ['.bash_profile', '.bashrc', '.gitconfig', '.gitmodules', '.idea', '.mcp.json', '.profile', '.ripgreprc', '.vscode', '.zprofile', '.zshrc', '\\!.env.*'];
+const gitForAgent = (dir) => ({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.excludesFile', GIT_CONFIG_VALUE_0: path.join(dir, LOCK_IGNORE) });
+function lockIgnoreText() {
+  let own = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'git/ignore');
+  try {
+    own = execFileSync('git', ['config', '--global', '--type=path', 'core.excludesFile'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || own;
+  } catch {
+    // not set: git's own default place counts
+  }
+  let theirs = '';
+  try {
+    theirs = readOwnText(own) || '';
+  } catch {
+    // not readable: git could not read it either
+  }
+  return `# guards-md: names that Claude Code's sandbox shows as empty files on Linux. Only the git commands it runs read this.\n${PLACEHOLDERS.join('\n')}\n${theirs ? `# from ${own}\n${theirs}` : ''}`;
+}
+
 // The note and .claude/settings.local.json are one person's own, so this clone of git is told to pass them by. Claude Code
-// does the same for the second when it makes the file itself. On Linux its sandbox also shows an empty file for each rule
-// that begins with !, and "git add -A" stops at that one. The lines stand in .git/info/exclude, which nobody else gets.
+// does the same for the second when it makes the file itself. The lines stand in .git/info/exclude, which nobody else gets.
 function tellGitAboutLock(dir, on) {
   const at = askGit(dir, '--git-path', 'info/exclude');
   if (at === null) return;
@@ -9380,7 +9412,7 @@ function tellGitAboutLock(dir, on) {
   const text = readOwnText(file) || '';
   const own = withoutLockBlocks(text, file);
   const top = gitFolderBelowTop(dir) || '';
-  const lines = [LOCK_NOTE, LOCK_FILES.claude, '\\!.env.*'].map((rel) => `/${top ? `${top}/` : ''}${rel}`);
+  const lines = [LOCK_NOTE, LOCK_IGNORE, LOCK_FILES.claude].map((rel) => `/${top ? `${top}/` : ''}${rel}`);
   const next = on ? `${own}${own && !own.endsWith('\n') ? '\n' : ''}${[LOCK_START, ...lines, LOCK_END].join('\n')}\n` : own;
   if (next === text) return;
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -9390,6 +9422,8 @@ function tellGitAboutLock(dir, on) {
 function writeLockNote(dir, note) {
   const file = path.join(dir, LOCK_NOTE);
   tellGitAboutLock(dir, note !== null);
+  if (note?.claude?.env) writeWhole(path.join(dir, LOCK_IGNORE), lockIgnoreText());
+  else fs.rmSync(path.join(dir, LOCK_IGNORE), { force: true });
   if (note === null) fs.rmSync(file, { force: true });
   else writeWhole(file, `${JSON.stringify(note, null, 2)}\n`);
 }
@@ -9459,9 +9493,11 @@ function tryCodexLock(dir, paths) {
     fs.writeFileSync(closed, 'guards-md-closed\n');
     fs.writeFileSync(plain, 'guards-md-plain\n');
     if (!matchDenyPath(path.relative(dir, closed).split(path.sep).join('/'), paths.list)) return 'the listed files are at fixed places, so there was nothing to try it with';
+    const onPath = (process.env.PATH || '').split(path.delimiter).some((d) => d && ['codex', 'codex.cmd', 'codex.exe'].some((n) => fs.existsSync(path.join(d, n))));
+    if (!onPath) return 'Codex is not on this machine';
     const run = spawnSync('codex', ['sandbox', '--', process.platform === 'win32' ? 'cmd.exe' : '/bin/cat', ...(process.platform === 'win32' ? ['/c', 'type', plain, closed] : [plain, closed])],
       { cwd: dir, encoding: 'utf8', timeout: 20000, shell: process.platform === 'win32' });
-    if (run.error) return run.error.code === 'ENOENT' ? 'Codex is not on this machine' : `Codex did not answer (${run.error.code})`;
+    if (run.error) return `Codex did not answer (${run.error.code})`;
     if (!run.stdout.includes('guards-md-plain')) return `broken: ${(run.stderr || '').trim().split('\n').pop() || 'no reason given'}`;
     return run.stdout.includes('guards-md-closed') ? 'open' : 'shut';
   } finally {

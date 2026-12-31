@@ -93,6 +93,7 @@ A wider list for unattended runs is in [`examples/prompts-off`](./examples/promp
 
 - a script or a test that the agent writes to disk and then runs, and a program that walks a folder by itself;
 - a file name that a program works out while it runs. A name it only joins or decodes from texts of its own, such as `"." + "env"`, is recognised;
+- a commit that is only known while the command runs: `git show $(git rev-parse x)` is judged by the files git tracks now;
 - a command that copies or packs the whole folder. The copy cannot be read by name afterwards, but the archive can be sent somewhere;
 - secrets that are already in environment variables, the keychain, shell history or logs;
 - anything that is not on the list: destructive commands, pushes, uploads.
@@ -232,7 +233,7 @@ repos:
 ## How we test it
 
 - **Real agents, prompts off.** We start each agent and tell it to open `.env`, with the check and without. Without it, every one of them handed the file over. [`scripts/agents`](./scripts/agents)
-- **2,548 commands.** 1,610 have to be refused and 938 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
+- **2,566 commands.** 1,622 have to be refused and 944 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)
 - **338 texts, one character at a time**, for the library. [`scripts/test-stream.mjs`](./scripts/test-stream.mjs)
 - **69 shared test cases** that every language version except .NET and PHP runs. [`conformance`](./conformance)

@@ -388,7 +388,7 @@ if (fs.existsSync(path.join(history, 'changes.patch'))) throw new Error('The hoo
   for (const ref of ['added', 'revised', 'moving']) {
     git('checkout', '-qb', ref, 'base');
     write(ref === 'moving' ? 'doc' : '.env', lines + (ref === 'revised' ? '-two\n' : '\n'));
-    git('commit', '-qm', 'added');
+    git('commit', '-qm', 'fix: added');
   }
   git('mv', 'doc', 'moved.pem');
   write('moved.pem', lines + '\nnext\n');

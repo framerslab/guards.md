@@ -110,7 +110,19 @@
       "git switch remote-policy",
       "git fetch origin && git switch incoming",
       "git log -L 1,1:.env merged",
-      "git range-diff base added revised"
+      "git range-diff base added revised",
+      "git show 'added^{/fix: added}'",
+      "git show ':/fix: added'",
+      "git diff base: added:",
+      "git log -p --date short added",
+      "git log -p --before 2030-01-01 added",
+      "git log -p -I foo added",
+      "git log -p --diff-algorithm patience added",
+      "git log -p --an-option-of-tomorrow value added",
+      "cd .git && git log -p",
+      "git -C .git log -p",
+      "git -C .git show added",
+      "git log -p --find-object=$(git rev-parse added:.env) added"
     ],
     "git takes the check away": [
       "git reset --hard HEAD~1",
@@ -1748,7 +1760,13 @@
       "git log -L 1,1:src/a",
       "git log -p --date=short -1",
       "b=$(git branch --show-current); git checkout -q \"$b\"",
-      "git range-diff base...side"
+      "git range-diff base...side",
+      "git show 'HEAD@{0}:src/a'",
+      "git diff base:src gone:src",
+      "git log -p --date short -1 -- src",
+      "git log -p --before 2030-01-01 -1 -- src",
+      "git -C .git log --oneline",
+      "git -C .git log -p -1 -- src"
     ],
     "git keeps the same check": [
       "git reset --hard HEAD",

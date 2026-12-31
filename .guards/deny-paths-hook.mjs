@@ -6233,8 +6233,11 @@ function runHookRuntime(deps) {
 
   // Options after which git prints from commits that cannot be named here.
   const WIDE_RE = /^--(?:stdin|bisect|merge|alternate-refs|exclude-hidden(?:=.*)?|single-worktree)$/;
-  // git show HEAD:src/a.js, git show :a.js: one file as it was, judged by its name like any other. Not :(top)src, :!src, :/words.
-  const isBlob = (word) => /^[^-:][^:]*:./.test(word) || /^:(?:\d:)?[^/!^(:]/.test(word);
+  // Options whose value may stand in the next word and that do not change which files are printed.
+  const TAKES_RE = /^(?:-[OIlU]|--(?:date|encoding|output|format|unified|(?:src|dst|line)-prefix|inter-hunk-context|output-indicator-(?:new|old|context)|ws-error-highlight|diff-algorithm|anchored|word-diff-regex|ignore-matching-lines|skip-to|rotate-to|stat-(?:width|name-width|graph-width|count)))$/;
+  // git show HEAD:src/a.js, git show :a.js: one file as it was, judged by its name like any other. Not :(top)src, :!src, :/words, and not the
+  // colon in HEAD^{/fix: x} or HEAD@{10:20}.
+  const isBlob = (word) => /^(?:[^-:][^:]*:.|:(?:\d:)?[^/!^(:])/.test(word.replace(/\{[^}]*\}/g, ''));
 
   // Ask only for the names of the files whose lines a command would print. Never pass an output file or a program. An option that is not
   // known here is left out: those that change which files are printed are listed.
@@ -6270,25 +6273,26 @@ function runHookRuntime(deps) {
     const skip = sub === 'stash' || (sub === 'reflog' && flags[0] === 'show');
     for (let i = skip ? 1 : 0; i < flags.length; i += 1) {
       const word = flags[i];
-      if (word === '--output' || word === '--format') {
+      if (TAKES_RE.test(word)) {
         i += 1;
         continue;
       }
+      if (word.startsWith('-') && word.includes(UNKNOWN)) continue; // a filter whose value is not written out: asked without it
       if (!word.startsWith('-')) {
-        if (/^(?:show|diff)$/.test(sub) && isBlob(word)) blobs += 1;
+        if (sub === 'show' && isBlob(word)) blobs += 1;
         else {
           refs.push(args.length);
           args.push(word);
         }
-      } else if (/^(?:-n|-S|-G|--max-count|--skip|--since|--until|--author|--committer|--grep|--diff-filter)$/.test(word) && i + 1 < flags.length) {
+      } else if (/^(?:-n|-S|-G|--max-count|--skip|--since|--until|--before|--after|--author|--committer|--grep|--grep-reflog|--diff-filter|--find-object)$/.test(word) && i + 1 < flags.length) {
         const value = flags[++i];
-        args.push(word.startsWith('--') ? word + '=' + value : word + value);
+        if (!value.includes(UNKNOWN)) args.push(word.startsWith('--') ? word + '=' + value : word + value);
       } else if ((word === '-u' && stash) || /^-(?:n?\d+|[SG].+|[mwbicgEFPRr]|[MC][0-9%]*)$/.test(word)
         || /^--(?:cached|staged|merge-base|all|branches|tags|remotes|first-parent|follow|no-merges|merges|root|reverse|include-untracked|only-untracked|ignore-all-space|ignore-space-change|ignore-blank-lines|pickaxe-all|pickaxe-regex)$/.test(word)
         || /^--(?:reflog|walk-reflogs|boundary|not|invert-grep|all-match|basic-regexp|extended-regexp|perl-regexp|fixed-strings|regexp-ignore-case|cc|dd|remerge-diff|no-renames|full-history|topo-order|date-order|author-date-order)$/.test(word)
         || /^--(?:no-walk|ancestry-path|find-renames|find-copies)(?:=.*)?$/.test(word)
         || /^--(?:full-diff|left-right|left-only|right-only|cherry|cherry-pick|cherry-mark|simplify-by-decoration|simplify-merges|dense|sparse|show-pulls|remove-empty|(?:min|max)-parents=\d+)$/.test(word)
-        || /^--(?:max-count|skip|since|until|after|before|author|committer|grep|diff-filter|branches|tags|remotes|exclude|diff-merges|glob|grep-reflog)=/.test(word)) {
+        || /^--(?:max-count|skip|since|until|after|before|author|committer|grep|diff-filter|branches|tags|remotes|exclude|diff-merges|glob|grep-reflog|find-object)=/.test(word)) {
         args.push(word);
       } else if (WIDE_RE.test(word)) return null;
     }
@@ -8724,15 +8728,17 @@ function runHookRuntime(deps) {
             if (secret) refuseRead(`${toolName}: git ${sub} of "${secret}" would print what such files held`);
             if (prints) {
               const root = top();
-              if (!root) return; // no repository here, or not yet: git says so itself
-              const base = names && relative?.startsWith('--relative') ? (relative === '--relative' ? dir : hPath.resolve(root, relative.slice(11))) : root;
+              if (!root && !git('rev-parse', '--git-dir')) return; // no repository here, or not yet: git says so itself. Inside .git there is one
+              const base = names && relative?.startsWith('--relative') ? (relative === '--relative' ? dir : hPath.resolve(root || dir, relative.slice(11))) : root || dir;
               // Before the first commit, and with nothing stashed, there is no patch to show.
               if (!names && !wanted.length && sub !== 'diff' && askGit(dir, ['rev-parse', '--verify', '-q', sub === 'stash' ? 'refs/stash' : 'HEAD'], true, [])?.length === 0) names = [];
               if (!names) {
                 const paths = words.includes('--') && !flags.includes('--full-diff') ? words.slice(words.indexOf('--') + 1) : [];
                 const scope = ['-z', '--', ...(paths.length ? paths : [':/'])];
-                // Revisions from stdin and the like can be any commit there is.
-                if (flags.some((word) => WIDE_RE.test(word))) names = git('log', '--all', '--reflog', '--full-history', '-m', '--root', '--format=', '--name-only', '--no-renames', '--no-relative', '--no-ext-diff', '--no-textconv', ...scope);
+                // Revisions from stdin and the like can be any commit there is. And where git took a word for a revision that may be the value of
+                // an option not known here, the command may still be a good one.
+                const odd = flags.some((word, i) => !word.startsWith('-') && !word.includes(UNKNOWN) && /^--?[a-zA-Z][\w-]*$/.test(flags[i + 1] || ''));
+                if (odd || flags.some((word) => WIDE_RE.test(word))) names = git('log', '--all', '--reflog', '--full-history', '-m', '--root', '--format=', '--name-only', '--no-renames', '--no-relative', '--no-ext-diff', '--no-textconv', ...scope);
                 // Where git cannot say it, for a revision that is not written out or a history too long to walk, the files it tracks now are asked.
                 gitUntil = Math.max(gitUntil || 0, Date.now() + 1200);
                 names = [...(names || []), ...(git('ls-files', '--full-name', ...scope) || git('ls-files', '--full-name', '-z', '--', ...policyInFolder(repoRootReal, '').tests.map(({ pat }) => ':(top,glob,icase)' + pat.replace(/^\//, ''))) || [])];

@@ -9870,7 +9870,8 @@ function withClaudeLock(opened, value, paths, except, dir) {
     holder[name] = set;
   }
   const lists = {
-    'filesystem.denyRead': [...paths.inside.map((p) => `./${p}`), ...paths.outside],
+    // On Linux the sandbox goes by the exact name, and on macOS capitals count as the same letter already.
+    'filesystem.denyRead': [...paths.inside.flatMap((p) => (process.platform === 'linux' ? inBothCases(p) : [p])).map((p) => `./${p}`), ...paths.outside],
     'filesystem.allowRead': paths.shown.flatMap((name) => [`./${name}`, `./**/${name}`]),
     'filesystem.allowWrite': LOCK_CACHES,
     excludedCommands: except,
@@ -9918,38 +9919,43 @@ function withoutLockBlocks(text, file) {
   return kept.join('');
 }
 
+// The check takes a name whatever its capitals. A sandbox that goes by the exact name gets each letter of a pattern in both
+// forms, and a path without a wildcard as it stands too, since only that form closes a folder, or a file that is made later.
+// Only a to z: Codex on macOS reads [..] byte by byte, and a letter of another alphabet is more than one. A pattern with
+// brackets of its own is left as it was typed.
+const inAnyCase = (pattern) => (/[[\]{}\\]/.test(pattern) ? pattern : pattern.replace(/[a-z]/gi, (s) => `[${s.toLowerCase()}${s.toUpperCase()}]`));
+const inBothCases = (pattern) => (/[*?[\]]/.test(pattern) ? [inAnyCase(pattern)] : [...new Set([pattern, inAnyCase(pattern)])]);
+
 // Codex's sandbox cannot open one name again behind a pattern. So a pattern such as .env.* becomes the patterns for every
-// name it stands for except those made to be shown: any other first letter, then the same letter and any other second one, and
-// so on. Capitals count as the same letter, as they do for the sandbox on macOS.
+// name it stands for except those made to be shown: the name with nothing behind it, the name with any other sign next, then
+// the same sign and any other one behind it, and so on. "Any other sign" is [!..], which leaves out no sign of any alphabet.
 function withoutShown(pattern, shown) {
   const last = pattern.slice(pattern.lastIndexOf('/') + 1);
   const before = pattern.slice(0, -1);
   const head = last.slice(0, -1);
-  if (!last.endsWith('*') || /[*?[\]{}]/.test(head)) return [pattern];
-  const words = shown.filter((name) => name.startsWith(head)).map((name) => name.slice(head.length)).filter(Boolean);
+  // "secrets/*" is everything in that folder, a template too, as it is for the check.
+  if (!last.endsWith('*') || !head || /[*?[\]{}\\]/.test(head)) return [pattern];
+  const words = shown.filter((name) => name.startsWith(head.toLowerCase())).map((name) => name.slice(head.length)).filter(Boolean);
   if (words.length === 0) return [pattern];
-  const sign = (s) => (/[a-z]/.test(s) ? `[${s}${s.toUpperCase()}]` : s);
-  // Every sign but these, written as ranges: 0-9, _, letters without the ones that lead on to a shown name, and . and -
-  const others = (not) => {
-    const ranges = [];
-    for (const s of 'abcdefghijklmnopqrstuvwxyz') {
-      if (not.includes(s)) continue;
-      const open = ranges[ranges.length - 1];
-      if (open && open[1].charCodeAt(0) === s.charCodeAt(0) - 1) open[1] = s;
-      else ranges.push([s, s]);
+  const both = (s) => (/[a-z]/i.test(s) ? `${s.toLowerCase()}${s.toUpperCase()}` : s);
+  // Every sign but these. Neighbours in the alphabet are written as a range: behind **/ the sandbox of macOS reads "[!st]" as
+  // every sign there is, which shuts the templates too, and reads "[!s-t]" as what it says (tried with Codex 0.180 on macOS 26).
+  const others = (signs) => {
+    const codes = [...new Set(signs.flatMap((s) => [...both(s)]))].map((s) => s.charCodeAt(0)).sort((a, b) => a - b);
+    let written = '';
+    for (let i = 0; i < codes.length; i += 1) {
+      const from = codes[i];
+      while (codes[i + 1] === codes[i] + 1) i += 1;
+      written += from === codes[i] ? String.fromCharCode(from) : `${String.fromCharCode(from)}-${String.fromCharCode(codes[i])}`;
     }
-    const written = ranges.map(([a, b]) => (a === b ? a : `${a}-${b}`)).join('');
-    return `[0-9_.${written}${written.toUpperCase()}-]`;
+    return `[!${written}]`;
   };
   const out = [];
   const walk = (start) => {
     const next = [...new Set(words.filter((w) => w.startsWith(start) && w.length > start.length).map((w) => w[start.length]))];
-    const at = before + [...start].map(sign).join('');
-    if (words.includes(start)) out.push(`${at}?*`);
-    else {
-      if (start) out.push(at);
-      if (next.length > 0) out.push(`${at}${others(next)}*`);
-    }
+    const at = inAnyCase(before) + [...start].map((s) => `[${both(s)}]`).join('');
+    if (!words.includes(start)) out.push(at);
+    out.push(next.length > 0 ? `${at}${others(next)}*` : `${at}?*`);
     for (const s of next) walk(start + s);
   };
   walk('');
@@ -9961,14 +9967,19 @@ function withCodexLock(text, file, paths, free) {
   const own = withoutLockBlocks(text, file);
   const eol = own.includes('\r\n') ? '\r\n' : '\n';
   if (/"""|'''/.test(own)) throw new LeaveAlone(file, 'it holds text over several lines, which this tool does not edit');
-  const clash = /^[ \t]*(?:\[+[ \t]*["']?permissions["']?[ \t]*\.[ \t]*["']?guards["']?[ \t]*[.\]]|["']?(?:default_permissions|permissions)["']?[ \t]*[.=]).*$/m.exec(own);
-  if (clash) throw new LeaveAlone(file, `it has a permission profile of its own ("${clash[0].trim()}"). Add these lines to that profile: ${paths.inside.map((p) => `${JSON.stringify(p)} = "deny"`).join(', ')}`);
-  const block = (...lines) => [LOCK_START, ...lines, LOCK_END, ''].join(eol);
-  // Codex reads **/ as any depth, the top included, so a path that is there in both forms needs one line.
+  const deny = (p) => `${JSON.stringify(p)} = "deny"`;
+  // Codex reads **/ as any depth, the top included, so a path that is there in both forms needs one line. A folder gets a
+  // second line for what is in it: on Linux a pattern closes the files it finds, and a folder is none of them, and on macOS
+  // the name alone covers what is in it only when no wildcard stands in that name. Letters go in both forms because the
+  // file can be shared, and Codex goes by the exact name on Linux and Windows.
   const denied = paths.inside.filter((p) => !paths.inside.includes(p.replace(/^(.*\/)?(?!\*\*\/)([^/]*)$/, '$1**/$2'))).flatMap((p) => {
+    if (paths.folders.includes(p)) return [p, `${p}/**`].flatMap(inBothCases).map(deny);
     const written = withoutShown(p, paths.shown);
-    return [...(written.length > 1 ? [`# ${p}, except ${inWords(paths.shown)}:`] : []), ...written.map((w) => `${JSON.stringify(w)} = "deny"`)];
+    return written.length > 1 ? [`# ${p}, except ${inWords(paths.shown)}:`, ...written.map(deny)] : inBothCases(p).map(deny);
   });
+  const clash = /^[ \t]*(?:\[+[ \t]*["']?permissions["']?[ \t]*\.[ \t]*["']?guards["']?[ \t]*[.\]]|["']?(?:default_permissions|permissions)["']?[ \t]*[.=]).*$/m.exec(own);
+  if (clash) throw new LeaveAlone(file, `it has a permission profile of its own ("${clash[0].trim()}"). Add these lines to that profile: ${denied.filter((l) => !l.startsWith('#')).join(', ')}`);
+  const block = (...lines) => [LOCK_START, ...lines, LOCK_END, ''].join(eol);
   const body = [
     '[permissions.guards]', 'extends = ":workspace"', '',
     ...(free ? ['[permissions.guards.network]', 'enabled = true', ''] : []),
@@ -10154,21 +10165,36 @@ function takeLockOut(dir, dryRun = false, agents = LOCK_AGENTS) {
   return { touched, left, was: Boolean(note) || touched.length > 0 };
 }
 
-// Asks Codex's own sandbox for a file that has to be shut, and for one that has to open. No model is asked.
+// Asks Codex's own sandbox for one file that has to open, and for a file of each pattern that counts in every folder, all of
+// which have to be shut. For a listed folder that is a file inside it. No model is asked.
 // 'shut' | 'open' | 'broken: why' when the sandbox does not start | or why it was not tried
 function tryCodexLock(dir, paths) {
-  const pattern = paths.inside.find((p) => p.startsWith('**/')) || paths.inside[0];
-  if (!pattern) return 'there is no listed file inside the project to try it with';
-  const folder = fs.mkdtempSync(path.join(dir, '.guards', 'try-'));
+  if (paths.inside.length === 0) return 'there is no listed file inside the project to try it with';
+  let folder;
   try {
-    const closed = path.join(folder, path.basename(synthesizePathFromGlob(pattern.replace(/^\*\*\//, ''))));
+    folder = fs.mkdtempSync(path.join(dir, '.guards', 'try-'));
+  } catch (err) {
+    return `nothing can be written in .guards here (${err.code || err.message})`;
+  }
+  try {
     const plain = path.join(folder, 'plain.txt');
-    fs.writeFileSync(closed, 'guards-md-closed\n');
     fs.writeFileSync(plain, 'guards-md-plain\n');
-    if (!matchDenyPath(path.relative(dir, closed).split(path.sep).join('/'), paths.list)) return 'the listed files are at fixed places, so there was nothing to try it with';
+    const closed = [];
+    for (const pattern of paths.list.filter((p) => p.startsWith('**/') && !/[[\]{}\\]/.test(p)).slice(0, 16)) {
+      const at = path.join(folder, ...synthesizePathFromGlob(pattern).split('/'));
+      if (closed.includes(at) || paths.shown.includes(path.basename(at)) || !matchDenyPath(path.relative(dir, at).split(path.sep).join('/'), paths.list)) continue;
+      try {
+        fs.mkdirSync(path.dirname(at), { recursive: true });
+        fs.writeFileSync(at, 'guards-md-closed\n');
+        closed.push(at);
+      } catch {
+        // one pattern's file stands where another's folder would: the first of them is tried
+      }
+    }
+    if (closed.length === 0) return 'the listed files are at fixed places, so there was nothing to try it with';
     const onPath = (process.env.PATH || '').split(path.delimiter).some((d) => d && ['codex', 'codex.cmd', 'codex.exe'].some((n) => fs.existsSync(path.join(d, n))));
     if (!onPath) return 'Codex is not on this machine';
-    const run = spawnSync('codex', ['sandbox', '--', process.platform === 'win32' ? 'cmd.exe' : '/bin/cat', ...(process.platform === 'win32' ? ['/c', 'type', plain, closed] : [plain, closed])],
+    const run = spawnSync('codex', ['sandbox', '--', process.platform === 'win32' ? 'cmd.exe' : '/bin/cat', ...(process.platform === 'win32' ? ['/c', 'type', plain, ...closed] : [plain, ...closed])],
       { cwd: dir, encoding: 'utf8', timeout: 20000, shell: process.platform === 'win32' });
     if (run.error) return `Codex did not answer (${run.error.code})`;
     if (!run.stdout.includes('guards-md-plain')) return `broken: ${(run.stderr || '').trim().split('\n').pop() || 'no reason given'}`;

@@ -53,6 +53,14 @@ const place = (name, { as = onWindows ? 'win32' : 'darwin', bin = {}, hooks = tr
 const CLAUDE = '.claude/settings.local.json';
 const CODEX = '.codex/config.toml';
 const NOTE = '.guards/lock.json';
+// A pattern as the lock writes it where the sandbox goes by the exact name: each letter in both forms.
+const anyCase = (pattern) => pattern.replace(/[a-z]/gi, (s) => `[${s.toLowerCase()}${s.toUpperCase()}]`);
+// The deny lines of Codex's file as rules, to see which paths they close. Codex reads **/, *, ?, [ab] and [!ab] this way.
+const codexRules = (toml) => {
+  const lines = [...toml.matchAll(/^"(.+)" = "deny"\r?$/gm)].map(([, x]) => x);
+  const rules = lines.map((x) => new RegExp(`^${x.replace(/\*\*\/|\*\*|\*|\?|\[!|[.+^${}()|\\]/g, (m) => ({ '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]', '[!': '[^' }[m] || `\\${m}`))}$`));
+  return { lines, shut: (name) => rules.some((r) => r.test(name)) };
+};
 
 if (!onWindows) {
   const p = place('plain');
@@ -66,13 +74,18 @@ if (!onWindows) {
   is('Claude Code: package caches can be written, nothing on the PATH can', box.filesystem.allowWrite.includes('~/.npm') && !box.filesystem.allowWrite.some((x) => /(?:^|\/)s?bin(?:\/|$)/.test(x) || ['~', '~/', '/', '~/.cargo', '~/go', '~/.bun'].includes(x)));
   const toml = p.read(CODEX);
   is('Codex: the profile is chosen above the first table', toml.indexOf('default_permissions = "guards"') > -1 && toml.indexOf('default_permissions') < toml.indexOf('['), toml);
-  is('Codex: .env is shut', toml.includes('"**/.env" = "deny"') && toml.includes('extends = ":workspace"'));
+  is('Codex: .env is shut, in every folder and whatever its capitals', toml.includes(`"${anyCase('**/.env')}" = "deny"`) && toml.includes('extends = ":workspace"'), toml);
   {
-    // Each line of the file as a rule, to see which names it closes. Codex reads *, ? and [abc] the same way.
-    const rules = [...toml.matchAll(/^"\*\*\/(.+)" = "deny"$/gm)].map(([, x]) => new RegExp(`^${x.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`));
-    const shut = (name) => rules.some((r) => r.test(name));
-    is('Codex: every .env file is shut', ['.env', '.env.local', '.env.production', '.env.e', '.env.exam', '.env.examples', '.env.example.local', '.env.test', '.env.templ', '.env.sample2', '.env.s', '.env._x', '.env.1'].every(shut), toml);
-    is('Codex: the templates open', !['.env.example', '.env.sample', '.env.template'].some(shut), toml);
+    const { lines, shut } = codexRules(toml);
+    is('Codex: every .env file is shut', ['.env', 'apps/web/.env', '.ENV', '.env.local', '.env.production', '.env.e', '.env.exam', '.env.examples', '.env.example.local', '.env.test', '.env.templ', '.env.sample2', '.env.s', '.env._x', '.env.1', '.Env.Local'].every(shut), toml);
+    // A copy that cp --backup leaves, and names in other alphabets: the first sign behind the dot can be any sign at all.
+    is('Codex: also one whose name goes on with a sign that is no letter', ['.env.~1~', '.env.@prod', '.env.#old', '.env.ключ', '.env.名簿', 'sub/.env. copy'].every(shut), toml);
+    is('Codex: the templates open', !['.env.example', '.env.sample', '.env.template', 'apps/web/.env.example'].some(shut), toml);
+    is('Codex: other files open', !['README.md', 'src/env.js', '.envrc', 'server.txt'].some(shut), toml);
+    // Behind **/ the sandbox of macOS takes "[!st]" for every sign there is, and "[!s-t]" for what it says.
+    const sideBySide = (set) => [...set.replace(/.-./g, '')].some((s, i, all) => all.some((o) => o.charCodeAt(0) === s.charCodeAt(0) + 1));
+    is('Codex: "any sign but" never names two neighbours of the alphabet one by one', lines.some((x) => x.includes('[!')) && !lines.some((x) => [...x.matchAll(/\[!([^\]]*)\]/g)].some(([, set]) => sideBySide(set))), toml);
+    is('Codex: a key in other capitals is shut', ['certs/SERVER.PEM', 'server.pem', 'a/b/Id_Rsa.old'].every(shut), toml);
   }
   is('Codex: no network and no commits by itself', !/network|"\.git"/.test(toml));
   is('Codex: it says that nothing was tried without Codex here', /Codex: written, and not tried, because Codex is not on this machine/.test(r.out), r.out);
@@ -132,7 +145,13 @@ if (!onWindows) {
   is('a pattern for any depth, a fixed path and a path at home all arrive', ['./**/*.sqlite', './config/keys.json', '~/.aws'].every((x) => deny.includes(x)) && !deny.includes('./**/config/keys.json'), deny.join(' '));
   is('a name tied to the top stays there, and is no path from the root of the disk', deny.includes('./top.txt') && !deny.some((x) => x === '/top.txt' || x === './**/top.txt'), deny.join(' '));
   is('a name alone is shut in every folder, and so is a folder named with a slash at its end', ['./token.txt', './**/token.txt', './vault', './**/vault'].every((x) => deny.includes(x)), deny.join(' '));
-  is('and in Codex', ['"top.txt" = "deny"', '"**/*.sqlite" = "deny"', '"config/keys.json" = "deny"', '"~/.aws" = "deny"'].every((x) => p.read(CODEX).includes(x)), p.read(CODEX));
+  is('and in Codex', ['top.txt', anyCase('**/*.sqlite'), 'config/keys.json', '~/.aws'].every((x) => p.read(CODEX).includes(`"${x}" = "deny"`)), p.read(CODEX));
+  {
+    const { lines, shut } = codexRules(p.read(CODEX));
+    // On Linux Codex closes the files a pattern finds, and a folder is none of them. On macOS a name with a wildcard in it does not cover what is in the folder.
+    is('Codex: a listed folder is written with what is in it', [anyCase('**/vault'), anyCase('**/vault/**')].every((x) => lines.includes(x)) && ['vault/key.txt', 'api/vault/deep/key.txt', 'Vault/Key.txt'].every(shut), p.read(CODEX));
+    is('Codex: a fixed path stands as it was typed, and in any capitals as well', lines.includes('config/keys.json') && lines.includes(anyCase('config/keys.json')) && shut('Config/Keys.JSON') && !shut('other/config/keys.json'), p.read(CODEX));
+  }
   const below = (...lines) => `---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n${lines.map((l) => `    - "${l}"\n`).join('')}---\n`;
   p.put('packages/api/GUARDS.md', below('**/dump.sql', '/packages/api/config/keys.json', '*/api/any.json', 'config/own.json', '/top-of-api.txt'));
   p.put('build/GUARDS.md', below('signing.txt'));
@@ -164,6 +183,18 @@ if (!onWindows) {
 }
 
 {
+  // One line in place of the two usual ones, as in many a .gitignore, and a folder whose files are listed with a star.
+  const p = place('star');
+  p.put('GUARDS.md', '---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths:\n    - ".env*"\n    - "secrets/*"\n    - "certs-*/"\n---\n');
+  const r = p.cli('lock', '--agent', 'codex');
+  const { lines, shut } = codexRules(p.read(CODEX) || '');
+  is('Codex: ".env*" shuts .env itself, and every name that goes on from it', /^Locked for Codex/m.test(r.out) && ['.env', 'apps/web/.env', '.envrc', '.env~', '.env copy', '.env.local', '.ENV', '.env.~1~', '.env.ключ'].every(shut), `${r.out}\n${p.read(CODEX)}`);
+  is('Codex: and leaves the three templates open', !['.env.example', '.env.sample', 'apps/.env.template'].some(shut), p.read(CODEX));
+  is('Codex: "secrets/*" is every name in that folder, a template too, as it is for the check', lines.includes(anyCase('secrets/*')) && ['secrets/@prod.json', 'secrets/#old.txt', 'secrets/ключ.txt', 'secrets/.env.example'].every(shut) && !shut('secrets/deep/x.txt'), p.read(CODEX));
+  is('Codex: a folder with a star in its name is shut with what is in it', ['certs-prod/k.txt', 'ops/certs-old/deep/k.txt'].every(shut) && !shut('certs.txt'), p.read(CODEX));
+}
+
+{
   // What `guards-md check` fails closes no file, and a lock made of it would say that it does. "*" at the top is every file.
   const p = place('refused');
   const policy = p.read('GUARDS.md');
@@ -188,6 +219,8 @@ if (process.platform !== 'win32') {
   fs.mkdirSync(path.join(fine.home, '.config/git'), { recursive: true });
   fs.writeFileSync(path.join(fine.home, '.config/git/ignore'), '*.swp\n');
   is('Linux with both: locked', fine.cli('lock', '--agent', 'claude').exit === 0 && fine.json(CLAUDE).sandbox.enabled === true);
+  const exact = fine.json(CLAUDE).sandbox.filesystem.denyRead;
+  is('Linux: the sandbox goes by the exact name there, so Claude Code gets each letter in both forms', ['./.env', `./${anyCase('.env')}`, `./${anyCase('**/.env')}`, `./${anyCase('**/*.pem')}`].every((x) => exact.includes(x)) && !exact.includes('./**/*.pem'), exact.join(' '));
   const list = fine.read('.guards/lock.ignore');
   is('Linux: the git commands of the agent pass by the placeholders of its sandbox, and what the person ignores everywhere', fine.json(CLAUDE).env.GIT_CONFIG_VALUE_0 === path.join(fine.dir, '.guards/lock.ignore') && /^\.bash_profile$/m.test(list) && /^\.claude\/agents$/m.test(list) && /^\.claude\/commands$/m.test(list) && /^\*\.swp$/m.test(list), list);
   is('Linux: --off takes that out as well', fine.cli('lock', '--off').exit === 0 && fine.read(CLAUDE) === null && fine.read('.guards/lock.ignore') === null);
@@ -200,6 +233,12 @@ if (process.platform !== 'win32') {
     if (name === 'broken') is('Codex cannot start its sandbox: said so, and its settings are taken back', t.exit === 1 && /Codex is not locked: its sandbox does not start here \(no sandbox here\)/.test(t.out) && c.read(CODEX) === null && c.read(NOTE) === null, t.out);
     is(`Codex ${name}: nothing of the trial is left`, !fs.readdirSync(path.join(c.dir, '.guards')).some((f) => f.startsWith('try-')));
   }
+  // The trial has to ask for a file inside a listed folder: a file that only bears the folder's name is shut where the folder is open.
+  const asks = place('codex-asked', { bin: { codex: '#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/asked.txt"\necho guards-md-plain\nexit 1\n' } });
+  asks.put('GUARDS.md', asks.read('GUARDS.md').replace(/deny_paths:\n/, 'deny_paths:\n    - "vault/"\n'));
+  asks.cli('lock', '--agent', 'codex');
+  const asked = fs.existsSync(path.join(asks.home, 'asked.txt')) ? fs.readFileSync(path.join(asks.home, 'asked.txt'), 'utf8').split('\n') : [];
+  is('Codex is asked for a file inside a listed folder, and for one of each other pattern', [/\/vault\/probe\.txt$/, /\/\.env$/, /\/\.env\.probe$/, /\/probe\.pem$/, /\/plain\.txt$/].every((re) => asked.some((a) => re.test(a))), asked.join(' '));
 }
 
 {

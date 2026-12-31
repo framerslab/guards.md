@@ -53,7 +53,12 @@ async function page(match = () => true) {
   await new Promise((done, fail) => { socket.onopen = done; socket.onerror = () => fail(Error('no socket')); });
   let id = 0;
   const open = new Map();
-  socket.onmessage = ({ data }) => { const m = JSON.parse(data); open.get(m.id)?.(m.result ?? m.error); open.delete(m.id); };
+  socket.onmessage = ({ data }) => {
+    const m = JSON.parse(data);
+    const done = open.get(m.id);
+    if (typeof done === 'function') done(m.result ?? m.error);
+    open.delete(m.id);
+  };
   const ask = (method, params = {}) => new Promise((done) => { open.set(id += 1, done); socket.send(JSON.stringify({ id, method, params })); });
   const run = async (expression) => (await ask('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.value;
   return { url: one.url, title: one.title, ask, run,

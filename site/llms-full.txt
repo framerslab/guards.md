@@ -111,7 +111,7 @@ Many people run their agent with permission prompts off, also called YOLO mode. 
 | Agent | Started with | Opening `.env` | Before the first run |
 | --- | --- | --- | --- |
 | Claude Code 2.1.358 | `--dangerously-skip-permissions` | Refused | Trust the folder when it asks. |
-| Codex 0.180.0 | `--yolo` | Refused, once approved | Approve the check once in `/hooks`. Until then Codex skips it and says nothing. |
+| Codex 0.180.0 | `--yolo` | Refused after you approve the check | Approve the check once in `/hooks`. Until then Codex skips it and says nothing. |
 | OpenCode 2.7.0 and 1.19.6 | `--auto` | Refused | Nothing to do. Version 1 takes two to three minutes on its first start. |
 | Gemini CLI 0.74.1 | `--yolo` | Refused | Add it with `--agent gemini` and trust the folder. |
 
@@ -182,10 +182,10 @@ One GUARDS.md works for every agent on this page. What differs is how each agent
 | Agent | Started by us | Opening `.env` | What you do once |
 | --- | --- | --- | --- |
 | Claude Code | Yes, 2.1.358 | Refused | Trust the folder when it asks |
-| Codex | Yes, 0.180.0 | Refused, once approved | Trust the project and approve the check |
+| Codex | Yes, 0.180.0 | Refused after you approve the check | Trust the project and approve the check |
 | OpenCode | Yes, 2.7.0 and 1.19.6 | Refused | Nothing |
 | Gemini CLI | Yes, 0.74.1 | Refused | Add it, and trust the folder |
-| Codex in the ChatGPT app | Yes, 26.1218 | Refused, once approved | Trust the folder and approve the check |
+| Codex in the ChatGPT app | Yes, 26.1218 | Refused after you approve the check | Trust the folder and approve the check |
 | GitHub Copilot CLI | Yes, 1.0.129 | Refused | Trust the folder |
 | Antigravity CLI | Yes, 1.6.6 | Refused | Add it |
 | Cursor, Cline | Not yet | Not tested by us | Add them, and switch hooks on where the agent asks for it |

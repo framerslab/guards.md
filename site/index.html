@@ -165,7 +165,7 @@
             <code>GUARDS.md</code> (Guards MD, <code>guards.md</code>) defines one repository policy for coding-agent hooks, stdio MCP tools, split-stream redaction, and <code>PremiseGuard</code> memory checks.
           </p>
           <ul class="hero-pillars">
-            <li><strong>Agent &amp; shell hooks:</strong> Block denied file reads, <code>-c</code>/<code>-e</code> scripts, <code>.env</code> dumps, and <code>git -n</code> across 8 hooked agents (1,577 CI cases).</li>
+            <li><strong>Agent &amp; shell hooks:</strong> Block denied file reads, <code>-c</code>/<code>-e</code> scripts, <code>.env</code> dumps, and <code>git -n</code> across 8 hooked agents (2,020 CI cases).</li>
             <li><strong>MCP tool firewall:</strong> Wrap stdio MCP servers (<code>mcp-guards</code>) with <code>deny_paths</code> and output redaction.</li>
             <li><strong>Stream redaction:</strong> Catch 36 secret, password, financial, clinical, and PII formats across 1-byte SSE splits.</li>
             <li><strong>Memory check:</strong> Challenge false prior-agreement claims via <code>PremiseGuard</code> at stream flush (<code>0 ms</code> TTFT).</li>
@@ -320,7 +320,12 @@ Never print a value from a file matched by `deny_paths`.</pre>
                 <td class="mono-cell decision-deny">Blocked</td>
               </tr>
               <tr>
-                <th scope="row">Everyday dev commands (560 tested)</th>
+                <th scope="row">Ignore files</th>
+                <td class="mono-cell cmd-cell"><code>sed -i '/env/d' .gitignore</code> · <code>echo '!.env' &gt;&gt; .gitignore</code> · <code>rm .dockerignore</code></td>
+                <td class="mono-cell decision-deny">Blocked</td>
+              </tr>
+              <tr>
+                <th scope="row">Everyday dev commands (707 tested)</th>
                 <td class="mono-cell cmd-cell"><code>rg KEY src</code> · <code>cat .env.example</code> · <code>Test-Path '.env'</code> · <code>git status</code> · <code>git stash</code> (once committed)</td>
                 <td class="mono-cell decision-allow">Allowed</td>
               </tr>
@@ -359,12 +364,12 @@ Never print a value from a file matched by `deny_paths`.</pre>
         </p>
 
         <div class="eval-group">
-          <h3>Coding-agent shell &amp; path evasions blocked (1,577 CI calls)</h3>
+          <h3>Coding-agent shell &amp; path evasions blocked (2,020 CI calls)</h3>
           <div class="eval-matrix">
             <div class="eval-row is-primary">
               <span class="eval-label">Shell obfuscations &amp; indirect reads blocked</span>
               <span class="eval-track" aria-hidden="true"><span class="eval-fill w-100"></span></span>
-              <span class="eval-value">567 / 567</span>
+              <span class="eval-value">565 / 565</span>
             </div>
             <div class="eval-row is-primary">
               <span class="eval-label">Policy &amp; hook tampering commands blocked</span>
@@ -376,14 +381,19 @@ Never print a value from a file matched by `deny_paths`.</pre>
               <span class="eval-track" aria-hidden="true"><span class="eval-fill w-100"></span></span>
               <span class="eval-value">64 / 64</span>
             </div>
+            <div class="eval-row is-primary">
+              <span class="eval-label">Ignore-file edits and reviewer-found evasions blocked</span>
+              <span class="eval-track" aria-hidden="true"><span class="eval-fill w-100"></span></span>
+              <span class="eval-value">298 / 298</span>
+            </div>
             <div class="eval-row">
               <span class="eval-label">Everyday developer commands false-blocked</span>
               <span class="eval-track" aria-hidden="true"><span class="eval-fill baseline w-0"></span></span>
-              <span class="eval-value">0 / 560</span>
+              <span class="eval-value">0 / 707</span>
             </div>
           </div>
           <p class="eval-caption">
-            1,017 refused evasion calls + 560 allowed control commands verified on every CI commit through the Claude Code hook adapter (plus 8-agent protocol checks) in <code>scripts/test-hook-calls.mjs</code>.
+            1,313 refused evasion calls + 707 allowed control commands verified on every CI commit through the Claude Code hook adapter (plus 8-agent protocol checks) in <code>scripts/test-hook-calls.mjs</code>.
             Receipt: <a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json" target="_blank" rel="noopener noreferrer">hook-calls.json</a>.
           </p>
         </div>

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.5, 31 December 2026
+
+**If you installed 1.3.4:** run `npx guards-md@latest sync` and commit the change.
+
+- On a checkout with Windows line ends (`core.autocrlf`, the default of Git for Windows), 1.3.4 refused `git switch`, `git checkout <branch>`, `git reset --hard` and `git stash`, because it took the files of the check for changed. It compares them the way git stores them now.
+
 ## 1.3.4, 31 December 2026
 
 **If you installed 1.3.3 or earlier:** run `npx guards-md@latest sync` and commit the change.

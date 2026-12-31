@@ -7,7 +7,7 @@ To set up a coding agent, use `npx guards-md init --hooks`; this package is for 
 ## Install
 
 ```bash
-dotnet add package Guards.Md --version 1.3.4
+dotnet add package Guards.Md --version 1.3.5
 ```
 
 ## Usage

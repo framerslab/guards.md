@@ -18,4 +18,4 @@ name = "guards-md"
 path = "src/main.rs"
 
 [dependencies]
-guards = { version = "1.3.4", path = "../guards" }
+guards = { version = "1.3.5", path = "../guards" }

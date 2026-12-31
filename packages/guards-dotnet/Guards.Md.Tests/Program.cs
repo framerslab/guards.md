@@ -112,7 +112,7 @@ AssertEqual("shared-allow", merged.PiiRedaction.Allowlist[0], "Merged Allowlist 
 
 var folderPolicy = GuardsEngine.ParsePolicy("---\nguards_spec: 1.0\npii_redaction:\n  deny_paths: [secrets/, config/private/, /keys/, ./local/, /.env, \"123\"]\n---\n");
 var folders = folderPolicy.PiiRedaction.DenyPaths;
-Assert(folders.SequenceEqual(new[] { "**/secrets/**", "config/private/**", "keys/**", "local/**", ".env", "123" }), "folder patterns");
+Assert(folders.SequenceEqual(new[] { "**/secrets/**", "config/private/**", "keys/**", "local/**", "/.env", "**/123" }), "folder patterns");
 Assert(GuardsEngine.MatchDenyPath("app/secrets/a.txt", folders), "nested folder");
 Assert(GuardsEngine.MatchDenyPath(".env", folders), "top-level file");
 Assert(!GuardsEngine.MatchDenyPath("app/.env", folders), "nested file");

@@ -71,13 +71,22 @@ function editorSections(html) {
     .replace(/<div class="table-carousel" data-wb-valtable-carousel>[\s\S]*?<\/table>/g, '');
 }
 
+// Takes these elements out, until none is left.
+const without = (html, elements) => {
+  let left = html;
+  for (let before = ''; before !== left;) {
+    before = left;
+    left = left.replace(elements, '');
+  }
+  return left;
+};
+
 const toText = (html, page) => {
   let body = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/)?.[1];
   if (!body || !body.includes('<h1')) throw new Error('No main heading on ' + page);
   if (page === '/') body = installChoices(body);
   if (page === '/editor/') body = editorSections(body);
-  const main = body
-    .replace(/<(script|style|svg|button|textarea)\b[\s\S]*?<\/\1>/g, '')
+  const main = without(body, /<(script|style|svg|button|textarea)\b[\s\S]*?<\/\1>/g)
     .replace(/<div class="code-head">[\s\S]*?<\/div>/g, '')
     .replace(/<div id="policy-stale-banner"[\s\S]*?<\/div>/g, '')
     .replace(/<label class="(?:wb-field|wb-check-row)"[^>]*>([\s\S]*?)<\/label>/g, (_, content) => {

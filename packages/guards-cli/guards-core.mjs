@@ -2522,8 +2522,8 @@ function extractCoreCandidatePaths(toolName, args, explicitPath) {
 function extractCorePatchTargets(rawPatch) {
   if (typeof rawPatch !== 'string' || !rawPatch) return [];
   const targets = [];
-  const headerRe = /^\*\*\* (?:Update|Add|Delete) File:\s*(.+)$/gm;
-  const moveRe = /^\*\*\* Move to:\s*(.+)$/gm;
+  const headerRe = /^\*\*\* (?:Update|Add|Delete) File:[ \t]*(\S.*)$/gm;
+  const moveRe = /^\*\*\* Move to:[ \t]*(\S.*)$/gm;
   const diffRe = /^(?:--- a\/|\+\+\+ b\/)(.+)$/gm;
   let m;
   while ((m = headerRe.exec(rawPatch)) !== null) {

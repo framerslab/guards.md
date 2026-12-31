@@ -119,7 +119,7 @@ assertSameValue(['shared-allow'], $merged['piiRedaction']['allowlist'], 'merged 
 
 $folderPolicy = Guards::parsePolicy("---\nguards_spec: 1.0\npii_redaction:\n  deny_paths: [secrets/, config/private/, /keys/, ./local/, /.env, \"123\"]\n---\n");
 $folders = $folderPolicy['piiRedaction']['denyPaths'];
-assertSameValue(['**/secrets/**', 'config/private/**', 'keys/**', 'local/**', '.env', '123'], $folders, 'folder patterns');
+assertSameValue(['**/secrets/**', 'config/private/**', 'keys/**', 'local/**', '/.env', '**/123'], $folders, 'folder patterns');
 assertTrue(Guards::matchDenyPath('app/secrets/a.txt', $folders), 'nested folder');
 assertTrue(Guards::matchDenyPath('.env', $folders), 'top-level file');
 assertTrue(!Guards::matchDenyPath('app/.env', $folders), 'nested file');

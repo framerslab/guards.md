@@ -1550,7 +1550,11 @@ fn normalize_deny_pattern(pattern: &str) -> String {
         path = format!("/{}", path.trim_start_matches("./"));
     }
     let folder = path.len() > 1 && path.ends_with('/');
-    let name = if folder { &path[..path.len() - 1] } else { &path };
+    let name = if folder {
+        &path[..path.len() - 1]
+    } else {
+        &path
+    };
     if !path.is_empty() && !name.contains('/') {
         path.insert_str(0, "**/");
     }

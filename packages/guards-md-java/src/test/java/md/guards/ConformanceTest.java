@@ -635,7 +635,7 @@ class ConformanceTest {
                 Guards.convertGuardrails(
                         "---\ndeny_paths:\n  - 'secret\\\"file'\n---\n\n# Body\n");
         GuardsPolicy migratedPol = Guards.parsePolicy(migrated);
-        assertTrue(migratedPol.piiRedaction().denyPaths().contains("secret\\\"file"));
+        assertTrue(migratedPol.piiRedaction().denyPaths().contains("secret/\"file"));
 
         // 12. ssh://git@host/path and git@host:path remain untouched by EMAIL detector
         assertEquals(

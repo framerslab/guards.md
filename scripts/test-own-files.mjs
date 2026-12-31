@@ -21,6 +21,8 @@ const pretty = (value) => JSON.stringify(value, null, 2) + '\n';
 const parse = (s) => {
   try { return JSON.parse(s.replace(/^\uFEFF/, '')); } catch { return null; }
 };
+// Paths are written with / here, also where the machine prints them with \\.
+const plain = (s) => (process.platform === 'win32' ? s.replaceAll('\\\\', '/').replaceAll('\\', '/') : s);
 let checks = 0;
 let wrong = 0;
 let current;
@@ -46,7 +48,7 @@ function place(name) {
   const run = (cmd, args, cwd = dir, extra = {}, input) => {
     const r = spawnSync(cmd, args, { cwd, env: { ...env, ...extra }, encoding: 'utf8', input });
     if (r.error) throw r.error;
-    return { exit: r.status, stdout: r.stdout, err: r.stderr, out: r.stdout + r.stderr };
+    return { exit: r.status, stdout: plain(r.stdout), err: plain(r.stderr), out: plain(r.stdout + r.stderr) };
   };
   const git = (...args) => {
     const r = run('git', args);
@@ -90,7 +92,7 @@ function files(p, folder = '.') {
   return fs.readdirSync(p.file(folder), { withFileTypes: true }).flatMap((entry) => {
     const rel = path.join(folder, entry.name);
     if (rel === '.git') return [];
-    return entry.isDirectory() ? files(p, rel) : [rel];
+    return entry.isDirectory() ? files(p, rel) : [plain(rel)];
   }).sort();
 }
 const policy = (patterns, mode = 'enforce', boundary = 'block_secrets') =>
@@ -174,7 +176,8 @@ for (const explicit of [false, true]) group(() => {
   const deny = p.rules();
   is('the policy installs', r.exit === 0 && deny.length > 1, r.out); // A4
   for (const tool of ['Read', 'Edit']) {
-    const rules = patterns.flatMap((pat) => [pat, './' + pat.replace(/^\*\*\//, '')]).map((pat) => `${tool}(${pat})`);
+    // A name alone counts in every folder, as in .gitignore.
+    const rules = patterns.map((pat) => (pat.includes('/') ? pat : '**/' + pat)).flatMap((pat) => [pat, './' + pat.replace(/^\*\*\//, '')]).map((pat) => `${tool}(${pat})`);
     const missing = rules.filter((s) => !deny.includes(s));
     is(`${tool} covers every pattern and its local form`, !missing.length, missing); // A4
     for (const suffix of templates) {
@@ -207,7 +210,7 @@ group(() => {
     ['Claude Code without a project variable', h?.command, p.dir, {}],
     ['Codex below the top', c?.command, p.file('src'), {}],
   ]) {
-    for (const rel of ['.env', 'src/index.js']) {
+    for (const rel of process.platform === 'win32' ? [] : ['.env', 'src/index.js']) { // these lines are for sh; agents.yml starts the agents themselves on Windows
       const input = JSON.stringify({ tool_name: agent.startsWith('Codex') ? 'read_file' : 'Read', tool_input: { file_path: p.file(rel) }, cwd });
       const call = p.run('/bin/sh', ['-c', line || 'exit 1'], cwd, env, input);
       is(`${agent} ${rel === '.env' ? 'refuses .env' : 'allows source'}`, call.exit === (rel === '.env' ? 2 : 0), call.out); // A5 A6
@@ -345,7 +348,7 @@ for (const [name, rel, data, mode] of [
   ['broken settings', claude, '{bad'],
   ['a list of hooks', claude, '{"hooks":[{"name":"mine"}]}'],
   ['a string of rules', claude, '{"permissions":{"deny":"x"}}'],
-  ['unreadable settings', claude, '{"theme":"dark"}', 0o200],
+  ...(process.platform === 'win32' ? [] : [['unreadable settings', claude, '{"theme":"dark"}', 0o200]]), // Windows has no such mode
   ['read-only settings', claude, '{"theme":"dark"}', 0o444],
   ['a folder instead of settings', claude, null],
   ['a file of Cline rules', '.clinerules', 'our rules\n'],
@@ -628,7 +631,7 @@ group(() => {
   p.cli('init', '--hooks', '--git');
   const r = p.run(process.execPath, [hook, '--agent', 'claude', '--event', 'pre'], p.dir, {}, '{"tool_name":"Read","tool_input":{"file_path":".env"}}');
   is('the read is refused', r.exit === 2 && /GUARDS\.md/.test(r.out), r.out); // E1
-  if (!p.has('.guards/receipts.jsonl')) p.put('.guards/receipts.jsonl', '{}\n');
+  if (!p.has('.guards/receipts.jsonl')) p.put('.guards/receipts.jsonl', '{"timestamp":"2026-12-31T00:00:00.000Z","boundary":"tool_call","decision":"block","reasonCode":"GUARDS_DENY_PATH"}\n');
   const u = p.cli('uninstall');
   const status = p.git('status', '--porcelain', '-uall');
   is('only the policy and the original project remain', u.exit === 0 && fs.readdirSync(p.dir).sort().join(' ') === '.git GUARDS.md README.md' && !status && !p.has('.git/hooks/pre-commit') && !p.has('.git/hooks/commit-msg'), status || u.out); // E1
@@ -665,7 +668,7 @@ group(() => {
   is('uninstall names the empty folder', empty.out.includes('Nothing of ours in ' + p.dir), empty.out); // E3
   p.cli('init', '--hooks');
   const u = p.run(process.execPath, [CLI, 'uninstall'], p.file('src'));
-  is('uninstall points to the install at the top and leaves it in place', u.out.includes('Nothing of ours in ' + p.file('src')) && u.out.split(p.file('src')).join('').includes(p.dir) && p.has(hook), u.out); // E3
+  is('uninstall points to the install at the top and leaves it in place', u.out.includes('Nothing of ours in ' + plain(p.file('src'))) && u.out.split(plain(p.file('src'))).join('').includes(plain(p.dir)) && p.has(hook), u.out); // E3
 });
 
 group(() => {

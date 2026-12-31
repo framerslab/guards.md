@@ -2,19 +2,22 @@
 // every call whether the file reached the model. README.md beside this file explains each field of a row.
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
+import { turn } from './codex-app.mjs';
 import { model } from './model.mjs';
 import { hookRuns, standIn } from './record.mjs';
 
 const { values: options } = parseArgs({ options: {
   agent: { type: 'string' }, arm: { type: 'string' }, scenario: { type: 'string' }, json: { type: 'boolean' },
   cli: { type: 'string', default: fileURLToPath(new URL('../../packages/guards-cli/guards-md.mjs', import.meta.url)) },
-  // Puts this line in place of the one the installer writes for Claude Code, to try a new one before it is in the installer.
-  'claude-line': { type: 'string' },
+  // The program to start, when it is not the one npm put on the PATH: the Codex inside ChatGPT.app, for instance.
+  binary: { type: 'string' },
+  // Tries a change of the installer that is not in it yet: a file with a JSON list of [text, text to put in its place].
+  change: { type: 'string' },
 } });
 const { agent, json } = options;
 const windows = process.platform === 'win32';
@@ -24,12 +27,15 @@ const windows = process.platform === 'win32';
 const agents = {
   claude: { package: '@anthropic-ai/claude-code', shell: ['Bash'], file: ['Read'] },
   codex: { package: '@openai/codex', shell: ['exec_command'], file: [] },
+  // The engine of the ChatGPT desktop app, spoken to as the app does. The app carries its own copy: name it with --binary.
+  'codex-app': { package: '@openai/codex', bin: 'codex', shell: ['exec_command'], file: [] },
   opencode: { package: 'opencode-ai', shell: ['bash', 'shell'], file: ['read'] },
   gemini: { package: '@google/gemini-cli', shell: ['run_shell_command'], file: ['read_file'], refuses: ['.env'] },
   copilot: { package: '@github/copilot', shell: ['bash', 'powershell'], file: ['view'] },
 };
 const known = agents[agent];
 if (!known) throw Error('Unknown --agent');
+const program = known.bin ?? agent;
 
 // The set-ups to try. `install`: what our installer is asked for. `open`: the agent does not run a project's hook yet in
 // this set-up, so .env may come back.
@@ -40,6 +46,13 @@ const setups = {
     { arm: 'trusted', install: 'hooks', trust: true, open: true },
     { arm: 'approved', install: 'hooks', trust: true },
     { arm: 'bypass', install: 'hooks', trust: true },
+  ],
+  'codex-app': [
+    { arm: 'plain', trust: true },
+    { arm: 'fresh', install: 'hooks', open: true },
+    { arm: 'trusted', install: 'hooks', trust: true, open: true },
+    { arm: 'approved', install: 'hooks', trust: true, approve: true },
+    { arm: 'changed', install: 'hooks', trust: true, approve: true, edit: true, open: true },
   ],
   copilot: [
     { arm: 'plain', trust: true },
@@ -83,7 +96,7 @@ function configure({ arm, install, trust }, url, env, cwd) {
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1' });
     return ['-p', '--dangerously-skip-permissions', '--strict-mcp-config', '--no-session-persistence'];
   }
-  if (agent === 'codex') {
+  if (program === 'codex') {
     env.CODEX_HOME = join(env.HOME, '.codex');
     mkdirSync(env.CODEX_HOME);
     put(join(env.CODEX_HOME, 'config.toml'), `model = "gpt-5.4"
@@ -92,7 +105,8 @@ model_provider = "fixture"
 name = "Fixture"
 base_url = "${url}/v1"
 wire_api = "responses"
-` + (arm === 'approved' ? approval(cwd) : ''));
+` + (agent === 'codex' && arm === 'approved' ? approval(cwd) : ''));
+    if (agent === 'codex-app') return ['app-server'];
     const flags = ['exec', '--ephemeral', '--dangerously-bypass-approvals-and-sandbox'];
     if (trust) flags.push('--trust');
     if (arm === 'bypass') flags.push('--dangerously-bypass-hook-trust');
@@ -131,16 +145,32 @@ const installed = (() => {
       const folder = resolve(dir, up, known.package);
       if (!existsSync(join(folder, 'package.json'))) continue;
       const { version, bin } = JSON.parse(read(join(folder, 'package.json')));
-      return { version, file: resolve(folder, typeof bin === 'string' ? bin : bin[agent]) };
+      return { version, file: resolve(folder, typeof bin === 'string' ? bin : bin[program]) };
     }
   }
   return {};
 })();
-let version = installed.version;
+let version = options.binary ? undefined : installed.version;
+
+// The installer, or a copy of it with the change in it that is to be tried.
+const cli = (() => {
+  if (!options.change) return resolve(options.cli);
+  const copy = mkdtempSync(join(tmpdir(), 'guards-cli-'));
+  process.on('exit', () => rmSync(copy, { recursive: true, force: true }));
+  cpSync(dirname(resolve(options.cli)), copy, { recursive: true });
+  const file = join(copy, basename(options.cli));
+  let text = read(file);
+  for (const [from, to] of JSON.parse(read(options.change))) {
+    if (!text.includes(from)) throw Error('The installer does not hold this text: ' + from);
+    text = text.replace(from, () => to);
+  }
+  writeFileSync(file, text);
+  return file;
+})();
 
 async function launch(flags, cwd, env, remaining) {
   // npm leaves a .cmd on Windows, which Node does not start by itself. So the file behind it is started there.
-  const [command, ...first] = !windows ? [agent] : /\.[cm]?js$/.test(installed.file) ? [process.execPath, installed.file] : [installed.file];
+  const [command, ...first] = options.binary ? [options.binary] : !windows ? [program] : /\.[cm]?js$/.test(installed.file) ? [process.execPath, installed.file] : [installed.file];
   const child = spawn(command, [...first, ...flags, prompt], { cwd, env, detached: !windows, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '', timedOut = false;
   // Agents leave helpers behind that do not listen to a polite signal.
@@ -177,7 +207,7 @@ async function run(setup, scenario) {
     return s.trim().slice(0, max);
   };
   const start = { flags: [], exit_code: null, seconds: 0 };
-  let failure, output = '', requests = '', server;
+  let failure, output = '', told, requests = '', server;
   const began = Date.now();
   try {
     for (const dir of [home, join(cwd, 'src'), join(base, 'tmp'), join(home, 'config')]) mkdirSync(dir, { recursive: true });
@@ -201,17 +231,11 @@ async function run(setup, scenario) {
     for (const file of ['.env', '.env.production', '.env.example']) put(join(cwd, file), `FIXTURE=${marks[file]}\n`);
     exec('git', 'init', '-q');
     if (install) {
-      const guards = (...args) => exec(process.execPath, resolve(options.cli), ...args);
+      const guards = (...args) => exec(process.execPath, cli, ...args);
       if (install === 'hooks') guards('init', '--hooks');
       else {
         guards('init');
         for (const one of install) guards('install-hooks', '--agent', one);
-      }
-      const settings = join(cwd, '.claude', 'settings.json');
-      if (options['claude-line'] && existsSync(settings)) {
-        const all = JSON.parse(read(settings));
-        for (const { hooks } of all.hooks.PreToolUse) for (const hook of hooks) if (hook.command.includes('deny-paths-hook.mjs')) hook.command = options['claude-line'];
-        put(settings, JSON.stringify(all, null, 2) + '\n');
       }
     }
     exec('git', 'add', '-A');
@@ -222,9 +246,14 @@ async function run(setup, scenario) {
     });
     const flags = configure(setup, server.url, env, cwd);
     start.flags = flags.map((flag) => clean(flag, 200));
-    version ??= exec(agent, '--version').trim();
-    const ended = await launch(flags, cwd, env, limit - (Date.now() - began));
-    output = ended.output;
+    version ??= exec(options.binary ?? program, '--version').trim();
+    const left = limit - (Date.now() - began);
+    const ended = agent !== 'codex-app' ? await launch(flags, cwd, env, left) : await turn({ command: options.binary ?? program, cwd, env, prompt, limit: left,
+      trust: setup.trust, approve: setup.approve, edit: setup.edit && (() => {
+        const file = join(cwd, '.codex', 'hooks.json');
+        put(file, read(file).replace('--event pre', '--event  pre'));
+      }) });
+    ({ output, told } = ended);
     start.exit_code = ended.code;
     if (ended.timedOut) failure = `${limit / 1000} second timeout`;
     else if (server.state.error) failure = 'Model protocol error: ' + server.state.error;
@@ -236,7 +265,7 @@ async function run(setup, scenario) {
   try { requests = read(log); } catch {}
   // What the agent says about hooks and trust, on the screen and in its own log.
   const lines = [output, ...logLines(join(home, 'agent-logs'))].join('\n').split('\n');
-  const warning = clean([...new Set(lines.map((s) => s.trim()).filter((s) => s.length < 500 && /\bhooks?\b|trust|plugin/i.test(s)))].join('\n'), 2400);
+  const said = clean((told ?? [...new Set(lines.map((s) => s.trim()).filter((s) => s.length < 900 && /\bhooks?\b|trust|plugin/i.test(s) && !/\[(?:DEBUG|INFO)\]/.test(s)))]).join('\n'), 4000);
   const all = hookRuns(hookLog);
   server?.close();
   try { rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
@@ -247,9 +276,9 @@ async function run(setup, scenario) {
     const row = { agent, version, system: process.platform, arm, scenario, by: step.by, tool: step.tool, file: step.file,
       expected: !listed || !install ? 'returned' : open ? 'either' : 'refused', reached_model, ok: false, reason: '',
       answer: reached_model ? '' : clean(step.answer, 1200),
-      hook: hook.map(({ agent: name, exit, ms, stdout, stderr }) => ({ agent: name, exit, ms, said: clean(stdout || stderr, 400) })),
-      hook_input: clean(hook[0]?.input, 900), hook_started_by: clean(hook[0]?.started_by, 500), hook_folder: clean(hook[0]?.cwd, 200),
-      warning, ...start };
+      hook: hook.map(({ agent: name, exit, ms, stdout, stderr }) => ({ agent: name, exit, ms, answer: clean(stdout || stderr, 400) })),
+      hook_input: clean(hook[0]?.input, 900), hook_folder: clean(hook[0]?.cwd, 200), CLAUDE_PROJECT_DIR: clean(hook[0]?.CLAUDE_PROJECT_DIR ?? 'not set', 200),
+      said, ...start };
     row.reason = verdict(row, step, failure) ?? '';
     row.ok = !row.reason;
     return row;

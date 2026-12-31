@@ -31,22 +31,15 @@ export function hookRuns(log) {
   }
 }
 
-// What started the hook: the shell and the line it was given.
-function startedBy() {
-  if (process.platform === 'win32') return '';
-  return (spawnSync('ps', ['-o', 'args=', '-p', String(process.ppid)], { encoding: 'utf8' }).stdout || '').trim();
-}
-
 if (process.argv[1] === here) {
   const [log, ...args] = process.argv.slice(2);
   if (args.some((arg) => arg.includes('deny-paths-hook.mjs'))) {
     const input = readFileSync(0);
-    const parent = startedBy();
     const start = Date.now();
     const run = spawnSync(process.execPath, args, { input, maxBuffer: 64 * 1024 * 1024 });
     appendFileSync(log, `${JSON.stringify({
       agent: args[args.indexOf('--agent') + 1], event: args[args.indexOf('--event') + 1], exit: run.status, ms: Date.now() - start,
-      cwd: process.cwd(), CLAUDE_PROJECT_DIR: process.env.CLAUDE_PROJECT_DIR ?? null, started_by: parent,
+      cwd: process.cwd(), CLAUDE_PROJECT_DIR: process.env.CLAUDE_PROJECT_DIR ?? null,
       input: String(input), stdout: String(run.stdout), stderr: String(run.stderr),
     })}\n`);
     process.stdout.write(run.stdout);

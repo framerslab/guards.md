@@ -12,5 +12,5 @@ for (const row of rows) {
   console.log(`|${[row.version, row.arm, row.by, row.tool, row.file, row.expected, yes(row.reached_model), row.ok === null ? 'not judged' : yes(row.ok),
     ended, row.seconds, [row.reason, row.answer].filter(Boolean).join(' / ')].map(cell).join('|')}|`);
 }
-const said = [...new Set(rows.map((row) => row.warning).filter(Boolean))];
+const said = [...new Set(rows.map((row) => row.said).filter(Boolean))];
 if (said.length) console.log(`\n<details><summary>What the agent said about hooks and trust</summary>\n\n${said.map((text) => '```\n' + text.replace(/```/g, "'''") + '\n```').join('\n')}\n</details>`);

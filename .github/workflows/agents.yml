@@ -8,8 +8,8 @@ on:
       only:
         description: Run only the agents whose name holds this text, for example copilot. The names are in scripts/agents/matrix.json.
         default: ''
-      claude_line:
-        description: A line to put in place of the one the installer writes for Claude Code, to try it first.
+      change:
+        description: A change of the installer to try before it is made, as a JSON list of [text, text to put in its place].
         default: ''
   schedule:
     - cron: '17 9 * * 1'
@@ -79,8 +79,10 @@ jobs:
         env:
           # OpenCode 1 downloads packages on its first start, which took 160 seconds on Linux and longer on macOS.
           AGENT_LIMIT_MS: '420000'
-          CLAUDE_LINE: ${{ inputs.claude_line }}
-        run: node scripts/agents/run.mjs --agent ${{ matrix.agent }} --json ${CLAUDE_LINE:+--claude-line "$CLAUDE_LINE"} | tee runs.jsonl
+          CHANGE: ${{ inputs.change }}
+        run: |
+          if [ -n "$CHANGE" ]; then printf '%s' "$CHANGE" > change.json; fi
+          node scripts/agents/run.mjs --agent ${{ matrix.agent }} --json ${CHANGE:+--change change.json} | tee runs.jsonl
       - name: Summarize observations
         if: always()
         run: node scripts/agents/summary.mjs runs.jsonl >> "$GITHUB_STEP_SUMMARY"

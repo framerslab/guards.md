@@ -8220,6 +8220,17 @@ function cmdUninstall(args) {
     put(file, (created.has(doc) || note.old) && (rest === '' || rest === header) ? null : next);
   });
 
+  // `mcp-guards wrap-config` was another command, and it is ours all the same: each server starts as it did before.
+  const servers = [];
+  for (const rel of MCP_FILES) attempt(rel, (file) => {
+    const opened = openSettings(file, true);
+    const { config, unwrapped, other } = unwrapMcpConfigObject(opened.value);
+    for (const name of other) left.push(`${name} in ${rel} is behind mcp-guards in a form that wrap-config does not write, so it stays as it is.`);
+    if (unwrapped.length === 0) return;
+    put(file, settingsText(opened, config));
+    servers.push(...unwrapped);
+  });
+
   // The hooks folder of a repository belongs to all its worktrees. In a folder that other repositories share, only a line
   // that names this repository is ours: 1.3.2 and earlier could leave one there.
   const git = gitCheckOf(dir, below);
@@ -8273,7 +8284,18 @@ function cmdUninstall(args) {
     return;
   }
   if (removed.length > 0) console.log(`${dryRun ? '[dry-run] Would be taken' : 'Taken'} out of ${dir}:`);
-  for (const r of removed) console.log(`  - ${here(r)}`);
+  for (const r of new Set(removed)) console.log(`  - ${here(r)}`);
+  if (servers.length > 0) console.log(`${inWords(servers)} ${servers.length > 1 ? 'start' : 'starts'} without mcp-guards again.`);
+  // A package that somebody added is part of their app: its code may import it.
+  let deps = {};
+  try {
+    const pkg = JSON.parse(readOwnText(path.join(dir, 'package.json')) || '{}');
+    deps = { ...pkg.dependencies, ...pkg.devDependencies };
+  } catch {
+    // no package.json that can be read
+  }
+  const packages = ['guards-sdk', 'guards-md', 'mcp-guards'].filter((name) => Object.hasOwn(deps, name));
+  if (removed.length > 0 && packages.length > 0) console.log(`${inWords(packages)} in package.json ${packages.length > 1 ? 'stay' : 'stays'}, since your own code may use ${packages.length > 1 ? 'them' : 'it'}. To take ${packages.length > 1 ? 'them' : 'it'} out: npm uninstall ${packages.join(' ')}`);
   if (inUse.length === 0 && removed.length > 0 && fs.existsSync(path.join(dir, 'GUARDS.md'))) console.log('GUARDS.md itself is kept. Delete it by hand if you want the policy gone as well.');
   tellGuessed(note.guessed, gone);
   tellStrayGitLines(dir, git);
@@ -9951,6 +9973,31 @@ export function wrapMcpConfigObject(rawConfig) {
   return { config, wrapped, skipped, why };
 }
 
+// The way back: the same settings with each server started as before. Only the form that wrap-config writes is taken back. A server
+// that somebody put behind mcp-guards in another way is named, and stays as it is.
+function unwrapMcpConfigObject(rawConfig) {
+  const config = structuredClone(rawConfig || {});
+  const [unwrapped, other] = [[], []];
+  for (const servers of [config.mcpServers, config.servers]) {
+    if (!servers || typeof servers !== 'object' || Array.isArray(servers)) continue;
+    for (const [name, entry] of Object.entries(servers)) {
+      const args = Array.isArray(entry?.args) ? entry.args.map(String) : [];
+      if (args.includes('--server') || !args.some((a) => /^mcp-guards(?:@[\w.-]+)?$/.test(a))) continue;
+      if (entry.command !== 'npx' || args[0] !== '-y' || !/^mcp-guards(?:@[\w.-]+)?$/.test(args[1]) || args[2] !== '--' || args.length < 4) {
+        other.push(name);
+        continue;
+      }
+      servers[name] = { ...entry, command: args[3], args: entry.args.slice(4) };
+      if (args.length === 4) delete servers[name].args;
+      unwrapped.push(name);
+    }
+  }
+  return { config, unwrapped, other };
+}
+
+// Where the agents keep the MCP servers of a project.
+const MCP_FILES = ['.mcp.json', '.cursor/mcp.json', '.vscode/mcp.json', AGENT_FILES.gemini[0]];
+
 // The same settings to look at, without what a person would not want on a screen or in an agent's transcript.
 function withoutMcpSecrets(config) {
   const shown = structuredClone(config);
@@ -9970,9 +10017,11 @@ function withoutMcpSecrets(config) {
 function cmdMcpWrapConfig(args) {
   let targetFile = null;
   let dryRun = false;
+  let off = false;
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i];
     if (a === '--dry-run') dryRun = true;
+    else if (a === '--off') off = true;
     else if (a.startsWith('-')) {
       console.error(`Unknown option "${a}" for mcp-wrap-config`);
       process.exit(1);
@@ -9981,7 +10030,7 @@ function cmdMcpWrapConfig(args) {
     }
   }
   if (!targetFile) {
-    console.error('Usage: mcp-guards wrap-config <mcp.json> [--dry-run]');
+    console.error('Usage: mcp-guards wrap-config <mcp.json> [--dry-run] [--off]');
     process.exit(1);
   }
   let opened;
@@ -9991,6 +10040,15 @@ function cmdMcpWrapConfig(args) {
   } catch (err) {
     console.error(err.message);
     process.exit(1);
+  }
+  if (off) {
+    const { config, unwrapped, other } = unwrapMcpConfigObject(opened.value);
+    if (unwrapped.length > 0 && !dryRun) fs.writeFileSync(targetFile, settingsText(opened, config), 'utf8');
+    console.log([
+      `${dryRun ? '[dry-run] Would start' : 'Start'} without mcp-guards again in ${targetFile}: ${inWords(unwrapped) || 'none'}`,
+      ...other.map((name) => `Left as it is: ${name}. Why: it is behind mcp-guards in a form that wrap-config does not write.`),
+    ].join('\n'));
+    return;
   }
   const { config, wrapped, skipped, why } = wrapMcpConfigObject(opened.value);
   const said = [
@@ -11992,7 +12050,7 @@ function printHelp(binName = 'guards-md') {
 Usage:
   mcp-guards [--dir <path>] [--jsonrpc-errors] -- <server-command> [args...]
   mcp-guards --server [--dir <path>]
-  mcp-guards wrap-config <mcp.json> [--dry-run]`);
+  mcp-guards wrap-config <mcp.json> [--dry-run] [--off]`);
     return;
   }
   if (binName.includes('create-guards') || binName.includes('create-guardrails')) {
@@ -12020,7 +12078,7 @@ Usage:
   guards-md commit-msg [--dir <path>] [--include-pii] <msg-file>
   guards-md mcp-wrap [--dir <path>] [--jsonrpc-errors] [--] <command> [args...]
   guards-md mcp-server [--dir <path>]
-  guards-md mcp-wrap-config <mcp.json> [--dry-run]
+  guards-md mcp-wrap-config <mcp.json> [--dry-run] [--off]
   guards-md compile "<prompt>" [--out <path>] [--write-custom-detectors] [--json] [--dry-run] [--force]
   guards-md catalog [--catalog <path-or-https-url>] [--json]
   guards-md convert-guardrails <source> [--out <dest>] [--dry-run] [--report] [--force]

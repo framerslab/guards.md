@@ -747,6 +747,21 @@ group(() => {
   const shown = p.cli('mcp-wrap-config', 'more.json', '--dry-run');
   p.cli('mcp-wrap-config', 'more.json');
   is('the preview shows what a real run writes', JSON.stringify(shown.json?.mcpServers.fs.args) === JSON.stringify(p.json('more.json').mcpServers.fs.args) && p.same('.mcp.json', before), shown.out);
+  // The way back, by its own command and by uninstall: byte for byte, comments and other servers left alone.
+  const own = '{\n  // ours\n  "servers": {\n    "files": { "type": "stdio", "command": "files-mcp" },\n    "db": { "command": "npx", "args": ["-y", "db-mcp", "--ro"], "env": { "A": "${B}" } },\n    "far": { "url": "https://mcp.example/" }\n  }\n}\n';
+  p.put('.vscode/mcp.json', own);
+  p.cli('mcp-wrap-config', '.vscode/mcp.json');
+  const [changed, look] = [p.text('.vscode/mcp.json'), p.cli('mcp-wrap-config', '.vscode/mcp.json', '--off', '--dry-run')];
+  is('--off --dry-run says what would start without it and changes nothing', changed !== own && /Would start without mcp-guards again in .*: files and db$/m.test(look.stdout) && p.same('.vscode/mcp.json', changed), look.out);
+  const back = p.cli('mcp-wrap-config', '.vscode/mcp.json', '--off');
+  is('--off gives the file back byte for byte', back.exit === 0 && p.same('.vscode/mcp.json', own), p.text('.vscode/mcp.json'));
+  p.cli('mcp-wrap-config', '.vscode/mcp.json');
+  p.put('.cursor/mcp.json', '{"mcpServers":{"mine":{"command":"mcp-wrapper","args":["mcp-guards","--","x"]}}}\n');
+  p.put('package.json', '{"name":"app","dependencies":{"guards-sdk":"1.0.0"}}\n');
+  p.cli('init', '--hooks');
+  const out = p.cli('uninstall');
+  is('uninstall puts the servers back as well, and says so', p.same('.vscode/mcp.json', own) && !p.text('.mcp.json').includes('mcp-guards') && /files, files and db start without mcp-guards again\./.test(out.stdout), `${out.out}\n${p.text('.mcp.json')}`);
+  is('it names a server that is behind mcp-guards in another form, and the package that stays', /mine in \.cursor\/mcp\.json is behind mcp-guards in a form/.test(out.out) && /guards-sdk in package\.json stays, since your own code may use it\. To take it out: npm uninstall guards-sdk/.test(out.stdout), out.out);
   const none = p.cli('mcp-wrap-config', 'nowhere.json');
   is('a missing file is said plainly', none.exit === 1 && none.err.includes('There is no file'), none.out);
 });

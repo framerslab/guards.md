@@ -16,7 +16,7 @@ One file in your repository says what an AI agent may read, send and save. A pro
 npx guards-md init --hooks
 ```
 
-Writes the file and sets up Claude Code, Codex and OpenCode. To take it out again: `npx guards-md uninstall`
+Sets up Claude Code, Codex and OpenCode. In Codex, approve the check once in `/hooks`: until then it does not run. `npx guards-md lock` closes the files to scripts too. `npx guards-md uninstall` takes everything out again but the file itself.
 
 ```
 $ cat .env
@@ -42,7 +42,7 @@ Puts the rules in front of every server in that file that is started by a comman
 npm install guards-sdk
 ```
 
-Takes keys, passwords and personal data out of prompts and answers, also while an answer is being written.
+A library that you call in your own code. It takes keys, passwords and personal data out of prompts and answers, also while an answer is being written.
 
 ```
 Your key is sk-proj-9K8m…
@@ -98,7 +98,7 @@ A small program stands in front of each server. It refuses a call that breaks a 
 
 #### [Your own app](https://www.guards.md/redaction/)
 
-A library for JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP. It takes keys and personal data out of text, also when a key arrives in two halves.
+A library that you build into your code, for JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP. It takes keys and personal data out of text, also when a key arrives in two halves.
 
 ```
 Your key is sk-pr | oj-9K8m…
@@ -124,7 +124,7 @@ It also held in GitHub Copilot, in Antigravity and in the ChatGPT app's Codex. C
 
 ### What a coding agent may still do
 
-Almost everything. An agent has many ways to read a file, and the check knows the usual ones. Everyday work goes through.
+Almost everything. An agent has many ways to read a file, and the check knows the usual ones. Everyday work goes through. The check reads the command and not the scripts it starts: of [85 ways to print a closed file](https://www.guards.md/tests/#ways), 84 work in Claude Code and Codex with nothing installed, 11 with the check, and none with [the lock](https://www.guards.md/agents/#lock) as well.
 
 #### Refused
 

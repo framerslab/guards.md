@@ -124,7 +124,7 @@ It also held in GitHub Copilot, in Antigravity and in the ChatGPT app's Codex. C
 
 ### What a coding agent may still do
 
-Almost everything. An agent has many ways to read a file, and the check knows the usual ones. Everyday work goes through. The check reads the command and not the scripts it starts: of [85 ways to print a closed file](https://www.guards.md/tests/#ways), 84 work in Claude Code and Codex with nothing installed, 11 with the check, and none with [the lock](https://www.guards.md/agents/#lock) as well.
+Almost everything. An agent has many ways to read a file, and the check knows the usual ones. Everyday work goes through. The check reads the command and not the scripts it starts: of [85 ways to print a closed file](https://www.guards.md/tests/#ways), 82 to 84 work in Claude Code and Codex with nothing installed, 11 with the check, and none with [the lock](https://www.guards.md/agents/#lock) as well.
 
 #### Refused
 
@@ -293,7 +293,7 @@ An MCP server is a separate program that your agent talks to, and it can open fi
 npx mcp-guards wrap-config .mcp.json
 ```
 
-It refuses a call that names a closed file and takes secrets out of what the server sends back. Add `--dry-run` to see the changes first.
+It refuses a call that names a closed file and takes secrets out of what the server sends back. Add `--dry-run` to see the changes first, or `--off` to start the servers as before again.
 
 ### Your agent is missing?
 
@@ -815,7 +815,7 @@ Yes. Set `mode: dry-run` in GUARDS.md and run `npx guards-md sync`. Then every c
 
 ### How do I take it out again?
 
-Run `npx guards-md uninstall`. It removes what it wrote and leaves GUARDS.md and your own settings as they were.
+Run `npx guards-md uninstall`. It removes what it wrote, starts your MCP servers as before, and leaves your own settings as they were. Two things stay: `GUARDS.md`, and `guards-sdk` if you added it to your app.
 
 ### Will it slow my agent down?
 

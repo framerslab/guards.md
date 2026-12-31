@@ -9984,7 +9984,8 @@ function writeWhole(file, text) {
 // each of our rules that begins with !. "git add -A" stops at the first of them. So the git commands the agent runs, and no
 // others, get a list of names to pass by, with the person's own global list behind it.
 const LOCK_IGNORE = '.guards/lock.ignore';
-const PLACEHOLDERS = ['.bash_profile', '.bashrc', '.gitconfig', '.gitmodules', '.idea', '.mcp.json', '.profile', '.ripgreprc', '.vscode', '.zprofile', '.zshrc', '\\!.env.*'];
+// The names are those of the sandbox's own source (sandbox-runtime, src/sandbox/sandbox-utils.ts: DANGEROUS_FILES and getDangerousDirectories).
+const PLACEHOLDERS = ['.bash_profile', '.bashrc', '.claude/agents', '.claude/commands', '.gitconfig', '.gitmodules', '.idea', '.mcp.json', '.profile', '.ripgreprc', '.vscode', '.zprofile', '.zshrc', '\\!.env.*'];
 const gitForAgent = (dir) => ({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.excludesFile', GIT_CONFIG_VALUE_0: path.join(dir, LOCK_IGNORE) });
 function lockIgnoreText() {
   let own = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'git/ignore');

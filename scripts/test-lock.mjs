@@ -34,6 +34,7 @@ const place = (name, { as = onWindows ? 'win32' : 'darwin', bin = {}, hooks = tr
   for (const [tool, text] of Object.entries(bin)) fs.writeFileSync(path.join(tools, tool), text, { mode: 0o755 });
   const env = { ...process.env, HOME: home, USERPROFILE: home, GIT_CONFIG_GLOBAL: path.join(home, 'none'), PATH: [tools, path.dirname(git)].join(path.delimiter), AS_SYSTEM: as, CODEX_HOME: path.join(home, '.codex') };
   delete env.CLAUDE_CONFIG_DIR;
+  delete env.XDG_CONFIG_HOME; // hosted Linux sets it, and then git's own ignore file is not below this case's home
   const cli = (...args) => {
     const r = spawnSync(process.execPath, ['--require', pretend, CLI, ...args], { cwd: dir, env, encoding: 'utf8' });
     return { exit: r.status, out: `${r.stdout}${r.stderr}` };
@@ -168,7 +169,7 @@ if (process.platform !== 'win32') {
   fs.writeFileSync(path.join(fine.home, '.config/git/ignore'), '*.swp\n');
   is('Linux with both: locked', fine.cli('lock', '--agent', 'claude').exit === 0 && fine.json(CLAUDE).sandbox.enabled === true);
   const list = fine.read('.guards/lock.ignore');
-  is('Linux: the git commands of the agent pass by the placeholders of its sandbox, and what the person ignores everywhere', fine.json(CLAUDE).env.GIT_CONFIG_VALUE_0 === path.join(fine.dir, '.guards/lock.ignore') && /^\.bash_profile$/m.test(list) && /^\*\.swp$/m.test(list), list);
+  is('Linux: the git commands of the agent pass by the placeholders of its sandbox, and what the person ignores everywhere', fine.json(CLAUDE).env.GIT_CONFIG_VALUE_0 === path.join(fine.dir, '.guards/lock.ignore') && /^\.bash_profile$/m.test(list) && /^\.claude\/agents$/m.test(list) && /^\.claude\/commands$/m.test(list) && /^\*\.swp$/m.test(list), list);
   is('Linux: --off takes that out as well', fine.cli('lock', '--off').exit === 0 && fine.read(CLAUDE) === null && fine.read('.guards/lock.ignore') === null);
   const answers = { shut: 'echo guards-md-plain; echo "cat: denied" >&2; exit 1', open: 'echo guards-md-plain; echo guards-md-closed', broken: 'echo "no sandbox here" >&2; exit 1' };
   for (const [name, line] of Object.entries(answers)) {

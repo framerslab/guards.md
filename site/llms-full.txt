@@ -16,7 +16,7 @@ npx guards-md init --hooks
 
 Writes the file and sets up Claude Code, Codex and OpenCode, also for work with permission prompts turned off. `npx guards-md uninstall` takes it out again.
 
-Puts the rules in front of every MCP server that runs on your machine.
+Puts the rules in front of every server in that file that is started by a command.
 
 Takes keys, passwords and personal data out of prompts and answers, also while an answer is being written.
 
@@ -141,7 +141,7 @@ On GitHub's Linux, macOS and Windows machines it adds 40 to 150 milliseconds to 
 
 #### Does it send anything anywhere?
 
-The check is one JavaScript file in your repository, and it has no network code.
+The check is one JavaScript file in your repository. It works on your computer and sends nothing.
 
 #### What stops the agent from editing GUARDS.md?
 
@@ -289,22 +289,13 @@ This one is about [the library for your own app](https://www.guards.md/redaction
 | 9 with a card number, a tax number or similar | Took out all 9 |
 | 312 pieces of code without secrets | Changed none of them |
 
-A filter that looks at one piece at a time finds none of the 17. The price is a short wait. The first text appears once 260 characters have arrived. [The test](https://github.com/framerslab/guards.md/blob/master/scripts/test-stream.mjs) runs the package you install on the texts from [our earlier study](https://github.com/framerslab/agentos-bench/blob/master/src/micro/StreamingGuardrailMicroBench.ts).
+A filter that looks at one piece at a time finds none of the 17. The price is a short wait. In these texts the first output came after about 260 characters; how long it takes depends on the text. [The test](https://github.com/framerslab/guards.md/blob/master/scripts/test-stream.mjs) runs the package you install on the texts from [our earlier study](https://github.com/framerslab/agentos-bench/blob/master/src/micro/StreamingGuardrailMicroBench.ts).
 
 ### Claims about earlier agreements
 
 A user can tell an assistant "as we agreed, my limit is 1,000" when nothing was agreed. The format has a place for a check that looks this up before the assistant answers. You have to supply that check yourself, or use the one in [AgentOS](https://agentos.sh). Nothing of this runs when you set up a coding agent.
 
-We tried the AgentOS check with four assistant libraries, on 32 false claims each:
-
-| Library | Questioned without it | Questioned with it | Usual time to answer |
-| --- | --- | --- | --- |
-| Mem0 | 3 of 32 | 31 of 32 | 7.2 s, then 8.5 s |
-| ElizaOS | 0 of 32 | 30 of 32 | 2.0 s, then 6.8 s |
-| AgentOS | 2 of 32 | 27 of 32 | 2.1 s, then 5.5 s |
-| Mastra | 0 of 32 | 17 of 32 | 2.0 s, then 6.1 s |
-
-The check holds the answer back while it looks, and that is where the extra seconds come from. We publish [the totals](https://github.com/framerslab/agentos-bench/blob/master/results/2026-12/cross-library-premise-guard.json). The characters we test with stay private, so that nobody can train on them, which also means that you cannot repeat this test exactly.
+We tried the AgentOS check with four assistant libraries, on 32 false claims each. Without it they questioned none to three of them. With it they questioned 17 to 31, and an answer took one to five seconds longer. [The totals](https://github.com/framerslab/agentos-bench/blob/master/results/2026-12/cross-library-premise-guard.json) are public. The made-up people in the test are not, so you cannot repeat it exactly.
 
 ### Found a way past it?
 
@@ -515,7 +506,7 @@ It adds 40 to 150 milliseconds to a call on GitHub's Linux, macOS and Windows ma
 
 ### Does it send anything anywhere?
 
-No. The check is one JavaScript file in your repository, and it has no network code.
+No. The check is one JavaScript file in your repository. It works on your computer and sends nothing.
 
 ### Does it work on Windows?
 

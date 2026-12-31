@@ -10,12 +10,20 @@ import { fileURLToPath } from 'node:url';
 const site = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'site');
 const pages = ['', 'agents/', 'tests/', 'packages/', 'redaction/', 'faq/', 'self-host/', 'about/', 'contact/'];
 const decode = (s) => s.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&#x27;', "'").replaceAll('&#39;', "'").replaceAll('&nbsp;', ' ').replaceAll('&amp;', '&');
-const inline = (html) => decode(html
+// Tags go until none is left, also where taking one out would leave another.
+const withoutTags = (html) => {
+  let text = html;
+  for (let before = ''; before !== text;) {
+    before = text;
+    text = text.replace(/<[^>]*>/g, '');
+  }
+  return text.replaceAll('<', '');
+};
+const inline = (html) => decode(withoutTags(html
   .replace(/<a [^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (_, href, text) => (href.startsWith('#') ? text : `[${text}](${href.startsWith('/') ? `https://www.guards.md${href}` : href})`))
   .replace(/<code[^>]*>([\s\S]*?)<\/code>/g, '`$1`')
   .replace(/<(?:strong|b)(?: [^>]*)?>([\s\S]*?)<\/(?:strong|b)>/g, '**$1**')
-  .replace(/<[^>]+>/g, '')
-  .replace(/\s+/g, ' ')).trim();
+  ).replace(/\s+/g, ' ')).trim();
 
 const toText = (html) => {
   const main = html.slice(html.indexOf('<main'), html.indexOf('</main>'))
@@ -26,7 +34,7 @@ const toText = (html) => {
   const blocks = /<(h[1-4]|p|li|pre|tr|dt|dd|figcaption)(?: [^>]*)?>([\s\S]*?)<\/\1>/g;
   for (const [, tag, body] of main.matchAll(blocks)) {
     if (tag === 'pre') {
-      const text = decode(body.replace(/<[^>]+>/g, '')).trimEnd();
+      const text = decode(withoutTags(body)).trimEnd();
       if (text) out.push('```', text, '```', '');
     } else if (tag === 'tr') {
       const cells = [...body.matchAll(/<t[hd](?: [^>]*)?>([\s\S]*?)<\/t[hd]>/g)].map((m) => inline(m[1]));

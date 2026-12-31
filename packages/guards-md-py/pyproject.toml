@@ -37,4 +37,4 @@ Repository = "https://github.com/framerslab/guards.md"
 Issues = "https://github.com/framerslab/guards.md/issues"
 
 [tool.setuptools]
-py-modules = ["guards_md"]
+py-modules = ["guards_md", "guards_md_fixtures"]

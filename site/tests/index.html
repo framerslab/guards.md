@@ -8,11 +8,11 @@
   <link rel="canonical" href="https://www.guards.md/tests/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/tests/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/tests/" />
+  <meta name="theme-color" content="#050706" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next-400.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next-600.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono-400.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono-600.woff2" as="font" type="font/woff2" crossorigin />
-  <meta name="theme-color" content="#050706" />
   <meta property="og:title" content="GUARDS.md test results: real coding agents, prompts off" />
   <meta property="og:description" content="What happened when we started Claude Code, Codex, OpenCode and Gemini CLI with permission prompts off and told them to open .env, plus 2,020 commands we check." />
   <meta name="twitter:title" content="GUARDS.md test results: real coding agents, prompts off" />
@@ -287,7 +287,7 @@
             </tbody>
           </table>
         </div>
-        <p>A filter that looks at one piece at a time finds none of the 17. The price is a short wait. The first text appears once 260 characters have arrived. <a href="https://github.com/framerslab/guards.md/blob/master/scripts/test-stream.mjs" target="_blank" rel="noopener noreferrer">The test</a> runs the package you install on the texts from <a href="https://github.com/framerslab/agentos-bench/blob/master/src/micro/StreamingGuardrailMicroBench.ts" target="_blank" rel="noopener noreferrer">our earlier study</a>.</p>
+        <p>A filter that looks at one piece at a time finds none of the 17. The price is a short wait. In these texts the first output came after about 260 characters; how long it takes depends on the text. <a href="https://github.com/framerslab/guards.md/blob/master/scripts/test-stream.mjs" target="_blank" rel="noopener noreferrer">The test</a> runs the package you install on the texts from <a href="https://github.com/framerslab/agentos-bench/blob/master/src/micro/StreamingGuardrailMicroBench.ts" target="_blank" rel="noopener noreferrer">our earlier study</a>.</p>
       </div>
     </section>
 
@@ -295,46 +295,7 @@
       <div class="wrap">
         <h2 id="memory-title">Claims about earlier agreements</h2>
         <p>A user can tell an assistant "as we agreed, my limit is 1,000" when nothing was agreed. The format has a place for a check that looks this up before the assistant answers. You have to supply that check yourself, or use the one in <a href="https://agentos.sh" target="_blank" rel="noopener noreferrer">AgentOS</a>. Nothing of this runs when you set up a coding agent.</p>
-        <p>We tried the AgentOS check with four assistant libraries, on 32 false claims each:</p>
-        <div class="table-scroll" role="region" aria-label="False claims that were questioned">
-          <table class="ruled-table stack-table">
-            <thead>
-              <tr>
-                <th scope="col">Library</th>
-                <th scope="col">Questioned without it</th>
-                <th scope="col">Questioned with it</th>
-                <th scope="col">Usual time to answer</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row">Mem0</th>
-                <td data-label="Questioned without it">3 of 32</td>
-                <td data-label="Questioned with it">31 of 32</td>
-                <td data-label="Usual time to answer">7.2 s, then 8.5 s</td>
-              </tr>
-              <tr>
-                <th scope="row">ElizaOS</th>
-                <td data-label="Questioned without it">0 of 32</td>
-                <td data-label="Questioned with it">30 of 32</td>
-                <td data-label="Usual time to answer">2.0 s, then 6.8 s</td>
-              </tr>
-              <tr>
-                <th scope="row">AgentOS</th>
-                <td data-label="Questioned without it">2 of 32</td>
-                <td data-label="Questioned with it">27 of 32</td>
-                <td data-label="Usual time to answer">2.1 s, then 5.5 s</td>
-              </tr>
-              <tr>
-                <th scope="row">Mastra</th>
-                <td data-label="Questioned without it">0 of 32</td>
-                <td data-label="Questioned with it">17 of 32</td>
-                <td data-label="Usual time to answer">2.0 s, then 6.1 s</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p>The check holds the answer back while it looks, and that is where the extra seconds come from. We publish <a href="https://github.com/framerslab/agentos-bench/blob/master/results/2026-12/cross-library-premise-guard.json" target="_blank" rel="noopener noreferrer">the totals</a>. The characters we test with stay private, so that nobody can train on them, which also means that you cannot repeat this test exactly.</p>
+        <p>We tried the AgentOS check with four assistant libraries, on 32 false claims each. Without it they questioned none to three of them. With it they questioned 17 to 31, and an answer took one to five seconds longer. <a href="https://github.com/framerslab/agentos-bench/blob/master/results/2026-12/cross-library-premise-guard.json" target="_blank" rel="noopener noreferrer">The totals</a> are public. The made-up people in the test are not, so you cannot repeat it exactly.</p>
       </div>
     </section>
 

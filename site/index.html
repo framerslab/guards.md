@@ -212,7 +212,7 @@
             Writes the file and sets up Claude Code, Codex and OpenCode, also for work with permission prompts turned off. <code>npx guards-md uninstall</code> takes it out again.
           </p>
           <p class="hero-note" data-for="mcp" hidden>
-            Puts the rules in front of every MCP server that runs on your machine.
+            Puts the rules in front of every server in that file that is started by a command.
           </p>
           <p class="hero-note" data-for="app" hidden>
             Takes keys, passwords and personal data out of prompts and answers, also while an answer is being written.
@@ -405,7 +405,7 @@ Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></pre>
         <h3>Will it slow my agent down?</h3>
         <p>On GitHub's Linux, macOS and Windows machines it adds 40 to 150 milliseconds to a call. On a busy laptop we have seen about a second.</p>
         <h3>Does it send anything anywhere?</h3>
-        <p>The check is one JavaScript file in your repository, and it has no network code.</p>
+        <p>The check is one JavaScript file in your repository. It works on your computer and sends nothing.</p>
         <h3>What stops the agent from editing GUARDS.md?</h3>
         <p>The check itself. You can change the list, the check and the settings that start it. An agent that tries is refused.</p>
         <h3>I found a way past it. Where do I report it?</h3>

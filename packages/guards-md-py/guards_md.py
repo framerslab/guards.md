@@ -1609,7 +1609,29 @@ def _scan_deterministic(
     return kept, immune
 
 
-def _placeholder(cat: str, is_secret: bool) -> str:
+def _fnv1a_hex(value: str) -> str:
+    h = 0x811C9DC5
+    data = value.encode("utf-16-le", "surrogatepass")
+    for i in range(0, len(data), 2):
+        h = ((h ^ (data[i] | data[i + 1] << 8)) * 0x01000193) & 0xFFFFFFFF
+    return f"{h:08x}"
+
+
+def _replacement(
+    cat: str, is_secret: bool, value: str, style: str, counts: Optional[Dict[str, int]] = None
+) -> str:
+    """What stands in the text instead of a match, in the style that `pii_redaction.style` asks for."""
+    if style == "category-tag":
+        return f"[{cat}]"
+    if style == "indexed-placeholder":
+        index = (counts or {}).get(cat, 0) + 1
+        if counts is not None:
+            counts[cat] = index
+        return f"[{cat}_{index}]"
+    if style == "mask" and not is_secret:
+        return f"{value[:3]}***"
+    if style == "hash":
+        return f"[{cat}_{_fnv1a_hex(value)}]"
     return f"[{cat}_REDACTED]" if is_secret else f"[{cat}]"
 
 
@@ -1625,11 +1647,13 @@ def redact_one_pass(
     matches, _ = _scan_deterministic(text, active_categories=active_cats)
     if not matches:
         return text
+    style = (policy or {}).get("piiRedaction", {}).get("style", "placeholder")
+    counts: Dict[str, int] = {}
     out: List[str] = []
     cur = 0
     for cat, is_secret, start, end in matches:
         out.append(text[cur:start])
-        out.append(_placeholder(cat, is_secret))
+        out.append(_replacement(cat, is_secret, text[start:end], style, counts))
         cur = end
     out.append(text[cur:])
     return "".join(out)
@@ -1655,6 +1679,8 @@ class StreamRedactor:
     ) -> None:
         pii_cfg = policy.get("piiRedaction", {}) if policy is not None else {}
         self._enabled = bool(pii_cfg.get("enabled", True)) if policy is not None else True
+        self._style = str(pii_cfg.get("style", "placeholder"))
+        self._style_counts: Dict[str, int] = {}
         resolved_holdback = (
             int(holdback_chars)
             if holdback_chars is not None
@@ -1693,6 +1719,10 @@ class StreamRedactor:
         """Construct a StreamRedactor configured from a parsed GUARDS.md policy dict."""
         return cls(policy=policy)
 
+    def _drained(self, cat: str, value: str) -> str:
+        """What stands for a secret that is longer than the window and is dropped as it comes."""
+        return _replacement(cat, True, value, self._style, self._style_counts)
+
     def _render_buf_prefix(
         self,
         cut_len: int,
@@ -1712,7 +1742,9 @@ class StreamRedactor:
             if rs_p < cur_p or re_p > len(raw_p):
                 continue
             out_p.append(raw_p[cur_p:rs_p])
-            out_p.append(_placeholder(cat_p, sec_p))
+            out_p.append(
+                _replacement(cat_p, sec_p, raw_p[rs_p:re_p], self._style, self._style_counts)
+            )
             cur_p = re_p
         out_p.append(raw_p[cur_p:])
         return "".join(out_p)
@@ -1800,7 +1832,7 @@ class StreamRedactor:
                 piece = self._render_buf_prefix(prefix_len, buf_matches, base)
                 if piece:
                     emitted.append(piece)
-            emitted.append("[PEM_PRIVATE_KEY_REDACTED]")
+            emitted.append(self._drained("PEM_PRIVATE_KEY", "PEM_PRIVATE_KEY"))
             self._drain_mode = "pem"
             self._drain_tail = win[-64:]
             self._left_context = (self._left_context + self._buf[:prefix_len])[-self._eff_left:]
@@ -1823,7 +1855,9 @@ class StreamRedactor:
                 piece = self._render_buf_prefix(prefix_len, buf_matches, base)
                 if piece:
                     emitted.append(piece)
-            emitted.append(_placeholder(o_cat, o_secret))
+            emitted.append(
+                _replacement(o_cat, o_secret, win[o_start:_o_end], self._style, self._style_counts)
+            )
             if o_cat == "DATABASE_URI":
                 self._drain_mode = "uri"
             elif o_cat in ("ENV_SECRET_ASSIGNMENT", "PASSWORD"):
@@ -1858,7 +1892,7 @@ class StreamRedactor:
                                 piece = self._render_buf_prefix(prefix_len, buf_matches, base)
                                 if piece:
                                     emitted.append(piece)
-                            emitted.append(_placeholder("PASSWORD", True))
+                            emitted.append(self._drained("PASSWORD", win[pq_val_start:]))
                             self._drain_mode = (
                                 "env_val_double" if pq_quote == '"' else "env_val_single"
                             )
@@ -1882,7 +1916,7 @@ class StreamRedactor:
                             piece = self._render_buf_prefix(prefix_len, buf_matches, base)
                             if piece:
                                 emitted.append(piece)
-                        emitted.append("[JWT_BEARER_REDACTED]")
+                        emitted.append(self._drained("JWT_BEARER", win[start:]))
                         self._drain_mode = "token"
                         self._left_context = (self._left_context + self._buf[:prefix_len])[
                             -self._eff_left:
@@ -1903,7 +1937,7 @@ class StreamRedactor:
                             piece = self._render_buf_prefix(prefix_len, buf_matches, base)
                             if piece:
                                 emitted.append(piece)
-                        emitted.append("[DATABASE_URI_REDACTED]")
+                        emitted.append(self._drained("DATABASE_URI", win[start:]))
                         self._drain_mode = "uri"
                         self._left_context = (self._left_context + self._buf[:prefix_len])[
                             -self._eff_left:
@@ -1952,7 +1986,9 @@ class StreamRedactor:
                 if rs < cur or re_ > len(self._buf):
                     continue
                 out.append(self._buf[cur:rs])
-                out.append(_placeholder(cat, is_secret))
+                out.append(
+                    _replacement(cat, is_secret, self._buf[rs:re_], self._style, self._style_counts)
+                )
                 cur = re_
             out.append(self._buf[cur:])
             self._left_context = (self._left_context + self._buf)[-self._eff_left:]
@@ -3086,10 +3122,19 @@ def _cmd_py_verify_conformance(args: Sequence[str]) -> int:
         else:
             sys.stderr.write(f'Unknown option "{a}" for verify-conformance\n')
             return 1
-    if not fixtures_path.exists():
+    text = ""
+    if fixtures_path.exists():
+        text = fixtures_path.read_text(encoding="utf-8")
+    elif fixtures_path == default_fixtures:
+        # An installed package carries the shared cases as a module of their own.
+        try:
+            from guards_md_fixtures import TEXT as text
+        except ImportError:
+            pass
+    if not text:
         sys.stderr.write(f"Fixtures file not found: {fixtures_path}\n")
         return 1
-    fixtures = json.loads(fixtures_path.read_text(encoding="utf-8"))
+    fixtures = json.loads(text)
     passed = 0
     for c in fixtures["parseValid"]:
         _assert_subset(parse_guards_policy(c["markdown"]), c["expected"], c["id"])

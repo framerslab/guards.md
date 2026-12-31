@@ -926,5 +926,40 @@ class GuardsMdConformanceTest(unittest.TestCase):
                 self.assertEqual(sub_res[13]["reason"], "GUARDS_DENY_PATH")
 
 
+
+class PlaceholderStyles(unittest.TestCase):
+    """`pii_redaction.style` gives the same text as the Node version, in one go and one character at a time."""
+
+    TEXT = "Card 4111 1111 1111 1111, key " + "sk-" + "proj-" + "abcdefghijklmnopqrstuvwxyz0123456789ABCD."
+    WANTED = {
+        "placeholder": "Card [CREDIT_CARD], key [OPENAI_KEY_REDACTED].",
+        "indexed-placeholder": "Card [CREDIT_CARD_1], key [OPENAI_KEY_1].",
+        "mask": "Card 411***, key [OPENAI_KEY_REDACTED].",
+        "hash": "Card [CREDIT_CARD_f1232a00], key [OPENAI_KEY_8f308970].",
+        "category-tag": "Card [CREDIT_CARD], key [OPENAI_KEY].",
+    }
+
+    def test_every_style(self) -> None:
+        for style, wanted in self.WANTED.items():
+            policy = guards_md.parse_guards_policy(
+                '---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n'
+                f"  presets: [secrets, financial]\n  style: {style}\n---\n"
+            )
+            self.assertEqual(guards_md.redact_one_pass(self.TEXT, policy), wanted)
+            stream = guards_md.StreamRedactor.from_policy(policy)
+            self.assertEqual("".join(stream.push(c) for c in self.TEXT) + stream.flush(), wanted)
+
+
+
+class BundledCases(unittest.TestCase):
+    """The shared cases that travel with the package are the ones in conformance/."""
+
+    def test_same_as_the_file(self) -> None:
+        import guards_md_fixtures
+
+        source = Path(__file__).resolve().parents[2] / "conformance" / "guards-md-v1" / "fixtures.json"
+        self.assertEqual(guards_md_fixtures.TEXT, source.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

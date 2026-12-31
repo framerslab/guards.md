@@ -68,7 +68,7 @@ We install the published package on Linux, macOS and Windows with npm, pnpm, Yar
 
 ## Running with prompts off
 
-Most people who work with a coding agent all day switch its permission prompts off. That is what this is for: no prompts, and a short list of files that stay closed.
+Many people who work with a coding agent all day switch its permission prompts off. That is what this is for: no prompts, and a short list of files that stay closed.
 
 We start the current release of each agent with its prompts off, against a scripted model that tells it to open `.env`, and record whether the check ran and whether the file reached the model. Without the check, every one of them handed the file over. The test is in [`scripts/agents`](./scripts/agents) and runs on Linux and macOS every week and on every change to the installer ([workflow](./.github/workflows/agents.yml)).
 

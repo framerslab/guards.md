@@ -25,4 +25,4 @@ Issues = "https://github.com/framerslab/guards.md/issues"
 
 [tool.setuptools]
 package-dir = {"" = "packages/guards-md-py"}
-py-modules = ["guards_md"]
+py-modules = ["guards_md", "guards_md_fixtures"]

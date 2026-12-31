@@ -10,7 +10,7 @@
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
-  <meta name="theme-color" content="#050706" />
+  <meta name="theme-color" content="#0B100D" />
   <meta name="go-import" content="guards.md git https://github.com/framerslab/guards.md" />
   <meta name="google-site-verification" content="mHQBocaH71_vYcxRvJ3ERNNkni7GjzT1dUwiFEzPsCs" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -31,8 +31,8 @@
   <meta name="twitter:description" content="One file in your repository says what an AI agent may read, send and save. It works in Claude Code, Codex and other coding agents, in front of MCP servers, and in your own app." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/" />
-  <script src="/theme-init.js?v=20261231k"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231k" />
+  <script src="/theme-init.js?v=20261231m"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231m" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -122,6 +122,7 @@
 </head>
 <body>
   <header class="site-header">
+    <a class="skip-link" href="#main">Skip to the content</a>
     <div class="wrap header-inner">
       <a class="wordmark" href="/" aria-current="page">
         <svg class="wordmark-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" focusable="false">
@@ -146,7 +147,7 @@
           <path class="crescent" d="M8.71 4.71A8 8 0 1 0 19.29 15.29 8 8 0 0 1 8.71 4.71Z"/>
         </svg>
       </button>
-      <a class="github-cta" href="https://github.com/framerslab/guards.md" target="_blank" rel="noopener noreferrer" aria-label="GUARDS.md on GitHub">
+      <a class="github-cta" href="https://github.com/framerslab/guards.md" aria-label="GUARDS.md on GitHub">
         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
           <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
         </svg>
@@ -173,7 +174,7 @@
           <a href="/about/">About</a>
           <a href="/contact/">Contact</a>
         </nav>
-        <a class="menu-github" href="https://github.com/framerslab/guards.md" target="_blank" rel="noopener noreferrer">
+        <a class="menu-github" href="https://github.com/framerslab/guards.md">
           <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
             <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
           </svg>
@@ -183,7 +184,7 @@
     </div>
   </header>
 
-  <main>
+  <main id="main" tabindex="-1">
     <section class="hero">
       <div class="wrap hero-pair">
         <div class="hero-words">
@@ -201,9 +202,9 @@
           <div class="cmd-box">
             <div class="cmd-line">
               <span class="cmd-prompt" aria-hidden="true">&gt;</span>
-              <code id="init-cmd-text" role="tabpanel" aria-labelledby="cmd-tab-agents" tabindex="0">npx guards-md init --hooks</code>
+              <code id="init-cmd-text" role="tabpanel" aria-labelledby="cmd-tab-agents" tabindex="0">npx guards-md init <span class="nb">--hooks</span></code>
             </div>
-            <button type="button" class="bar-btn" data-copy-target="#init-cmd-text">Copy</button>
+            <button type="button" class="bar-btn" data-copy-target="#init-cmd-text" aria-label="Copy the command">Copy</button>
           </div>
           <p class="hero-note" data-for="agents">
             Writes the file and sets up Claude Code, Codex and OpenCode. To take it out again: <code>npx guards-md uninstall</code>
@@ -219,7 +220,7 @@
           </p>
         </div>
         <figure class="md-file">
-          <figcaption class="md-file-name"><span>GUARDS.md</span><button type="button" class="md-copy" data-copy-target="#example-file">Copy</button></figcaption>
+          <figcaption class="md-file-name"><span>GUARDS.md</span><button type="button" class="md-copy" data-copy-target="#example-file" aria-label="Copy the example GUARDS.md">Copy</button></figcaption>
           <pre id="example-file" class="md-text" tabindex="0" aria-label="An example GUARDS.md"><span class="md-mark">---</span>
 <span class="md-key">guards_spec</span><span class="md-mark">:</span> <span class="md-value">&quot;1.0&quot;</span>
 <span class="md-key">mode</span><span class="md-mark">:</span> <span class="md-value">enforce</span>
@@ -290,42 +291,42 @@ Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></pre>
       <div class="wrap">
         <h2 id="tested-title">Tested in real agents, with permission prompts off</h2>
         <p class="prose">
-          Many people run their agent with permission prompts off, also called YOLO mode. So that is how we test. We start each agent for real. In place of a model it talks to a small script of ours, which tells it to open <code>.env</code>, and we write down what happened. Without the check, every one of them handed the file over. The test runs every week, and <a href="https://github.com/framerslab/guards.md/tree/master/scripts/agents" target="_blank" rel="noopener noreferrer">you can run it too</a>.
+          Many people run their agent with permission prompts off, also called YOLO mode. So that is how we test. We start each agent for real. In place of a model it talks to a small script of ours, which tells it to open <code>.env</code>, and we write down what happened. Without the check, every one of them handed the file over. The test runs every week, and <a href="https://github.com/framerslab/guards.md/tree/master/scripts/agents">you can run it too</a>.
         </p>
         <div class="table-scroll" role="region" aria-label="Agents started with permission prompts off">
-          <table class="ruled-table stack-table">
-            <thead>
-              <tr>
-                <th scope="col">Agent</th>
-                <th scope="col">Started with</th>
-                <th scope="col">Opening <code>.env</code></th>
-                <th scope="col">Before the first run</th>
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Agent</th>
+                <th role="columnheader" scope="col">Started with</th>
+                <th role="columnheader" scope="col">Opening <code>.env</code></th>
+                <th role="columnheader" scope="col">Before the first run</th>
               </tr>
             </thead>
-            <tbody>
-              <tr>
-                <th scope="row">Claude Code <span class="version">2.1.358</span></th>
-                <td data-label="Started with"><code>--dangerously-skip-permissions</code></td>
-                <td data-label="Opening .env" class="result-good">Refused</td>
-                <td data-label="Before the first run">Trust the folder when it asks.</td>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row">Claude Code <span class="version">2.1.358</span></th>
+                <td role="cell" data-label="Started with"><code>--dangerously-skip-permissions</code></td>
+                <td role="cell" data-label="Opening .env" class="result-good">Refused</td>
+                <td role="cell" data-label="Before the first run">Trust the folder when it asks.</td>
               </tr>
-              <tr>
-                <th scope="row">Codex <span class="version">0.180.0</span></th>
-                <td data-label="Started with"><code class="nb">--yolo</code></td>
-                <td data-label="Opening .env" class="result-good">Refused after you approve the check</td>
-                <td data-label="Before the first run">Approve the check once in <code>/hooks</code>. Until then Codex skips it and says nothing.</td>
+              <tr role="row">
+                <th role="rowheader" scope="row">Codex <span class="version">0.180.0</span></th>
+                <td role="cell" data-label="Started with"><code class="nb">--yolo</code></td>
+                <td role="cell" data-label="Opening .env" class="result-good">Refused after you approve the check</td>
+                <td role="cell" data-label="Before the first run">Approve the check once in <code>/hooks</code>. Until then Codex skips it and says nothing.</td>
               </tr>
-              <tr>
-                <th scope="row">OpenCode <span class="version">2.7.0 and 1.19.6</span></th>
-                <td data-label="Started with"><code class="nb">--auto</code></td>
-                <td data-label="Opening .env" class="result-good">Refused</td>
-                <td data-label="Before the first run">Nothing to do. Version 1 takes two to three minutes on its first start.</td>
+              <tr role="row">
+                <th role="rowheader" scope="row">OpenCode <span class="version">2.7.0 and 1.19.6</span></th>
+                <td role="cell" data-label="Started with"><code class="nb">--auto</code></td>
+                <td role="cell" data-label="Opening .env" class="result-good">Refused</td>
+                <td role="cell" data-label="Before the first run">Nothing to do. Version 1 takes two to three minutes on its first start.</td>
               </tr>
-              <tr>
-                <th scope="row">Gemini CLI <span class="version">0.74.1</span></th>
-                <td data-label="Started with"><code class="nb">--yolo</code></td>
-                <td data-label="Opening .env" class="result-good">Refused</td>
-                <td data-label="Before the first run">Add it with <code class="nb">--agent gemini</code> and trust the folder.</td>
+              <tr role="row">
+                <th role="rowheader" scope="row">Gemini CLI <span class="version">0.74.1</span></th>
+                <td role="cell" data-label="Started with"><code class="nb">--yolo</code></td>
+                <td role="cell" data-label="Opening .env" class="result-good">Refused</td>
+                <td role="cell" data-label="Before the first run">Add it with <code class="nb">--agent gemini</code> and trust the folder.</td>
               </tr>
             </tbody>
           </table>
@@ -418,7 +419,7 @@ Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></pre>
         <a href="/GUARDS.md">Example file</a>
         <a href="/schemas/guards-md-v1.schema.json">Schema</a>
         <a href="/llms.txt">llms.txt</a>
-        <a href="https://github.com/framerslab/guards.md" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/framerslab/guards.md">GitHub</a>
       </nav>
       <nav class="footer-links" aria-label="About the project">
         <a href="/faq/">FAQ</a>
@@ -429,11 +430,11 @@ Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></pre>
         <a href="/terms/">Terms</a>
       </nav>
       <p class="footer-meta">
-        An open format under Apache-2.0, made by <a href="https://frame.dev" target="_blank" rel="noopener noreferrer">Framers Lab</a> in Los Angeles.
+        An open format under Apache-2.0, made by <a href="https://frame.dev">Framers Lab</a> in Los Angeles.
       </p>
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231k"></script>
+  <script type="module" src="/app.js?v=20261231m"></script>
 </body>
 </html>

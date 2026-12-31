@@ -4321,7 +4321,8 @@ function applyHooksInstallation(args, opts = {}) {
       const prevSet = new Set(prevManaged.claudePermissionsDeny);
       const userOnlyDeny = existingDeny.filter((r) => !prevSet.has(r));
       const preExistingUserSet = new Set(userOnlyDeny);
-      const desiredClaudeDeny = buildClaudePermissionDenyRules(denyPaths);
+      // mode: dry-run refuses nothing, so Claude Code gets no rule of its own for the listed files then.
+      const desiredClaudeDeny = buildClaudePermissionDenyRules(readEffectiveRootPolicyOrExit(dir).mode === 'dry-run' ? [] : denyPaths);
       settings.permissions.deny = unionStrings(userOnlyDeny, desiredClaudeDeny);
       nextManaged.claudePermissionsDeny = desiredClaudeDeny.filter(
         (r) => prevSet.has(r) || !preExistingUserSet.has(r),

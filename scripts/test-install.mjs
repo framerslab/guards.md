@@ -58,6 +58,19 @@ const place = (name) => {
   is('OpenCode: no settings file, which OpenCode 1 and 2 read differently', !p.has('.opencode/opencode.json'));
   const deny = p.json('.claude/settings.json').permissions.deny;
   is('Claude Code: .env itself has a native rule', deny.includes('Read(**/.env)') && deny.includes('Edit(**/.env)'));
+  {
+    const dry = place('dry-run');
+    dry.cli(dry.dir, 'init', '--hooks');
+    const file = path.join(dry.dir, 'GUARDS.md');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('mode: enforce', 'mode: dry-run'));
+    dry.cli(dry.dir, 'sync');
+    const rules = dry.json('.claude/settings.json').permissions.deny;
+    is('mode: dry-run leaves Claude Code no rule that refuses a listed file', !rules.some((x) => /\.env|\.pem|id_/.test(x)), rules.filter((x) => /\.env|\.pem|id_/.test(x)).join(' '));
+    is('and keeps the rules that stop the agent editing the policy', rules.includes('Edit(./GUARDS.md)'));
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('mode: dry-run', 'mode: enforce'));
+    dry.cli(dry.dir, 'sync');
+    is('back in enforce mode the rules return', dry.json('.claude/settings.json').permissions.deny.includes('Read(**/.env)'));
+  }
   is('Claude Code: no native rule that would also refuse cat .env.example', !deny.some((x) => /\.env\.\*/.test(x)) && deny.includes('Read(**/*id_ed25519*)'), deny.filter((x) => /\.env\.\*/.test(x)).join(' '));
   const both = place('git-beside');
   both.cli(both.dir, 'init', '--hooks', '--git');

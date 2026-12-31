@@ -5058,16 +5058,17 @@ const AGENT_FILES = {
   continue: ['.continue/rules/guards-md.md', '.continueignore'],
 };
 
-// Claude Code prints this line in front of every refusal, so it is short. It has to work in PowerShell too, which Claude Code
-// uses on Windows without Git Bash, and with the variable unset, as GitHub Copilot leaves it when it reads this file.
-const CLAUDE_COMMAND = `cd "\${CLAUDE_PROJECT_DIR}"; node ${HOOK_FILE} --agent claude --event pre`;
+// The line Claude Code starts the hook with, and prints in front of every refusal. The folder comes from Node and not from the
+// shell: on Windows, Claude Code without Git Bash uses PowerShell, and so does GitHub Copilot, which reads this settings file as well and
+// refuses every call when the line fails. Tried in both agents on Linux, macOS and Windows. The hook's defaults are Claude Code's.
+const CLAUDE_COMMAND = `node -e "import(url.pathToFileURL((process.env.CLAUDE_PROJECT_DIR||'.')+'/${HOOK_FILE}'))"`;
 // Codex starts hooks from where it was started itself, so the file is found from the top of the repository.
 const codexCommand = (below) => `node "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/${below ? `${below.replace(/[\\"$`]/g, '\\$&')}/` : ''}${HOOK_FILE}" --agent codex --event pre`;
 // The same for PowerShell, where a backtick keeps a character from its special meaning.
 const codexWindowsCommand = (below, inGit) => (inGit ? `node "$(git rev-parse --show-toplevel)/${below ? `${below.replace(/[`"$]/g, '`$&')}/` : ''}${HOOK_FILE}" --agent codex --event pre` : `node ${HOOK_FILE} --agent codex --event pre`);
 const plainCommand = (agent, event = 'pre') => `node ${HOOK_FILE} --agent ${agent} --event ${event}`;
-// Antigravity starts hooks in the folder of its hooks.json.
-const ANTIGRAVITY_COMMAND = `node ../${HOOK_FILE} --agent antigravity --event pre`;
+// Antigravity starts hooks in the folder of its hooks.json. A hook that fails lets the call through there, so the line itself refuses then.
+const ANTIGRAVITY_COMMAND = `node ../${HOOK_FILE} --agent antigravity --event pre || printf '{"decision":"deny","reason":"GUARDS.md: the check could not run. It needs Node 18 or newer."}'`;
 
 // Every line a version of this tool has written for an agent. Only an entry that is one of these, whole, is ours.
 const OLD_CLAUDE_COMMAND = `node "\${CLAUDE_PROJECT_DIR:-.}/${HOOK_FILE}" --agent claude --event pre`;
@@ -5090,6 +5091,7 @@ function whoseHook(hook, agent, dir, below) {
   if (typeof command !== 'string') return '';
   if (hook.args === undefined && ownCommands(agent, below).includes(command)) return 'ours';
   const line = [command, ...(Array.isArray(hook.args) ? hook.args : [])].join(' ').replace(/\$\([^()]*\)/g, '$TOP').replace(/["'`]/g, '');
+  if (/\bimport\(.*\bCLAUDE_PROJECT_DIR\b[^\w\\/;]*[\\/]\.guards[\\/]deny-paths-hook\.mjs/.test(line)) return 'theirs'; // our line with another Node, or with something in front
   const started = /(?:^|[\s;&|(\\/])(?:node|nodejs|bun)(?:\.exe)?(?:\s+--?[\w-]+(?:=\S+)?)*\s+([^;|&]*?)[\\/]?\.guards[\\/]deny-paths-hook\.mjs/.exec(line)
     || /(?:^|[;&|(]\s*)([^\s;|&]*?)[\\/]?\.guards[\\/]deny-paths-hook\.mjs/.exec(line);
   if (!started) return '';

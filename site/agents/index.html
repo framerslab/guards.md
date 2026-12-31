@@ -10,7 +10,7 @@
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/agents/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
-  <meta name="theme-color" content="#0B100D" />
+  <meta name="theme-color" content="#090E0B" />
   <meta property="og:title" content="Stop Claude Code, Codex and other agents from reading .env" />
   <meta property="og:description" content="How to keep .env and key files closed to Claude Code, Codex, the ChatGPT app, GitHub Copilot, OpenCode, Gemini CLI, Antigravity, Cursor and Cline, and what each one needs from you once." />
   <meta name="twitter:title" content="Stop Claude Code, Codex and other agents from reading .env" />
@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231c" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231o" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231c" />
-  <script src="/theme-init.js?v=20261231n"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231n" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
+  <script src="/theme-init.js?v=20261231o"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231o" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -79,7 +79,7 @@
       </a>
       <nav class="nav-links" aria-label="Main">
         <a href="/agents/" aria-current="page">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -108,7 +108,7 @@
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
           <a href="/agents/" aria-current="page"><span class="menu-name">Agents</span> <span class="menu-line">Which ones it works in, and what each one needs</span></a>
-          <a href="/tests/"><span class="menu-name">Tests</span> <span class="menu-line">What we run, and what came out</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">What we run, and what came out</span></a>
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
@@ -152,43 +152,43 @@
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#claude-code">Claude Code</a></th>
                 <td role="cell" data-label="Started by us">Yes, 2.1.358</td>
-                <td role="cell" data-label="Opening .env" class="result-good">Refused</td>
+                <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
                 <td role="cell" data-label="What you do once">Trust the folder when it asks</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#codex">Codex</a></th>
                 <td role="cell" data-label="Started by us">Yes, 0.180.0</td>
-                <td role="cell" data-label="Opening .env" class="result-good">Refused after you approve the check</td>
+                <td role="cell" data-label="Opening .env" class="result-refused">Refused after you approve the check</td>
                 <td role="cell" data-label="What you do once">Trust the project and approve the check</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#opencode">OpenCode</a></th>
                 <td role="cell" data-label="Started by us">Yes, 2.7.0 and 1.19.6</td>
-                <td role="cell" data-label="Opening .env" class="result-good">Refused</td>
+                <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
                 <td role="cell" data-label="What you do once">Nothing</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#gemini-cli">Gemini CLI</a></th>
                 <td role="cell" data-label="Started by us">Yes, 0.74.1</td>
-                <td role="cell" data-label="Opening .env" class="result-good">Refused</td>
+                <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
                 <td role="cell" data-label="What you do once">Add it, and trust the folder</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#chatgpt-app">Codex in the ChatGPT app</a></th>
                 <td role="cell" data-label="Started by us">Yes, 26.1218</td>
-                <td role="cell" data-label="Opening .env" class="result-good">Refused after you approve the check</td>
+                <td role="cell" data-label="Opening .env" class="result-refused">Refused after you approve the check</td>
                 <td role="cell" data-label="What you do once">Trust the folder and approve the check</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#copilot">GitHub Copilot CLI</a></th>
                 <td role="cell" data-label="Started by us">Yes, 1.0.129</td>
-                <td role="cell" data-label="Opening .env" class="result-good">Refused</td>
+                <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
                 <td role="cell" data-label="What you do once">Trust the folder</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#antigravity">Antigravity CLI</a></th>
                 <td role="cell" data-label="Started by us">Yes, 1.6.6</td>
-                <td role="cell" data-label="Opening .env" class="result-good">Refused</td>
+                <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
                 <td role="cell" data-label="What you do once">Add it</td>
               </tr>
               <tr role="row">
@@ -244,7 +244,7 @@
           </div>
           <pre role="group" id="lock-cmd" class="code-body" tabindex="0" aria-label="Claude Code and Codex">npx guards-md lock</pre>
         </div>
-        <p>The operating system then refuses those files to every command the agent runs, and to everything such a command starts. We had both agents run <a href="/tests/#ways">85 commands that print a closed file</a>, and with the lock on none of them did. The command prints what in your project will stop working, such as <code class="nb">npm run dev</code> in a Next.js project, and the line that lets it through in Claude Code.</p>
+        <p>The operating system then refuses those files to every command the agent runs, and to everything such a command starts. We had both agents run <a href="/evals/#ways">85 commands that print a closed file</a>, and with the lock on none of them did. The command prints what in your project will stop working, such as <code class="nb">npm run dev</code> in a Next.js project, and the line that lets it through in Claude Code.</p>
         <ul class="plain-list">
           <li>In Codex, start with <code class="nb">codex -a never</code> in place of <code class="nb">--yolo</code>. It asks nothing either, and <code class="nb">--yolo</code> would switch the sandbox off.</li>
           <li>It names what it can't close: a file on your list that is committed, since <code class="nb">git show</code> prints git's own copy, and, on a Mac, a file listed by its path, which opens in a copy of its folder.</li>
@@ -366,7 +366,7 @@
       <nav class="footer-links" aria-label="The format and the tools">
         <a href="/">Overview</a>
         <a href="/agents/" aria-current="page">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -391,6 +391,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231n"></script>
+  <script type="module" src="/app.js?v=20261231o"></script>
 </body>
 </html>

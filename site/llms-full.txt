@@ -64,7 +64,7 @@ An MCP server opens files on its own. A small program in front of each server ho
 
 - `files.read("README.md")` runs
 - `files.read(".env")` **refused** deny_paths blocked MCP tool "read" on ".env"
-- `chat.send("password: …")` **refused** (block_secrets) blocked MCP tool "send" (PASSWORD)
+- `chat.send("password: …")` **refused** tool_call (block_secrets) blocked MCP tool "send"
 - `logs.tail(20)` **runs** retry with key [STRIPE_KEY_REDACTED]
 - `tickets.search("login")` runs
 

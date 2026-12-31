@@ -278,7 +278,7 @@ boundaries:
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>files.read("README.md")</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="env"><code class="ask"><span>files.read(".env")</span></code> <span class="answer"><strong>refused</strong> <span class="why">deny_paths blocked MCP tool "read" on ".env"</span></span></li>
-              <li class="call is-refused" data-by="send"><code class="ask"><span>chat.send("password: …")</span></code> <span class="answer"><strong>refused</strong> <span class="why">(block_secrets) blocked MCP tool "send" (PASSWORD)</span></span></li>
+              <li class="call is-refused" data-by="send"><code class="ask"><span>chat.send("password: …")</span></code> <span class="answer"><strong>refused</strong> <span class="why">tool_call (block_secrets) blocked MCP tool "send"</span></span></li>
               <li class="call is-clean" data-by="output"><code class="ask"><span>logs.tail(20)</span></code> <span class="answer"><strong>runs</strong> <span class="why">retry with key [STRIPE_KEY_REDACTED]</span></span></li>
               <li class="call is-run"><code class="ask"><span>tickets.search("login")</span></code> <span class="answer">runs</span></li>
             </ol>

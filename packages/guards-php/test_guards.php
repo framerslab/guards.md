@@ -117,6 +117,17 @@ assertTrue(
 );
 assertSameValue(['shared-allow'], $merged['piiRedaction']['allowlist'], 'merged allowlist intersection');
 
+$folderPolicy = Guards::parsePolicy("---\nguards_spec: 1.0\npii_redaction:\n  deny_paths: [secrets/, config/private/, /keys/, ./local/, /.env, \"123\"]\n---\n");
+$folders = $folderPolicy['piiRedaction']['denyPaths'];
+assertSameValue(['**/secrets/**', 'config/private/**', 'keys/**', 'local/**', '/.env', '**/123'], $folders, 'folder patterns');
+assertTrue(Guards::matchDenyPath('app/secrets/a.txt', $folders), 'nested folder');
+assertTrue(Guards::matchDenyPath('.env', $folders), 'top-level file');
+assertTrue(!Guards::matchDenyPath('app/.env', $folders), 'nested file');
+assertTrue(!Guards::matchDenyPath('app/keys/a.txt', $folders), 'nested namesake');
+foreach (["\t\tdeny_paths: [a]", "  deny_paths:\n    - 123", "  deny_paths: [false]", "  deny_paths: [null]"] as $invalid) {
+    assertThrowsParse("---\nguards_spec: \"1.0\"\npii_redaction:\n{$invalid}\n---\n", $invalid);
+}
+
 // matchDenyPath
 $patterns = $parsed['piiRedaction']['denyPaths'];
 assertTrue(Guards::matchDenyPath('.env', $patterns), '.env denied');

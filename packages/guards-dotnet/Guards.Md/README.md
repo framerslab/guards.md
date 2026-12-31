@@ -12,16 +12,32 @@ dotnet add package Guards.Md --version 1.3.2
 
 ## Usage
 
+In a .NET 8 console project, put this in `Program.cs` and run `dotnet run`.
+
 ```csharp
+using System;
 using Guards.Md;
 
-var policy = GuardsEngine.ParsePolicy(File.ReadAllText("GUARDS.md"));
+var policy = GuardsEngine.ParsePolicy("""
+    ---
+    guards_spec: "1.0"
+    pii_redaction:
+      deny_paths:
+        - "**/.env"
+    ---
+    """);
+var chunks = new[] { "sk-" + "proj-" + "9K8mN7pQ6rS5tU4v", "W3xY2zA1bC0dE9fG8hJ7kL6m" };
+Console.WriteLine(string.Concat(GuardsEngine.GuardStream(chunks, policy)));
 
-if (GuardsEngine.MatchDenyPath("apps/api/.env.production", policy.PiiRedaction.DenyPaths))
+foreach (var path in new[] { ".env", "src/index.ts" })
 {
-    throw new UnauthorizedAccessException("Blocked by GUARDS.md deny_paths");
+    bool blocked = GuardsEngine.MatchDenyPath(path, policy.PiiRedaction.DenyPaths);
+    Console.WriteLine(path + ": " + (blocked ? "blocked" : "allowed"));
 }
+```
 
-var clean = GuardsEngine.RedactOnePass("token=sk-proj-abcdefghijklmnopqrstuvwxyz0123456789", policy);
-var streamed = string.Concat(GuardsEngine.GuardStream(tokenChunks, policy));
+```text
+[OPENAI_KEY_REDACTED]
+.env: blocked
+src/index.ts: allowed
 ```

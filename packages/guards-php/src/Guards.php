@@ -223,7 +223,7 @@ final class Guards
                     continue;
                 }
                 if ($indent >= 4 && $activeListOwner !== null && $activeListField !== null) {
-                    $val = self::parseYamlString($itemRaw, $lineNo);
+                    $val = self::parseListString($itemRaw, $lineNo, $activeListOwner);
                     self::validateListElement($activeListOwner, $val, $lineNo);
                     $policy['piiRedaction'][$activeListField][] = $val;
                     continue;
@@ -404,7 +404,7 @@ final class Guards
                             $activeListOwner = $key;
                             $activeListField = $field;
                         } else {
-                            $parsedList = self::parseInlineList($rawVal, $lineNo);
+                            $parsedList = self::parseInlineList($rawVal, $lineNo, $key);
                             foreach ($parsedList as $item) {
                                 self::validateListElement($key, $item, $lineNo);
                             }
@@ -1747,14 +1747,32 @@ final class Guards
         return implode('/', $stack);
     }
 
-    private static function globToRegex(string $pattern): string
+    // A pattern reads as in .gitignore: a name alone counts in every folder, a slash in front or inside ties it to the top, and one at
+    // the end means the folder with everything in it. A single name at the top keeps its slash in front, so that reading the result
+    // again changes nothing.
+    private static function normalizeDenyPattern(string $pattern): string
     {
-        $norm = str_replace('\\', '/', trim($pattern));
-        while (str_starts_with($norm, './')) {
-            $norm = substr($norm, 2);
+        $norm = str_replace('\\', '/', $pattern);
+        if (str_starts_with($norm, './')) {
+            while (str_starts_with($norm, './')) {
+                $norm = substr($norm, 2);
+            }
+            $norm = '/' . $norm;
+        }
+        $folder = strlen($norm) > 1 && str_ends_with($norm, '/');
+        if ($norm !== '' && !str_contains($folder ? substr($norm, 0, -1) : $norm, '/')) {
+            $norm = '**/' . $norm;
+        }
+        if ($folder) {
+            $norm .= '**';
         }
         $norm = ltrim($norm, '/');
+        return str_contains($norm, '/') ? $norm : '/' . $norm;
+    }
 
+    private static function globToRegex(string $pattern): string
+    {
+        $norm = ltrim(self::normalizeDenyPattern(trim($pattern)), '/');
         $buf = '~^';
         $i = 0;
         $n = strlen($norm);
@@ -2039,10 +2057,21 @@ final class Guards
         return $raw;
     }
 
+    private static function parseListString(string $raw, int $lineNo, string $key): string
+    {
+        if ($key !== 'deny_paths') {
+            return self::parseYamlString($raw, $lineNo);
+        }
+        if (preg_match('/^(?:true|false|null|~|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.inf|\.nan)$|^[\[{]|^[^"\'].*:(?:[ \t]|$)/iD', $raw)) {
+            throw new GuardsPolicyParseException('Each deny_paths entry must be a string', $lineNo);
+        }
+        return self::normalizeDenyPattern(self::parseYamlString($raw, $lineNo));
+    }
+
     /**
      * @return array<int, string>
      */
-    private static function parseInlineList(string $raw, int $lineNo): array
+    private static function parseInlineList(string $raw, int $lineNo, string $key = ''): array
     {
         if (strlen($raw) < 2 || !str_starts_with($raw, '[') || !str_ends_with($raw, ']')) {
             throw new GuardsPolicyParseException("Expected YAML inline list '[...]', got '{$raw}'", $lineNo);
@@ -2064,7 +2093,7 @@ final class Guards
                 }
                 $part = trim(substr($inner, $tokenStart, $i - $tokenStart));
                 if ($part !== '') {
-                    $result[] = self::parseYamlString($part, $lineNo);
+                    $result[] = self::parseListString($part, $lineNo, $key);
                 }
                 break;
             }
@@ -2093,7 +2122,7 @@ final class Guards
                     if ($part === '') {
                         throw new GuardsPolicyParseException('Empty element in inline list', $lineNo);
                     }
-                    $result[] = self::parseYamlString($part, $lineNo);
+                    $result[] = self::parseListString($part, $lineNo, $key);
                     $tokenStart = $i + 1;
                 }
             }

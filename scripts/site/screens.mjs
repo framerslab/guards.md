@@ -60,6 +60,26 @@ const measure = () => {
     const guilty = [...document.body.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 1).slice(0, 3).map((e) => `${e.tagName.toLowerCase()}.${e.className}`);
     found.push(`scrolls sideways by ${wide} px (${guilty.join(', ')})`);
   }
+  // A row with its own scrollbar can hide a choice even when the page fits.
+  const install = document.querySelector('[data-cmd-strip]');
+  if (install) {
+    const row = install.getBoundingClientRect();
+    const choices = [...install.querySelectorAll('[data-init-cmd]')];
+    if (install.scrollWidth > install.clientWidth + 1) found.push('the install choices scroll sideways');
+    for (const choice of choices) {
+      const box = choice.getBoundingClientRect();
+      if (box.height < 44 || box.left < row.left - 1 || box.right > row.right + 1 ||
+          box.top !== row.top || choice.scrollWidth > choice.clientWidth + 1) {
+        found.push('install choice cut off, wrapped or too small: ' + choice.textContent);
+      }
+    }
+  }
+  for (const el of document.querySelectorAll('main button, main p, main h1, main h2, main label, main summary')) {
+    if (!el.checkVisibility() || el.closest('.visually-hidden,[role="tablist"],.table-scroll')) continue;
+    if (el.clientWidth && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX === 'hidden') {
+      found.push('cut off: ' + el.textContent.trim().slice(0, 40));
+    }
+  }
   for (const t of document.querySelectorAll('.table-scroll:has(.stack-table)')) if (window.innerWidth <= 760 && t.scrollWidth > t.clientWidth + 1) found.push(`a table that should stack is cut off by ${t.scrollWidth - t.clientWidth} px`);
   const rgb = (c) => (c.match(/[\d.]+/g) || []).map(Number);
   const light = ([r, g, b]) => [r, g, b].map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);

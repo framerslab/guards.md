@@ -67,7 +67,7 @@ jobs:
         shell: bash
         run: go test ./... -race -count=1
 
-      - name: Verify 46 cross-language conformance checks and CLI commands
+      - name: Verify 69 cross-language conformance checks and CLI commands
         shell: bash
         run: |
           VER="$(go run ./cmd/guards-md version | tr -d '\r')"
@@ -86,7 +86,7 @@ jobs:
 
           OUT="$(go run ./cmd/guards-md verify-conformance)"
           echo "$OUT"
-          echo "$OUT" | grep -q "CONFORMANCE PASS: 46 checks verified against"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: 69 checks verified against"
 
           go run ./cmd/guards-md check . --json
 
@@ -135,7 +135,7 @@ jobs:
         with:
           go-version: 'stable'
           cache: false
-      - name: Verify zero-dependency go.mod, 46 conformance checks, and module zip
+      - name: Verify zero-dependency go.mod, 69 conformance checks, and module zip
         run: |
           if grep -E '^[[:space:]]*require' go.mod; then
             echo "FAIL: root go.mod must have zero external dependencies"
@@ -143,6 +143,6 @@ jobs:
           fi
           OUT="$(go run ./cmd/guards-md verify-conformance)"
           echo "$OUT"
-          echo "$OUT" | grep -q "CONFORMANCE PASS: 46 checks verified against"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: 69 checks verified against"
           cd .github/tools/modcheck && go run . ../../..
           echo "Go module guards.md@v1.3.2 verified on master (coordinator pushes tag v1.3.2 and warms proxy.golang.org)."

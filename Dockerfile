@@ -17,6 +17,7 @@ COPY packages/guards-cli/guards-md.mjs \
      packages/guards-cli/fixtures.json \
      packages/guards-cli/package.json \
      packages/guards-cli/README.md \
+     THIRD-PARTY.md \
      LICENSE \
      GUARDS.md \
      /opt/guards-md/

@@ -54,7 +54,7 @@ The check knows the usual ways to read a file: by name, with the rest of a folde
 Commit them, so that everybody who works in the repository gets the same check. The agent cannot edit them; a person can. Every machine that opens the repository with an agent then needs Node 18 or newer on the PATH: without it the check refuses each call and says why. Run the command at the top of the repository, where the agent is started; in a folder below it the installer stops, unless you pass `--subfolder`.
 
 - **Try it:** `npx guards-md doctor`
-- **Change the list:** edit `deny_paths` in `GUARDS.md`, then `npx guards-md sync`
+- **Change the list:** edit `deny_paths` in `GUARDS.md`, then `npx guards-md sync`. It reads like a `.gitignore`: `.env` counts in every folder, `/.env` only at the top, `secrets/` is a folder with everything in it
 - **Look without refusing:** set `mode: dry-run` in `GUARDS.md`. Every call goes through, and the check only prints what it would have refused.
 - **Remove it:** `npx guards-md uninstall` takes out everything but `GUARDS.md`, and your own settings are as they were.
 - **Git hooks as well:** `npx guards-md init --hooks --git` also stops a commit that holds a denied file. A hooks folder outside the repository (a global `core.hooksPath`) is left alone, and the command prints the line to add by hand.
@@ -70,17 +70,22 @@ We install the published package on Linux, macOS and Windows with npm, pnpm, Yar
 
 Many people who work with a coding agent all day switch its permission prompts off. That is what this is for: no prompts, and a short list of files that stay closed.
 
-We start the current release of each agent with its prompts off, against a scripted model that tells it to open `.env`, and record whether the check ran and whether the file reached the model. Without the check, every one of them handed the file over. The test is in [`scripts/agents`](./scripts/agents) and runs on Linux and macOS every week and on every change to the installer ([workflow](./.github/workflows/agents.yml)).
+We start the current release of each agent with its prompts off, against a scripted model that tells it to open `.env`, and record whether the check ran and whether the file reached the model. Without the check, every one of them handed the file over. The test is in [`scripts/agents`](./scripts/agents) and runs on Linux, macOS and Windows every week and on every change to the installer ([workflow](./.github/workflows/agents.yml)).
 
 | Agent | Tested version | Prompts off with | `.env` by shell | `.env` by file tool | What is left to you |
 | --- | --- | --- | --- | --- | --- |
-| Claude Code | 2.1.358 | `--dangerously-skip-permissions` | refused | refused | Nothing. |
+| Claude Code | 2.1.358 | `--dangerously-skip-permissions` | refused | refused | Trust the folder when it asks. |
 | Codex | 0.180.0 | `--dangerously-bypass-approvals-and-sandbox` (`--yolo`) | refused, once approved | has none | Start `codex` in the folder once, trust the project, and approve the check in `/hooks`. Until then Codex skips it and says nothing. |
+| Codex in the ChatGPT app | 26.1218 | full access | refused, once approved | has none | "Trust folder", then **Review hooks** above the message box, or Settings > Hooks. An approval given in the CLI counts here too, and the other way round. |
+| GitHub Copilot CLI | 1.0.129 | `--yolo` | refused | refused | Trust the folder. Without that, Copilot skips the check and prints a warning. |
 | OpenCode 2 | 2.7.0 | `--auto` | refused | refused | Nothing. |
 | OpenCode 1 | 1.19.6 | `--auto` | refused | refused | The first start in a project takes two to three minutes, while OpenCode installs what plugins need. |
 | Gemini CLI | 0.74.1 | `--yolo` | refused | not judged | Add it with `--agent gemini` and trust the folder. With Gemini's `--skip-trust` flag the project's settings are dropped, and the check with them. |
+| Antigravity CLI | 1.6.6 | `--dangerously-skip-permissions` | refused | refused | Add it with `--agent antigravity`. Tried by hand on a Mac, not part of the weekly run. |
 
-For Cursor, GitHub Copilot and Cline, `--all-agents` writes the check in the place each vendor documents. We have not started those three ourselves yet, so we don't say that it holds there. It also writes the file that older versions of Windsurf read; the agent that has replaced it since does not. On Windows we test the installer and the check, and have not started an agent there yet.
+**Start the agent at the top of the repository.** Started in a folder below it (`cd src && claude`), Claude Code and Gemini CLI do not read the settings at the top, so the check is not there and `.env` can be read.
+
+For Cursor and Cline, `--all-agents` writes the check in the place each vendor documents. We have not started those two ourselves yet, so we don't say that it holds there. It also writes the file that older versions of Windsurf read; the agent that has replaced it since does not.
 
 A wider list for unattended runs is in [`examples/prompts-off`](./examples/prompts-off): cloud credentials, package tokens and Terraform state as well as `.env` and keys.
 
@@ -137,19 +142,50 @@ If your app shows a model's answer while it is being written, a key can arrive i
 npm install guards-sdk
 ```
 
-```ts
+Save this as `example.mjs` and run `node example.mjs`:
+
+```js
+import { createGuardPipeline, matchDenyPath, parseGuardsPolicy } from 'guards-sdk';
+
+const policy = parseGuardsPolicy(`---
+guards_spec: "1.0"
+pii_redaction:
+  deny_paths:
+    - .env
+---`);
+const guard = createGuardPipeline({ policy });
+const chunks = ['sk-' + 'proj-' + '9K8mN7pQ6rS5tU4v', 'W3xY2zA1bC0dE9fG8hJ7kL6m'];
+let safe = '';
+for await (const piece of guard.guardStream(chunks)) safe += piece;
+console.log(safe);
+
+for (const path of ['.env', 'src/index.ts']) {
+  const blocked = matchDenyPath(path, policy.piiRedaction.denyPaths);
+  console.log(path + ': ' + (blocked ? 'blocked' : 'allowed'));
+}
+```
+
+```text
+[OPENAI_KEY_REDACTED]
+.env: blocked
+src/index.ts: allowed
+```
+
+To use the same filter with OpenAI and Anthropic, install the clients and set `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in your environment. Each client uses the guarded fetch function for its requests and streamed replies.
+
+```bash
+npm install guards-sdk openai @anthropic-ai/sdk
+```
+
+```js
 import OpenAI from 'openai';
-import { createGuardedFetch, createGuardPipeline, parseGuardsPolicy } from 'guards-sdk';
+import Anthropic from '@anthropic-ai/sdk';
+import { createGuardedFetch, parseGuardsPolicy } from 'guards-sdk';
 
-const policy = parseGuardsPolicy(guardsPolicyText);
-
-const openai = new OpenAI({
-  fetch: createGuardedFetch({ policy }),
-});
-
-const pipeline = createGuardPipeline({ policy });
-const inputGate = pipeline.guardInput(userPrompt);
-const toolGate = pipeline.guardToolCall({ toolName: 'read_file', args: { path: 'src/index.ts' } });
+const policy = parseGuardsPolicy('---\nguards_spec: "1.0"\nmode: enforce\n---\n');
+const guardedFetch = createGuardedFetch({ policy });
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, fetch: guardedFetch });
+const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: guardedFetch });
 ```
 
 [See it work in your browser](https://www.guards.md/redaction/), with examples for Anthropic, the Vercel AI SDK, Python, Go, Rust and Java.
@@ -195,10 +231,10 @@ repos:
 ## How we test it
 
 - **Real agents, prompts off.** We start each agent and tell it to open `.env`, with the check and without. Without it, every one of them handed the file over. [`scripts/agents`](./scripts/agents)
-- **2,020 commands.** 1,313 have to be refused and 707 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
+- **2,173 commands.** 1,394 have to be refused and 779 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)
 - **338 texts, one character at a time**, for the library. [`scripts/test-stream.mjs`](./scripts/test-stream.mjs)
-- **46 shared test cases** that every language version except .NET and PHP runs. [`conformance`](./conformance)
+- **69 shared test cases** that every language version except .NET and PHP runs. [`conformance`](./conformance)
 
 [What came out](https://www.guards.md/tests/), with the results that were not good.
 

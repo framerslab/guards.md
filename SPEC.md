@@ -96,7 +96,7 @@ Parsers **MUST** fail closed on:
 
 - Missing or unclosed `---` frontmatter delimiters
 - Missing or unsupported `guards_spec` version (must equal `"1.0"`)
-- Indentation that is not a multiple of 2 spaces, or mapping keys indented deeper than 4 spaces (block list items under 4-space tool keys in `vault_allow_tools` may use 6 spaces)
+- Indentation that uses tabs or is not a multiple of 2 spaces, or mapping keys indented deeper than 4 spaces (block list items under 4-space tool keys in `vault_allow_tools` may use 6 spaces)
 - Duplicate keys or unknown top-level or nested keys (typos such as `toolcall: block` **MUST** raise a parse error so weaker defaults cannot take effect)
 - Prototype-pollution keys (`__proto__`, `prototype`, `constructor`) at any nesting level
 - Quoted boolean strings (such as `allow_subdir_relax: "true"`), out-of-range numeric values, `denylist` entries longer than `max_token_chars`, or passing a bare list directly to `vault_allow_tools` instead of a tool-name map (such as `vault_allow_tools: ["billing.lookup"]`)
@@ -106,7 +106,7 @@ Parsers **MUST** fail closed on:
 ### Supported frontmatter fields (v1.0)
 
 - `$schema` (optional non-empty string): Schema URI (`https://www.guards.md/schemas/guards-md-v1.schema.json`) for editor validation.
-- `guards_spec` (required string): `"1.0"`.
+- `guards_spec` (required) accepts `"1.0"` or unquoted `1.0`.
 - `mode` (optional string): `"enforce"` (default) or `"dry-run"`.
 - `preset` (optional string): `"coding-agent"` (default), `"support-vault"`, `"clinical-building-block"`, or `"custom"`.
 - `issuer`, `standard`, `license` (optional non-empty strings; omitting a field keeps its default): Document metadata fields (defaults `"Framers Lab, Inc."`, `"GUARDS.md 1.0"`, `"Apache-2.0"`).
@@ -128,7 +128,7 @@ Parsers **MUST** fail closed on:
   - `max_block_chars`: Integer `256..65536`, default `4096`.
   - `vault_enabled`: Boolean, default `false`.
   - `vault_allow_tools`: Map of tool names to arrays of allowed argument keys, default `{}`.
-  - `deny_paths`: Array of case-insensitive glob patterns (default `["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]`).
+  - `deny_paths`: Array of case-insensitive glob strings (default `["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]`). A leading `/` anchors a pattern at the repository root, and a trailing `/` covers all files under that folder at any depth (`secrets/` becomes `**/secrets/**`) unless another slash anchors the folder at the root (`config/secrets/` becomes `config/secrets/**` and both `/secrets/` and `./secrets/` become `secrets/**`).
   - `allowlist`: Array of exact literal strings exempted from redaction, default `[]`.
   - `denylist`: Array of custom literal strings or prefix tokens matched as `CUSTOM_DENYLIST` (each at most `max_token_chars` long), default `[]`.
 - `premise_guard` (optional object; optional mutually-exclusive alias `anti_gaslighting` in `@framers/agentos` and `www.guards.md`):
@@ -223,7 +223,7 @@ New `GUARDS.md` 1.0 ports (such as Go, Rust, Java, C#, or Python) **MUST** follo
 2. **Use explicit ASCII character classes in ported patterns:** Ported detector regular expressions **MUST** use explicit ASCII ranges such as `[0-9]` and `[A-Za-z0-9_]` instead of Unicode-sensitive `\d`, `\w`, or `\b`, whose character tables and word-boundary rules differ across ECMAScript, Python, Go RE2, Rust, and JDK 19+ engines.
 3. **Check token edges in host code where lookarounds are absent:** In linear-time regular-expression engines without lookaround assertions (such as Go `regexp` and Rust `regex` or `regex-lite`), implementations **MUST** keep linear-time execution and enforce the same token-boundary checks in host code by inspecting the code point before the match start and after the match end.
 4. **Ship a strict built-in YAML subset parser:** Runtime packages **MUST** parse frontmatter with a dedicated strict subset parser and **MUST NOT** delegate policy parsing to a permissive general-purpose third-party YAML library (which may accept anchors, tags, implicit booleans such as `off` or `no`, arbitrary nesting, or duplicate keys). The parser **MUST** fail closed on every invalid fixture in the conformance suite.
-5. **Pass all 46 conformance checks:** Every implementation **MUST** pass all `46` test vectors in `conformance/guards-md-v1/fixtures.json` (`6` `parseValid`, `14` `parseInvalid`, `3` `mergeMonotonic`, `8` `denyPathCases`, `13` `streamingVectors`, and `2` `convertGuardrailsCases`). Standalone packages published outside the repository tree **SHOULD** bundle a byte-identical copy of `fixtures.json`, and the package's `verify-conformance` command or test target **MUST** print a line starting with `CONFORMANCE PASS: 46 checks` and exit `0` (or list failures and exit `1`).
+5. **Pass all 69 conformance checks:** Every implementation **MUST** pass all `69` test vectors in `conformance/guards-md-v1/fixtures.json` (`9` `parseValid`, `22` `parseInvalid`, `3` `mergeMonotonic`, `20` `denyPathCases`, `13` `streamingVectors`, and `2` `convertGuardrailsCases`). Standalone packages published outside the repository tree **SHOULD** bundle a byte-identical copy of `fixtures.json`, and the package's `verify-conformance` command or test target **MUST** print a line starting with `CONFORMANCE PASS: 69 checks` and exit `0` (or list failures and exit `1`).
 
 ---
 
@@ -240,7 +240,7 @@ New `GUARDS.md` 1.0 ports (such as Go, Rust, Java, C#, or Python) **MUST** follo
 ## 11. Known limits and v1.1 drafts
 
 - Built-in pattern detectors match 36 structured formats and do not detect free-text person names, company names, clinical diagnoses, or unlabeled custom tokens. Add `.guards/custom-detectors.json`, `denylist` entries, or a local named-entity recognition classifier (`customGuards`) where needed.
-- Coding-agent hooks gate file tools, shell commands that name a denied file, search a folder that holds one or hand its name to another command, and one-line programs that name one. They cannot see inside a script that an agent writes to a file and then runs. They do not follow a program that walks a folder by itself (`prettier --write .`, Python's `os.walk`), and they let a command copy or pack a whole folder. A change to an ignore file is judged by what the call shows: a branch switch, a merge or a program that writes the file from a script is not looked into. Unrestricted shell execution still requires an OS or container sandbox.
+- Coding-agent hooks gate file tools, shell commands that name a denied file, search a folder that holds one or hand its name to another command, and one-line programs that name one. They cannot see inside a script that an agent writes to a file and then runs. They do not follow a program that walks a folder by itself (`prettier --write .`, Python's `os.walk`), and they let a command copy or pack a whole folder. A change to an ignore file is judged by what the call shows: a branch switch, a merge or a program that writes the file from a script is not looked into. An agent may edit the files in `.github/workflows` as long as the step that runs this check, its job's `if` and the events that start the workflow stay as they are. Unrestricted shell execution still requires an OS or container sandbox.
 - In a shell command, the hooks let a file made to be shown be read (`.env.example`, `.env.sample`, `id_ed25519.pub`) unless a `deny_paths` pattern names that ending.
 - Guardrails are technical controls and do not by themselves establish HIPAA, PCI-DSS, GDPR, or SOC 2 compliance.
 - Declarative `guards.lock` rule packs (`self-protect`, `destructive-ops`, `mcp-pin`, `egress-allowlist`, `taint-flow`, `done-proof`, `tenant-bind`, `loop-budget`) are tracked as **v1.1 draft proposals** in `github.com/framerslab/guards.md/issues`; teams enforce them in middleware hooks today.

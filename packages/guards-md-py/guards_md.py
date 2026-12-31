@@ -265,7 +265,19 @@ def _unquote_string(val: str, line_num: int) -> str:
     return val
 
 
-def _parse_scalar(raw: str, line_num: int) -> Any:
+_NON_STRING_PATTERN = re.compile(
+    r"""^(?:true|false|null|~|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.inf|\.nan)$|^[\[{]|^[^"'].*:(?:[ \t]|$)""",
+    re.IGNORECASE,
+)
+
+
+def _parse_list_string(raw: str, line_num: int, key: str) -> str:
+    if key == "deny_paths" and (not raw or _NON_STRING_PATTERN.match(raw)):
+        raise GuardsPolicyParseError("Each deny_paths entry must be a string", line_num)
+    return _unquote_string(raw, line_num)
+
+
+def _parse_scalar(raw: str, line_num: int, key: str = "") -> Any:
     cleaned = _strip_inline_comment(raw)
     if cleaned.startswith("[") and cleaned.endswith("]"):
         inner = cleaned[1:-1].strip()
@@ -290,7 +302,7 @@ def _parse_scalar(raw: str, line_num: int) -> Any:
                 in_double = not in_double
                 current.append(ch)
             elif ch == "," and not in_single and not in_double:
-                items.append(_unquote_string("".join(current).strip(), line_num))
+                items.append(_parse_list_string("".join(current).strip(), line_num, key))
                 current = []
             else:
                 current.append(ch)
@@ -299,7 +311,7 @@ def _parse_scalar(raw: str, line_num: int) -> Any:
             raise GuardsPolicyParseError("Unterminated quote inside inline array", line_num)
         tail = "".join(current).strip()
         if tail:
-            items.append(_unquote_string(tail, line_num))
+            items.append(_parse_list_string(tail, line_num, key))
         return items
     if cleaned == "true":
         return True
@@ -356,7 +368,7 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
             continue
 
         indent = len(raw_line) - len(raw_line.lstrip(" "))
-        if indent % 2 != 0:
+        if raw_line[indent:].startswith("\t") or indent % 2 != 0:
             raise GuardsPolicyParseError("Indentation must use multiples of 2 spaces", line_num)
 
         if trimmed.startswith("- "):
@@ -366,7 +378,10 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
             arr = parent_map.get(target_key)
             if not isinstance(arr, list):
                 raise GuardsPolicyParseError(f'Cannot append list item to non-array "{target_key}"', line_num)
-            item_val = _parse_scalar(trimmed[2:], line_num)
+            if current_submap is None and target_key == "deny_paths":
+                item_val = _parse_list_string(_strip_inline_comment(trimmed[2:]), line_num, target_key)
+            else:
+                item_val = _parse_scalar(trimmed[2:], line_num)
             if not isinstance(item_val, str):
                 raise GuardsPolicyParseError("Block list items must be strings", line_num)
             arr.append(item_val)
@@ -392,7 +407,7 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
                 root[key] = {}
                 current_section = key
             else:
-                root[key] = _parse_scalar(rest, line_num)
+                root[key] = _unquote_string(rest, line_num) if key == "guards_spec" else _parse_scalar(rest, line_num)
         elif indent == 2:
             if current_section is None:
                 raise GuardsPolicyParseError(f'Indented key "{key}" has no parent section', line_num)
@@ -412,7 +427,7 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
             elif rest == "{}":
                 parent_obj[key] = {}
             else:
-                parent_obj[key] = _parse_scalar(rest, line_num)
+                parent_obj[key] = _parse_scalar(rest, line_num, key)
         elif indent == 4:
             if current_section is None or current_submap is None:
                 raise GuardsPolicyParseError(f'Deeply indented key "{key}" has no nested map parent', line_num)
@@ -548,7 +563,8 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
             else:
                 raise GuardsPolicyParseError("Invalid pii_redaction.vault_allow_tools map")
         if "deny_paths" in pii:
-            pr["denyPaths"] = _expect_str_list(pii["deny_paths"], "pii_redaction.deny_paths", 1)
+            patterns = _expect_str_list(pii["deny_paths"], "pii_redaction.deny_paths", 1)
+            pr["denyPaths"] = [_normalize_deny_pattern(pattern) for pattern in patterns]
         if "allowlist" in pii:
             pr["allowlist"] = _expect_str_list(pii["allowlist"], "pii_redaction.allowlist", 1)
         if "denylist" in pii:
@@ -717,8 +733,24 @@ def _strip_leading_dot_slash(path: str) -> str:
     return norm
 
 
+# A pattern reads as in .gitignore: a name alone counts in every folder, a slash in front or inside ties it to the top, and one at
+# the end means the folder with everything in it. A single name at the top keeps its slash in front, so that reading the result
+# again changes nothing.
+def _normalize_deny_pattern(pattern: str) -> str:
+    path = pattern.replace("\\", "/")
+    if path.startswith("./"):
+        path = "/" + _strip_leading_dot_slash(path)
+    folder = len(path) > 1 and path.endswith("/")
+    if path and "/" not in (path[:-1] if folder else path):
+        path = "**/" + path
+    if folder:
+        path += "**"
+    path = path.lstrip("/")
+    return path if "/" in path else "/" + path
+
+
 def _glob_to_regex(pattern: str) -> re.Pattern[str]:
-    norm = _strip_leading_dot_slash(pattern)
+    norm = _normalize_deny_pattern(pattern).removeprefix("/")
     parts: List[str] = ["^"]
     i = 0
     n = len(norm)
@@ -3203,6 +3235,8 @@ _PY_SELF_PROTECTED_GLOBS: Tuple[str, ...] = (
     "**/.clinerules/hooks/**",
     ".gemini/settings.json",
     "**/.gemini/settings.json",
+    ".agents/hooks.json",
+    "**/.agents/hooks.json",
     ".github/hooks/**",
     "**/.github/hooks/**",
     ".opencode/**",

@@ -274,7 +274,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
             with contextlib.redirect_stdout(conf_buf):
                 rc_conf = guards_md.main(["verify-conformance", "--fixtures", str(FIXTURES_PATH)])
             self.assertEqual(rc_conf, 0)
-            self.assertIn("CONFORMANCE PASS: 46 checks", conf_buf.getvalue())
+            self.assertIn("CONFORMANCE PASS: 69 checks", conf_buf.getvalue())
 
             ver_buf = io.StringIO()
             with contextlib.redirect_stdout(ver_buf):

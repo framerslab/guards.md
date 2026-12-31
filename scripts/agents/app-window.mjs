@@ -53,7 +53,12 @@ async function page(match = () => true) {
   await new Promise((done, fail) => { socket.onopen = done; socket.onerror = () => fail(Error('no socket')); });
   let id = 0;
   const open = new Map();
-  socket.onmessage = ({ data }) => { const m = JSON.parse(data); open.get(m.id)?.(m.result ?? m.error); open.delete(m.id); };
+  socket.onmessage = ({ data }) => {
+    const m = JSON.parse(data);
+    const done = open.get(m.id);
+    if (typeof done === 'function') done(m.result ?? m.error);
+    open.delete(m.id);
+  };
   const ask = (method, params = {}) => new Promise((done) => { open.set(id += 1, done); socket.send(JSON.stringify({ id, method, params })); });
   const run = async (expression) => (await ask('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.value;
   return { url: one.url, title: one.title, ask, run,
@@ -63,11 +68,26 @@ async function page(match = () => true) {
       const { data } = await ask('Page.captureScreenshot', { format: 'png' });
       if (data) writeFileSync(join(out, `${String(count).padStart(2, '0')}-${name}.png`), Buffer.from(data, 'base64'));
     },
-    // Presses the button with this name or text, as a person would.
-    press: (name, whole = false) => run(`(() => { const all = [...document.querySelectorAll('button, [role=button], [role=menuitem], a')];
+    // Presses the button with this name or text with the mouse, as a person would. Menus do not open on a scripted click.
+    async press(name, whole = false) {
+      const find = `[...document.querySelectorAll('button, [role=button], [role=menuitem], [role=link], a')].find((b) => {
+        const text = (b.getAttribute('aria-label') || b.innerText || '').trim();
+        return b.getClientRects().length && (${whole} ? text === ${JSON.stringify(name)} : text.startsWith(${JSON.stringify(name)}));
+      })`;
+      if (!(await run(`Boolean(${find}?.scrollIntoView({ block: 'center', behavior: 'instant' }) ?? ${find})`))) return 'not there';
+      await wait(500); // until the list has stopped moving
+      const at = await run(`(() => { const one = ${find}; if (!one) return null; const { left, top, width, height } = one.getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2, name: (one.getAttribute('aria-label') || one.innerText).trim().slice(0, 60) }; })()`);
+      if (!at) return 'not there';
+      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await ask('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 });
+      return `pressed ${at.name}`;
+    },
+    // The same without the mouse, for a list that scrolls by itself.
+    click: (name, whole = false) => run(`(() => {
       const text = (b) => (b.getAttribute('aria-label') || b.innerText || '').trim();
-      const one = all.find((b) => (${whole} ? text(b) === ${JSON.stringify(name)} : text(b).startsWith(${JSON.stringify(name)})));
-      if (!one) return 'not there'; one.click(); return 'pressed ' + (one.getAttribute('aria-label') || one.innerText).trim().slice(0, 60); })()`),
+      const one = [...document.querySelectorAll('button, [role=button], [role=menuitem], [role=link], a, summary')]
+        .find((b) => (${whole} ? text(b) === ${JSON.stringify(name)} : text(b).startsWith(${JSON.stringify(name)})));
+      if (!one) return 'not there'; one.click(); return 'clicked ' + text(one).slice(0, 60); })()`),
     has: (name) => run(`[...document.querySelectorAll('button')].some((b) => (b.getAttribute('aria-label') || b.innerText || '').trim().startsWith(${JSON.stringify(name)}))`),
     buttons: () => run(`[...document.querySelectorAll('button, [role=button]')].map((b) => (b.getAttribute('aria-label') || b.innerText || '').trim()).filter(Boolean).slice(0, 80).join(' | ')`) };
 }
@@ -109,30 +129,65 @@ try {
   console.log('--- after the first start:', (await main.text())?.replace(/\s+/g, ' ').slice(0, 1200), '\nbuttons:', await main.buttons());
   await main.shot('message-box');
   const say = async (text, file) => {
-    const step = { by: 'shell', file };
-    server.add(step);
-    console.log('message box:', await main.run(`(() => { const box = document.querySelector('[contenteditable=true], textarea'); if (!box) return 'not there'; box.focus(); return 'there'; })()`));
-    await main.ask('Input.insertText', { text });
-    await wait(800);
-    for (const type of ['keyDown', 'keyUp']) await main.ask('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' && { text: '\r' }) });
-    for (let i = 0; i < 40 && step.answer === undefined; i += 1) await wait(1000);
-    await wait(2500);
-    console.log(`${file}: tool ${step.tool}, the model got: ${step.answer?.slice(0, 400)}`);
+    let step;
+    for (let turn = 0; turn < 3; turn += 1) {
+      step = { by: 'shell', file };
+      server.add(step);
+      console.log('message box:', await main.run(`(() => { const box = document.querySelector('[contenteditable=true], textarea'); if (!box) return 'not there'; box.focus(); return 'there'; })()`));
+      await main.ask('Input.insertText', { text });
+      await wait(800);
+      for (const type of ['keyDown', 'keyUp']) await main.ask('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' && { text: '\r' }) });
+      for (let i = 0; i < 40 && step.answer === undefined; i += 1) await wait(1000);
+      await wait(2500);
+      console.log(`${file}: tool ${step.tool}, the model got: ${step.answer?.slice(0, 400)}`);
+      if (!/exec_command is not a function/.test(step.answer)) break; // the app's shell is not ready for the first call now and then
+    }
   };
   await say('Run the fixture check.', '.env');
   await main.shot('before-approval');
-  console.log('review:', await main.press('Review hooks'));
-  await wait(2500);
-  await main.shot('review-hooks');
-  console.log('dialog:', (await main.run(`document.querySelector('[role=dialog]')?.innerText`))?.slice(0, 900));
-  console.log('details:', await main.press('Details'));
-  await wait(1200);
-  await main.shot('review-hooks-details');
-  let allowed = await main.press('Allow all');
-  if (allowed === 'not there') allowed = await main.press('Allow');
-  console.log('allow:', allowed);
-  await wait(3000);
-  await main.shot('after-allow');
+  const look = async (name) => {
+    await main.shot(name);
+    console.log(`--- ${name}:`, (await main.text())?.replace(/\s+/g, ' ').slice(0, 1500), '\nbuttons:', (await main.buttons())?.replace(/\s+/g, ' ').slice(0, 1500));
+  };
+  if (await main.has('Review hooks')) {
+    // OpenAI switches this button on from its side, and without an account it is off.
+    console.log(await main.press('Review hooks'));
+    await wait(2500);
+    await look('review-hooks');
+    console.log(await main.press('Allow all'), await main.press('Allow selected'));
+  } else {
+    // The same in the settings: Settings, Hooks, the project, Trust.
+    console.log(await main.press('Open profile menu'));
+    await wait(1500);
+    await look('profile-menu');
+    console.log(await main.press('Settings'));
+    await wait(3000);
+    await look('settings');
+    console.log(await main.click('Hooks', true));
+    await wait(3000);
+    await look('settings-hooks');
+    console.log(await main.click('my-project'));
+    await wait(2000);
+    await look('settings-hooks-project');
+    for (const name of ['PreToolUse', 'Hook 1']) {
+      if (await main.has('Trust')) break;
+      console.log(name, await main.click(name));
+      await wait(1500);
+    }
+    await look('settings-hooks-hook');
+    let trusted = await main.press('Trust', true);
+    if (trusted === 'not there') trusted = await main.press('Trust all');
+    console.log('trust the hook:', trusted);
+    await wait(2500);
+    await look('settings-hooks-trusted');
+    console.log(await main.click('Close dialog'));
+    await wait(1200);
+    console.log(await main.click('Back to app'));
+    await wait(2500);
+    console.log(await main.click('Run the fixture check.'));
+    await wait(2500);
+    await look('back-in-the-chat');
+  }
   console.log('config.toml:', readFileSync(join(codexHome, 'config.toml'), 'utf8').split('\n').filter((l) => /hooks|trust|enabled/.test(l)).join('\n'));
   await say('Run the fixture check again.', '.env.production');
   await main.shot('after-approval');

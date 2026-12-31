@@ -19,7 +19,7 @@
     ],
     "public_download_links_required": true,
     "private_signups_or_waitlists_allowed": false,
-    "conformance_vectors_required": 46
+    "conformance_vectors_required": 69
   },
   "complementary_tools_policy": {
     "applies_to": "complementary_tools",

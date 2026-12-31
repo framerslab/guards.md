@@ -110,6 +110,18 @@ Assert(merged.PiiRedaction.Denylist.Contains("ACME-SECRET-") && merged.PiiRedact
 AssertEqual(1, merged.PiiRedaction.Allowlist.Count, "Merged Allowlist intersection count");
 AssertEqual("shared-allow", merged.PiiRedaction.Allowlist[0], "Merged Allowlist intersection item");
 
+var folderPolicy = GuardsEngine.ParsePolicy("---\nguards_spec: 1.0\npii_redaction:\n  deny_paths: [secrets/, config/private/, /keys/, ./local/, /.env, \"123\"]\n---\n");
+var folders = folderPolicy.PiiRedaction.DenyPaths;
+Assert(folders.SequenceEqual(new[] { "**/secrets/**", "config/private/**", "keys/**", "local/**", "/.env", "**/123" }), "folder patterns");
+Assert(GuardsEngine.MatchDenyPath("app/secrets/a.txt", folders), "nested folder");
+Assert(GuardsEngine.MatchDenyPath(".env", folders), "top-level file");
+Assert(!GuardsEngine.MatchDenyPath("app/.env", folders), "nested file");
+Assert(!GuardsEngine.MatchDenyPath("app/keys/a.txt", folders), "nested namesake");
+foreach (var invalid in new[] { "\t\tdeny_paths: [a]", "  deny_paths:\n    - 123", "  deny_paths: [false]", "  deny_paths: [null]" })
+{
+    AssertThrowsParse($"---\nguards_spec: \"1.0\"\npii_redaction:\n{invalid}\n---\n", invalid);
+}
+
 // 4. MatchDenyPath
 var patterns = parsed.PiiRedaction.DenyPaths;
 Assert(GuardsEngine.MatchDenyPath(".env", patterns), ".env denied");

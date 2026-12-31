@@ -17,6 +17,9 @@ on:
       folder:
         description: The name of the project's folder, to try one with a blank or a sign in it.
         default: project
+      below:
+        description: Start the agents in this folder below the project, for example src, instead of at its top.
+        default: ''
       window:
         description: Only open the ChatGPT app on a hosted Mac and take pictures of what it asks about the hook.
         type: boolean
@@ -104,11 +107,17 @@ jobs:
           CHANGE: ${{ inputs.change }}
           ENTRIES: ${{ inputs.entries }}
           FOLDER: ${{ inputs.folder || 'project' }}
+          BELOW: ${{ inputs.below }}
         run: |
           if [ -n "$CHANGE" ]; then printf '%s' "$CHANGE" > change.json; fi
           if [ -n "$ENTRIES" ]; then printf '%s' "$ENTRIES" > entries.json; fi
-          node scripts/agents/run.mjs --agent ${{ matrix.agent }} --json --folder "$FOLDER" ${CHANGE:+--change change.json} \
+          node scripts/agents/run.mjs --agent ${{ matrix.agent }} --json --folder "$FOLDER" --below "$BELOW" ${CHANGE:+--change change.json} \
             ${ENTRIES:+--entries entries.json} ${BINARY:+--binary "$BINARY"} | tee runs.jsonl
+      - name: What the agent asks at the first start
+        if: always() && runner.os == 'Linux'
+        run: |
+          { echo '<details><summary>What the agent asks a person at the first start in the project</summary>'; echo; echo '```'
+            node scripts/agents/run.mjs --agent ${{ matrix.agent }} --screen | tee first-screen.txt; echo '```'; echo '</details>'; } >> "$GITHUB_STEP_SUMMARY" || true
       - name: Run each entry by hand in the shells of this system
         if: always() && inputs.entries
         run: node scripts/agents/lines.mjs entries.json | tee lines.md >> "$GITHUB_STEP_SUMMARY"
@@ -121,6 +130,7 @@ jobs:
           name: agent-${{ matrix.name }}
           path: |
             runs.jsonl
+            first-screen.txt
             lines.md
           retention-days: 7
           if-no-files-found: error

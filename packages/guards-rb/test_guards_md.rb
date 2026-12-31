@@ -246,6 +246,6 @@ out_vc = StringIO.new
 err_vc = StringIO.new
 rc_vc = GuardsMd::CLI.run(["verify-conformance"], stdout: out_vc, stderr: err_vc)
 assert_equal(0, rc_vc, "CLI verify-conformance exit code (#{err_vc.string})")
-assert_true(out_vc.string.include?("CONFORMANCE PASS: 46 checks"), "CLI verify-conformance 46 checks output")
+assert_true(out_vc.string.include?("CONFORMANCE PASS: 69 checks"), "CLI verify-conformance 69 checks output")
 
 puts "RUBY GUARDS.MD PASS"

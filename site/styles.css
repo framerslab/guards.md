@@ -7,41 +7,17 @@
 
 @font-face {
   font-family: "Atkinson Hyperlegible Next";
-  src: url("/fonts/atkinson-hyperlegible-next-400.woff2") format("woff2");
+  src: url("/fonts/atkinson-hyperlegible-next.woff2") format("woff2");
   font-style: normal;
-  font-weight: 400;
-  font-display: optional;
-}
-
-@font-face {
-  font-family: "Atkinson Hyperlegible Next";
-  src: url("/fonts/atkinson-hyperlegible-next-600.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 600;
-  font-display: optional;
-}
-
-@font-face {
-  font-family: "Atkinson Hyperlegible Next";
-  src: url("/fonts/atkinson-hyperlegible-next-700.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 700;
+  font-weight: 200 800;
   font-display: optional;
 }
 
 @font-face {
   font-family: "Atkinson Hyperlegible Mono";
-  src: url("/fonts/atkinson-hyperlegible-mono-400.woff2") format("woff2");
+  src: url("/fonts/atkinson-hyperlegible-mono.woff2") format("woff2");
   font-style: normal;
-  font-weight: 400;
-  font-display: optional;
-}
-
-@font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  src: url("/fonts/atkinson-hyperlegible-mono-600.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 600;
+  font-weight: 200 800;
   font-display: optional;
 }
 
@@ -2054,11 +2030,35 @@ input[type="radio"] {
   max-height: 680px;
 }
 
-.wb-subtabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+#wb-source-tabs {
   margin-bottom: 8px;
+}
+
+#wb-share {
+  width: min(26rem, 100% - 32px);
+  max-height: calc(100dvh - 32px);
+  padding: 18px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  border: var(--border-control);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+}
+
+#wb-share::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+#wb-share .wb-check-row {
+  display: flex;
+  min-height: 44px;
+  font-size: var(--ui-size);
+  margin: 0;
+}
+
+#wb-share .action-bar {
+  margin-bottom: 0;
 }
 
 .wb-source-area {
@@ -2605,6 +2605,27 @@ input[type="radio"] {
   textarea,
   select {
     font-size: 16px;
+  }
+}
+
+@media (max-width: 420px) {
+  .cmd-tabs .cmd-tab {
+    flex: 1 1 auto;
+    min-height: 44px;
+    padding-inline: 2px;
+    font-size: 14px;
+    white-space: normal;
+    text-wrap: balance;
+  }
+
+  .wb-actions {
+    width: 100%;
+    gap: 4px;
+  }
+
+  .wb-actions .plain-btn {
+    flex: 1 1 auto;
+    padding-inline: 4px;
   }
 }
 

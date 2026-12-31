@@ -29,21 +29,38 @@ Compile / unmanagedJars += file("libs/guards-md-1.3.2.jar")
 
 ## Use it
 
+Save this as `Example.java` next to the jar and run `java -cp guards-md-1.3.2.jar Example.java`.
+
 ```java
-import java.nio.file.Path;
 import md.guards.Guards;
-import md.guards.GuardsPolicy;
 import md.guards.StreamRedactor;
 
-GuardsPolicy policy = Guards.parsePolicy(Path.of("GUARDS.md"));
-boolean blocked = Guards.matchDenyPath("apps/web/.env.production", policy.piiRedaction().denyPaths());
+public class Example {
+    public static void main(String[] args) throws Exception {
+        var policy = Guards.parsePolicy("""
+            ---
+            guards_spec: "1.0"
+            pii_redaction:
+              deny_paths:
+                - "**/.env"
+            ---
+            """);
+        var guard = new StreamRedactor(policy);
+        String first = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4v";
+        System.out.println(guard.push(first) + guard.push("W3xY2zA1bC0dE9fG8hJ7kL6m") + guard.flush());
 
-StreamRedactor redactor = new StreamRedactor(policy);
-StringBuilder safe = new StringBuilder();
-for (String token : incomingTokens) {
-    safe.append(redactor.push(token));
+        for (String path : new String[]{".env", "src/index.ts"}) {
+            boolean blocked = Guards.matchDenyPath(path, policy.piiRedaction().denyPaths());
+            System.out.println(path + ": " + (blocked ? "blocked" : "allowed"));
+        }
+    }
 }
-safe.append(redactor.flush());
+```
+
+```text
+[OPENAI_KEY_REDACTED]
+.env: blocked
+src/index.ts: allowed
 ```
 
 For reactive `java.util.concurrent.Flow` pipelines, call `redactor.asFlowProcessor()` or instantiate `new GuardsFlowProcessor(policy)`.
@@ -58,7 +75,7 @@ For reactive `java.util.concurrent.Flow` pipelines, call `redactor.asFlowProcess
 The jar is also a small program:
 
 ```bash
-# Run the 46 test cases that every language version shares
+# Run the 69 test cases that every language version shares
 java -jar guards-md-1.3.2.jar verify-conformance
 
 # Look for mistakes in every GUARDS.md of the repository

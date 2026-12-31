@@ -17,7 +17,7 @@ Gem::Specification.new do |spec|
     "exe/guards-md",
     "fixtures.json",
     "README.md",
-    *(File.exist?("LICENSE") ? ["LICENSE"] : [])
+    "LICENSE"
   ]
   spec.bindir = "exe"
   spec.executables = ["guards-md"]

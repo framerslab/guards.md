@@ -67,6 +67,8 @@ var selfProtectedPatterns = []string{
 	"**/.gemini",
 	"**/.gemini/*",
 	"**/.gemini/**",
+	".agents/hooks.json",
+	"**/.agents/hooks.json",
 	".github/hooks",
 	".github/hooks/*",
 	".github/hooks/**",

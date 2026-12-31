@@ -407,7 +407,7 @@ public static class GuardsEngine
                 }
                 if (indent >= 4 && activeList is not null && activeListOwner is not null)
                 {
-                    var val = ParseYamlString(itemRaw, lineNo);
+                    var val = ParseListString(itemRaw, lineNo, activeListOwner);
                     ValidateListElement(activeListOwner, val, lineNo);
                     activeList.Add(val);
                     continue;
@@ -2447,18 +2447,27 @@ public static class GuardsEngine
         return string.Join('/', stack);
     }
 
+    private static string NormalizeDenyPattern(string pattern)
+    {
+        // A pattern reads as in .gitignore: a name alone counts in every folder, a slash in front or inside ties it to the top, and one at
+        // the end means the folder with everything in it. A single name at the top keeps its slash in front, so that reading the result
+        // again changes nothing.
+        var norm = pattern.Replace('\\', '/');
+        if (norm.StartsWith("./", StringComparison.Ordinal))
+        {
+            while (norm.StartsWith("./", StringComparison.Ordinal)) norm = norm[2..];
+            norm = "/" + norm;
+        }
+        var folder = norm.Length > 1 && norm.EndsWith('/');
+        if (norm.Length > 0 && !(folder ? norm[..^1] : norm).Contains('/')) norm = "**/" + norm;
+        if (folder) norm += "**";
+        norm = norm.TrimStart('/');
+        return norm.Contains('/') ? norm : "/" + norm;
+    }
+
     private static Regex GlobToRegex(string pattern)
     {
-        var norm = pattern.Trim().Replace('\\', '/');
-        while (norm.StartsWith("./", StringComparison.Ordinal))
-        {
-            norm = norm[2..];
-        }
-        while (norm.StartsWith('/'))
-        {
-            norm = norm[1..];
-        }
-
+        var norm = NormalizeDenyPattern(pattern.Trim()).TrimStart('/');
         var sb = new StringBuilder("^");
         var i = 0;
         var n = norm.Length;
@@ -2573,7 +2582,7 @@ public static class GuardsEngine
         }
         activeList = null;
         activeListOwner = null;
-        var parsed = ParseInlineList(rawVal, lineNo);
+        var parsed = ParseInlineList(rawVal, lineNo, key);
         foreach (var item in parsed)
         {
             ValidateListElement(key, item, lineNo);
@@ -2783,7 +2792,21 @@ public static class GuardsEngine
         return raw;
     }
 
-    private static List<string> ParseInlineList(string raw, int lineNo)
+    private static readonly Regex NonStringPattern = new(
+        @"^(?:true|false|null|~|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.inf|\.nan)$|^[\[{]|^[^""'].*:(?:[ \t]|$)",
+        NonBtCI);
+
+    private static string ParseListString(string raw, int lineNo, string key)
+    {
+        if (key != "deny_paths") return ParseYamlString(raw, lineNo);
+        if (NonStringPattern.IsMatch(raw))
+        {
+            throw new GuardsPolicyParseException("Each deny_paths entry must be a string", lineNo);
+        }
+        return NormalizeDenyPattern(ParseYamlString(raw, lineNo));
+    }
+
+    private static List<string> ParseInlineList(string raw, int lineNo, string key = "")
     {
         if (raw.Length < 2 || raw[0] != '[' || raw[^1] != ']')
         {
@@ -2810,7 +2833,7 @@ public static class GuardsEngine
                 var part = inner[tokenStart..i].Trim();
                 if (part.Length > 0)
                 {
-                    result.Add(ParseYamlString(part, lineNo));
+                    result.Add(ParseListString(part, lineNo, key));
                 }
                 break;
             }
@@ -2839,7 +2862,7 @@ public static class GuardsEngine
                     {
                         throw new GuardsPolicyParseException("Empty element in inline list", lineNo);
                     }
-                    result.Add(ParseYamlString(part, lineNo));
+                    result.Add(ParseListString(part, lineNo, key));
                     tokenStart = i + 1;
                 }
             }

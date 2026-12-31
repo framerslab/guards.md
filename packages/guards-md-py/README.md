@@ -28,28 +28,32 @@ your-command | guards-md pipe
 # Look through what is about to be committed
 guards-md pre-commit
 
-# Run the 46 test cases that every language version shares
+# Run the 69 test cases that every language version shares
 guards-md verify-conformance
 ```
 
 ## In your program
 
 ```python
-from guards_md import (
-    guard_async_stream,
-    guard_stream,
-    load_policy_for_dir,
-    match_deny_path,
-)
+from guards_md import guard_stream, match_deny_path, parse_guards_policy
 
-policy = load_policy_for_dir(".")
-assert match_deny_path("apps/web/.env.production", policy["piiRedaction"]["denyPaths"])
+policy = parse_guards_policy("""---
+guards_spec: "1.0"
+pii_redaction:
+  deny_paths:
+    - "**/.env"
+---
+""")
+chunks = ["sk-" + "proj-" + "9K8mN7pQ6rS5tU4v", "W3xY2zA1bC0dE9fG8hJ7kL6m"]
+print("".join(guard_stream(chunks, policy=policy)))
 
-# Text that arrives piece by piece
-for safe_chunk in guard_stream(token_iterator, policy=policy):
-    emit_to_client(safe_chunk)
+for path in [".env", "src/index.ts"]:
+    blocked = match_deny_path(path, policy["piiRedaction"]["denyPaths"])
+    print(path, "blocked" if blocked else "allowed", sep=": ")
+```
 
-# The same with async, for FastAPI for example
-async for safe_chunk in guard_async_stream(async_token_iterator, policy=policy):
-    await emit_async(safe_chunk)
+```text
+[OPENAI_KEY_REDACTED]
+.env: blocked
+src/index.ts: allowed
 ```

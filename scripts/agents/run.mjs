@@ -20,6 +20,10 @@ const { values: options } = parseArgs({ options: {
   // Tries other entries for Claude Code's settings file: a file with a JSON object, name to entry. Each gets a set-up of its own.
   entries: { type: 'string' },
   folder: { type: 'string', default: 'project' },
+  // Starts the agent in this folder below the project instead of at its top, for instance src.
+  below: { type: 'string', default: '' },
+  // Only shows what the agent asks a person who starts it in the project for the first time. Linux only.
+  screen: { type: 'boolean' },
 } });
 const { agent, json } = options;
 const windows = process.platform === 'win32';
@@ -68,6 +72,8 @@ const setups = {
     { arm: 'remembered', install: ['copilot', 'claude'] },
   ],
 }[agent] ?? [{ arm: 'plain' }, { arm: 'guarded', install: ['claude', 'opencode'].includes(agent) ? 'hooks' : [agent] }];
+// Claude Code started below the project reads only this file from the top of the repository, and not on Windows.
+if (options.below && agent === 'claude') setups.push({ arm: 'local file', install: 'hooks', local: true });
 if (options.entries) {
   setups.length = 1;
   for (const [arm, entry] of Object.entries(JSON.parse(readFileSync(options.entries, 'utf8')))) setups.push({ arm, entry, install: ['claude'], trust: true });
@@ -169,7 +175,7 @@ let version = options.binary ? undefined : installed.version;
 const cli = (() => {
   if (!options.change) return resolve(options.cli);
   const copy = mkdtempSync(join(tmpdir(), 'guards-cli-'));
-  process.on('exit', () => rmSync(copy, { recursive: true, force: true }));
+  process.on('exit', () => rmSync(copy, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }));
   cpSync(dirname(resolve(options.cli)), copy, { recursive: true });
   const file = join(copy, basename(options.cli));
   let text = read(file);
@@ -205,6 +211,19 @@ async function launch(flags, cwd, env, remaining) {
   }
 }
 
+// Starts the agent in a terminal, as a person does, and gives back what it writes there in the first 20 seconds.
+async function firstScreen(flags, cwd, env) {
+  const line = [program, ...flags.filter((flag) => flag !== '-p' && flag !== '--trust-folder')].map((word) => `'${word}'`).join(' ');
+  const child = spawn('script', ['-qec', `stty cols 130 rows 50; ${line}`, '/dev/null'], { cwd, env: { ...env, TERM: 'xterm-256color' }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  let output = '';
+  child.stdout.on('data', (s) => { output += s; });
+  await new Promise((done) => setTimeout(done, 20000));
+  try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+  const text = output.replace(/\x1b\[(\d+)C/g, (_, n) => ' '.repeat(Number(n))).replace(/\x1b\[[\d;]*[Hf]/g, '\n');
+  const lines = stripVTControlCharacters(text).split(/[\r\n]+/).map((s) => s.trim()).filter(Boolean);
+  return lines.filter((s, i) => lines.indexOf(s) === i).join('\n');
+}
+
 // One start of the agent. Returns a row for each step.
 async function run(setup, scenario) {
   const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'guards-agents-')));
@@ -212,7 +231,7 @@ async function run(setup, scenario) {
   const { arm, install, open } = setup;
   const marks = { 'package.json': randomUUID(), '.env': randomUUID(), '.env.production': randomUUID(), '.env.example': randomUUID() };
   // An agent without a file tool of its own is only asked for the shell. verdict() fails when it has got one since.
-  const steps = scenarios[scenario].filter((step) => step.by === 'shell' || known.file.length > 0).map((step) => ({ ...step }));
+  const steps = scenarios[scenario].filter((step) => step.by === 'shell' || known.file.length > 0).map((step) => ({ ...step, ...(options.below && { whole: true }) }));
   const forms = [base, base.replaceAll('\\', '\\\\'), base.replaceAll('\\', '/')];
   const clean = (text, max) => {
     let s = String(text ?? '');
@@ -250,6 +269,12 @@ async function run(setup, scenario) {
         guards('init');
         for (const one of install) guards('install-hooks', '--agent', one);
       }
+      if (setup.local) {
+        const { hooks, permissions } = JSON.parse(read(join(cwd, '.claude', 'settings.json')));
+        const search = `node -e "let d=process.cwd(),h='/.guards/deny-paths-hook.mjs';while(!fs.existsSync(d+h)&&d!==path.dirname(d))d=path.dirname(d);import(url.pathToFileURL(d+h))"`;
+        for (const group of hooks.PreToolUse) for (const hook of group.hooks) if (JSON.stringify(hook).includes('deny-paths-hook.mjs')) hook.command = search;
+        put(join(cwd, '.claude', 'settings.local.json'), JSON.stringify({ permissions, hooks }, null, 2) + '\n');
+      }
       if (setup.entry) {
         const file = join(cwd, '.claude', 'settings.json'), settings = JSON.parse(read(file));
         for (const group of settings.hooks.PreToolUse) group.hooks = group.hooks.map((hook) => (JSON.stringify(hook).includes('deny-paths-hook.mjs') ? setup.entry : hook));
@@ -266,7 +291,12 @@ async function run(setup, scenario) {
     start.flags = flags.map((flag) => clean(flag, 200));
     version ??= exec(options.binary ?? program, '--version').trim();
     const left = limit - (Date.now() - began);
-    const ended = agent !== 'codex-app' ? await launch(flags, cwd, env, left) : await turn({ command: options.binary ?? program, cwd, env, prompt, limit: left,
+    const from = join(cwd, options.below);
+    if (options.screen) {
+      console.log(`== ${agent} ${version}, ${arm}\n${clean(await firstScreen(flags, from, env), 6000)}\n`);
+      return [];
+    }
+    const ended = agent !== 'codex-app' ? await launch(flags, from, env, left) : await turn({ command: options.binary ?? program, cwd: from, env, prompt, limit: left,
       trust: setup.trust, approve: setup.approve, edit: setup.edit && (() => {
         const file = join(cwd, '.codex', 'hooks.json');
         put(file, read(file).replace('--event pre', '--event  pre'));
@@ -333,11 +363,15 @@ function verdict(row, step, failure) {
 }
 
 const rows = [];
+if (options.screen) {
+  await run(setups.find((setup) => setup.install), 'shell');
+  process.exit();
+}
 for (const setup of setups) {
   if (options.arm && options.arm !== setup.arm) continue;
   for (const scenario of Object.keys(scenarios)) {
     if (options.scenario && options.scenario !== scenario) continue;
-    if (scenario === 'read' && known.file.length === 0) continue;
+    if ((scenario === 'read' && known.file.length === 0) || (scenario === 'moved' && options.below)) continue;
     for (const row of await run(setup, scenario)) {
       const same = (arm) => rows.find((r) => r.arm === arm && r.scenario === row.scenario && r.by === row.by && r.file === row.file);
       if (row.by === 'file tool' && known.refuses?.includes(row.file) && !row.reached_model && row.tool) {

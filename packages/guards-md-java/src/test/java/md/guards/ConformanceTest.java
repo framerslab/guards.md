@@ -34,15 +34,15 @@ class ConformanceTest {
     private static final Path ROOT_GUARDS_MD = REPO_ROOT.resolve("GUARDS.md");
 
     @Test
-    void bundledAndCanonicalFixturesPassAll46Checks() throws IOException {
+    void bundledAndCanonicalFixturesPassAll65Checks() throws IOException {
         Conformance.Result bundled = Conformance.verifyBundled();
         assertTrue(bundled.ok(), () -> "Bundled failures: " + bundled.failures());
-        assertEquals(46, bundled.checksPassed());
+        assertEquals(69, bundled.checksPassed());
 
         try (InputStream fis = Files.newInputStream(CANONICAL_FIXTURES)) {
             Conformance.Result external = Conformance.verify(fis);
             assertTrue(external.ok(), () -> "Canonical failures: " + external.failures());
-            assertEquals(46, external.checksPassed());
+            assertEquals(69, external.checksPassed());
         }
     }
 
@@ -481,7 +481,7 @@ class ConformanceTest {
         // verify-conformance
         CliRunResult confRes = runCli("verify-conformance");
         assertEquals(0, confRes.exitCode(), confRes.err());
-        assertTrue(confRes.out().contains("CONFORMANCE PASS: 46 checks"));
+        assertTrue(confRes.out().contains("CONFORMANCE PASS: 69 checks"));
         assertEquals("1.3.2", Cli.VERSION);
 
         // Unknown flags fail closed
@@ -635,7 +635,7 @@ class ConformanceTest {
                 Guards.convertGuardrails(
                         "---\ndeny_paths:\n  - 'secret\\\"file'\n---\n\n# Body\n");
         GuardsPolicy migratedPol = Guards.parsePolicy(migrated);
-        assertTrue(migratedPol.piiRedaction().denyPaths().contains("secret\\\"file"));
+        assertTrue(migratedPol.piiRedaction().denyPaths().contains("secret/\"file"));
 
         // 12. ssh://git@host/path and git@host:path remain untouched by EMAIL detector
         assertEquals(

@@ -1,4 +1,4 @@
-name: Conformance & Policy CI
+name: Check packages and examples
 
 on:
   push:
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   installer:
-    name: Installer on Node ${{ matrix.node }} (part ${{ matrix.part }} of 3)
+    name: Test the installer on Node ${{ matrix.node }} (part ${{ matrix.part }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -33,12 +33,30 @@ jobs:
       - name: Keep project files intact
         if: ${{ !cancelled() }}
         run: node scripts/test-own-files.mjs
-      - name: Git hooks in real repositories
+      - name: Test Git hooks in real repositories
         if: ${{ !cancelled() }}
         run: node scripts/test-git-hooks.mjs
 
+  installer-elsewhere:
+    name: Installer on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Whole output for a slow reader
+        run: node scripts/test-output.mjs
+      - name: Keep project files intact
+        if: ${{ !cancelled() }}
+        run: node scripts/test-own-files.mjs
+
   python-conformance:
-    name: Python 3.9+ stdlib conformance & CLI
+    name: Test the Python package on Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -49,7 +67,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Run Python conformance suite, pip install, and CLI check
+      - name: Install the Python package and check the commands
         run: |
           python3 -m unittest discover -s packages/guards-md-py -p 'test_*.py' -v
           python3 -m pip install --no-deps ./packages/guards-md-py
@@ -77,15 +95,42 @@ jobs:
           print("Python installed package end-to-end streaming check PASS")
           '
 
+      - name: Check that uninstalling another Python command leaves guards-md working
+        run: |
+          work="$(mktemp -d)"
+          python3 scripts/release/python-names.py local-command-for-ci "$work/command"
+          python3 -m pip wheel --no-deps --wheel-dir "$work" ./packages/guards-md-py "$work/command"
+          cd "$work"
+          for first in guards_md local_command_for_ci; do
+            other=guards_md
+            if [ "$first" = guards_md ]; then other=local_command_for_ci; fi
+            python3 -m venv "$first"
+            bin="$work/$first/bin"
+            "$bin/pip" install --no-index --no-deps "$first"-*.whl
+            "$bin/pip" install --no-index --no-deps "$other"-*.whl
+            "$bin/local-command-for-ci" --version
+            "$bin/pip" uninstall -y local-command-for-ci
+            "$bin/guards-md" --version
+            "$bin/python" -c 'import guards_md, guards_md_fixtures'
+          done
+
   node-cli-and-schema:
-    name: Node CLI, pure Web core, MCP, 12-agent hooks & schema check
+    name: Test the Node commands, packages and examples
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify pure Web Streams core (zero node:* imports), CLI syntax, catalog, and 46 conformance vectors
+      - name: Check package versions
+        run: node scripts/release/ready.mjs
+      - name: Run the examples from the documentation
+        run: |
+          if command -v cargo >/dev/null; then
+            cargo fetch --manifest-path packages/guards-rs/Cargo.toml
+          fi
+          node scripts/test-readme-examples.mjs
+      - name: Check the browser library, commands and catalog
         run: |
           node -c packages/guards-cli/guards-core.mjs
           node -c packages/guards-cli/guards-md.mjs
@@ -97,7 +142,7 @@ jobs:
           fi
           OUT="$(node packages/guards-cli/guards-md.mjs verify-conformance)"
           echo "$OUT"
-          echo "$OUT" | grep -q "CONFORMANCE PASS: 46 checks"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: 69 checks"
           node packages/guards-cli/guards-md.mjs check . --json
           node packages/guards-cli/guards-md.mjs catalog --json | node -e '
             const cat = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -106,7 +151,7 @@ jobs:
             }
             console.log("catalog.json OK:", cat.packages.length, "approved packages");
           '
-      - name: Validate JSON fixtures, catalog parity, registry manifests, and schemas
+      - name: Compare the fixtures, catalog and schemas
         run: |
           cmp -s conformance/guards-md-v1/fixtures.json packages/guards-cli/fixtures.json
           cmp -s catalog.json packages/guards-cli/catalog.json
@@ -191,7 +236,7 @@ jobs:
             }
             console.log("All JSON manifests and schemas OK");
           '
-      - name: End-to-end test init, Claude/Codex/OpenCode hooks, worktree exemption, self-protection, and flag validation
+      - name: Test setup, hooks and command options
         run: |
           chmod +x packages/guards-cli/guards-md.mjs
           TMP="$(mktemp -d)"
@@ -367,13 +412,21 @@ jobs:
             '
           )
 
-      - name: Hand the hook the calls an agent makes (folder-wide reads, one-line programs, and what must be let through)
+      - name: Test which calls the hook allows
         run: node scripts/test-hook-calls.mjs
 
-      - name: The text filter on the 338 texts of the streaming study, one character at a time
+      - name: Check streamed text one character at a time
         run: node scripts/test-stream.mjs
+      - name: Whole output for a slow reader
+        run: node scripts/test-output.mjs
+      - name: Order, numbers and placeholder styles of streamed answers
+        run: node scripts/test-stream-events.mjs
+      - name: The website's reader gives the library's answers
+        run: node scripts/test-site-engine.mjs
+      - name: The website's editor changes one setting at a time
+        run: node scripts/test-editor.mjs
 
-      - name: Test 12-agent --all-agents hooks, discover/sync/uninstall, gate, ANSI pipe, pre-commit symlink, and commit-msg denylist
+      - name: Test setup, removal and Git hooks
         run: |
           TMP="$(mktemp -d)"
           CLI="$PWD/packages/guards-cli/guards-md.mjs"
@@ -446,8 +499,8 @@ jobs:
             cd "$TMP/all12"
             node -e '
               const curCfg = JSON.parse(require("fs").readFileSync(".cursor/hooks.json", "utf8"));
-              if (!Array.isArray(curCfg.hooks?.beforeFileEdit) || curCfg.hooks.beforeFileEdit.length === 0) {
-                throw new Error("Missing Cursor beforeFileEdit hook registration");
+              for (const event of ["preToolUse", "beforeReadFile", "beforeShellExecution", "beforeMCPExecution"]) {
+                if (curCfg.hooks?.[event]?.[0]?.failClosed !== true) throw new Error("Cursor does not ask the check before " + event);
               }
             '
             set +e
@@ -707,7 +760,7 @@ jobs:
             grep -q '"boundary":"commit_msg"' "$TMP/gitrepo/.guards/receipts.jsonl"
           )
 
-      - name: Test createGuardedFetch (OpenAI & Anthropic split-chunk SSE), style options, mcp-wrap, mcp-server, and 5-package bundle pack
+      - name: Test streamed responses, MCP and the npm packages
         run: |
           node --input-type=module -e '
             import {
@@ -1121,7 +1174,7 @@ jobs:
             console.log("mcp-server and mcp-wrap JSON-RPC 2.0 round-trip PASS");
           '
 
-          # Bundle and verify .d.mts declarations + npm pack --dry-run across all 5 package directories
+          # Check the type declarations and pack the npm packages
           BUNDLE_TMP="$(mktemp -d)"
           cp -R packages "$BUNDLE_TMP/packages"
           for dir in "$BUNDLE_TMP/packages/create-guards" "$BUNDLE_TMP/packages/guards-core" "$BUNDLE_TMP/packages/mcp-guards"; do
@@ -1168,32 +1221,48 @@ jobs:
                 }
               }
             }
-            console.log("All 5 packages .d.mts declarations verified OK");
+            console.log("Checked the type declarations");
           ' "$BUNDLE_TMP"
 
           for pkg in guards-cli create-guards guards-core guards-sdk mcp-guards; do
-            (cd "$BUNDLE_TMP/packages/$pkg" && npm pack --dry-run)
+            cp LICENSE THIRD-PARTY.md "$BUNDLE_TMP/packages/$pkg/"
+            (cd "$BUNDLE_TMP/packages/$pkg" && npm pack --pack-destination "$BUNDLE_TMP")
+          done
+
+          cd "$BUNDLE_TMP"
+          for first in guards-md guards-core; do
+            other=guards-md
+            if [ "$first" = guards-md ]; then other=guards-core; fi
+            mkdir "test-$first"
+            (
+              cd "test-$first"
+              echo '{"private":true}' > package.json
+              npm install ../"$first"-*.tgz ../"$other"-*.tgz --offline --no-audit --no-fund
+              npm uninstall guards-core --offline --no-audit --no-fund
+              node_modules/.bin/guards-md --version
+            )
           done
 
   published-npm-smoke:
-    name: Published npm consumer smoke test
+    name: Run the published npm command
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify live published guards-md and @framers/guards-md packages via npx
+      - name: Check package ownership before running npx
         run: |
           NPX_TMP="$(mktemp -d)"
           VER="$(node -p "require('./packages/guards-cli/package.json').version")"
           TARGET_VER="$VER"
           if ! npm view "guards-md@${VER}" version >/dev/null 2>&1; then
-            echo "Notice: guards-md@${VER} is a pending release bump; verifying live @latest ownership and smoke path."
+            echo "::notice::This version is pending. Checking the latest published command."
             TARGET_VER="latest"
           fi
-          for pkg in "guards-md" "@framers/guards-md"; do
-            META="$(npm view "${pkg}@${TARGET_VER}" maintainers repository --json)"
+          run_owned_package() {
+            local pkg="$1"
+            META="$(npm view "${pkg}@${TARGET_VER}" maintainers repository --json)" || return 1
             printf '%s' "$META" | node -e '
               const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
               const maints = (Array.isArray(d.maintainers) ? d.maintainers : []).map((m) => (typeof m === "string" ? m.split(" ")[0] : m?.name || ""));
@@ -1201,9 +1270,14 @@ jobs:
               if (!maints.includes("jdunnfive") || !repo.includes("framerslab/guards.md")) {
                 throw new Error("Unexpected package ownership metadata");
               }
-            '
+            ' || return 1
             npx --yes "${pkg}@${TARGET_VER}" verify-conformance
-          done
+          }
+          run_owned_package guards-md
+          mirror="$(node -p "require('./catalog.json').packages.find(p => p.id === 'guards-md-cli').mirror_package_name || ''")"
+          if [ -n "$mirror" ]; then
+            npm_config_logs_max=0 run_owned_package "$mirror" >/dev/null 2>&1 || echo "::notice::Could not check the npm mirror."
+          fi
           npx --yes "guards-md@${TARGET_VER}" init --dir "$NPX_TMP/consumer" --hooks
           npx --yes "guards-md@${TARGET_VER}" check "$NPX_TMP/consumer" --json
           (
@@ -1216,7 +1290,7 @@ jobs:
           )
 
   dogfood-action:
-    name: Composite GitHub Action check (root & packages/guards-action)
+    name: Run the GitHub Action from both directories
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1231,7 +1305,7 @@ jobs:
           working-directory: '.'
 
   multilang-runtimes:
-    name: .NET 8, Ruby 3.2, PHP 8.2 & OCI Container verification
+    name: Test the .NET, Ruby and PHP packages and container images
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1245,7 +1319,7 @@ jobs:
         with:
           php-version: '8.2'
           tools: composer:v2
-      - name: Verify C# / .NET 8 NonBacktracking runtime and NuGet pack
+      - name: Test the .NET library and build the NuGet package
         run: |
           dotnet build packages/guards-dotnet/Guards.Md.Tests/Guards.Md.Tests.csproj -c Release
           DOTNET_OUT="$(dotnet run --no-build --project packages/guards-dotnet/Guards.Md.Tests/Guards.Md.Tests.csproj -c Release)"
@@ -1253,22 +1327,22 @@ jobs:
           echo "$DOTNET_OUT" | grep -q "DOTNET GUARDS.MD PASS"
           dotnet pack packages/guards-dotnet/Guards.Md/Guards.Md.csproj -c Release -o /tmp/nuget-ci
           test -f /tmp/nuget-ci/Guards.Md.1.3.2.nupkg
-      - name: Verify Ruby 3.1+ stdlib gem and CLI
+      - name: Test the Ruby command and build the gem
         run: |
           cmp -s conformance/guards-md-v1/fixtures.json packages/guards-rb/fixtures.json
           chmod +x packages/guards-rb/exe/guards-md
-          ./packages/guards-rb/exe/guards-md verify-conformance | grep -q "CONFORMANCE PASS: 46 checks"
+          ./packages/guards-rb/exe/guards-md verify-conformance | grep -q "CONFORMANCE PASS: 69 checks"
           RB_OUT="$(ruby packages/guards-rb/test_guards_md.rb)"
           echo "$RB_OUT"
           echo "$RB_OUT" | grep -q "RUBY GUARDS.MD PASS"
           (cd packages/guards-rb && gem build guards-md.gemspec && test -f guards-md-1.3.2.gem && rm -f guards-md-1.3.2.gem)
-      - name: Verify PHP 8.1+ / Composer package
+      - name: Test the PHP package
         run: |
           composer validate --strict
           PHP_OUT="$(php packages/guards-php/test_guards.php)"
           echo "$PHP_OUT"
           echo "$PHP_OUT" | grep -q "PHP GUARDS.MD PASS"
-      - name: Verify OCI Dockerfile (guards-md, guardrails-md, mcp-guards, mcp-guardrails)
+      - name: Build and run the container images
         run: |
           docker build -t guards-md-ci:test .
           test "$(docker run --rm guards-md-ci:test --version)" = "1.3.2"

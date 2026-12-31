@@ -134,6 +134,7 @@ module GuardsMd
     .windsurf .windsurf/* .windsurf/** **/.windsurf **/.windsurf/**
     .clinerules .clinerules/* .clinerules/** **/.clinerules **/.clinerules/**
     .gemini .gemini/* .gemini/** **/.gemini **/.gemini/**
+    .agents/hooks.json **/.agents/hooks.json
     .github/hooks .github/hooks/* .github/hooks/** **/.github/hooks/**
     .git/hooks .git/hooks/* .git/hooks/** **/.git/hooks/**
   ].freeze
@@ -570,7 +571,7 @@ module GuardsMd
             next
           end
           if indent >= 4 && !active_list.nil? && !active_list_owner.nil?
-            val = parse_yaml_string(item_raw, line_no)
+            val = parse_list_string(item_raw, line_no, active_list_owner)
             validate_list_element(active_list_owner, val, line_no)
             active_list << val
             next
@@ -713,7 +714,7 @@ module GuardsMd
               active_list = list
               active_list_owner = key
             else
-              parsed_list = parse_inline_list(raw_val, line_no)
+              parsed_list = parse_inline_list(raw_val, line_no, key)
               parsed_list.each { |item| validate_list_element(key, item, line_no) }
               pr[target_field] = parsed_list
             end
@@ -1486,11 +1487,20 @@ module GuardsMd
       stack.join("/")
     end
 
-    def glob_to_regex(pattern)
-      norm = pattern.strip.tr("\\", "/")
-      norm = norm[2..] while norm.start_with?("./")
-      norm = norm[1..] while norm.start_with?("/")
+    # A pattern reads as in .gitignore: a name alone counts in every folder, a slash in front or inside ties it to the top, and one at
+    # the end means the folder with everything in it. A single name at the top keeps its slash in front, so that reading the result
+    # again changes nothing.
+    def normalize_deny_pattern(pattern)
+      norm = pattern.tr("\\", "/").sub(%r{\A(?:\./)+}, "/")
+      folder = norm.length > 1 && norm.end_with?("/")
+      norm = "**/" + norm if !norm.empty? && !(folder ? norm[0...-1] : norm).include?("/")
+      norm += "**" if folder
+      norm = norm.sub(%r{\A/+}, "")
+      norm.include?("/") ? norm : "/" + norm
+    end
 
+    def glob_to_regex(pattern)
+      norm = normalize_deny_pattern(pattern.strip).delete_prefix("/")
       buf = +"\\A"
       i = 0
       n = norm.length
@@ -1705,7 +1715,16 @@ module GuardsMd
       raw
     end
 
-    def parse_inline_list(raw, line_no)
+    def parse_list_string(raw, line_no, key)
+      return parse_yaml_string(raw, line_no) unless key == "deny_paths"
+
+      if /\A(?:true|false|null|~|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.inf|\.nan)\z|\A[\[{]|\A[^"'].*:(?:[ \t]|\z)/i.match?(raw)
+        raise ParseError.new("Each deny_paths entry must be a string", line_no)
+      end
+      normalize_deny_pattern(parse_yaml_string(raw, line_no))
+    end
+
+    def parse_inline_list(raw, line_no, key = nil)
       raise ParseError.new("Expected YAML inline list '[...]', got '#{raw}'", line_no) if raw.length < 2 || !raw.start_with?("[") || !raw.end_with?("]")
 
       inner = raw[1...-1].strip
@@ -1721,7 +1740,7 @@ module GuardsMd
           raise ParseError.new("Unterminated quote inside inline list", line_no) if in_single || in_double
 
           part = inner[token_start...i].strip
-          result << parse_yaml_string(part, line_no) unless part.empty?
+          result << parse_list_string(part, line_no, key) unless part.empty?
           break
         end
 
@@ -1748,7 +1767,7 @@ module GuardsMd
           part = inner[token_start...i].strip
           raise ParseError.new("Empty element in inline list", line_no) if part.empty?
 
-          result << parse_yaml_string(part, line_no)
+          result << parse_list_string(part, line_no, key)
           token_start = i + 1
         end
         i += 1

@@ -55,7 +55,7 @@ jobs:
 
           OUT="$(java -jar target/guards-md-1.3.2.jar verify-conformance)"
           echo "$OUT"
-          echo "$OUT" | grep -q "CONFORMANCE PASS: 46 checks"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: 69 checks"
 
           TOK="sk-""proj-""9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
           REDACTED="$(printf 'token=%s done\n' "$TOK" | java -jar target/guards-md-1.3.2.jar redact)"

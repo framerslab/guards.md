@@ -128,7 +128,7 @@ For those, run the agent in a container or a virtual machine with only the repos
 
 ## MCP servers
 
-An MCP server is a separate program that your agent talks to, and it can open files on its own. This puts a small program in front of each server on your machine. It refuses a call that names a closed file, and takes secrets out of what comes back.
+An MCP server is a separate program that your agent talks to, and it can open files on its own. This puts a small program in front of each server on your machine. It refuses a call that gives a closed file as a path, and takes secrets out of what comes back.
 
 ```bash
 npx mcp-guards wrap-config .mcp.json --dry-run   # shows the change; leave out --dry-run to make it

@@ -29,13 +29,12 @@ const inline = (html) => decode(withoutTags(html
   .replace(/<(?:strong|b)(?: [^>]*)?>([\s\S]*?)<\/(?:strong|b)>/g, '**$1**')
   ).replace(/\s+/g, ' ')).trim();
 
-// Every tab becomes a heading over what it opens. The parts of the file beside the examples are in the whole file further down.
+// Every tab becomes a heading over what it opens.
 function openTabs(html) {
   const names = new Map([...html.matchAll(/<button [^>]*role="tab" id="([^"]+)"[^>]*>([^<]+)<\/button>/g)].map(([, id, name]) => [id, name]));
   if (!names.size) throw new Error('No tabs found');
   return html
     .replace(/(<div [^>]*role="tabpanel"[^>]*aria-labelledby="([^"]+)"[^>]*>)/g, (_, start, id) => `${start}<h3>${names.get(id)}</h3>`)
-    .replace(/<div class="hero-file">[\s\S]*?<\/pre>/, '')
     .replace(/<code id="(?:init-cmd-text|place-\w+)">([\s\S]*?)<\/code>/g, '<pre>$1</pre>')
     .replace(/<p class="ways-key">[\s\S]*?<\/p>/g, '');
 }

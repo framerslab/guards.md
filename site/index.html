@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>GUARDS.md: a simple, open format for AI agent guardrails</title>
-  <meta name="description" content="One file says what an AI agent may read, send and save. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
+  <meta name="description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <link rel="canonical" href="https://www.guards.md/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/" />
@@ -26,14 +26,14 @@
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
   <meta property="og:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
-  <meta property="og:description" content="One file says what an AI agent may read, send and save. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
+  <meta property="og:description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta name="twitter:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
-  <meta name="twitter:description" content="One file says what an AI agent may read, send and save. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
+  <meta name="twitter:description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/" />
-  <script src="/theme-init.js?v=20261231q"></script>
-  <link rel="modulepreload" href="/ui.js?v=20261231q" />
-  <link rel="stylesheet" href="/styles.css?v=20261231q" />
+  <script src="/theme-init.js?v=20261231r"></script>
+  <link rel="modulepreload" href="/ui.js?v=20261231r" />
+  <link rel="stylesheet" href="/styles.css?v=20261231r" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -191,25 +191,25 @@
         <div class="hero-words">
           <h1 id="title">A simple, open format for AI agent guardrails</h1>
           <p class="hero-lead">
-            GUARDS.md is one file that says what an AI agent may read, send and save in your repository. A program checks every call before it runs, so the rules are deterministic and hold in YOLO mode too.
+            GUARDS.md is a file in your repository that says which files an AI agent may not open. A program checks every call before it runs, so the rules are deterministic and hold in YOLO mode too.
           </p>
           <div class="cmd-box">
             <code id="init-cmd-text">npx guards-md init <span class="nb">--hooks</span></code>
             <button type="button" class="copy-key" data-copy-target="#init-cmd-text" aria-label="Copy the command">Copy</button>
           </div>
           <p class="hero-note">
-            It writes a GUARDS.md like this one and sets up Claude Code, Codex, OpenCode and more. In Codex, approve the check once in <code>/hooks</code>.
+            It writes GUARDS.md into your repository and sets up the check in Claude Code, Codex, OpenCode and more. In Codex, approve the check once in <code>/hooks</code>.
           </p>
         </div>
         <div class="hero-file">
           <!-- file -->
-          <p class="rule-name"><span class="held" data-line="self">GUARDS.md</span> <button type="button" class="copy-key" data-copy-target="#hero-file" aria-label="Copy this GUARDS.md">Copy</button> <a class="copy-key" href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYiCiAgICAtICIqLnBlbSIKIyBmb3IgTUNQIHNlcnZlcnMgYW5kIHlvdXIgYXBwCmJvdW5kYXJpZXM6CiAgdG9vbF9jYWxsOiBibG9ja19zZWNyZXRzCiAgdG9vbF9vdXRwdXQ6IHJlZGFjdAogIHN0cmVhbV9vdXRwdXQ6IHJlZGFjdAotLS0K" aria-label="Edit this GUARDS.md in the editor">Edit</a></p>
+          <p class="rule-name"><span class="held" data-line="self">GUARDS.md</span> <button type="button" class="copy-key" data-copy-target="#hero-file" aria-label="Copy this GUARDS.md">Copy</button> <a class="copy-key" href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiMgZm9yIE1DUCBzZXJ2ZXJzIGFuZCB5b3VyIGFwcApib3VuZGFyaWVzOgogIHRvb2xfY2FsbDogYmxvY2tfc2VjcmV0cwogIHRvb2xfb3V0cHV0OiByZWRhY3QKICBzdHJlYW1fb3V0cHV0OiByZWRhY3QKLS0tCg" aria-label="Edit this GUARDS.md in the editor">Edit</a></p>
           <pre role="group" id="hero-file" tabindex="0" aria-label="A GUARDS.md"><span class="md-mark">---</span>
 guards_spec: "1.0"
 mode: enforce
 pii_redaction:
   deny_paths:
-<span class="held" data-line="env" data-lit>    - ".env"</span>
+<span class="held" data-line="env" data-lit>    - ".env*"</span>
     - "*.pem"
 <span class="md-mark"># for MCP servers and your app</span>
 boundaries:
@@ -233,7 +233,7 @@ boundaries:
           <button type="button" class="play" data-play hidden>Pause</button>
           </div>
           <div class="story" role="tabpanel" id="story-files" aria-labelledby="story-tab-files">
-            <p class="story-says">This GUARDS.md closes <code>.env</code>. A command that opens it by name is refused, and so is a search that would read it.</p>
+            <p class="story-says">This file closes <code>.env</code> and <code>.env.local</code>. Opening them by name is refused, and so is a search that would read them.</p>
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>cat src/config.ts</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="env"><code class="ask"><span>cat .env</span></code> <span class="answer"><strong>refused</strong> <span class="why">deny_paths blocked Bash on ".env"</span></span></li>
@@ -243,7 +243,7 @@ boundaries:
             </ol>
           </div>
           <div class="story" role="tabpanel" id="story-rules" aria-labelledby="story-tab-rules" hidden>
-            <p class="story-says">An edit or a command that changes the list, the check or the settings that start it is refused. A person can change them.</p>
+            <p class="story-says">Edits of the list, the check and the settings that start it are refused, and so are commands that name them.</p>
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>edit README.md</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="self"><code class="ask"><span>edit GUARDS.md</span></code> <span class="answer"><strong>refused</strong> <span class="why">self-protection blocked Edit on "GUARDS.md"</span></span></li>
@@ -253,7 +253,7 @@ boundaries:
             </ol>
           </div>
           <div class="story" role="tabpanel" id="story-git" aria-labelledby="story-tab-git" hidden>
-            <p class="story-says">An agent cannot add a closed file by its name or force it past <code>.gitignore</code>, and the checks before a commit stay on.</p>
+            <p class="story-says"><code>git add</code> on a closed file is refused, with <code>-f</code> too, and so is a commit with <code class="nb">--no-verify</code>.</p>
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>git add src</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="env"><code class="ask"><span>git add <span class="nb">-f</span> .env</span></code> <span class="answer"><strong>refused</strong> <span class="why">deny_paths blocked Bash on ".env"</span></span></li>
@@ -351,49 +351,30 @@ boundaries:
         <div class="band-head">
           <h2 id="places-title">One file, three places</h2>
           <p>
-            The program holds what stands between the two <code>---</code> lines. The text below them is for the agent to read, and nothing checks it.
+            The program holds what stands between the two <code>---</code> lines. Text that you add below them is for the agent to read, and nothing checks it.
           </p>
         </div>
-        <div class="split on-line">
-          <figure class="whole-file">
-            <!-- whole-file -->
-            <figcaption><span>GUARDS.md</span> <button type="button" class="copy-key" data-copy-target="#example-file" aria-label="Copy the example GUARDS.md">Copy</button></figcaption>
-            <pre role="group" id="example-file" tabindex="0" aria-label="An example GUARDS.md"><span class="md-mark">---</span>
-guards_spec<span class="md-mark">:</span> <span class="md-value">"1.0"</span>
-mode<span class="md-mark">:</span> <span class="md-value">enforce</span>
-pii_redaction<span class="md-mark">:</span>
-  deny_paths<span class="md-mark">:</span>
-    <span class="md-mark">-</span> <span class="md-value">".env"</span>
-    <span class="md-mark">-</span> <span class="md-value">"*.pem"</span>
-<span class="md-mark"># for MCP servers and your app</span>
-boundaries<span class="md-mark">:</span>
-  tool_call<span class="md-mark">:</span> <span class="md-value">block_secrets</span>
-  tool_output<span class="md-mark">:</span> <span class="md-value">redact</span>
-  stream_output<span class="md-mark">:</span> <span class="md-value">redact</span>
-<span class="md-mark">---</span>
-
-<span class="md-heading"># Guardrails for this repository</span>
-
-<span class="md-mark">-</span> Ask before you push to main.
-<span class="md-mark">-</span> Never print a key or a password.</pre>
-            <!-- /whole-file -->
-          </figure>
-          <div class="places">
+        <div class="pairs on-line">
+          <div>
             <div class="place">
               <h3><a href="/agents/">Coding agents</a></h3>
-              <p>Claude Code, Codex, OpenCode, Gemini CLI and more. The rules are checked before the agent opens a file or runs a command. What a command prints is not changed.</p>
               <div class="copy-row"><code id="place-agents">npx guards-md init <span class="nb">--hooks</span></code> <button type="button" class="copy-key" data-copy-target="#place-agents" aria-label="Copy the command for coding agents">Copy</button></div>
             </div>
+            <p>Claude Code, Codex, OpenCode, Gemini CLI and more. The rules are checked before the agent opens a file or runs a command. What a command prints is not changed.</p>
+          </div>
+          <div>
             <div class="place">
               <h3><a href="/agents/#mcp">MCP servers</a></h3>
-              <p>A small program stands in front of every server in <code>.mcp.json</code> that is started by a command. It refuses a call that names a closed file, and takes keys out of what the server sends back.</p>
               <div class="copy-row"><code id="place-mcp">npx mcp-guards <span class="nb">wrap-config</span> .mcp.json</code> <button type="button" class="copy-key" data-copy-target="#place-mcp" aria-label="Copy the command for MCP servers">Copy</button></div>
             </div>
+            <p>A small program stands in front of every server in <code>.mcp.json</code> that is started by a command. It refuses a call that gives a closed file as a path, and takes keys out of what the server sends back.</p>
+          </div>
+          <div>
             <div class="place">
               <h3><a href="/packages/">Your own app</a></h3>
-              <p>A library for JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP. It says whether a path is closed, and takes keys out of a reply <a href="/redaction/">while it is being written</a>. The JavaScript one also checks whole tool calls.</p>
               <div class="copy-row"><code id="place-app">npm install guards-sdk</code> <button type="button" class="copy-key" data-copy-target="#place-app" aria-label="Copy the command for your own app">Copy</button></div>
             </div>
+            <p>A library for JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP. It says whether a path is closed, and takes keys out of a reply <a href="/redaction/">while it is being written</a>. The JavaScript one also checks whole tool calls.</p>
           </div>
         </div>
       </div>
@@ -451,36 +432,19 @@ boundaries<span class="md-mark">:</span>
       </div>
     </section>
 
-    <section id="agents-md" class="band" aria-labelledby="agents-md-title">
-      <div class="wrap">
-        <div class="band-head">
-          <h2 id="agents-md-title">It goes next to AGENTS.md</h2>
-        </div>
-        <div class="split on-line">
-          <div class="side-words">
-            <h3><code>AGENTS.md</code></h3>
-            <p>Tells an agent how to work in your project: how to build it, how to run the tests, which style to follow. The agent reads it and does its best.</p>
-          </div>
-          <div class="side-words">
-            <h3><code>GUARDS.md</code></h3>
-            <p>Sets the limits. A program checks them on every call, whether the agent has read the file or not. <a href="/blog/guards-md-vs-agents-md-vs-llms-txt/">How they fit together, with llms.txt</a></p>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <section id="questions" class="band" aria-labelledby="questions-title">
       <div class="wrap">
         <div class="band-head">
           <h2 id="questions-title">Questions</h2>
         </div>
         <div class="pairs">
+          <div><h3>How does it go with AGENTS.md?</h3><p>AGENTS.md tells an agent how to work in your project, and the agent does its best. GUARDS.md sets the limits, and a program checks them on every call. <a href="/blog/guards-md-vs-agents-md-vs-llms-txt/">How they fit together, with llms.txt</a></p></div>
           <div><h3>Claude Code already has deny rules. Why use this?</h3><p>Keep them; the installer writes them for you. They are the settings of one agent. GUARDS.md is one set of rules for every agent you use. It also catches a file that is opened by a one-line program or found by a search through the whole project, and the same file works for MCP servers and your own app.</p></div>
-          <div><h3>Is this a sandbox?</h3><p>No. A sandbox limits what a program can reach, and your project is usually inside it, with its <code>.env</code>. GUARDS.md closes that file. When nobody is watching, use both.</p></div>
+          <div><h3>Is this a sandbox?</h3><p>No. The check reads each call before it runs. If your agent can work in a container that has no secrets in it, use that.</p></div>
           <div><h3>What does it write, and how do I take it out?</h3><p>GUARDS.md, a few lines in AGENTS.md, the check in <code>.guards/</code>, and the settings that start it in Claude Code, Codex and OpenCode. <code class="nb">npx guards-md uninstall</code> takes out all of it but GUARDS.md.</p></div>
           <div><h3>Will it slow my agent down?</h3><p>On GitHub's Linux, macOS and Windows machines it adds 40 to 150 milliseconds to a call. On a busy laptop we have seen about a second.</p></div>
           <div><h3>Does it send anything anywhere?</h3><p>The check is one JavaScript file in your repository. It works on your computer and sends nothing.</p></div>
-          <div><h3>What stops the agent from editing GUARDS.md?</h3><p>The check itself. An edit or a command from the agent that would change the list, the check or the settings that start it is refused. You can change all of them. A script it writes and runs is not looked into, so look at changes to these files before you keep them.</p></div>
+          <div><h3>What stops the agent from editing GUARDS.md?</h3><p>The check itself. An edit of the list, the check or the settings that start it is refused, and so is a command that names them. You can change all of them. A script it runs or an archive it unpacks is not looked into, so look at changes to these files before you keep them.</p></div>
           <div><h3>I found a way past it. Where do I report it?</h3><p><a href="/contact/">Tell us</a>, and we add it to the commands we test on every change.</p></div>
         </div>
         <p class="prose"><a href="/faq/">More questions and answers</a></p>
@@ -518,7 +482,7 @@ boundaries<span class="md-mark">:</span>
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231q"></script>
-  <script type="module" src="/beam.js?v=20261231q"></script>
+  <script type="module" src="/app.js?v=20261231r"></script>
+  <script type="module" src="/beam.js?v=20261231r"></script>
 </body>
 </html>

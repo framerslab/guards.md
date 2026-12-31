@@ -3349,6 +3349,9 @@ function buildClaudePermissionDenyRules(denyPaths) {
   const out = new Set();
   for (const pat of denyPaths) {
     const clean = pat.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+    // Claude Code applies a Read rule to cat, head and git diff too, and a rule has no exceptions. A pattern that also
+    // matches a file made to be shown, .env.example for one, is left to the hook, which tells the two apart.
+    if (['.env.example', '.env.sample', '.env.template'].some((shown) => matchDenyPath(shown, [pat]))) continue;
     const variants = new Set([clean]);
     if (clean.startsWith('**/')) {
       variants.add(`./${clean.slice(3)}`);
@@ -3881,8 +3884,7 @@ function parseRequestedAgents(args, dir) {
         process.exit(1);
       }
     } else if (a === '--git') {
-      explicit = true;
-      installGit = true;
+      installGit = true; // beside the agents; `--agent git` asks for git alone
     } else if (a.startsWith('--') && ALL_CODING_AGENTS.includes(a.slice(2))) {
       explicit = true;
       requested.add(a.slice(2));

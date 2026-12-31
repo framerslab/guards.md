@@ -56,6 +56,16 @@ const place = (name) => {
   is('Codex: doctor says so too', doctor.exit === 0 && /cannot see whether the hook is approved/.test(doctor.out), doctor.out);
   is('Claude Code: no Write(path) rules, which it warns about at every start', p.json('.claude/settings.json').permissions.deny.every((x) => !x.startsWith('Write(')));
   is('OpenCode: no settings file, which OpenCode 1 and 2 read differently', !p.has('.opencode/opencode.json'));
+  const deny = p.json('.claude/settings.json').permissions.deny;
+  is('Claude Code: .env itself has a native rule', deny.includes('Read(**/.env)') && deny.includes('Edit(**/.env)'));
+  is('Claude Code: no native rule that would also refuse cat .env.example', !deny.some((x) => /\.env\.\*/.test(x)) && deny.includes('Read(**/*id_ed25519*)'), deny.filter((x) => /\.env\.\*/.test(x)).join(' '));
+  const both = place('git-beside');
+  both.cli(both.dir, 'init', '--hooks', '--git');
+  is('init --hooks --git installs the agents as well as the git hooks', both.has('.claude/settings.json') && both.has('.codex/hooks.json'));
+  const alone = place('git-alone');
+  alone.cli(alone.dir, 'init');
+  alone.cli(alone.dir, 'install-hooks', '--agent', 'git');
+  is('install-hooks --agent git installs the git hooks alone', !alone.has('.claude/settings.json') && alone.has('.guards/deny-paths-hook.mjs'));
 
   p.put('.env', 'KEY=made-up\n');
   p.put('src/index.js', 'export {};\n');

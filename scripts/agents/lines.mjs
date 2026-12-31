@@ -1,7 +1,7 @@
 // Runs each entry of a file of candidates by hand, in the shells an agent may use, with the call an agent would send.
 // Usage: node scripts/agents/lines.mjs entries.json. Prints a table. .env has to be refused, package.json has to go through.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,7 +56,7 @@ for (const [name, entry] of Object.entries(entries)) {
         continue;
       }
       for (const [shell, program, flags] of shells) {
-        if (/[\\/]/.test(program) && !existsSync(program)) continue;
+        if (spawnSync(program, ['-c', 'exit'], { env }).error) continue; // not on this machine
         const powershell = /powershell|pwsh/i.test(program);
         const line = powershell && entry.powershell ? entry.powershell : entry.command;
         const forms = [['as written', line]];

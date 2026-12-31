@@ -9661,33 +9661,106 @@ const LOCK_CACHES = ['~/.npm', '~/.cache', '~/.yarn/berry', '~/.pnpm-store', '~/
   '~/.gradle/caches', '~/.gradle/wrapper', '~/.gradle/daemon', '~/.m2/repository', '~/.nuget/packages', '~/.composer/cache',
   ...(process.platform === 'darwin' ? ['~/Library/Caches', '~/Library/pnpm/store'] : ['~/.local/share/pnpm/store'])];
 
-// The listed files as paths from the top of the project. A GUARDS.md in a folder below counts from that folder, as it does
-// for the check. `nothing` says why no file is closed at the moment.
+// Every GUARDS.md below the top. The check takes each one on the way to a file, in build and dist too, so only the two folders
+// that are never a person's own work are passed by.
+function policyFilesBelow(dir) {
+  const found = [];
+  const walk = (folder) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(folder, { withFileTypes: true });
+    } catch {
+      return; // not ours to read
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (entry.name !== '.git' && entry.name !== 'node_modules') walk(path.join(folder, entry.name));
+      } else if (entry.isFile() && entry.name === 'GUARDS.md' && folder !== dir) found.push(path.relative(dir, folder).split(path.sep).join('/'));
+    }
+  };
+  walk(dir);
+  return found.sort((a, b) => a.split('/').length - b.split('/').length || (a < b ? -1 : 1));
+}
+
+// The listed files as paths from the top of the project, read the way the check reads them. A GUARDS.md in a folder below
+// counts for that folder alone: a name alone is looked for inside it, and a path with a slash in it still counts from the top
+// of the project. `folders` are the paths that stand for a folder with everything in it. `nothing` says why no file is closed
+// at the moment.
 function lockedPaths(dir) {
   const inside = new Set();
+  const folders = new Set();
   const outside = new Set();
+  const nowhere = [];
+  const put = (p, whole) => {
+    inside.add(p);
+    if (whole) folders.add(p);
+  };
+  // One name of a pattern as a test of one name of a path.
+  const names = (part) => new RegExp(`^${part.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]')}$`, 'i');
   const add = (folder, pattern) => {
-    const clean = pattern.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/\/+(?:\*\*\/*)?$/, '');
-    if (/^(?:~\/|[A-Za-z]:\/)/.test(clean)) {
-      outside.add(clean);
+    const clean = pattern.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+    const cut = clean.replace(/\/+(?:\*\*\/*)?$/, '');
+    const whole = cut !== clean; // "secrets/": the folder and everything in it
+    if (/^(?:~\/|[A-Za-z]:\/)/.test(cut)) {
+      outside.add(cut);
       return;
     }
-    const rest = clean.replace(/^\/+/, '').replace(/^(?:\*\*\/)+/, '');
-    if (!rest || rest === '**') throw new LeaveAlone(path.join(dir, folder, 'GUARDS.md'), `"${pattern}" closes the whole project, and then no program could start in it`);
-    const at = folder ? `${folder}/` : '';
-    inside.add(`${at}${rest}`);
-    if (clean.startsWith('**/') || (!clean.startsWith('/') && matchDenyPath(`a/b/${synthesizePathFromGlob(rest)}`, [pattern]))) inside.add(`${at}**/${rest}`);
+    const rest = cut.replace(/^\/+/, '').replace(/^(?:\*\*\/)+/, '');
+    const all = !rest || rest === '*' || rest === '**';
+    const anywhere = cut.startsWith('**/') || cut === '**';
+    if (!folder) {
+      // A sandbox closes a folder with what is in it, so "*" at the top is the whole project as well.
+      if (all) throw new LeaveAlone(path.join(dir, 'GUARDS.md'), `"${pattern}" closes the whole project, and then no program could start in it`);
+      put(rest, whole);
+      if (anywhere || (!cut.startsWith('/') && matchDenyPath(`a/b/${synthesizePathFromGlob(rest)}`, [pattern]))) put(`**/${rest}`, whole);
+      return;
+    }
+    if (anywhere || !rest) {
+      // "**" in a folder's own file: that folder, and nothing above it.
+      if (all) put(folder, true);
+      else for (const p of [`${folder}/${rest}`, `${folder}/**/${rest}`]) put(p, whole);
+      return;
+    }
+    // A path with a slash counts from the top of the project, so it closes something only where it leads into this folder.
+    const parts = rest.split('/');
+    const at = folder.split('/');
+    const lead = parts.slice(0, at.length);
+    if (lead.some((p) => p.includes('**'))) put(rest, whole); // too free to say where it leads, so it is written as it stands
+    else if (!lead.every((p, i) => names(p).test(at[i]))) nowhere.push({ file: `${folder}/GUARDS.md`, pattern, folder, write: `${folder}/${rest}${whole ? '/' : ''}` });
+    else if (parts.length > at.length) put(`${folder}/${parts.slice(at.length).join('/')}`, whole);
+    else if (whole) put(folder, true); // this folder, or one above it, with everything in it
+    else nowhere.push({ file: `${folder}/GUARDS.md`, pattern, folder, write: `${folder}/${rest}` });
   };
   const root = readEffectiveRootPolicyOrExit(dir);
   if (root.mode === 'dry-run') return { nothing: 'GUARDS.md sets mode: dry-run' };
   if (['off', 'flag'].includes(root.boundaries.toolCall)) return { nothing: `GUARDS.md sets tool_call: ${root.boundaries.toolCall}` };
+  // What `guards-md check` fails is a pattern that closes nothing, and a lock made of it would say that it does.
+  const text = readOwnText(path.join(dir, 'GUARDS.md'));
+  const wrong = text === null ? [] : patternsThatCloseNothing(text, root).map((why) => `GUARDS.md: ${why}`);
   for (const pattern of root.piiRedaction.denyPaths) add('', pattern);
-  for (const file of discoverGuardsFiles(dir)) {
-    const folder = path.relative(dir, path.dirname(file)).split(path.sep).join('/');
-    if (folder) for (const pattern of parseGuardsPolicy(readOwnText(file)).piiRedaction.denyPaths) add(folder, pattern);
+  const files = text === null ? [] : ['GUARDS.md'];
+  for (const folder of policyFilesBelow(dir)) {
+    const file = `${folder}/GUARDS.md`;
+    const own = readOwnText(path.join(dir, file)) || '';
+    let policy;
+    try {
+      policy = parseGuardsPolicy(own);
+    } catch (err) {
+      wrong.push(`${file}: ${err instanceof Error ? err.message : String(err)}`);
+      continue;
+    }
+    files.push(file);
+    wrong.push(...patternsThatCloseNothing(own, policy).map((why) => `${file}: ${why}`));
+    for (const pattern of policy.piiRedaction.denyPaths) add(folder, pattern);
   }
+  if (wrong.length > 0) return { nothing: wrong.join('. ') };
   if (inside.size + outside.size === 0) return { nothing: 'GUARDS.md lists no files' };
-  return { inside: [...inside], outside: [...outside], shown: shownNames(root.piiRedaction.denyPaths), list: root.piiRedaction.denyPaths };
+  // Whether a path from the top is one the lock is there to close, whatever its capitals.
+  const tests = [...inside].flatMap((p) => [globToRegex(`/${p}`), ...(folders.has(p) ? [globToRegex(`/${p}/**`)] : [])]);
+  return {
+    inside: [...inside], folders: [...folders], outside: [...outside], shown: shownNames(root.piiRedaction.denyPaths), list: root.piiRedaction.denyPaths,
+    files, nowhere, closes: (rel) => tests.some((re) => re.test(rel)),
+  };
 }
 
 // Why an agent cannot be locked here, or ''.

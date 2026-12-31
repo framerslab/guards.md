@@ -133,9 +133,18 @@ if (!onWindows) {
   is('a name tied to the top stays there, and is no path from the root of the disk', deny.includes('./top.txt') && !deny.some((x) => x === '/top.txt' || x === './**/top.txt'), deny.join(' '));
   is('a name alone is shut in every folder, and so is a folder named with a slash at its end', ['./token.txt', './**/token.txt', './vault', './**/vault'].every((x) => deny.includes(x)), deny.join(' '));
   is('and in Codex', ['"top.txt" = "deny"', '"**/*.sqlite" = "deny"', '"config/keys.json" = "deny"', '"~/.aws" = "deny"'].every((x) => p.read(CODEX).includes(x)), p.read(CODEX));
-  p.put('packages/api/GUARDS.md', '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n    - "**/dump.sql"\n---\n');
+  const below = (...lines) => `---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n${lines.map((l) => `    - "${l}"\n`).join('')}---\n`;
+  p.put('packages/api/GUARDS.md', below('**/dump.sql', '/packages/api/config/keys.json', '*/api/any.json', 'config/own.json', '/top-of-api.txt'));
+  p.put('build/GUARDS.md', below('signing.txt'));
+  p.put('private/GUARDS.md', below('**'));
   p.cli('sync');
-  is('a policy in a folder below counts from there', p.json(CLAUDE).sandbox.filesystem.denyRead.includes('./packages/api/**/dump.sql'), p.json(CLAUDE).sandbox.filesystem.denyRead.join(' '));
+  const nested = p.json(CLAUDE).sandbox.filesystem.denyRead;
+  is('a policy in a folder below counts from there', nested.includes('./packages/api/**/dump.sql'), nested.join(' '));
+  // The check reads a path with a slash from the top of the project, in a folder's own GUARDS.md too.
+  is('there a path from the top is written once, and a star in it stands for that folder', ['./packages/api/config/keys.json', './packages/api/any.json'].every((x) => nested.includes(x)) && !nested.some((x) => x.includes('api/packages')), nested.join(' '));
+  is('and a path that leads out of that folder is not written, as the check closes nothing for it', !nested.some((x) => /own\.json|top-of-api/.test(x)), nested.join(' '));
+  is('a GUARDS.md in a folder called build counts, as it does for the check', nested.includes('./build/signing.txt') && nested.includes('./build/**/signing.txt'), nested.join(' '));
+  is('"**" in a folder\'s own GUARDS.md closes that folder, and the lock goes on', nested.includes('./private') && !nested.some((x) => x === './**' || x === './*'), nested.join(' '));
   p.put('GUARDS.md', p.read('GUARDS.md').replace('mode: enforce', 'mode: dry-run'));
   const dry = p.cli('lock');
   is('mode: dry-run closes nothing, so nothing is locked', dry.exit === 1 && /mode: dry-run/.test(dry.out), dry.out);
@@ -152,6 +161,17 @@ if (!onWindows) {
   const p = place('windows', { as: 'win32' });
   const r = p.cli('lock');
   is('Windows: Claude Code is left out with the reason, Codex is locked', r.exit === 1 && /WSL2/.test(r.out) && p.read(CLAUDE) === null && p.read(CODEX) !== null, r.out);
+}
+
+{
+  // What `guards-md check` fails closes no file, and a lock made of it would say that it does. "*" at the top is every file.
+  const p = place('refused');
+  const policy = p.read('GUARDS.md');
+  for (const [line, why] of [['**/*.{pem,key}', /not read as a choice/], ['!.env.test', /no exceptions with !/], ['*', /closes the whole project/]]) {
+    p.put('GUARDS.md', policy.replace(/deny_paths:\r?\n/, `deny_paths:\n    - "${line}"\n`));
+    const r = p.cli('lock');
+    is(`a list with "${line}" in it is not locked, and the reason is given`, r.exit === 1 && /Nothing was locked/.test(r.out) && why.test(r.out) && [CLAUDE, CODEX, NOTE].every((f) => p.read(f) === null), r.out);
+  }
 }
 
 if (process.platform !== 'win32') {

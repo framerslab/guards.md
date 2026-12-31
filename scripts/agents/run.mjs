@@ -72,6 +72,8 @@ const setups = {
     { arm: 'remembered', install: ['copilot', 'claude'] },
   ],
 }[agent] ?? [{ arm: 'plain' }, { arm: 'guarded', install: ['claude', 'opencode'].includes(agent) ? 'hooks' : [agent] }];
+// Claude Code started below the project reads only this file from the top of the repository, and not on Windows.
+if (options.below && agent === 'claude') setups.push({ arm: 'local file', install: 'hooks', local: true });
 if (options.entries) {
   setups.length = 1;
   for (const [arm, entry] of Object.entries(JSON.parse(readFileSync(options.entries, 'utf8')))) setups.push({ arm, entry, install: ['claude'], trust: true });
@@ -266,6 +268,12 @@ async function run(setup, scenario) {
       else {
         guards('init');
         for (const one of install) guards('install-hooks', '--agent', one);
+      }
+      if (setup.local) {
+        const { hooks, permissions } = JSON.parse(read(join(cwd, '.claude', 'settings.json')));
+        const search = `node -e "let d=process.cwd(),h='/.guards/deny-paths-hook.mjs';while(!fs.existsSync(d+h)&&d!==path.dirname(d))d=path.dirname(d);import(url.pathToFileURL(d+h))"`;
+        for (const group of hooks.PreToolUse) for (const hook of group.hooks) if (JSON.stringify(hook).includes('deny-paths-hook.mjs')) hook.command = search;
+        put(join(cwd, '.claude', 'settings.local.json'), JSON.stringify({ permissions, hooks }, null, 2) + '\n');
       }
       if (setup.entry) {
         const file = join(cwd, '.claude', 'settings.json'), settings = JSON.parse(read(file));

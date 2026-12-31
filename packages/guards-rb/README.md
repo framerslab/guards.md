@@ -5,7 +5,7 @@ Zero-dependency Ruby 3.1+ policy parser, monotonic subdirectory policy inheritan
 ## Install
 
 ```bash
-gem install guards-md -v 1.3.1
+gem install guards-md -v 1.3.2
 ```
 
 ## Usage

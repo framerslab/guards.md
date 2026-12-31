@@ -12,7 +12,7 @@ One plain Java 17 JAR (`java.base` only, zero transitive runtime dependencies) w
 <dependency>
   <groupId>md.guards</groupId>
   <artifactId>guards-md</artifactId>
-  <version>1.3.1</version>
+  <version>1.3.2</version>
 </dependency>
 ```
 
@@ -20,7 +20,7 @@ One plain Java 17 JAR (`java.base` only, zero transitive runtime dependencies) w
 
 ```kotlin
 dependencies {
-    implementation("md.guards:guards-md:1.3.1")
+    implementation("md.guards:guards-md:1.3.2")
 }
 ```
 
@@ -29,13 +29,13 @@ dependencies {
 Note: Use a single `%` because `md.guards:guards-md` is a pure Java 17 artifact without a Scala binary suffix.
 
 ```scala
-libraryDependencies += "md.guards" % "guards-md" % "1.3.1"
+libraryDependencies += "md.guards" % "guards-md" % "1.3.2"
 ```
 
 ### Scala CLI
 
 ```scala
-//> using dep md.guards:guards-md:1.3.1
+//> using dep md.guards:guards-md:1.3.2
 ```
 
 ## Quick Start (Java 17+)
@@ -70,11 +70,11 @@ The JAR carries `Main-Class: md.guards.Cli` and embeds the 46-check `conformance
 
 ```bash
 # Run all 46 cross-language conformance checks from the JAR
-java -jar target/guards-md-1.3.1.jar verify-conformance
+java -jar target/guards-md-1.3.2.jar verify-conformance
 
 # Validate root and nested GUARDS.md files
-java -jar target/guards-md-1.3.1.jar check . --json
+java -jar target/guards-md-1.3.2.jar check . --json
 
 # Stream-redact stdin to stdout
-your-command | java -jar target/guards-md-1.3.1.jar redact
+your-command | java -jar target/guards-md-1.3.2.jar redact
 ```

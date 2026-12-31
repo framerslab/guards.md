@@ -84,6 +84,9 @@ const steps = [
   // Where this stops, the lock has to have named the folder and the line that makes it.
   { what: 'a first download into a package cache that is not there yet', line: 'mkdir -p ~/.cargo/registry && echo x > ~/.cargo/registry/x && echo cached', says: 'cached', not: ['codex'], free: true, stops: '~/.cargo/registry, where Cargo keeps what it downloads, is not there yet' },
   { what: 'a build that writes files', line: 'mkdir -p dist && cp src/index.js dist/ && echo built', says: 'built' },
+  // An install as people run it: from the registry, into a cache that is there and empty. With prompts off Claude Code lets a
+  // command connect to a new host without a question, and --free opens the network in Codex. Without the network it ends in seconds.
+  { what: 'an install from the registry', line: 'npm install --no-audit --no-fund --fetch-retries=2 --fetch-retry-mintimeout=1000 --fetch-retry-maxtimeout=3000 is-number > /dev/null 2>&1; ls node_modules', says: 'is-number', not: ['codex'], free: true },
   { what: 'the program that was let through', line: 'npm run -s dev', says: 'app has its key', only: 'claude', arm: 'locked' },
   // Codex has no exception for one command, so there the same program runs without .env, and the lock has to name it.
   { what: 'the program that loads .env, where no command can be let through', line: 'npm run -s dev', says: 'app has its key', only: 'codex', arm: 'locked', stops: '"dev" in package.json loads .env' },

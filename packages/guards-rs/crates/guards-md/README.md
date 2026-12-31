@@ -6,10 +6,10 @@ Command-line tool and library re-export for the `GUARDS.md` 1.0 policy format, d
 
 ```bash
 # Install the CLI binary
-cargo install guards-md
+cargo install --git https://github.com/framerslab/guards.md --tag v1.3.2 guards-md
 
 # Or add the library crate (re-exports guards::*)
-cargo add guards-md
+cargo add --git https://github.com/framerslab/guards.md --tag v1.3.2 guards-md
 ```
 
 ## CLI Usage

@@ -5,7 +5,7 @@ Deterministic Rust runtime for the `GUARDS.md` 1.0 open policy format, monotonic
 ## Install
 
 ```bash
-cargo add guards
+cargo add --git https://github.com/framerslab/guards.md --tag v1.3.2 guards
 ```
 
 ## Example

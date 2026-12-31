@@ -83,6 +83,8 @@ A wider list for unattended runs is in [`examples/prompts-off`](./examples/promp
 - secrets that are already in environment variables, the keychain, shell history or logs;
 - anything that is not on the list: destructive commands, pushes, uploads.
 
+One thing that surprises people: a command that loads `.env` by name is refused (`source .env`, `node --env-file=.env`, `npx dotenv -e .env`), while `npm start` and `npm test` run whatever their scripts say. Put the loading in a script of the project and the agent can start it.
+
 For those, run the agent in a container or a virtual machine with only the repository mounted and the network limited. The agents' vendors say the same about their own no-prompt modes.
 
 ---

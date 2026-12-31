@@ -211,7 +211,20 @@ if (!onWindows) {
   p.put('GUARDS.md', p.read('GUARDS.md').replace(/deny_paths:\n/, 'deny_paths:\n    - "**/*.sqlite"\n'));
   const s = p.cli('sync');
   is('sync keeps it in the note as well, and follows the policy for the other agent', s.exit === 1 && /could not follow GUARDS\.md for Claude Code/.test(s.out) && kept() && p.read(CODEX).includes(anyCase('**/*.sqlite')), `${s.out}\n${p.read(NOTE)}`);
+  // A lock that could not follow is no pass and no "ok", and the reason has to be in what is printed, JSON included.
+  const check = p.cli('sync', '--check');
+  is('sync --check does not say PASS when the lock could not follow', check.exit === 1 && !/PASS/.test(check.out) && /sync check FAIL: the lock does not follow GUARDS\.md\./.test(check.out) && /could not follow GUARDS\.md for Claude Code/.test(check.out), check.out);
+  const told = p.cli('sync', '--json');
+  const said = (() => {
+    try {
+      return JSON.parse(told.out);
+    } catch {
+      return {};
+    }
+  })();
+  is('sync --json says then that it is not ok, and why', told.exit === 1 && said.ok === false && said.inSync === false && said.lock?.left[0].agent === 'claude' && /not valid JSON/.test(said.lock.left[0].reason), told.out);
   p.put(CLAUDE, locked);
+  is('and both are content again once the file is put right', p.cli('sync', '--check').exit === 0 && /PASS/.test(p.cli('sync', '--check').out) && JSON.parse(p.cli('sync', '--json').out).ok === true, p.cli('sync', '--check').out);
   const off = p.cli('lock', '--off');
   is('so --off still gives Claude Code its file back, byte for byte', off.exit === 0 && p.read(CLAUDE) === claude && p.read(CODEX) === null && p.read(NOTE) === null, `${off.out}\n${p.read(CLAUDE)}`);
 }
@@ -370,6 +383,51 @@ if (!onWindows) {
   p.cli('lock', '--agent', 'codex');
   const below = p.cli('lock', '--off', '--dir', path.join(p.dir, 'src'));
   is('--off in a folder below the top takes nothing out, and says where the lock is', below.exit === 1 && /There is no lock in .*src\. There is one at the top of this repository\. To take it out: npx guards-md lock --off /.test(below.out) && p.read(CODEX) !== null && exclude().includes('/.guards/lock.json'), below.out);
+}
+
+{
+  // A GUARDS.md with a mistake in it, in a folder below or at the top: one line with the reason from lock, and from doctor
+  // its whole report with the mistake in it. Never the trace of an error.
+  const p = place('mistake');
+  const noTrace = (out) => !/\bat .*guards-md\.mjs|Error:/.test(out);
+  const bad = '---\nguards_spec: "1.0"\nmode: maybe\n---\n';
+  p.put('packages/api/GUARDS.md', bad);
+  const r = p.cli('lock', '--agent', 'codex');
+  is('a mistake in a folder\'s own GUARDS.md: nothing is locked, and one line names the file', r.exit === 1 && r.out.trim() === 'Nothing was locked: packages/api/GUARDS.md: Invalid mode "maybe".' && p.read(CODEX) === null, r.out);
+  fs.rmSync(path.join(p.dir, 'packages/api/GUARDS.md'));
+  p.cli('lock', '--agent', 'codex');
+  p.put('packages/api/GUARDS.md', bad);
+  const d = p.cli('doctor');
+  is('with the lock on, doctor gives its whole report, and its Lock line names the file', /Policy: .*with mistakes/.test(d.out) && /Set up:/.test(d.out) && /Lock: +in place for Codex as it was last written, and it does not follow GUARDS\.md now: packages\/api\/GUARDS\.md: Invalid mode "maybe"\./.test(d.out) && noTrace(d.out), d.out);
+  const dj = p.cli('doctor', '--json');
+  const report = (() => {
+    try {
+      return JSON.parse(dj.out);
+    } catch {
+      return {};
+    }
+  })();
+  is('doctor --json says the same', report.lock?.on.includes('codex') && report.lock.left[0].reason === 'packages/api/GUARDS.md: Invalid mode "maybe"', dj.out);
+  const s = p.cli('sync');
+  is('and sync says in one line why the lock could not follow', s.exit === 1 && /The lock could not follow GUARDS\.md for Codex: packages\/api\/GUARDS\.md: Invalid mode "maybe"\./.test(s.out) && noTrace(s.out), s.out);
+  fs.rmSync(path.join(p.dir, 'packages/api/GUARDS.md'));
+  const policy = p.read('GUARDS.md');
+  p.put('GUARDS.md', policy.replace('mode: enforce', 'mode: nonsense'));
+  const top = p.cli('doctor');
+  is('a mistake in the GUARDS.md at the top does not cut doctor\'s report short either', policy.includes('mode: enforce') && /Policy: .*with mistakes/.test(top.out) && /Set up:/.test(top.out) && /Lock: +in place for Codex as it was last written, and it does not follow GUARDS\.md now: GUARDS\.md: Invalid mode "nonsense"\./.test(top.out) && noTrace(top.out), top.out);
+  const l = p.cli('lock', '--agent', 'codex');
+  is('and lock says it in one line', l.exit === 1 && l.out.trim() === 'Nothing was locked: GUARDS.md: Invalid mode "nonsense".', l.out);
+  p.put('GUARDS.md', policy);
+  // doctor tries Codex's lock in a folder that it makes in .guards. Where it cannot make one it says what it knows.
+  if (!onWindows) {
+    fs.chmodSync(path.join(p.dir, '.guards'), 0o555);
+    const shut = p.cli('doctor');
+    fs.chmodSync(path.join(p.dir, '.guards'), 0o755);
+    is('doctor with a .guards that cannot be written says that the lock is on, and does not end in an error', /Lock: +on for Codex$/m.test(shut.out) && noTrace(shut.out), shut.out);
+  }
+  fs.renameSync(path.join(p.dir, '.guards'), path.join(p.home, 'guards-aside'));
+  const gone = p.cli('doctor');
+  is('doctor without .guards gives its whole report as well', /Check: +not installed/.test(gone.out) && /Lock: +on for Codex/.test(gone.out) && noTrace(gone.out), gone.out);
 }
 
 {

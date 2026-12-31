@@ -7318,19 +7318,24 @@ function cmdSync(args) {
   refresh(path.join(dir, 'llms.txt'), (cur) => computeHtmlFencedContent(cur, buildLlmsTxtLinkBlock(/\[GUARDS\.md\]\(([^)]+)\)/.exec(cur)?.[1] || '/GUARDS.md')));
 
   const inSync = updatedFiles.length === 0;
+  // A lock that could not follow the policy is no pass and no "ok", and its reason belongs in what is printed, JSON included.
+  const lockFollows = lock.left.length === 0;
   if (jsonOut) {
     console.log(JSON.stringify({
-      ok: (checkOnly ? inSync : true) && result.skipped.length === 0,
-      inSync,
+      ok: (checkOnly ? inSync : true) && result.skipped.length === 0 && lockFollows,
+      inSync: inSync && lockFollows,
       dryRun: effectiveDry,
       syncedAgents: result.done,
       skipped: result.skipped,
       gitHooksSynced: result.gitDone,
       updatedFiles,
+      lock: { on: lock.agents, left: lock.left },
     }, null, 2));
   } else if (checkOnly) {
-    if (inSync && !process.exitCode) {
+    if (inSync && !process.exitCode && lockFollows) {
       console.log(`GUARDS.md sync check PASS: all installed hooks and fences match ${guardsPath}`);
+    } else if (inSync && !process.exitCode) {
+      console.error('GUARDS.md sync check FAIL: the lock does not follow GUARDS.md.');
     } else {
       console.error(`GUARDS.md sync check FAIL: ${updatedFiles.length} file(s) out of sync:`);
       for (const f of updatedFiles) console.error(`  - ${f}`);
@@ -7343,8 +7348,8 @@ function cmdSync(args) {
     for (const line of oneSideIgnored({ dir, inGit: git.at !== null }, result.done)) console.log(line);
   }
   if (!jsonOut) tellStrayGitLines(dir, git);
-  for (const l of lock.left) {
-    if (!jsonOut) console.error(`The lock could not follow GUARDS.md for ${AGENT_NAMES[l.agent]}: ${l.reason}.`);
+  for (const reason of new Set(lock.left.map((l) => l.reason))) {
+    if (!jsonOut) console.error(`The lock could not follow GUARDS.md for ${inWords(lock.left.filter((l) => l.reason === reason).map((l) => AGENT_NAMES[l.agent]))}: ${reason}.`);
     process.exitCode = 1;
   }
 
@@ -9734,11 +9739,18 @@ function lockedPaths(dir) {
     else if (whole) put(folder, true); // this folder, or one above it, with everything in it
     else nowhere.push({ file: `${folder}/GUARDS.md`, pattern, folder, write: `${folder}/${rest}` });
   };
-  const root = readEffectiveRootPolicyOrExit(dir);
+  // A GUARDS.md with a mistake in it is a reason like any other: doctor and sync go on with the rest of what they say.
+  const mistake = (file, err) => `${file}: ${(err instanceof Error ? err.message : String(err)).replace(/^GUARDS\.md: /, '')}`;
+  const text = readOwnText(path.join(dir, 'GUARDS.md'));
+  let root;
+  try {
+    root = text === null ? createDefaultGuardsPolicy() : parseGuardsPolicy(text);
+  } catch (err) {
+    return { nothing: mistake('GUARDS.md', err) };
+  }
   if (root.mode === 'dry-run') return { nothing: 'GUARDS.md sets mode: dry-run' };
   if (['off', 'flag'].includes(root.boundaries.toolCall)) return { nothing: `GUARDS.md sets tool_call: ${root.boundaries.toolCall}` };
   // What `guards-md check` fails is a pattern that closes nothing, and a lock made of it would say that it does.
-  const text = readOwnText(path.join(dir, 'GUARDS.md'));
   const wrong = text === null ? [] : patternsThatCloseNothing(text, root).map((why) => `GUARDS.md: ${why}`);
   for (const pattern of root.piiRedaction.denyPaths) add('', pattern);
   const files = text === null ? [] : ['GUARDS.md'];
@@ -9749,7 +9761,7 @@ function lockedPaths(dir) {
     try {
       policy = parseGuardsPolicy(own);
     } catch (err) {
-      wrong.push(`${file}: ${err instanceof Error ? err.message : String(err)}`);
+      wrong.push(mistake(file, err));
       continue;
     }
     files.push(file);
@@ -10652,7 +10664,7 @@ function lockState(dir) {
     agents = agents.filter((a) => a === 'codex' || note?.agents.includes(a) || shows());
     if (agents.length === 0) return { agents, behind: [], left: [] };
     const plan = planLock(dir, { agents, except: note?.except || [], free: codexLockIn(dir) === 'free' }, note);
-    return { agents, plan, behind: plan.writes.filter(([file, text]) => readOwnText(file) !== text).map(([file]) => file), left: plan.paths.nothing ? [{ agent: agents[0], reason: plan.paths.nothing }] : plan.left };
+    return { agents, plan, behind: plan.writes.filter(([file, text]) => readOwnText(file) !== text).map(([file]) => file), left: plan.paths.nothing ? agents.map((agent) => ({ agent, reason: plan.paths.nothing, policy: true })) : plan.left };
   } catch (err) {
     if (!(err instanceof LeaveAlone)) throw err;
     return { agents, behind: [], left: [{ agent: agents[0], reason: err.message, ...(err.file === path.join(dir, LOCK_NOTE) ? { lost: true } : {}) }] };
@@ -10666,6 +10678,8 @@ function tellLock(dir) {
   // The note is gone or cannot be read: the lock may well be in the file, and this tool can neither follow it nor take it out.
   const lost = left.find((l) => l.lost);
   if (lost) return `NOT IN ORDER for ${AGENT_NAMES[lost.agent]}: ${lost.reason}.`;
+  // The policy closes nothing as it stands, or has a mistake in it. What the lock closed when it was last written, it closes.
+  if (left[0]?.policy) return `in place for ${names} as it was last written, and it does not follow GUARDS.md now: ${left[0].reason}.`;
   if (left.length > 0) return `NOT WORKING for ${inWords(left.map((l) => AGENT_NAMES[l.agent]))}: ${left[0].reason}.`;
   if (behind.length > 0) return `on for ${names}, and behind GUARDS.md. Run npx guards-md sync`;
   const tried = agents.includes('codex') ? tryCodexLock(dir, lockedPaths(dir)) : '';

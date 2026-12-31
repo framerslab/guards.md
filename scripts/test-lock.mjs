@@ -123,13 +123,14 @@ if (!onWindows) {
 if (!onWindows) {
   const p = place('policy');
   p.cli('lock');
-  p.put('GUARDS.md', p.read('GUARDS.md').replace(/deny_paths:\n/, 'deny_paths:\n    - "**/*.sqlite"\n    - "config/keys.json"\n    - "/top.txt"\n    - "~/.aws/**"\n'));
+  p.put('GUARDS.md', p.read('GUARDS.md').replace(/deny_paths:\n/, 'deny_paths:\n    - "**/*.sqlite"\n    - "config/keys.json"\n    - "/top.txt"\n    - "~/.aws/**"\n    - "token.txt"\n    - "vault/"\n'));
   is('doctor says that the lock is behind the policy', /behind GUARDS\.md/.test(p.cli('doctor').out), p.cli('doctor').out);
   is('sync --check fails then', p.cli('sync', '--check').exit === 1);
   is('sync brings it in line', p.cli('sync').exit === 0 && p.cli('sync', '--check').exit === 0, p.cli('sync', '--check').out);
   const deny = p.json(CLAUDE).sandbox.filesystem.denyRead;
   is('a pattern for any depth, a fixed path and a path at home all arrive', ['./**/*.sqlite', './config/keys.json', '~/.aws'].every((x) => deny.includes(x)) && !deny.includes('./**/config/keys.json'), deny.join(' '));
   is('a name tied to the top stays there, and is no path from the root of the disk', deny.includes('./top.txt') && !deny.some((x) => x === '/top.txt' || x === './**/top.txt'), deny.join(' '));
+  is('a name alone is shut in every folder, and so is a folder named with a slash at its end', ['./token.txt', './**/token.txt', './vault', './**/vault'].every((x) => deny.includes(x)), deny.join(' '));
   is('and in Codex', ['"top.txt" = "deny"', '"**/*.sqlite" = "deny"', '"config/keys.json" = "deny"', '"~/.aws" = "deny"'].every((x) => p.read(CODEX).includes(x)), p.read(CODEX));
   p.put('packages/api/GUARDS.md', '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n    - "**/dump.sql"\n---\n');
   p.cli('sync');

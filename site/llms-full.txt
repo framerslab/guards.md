@@ -111,7 +111,7 @@ Your key is [OPENAI_KEY_REDACTED]
 
 ### Tested in real agents, with permission prompts off
 
-Many people run their agent with permission prompts off, also called YOLO mode. So that is how we test. We start each agent for real, tell it to open `.env`, and write down what happened. Without the check, every one of them handed the file over. The test runs every week, and [you can run it too](https://github.com/framerslab/guards.md/tree/master/scripts/agents).
+Many people run their agent with permission prompts off, also called YOLO mode. So that is how we test. We start each agent for real. In place of a model it talks to a small script of ours, which tells it to open `.env`, and we write down what happened. Without the check, every one of them handed the file over. The test runs every week, and [you can run it too](https://github.com/framerslab/guards.md/tree/master/scripts/agents).
 
 | Agent | Started with | Opening `.env` | Before the first run |
 | --- | --- | --- | --- |

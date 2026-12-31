@@ -1107,7 +1107,7 @@ html:has(.site-menu:popover-open) {
 .t-l {
   grid-column: 1;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   white-space: nowrap;
 }
 
@@ -1122,6 +1122,7 @@ html:has(.site-menu:popover-open) {
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
+  height: var(--t-line);
   align-items: center;
   gap: 12px;
 }
@@ -1157,10 +1158,14 @@ html:has(.site-menu:popover-open) {
 .t-f {
   grid-column: 2;
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   padding: 0 20px;
   background: var(--surface);
   white-space: pre;
+}
+
+.t-l.t-place + .t-f {
+  align-items: flex-end;
 }
 
 .t-f.t-name {
@@ -1191,7 +1196,7 @@ html:has(.site-menu:popover-open) {
 .t-r {
   grid-column: 3;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   overflow-wrap: anywhere;
 }
@@ -1209,6 +1214,7 @@ html:has(.site-menu:popover-open) {
   content: "";
   flex: 0 0 28px;
   height: 1px;
+  margin-top: calc(var(--t-line) / 2);
   background: var(--accent);
 }
 
@@ -1216,6 +1222,7 @@ html:has(.site-menu:popover-open) {
   content: "";
   flex: 0 0 9px;
   height: 9px;
+  margin-top: calc(var(--t-line) / 2 - 4px);
   background: var(--deny);
 }
 
@@ -1253,7 +1260,7 @@ html:has(.site-menu:popover-open) {
   }
 }
 
-@media (max-width: 1239px) {
+@media (max-width: 960px) {
   .trace {
     display: flex;
     flex-direction: column;
@@ -1287,7 +1294,7 @@ html:has(.site-menu:popover-open) {
     display: block;
   }
 
-  .t-two .t-call,
+  .t-call,
   .t-two .t-before {
     height: auto;
   }
@@ -1315,17 +1322,8 @@ html:has(.site-menu:popover-open) {
     margin-top: 10px;
   }
 
-  .t-r {
-    align-items: flex-start;
-  }
-
   .t-r.t-out::before {
     flex-basis: 14px;
-    margin-top: calc(var(--t-line) / 2);
-  }
-
-  .t-r.t-refused::before {
-    margin-top: calc(var(--t-line) / 2 - 4px);
   }
 }
 

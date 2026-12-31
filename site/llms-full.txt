@@ -228,7 +228,7 @@ npx guards-md init --hooks --all-agents
 
 This writes the check where each vendor's documentation says it belongs. We have not started these three ourselves yet, so try it before you rely on it: put a made-up value in `.env` and ask the agent to read it.
 
-- **Cursor** asks the check before it reads a file and before it runs a command. Its edits are not checked.
+- **Cursor** asks the check before every call, and refuses when the check cannot run.
 - **GitHub Copilot** runs the check only in a folder you trust.
 - **Cline** runs the check only when hooks are switched on in its settings.
 The same command also leaves an ignore file and a note for Aider, Goose, Roo Code and Continue. That is a request the agent can overlook. For Windsurf it writes the file that older versions read, and the agent that has replaced it since does not.

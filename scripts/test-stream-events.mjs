@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createSseGuardTransformStream, redactOnePass } from '../packages/guards-cli/guards-core.mjs';
+import { createGuardPipeline, createSseGuardTransformStream, redactOnePass } from '../packages/guards-cli/guards-core.mjs';
 import worker from '../site/_worker.js';
 import { redactOnePass as redactOnSite, runAgentosGuardStream } from '../site/tier0-engine.js';
 
@@ -156,3 +156,10 @@ for (const style of ['placeholder', 'category-tag', 'indexed-placeholder', 'mask
     assert.equal(result.singlePassEquivalent, true);
   });
 }
+
+test('Text in place of an object is refused or looked at, never let through', async () => {
+  const guard = createGuardPipeline();
+  assert.throws(() => guard.guardToolCall('read_file', { path: '.env' }), /takes an object/);
+  await assert.rejects(() => guard.guardMemoryWrite('bob@acme.com'), /takes an object/);
+  assert.equal(guard.guardToolOutput('ask bob@acme.com').text, 'ask [EMAIL]');
+});

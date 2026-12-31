@@ -175,7 +175,7 @@ let version = options.binary ? undefined : installed.version;
 const cli = (() => {
   if (!options.change) return resolve(options.cli);
   const copy = mkdtempSync(join(tmpdir(), 'guards-cli-'));
-  process.on('exit', () => rmSync(copy, { recursive: true, force: true }));
+  process.on('exit', () => rmSync(copy, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }));
   cpSync(dirname(resolve(options.cli)), copy, { recursive: true });
   const file = join(copy, basename(options.cli));
   let text = read(file);

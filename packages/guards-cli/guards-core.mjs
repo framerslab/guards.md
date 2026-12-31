@@ -678,7 +678,7 @@ export function policyToScanOptions(policy, overrides = {}) {
     maxBlockChars: overrides.maxBlockChars ?? pr.maxBlockChars ?? 4096,
     allowlist: overrides.allowlist !== undefined ? overrides.allowlist : (pr.allowlist || []),
     denylist,
-    customDetectors: Array.isArray(overrides.customDetectors) ? overrides.customDetectors : [],
+    customDetectors: overrides.customDetectors ?? eff.customDetectors ?? [],
     style: overrides.style ?? pr.style ?? 'placeholder',
     stripAnsi: Boolean(overrides.stripAnsi),
     blockOnMatch: Boolean(overrides.blockOnMatch),
@@ -2320,7 +2320,7 @@ export function createGuardedFetch(options = {}) {
     throw new Error('createGuardedFetch requires a fetch implementation');
   }
   const onReceipt = typeof options.onReceipt === 'function' ? options.onReceipt : null;
-  const normalizedCustomDetectors = normalizePipelineCustomDetectors(options.customDetectors);
+  const normalizedCustomDetectors = options.customDetectors ? normalizePipelineCustomDetectors(options.customDetectors) : policy.customDetectors ?? [];
   const scanOpts = policyToScanOptions(policy, { customDetectors: normalizedCustomDetectors });
   const decoder = new TextDecoder('utf-8');
   const encoder = new TextEncoder();
@@ -2566,6 +2566,12 @@ function scrubStructuredValue(value, scanOpts, allowedKeys, currentPath, stats, 
   return value;
 }
 
+// Text in place of an object has none of the named values, and the check would let it through without a look.
+function namedValues(method, wanted, given) {
+  if (given && typeof given === 'object' && !Array.isArray(given)) return given;
+  throw new TypeError(`${method} takes an object: ${method}(${wanted})`);
+}
+
 export function createGuardPipeline(options = {}) {
   const policy = typeof options.policy === 'string'
     ? parseGuardsPolicy(options.policy)
@@ -2573,7 +2579,7 @@ export function createGuardPipeline(options = {}) {
   const premiseVerifier = typeof options.premiseVerifier === 'function' ? options.premiseVerifier : null;
   const premiseVerifierTimeoutMs = Math.max(50, Number(options.premiseVerifierTimeoutMs ?? 5000) || 5000);
   const repoRoot = typeof options.repoRoot === 'string' ? options.repoRoot : '';
-  const normalizedCustomDetectors = normalizePipelineCustomDetectors(options.customDetectors);
+  const normalizedCustomDetectors = options.customDetectors ? normalizePipelineCustomDetectors(options.customDetectors) : policy.customDetectors ?? [];
   const customGuards = Array.isArray(options.customGuards) ? options.customGuards : [];
   const dryRun = policy.mode === 'dry-run';
 
@@ -2776,7 +2782,8 @@ export function createGuardPipeline(options = {}) {
       return evaluateTextBoundary('input', policy.boundaries.input, text);
     },
 
-    guardToolCall({ toolName = '', args = {}, path: explicitPath } = {}) {
+    guardToolCall(call = {}) {
+      const { toolName = '', args = {}, path: explicitPath } = namedValues('guardToolCall', '{ toolName, args }', call);
       const action = policy.boundaries.toolCall;
       const candidates = extractCoreCandidatePaths(toolName, args, explicitPath);
       const isMutating = MUTATING_TOOL_HINT_RE.test(toolName);
@@ -2857,7 +2864,8 @@ export function createGuardPipeline(options = {}) {
       };
     },
 
-    guardToolOutput({ output } = {}) {
+    guardToolOutput(result = {}) {
+      const { output } = typeof result === 'string' ? { output: result } : namedValues('guardToolOutput', '{ output }', result);
       const action = policy.boundaries.toolOutput;
       if (typeof output === 'string' || output === null || output === undefined) {
         const res = evaluateTextBoundary('tool_output', action, output ?? '');
@@ -2949,7 +2957,8 @@ export function createGuardPipeline(options = {}) {
       });
     },
 
-    async guardMemoryWrite({ userMessage = '', draftReply = '', record } = {}) {
+    async guardMemoryWrite(entry = {}) {
+      const { userMessage = '', draftReply = '', record } = namedValues('guardMemoryWrite', '{ userMessage, draftReply, record }', entry);
       const action = policy.boundaries.memoryWrite;
       if (action === 'off' && !hasCustomGuardsFor('memory_write')) {
         return { ok: true, allowed: true, decision: 'allow', boundary: 'memory_write', reasonCode: null, categories: [], record, draftReply };

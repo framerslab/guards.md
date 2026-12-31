@@ -246,7 +246,7 @@
         </div>
         <p>This writes the check where each vendor's documentation says it belongs. We have not started these three ourselves yet, so try it before you rely on it: put a made-up value in <code>.env</code> and ask the agent to read it.</p>
         <ul class="plain-list">
-          <li><strong>Cursor</strong> asks the check before it reads a file and before it runs a command. Its edits are not checked.</li>
+          <li><strong>Cursor</strong> asks the check before every call, and refuses when the check cannot run.</li>
           <li><strong>GitHub Copilot</strong> runs the check only in a folder you trust.</li>
           <li><strong>Cline</strong> runs the check only when hooks are switched on in its settings.</li>
         </ul>

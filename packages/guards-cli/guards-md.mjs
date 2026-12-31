@@ -375,6 +375,15 @@ function discoverGuardsFiles(rootDir) {
   return found;
 }
 
+// Patterns that are allowed to stand there and close no file, though the person who wrote them thinks they do.
+function patternsThatCloseNothing(text, policy) {
+  const { denyPaths } = policy.piiRedaction;
+  const out = denyPaths.filter((p) => /(?:^|\/)!/.test(p)).map((p) => `deny_paths has "${p.replace(/^\*\*\//, '')}": there are no exceptions with !. List only what stays closed`);
+  out.push(...denyPaths.filter((p) => /\{[^{}]*,[^{}]*\}/.test(p)).map((p) => `deny_paths has "${p}": {a,b} is not read as a choice. Write one line for each`));
+  if (denyPaths.length === 0 && /^\s*deny_paths:\s*(?:#.*)?$/m.test(text)) out.push('deny_paths has no entries, so no file is closed. Add some, or write deny_paths: [] if you mean that');
+  return out;
+}
+
 function validatePolicyTree(targetDir) {
   const files = discoverGuardsFiles(targetDir);
   if (files.length === 0) {
@@ -396,6 +405,7 @@ function validatePolicyTree(targetDir) {
       const raw = fs.readFileSync(file, 'utf8');
       const parsed = parseGuardsPolicy(raw);
       const dir = path.dirname(file);
+      errors.push(...patternsThatCloseNothing(raw, parsed).map((why) => `${rel}: ${why}`));
 
       let effective = parsed;
       let parentDir = path.dirname(dir);
@@ -449,16 +459,22 @@ function collectEffectivePolicyForRelPath(repoRoot, targetRel) {
       eff = eff ? mergeGuardsPolicies(eff, parsed) : parsed;
     }
   }
-  return eff || createDefaultGuardsPolicy();
+  return { ...(eff || createDefaultGuardsPolicy()), customDetectors: ownDetectorsOrExit(repoRoot) };
+}
+
+// The team's own patterns count wherever a text is looked through.
+function ownDetectorsOrExit(dir) {
+  const own = loadRepoCustomDetectorsResult(dir);
+  if (own.ok) return own.detectors;
+  console.error(`${own.error} (failing closed)`);
+  process.exit(2);
 }
 
 function readEffectiveRootPolicyOrExit(dir) {
   const guardsPath = path.join(dir, 'GUARDS.md');
-  if (!fs.existsSync(guardsPath)) {
-    return createDefaultGuardsPolicy();
-  }
   try {
-    return parseGuardsPolicy(fs.readFileSync(guardsPath, 'utf8'));
+    const policy = fs.existsSync(guardsPath) ? parseGuardsPolicy(fs.readFileSync(guardsPath, 'utf8')) : createDefaultGuardsPolicy();
+    return { ...policy, customDetectors: ownDetectorsOrExit(dir) };
   } catch (err) {
     console.error(`Malformed GUARDS.md at ${guardsPath} (failing closed): ${err instanceof Error ? err.message : String(err)}`);
     process.exit(2);
@@ -626,6 +642,17 @@ function runHookRuntime(deps) {
 
   const parsedPolicies = new Map();
 
+  // The team's own patterns, .guards/custom-detectors.json. One with a mistake in it stops every call, as a GUARDS.md with one does.
+  const ownDetectors = new Map();
+  function ownDetectorsOf(repoRoot) {
+    if (ownDetectors.has(repoRoot)) return ownDetectors.get(repoRoot);
+    const file = hPath.join(repoRoot, '.guards', 'custom-detectors.json');
+    const read = hFs.existsSync(file) ? validateCustomDetectorsConfig(hFs.readFileSync(file, 'utf8')) : { ok: true, detectors: [] };
+    if (!read.ok) emitProtocolDeny(`GUARDS.md hook: ${file}: ${read.error} (failing closed)`, true);
+    ownDetectors.set(repoRoot, read.detectors);
+    return read.detectors;
+  }
+
   function collectPolicyForTarget(repoRoot, targetRel) {
     const cleanTargetRel = String(targetRel || '').replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
     const segments = cleanTargetRel.split('/').filter(Boolean);
@@ -654,7 +681,7 @@ function runHookRuntime(deps) {
         eff = eff ? mergeGuardsPolicies(eff, parsed) : parsed;
       }
     }
-    return eff || createDefaultGuardsPolicy();
+    return { ...(eff || createDefaultGuardsPolicy()), customDetectors: ownDetectorsOf(repoRoot) };
   }
 
   function toCheckablePath(repoRoot, absPath) {
@@ -4990,6 +5017,7 @@ function runHookRuntime(deps) {
         const fileScanOpts = policyToScanOptions(filePol, {
           onlySecrets: true,
           ...(isGuardsPolicyFile ? { denylist: [] } : {}),
+          ...(sp.endsWith('.guards/custom-detectors.json') ? { customDetectors: [] } : {}), // its examples match its own patterns
         });
         const hits = scanDeterministic(addedLines.join('\n'), fileScanOpts);
         if (hits.length > 0) {
@@ -8170,6 +8198,7 @@ function cmdPreCommit(args) {
         const fileScanOpts = policyToScanOptions(effPol, {
           onlySecrets: !includePii,
           ...(isGuardsFile ? { denylist: [] } : {}),
+          ...(checkRel.endsWith('.guards/custom-detectors.json') ? { customDetectors: [] } : {}),
         });
         const hits = scanDeterministic(text, fileScanOpts);
         if (hits.length > 0) {
@@ -8260,6 +8289,7 @@ function cmdPreCommit(args) {
         const fileScanOpts = policyToScanOptions(effPol, {
           onlySecrets: !includePii,
           ...(isGuardsFile ? { denylist: [] } : {}),
+          ...(currentFile.endsWith('.guards/custom-detectors.json') ? { customDetectors: [] } : {}),
         });
         const hits = scanDeterministic(currentHunk.join('\n'), fileScanOpts);
         if (hits.length > 0) {

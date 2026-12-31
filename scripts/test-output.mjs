@@ -26,10 +26,12 @@ const run = (args, input, stop = Infinity) => new Promise((resolve) => {
   child.stdin.end(input);
   child.stderr.on('data', (d) => { err += d; });
   child.stdout.setEncoding('utf8');
-  setTimeout(() => child.stdout.on('data', (d) => {
+  child.stdout.on('data', (d) => {
     out += d;
     if (out.length >= stop) child.stdout.destroy();
-  }), 1000);
+  });
+  child.stdout.pause();
+  setTimeout(() => child.stdout.resume(), 1000);
   child.on('close', (code) => resolve({ out, code, err }));
 });
 

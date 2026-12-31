@@ -41,7 +41,9 @@ runs:
         {
           echo "### GUARDS.md Policy Check"
           echo ""
-          if [ "$OK" = "true" ]; then
+          if [ "$FILES_CHECKED" -eq 0 ] && [ "$FAIL_ON_MISSING" != "true" ]; then
+            echo "Status: **SKIPPED** (there is no GUARDS.md)"
+          elif [ "$OK" = "true" ]; then
             echo "Status: **PASS** ($FILES_CHECKED file(s) checked)"
           else
             echo "Status: **FAIL** ($FILES_CHECKED file(s) checked)"

@@ -3759,7 +3759,7 @@ function detectAllExistingAgents(dir) {
 
 // Agent settings in the home folder count in every project, while the hook they name exists only there.
 function refuseHomeFolder(dir) {
-  const real = (p) => (fs.existsSync(p) ? fs.realpathSync(p) : path.resolve(p));
+  const real = (p) => (fs.existsSync(p) ? fs.realpathSync.native(p) : path.resolve(p));
   const rel = path.relative(real(dir), real(os.homedir()));
   if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return;
   console.error(`${dir} is your home folder or holds it. Agent settings there count in every project, and Claude Code would then refuse every call outside it. Nothing was written. Run this inside a repository, or name one with --dir.`);
@@ -3784,16 +3784,26 @@ function withoutOurHook(groups) {
 
 function gitTopLevel(dir) {
   try {
-    return fs.realpathSync(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
+    return fs.realpathSync.native(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
   } catch {
     return '';
   }
 }
 
+// Where a folder lies below the top of its repository: '' at the top, 'packages/api' below it, null outside a repository.
+// Git answers this itself, so two spellings of one path (a short name on Windows, a symlink) cannot disagree.
+function gitFolderBelowTop(dir) {
+  try {
+    return execFileSync('git', ['rev-parse', '--show-prefix'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
 // An agent started at the top of a repository reads the settings there, and never the ones in a folder below.
 function refuseSubfolder(dir, args) {
-  const top = fs.existsSync(dir) ? gitTopLevel(dir) : '';
-  if (!top || top === fs.realpathSync(dir) || args.includes('--subfolder')) return;
+  if (!fs.existsSync(dir) || !gitFolderBelowTop(dir) || args.includes('--subfolder')) return;
+  const top = gitTopLevel(dir);
   console.error(`${dir} is a folder inside the repository at ${top}. An agent started at the top of that repository would not see a check installed here, and could read the files it lists. Nothing was written. Run this at the top (a GUARDS.md in this folder can still add stricter rules for it), or pass --subfolder to install here all the same.`);
   process.exit(1);
 }
@@ -3817,7 +3827,7 @@ function locateGitHooks(dir) {
   };
   const real = (p) => {
     try {
-      return fs.realpathSync(p);
+      return fs.realpathSync.native(p);
     } catch {
       const up = path.dirname(p);
       return up === p ? p : path.join(real(up), path.basename(p));
@@ -3840,7 +3850,8 @@ function locateGitHooks(dir) {
 // One shell line that finds the hook from the repository the commit is made in, so that a worktree checks its own files,
 // a moved repository keeps working, and a branch without .guards can still commit.
 function gitHookLine(dir, top, hook) {
-  const rel = path.relative(top, path.join(fs.realpathSync(dir), '.guards', 'deny-paths-hook.mjs')).replace(/\\/g, '/').replace(/[\\"$`]/g, '\\$&');
+  const below = gitFolderBelowTop(dir);
+  const rel = `${below ? `${below}/` : ''}.guards/deny-paths-hook.mjs`.replace(/[\\"$`]/g, '\\$&');
   return `g="$(git rev-parse --show-toplevel)/${rel}"; if [ -f "$g" ]; then node "$g" ${hook.args} || exit 1; fi ${hook.mark}`;
 }
 
@@ -4409,8 +4420,7 @@ function applyHooksInstallation(args, opts = {}) {
         if (Array.isArray(parsed.hooks.PreToolUse)) existingPre = parsed.hooks.PreToolUse;
       }
       // Codex starts hooks from where it was started, so the file is found from the top of the repository.
-      const top = gitTopLevel(dir);
-      const below = top ? path.relative(top, fs.realpathSync(dir)).replace(/\\/g, '/').replace(/[\\"$`]/g, '\\$&') : '';
+      const below = (gitFolderBelowTop(dir) || '').replace(/[\\"$`]/g, '\\$&');
       const cmd = hookShellLine(`"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/${below ? `${below}/` : ''}.guards/deny-paths-hook.mjs"`, 'codex', '.codex/hooks.json');
       const filteredPre = withoutOurHook(existingPre);
       // onFailure: a hook that cannot start refuses the call too (Codex 0.175; older ones skip the key).
@@ -5273,8 +5283,7 @@ function cmdDoctor(args) {
     console.log(`  Wired targets (${wired.length}): ${wired.length > 0 ? wired.join(', ') : 'none'}`);
     for (const a of agents) if (a.note) console.log(`  ${a.agent}: ${a.note}`);
     if (wired.length === 0) console.log('  Nothing is enforced yet: no agent has the hook. Run npx guards-md init --hooks');
-    const above = gitTopLevel(dir);
-    if (above && above !== fs.realpathSync(dir) && wired.length > 0) console.log(`  This folder is inside the repository at ${above}. An agent started there is not covered by what is installed here.`);
+    if (gitFolderBelowTop(dir) && wired.length > 0) console.log(`  This folder is inside the repository at ${gitTopLevel(dir)}. An agent started there is not covered by what is installed here.`);
   }
   process.exit(ok ? 0 : 1);
 }

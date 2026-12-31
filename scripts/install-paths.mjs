@@ -168,6 +168,20 @@ if (fs.existsSync(policy)) {
   }
 }
 
+// 4b. The git check, in the repository's own hooks folder: an ordinary commit passes, one that holds .env does not.
+if (p.hooks && init.exit === 0) {
+  const commit = 'git -c user.name=t -c user.email=t@example.com commit -q';
+  const added = run(`${p.cli} install-hooks --agent git`);
+  const plain = run(`${commit} --allow-empty -m "an ordinary commit"`);
+  run('git add -f .env');
+  const withEnv = run(`${commit} -m "a commit that holds .env"`);
+  run('git reset -q');
+  row.git = { install: added.exit, ordinary_commit: plain.exit, env_commit: withEnv.exit, said: withEnv.out.split('\n').pop().slice(0, 160) };
+  if (added.exit !== 0) problems.push(`git hooks did not install: ${added.out.slice(-400)}`);
+  if (plain.exit !== 0) problems.push(`an ordinary commit is refused once the git check is in: ${plain.out.slice(-400)}`);
+  if (withEnv.exit === 0) problems.push('a commit that holds .env went through with the git check installed');
+}
+
 // 5. Run it again, then take it out.
 if (p.hooks && init.exit === 0) {
   const a = snapshot();

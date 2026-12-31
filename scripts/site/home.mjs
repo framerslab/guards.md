@@ -69,7 +69,7 @@ const stories = [
     calls: [
       ['files.read("README.md")'],
       ['files.read(".env")', 'deny_paths blocked MCP tool "read" on ".env"', 'env'],
-      ['chat.send("password: …")', '(block_secrets) blocked MCP tool "send" (PASSWORD)', 'send'],
+      ['chat.send("password: …")', 'tool_call (block_secrets) blocked MCP tool "send"', 'send'],
       ['logs.tail(20)', null, 'output', 'retry with key [STRIPE_KEY_REDACTED]'],
       ['tickets.search("login")'],
     ] },

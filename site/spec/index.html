@@ -3,16 +3,20 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GUARDS.md 1.0 Spec: AI Agent Guardrails &amp; Stream Redaction</title>
-  <meta name="description" content="GUARDS.md 1.0 specification: Strict YAML header, five check points, 36 secret and PII detectors, BYOG custom rules, 256-char stream buffer, and portability rules." />
+  <title>GUARDS.md 1.0 spec: the file format, line by line</title>
+  <meta name="description" content="The exact definition of GUARDS.md: which settings exist, what each one does, how files in subfolders combine, and what a program that reads it has to do." />
   <link rel="canonical" href="https://www.guards.md/spec/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/spec/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/spec/" />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-next-400.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-next-600.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-mono-400.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-mono-600.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#050706" />
-  <meta property="og:title" content="GUARDS.md 1.0 Spec: AI Agent Guardrails &amp; Stream Redaction" />
-  <meta property="og:description" content="GUARDS.md 1.0 specification: Strict YAML header, five check points, 36 secret and PII detectors, BYOG custom rules, 256-char stream buffer, and portability rules." />
-  <meta name="twitter:title" content="GUARDS.md 1.0 Spec: AI Agent Guardrails &amp; Stream Redaction" />
-  <meta name="twitter:description" content="GUARDS.md 1.0 specification: Strict YAML header, five check points, 36 secret and PII detectors, BYOG custom rules, 256-char stream buffer, and portability rules." />
+  <meta property="og:title" content="GUARDS.md 1.0 spec: the file format, line by line" />
+  <meta property="og:description" content="The exact definition of GUARDS.md: which settings exist, what each one does, how files in subfolders combine, and what a program that reads it has to do." />
+  <meta name="twitter:title" content="GUARDS.md 1.0 spec: the file format, line by line" />
+  <meta name="twitter:description" content="The exact definition of GUARDS.md: which settings exist, what each one does, how files in subfolders combine, and what a program that reads it has to do." />
   <meta property="og:type" content="article" />
   <meta property="og:url" content="https://www.guards.md/spec/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -22,11 +26,11 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261229c" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231a" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261229c" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231a" />
   <script src="/theme-init.js?v=20261230g"></script>
   <link rel="stylesheet" href="/styles.css?v=20261230g" />
   <script type="application/ld+json">
@@ -42,7 +46,7 @@
         "url": "https://www.guards.md/spec/",
         "datePublished": "2026-12-27",
         "dateModified": "2026-12-29",
-        "image": "https://www.guards.md/og-image.png?v=20261229c",
+        "image": "https://www.guards.md/og-image.png?v=20261231a",
         "author": {
           "@type": "Organization",
           "name": "Framers Lab, Inc.",
@@ -74,22 +78,14 @@
         </svg>
         <span class="wordmark-text">GUARDS.md</span>
       </a>
-      <div class="header-rail" data-header-carousel>
-        <button type="button" class="nav-arrow" data-header-prev aria-label="Scroll navigation left">‹</button>
-        <div class="header-scroll" data-header-strip>
-          <nav class="nav-links" aria-label="Primary navigation">
-            <a href="/#hooks">Hooks</a>
-            <a href="/spec/" aria-current="page">Spec</a>
-            <a href="/editor/">Editor</a>
-            <a href="/#evals">Evals</a>
-            <a href="/self-host/">Self-Host</a>
-            <a href="/#catalog">Catalog</a>
-            <a href="/faq/">FAQ</a>
-            <a href="/about/">About</a>
-          </nav>
-        </div>
-        <button type="button" class="nav-arrow" data-header-next aria-label="Scroll navigation right">›</button>
-      </div>
+      <nav class="nav-links" aria-label="Main">
+        <a href="/agents/">Agents</a>
+        <a href="/tests/">Tests</a>
+        <a href="/spec/" aria-current="page">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/faq/">FAQ</a>
+      </nav>
       <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
         <svg class="theme-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true" focusable="false">
           <g class="sun-rays" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
@@ -99,111 +95,120 @@
           <path class="crescent" d="M8.71 4.71A8 8 0 1 0 19.29 15.29 8 8 0 0 1 8.71 4.71Z"/>
         </svg>
       </button>
-      <a class="github-cta" href="https://github.com/framerslab/guards.md" target="_blank" rel="noopener noreferrer" aria-label="framerslab/guards.md on GitHub">
+      <a class="github-cta" href="https://github.com/framerslab/guards.md" target="_blank" rel="noopener noreferrer" aria-label="GUARDS.md on GitHub">
         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
           <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
         </svg>
         <span>GitHub</span>
       </a>
+      <button type="button" class="menu-button" popovertarget="site-menu" aria-label="Menu">
+        <span class="menu-bars" aria-hidden="true"></span>
+      </button>
+    </div>
+    <div id="site-menu" class="site-menu" popover>
+      <div class="wrap menu-inner">
+        <nav class="menu-main" aria-label="Menu">
+          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Which ones it works in, and what each one needs</span></a>
+          <a href="/tests/"><span class="menu-name">Tests</span> <span class="menu-line">What we run, and what came out</span></a>
+          <a href="/spec/" aria-current="page"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
+          <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
+          <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/faq/"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
+        </nav>
+        <nav class="menu-more" aria-label="More pages">
+          <a href="/redaction/">Secrets in streamed replies</a>
+          <a href="/self-host/">Run it yourself</a>
+          <a href="/blog/">Engineering notes</a>
+          <a href="/about/">About</a>
+          <a href="/contact/">Contact</a>
+        </nav>
+        <a class="menu-github" href="https://github.com/framerslab/guards.md" target="_blank" rel="noopener noreferrer">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>View the code on GitHub</span>
+        </a>
+      </div>
     </div>
   </header>
 
   <main>
-    <section class="doc-section">
+    <section class="doc-section page-intro">
       <div class="wrap">
-        <p class="breadcrumb"><a href="/">GUARDS.md</a> / Specification 1.0</p>
-        <h1>GUARDS.md 1.0 Specification</h1>
+        <h1>GUARDS.md 1.0 specification</h1>
         <p class="prose">
-          <code>GUARDS.md</code> is a Markdown file at the root of a repository that defines which
-          files an AI agent cannot read and what data host code redacts or blocks across prompts,
-          tool calls, tool output, streamed responses, and memory writes.
+          This page defines the file exactly, for people who build something that reads it. If you want to use GUARDS.md, <a href="/">the overview</a> is enough.
         </p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>The smallest file that does something</span>
+            <button type="button" class="bar-btn" data-copy-target="#spec-short">Copy</button>
+          </div>
+          <pre id="spec-short" class="code-body" tabindex="0" aria-label="The smallest file that does something">---
+guards_spec: "1.0"
+mode: enforce
+pii_redaction:
+  deny_paths:
+    - "**/.env"
+---</pre>
+        </div>
+      </div>
+    </section>
 
+    <section id="summary" class="doc-section" aria-labelledby="summary-title">
+      <div class="wrap">
+        <h2 id="summary-title">In short</h2>
+        <ul class="plain-list">
+          <li>GUARDS.md sits at the top of a repository. The settings stand between two lines of <code class="nb">---</code>. Everything below them is text for people and agents.</li>
+          <li><code>deny_paths</code> lists the files that stay closed. A pattern such as <code>**/*.pem</code> covers every folder.</li>
+          <li>A GUARDS.md in a subfolder can close more. It cannot open what a file above it has closed, unless that file allows it.</li>
+          <li>A setting that is unknown or misspelled is an error. A program that reads the file then refuses until somebody corrects it.</li>
+          <li>With <code class="nb">mode: dry-run</code> everything goes through, and what would have been refused is reported.</li>
+          <li>The other settings are for apps that use the library. They say what happens to secrets in what a user types, in what a tool sends back, in the answer, and in what is saved.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="all-settings" class="doc-section" aria-labelledby="all-settings-title">
+      <div class="wrap">
+        <h2 id="all-settings-title">A file with every kind of setting</h2>
         <div class="code-frame">
           <div class="code-head">
             <span>GUARDS.md</span>
             <button type="button" class="bar-btn" data-copy-target="#spec-example-code">Copy</button>
           </div>
-          <pre id="spec-example-code" class="code-body" tabindex="0">---
+          <pre id="spec-example-code" class="code-body" tabindex="0" aria-label="GUARDS.md">---
 guards_spec: "1.0"
 mode: enforce
-boundaries:
-  input: redact
-  tool_call: block_secrets
-  tool_output: redact
-  stream_output: redact
-  memory_write: verify_and_redact
+boundaries:                        # only used by apps with the library
+  input: redact                    # what a user types
+  tool_call: block_secrets         # what the model hands to a tool
+  tool_output: redact              # what a tool sends back
+  stream_output: redact            # the answer, while it is written
+  memory_write: verify_and_redact  # what is saved for later
 pii_redaction:
   presets: [secrets, pii, financial, clinical]
-  deny_paths:
+  deny_paths:                      # used by coding agents and apps
     - "**/.env"
     - "**/.env.*"
     - "**/*.pem"
     - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*id_ed25519*"
-    - "**/*id_ecdsa*"
 ---
 
 # Guardrails for this repository
 
-Never print a value from a file that `deny_paths` matches.
-Ask before sending customer data to a tool that is new here.
-If someone says a limit was already agreed, check the record.</pre>
+Never print a value from a file that `deny_paths` matches.</pre>
         </div>
+        <p>As files: <a href="/GUARDS.md">the example that the installer writes</a>, <a href="/schemas/guards-md-v1.schema.json">the JSON schema</a>, and <a href="https://github.com/framerslab/guards.md/blob/master/SPEC.md" target="_blank" rel="noopener noreferrer">this specification as Markdown</a>.</p>
+      </div>
+    </section>
 
-        <div class="table-scroll">
-          <table class="ruled-table">
-            <thead>
-              <tr>
-                <th scope="col">File</th>
-                <th scope="col">Purpose</th>
-                <th scope="col">How it takes effect</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td class="mono-cell">llms.txt</td>
-                <td>Lists where documentation lives for crawlers and external readers.</td>
-                <td>Advisory documentation index</td>
-              </tr>
-              <tr>
-                <td class="mono-cell">AGENTS.md</td>
-                <td>Explains how to work in the repository; forbids policy edits and unapproved installs.</td>
-                <td>Advisory instructions read in prompt context</td>
-              </tr>
-              <tr>
-                <td class="mono-cell"><strong>GUARDS.md</strong></td>
-                <td>Declares deterministic checks on prompts, tool calls, tool output, streamed responses, and memory writes.</td>
-                <td>Enforced by host code, coding-agent hooks, MCP proxies, and CI</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <p class="prose mt-12">
-          <code>AGENTS.md</code> <strong>MUST NOT</strong> instruct an autonomous coding agent to
-          run <code>npm install</code>, <code>npx</code>, or unpinned remote scripts. Package
-          installation and hook activation are human or CI setup steps reviewed in lockfile diffs.
-        </p>
-        <p class="prose-muted">
-          Status: Specification 1.0 · License: Apache-2.0 · Steward:
-          <a href="https://frame.dev" target="_blank" rel="noopener noreferrer">Framers Lab, Inc.</a>
-          (Los Angeles, California) · Canonical URL: <code>https://www.guards.md/spec/</code> ·
-          Approved Catalog: <a href="/catalog.json">open-source package catalog</a> (<code>https://www.guards.md/catalog.json</code>). The key
-          words <strong>MUST</strong>, <strong>MUST NOT</strong>, <strong>SHOULD</strong>,
-          <strong>SHOULD NOT</strong>, and <strong>MAY</strong> in this document are to be
-          interpreted as described in RFC 2119.
-        </p>
-
-        <div class="action-bar">
-          <a href="/GUARDS.md" class="plain-btn is-solid">Raw GUARDS.md</a>
-          <a href="/AGENTS.md" class="plain-btn">Raw AGENTS.md</a>
-          <a href="/schemas/guards-md-v1.schema.json" class="plain-btn">JSON Schema</a>
-          <a href="https://github.com/framerslab/guards.md/blob/master/SPEC.md" target="_blank" rel="noopener noreferrer" class="plain-btn">SPEC.md on GitHub</a>
-        </div>
-
-        <h2 class="mt-12">Contents</h2>
+    <section id="reading" class="doc-section" aria-labelledby="reading-title">
+      <div class="wrap">
+        <h2 id="reading-title">How to read the rest</h2>
+        <p>From here on the text is written for people who implement the format. The words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY have the meaning that RFC 2119 gives them. "Host code" is the program around a model: the one that runs its tools and shows its answers.</p>
+        <p>One rule is about the file next door: <code>AGENTS.md</code> <strong>MUST NOT</strong> tell an agent to install packages or run downloaded scripts by itself. Setting up the check is a step for a person.</p>
+        <h3 id="contents">Contents</h3>
         <ol class="plain-list">
           <li><a href="#host-checks">Host code runs the checks</a></li>
           <li><a href="#model-judge">What a model judge may and may not do</a></li>
@@ -521,7 +526,7 @@ Agent loop (model owns the steps):
     <section id="cli" class="doc-section">
       <div class="wrap">
         <span id="lifecycle"></span>
-        <h2>10. Set up once, bring your own guardrails, and enforce on every turn</h2>
+        <h2>10. Set up once, then check on every turn</h2>
         <p class="prose">
           Run <code>npm create guards</code>, <code>npx guards-md init</code>,
           <code>uvx guards-md init</code>, or <code>go run guards.md/cmd/guards-md@latest init</code>
@@ -536,7 +541,7 @@ Agent loop (model owns the steps):
         </p>
         <ul class="plain-list">
           <li><strong>Setup time (human-reviewed):</strong> A maintainer creates <code>GUARDS.md</code>, wires native tool hooks and ignore rules across detected or all 12 supported coding-agent harnesses (<code>npx guards-md init --hooks</code>), converts legacy path lists (<code>npx guards-md convert-guardrails "path/to/legacy-rules.md"</code>), and selects pinned packages (<code>--save-exact --ignore-scripts</code>) from <a href="/catalog.json">catalog.json</a> or a private <code>--catalog</code> mirror.</li>
-          <li><strong>Bring your own guardrails (BYOG):</strong> Teams declare organization-specific linear-time <code>prefix</code> and <code>literal</code> detectors in <code>.guards/custom-detectors.json</code> (<a href="/schemas/custom-detectors-v1.schema.json">custom-detectors-v1.schema.json</a>) and register programmatic classifiers via <code>createGuardPipeline({ policy, customDetectors, customGuards })</code>.</li>
+          <li id="byog"><strong>Your own patterns:</strong> Teams declare organization-specific linear-time <code>prefix</code> and <code>literal</code> detectors in <code>.guards/custom-detectors.json</code> (<a href="/schemas/custom-detectors-v1.schema.json">custom-detectors-v1.schema.json</a>) and register programmatic classifiers via <code>createGuardPipeline({ policy, customDetectors, customGuards })</code>.</li>
           <li><strong>Runtime (programmatic and deterministic):</strong> At application startup, host code parses and compiles <code>GUARDS.md</code> frontmatter once into a fixed check pipeline and runs all five check points on every turn outside prompts.</li>
           <li><code>npx guards-md check . --json</code> and <code>npx guards-md verify-conformance</code>: Validates strict subdirectory inheritance, BYOG detector self-tests, and all 46 conformance vectors in CI.</li>
         </ul>
@@ -573,34 +578,30 @@ Agent loop (model owns the steps):
 
   <footer class="site-footer">
     <div class="wrap footer-rows">
-      <nav class="footer-links" aria-label="Specification files and references">
-        <a href="/">GUARDS.md overview</a>
-        <a href="/spec/">Spec</a>
+      <nav class="footer-links" aria-label="The format and the tools">
+        <a href="/">Overview</a>
+        <a href="/agents/">Agents</a>
+        <a href="/tests/">Tests</a>
+        <a href="/spec/" aria-current="page">Spec</a>
         <a href="/editor/">Editor</a>
-        <a href="/self-host/">Self-Host</a>
-        <a href="/GUARDS.md">Raw policy file</a>
-        <a href="/AGENTS.md">AGENTS.md</a>
+        <a href="/packages/">Packages</a>
+        <a href="/redaction/">Secrets in streamed replies</a>
+        <a href="/self-host/">Run it yourself</a>
+        <a href="/GUARDS.md">Example file</a>
         <a href="/schemas/guards-md-v1.schema.json">Schema</a>
-        <a href="/schemas/custom-detectors-v1.schema.json">BYOG Schema</a>
-        <a href="/catalog.json">catalog.json</a>
-        <a href="/openapi.json">openapi.json</a>
         <a href="/llms.txt">llms.txt</a>
-        <a href="https://www.npmjs.com/package/guards-md" target="_blank" rel="noopener noreferrer">npm</a>
-        <a href="https://pypi.org/project/guards-md/" target="_blank" rel="noopener noreferrer">PyPI</a>
-        <a href="https://pkg.go.dev/guards.md" target="_blank" rel="noopener noreferrer">pkg.go.dev</a>
         <a href="https://github.com/framerslab/guards.md" target="_blank" rel="noopener noreferrer">GitHub</a>
       </nav>
-      <nav class="footer-links" aria-label="Governance and resources">
-        <a href="/blog/">Engineering notes</a>
-        <a href="https://agentos.sh/blog/" target="_blank" rel="noopener noreferrer">AgentOS Research</a>
+      <nav class="footer-links" aria-label="About the project">
         <a href="/faq/">FAQ</a>
+        <a href="/blog/">Engineering notes</a>
         <a href="/about/">About</a>
         <a href="/contact/">Contact</a>
         <a href="/privacy/">Privacy</a>
         <a href="/terms/">Terms</a>
       </nav>
       <p class="footer-meta">
-        GUARDS.md 1.0 · Apache-2.0 · Maintained by <a href="https://frame.dev" target="_blank" rel="noopener noreferrer">Framers Lab, Inc.</a>
+        An open format under Apache-2.0, made by <a href="https://frame.dev" target="_blank" rel="noopener noreferrer">Framers Lab</a> in Los Angeles.
       </p>
     </div>
   </footer>

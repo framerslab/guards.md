@@ -730,6 +730,10 @@ export default {
     }
 
     if (url.pathname === '/api/event') {
+      // Visits are counted on guards.md only. A copy that somebody hosts on their own address sends nothing to us.
+      if (url.hostname !== 'guards.md' && !url.hostname.endsWith('.guards.md')) {
+        return new Response(null, { status: 204 });
+      }
       if (request.method === 'POST') {
         return handlePlausibleEvent(request, env);
       }

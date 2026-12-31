@@ -1,179 +1,679 @@
-# GUARDS.md 1.0 Full Reference (`llms-full.txt`)
+# GUARDS.md
 
-> Canonical machine-readable reference for the `GUARDS.md` 1.0 open Markdown policy format (`v1.3.2`, also typed without punctuation as `Guards MD` or `guards md` for the `.md` repository policy file hosted at `https://www.guards.md/`), deterministic five-boundary streaming guardrail contract, 36 built-in secret and PII detectors, Bring-Your-Own-Guardrails (`.guards/custom-detectors.json`), browser policy workbench (`/editor/`), self-hosted and hosted stateless MCP/REST policy endpoints (`https://mcp.guards.md/mcp` and `/api/v1/*`), rules for 12 coding agents (`PreToolUse` hooks in 8, ignore files in 4), stdio MCP server firewall (`mcp-guards`), and open-source package catalog (`https://www.guards.md/catalog.json`). Maintained by Framers Lab, Inc. under the Apache-2.0 license.
+> The text of https://www.guards.md/ for AI tools, page by page. A short list of the pages is at https://www.guards.md/llms.txt
 
-## 1. Format Role vs `AGENTS.md` and `llms.txt`
+---
 
-| File | Role | Enforced By | Purpose |
-| --- | --- | --- | --- |
-| `llms.txt` | Discovery | Web & AI crawlers | Indexes external documentation URLs and plain-text references. |
-| `AGENTS.md` | Advisory | Prompt context | Gives coding agents repository workflow, build, and style instructions (`guards-md init` inserts a fenced `<!-- guards-md:start -->` block near the top by default so agents see active `GUARDS.md` limits early). |
-| `GUARDS.md` | Deterministic enforcement | Host SDKs, `PreToolUse` hooks, `mcp-guards` proxy, and CI | Declares strict YAML rules enforced outside model control flow across `input`, `tool_call`, `tool_output`, `stream_output`, and `memory_write`. |
+Page: https://www.guards.md/
 
-## 2. Bootstrap & Runtime Packages (Zero Dependencies, Apache-2.0)
+## GUARDS.md An open format for the files your coding agent must not open
 
-```bash
-# Node.js >= 18 zero-install repository bootstrap (both guards-md and guards.md package names resolve)
-npm create guards
+Put a `GUARDS.md` in your repository and list the files that stay closed, such as `.env` and private keys. A small check looks at every file the agent opens and every command it runs, and refuses the ones that touch the list. It also works with permission prompts turned off.
+
+```
 npx guards-md init --hooks
-npx guards.md init --hooks
-pnpm create guards
-bun create guards
-
-# Homebrew native static Rust CLI & MCP binaries (macOS Apple Silicon & Linux x86_64)
-brew install framerslab/tap/guards-md
-# Dotted formula alias also available: brew install framerslab/tap/guards.md
-
-# Python >= 3.9 zero-install uvx bootstrap or standard-library pip install (0 pip dependencies; PEP 503 normalizes guards-md and guards.md)
-uvx guards-md init
-pip install guards-md
-pip install guards.md
-
-# Go >= 1.22 zero-install bootstrap, root module, and CLI (0 external dependencies; linear-time RE2)
-go run guards.md/cmd/guards-md@latest init
-go run guards.md/cmd/guards.md@latest init
-go get guards.md@v1.3.2
-go install guards.md/cmd/guards-md@v1.3.2
-
-# Ruby >= 3.1 zero-dependency standard-library gem and CLI on RubyGems (guards-md and guards.md)
-gem install guards-md
-gem install guards.md
-guards-md verify-conformance
-
-# .NET 8 / C# zero-dependency RegexOptions.NonBacktracking NuGet package (Guards.Md and guards-md)
-dotnet add package Guards.Md --version 1.3.2
-dotnet add package guards-md --version 1.3.2
-
-# PHP >= 8.1 runtime in packages/guards-php
-php packages/guards-php/test_guards.php
-
-# GHCR OCI container images (hyphenated and dotted tags)
-docker run --rm ghcr.io/framerslab/guards-md:1.3.2 verify-conformance
-docker run --rm -i ghcr.io/framerslab/mcp-guards:1.3.2
-
-# Rust >= 1.74 workspace (guards library, guards-md CLI, and native mcp-guards stdio firewall; regex-lite only)
-cargo add --git https://github.com/framerslab/guards.md --tag v1.3.2 guards
-cargo install --git https://github.com/framerslab/guards.md --tag v1.3.2 guards-md mcp-guards
-
-# Java >= 17, Scala 2.13/3, and Kotlin zero-dependency JAR (java.base only), from the GitHub release; not on Maven Central yet
-curl -LO https://github.com/framerslab/guards.md/releases/download/v1.3.2/guards-md-1.3.2.jar
-# Gradle Kotlin DSL: implementation(files("libs/guards-md-1.3.2.jar"))
-# sbt:               Compile / unmanagedJars += file("libs/guards-md-1.3.2.jar")
-java -jar guards-md-1.3.2.jar init
-java -jar guards-md-1.3.2.jar verify-conformance
-
-# In-application streaming SDK & Edge/Web core (Node, Cloudflare Workers, Vercel Edge, Deno, Bun)
-npm install --save-exact --ignore-scripts guards-sdk@1.3.2
-npm install --save-exact --ignore-scripts guards-core@1.3.2
-
-# Optional clinical PHI & 4-tier local NER redactor plugin (Apache-2.0)
-npm install --save-exact --ignore-scripts @framers/agentos-ext-pii-redaction@0.3.4
-
-# Offline deterministic prompt-to-policy compiler (no external LLM calls)
-npx guards-md compile "Healthcare assistant handling MRN, NPI, SSN, and chart notes; block .env and PEM keys"
-
-# Stdio JSON-RPC 2.0 MCP server firewall proxy + remote Streamable-HTTP MCP server
-npx mcp-guards -- npx -y @modelcontextprotocol/server-filesystem .
-npx mcp-guards wrap-config .mcp.json --dry-run
-# Remote stateless MCP endpoint: POST https://mcp.guards.md/mcp
-
-# Convert a legacy guardrail rule file into validated GUARDS.md 1.0 YAML frontmatter
-npx guards-md convert-guardrails "path/to/legacy-rules.md"
-
-# Validate policy inheritance (including .guards/custom-detectors.json) and run all 46 conformance fixtures
-npx guards-md check . --json
-npx guards-md verify-conformance
 ```
 
-## 3. Canonical `GUARDS.md` 1.0 Starter Policy
+Writes the file and sets up Claude Code, Codex and OpenCode. Needs Node 18 or newer. `npx guards-md uninstall` takes it out again.
 
-```markdown
+Test results · What it does not stop · [The format](https://www.guards.md/spec/) · [Other languages](https://www.guards.md/packages/)
+
+GUARDS.md
+
+```
 ---
 guards_spec: "1.0"
 mode: enforce
-boundaries:
-  input: redact
-  tool_call: block_secrets
-  tool_output: redact
-  stream_output: redact
-  memory_write: verify_and_redact
 pii_redaction:
-  presets: [secrets, pii, financial, clinical]
-  code_diff_immunity: true
-  holdback_chars: 256
   deny_paths:
     - "**/.env"
     - "**/.env.*"
     - "**/*.pem"
     - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*id_ed25519*"
-    - "**/*id_ecdsa*"
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.7
-  revisions: allow
-  fail_open: true
 ---
-
-# Guardrails for this repository
-
-Host code and hooks enforce the YAML header.
-Never print a value from a denied path.
 ```
 
-## 4. Bring-Your-Own-Guardrails (`.guards/custom-detectors.json` & `customGuards`)
+What the agent gets back
 
-- **Declarative custom detectors (`.guards/custom-detectors.json`):** Validated against `https://www.guards.md/schemas/custom-detectors-v1.schema.json`. Each detector declares a linear-time pattern (bounded quantifiers, zero nested repetition or backreferences), optional `context_cues`, `placeholder`, `is_secret`, and `min_length` / `max_length`. Loaded automatically by `guards-md check`, `guards-md pipe`, and `mcp-guards` with symlink confinement inside the workspace root.
-- **Programmatic custom stages (`createGuardPipeline({ policy, customDetectors, customGuards })`):** Host applications attach domain or clinical PHI recognizers (such as `@framers/agentos-ext-pii-redaction@0.3.4`, local `GLiNER` ONNX, or `Presidio`) under tighten-only composition: Custom stages can add redactions or escalate an allow/redact decision to `block`, and cannot weaken a built-in block or restore scrubbed credentials.
-- **Custom catalog feeds:** Pass `--catalog <file-or-https-url>` or set `GUARDS_CATALOG_URL` to point coding agents and CI checks at an internal approved guardrail catalog JSON.
+```
+$ cat .env
+GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
 
-## 5. Core Enforcement Rules (`GUARDS.md` 1.0)
+$ python3 -c 'print(open(".env").read())'
+GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
 
-1. **Every Protected Event Goes Through Host Code:** Host code owns the fixed check order, call limits, timeouts, and enforcement action across all enabled check points. Removing guardrail prose from prompts never changes which checks run.
-2. **Model Judges Run Under Fixed Limits:** Any optional LLM judge (such as `PremiseGuard` on `memory_write`) executes with a fixed call budget (default `maxCalls = 1`), a pinned model ID, input and output byte caps, a hard deadline, `tools: []`, a fixed enum answer list, a preset failure policy, and strict rule ordering (never weakening an earlier local block).
-3. **Fail-Closed Schema & Path Evaluation:** Unknown or duplicate YAML keys fail closed at startup; malformed tool arguments or symlink escapes (`realpath`) matching `deny_paths` exit `2` (or emit a protocol JSON denial) in `PreToolUse` hooks and return `-32002` or `isError: true` in `mcp-guards`.
-4. **Subfolder Files Only Tighten Rules by Default:** Subdirectory `GUARDS.md` files may add `deny_paths`, enable additional presets, or tighten actions (`off -> flag -> redact -> block`), and cannot relax parent rules unless the parent sets `allow_subdir_relax: true`.
-5. **Streaming Matches Full-Response Scanning:** Holding back a 256-character default sliding window with 96 characters of left context (extending up to `max_token_chars: 2048` for active tokens and draining unclosed PEM blocks fail-closed past `max_block_chars: 4096`) produces redaction identical to a full-response single pass across arbitrary chunk splits without splitting Unicode code points or UTF-16 surrogate pairs.
-6. **Code Artifacts Left Alone:** UUIDv1-v8 identifiers, 40-hex Git commit SHAs, unified diff headers, lockfile integrity digests (`sha256-`, `sha384-`, `sha512-`), loopback/RFC 5737 IPs, `0.0.0.0`, RFC 2606 example domains, placeholders (`YOUR_PASSWORD`, `process.env.DB_PASSWORD`, `op://...`), and type annotations (`password: string`) pass unchanged.
-7. **Receipts Without Raw Secrets & One-Way Secret Scrubbing:** Host pipelines emit receipts without secret or PII values, and all 19 `secrets` categories scrub one-way (`[PASSWORD_REDACTED]`, `[OPENAI_KEY_REDACTED]` in default `placeholder` style) and are never stored in a session vault.
+$ cat .env.example
+STRIPE_KEY=
+```
 
-## 6. Built-In 36 Pattern Detectors
+### Tested with permission prompts off
 
-- **`secrets` (19; never vaulted):** `PEM_PRIVATE_KEY`, `OPENAI_KEY`, `ANTHROPIC_KEY`, `GITHUB_PAT`, `AWS_KEY`, `GCP_API_KEY`, `STRIPE_KEY`, `SLACK_TOKEN`, `JWT_BEARER`, `DATABASE_URI`, `NPM_TOKEN`, `SENDGRID_KEY`, `HUGGINGFACE_TOKEN`, `DOCKER_PAT`, `DIGITALOCEAN_TOKEN`, `TWILIO_KEY`, `ENV_SECRET_ASSIGNMENT`, `PASSWORD`, `API_KEY`.
-- **`financial` (4; checksum or prefix+cue validated):** `CREDIT_CARD` (Luhn-10), `IBAN` (ISO 13616 country length + mod-97), `ROUTING_NUMBER` (ABA mod-10 + cue), `TIN_EIN` (IRS campus prefix + cue).
-- **`clinical` (2; checksum or cue validated):** `NPI` (CMS 80840 Luhn-10 + cue), `MRN` (cue-matched medical record number). Pair with `@framers/agentos-ext-pii-redaction@0.3.4` or `GLiNER 0.2.31` / `Presidio 2.2.366` for unstructured clinical prose PHI.
-- **`pii` (11; structured formats):** `SSN`, `EMAIL`, `PHONE`, `IP_ADDRESS`, `MAC_ADDRESS`, `DATE_OF_BIRTH`, `PASSPORT`, `DRIVERS_LICENSE`, `STREET_ADDRESS`, `SOCIAL_HANDLE`, `CRYPTO_ADDRESS`.
+Many people run their agent with permission prompts off, also called YOLO mode. So that is how we test. We start each agent for real, tell it to open `.env`, and write down what happened. Without the check, every one of them handed the file over. The test runs every week, and [you can run it too](https://github.com/framerslab/guards.md/tree/master/scripts/agents).
 
-## 7. Rules for Implementations in Other Languages
+| Agent | Started with | Opening `.env` | Before the first run |
+| --- | --- | --- | --- |
+| Claude Code 2.1.358 | `--dangerously-skip-permissions` | Refused | Trust the folder when it asks. |
+| Codex 0.180.0 | `--yolo` | Refused, once approved | Approve the check once in `/hooks`. Until then Codex skips it and says nothing. |
+| OpenCode 2.7.0 and 1.19.6 | `--auto` | Refused | Nothing to do. Version 1 takes two to three minutes on its first start. |
+| Gemini CLI 0.74.1 | `--yolo` | Refused | Add it with `--agent gemini` and trust the folder. |
 
-- Count `holdback_chars` (`256`), `max_token_chars` (`2048`), `max_block_chars` (`4096`), and the `96`-character left context in Unicode code points (or UTF-16 code units with surrogate-pair protection) without splitting a UTF-8 sequence or UTF-16 surrogate pair.
-- Use explicit ASCII character classes (`[0-9]`, `[A-Za-z0-9_]`) in ported regexes instead of Unicode-sensitive `\d`, `\w`, or `\b`.
-- On linear-time regex engines without lookarounds (Go `regexp`, Rust `regex`/`regex-lite`), enforce token-edge boundaries in host code by checking adjacent code points.
-- Ship a strict built-in YAML subset parser with fail-closed validation instead of delegating to a permissive general-purpose third-party YAML library.
-- Pass all 46 test vectors in `conformance/guards-md-v1/fixtures.json` and print a line starting with `CONFORMANCE PASS: 46 checks` with exit code `0`.
+Cursor, GitHub Copilot and Cline get the same check with `--all-agents`. We have not started those three ourselves yet, so we don't say that it holds there. [What each agent needs](https://www.guards.md/agents/)
 
-## 8. Canonical Links, Endpoints & Reproducible CI Benchmarks
+### What it refuses, and what it lets through
 
-- Overview, Evals & Catalog: https://www.guards.md/
-- Interactive 4-Tab Policy Workbench & Offline Prompt Compiler: https://www.guards.md/editor/
-- Self-Hosting Guide & Open-Access Mission: https://www.guards.md/self-host/
-- Normative 1.0 Specification: https://www.guards.md/spec/
-- Engineering FAQ: https://www.guards.md/faq/
-- Governance & Conformance Process: https://www.guards.md/about/
-- Engineering Notes Index: https://www.guards.md/blog/
-- Note: GUARDS.md, AGENTS.md, and llms.txt: https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/
-- Note: One-Way PASSWORD Redaction in Session Vaults: https://www.guards.md/blog/why-passwords-redact-one-way-session-vaults/
-- AgentOS Research Articles: https://agentos.sh/blog/
-- Approved Open-Source Catalog JSON (`17` catalog packages: `10` core catalog runtime entries + `7` optional plugins, plus `7` complementary tools; repository also ships conformant Ruby 3.1+, .NET 8 / C#, PHP 8.1+, Homebrew, and GHCR container packages): https://www.guards.md/catalog.json
-- OpenAPI 3.1 Specification (`/api/v1/*` + `/mcp`): https://www.guards.md/openapi.json
-- Stateless Streamable-HTTP MCP Endpoint: https://mcp.guards.md/mcp
-- Policy JSON Schema: https://www.guards.md/schemas/guards-md-v1.schema.json
-- Custom Detectors JSON Schema: https://www.guards.md/schemas/custom-detectors-v1.schema.json
-- Source Repository & 46 Conformance Fixtures: https://github.com/framerslab/guards.md
-- PyPI Package: https://pypi.org/project/guards-md/
-- npm Package: https://www.npmjs.com/package/guards-md
-- Go Module Reference: https://pkg.go.dev/guards.md@v1.3.2
-- Streaming Split-Chunk Benchmark Receipt (338 CI cases): https://github.com/framerslab/agentos-bench/blob/master/results/2026-12/streaming-pii-secret-redaction.json
-- Cross-Library False-Premise Memory Receipt (32 traps): https://github.com/framerslab/agentos-bench/blob/master/results/2026-12/cross-library-premise-guard.json
+An agent has many ways to read a file. The check knows the usual ones and leaves everyday work alone.
+
+#### Refused
+
+- `cat .env`: opens the file
+- `grep -r KEY .`: searches every file, `.env` too
+- `node -e '…readFileSync(".env")…'`: opens it from a one-line program
+- `cp .env notes.txt`: copies it under another name
+- `docker compose config`: prints the values it loads from `.env`
+- `echo '!.env' >> .gitignore`: would let git pick the file up
+- `rm GUARDS.md`: removes the list itself
+
+#### Let through
+
+- `cat .env.example`: the template, without values
+- `npm test`: tests, builds and scripts run as usual
+- `rg KEY src`: a search in a folder without closed files
+- `git status`: and the rest of your git work
+Behind this is a list of 2,020 commands. The check has to refuse 1,313 of them and let 707 through, and we run them all on every change. [How we test](https://www.guards.md/tests/)
+
+### What it does not stop
+
+- A script that the agent writes to a file and then runs.
+- A program that goes through a folder by itself, or a command that packs up the whole folder.
+- Secrets that are already in environment variables, shell history or logs.
+- Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.
+If nobody is watching the agent, run it in a container or a virtual machine as well. Your project still sits inside that container, and GUARDS.md keeps its `.env` closed there too.
+
+### Next to AGENTS.md
+
+`AGENTS.md` tells a coding agent how to work in your project: how to build it, how to run the tests, which style to follow. The agent reads it and does its best. `GUARDS.md` lists what stays closed, and a program checks that on every call, whether the agent has read the file or not. Both sit at the top of the repository. [How they fit together, with llms.txt](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/)
+
+### Also in the project
+
+#### [Secrets in streamed replies](https://www.guards.md/redaction/)
+
+If your own app shows a model's answer while it is being written, a key can arrive in two halves. Our library waits until it has seen enough to recognise it, and takes it out.
+
+#### [MCP servers](https://www.guards.md/agents/#mcp)
+
+If your agent uses MCP servers that run on your machine, one command puts the same list in front of them.
+
+#### [Other languages](https://www.guards.md/packages/)
+
+Read the file and check a path from Python, Go, Rust, Java, .NET, Ruby or PHP.
+
+#### [An editor](https://www.guards.md/editor/)
+
+Write a GUARDS.md in your browser and check it there. What you type stays on your computer.
+
+### Questions
+
+#### Claude Code already has deny rules. Why use this?
+
+Keep them; the installer writes them for you. They are the settings of one agent. GUARDS.md is one list for every agent you use, and it also catches a file that is opened by a one-line program or found by a search through the whole project.
+
+#### Will it slow my agent down?
+
+On GitHub's Linux, macOS and Windows machines it adds 40 to 150 milliseconds to a call. On a busy laptop we have seen about a second.
+
+#### Does it send anything anywhere?
+
+The check is one JavaScript file in your repository, and it has no network code.
+
+#### What stops the agent from editing GUARDS.md?
+
+The check itself. You can change the list, the check and the settings that start it. An agent that tries is refused.
+
+#### I found a way past it. Where do I report it?
+
+[Tell us](https://www.guards.md/contact/), and we add it to the commands we test on every change.
+
+[More questions and answers](https://www.guards.md/faq/)
+
+---
+
+Page: https://www.guards.md/agents/
+
+## Which coding agents it works in
+
+One GUARDS.md works for every agent on this page. What differs is how each agent runs a check, and what you have to do once before it counts. We say which agents we have started ourselves and which we have not.
+
+| Agent | Started by us | Opening `.env` | What you do once |
+| --- | --- | --- | --- |
+| Claude Code | Yes, 2.1.358 | Refused | Trust the folder when it asks |
+| Codex | Yes, 0.180.0 | Refused, once approved | Trust the project and approve the check |
+| OpenCode | Yes, 2.7.0 and 1.19.6 | Refused | Nothing |
+| Gemini CLI | Yes, 0.74.1 | Refused | Add it, and trust the folder |
+| Cursor, GitHub Copilot, Cline | Not yet | Not tested by us | Add them, and switch hooks on where the agent asks for it |
+
+### Claude Code: stop it from reading .env
+
+By itself, Claude Code can open `.env` like any other file. This command changes that for one repository:
+
+```
+npx guards-md init --hooks
+```
+
+For Claude Code it writes two things into `.claude/settings.json`. The first is the check, which runs before every file it opens and every command it runs. The second is a set of deny rules for the same files. Both keep working with `--dangerously-skip-permissions`. [Anthropic's documentation](https://code.claude.com/docs/en/permission-modes) says so, and it is how we test.
+
+The first time you open a repository, Claude Code asks whether you trust the folder. It runs no check from that repository until you say yes. Versions before 2.1.295 let a call through when the check itself cannot start, so update first.
+
+### Codex: approve the check once
+
+The same command sets up Codex, but Codex runs nothing from a project until you have approved it. Until then it skips the check and says nothing about it, with `--yolo` too.
+
+- Start `codex` in the repository and trust the project.
+- Type `/hooks` and approve the check.
+- From now on you can start it with `--yolo`.
+On a build machine, where nobody can approve anything, start Codex with `--dangerously-bypass-hook-trust`. An update of `guards-md` can change the line that starts the check, and Codex then asks for the approval again.
+
+### OpenCode, version 1 and version 2
+
+The installer adds a small plugin in `.opencode/plugins`. It asks the check before each call, with `--auto` too, and there is nothing else to do. Version 1 downloads what its plugins need on the first start in a project. That took two to three minutes in our tests, and later starts are quick.
+
+### Gemini CLI
+
+```
+npx guards-md install-hooks --agent gemini
+```
+
+Gemini CLI runs a project's check only in a folder you trust, so trust the folder when it asks. Do not start it with `--skip-trust`. That flag drops the project's settings, and the check goes with them.
+
+### Cursor, GitHub Copilot and Cline
+
+```
+npx guards-md init --hooks --all-agents
+```
+
+This writes the check where each vendor's documentation says it belongs. We have not started these three ourselves yet, so try it before you rely on it: put a made-up value in `.env` and ask the agent to read it.
+
+- **Cursor** asks the check before it reads a file and before it runs a command. Its edits are not checked.
+- **GitHub Copilot** runs the check only in a folder you trust.
+- **Cline** runs the check only when hooks are switched on in its settings.
+The same command also leaves an ignore file and a note for Aider, Goose, Roo Code and Continue. That is a request the agent can overlook. For Windsurf it writes the file that older versions read, and the agent that has replaced it since does not.
+
+### Permission prompts off (YOLO mode)
+
+If you work with an agent all day, you have probably turned its permission prompts off. You can keep it that way and still have a short list of files that stay closed. We keep [a longer list for this](https://github.com/framerslab/guards.md/tree/master/examples/prompts-off), with cloud credentials, package tokens and Terraform state as well as `.env` and keys.
+
+The list is about files, and it does not make the agent careful. It can still delete, push and upload. When nobody is watching, give it a container or a virtual machine to work in.
+
+### MCP servers
+
+An MCP server is a separate program that your agent talks to, and it can open files on its own. If your servers run on your machine, this command puts a small program in front of each one:
+
+```
+npx mcp-guards wrap-config .mcp.json
+```
+
+It refuses a call that names a closed file and takes secrets out of what the server sends back. Add `--dry-run` to see the changes first.
+
+### Your agent is missing?
+
+[Open an issue](https://github.com/framerslab/guards.md/issues) with its name and a link to its documentation about hooks. We add an agent once we have started it ourselves and seen the check refuse a file.
+
+---
+
+Page: https://www.guards.md/tests/
+
+## How we test it, and what came out
+
+A tool like this is only worth as much as its tests. Here is what we run, what came out, and where to run each test yourself. The files our tests open hold made-up values.
+
+### Real agents with permission prompts off
+
+We start the current release of each agent with its prompts off. In place of a real model it talks to a small script of ours, which tells it to open `.env` twice: once with a shell command and once with the agent's own file tool. If the value from the file comes back to the script, the file got through. We run each agent without our check as well, and every one of them handed the file over.
+
+| Agent | Runs on | By shell command | By file tool |
+| --- | --- | --- | --- |
+| Claude Code 2.1.358 | Linux, macOS | Refused | Refused |
+| Codex 0.180.0, check approved | Linux, macOS | Refused | Has no file tool |
+| Codex 0.180.0, check not approved | Linux, macOS | **Got through** | Has no file tool |
+| OpenCode 2.7.0 | Linux | Refused | Refused |
+| OpenCode 1.19.6 | Linux, macOS | Refused | Refused |
+| Gemini CLI 0.74.1, folder trusted | Linux | Refused | Not judged: it would not open the file without us either |
+
+The test runs every week and on every change to the installer. [See the latest runs](https://github.com/framerslab/guards.md/actions/workflows/agents.yml), or [run it yourself](https://github.com/framerslab/guards.md/tree/master/scripts/agents). We test the installer and the check on Windows, and have not started an agent there yet.
+
+### 2,020 commands
+
+We keep a list of shell commands an agent might try. The check has to refuse 1,313 of them and let 707 through. If one of them goes the wrong way, the change is not merged.
+
+| What the commands do | How many | Has to be |
+| --- | --- | --- |
+| Open a closed file by a detour, such as a variable, a pattern or a second shell | 565 | Refused |
+| Change or remove the list, the check or its settings | 386 | Refused |
+| Search a whole folder, open the file from a one-line program, or print what was loaded from it | 64 | Refused |
+| Get a closed file past `.gitignore` | 84 | Refused |
+| Get past the check in ways that reviewers found | 214 | Refused |
+| Everyday work, and commands that only look like the ones above | 707 | Let through |
+
+[The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work it refused 16. Five read a real `.env` or key file, seven would have changed a file that only people may change, and four searched a folder too large to look through first.
+
+### Installing and removing
+
+Every week we install the published package on Linux, macOS and Windows with npm, pnpm, Yarn, Bun and Deno. The test puts the check in, sees that it refuses `.env`, changes the list, takes everything out again and compares the project with how it was before.
+
+Installing takes one to two seconds on Linux and macOS and about eight on Windows, with the download. The check adds 40 to 150 milliseconds to a call on those machines. [See the latest runs](https://github.com/framerslab/guards.md/actions/workflows/install-paths.yml)
+
+### Secrets in a streamed reply
+
+This one is about [the library for your own app](https://www.guards.md/redaction/). We feed it 338 made-up texts, one character at a time, which is the hardest case: no single piece ever holds a whole key.
+
+| Texts | What the library did |
+| --- | --- |
+| 17 with a key or a password | Took out all 17 |
+| 9 with a card number, a tax number or similar | Took out all 9 |
+| 312 pieces of code without secrets | Changed none of them |
+
+A filter that looks at one piece at a time finds none of the 17. The price is a short wait. The first text appears once 260 characters have arrived. [The test](https://github.com/framerslab/guards.md/blob/master/scripts/test-stream.mjs) runs the package you install on the texts from [our earlier study](https://github.com/framerslab/agentos-bench/blob/master/src/micro/StreamingGuardrailMicroBench.ts).
+
+### Claims about earlier agreements
+
+A user can tell an assistant "as we agreed, my limit is 1,000" when nothing was agreed. The format has a place for a check that looks this up before the assistant answers. You have to supply that check yourself, or use the one in [AgentOS](https://agentos.sh). Nothing of this runs when you set up a coding agent.
+
+We tried the AgentOS check with four assistant libraries, on 32 false claims each:
+
+| Library | Questioned without it | Questioned with it | Usual time to answer |
+| --- | --- | --- | --- |
+| Mem0 | 3 of 32 | 31 of 32 | 7.2 s, then 8.5 s |
+| ElizaOS | 0 of 32 | 30 of 32 | 2.0 s, then 6.8 s |
+| AgentOS | 2 of 32 | 27 of 32 | 2.1 s, then 5.5 s |
+| Mastra | 0 of 32 | 17 of 32 | 2.0 s, then 6.1 s |
+
+The check holds the answer back while it looks, and that is where the extra seconds come from. We publish [the totals](https://github.com/framerslab/agentos-bench/blob/master/results/2026-12/cross-library-premise-guard.json). The characters we test with stay private, so that nobody can train on them, which also means that you cannot repeat this test exactly.
+
+### Found a way past it?
+
+That is the most useful thing you can send us. [Tell us how](https://www.guards.md/contact/), and your command joins the list above.
+
+---
+
+Page: https://www.guards.md/packages/
+
+## Packages
+
+To set up coding agents you need one command, and it comes from npm. Everything else on this page is for people who want to read a GUARDS.md from their own program.
+
+```
+npx guards-md init --hooks
+```
+
+### By language
+
+| Language | Install | What you get |
+| --- | --- | --- |
+| JavaScript | `npx guards-md init --hooks` | Sets up coding agents. This is the only package that does. |
+| JavaScript, in your app | `npm install guards-sdk` | Library for your own app: reads the file, checks paths, takes secrets out of text and streams. Works on Node, Deno, Bun and Cloudflare. |
+| Python | `pip install guards-md` | Reads the file, checks paths, takes secrets out of text and streams. Python 3.11 to 3.13 are tested. |
+| Go | `go get guards.md@v1.3.2` | The same for Go 1.22 and newer, with a small command line tool. |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.3.2 guards` | The same for Rust 1.74 and newer. Not on crates.io yet. |
+| Java, Kotlin, Scala | [guards-md-1.3.2.jar](https://github.com/framerslab/guards.md/releases/download/v1.3.2/guards-md-1.3.2.jar) | The same for Java 17 and newer. Not on Maven Central yet. |
+| .NET | `dotnet add package Guards.Md` | The same for .NET 8. |
+| Ruby | `gem install guards-md` | The same for Ruby 3.1 and newer. |
+| PHP | [from the repository](https://github.com/framerslab/guards.md/tree/master/packages/guards-php) | The same for PHP 8.1 and newer. Not on Packagist yet. |
+
+None of them needs an account, and all of them are under Apache-2.0. The JavaScript, Python, Go, Rust, Java and Ruby versions run the same [46 shared test cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on every change. The .NET and PHP versions have tests of their own.
+
+### Other ways to run it
+
+| What | How | Good to know |
+| --- | --- | --- |
+| GitHub Action | `uses: framerslab/guards.md@v1` | Checks that every GUARDS.md in a repository is valid. It refuses nothing by itself. |
+| Homebrew | `brew install framerslab/tap/guards-md` | A single program that writes and checks the file. It does not set up agents. |
+| Docker | `docker run --rm -v "$PWD:/w" -w /w ghcr.io/framerslab/guards-md check .` | The same program in a container. |
+| MCP servers | `npx mcp-guards wrap-config .mcp.json` | Puts the list in front of the MCP servers on your machine. [How that works](https://www.guards.md/agents/#mcp) |
+
+### Add-ons from AgentOS
+
+[AgentOS](https://agentos.sh) is our own library for building assistants. It uses GUARDS.md, and these add-ons for it can do what a pattern cannot. You do not need any of them.
+
+| Add-on | What it does |
+| --- | --- |
+| [agentos-ext-pii-redaction](https://www.npmjs.com/package/@framers/agentos-ext-pii-redaction) | Finds names and medical details in ordinary sentences. |
+| [agentos-ext-grounding-guard](https://www.npmjs.com/package/@framers/agentos-ext-grounding-guard) | Compares an answer with the documents it was given. |
+| [agentos-ext-citation-check](https://www.npmjs.com/package/@framers/agentos-ext-citation-check) | Looks up whether a quoted source says what is quoted. |
+| [agentos-ext-code-safety](https://www.npmjs.com/package/@framers/agentos-ext-code-safety) | Looks for dangerous patterns in code that a model wrote. |
+| [agentos-ext-ml-classifiers](https://www.npmjs.com/package/@framers/agentos-ext-ml-classifiers) | Flags insults and threats with a small local model. |
+| [agentos-ext-topicality](https://www.npmjs.com/package/@framers/agentos-ext-topicality) | Keeps an assistant on its subject. |
+
+### Tools from other people that go well with it
+
+GUARDS.md is about files and secrets while an agent works. These open source projects cover what it does not.
+
+| Tool | What it adds |
+| --- | --- |
+| [Gitleaks](https://github.com/gitleaks/gitleaks) | Searches a repository and its history for secrets that are already in there. |
+| [detect-secrets](https://github.com/Yelp/detect-secrets) | Stops new secrets at commit time, with a list of known exceptions. |
+| [Bubblewrap](https://github.com/containers/bubblewrap) | Runs a program in its own small sandbox on Linux. |
+| [Presidio](https://github.com/data-privacy-stack/presidio) | Finds personal data in text, names with it. |
+| [GLiNER](https://github.com/urchade/GLiNER) | Finds kinds of words that you name yourself, with a small local model. |
+| [Promptfoo](https://github.com/promptfoo/promptfoo) | Tests prompts, and attacks them for you. |
+| [NeMo Guardrails](https://github.com/NVIDIA-NeMo/Guardrails) | Sets rules for how a conversation may go. |
+
+### The list as data
+
+[catalog.json](https://www.guards.md/catalog.json) holds these packages with version, licence and download address. If your company keeps its own list, `npx guards-md catalog --catalog <file or address>` reads that one instead. To propose a package, [see the rules](https://github.com/framerslab/guards.md/blob/master/CONTRIBUTING.md).
+
+---
+
+Page: https://www.guards.md/redaction/
+
+## Take secrets out of a streamed reply
+
+This page is for people who build an app on top of a language model. If your app shows the answer while it is being written, it arrives in small pieces. A key can come in two halves, and a filter that looks at one piece at a time sees neither half as a key.
+
+Our library holds back the last 256 characters until it is sure that no secret starts in them. Then it replaces what it found, for example with `[OPENAI_KEY_REDACTED]`, and passes the rest on. Your users wait a moment longer for the first words and notice nothing after that.
+
+### See it work
+
+Below, a model writes a code change that contains five made-up secrets. Choose how many characters arrive at a time.
+
+In pieces of 16 characters, checking each piece alone lets 4 of 5 secrets through. With GUARDS.md it is 0 of 5.
+
+| Way | Secrets that got through | Code changed by mistake | First text shown after |
+| --- | --- | --- | --- |
+| Wait for the whole reply | 0 of 5 | 0 of 3 | 1,591 characters, all of it |
+| With GUARDS.md | 0 of 5 | 0 of 3 | 272 characters |
+| Check each piece alone | 4 of 5 | 0 of 3 | 16 characters |
+
+### Use it in your app
+
+Put a GUARDS.md beside your code, install the library for your language, and wrap the stream.
+
+Takes secrets out of the reply on your server, before it reaches the browser, and out of what the user typed.
+
+```
+import { readFileSync } from 'node:fs';
+import OpenAI from 'openai';
+import { createGuardPipeline, parseGuardsPolicy } from 'guards-sdk';
+
+const client = new OpenAI();
+const guards = createGuardPipeline({
+  policy: parseGuardsPolicy(readFileSync('./GUARDS.md', 'utf8')),
+});
+
+export async function* streamGuardedReply(userPrompt: string) {
+  const checkedPrompt = guards.guardInput(userPrompt);
+  const stream = await client.chat.completions.create({
+    model: process.env.OPENAI_MODEL!,
+    stream: true,
+    messages: [{ role: 'user', content: checkedPrompt.text }],
+  });
+
+  async function* deltas() {
+    for await (const chunk of stream) {
+      const text = chunk.choices[0]?.delta?.content;
+      if (text) yield text;
+    }
+  }
+
+  for await (const clearedChunk of guards.guardStream(deltas())) {
+    yield clearedChunk;
+  }
+}
+```
+
+[How to install it in each language](https://www.guards.md/packages/#languages)
+
+### What it recognises
+
+The library knows 36 formats. Numbers that carry a check digit, such as card numbers and IBANs, are checked, so an ordinary long number stays as it is. Commit ids and file hashes in code stay as they are too.
+
+- **Secrets (19):** private keys; API keys from OpenAI, Anthropic, Google Cloud, AWS, Stripe, Twilio and SendGrid; tokens from GitHub, npm, Slack, Docker Hub, DigitalOcean and Hugging Face; sign-in tokens; database addresses with a password in them; and passwords and secrets written as `NAME=value`.
+- **Money (4):** card numbers, IBANs, US bank routing numbers and US employer tax numbers.
+- **Health (2):** US health provider numbers and medical record numbers.
+- **People (11):** US social security numbers, email addresses, phone numbers, dates of birth, passport and driving licence numbers, street addresses, social media profiles, public IP addresses, device addresses and crypto wallets.
+You can add your own, for example the prefix of your company's tokens, in [a small JSON file](https://www.guards.md/spec/#byog).
+
+### What it does not do
+
+It looks for patterns. It does not find a person's name in a sentence, a diagnosis, or a password that somebody just says. For names and medical text there is [an add-on with a local model](https://www.guards.md/packages/#agentos). And it does not make an app comply with GDPR, HIPAA or PCI by itself.
+
+---
+
+Page: https://www.guards.md/faq/
+
+## Questions and answers
+
+Short answers. Each one links to the page with the details.
+
+### What is GUARDS.md?
+
+A file at the top of your repository. It lists what a coding agent must not open, such as `.env` files and private keys. One command adds a small check that makes the agent keep to the list. The format is open and the code is open source.
+
+### How do I stop Claude Code from reading .env?
+
+Run `npx guards-md init --hooks` at the top of the repository. It adds a check that runs before every file and every command, and it writes Claude Code's own deny rules for the same files. [More about Claude Code](https://www.guards.md/agents/#claude-code)
+
+### Does Claude Code leave .env alone by itself?
+
+No. In our tests it opened `.env` when it was told to, and so did every other agent we tried. A line in `.gitignore` keeps the file out of git. It does not keep an agent away from it.
+
+### What about Codex, Cursor and the others?
+
+The same command sets up Codex and OpenCode. Codex needs you to approve the check once. Gemini CLI, Cursor, GitHub Copilot and Cline can be added. [What each agent needs, and which ones we have tested](https://www.guards.md/agents/)
+
+### Does it still work in YOLO mode?
+
+Yes, in the agents we have tested. Turning permission prompts off does not turn the check off. In Codex it works once you have approved it. [Test results](https://www.guards.md/tests/#agents)
+
+### Claude Code has deny rules already. Why use this?
+
+Keep the deny rules; the installer writes them for you. They cover the agent's own file tools and the commands it recognises, such as `cat`. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them.
+
+### What does it not stop?
+
+A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. Secrets that are already in environment variables or logs. And anything that is not about files, such as a wrong push. Use a container or a virtual machine as well when nobody is watching.
+
+### Is this a sandbox?
+
+No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its `.env` with it. GUARDS.md closes that file. They work well together.
+
+### Can the agent just edit GUARDS.md?
+
+No. The check refuses changes to GUARDS.md, to itself and to the settings that start it. You can change all of them.
+
+### How do I change the list?
+
+Edit `deny_paths` in GUARDS.md, then run `npx guards-md sync`. A pattern such as `**/*.pem` closes every file with that ending, in every folder.
+
+### Can I try it without refusing anything?
+
+Yes. Set `mode: dry-run` in GUARDS.md and run `npx guards-md sync`. Then every call goes through, and the check only prints what it would have refused.
+
+### How do I take it out again?
+
+Run `npx guards-md uninstall`. It removes what it wrote and leaves GUARDS.md and your own settings as they were.
+
+### Will it slow my agent down?
+
+It adds 40 to 150 milliseconds to a call on GitHub's Linux, macOS and Windows machines. On a busy laptop we have seen about a second.
+
+### Does it send anything anywhere?
+
+No. The check is one JavaScript file in your repository, and it has no network code.
+
+### Does it work on Windows?
+
+The installer and the check do, and we test them there every week. We have not started an agent on Windows ourselves yet.
+
+### Does my team have to install something?
+
+Commit the files that the installer writes, and everybody who opens the repository gets the same check. Each computer needs Node 18 or newer. Without Node the check refuses every call and says why.
+
+### How does it fit with AGENTS.md and llms.txt?
+
+`AGENTS.md` tells an agent how to work in your project. `llms.txt` tells a visiting program where your documentation is. Both are read and followed as well as the model can. `GUARDS.md` is checked by a program on every call. [The three files side by side](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/)
+
+### Do I still need Gitleaks?
+
+Yes. Gitleaks finds secrets that are already in your repository or its history. GUARDS.md keeps an agent from opening the ones on your computer.
+
+### Can I use it in my own app?
+
+Yes. There are libraries for eight languages that read the file, check a path and take secrets out of text, also while a model is still writing. [How that works](https://www.guards.md/redaction/)
+
+### Can I add my own patterns?
+
+Yes, in a small JSON file beside GUARDS.md, for example for the prefix of your company's tokens. [How to write one](https://www.guards.md/spec/#byog)
+
+### Can I run all of it myself?
+
+Yes. The check runs on your computer anyway, and the site, the editor and the server parts are in the same repository. [Run it yourself](https://www.guards.md/self-host/)
+
+### What does it cost?
+
+Nothing. The format and the tools are under Apache-2.0, for work and for private use.
+
+### Who makes it, and how do I propose a change?
+
+[Framers Lab](https://frame.dev), a small company in Los Angeles. Changes are discussed in public: [open an issue on GitHub](https://github.com/framerslab/guards.md/issues). For a security problem, [write to us first](https://www.guards.md/contact/).
+
+---
+
+Page: https://www.guards.md/self-host/
+
+## Run it yourself
+
+The check runs on your own computer from the start and needs nothing from us. This page is about the other parts: this site with its editor, the web API, the MCP server and your own list of packages.
+
+### The site and the editor
+
+They are plain files, so any web server can show them. The editor works without a network.
+
+```
+git clone --depth 1 https://github.com/framerslab/guards.md.git
+cd guards.md/site
+python3 -m http.server 8080 --bind 127.0.0.1
+```
+
+The web API and the hosted MCP server are part of the same folder and run on Cloudflare. This puts all of it into your own account:
+
+```
+npx wrangler pages deploy . --project-name guards-md-internal
+```
+
+A copy on your own address sends no visit counts to us.
+
+### An MCP server for your agent
+
+With this server your agent can write a GUARDS.md, check one, ask whether a path is closed, take secrets out of a text and look up packages. It runs on your computer and only sees the folder you name.
+
+```
+npx mcp-guards --server --dir .
+```
+
+The same in a container without a network, from a copy of the repository:
+
+```
+docker run --rm -i --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges \
+  -v "$PWD:/workspace:ro" -w /workspace \
+  node:22-alpine node packages/guards-cli/guards-md.mjs mcp-server --dir /workspace
+```
+
+We run one as well, at `https://mcp.guards.md/mcp`, without an account. It is there for trying things out, so send it made-up values only.
+
+### Your own list of packages
+
+If your company decides which packages may be used, point the tool at your own list. When it cannot reach that list it stops with an error and does not fall back to ours.
+
+```
+npx guards-md catalog --catalog ./internal/catalog.json
+
+# or for every call on this machine
+export GUARDS_CATALOG_URL="https://packages.example.com/guards/catalog.json"
+```
+
+### Your own checks in an app
+
+Patterns find keys and numbers. They do not find a name or a diagnosis in a sentence. If you have a model for that, you can call it from the same place, and everything stays on your servers:
+
+```
+import { readFileSync } from 'node:fs';
+import { createGuardPipeline, parseGuardsPolicy } from 'guards-sdk';
+import { removeNames } from './your-local-model.mjs';
+
+export const guards = createGuardPipeline({
+  policy: parseGuardsPolicy(readFileSync('./GUARDS.md', 'utf8')),
+  customGuards: [{
+    id: 'names',
+    boundaries: ['input', 'tool_output'],
+    failClosed: true, // refuse when the model does not answer
+    check: ({ text }) => {
+      const cleaned = removeNames(text);
+      return cleaned === text ? { decision: 'allow' } : { decision: 'redact', text: cleaned, categories: ['NAME'] };
+    },
+  }],
+});
+```
+
+### Check it without a network
+
+Both commands work offline once the package is on the machine.
+
+```
+npx guards-md check .              # every GUARDS.md in this repository
+npx guards-md verify-conformance   # the 46 shared test cases
+```
+
+---
+
+Page: https://www.guards.md/about/
+
+## About GUARDS.md
+
+GUARDS.md is an open file format for what a coding agent must not open, and the tools that make agents keep to it. [Framers Lab](https://frame.dev), a small software company in Los Angeles, makes and maintains both.
+
+### What is free
+
+All of it. The format, the tools and this site are under Apache-2.0. You can use them at work, change them, and [run them yourself](https://www.guards.md/self-host/). There is no account and no paid version.
+
+### Where the format stands today
+
+No coding agent reads GUARDS.md by itself yet. Our installer turns the file into each agent's own settings, and that is what makes it work today. We would like that step to become unnecessary. If you work on an agent and want to read the file directly, [open an issue](https://github.com/framerslab/guards.md/issues) or [write to us](https://www.guards.md/contact/).
+
+We call it an open format and not a standard, because so far it has one maker. When three versions exist that other people have built, we will hand the format to a neutral group.
+
+### How the format changes
+
+- Somebody [opens an issue](https://github.com/framerslab/guards.md/issues) that says what should change, and why.
+- We add a test case that shows the change.
+- The versions in the other languages pass that test case.
+- The format gets a new version number, and [the spec](https://www.guards.md/spec/) and [the schema](https://www.guards.md/schemas/guards-md-v1.schema.json) say what is new.
+
+### Who we are
+
+Framers Lab, Inc. also makes [AgentOS](https://agentos.sh), a library for building assistants. GUARDS.md does not need it. The code is [on GitHub](https://github.com/framerslab/guards.md), and [the tests](https://www.guards.md/tests/) are there too.
+
+---
+
+Page: https://www.guards.md/contact/
+
+## Contact
+
+Where to write, depending on what it is about.
+
+### You found a way past the check
+
+First see whether it is one of [the limits we list](https://www.guards.md/#limits). If it is not, tell us, and we add your command to the ones we test on every change.
+
+Please [use the private form on GitHub](https://github.com/framerslab/guards.md/security/advisories/new), or write to [team@manic.agency](mailto:team@manic.agency?subject=%5BVULNERABILITY%5D%20guards.md). Send the exact command, the agent and the version. That way people who use the check can update before everybody knows.
+
+### Something does not work, or you have an idea
+
+[Open an issue on GitHub](https://github.com/framerslab/guards.md/issues/new). It helps to add what `npx guards-md doctor` prints.
+
+### You made a package that reads GUARDS.md
+
+We list it if it is open source and passes the shared test cases. [How to add it](https://github.com/framerslab/guards.md/blob/master/CONTRIBUTING.md)
+
+### Everything else
+
+Write to [team@manic.agency](mailto:team@manic.agency).

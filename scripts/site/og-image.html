@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- The picture that shows when somebody shares a link to the site: site/og-image.png, 1200 by 630.
+     Draw it again with: node scripts/site/screens.mjs --card -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<link rel="stylesheet" href="/styles.css" />
+<style>
+  @font-face { font-family: "Card Sans"; src: url("/fonts/atkinson-hyperlegible-next-600.woff2") format("woff2"); font-weight: 600; font-display: block; }
+  @font-face { font-family: "Card Mono"; src: url("/fonts/atkinson-hyperlegible-mono-400.woff2") format("woff2"); font-weight: 400; font-display: block; }
+  @font-face { font-family: "Card Mono"; src: url("/fonts/atkinson-hyperlegible-mono-600.woff2") format("woff2"); font-weight: 600; font-display: block; }
+  html, body { width: 1200px; height: 630px; overflow: hidden; scrollbar-gutter: auto; }
+  .card { display: flex; height: 630px; box-sizing: border-box; padding: 62px 72px 56px; flex-direction: column; background: var(--bg); color: var(--text); }
+  .name { display: flex; align-items: center; gap: 22px; font: 600 64px/1 "Card Mono"; letter-spacing: -0.03em; }
+  .name svg { width: 62px; height: 62px; color: var(--accent); }
+  .line { max-width: 1020px; margin: 34px 0 0; font: 600 52px/1.2 "Card Sans"; letter-spacing: -0.02em; }
+  .term { margin-top: auto; padding: 26px 30px; border: 1px solid var(--rule-frame); border-radius: 4px; background: var(--surface); font: 400 29px/1.55 "Card Mono"; white-space: pre; }
+  .term b { color: var(--accent); font-weight: 600; }
+  .term i { color: var(--deny); font-style: normal; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="name"><svg viewBox="0 0 20 20" fill="currentColor"><path d="M2 2h10v3H5v7H2V2ZM15 8h3v10H8v-3h7V8ZM8 8h4v4H8V8Z"/></svg>GUARDS.md</div>
+  <p class="line">An open format for the files your coding agent must not open</p>
+  <div class="term"><b>$</b> cat .env
+<i>GUARDS.md deny_paths blocked Bash on ".env"</i></div>
+</div>
+</body>
+</html>

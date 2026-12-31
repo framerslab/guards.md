@@ -347,6 +347,8 @@ jobs:
 
       - name: What init --hooks writes for each agent, and where it writes nothing (home folder, upgrade from 1.3.2)
         run: node scripts/test-install.mjs
+      - name: The text filter on the 338 texts of the streaming study, one character at a time
+        run: node scripts/test-stream.mjs
 
       - name: Test 12-agent --all-agents hooks, discover/sync/uninstall, gate, ANSI pipe, pre-commit symlink, and commit-msg denylist
         run: |

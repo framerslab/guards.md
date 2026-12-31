@@ -14,6 +14,7 @@ import {
   STARTER_TEMPLATES,
   compilePolicyFromPrompt,
   serializeGuardsPolicy,
+  withoutUsualSettings,
 } from '../guards-compiler.js?v=20261230g';
 
 function initCarousel(shellSel, trackSel, prevSel, nextSel) {
@@ -136,7 +137,7 @@ function decodeBase64Url(b64) {
 
 const defaultTpl = STARTER_TEMPLATES[0];
 let activeTemplateId = defaultTpl.id;
-let guardsSource = defaultTpl.guardsMd;
+let guardsSource = withoutUsualSettings(defaultTpl.guardsMd);
 let agentsSource = defaultTpl.agentsMd || EARLY_AGENTS_MD_SAMPLE;
 let byogSource = defaultTpl.customDetectorsJson;
 let activeTab = 'config';
@@ -156,7 +157,7 @@ function hydrateFromLocation() {
       const found = STARTER_TEMPLATES.find((t) => t.id === tplId);
       if (found) {
         activeTemplateId = found.id;
-        guardsSource = found.guardsMd;
+        guardsSource = withoutUsualSettings(found.guardsMd);
         agentsSource = found.agentsMd;
         byogSource = found.customDetectorsJson;
       }
@@ -330,7 +331,7 @@ function rebuildGuardsFromForm() {
       fail_open: cfgPremFailOpen?.value !== 'false',
     },
   };
-  guardsSource = serializeGuardsPolicy(nextPolicy, basePolicy.markdownBody);
+  guardsSource = withoutUsualSettings(serializeGuardsPolicy(nextPolicy, basePolicy.markdownBody));
   refreshAll(false);
 }
 
@@ -342,17 +343,17 @@ function getPreviewContent(kind) {
 
 function renderValidatorTab(parsedPolicy, byogParsed) {
   if (valPolicyBadge && valPolicyDetail) {
-    valPolicyBadge.textContent = parsedPolicy.ok ? '[PASS]' : '[FAIL]';
+    valPolicyBadge.textContent = parsedPolicy.ok ? 'OK' : 'Mistake';
     valPolicyBadge.className = `mono-cell ${parsedPolicy.ok ? 'ok-word' : 'deny-word'}`;
     valPolicyDetail.textContent = parsedPolicy.ok
       ? `Valid GUARDS.md 1.0 (mode=${parsedPolicy.policy.mode}, holdback=${parsedPolicy.policy.holdbackChars} chars)`
       : parsedPolicy.error;
   }
   if (valByogBadge && valByogDetail) {
-    valByogBadge.textContent = byogParsed.ok ? '[PASS]' : '[FAIL]';
+    valByogBadge.textContent = byogParsed.ok ? 'OK' : 'Mistake';
     valByogBadge.className = `mono-cell ${byogParsed.ok ? 'ok-word' : 'deny-word'}`;
     valByogDetail.textContent = byogParsed.ok
-      ? `${byogParsed.detectors.length} declarative BYOG detector(s) verified`
+      ? (byogParsed.detectors.length ? `${byogParsed.detectors.length} of your own` : 'None yet')
       : byogParsed.error;
   }
 
@@ -360,14 +361,14 @@ function renderValidatorTab(parsedPolicy, byogParsed) {
     const candidate = valPathInput.value.trim();
     const denyPaths = parsedPolicy.ok ? parsedPolicy.policy.denyPaths : ['**/.env', '**/.env.*'];
     const denied = matchDenyPath(candidate, denyPaths);
-    valPathResult.textContent = denied ? '[DENIED: GUARDS_DENY_PATH]' : '[ALLOWED]';
+    valPathResult.textContent = denied ? 'Closed' : 'Open';
     valPathResult.className = `mono-cell ${denied ? 'deny-word' : 'ok-word'}`;
   }
 
   if (!valNaivePre || !valGuardedPre) return;
   if (!parsedPolicy.ok || !byogParsed.ok) {
-    valNaivePre.textContent = 'Fix policy or BYOG error to run stream comparison.';
-    valGuardedPre.textContent = 'Fail-closed: no output emitted while policy is invalid.';
+    valNaivePre.textContent = 'Correct the mistake first.';
+    valGuardedPre.textContent = 'Nothing runs while there is a mistake in the file.';
     if (valDiffSummary) valDiffSummary.textContent = '';
     return;
   }
@@ -375,7 +376,7 @@ function renderValidatorTab(parsedPolicy, byogParsed) {
   const text = valSampleInput ? valSampleInput.value : sampleStreamText;
   const pol = parsedPolicy.policy;
   if (valGuardedHead) {
-    valGuardedHead.textContent = `${pol.holdbackChars}-character buffer (GUARDS.md${byogParsed.detectors.length ? ` + ${byogParsed.detectors.length} BYOG` : ''})`;
+    valGuardedHead.textContent = 'With this GUARDS.md';
   }
   const res = runAgentosGuardStream(text, activeChunkMode, {
     ...pol,
@@ -384,7 +385,7 @@ function renderValidatorTab(parsedPolicy, byogParsed) {
   valNaivePre.textContent = res.naiveOutput;
   valGuardedPre.textContent = res.guardedOutput;
   if (valDiffSummary) {
-    valDiffSummary.textContent = `Chunk mode ${activeChunkMode}: Stateless per-chunk scan leaked ${res.naiveLeakCount} of ${res.effectiveCheckTotal} detected values; ${pol.holdbackChars}-char buffer leaked ${res.guardedLeakCount} of ${res.effectiveCheckTotal} (${res.detections.length} redactions in ${res.elapsedMs} ms).`;
+    valDiffSummary.textContent = `Checking each piece alone lets ${res.naiveLeakCount} of ${res.effectiveCheckTotal} secrets through. With this GUARDS.md it is ${res.guardedLeakCount} of ${res.effectiveCheckTotal}.`;
   }
 }
 
@@ -410,10 +411,10 @@ function refreshAll(syncForm = true) {
 
   if (sourceErrorEl) {
     if (activeSourceFile === 'guards' && !parsed.ok) {
-      sourceErrorEl.textContent = `Policy error (fail closed): ${parsed.error}`;
+      sourceErrorEl.textContent = `There is a mistake in this file: ${parsed.error}`;
       sourceErrorEl.hidden = false;
     } else if (activeSourceFile === 'byog' && !byogParsed.ok) {
-      sourceErrorEl.textContent = `BYOG error (fail closed): ${byogParsed.error}`;
+      sourceErrorEl.textContent = `There is a mistake in your own patterns: ${byogParsed.error}`;
       sourceErrorEl.hidden = false;
     } else {
       sourceErrorEl.hidden = true;
@@ -422,13 +423,11 @@ function refreshAll(syncForm = true) {
 
   if (statusBar) {
     if (parsed.ok && byogParsed.ok) {
-      const detCount = countEffectiveDetectors(parsed.policy);
-      const byogNote = byogParsed.detectors.length > 0 ? ` + ${byogParsed.detectors.length} BYOG` : '';
-      statusBar.textContent = `[OK] Valid GUARDS.md 1.0 · mode=${parsed.policy.mode} · 5 boundaries · ${detCount} built-in detectors${byogNote} · Local execution (0 network calls)`;
+      statusBar.textContent = `No mistakes in this file${parsed.policy.mode === 'dry-run' ? '. It only reports and refuses nothing' : ''}. Everything on this page runs in your browser.`;
       statusBar.classList.remove('is-error');
     } else {
       const msg = !parsed.ok ? parsed.error : byogParsed.error;
-      statusBar.textContent = `[FAIL-CLOSED] ${msg}`;
+      statusBar.textContent = msg;
       statusBar.classList.add('is-error');
     }
   }
@@ -482,7 +481,7 @@ const templateLoadButtons = [];
 
 function syncTemplatePressedButtons() {
   templateLoadButtons.forEach(({ tpl, btn }) => {
-    const isActive = tpl.id === activeTemplateId && guardsSource === tpl.guardsMd;
+    const isActive = tpl.id === activeTemplateId && guardsSource === withoutUsualSettings(tpl.guardsMd);
     btn.setAttribute('aria-pressed', String(isActive));
   });
 }
@@ -501,11 +500,11 @@ if (templateGrid) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'plain-btn';
-    btn.setAttribute('aria-pressed', String(tpl.id === activeTemplateId && guardsSource === tpl.guardsMd));
-    btn.textContent = `Load ${tpl.shortLabel}`;
+    btn.setAttribute('aria-pressed', String(tpl.id === activeTemplateId && guardsSource === withoutUsualSettings(tpl.guardsMd)));
+    btn.textContent = 'Use this one';
     btn.addEventListener('click', () => {
       activeTemplateId = tpl.id;
-      guardsSource = tpl.guardsMd;
+      guardsSource = withoutUsualSettings(tpl.guardsMd);
       agentsSource = tpl.agentsMd;
       byogSource = tpl.customDetectorsJson;
       if (sourceTextarea) sourceTextarea.value = getPreviewContent(activeSourceFile);
@@ -570,7 +569,7 @@ if (byogAddBtn) {
     };
     const check = validateCustomDetectorsConfig(candidate);
     if (!check.ok) {
-      if (byogAddStatus) byogAddStatus.textContent = `Rejected: ${check.error}`;
+      if (byogAddStatus) byogAddStatus.textContent = `That does not work: ${check.error}`;
       return;
     }
     byogSource = JSON.stringify(candidate, null, 2);
@@ -675,11 +674,11 @@ if (compilerForm && promptInput) {
     const res = compilePolicyFromPrompt(text);
     if (!compilerReceipt) return;
     if (!res.ok) {
-      compilerReceipt.textContent = `[COMPILER ERROR] ${res.error}`;
+      compilerReceipt.textContent = res.error;
       compilerReceipt.hidden = false;
       return;
     }
-    guardsSource = res.markdown;
+    guardsSource = withoutUsualSettings(res.markdown);
     byogSource = JSON.stringify(
       res.customDetectors || {
         $schema: 'https://www.guards.md/schemas/custom-detectors-v1.schema.json',
@@ -690,10 +689,9 @@ if (compilerForm && promptInput) {
       2,
     );
     if (sourceTextarea) sourceTextarea.value = getPreviewContent(activeSourceFile);
-    const facetSummary = res.facets.length > 0 ? res.facets.map((f) => f.label).join(' · ') : 'Default coding-agent baseline';
-    const warnSummary = res.warnings.length > 0 ? ` · Warnings: ${res.warnings.map((w) => w.code).join(', ')}` : '';
-    const sugSummary = res.suggestions.length > 0 ? ` · Note: ${res.suggestions[0]}` : '';
-    compilerReceipt.textContent = `[COMPILED OFFLINE · ${res.compiler}] Recognized: ${facetSummary}${warnSummary}${sugSummary}`;
+    const facetSummary = res.facets.length > 0 ? res.facets.map((f) => f.label).join(', ') : 'nothing special, so this is the usual list';
+    const sugSummary = res.suggestions.length > 0 ? ` ${res.suggestions[0]}` : '';
+    compilerReceipt.textContent = `Written below. It recognised: ${facetSummary}.${sugSummary}`;
     compilerReceipt.hidden = false;
     refreshAll(true);
   });
@@ -730,9 +728,9 @@ if (run200Btn) {
     const text = valSampleInput ? valSampleInput.value : sampleStreamText;
     if (text.length > MAX_RANDOM_CUT_SAMPLE_CHARS) {
       if (valStreamBadge && valStreamDetail) {
-        valStreamBadge.textContent = '[LIMIT]';
+        valStreamBadge.textContent = 'Too long';
         valStreamBadge.className = 'mono-cell deny-word';
-        valStreamDetail.textContent = 'Sample exceeds 16,384-character limit for 200-trial browser split check; trim sample or run guards-md verify-conformance locally.';
+        valStreamDetail.textContent = 'This test takes up to 16,384 characters. Shorten the text and try again.';
       }
       return;
     }
@@ -742,9 +740,9 @@ if (run200Btn) {
     });
     if (valStreamBadge && valStreamDetail) {
       const ok = eq.passed === eq.total;
-      valStreamBadge.textContent = ok ? '[PASS]' : '[FAIL]';
+      valStreamBadge.textContent = ok ? 'OK' : 'Different';
       valStreamBadge.className = `mono-cell ${ok ? 'ok-word' : 'deny-word'}`;
-      valStreamDetail.textContent = `${eq.passed} / ${eq.total} random chunk splits matched single-pass redaction (${eq.elapsedMs} ms)`;
+      valStreamDetail.textContent = `${eq.passed} of ${eq.total} random ways to cut the text gave the same result (${eq.elapsedMs} ms)`;
     }
   });
 }
@@ -816,7 +814,7 @@ const wbResetBtn = document.getElementById('wb-reset-btn');
 if (wbResetBtn) {
   wbResetBtn.addEventListener('click', () => {
     activeTemplateId = defaultTpl.id;
-    guardsSource = defaultTpl.guardsMd;
+    guardsSource = withoutUsualSettings(defaultTpl.guardsMd);
     agentsSource = defaultTpl.agentsMd;
     byogSource = defaultTpl.customDetectorsJson;
     if (sourceTextarea) sourceTextarea.value = getPreviewContent(activeSourceFile);
@@ -845,7 +843,7 @@ if (wbShareBtn) {
       || utf8Bytes > 24576
       || encodedState.length > 32768
     ) {
-      wbShareBtn.textContent = exceedsFieldCap ? 'Too large (>16KB/file)' : 'Too large (>24KB)';
+      wbShareBtn.textContent = 'Too long for a link';
       window.setTimeout(() => { wbShareBtn.textContent = orig; }, 2200);
       return;
     }
@@ -924,7 +922,7 @@ if (wbShareBtn) {
       || agentsBlockingHits.length > 0
       || byogBlockingHits.length > 0
     ) {
-      wbShareBtn.textContent = 'Blocked (secret in YAML)';
+      wbShareBtn.textContent = 'There is a secret in it';
       window.setTimeout(() => { wbShareBtn.textContent = orig; }, 2200);
       return;
     }

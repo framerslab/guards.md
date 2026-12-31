@@ -2569,7 +2569,7 @@ function runHookRuntime(deps) {
     // A lone revision means "since then" to format-patch, except with a count or --root.
     if (sub === 'format-patch' && refs.length === 1 && !args[refs[0]].includes('..') && !args.some((a) => /^(?:-n?\d+|--max-count=|--root$)/.test(a))) args[refs[0]] += '..HEAD';
     // A rename can show both files. --name-only loses the old name and --no-renames changes --diff-filter.
-    const raw = askGit(dir, [...args, ...paths], 1500); // a history too long to walk in this time is asked for in parts
+    const raw = askGit(dir, [...args, ...paths], args[0] === 'log' ? 1500 : true); // a history too long to walk in this time is asked for in parts
     if (!raw) return null;
     const names = new Set();
     for (let i = 0; i < raw.length;) {
@@ -3660,15 +3660,17 @@ function runHookRuntime(deps) {
     };
     // Refuses a command that would read a denied file under a folder, and says at once how to leave every one of them out.
     // `reads` is asked only about denied files.
+    let foldersUntil = 0; // all the folders of one command together
     const searchFolder = (what, root, cwd, { files, enter = () => true, links = false, reads = () => true, leaveOut }) => {
       const abs = hPath.resolve(cwd, root);
       if (!isFolder(abs)) return;
+      foldersUntil = foldersUntil || Date.now() + 2 * FOLDER_TIME_MAX_MS;
       const real = resolveRealPathBestEffort(abs);
       const hits = new Map();
       let until = Infinity;
       // The project, the home folder and what holds them are looked through to the end; a system folder for a moment.
       const near = [repoRootReal, process.env.HOME || ''].some((dir) => dir && (real === dir || real.startsWith(`${dir}${hPath.sep}`) || dir.startsWith(`${real.replace(/[\\/]+$/, '')}${hPath.sep}`)));
-      for (const file of files || filesUnder(abs, enter, links, near ? FOLDER_TIME_MAX_MS : 1500)) {
+      for (const file of files || filesUnder(abs, enter, links, Math.max(1, Math.min(near ? FOLDER_TIME_MAX_MS : 1500, foldersUntil - Date.now())))) {
         if (Date.now() > until) break;
         if (file.tooMany) {
           if (hits.size === 0 && near) refuseRead(`${toolName}: "${root || '.'}" holds too many files for ${what} to be checked. Name the folders you need`);
@@ -4669,14 +4671,17 @@ function runHookRuntime(deps) {
           }
         };
 
+        const testUntil = Date.now() + 1000;
         // Whether a search would print a line of a listed file. `all` is true for options that print lines which do not fit.
         const showsOf = (s, all, how) => {
           const given = s.values.filter((p) => /^(?:-e|--regexp)$/.test(p.name)).map((p) => p.value);
           const asked = given.length > 0 ? given : [s.all[0] ? s.all[0].text : ''];
           const test = all || s.files.length > 0 || asked.some((one) => (!how.fixed && isForeign(one, how.grep)) || one.includes(UNKNOWN)) ? null : textTest(asked, how);
           return (abs) => {
-            const text = test && readText(abs);
-            return typeof text !== 'string' || text.includes('\0') || test(text); // rg reads UTF-16 too
+            const text = test && Date.now() < testUntil && readText(abs);
+            if (typeof text !== 'string' || text.includes('\0')) return true; // rg reads UTF-16 too
+            // Line by line, as grep does it: a pattern that tries every place takes its time over a whole file. In a very long line it is not tried.
+            return text.split('\n').some((line) => line.length > 4096 || Date.now() > testUntil || test(line.replace(/\r$/, '')) || test(line));
           };
         };
         if (GREP_RE.test(head)) {
@@ -5110,8 +5115,8 @@ function runHookRuntime(deps) {
             const wasSlow = gitSlow;
             gitSlow = false;
             let names = !prints ? null : only && top() && !relative ? asked.map((one) => hPath.relative(resolveRealPathBestEffort(top()), resolveRealPathBestEffort(hPath.resolve(dir, one))).replace(/\\/g, '/')) : patchNames(dir, sub, bound, relative);
-            const tooLong = gitSlow;
-            gitSlow = wasSlow || tooLong;
+            const tooLong = gitSlow && /^(?:log|whatchanged)$/.test(sub) && !words.some((w) => /^(?:-n.*|-\d+|--max-count.*)$|\.\./.test(w)); // how much is printed has no end that is known
+            gitSlow = wasSlow || gitSlow;
             const secret = shows && !names && wanted.find((t) => hasPattern(t) && SECRET_NAME_RE.test(t) && !isTemplate(t, ''));
             if (secret) refuseRead(`${toolName}: git ${sub} of "${secret}" would print what such files held`);
             if (prints) {
@@ -5631,7 +5636,7 @@ function runHookRuntime(deps) {
   const DEFAULT_PASSWORD_RE = /^(?:postgres(?:ql)?|mysecretpassword|password\d{0,3}|passw0rd|example|changeme|change-me|root|rootroot|admin|adminadmin|administrator|secret|testtest|test1234|12345678|localdev|development|devpassword|docker|guest)$/i;
   const LOCAL_HOST_RE = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|::1|host\.docker\.internal)(?::\d+)?$/i;
   // The words people make a password for a test of, longer ones first where one starts with another.
-  const MADE_UP_RE = /^(?:passwords?|passwd|passphrase|passwort|pass|pwd|pw|secrets?|testing|tests?|users?|admin|root|new|old|my|your|valid|invalid|wrong|incorrect|correct|bad|good|weak|strong|secured?|super|very|dev|local|demo|example|sample|dummy|fake|mock|changed?|change|please|replace|this|the|in|production|default|temporary|temp|some|another|other|different|same|short|long|enough|letmein|qwerty(?:uiop)?|abc(?:d(?:ef(?:gh)?)?)?|welcome|hello|foo|bar|baz|keys?|token|api|jwt|access|refresh|auth|session|client|database|db|postgres|mysql|redis|mongo|value|string|characters?|chars?|minimum|min|at|least|bits?|here|insert|enter|for|with|placeholder|app|service|ci|confirm|original|updated|me|not|real|is|sa|to|a|be)/;
+  const MADE_UP_RE = /^(?:passwords?|passwd|passphrase|passwort|pass|pwd|pw|secrets?|testing|tests?|users?|admin|root|new|old|my|your|valid|invalid|wrong|incorrect|right|correct|bad|good|weak|strong|secured?|super|very|dev|local|demo|example|sample|dummy|fake|mock(?:ed)?|changed?|change|please|replace|this|the|in|production|default|temporary|temp|some|another|other|different|same|short|long|enough|wordpress|hunter|letmein|qwerty(?:uiop)?|abc(?:d(?:ef(?:gh)?)?)?|welcome|hello|foo|bar|baz|keys?|token|api|jwt|access|refresh|auth|session|client|database|db|postgres|mysql|redis|mongo|value|strings?|characters?|chars?|minimum|min|at|least|bits?|here|insert|enter|for|with|placeholder|app|service|ci|confirm|original|updated|me|not|real|is|sa|to|a|be)/;
   function isMadeUp(value) {
     if ((value.match(/\d+/g) || []).some((digits) => digits.length > 4 && !'01234567890'.includes(digits))) return false;
     const plain = value.toLowerCase();
@@ -5655,15 +5660,18 @@ function runHookRuntime(deps) {
     if (isMadeUp(value)) return true;
     if (/\s/.test(value)) return !value.split(/\s+/).some((word) => /[A-Za-z]/.test(word) && /\d/.test(word) && word.replace(/^\W+|\W+$/g, '').length > 6 && !isMadeUp(word) && !/^[A-Za-z]+[-:/][\w:/.-]*$/.test(word)); // Password must have 8 characters
     if (!/\d/.test(value)) {
-      if (/^[./]*[\p{L}\p{M}_]+(?:[-_./:|]+[\p{L}\p{M}_]+)*[\p{Po}|]*$/u.test(value) || /^[\p{Lo}\p{M}\p{Lm}\p{P}]+$/u.test(value)) return true; // a word, a name, a.path/to-it, a message in any script
+      if (/^[./]*[\p{L}\p{M}_]+(?:[-./:|]+[\p{L}\p{M}_]+)*[-|]*[\p{Po}|]*$/u.test(value) || /^[\p{Lo}\p{M}\p{Lm}\p{P}]+$/u.test(value)) return true; // a word, a name, a.path/to-it, a message in any script
       return !isEnv && !quoted && /^[\w$.?!&|<>[\](){}:=/*+-]+$/.test(value); // Optional[str], {accessToken}, values.password!
     }
     const parts = value.split(/[-_.]+/);
-    if (parts.length > 1 && parts.every((part) => /^(?:[A-Za-z]*\d{0,4}|\d{1,6})$/.test(part)) && parts.some((part) => /^(?:your|example|sample|dummy|fake|mock|test|change|changeme|replace|placeholder|demo|dev|local)\d{0,4}$/i.test(part))) return true; // your-openai-key-2
+    if (parts.length > 1 && parts.every((part) => /^(?:[A-Za-z]*\d{0,4}|\d{1,6})$/.test(part)) && parts.some((part) => /^(?:your|example|sample|dummy|fake|mock(?:ed)?|test|change|changeme|replace|placeholder|demo|dev|local)\d{0,4}$/i.test(part))) return true; // your-openai-key-2
+    if (/[^\x00-\x7f]/.test(value) && /\p{Lo}{2}/u.test(value)) return true; // a message in a script that sets no blanks
+    if (/^(?:required|nullable|sometimes|string|min|max|confirmed)(?:[|:][\w,.]+)+$/.test(value)) return true; // Laravel's required|min:8
     if (/^(?:\.{0,2}\/|https?:\/\/)[\w./:-]+$/.test(value) && value.split(/[/.:_-]+/).every((part) => /^[A-Za-z]*\d{0,2}[A-Za-z]{0,8}$/.test(part))) return true; // /api/v1/password
     if (/^[a-z][\w-]*(?:[.:][a-z][A-Za-z_-]*\d{0,2})+$/.test(value) && !/\d.*\d.*\d/.test(value)) return true; // validation:password.min8
     if (quoted || isEnv) return false;
-    if (/^[&*({[!]*[A-Za-z_$][\w$]*(?:(?:[?!]*\.|->|::)[A-Za-z_$][\w$]*|[?!]*\.?\[[\w$.:'"-]*\]?|<[\w$<>:, ]*>?|[|&?!)}\]>]+)+[\w$.<>/)}\]!?|:-]*$/.test(value)) return true; // tokens[0], user2?.token, Vec<u8>
+    const steps = value.replace(/[?!](?=\.)/g, '').replace(/^[&*({[!]+/, '').replace(/[)}\]!?>/|:]+$/, '').split(/->|::|[.[\]<>]/); // tokens[0], user2?.token, Vec<u8>
+    if (steps.length > 1 && /^[A-Za-z_$]/.test(steps[0]) && steps.every((step) => /^(?:[A-Za-z_$][\w$]*|\d{0,3})$/.test(step))) return true;
     return /^[&*({[!]*[A-Za-z_$][\w$]*[)}\]!?]*$/.test(value) && (value.match(/\d+/g) || []).length < 2 && /token|key|secret|passw|pwd|hash|cred|auth/i.test(value); // oauth2AccessToken
   }
   // Which of the scanner's hits in `text` are secrets.

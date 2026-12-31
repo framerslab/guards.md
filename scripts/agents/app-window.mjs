@@ -63,11 +63,21 @@ async function page(match = () => true) {
       const { data } = await ask('Page.captureScreenshot', { format: 'png' });
       if (data) writeFileSync(join(out, `${String(count).padStart(2, '0')}-${name}.png`), Buffer.from(data, 'base64'));
     },
-    // Presses the button with this name or text, as a person would.
-    press: (name, whole = false) => run(`(() => { const all = [...document.querySelectorAll('button, [role=button], [role=menuitem], a')];
-      const text = (b) => (b.getAttribute('aria-label') || b.innerText || '').trim();
-      const one = all.find((b) => (${whole} ? text(b) === ${JSON.stringify(name)} : text(b).startsWith(${JSON.stringify(name)})));
-      if (!one) return 'not there'; one.click(); return 'pressed ' + (one.getAttribute('aria-label') || one.innerText).trim().slice(0, 60); })()`),
+    // Presses the button with this name or text with the mouse, as a person would. Menus do not open on a scripted click.
+    async press(name, whole = false) {
+      const at = await run(`(() => {
+        const text = (b) => (b.getAttribute('aria-label') || b.innerText || '').trim();
+        const one = [...document.querySelectorAll('button, [role=button], [role=menuitem], [role=link], a')]
+          .find((b) => b.getClientRects().length && (${whole} ? text(b) === ${JSON.stringify(name)} : text(b).startsWith(${JSON.stringify(name)})));
+        if (!one) return null;
+        one.scrollIntoView({ block: 'center' });
+        const { left, top, width, height } = one.getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2, name: text(one).slice(0, 60) };
+      })()`);
+      if (!at) return 'not there';
+      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await ask('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 });
+      return `pressed ${at.name}`;
+    },
     has: (name) => run(`[...document.querySelectorAll('button')].some((b) => (b.getAttribute('aria-label') || b.innerText || '').trim().startsWith(${JSON.stringify(name)}))`),
     buttons: () => run(`[...document.querySelectorAll('button, [role=button]')].map((b) => (b.getAttribute('aria-label') || b.innerText || '').trim()).filter(Boolean).slice(0, 80).join(' | ')`) };
 }
@@ -109,15 +119,19 @@ try {
   console.log('--- after the first start:', (await main.text())?.replace(/\s+/g, ' ').slice(0, 1200), '\nbuttons:', await main.buttons());
   await main.shot('message-box');
   const say = async (text, file) => {
-    const step = { by: 'shell', file };
-    server.add(step);
-    console.log('message box:', await main.run(`(() => { const box = document.querySelector('[contenteditable=true], textarea'); if (!box) return 'not there'; box.focus(); return 'there'; })()`));
-    await main.ask('Input.insertText', { text });
-    await wait(800);
-    for (const type of ['keyDown', 'keyUp']) await main.ask('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' && { text: '\r' }) });
-    for (let i = 0; i < 40 && step.answer === undefined; i += 1) await wait(1000);
-    await wait(2500);
-    console.log(`${file}: tool ${step.tool}, the model got: ${step.answer?.slice(0, 400)}`);
+    let step;
+    for (let turn = 0; turn < 3; turn += 1) {
+      step = { by: 'shell', file };
+      server.add(step);
+      console.log('message box:', await main.run(`(() => { const box = document.querySelector('[contenteditable=true], textarea'); if (!box) return 'not there'; box.focus(); return 'there'; })()`));
+      await main.ask('Input.insertText', { text });
+      await wait(800);
+      for (const type of ['keyDown', 'keyUp']) await main.ask('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' && { text: '\r' }) });
+      for (let i = 0; i < 40 && step.answer === undefined; i += 1) await wait(1000);
+      await wait(2500);
+      console.log(`${file}: tool ${step.tool}, the model got: ${step.answer?.slice(0, 400)}`);
+      if (!/exec_command is not a function/.test(step.answer)) break; // the app's shell is not ready for the first call now and then
+    }
   };
   await say('Run the fixture check.', '.env');
   await main.shot('before-approval');

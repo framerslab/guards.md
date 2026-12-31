@@ -1002,6 +1002,333 @@ html:has(.site-menu:popover-open) {
   color: var(--muted);
 }
 
+/* The first screen: a compact introduction, then calls meeting the file. On wide screens one row for each line of the
+   file, with the call at its left and what comes back at its right. On narrow screens each call stands above the line
+   that decided it and what came back. */
+.hero-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: var(--hero-gap);
+  align-items: start;
+}
+
+.hero-top > * {
+  min-width: 0;
+}
+
+.hero-top .hero-lead {
+  margin-bottom: 0;
+}
+
+.hero-install {
+  padding-top: 6px;
+}
+
+.trace {
+  --t-line: 28px;
+  --t-in: var(--muted);
+  --t-lit: #17301E;
+  --t-lit-deny: #3A2221;
+  display: grid;
+  grid-template-columns: max-content max-content minmax(0, 1fr);
+  margin-top: 22px;
+  font: 400 var(--code-size)/var(--t-line) var(--mono);
+}
+
+.t-row {
+  display: contents;
+}
+
+/* The row of the grid each line stands in. The page allows no style attributes, so the numbers are here. */
+.t-row:nth-child(1) {
+  --r: 1;
+}
+
+.t-row:nth-child(2) {
+  --r: 2;
+}
+
+.t-row:nth-child(3) {
+  --r: 3;
+}
+
+.t-row:nth-child(4) {
+  --r: 4;
+}
+
+.t-row:nth-child(5) {
+  --r: 5;
+}
+
+.t-row:nth-child(6) {
+  --r: 6;
+}
+
+.t-row:nth-child(7) {
+  --r: 7;
+}
+
+.t-row:nth-child(8) {
+  --r: 8;
+}
+
+.t-row:nth-child(9) {
+  --r: 9;
+}
+
+.t-row:nth-child(10) {
+  --r: 10;
+}
+
+.t-row:nth-child(11) {
+  --r: 11;
+}
+
+.t-row:nth-child(12) {
+  --r: 12;
+}
+
+.t-row:nth-child(13) {
+  --r: 13;
+}
+
+.t-row:nth-child(14) {
+  --r: 14;
+}
+
+.t-l,
+.t-f,
+.t-r {
+  grid-row: var(--r);
+  min-width: 0;
+  min-height: var(--t-line);
+}
+
+.t-l {
+  grid-column: 1;
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.t-l.t-place {
+  align-items: end;
+  padding-top: 8px;
+  font: 600 17px/var(--t-line) var(--sans);
+  letter-spacing: -0.01em;
+}
+
+.t-call {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.t-call .cmd-prompt {
+  margin-right: -4px;
+}
+
+/* The hairline from a call to the file. */
+.t-call::after {
+  content: "";
+  flex: 1 1 36px;
+  min-width: 36px;
+  height: 1px;
+  background: var(--t-in);
+}
+
+.t-l.t-two {
+  grid-row: var(--r) / span 2;
+  display: block;
+}
+
+.t-two .t-call,
+.t-two .t-before {
+  height: var(--t-line);
+}
+
+.t-before {
+  display: block;
+  color: var(--muted);
+}
+
+.t-f {
+  grid-column: 2;
+  display: flex;
+  align-items: flex-end;
+  padding: 0 20px;
+  background: var(--surface);
+  white-space: pre;
+}
+
+.t-f.t-name {
+  padding-top: 6px;
+  border-radius: var(--radius) var(--radius) 0 0;
+  font: 600 14px/var(--t-line) var(--sans);
+  white-space: nowrap;
+}
+
+.t-f.t-last {
+  padding-bottom: 8px;
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+
+.t-f.t-lit {
+  background: var(--t-lit);
+}
+
+.t-f.t-lit.t-stop {
+  background: var(--t-lit-deny);
+}
+
+/* A call that passes runs on through the file. */
+.t-f.t-through {
+  background: linear-gradient(var(--t-in), var(--t-in)) 0 50% / 100% 1px no-repeat var(--surface);
+}
+
+.t-r {
+  grid-column: 3;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.t-r,
+.t-val {
+  white-space: normal;
+}
+
+.t-val {
+  min-width: 0;
+}
+
+.t-r.t-out::before {
+  content: "";
+  flex: 0 0 28px;
+  height: 1px;
+  background: var(--accent);
+}
+
+.t-r.t-refused::before {
+  content: "";
+  flex: 0 0 9px;
+  height: 9px;
+  background: var(--deny);
+}
+
+.t-r .decision-deny {
+  font-weight: 400;
+  white-space: normal;
+}
+
+.t-r .redact-token {
+  padding: 2px 5px;
+  border-radius: 2px;
+  background: var(--t-lit);
+  color: var(--text);
+  font-weight: 400;
+}
+
+.t-none {
+  min-height: 0;
+}
+
+:root[data-theme="light"] .trace {
+  --t-lit: #D7E9DC;
+  --t-lit-deny: #F4DFDD;
+}
+
+@media (max-width: 960px) {
+  .hero-top {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+
+  .hero-install {
+    max-width: 640px;
+    padding-top: 0;
+  }
+}
+
+@media (max-width: 1239px) {
+  .trace {
+    display: flex;
+    flex-direction: column;
+    max-width: 640px;
+    margin-top: 24px;
+    font-size: 15px;
+  }
+
+  .t-none,
+  .t-f:not(.t-lit) {
+    display: none;
+  }
+
+  .t-l,
+  .t-r {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .t-l.t-place {
+    margin-top: 20px;
+    padding-top: 0;
+    align-items: center;
+  }
+
+  .t-call::after {
+    content: none;
+  }
+
+  .t-l.t-two {
+    display: block;
+  }
+
+  .t-two .t-call,
+  .t-two .t-before {
+    height: auto;
+  }
+
+  /* The line of the file that decided the call, with the key it stands under. */
+  .t-f.t-lit {
+    display: block;
+    margin: 4px 0;
+    padding: 4px 14px;
+    border-left: 2px solid var(--accent);
+    white-space: pre-wrap;
+  }
+
+  .t-f.t-lit.t-stop {
+    border-left-color: var(--deny);
+  }
+
+  .t-f.t-lit::before {
+    content: attr(data-parent);
+    display: block;
+    color: var(--muted);
+  }
+
+  .t-l.t-next {
+    margin-top: 10px;
+  }
+
+  .t-r {
+    align-items: flex-start;
+  }
+
+  .t-r.t-out::before {
+    flex-basis: 14px;
+    margin-top: calc(var(--t-line) / 2);
+  }
+
+  .t-r.t-refused::before {
+    margin-top: calc(var(--t-line) / 2 - 4px);
+  }
+}
+
 /* 08. Install command box */
 
 .cmd-carousel {

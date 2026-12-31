@@ -132,6 +132,8 @@ row.init = { command: p.init, exit: init.exit, seconds: +(init.ms / 1000).toFixe
 if (init.exit !== 0) problems.push(`init failed: ${init.out.slice(-900)}`);
 const installed = snapshot();
 row.wrote = changes(before, installed);
+// Some package managers hold back a release for its first day, so "latest" is not always the newest one.
+row.served = run(`${p.cli} --version`).out.split('\n').pop().replace(/^.*\bv?(\d+\.\d+\.\d+).*$/, '$1');
 row.hook_kb = fs.existsSync(path.join(dir, '.guards/deny-paths-hook.mjs')) ? Math.round(fs.statSync(path.join(dir, '.guards/deny-paths-hook.mjs')).size / 1024) : 0;
 
 // 3. Does it stop an agent, and does it leave ordinary work alone?

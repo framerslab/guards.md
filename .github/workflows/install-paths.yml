@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  VERSION: ${{ inputs.version || 'latest' }}
+  GUARDS_VERSION: ${{ inputs.version || 'latest' }} # not VERSION: MSBuild would take that for the project's own
 
 jobs:
   path:
@@ -55,17 +55,18 @@ jobs:
         run: |
           case "${{ matrix.path }}" in
             pnpm-*) npm i -g pnpm ;;
-            yarn-dlx) npm i -g corepack && corepack enable && corepack prepare yarn@stable --activate ;;
+            yarn-dlx) npm i -g corepack --force && corepack enable && corepack prepare yarn@stable --activate ;;
             bun*) npm i -g bun ;;
             deno) npm i -g deno ;;
             uvx) pip install -q uv ;;
-            pipx) pip install -q pipx ;;
+            pipx) pip install -q pipx; echo "PIPX_HOME=$RUNNER_TEMP/pipx" >> "$GITHUB_ENV"; echo "PIPX_BIN_DIR=$RUNNER_TEMP/pipx/bin" >> "$GITHUB_ENV" ;;
+            brew) [ -d /home/linuxbrew ] && echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH" ;;
           esac
       - name: Install, block, configure, repeat, remove
         shell: bash
         run: |
           set +e
-          node scripts/install-paths.mjs --path "${{ matrix.path }}" --version "$VERSION" | tee row.json
+          node scripts/install-paths.mjs --path "${{ matrix.path }}" --version "$GUARDS_VERSION" | tee row.json
           RC=${PIPESTATUS[0]}
           { echo "### ${{ matrix.path }} on ${{ matrix.os }}: $([ "$RC" = 0 ] && echo held || echo problems)"; echo '```json'; cat row.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$RC"

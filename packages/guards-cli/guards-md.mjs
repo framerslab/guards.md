@@ -10227,10 +10227,23 @@ function lockIgnoreText() {
 
 // The note and .claude/settings.local.json are one person's own, so this clone of git is told to pass them by. Claude Code
 // does the same for the second when it makes the file itself. The lines stand in .git/info/exclude, which nobody else gets.
+// The other checkouts of this repository that have a lock. All of them share one .git/info/exclude.
+function otherCheckoutsWithLock(dir) {
+  try {
+    return execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+      .split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9).trimEnd())
+      .filter((w) => realPlace(w) !== realPlace(dir) && fs.existsSync(path.join(w, LOCK_NOTE)));
+  } catch {
+    return [];
+  }
+}
+
 function tellGitAboutLock(dir, on) {
   const at = askGit(dir, '--git-path', 'info/exclude');
   if (at === null) return;
   const file = path.resolve(dir, at);
+  // The lines go with the last lock: taken out earlier, git would offer another checkout's note and settings for a commit.
+  if (!on && otherCheckoutsWithLock(dir).length > 0) return;
   try {
     const text = readOwnText(file) || '';
     const own = withoutLockBlocks(text, file);
@@ -10509,13 +10522,16 @@ function cmdLock(args, off = false) {
 
   if (off) {
     const { touched, left, was } = takeLockOut(dir, dryRun, agents || LOCK_AGENTS);
-    if (json) console.log(JSON.stringify({ ok: left.length === 0, dryRun, files: touched, left }, null, 2));
-    else if (!was) console.log(`There is no lock${agents ? ` for ${inWords(agents.map((a) => AGENT_NAMES[a]))}` : ''} in ${dir}.`);
+    // An agent started at the top reads the settings there, so that is where the lock is when this folder lies below it.
+    const top = !was && gitFolderBelowTop(dir) ? gitTopLevel(dir) : '';
+    const above = Boolean(top) && (fs.existsSync(path.join(top, LOCK_NOTE)) || codexLockIn(top) !== '');
+    if (json) console.log(JSON.stringify({ ok: left.length === 0 && !above, dryRun, files: touched, left, ...(above ? { lockAt: top } : {}) }, null, 2));
+    else if (!was) console.log(`There is no lock${agents ? ` for ${inWords(agents.map((a) => AGENT_NAMES[a]))}` : ''} in ${dir}.${above ? ` There is one at the top of this repository. To take it out: npx guards-md lock --off ${top}` : ''}`);
     else {
       if (touched.length > 0 || left.length === 0) console.log(`${dryRun ? '[dry-run] The lock would be taken' : 'The lock is taken'} out of ${touched.length > 0 ? inWords(touched.map(here)) : dir}. Start the agent again for that to count.`);
       for (const l of left) console.error(`${touched.length > 0 ? '' : 'Nothing was taken out. '}${AGENT_NAMES[l.agent]}: ${l.reason}.`);
     }
-    process.exitCode = left.length > 0 ? 1 : 0;
+    process.exitCode = left.length > 0 || above ? 1 : 0;
     return;
   }
 

@@ -350,6 +350,29 @@ if (!onWindows) {
 }
 
 {
+  // Two checkouts of one repository share .git/info/exclude, where the lock asks git to pass by the note and the personal
+  // settings. And a lock is at the top of a repository, wherever in it --off is run.
+  const p = place('worktrees');
+  const second = path.join(p.home, 'code/second');
+  const gitDo = (...args) => spawnSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.test', ...args], { cwd: p.dir, encoding: 'utf8' });
+  gitDo('commit', '-qm', 'start', '--allow-empty');
+  gitDo('worktree', 'add', '-q', second, '-b', 'second');
+  p.cli('init', '--hooks', '--dir', second);
+  p.cli('lock', '--agent', 'codex');
+  p.cli('lock', '--agent', 'codex', '--dir', second);
+  const exclude = () => fs.readFileSync(path.join(p.dir, '.git/info/exclude'), 'utf8');
+  const offered = () => spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: second, encoding: 'utf8' }).stdout;
+  const first = p.cli('lock', '--off');
+  is('--off in one checkout leaves the lines for git while another checkout has a lock', first.exit === 0 && p.read(CODEX) === null && fs.existsSync(path.join(second, NOTE)) && exclude().includes('/.guards/lock.json') && offered().includes('GUARDS.md') && !/lock\.json/.test(offered()), `${exclude()}\n${offered()}`);
+  const last = p.cli('lock', '--off', '--dir', second);
+  is('and the last --off takes them out', last.exit === 0 && !fs.existsSync(path.join(second, NOTE)) && !exclude().includes('guards-md'), exclude());
+  fs.mkdirSync(path.join(p.dir, 'src'));
+  p.cli('lock', '--agent', 'codex');
+  const below = p.cli('lock', '--off', '--dir', path.join(p.dir, 'src'));
+  is('--off in a folder below the top takes nothing out, and says where the lock is', below.exit === 1 && /There is no lock in .*src\. There is one at the top of this repository\. To take it out: npx guards-md lock --off /.test(below.out) && p.read(CODEX) !== null && exclude().includes('/.guards/lock.json'), below.out);
+}
+
+{
   const p = place('no-check', { hooks: false });
   const r = p.cli('lock');
   is('without the check it says what comes first', r.exit === 1 && /init --hooks/.test(r.out) && p.read(CLAUDE) === null && p.read(CODEX) === null, r.out);

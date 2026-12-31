@@ -3808,17 +3808,18 @@ function withoutOurHook(groups) {
   });
 }
 
-function execGit(cwd, ...args) {
+// What `git rev-parse` says, or null where git has no answer. Only the line end goes: a folder name may end in a space.
+function askGit(cwd, ...args) {
   try {
-    return execFileSync('git', ['rev-parse', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return execFileSync('git', ['rev-parse', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).replace(/\r?\n$/, '');
   } catch {
-    return '';
+    return null;
   }
 }
 
 function gitTopLevel(dir) {
   try {
-    return fs.realpathSync.native(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
+    return fs.realpathSync.native(askGit(dir, '--show-toplevel'));
   } catch {
     return '';
   }
@@ -3827,18 +3828,14 @@ function gitTopLevel(dir) {
 // Where a folder lies below the top of its repository: '' at the top, 'packages/api' below it, null outside a repository.
 // Git answers this itself, so two spellings of one path (a short name on Windows, a symlink) cannot disagree.
 function gitFolderBelowTop(dir) {
-  try {
-    return execFileSync('git', ['rev-parse', '--show-prefix'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).replace(/\r?\n$/, '').replace(/\/+$/, '');
-  } catch {
-    return null;
-  }
+  return askGit(dir, '--show-prefix')?.replace(/\/+$/, '') ?? null;
 }
 
 // An agent started at the top of a repository reads the settings there, and never the ones in a folder below.
 function refuseSubfolder(dir, args) {
   let there = path.resolve(dir);
   while (!fs.existsSync(there) && path.dirname(there) !== there) there = path.dirname(there);
-  if (execGit(there, '--is-bare-repository') === 'true') {
+  if (askGit(there, '--is-bare-repository') === 'true') {
     console.error(`${dir} is a bare repository, which has no files for an agent to open. Nothing was written. Run this in a checkout of it.`);
     process.exit(1);
   }
@@ -3865,13 +3862,6 @@ const GIT_HOOKS = [
 // The folder git reads this repository's hooks from. core.hooksPath can name a folder that every repository on the
 // machine shares; `own` is false then, and nothing may be written there.
 function locateGitHooks(dir) {
-  const ask = (cwd, ...args) => {
-    try {
-      return execFileSync('git', ['rev-parse', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    } catch {
-      return '';
-    }
-  };
   const real = (p) => {
     try {
       return fs.realpathSync.native(p);
@@ -3880,8 +3870,8 @@ function locateGitHooks(dir) {
       return up === p ? p : path.join(real(up), path.basename(p));
     }
   };
-  const top = real(ask(dir, '--show-toplevel') || dir);
-  const said = ask(top, '--git-path', 'hooks'); // asked from the top: a relative core.hooksPath starts there
+  const top = real(askGit(dir, '--show-toplevel') || dir);
+  const said = askGit(top, '--git-path', 'hooks'); // asked from the top: a relative core.hooksPath starts there
   if (!said) return null;
   const raw = real(path.resolve(top, said));
   let folder = raw;
@@ -3892,9 +3882,9 @@ function locateGitHooks(dir) {
     const rel = path.relative(parent, folder);
     return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
   };
-  const common = ask(top, '--git-common-dir');
+  const common = askGit(top, '--git-common-dir');
   // `raw` is where git itself looks; with Husky, 1.3.2 wrote its line there.
-  return { folder, raw, husky, top, own: holds(top) || (common !== '' && holds(real(path.resolve(top, common)))) };
+  return { folder, raw, husky, top, own: holds(top) || (Boolean(common) && holds(real(path.resolve(top, common)))) };
 }
 
 // One shell line that finds the hook from the repository the commit is made in, so that a worktree checks its own files,

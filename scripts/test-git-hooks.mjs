@@ -148,6 +148,20 @@ const install = (p, ...more) => {
   is('and says that it did', /added by hand/.test(u.out), u.out);
 }
 
+if (process.platform !== 'win32') {
+  // Windows drops a space at the end of a folder name; elsewhere it is part of the name.
+  const p = project('a repository whose folder name ends in a space');
+  const odd = path.join(p.home, 'odd ');
+  fs.mkdirSync(odd);
+  p.run('git', ['init', '-q'], odd);
+  p.run(process.execPath, [CLI, 'init'], odd);
+  const r = p.run(process.execPath, [CLI, 'install-hooks', '--claude', '--git'], odd);
+  const hook = path.join(odd, '.git/hooks/pre-commit');
+  is('git hooks go into it', r.exit === 0 && fs.existsSync(hook) && fs.readFileSync(hook, 'utf8').includes('# guards-md:git-pre-commit'), r.out);
+  p.run(process.execPath, [CLI, 'uninstall'], odd);
+  is('and come out again', !fs.existsSync(hook), 'pre-commit is still there');
+}
+
 {
   const p = project('an empty hook file git would skip');
   p.put('.git/hooks/pre-commit', '', 0o644);

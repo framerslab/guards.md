@@ -10612,7 +10612,13 @@ function whatTheLockStops(dir, { on, except, list, free }) {
     [has('go.mod'), 'Go', '~/go/pkg'], [has('pom.xml'), 'Maven', '~/.m2/repository'], [has('build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'), 'Gradle', '~/.gradle/caches'],
   ];
   for (const [used, tool, folder] of caches) {
-    if (used && !fs.existsSync(path.join(os.homedir(), folder.slice(2)))) say(`${folder}, where ${tool} keeps what it downloads, is not there yet, and the lock opens a cache only once it is there, so an install cannot write to it`, [], waits, unix ? `Make it, then run this again:  mkdir -p ${folder}` : 'Make that folder, then run this again');
+    const at = path.join(os.homedir(), folder.slice(2));
+    if (!used || fs.existsSync(at)) continue;
+    say(`${folder}, where ${tool} keeps what it downloads, is not there yet, and the lock opens a cache only once it is there, so an install cannot write to it`, [], waits, unix ? `Make it, then run this again:  mkdir -p ${folder}` : 'Make that folder, then run this again');
+    // On macOS Claude Code's entry counts for a folder that is not there, and a command can then make it, but only inside
+    // a folder that is there: it may write in the cache and nowhere beside it. On a new machine ~/.cargo itself is missing
+    // (tried with the sandbox of macOS: mkdir -p stops at the first folder outside the entry).
+    if (process.platform === 'darwin' && !fs.existsSync(path.dirname(at))) say(`${folder}, where ${tool} keeps what it downloads, is not there yet, and no command can make the folder it lies in, so an install cannot write to it`, [], ['claude'], `Make it:  mkdir -p ${folder}`);
   }
   // Codex keeps the git folder of a project read-only, and --free opens the one inside the project. A linked checkout has
   // its git folder elsewhere, where --free does not reach (tried with Codex 0.180 on macOS: git add stops at index.lock).
@@ -10793,6 +10799,12 @@ function cmdLock(args, off = false) {
         : 'Codex: --free found no package cache on this machine to open. Once one is there, run npx guards-md lock again.') : '',
       wish.free ? 'Codex: --free stays until it is taken back. To keep commits, the network and package caches back again: npx guards-md lock --no-free' : '',
     ].filter(Boolean) : []),
+    // The lock is read by an agent that is started where it was written. Claude Code takes the settings of the folder it is
+    // started in and none from above (its settings reference). Codex reads the profile from below too, and counts each path
+    // in it from the folder it was started in (tried with Codex 0.180 on macOS: from sub, ../.env opens, and so does
+    // secret.txt when the list has "sub/secret.txt"; .env in sub does not).
+    ...(claudeOn ? ['Claude Code: started in a folder below the top of this project, it reads neither the check nor the lock. Start it at the top.'] : []),
+    ...(codexOn ? ['Codex: started in a folder below the top of this project, it counts the paths of the lock from that folder. A listed file outside that folder, or one listed by its path from the top, is then open to a script. Start it at the top.'] : []),
     // The check refuses a command that names a listed file wherever that file lies. A sandbox closes paths, and these are the project's.
     ...(plan.done.length > 0 && plan.paths.inside.some((p) => p.startsWith('**/')) ? ['The lock holds inside this project. A file of a listed name in another folder stays open to a script, and the check goes on refusing a command that names it. To close a place in your home folder, list it with ~/ in front, as in "~/.aws/".'] : []),
     ...(claudeOn && plan.note.claude?.env ? [`On Linux the git that Claude Code runs passes by ${inWords(PLACEHOLDERS)} at the top of the project. Its sandbox shows an empty file there for each of them that is missing, and "git add -A" would stop at it. A new file of such a name stays out of the agent's commits, so add it yourself.`] : []),

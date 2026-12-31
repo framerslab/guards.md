@@ -10410,7 +10410,7 @@ function cmdLock(args, off = false) {
       : `${l.file} is a link to ${l.to}, outside the project and your home folder, so what it holds stays open. The list cannot name that place. Keep the file in one of the two, and list it.`)),
     ...deep.slice(0, 3).map((f) => `${f} lies deeper than Codex looks for listed files on Linux and Windows (${CODEX_DEPTH} levels), so it stays open there. List it by its whole path as well: "/${f}".`),
     ...(deep.length > 3 ? [`${deep.length - 3} more ${deep.length > 4 ? 'files lie' : 'file lies'} as deep. npx guards-md lock --json names them all.`] : []),
-    ...nowhere.map((n) => `${n.file} lists "${n.pattern}". A path with a slash in it counts from the top of the project, where it names nothing in ${n.folder}, so it closes no file. If a file in that folder is meant, write "${n.write}".`),
+    ...nowhere.map((n) => `${n.file} lists "${n.pattern}". A path with a slash in it counts from the top of the project, where it names nothing in ${n.folder}, so it closes no file. If a file in that folder is meant, write "${n.write}". A file elsewhere belongs in the GUARDS.md at the top.`),
   ];
   if (plan.done.length > 0) {
     console.log(`${dryRun ? '[dry-run] ' : ''}Locked for ${inWords(plan.done.map((a) => AGENT_NAMES[a]))}: commands they run, and what those commands start, can't read ${list.slice(0, 4).join(', ')}${list.length > 4 ? ` and ${list.length - 4} more` : ''}${still.length > 0 ? ', apart from what is named under "Still open" below' : ''}.`);

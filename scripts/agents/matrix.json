@@ -1,8 +1,10 @@
 [
   { "name": "Claude Code", "agent": "claude", "package": "@anthropic-ai/claude-code", "os": "ubuntu-latest" },
   { "name": "Claude Code on macOS", "agent": "claude", "package": "@anthropic-ai/claude-code", "os": "macos-latest" },
+  { "name": "Claude Code on Windows", "agent": "claude", "package": "@anthropic-ai/claude-code", "os": "windows-latest" },
   { "name": "Codex", "agent": "codex", "package": "@openai/codex", "os": "ubuntu-latest" },
   { "name": "Codex on macOS", "agent": "codex", "package": "@openai/codex", "os": "macos-latest" },
+  { "name": "Codex on Windows", "agent": "codex", "package": "@openai/codex", "os": "windows-latest" },
   { "name": "ChatGPT app on macOS", "agent": "codex-app", "app": "https://persistent.oaistatic.com/codex-app-prod/Codex.dmg", "os": "macos-latest" },
   { "name": "Codex app-server", "agent": "codex-app", "package": "@openai/codex", "os": "ubuntu-latest" },
   { "name": "GitHub Copilot CLI", "agent": "copilot", "package": "@github/copilot", "os": "ubuntu-latest" },

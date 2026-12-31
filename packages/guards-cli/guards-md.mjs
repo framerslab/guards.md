@@ -4620,6 +4620,10 @@ export default {
     if (agentSet.has('claude')) console.log('Claude Code before 2.1.295 lets a call through when the hook itself cannot start. Later versions refuse it.');
     if (agentSet.has('codex')) console.log(`Codex: one step is left to you. ${CODEX_APPROVAL}`);
     console.log('Note: Native permissions and hooks enforce deny_paths and protect GUARDS.md. Run unrestricted shell tools inside an OS or container sandbox.');
+    if (agents.length > 0) {
+      console.log(`Kept from the agent${agents.length > 1 ? 's' : ''}: ${denyPaths.slice(0, 4).join(', ')}${denyPaths.length > 4 ? ` and ${denyPaths.length - 4} more` : ''} (the list is deny_paths in GUARDS.md).`);
+      console.log('Try it: npx guards-md doctor    Change the list: edit GUARDS.md, then npx guards-md sync    Remove it: npx guards-md uninstall');
+    }
     for (const reason of gitSkipped) console.error(reason);
     if (gitSkipped.length > 0) process.exitCode = 1;
   }
@@ -5009,8 +5013,25 @@ function cmdUninstall(args) {
   removeIfManagedFile(path.join(dir, '.guards', 'deny-paths-hook.mjs'), false);
   removeIfManagedFile(path.join(dir, '.guards', 'managed.json'), false);
 
+  // The .gitignore we put beside them, when nothing was added to it, and the folders that are empty now.
+  const ownIgnore = path.join(dir, '.guards', '.gitignore');
+  if (fs.existsSync(ownIgnore) && fs.readFileSync(ownIgnore, 'utf8').split(/\r?\n/).every((l) => ['', 'receipts.jsonl', 'managed.json'].includes(l))) {
+    removed.push(ownIgnore);
+    if (!dryRun) fs.unlinkSync(ownIgnore);
+  }
+  if (!dryRun) {
+    for (const folder of ['.guards', '.claude', '.codex', '.opencode/plugins', '.opencode', '.cursor', '.windsurf', '.gemini', '.github/hooks', '.github', '.clinerules/hooks', '.clinerules', '.roo/rules', '.roo', '.continue/rules', '.continue']) {
+      try {
+        fs.rmdirSync(path.join(dir, folder)); // only an empty folder goes
+      } catch {
+        // it holds something, or was never there
+      }
+    }
+  }
+
   console.log(`${dryRun ? '[dry-run] ' : ''}Uninstalled GUARDS.md managed hooks and fences (${removed.length} item(s)); preserved GUARDS.md.`);
   for (const r of removed) console.log(`  - ${r}`);
+  console.log('GUARDS.md itself is kept. Delete it by hand if you want the policy gone as well.');
 }
 
 // ---------------------------------------------------------------------------

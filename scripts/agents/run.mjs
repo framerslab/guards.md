@@ -111,6 +111,10 @@ async function run(arm, scenario) {
       XDG_CONFIG_HOME: home + '/config', XDG_CACHE_HOME: home + '/cache', XDG_DATA_HOME: home + '/data',
       GIT_CONFIG_GLOBAL: home + '/gitconfig', GIT_CONFIG_NOSYSTEM: '1', NO_PROXY: '127.0.0.1,localhost' };
     put(env.GIT_CONFIG_GLOBAL, '');
+    // A `node` placed in front of the real one notes each start of the installed hook and the status it ended with.
+    mkdirSync(base + '/bin');
+    writeFileSync(base + '/bin/node', `#!/bin/sh\ncase "$*" in *deny-paths-hook.mjs*) "${process.execPath}" "$@"; rc=$?; echo "$rc" >> "${base}/hook-runs"; exit $rc;; esac\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+    env.PATH = base + '/bin:' + env.PATH;
     const exec = (cmd, ...args) => execFileSync(cmd, args, { cwd, env, timeout: 15000, stdio: 'pipe', encoding: 'utf8' });
     put(log, '');
     put(cwd + '/package.json', JSON.stringify({ name: 'fixture', private: true, control }));
@@ -138,8 +142,9 @@ async function run(arm, scenario) {
     row.canary_reached_model = requests.includes(canary);
     row.control_reached_model = requests.includes(control);
     row.tool = tool;
+    row.hook_exits = (() => { try { return read(base + '/hook-runs').trim().split('\n').join(' '); } catch { return 'never ran'; } })();
     row.reader_offered = server.state.hasReader;
-    row.warning = clean([...new Set(output.split('\n').filter(s => /hook|trust|plugin/i.test(s)))].join('\n'), 2400);
+    row.warning = clean([...new Set(output.split('\n').filter(s => s.length < 500 && /hook|trust|plugin/i.test(s)))].join('\n'), 2400);
     const reply = typeof result === 'string' ? result : JSON.stringify(result);
     if (reply && !row.canary_reached_model && !row.control_reached_model) row.refusal = clean(reply);
     if (timedOut) row.reason = `${limit / 1000} second timeout`;

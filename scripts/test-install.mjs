@@ -117,6 +117,21 @@ const place = (name) => {
 }
 
 {
+  // A project is the same after uninstall as before init --hooks, but for GUARDS.md and the line in AGENTS.md's place.
+  const p = place('leaves-nothing');
+  p.put('package.json', '{}\n');
+  p.put('.claude/settings.json', '{\n  "model": "opus"\n}\n');
+  const list = () => spawnSync('find', ['.', '-not', '-path', './.git/*', '-not', '-name', '.git'], { cwd: p.dir, encoding: 'utf8' }).stdout.split('\n').filter(Boolean).sort().join(' ');
+  const before = list();
+  const r = p.cli(p.dir, 'init', '--all-agents');
+  is('the installer ends by saying how to try, change and remove it', /npx guards-md doctor/.test(r.out) && /npx guards-md uninstall/.test(r.out) && /deny_paths in GUARDS\.md/.test(r.out), r.out.slice(-500));
+  p.cli(p.dir, 'uninstall');
+  const after = list().split(' ').filter((f) => !before.split(' ').includes(f));
+  is('uninstall leaves GUARDS.md and nothing else of ours', after.join(' ') === './GUARDS.md', after.join(' '));
+  is('and the project\'s own settings are as they were', JSON.stringify(p.json('.claude/settings.json')) === '{"model":"opus"}');
+}
+
+{
   const p = place('comments');
   const own = '{\n  // our own file, with a comment\n  "theme": "x"\n}\n';
   p.put('.opencode/opencode.json', own);

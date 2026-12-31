@@ -1,6 +1,8 @@
 # Changelog
 
-## Not released yet
+## 1.4.0, 31 December 2026
+
+The check itself is the one of 1.3.6, so if you have that version there is nothing to bring up to date. **If you installed 1.3.5 or earlier:** run `npx guards-md@latest sync` and commit the change.
 
 **New: `npx guards-md lock`** closes the files on your list to scripts too, in Claude Code and Codex.
 

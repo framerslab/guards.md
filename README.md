@@ -34,7 +34,7 @@ The check reads what the agent asks for: a file by its name, a folder with the f
 npx guards-md lock
 ```
 
-Of [85 ways to print a closed file](#close-the-files-to-scripts-too), 84 work in these two agents with nothing installed, 11 with the first command, and none with both. For the lock, start Codex with `codex -a never` in place of `--yolo`: it asks nothing either, and `--yolo` would switch its sandbox off.
+Of [85 ways to print a closed file](#close-the-files-to-scripts-too), 82 to 84 work in these two agents with nothing installed, 11 with the first command, and none with both. For the lock, start Codex with `codex -a never` in place of `--yolo`: it asks nothing either, and `--yolo` would switch its sandbox off.
 
 **Or a container?** If your agent can do its work in a container that has no secrets in it, use that. What isn't in there can't be read. This is for the repository you work in every day, with the `.env` it needs to run. If nobody is watching the agent, use a container in any case, and this in it, because your project and its `.env` usually sit in the container too.
 
@@ -254,9 +254,9 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: 
 | --- | --- | --- |
 | JavaScript | `npm install guards-sdk` | Node, Deno, Bun, Cloudflare Workers, browsers |
 | Python | `pip install guards-md` | [README](./packages/guards-md-py/README.md) |
-| Go | `go get guards.md@v1.3.6` | [pkg.go.dev](https://pkg.go.dev/guards.md) |
-| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.3.6 guards` | Not on crates.io yet. [README](./packages/guards-rs/crates/guards/README.md) |
-| Java, Kotlin, Scala | [guards-md-1.3.6.jar](https://github.com/framerslab/guards.md/releases/download/v1.3.6/guards-md-1.3.6.jar) | Not on Maven Central yet. [README](./packages/guards-md-java/README.md) |
+| Go | `go get guards.md@v1.4.0` | [pkg.go.dev](https://pkg.go.dev/guards.md) |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.4.0 guards` | Not on crates.io yet. [README](./packages/guards-rs/crates/guards/README.md) |
+| Java, Kotlin, Scala | [guards-md-1.4.0.jar](https://github.com/framerslab/guards.md/releases/download/v1.4.0/guards-md-1.4.0.jar) | Not on Maven Central yet. [README](./packages/guards-md-java/README.md) |
 | .NET | `dotnet add package Guards.Md` | [README](./packages/guards-dotnet/Guards.Md/README.md) |
 | Ruby | `gem install guards-md` | [README](./packages/guards-rb/README.md) |
 | PHP | from [this repository](./packages/guards-php) | Not on Packagist yet |
@@ -278,7 +278,7 @@ With [pre-commit](https://pre-commit.com), a commit that holds a closed file or 
 ```yaml
 repos:
   - repo: https://github.com/framerslab/guards.md
-    rev: v1.3.6
+    rev: v1.4.0
     hooks:
       - id: guards-md-check
       - id: guards-md-pre-commit

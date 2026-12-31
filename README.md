@@ -7,7 +7,7 @@
   </picture>
 </p>
 
-**A simple, open format for AI agent guardrails.** One file in your repository says what an AI agent may read, send and save. A program checks the rules on every call, so they don't depend on the model following instructions.
+**A simple, open format for AI agent guardrails.** One file in your repository says what an AI agent may read, send and save. The guardrails are deterministic: a program checks every call, so they don't depend on the model following instructions. Run your agent in YOLO mode and they still apply.
 
 | Where | Set it up | What it does |
 | --- | --- | --- |

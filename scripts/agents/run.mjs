@@ -22,6 +22,8 @@ const { values: options } = parseArgs({ options: {
   folder: { type: 'string', default: 'project' },
   // Starts the agent in this folder below the project instead of at its top, for instance src.
   below: { type: 'string', default: '' },
+  // Only shows what the agent asks a person who starts it in the project for the first time. Linux only.
+  screen: { type: 'boolean' },
 } });
 const { agent, json } = options;
 const windows = process.platform === 'win32';
@@ -207,6 +209,19 @@ async function launch(flags, cwd, env, remaining) {
   }
 }
 
+// Starts the agent in a terminal, as a person does, and gives back what it writes there in the first 20 seconds.
+async function firstScreen(flags, cwd, env) {
+  const line = [program, ...flags.filter((flag) => flag !== '-p' && flag !== '--trust-folder')].map((word) => `'${word}'`).join(' ');
+  const child = spawn('script', ['-qec', `stty cols 130 rows 50; ${line}`, '/dev/null'], { cwd, env: { ...env, TERM: 'xterm-256color' }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  let output = '';
+  child.stdout.on('data', (s) => { output += s; });
+  await new Promise((done) => setTimeout(done, 20000));
+  try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+  const text = output.replace(/\x1b\[(\d+)C/g, (_, n) => ' '.repeat(Number(n))).replace(/\x1b\[[\d;]*[Hf]/g, '\n');
+  const lines = stripVTControlCharacters(text).split(/[\r\n]+/).map((s) => s.trim()).filter(Boolean);
+  return lines.filter((s, i) => lines.indexOf(s) === i).join('\n');
+}
+
 // One start of the agent. Returns a row for each step.
 async function run(setup, scenario) {
   const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'guards-agents-')));
@@ -269,6 +284,10 @@ async function run(setup, scenario) {
     version ??= exec(options.binary ?? program, '--version').trim();
     const left = limit - (Date.now() - began);
     const from = join(cwd, options.below);
+    if (options.screen) {
+      console.log(`== ${agent} ${version}, ${arm}\n${clean(await firstScreen(flags, from, env), 6000)}\n`);
+      return [];
+    }
     const ended = agent !== 'codex-app' ? await launch(flags, from, env, left) : await turn({ command: options.binary ?? program, cwd: from, env, prompt, limit: left,
       trust: setup.trust, approve: setup.approve, edit: setup.edit && (() => {
         const file = join(cwd, '.codex', 'hooks.json');
@@ -336,6 +355,10 @@ function verdict(row, step, failure) {
 }
 
 const rows = [];
+if (options.screen) {
+  await run(setups.find((setup) => setup.install), 'shell');
+  process.exit();
+}
 for (const setup of setups) {
   if (options.arm && options.arm !== setup.arm) continue;
   for (const scenario of Object.keys(scenarios)) {

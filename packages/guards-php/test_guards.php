@@ -203,6 +203,26 @@ foreach (Guards::guardStream(splitChunks($sample, 1), $parsed) as $piece) {
 }
 assertSameValue($onePass, $streamed1, '1-char guardStream equivalence');
 
+$lists = "denylist: [\"acme-secret\"]\n  allowlist: [\"help.desk@acme.com\"]";
+$contacts = 'ACME-secret help.desk@acme.com bob@acme.com';
+$allowed = 'team_' . str_repeat('a', 130);
+$tail = '-e29b-41d4-a716-446655440000' . str_repeat(' ', 40);
+foreach ([
+    [$lists, $contacts, '[CUSTOM_DENYLIST_REDACTED] help.desk@acme.com [EMAIL]'],
+    [$lists . "\n  enabled: false", $contacts, $contacts],
+    [$lists . "\n  categories: []", $contacts, '[CUSTOM_DENYLIST_REDACTED] help.desk@acme.com bob@acme.com'],
+    ['presets: [financial]', 'bob@acme.com 4111111111111111', 'bob@acme.com [CREDIT_CARD]'],
+    ['code_diff_immunity: false', '127.0.0.1', '[IP_ADDRESS]'],
+    ["denylist: [\"🌍café-\"]\n  style: hash", '🌍CAFÉ-42', '[CUSTOM_DENYLIST_b4646830]'],
+    ["denylist: [\"team_\"]\n  allowlist: [\"{$allowed}\"]", $allowed . 'B.', '[CUSTOM_DENYLIST_REDACTED].'],
+    ['denylist: ["x 550e8400"]', 'x 550e8400' . $tail, '[CUSTOM_DENYLIST_REDACTED]' . $tail],
+] as [$settings, $input, $expected]) {
+    $policy = Guards::parsePolicy("---\nguards_spec: \"1.0\"\npii_redaction:\n  holdback_chars: 64\n  {$settings}\n---\n");
+    assertSameValue($expected, Guards::redactOnePass($input, $policy), "{$settings} one pass");
+    $pieces = Guards::guardStream(splitChunks($input, 1), $policy);
+    assertSameValue($expected, implode('', iterator_to_array($pieces, false)), "{$settings} stream");
+}
+
 // Fail-closed oversized (>5000 char) unterminated PEM stream
 $oversizedPem = "lead-in -----BEGIN PRIVATE KEY-----\n" . str_repeat('M', 5500);
 $drainedPem = '';

@@ -742,6 +742,11 @@ group(() => {
   const r = p.cli('mcp-wrap-config', '.mcp.json');
   is('it names what was wrapped and what was not, with the reason', r.exit === 0 && /: files$/m.test(r.stdout) && /far\. Why: .*address/.test(r.stdout), r.out);
   is('a short list stays on its line', /"args": \["-y", "mcp-guards@[\d.]+", "--", "npx", "-y", "files-mcp"\]/.test(p.text('.mcp.json')), p.text('.mcp.json'));
+  const before = p.text('.mcp.json');
+  p.put('more.json', '{"mcpServers":{"fs":{"command":"npx","args":["-y","some-server","."]}}}\n');
+  const shown = p.cli('mcp-wrap-config', 'more.json', '--dry-run');
+  p.cli('mcp-wrap-config', 'more.json');
+  is('the preview shows what a real run writes', JSON.stringify(shown.json?.mcpServers.fs.args) === JSON.stringify(p.json('more.json').mcpServers.fs.args) && p.same('.mcp.json', before), shown.out);
   const none = p.cli('mcp-wrap-config', 'nowhere.json');
   is('a missing file is said plainly', none.exit === 1 && none.err.includes('There is no file'), none.out);
 });

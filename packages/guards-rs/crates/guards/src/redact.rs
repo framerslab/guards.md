@@ -1690,7 +1690,7 @@ fn scan_internal(text: &str, options: &ScanOptions) -> (Vec<InternalHit>, Vec<(u
                 }
                 let val = &text[start..end];
                 if let Some(aset) = &allow_set {
-                    if aset.contains(val) {
+                    if aset.contains(val) || aset.contains(matched) {
                         pos = end;
                         continue;
                     }
@@ -1736,7 +1736,11 @@ fn scan_internal(text: &str, options: &ScanOptions) -> (Vec<InternalHit>, Vec<(u
                 continue;
             }
             let is_prefix = term.ends_with('-') || term.ends_with('_');
+            let mut next_start = 0;
             for (idx, mut end) in find_case_insensitive_ascii_or_utf8(text, term) {
+                if idx < next_start {
+                    continue;
+                }
                 if is_prefix {
                     while let Some(ch) = next_char(text, end) {
                         if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
@@ -1746,6 +1750,8 @@ fn scan_internal(text: &str, options: &ScanOptions) -> (Vec<InternalHit>, Vec<(u
                         }
                     }
                 }
+                // Skip the entire identifier even when it was allowed.
+                next_start = end;
                 let matched_val = &text[idx..end];
                 let allowed = allow_set
                     .as_ref()
@@ -2249,7 +2255,11 @@ impl StreamRedactor {
             .map(|s| char_count(s))
             .max()
             .unwrap_or(0);
-        let eff_holdback = options.holdback_chars.max(32).max(longest_denylist);
+        let mut eff_holdback = options.holdback_chars.max(32).max(longest_denylist);
+        // An allowed value can still grow into a denied identifier.
+        for term in &options.scan_options.allowlist {
+            eff_holdback = eff_holdback.max(char_count(term).min(options.max_token_chars));
+        }
         let eff_left = options.left_context_chars.max(48);
         let eff_max_token = options.max_token_chars.max(eff_holdback);
         let eff_max_block = options.max_block_chars.max(eff_max_token);
@@ -2553,24 +2563,17 @@ impl StreamRedactor {
 
         if safe_cut > 0 {
             let cut_w = base + safe_cut;
-            for h in &buf_hits {
-                if h.start < cut_w && cut_w < h.end {
-                    if h.end < win.len() {
-                        safe_cut = h.end - base;
-                    } else {
-                        safe_cut = safe_cut.min(h.start - base);
-                    }
+            for &(is, ie) in &immune {
+                if is < cut_w && cut_w < ie && is >= base && char_count(&win[is..ie]) <= 128 {
+                    safe_cut = is - base;
                     break;
                 }
             }
-            let next_cut_w = base + safe_cut;
-            for &(is, ie) in &immune {
-                if is < next_cut_w
-                    && next_cut_w < ie
-                    && is >= base
-                    && char_count(&win[is..ie]) <= 128
-                {
-                    safe_cut = safe_cut.min(is - base);
+            // Moving back to an immune span can put the cut inside a secret.
+            let cut_w = base + safe_cut;
+            for h in &buf_hits {
+                if h.start < cut_w && cut_w < h.end {
+                    safe_cut = h.start - base;
                     break;
                 }
             }

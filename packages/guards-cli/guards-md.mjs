@@ -122,6 +122,7 @@ function ensureGuardsDirGitignore(guardsDir, dryRun = false) {
   // managed.json is committed: without it sync and uninstall cannot tell our rules from the user's in a second clone.
   const entries = ['receipts.jsonl'];
   const cur = fs.existsSync(giPath) ? fs.readFileSync(giPath, 'utf8') : null;
+  if (cur !== null && cur.split(/\r?\n/).some((l) => ['*', '*.jsonl', '/*'].includes(l.trim()))) return false; // kept out already, perhaps by another program's file
   const lines = (cur ?? '').split(/\r?\n/).filter((l) => l !== 'managed.json');
   const missing = entries.filter((e) => !lines.includes(e));
   const next = cur === null
@@ -7195,6 +7196,11 @@ function applyHooksInstallation(args, opts = {}) {
   const hooked = done.filter((a) => !AGENTS_WITHOUT_HOOK.includes(a) && !(a === 'claude' && off));
   const said = skipped.map(({ agent, file, reason }) => `${AGENT_NAMES[agent]} is not set up. ${file} is left as it is: ${reason}.`);
   if (gitIn.length === 1) said.push(gitIn[0] === 'pre-commit' ? 'Git is only half set up: the files of a commit are checked, its message is not.' : 'Git is only half set up: the message of a commit is checked, its files are not.');
+  try {
+    said.push(...patternsThatCloseNothing(readOwnText(path.join(dir, 'GUARDS.md')) || '', policy).map((why) => `GUARDS.md: ${why}.`));
+  } catch {
+    // a GUARDS.md that cannot be read was reported above
+  }
   if (off) said.push(`Claude Code runs no hook in this folder: "disableAllHooks" is true in ${off}. Take that out, and the check runs.`);
   if (!opts.silent) {
     const named = (list) => list.map((a) => AGENT_NAMES[a]);
@@ -7203,7 +7209,8 @@ function applyHooksInstallation(args, opts = {}) {
     const say = (title, lines) => {
       if (lines.length > 0) console.log(`\n${title}\n${lines.map((l) => `  - ${l}`).join('\n')}`);
     };
-    const list = `${denyPaths.slice(0, 4).join(', ')}${denyPaths.length > 4 ? ` and ${denyPaths.length - 4} more` : ''}. The list is deny_paths in GUARDS.md.`;
+    const closing = denyPaths.filter((p) => !/(?:^|\/)!|\{[^{}]*,[^{}]*\}/.test(p));
+    const list = `${closing.slice(0, 4).join(', ')}${closing.length > 4 ? ` and ${closing.length - 4} more` : ''}. The list is deny_paths in GUARDS.md.`;
     const written = [...new Set([...(opts.alsoWritten || []), ...touched].map(here)
       .map((f) => (f.split(path.sep)[0] === '.guards' ? '.guards/ (the check itself, and a note of what was installed)' : f)))];
     if (names.length > 0 || toldOnly.length === 0) {
@@ -7676,6 +7683,11 @@ function cmdDoctor(args) {
   }
 
   const tree = validatePolicyTree(dir);
+  const own = loadRepoCustomDetectorsResult(dir);
+  if (!own.ok) {
+    tree.ok = false;
+    tree.errors.push(own.error);
+  }
   const hookPath = path.join(dir, HOOK_FILE);
   const hookInstalled = fs.existsSync(hookPath);
   let hookVersion = '';
@@ -7769,7 +7781,7 @@ function cmdDoctor(args) {
     console.log(`  Policy:   ${tree.filesChecked} GUARDS.md file${tree.filesChecked === 1 ? '' : 's'} read, ${tree.ok ? 'no mistakes' : 'with mistakes'}`);
     for (const e of tree.errors) console.log(`            ${e}`);
     if (selfTest.ran) {
-      console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}, ${selfTest.asked[1]} was ${selfTest.allowSrcExitCode === 0 ? 'let through' : 'not let through'}.`);
+      console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}, written by ${hookVersion}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}, ${selfTest.asked[1]} was ${selfTest.allowSrcExitCode === 0 ? 'let through' : 'not let through'}.`);
     } else {
       console.log(`  Check:    ${!hookInstalled ? 'not installed' : hookVersion ? 'installed, not tried' : `NOT TRIED. ${here(hookPath)} is not what guards-md ${CLI_VERSION} or an earlier version writes, and doctor starts no other file. To have it written again: npx guards-md sync`}`);
     }
@@ -9220,7 +9232,7 @@ function withoutMcpSecrets(config) {
         if (!entry[part] || typeof entry[part] !== 'object') continue;
         for (const [name, value] of Object.entries(entry[part])) if (!/^\$\{[^}]+\}$/.test(String(value))) entry[part][name] = '(hidden)';
       }
-      if (Array.isArray(entry.args)) entry.args = entry.args.map((a) => (typeof a === 'string' ? redactOnePass(a, { presets: ['secrets'] }).text : a));
+      if (Array.isArray(entry.args)) entry.args = entry.args.map((a) => (typeof a === 'string' ? redactOnePass(a, { presets: ['secrets'] }) : a));
     }
   }
   return shown;

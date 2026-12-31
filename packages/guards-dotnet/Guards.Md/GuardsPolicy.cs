@@ -928,6 +928,11 @@ public static class GuardsEngine
                     hb = term.Length;
                 }
             }
+            // An allowed value can still grow into a denied identifier.
+            foreach (var term in policy.PiiRedaction.Allowlist)
+            {
+                hb = Math.Max(hb, Math.Min(configuredMaxTok, term.Length));
+            }
             _holdback = Math.Max(64, hb);
             _maxToken = Math.Max(_holdback, configuredMaxTok);
             _maxBlock = Math.Max(_maxToken, policy.PiiRedaction.MaxBlockChars > 0 ? policy.PiiRedaction.MaxBlockChars : 4096);
@@ -1127,27 +1132,21 @@ public static class GuardsEngine
             if (safeCut > 0)
             {
                 var cutW = baseOffset + safeCut;
+                foreach (var sp in immuneSpans)
+                {
+                    if (sp.Start < cutW && cutW < sp.End && sp.Start >= baseOffset && sp.End - sp.Start <= 128)
+                    {
+                        safeCut = sp.Start - baseOffset;
+                        break;
+                    }
+                }
+                // Moving back to an immune span can put the cut inside a secret.
+                cutW = baseOffset + safeCut;
                 foreach (var m in bufMatches)
                 {
                     if (m.Start < cutW && cutW < m.End)
                     {
-                        if (m.End < window.Length)
-                        {
-                            safeCut = m.End - baseOffset;
-                        }
-                        else
-                        {
-                            safeCut = Math.Min(safeCut, m.Start - baseOffset);
-                        }
-                        break;
-                    }
-                }
-                var nextCutW = baseOffset + safeCut;
-                foreach (var sp in immuneSpans)
-                {
-                    if (sp.Start < nextCutW && nextCutW < sp.End && sp.Start >= baseOffset && sp.End - sp.Start <= 128)
-                    {
-                        safeCut = Math.Min(safeCut, sp.Start - baseOffset);
+                        safeCut = m.Start - baseOffset;
                         break;
                     }
                 }
@@ -1856,7 +1855,7 @@ public static class GuardsEngine
                 var val = vg.Value;
                 if (allowSet is not null && (allowSet.Contains(val) || allowSet.Contains(m.Value)))
                 {
-                    pos = m.Index + 1;
+                    pos = m.Index + m.Length;
                     continue;
                 }
                 if (rule.PostStage && policy.PiiRedaction.CodeDiffImmunity && OverlapsImmune(vg.Index, vg.Index + vg.Length, immune))
@@ -2018,9 +2017,9 @@ public static class GuardsEngine
     private static string Fnv1aHex(string value)
     {
         var h = 0x811c9dc5u;
-        foreach (var rune in value.EnumerateRunes())
+        foreach (var unit in value)
         {
-            h ^= (uint)rune.Value;
+            h ^= unit;
             h *= 0x01000193u;
         }
         return h.ToString("x8", CultureInfo.InvariantCulture);

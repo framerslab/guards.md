@@ -27,7 +27,9 @@ type StreamOptions struct {
 	MaxTokenChars int
 	// MaxBlockChars bounds open PEM blocks in Unicode runes before fail-closed drain (default 4096).
 	MaxBlockChars int
-	// Categories optionally restricts detection to the listed category names.
+	// Disable turns off redaction, including custom denials.
+	Disable bool
+	// Categories selects built-in detectors. A nil slice selects all, an empty slice selects none.
 	Categories []string
 	// OnlySecrets restricts detection to Tier-0 secret categories when true.
 	OnlySecrets bool
@@ -55,6 +57,7 @@ func StreamOptionsFromPolicy(p *Policy) StreamOptions {
 		LeftContextChars:        96,
 		MaxTokenChars:           pr.MaxTokenChars,
 		MaxBlockChars:           pr.MaxBlockChars,
+		Disable:                 !pr.Enabled,
 		Categories:              cats,
 		OnlySecrets:             false,
 		Allowlist:               cloneStringSliceNonNil(pr.Allowlist),
@@ -68,7 +71,7 @@ func StreamOptionsFromPolicy(p *Policy) StreamOptions {
 // ToScanOptions converts StreamOptions into ScanOptions for one-pass or window scanning.
 func (o StreamOptions) ToScanOptions() ScanOptions {
 	var catMap map[string]bool
-	if len(o.Categories) > 0 {
+	if o.Categories != nil {
 		catMap = make(map[string]bool, len(o.Categories)+2)
 		for _, c := range o.Categories {
 			catMap[c] = true
@@ -92,7 +95,7 @@ func (o StreamOptions) ToScanOptions() ScanOptions {
 		style = "placeholder"
 	}
 	return ScanOptions{
-		Disable:                 false,
+		Disable:                 o.Disable,
 		Categories:              catMap,
 		OnlySecrets:             o.OnlySecrets,
 		DisableCodeDiffImmunity: o.DisableCodeDiffImmunity,
@@ -146,6 +149,10 @@ func NewStreamRedactor(opts StreamOptions) *StreamRedactor {
 		if n > holdback && n <= maxTok {
 			holdback = n
 		}
+	}
+	// An allowed value can still grow into a denied identifier.
+	for _, term := range opts.Allowlist {
+		holdback = max(holdback, min(maxTok, utf8.RuneCountInString(term)))
 	}
 	effHoldback := max(32, holdback)
 	leftCtx := opts.LeftContextChars
@@ -524,6 +531,9 @@ func (s *StreamRedactor) Push(chunk string) string {
 		}
 	}
 
+	if s.scanOpts.Disable {
+		return incomingStr
+	}
 	incomingRunes := []rune(incomingStr)
 	if s.drainMode != "" {
 		var consumedAll bool
@@ -737,22 +747,16 @@ func (s *StreamRedactor) Push(chunk string) string {
 
 	if safeCut > 0 {
 		cutW := base + safeCut
-		for _, rm := range bufMatches {
-			if rm.startRune < cutW && cutW < rm.endRune {
-				if rm.endRune < len(winRunes) {
-					safeCut = rm.endRune - base
-				} else if rm.startRune-base < safeCut {
-					safeCut = rm.startRune - base
-				}
+		for _, sp := range immune {
+			if sp[0] < cutW && cutW < sp[1] && sp[0] >= base && sp[1]-sp[0] <= 128 {
+				safeCut = sp[0] - base
 				break
 			}
 		}
-		nextCutW := base + safeCut
-		for _, sp := range immune {
-			if sp[0] < nextCutW && nextCutW < sp[1] && sp[0] >= base && sp[1]-sp[0] <= 128 {
-				if sp[0]-base < safeCut {
-					safeCut = sp[0] - base
-				}
+		// Moving back to an immune span can put the cut inside a secret.
+		for _, rm := range bufMatches {
+			if rm.startRune < base+safeCut && base+safeCut < rm.endRune {
+				safeCut = rm.startRune - base
 				break
 			}
 		}

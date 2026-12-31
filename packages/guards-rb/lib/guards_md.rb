@@ -891,7 +891,9 @@ module GuardsMd
         ceiling = [65_536, [configured_max_tok, term.length].max].min
         hb = term.length if term.length > hb && term.length <= ceiling
       end
-      holdback = [64, hb].max
+      # An allowed value can still grow into a denied identifier.
+      allowed_length = (pr["allowlist"] || []).map(&:length).max || 0
+      holdback = [64, hb, [allowed_length, configured_max_tok].min].max
       max_token = [holdback, configured_max_tok].max
       max_block = [max_token, pr["maxBlockChars"].to_i.positive? ? pr["maxBlockChars"].to_i : 4096].max
       left_limit = 96
@@ -1024,17 +1026,17 @@ module GuardsMd
 
         if safe_cut.positive?
           cut_w = base + safe_cut
-          buf_matches.each do |m|
-            next unless m[:start] < cut_w && cut_w < m[:finish]
+          immune_spans.each do |sp|
+            next unless sp[0] < cut_w && cut_w < sp[1] && sp[0] >= base && (sp[1] - sp[0] <= 128)
 
-            safe_cut = m[:finish] < window.length ? (m[:finish] - base) : [safe_cut, m[:start] - base].min
+            safe_cut = sp[0] - base
             break
           end
-          next_cut_w = base + safe_cut
-          immune_spans.each do |sp|
-            next unless sp[0] < next_cut_w && next_cut_w < sp[1] && sp[0] >= base && (sp[1] - sp[0] <= 128)
+          # Moving back to an immune span can put the cut inside a secret.
+          buf_matches.each do |m|
+            next unless m[:start] < base + safe_cut && base + safe_cut < m[:finish]
 
-            safe_cut = [safe_cut, sp[0] - base].min
+            safe_cut = m[:start] - base
             break
           end
         end
@@ -1356,7 +1358,7 @@ module GuardsMd
           val = m[grp]
 
           if allow_set[val] || allow_set[m[0]]
-            pos = m.begin(0) + 1
+            pos = m.end(0)
             next
           end
 
@@ -1440,8 +1442,8 @@ module GuardsMd
 
     def fnv1a_hex(str)
       h = 0x811c9dc5
-      str.each_codepoint do |cp|
-        h = ((h ^ cp) * 0x01000193) & 0xffffffff
+      str.encode("UTF-16LE").unpack("v*").each do |unit|
+        h = ((h ^ unit) * 0x01000193) & 0xffffffff
       end
       format("%08x", h)
     end

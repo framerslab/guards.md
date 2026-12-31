@@ -22,7 +22,7 @@
 
 - Settings files are changed in place. Comments, order and spacing stay, and a file that cannot be changed safely is left alone with the reason.
 - Uninstall takes out only what the installer wrote. It leaves a `.guards` folder of another program alone.
-- `doctor` prints the paths it tried, the version of the check, and reports a Git check that is only half in place.
+- `doctor` prints the paths it tried and the version that wrote the check, and reports a Git check that is only half in place.
 
 ### The format
 
@@ -32,6 +32,7 @@
 
 ### Library and packages
 
+- Streams: a key in what a model thinks aloud, in a refusal or in plain text is replaced, as in the answer itself.
 - Streams: text parts keep their order, no event number comes twice, and what a model thinks aloud stays out of its answer.
 - `guards-core` no longer installs a `guards-md` command.
 - Each package carries its licence.

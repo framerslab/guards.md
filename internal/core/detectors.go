@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -990,7 +991,7 @@ func ScanDeterministic(text string, opts ScanOptions) ([]Match, [][2]int) {
 				val = text[vStart:vEnd]
 			}
 			if opts.Allowlist != nil && (opts.Allowlist[val] || opts.Allowlist[text[m0Start:m0End]]) {
-				pos = advanceOneRune(text, m0Start)
+				pos = vEnd
 				continue
 			}
 			if rule.stage == "post" && applyImmunity && overlapsImmune(vStart, vEnd) {
@@ -1156,8 +1157,8 @@ func scanDenylistUnicodeFold(text, term string, isPrefix bool, allowlist map[str
 
 func fnv1aHex(str string) string {
 	var h uint32 = 0x811c9dc5
-	for _, r := range str {
-		h ^= uint32(r)
+	for _, unit := range utf16.Encode([]rune(str)) {
+		h ^= uint32(unit)
 		h *= 0x01000193
 	}
 	return fmt.Sprintf("%08x", h)

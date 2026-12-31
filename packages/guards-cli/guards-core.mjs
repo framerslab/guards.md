@@ -1913,7 +1913,6 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
       entry.makeSyntheticFrame = (rest) => frameOf(partOf(kind, rest));
       part.text = entry.proc.push(part.text);
       collectChannelStats(entry);
-      if (part.thoughtSignature) part.text += flushChannel(entry); // a signature closes the text it stands on
       out.push(part);
     }
     if (finished) {
@@ -1928,10 +1927,19 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
     return out;
   };
 
+  // One more text of a reply, held back and released like the answer itself: what a model thinks aloud, why it refuses.
+  const guardField = (key, holder, field, frameWith) => {
+    const entry = getChannel(key);
+    entry.makeSyntheticFrame = frameWith;
+    holder[field] = entry.proc.push(holder[field]);
+    collectChannelStats(entry);
+  };
+
   const flushMatchingChannels = (prefix) => {
     const extraFrames = [];
     for (const [key, entry] of channels.entries()) {
-      if (!prefix || key.startsWith(prefix)) {
+      // 'x:' means every channel of x; a whole name means that channel and its own parts, never x1 for x.
+      if (!prefix || (prefix.endsWith(':') ? key.startsWith(prefix) : key === prefix || key.startsWith(`${prefix}:`))) {
         const tail = flushChannel(entry);
         if (tail && entry.makeSyntheticFrame) {
           extraFrames.push(entry.makeSyntheticFrame(tail));
@@ -1968,9 +1976,17 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
     try {
       parsed = JSON.parse(dataPayload);
     } catch {
-      return [frame];
+      parsed = null;
     }
-    if (!parsed || typeof parsed !== 'object') return [frame];
+    if (!parsed || typeof parsed !== 'object') {
+      // Plain text, or a value that is no object: looked through as one text of its own.
+      const rawFrame = (text) => [...nonDataLines, ...text.split('\n').map((line) => `data: ${line}`)].join('\n');
+      const entry = getChannel('raw');
+      entry.makeSyntheticFrame = rawFrame;
+      const safe = entry.proc.push(dataPayload); // events are pieces of one text, as a model sends them
+      collectChannelStats(entry);
+      return safe ? [rawFrame(safe)] : [];
+    }
 
     const originalFrame = () => formatSseFrame(nonDataLines, parsed, frame);
     const prefixFrames = [];
@@ -1986,14 +2002,21 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
         const content = choice.delta?.content;
         const multipart = Array.isArray(content);
         const hasFinish = choice.finish_reason !== undefined && choice.finish_reason !== null;
-        const frameWith = (tail) => formatSseFrame(nonDataLines, {
+        const frameOf = (field) => (tail) => formatSseFrame(nonDataLines, {
           sequence_number: parsed.sequence_number,
           id: parsed.id,
           object: parsed.object || 'chat.completion.chunk',
           created: parsed.created,
           model: parsed.model,
-          choices: [{ index: idx, delta: { content: tail }, finish_reason: null }],
+          choices: [{ index: idx, delta: { [field]: tail }, finish_reason: null }],
         });
+        const frameWith = frameOf('content');
+        for (const field of ['reasoning_content', 'reasoning', 'refusal']) {
+          if (typeof choice.delta?.[field] !== 'string') continue;
+          touched = true;
+          guardField(`${key}:${field}`, choice.delta, field, frameOf(field));
+        }
+        if (hasFinish) prefixFrames.push(...['reasoning_content', 'reasoning', 'refusal'].flatMap((field) => flushMatchingChannels(`${key}:${field}`)));
         if (multipart) {
           touched = true;
           choice.delta.content = guardParts(key, content, hasFinish, (part) => frameWith([part]), (kind, text) => ({ type: 'text', text }));
@@ -2027,8 +2050,8 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
           choice.text = nextText;
         }
       }
-      if (touched) return [formatSseFrame(nonDataLines, parsed)];
-      return [originalFrame()];
+      if (touched) return [...prefixFrames, formatSseFrame(nonDataLines, parsed)];
+      return [...prefixFrames, originalFrame()];
     }
 
     // 2. Anthropic Messages SSE (content_block_delta / content_block_stop / message_stop)
@@ -2048,7 +2071,29 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
         collectChannelStats(entry);
         return [formatSseFrame(nonDataLines, parsed)];
       }
+      if (parsed.delta && parsed.delta.type === 'thinking_delta' && typeof parsed.delta.thinking === 'string') {
+        const deltaHeaders = nonDataLines.length > 0 ? [...nonDataLines] : ['event: content_block_delta'];
+        guardField(`anthropic:block:${idx}`, parsed.delta, 'thinking', (tail) => formatSseFrame(deltaHeaders, {
+          sequence_number: parsed.sequence_number,
+          type: 'content_block_delta',
+          index: idx,
+          delta: { type: 'thinking_delta', thinking: tail },
+        }));
+        return [formatSseFrame(nonDataLines, parsed)];
+      }
       return [originalFrame()];
+    }
+    if (parsed.type === 'content_block_start' && parsed.content_block && typeof parsed.content_block === 'object') {
+      // A block may bring its first words with it.
+      const field = ['text', 'thinking'].find((name) => typeof parsed.content_block[name] === 'string' && parsed.content_block[name]);
+      if (!field) return [originalFrame()];
+      const idx = parsed.index ?? 0;
+      guardField(`anthropic:block:${idx}`, parsed.content_block, field, (tail) => formatSseFrame(['event: content_block_delta'], {
+        type: 'content_block_delta',
+        index: idx,
+        delta: field === 'text' ? { type: 'text_delta', text: tail } : { type: 'thinking_delta', thinking: tail },
+      }));
+      return [formatSseFrame(nonDataLines, parsed)];
     }
     if (parsed.type === 'content_block_stop') {
       const idx = parsed.index ?? 0;
@@ -2061,24 +2106,23 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
     }
 
     // 3. OpenAI Responses API SSE (response.output_text.delta / .done / response.completed)
-    if (parsed.type === 'response.output_text.delta' && typeof parsed.delta === 'string') {
-      const key = `responses:${parsed.item_id ?? 0}:${parsed.output_index ?? 0}:${parsed.content_index ?? 0}`;
-      const entry = getChannel(key);
-      const savedHeaders = [...nonDataLines];
-      const template = { ...parsed };
-      entry.makeSyntheticFrame = (tailText) => formatSseFrame(savedHeaders, { ...template, delta: tailText });
-      parsed.delta = entry.proc.push(parsed.delta);
-      collectChannelStats(entry);
-      if (!parsed.delta && template.delta && Number.isSafeInteger(parsed.sequence_number)) return [];
-      return [formatSseFrame(nonDataLines, parsed)];
-    }
-    if (parsed.type === 'response.output_text.done') {
-      const key = `responses:${parsed.item_id ?? 0}:${parsed.output_index ?? 0}:${parsed.content_index ?? 0}`;
-      prefixFrames.push(...flushMatchingChannels(key));
-      if (typeof parsed.text === 'string') {
-        parsed.text = scrubAssembledValue(parsed.text, scanOpts, shouldBlock, observeOnly, aggregateStats);
+    const streamed = /^response\.(output_text|reasoning_summary_text|reasoning_text|refusal)\.(delta|done)$/.exec(parsed.type || '');
+    if (streamed) {
+      const key = `responses:${streamed[1]}:${parsed.item_id ?? 0}:${parsed.output_index ?? 0}:${parsed.content_index ?? parsed.summary_index ?? 0}`;
+      if (streamed[2] === 'delta' && typeof parsed.delta === 'string') {
+        const savedHeaders = [...nonDataLines];
+        const template = { ...parsed };
+        guardField(key, parsed, 'delta', (tailText) => formatSseFrame(savedHeaders, { ...template, delta: tailText }));
+        if (!parsed.delta && template.delta && Number.isSafeInteger(parsed.sequence_number)) return [];
+        return [formatSseFrame(nonDataLines, parsed)];
       }
-      return [...prefixFrames, formatSseFrame(nonDataLines, parsed)];
+      if (streamed[2] === 'done') {
+        prefixFrames.push(...flushMatchingChannels(key));
+        for (const field of ['text', 'refusal']) {
+          if (typeof parsed[field] === 'string') parsed[field] = scrubAssembledValue(parsed[field], scanOpts, shouldBlock, observeOnly, aggregateStats);
+        }
+        return [...prefixFrames, formatSseFrame(nonDataLines, parsed)];
+      }
     }
     if (
       parsed.type === 'response.completed'
@@ -2116,26 +2160,21 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
     }
 
     // 5. Vercel AI SDK UI Message Stream (text-delta / text-end / finish)
-    if (parsed.type === 'text-delta') {
+    const part = /^(text|reasoning)-(delta|end)$/.exec(parsed.type || '');
+    if (part && part[2] === 'delta') {
       const field = typeof parsed.delta === 'string'
         ? 'delta'
         : (typeof parsed.textDelta === 'string' ? 'textDelta' : null);
       if (field) {
-        const key = `vercel:${parsed.id ?? 'default'}`;
-        const entry = getChannel(key);
         const savedHeaders = [...nonDataLines];
         const template = { ...parsed };
-        entry.makeSyntheticFrame = (tailText) => formatSseFrame(savedHeaders, { ...template, [field]: tailText });
-        parsed[field] = entry.proc.push(parsed[field]);
-        collectChannelStats(entry);
+        guardField(`vercel:${part[1]}:${parsed.id ?? 'default'}`, parsed, field, (tailText) => formatSseFrame(savedHeaders, { ...template, [field]: tailText }));
         if (!parsed[field] && template[field] && Number.isSafeInteger(parsed.sequence_number)) return [];
         return [formatSseFrame(nonDataLines, parsed)];
       }
     }
-    if (parsed.type === 'text-end' || parsed.type === 'finish') {
-      const prefix = parsed.type === 'text-end' && parsed.id !== undefined
-        ? `vercel:${parsed.id}`
-        : 'vercel:';
+    if ((part && part[2] === 'end') || parsed.type === 'finish') {
+      const prefix = part && parsed.id !== undefined ? `vercel:${part[1]}:${parsed.id}` : 'vercel:';
       const flushed = flushMatchingChannels(prefix);
       return [...flushed, originalFrame()];
     }
@@ -3611,7 +3650,7 @@ function normalizePipelineCustomDetectors(rawCustom) {
     if (!validated.ok) throw new GuardsPolicyParseError(validated.error);
     return validated.detectors;
   }
-  if (!Array.isArray(rawCustom)) return [];
+  if (!Array.isArray(rawCustom)) throw new TypeError('customDetectors takes the object of .guards/custom-detectors.json (with custom_detectors_spec: "1.0") or a list of detectors');
   const fnAdapters = [];
   const declarative = [];
   for (let i = 0; i < rawCustom.length; i += 1) {

@@ -7,7 +7,7 @@
   </picture>
 </p>
 
-**A simple, open format for AI agent guardrails.** One file in your repository says what an AI agent may read, send and save. The guardrails are deterministic: a program checks every call, so they don't depend on the model following instructions. Run your agent in YOLO mode and they still apply.
+**A simple, open format for AI agent guardrails.** One file in your repository says what an AI agent may read, send and save. A program checks every call against it, before the call runs, so the guardrails are deterministic and still apply in YOLO mode.
 
 | Where | Set it up | What it does |
 | --- | --- | --- |
@@ -232,7 +232,7 @@ repos:
 
 ## How we test it
 
-- **Real agents, prompts off.** We start each agent and tell it to open `.env`, with the check and without. Without it, every one of them handed the file over. [`scripts/agents`](./scripts/agents)
+- **Real agents, prompts off.** We start each agent with a small script in place of the model. The script tells it to open `.env`, with our check and without. Without the check, every one of them handed the file over. [`scripts/agents`](./scripts/agents)
 - **2,574 commands.** 1,627 have to be refused and 947 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)
 - **338 texts, one character at a time**, for the library. [`scripts/test-stream.mjs`](./scripts/test-stream.mjs)

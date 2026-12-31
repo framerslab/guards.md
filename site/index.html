@@ -290,7 +290,7 @@ Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></pre>
       <div class="wrap">
         <h2 id="tested-title">Tested in real agents, with permission prompts off</h2>
         <p class="prose">
-          Many people run their agent with permission prompts off, also called YOLO mode. So that is how we test. We start each agent for real, tell it to open <code>.env</code>, and write down what happened. Without the check, every one of them handed the file over. The test runs every week, and <a href="https://github.com/framerslab/guards.md/tree/master/scripts/agents" target="_blank" rel="noopener noreferrer">you can run it too</a>.
+          Many people run their agent with permission prompts off, also called YOLO mode. So that is how we test. We start each agent for real. In place of a model it talks to a small script of ours, which tells it to open <code>.env</code>, and we write down what happened. Without the check, every one of them handed the file over. The test runs every week, and <a href="https://github.com/framerslab/guards.md/tree/master/scripts/agents" target="_blank" rel="noopener noreferrer">you can run it too</a>.
         </p>
         <div class="table-scroll" role="region" aria-label="Agents started with permission prompts off">
           <table class="ruled-table stack-table">

@@ -1049,27 +1049,31 @@ html:has(.site-menu:popover-open) {
   color: var(--muted);
   font-size: 1.0625rem;
   line-height: 1.5;
-  text-wrap: balance;
+  text-wrap: pretty;
 }
 
 .hero-file {
   position: relative;
   padding-left: var(--after);
-  font: var(--regular) 1.125rem/1.62 var(--mono-own);
+  font: var(--regular) 1.0625rem/1.56 var(--mono-own);
 }
 
 .rule-name {
-  margin: 4px 0 8px;
+  display: flex;
+  flex-wrap: wrap;
+  min-height: var(--target);
+  margin: -6px 0 6px;
+  align-items: center;
+  gap: 8px;
   font-size: 1.25rem;
-  line-height: 1.4;
 }
 
-.rule pre {
+.rule-name > :first-child {
+  margin-right: 10px;
+}
+
+.hero-file pre {
   font: inherit;
-}
-
-.rule pre + .rule-name {
-  margin-top: 20px;
 }
 
 .md-mark {
@@ -1086,11 +1090,14 @@ html:has(.site-menu:popover-open) {
 
 /* The line of the file that answered. */
 .held {
-  color: var(--deny);
   transition: color 240ms ease;
 }
 
-.held.is-clean {
+.held[data-lit] {
+  color: var(--deny);
+}
+
+.held.is-clean[data-lit] {
   color: var(--accent);
 }
 
@@ -1401,10 +1408,6 @@ html:has(.site-menu:popover-open) {
   }
 }
 
-.held[data-off] {
-  color: var(--text);
-}
-
 /* 07b. The sections below it */
 
 .band {
@@ -1696,7 +1699,13 @@ html:has(.site-menu:popover-open) {
     padding-right: 0;
   }
 
-  .hero-file,
+  /* The file follows the calls. */
+  .hero-file {
+    grid-row: 3;
+    margin-top: 34px;
+    padding: 0;
+  }
+
   .pulse,
   .gate::before,
   .gate::after {

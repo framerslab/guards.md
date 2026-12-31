@@ -28,14 +28,13 @@ function initStage() {
   const key = gate?.querySelector('.play');
   if (!stage || !key) return;
   const pulse = gate.querySelector('.pulse');
-  const rules = [...gate.querySelectorAll('[data-rule-of]')];
+  const lines = [...gate.querySelectorAll('[data-line]')];
   const reader = { looks: false, points: false, focuses: false };
   let current = '';
   let run = null; // What plays now. Aborting it ends its timers as well.
   let goesOn = false; // The next example follows by itself.
 
   const storyOf = (name) => document.getElementById(`story-${name}`);
-  const linesOf = (name) => [...gate.querySelectorAll(`[data-rule-of="${name}"] [data-line]`)];
 
   // Both waits answer false when the run is over.
   const wait = (ms, signal) => new Promise((done) => {
@@ -63,7 +62,9 @@ function initStage() {
   const rest = (name) => {
     storyOf(name).removeAttribute('data-plays');
     storyOf(name).querySelectorAll('.call').forEach((call) => call.removeAttribute('data-at'));
-    linesOf(name).forEach((line) => line.removeAttribute('data-off'));
+    // The lines of the file that answered in this example stay lit.
+    const met = new Set([...storyOf(name).querySelectorAll('[data-by]')].map((call) => call.dataset.by));
+    lines.forEach((line) => line.toggleAttribute('data-lit', met.has(line.dataset.line)));
   };
 
   // A small light goes down the beam, from the line of the file to the call that it answers.
@@ -82,9 +83,8 @@ function initStage() {
   const play = async (name, signal) => {
     const story = storyOf(name);
     const calls = [...story.querySelectorAll('.call')];
-    const lines = linesOf(name);
     calls.forEach((call) => call.setAttribute('data-at', 'wait'));
-    lines.forEach((line) => line.setAttribute('data-off', ''));
+    lines.forEach((line) => line.removeAttribute('data-lit'));
     story.getBoundingClientRect();
     story.setAttribute('data-plays', '');
     if (!(await wait(260, signal))) return false;
@@ -93,7 +93,7 @@ function initStage() {
       if (!(await wait(240, signal))) return false;
       const line = lines.find((one) => one.dataset.line === call.dataset.by);
       if (line) {
-        line.removeAttribute('data-off');
+        line.setAttribute('data-lit', '');
         send(line, call);
       }
       call.setAttribute('data-at', 'checks');
@@ -144,8 +144,8 @@ function initStage() {
     // The reader has picked one: it plays once and stays.
     if (chosen) stop();
     current = name;
-    rules.forEach((rule) => { rule.hidden = rule.dataset.ruleOf !== name; });
     if (!chosen) return;
+    rest(name);
     trackGuardsSiteEvent('guards_example_opened', { example: name });
     if (!still.matches) start(true);
   });

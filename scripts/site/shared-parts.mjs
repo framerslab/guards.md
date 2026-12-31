@@ -48,7 +48,8 @@ const html = new Map(pages.map((p) => [`/${p.split(path.sep).join('/').replace(/
 const dead = [];
 for (const [address, text] of html) {
   for (const [, href] of text.matchAll(/href="([/#][^"]*)"/g)) {
-    const [file, place] = href.split('#');
+    // The editor takes a whole file from the address after #policy=, so that is not a place on its page.
+    const [file, place] = href.replace(/#policy=[\w-]+$/, '').split('#');
     const to = file.split('?')[0] || address;
     if (html.has(to) ? place && !html.get(to).includes(`id="${place}"`) : !fs.existsSync(path.join(site, to))) dead.push(`${address} links to ${href}`);
   }

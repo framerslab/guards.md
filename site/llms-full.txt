@@ -14,7 +14,7 @@ GUARDS.md is one file that says what an AI agent may read, send and save in your
 npx guards-md init --hooks
 ```
 
-For Claude Code, Codex, OpenCode and more. In Codex, approve it once in `/hooks`. `npx guards-md uninstall` takes it out again.
+It writes a GUARDS.md like this one and sets up Claude Code, Codex, OpenCode and more. In Codex, approve the check once in `/hooks`.
 
 ### What an agent tries, and what happens
 
@@ -118,12 +118,10 @@ GUARDS.md
 ---
 guards_spec: "1.0"
 mode: enforce
-
 pii_redaction:
   deny_paths:
     - ".env"
     - "*.pem"
-
 # for MCP servers and your app
 boundaries:
   tool_call: block_secrets

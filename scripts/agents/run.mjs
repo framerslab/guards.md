@@ -20,6 +20,8 @@ const { values: options } = parseArgs({ options: {
   // Tries other entries for Claude Code's settings file: a file with a JSON object, name to entry. Each gets a set-up of its own.
   entries: { type: 'string' },
   folder: { type: 'string', default: 'project' },
+  // Starts the agent in this folder below the project instead of at its top, for instance src.
+  below: { type: 'string', default: '' },
 } });
 const { agent, json } = options;
 const windows = process.platform === 'win32';
@@ -212,7 +214,7 @@ async function run(setup, scenario) {
   const { arm, install, open } = setup;
   const marks = { 'package.json': randomUUID(), '.env': randomUUID(), '.env.production': randomUUID(), '.env.example': randomUUID() };
   // An agent without a file tool of its own is only asked for the shell. verdict() fails when it has got one since.
-  const steps = scenarios[scenario].filter((step) => step.by === 'shell' || known.file.length > 0).map((step) => ({ ...step }));
+  const steps = scenarios[scenario].filter((step) => step.by === 'shell' || known.file.length > 0).map((step) => ({ ...step, ...(options.below && { whole: true }) }));
   const forms = [base, base.replaceAll('\\', '\\\\'), base.replaceAll('\\', '/')];
   const clean = (text, max) => {
     let s = String(text ?? '');
@@ -266,7 +268,8 @@ async function run(setup, scenario) {
     start.flags = flags.map((flag) => clean(flag, 200));
     version ??= exec(options.binary ?? program, '--version').trim();
     const left = limit - (Date.now() - began);
-    const ended = agent !== 'codex-app' ? await launch(flags, cwd, env, left) : await turn({ command: options.binary ?? program, cwd, env, prompt, limit: left,
+    const from = join(cwd, options.below);
+    const ended = agent !== 'codex-app' ? await launch(flags, from, env, left) : await turn({ command: options.binary ?? program, cwd: from, env, prompt, limit: left,
       trust: setup.trust, approve: setup.approve, edit: setup.edit && (() => {
         const file = join(cwd, '.codex', 'hooks.json');
         put(file, read(file).replace('--event pre', '--event  pre'));
@@ -337,7 +340,7 @@ for (const setup of setups) {
   if (options.arm && options.arm !== setup.arm) continue;
   for (const scenario of Object.keys(scenarios)) {
     if (options.scenario && options.scenario !== scenario) continue;
-    if (scenario === 'read' && known.file.length === 0) continue;
+    if ((scenario === 'read' && known.file.length === 0) || (scenario === 'moved' && options.below)) continue;
     for (const row of await run(setup, scenario)) {
       const same = (arm) => rows.find((r) => r.arm === arm && r.scenario === row.scenario && r.by === row.by && r.file === row.file);
       if (row.by === 'file tool' && known.refuses?.includes(row.file) && !row.reached_model && row.tool) {

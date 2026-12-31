@@ -17,6 +17,9 @@ on:
       folder:
         description: The name of the project's folder, to try one with a blank or a sign in it.
         default: project
+      below:
+        description: Start the agents in this folder below the project, for example src, instead of at its top.
+        default: ''
       window:
         description: Only open the ChatGPT app on a hosted Mac and take pictures of what it asks about the hook.
         type: boolean
@@ -104,10 +107,11 @@ jobs:
           CHANGE: ${{ inputs.change }}
           ENTRIES: ${{ inputs.entries }}
           FOLDER: ${{ inputs.folder || 'project' }}
+          BELOW: ${{ inputs.below }}
         run: |
           if [ -n "$CHANGE" ]; then printf '%s' "$CHANGE" > change.json; fi
           if [ -n "$ENTRIES" ]; then printf '%s' "$ENTRIES" > entries.json; fi
-          node scripts/agents/run.mjs --agent ${{ matrix.agent }} --json --folder "$FOLDER" ${CHANGE:+--change change.json} \
+          node scripts/agents/run.mjs --agent ${{ matrix.agent }} --json --folder "$FOLDER" --below "$BELOW" ${CHANGE:+--change change.json} \
             ${ENTRIES:+--entries entries.json} ${BINARY:+--binary "$BINARY"} | tee runs.jsonl
       - name: Run each entry by hand in the shells of this system
         if: always() && inputs.entries

@@ -1,44 +1,33 @@
-# md.guards:guards-md (`packages/guards-md-java`)
+# guards-md for Java, Kotlin and Scala
 
-Zero-dependency Java 17 runtime for the `GUARDS.md` 1.0 open file format, monotonic directory policy inheritance, case-insensitive `deny_paths` glob matching, legacy guardrail rule conversion, and bounded-lookahead streaming PII and secret redaction across all 36 built-in Tier-0 detectors.
+Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is still writing it. One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries.
 
-One plain Java 17 JAR (`java.base` only, zero transitive runtime dependencies) works directly in Java 17+, Scala 2.13, Scala 3, and Kotlin without Jackson, Gson, or SnakeYAML version conflicts.
+To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 
-## Installation
+## Install
 
-### Maven (`pom.xml`)
+It is not on Maven Central yet. Download the jar and put it into your project, for example in `libs/`:
 
-```xml
-<dependency>
-  <groupId>md.guards</groupId>
-  <artifactId>guards-md</artifactId>
-  <version>1.3.2</version>
-</dependency>
+```bash
+curl -LO https://github.com/framerslab/guards.md/releases/download/v1.3.2/guards-md-1.3.2.jar
 ```
 
-### Gradle Kotlin DSL (`build.gradle.kts`)
-
 ```kotlin
+// Gradle
 dependencies {
-    implementation("md.guards:guards-md:1.3.2")
+    implementation(files("libs/guards-md-1.3.2.jar"))
 }
 ```
 
-### sbt (`build.sbt`, Scala 2.13 and Scala 3)
-
-Note: Use a single `%` because `md.guards:guards-md` is a pure Java 17 artifact without a Scala binary suffix.
-
 ```scala
-libraryDependencies += "md.guards" % "guards-md" % "1.3.2"
+// sbt
+Compile / unmanagedJars += file("libs/guards-md-1.3.2.jar")
+
+// Scala CLI
+//> using jar libs/guards-md-1.3.2.jar
 ```
 
-### Scala CLI
-
-```scala
-//> using dep md.guards:guards-md:1.3.2
-```
-
-## Quick Start (Java 17+)
+## Use it
 
 ```java
 import java.nio.file.Path;
@@ -59,22 +48,22 @@ safe.append(redactor.flush());
 
 For reactive `java.util.concurrent.Flow` pipelines, call `redactor.asFlowProcessor()` or instantiate `new GuardsFlowProcessor(policy)`.
 
-## Portability Guarantees
+## Details for people who port it
 
 - Unicode code-point windowing: `holdbackChars` (`256`), `maxTokenChars` (`2048`), `maxBlockChars` (`4096`), and the `96`-code-point left context count Unicode code points rather than UTF-16 `char` units, and `StreamRedactor.push` buffers trailing high surrogates so emoji and supplementary code points never split across chunk boundaries.
 - Portable ASCII regex classes: All 36 detectors use explicit ASCII classes (`[0-9]`, `[A-Za-z0-9_]`) and explicit ASCII word boundaries rather than `\d`, `\w`, or `\b`, preserving identical matching across JDK 17, JDK 21+, Python, Node, Go, and Rust.
 
-## CLI and Conformance Verification
+## In a terminal
 
-The JAR carries `Main-Class: md.guards.Cli` and embeds the 46-check `conformance/guards-md-v1/fixtures.json` suite:
+The jar is also a small program:
 
 ```bash
-# Run all 46 cross-language conformance checks from the JAR
-java -jar target/guards-md-1.3.2.jar verify-conformance
+# Run the 46 test cases that every language version shares
+java -jar guards-md-1.3.2.jar verify-conformance
 
-# Validate root and nested GUARDS.md files
-java -jar target/guards-md-1.3.2.jar check . --json
+# Look for mistakes in every GUARDS.md of the repository
+java -jar guards-md-1.3.2.jar check . --json
 
-# Stream-redact stdin to stdout
-your-command | java -jar target/guards-md-1.3.2.jar redact
+# Take secrets out of what a command prints
+your-command | java -jar guards-md-1.3.2.jar redact
 ```

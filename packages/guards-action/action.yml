@@ -1,5 +1,5 @@
 name: 'GUARDS.md Check'
-description: 'Validate GUARDS.md 1.0 frontmatter, monotonic directory inheritance, and deny_paths policy in CI.'
+description: 'Fails when a GUARDS.md file in the repository has a mistake in it.'
 inputs:
   working-directory:
     description: 'Repository directory to scan for GUARDS.md files.'

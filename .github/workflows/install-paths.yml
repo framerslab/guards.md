@@ -131,20 +131,27 @@ jobs:
             const html = require("fs").readFileSync("site/index.html", "utf8");
             const un = (s) => s.replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&quot;/g, "\"").replace(/&amp;/g, "&");
             for (const m of html.matchAll(/data-pm="([^"]+)" data-init-cmd="([^"]+)"/g)) console.log(m[1] + "\t" + un(m[2]));
-          ' > commands.tsv
+          ' > commands.tsv || exit 1
+          if [ "$(wc -l < commands.tsv)" -lt 3 ]; then
+            echo 'Expected at least three install commands on the home page.'
+            exit 1
+          fi
           FAIL=0
           echo '| tab | command | exit | files written | coding agent hook installed |' > table.md
           echo '| --- | --- | --- | --- | --- |' >> table.md
           while IFS=$'\t' read -r PM CMD; do
-            D="$(mktemp -d)"; cd "$D" || exit 1; git init -q
+            D="$(mktemp -d)" || exit 1
+            export HOME="$D" USERPROFILE="$D" GIT_CONFIG_GLOBAL="$D/gitconfig"
+            mkdir "$D/project" && cd "$D/project" && git init -q || exit 1
             case "$PM" in
+              mcp) echo '{"mcpServers":{"demo":{"command":"node","args":["server.js"]}}}' > .mcp.json ;;
               cargo) cargo init -q --name demo . >/dev/null 2>&1 ;;
               dotnet) dotnet new console >/dev/null 2>&1 ;;
               jvm) V="$(sed -nE 's/.*guards-md-([0-9.]+)\.jar.*/\1/p' <<<"$CMD")"; curl -sSLO "https://github.com/framerslab/guards.md/releases/download/v$V/guards-md-$V.jar" ;;
             esac
             git add -A; git -c user.name=t -c user.email=t@example.com commit -qm base --allow-empty
-            timeout 170 bash -c "$CMD" > "$D.log" 2>&1 < /dev/null; RC=$?
-            [ "$RC" = 0 ] || { FAIL=1; echo "::group::$PM failed"; tail -30 "$D.log"; echo '::endgroup::'; }
+            timeout 170 bash -c "$CMD" > "$D/run.log" 2>&1 < /dev/null; RC=$?
+            [ "$RC" = 0 ] || { FAIL=1; echo "::group::$PM failed"; tail -30 "$D/run.log"; echo '::endgroup::'; }
             FILES="$(git status --porcelain -uall | grep -vE '(^| )(bin|obj|node_modules)/' | awk '{print $2}' | head -12 | tr '\n' ' ')"
             HOOK=no; [ -f .claude/settings.json ] && HOOK=yes
             cd "$GITHUB_WORKSPACE"; echo "| $PM | \`$CMD\` | $RC | $FILES | $HOOK |" >> table.md

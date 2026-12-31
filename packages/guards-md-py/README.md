@@ -1,38 +1,38 @@
-# guards-md (`packages/guards-md-py`, v1.3.2)
+# guards-md for Python
 
-Zero-dependency Python 3.9+ standard-library CLI, stdio MCP server, and reference runtime (`1.3.2`) for the `GUARDS.md` 1.0 open file format, monotonic directory policy inheritance, `deny_paths` glob matching, legacy guardrail rule conversion, git pre-commit scanning, and bounded-lookahead streaming PII and secret redaction across all 36 built-in Tier-0 detectors (including `PASSWORD`), verified against all 46 cross-language conformance checks.
+Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is still writing it. Needs nothing besides Python.
 
-## Installation and CLI Usage
+To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
+
+## Install, and use it in a terminal
 
 ```bash
-# Zero-install execution
+# Without installing it
 uvx guards-md init
 pipx run guards-md init
 
-# Or install from PyPI (1.3.2)
+# Or install it
 pip install guards-md==1.3.2
 
-# Global PyPI aliases: guardrails-md, mcp-guards, mcp-guardrails-md, guards-mcp, guards-sdk, guards-cli, guards-core, guardrails-core, guardsmd, guardrailsmd
-
-# Initialize GUARDS.md (updates existing AGENTS.md near top in place; pass --link-agents-md to create AGENTS.md or --no-link-agents-md to skip)
+# Write a GUARDS.md, and a note in AGENTS.md if there is one
 guards-md init
 guards-md init --link-agents-md
 guards-md init --no-link-agents-md --dry-run
 
-# Validate root and nested GUARDS.md files
+# Look for mistakes in every GUARDS.md of the repository
 guards-md check . --json
 
-# Stream-redact stdin to stdout
+# Take secrets out of what a command prints
 your-command | guards-md pipe
 
-# Scan staged git commits or explicit files
+# Look through what is about to be committed
 guards-md pre-commit
 
-# Run all 46 cross-language conformance checks
+# Run the 46 test cases that every language version shares
 guards-md verify-conformance
 ```
 
-## Programmatic Usage
+## In your program
 
 ```python
 from guards_md import (
@@ -45,11 +45,11 @@ from guards_md import (
 policy = load_policy_for_dir(".")
 assert match_deny_path("apps/web/.env.production", policy["piiRedaction"]["denyPaths"])
 
-# Synchronous iterator streaming
+# Text that arrives piece by piece
 for safe_chunk in guard_stream(token_iterator, policy=policy):
     emit_to_client(safe_chunk)
 
-# Async iterator streaming (FastAPI / Starlette StreamingResponse)
+# The same with async, for FastAPI for example
 async for safe_chunk in guard_async_stream(async_token_iterator, policy=policy):
     await emit_async(safe_chunk)
 ```

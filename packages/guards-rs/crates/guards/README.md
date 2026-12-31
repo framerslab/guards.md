@@ -1,6 +1,8 @@
-# guards
+# guards for Rust
 
-Deterministic Rust runtime for the `GUARDS.md` 1.0 open policy format, monotonic directory inheritance, `deny_paths` glob matching, legacy guardrail rule conversion, and bounded-lookahead streaming secret and PII redaction across 36 built-in detectors. All regular expressions execute in guaranteed linear time on `regex-lite` with zero transitive runtime dependencies and explicit code-point window tracking.
+Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is still writing it. For Rust 1.74 and newer. The only dependency is `regex-lite`.
+
+To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 
 ## Install
 
@@ -27,9 +29,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-## Conformance
+## Test it
 
-Run the 46 cross-language `GUARDS.md` 1.0 conformance checks in code or via `cargo test`:
+The 46 test cases that every language version shares are in the crate:
 
 ```rust
 use guards::{verify_conformance, EMBEDDED_FIXTURES_JSON};
@@ -45,4 +47,4 @@ cargo test -p guards
 
 ## License
 
-Apache-2.0. Built and maintained by [Framers Lab, Inc.](https://www.guards.md)
+Apache-2.0, made by [Framers Lab](https://www.guards.md/about/).

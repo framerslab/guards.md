@@ -79,7 +79,7 @@ await group(async () => {
     dry.cli(dry.dir, 'sync');
     is('back in enforce mode the rules return', dry.json('.claude/settings.json').permissions.deny.includes('Read(**/.env)'));
   }
-  is('Claude Code: no native rule that would also refuse cat .env.example', !deny.some((x) => /\.env\.\*/.test(x)) && deny.includes('Read(**/*id_ed25519*)'), deny.filter((x) => /\.env\.\*/.test(x)).join(' '));
+  is('Claude Code: .env.production is closed by a native rule, and .env.example is opened again behind it', deny.includes('Read(**/.env.*)') && deny.indexOf('Read(!.env.example)') > deny.indexOf('Read(**/.env.*)') && deny.includes('Edit(!.env.example)'), deny.filter((x) => /\.env\./.test(x)).join(' '));
   const both = place('git-beside');
   both.cli(both.dir, 'init', '--hooks', '--git');
   is('init --hooks --git installs the agents as well as the git hooks', both.has('.claude/settings.json') && both.has('.codex/hooks.json'));
@@ -174,11 +174,11 @@ await group(async () => {
     const here = ask(line(file), { PATH: process.env.PATH });
     is(`${agent}: with Node and the hook file an ordinary call goes through`, here.exit === 0, here.said);
     const noNode = ask(line(file), { PATH: empty });
-    is(`${agent}: without Node the call is refused and the line says why`, noNode.exit === 2 && /needs Node 18 or newer on the PATH/.test(noNode.said), `${noNode.exit} ${noNode.said}`);
+    is(`${agent}: without Node the hook fails, which refuses the call, and says that node is missing`, noNode.exit !== 0 && /node.*not found/.test(noNode.said) && p.json(file).hooks.PreToolUse[0].hooks[0].onFailure === 'block', `${noNode.exit} ${noNode.said}`);
   }
   fs.renameSync(path.join(p.dir, '.guards/deny-paths-hook.mjs'), path.join(p.dir, '.guards/away.mjs'));
   const gone = ask(line('.claude/settings.json'), { PATH: process.env.PATH });
-  is('without the hook file the call is refused and the line names the file', gone.exit === 2 && /deny-paths-hook\.mjs is not in this checkout/.test(gone.said), `${gone.exit} ${gone.said}`);
+  is('without the hook file it fails as well, and names the file', gone.exit !== 0 && /Cannot find module '[^']*\.guards\/deny-paths-hook\.mjs'/.test(gone.said), `${gone.exit} ${gone.said}`);
 });
 
 await group(async () => {
@@ -205,10 +205,12 @@ await group(async () => {
   p.put('.claude/settings.json', JSON.stringify({ permissions: { deny: ['Read(./drafts/**)'] } }));
   p.cli(p.dir, 'init', '--hooks');
   is('the note of what was installed is not kept out of git', !fs.readFileSync(path.join(p.dir, '.guards/.gitignore'), 'utf8').includes('managed.json') && p.has('.guards/managed.json'));
-  // 1.3.2 and earlier did keep it out, and wrote Write(path) rules and a rule for .env.*: such a clone has no note at all.
+  // 1.3.2 and earlier did keep it out, and wrote three rules for each path behind the user's own: such a clone has no note at all.
   fs.rmSync(path.join(p.dir, '.guards/managed.json'));
   const c = p.json('.claude/settings.json');
-  c.permissions.deny.push('Write(**/.env)', 'Read(**/.env.*)', 'Write(./.claude/commands/**)');
+  const old = ['.env', '.env.*', '*.pem', '*.key', '*id_rsa*', '*id_ed25519*', '*id_ecdsa*'].flatMap((x) => [`**/${x}`, `./${x}`]).flatMap((x) => [`Read(${x})`, `Edit(${x})`, `Write(${x})`]);
+  const kept = ['./GUARDS.md', '**/GUARDS.md', './guards.lock', '**/guards.lock', './.guards/**', './.claude/settings.json'].flatMap((x) => [`Edit(${x})`, `Write(${x})`]);
+  c.permissions.deny = ['Read(./drafts/**)', ...old, ...kept];
   p.put('.claude/settings.json', JSON.stringify(c, null, 2));
   p.cli(p.dir, 'uninstall');
   const left = p.json('.claude/settings.json').permissions?.deny || [];
@@ -310,7 +312,7 @@ await group(async () => {
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('    - "**/.env.*"\n', '    - "services/api/.env.*"\n'));
   p.cli(p.dir, 'install-hooks', '--agent', 'claude');
   const deny = p.json('.claude/settings.json').permissions.deny;
-  is('a pattern for one folder that also matches .env.example gets no native rule', !deny.some((x) => x.includes('services/api')), deny.filter((x) => x.includes('services')).join(' '));
+  is('a pattern for one folder that also matches .env.example is a native rule, and .env.example is opened again', deny.includes('Read(services/api/.env.*)') && deny.includes('Read(!.env.example)'), deny.filter((x) => /services|!/.test(x)).join(' '));
   const a = place('aider-doctor');
   a.put('.aider.conf.yml', 'lint-cmd: "npx eslint --fix"\n');
   a.cli(a.dir, 'init', '--agent', 'aider');
@@ -346,6 +348,17 @@ await group(async () => {
   spawnSync('git', ['init', '-q', '--bare', bare], { env });
   const b = p.cli(bare, 'init', '--hooks');
   is('a bare repository is refused', b.exit === 1 && /bare repository/.test(b.out) && !fs.existsSync(path.join(bare, 'GUARDS.md')), b.out);
+});
+
+await group(async () => {
+  // The two files a team commits: short, about this repository, and naming nothing but the format.
+  const p = place('what-it-writes');
+  p.cli(p.dir, 'init', '--hooks');
+  const policy = fs.readFileSync(path.join(p.dir, 'GUARDS.md'), 'utf8');
+  const note = fs.readFileSync(path.join(p.dir, 'AGENTS.md'), 'utf8');
+  is('the policy it writes holds the list and no setting that a coding agent does not use', /deny_paths:\n {4}- "\*\*\/\.env"\n/.test(policy) && !/boundaries:|presets:/.test(policy), policy);
+  is('the only address in either file is the format\'s', [...`${policy}${note}`.matchAll(/https?:\/\/[^\s)]+/g)].every((m) => m[0] === 'https://www.guards.md/spec/'), `${policy}${note}`);
+  is('and the short policy passes the check', p.cli(p.dir, 'check', '.').exit === 0);
 });
 
 await group(async () => {

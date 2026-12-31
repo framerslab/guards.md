@@ -131,7 +131,7 @@ It looks through your project first and prints what will stop working and what s
 
 - **A command that needs `.env` itself stops,** for example `npm run dev` in a Next.js project. `npx guards-md lock --except "npm run dev"` lets that one through in Claude Code. Codex has no exception for a single command, so start it yourself there.
 - **A program that goes through a folder with a closed file in it does the rest.** `grep -r`, `cp -r` and `tar` say `Operation not permitted` for that one file and end with an error code.
-- **A closed file can't be deleted or moved either,** and neither can a folder that holds one. Some npm packages come with a `.env` or a `.pem` of their own, and then `npm ci` and `rm -rf node_modules` stop half way. The command names those packages.
+- **A closed file can't be deleted or moved either,** so a folder that holds one can't be deleted. Some npm packages come with a `.env` or a `.pem` of their own, and then `npm ci` and `rm -rf node_modules` stop half way. The command names those packages.
 - **Templates stay open** (`.env.example`), and so do the public certificates that `pip` and other tools bring along (`cacert.pem`).
 - **What a listed name leads to is shut as well:** a second name for the same file, and the file or folder behind a link.
 - **What git has, `git show` prints.** If a file on your list is committed, the lock can't close git's copy of it. The command names the file, so that you can take it out of git and change the secret.

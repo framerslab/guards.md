@@ -178,8 +178,13 @@ for (const explicit of [false, true]) group(() => {
   for (const tool of ['Read', 'Edit']) {
     // A name alone counts in every folder, as in .gitignore.
     const rules = patterns.map((pat) => (pat.includes('/') ? pat : '**/' + pat)).flatMap((pat) => [pat, './' + pat.replace(/^\*\*\//, '')]).map((pat) => `${tool}(${pat})`);
-    const missing = rules.filter((s) => !deny.includes(s));
+    // The check refuses Read and the like by itself, and Claude Code's sandbox holds each Read rule against every file that a command opens.
+    const missing = (tool === 'Read' ? ['Read(./.env)'] : rules).filter((s) => !deny.includes(s));
     is(`${tool} covers every pattern and its local form`, !missing.length, missing); // A4
+    if (tool === 'Read') {
+      is('no other Read rule is added', !deny.some((x) => x.startsWith('Read(') && ![own, 'Read(./.env)'].includes(x)), deny); // A4
+      continue;
+    }
     for (const suffix of templates) {
       const rule = `${tool}(!.env.${suffix})`;
       if (explicit && suffix !== 'sample') is(`${rule} does not reopen a named ending`, !deny.includes(rule)); // A4

@@ -1,0 +1,25 @@
+name: Measure probe
+on:
+  push:
+    branches: ['measure/probe']
+permissions:
+  contents: read
+defaults: { run: { shell: bash } }
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: What the sandbox needs on Linux
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap socat
+          for f in /etc/apparmor.d/bwrap-userns-restrict; do if [ -e "$f" ]; then sudo apparmor_parser -R "$f" || true; sudo mv "$f" /etc/apparmor.d/disable/ || true; fi; done
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n  include if exists <local/bwrap>\n}\n' | sudo tee /etc/apparmor.d/bwrap > /dev/null
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: npm install -g --no-audit --no-fund @openai/codex@0.180.0 @anthropic-ai/claude-code@2.1.358
+      - run: bash probe-linux.sh

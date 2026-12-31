@@ -56,30 +56,54 @@ const CODEX = '.codex/config.toml';
 const NOTE = '.guards/lock.json';
 // A pattern as the lock writes it where the sandbox goes by the exact name: each letter in both forms.
 const anyCase = (pattern) => pattern.replace(/[a-z]/gi, (s) => `[${s.toLowerCase()}${s.toUpperCase()}]`);
-// The deny lines of Codex's file as rules, to see which paths they close. Codex reads **/, *, ?, [ab] and [!ab] this way. A
-// path with none of them closes a folder with what is in it, and "/**/.env" is that name in every folder of the disk.
+// The deny lines of Codex's file as rules, to see which paths they close, read as Codex reads them (seatbelt.rs and bwrap.rs, 0.180):
+// **/ is any depth, * and ? stay in one name, {a,b} is either, [ab] and [!ab] are one sign. A line with none of * ? [ is a path, braces
+// and all, and closes a folder with what is in it. "/**" begins a rule for the whole disk. Where "**/" begins one, Codex goes through
+// the project on Linux, as many names deep as the file says, counted from the last folder before the first special sign.
 const codexRules = (toml) => {
   const lines = [...toml.matchAll(/^"(.+)" = "deny"\r?$/gm)].map(([, x]) => x);
-  const rules = lines.map((x) => new RegExp(`^${x.replace(/^\/(?=\*\*\/)/, '').replace(/\*\*\/|\*\*|\*|\?|\[!|[.+^${}()|\\]/g, (m) => ({ '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]', '[!': '[^' }[m] || `\\${m}`))}${/[*?[]/.test(x) ? '' : '(?:/.*)?'}$`));
-  return { lines, shut: (name) => rules.some((r) => r.test(name)) };
+  const looks = Number(/^glob_scan_max_depth = (\d+)/m.exec(toml)?.[1] ?? Infinity);
+  const rules = lines.map((x) => {
+    const at = x.search(/[*?[]/);
+    if (at === -1) return (name) => name === x || name.startsWith(`${x}/`);
+    let re = '';
+    let open = 0;
+    for (let i = 0; i < x.length; i += 1) {
+      const end = x[i] === '[' ? x.indexOf(']', i) : -1;
+      if (x.startsWith('**/', i)) { re += '(?:.*/)?'; i += 2; } else if (x.startsWith('**', i)) { re += '.*'; i += 1; } else if (x[i] === '*') re += '[^/]*';
+      else if (x[i] === '?') re += '[^/]';
+      else if (x[i] === '{') { re += '(?:'; open += 1; } else if (x[i] === '}' && open > 0) { re += ')'; open -= 1; } else if (x[i] === ',' && open > 0) re += '|';
+      else if (end > i) { re += `[${x[i + 1] === '!' ? '^' : ''}${x.slice(x[i + 1] === '!' ? i + 2 : i + 1, end).replace(/[\\[\]^]/g, '\\$&')}]`; i = end; } else re += x[i].replace(/[.+^$|()\\{}[\]]/g, '\\$&');
+    }
+    const from = x.slice(0, Math.min(at, x.includes('{') ? x.indexOf('{') : at)).split('/').length - 1;
+    const rule = new RegExp(`^${re}$`);
+    return (name) => (x.startsWith('/**') ? rule.test(`/disk/${name}`) : rule.test(name) && name.split('/').length - from <= looks);
+  });
+  return { lines, shut: (name) => rules.some((r) => r(name)) };
 };
 // On a Mac Codex's file has the patterns for the top of the project alone, elsewhere for every folder.
 const everyFolder = onWindows ? '**/' : '';
 // Claude Code's two lists as rules, the way its settings reference reads them: an entry closes the file or the folder it names,
 // a folder with everything in it; **/ is any depth, the top included; an "allowRead" entry opens the file it names again. A
 // path with brackets and no star is read both ways, as it is typed and as a pattern. "/**/.env" is every folder of the disk.
-// `exact`: the sandbox goes by the exact name, as on Linux, where a [..] in an entry stands for one sign of those in it.
+// `exact`: the sandbox goes by the exact name, as on Linux, where a [..] in an entry stands for one sign of those in it. An entry in full is
+// one of the project: every project here is code/app in a folder of its own.
 const claudeRules = (box, exact) => {
   const rule = (entry, inside) => new RegExp(`^${entry.replace(/^\.\//, '').replace(/\*\*\/|\*|\?|[.+^${}()|\\]/g, (m) => ({ '**/': '(?:.*/)?', '*': '[^/]*', '?': '[^/]' }[m] || `\\${m}`))}${inside}$`, exact ? '' : 'i');
   const both = (x, inside) => [rule(x, inside), ...(/[[\]]/.test(x) && !/[*?]/.test(x) ? [rule(x.replace(/\[/g, '[[]'), inside)] : [])];
-  const deny = (box.filesystem?.denyRead || []).filter((x) => x.startsWith('./') || x.startsWith('/**/')).flatMap((x) => both(x.replace(/^\/(?=\*\*\/)/, ''), '(?:/.*)?'));
-  const allow = (box.filesystem?.allowRead || []).flatMap((x) => both(x, ''));
+  const here = (list) => (list || []).map((x) => x.replace(/^\/(?!\*\*\/).*?\/code\/app\//, './')).filter((x) => x.startsWith('./') || x.startsWith('/**/')).map((x) => x.replace(/^\/(?=\*\*\/)/, ''));
+  const deny = here(box.filesystem?.denyRead).flatMap((x) => both(x, '(?:/.*)?'));
+  const allow = here(box.filesystem?.allowRead).flatMap((x) => both(x, ''));
   return { shut: (name) => deny.some((r) => r.test(name)) && !allow.some((r) => r.test(name)) };
 };
 // The files of a project by the names they have on this disk, without those that git, the check and the agents keep.
 // A line that keeps folders of the project from being removed or renamed in Codex on macOS, which holds every folder that any part
-// of the way to a pattern can mean. A listed folder itself, and the folders on the way to it, may be held.
-const holdsFolders = (line) => !/^\/\*\*\/[^/*?[]+$/.test(line) && line.replace(/\/\*\*$/, '').split('/').slice(0, -1).some((part) => /[*?]/.test(part));
+// of a pattern up to a slash can mean. A part with an open bracket means no folder there is, so "/**[/].env" holds none. A listed
+// folder itself, and the folders on the way to it, may be held.
+const holdsFolders = (line) => line.replace(/\/\*\*$/, '').split('/').slice(0, -1).some((_, i, parts) => {
+  const part = parts.slice(0, i + 1).join('/');
+  return /[*?[]/.test(part) && part.lastIndexOf('[') <= part.lastIndexOf(']');
+});
 const HERE = ' # a listed file or folder leads here, on this disk';
 const filesOf = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.relative(dir, path.join(e.parentPath || e.path, e.name)).split(path.sep).join('/')).filter((f) => !/^\.(?:git|guards|claude|codex|cursor|opencode)\//.test(f));
 // Of the lines under "Still open", those that are about anything but the copy of a folder, which on a Mac opens what is shut by its
@@ -97,30 +121,36 @@ if (!onWindows) {
   is('lock ends with 0', r.exit === 0, r.out);
   is('it says for whom', /^Locked for Claude Code and Codex:/m.test(r.out), r.out);
   is('Claude Code: the sandbox is on, has to start, and lets no command out', box.enabled && box.failIfUnavailable && box.allowUnsandboxedCommands === false, JSON.stringify(box));
-  is('Claude Code: .env is shut at the top and below', box.filesystem.denyRead.includes('./.env') && box.filesystem.denyRead.includes('./**/.env'));
-  is('Claude Code: the template opens, at the top and in every folder', ['./.env.example', './**/.env.example'].every((x) => box.filesystem.allowRead.includes(x)), box.filesystem.allowRead.join(' '));
+  is('Claude Code: .env is shut at the top and below, one that is made later as well', ['.env', '.env.local', 'apps/web/.env', 'a/b/c/d/.env.production'].every((f) => claudeRules(box, true).shut(f)), box.filesystem.denyRead.join(' '));
+  is('Claude Code: the template opens, at the top and in every folder', !['.env.example', 'apps/web/.env.sample', '.env.server.template'].some((f) => claudeRules(box, true).shut(f)), box.filesystem.allowRead.join(' '));
+  // macOS goes through every rule for each file a program opens or looks at: 53 rules here and 96 in Codex's file took a build from
+  // half a second to twenty. scripts/agents/speed.mjs measures it, and this keeps the number small.
+  is('few rules: no more than 6 for Claude Code and 4 for Codex with the usual list', box.filesystem.denyRead.length <= 6 && box.filesystem.allowRead.length <= 3 && codexRules(p.read(CODEX)).lines.length <= 4, `${box.filesystem.denyRead.join(' ')}\n${p.read(CODEX)}`);
   is('Claude Code: package caches can be written, nothing on the PATH can', box.filesystem.allowWrite.includes('~/.npm/_cacache') && !box.filesystem.allowWrite.some((x) => /(?:^|\/)s?bin(?:\/|$)/.test(x) || ['~', '~/', '/', '~/.cargo', '~/go', '~/.bun'].includes(x)));
-  // Where package managers put programs that the PATH or npx finds later. None of them may be writable, and no folder around
-  // one. ~/.cache is writable whole, and what a tool keeps there to run later is open: the command says so in its own words.
-  const startedLater = ['~/.npm/_npx', '~/.npm-global/bin', '~/.cargo/bin', '~/go/bin', '~/.bun/bin', '~/.yarn/bin', '~/.local/bin', '~/.local/share/pnpm', '~/Library/pnpm', '~/.deno/bin', '~/.dotnet/tools', '~/.composer/vendor/bin', '~/bin'];
+  // Where package managers put programs that the PATH or npx finds later, and what a shell, an agent or a test starts from a cache. None of
+  // them may be writable, and no folder around one, so ~/.cache is not open whole.
+  const startedLater = ['~/.cache/p10k-instant-prompt-me.zsh', '~/.cache/codex-runtimes', '~/.cache/pre-commit', '~/.cache/node/corepack', '~/.cache/ms-playwright', '~/Library/Caches/ms-playwright', '~/Library/Caches/Cypress',
+    '~/.npm/_npx', '~/.npm-global/bin', '~/.cargo/bin', '~/go/bin', '~/.bun/bin', '~/.yarn/bin', '~/.local/bin', '~/.local/share/pnpm', '~/Library/pnpm', '~/.deno/bin', '~/.dotnet/tools', '~/.composer/vendor/bin', '~/bin'];
   is('Claude Code: no folder that programs are started from later can be written, and none around one', !startedLater.some((f) => box.filesystem.allowWrite.some((x) => f === x || f.startsWith(`${x}/`))), box.filesystem.allowWrite.join(' '));
+  is('Claude Code: the stores of pip, uv, Go and others in those caches can be written', ['~/.cache/uv', '~/.cache/pip', '~/Library/Caches/pip', '~/Library/Caches/go-build'].every((x) => box.filesystem.allowWrite.includes(x)), box.filesystem.allowWrite.join(' '));
   // npx starts programs from ~/.npm/_npx, and an MCP server started with npx runs outside the sandbox.
   is('Claude Code: of ~/.npm only the downloads and the logs, not the programs that npx starts', !box.filesystem.allowWrite.some((x) => x === '~/.npm' || x.includes('_npx')) && box.filesystem.allowWrite.includes('~/.npm/_logs'), box.filesystem.allowWrite.join(' '));
   // Read-only is not enough there: on macOS an npx that can read that folder and not write to it tries for ever.
   is('Claude Code and Codex: the programs that npx fetches are shut whole, so npx ends at once', box.filesystem.denyRead.includes('~/.npm/_npx') && p.read(CODEX).includes('"~/.npm/_npx" = "deny"'), `${box.filesystem.denyRead.join(' ')}\n${p.read(CODEX)}`);
   is('it says where commands can still write, and what that means', /A command can leave a program in the project or in a package cache, and that runs outside the lock when you or the agent start it later\./.test(r.out), r.out);
   // The check refuses "cat ../other/.env" too. A sandbox closes paths, and the ones written count from the top of the project.
-  is('it says that the files are shut inside this project, and that a listed name elsewhere stays open', /^Locked for .* can't read .* in this project\.$/m.test(r.out) && /Apart from those names the lock holds inside this project\. A file of a listed name in another folder stays open to a script/.test(r.out) && /list it with ~\/ in front/.test(r.out), r.out);
+  is('it says that the files are shut inside this project, and that a listed name elsewhere stays open', /^Locked for .* can't read .* in this project\.$/m.test(r.out) && /Apart from that the lock holds inside this project\. A file of a listed name in another folder stays open to a script/.test(r.out) && /list it with ~\/ in front/.test(r.out), r.out);
   is('it gives the list as a person types it, and says what stays open on purpose', /can't read \.env, \.env\.\*, \*\.pem, \*\.key and \d+ more in this project/.test(r.out) && /^Not shut: templates \(\.env\.example, \.env\.sample, \.env\.template\), and the public certificates that pip and others need \(cacert\.pem, roots\.pem\)\.$/m.test(r.out), r.out);
-  is('on a Mac it says first which names are shut on the whole disk, since another project and a test meet that', /Good to know:\n  - On a Mac \.env, \.env\.local, \.env\.development and \d+ more names are shut on the whole disk, in other projects and temporary folders too/.test(r.out), r.out);
+  is('on a Mac it says first which names are shut on the whole disk, since another project and a test meet that', /Good to know:\n  - On a Mac \.env and \.env\.\* are shut on the whole disk, in other projects and temporary folders too\./.test(r.out), r.out);
   is('nothing is said of what is not here: a copy, git, a package, a search that ended early, a profile', !/clonefile|is in git|in node_modules come|holds more than|permission profile|info\/exclude/.test(r.out), r.out);
   is('nothing is said of Linux or of a linked checkout where neither is so', !/On Linux|localhost|linked checkout|is not there yet/.test(r.out), r.out);
-  // Claude Code takes the settings of the folder it is started in. Codex reads the profile from a folder below as well, and
-  // counts its paths from there, so that "**/.env" no longer reaches the .env at the top.
-  is('it says for each agent what happens when it is started in a folder below the top', r.out.includes('Start the agent at the top of this project. From a folder below it Claude Code reads neither the check nor the lock, and Codex counts the paths of the lock from that folder.'), r.out);
+  // Claude Code takes the check from the folder it is started in, and the lock from the top. Codex reads the profile from a folder below as
+  // well, and counts its paths from there, so that "**/.env" no longer reaches the .env at the top.
+  is('it says for each agent what happens when it is started in a folder below the top', r.out.includes('Start the agent at the top of this project. From a folder below it Claude Code has the lock and not the check, and Codex counts the paths of the lock from that folder.'), r.out);
+  is('it says what a sandbox means for somebody who had none, that .env is made by hand, and that a server outside hands files out', /Claude Code: with the lock, commands run in its sandbox\. They write in this project/.test(r.out) && /A command can't make, change, move or delete a listed file either.* So make \.env yourself: cp \.env\.example \.env\./.test(r.out) && /A server that you started for this folder \(python3 -m http\.server\) hands out \.env\./.test(r.out), r.out);
   const toml = p.read(CODEX);
   is('Codex: the profile is chosen above the first table', toml.indexOf('default_permissions = "guards"') > -1 && toml.indexOf('default_permissions') < toml.indexOf('['), toml);
-  is('Codex on a Mac: .env is shut at the top whatever its capitals, and by its name in every folder', ['".env" = "deny"', `"${anyCase('.env')}" = "deny"`, '"/**/.env" = "deny"'].every((x) => toml.includes(x)) && toml.includes('extends = ":workspace"'), toml);
+  is('Codex on a Mac: .env is shut in every folder whatever its capitals', ['.env', '.ENV', 'apps/web/.Env', 'a/b/c/d/.env'].every(codexRules(toml).shut) && toml.includes('extends = ":workspace"'), toml);
   {
     const { lines, shut } = codexRules(toml);
     is('Codex: every .env file is shut', ['.env', 'apps/web/.env', '.ENV', '.env.local', '.env.production', '.env.e', '.env.exam', '.env.examples', '.env.example.local', '.env.test', '.env.templ', '.env.sample2', '.env.s', '.env._x', '.env.1', '.Env.Local'].every(shut), toml);
@@ -130,16 +160,16 @@ if (!onWindows) {
     // A copy that cp --backup leaves, and names in other alphabets: the first sign behind the dot can be any sign at all.
     is('Codex: also one whose name goes on with a sign that is no letter', ['.env.~1~', '.env.@prod', '.env.#old', '.env.ключ', '.env.名簿', '.env. copy'].every(shut), toml);
     is('Codex: the templates open', !['.env.example', '.env.sample', '.env.template', '.env.server.example', 'apps/web/.env.example', 'apps/web/.env.server.example'].some(shut), toml);
-    is('Codex: so do the public certificates that come with pip and others, and not a file whose name only ends like theirs', !['cacert.pem', 'roots.pem', 'vendor/x/cacert.pem'].some(shut) && ['mycacert.pem', 'x.cacert.pem', 'cert.pem', 'acert.pem', '.pem'].every(shut), toml);
+    is('Codex: so do the public certificates that come with pip and others', !['cacert.pem', 'roots.pem', 'vendor/x/cacert.pem'].some(shut), toml);
     is('Codex: other files open', !['README.md', 'src/env.js', '.envrc', 'server.txt'].some(shut), toml);
     // Behind **/ the sandbox of macOS takes "[!st]" for every sign there is, and "[!s-t]" for what it says.
     const sideBySide = (set) => [...set.replace(/.-./g, '')].some((s, i, all) => all.some((o) => o.charCodeAt(0) === s.charCodeAt(0) + 1));
     is('Codex: "any sign but" never names two neighbours of the alphabet one by one', lines.some((x) => x.includes('[!')) && !lines.some((x) => [...x.matchAll(/\[!([^\]]*)\]/g)].some(([, set]) => sideBySide(set))), toml);
-    is('Codex: a key in other capitals is shut', ['SERVER.PEM', 'server.pem', 'Id_Rsa.old'].every(shut), toml);
   }
   is('Codex: no network and no commits by itself', !/network|"\.git"/.test(toml));
   // Codex starts the check from .guards outside its sandbox, so a command that could write there could switch it off.
   is('Codex: a command can read the check and the list, and change neither', toml.includes('".guards" = "read"') && toml.includes('"GUARDS.md" = "read"'), toml);
+  is('Codex: nor what Claude Code starts and reads its lock from. A folder that is not there gets no line', toml.includes('".claude" = "read"') && !/"\.(?:cursor|vscode|mcp\.json)"/.test(toml), toml);
   is('Codex: it says that nothing was tried without Codex here', /Codex: written, and not tried, because Codex is not on this machine/.test(r.out), r.out);
   const seen = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: p.dir, encoding: 'utf8' }).stdout;
   // On a Mac Codex's file has a line for each listed file on this one disk, and "/**/" would keep Codex on Linux from starting.
@@ -152,7 +182,7 @@ if (!onWindows) {
   const free = p.cli('lock', '--free');
   is('--free opens the network and commits in Codex', /\[permissions\.guards\.network\]\r?\nenabled = true/.test(p.read(CODEX)) && p.read(CODEX).includes('".git" = "write"'), free.out);
   // git runs what stands in .git/hooks, and .git/config says where it looks for them, at the person's next commit and outside the sandbox.
-  is('--free keeps the hooks of git and its config shut, and says so', ['".git/hooks" = "read"', '".git/config" = "read"'].every((x) => p.read(CODEX).includes(x)) && /\.git\/hooks and \.git\/config stay shut, because git runs what stands there outside the lock/.test(free.out), `${free.out}\n${p.read(CODEX)}`);
+  is('--free keeps the hooks of git and its config shut, and says so', ['".git/hooks" = "read"', '".git/config" = "read"', '".git/commondir" = "read"', '".git/modules" = "read"'].every((x) => p.read(CODEX).includes(x)) && /\.git\/hooks and \.git\/config stay shut, because git runs what stands there outside the lock/.test(free.out), `${free.out}\n${p.read(CODEX)}`);
   // --free is read back from Codex's own file at every later run, so it needs a way back of its own.
   const shutAgain = p.cli('lock', '--no-free');
   is('--free says how it is taken back, and --no-free takes it back', /npx guards-md lock --no-free/.test(free.out) && shutAgain.exit === 0 && !/network|"\.git/.test(p.read(CODEX)) && !/--no-free/.test(shutAgain.out), `${shutAgain.out}\n${p.read(CODEX)}`);
@@ -209,14 +239,21 @@ if (!onWindows) {
   is('sync --check fails then', p.cli('sync', '--check').exit === 1);
   is('sync brings it in line', p.cli('sync').exit === 0 && p.cli('sync', '--check').exit === 0, p.cli('sync', '--check').out);
   const deny = p.json(CLAUDE).sandbox.filesystem.denyRead;
-  is('a pattern for any depth, a fixed path and a path at home all arrive', ['./**/*.sqlite', './config/keys.json', '~/.aws'].every((x) => deny.includes(x)) && !deny.includes('./**/config/keys.json'), deny.join(' '));
+  is('a fixed path and a path at home arrive as they are, and no pattern looks through the project for a name', ['./config/keys.json', '~/.aws'].every((x) => deny.includes(x)) && !deny.some((x) => x.startsWith('./') && x.includes('**')), deny.join(' '));
   is('a name tied to the top stays there, and is no path from the root of the disk', deny.includes('./top.txt') && !deny.some((x) => x === '/top.txt' || x === './**/top.txt'), deny.join(' '));
-  is('a name alone is shut in every folder, and so is a folder named with a slash at its end', ['./token.txt', './**/token.txt', './vault', './**/vault'].every((x) => deny.includes(x)), deny.join(' '));
+  {
+    // A name alone, and a folder with a slash at its end, are shut where such a file or folder lies when the lock is written.
+    for (const rel of ['a/token.txt', 'a/b/vault/k.txt', 'a/other.txt']) p.put(rel, 'K=1\n');
+    p.cli('lock');
+    const { shut } = claudeRules(p.json(CLAUDE).sandbox);
+    is('a name alone is shut in every folder, and so is a folder named with a slash at its end', ['a/token.txt', 'a/b/vault/k.txt', 'vault/new.txt'].every(shut) && !shut('a/other.txt') && ['a/token.txt', 'a/b/vault/k.txt', 'vault/new.txt'].every(codexRules(p.read(CODEX)).shut), `${JSON.stringify(p.json(CLAUDE).sandbox.filesystem)}\n${p.read(CODEX)}`);
+    fs.rmSync(path.join(p.dir, 'a'), { recursive: true });
+  }
   // Claude Code opens what allowRead names inside a closed folder too, and the check keeps vault/.env.example shut.
   const allow = p.json(CLAUDE).sandbox.filesystem.allowRead;
-  is('with a folder on the list a template opens at the top only, so the one inside that folder stays shut', allow.includes('./.env.example') && !allow.some((x) => x.includes('**') && x.includes('.env')) && /a template that is made later in a folder below the top stays shut until npx guards-md lock is run again/.test(p.cli('lock').out), allow.join(' '));
+  is('with a folder on the list a template opens at the top only, so the one inside that folder stays shut', allow.includes('./.env.*[xs]ample') && !allow.some((x) => x.includes('**') && x.includes('.env')) && /a template that is made later in a folder below the top stays shut until npx guards-md lock is run again/.test(p.cli('lock').out), allow.join(' '));
   is('a place in the home folder is named apart from what is shut inside this project', /can't read .* and \d+ more in this project, or ~\/\.aws\/\./.test(p.cli('lock').out), p.cli('lock').out);
-  is('and in Codex', ['top.txt', anyCase('*.sqlite'), 'config/keys.json', '~/.aws'].every((x) => p.read(CODEX).includes(`"${x}" = "deny"`)), p.read(CODEX));
+  is('and in Codex', ['top.txt', 'config/keys.json', 'vault', '~/.aws'].every((x) => p.read(CODEX).includes(`"${x}" = "deny"`)), p.read(CODEX));
   {
     // What is there when the lock is written: a template that lies outside the listed folder opens, the one in it stays shut,
     // and each listed folder and file below the top has a line of its own.
@@ -225,41 +262,48 @@ if (!onWindows) {
     const box = p.json(CLAUDE).sandbox;
     const { lines, shut } = codexRules(p.read(CODEX));
     is('Claude Code: the templates that are there now open in a folder below, and none in a listed folder', box.filesystem.allowRead.includes('./apps/web/.env.example') && !box.filesystem.allowRead.includes('./vault/.env.example') && !claudeRules(box).shut('apps/web/.env.example') && claudeRules(box).shut('vault/.env.example'), box.filesystem.allowRead.join(' '));
-    is('Codex on a Mac: a listed folder and a listed file below the top have a line each', ['vault', 'api/vault', 'data/app.sqlite'].every((x) => lines.includes(x)) && ['vault/key.txt', 'api/vault/deep/key.txt'].every(shut) && /or lies in a folder of packages, such as node_modules\./.test(now.out), `${now.out}\n${p.read(CODEX)}`);
+    // A path beside many names makes Codex's sandbox very slow on a Mac, so a file that its name shuts gets no path.
+    is('Codex on a Mac: a listed folder below the top has a line, and a file whose name is shut on the whole disk has none of its own', ['vault', 'api/vault'].every((x) => lines.includes(x)) && !lines.includes('data/app.sqlite') && ['vault/key.txt', 'api/vault/deep/key.txt', 'data/app.sqlite'].every(shut) && /Files in node_modules and other folders of packages stay open/.test(now.out), `${now.out}\n${p.read(CODEX)}`);
     // The next build has to be able to clear its folder away, and a line for a path holds the folders on the way to it.
-    is('a listed file in a folder of a build is shut by its name on the whole disk, and that folder is not held', !lines.includes('dist/app.sqlite') && lines.includes('/**/app.sqlite') && shut('dist/app.sqlite') && box.filesystem.denyRead.includes('/**/app.sqlite') && !box.filesystem.denyRead.includes('./dist/app.sqlite'), `${box.filesystem.denyRead.join(' ')}\n${p.read(CODEX)}`);
+    is('a listed file in a folder of a build is shut by its name on the whole disk, and that folder is not held', !lines.includes('dist/app.sqlite') && lines.includes('/**[/]app.sqlite') && shut('dist/app.sqlite') && box.filesystem.denyRead.includes('/**/app.sqlite') && !box.filesystem.denyRead.includes('./dist/app.sqlite'), `${box.filesystem.denyRead.join(' ')}\n${p.read(CODEX)}`);
     is('it names what is shut now', /^Shut now: api\/vault\/, data\/app\.sqlite, dist\/app\.sqlite, vault\/\.$/m.test(now.out), now.out);
     // One system call copies a whole folder on a Mac, and asks about none of the files in it. In the copy only a name still shuts.
     is('a file that the list closes by its name is shut on the whole disk, one that it closes by its path is not', !['/**/keys.json', '/**/vault'].some((x) => lines.includes(x) || box.filesystem.denyRead.includes(x)), p.read(CODEX));
     is('and what opens in a copy of its folder is named, with what to do', /On a Mac a program can copy a whole folder with one system call \(clonefile\), and a closed file opens in that copy\. Here that goes for api\/vault\/, vault\/\./.test(now.out), now.out);
     // A command could move a folder that holds a listed file to a package cache and read it there, where no pattern of the
     // project reaches. A fixed path keeps the folders on its way in place.
-    is('Claude Code on a Mac: one listed file of each folder has a fixed entry, and the usual names are shut on the whole disk', ['./data/app.sqlite', './api/vault', '/**/.env'].every((x) => box.filesystem.denyRead.includes(x)), box.filesystem.denyRead.join(' '));
-    is('Codex: a fixed path stands as it was typed, and in any capitals as well', lines.includes('config/keys.json') && lines.includes(anyCase('config/keys.json')) && shut('Config/Keys.JSON') && !shut('other/config/keys.json'), p.read(CODEX));
+    is('Claude Code on a Mac: a listed folder has a fixed entry, and the names of files are shut on the whole disk', ['./api/vault', '/**/.env', '/**/app.sqlite'].every((x) => box.filesystem.denyRead.includes(x)) && !box.filesystem.denyRead.includes('./data/app.sqlite'), box.filesystem.denyRead.join(' '));
+    is('Codex: a fixed path stands as it was typed, for that one file', lines.includes('config/keys.json') && !shut('other/config/keys.json'), p.read(CODEX));
     // A listed file that is made after the lock was written, under a name that is none of the usual ones.
     is('nothing is behind right after that', p.cli('sync', '--check').exit === 0 && /Lock: +on for/.test(p.cli('doctor').out), p.cli('doctor').out);
     p.put('data/late.sqlite', 'K=2\n');
     const late = p.cli('doctor');
     is('a listed file made later is named by doctor, with what to do', /Lock: +on for Claude Code and Codex, and data\/late\.sqlite is not in it yet\. Run npx guards-md sync/.test(late.out), late.out);
-    is('and sync puts it in', p.cli('sync', '--check').exit === 1 && p.cli('sync').exit === 0 && codexRules(p.read(CODEX)).lines.includes('data/late.sqlite') && p.cli('sync', '--check').exit === 0, p.read(CODEX));
+    is('and sync puts it in', p.cli('sync', '--check').exit === 1 && p.cli('sync').exit === 0 && codexRules(p.read(CODEX)).shut('data/late.sqlite') && p.cli('sync', '--check').exit === 0, p.read(CODEX));
     fs.rmSync(path.join(p.dir, 'data/late.sqlite'));
     is('one that has gone since is no reason to call the lock behind', p.cli('sync', '--check').exit === 0, p.cli('sync', '--check').out);
   }
   const below = (...lines) => `---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n${lines.map((l) => `    - "${l}"\n`).join('')}---\n`;
+  for (const rel of ['packages/api/db/dump.sql', 'other/dump.sql', 'build/x/signing.txt']) p.put(rel, 'K=1\n');
   p.put('packages/api/GUARDS.md', below('**/dump.sql', '/packages/api/config/keys.json', '*/api/any.json', 'config/own.json', '/top-of-api.txt'));
   p.put('build/GUARDS.md', below('signing.txt'));
   p.put('private/GUARDS.md', below('**'));
   p.cli('sync');
   const nested = p.json(CLAUDE).sandbox.filesystem.denyRead;
-  is('a policy in a folder below counts from there', nested.includes('./packages/api/**/dump.sql'), nested.join(' '));
+  const inside = claudeRules(p.json(CLAUDE).sandbox);
+  is('a policy in a folder below counts from there', inside.shut('packages/api/db/dump.sql') && !inside.shut('other/dump.sql'), nested.join(' '));
   // The check reads a path with a slash from the top of the project, in a folder's own GUARDS.md too.
   is('there a path from the top is written once, and a star in it stands for that folder', ['./packages/api/config/keys.json', './packages/api/any.json'].every((x) => nested.includes(x)) && !nested.some((x) => x.includes('api/packages')), nested.join(' '));
   is('and a path that leads out of that folder is not written, as the check closes nothing for it', !nested.some((x) => /own\.json|top-of-api/.test(x)), nested.join(' '));
   const said = p.cli('lock').out;
   is('the command says that such a path closes no file, and how to write it', said.includes('packages/api/GUARDS.md lists "config/own.json"') && said.includes('write "packages/api/config/own.json"') && said.includes('write "packages/api/top-of-api.txt"'), said);
-  is('a GUARDS.md in a folder called build counts, as it does for the check', nested.includes('./build/signing.txt') && nested.includes('./build/**/signing.txt'), nested.join(' '));
+  is('a GUARDS.md in a folder called build counts, as it does for the check', nested.includes('./build/signing.txt') && inside.shut('build/x/signing.txt'), nested.join(' '));
   is('"**" in a folder\'s own GUARDS.md closes that folder, and the lock goes on', nested.includes('./private') && !nested.some((x) => x === './**' || x === './*'), nested.join(' '));
-  is('Codex: a folder\'s own GUARDS.md is kept from change as well', ['"packages/api/GUARDS.md" = "read"', '"build/GUARDS.md" = "read"'].every((x) => p.read(CODEX).includes(x)), p.read(CODEX));
+  // In a folder that a build fills it can be a copy, and a rule for it would keep the next build from clearing that folder away.
+  is('Codex: a folder\'s own GUARDS.md is kept from change as well', p.read(CODEX).includes('"packages/api/GUARDS.md" = "read"') && !p.read(CODEX).includes('"build/GUARDS.md"'), p.read(CODEX));
+  spawnSync('git', ['add', '-f', 'build/GUARDS.md'], { cwd: p.dir });
+  p.cli('sync');
+  is('Codex: one in a folder called build too, once git knows it', p.read(CODEX).includes('"build/GUARDS.md" = "read"'), p.read(CODEX));
   p.put('GUARDS.md', p.read('GUARDS.md').replace('mode: enforce', 'mode: dry-run'));
   const dry = p.cli('lock');
   is('mode: dry-run closes nothing, so nothing is locked', dry.exit === 1 && /mode: dry-run/.test(dry.out), dry.out);
@@ -284,8 +328,9 @@ if (!onWindows) {
   const locked = p.read(CLAUDE);
   p.put(CLAUDE, `{,${locked.trimStart().slice(1)}`);
   p.put('GUARDS.md', p.read('GUARDS.md').replace(/deny_paths:\n/, 'deny_paths:\n    - "**/*.sqlite"\n'));
+  p.put('data/app.sqlite', 'K=1\n');
   const s = p.cli('sync');
-  is('sync keeps it in the note as well, and follows the policy for the other agent', s.exit === 1 && /could not follow GUARDS\.md for Claude Code/.test(s.out) && kept() && p.read(CODEX).includes(anyCase('*.sqlite')), `${s.out}\n${p.read(NOTE)}`);
+  is('sync keeps it in the note as well, and follows the policy for the other agent', s.exit === 1 && /could not follow GUARDS\.md for Claude Code/.test(s.out) && kept() && codexRules(p.read(CODEX)).shut('data/app.sqlite'), `${s.out}\n${p.read(NOTE)}`);
   // A lock that could not follow is no pass and no "ok", and the reason has to be in what is printed, JSON included.
   const check = p.cli('sync', '--check');
   is('sync --check does not say PASS when the lock could not follow', check.exit === 1 && !/PASS/.test(check.out) && /sync check FAIL: the lock does not follow GUARDS\.md\./.test(check.out) && /could not follow GUARDS\.md for Claude Code/.test(check.out), check.out);
@@ -300,7 +345,7 @@ if (!onWindows) {
   is('sync --json says then that it is not ok, and why', told.exit === 1 && said.ok === false && said.inSync === false && said.lock?.left[0].agent === 'claude' && /not valid JSON/.test(said.lock.left[0].reason), told.out);
   p.put(CLAUDE, locked);
   const caught = p.cli('sync');
-  is('once the file is put right, sync brings Claude Code in line, and both are content again', caught.exit === 0 && p.json(CLAUDE).sandbox.filesystem.denyRead.includes('./**/*.sqlite') && p.cli('sync', '--check').exit === 0 && /PASS/.test(p.cli('sync', '--check').out) && JSON.parse(p.cli('sync', '--json').out).ok === true, `${caught.out}\n${p.cli('sync', '--check').out}`);
+  is('once the file is put right, sync brings Claude Code in line, and both are content again', caught.exit === 0 && claudeRules(p.json(CLAUDE).sandbox).shut('data/app.sqlite') && p.cli('sync', '--check').exit === 0 && /PASS/.test(p.cli('sync', '--check').out) && JSON.parse(p.cli('sync', '--json').out).ok === true, `${caught.out}\n${p.cli('sync', '--check').out}`);
   const off = p.cli('lock', '--off');
   is('so --off still gives Claude Code its file back, byte for byte', off.exit === 0 && p.read(CLAUDE) === claude && p.read(CODEX) === null && p.read(NOTE) === null, `${off.out}\n${p.read(CLAUDE)}`);
 }
@@ -319,9 +364,10 @@ if (!onWindows) {
   fs.mkdirSync(path.join(p.home, '.codex'), { recursive: true });
   fs.writeFileSync(path.join(p.home, '.codex/config.toml'), 'sandbox_mode = "workspace-write"\n');
   p.put('GUARDS.md', p.read('GUARDS.md').replace(/deny_paths:\n/, 'deny_paths:\n    - "**/*.sqlite"\n'));
+  p.put('data/app.sqlite', 'K=1\n');
   const r = p.cli('lock');
   is('Codex cannot be followed at a second run: Claude Code follows the policy, and Codex keeps its file and its place in the note', r.exit === 1 && /^Locked for Claude Code:/m.test(r.out) && /Codex was not brought up to date: "sandbox_mode" .*What an earlier run wrote for it is in \.codex\/config\.toml as it was\./.test(r.out)
-    && p.read(CODEX) === stood && p.json(NOTE).agents.join() === 'claude,codex' && JSON.stringify(p.json(NOTE).codex) === noted && p.json(CLAUDE).sandbox.filesystem.denyRead.includes('./**/*.sqlite'), `${r.out}\n${p.read(NOTE)}`);
+    && p.read(CODEX) === stood && p.json(NOTE).agents.join() === 'claude,codex' && JSON.stringify(p.json(NOTE).codex) === noted && claudeRules(p.json(CLAUDE).sandbox).shut('data/app.sqlite'), `${r.out}\n${p.read(NOTE)}`);
   is('doctor and sync name the agent and the reason', /Lock: +NOT WORKING for Codex: "sandbox_mode"/.test(p.cli('doctor').out) && p.cli('sync').exit === 1 && /could not follow GUARDS\.md for Codex: "sandbox_mode"/.test(p.cli('sync').out) && p.read(CODEX) === stood, `${p.cli('doctor').out}\n${p.cli('sync').out}`);
   fs.rmSync(path.join(p.home, '.codex/config.toml'));
   const off = p.cli('lock', '--off');
@@ -334,10 +380,11 @@ if (!onWindows) {
     const record = JSON.stringify(q.json(NOTE).claude);
     fs.chmodSync(path.join(q.dir, CLAUDE), 0o444);
     q.put('GUARDS.md', q.read('GUARDS.md').replace(/deny_paths:\n/, 'deny_paths:\n    - "**/*.sqlite"\n'));
+    q.put('data/app.sqlite', 'K=1\n');
     const shut = q.cli('lock');
     fs.chmodSync(path.join(q.dir, CLAUDE), 0o644);
     is('a settings file that cannot be written at a second run: Codex follows the policy, and what the note says of Claude Code stays', shut.exit === 1 && /^Locked for Codex:/m.test(shut.out) && /Claude Code was not brought up to date: .*it cannot be written \(EACCES\)\. What an earlier run wrote for it is in \.claude\/settings\.local\.json as it was\./.test(shut.out)
-      && q.json(NOTE).agents.join() === 'claude,codex' && JSON.stringify(q.json(NOTE).claude) === record && q.read(CODEX).includes(anyCase('*.sqlite')), `${shut.out}\n${q.read(NOTE)}`);
+      && q.json(NOTE).agents.join() === 'claude,codex' && JSON.stringify(q.json(NOTE).claude) === record && codexRules(q.read(CODEX)).shut('data/app.sqlite'), `${shut.out}\n${q.read(NOTE)}`);
     is('once it can be written again, --off gives it back byte for byte', q.cli('unlock').exit === 0 && q.read(CLAUDE) === claude && q.read(CODEX) === null && q.read(NOTE) === null, JSON.stringify(q.read(CLAUDE)));
   }
 }
@@ -635,15 +682,14 @@ if (!onWindows) {
   const { lines, shut } = codexRules(p.read(CODEX) || '');
   is('Codex: ".env*" shuts .env itself, and every name that goes on from it', /^Locked for Codex/m.test(r.out) && ['.env', 'apps/web/.env', '.envrc', '.env~', '.env copy', '.env.local', '.ENV', '.env.~1~', '.env.ключ'].every(shut), `${r.out}\n${p.read(CODEX)}`);
   is('Codex: and leaves the three templates open', !['.env.example', '.env.sample', 'apps/.env.template'].some(shut), p.read(CODEX));
-  is('Codex: "secrets/*" is every name in that folder, a template too, as it is for the check', lines.includes(anyCase('secrets/*')) && ['secrets/@prod.json', 'secrets/#old.txt', 'secrets/ключ.txt', 'secrets/.env.example'].every(shut) && !shut('secrets/deep/x.txt'), p.read(CODEX));
+  is('Codex: "secrets/*" is every name in that folder, a template too, as it is for the check', lines.some((x) => x === 'secrets/*' || x === anyCase('secrets/*')) && ['secrets/@prod.json', 'secrets/#old.txt', 'secrets/ключ.txt', 'secrets/.env.example'].every(shut) && !shut('secrets/deep/x.txt'), p.read(CODEX));
   is('Codex: a folder with a star in its name is shut with what is in it', ['certs-prod/k.txt', 'ops/certs-old/deep/k.txt'].every(shut) && !shut('certs.txt'), p.read(CODEX));
 }
 
 {
   // Each way of writing a line of the list, with names it has to close and names it has to leave open. The check's own reading
-  // says which is which, and the rules the lock writes for each agent have to close the same names: one fewer and a file is
-  // open to a script, one more and ordinary work stops. Where the sandbox goes by the exact name (Codex on every system, Claude
-  // Code on Linux), a name in other capitals has to be shut by the rule as it stands.
+  // says which is which, and with those files on the disk the rules the lock writes for each agent have to close the same: one
+  // fewer and a file is open to a script, one more and ordinary work stops. That holds for a name in other capitals too.
   const forms = [
     // a name alone, a name with a star, and the same with **/ in front: in every folder
     [['token.txt'], ['token.txt', 'a/token.txt', 'a/b/Token.TXT'], ['token.txt.bak', 'a/mytoken.txt', 'token']],
@@ -690,29 +736,37 @@ if (!onWindows) {
       p.put('GUARDS.md', policy(...list));
       // What a rule gets wrong: a name it leaves open that has to be shut, or the other way round.
       const wrongly = (rules, isShut = (n) => shut.includes(n), names = [...shut, ...kept]) => names.filter((n) => rules.shut(n) !== isShut(n)).map((n) => `${rules.shut(n) ? 'shut' : 'open'}: ${n}`).join(', ');
-      // Without a file on the disk: the patterns, which close a file that is made later. On a Mac Codex has them for the top of
-      // the project alone. There every file has to be on the disk, and is asked for by the name it has there: two names that
-      // differ in their capitals are one file on most Macs, and the first of them counts.
+      const where = as === 'linux' ? 'Linux' : as === 'darwin' ? 'macOS' : 'Windows';
       const r = p.cli('lock');
       const codex = codexRules(p.read(CODEX) || '');
-      if (as !== 'darwin') is(`Codex as on ${as === 'linux' ? 'Linux' : 'Windows'}, ${JSON.stringify(list)}: its lines close what the check closes, and no other name`, codex.lines.length > 0 && wrongly(codex) === '', `${wrongly(codex)}\n${r.out}\n${codex.lines.join('\n')}`);
-      else {
-        for (const name of [...shut, ...kept]) p.put(name, 'x\n');
-        const there = filesOf(p.dir).filter((f) => f !== 'GUARDS.md');
-        const isShut = (n) => shut.some((s) => s.toLowerCase() === n.toLowerCase());
-        const s = p.cli('lock');
-        const onMac = codexRules(p.read(CODEX) || '');
+      // On Windows the lines are patterns for every folder, and close a file that is made later.
+      if (as === 'win32') {
+        is(`Codex as on Windows, ${JSON.stringify(list)}: its lines close what the check closes, and no other name`, codex.lines.length > 0 && wrongly(codex) === '', `${wrongly(codex)}\n${r.out}\n${codex.lines.join('\n')}`);
+        continue;
+      }
+      // Without a file on the disk: names of the .env kind are shut wherever they are made, and no other name is shut for them. Claude
+      // Code's sandbox goes by the capitals the list has.
+      if (list.some((l) => /^(?:\*\*\/)?\.env[^/]*$/.test(l))) {
         const box = p.json(CLAUDE).sandbox;
-        is(`Codex as on macOS, ${JSON.stringify(list)}: with the files there its lines close what the check closes, and no other file`, there.length > 0 && wrongly(onMac, isShut, there) === '', `${wrongly(onMac, isShut, there)}\n${s.out}\n${onMac.lines.join('\n')}`);
-        is(`Codex as on macOS, ${JSON.stringify(list)}: none of its lines would keep a folder from being removed`, !onMac.lines.some(holdsFolders), onMac.lines.filter(holdsFolders).join('\n'));
-        is(`Claude Code as on macOS, ${JSON.stringify(list)}: and with the files there so do its entries`, wrongly(claudeRules(box), isShut, there) === '', `${wrongly(claudeRules(box), isShut, there)}\n${s.out}\n${JSON.stringify(box.filesystem)}`);
-        for (const top of new Set([...shut, ...kept].map((n) => n.split('/')[0]))) fs.rmSync(path.join(p.dir, top), { recursive: true, force: true });
-        p.cli('lock');
+        const plain = [...shut, ...kept].filter((n) => n === n.toLowerCase());
+        // On Linux Codex looks into single folders, here into the top alone.
+        const near = [...shut, ...kept].filter((n) => as !== 'linux' || !n.includes('/'));
+        is(`Codex as on ${where}, ${JSON.stringify(list)}: a file of the .env kind that is made later is shut, a template and any other name open`, codex.lines.length > 0 && wrongly(codex, undefined, near) === '', `${wrongly(codex, undefined, near)}\n${r.out}\n${codex.lines.join('\n')}`);
+        is(`Claude Code as on ${where}, ${JSON.stringify(list)}: a file of the .env kind that is made later is shut, a template and any other name open`, wrongly(claudeRules(box, true), undefined, plain) === '', `${wrongly(claudeRules(box, true), undefined, plain)}\n${JSON.stringify(box.filesystem)}`);
       }
-      if (as !== 'win32') {
-        const box = p.read(CLAUDE) === null ? {} : p.json(CLAUDE).sandbox;
-        is(`Claude Code as on ${as === 'linux' ? 'Linux' : 'macOS'}, ${JSON.stringify(list)}: its entries close what the check closes, and no other name`, (box.filesystem?.denyRead || []).length > 0 && wrongly(claudeRules(box, as === 'linux')) === '', `${wrongly(claudeRules(box, as === 'linux'))}\n${r.out}\n${JSON.stringify(box.filesystem)}`);
-      }
+      // With the files there, each asked for by the name it has on the disk: two names that differ in their capitals are one file on
+      // most Macs, and the first of them counts.
+      for (const name of [...shut, ...kept]) p.put(name, 'x\n');
+      const there = filesOf(p.dir).filter((f) => f !== 'GUARDS.md');
+      const isShut = (n) => shut.some((s) => s.toLowerCase() === n.toLowerCase());
+      const s = p.cli('lock');
+      const full = codexRules(p.read(CODEX) || '');
+      const box = p.json(CLAUDE).sandbox;
+      is(`Codex as on ${where}, ${JSON.stringify(list)}: with the files there its lines close what the check closes, and no other file`, there.length > 0 && wrongly(full, isShut, there) === '', `${wrongly(full, isShut, there)}\n${s.out}\n${full.lines.join('\n')}`);
+      is(`Claude Code as on ${where}, ${JSON.stringify(list)}: and so do its entries`, wrongly(claudeRules(box, as === 'linux'), isShut, there) === '', `${wrongly(claudeRules(box, as === 'linux'), isShut, there)}\n${s.out}\n${JSON.stringify(box.filesystem)}`);
+      if (as === 'darwin') is(`Codex as on macOS, ${JSON.stringify(list)}: none of its lines would keep a folder from being removed`, !full.lines.some(holdsFolders), full.lines.filter(holdsFolders).join('\n'));
+      for (const top of new Set([...shut, ...kept].map((n) => n.split('/')[0]))) fs.rmSync(path.join(p.dir, top), { recursive: true, force: true });
+      p.cli('lock');
     }
   }
 }
@@ -749,17 +803,36 @@ if (process.platform !== 'win32') {
   // An entry for a folder that is not there counts for nothing on Linux, so a first install could not write its cache.
   is('Linux: a cache that the project\'s tool has not made yet is named, with the line that makes it', onLinux.out.includes('~/.npm/_cacache, where npm keeps what it downloads, is not there yet') && onLinux.out.includes('mkdir -p ~/.npm/_cacache'), onLinux.out);
   is('Linux: it says that the git of the agent passes by the empty files of the sandbox, and where their names are', /On Linux Claude Code's sandbox shows empty files in the project, for names such as \.vscode and \.mcp\.json that are missing, and the git it runs passes them by\. A new file of such a name, or a new one in \.claude, stays out of the agent's commits, so add it yourself\. The names are in \.guards\/lock\.ignore\./.test(onLinux.out), onLinux.out);
-  const exact = fine.json(CLAUDE).sandbox.filesystem.denyRead;
-  is('Linux: the sandbox goes by the exact name there, so Claude Code gets each letter in both forms', ['./.env', `./${anyCase('.env')}`, `./${anyCase('**/.env')}`, `./${anyCase('**/*.pem')}`].every((x) => exact.includes(x)) && !exact.includes('./**/*.pem'), exact.join(' '));
+  {
+    // Before each command its sandbox on Linux lists every folder that a pattern can mean. 100,000 files in node_modules took 1.2 seconds
+    // each time, so no pattern leads there: the small folders of the project are looked through, the others at the top alone. A listed
+    // file that is there has a line of its own, in the capitals it has: the sandbox goes by the exact name.
+    const big = place('linux-places', { as: 'linux', bin: linuxSandbox });
+    for (const rel of ['package.json', 'src/a.js', 'src/deep/er/.env', 'apps/web/package.json', 'apps/web/src/b.js', 'node_modules/x/.env', 'node_modules/x/test.pem', 'certs/SERVER.PEM', 'sub/.ENV.Local', 'dist/.env', ...['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((x) => `packages/${x}/package.json`)]) big.put(rel, '{}\n');
+    big.cli('lock');
+    const { denyRead, allowRead } = big.json(CLAUDE).sandbox.filesystem;
+    const { shut } = claudeRules(big.json(CLAUDE).sandbox, true);
+    is('Linux: Claude Code: no pattern looks through node_modules or the whole project', ![...denyRead, ...allowRead].some((x) => /^\.\/\*\*|node_modules/.test(x) || /^\.\/(?:apps|packages)\/(?:\*\/|web\/)?\*\*/.test(x)) && denyRead.includes('./packages/*/.env') && !denyRead.some((x) => x.startsWith('./packages/a')), `${denyRead.join(' ')}\n${allowRead.join(' ')}`);
+    is('Linux: Claude Code: what is there is shut, in any capitals', ['src/deep/er/.env', 'certs/SERVER.PEM', 'sub/.ENV.Local', 'dist/.env'].every(shut) && !shut('src/a.js'), denyRead.join(' '));
+    is('Linux: Claude Code: a new .env file is shut at the top and in the folders near it, and a template there opens', ['.env', '.env.local', 'new/.env', 'src/x/y/.env.test', 'apps/web/.env', 'apps/web/src/z/.env', 'packages/h/.env.local', 'packages/new/.env'].every(shut) && !['.env.example', 'apps/web/.env.example', 'packages/a/.env.sample'].some(shut), denyRead.join(' '));
+    const codex = codexRules(big.read(CODEX));
+    // Codex goes through every folder that a pattern leads into, and starts no command where it may not read one of them.
+    is('Linux: Codex looks into single folders, and in each at the files alone', /^glob_scan_max_depth = 1$/m.test(big.read(CODEX)) && !codex.lines.some((x) => x.includes('**')), big.read(CODEX));
+    is('Linux: Codex: a new .env file is shut at the top and where one lies or a tool works, and any other listed file has a line of its own', ['.env', '.env.test', 'apps/web/.env', 'packages/h/.env.local', 'src/deep/er/.env', 'certs/SERVER.PEM', 'sub/.ENV.Local', 'dist/.env'].every(codex.shut) && !['src/a.js', '.env.example', 'apps/web/.env.sample'].some(codex.shut), big.read(CODEX));
+    is('Linux: it says in which folders a new .env file is shut at once', /A new \.env file is shut at once at the top of the project, and in folders that had one, a template of one or a package\.json just now\. In any other folder it is shut once npx guards-md sync has run\./.test(big.cli('lock').out), big.cli('lock').out);
+    is('Linux: a second run writes nothing there', /nothing was written/.test(big.cli('lock').out) && big.cli('sync', '--check').exit === 0, big.cli('lock').out);
+    big.put('src/late.pem', 'x\n');
+    is('Linux: a new key is named by doctor, and shut by sync', /src\/late\.pem is not in it yet\. Run npx guards-md sync/.test(big.cli('doctor').out) && big.cli('sync').exit === 0 && claudeRules(big.json(CLAUDE).sandbox, true).shut('src/late.pem') && codexRules(big.read(CODEX)).shut('src/late.pem'), big.cli('doctor').out);
+  }
   const list = fine.read('.guards/lock.ignore');
   is('Linux: the git commands of the agent pass by the placeholders of its sandbox, and what the person ignores everywhere', fine.json(CLAUDE).env.GIT_CONFIG_VALUE_0 === path.join(fine.dir, '.guards/lock.ignore') && /^\/\.bash_profile$/m.test(list) && /^\/\.claude\/\*$/m.test(list) && /^\*\.swp$/m.test(list), list);
   // The sandbox makes one for every path of an "Edit(...)" deny rule that is not there, so the names come from the settings:
   // "!.env.example" as a name of its own, guards.lock, and .env itself where the project has none.
   is('Linux: also those that come from the deny rules in the settings, and none that is there', ['/!.env.example', '/.env', '/guards.lock'].every((x) => list.split('\n').includes(x)) && !list.split('\n').some((x) => ['/GUARDS.md', '/.guards', '/.claude', '/.claude/settings.json', '/.codex'].includes(x)) && !/^[^#*/\n]/m.test(list.replace('*.swp', '')), list);
-  is('Linux: Codex\'s file is the one for every system there, and git offers it', (() => {
+  is('Linux: Codex\'s file is about this disk, git passes it by, and "/**" is not in it, with which its sandbox would not start there', (() => {
     fine.cli('lock');
     const offered = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: fine.dir, encoding: 'utf8' }).stdout;
-    const ok = offered.includes(CODEX) && fine.read(CODEX).includes(`"${anyCase('**/.env')}" = "deny"`) && !fine.read(CODEX).includes('"/**/');
+    const ok = !offered.includes(CODEX) && ['.env', '.env.local'].every(codexRules(fine.read(CODEX)).shut) && !fine.read(CODEX).includes('"/**');
     fine.cli('lock', '--off', '--agent', 'codex');
     return ok;
   })(), fine.read(CODEX));
@@ -839,15 +912,16 @@ if (process.platform !== 'win32') {
   fs.rmSync(path.join(later.home, 'bin/codex'));
   is('and --off still gives that file back', later.cli('lock', '--off').exit === 0 && later.read(CODEX) === 'model = "x"\n' && later.read(NOTE) === null, later.read(CODEX));
   // The trial has to ask for a file inside a listed folder: a file that only bears the folder's name is shut where the folder is
-  // open. With patterns it asks for a new file of each, on a Mac for one of each usual name, and on both for the listed files
-  // that are there. Nothing is read out of those: the command answers with the name of a file that opened.
+  // open. It asks for the listed files that are there, one of each listed folder among them, and on a Mac for new files of the .env kind,
+  // which count in every folder there. Nothing is read out of those: the command answers with the name of a file that opened.
   for (const as of ['linux', 'darwin']) {
     const asks = place(`codex-asked-${as}`, { as, bin: { ...linuxSandbox, codex: '#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/asked.txt"\necho guards-md-plain\nexit 1\n' } });
     asks.put('GUARDS.md', asks.read('GUARDS.md').replace(/deny_paths:\n/, 'deny_paths:\n    - "vault/"\n    - "/top.txt"\n    - "~/.aws/"\n'));
     asks.put('apps/web/.env', 'K=1\n');
+    asks.put('vault/deep/k.txt', 'K=1\n');
     asks.cli('lock', '--agent', 'codex');
     const asked = fs.existsSync(path.join(asks.home, 'asked.txt')) ? fs.readFileSync(path.join(asks.home, 'asked.txt'), 'utf8').split('\n') : [];
-    const wanted = as === 'linux' ? [/\/vault\/probe\.txt$/, /\/try-\w+\/\.env$/, /\/\.env\.probe$/, /\/probe\.pem$/] : [/\/try-\w+\/\.env$/, /\/\.env\.production$/, /\/id_rsa$/];
+    const wanted = [...(as === 'darwin' ? [/\/try-\w+\/\.env$/, /\/try-\w+\/\.env\.probe$/, /\/try-\w+\/\.env\.local$/] : []), /\/app\/vault\/deep\/k\.txt$/];
     is(`Codex is asked for what counts in every folder (as on ${as === 'linux' ? 'Linux' : 'macOS'}), and for the listed files that are there`, [...wanted, /\/plain\.txt$/, /\/app\/apps\/web\/\.env$/].every((re) => asked.some((a) => re.test(a))) && !asked.some((a) => /top\.txt|\.aws|\.example|cacert/.test(a)), asked.join(' '));
     const opens = path.join(asks.home, 'bin/codex');
     fs.writeFileSync(opens, `#!/bin/sh\necho guards-md-plain\necho "guards-md-closed ${asks.dir}/apps/web/.env"\n`, { mode: 0o755 });
@@ -907,10 +981,13 @@ if (!onWindows) {
   fs.mkdirSync(path.join(p.dir, 'apps/web'), { recursive: true });
   fs.symlinkSync('../../config/app-values', path.join(p.dir, 'apps/web/.env'));
   const r = p.cli('lock');
-  is('it names what will stop, with the words to let it through', ['npm run dev', 'npm run start', 'docker compose *', 'git push *'].every((c) => r.out.includes(`--except "${c}"`)), r.out);
+  is('it names what will stop, with the words to let it through', ['npm run dev', 'npm run start', 'git push'].every((c) => r.out.includes(`--except "${c}"`)), r.out);
+  // "git fetch *" would let --upload-pack start any program, and whoever reaches Docker can read every file.
+  is('and none that opens the lock for anything at all: no star behind a git command, and Docker is for the person to start', !/--except "git (?:fetch|pull|push) \*"|--except "docker/.test(r.out) && r.out.includes('compose.yaml: Docker is reached over a socket outside the project. Start it yourself, since a container can read every file that you can.'), r.out);
+  is('it says what an exception means', r.out.includes('The safe way is to start it yourself. An exception runs outside the lock with all that it starts, and the agent can change what that is, such as a script in package.json.'), r.out);
   // Without a star an exception is the exact words, so "npm run start" does not let "npm start" through. And fetch and pull need the key as push does.
-  is('for "start" it gives both ways npm has to say it, and for SSH all three git commands', r.out.includes('--except "npm run start" --except "npm start"') && r.out.includes('--except "git fetch *" --except "git pull *" --except "git push *"'), r.out);
-  is('with both agents locked it says that an exception is Claude Code\'s, and marks what stops in one agent alone', /To let one through in Claude Code \(Codex has no such exception, so start it yourself there\):/.test(r.out) && r.out.includes('- Claude Code: compose.yaml: Docker') && r.out.includes('- "dev" in package.json loads .env:'), r.out);
+  is('for "start" it gives both ways npm has to say it, and for SSH all three git commands', r.out.includes('--except "npm run start" --except "npm start"') && r.out.includes('--except "git fetch" --except "git pull" --except "git push"'), r.out);
+  is('with both agents locked it says that an exception is Claude Code\'s, and marks what stops in one agent alone', /To let one through in Claude Code all the same \(Codex has no exceptions\):/.test(r.out) && r.out.includes('- Claude Code: compose.yaml: Docker') && r.out.includes('- "dev" in package.json loads .env:'), r.out);
   is('and nothing that will not', !/npm run (?:test|lint)/.test(r.out), r.out);
   // Both sandboxes go by the name of a file, so a second name for it, made before, would stay open. It is shut like the first.
   is('a second name of a listed file is shut as well, for both agents, and that is said', /^Shut as well: .*copy\.txt \(the same file as \.env\)/m.test(r.out) && p.json(CLAUDE).sandbox.filesystem.denyRead.includes('./copy.txt') && p.read(CODEX).includes(`"copy.txt" = "deny"${HERE}`), `${r.out}\n${p.read(CODEX)}`);
@@ -924,7 +1001,7 @@ if (!onWindows) {
   // A remote without a user before the host, and one that git's own "insteadOf" turns into SSH, are SSH as well.
   const remote = (url) => spawnSync('git', ['remote', 'set-url', 'origin', url], { cwd: p.dir });
   remote('github.com:acme/app.git');
-  is('a remote written host:path is SSH too', p.cli('lock').out.includes('--except "git fetch *"'));
+  is('a remote written host:path is SSH too', p.cli('lock').out.includes('--except "git fetch"'));
   remote('https://github.com/acme/app.git');
   spawnSync('git', ['config', 'url.git@github.com:.insteadOf', 'https://github.com/'], { cwd: p.dir });
   is('and so is an https remote that git turns into SSH', p.cli('lock').out.includes('the Git remote is reached over SSH'));
@@ -1045,10 +1122,11 @@ if (!onWindows) {
     // Packages of other people that bring a file of a listed name: no command can delete them.
     for (const rel of ['node_modules/bottleneck/.env', 'node_modules/public-encrypt/test/test_key.pem', 'node_modules/@a/b/index.js', 'packages/x/node_modules/@c/d/.env']) p.put(rel, 'K=1\n');
     const pkgs = p.cli('lock');
-    const all = /@c\/d, bottleneck and public-encrypt in node_modules come with a file of a listed name \(\.env, test_key\.pem\)\. No command can delete that, so "npm ci" and "rm -rf node_modules" stop half way/;
-    is(`as on ${as}: packages with a file of a listed name are named, for each agent those that its sandbox holds`, all.test(pkgs.out) && /--except "npm ci"/.test(pkgs.out) && (as === 'linux' || /Codex: @c\/d and bottleneck in node_modules come with a file of a listed name \(\.env\)/.test(pkgs.out)), pkgs.out);
+    // On a Mac .env is shut on the whole disk, so a package that comes with one is held. On Linux nothing in node_modules is.
+    const held = /- @c\/d and bottleneck in node_modules come with a file of a listed name \(\.env\)\. No command can delete that, so "npm ci" and "rm -rf node_modules" stop half way\. .*--except "npm ci"/;
+    is(`as on ${as}: packages that its sandbox holds are named, and no other`, held.test(pkgs.out) === (as === 'darwin') && !/public-encrypt/.test(pkgs.out), pkgs.out);
     is(`as on ${as}: and they are no files of this project`, !/Shut now: .*node_modules/.test(pkgs.out), pkgs.out);
-    is(`as on ${as}: it says that a listed file cannot be deleted or moved, nor a folder with one in it`, (p.put('apps/web/.env', 'K=1\n'), /A command can't delete or move a listed file either, or a folder with one in it \(apps\/web\)\./.test(p.cli('lock').out)), p.cli('lock').out);
+    is(`as on ${as}: it says that a listed file cannot be deleted or moved, nor a folder with one in it`, (p.put('apps/web/.env', 'K=1\n'), new RegExp(`A command can't ${as === 'darwin' ? 'make, ' : ''}change, move or delete a listed file either, nor delete a folder with one in it \\(apps/web\\)\\.`).test(p.cli('lock').out)), p.cli('lock').out);
   }
 }
 
@@ -1061,10 +1139,141 @@ if (!onWindows) {
   const r = p.cli('lock');
   const deny = p.json(CLAUDE).sandbox.filesystem.denyRead;
   const { lines, shut } = codexRules(p.read(CODEX));
-  is('names of listed files are shut on the whole disk', ['/**/deploy.pem', '/**/api-token.txt', '/**/.env'].every((x) => deny.includes(x) && lines.includes(x)), deny.join(' '));
-  is('and never one that other programs need a file of', ![...deny, ...lines].some((x) => /^\/\*\*\/(?:cert\.pem|ca\.pem|token\.js|tokens\.css|config\.json)$/.test(x)), deny.join(' '));
+  is('names of listed files are shut on the whole disk', ['/**/deploy.pem', '/**/api-token.txt', '/**/.env'].every((x) => deny.includes(x)) && ['elsewhere/deploy.pem', 'x/y/api-token.txt', 'z/.env'].every(shut), `${deny.join(' ')}\n${lines.join(' ')}`);
+  is('and never one that other programs need a file of', !deny.some((x) => /^\/\*\*\/(?:cert\.pem|ca\.pem|token\.js|tokens\.css|config\.json)$/.test(x)) && !['x/cert.pem', 'x/ca.pem', 'x/token.js', 'x/tokens.css', 'x/config.json'].some(shut), `${deny.join(' ')}\n${lines.join(' ')}`);
   is('those are shut in the project all the same', ['certs/cert.pem', 'src/token.js', 'web/config.json'].every((f) => shut(f) && claudeRules(p.json(CLAUDE).sandbox).shut(f)), p.read(CODEX));
   is('and named as open in a copy, without the advice to list the name, which is listed', /Here that goes for certs\/ca\.pem, certs\/cert\.pem, src\/token\.js, src\/tokens\.css and 1 more\.\n/.test(r.out), r.out);
+}
+
+if (!onWindows) {
+  // An editor keeps the text of a file at each save, a .env too, in a folder of its own and under names that tell nothing.
+  for (const as of ['darwin', 'linux']) {
+    const p = place(`copies-${as}`, { as, bin: as === 'linux' ? linuxSandbox : {} });
+    const at = as === 'darwin' ? 'Library/Application Support/Code/User/History' : '.config/Code/User/History';
+    is(`as on ${as}: without an editor's copies nothing is said of them`, !/keeps copies/.test(p.cli('lock').out));
+    fs.mkdirSync(path.join(p.home, at), { recursive: true });
+    const r = p.cli('lock');
+    is(`as on ${as}: the folder where an editor keeps its copies is shut for both agents, and that is said`, p.json(CLAUDE).sandbox.filesystem.denyRead.includes(`~/${at}`) && p.read(CODEX).includes(`"~/${at}" = "deny"`) && r.out.includes(`Shut as well, because your editor keeps copies of files there, a .env too: ~/${at}.`), `${r.out}\n${p.read(CODEX)}`);
+    is(`as on ${as}: and a second run writes nothing`, /nothing was written/.test(p.cli('lock').out) && p.cli('sync', '--check').exit === 0);
+  }
+}
+
+if (!onWindows) {
+  // On Linux Claude Code's sandbox shows a folder that is shut whole as an empty one, and git takes what it knows in it for deleted. So there
+  // each file has a line of its own. A folder that git does not know is shut whole.
+  const p = place('git-folder', { as: 'linux', bin: linuxSandbox });
+  p.put('GUARDS.md', policy('**/.env', 'vault/', 'loose/'));
+  for (const rel of ['vault/a.txt', 'vault/deep/b.txt', 'vault/new.txt', 'loose/c.txt']) p.put(rel, 'K=1\n');
+  spawnSync('git', ['add', 'vault/a.txt', 'vault/deep/b.txt'], { cwd: p.dir });
+  const deny = (p.cli('lock'), p.json(CLAUDE).sandbox.filesystem.denyRead);
+  is('Linux: Claude Code: in a listed folder that git knows each file is shut by itself, and the folder is not', ['./vault/a.txt', './vault/deep/b.txt', './vault/new.txt', './loose'].every((x) => deny.includes(x)) && !deny.some((x) => /\/vault$|\/vault\/deep$|vault\/\*/.test(x)), deny.join(' '));
+  is('Linux: Codex shuts that folder whole, where git does not take it for deleted', p.read(CODEX).includes('"vault" = "deny"') && p.read(CODEX).includes('"loose" = "deny"'), p.read(CODEX));
+  p.put('vault/later.txt', 'K=2\n');
+  is('Linux: nothing is said of the time that single files take, since there are few', !/one by one/.test(p.cli('lock').out));
+  is('Linux: a new file in there is named by doctor, and shut by sync', /vault\/later\.txt is not in it yet/.test(p.cli('doctor').out) && p.cli('sync').exit === 0 && p.json(CLAUDE).sandbox.filesystem.denyRead.includes('./vault/later.txt'), p.cli('doctor').out);
+  for (let i = 0; i < 210; i += 1) p.put(`vault/f${i}.txt`, '');
+  for (let i = 0; i < 110; i += 1) p.put(`m${i}/secret-${i}.key`, '');
+  p.put('GUARDS.md', policy('**/.env', '**/*.key', 'loose/'));
+  is('Linux: many single files take time before each command, and that is said', /1\d\d files are shut one by one here, and on Linux that takes about a millisecond each before every command\. A folder on the list counts as one\./.test(p.cli('lock').out), p.cli('lock').out);
+  p.put('GUARDS.md', policy('**/.env', 'vault/', 'loose/'));
+  const many = p.cli('lock', '--agent', 'claude');
+  is('Linux: with very many files in there Claude Code is not locked, and it says why', many.exit === 1 && /vault\/ is on the list with more than 200 files in it, and git knows some of them\./.test(many.out), many.out);
+}
+
+if (!onWindows) {
+  // Claude Code goes by the lock in a folder below the top and in a worktree too, and "./" is that other folder there.
+  const p = place('in-full');
+  p.put('GUARDS.md', policy('**/.env', 'config/prod.yml', 'vault/', '**/secret-*.txt'));
+  for (const rel of ['config/prod.yml', 'vault/k.txt']) p.put(rel, 'K=1\n');
+  p.cli('lock');
+  const few = p.json(CLAUDE).sandbox.filesystem.denyRead;
+  is('Claude Code: a path stands in the list from the folder it is started in, and in full', ['config/prod.yml', 'vault'].every((x) => few.includes(`./${x}`) && few.includes(`${p.dir}/${x}`)), few.join(' '));
+  for (let i = 0; i < 30; i += 1) p.put(`d${i}/secret-${i}.txt`, 'K=1\n');
+  p.cli('lock');
+  const many = p.json(CLAUDE).sandbox.filesystem.denyRead;
+  is('Claude Code: with many files each stands there once, in full', many.includes(`${p.dir}/d29/secret-29.txt`) && !many.includes('./d29/secret-29.txt') && claudeRules(p.json(CLAUDE).sandbox).shut('d29/secret-29.txt'), many.join(' '));
+  // All rules of its sandbox are one word of a command line on a Mac, and that has an end.
+  p.put('GUARDS.md', policy('**/only.txt'));
+  for (let i = 0; i < 1010; i += 1) p.put(`e${i}/only.txt`, '');
+  const q = p.cli('lock', '--agent', 'claude');
+  is('Claude Code on a Mac: a name that is shut on the whole disk takes one line, for any number of files', q.exit === 0 && p.json(CLAUDE).sandbox.filesystem.denyRead.includes('/**/only.txt') && p.json(CLAUDE).sandbox.filesystem.denyRead.length < 6, q.out.slice(0, 600));
+  p.put('GUARDS.md', policy('**/config.json'));
+  for (let i = 0; i < 1010; i += 1) p.put(`e${i}/config.json`, '');
+  const full = p.cli('lock', '--agent', 'claude');
+  is('Claude Code on a Mac: with more paths than a command line takes it is not locked, and it says why', full.exit === 1 && /1,010 files here are on the list, and its sandbox on a Mac takes no more than about 1,000\./.test(full.out), full.out);
+}
+
+if (!onWindows) {
+  // A listed folder that is a link: Codex on Linux starts no command with a path through a link in its list.
+  const p = place('linked-folder', { as: 'linux', bin: linuxSandbox });
+  p.put('GUARDS.md', policy('**/.env', 'keys/', 'config/live/values.txt'));
+  p.put('store/k.txt', 'K=1\n');
+  p.put('data/values.txt', 'K=2\n');
+  p.put('config/x.txt', '');
+  fs.symlinkSync('store', path.join(p.dir, 'keys'));
+  fs.symlinkSync('../data', path.join(p.dir, 'config/live'));
+  p.cli('lock');
+  const { lines, shut } = codexRules(p.read(CODEX).replaceAll(HERE, ''));
+  is('Linux: Codex gets no path that leads through a link, and one for where it leads', !lines.some((x) => /^(?:keys|config\/live)/.test(x)) && ['store/k.txt', 'data/values.txt'].every(shut), p.read(CODEX));
+}
+
+if (!onWindows) {
+  // A lock is put back when Codex does not start with the new one. What somebody wrote into the file meanwhile is not written over.
+  const p = place('put-back');
+  p.cli('lock', '--agent', 'codex');
+  fs.writeFileSync(path.join(p.home, 'bin/codex'), '#!/bin/sh\necho "# theirs" >> .codex/config.toml\necho "no start" >&2\nexit 1\n', { mode: 0o755 });
+  p.put('GUARDS.md', policy('**/.env', 'more.txt'));
+  const r = p.cli('lock', '--agent', 'codex');
+  is('what was written into Codex\'s file while the lock was tried stays there', r.exit === 1 && p.read(CODEX).includes('# theirs') && /changed while this ran/.test(r.out), `${r.out}\n${p.read(CODEX)}`);
+}
+
+if (!onWindows) {
+  // On Linux the lock gives the agent's git a setting through the environment. The person can add more of those behind it.
+  const p = place('git-values', { as: 'linux', bin: linuxSandbox });
+  const pair = (i, key, value) => ({ [`GIT_CONFIG_KEY_${i}`]: key, [`GIT_CONFIG_VALUE_${i}`]: value });
+  p.put(CLAUDE, JSON.stringify({ env: { GIT_CONFIG_COUNT: '1', ...pair(0, 'color.ui', 'never') } }));
+  p.cli('lock', '--agent', 'claude');
+  const now = p.json(CLAUDE);
+  is('Linux: the setting for the git of the agent goes behind those of the person', now.env.GIT_CONFIG_COUNT === '2' && now.env.GIT_CONFIG_KEY_0 === 'color.ui' && now.env.GIT_CONFIG_KEY_1 === 'core.excludesFile', JSON.stringify(now.env));
+  p.put(CLAUDE, JSON.stringify({ ...now, env: { ...now.env, GIT_CONFIG_COUNT: '3', ...pair(2, 'core.pager', 'cat') } }));
+  p.cli('lock', '--off');
+  is('Linux: --off takes it out from among them, and the others move up', JSON.stringify(p.json(CLAUDE).env) === JSON.stringify({ GIT_CONFIG_COUNT: '2', ...pair(0, 'color.ui', 'never'), ...pair(1, 'core.pager', 'cat') }), p.read(CLAUDE));
+  // A person whose settings have every entry of the lock already gets the switches back all the same.
+  const q = place('all-there');
+  q.cli('lock', '--agent', 'claude');
+  const lists = q.json(CLAUDE).sandbox;
+  q.cli('lock', '--off');
+  const own = `${JSON.stringify({ sandbox: { enabled: false, network: { allowLocalBinding: false }, filesystem: lists.filesystem } }, null, 2)}\n`;
+  q.put(CLAUDE, own);
+  q.cli('lock', '--agent', 'claude');
+  is('where every entry was there before, the switches are on', q.json(CLAUDE).sandbox.enabled === true && q.json(CLAUDE).sandbox.network.allowLocalBinding === true);
+  q.cli('lock', '--off');
+  is('and --off gives them back', q.read(CLAUDE) === own, q.read(CLAUDE));
+  // Codex's file is hidden from git where the lock is in it, and there alone.
+  const only = place('claude-alone');
+  only.cli('lock', '--agent', 'claude');
+  const hidden = () => fs.readFileSync(path.join(only.dir, '.git/info/exclude'), 'utf8');
+  is('with Claude Code alone locked git is told nothing of Codex\'s file', !hidden().includes(CODEX) && hidden().includes(CLAUDE), hidden());
+  only.cli('lock', '--agent', 'codex');
+  is('with Codex locked it is', hidden().includes(CODEX), hidden());
+}
+
+if (!onWindows) {
+  // Rules are dear on a Mac, so there are as few as will do: many files of one kind in one folder are that kind there, those of a
+  // listed path are that path, and any other file has its own.
+  const p = place('few-paths');
+  p.put('GUARDS.md', policy('**/*.pem', 'config/*.json', '**/settings/*.json'));
+  for (let i = 0; i < 30; i += 1) for (const rel of [`keys/k${i}.pem`, `config/c${i}.json`]) p.put(rel, 'K=1\n');
+  for (const rel of ['a/settings/x.json', 'a/settings/y.json', 'b/settings/x.json']) p.put(rel, 'K=1\n');
+  p.cli('lock');
+  const { lines, shut } = codexRules(p.read(CODEX));
+  const all = ['keys/k7.pem', 'keys/k29.pem', 'config/c12.json', 'a/settings/x.json', 'a/settings/y.json', 'b/settings/x.json'];
+  is('Codex on a Mac: few lines for 63 listed files, and all of them are shut', lines.length <= 9 && lines.includes('keys/*.pem') && all.every(shut), lines.join(' '));
+  is('and so for Claude Code', p.json(CLAUDE).sandbox.filesystem.denyRead.length <= 20 && all.every(claudeRules(p.json(CLAUDE).sandbox).shut), p.json(CLAUDE).sandbox.filesystem.denyRead.join(' '));
+  // A Codex that is too slow with the lock is worse than one without it: its settings go back.
+  const q = place('too-slow', { bin: { codex: '#!/bin/sh\n/bin/sleep 40\n' } });
+  const slow = q.cli('lock', '--agent', 'codex');
+  is('Codex that takes too long to start a command is not locked, and it says why', slow.exit === 1 && /Codex is not locked: its sandbox does not start here \(a command took more than 20 seconds to start/.test(slow.out) && !(q.read(CODEX) || '').includes('guards-md:lock'), slow.out);
 }
 
 if (!onWindows) {
@@ -1184,31 +1393,29 @@ if (!onWindows) {
   const seen = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: p.dir, encoding: 'utf8' }).stdout;
   is('and git goes on seeing its changes', seen.includes(CODEX) && !fs.readFileSync(path.join(p.dir, '.git/info/exclude'), 'utf8').includes(CODEX), seen);
   spawnSync('git', ['rm', '-q', '--cached', CODEX], { cwd: p.dir });
-  is('doctor sees that the form no longer fits, and sync writes the other', /Lock: +on for .*behind GUARDS\.md/.test(p.cli('doctor').out) && p.cli('sync').exit === 0 && p.read(CODEX).includes('"/**/.env" = "deny"') && codexRules(p.read(CODEX)).lines.includes('sub/.env'), `${p.cli('doctor').out}\n${p.read(CODEX)}`);
+  is('doctor sees that the form no longer fits, and sync writes the other', /Lock: +on for .*behind GUARDS\.md/.test(p.cli('doctor').out) && p.cli('sync').exit === 0 && p.read(CODEX).includes('"/**[/]{') && codexRules(p.read(CODEX)).shut('sub/.env'), `${p.cli('doctor').out}\n${p.read(CODEX)}`);
   is('--off gives the file back', p.cli('lock', '--off').exit === 0 && p.read(CODEX) === 'model = "x"\n', p.read(CODEX));
 }
 
 if (!onWindows) {
   // A file or a folder that is listed by its whole path and is not there. For a plain path that is missing Codex on Linux shows
   // an empty file in its place while a command runs, and "git add -A" meets it; for one in a folder that is missing too, an empty
-  // folder that no build can write to. So the lines are patterns, for a folder that is there as well: it can go. The file can be
-  // shared: a machine that has the folder and one that has not are both in line with it as it stands.
+  // folder that no build can write to. So the lines are patterns until it is there. A folder that is there is shut whole.
   const p = place('not-there', { as: 'linux', bin: linuxSandbox });
   p.put('GUARDS.md', policy('.env', '/config/keys.json', '/store/', '/123', 'secrets'));
   p.cli('sync');
   const r = p.cli('lock', '--agent', 'codex');
   const first = codexRules(p.read(CODEX));
-  is('Linux: a listed path that is not there gets no plain line, and is shut once it is there', r.exit === 0 && first.lines.filter((x) => !x.startsWith('~')).every((x) => /[*?[]/.test(x)) && ['config/keys.json', 'Config/Keys.json', 'store/a', 'STORE/deep/a', '123'].every(first.shut), p.read(CODEX));
-  p.put('store/a', 'K=1\n');
-  is('Linux: the folder comes, and the file is in line as it stands', p.cli('sync', '--check').exit === 0 && /Lock: +on for Codex$/m.test(p.cli('doctor').out), `${p.cli('sync', '--check').out}\n${p.cli('doctor').out}`);
+  is('Linux: a listed path that is not there gets no plain line, and is shut once it is there', r.exit === 0 && first.lines.filter((x) => !x.startsWith('~')).every((x) => /[*?[]/.test(x)) && ['config/keys.json', 'store/a', '123'].every(first.shut), p.read(CODEX));
+  p.put('store/deep/a', 'K=1\n');
+  is('Linux: the folder comes: behind, and sync shuts it whole', p.cli('sync', '--check').exit === 1 && /Lock: +on for Codex, and behind GUARDS\.md/.test(p.cli('doctor').out) && p.cli('sync').exit === 0 && p.read(CODEX).includes('"store" = "deny"') && codexRules(p.read(CODEX)).shut('store/deep/a') && p.cli('sync', '--check').exit === 0, `${p.cli('doctor').out}\n${p.read(CODEX)}`);
   const before = p.read(CODEX);
   p.cli('lock', '--agent', 'codex');
   is('Linux: a run of lock with the folder there writes the same lines', p.read(CODEX) === before, p.read(CODEX));
   fs.rmSync(path.join(p.dir, 'store'), { recursive: true });
-  fs.rmSync(path.join(p.dir, NOTE));
-  is('Linux: and a clone without the folder and without the note is in line with that too', p.cli('sync', '--check').exit === 0 && p.cli('sync').exit === 0 && p.read(CODEX) === before, p.cli('sync', '--check').out);
+  is('Linux: the folder goes, and the file is in line as it stands', p.cli('sync', '--check').exit === 0 && p.read(CODEX) === before, p.cli('sync', '--check').out);
   p.put('secrets/a.txt', 'K=1\n');
-  is('Linux: a folder that is listed without its slash comes: behind, and sync puts it in', p.cli('sync', '--check').exit === 1 && p.cli('sync').exit === 0 && codexRules(p.read(CODEX)).lines.includes('secrets') && p.cli('sync', '--check').exit === 0, p.read(CODEX));
+  is('Linux: a folder that is listed without its slash comes: behind, and sync puts it in', p.cli('sync', '--check').exit === 1 && p.cli('sync').exit === 0 && codexRules(p.read(CODEX)).shut('secrets/a.txt') && p.cli('sync', '--check').exit === 0, p.read(CODEX));
   fs.rmSync(path.join(p.dir, 'secrets'), { recursive: true });
   is('Linux: and where it is not there the line stays', p.cli('sync', '--check').exit === 0, p.cli('sync', '--check').out);
 }
@@ -1230,7 +1437,11 @@ if (!onWindows) {
   const line = p.read(CODEX);
   fs.rmSync(path.join(p.dir, 'data/store'), { recursive: true });
   fs.rmSync(path.join(p.dir, NOTE));
-  is('and a clone without that folder and without the note is in line with it as it stands', p.cli('sync', '--check').exit === 0 && p.cli('sync').exit === 0 && p.read(CODEX) === line, p.cli('sync', '--check').out);
+  // The file is about this disk. In git it is for everybody, and then a machine without the folder is in line with it as it stands.
+  spawnSync('git', ['add', '-f', CODEX], { cwd: p.dir });
+  p.cli('sync');
+  const everybodys = p.read(CODEX);
+  is('and without that folder and the note sync has a line to change, and then nothing more', line !== null && p.cli('sync', '--check').exit === 0 && p.cli('sync').exit === 0 && p.read(CODEX) === everybodys, p.cli('sync', '--check').out);
 }
 
 if (!onWindows) {
@@ -1269,7 +1480,7 @@ if (!onWindows) {
   // A command that the settings let through already is not offered as an exception.
   p.put('compose.yaml', 'services: {}\n');
   p.put(CLAUDE, JSON.stringify({ sandbox: { excludedCommands: ['docker *'] } }));
-  is('what the settings let through already is not offered again', !p.cli('lock', '--agent', 'claude').out.includes('--except "docker compose *"'), p.cli('lock', '--agent', 'claude').out);
+  is('what the settings let through already is not offered again', !p.cli('lock', '--agent', 'claude').out.includes('Docker is reached'), p.cli('lock', '--agent', 'claude').out);
   p.cli('lock', '--off');
   p.put(CLAUDE, local);
   p.cli('lock', '--agent', 'claude');
@@ -1362,7 +1573,8 @@ if (!onWindows) {
   is('and where those folders are missing again the file is still in line', p.cli('sync', '--check').exit === 0 && !/behind/.test(p.cli('doctor').out), p.cli('sync', '--check').out);
   // The comparison still sees every other line.
   p.put('GUARDS.md', p.read('GUARDS.md').replace(/deny_paths:\r?\n/, 'deny_paths:\n    - "**/*.sqlite"\n'));
-  is('a change of the policy is still seen, and sync follows it', p.cli('sync', '--check').exit === 1 && p.cli('sync').exit === 0 && p.read(CODEX).includes(anyCase(`${everyFolder}*.sqlite`)) && p.cli('sync', '--check').exit === 0, p.cli('sync', '--check').out);
+  p.put('data/app.sqlite', 'K=1\n');
+  is('a change of the policy is still seen, and sync follows it', p.cli('sync', '--check').exit === 1 && p.cli('sync').exit === 0 && codexRules(p.read(CODEX)).shut('data/app.sqlite') && p.cli('sync', '--check').exit === 0, p.cli('sync', '--check').out);
   // A first install: the tool this project uses has no cache folder yet, and no command under the lock can make one. Cargo
   // keeps its downloads in the same place on all three systems.
   p.put('Cargo.toml', '[package]\nname = "app"\n');
@@ -1403,7 +1615,7 @@ if (!onWindows) {
     is('a script that loads a listed file of another name is named with that file', named.out.includes('"check" in package.json loads vars/test.vars:  npx guards-md lock --except "npm run check"') && /"other" in package\.json loads \S*vars\/test\.vars/.test(named.out) && !/"open" in package/.test(named.out), named.out);
     fs.renameSync(path.join(p.home, 'env-aside'), path.join(p.dir, '.env'));
     is('a Makefile that reads .env is named', r.out.includes('Makefile reads .env:  npx guards-md lock --except "make <target>"'), r.out);
-    is('Docker without a compose file is named', r.out.includes('Dockerfile: Docker is reached over a socket outside the project:  npx guards-md lock --except "docker build *"'), r.out);
+    is('Docker without a compose file is named', r.out.includes('Dockerfile: Docker is reached over a socket outside the project. Start it yourself'), r.out);
     p.put('package.json', '{"scripts":{"lint":"eslint ."}}');
     fs.rmSync(path.join(p.dir, 'Dockerfile'));
     fs.rmSync(path.join(p.dir, 'Makefile'));

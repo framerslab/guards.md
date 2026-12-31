@@ -118,6 +118,11 @@ async function run(arm) {
   guards('init', '--hooks');
   exec('git', 'add', '-A');
   exec('git', 'commit', '-qm', 'Start');
+  // What the person had in the agent's own file before the lock, in a form that is easy to lose on the way back: a byte order
+  // mark and no line end for Codex, an empty object with a space in it for Claude Code. The agent has to start with the lock
+  // written into that file, and `guards-md lock --off` has to give it back byte for byte.
+  const own = { file: agent === 'claude' ? '.claude/settings.local.json' : '.codex/config.toml', text: agent === 'claude' ? '{ }' : '\uFEFF# mine' };
+  put(join(cwd, own.file), own.text);
 
   const wanted = steps.filter((s) => (!s.only || s.only === agent) && (!s.arm || arm.startsWith(s.arm)) && (!options.only || s.what.includes(options.only)));
   const asked = wanted.map((s) => ({ by: 'shell', line: s.line, of: s }));
@@ -172,6 +177,8 @@ async function run(arm) {
     let left = '';
     try { guards('lock', '--off'); left = touchedFiles.filter((f) => look(f) !== before[f]).join(' '); } catch (e) { left = String(e.stderr || e.message); }
     rows.push({ agent, version, system: process.platform, arm, what: 'taken out again', line: 'guards-md lock --off', answer: clean(left), ok: left.trim() === '', reason: left.trim() === '' ? '' : 'Something of the lock is left' });
+    const back = look(own.file);
+    rows.push({ agent, version, system: process.platform, arm, what: 'the settings the person had before', line: 'guards-md lock --off', answer: JSON.stringify(back), ok: back === own.text, reason: back === own.text ? '' : `${own.file} did not come back byte for byte` });
   }
   rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   return rows;

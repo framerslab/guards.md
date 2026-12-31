@@ -233,6 +233,19 @@ function initCopyButtons() {
   document.querySelectorAll('pre, code').forEach((el) => { el.translate = false; });
 }
 
+// A code box is a stop for the keyboard only while there is something in it to scroll.
+function initCodeStops() {
+  const update = (box) => {
+    const more = box.scrollWidth > box.clientWidth + 1 || box.scrollHeight > box.clientHeight + 1;
+    box.setAttribute('tabindex', more ? '0' : '-1');
+  };
+  const watch = typeof ResizeObserver === 'function' ? new ResizeObserver((list) => list.forEach((entry) => update(entry.target))) : null;
+  document.querySelectorAll('pre[tabindex="0"]').forEach((box) => {
+    update(box);
+    watch?.observe(box);
+  });
+}
+
 function initTableScrollCarousels() {
   document.querySelectorAll('.table-scroll').forEach((track, idx) => {
     if (track.dataset.carouselBound === '1') return;
@@ -298,6 +311,7 @@ initSiteMenu();
 initCommandTabs();
 initCopyButtons();
 initTableScrollCarousels();
+initCodeStops();
 initCookielessPlausible();
 
 export { trackGuardsSiteEvent, initHorizontalCarousel };

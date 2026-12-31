@@ -682,7 +682,7 @@ Where to write, depending on what it is about.
 
 First see whether it is one of [the limits we list](https://www.guards.md/#limits). If it is not, tell us, and we add your command to the ones we test on every change.
 
-Please [use the private form on GitHub](https://github.com/framerslab/guards.md/security/advisories/new), or write to [team@manic.agency](mailto:team@manic.agency?subject=%5BVULNERABILITY%5D%20guards.md). Send the exact command, the agent and the version. That way people who use the check can update before everybody knows.
+Please [use the private form on GitHub](https://github.com/framerslab/guards.md/security/advisories/new), or write to [team@frame.dev](mailto:team@frame.dev?subject=%5BVULNERABILITY%5D%20guards.md). Send the exact command, the agent and the version. That way people who use the check can update before everybody knows.
 
 ### Something does not work, or you have an idea
 
@@ -694,4 +694,4 @@ We list it if it is open source and passes the shared test cases. [How to add it
 
 ### Everything else
 
-Write to [team@manic.agency](mailto:team@manic.agency).
+Write to [team@frame.dev](mailto:team@frame.dev).

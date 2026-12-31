@@ -4,7 +4,7 @@
   "description": "AI agent guardrails in one file: set up a GUARDS.md in a repository, check it, and keep the agent to it.",
   "author": {
     "name": "Framers Lab, Inc.",
-    "email": "team@manic.agency",
+    "email": "team@frame.dev",
     "url": "https://frame.dev"
   },
   "homepage": "https://www.guards.md/",

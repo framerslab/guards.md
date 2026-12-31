@@ -9,7 +9,7 @@ description = "AI agent guardrails from a GUARDS.md file: says whether a path is
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "Apache-2.0" }
-authors = [{ name = "Framers Lab, Inc.", email = "team@manic.agency" }]
+authors = [{ name = "Framers Lab, Inc.", email = "team@frame.dev" }]
 keywords = ["guards.md", "guards-md", "agents.md", "llms.txt", "guardrails", "ai-agents", "pii-redaction"]
 classifiers = [
   "Development Status :: 5 - Production/Stable",

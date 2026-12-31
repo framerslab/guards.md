@@ -305,6 +305,9 @@ function rebuildGuardsFromForm() {
     .map((s) => s.trim())
     .filter(Boolean);
 
+  const basePresets = basePolicy.presets || [];
+  const samePresets = selectedPresets.length === basePresets.length && selectedPresets.every((p) => basePresets.includes(p));
+
   const nextPolicy = {
     ...basePolicy,
     mode: cfgMode?.value === 'dry-run' ? 'dry-run' : 'enforce',
@@ -318,20 +321,24 @@ function rebuildGuardsFromForm() {
       memory_write: cfgBMemoryWrite?.value || 'verify_and_redact',
     },
     presets: selectedPresets.length > 0 ? selectedPresets : ['secrets'],
-    categories: null,
+    // A list of single kinds has no box on this page, so it stays as the file has it while the groups stay as they are.
+    categories: samePresets ? basePolicy.categories ?? null : null,
     codeDiffImmunity: Boolean(cfgDiffImmunity?.checked),
     holdbackChars: nextHoldback,
     denyPaths: denyListLines.length > 0 ? denyListLines : ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*', '**/*id_ed25519*', '**/*id_ecdsa*'],
     denylist: customDenylist,
     premiseGuard: {
-      enabled: true,
+      enabled: basePolicy.premiseGuard?.enabled !== false,
       cue_gate: basePolicy.premiseGuard?.cue_gate !== false,
       min_confidence: Number.isFinite(nextConf) ? nextConf : 0.7,
       revisions: cfgPremRev?.value === 'deny' ? 'deny' : 'allow',
       fail_open: cfgPremFailOpen?.value !== 'false',
     },
   };
-  guardsSource = withoutUsualSettings(serializeGuardsPolicy(nextPolicy, basePolicy.markdownBody));
+  // Lines about the file itself have no field here. They stay.
+  const about = (/^---\r?\n([\s\S]*?)\r?\n---/.exec(guardsSource)?.[1] || '').split(/\r?\n/).filter((l) => /^(?:\$schema|issuer|standard|license):/.test(l));
+  const text = withoutUsualSettings(serializeGuardsPolicy(nextPolicy, basePolicy.markdownBody));
+  guardsSource = about.length > 0 ? text.replace(/^(guards_spec:.*)$/m, (line) => [line, ...about].join('\n')) : text;
   refreshAll(false);
 }
 
@@ -818,6 +825,7 @@ if (wbResetBtn) {
     agentsSource = defaultTpl.agentsMd;
     byogSource = defaultTpl.customDetectorsJson;
     if (sourceTextarea) sourceTextarea.value = getPreviewContent(activeSourceFile);
+    window.history.replaceState(null, '', window.location.pathname); // the link to the file before is over
     refreshAll(true);
   });
 }

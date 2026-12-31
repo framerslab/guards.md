@@ -4,7 +4,7 @@
   "mcpName": "io.github.framerslab/mcp-guards",
   "description": "AI agent guardrails for MCP servers: refuses calls that break a rule in your GUARDS.md and takes secrets out of what comes back.",
   "license": "Apache-2.0",
-  "author": "Framers Lab, Inc. <team@manic.agency> (https://frame.dev)",
+  "author": "Framers Lab, Inc. <team@frame.dev> (https://frame.dev)",
   "homepage": "https://www.guards.md/",
   "repository": {
     "type": "git",

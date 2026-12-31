@@ -325,8 +325,7 @@ export function discoverRepoSignals(dir = process.cwd()) {
     const abs = path.join(rootDir, rel);
     if (!fs.existsSync(abs) || !fs.lstatSync(abs).isFile()) continue;
     try {
-      const parsed = JSON.parse(fs.readFileSync(abs, 'utf8'));
-      const { wrapped } = wrapMcpConfigObject(parsed);
+      const { wrapped } = wrapMcpConfigObject(openSettings(abs, true).value);
       mcpConfigs.push({
         file: rel,
         unwrappedServers: wrapped,
@@ -5917,6 +5916,14 @@ const emptyParts = (value, before = '') => Object.entries(value).flatMap(([k, v]
   return Array.isArray(v) || before ? [] : emptyParts(v, `${k}.`);
 });
 
+// A rules file that is ours as a whole. One of the same name that somebody wrote by hand stays.
+function planRuleFile(ctx, agent, text) {
+  const file = path.join(ctx.dir, AGENT_FILES[agent][0]);
+  const now = readOwnText(file);
+  if (now !== null && !now.includes('guards-md:managed')) throw new LeaveAlone(file, 'it is your own file under the name this tool uses. Rename it and run this again');
+  return { writes: [[file, text]] };
+}
+
 // What each agent gets: the files to write, `null` for one that goes, and what the note has to remember. Nothing is written here.
 const PLANS = {
   claude(ctx) {
@@ -6019,8 +6026,8 @@ const PLANS = {
     if (now.includes(HOOK_FILE)) return { writes: [] }; // the user's own script, which starts our hook as well
     throw new LeaveAlone(file, `it is your own script. To have it check as well, start this from it: ${CLINE_COMMAND}`);
   },
-  roo: (ctx) => ({ writes: [[path.join(ctx.dir, AGENT_FILES.roo[0]), ROO_RULE]] }),
-  continue: (ctx) => ({ writes: [[path.join(ctx.dir, AGENT_FILES.continue[0]), CONTINUE_RULE]] }),
+  roo: (ctx) => planRuleFile(ctx, 'roo', ROO_RULE),
+  continue: (ctx) => planRuleFile(ctx, 'continue', CONTINUE_RULE),
   aider(ctx) {
     const file = path.join(ctx.dir, AGENT_FILES.aider[0]);
     const text = readOwnText(file) || '';
@@ -6041,7 +6048,7 @@ const PLANS = {
   },
 };
 const OPENCODE_PACKAGE = `${JSON.stringify({ private: true, type: 'module' }, null, 2)}\n`;
-const ANTIGRAVITY_MATCHER = 'run_command|read_file|write_file|edit_file|view_file|write_to_file|replace_file_content|call_mcp_tool|mcp_.*';
+const ANTIGRAVITY_MATCHER = '*'; // it has more tools that open files than its page on hooks lists (grep_search, sed_file, notebook_edit)
 
 // The ignore file of an agent with our block in it. One that is a link belongs to something else as well.
 function planIgnoreFile(ctx, rel) {
@@ -6179,7 +6186,7 @@ function cmdDiscover(args) {
   }
   if (signals.mcpConfigs.length > 0) {
     for (const m of signals.mcpConfigs) {
-      console.log(`  MCP config ${m.file}: ${m.unwrappedServers.length} unwrapped stdio server(s)`);
+      console.log(m.parseError ? `  MCP config ${m.file}: could not be read as JSON` : `  MCP config ${m.file}: ${m.unwrappedServers.length} unwrapped stdio server(s)`);
     }
   }
   if (signals.llmsTxt.exists || signals.llmsTxt.generated) {
@@ -6322,6 +6329,7 @@ function cmdInit(args) {
       sawPositionalDir = true;
     }
   }
+  if (installHooks) parseRequestedAgents(hookForwardArgs); // a misspelt agent ends it here, before anything is written
   if (installHooks) refuseHomeFolder(dir);
   if (installHooks) refuseSubfolder(dir, args);
 
@@ -6419,7 +6427,7 @@ function cmdInit(args) {
       rootDir: dir,
       guardsPath,
       fromRepo,
-      enforcedHooksInstalled: result ? result.hooked.length > 0 || result.gitDone : signals.hookInstalled,
+      enforcedHooksInstalled: result && !dryRun ? result.hooked.length > 0 || result.gitDone : signals.hookInstalled,
       ...(result ? { skipped: result.skipped } : {}),
       plannedWrites,
       discoveredSignals: {
@@ -7125,6 +7133,7 @@ function cmdDoctor(args) {
       input: JSON.stringify({ tool_name: 'Read', tool_input: { file_path: allowCandidate } }),
       encoding: 'utf8',
     });
+    selfTest.asked = [`${probeToolName === 'Read' ? 'Reading' : 'Editing'} ${probeDenyPath}`, `reading ${allowCandidate}`];
     selfTest.denyEnvExitCode = denyRun.status;
     selfTest.allowSrcExitCode = allowRun.status;
     const isSoftMode = tree.rootPolicy?.mode === 'dry-run' || (hasDenyRule && tree.rootPolicy?.boundaries?.toolCall === 'flag');
@@ -7152,14 +7161,17 @@ function cmdDoctor(args) {
     console.log(`  Policy:   ${tree.filesChecked} GUARDS.md file${tree.filesChecked === 1 ? '' : 's'} read, ${tree.ok ? 'no mistakes' : 'with mistakes'}`);
     for (const e of tree.errors) console.log(`            ${e}`);
     if (selfTest.ran) {
-      console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}. Asked for .env it ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'did not refuse'}, asked for src/index.ts it ${selfTest.allowSrcExitCode === 0 ? 'allowed' : 'did not allow'}.`);
+      console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}, ${selfTest.asked[1]} was ${selfTest.allowSrcExitCode === 0 ? 'let through' : 'not let through'}.`);
     } else {
       console.log(`  Check:    ${hookInstalled ? 'installed, not tried' : 'not installed'}`);
     }
-    console.log(`  Set up:   ${wired.length > 0 ? inWords(wired.map((a) => AGENT_NAMES[a] || 'git commits')) : 'no agent'}`);
+    const checked = wired.filter((a) => !AGENTS_WITHOUT_HOOK.includes(a));
+    const told = wired.filter((a) => AGENTS_WITHOUT_HOOK.includes(a));
+    console.log(`  Set up:   ${checked.length > 0 ? inWords(checked.map((a) => AGENT_NAMES[a] || 'git commits')) : 'no agent'}`);
+    if (told.length > 0) console.log(`  Told:     ${inWords(told.map((a) => AGENT_NAMES[a]))}. No hook could refuse a call there; ${told.length > 1 ? 'they have' : 'it has'} an ignore file and a line of instructions.`);
     for (const a of agents) if (a.note) console.log(`  ${AGENT_NAMES[a.agent] || 'Git commits'}: ${a.note}`);
     tellStrayGitLines(dir, git);
-    if (wired.length === 0) console.log('  Nothing is refused yet: no agent has the check. Run npx guards-md init --hooks');
+    if (checked.length === 0) console.log('  Nothing is refused yet: no agent has the check. Run npx guards-md init --hooks');
     if (gitFolderBelowTop(dir) && wired.length > 0) console.log(`  This folder is inside the repository at ${gitTopLevel(dir)}. An agent started there is not covered by what is installed here.`);
   }
   process.exit(ok ? 0 : 1);
@@ -8543,6 +8555,22 @@ export function wrapMcpConfigObject(rawConfig) {
   return { config, wrapped, skipped };
 }
 
+// The same settings to look at, without what a person would not want on a screen or in an agent's transcript.
+function withoutMcpSecrets(config) {
+  const shown = structuredClone(config);
+  for (const servers of [shown.mcpServers, shown.servers]) {
+    for (const entry of Object.values(servers && typeof servers === 'object' ? servers : {})) {
+      if (!entry || typeof entry !== 'object') continue;
+      for (const part of ['env', 'headers']) {
+        if (!entry[part] || typeof entry[part] !== 'object') continue;
+        for (const [name, value] of Object.entries(entry[part])) if (!/^\$\{[^}]+\}$/.test(String(value))) entry[part][name] = '(hidden)';
+      }
+      if (Array.isArray(entry.args)) entry.args = entry.args.map((a) => (typeof a === 'string' ? redactOnePass(a, { presets: ['secrets'] }).text : a));
+    }
+  }
+  return shown;
+}
+
 function cmdMcpWrapConfig(args) {
   let targetFile = null;
   let dryRun = false;
@@ -8560,14 +8588,21 @@ function cmdMcpWrapConfig(args) {
     console.error('Usage: mcp-guards wrap-config <mcp.json> [--dry-run]');
     process.exit(1);
   }
-  const parsed = JSON.parse(fs.readFileSync(targetFile, 'utf8'));
-  const { config, wrapped, skipped } = wrapMcpConfigObject(parsed);
-  const formatted = `${JSON.stringify(config, null, 2)}\n`;
+  let opened;
+  try {
+    opened = openSettings(targetFile, true);
+    if (opened.text === null) throw new LeaveAlone(targetFile, 'there is no such file');
+  } catch (err) {
+    console.error(err.message);
+    process.exit(1);
+  }
+  const { config, wrapped, skipped } = wrapMcpConfigObject(opened.value);
   if (dryRun) {
-    process.stdout.write(formatted);
+    process.stdout.write(`${JSON.stringify(withoutMcpSecrets(config), null, 2)}\n`);
+    console.error('Values under env and headers are hidden here. The file keeps them.');
     return;
   }
-  fs.writeFileSync(targetFile, formatted, 'utf8');
+  fs.writeFileSync(targetFile, settingsText(opened, config), 'utf8');
   console.log(`Wrapped ${wrapped.length} MCP server(s) in ${targetFile} (skipped ${skipped.length})`);
 }
 
@@ -8985,18 +9020,7 @@ Usage:
 export function runGuardsCli(rawArgs = process.argv.slice(2), rawBin = process.argv[1] || 'guards-md') {
     const binBase = path.basename(rawBin).replace(/\.(?:mjs|cjs|js|cmd|ps1)$/i, '').toLowerCase();
 
-  if (
-    binBase === 'create-guards' ||
-    binBase === 'create-guard' ||
-    binBase === 'create-guards-md' ||
-    binBase === 'create-guardrails' ||
-    binBase === 'create-guardrails-md' ||
-    binBase === 'create-ai-guards' ||
-    binBase === 'create-ai-guardrails' ||
-    binBase === 'create-agent-guards' ||
-    binBase === 'create-agent-guardrails' ||
-    binBase.startsWith('create-')
-  ) {
+  if (binBase.startsWith('create-')) {
     if (rawArgs[0] === '--help' || rawArgs[0] === '-h') {
       printHelp(binBase);
       process.exit(0);

@@ -154,6 +154,10 @@ jobs:
               for (const p of [
                 "site/index.html",
                 "site/404.html",
+                "site/agents/index.html",
+                "site/tests/index.html",
+                "site/packages/index.html",
+                "site/redaction/index.html",
                 "site/spec/index.html",
                 "site/editor/index.html",
                 "site/self-host/index.html",
@@ -167,7 +171,7 @@ jobs:
                 "site/blog/why-passwords-redact-one-way-session-vaults/index.html",
               ]) {
                 const html = fs.readFileSync(p, "utf8");
-                if (!html.includes("class=\"theme-glyph\"") || !html.includes("href=\"/blog/\">Engineering notes</a>")) {
+                if (!html.includes("class=\"theme-glyph\"") || !/href=\"\/blog\/\"[^>]*>Engineering notes<\/a>/.test(html)) {
                   throw new Error("Missing unified theme-glyph or Engineering notes footer link in " + p);
                 }
                 if (/\sstyle="/.test(html)) {

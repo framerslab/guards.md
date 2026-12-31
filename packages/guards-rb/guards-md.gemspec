@@ -4,7 +4,7 @@ Gem::Specification.new do |spec|
   spec.name = "guards-md"
   spec.version = "1.3.2"
   spec.authors = ["Framers Lab, Inc."]
-  spec.email = ["team@manic.agency"]
+  spec.email = ["team@frame.dev"]
 
   spec.summary = "Reads a GUARDS.md file, checks a path against its list, and takes secrets out of text."
   spec.description = "AI agent guardrails from a GUARDS.md file: says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is writing it. For Ruby 3.1 and newer."
@@ -16,7 +16,8 @@ Gem::Specification.new do |spec|
     "lib/guards_md.rb",
     "exe/guards-md",
     "fixtures.json",
-    "README.md"
+    "README.md",
+    *(File.exist?("LICENSE") ? ["LICENSE"] : [])
   ]
   spec.bindir = "exe"
   spec.executables = ["guards-md"]

@@ -4,19 +4,19 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Privacy at guards.md</title>
-  <meta name="description" content="No cookies, no accounts, and what you type into the editor stays on your computer. What we count, and what our servers see." />
+  <meta name="description" content="The tools send nothing. The site sets no cookies and counts page views without knowing who you are. What is sent, where it goes, and how to turn it off." />
   <link rel="canonical" href="https://www.guards.md/privacy/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/privacy/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/privacy/" />
+  <meta name="theme-color" content="#050706" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next-400.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next-600.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono-400.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono-600.woff2" as="font" type="font/woff2" crossorigin />
-  <meta name="theme-color" content="#050706" />
   <meta property="og:title" content="Privacy at guards.md" />
-  <meta property="og:description" content="No cookies, no accounts, and what you type into the editor stays on your computer. What we count, and what our servers see." />
+  <meta property="og:description" content="The tools send nothing. The site sets no cookies and counts page views without knowing who you are. What is sent, where it goes, and how to turn it off." />
   <meta name="twitter:title" content="Privacy at guards.md" />
-  <meta name="twitter:description" content="No cookies, no accounts, and what you type into the editor stays on your computer. What we count, and what our servers see." />
+  <meta name="twitter:description" content="The tools send nothing. The site sets no cookies and counts page views without knowing who you are. What is sent, where it goes, and how to turn it off." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/privacy/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -41,7 +41,7 @@
         "@type": "WebPage",
         "name": "Privacy",
         "url": "https://www.guards.md/privacy/",
-        "description": "No cookies, no accounts, and what you type into the editor stays on your computer. What we count, and what our servers see.",
+        "description": "The tools send nothing. The site sets no cookies and counts page views without knowing who you are. What is sent, where it goes, and how to turn it off.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -136,37 +136,52 @@
     <section class="doc-section page-intro">
       <div class="wrap">
         <h1>Privacy</h1>
-        <p class="prose">In short: we set no cookies, we do not know who you are, and what you type into the editor stays on your computer. This page is from 31 December 2026. Framers Lab, Inc. in Los Angeles runs the site.</p>
+        <p class="prose">What the tools and this site send, where it goes, and how long it is kept. The tools send us nothing. The site sets no cookies, has no accounts and shows no advertising.</p>
+        <p class="prose">Framers Lab, Inc., a Delaware company in Los Angeles, California, is responsible for what this page describes. Write to <a href="mailto:team@frame.dev">team@frame.dev</a>. This page is from 31 December 2026.</p>
+      </div>
+    </section>
+
+    <section id="tools" class="doc-section" aria-labelledby="tools-title">
+      <div class="wrap">
+        <h2 id="tools-title">The tools on your computer</h2>
+        <p>The command line tools, the check that is written into your repository, <code class="nb">mcp-guards</code> and the libraries send nothing to us, no usage counts either. Your package manager downloads them from npm, PyPI and the other registries, which have privacy rules of their own.</p>
+        <p>When the check refuses a commit, it adds a line to <code>.guards/receipts.jsonl</code> in your repository: the time, the kind of rule and how often it matched, never the text itself. Git ignores that file, and <code>npx guards-md uninstall</code> deletes it.</p>
       </div>
     </section>
 
     <section id="browser" class="doc-section" aria-labelledby="browser-title">
       <div class="wrap">
-        <h2 id="browser-title">What stays on your computer</h2>
-        <p>The editor and the example with the streamed reply run in your browser. The text you put in is not sent anywhere. If you copy a link to your file, the file is inside the part of the link after the <code>#</code>, and browsers do not send that part to a website.</p>
-        <p>The check that the installer writes into your repository has no network code.</p>
+        <h2 id="browser-title">What you type on this site</h2>
+        <p>The editor and the example with the streamed reply run in your browser. The text you put in is not sent anywhere.</p>
+        <p>If you press Share in the editor, your GUARDS.md, your AGENTS.md and your own detectors are packed into the link itself, behind the <code>#</code>. Browsers do not send that part to a website. Whoever has the link can read them.</p>
+        <p>Your browser remembers up to three things for this site, on your computer only: light or dark colours, the installation tab you chose last, and whether you turned the counting off.</p>
       </div>
     </section>
 
     <section id="counts" class="doc-section" aria-labelledby="counts-title">
       <div class="wrap">
         <h2 id="counts-title">What we count</h2>
-        <p>We count how often a page is opened, and how often a button is used, such as the ones that copy a command, open the menu or change the colours. The count uses no cookie and goes to our own server. If your browser asks not to be tracked, we count nothing.</p>
+        <p>We count page views, and clicks on buttons such as Copy, Share and the menu. For that your browser sends us the path of the page and the name of the button, and with it, as with every request, your IP address and the kind of browser you use. We leave out the page you came from and everything behind a <code>?</code> or a <code>#</code>.</p>
+        <p>The counter is <a href="https://plausible.io/data-policy" target="_blank" rel="noopener noreferrer">Plausible</a>, on a server of our own at <code>analytics.manic.agency</code>, which Manic Agency LLC runs for us. It uses the IP address and the browser to tell visits apart within one day and to work out country, region and city, and then drops both: they are not stored. What stays are counts, without an end date. We do not sell them or give them to anybody.</p>
+        <p>If your browser sends Global Privacy Control or Do Not Track, nothing is counted. You can also turn it off here:</p>
+        <div id="plausible-optout-host"></div>
       </div>
     </section>
 
     <section id="servers" class="doc-section" aria-labelledby="servers-title">
       <div class="wrap">
         <h2 id="servers-title">What our servers see</h2>
-        <p>The site runs on Cloudflare. To send you a page, Cloudflare sees your IP address, your browser and the address you asked for, as every website does.</p>
-        <p>The web API and the MCP server at <code>mcp.guards.md</code> work on what you send them and then forget it. We do not write it to a log or a database. They are there for trying things out, so do not send them real secrets.</p>
+        <p>The site runs on Cloudflare. To send you a page and to keep attacks off, <a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noopener noreferrer">Cloudflare</a> handles your IP address, your browser and the address you asked for, as it does for every website it serves.</p>
+        <p>The free web API and the MCP server at <code>mcp.guards.md</code> work on what you send them, answer, and keep nothing: we write neither the request nor the answer to a log or a database. They are there for trying things out. Do not send them real secrets or other people's personal data.</p>
+        <p>If you write to us, we keep the mail for as long as it takes to deal with it.</p>
       </div>
     </section>
 
-    <section id="questions" class="doc-section" aria-labelledby="questions-title">
+    <section id="rights" class="doc-section" aria-labelledby="rights-title">
       <div class="wrap">
-        <h2 id="questions-title">Questions</h2>
-        <p>Write to <a href="mailto:team@manic.agency">team@manic.agency</a>.</p>
+        <h2 id="rights-title">Your rights</h2>
+        <p>You can ask us what we hold about you, have it corrected or deleted, and object to its use. Most of the time the answer will be that we hold nothing we could find you by. If you live in the European Union, the United Kingdom or Switzerland: we rely on our legitimate interest in keeping the site running and safe and in knowing which pages are read (Article 6(1)(f) of the GDPR), the site is run from the United States, and you can complain to the data protection authority where you live. If you live in California: we do not sell or share personal information.</p>
+        <p>If this page changes, the date at the top changes, and <a href="https://github.com/framerslab/guards.md/commits/master/site/privacy/index.html" target="_blank" rel="noopener noreferrer">every earlier version</a> stays readable.</p>
       </div>
     </section>
   </main>

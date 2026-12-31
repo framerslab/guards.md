@@ -120,14 +120,7 @@
       ],
       "install_command": "npx guards-md@1.3.2 init --hooks",
       "setup_command": "npx guards-md@1.3.2 init --hooks",
-      "verification_command": "npx guards-md@1.3.2 verify-conformance",
-      "unscoped_aliases": [
-        "guards-md",
-        "guardrails-md",
-        "guardsmd",
-        "guardrailsmd",
-        "guards-cli"
-      ]
+      "verification_command": "npx guards-md@1.3.2 verify-conformance"
     },
     {
       "id": "create-guards-initializer",
@@ -156,15 +149,7 @@
       ],
       "install_command": "npm create guards@1.3.2",
       "setup_command": "npm create guards@1.3.2 -- --hooks",
-      "verification_command": "npx guards-md@1.3.2 doctor --json",
-      "unscoped_aliases": [
-        "create-guards",
-        "create-guard",
-        "create-guards-md",
-        "create-guardrails-md",
-        "create-ai-guardrails",
-        "create-agent-guardrails"
-      ]
+      "verification_command": "npx guards-md@1.3.2 doctor --json"
     },
     {
       "id": "guards-core-edge",
@@ -205,11 +190,7 @@
       ],
       "install_command": "npm install --save-exact --ignore-scripts guards-core@1.3.2",
       "setup_command": "npx guards-md@1.3.2 check . --json",
-      "verification_command": "npx guards-md@1.3.2 verify-conformance",
-      "unscoped_aliases": [
-        "guards-core",
-        "guardrails-core"
-      ]
+      "verification_command": "npx guards-md@1.3.2 verify-conformance"
     },
     {
       "id": "guards-sdk-pipeline",
@@ -248,10 +229,7 @@
       ],
       "install_command": "npm install --save-exact --ignore-scripts guards-sdk@1.3.2",
       "setup_command": "npx guards-md@1.3.2 check . --json",
-      "verification_command": "npx guards-md@1.3.2 verify-conformance",
-      "unscoped_aliases": [
-        "guards-sdk"
-      ]
+      "verification_command": "npx guards-md@1.3.2 verify-conformance"
     },
     {
       "id": "mcp-guards-proxy",
@@ -281,12 +259,7 @@
       ],
       "install_command": "npm install --save-exact --ignore-scripts mcp-guards@1.3.2",
       "setup_command": "npx mcp-guards@1.3.2 wrap-config .mcp.json --dry-run",
-      "verification_command": "npx guards-md@1.3.2 check . --json",
-      "unscoped_aliases": [
-        "mcp-guards",
-        "guards-mcp",
-        "guardrails-mcp"
-      ]
+      "verification_command": "npx guards-md@1.3.2 check . --json"
     },
     {
       "id": "guards-md-python",
@@ -327,37 +300,7 @@
       ],
       "install_command": "pip install guards-md==1.3.2",
       "setup_command": "uvx guards-md init",
-      "verification_command": "uvx guards-md verify-conformance",
-      "pypi_aliases": [
-        "guards-md",
-        "guardrails-md",
-        "guardsmd",
-        "guardrailsmd",
-        "mcp-guards",
-        "guards-mcp",
-        "mcp-guards-md",
-        "mcp-guardrails-md",
-        "guards-md-mcp",
-        "guardrails-md-mcp",
-        "guards-mcp-server",
-        "guardrails-mcp-server",
-        "guards-sdk",
-        "guards-cli",
-        "guards-core",
-        "guardrails-core",
-        "create-guards",
-        "create-guards-md",
-        "create-guardrails",
-        "create-guardrails-md",
-        "guards-ai",
-        "llm-guards",
-        "ai-guards",
-        "agent-guards",
-        "guards-litellm",
-        "guards-fastapi",
-        "guards-asgi",
-        "guards-vercel"
-      ]
+      "verification_command": "uvx guards-md verify-conformance"
     },
     {
       "id": "guards-md-go",

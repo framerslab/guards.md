@@ -4,7 +4,7 @@
   "mcpName": "io.github.framerslab/guards-md",
   "description": "GUARDS.md, a simple, open format for AI agent guardrails. Sets up Claude Code, Codex, OpenCode and other coding agents, also with permission prompts turned off.",
   "license": "Apache-2.0",
-  "author": "Framers Lab, Inc. <team@manic.agency> (https://frame.dev)",
+  "author": "Framers Lab, Inc. <team@frame.dev> (https://frame.dev)",
   "homepage": "https://www.guards.md/",
   "repository": {
     "type": "git",

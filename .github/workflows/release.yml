@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_npm:
-        description: "Publish unscoped GUARDS.md npm packages, global aliases, and @framers mirrors"
+        description: "Publish the npm packages"
         required: false
         default: true
         type: boolean
@@ -14,7 +14,7 @@ on:
         default: true
         type: boolean
       publish_pypi_aliases:
-        description: "Also build and publish all 28 PyPI alias distributions (guardrails-md, mcp-guards, mcp-guardrails, mcp-guardrails-md, etc.)"
+        description: "Publish the PyPI package under its further names as well"
         required: false
         default: true
         type: boolean
@@ -24,22 +24,22 @@ on:
         default: true
         type: boolean
       publish_ghcr:
-        description: "Publish GHCR OCI container images (guards-md, guardrails-md, mcp-guards, mcp-guardrails, plus dotted and concatenated tags)"
+        description: "Publish the container images to GHCR"
         required: false
         default: false
         type: boolean
       publish_crates:
-        description: "Publish 16 Rust crates to crates.io when CARGO_REGISTRY_TOKEN is configured"
+        description: "Publish the Rust crates to crates.io when CARGO_REGISTRY_TOKEN is configured"
         required: false
         default: true
         type: boolean
       publish_nuget:
-        description: "Publish 22 .NET 8 packages to NuGet.org when NUGET_API_KEY is configured"
+        description: "Publish the .NET package to NuGet.org when NUGET_API_KEY is configured"
         required: false
         default: true
         type: boolean
       publish_rubygems:
-        description: "Publish 24 Ruby gems to RubyGems.org when RUBYGEMS_API_KEY is configured"
+        description: "Publish the Ruby gem to RubyGems.org when RUBYGEMS_API_KEY is configured"
         required: false
         default: true
         type: boolean
@@ -153,9 +153,10 @@ jobs:
           cp packages/guards-rs/target/release/mcp-guards "$STAGE/mcp-guards"
           cp packages/guards-rs/target/release/mcp-guards "$STAGE/mcp-guardrails"
           chmod +x "$STAGE/guards-md" "$STAGE/guardrails-md" "$STAGE/mcp-guards" "$STAGE/mcp-guardrails"
+          cp LICENSE "$STAGE/LICENSE"
           "$STAGE/guards-md" verify-conformance
           ARCHIVE="guards-md-${TAG_NAME}-${LABEL}.tar.gz"
-          tar -C "$STAGE" -czf "$ARCHIVE" guards-md guardrails-md mcp-guards mcp-guardrails
+          tar -C "$STAGE" -czf "$ARCHIVE" guards-md guardrails-md mcp-guards mcp-guardrails LICENSE
           shasum -a 256 "$ARCHIVE" > "${ARCHIVE}.sha256"
           gh release upload "$TAG_NAME" "$ARCHIVE" "${ARCHIVE}.sha256" --clobber
 
@@ -210,6 +211,7 @@ jobs:
         run: |
           cp conformance/guards-md-v1/fixtures.json packages/guards-cli/fixtures.json
           cp catalog.json packages/guards-cli/catalog.json
+          for dir in guards-cli create-guards guards-core guards-sdk mcp-guards; do cp LICENSE "packages/$dir/LICENSE"; done
           chmod +x packages/guards-cli/guards-md.mjs
 
           for dir in packages/create-guards packages/guards-core packages/mcp-guards; do
@@ -243,9 +245,11 @@ jobs:
           for pkg_dir in packages/guards-cli packages/create-guards packages/guards-core packages/guards-sdk packages/mcp-guards; do
             (cd "$pkg_dir" && npm pack --dry-run)
           done
-      - name: Fault-isolated publish of 58 unscoped primary packages, global aliases, and @framers mirrors with SLSA provenance
+      - name: Publish the npm packages with provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # Further names that lead to the same packages; the list is kept in the repository's settings.
+          EXTRA_PACKAGE_NAMES: ${{ secrets.EXTRA_PACKAGE_NAMES }}
         run: |
           RESULTS_FILE="/tmp/guards-publish-results.tsv"
           OWNED_CLI_ALIASES="/tmp/guards-owned-cli-aliases.tsv"
@@ -282,6 +286,7 @@ jobs:
             local bin_json="$3"
             local required="$4"
             local is_cli_alias="${5:-false}"
+            local shown="${6:-$2}"
             set +e
             (
               set -e
@@ -303,7 +308,7 @@ jobs:
               set -e
               if [ "$OWN_RC" -eq 1 ]; then
                 echo "${pkg_name} exists under a third-party maintainer; skipping safely."
-                printf "%s\t%s\tskipped-third-party\n" "$pkg_name" "$VER" >> "$RESULTS_FILE"
+                printf "%s\t%s\tskipped-third-party\n" "$shown" "$VER" >> "$RESULTS_FILE"
                 exit 0
               fi
               if [ "$OWN_RC" -eq 3 ]; then
@@ -313,14 +318,14 @@ jobs:
 
               if [ "$OWN_RC" -eq 0 ] && npm view "${pkg_name}@${VER}" version >/dev/null 2>&1; then
                 echo "${pkg_name}@${VER} already published by jdunnfive; skipping."
-                printf "%s\t%s\tskipped-existing\n" "$pkg_name" "$VER" >> "$RESULTS_FILE"
+                printf "%s\t%s\tskipped-existing\n" "$shown" "$VER" >> "$RESULTS_FILE"
                 if [ "$is_cli_alias" = "true" ]; then
                   printf "%s\t%s\n" "$pkg_name" "$VER" >> "$OWNED_CLI_ALIASES"
                 fi
               else
                 echo "Publishing ${pkg_name}@${VER} from ${dir}..."
                 npm publish --provenance --access public
-                printf "%s\t%s\tpublished\n" "$pkg_name" "$VER" >> "$RESULTS_FILE"
+                printf "%s\t%s\tpublished\n" "$shown" "$VER" >> "$RESULTS_FILE"
                 if [ "$is_cli_alias" = "true" ]; then
                   printf "%s\t%s\n" "$pkg_name" "$VER" >> "$OWNED_CLI_ALIASES"
                 fi
@@ -331,7 +336,7 @@ jobs:
             set -e
             if [ "$rc" -ne 0 ]; then
               VER_FALLBACK="$(node -p "require('./${dir}/package.json').version")"
-              printf "%s\t%s\tfailed(exit=%s)\n" "$pkg_name" "$VER_FALLBACK" "$rc" >> "$RESULTS_FILE"
+              printf "%s\t%s\tfailed(exit=%s)\n" "$shown" "$VER_FALLBACK" "$rc" >> "$RESULTS_FILE"
               if [ "$required" = "required" ]; then
                 REQUIRED_FAILURES=$((REQUIRED_FAILURES + 1))
               fi
@@ -347,66 +352,20 @@ jobs:
           publish_pkg_as "packages/guards-cli" "guards-cli" '{"guards-md":"./guards-md.mjs","guards-cli":"./guards-md.mjs"}' "required" "false"
           publish_pkg_as "packages/create-guards" "create-guards-md" '{"create-guards-md":"./create-guards.mjs"}' "required" "false"
 
-          # Global unscoped CLI, MCP, SDK, and initializer aliases
-          publish_pkg_as "packages/guards-cli" "guardrails-md" '{"guardrails-md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "true"
-          publish_pkg_as "packages/guards-cli" "guardsmd" '{"guardsmd":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "true"
-          publish_pkg_as "packages/guards-cli" "guardrailsmd" '{"guardrailsmd":"./guards-md.mjs","guardrails-md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "true"
-          publish_pkg_as "packages/create-guards" "create-guardrails-md" '{"create-guardrails-md":"./create-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/create-guards" "create-guard" '{"create-guard":"./create-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/create-guards" "create-ai-guardrails" '{"create-ai-guardrails":"./create-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/create-guards" "create-agent-guardrails" '{"create-agent-guardrails":"./create-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/guards-core" "guardrails-core" "" "optional" "false"
-          publish_pkg_as "packages/mcp-guards" "guards-mcp" '{"guards-mcp":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/mcp-guards" "guardrails-mcp" '{"guardrails-mcp":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/mcp-guards" "mcp-guards-md" '{"mcp-guards-md":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/mcp-guards" "mcp-guardrails-md" '{"mcp-guardrails-md":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/mcp-guards" "guards-md-mcp" '{"guards-md-mcp":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/mcp-guards" "guardrails-md-mcp" '{"guardrails-md-mcp":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/mcp-guards" "guards-mcp-server" '{"guards-mcp-server":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/guards-sdk" "guards-ai" "" "optional" "false"
-          publish_pkg_as "packages/guards-sdk" "llm-guards" "" "optional" "false"
-          publish_pkg_as "packages/guards-sdk" "guards-vercel" "" "optional" "false"
-          publish_pkg_as "packages/guards-sdk" "guards-litellm" "" "optional" "false"
-          publish_pkg_as "packages/guards-sdk" "guards-asgi" "" "optional" "false"
-          publish_pkg_as "packages/guards-sdk" "guards-fastapi" "" "optional" "false"
-
-          # @framers/* org-scoped mirrors
-          publish_pkg_as "packages/guards-cli" "@framers/guards-md" "" "optional" "false"
-          publish_pkg_as "packages/guards-cli" "@framers/guardrails-md" '{"guardrails-md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "false"
-          publish_pkg_as "packages/guards-cli" "@framers/guards-cli" '{"guards-cli":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "false"
-          publish_pkg_as "packages/create-guards" "@framers/create-guards" '{"create-guards":"./create-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/create-guards" "@framers/create-guardrails" '{"create-guardrails":"./create-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/guards-core" "@framers/guards" "" "optional" "false"
-          publish_pkg_as "packages/guards-core" "@framers/guards-core" "" "optional" "false"
-          publish_pkg_as "packages/guards-sdk" "@framers/guardrails" "" "optional" "false"
-          publish_pkg_as "packages/guards-sdk" "@framers/guards-sdk" "" "optional" "false"
-          publish_pkg_as "packages/mcp-guards" "@framers/mcp-guards" '{"mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/mcp-guards" "@framers/mcp-guardrails" '{"mcp-guardrails":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
-
-          # Unscoped dotted aliases
-          publish_pkg_as "packages/guards-cli" "guards.md" '{"guards.md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "true"
-          publish_pkg_as "packages/guards-cli" "guardrails.md" '{"guardrails.md":"./guards-md.mjs","guardrails-md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "true"
-          publish_pkg_as "packages/mcp-guards" "mcp.guards" '{"mcp.guards":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/mcp-guards" "mcp.guardrails" '{"mcp.guardrails":"./mcp-guards.mjs","mcp-guardrails":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/mcp-guards" "mcp.guards.md" '{"mcp.guards.md":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/mcp-guards" "mcp.guardrails.md" '{"mcp.guardrails.md":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/create-guards" "create-guards.md" '{"create-guards.md":"./create-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/create-guards" "create-guardrails.md" '{"create-guardrails.md":"./create-guards.mjs"}' "optional" "false"
-
-          # Unscoped underscore and concatenated MCP aliases
-          publish_pkg_as "packages/guards-cli" "guards_md" '{"guards_md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "false"
-          publish_pkg_as "packages/guards-cli" "guardrails_md" '{"guardrails_md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "false"
-          publish_pkg_as "packages/mcp-guards" "mcp-guardrails" '{"mcp-guardrails":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/mcp-guards" "mcpguards" '{"mcpguards":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/mcp-guards" "mcpguardrails" '{"mcpguardrails":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
-
-          # @framers/* dotted and concatenated mirrors
-          publish_pkg_as "packages/guards-cli" "@framers/guards.md" "" "optional" "false"
-          publish_pkg_as "packages/guards-cli" "@framers/guardrails.md" '{"guardrails.md":"./guards-md.mjs","guardrails-md":"./guards-md.mjs","guards-md":"./guards-md.mjs"}' "optional" "false"
-          publish_pkg_as "packages/guards-cli" "@framers/guardsmd" "" "optional" "false"
-          publish_pkg_as "packages/guards-cli" "@framers/guardrailsmd" "" "optional" "false"
-          publish_pkg_as "packages/mcp-guards" "@framers/mcp.guards" '{"mcp.guards":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
-          publish_pkg_as "packages/mcp-guards" "@framers/mcp.guardrails" '{"mcp.guardrails":"./mcp-guards.mjs","mcp-guards":"./mcp-guards.mjs"}' "optional" "false"
+          node -e '
+            const names = JSON.parse(process.env.EXTRA_PACKAGE_NAMES || "{}").npm || {};
+            const own = { "guards-cli": ["guards-md.mjs", "guards-md"], "create-guards": ["create-guards.mjs"], "mcp-guards": ["mcp-guards.mjs", "mcp-guards"] };
+            for (const [dir, list] of Object.entries(names)) for (const name of list) {
+              const [file, also] = own[dir] || [];
+              const bin = file ? JSON.stringify(Object.fromEntries([name.split("/").pop(), also].filter(Boolean).map((b) => [b, "./" + file]))) : "";
+              console.log(["packages/" + dir, name, bin].join("\t"));
+            }
+          ' > /tmp/extra-names.tsv
+          N=0
+          while IFS=$'\t' read -r dir name bin; do
+            N=$((N + 1))
+            publish_pkg_as "$dir" "$name" "$bin" "optional" "false" "further name $N" > /tmp/extra-name.log 2>&1 < /dev/null
+          done < /tmp/extra-names.tsv
 
           echo ""
           echo "=== npm Publish Summary ==="
@@ -466,7 +425,7 @@ jobs:
           done < "$OWNED_CLI_ALIASES"
 
   publish-pypi:
-    name: Publish 29 PyPI packages (guards-md + guardrails-md, mcp-guards, mcp-guardrails, mcp-guardrails-md, SDK & CLI aliases)
+    name: Publish the PyPI package
     if: ${{ (github.event_name == 'release' && github.event.release.prerelease != true) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.publish_pypi == true) }}
     runs-on: ubuntu-latest
     environment: pypi
@@ -478,11 +437,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Build and verify pure-Python primary and 28 alias distributions with matching console entrypoints
+      - name: Test and build the Python package
         working-directory: packages/guards-md-py
         env:
           BUILD_ALIASES: ${{ (github.event_name == 'release' || inputs.publish_pypi_aliases == true) && 'true' || 'false' }}
           RELEASE_TAG: ${{ github.event.release.tag_name || '' }}
+          EXTRA_PACKAGE_NAMES: ${{ secrets.EXTRA_PACKAGE_NAMES }}
         run: |
           if [ -n "$RELEASE_TAG" ]; then
             EXPECTED_VER="${RELEASE_TAG#v}"
@@ -492,6 +452,7 @@ jobs:
               exit 1
             fi
           fi
+          cp ../../LICENSE LICENSE
           python -m pip install --upgrade build
           python -m unittest discover -s . -p "test_*.py" -v
           rm -rf dist dist-aliases
@@ -500,7 +461,7 @@ jobs:
             mkdir -p dist-aliases
             cp pyproject.toml pyproject.toml.orig
             trap 'mv pyproject.toml.orig pyproject.toml' EXIT
-            PY_ALIASES="guardrails-md mcp-guards mcp-guardrails mcp-guardrails-md guardsmd guardrailsmd guards-mcp guardrails-md-mcp guards-sdk guards-core guards-cli guardrails-core guards-mcp-server guardrails-mcp-server mcp-guards-md guards-md-mcp create-guards create-guards-md create-guardrails create-guardrails-md guards-ai llm-guards ai-guards agent-guards guards-litellm guards-fastapi guards-asgi guards-vercel"
+            PY_ALIASES="$(python -c 'import json, os; print(" ".join(json.loads(os.environ.get("EXTRA_PACKAGE_NAMES") or "{}").get("pypi", [])))')"
             for py_alias in $PY_ALIASES; do
               mkdir -p "dist-aliases/${py_alias}"
               python -c '
@@ -513,7 +474,7 @@ jobs:
               out = out.replace("guards-md = \"guards_md:main\"", f"guards-md = \"guards_md:main\"\n{script_line}", 1)
           pathlib.Path("pyproject.toml").write_text(out)
           ' "$py_alias"
-              python -m build --outdir "dist-aliases/${py_alias}"
+              python -m build --outdir "dist-aliases/${py_alias}" > /dev/null
             done
           fi
           ls -la dist/
@@ -540,23 +501,25 @@ jobs:
           password: ${{ secrets.PYPI_API_TOKEN }}
           packages-dir: packages/guards-md-py/dist/
           skip-existing: true
-      - name: Fault-isolated publish of 28 PyPI alias distributions via PYPI_API_TOKEN
+      - name: Publish it under its further names
         if: ${{ (github.event_name == 'release' || inputs.publish_pypi_aliases == true) && steps.pypi_auth.outputs.use_token == 'true' }}
         continue-on-error: true
         working-directory: packages/guards-md-py
         env:
           TWINE_USERNAME: __token__
           TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+          EXTRA_PACKAGE_NAMES: ${{ secrets.EXTRA_PACKAGE_NAMES }}
         run: |
           python -m pip install --upgrade twine
-          PY_ALIASES="guardrails-md mcp-guards mcp-guardrails mcp-guardrails-md guardsmd guardrailsmd guards-mcp guardrails-md-mcp guards-sdk guards-core guards-cli guardrails-core guards-mcp-server guardrails-mcp-server mcp-guards-md guards-md-mcp create-guards create-guards-md create-guardrails create-guardrails-md guards-ai llm-guards ai-guards agent-guards guards-litellm guards-fastapi guards-asgi guards-vercel"
+          N=0
+          PY_ALIASES="$(python -c 'import json, os; print(" ".join(json.loads(os.environ.get("EXTRA_PACKAGE_NAMES") or "{}").get("pypi", [])))')"
           for py_alias in $PY_ALIASES; do
-            echo "Uploading PyPI alias ${py_alias} (wheel + sdist)..."
-            python -m twine upload --skip-existing "dist-aliases/${py_alias}/*" || echo "Notice: ${py_alias} skipped or rate-limited on this window."
+            N=$((N + 1))
+            if python -m twine upload --skip-existing "dist-aliases/${py_alias}/*" > /dev/null 2>&1; then echo "further name $N: uploaded"; else echo "further name $N: skipped or refused for now"; fi
           done
 
   publish-crates:
-    name: Publish 16 Rust crates to crates.io (when CARGO_REGISTRY_TOKEN is configured)
+    name: Publish the Rust crates (when CARGO_REGISTRY_TOKEN is configured)
     if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.publish_crates == true) }}
     runs-on: ubuntu-latest
     defaults:
@@ -565,8 +528,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Publish guards, guards-md, mcp-guards, and 13 Rust namespace aliases
+      - name: Publish guards, guards-md and mcp-guards
         env:
+          EXTRA_PACKAGE_NAMES: ${{ secrets.EXTRA_PACKAGE_NAMES }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
           if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
@@ -585,8 +549,9 @@ jobs:
           cargo publish -p guards-md || echo "guards-md ${VER} already on crates.io"
           cargo publish -p mcp-guards || echo "mcp-guards ${VER} already on crates.io"
 
+          further() { node -p '(JSON.parse(process.env.EXTRA_PACKAGE_NAMES || "{}").crates?.[process.argv[1]] || []).join(" ")' "$1"; }
           ALIAS_ROOT="$(mktemp -d)"
-          for cli_crate in guardrails-md guards-cli guardrails-cli guardsmd guardrailsmd; do
+          for cli_crate in $(further guards-md); do
             cp -R crates/guards-md "$ALIAS_ROOT/$cli_crate"
             python3 -c '
           import pathlib, re, sys
@@ -604,11 +569,11 @@ jobs:
           s = re.sub(r"guards\s*=\s*\{[^}]+\}", f"guards = \"{v}\"", s)
           p.write_text(s)
           ' "$cli_crate" "$VER" "$ALIAS_ROOT/$cli_crate"
-            (cd "$ALIAS_ROOT/$cli_crate" && cargo publish) || echo "Notice: $cli_crate skipped."
+            (cd "$ALIAS_ROOT/$cli_crate" && cargo publish > /dev/null 2>&1) || echo "one further name of guards-md: skipped"
             sleep 3
           done
 
-          for mcp_crate in guardrails-mcp guards-mcp mcp-guards-md mcp-guardrails-md; do
+          for mcp_crate in $(further mcp-guards); do
             cp -R crates/mcp-guards "$ALIAS_ROOT/$mcp_crate"
             python3 -c '
           import pathlib, re, sys
@@ -626,11 +591,11 @@ jobs:
           s = re.sub(r"guards\s*=\s*\{[^}]+\}", f"guards = \"{v}\"", s)
           p.write_text(s)
           ' "$mcp_crate" "$VER" "$ALIAS_ROOT/$mcp_crate"
-            (cd "$ALIAS_ROOT/$mcp_crate" && cargo publish) || echo "Notice: $mcp_crate skipped."
+            (cd "$ALIAS_ROOT/$mcp_crate" && cargo publish > /dev/null 2>&1) || echo "one further name of mcp-guards: skipped"
             sleep 3
           done
 
-          for lib_crate in guards-core guards-sdk guardrails-core guardrails-sdk; do
+          for lib_crate in $(further guards); do
             mkdir -p "$ALIAS_ROOT/$lib_crate/src"
             cp crates/guards/README.md "$ALIAS_ROOT/$lib_crate/README.md"
             printf 'pub use guards::*;\n' > "$ALIAS_ROOT/$lib_crate/src/lib.rs"
@@ -649,12 +614,12 @@ jobs:
               '' \
               '[dependencies]' \
               "guards = \"${VER}\"" > "$ALIAS_ROOT/$lib_crate/Cargo.toml"
-            (cd "$ALIAS_ROOT/$lib_crate" && cargo publish) || echo "Notice: $lib_crate skipped."
+            (cd "$ALIAS_ROOT/$lib_crate" && cargo publish > /dev/null 2>&1) || echo "one further name of guards: skipped"
             sleep 3
           done
 
   publish-nuget:
-    name: Publish 22 .NET 8 packages to NuGet.org (when NUGET_API_KEY is configured)
+    name: Publish the .NET package (when NUGET_API_KEY is configured)
     if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.publish_nuget == true) }}
     runs-on: ubuntu-latest
     steps:
@@ -662,8 +627,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
-      - name: Pack and push 22 NuGet package IDs
+      - name: Pack and push it
         env:
+          EXTRA_PACKAGE_NAMES: ${{ secrets.EXTRA_PACKAGE_NAMES }}
           NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
         run: |
           if [ -z "${NUGET_API_KEY:-}" ]; then
@@ -671,19 +637,17 @@ jobs:
             exit 0
           fi
           dotnet run --project packages/guards-dotnet/Guards.Md.Tests/Guards.Md.Tests.csproj -c Release
-          for pkg_id in \
-            Guards.Md Guardrails.Md Mcp.Guards Mcp.Guardrails Mcp.Guards.Md Mcp.Guardrails.Md Guards.Core Guards.Sdk Guardrails.Core Guardrails.Sdk \
-            guards-md guardrails-md mcp-guards mcp-guardrails mcp-guards-md mcp-guardrails-md guards-core guards-sdk guardrails-core guardrails-sdk \
-            GuardsMd GuardrailsMd; do
+          for pkg_id in Guards.Md $(node -p '(JSON.parse(process.env.EXTRA_PACKAGE_NAMES || "{}").nuget || []).join(" ")'); do
             PKG_OUT="$(mktemp -d)"
-            if dotnet pack packages/guards-dotnet/Guards.Md/Guards.Md.csproj -c Release -p:PackageId="${pkg_id}" -o "$PKG_OUT"; then
-              dotnet nuget push "${PKG_OUT}/"*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate || echo "Notice: NuGet ${pkg_id} skipped."
-            fi
+            LOG="$PKG_OUT/push.log"
+            if dotnet pack packages/guards-dotnet/Guards.Md/Guards.Md.csproj -c Release -p:PackageId="${pkg_id}" -o "$PKG_OUT" > "$LOG" 2>&1 \
+              && dotnet nuget push "${PKG_OUT}/"*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate >> "$LOG" 2>&1; then R=pushed; else R=skipped; fi
+            if [ "$pkg_id" = Guards.Md ]; then cat "$LOG"; echo "Guards.Md: $R"; else echo "one further name: $R"; fi
             rm -rf "$PKG_OUT"
           done
 
   publish-rubygems:
-    name: Publish 24 Ruby gems to RubyGems.org (when RUBYGEMS_API_KEY is configured)
+    name: Publish the Ruby gem (when RUBYGEMS_API_KEY is configured)
     if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.publish_rubygems == true) }}
     runs-on: ubuntu-latest
     steps:
@@ -691,8 +655,9 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.2"
-      - name: Build and push 24 RubyGems
+      - name: Build and push it
         env:
+          EXTRA_PACKAGE_NAMES: ${{ secrets.EXTRA_PACKAGE_NAMES }}
           GEM_HOST_API_KEY: ${{ secrets.RUBYGEMS_API_KEY }}
         run: |
           if [ -z "${GEM_HOST_API_KEY:-}" ]; then
@@ -700,21 +665,19 @@ jobs:
             exit 0
           fi
           cp conformance/guards-md-v1/fixtures.json packages/guards-rb/fixtures.json
+          cp LICENSE packages/guards-rb/LICENSE
           ruby packages/guards-rb/test_guards_md.rb
           cd packages/guards-rb
           cp guards-md.gemspec guards-md.gemspec.orig
           trap 'mv guards-md.gemspec.orig guards-md.gemspec' EXIT
           VER="$(ruby -e 'puts Gem::Specification.load("guards-md.gemspec.orig").version')"
-          for gem_name in \
-            guards-md guardrails-md guards.md guardrails.md mcp-guards mcp-guardrails mcp.guards mcp.guardrails \
-            mcp-guards-md mcp-guardrails-md mcp.guards.md mcp.guardrails.md guards-mcp guardrails-mcp \
-            guards-core guards-sdk guardrails-core guardrails-sdk guards-cli guardrails-cli \
-            guardsmd guardrailsmd guards_md guardrails_md; do
+          for gem_name in guards-md $(ruby -rjson -e 'puts((JSON.parse(ENV["EXTRA_PACKAGE_NAMES"].to_s.empty? ? "{}" : ENV["EXTRA_PACKAGE_NAMES"])["gems"] || []).join(" "))'); do
             ruby -e '
               src = File.read("guards-md.gemspec.orig")
               out = src.sub(/spec\.name\s*=\s*"guards-md"/, "spec.name = \"#{ARGV[0]}\"")
               File.write("guards-md.gemspec", out)
             ' "$gem_name"
-            gem build guards-md.gemspec && gem push "${gem_name}-${VER}.gem" || echo "Notice: ${gem_name} skipped."
+            if gem build guards-md.gemspec > /tmp/gem.log 2>&1 && gem push "${gem_name}-${VER}.gem" >> /tmp/gem.log 2>&1; then R=pushed; else R=skipped; fi
+            if [ "$gem_name" = guards-md ]; then cat /tmp/gem.log; echo "guards-md: $R"; else echo "one further name: $R"; fi
             rm -f "${gem_name}-${VER}.gem"
           done

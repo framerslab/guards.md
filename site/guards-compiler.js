@@ -612,19 +612,45 @@ export function serializeGuardsPolicy(policy, markdownBody) {
     `  fail_open: ${pg.fail_open !== false}`,
   );
   if (policy.actions && typeof policy.actions === 'object') {
-    const activeEntries = [];
-    for (const key of BUILTIN_ACTION_KEYS) {
+    const orderedKeys = [
+      ...BUILTIN_ACTION_KEYS.filter((k) => Object.prototype.hasOwnProperty.call(policy.actions, k)),
+      ...Object.keys(policy.actions).filter((k) => !BUILTIN_ACTION_KEYS.includes(k)),
+    ];
+    const actionLines = [];
+    for (const key of orderedKeys) {
       const rule = policy.actions[key];
-      const dec = typeof rule === 'string' ? rule : rule?.decision;
-      if (dec === 'ask' || dec === 'deny') {
-        activeEntries.push([key, dec]);
+      if (typeof rule === 'string') {
+        if (rule === 'ask' || rule === 'deny') {
+          actionLines.push(`  ${key}: ${rule}`);
+        }
+      } else if (rule && typeof rule === 'object') {
+        const dec = rule.decision;
+        if (dec !== 'ask' && dec !== 'deny') continue;
+        const tools = Array.isArray(rule.tools) ? rule.tools.filter(Boolean) : [];
+        const commands = Array.isArray(rule.commands) ? rule.commands.filter(Boolean) : [];
+        const review = Array.isArray(rule.review) ? rule.review.filter(Boolean) : [];
+        if (BUILTIN_ACTION_KEYS.includes(key) && tools.length === 0 && commands.length === 0 && review.length === 0) {
+          actionLines.push(`  ${key}: ${dec}`);
+        } else {
+          actionLines.push(`  ${key}:`);
+          actionLines.push(`    decision: ${dec}`);
+          if (tools.length > 0) {
+            actionLines.push('    tools:');
+            for (const t of tools) actionLines.push(`      - ${yamlQuote(t)}`);
+          }
+          if (commands.length > 0) {
+            actionLines.push('    commands:');
+            for (const c of commands) actionLines.push(`      - ${yamlQuote(c)}`);
+          }
+          if (review.length > 0) {
+            actionLines.push('    review:');
+            for (const r of review) actionLines.push(`      - ${yamlQuote(r)}`);
+          }
+        }
       }
     }
-    if (activeEntries.length > 0) {
-      lines.push('actions:');
-      for (const [key, dec] of activeEntries) {
-        lines.push(`  ${key}: ${dec}`);
-      }
+    if (actionLines.length > 0) {
+      lines.push('actions:', ...actionLines);
     }
   }
   lines.push('---');
@@ -793,7 +819,34 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
       sessionOverlayActions[key] = promptDec;
       actionFacets.push({ id: `action_${key}_${promptDec}`, label: `actions.${key}: ${promptDec}`, score: 100 });
     }
-    mergedActions[key] = pickStricterAction(baseDec, promptDec);
+    const nextDec = pickStricterAction(baseDec, promptDec);
+    if (baseRule && typeof baseRule === 'object' && (
+      (Array.isArray(baseRule.tools) && baseRule.tools.length > 0)
+      || (Array.isArray(baseRule.commands) && baseRule.commands.length > 0)
+      || (Array.isArray(baseRule.review) && baseRule.review.length > 0)
+    )) {
+      mergedActions[key] = {
+        decision: nextDec === 'unset' ? baseDec : nextDec,
+        tools: [...(baseRule.tools || [])],
+        commands: [...(baseRule.commands || [])],
+        review: [...(baseRule.review || [])],
+      };
+    } else {
+      mergedActions[key] = nextDec;
+    }
+  }
+  if (tplPolicy?.actions && typeof tplPolicy.actions === 'object') {
+    for (const [customKey, customRule] of Object.entries(tplPolicy.actions)) {
+      if (BUILTIN_ACTION_KEYS.includes(customKey)) continue;
+      if (customRule && typeof customRule === 'object') {
+        mergedActions[customKey] = {
+          decision: customRule.decision,
+          tools: [...(customRule.tools || [])],
+          commands: [...(customRule.commands || [])],
+          review: [...(customRule.review || [])],
+        };
+      }
+    }
   }
 
   // Step 3: Monotonic tightening lattice above template baseline and protective floor P_floor.

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use guards::{
     is_self_protected_path, match_deny_path, normalize_posix_path, parse_policy,
-    redact_with_options, scan, Policy, ScanOptions,
+    redact_with_options, scan, ActionRule, Policy, ScanOptions,
 };
 use serde_json::{json, Map, Value};
 
@@ -873,6 +873,325 @@ fn process_child_object(
     msg
 }
 
+fn wildcard_matches_ci(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.to_ascii_lowercase().chars().collect();
+    let t: Vec<char> = text.to_ascii_lowercase().chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti = 0usize;
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_pi = Some(pi);
+            pi += 1;
+            star_ti = ti;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn split_tool_words_rs(name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut prev_lower = false;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if ch.is_ascii_uppercase() && prev_lower && !cur.is_empty() {
+                out.push(cur.clone());
+                cur.clear();
+            }
+            cur.push(ch.to_ascii_lowercase());
+            prev_lower = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+        } else {
+            if !cur.is_empty() {
+                out.push(cur.clone());
+                cur.clear();
+            }
+            prev_lower = false;
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+fn has_any_word_rs(words: &[String], targets: &[&str]) -> bool {
+    words.iter().any(|w| targets.contains(&w.as_str()))
+}
+
+fn matches_builtin_mcp_action(act_name: &str, tool_name: &str, tool_args: &Value) -> bool {
+    if tool_name.is_empty() {
+        return false;
+    }
+    let leaf = tool_name
+        .rsplit(|c| c == '/' || c == '.')
+        .next()
+        .unwrap_or(tool_name);
+    let leaf = leaf.rsplit("__").next().unwrap_or(leaf);
+    let leaf_low = leaf.to_ascii_lowercase();
+    let words = split_tool_words_rs(tool_name);
+    let leaf_words = split_tool_words_rs(leaf);
+
+    match act_name {
+        "send_email" => {
+            let send_verbs = ["send", "deliver", "reply", "forward"];
+            let stage_verbs = [
+                "create", "save", "update", "edit", "patch", "delete", "remove", "trash", "list",
+                "get", "read", "fetch", "search", "find", "query", "view", "inspect",
+            ];
+            if has_any_word_rs(&leaf_words, &stage_verbs)
+                && !has_any_word_rs(&leaf_words, &send_verbs)
+            {
+                return false;
+            }
+            let providers = [
+                "gmail", "outlook", "mail", "email", "emails", "mails", "resend", "sendgrid",
+                "postmark", "mailgun", "ses", "smtp", "imap",
+            ];
+            matches!(
+                leaf_low.as_str(),
+                "send_email"
+                    | "send_mail"
+                    | "sendmail"
+                    | "send_draft"
+                    | "draft_send"
+                    | "drafts_send"
+            ) || (has_any_word_rs(&words, &providers) && has_any_word_rs(&leaf_words, &send_verbs))
+        }
+        "send_message" => {
+            let read_words = [
+                "get", "list", "read", "search", "find", "fetch", "history", "channels", "users",
+                "draft", "drafts",
+            ];
+            if has_any_word_rs(&leaf_words, &read_words)
+                && !has_any_word_rs(&leaf_words, &["send", "post"])
+            {
+                return false;
+            }
+            let providers = [
+                "slack",
+                "discord",
+                "teams",
+                "telegram",
+                "whatsapp",
+                "signal",
+                "mattermost",
+                "matrix",
+                "twilio",
+                "sms",
+                "mms",
+                "chat",
+            ];
+            let verbs = ["post", "send", "reply", "broadcast", "dm", "webhook"];
+            matches!(
+                leaf_low.as_str(),
+                "send_message"
+                    | "post_message"
+                    | "post_chat_message"
+                    | "send_slack"
+                    | "post_slack"
+                    | "slack_post_message"
+                    | "discord_send"
+                    | "send_discord"
+                    | "send_telegram"
+                    | "send_sms"
+                    | "send_dm"
+            ) || (has_any_word_rs(&words, &providers) && has_any_word_rs(&leaf_words, &verbs))
+        }
+        "post_public" => {
+            let providers = [
+                "twitter",
+                "tweet",
+                "tweets",
+                "linkedin",
+                "reddit",
+                "bluesky",
+                "bsky",
+                "mastodon",
+                "threads",
+                "instagram",
+                "tiktok",
+                "youtube",
+                "facebook",
+                "hackernews",
+                "producthunt",
+            ];
+            let verbs = [
+                "post", "tweet", "publish", "submit", "reply", "comment", "share", "create",
+            ];
+            matches!(
+                leaf_low.as_str(),
+                "post_public"
+                    | "post_tweet"
+                    | "create_tweet"
+                    | "send_tweet"
+                    | "add_issue_comment"
+                    | "create_issue_comment"
+                    | "create_pull_request_review"
+                    | "create_release"
+                    | "create_discussion"
+            ) || (has_any_word_rs(&words, &providers) && has_any_word_rs(&leaf_words, &verbs))
+        }
+        "deploy" => {
+            let providers = [
+                "vercel",
+                "netlify",
+                "cloudflare",
+                "wrangler",
+                "fly",
+                "flyctl",
+                "railway",
+                "render",
+                "heroku",
+                "k8s",
+                "kubernetes",
+                "kubectl",
+                "helm",
+                "terraform",
+                "pulumi",
+            ];
+            let verbs = ["deploy", "apply", "rollout", "promote", "upgrade"];
+            leaf_low == "deploy"
+                || leaf_words.first().map(String::as_str) == Some("deploy")
+                || (has_any_word_rs(&words, &providers) && has_any_word_rs(&leaf_words, &verbs))
+        }
+        "publish_package" => matches!(
+            leaf_low.as_str(),
+            "publish_package"
+                | "npm_publish"
+                | "pypi_publish"
+                | "cargo_publish"
+                | "gem_push"
+                | "nuget_push"
+                | "release_publish"
+        ),
+        "spend_money" => {
+            let providers = [
+                "stripe",
+                "paypal",
+                "braintree",
+                "adyen",
+                "coinbase",
+                "wise",
+                "mercury",
+                "billing",
+                "payment",
+                "payments",
+            ];
+            let verbs = [
+                "charge",
+                "confirm",
+                "transfer",
+                "payout",
+                "subscribe",
+                "subscription",
+                "upgrade",
+                "purchase",
+                "buy",
+                "topup",
+                "pay",
+                "wire",
+                "register",
+            ];
+            matches!(
+                leaf_low.as_str(),
+                "spend_money"
+                    | "charge_card"
+                    | "charge_customer"
+                    | "send_payment"
+                    | "wire_transfer"
+                    | "buy_domain"
+                    | "register_domain"
+            ) || (has_any_word_rs(&words, &providers) && has_any_word_rs(&leaf_words, &verbs))
+        }
+        "delete_data" => {
+            if matches!(
+                leaf_low.as_str(),
+                "delete_data"
+                    | "delete_database"
+                    | "drop_database"
+                    | "drop_table"
+                    | "truncate_table"
+                    | "reset_database"
+                    | "wipe_database"
+                    | "flush_all"
+                    | "flush_db"
+                    | "delete_bucket"
+                    | "destroy_database"
+            ) || leaf_words.first().map(String::as_str) == Some("purge")
+            {
+                return true;
+            }
+            for key in ["query", "sql", "statement"] {
+                if let Some(q) = tool_args.get(key).and_then(Value::as_str) {
+                    let up = q.to_ascii_uppercase();
+                    if up.contains("DROP TABLE")
+                        || up.contains("DROP DATABASE")
+                        || up.contains("DROP SCHEMA")
+                        || up.contains("TRUNCATE ")
+                    {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn match_mcp_policy_action(
+    actions: &BTreeMap<String, ActionRule>,
+    tool_name: &str,
+    tool_args: &Value,
+) -> Option<(String, String)> {
+    let cmd_str = tool_args
+        .get("command")
+        .or_else(|| tool_args.get("CommandLine"))
+        .or_else(|| tool_args.get("cmd"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let mut best_rank = 0u8;
+    let mut best: Option<(String, String)> = None;
+
+    for (act_name, rule) in actions {
+        let mut hit = matches_builtin_mcp_action(act_name, tool_name, tool_args);
+        if !hit && !tool_name.is_empty() {
+            hit = rule
+                .tools
+                .iter()
+                .any(|pat| wildcard_matches_ci(pat, tool_name));
+        }
+        if !hit && !cmd_str.is_empty() {
+            hit = rule
+                .commands
+                .iter()
+                .any(|pat| wildcard_matches_ci(pat, cmd_str));
+        }
+        if !hit {
+            continue;
+        }
+        let rank = if rule.decision == "deny" { 2 } else { 1 };
+        if rank > best_rank {
+            best_rank = rank;
+            best = Some((act_name.clone(), rule.decision.clone()));
+        }
+    }
+    best
+}
+
 fn process_client_object(
     mut msg: Value,
     cfg: &ProxyConfig,
@@ -962,6 +1281,25 @@ fn process_client_object(
                         {
                             params_obj.insert("arguments".to_string(), scrubbed_args);
                         }
+                    }
+                }
+            }
+
+            if !cfg.policy.actions.is_empty() {
+                if let Some((act_name, act_decision)) =
+                    match_mcp_policy_action(&cfg.policy.actions, &tool_name, &tool_args)
+                {
+                    let reason = if act_decision == "deny" {
+                        format!("GUARDS.md actions.{act_name} denied {tool_name}.")
+                    } else {
+                        format!(
+                            "GUARDS.md actions.{act_name} requires UI approval for {tool_name}."
+                        )
+                    };
+                    if cfg.dry_run {
+                        eprintln!("[dry-run] {reason}");
+                    } else {
+                        return block_or_drop(&reason, cfg.jsonrpc_errors);
                     }
                 }
             }

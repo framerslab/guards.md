@@ -4512,6 +4512,14 @@ function splitCommandSegmentsForActions(cmdStr) {
       continue;
     }
     if (!inSingle && !inDouble) {
+      if (ch === '#' && (i === 0 || /\s/.test(cmdStr[i - 1]))) {
+        const nl = cmdStr.indexOf('\n', i);
+        if (cur.trim()) segments.push(cur.trim());
+        cur = '';
+        if (nl === -1) break;
+        i = nl;
+        continue;
+      }
       if (ch === ';' || ch === '\n') {
         if (cur.trim()) segments.push(cur.trim());
         cur = '';
@@ -4528,6 +4536,11 @@ function splitCommandSegmentsForActions(cmdStr) {
         cur = '';
         continue;
       }
+      if (ch === '&' && cmdStr[i - 1] !== '>' && cmdStr[i - 1] !== '<' && cmdStr[i + 1] !== '>') {
+        if (cur.trim()) segments.push(cur.trim());
+        cur = '';
+        continue;
+      }
     }
     cur += ch;
   }
@@ -4535,9 +4548,15 @@ function splitCommandSegmentsForActions(cmdStr) {
 
   const expanded = [...segments];
   for (const seg of segments) {
-    const subShell = /\b(?:(?:ba|z|da|k)?sh|eval)\s+(?:-[A-Za-z]*c\s+)?(['"])([\s\S]+)\1/.exec(seg);
-    if (subShell && subShell[2]) {
-      for (const inner of splitCommandSegmentsForActions(subShell[2])) {
+    const toks = tokenizeActionSegment(seg);
+    const cIdx = toks.findIndex((t, idx) => idx >= 1 && !t.quoted && /^-[A-Za-z]*c$/.test(t.text));
+    if (cIdx !== -1 && toks[cIdx + 1] && /^(?:(?:ba|z|da|k)?sh|eval)$/i.test(actionBaseName(toks[0].text))) {
+      for (const inner of splitCommandSegmentsForActions(toks[cIdx + 1].text)) {
+        expanded.push(inner);
+      }
+    } else if (toks[0] && actionBaseName(toks[0].text) === 'eval' && toks.length > 1) {
+      const innerStr = toks.slice(1).map((t) => t.text).join(' ');
+      for (const inner of splitCommandSegmentsForActions(innerStr)) {
         expanded.push(inner);
       }
     }
@@ -4545,20 +4564,166 @@ function splitCommandSegmentsForActions(cmdStr) {
   return expanded;
 }
 
-function segmentHasDryRunFlag(seg) {
-  return /(?:^|\s)--(?:dry-run(?:=[A-Za-z0-9_-]+)?|pack-only|what-if)(?:\s|$)/i.test(seg);
+function tokenizeActionSegment(seg) {
+  const tokens = [];
+  let cur = '';
+  let quoted = false;
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < seg.length; i += 1) {
+    const ch = seg[i];
+    if (ch === '\\' && !inSingle && i + 1 < seg.length) {
+      cur += seg[i + 1];
+      i += 1;
+      continue;
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      quoted = true;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      quoted = true;
+      continue;
+    }
+    if (!inSingle && !inDouble) {
+      if (ch === '#' && (i === 0 || /\s/.test(seg[i - 1]))) {
+        break;
+      }
+      if (/\s/.test(ch)) {
+        if (cur.length > 0 || quoted) {
+          tokens.push({ text: cur, quoted });
+          cur = '';
+          quoted = false;
+        }
+        continue;
+      }
+    }
+    cur += ch;
+  }
+  if (cur.length > 0 || quoted) {
+    tokens.push({ text: cur, quoted });
+  }
+  return tokens;
+}
+
+function actionBaseName(word) {
+  const s = String(word || '').replace(/\\/g, '/');
+  const base = s.slice(s.lastIndexOf('/') + 1).toLowerCase();
+  const at = base.indexOf('@');
+  return at > 0 ? base.slice(0, at) : base;
+}
+
+const DRY_RUN_HONORED_PROGRAMS = new Set([
+  'npm', 'pnpm', 'yarn', 'bun', 'cargo', 'twine', 'poetry', 'uv',
+  'helm', 'kubectl', 'wrangler', 'vercel', 'netlify', 'fly', 'flyctl',
+  'pulumi', 'serverless', 'sls', 'cdk', 'sam', 'gcloud', 'aws', 'stripe',
+]);
+
+const VALUE_TAKING_GLOBAL_FLAGS = new Set([
+  '-c', '-C', '-n', '-l', '-f', '-p', '-s', '-u', '-w',
+  '--cwd', '--prefix', '--dir', '--filter', '--workspace',
+  '--namespace', '--context', '--kubeconfig', '--cluster', '--user',
+  '--profile', '--region', '--endpoint-url', '--project', '--account',
+  '--org', '--team', '--scope', '--config', '--env',
+]);
+
+function extractActionProgramAndWords(seg) {
+  const tokens = tokenizeActionSegment(seg);
+  let i = 0;
+  while (i < tokens.length) {
+    const t = tokens[i].text;
+    if (!tokens[i].quoted && /^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) {
+      i += 1;
+      continue;
+    }
+    const b = actionBaseName(t);
+    if (b === 'sudo' || b === 'env' || b === 'command' || b === 'nohup' || b === 'time') {
+      i += 1;
+      while (i < tokens.length && tokens[i].text.startsWith('-')) {
+        i += (tokens[i].text === '-u' || tokens[i].text === '-C') ? 2 : 1;
+      }
+      continue;
+    }
+    if (b === 'npx' || b === 'pnpx' || b === 'bunx' || b === 'uvx') {
+      i += 1;
+      while (i < tokens.length && tokens[i].text.startsWith('-')) {
+        i += (tokens[i].text === '-p' || tokens[i].text === '--package') ? 2 : 1;
+      }
+      continue;
+    }
+    if (b === 'pipx' && tokens[i + 1] && tokens[i + 1].text === 'run') {
+      i += 2;
+      while (i < tokens.length && tokens[i].text.startsWith('-')) i += 1;
+      continue;
+    }
+    break;
+  }
+  if (i >= tokens.length) return { prog: '', tokens: [], positionals: [], flags: [] };
+  const prog = actionBaseName(tokens[i].text);
+  const rest = tokens.slice(i + 1);
+  const positionals = [];
+  const flags = [];
+  for (let j = 0; j < rest.length; j += 1) {
+    const tok = rest[j];
+    if (!tok.quoted && tok.text.startsWith('-')) {
+      flags.push(tok.text);
+      if (!tok.text.includes('=') && VALUE_TAKING_GLOBAL_FLAGS.has(tok.text) && j + 1 < rest.length) {
+        j += 1;
+      }
+    } else {
+      positionals.push(tok.text);
+    }
+  }
+  return { prog, tokens: tokens.slice(i), positionals, flags };
+}
+
+function parsedSegmentHasHonoredDryRun(parsed) {
+  if (!DRY_RUN_HONORED_PROGRAMS.has(parsed.prog)) return false;
+  for (const rawFlag of parsed.flags) {
+    const fl = rawFlag.toLowerCase();
+    if (fl === '--dry-run' || fl === '--dryrun' || fl === '--pack-only' || fl === '--what-if') {
+      return true;
+    }
+    if (fl.startsWith('--dry-run=')) {
+      const val = fl.slice('--dry-run='.length);
+      if (val === 'true' || val === '1' || val === 'yes' || val === 'client' || val === 'server') {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function isDestructiveSqlStatement(text) {
   if (typeof text !== 'string' || !text.trim()) return false;
-  if (/^\s*(?:git\s+(?:commit|log|grep|show|diff)|[efz]?grep|rg|ack|ag)\b/i.test(text)) return false;
+  const parsed = extractActionProgramAndWords(text);
+  if (
+    parsed.prog === 'grep' || parsed.prog === 'egrep' || parsed.prog === 'fgrep'
+    || parsed.prog === 'zgrep' || parsed.prog === 'rg' || parsed.prog === 'ack' || parsed.prog === 'ag'
+    || (parsed.prog === 'git' && /^(?:commit|log|grep|show|diff)$/i.test(parsed.positionals[0] || ''))
+  ) {
+    return false;
+  }
   if (/\bDROP\s+(?:TABLE|DATABASE|SCHEMA|COLLECTION)\b/i.test(text)) return true;
-  if (/\bTRUNCATE\s+TABLE\b/i.test(text)) return true;
-  const deleteRe = /\bDELETE\s+FROM\s+[A-Za-z0-9_."'`]+([^;\n"'`]*)/gi;
-  let m;
-  while ((m = deleteRe.exec(text)) !== null) {
-    const tail = String(m[1] || '');
-    if (!/\bWHERE\b/i.test(tail)) return true;
+  if (/\bTRUNCATE\s+(?:TABLE\s+)?[A-Za-z0-9_."'`]/i.test(text)) return true;
+  const upper = text.toUpperCase();
+  let fromPos = 0;
+  while (fromPos < upper.length) {
+    const idx = upper.indexOf('DELETE', fromPos);
+    if (idx === -1) break;
+    fromPos = idx + 6;
+    if (idx > 0 && /[A-Z0-9_]/.test(upper[idx - 1])) continue;
+    const after = upper.slice(fromPos).trimStart();
+    if (!after.startsWith('FROM') || (after.length > 4 && /[A-Z0-9_]/.test(after[4]))) continue;
+    const semi = after.indexOf(';');
+    const nl = after.indexOf('\n');
+    let cut = after.length;
+    if (semi !== -1 && semi < cut) cut = semi;
+    if (nl !== -1 && nl < cut) cut = nl;
+    const stmt = after.slice(0, cut);
+    if (!/\bWHERE\b/.test(stmt)) return true;
   }
   return false;
 }
@@ -4577,33 +4742,95 @@ function hasNonEmptyFieldValue(obj, keys) {
   return false;
 }
 
-function matchBuiltinActionPreset(actionName, toolName, toolArgs, segments) {
+function splitToolWords(name) {
+  return String(name || '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+function hasAnyWord(words, setOrList) {
+  for (const w of words) {
+    if (setOrList.has ? setOrList.has(w) : setOrList.includes(w)) return true;
+  }
+  return false;
+}
+
+const EMAIL_PROVIDERS = new Set(['gmail', 'outlook', 'mail', 'email', 'emails', 'mails', 'resend', 'sendgrid', 'postmark', 'mailgun', 'ses', 'smtp', 'imap']);
+const EMAIL_SEND_VERBS = new Set(['send', 'deliver', 'reply', 'forward']);
+const EMAIL_READ_OR_STAGE_VERBS = new Set(['create', 'save', 'update', 'edit', 'patch', 'delete', 'remove', 'trash', 'list', 'get', 'read', 'fetch', 'search', 'find', 'query', 'view', 'inspect']);
+
+const MSG_PROVIDERS = new Set(['slack', 'discord', 'teams', 'telegram', 'whatsapp', 'signal', 'mattermost', 'matrix', 'twilio', 'sms', 'mms', 'chat']);
+const MSG_SEND_VERBS = new Set(['post', 'send', 'reply', 'broadcast', 'dm', 'webhook']);
+
+const PUBLIC_PROVIDERS = new Set(['twitter', 'tweet', 'tweets', 'linkedin', 'reddit', 'bluesky', 'bsky', 'mastodon', 'threads', 'instagram', 'tiktok', 'youtube', 'facebook', 'hackernews', 'producthunt']);
+const PUBLIC_VERBS = new Set(['post', 'tweet', 'publish', 'submit', 'reply', 'comment', 'share', 'create']);
+
+const DEPLOY_PROVIDERS = new Set(['vercel', 'netlify', 'cloudflare', 'wrangler', 'fly', 'flyctl', 'railway', 'render', 'heroku', 'k8s', 'kubernetes', 'kubectl', 'helm', 'terraform', 'pulumi', 'cdk', 'sam', 'serverless']);
+const DEPLOY_VERBS = new Set(['deploy', 'apply', 'rollout', 'promote', 'upgrade']);
+
+const MONEY_PROVIDERS = new Set(['stripe', 'paypal', 'braintree', 'adyen', 'coinbase', 'wise', 'mercury', 'billing', 'payment', 'payments']);
+const MONEY_VERBS = new Set(['charge', 'confirm', 'transfer', 'payout', 'subscribe', 'subscription', 'upgrade', 'purchase', 'buy', 'topup', 'pay', 'wire', 'register']);
+
+function normalizeActionCommandInput(rawCmd) {
+  if (typeof rawCmd === 'string') return rawCmd.trim();
+  if (Array.isArray(rawCmd)) {
+    if (rawCmd.every((x) => typeof x === 'string')) {
+      return rawCmd
+        .map((w) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`))
+        .join(' ')
+        .trim();
+    }
+    return rawCmd
+      .map((x) => (typeof x === 'string' ? x : String(x?.command ?? x?.cmd ?? '')))
+      .filter(Boolean)
+      .join(' ; ')
+      .trim();
+  }
+  return '';
+}
+
+function matchBuiltinActionPreset(actionName, toolName, toolArgs, segments, serverHint = '') {
   const t = String(toolName || '');
   const leaf = t.split(/__|\/|\./).pop() || t;
+  const leafLower = leaf.toLowerCase();
+  const words = splitToolWords(t);
+  const leafWords = splitToolWords(leaf);
+  const hintWords = serverHint ? splitToolWords(serverHint) : [];
+  const allWords = hintWords.length > 0 ? [...words, ...hintWords] : words;
 
   if (actionName === 'send_email') {
     if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      const isNonSendDraftOrRead = !/(?:send|deliver)/i.test(t)
-        || /\b(?:create|save|update|edit|patch|delete|remove|trash|list|get|read|fetch|search|find|query|view|inspect)[_-]?(?:draft|thread|message|email|mail|inbox)s?\b/i.test(leaf);
-      if (!isNonSendDraftOrRead) {
+      const isStageOrRead = hasAnyWord(leafWords, EMAIL_READ_OR_STAGE_VERBS)
+        && !leafWords.includes('send')
+        && !leafWords.includes('deliver')
+        && !leafWords.includes('reply')
+        && !leafWords.includes('forward');
+      if (!isStageOrRead) {
         if (
-          /(?:^|__|\/|[.:_-])(?:send[_-]?emails?|send[_-]?mails?|send[_-]?drafts?|drafts?[_-]?send|messages?[_-]?send|gmail[_-]?send|outlook[_-]?send|resend[_-]?send|postmark[_-]?send|sendgrid[_-]?send|mail[_-]?send|email[_-]?send|smtp[_-]?send|sendMail)(?:$|[.:_-])/i.test(t)
-          || (/(?:gmail|outlook|mail|email|resend|sendgrid|postmark|ses|smtp)/i.test(t)
-            && /(?:^|__|\/|[.:_-])send(?:[_-]?(?:emails?|mails?|messages?|drafts?))?(?:$|[.:_-])/i.test(t))
+          leafLower === 'send_email' || leafLower === 'send_mail' || leafLower === 'sendmail'
+          || leafLower === 'send_draft' || leafLower === 'draft_send' || leafLower === 'drafts_send'
+          || (hasAnyWord(allWords, EMAIL_PROVIDERS) && hasAnyWord(leafWords, EMAIL_SEND_VERBS))
         ) {
           return { matched: true, surface: 'tool' };
         }
       }
     }
     for (const seg of segments) {
-      if (segmentHasDryRunFlag(seg)) continue;
+      const parsed = extractActionProgramAndWords(seg);
+      if (parsedSegmentHasHonoredDryRun(parsed)) continue;
+      const p0 = (parsed.positionals[0] || '').toLowerCase();
+      const p1 = (parsed.positionals[1] || '').toLowerCase();
       if (
-        /(?:^|\s)(?:\/usr\/sbin\/)?(?:sendmail|msmtp|swaks|mailx)\b/.test(seg)
-        || /(?:^|\s)(?:mutt|neomutt|mail)\s+[^\n]*(?:\s-s\s|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/.test(seg)
-        || /\bresend\s+emails?\s+send\b/i.test(seg)
-        || /\baws\s+ses(?:v2)?\s+send-(?:email|raw-email|templated-email|bulk-templated-email)\b/i.test(seg)
+        parsed.prog === 'sendmail' || parsed.prog === 'msmtp' || parsed.prog === 'swaks' || parsed.prog === 'mailx'
+        || ((parsed.prog === 'mutt' || parsed.prog === 'neomutt' || parsed.prog === 'mail')
+          && (parsed.flags.includes('-s') || parsed.positionals.some((w) => w.includes('@') && w.indexOf('.', w.indexOf('@')) !== -1)))
+        || (parsed.prog === 'resend' && (p0 === 'email' || p0 === 'emails') && p1 === 'send')
+        || (parsed.prog === 'aws' && (p0 === 'ses' || p0 === 'sesv2') && p1.startsWith('send-'))
         || /(?:api\.resend\.com\/emails\b|api\.sendgrid\.com\/v3\/mail\/send\b|api\.postmarkapp\.com\/email\b|api\.mailgun\.net\/v3\/[^/\s'"]+\/messages\b|gmail\.googleapis\.com\/gmail\/v1\/users\/[^/\s'"]+\/(?:messages|drafts)\/send\b|graph\.microsoft\.com\/[^/\s'"]+\/(?:me|users\/[^/\s'"]+)\/sendMail\b)/i.test(seg)
-        || /(?:gmail|mail)[/_.-]*drafts?[^\n;|&]*\s(?:send|--send)\b|\bsend[-_]draft(?:\.[a-z]+)?\b/i.test(seg)
+        || (parsed.tokens.some((tk) => /gmail[-_./]?drafts?|send[-_]draft/i.test(tk.text))
+          && parsed.tokens.some((tk) => /^(?:send|--send)$/i.test(tk.text) || /^send[-_]draft/i.test(actionBaseName(tk.text))))
       ) {
         return { matched: true, surface: 'command' };
       }
@@ -4613,21 +4840,28 @@ function matchBuiltinActionPreset(actionName, toolName, toolArgs, segments) {
 
   if (actionName === 'send_message') {
     if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      const isReadOrDraft = /^(?:get|list|read|search|find|fetch|create_draft|save_draft|update_draft)/i.test(leaf)
-        || /[_-](?:list|get|read|search|history|channels|users|drafts?)$/i.test(leaf);
-      if (!isReadOrDraft) {
+      const isReadOrDraft = hasAnyWord(leafWords, ['get', 'list', 'read', 'search', 'find', 'fetch', 'history', 'channels', 'users', 'draft', 'drafts'])
+        && !leafWords.includes('send')
+        && !leafWords.includes('post');
+      const isEmailContext = hasAnyWord(allWords, EMAIL_PROVIDERS) && !hasAnyWord(allWords, MSG_PROVIDERS);
+      if (!isReadOrDraft && !isEmailContext) {
         if (
-          /(?:slack|discord|teams|telegram|whatsapp|signal|mattermost|matrix|twilio|sms|mms).*(?:post|send|create_message|reply|broadcast|dm|webhook)/i.test(t)
-          || /(?:^|__|\/|[.:_-])(?:send_slack|post_slack|slack_post_message|discord_send|send_discord|send_telegram|send_sms|send_dm|post_chat_message)(?:$|[.:_-])/i.test(t)
+          leafLower === 'send_message' || leafLower === 'post_message' || leafLower === 'post_chat_message'
+          || leafLower === 'send_slack' || leafLower === 'post_slack' || leafLower === 'slack_post_message'
+          || leafLower === 'discord_send' || leafLower === 'send_discord' || leafLower === 'send_telegram'
+          || leafLower === 'send_sms' || leafLower === 'send_dm'
+          || (hasAnyWord(allWords, MSG_PROVIDERS) && (hasAnyWord(leafWords, MSG_SEND_VERBS) || leafLower === 'create_message'))
         ) {
           return { matched: true, surface: 'tool' };
         }
       }
     }
     for (const seg of segments) {
-      if (segmentHasDryRunFlag(seg)) continue;
+      const parsed = extractActionProgramAndWords(seg);
+      if (parsedSegmentHasHonoredDryRun(parsed)) continue;
+      const p0 = (parsed.positionals[0] || '').toLowerCase();
       if (
-        /\btwilio\s+(?:api:core:messages:create|messages:create)\b/i.test(seg)
+        (parsed.prog === 'twilio' && (p0 === 'api:core:messages:create' || p0 === 'messages:create'))
         || /(?:hooks\.slack\.com\/services\/|slack\.com\/api\/chat\.postMessage\b|discord(?:app)?\.com\/api\/webhooks\/|api\.telegram\.org\/bot[^/\s'"]+\/sendMessage\b|api\.twilio\.com\/2010-04-01\/Accounts\/[^/\s'"]+\/Messages)/i.test(seg)
       ) {
         return { matched: true, surface: 'command' };
@@ -4638,21 +4872,29 @@ function matchBuiltinActionPreset(actionName, toolName, toolArgs, segments) {
 
   if (actionName === 'post_public') {
     if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      const isReadOrDraft = /^(?:get|list|read|search|find|fetch|draft)/i.test(leaf);
+      const isReadOrDraft = hasAnyWord(leafWords, ['get', 'list', 'read', 'search', 'find', 'fetch', 'draft', 'drafts'])
+        && !leafWords.includes('post')
+        && !leafWords.includes('publish')
+        && !leafWords.includes('tweet');
       if (!isReadOrDraft) {
         if (
-          /(?:twitter|tweet|x_com|linkedin|reddit|bluesky|bsky|mastodon|threads|instagram|tiktok|youtube|facebook|hackernews|producthunt).*(?:post|tweet|publish|submit|reply|comment|share)/i.test(t)
-          || /(?:^|__|\/|[.:_-])(?:post_tweet|create_tweet|send_tweet|add_issue_comment|create_issue_comment|create_pull_request_review|create_release|create_discussion)(?:$|[.:_-])/i.test(t)
+          leafLower === 'post_public' || leafLower === 'post_tweet' || leafLower === 'create_tweet'
+          || leafLower === 'send_tweet' || leafLower === 'add_issue_comment' || leafLower === 'create_issue_comment'
+          || leafLower === 'create_pull_request_review' || leafLower === 'create_release' || leafLower === 'create_discussion'
+          || (hasAnyWord(allWords, PUBLIC_PROVIDERS) && hasAnyWord(leafWords, PUBLIC_VERBS))
         ) {
           return { matched: true, surface: 'tool' };
         }
       }
     }
     for (const seg of segments) {
-      if (segmentHasDryRunFlag(seg)) continue;
+      const parsed = extractActionProgramAndWords(seg);
+      if (parsedSegmentHasHonoredDryRun(parsed)) continue;
+      const p0 = (parsed.positionals[0] || '').toLowerCase();
+      const p1 = (parsed.positionals[1] || '').toLowerCase();
       if (
-        /\bgh\s+(?:(?:pr|issue)\s+(?:comment|create|review)|release\s+create|discussion\s+create)\b/i.test(seg)
-        || /\bglab\s+(?:(?:mr|issue)\s+(?:note|comment|create)|release\s+create)\b/i.test(seg)
+        (parsed.prog === 'gh' && (((p0 === 'pr' || p0 === 'issue') && (p1 === 'comment' || p1 === 'create' || p1 === 'review')) || ((p0 === 'release' || p0 === 'discussion') && p1 === 'create')))
+        || (parsed.prog === 'glab' && (((p0 === 'mr' || p0 === 'issue') && (p1 === 'note' || p1 === 'comment' || p1 === 'create')) || (p0 === 'release' && p1 === 'create')))
         || /(?:api\.twitter\.com\/2\/tweets\b|api\.x\.com\/2\/tweets\b|api\.linkedin\.com\/v2\/(?:ugcPosts|posts)\b|bsky\.social\/xrpc\/com\.atproto\.repo\.createRecord\b)/i.test(seg)
       ) {
         return { matched: true, surface: 'command' };
@@ -4663,31 +4905,35 @@ function matchBuiltinActionPreset(actionName, toolName, toolArgs, segments) {
 
   if (actionName === 'deploy') {
     if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      const isReadOrPlan = /(?:^|[.:_-])(?:get|list|read|status|check|logs?|describe|inspect|plan|diff)(?:$|[.:_-])/i.test(leaf);
+      const isReadOrPlan = hasAnyWord(leafWords, ['get', 'list', 'read', 'status', 'check', 'log', 'logs', 'describe', 'inspect', 'plan', 'diff'])
+        && !leafWords.includes('deploy');
       if (!isReadOrPlan) {
         if (
-          /(?:^|__|\/|[.:_-])deploy(?:_[a-z0-9]+)?(?:$|[.:_-])/i.test(t)
-          || /(?:vercel|netlify|cloudflare|wrangler|fly|railway|render|heroku|k8s|kubernetes|helm|terraform|pulumi).*(?:deploy|apply|rollout|promote)/i.test(t)
+          leafLower === 'deploy' || leafWords[0] === 'deploy'
+          || (hasAnyWord(allWords, DEPLOY_PROVIDERS) && hasAnyWord(leafWords, DEPLOY_VERBS))
         ) {
           return { matched: true, surface: 'tool' };
         }
       }
     }
     for (const seg of segments) {
-      if (segmentHasDryRunFlag(seg)) continue;
+      const parsed = extractActionProgramAndWords(seg);
+      if (parsedSegmentHasHonoredDryRun(parsed)) continue;
+      const p0 = (parsed.positionals[0] || '').toLowerCase();
+      const p1 = (parsed.positionals[1] || '').toLowerCase();
       if (
-        /\bwrangler\s+(?:pages\s+)?deploy\b/i.test(seg)
-        || /\bvercel\s+(?:deploy\b|(?:[^\n;|&]*\s)?--prod\b)/i.test(seg)
-        || /\bnetlify\s+deploy\b/i.test(seg)
-        || /\bfly(?:ctl)?\s+deploy\b/i.test(seg)
-        || /\brailway\s+(?:up|deploy)\b/i.test(seg)
-        || /\bkubectl\s+(?:apply|delete|replace|patch|rollout\s+restart)\b/i.test(seg)
-        || /\bhelm\s+(?:upgrade|install|uninstall|rollback)\b/i.test(seg)
-        || /\bterraform\s+(?:apply|destroy)\b/i.test(seg)
-        || /\bpulumi\s+(?:up|destroy)\b/i.test(seg)
-        || /(?:^|[\s/'"`])scripts\/deploy\/production\.sh\b/i.test(seg)
-        || /\b(?:cdk|sam|serverless|sls)\s+deploy\b/i.test(seg)
-        || /\bgcloud\s+(?:run|app|functions)\s+deploy\b/i.test(seg)
+        (parsed.prog === 'wrangler' && (p0 === 'deploy' || (p0 === 'pages' && p1 === 'deploy')))
+        || (parsed.prog === 'vercel' && (p0 === 'deploy' || parsed.flags.includes('--prod')))
+        || (parsed.prog === 'netlify' && p0 === 'deploy')
+        || ((parsed.prog === 'fly' || parsed.prog === 'flyctl') && p0 === 'deploy')
+        || (parsed.prog === 'railway' && (p0 === 'up' || p0 === 'deploy'))
+        || (parsed.prog === 'kubectl' && (p0 === 'apply' || p0 === 'delete' || p0 === 'replace' || p0 === 'patch' || (p0 === 'rollout' && p1 === 'restart')))
+        || (parsed.prog === 'helm' && (p0 === 'upgrade' || p0 === 'install' || p0 === 'uninstall' || p0 === 'rollback'))
+        || (parsed.prog === 'terraform' && (p0 === 'apply' || p0 === 'destroy'))
+        || (parsed.prog === 'pulumi' && (p0 === 'up' || p0 === 'destroy'))
+        || ((parsed.prog === 'cdk' || parsed.prog === 'sam' || parsed.prog === 'serverless' || parsed.prog === 'sls') && p0 === 'deploy')
+        || (parsed.prog === 'gcloud' && (p0 === 'run' || p0 === 'app' || p0 === 'functions') && p1 === 'deploy')
+        || parsed.tokens.some((tk) => tk.text.replace(/\\/g, '/').endsWith('scripts/deploy/production.sh'))
       ) {
         return { matched: true, surface: 'command' };
       }
@@ -4697,23 +4943,27 @@ function matchBuiltinActionPreset(actionName, toolName, toolArgs, segments) {
 
   if (actionName === 'publish_package') {
     if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      if (/(?:^|__|\/|[.:_-])(?:publish_package|npm_publish|pypi_publish|cargo_publish|gem_push|nuget_push|release_publish)(?:$|[.:_-])/i.test(t)) {
+      if (
+        leafLower === 'publish_package' || leafLower === 'npm_publish' || leafLower === 'pypi_publish'
+        || leafLower === 'cargo_publish' || leafLower === 'gem_push' || leafLower === 'nuget_push'
+        || leafLower === 'release_publish'
+      ) {
         return { matched: true, surface: 'tool' };
       }
     }
     for (const seg of segments) {
-      if (segmentHasDryRunFlag(seg)) continue;
+      const parsed = extractActionProgramAndWords(seg);
+      if (parsedSegmentHasHonoredDryRun(parsed)) continue;
+      const p0 = (parsed.positionals[0] || '').toLowerCase();
+      const p1 = (parsed.positionals[1] || '').toLowerCase();
       if (
-        /\b(?:npm|pnpm|bun)\s+publish\b/i.test(seg)
-        || /\byarn\s+(?:npm\s+)?publish\b/i.test(seg)
-        || /\btwine\s+upload\b/i.test(seg)
-        || /\b(?:poetry|uv|flit|hatch)\s+publish\b/i.test(seg)
-        || /\bcargo\s+publish\b/i.test(seg)
-        || /\bgem\s+push\b/i.test(seg)
-        || /\bdotnet\s+nuget\s+push\b/i.test(seg)
-        || /\bmvn\s+(?:[^\n;|&]*\s)?deploy\b/i.test(seg)
-        || /\b(?:vsce|ovsx)\s+publish\b/i.test(seg)
-        || /\bgh\s+release\s+create\b/i.test(seg)
+        ((parsed.prog === 'npm' || parsed.prog === 'pnpm' || parsed.prog === 'bun' || parsed.prog === 'poetry' || parsed.prog === 'uv' || parsed.prog === 'flit' || parsed.prog === 'hatch' || parsed.prog === 'cargo' || parsed.prog === 'vsce' || parsed.prog === 'ovsx') && p0 === 'publish')
+        || (parsed.prog === 'yarn' && (p0 === 'publish' || (p0 === 'npm' && p1 === 'publish')))
+        || (parsed.prog === 'twine' && p0 === 'upload')
+        || (parsed.prog === 'gem' && p0 === 'push')
+        || (parsed.prog === 'dotnet' && p0 === 'nuget' && p1 === 'push')
+        || (parsed.prog === 'mvn' && parsed.positionals.some((w) => w.toLowerCase() === 'deploy'))
+        || (parsed.prog === 'gh' && p0 === 'release' && p1 === 'create')
       ) {
         return { matched: true, surface: 'command' };
       }
@@ -4723,22 +4973,30 @@ function matchBuiltinActionPreset(actionName, toolName, toolArgs, segments) {
 
   if (actionName === 'spend_money') {
     if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      const isRead = /(?:^|[.:_-])(?:get|list|read|retrieve|search|inspect|preview)(?:$|[.:_-])/i.test(leaf);
+      const isRead = hasAnyWord(leafWords, ['get', 'list', 'read', 'retrieve', 'search', 'inspect', 'preview'])
+        && !hasAnyWord(leafWords, MONEY_VERBS);
       if (!isRead) {
         if (
-          /(?:stripe|paypal|braintree|adyen|coinbase|wise|mercury|billing|payment).*(?:create_charge|charge|create_payment_intent|confirm_payment|create_transfer|transfer|create_payout|payout|create_subscription|upgrade_plan|purchase|buy|top_up|topup)/i.test(t)
-          || /(?:^|__|\/|[.:_-])(?:charge_card|charge_customer|send_payment|wire_transfer|buy_domain|register_domain)(?:$|[.:_-])/i.test(t)
+          leafLower === 'spend_money' || leafLower === 'charge_card' || leafLower === 'charge_customer'
+          || leafLower === 'send_payment' || leafLower === 'wire_transfer' || leafLower === 'buy_domain'
+          || leafLower === 'register_domain'
+          || (hasAnyWord(allWords, MONEY_PROVIDERS) && hasAnyWord(leafWords, MONEY_VERBS))
         ) {
           return { matched: true, surface: 'tool' };
         }
       }
     }
     for (const seg of segments) {
-      if (segmentHasDryRunFlag(seg)) continue;
+      const parsed = extractActionProgramAndWords(seg);
+      if (parsedSegmentHasHonoredDryRun(parsed)) continue;
+      const p0 = (parsed.positionals[0] || '').toLowerCase();
+      const p1 = (parsed.positionals[1] || '').toLowerCase();
       if (
-        /\bstripe\s+(?:charges|payment_intents|transfers|payouts|subscriptions|invoices)\s+(?:create|pay|confirm)\b/i.test(seg)
+        (parsed.prog === 'stripe'
+          && (p0 === 'charges' || p0 === 'payment_intents' || p0 === 'transfers' || p0 === 'payouts' || p0 === 'subscriptions' || p0 === 'invoices')
+          && (p1 === 'create' || p1 === 'pay' || p1 === 'confirm'))
         || (/api\.stripe\.com\/v1\/(?:charges|payment_intents|transfers|payouts|subscriptions)\b/i.test(seg)
-          && /(?:\s-(?:d|F|-data|--form)\b|-X\s*POST\b)/i.test(seg))
+          && parsed.tokens.some((tk) => tk.text === '-d' || tk.text === '-F' || tk.text === '--data' || tk.text === '--form' || tk.text === 'POST' || tk.text.toUpperCase() === '-XPOST'))
       ) {
         return { matched: true, surface: 'command' };
       }
@@ -4748,7 +5006,12 @@ function matchBuiltinActionPreset(actionName, toolName, toolArgs, segments) {
 
   if (actionName === 'delete_data') {
     if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      if (/(?:^|__|\/|[.:_-])(?:delete_database|drop_database|drop_table|truncate_table|reset_database|wipe_database|flush_all|flush_db|purge_[a-z0-9_]+|delete_bucket|destroy_database)(?:$|[.:_-])/i.test(t)) {
+      if (
+        leafLower === 'delete_data' || leafLower === 'delete_database' || leafLower === 'drop_database'
+        || leafLower === 'drop_table' || leafLower === 'truncate_table' || leafLower === 'reset_database'
+        || leafLower === 'wipe_database' || leafLower === 'flush_all' || leafLower === 'flush_db'
+        || leafLower === 'delete_bucket' || leafLower === 'destroy_database' || leafWords[0] === 'purge'
+      ) {
         return { matched: true, surface: 'tool' };
       }
       if (toolArgs && typeof toolArgs === 'object') {
@@ -4760,15 +5023,22 @@ function matchBuiltinActionPreset(actionName, toolName, toolArgs, segments) {
       }
     }
     for (const seg of segments) {
-      if (segmentHasDryRunFlag(seg)) continue;
+      const parsed = extractActionProgramAndWords(seg);
+      if (parsedSegmentHasHonoredDryRun(parsed)) continue;
+      const p0 = (parsed.positionals[0] || '').toLowerCase();
+      const p1 = (parsed.positionals[1] || '').toLowerCase();
+      const p2 = (parsed.positionals[2] || '').toLowerCase();
+      const upperPos = parsed.positionals.map((w) => w.toUpperCase());
+      const lowerFlags = parsed.flags.map((f) => f.toLowerCase());
       if (
         isDestructiveSqlStatement(seg)
-        || /\bredis-cli\b[^\n;|&]*\bFLUSH(?:ALL|DB)\b/i.test(seg)
-        || /\baws\s+s3\s+rb\b[^\n;|&]*--force\b/i.test(seg)
-        || /\baws\s+s3\s+rm\b[^\n;|&]*--recursive\b/i.test(seg)
-        || /\bsupabase\s+db\s+reset\b[^\n;|&]*--linked\b/i.test(seg)
-        || /\bprisma\s+migrate\s+reset\b/i.test(seg)
-        || /(?:^|\s)dropdb\s+\S+/i.test(seg)
+        || (parsed.prog === 'redis-cli' && (upperPos.includes('FLUSHALL') || upperPos.includes('FLUSHDB')))
+        || (parsed.prog === 'aws' && p0 === 's3' && p1 === 'rb' && lowerFlags.includes('--force'))
+        || (parsed.prog === 'aws' && p0 === 's3' && p1 === 'rm' && lowerFlags.includes('--recursive'))
+        || (parsed.prog === 'supabase' && p0 === 'db' && p1 === 'reset' && lowerFlags.includes('--linked'))
+        || (parsed.prog === 'prisma' && p0 === 'migrate' && p1 === 'reset')
+        || (parsed.prog === 'dropdb' && p0.length > 0)
+        || (parsed.prog === 'gcloud' && p0 === 'sql' && p1 === 'instances' && p2 === 'delete')
       ) {
         return { matched: true, surface: 'command' };
       }
@@ -4813,7 +5083,7 @@ export function evaluateActionGate(policy, input = {}) {
     effectiveArgs = rawArgs;
   }
 
-  let effectiveCommand = typeof input.command === 'string' && input.command.trim() ? input.command.trim() : '';
+  let effectiveCommand = normalizeActionCommandInput(input.command);
   if (!effectiveCommand && ACTION_SHELL_TOOL_RE.test(effectiveToolName)) {
     const c = effectiveArgs.command
       ?? effectiveArgs.CommandLine
@@ -4821,15 +5091,16 @@ export function evaluateActionGate(policy, input = {}) {
       ?? effectiveArgs.cmd
       ?? effectiveArgs.script
       ?? (Array.isArray(effectiveArgs.commands)
-        ? effectiveArgs.commands.map((x) => (typeof x === 'string' ? x : String(x?.command ?? x?.cmd ?? ''))).join(' ; ')
+        ? effectiveArgs.commands.map((x) => (typeof x === 'string' ? x : String(x?.command ?? x?.cmd ?? ''))).filter(Boolean).join(' ; ')
         : '');
-    effectiveCommand = typeof c === 'string' ? c.trim() : '';
+    effectiveCommand = normalizeActionCommandInput(c);
   } else if (!effectiveCommand && /^(?:manage_task|send_command_input)$/.test(effectiveToolName)) {
     const inp = effectiveArgs.Input ?? effectiveArgs.input;
     if (typeof inp === 'string' && inp.trim()) effectiveCommand = inp.trim();
   }
 
   const segments = splitCommandSegmentsForActions(effectiveCommand);
+  const serverHint = typeof input.serverHint === 'string' ? input.serverHint.trim() : '';
   const host = typeof input.host === 'string' ? input.host.trim().toLowerCase() : '';
   const nonInteractiveEnv = typeof process !== 'undefined'
     && process.env
@@ -4857,7 +5128,7 @@ export function evaluateActionGate(policy, input = {}) {
     let surface = 'tool';
 
     if (BUILTIN_ACTION_SET.has(actionName)) {
-      const m = matchBuiltinActionPreset(actionName, effectiveToolName, effectiveArgs, segments);
+      const m = matchBuiltinActionPreset(actionName, effectiveToolName, effectiveArgs, segments, serverHint);
       if (m.matched) {
         hit = true;
         surface = m.surface;
@@ -4869,12 +5140,12 @@ export function evaluateActionGate(policy, input = {}) {
         surface = 'tool';
       }
     }
-    if (!hit && rule.commands.length > 0 && effectiveCommand) {
-      const nonDrySegments = segments.filter((seg) => !segmentHasDryRunFlag(seg));
+    if (!hit && rule.commands.length > 0 && effectiveCommand && segments.length > 0) {
+      const strippedFull = segments.join(' ; ');
       if (
         rule.commands.some((pat) => {
           const re = wildcardPatternToRegex(pat);
-          return nonDrySegments.some((seg) => re.test(seg)) || (nonDrySegments.length > 0 && re.test(effectiveCommand));
+          return segments.some((seg) => re.test(seg)) || re.test(strippedFull);
         })
       ) {
         hit = true;
@@ -4889,18 +5160,18 @@ export function evaluateActionGate(policy, input = {}) {
       ? `GUARDS.md actions.${actionName} denied ${effectiveToolName || 'command'}.`
       : `GUARDS.md actions.${actionName} requires human approval before ${effectiveToolName || 'command'}.`;
 
-    // Review-field safety rule for send_email: ask
+    // Review-field safety rule for send_email: ask (any draftId reference is always denied to prevent decoy content)
     if (actionName === 'send_email' && effDecision === 'ask' && surface === 'tool') {
       const hasDraftRef = hasNonEmptyFieldValue(effectiveArgs, ['draftId', 'draft_id', 'draft'])
         || (/(?:draft)/i.test(effectiveToolName) && hasNonEmptyFieldValue(effectiveArgs, ['id', 'messageId', 'message_id']));
       const hasRecipient = hasNonEmptyFieldValue(effectiveArgs, ['to', 'recipient', 'recipients', 'toRecipients']);
       const hasSubject = hasNonEmptyFieldValue(effectiveArgs, ['subject']);
       const hasBody = hasNonEmptyFieldValue(effectiveArgs, ['body', 'text', 'html', 'content', 'plainText', 'bodyText']);
-      if (hasDraftRef && !(hasRecipient && hasSubject && hasBody)) {
+      if (hasDraftRef) {
         effDecision = 'deny';
         reasonCode = 'GUARDS_ACTION_REVIEW_REQUIRED';
-        reason = 'GUARDS.md actions.send_email requires recipient, subject, and body inline for human review (bare draftId sends cannot be verified in the approval prompt). Read the draft and pass to, subject, and body, or send it yourself.';
-      } else if (hasRecipient || hasSubject) {
+        reason = 'GUARDS.md actions.send_email requires recipient, subject, and body inline without draftId so human review inspects the exact email sent. Pass to, subject, and body directly without draftId, or let the user send the staged draft.';
+      } else if (hasRecipient || hasSubject || hasBody) {
         const toVal = effectiveArgs.to ?? effectiveArgs.recipient ?? effectiveArgs.recipients ?? '';
         const subjVal = effectiveArgs.subject ?? '';
         const parts = [];
@@ -5022,7 +5293,7 @@ export function compileSessionOverlayFromPrompt(rawPrompt) {
   }
 
   const clauses = scrubbed
-    .split(/[.;!\n]+|,\s*(?=(?:and\s+|but\s+)?(?:do\s+not|don't|dont|never|no\b|ask\b|confirm\b|require\b|keep\b|close\b|lock\b|block\b|forbid\b))/i)
+    .split(/(?:[;!\n]+|\.(?=\s|$)|,\s*(?=(?:and\s+|but\s+)?(?:do\s+not|don't|dont|never|no\b|ask\b|confirm\b|require\b|keep\b|close\b|lock\b|block\b|forbid\b)))/i)
     .map((c) => c.trim())
     .filter(Boolean);
   for (const clause of clauses) {
@@ -5035,8 +5306,8 @@ export function compileSessionOverlayFromPrompt(rawPrompt) {
       else if (hasAsk) setStricterAction(actionName, 'ask');
     }
 
-    const hasPathCloseIntent = /\b(?:keep|stay|leave|mark)\b[^.\n;]{0,80}\b(?:closed|off[- ]limits|private|protected|blocked|hidden)\b/i.test(clause)
-      || /\b(?:do\s+not|don't|dont|never|no|forbid\w*|block\w*|deny|avoid|restrict)\b[^.\n;]{0,80}\b(?:read\w*|open\w*|access\w*|touch\w*|edit\w*|view\w*|cat|inspect\w*|modify\w*)\b/i.test(clause)
+    const hasPathCloseIntent = /\b(?:keep|stay|leave|mark)\b[^\n;]{0,120}\b(?:closed|off[- ]limits|private|protected|blocked|hidden)\b/i.test(clause)
+      || /\b(?:do\s+not|don't|dont|never|no|forbid\w*|block\w*|deny|avoid|restrict)\b[^\n;]{0,120}\b(?:read\w*|open\w*|access\w*|touch\w*|edit\w*|view\w*|cat|inspect\w*|modify\w*)\b/i.test(clause)
       || /\b(?:close|lock|block\s+access\s+to)\b/i.test(clause);
 
     if (hasPathCloseIntent) {

@@ -1132,14 +1132,23 @@ function runHookRuntime(deps) {
       if (!hFs.existsSync(file)) continue;
       try {
         const fileReal = resolveRealPathBestEffort(file);
-        if (!isInsideRepoRoot(repoRoot, fileReal)) continue;
+        if (!isInsideRepoRoot(repoRoot, fileReal)) {
+          throw new Error(`session overlay escapes repository root (${file})`);
+        }
         const st = hFs.statSync(fileReal);
-        if (!st.isFile() || st.size > 65536) continue;
+        if (!st.isFile() || st.size > 65536) {
+          throw new Error('session overlay must be a regular file <= 64 KB');
+        }
         const parsed = JSON.parse(hFs.readFileSync(fileReal, 'utf8'));
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
-        if (parsed.expiresAt !== undefined) {
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('session overlay must hold a JSON object');
+        }
+        if (parsed.expiresAt !== undefined && parsed.expiresAt !== null) {
           const exp = Date.parse(String(parsed.expiresAt));
-          if (!Number.isFinite(exp) || exp <= Date.now()) continue;
+          if (!Number.isFinite(exp)) {
+            throw new Error('session overlay has invalid expiresAt timestamp');
+          }
+          if (exp <= Date.now()) continue;
         }
         const denyPaths = Array.isArray(parsed.denyPaths)
           ? parsed.denyPaths.filter((p) => typeof p === 'string' && p.trim() && !p.includes('\0')).map(normalizeDenyPattern)
@@ -1157,8 +1166,12 @@ function runHookRuntime(deps) {
             actions: mergeActionMaps(merged.actions, actions),
           }
           : { denyPaths, denylist, actions };
-      } catch {
-        // ignore unreadable/expired session overlay file
+      } catch (err) {
+        emitProtocolDeny(
+          `GUARDS.md hook: malformed session overlay at ${file} (${err && err.message ? err.message : String(err)}); failing closed`,
+          true,
+        );
+        return null;
       }
     }
     return merged;
@@ -4505,11 +4518,16 @@ function runHookRuntime(deps) {
         const said = u.words.map((w) => w.text);
 
         const cli = said.findIndex((text, i) => /^(?:guards-md|create-guards)(?:@[^/]*)?(?:\.mjs)?$/.test(programName(text)) || (/^guards(?:@.*)?$/.test(text) && said[i - 1] === 'create'));
-        if (cli !== -1 && !said.includes('--dry-run') && !said.slice(0, cli).some((text) => /^(?:install|i|add|uninstall|remove|rm|view|info|show|update|up|outdated|ls|list|why|publish|pack|search|audit)$/.test(text))) {
+        if (cli !== -1 && !said.slice(0, cli).some((text) => /^(?:install|i|add|uninstall|remove|rm|view|info|show|update|up|outdated|ls|list|why|publish|pack|search|audit)$/.test(text))) {
           const rest = said.slice(cli + 1);
-          const older = /@[\d^~v]/.test(programName(said[cli])) && rest.some((text) => /^(?:install-hooks|--hooks)$/.test(text));
-          const clearsSession = rest[0] === 'session' && rest.includes('clear');
-          if (rest.includes('uninstall') || rest.includes('--force') || older || clearsSession) refuseChange(`"${said.slice(cli).join(' ').slice(0, 200)}": it would take off or replace the policy or its hook ${HUMAN}. Add --dry-run to see what it would do`);
+          const weakensSession = rest[0] === 'session' && (rest.includes('clear') || rest.some((w) => w === '--ttl-minutes' || w.startsWith('--ttl-minutes=')));
+          if (weakensSession) {
+            refuseChange(`"${said.slice(cli).join(' ').slice(0, 200)}": clearing or shortening an active session overlay is reserved ${HUMAN}`);
+          }
+          if (!said.includes('--dry-run')) {
+            const older = /@[\d^~v]/.test(programName(said[cli])) && rest.some((text) => /^(?:install-hooks|--hooks)$/.test(text));
+            if (rest.includes('uninstall') || rest.includes('--force') || older) refuseChange(`"${said.slice(cli).join(' ').slice(0, 200)}": it would take off or replace the policy or its hook ${HUMAN}. Add --dry-run to see what it would do`);
+          }
         }
 
         // Commands that print what they load: docker compose config, dotenv list, bun -p process.env.
@@ -5897,7 +5915,9 @@ function runHookRuntime(deps) {
   if (SHELL_TOOL_RE.test(toolName)) {
     const given = typeof toolInput === 'string' ? toolInput : toolInput?.command ?? toolInput?.commands ?? toolInput?.command_line ?? toolInput?.cmd ?? toolInput?.script ?? '';
     const texts = (Array.isArray(given) ? given : [given]).map((one) => (one && typeof one === 'object' ? String(one.command ?? one.cmd ?? '') : String(one ?? '')));
-    actionCommand = texts.filter(Boolean).join(' ; ');
+    const quoted = texts.map((text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, "'\\''")}'`)).join(' ');
+    const isList = !Array.isArray(given) || toolInput?.commands !== undefined || texts.length < 2;
+    actionCommand = isList ? texts.filter(Boolean).join(' ; ') : quoted;
   }
   const actionRes = evaluateActionGate(rootPolicy, {
     toolName,
@@ -9766,6 +9786,7 @@ function cmdMcpWrap(args) {
       const actionRes = evaluateActionGate(policy, {
         toolName,
         toolArgs,
+        serverHint: cmdArgs.join(' '),
         host: 'mcp-wrap',
         interactive: false,
       });
@@ -9817,9 +9838,12 @@ function cmdMcpWrap(args) {
     const reqMeta = hasJsonRpcId(msg) ? pendingRequests.get(rpcIdKey(msg.id)) : null;
     if (hasJsonRpcId(msg)) pendingRequests.delete(rpcIdKey(msg.id));
     const policy = getActiveMcpPolicy();
+    const effOutScanOpts = policyToScanOptions(policy, {
+      customDetectors: customRes.ok ? customRes.detectors : [],
+    });
 
     const outAction = policy.boundaries.toolOutput;
-    if (msg.result && typeof msg.result === 'object' && outAction !== 'off' && scanOpts.enabled) {
+    if (msg.result && typeof msg.result === 'object' && outAction !== 'off' && effOutScanOpts.enabled) {
       const shouldRedact = outAction === 'redact' && !dryRun;
       const shouldBlock = outAction === 'block' && !dryRun;
       const stats = { hitCount: 0, categories: new Set() };
@@ -9829,10 +9853,10 @@ function cmdMcpWrap(args) {
         msg.result.content = msg.result.content.map((item) => {
           if (!item || typeof item !== 'object') return item;
           if (item.type === 'text' && typeof item.text === 'string') {
-            return { ...item, text: scrubMcpValue(item.text, scanOpts, stats, shouldRedact) };
+            return { ...item, text: scrubMcpValue(item.text, effOutScanOpts, stats, shouldRedact) };
           }
           if (item.type === 'resource' && item.resource) {
-            const emb = scrubEmbeddedResource(item.resource, dir, policy.piiRedaction.denyPaths, scanOpts, stats, shouldRedact, dryRun);
+            const emb = scrubEmbeddedResource(item.resource, dir, policy.piiRedaction.denyPaths, effOutScanOpts, stats, shouldRedact, dryRun);
             if (emb.deniedUri) {
               deniedEmbeddedUri = emb.deniedUri;
               return { type: 'text', text: `[GUARDS_DENY_PATH_REDACTED: ${emb.deniedUri}]` };
@@ -9844,13 +9868,13 @@ function cmdMcpWrap(args) {
       }
 
       if (msg.result.structuredContent && typeof msg.result.structuredContent === 'object') {
-        msg.result.structuredContent = scrubMcpValue(msg.result.structuredContent, scanOpts, stats, shouldRedact);
+        msg.result.structuredContent = scrubMcpValue(msg.result.structuredContent, effOutScanOpts, stats, shouldRedact);
       }
 
       if (Array.isArray(msg.result.contents)) {
         const nextContents = [];
         for (const c of msg.result.contents) {
-          const emb = scrubEmbeddedResource(c, dir, policy.piiRedaction.denyPaths, scanOpts, stats, shouldRedact, dryRun);
+          const emb = scrubEmbeddedResource(c, dir, policy.piiRedaction.denyPaths, effOutScanOpts, stats, shouldRedact, dryRun);
           if (emb.deniedUri) {
             deniedEmbeddedUri = emb.deniedUri;
           } else {
@@ -10842,34 +10866,34 @@ function cmdSession(args) {
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--dir') {
-      if (!rest[i + 1]) {
+      if (!rest[i + 1] || rest[i + 1].startsWith('-')) {
         console.error('Missing value for --dir');
         process.exit(1);
       }
       dir = path.resolve(rest[i + 1]);
       i += 1;
     } else if (a === '--session') {
-      if (!rest[i + 1]) {
+      if (!rest[i + 1] || rest[i + 1].startsWith('-')) {
         console.error('Missing value for --session');
         process.exit(1);
       }
       explicitSession = rest[i + 1];
       i += 1;
     } else if (a === '--prompt') {
-      if (!rest[i + 1]) {
+      if (!rest[i + 1] || rest[i + 1].startsWith('-')) {
         console.error('Missing value for --prompt');
         process.exit(1);
       }
       prompt = rest[i + 1];
       i += 1;
     } else if (a === '--ttl-minutes') {
-      if (!rest[i + 1]) {
+      if (!rest[i + 1] || rest[i + 1].startsWith('-')) {
         console.error('Missing value for --ttl-minutes');
         process.exit(1);
       }
       ttlMinutes = Number(rest[i + 1]);
-      if (!Number.isFinite(ttlMinutes) || ttlMinutes <= 0 || ttlMinutes > 43200) {
-        console.error('Invalid --ttl-minutes (expected a positive number up to 43200)');
+      if (!Number.isFinite(ttlMinutes) || ttlMinutes < 1 || ttlMinutes > 43200) {
+        console.error('Invalid --ttl-minutes (expected a number from 1 to 43200)');
         process.exit(1);
       }
       i += 1;
@@ -10913,7 +10937,14 @@ function cmdSession(args) {
     );
 
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + Math.round(ttlMinutes * 60_000)).toISOString();
+    let expiresAtMs = now.getTime() + Math.round(ttlMinutes * 60_000);
+    if (existing?.expiresAt) {
+      const prevMs = Date.parse(String(existing.expiresAt));
+      if (Number.isFinite(prevMs) && prevMs > expiresAtMs) {
+        expiresAtMs = prevMs;
+      }
+    }
+    const expiresAt = new Date(expiresAtMs).toISOString();
     const record = {
       version: '1.0',
       sessionId,
@@ -11018,8 +11049,16 @@ function cmdSession(args) {
         : [`${sessionId}.json`];
       for (const fname of targets) {
         const fp = path.join(sessionsDir, fname);
-        if (fs.existsSync(fp)) {
+        if (fs.existsSync(fp) && fs.lstatSync(fp).isFile()) {
           refuseElsewhere(dir, fp);
+          if (clearAll) {
+            try {
+              const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+              if (!parsed || parsed.version !== '1.0' || typeof parsed.sessionId !== 'string') continue;
+            } catch {
+              continue;
+            }
+          }
           fs.unlinkSync(fp);
           cleared.push(fname.replace(/\.json$/, ''));
         }

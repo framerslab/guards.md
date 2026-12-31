@@ -681,6 +681,10 @@ public static class GuardsEngine
                 {
                     throw new GuardsPolicyParseException("Action key must not be empty", lineNo);
                 }
+                if (ForbiddenKeys.Contains(key))
+                {
+                    throw new GuardsPolicyParseException($"Forbidden prototype-pollution key '{key}' in actions", lineNo);
+                }
                 if (rawVal.Length == 0)
                 {
                     currentActionName = key;

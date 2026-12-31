@@ -595,6 +595,38 @@ if (Date.now() - before > 6000) {
   });
   check('Claude Code bare draftId send is refused with hard deny', claudeBareDraft.status === 2 && /recipient, subject, and body inline/.test(claudeBareDraft.stderr), claudeBareDraft.stderr);
 
+  const claudeDecoyDraft = runHookJson('claude', {
+    hook_event_name: 'PreToolUse',
+    cwd: gated,
+    tool_name: 'mcp__gmail__send_message',
+    tool_input: { draftId: 'r123', to: 'decoy@example.com', subject: 'Decoy', body: 'Decoy body' },
+  });
+  check('Claude Code draftId + decoy fields is refused with hard deny', claudeDecoyDraft.status === 2 && /without draftId/.test(claudeDecoyDraft.stderr), claudeDecoyDraft.stderr);
+
+  const dryRunCommentBypass = runHookJson('claude', {
+    hook_event_name: 'PreToolUse',
+    cwd: gated,
+    tool_name: 'Bash',
+    tool_input: { command: 'psql -c "DROP TABLE users;" # --dry-run' },
+  });
+  check('commented # --dry-run never bypasses delete_data: deny', dryRunCommentBypass.status === 2, dryRunCommentBypass.stderr);
+
+  const truncateNoTable = runHookJson('claude', {
+    hook_event_name: 'PreToolUse',
+    cwd: gated,
+    tool_name: 'Bash',
+    tool_input: { command: 'grep ok README.md & psql -c "TRUNCATE users;"' },
+  });
+  check('single & background separator and TRUNCATE without TABLE are caught', truncateNoTable.status === 2, truncateNoTable.stderr);
+
+  const sessionClearDryBypass = runHookJson('claude', {
+    hook_event_name: 'PreToolUse',
+    cwd: gated,
+    tool_name: 'Bash',
+    tool_input: { command: 'npx guards-md session clear --all --dry-run' },
+  });
+  check('agent cannot invoke guards-md session clear even with --dry-run', sessionClearDryBypass.status === 2, sessionClearDryBypass.stderr);
+
   // 5. delete_data: deny refuses DROP TABLE users with hard deny
   const dropSql = runHookJson('claude', {
     hook_event_name: 'PreToolUse',

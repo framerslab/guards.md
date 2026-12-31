@@ -408,6 +408,9 @@ final class Guards
                 if ($key === '') {
                     throw new GuardsPolicyParseException('Action key must not be empty', $lineNo);
                 }
+                if (in_array($key, self::FORBIDDEN_KEYS, true)) {
+                    throw new GuardsPolicyParseException("Forbidden prototype-pollution key '{$key}' in actions", $lineNo);
+                }
                 if ($rawVal === '') {
                     $currentActionName = $key;
                     $rawActionObjects[$key] = [

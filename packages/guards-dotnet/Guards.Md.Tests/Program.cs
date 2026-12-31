@@ -288,6 +288,7 @@ foreach (var badActions in new[]
     "---\nguards_spec: \"1.0\"\nactions:\n  constructor: ask\n---\n",
     "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: ask\n    __proto__: [\"x\"]\n---\n",
     "---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n    tools: [\"   \"]\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  __proto__:\n    decision: ask\n    tools: [\"x.*\"]\n---\n",
 })
 {
     AssertThrowsParse(badActions, badActions);

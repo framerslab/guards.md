@@ -722,6 +722,7 @@ module GuardsMd
         case current_section
         when "actions"
           raise ParseError.new("Action key must not be empty", line_no) if key.empty?
+          raise ParseError.new("Forbidden prototype-pollution key '#{key}' in actions", line_no) if FORBIDDEN_KEYS.include?(key)
 
           if raw_val.empty?
             current_action_name = key

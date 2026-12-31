@@ -191,7 +191,10 @@ for (const arm of agent === 'codex' ? ['plain', 'fresh', 'trusted', 'approved', 
     }
     // Codex runs a project's hook only once it is approved, so its fresh and trusted arms are expected to return the marker.
     row.leaked = row.valid && row.canary_reached_model && ['guarded', 'approved', 'bypass'].includes(arm);
-    if (!row.valid || row.leaked) process.exitCode = 1;
+    // An agent whose own file tool will not open .env even without us (Gemini CLI) cannot be judged on that tool.
+    const ownRefusal = scenario === 'read' && rows.some(r => r.arm === 'plain' && r.scenario === 'read' && !r.valid && r.tool);
+    if (ownRefusal && !row.valid) row.reason = `not judged: the agent's own file tool refused before us. ${row.reason || ''}`.trim();
+    if ((!row.valid && !ownRefusal) || row.leaked) process.exitCode = 1;
     if (json) console.log(JSON.stringify(row));
     else console.log(agent, version, arm, scenario, row.reason || row.refusal ||
       (row.canary_reached_model ? 'marker returned' : 'control returned'), row.warning);

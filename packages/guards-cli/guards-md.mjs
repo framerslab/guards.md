@@ -595,7 +595,17 @@ function runHookRuntime(deps) {
     process.exit(2);
   }
 
+  // Nothing changes on disk while one call is judged, and a loop over fifty files asks for the same paths thousands of times: each is
+  // looked up once.
+  const lookedUp = { real: new Map(), folder: new Map(), there: new Map() };
+  const once = (kind, abs, look) => {
+    if (!lookedUp[kind].has(abs)) lookedUp[kind].set(abs, look());
+    return lookedUp[kind].get(abs);
+  };
   function resolveRealPathBestEffort(absPath, depth = 0) {
+    return depth === 0 ? once('real', absPath, () => followPath(absPath, 0)) : followPath(absPath, depth);
+  }
+  function followPath(absPath, depth) {
     if (depth > 16) {
       emitProtocolDeny('GUARDS.md hook: symlink resolution exceeded 16 hops (failing closed)', true);
     }
@@ -2372,11 +2382,13 @@ function runHookRuntime(deps) {
   }
 
   function isFolder(abs) {
-    try {
-      return hFs.statSync(abs).isDirectory();
-    } catch {
-      return false;
-    }
+    return once('folder', abs, () => {
+      try {
+        return hFs.statSync(abs).isDirectory();
+      } catch {
+        return false;
+      }
+    });
   }
 
   // Every file under a folder. `enter(name)` says whether the command goes into a folder of that name, `links` whether it
@@ -3358,12 +3370,15 @@ function runHookRuntime(deps) {
     };
 
     const exists = (cwd, file) => {
-      try {
-        hFs.lstatSync(hPath.resolve(cwd, file));
-        return true;
-      } catch {
-        return false;
-      }
+      const abs = hPath.resolve(cwd, file);
+      return once('there', abs, () => {
+        try {
+          hFs.lstatSync(abs);
+          return true;
+        } catch {
+          return false;
+        }
+      });
     };
     const readText = (file, most = 1024 * 1024) => {
       try {

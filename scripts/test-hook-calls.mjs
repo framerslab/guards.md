@@ -547,9 +547,10 @@ for (const command of ['git checkout -- .gitignore README.md', 'git checkout .gi
 git('reset', '-q', '--hard');
 for (const command of ['git checkout HEAD -- .gitignore', 'git restore .gitignore', 'git checkout .gitignore', 'git restore --staged .gitignore']) await ask({ command, want: 'allowed', dir: older });
 
-// A program with a thousand strings, and a long one, answer in a moment.
+// A program with a thousand strings, a long one, and a loop over sixty files answer in a moment.
+const sixty = Array.from({ length: 60 }, (_x, n) => `file${n}`).join(' ');
 const strings = Array.from({ length: 1500 }, (_x, n) => `'a${n}.b'`).join(',');
-for (const command of [`python3 - <<'EOF'\nx = [${strings}]\nEOF`, `python3 - <<'EOF'\nx = '${'QUJD'.repeat(20000)}'\nEOF`, `echo ${'('.repeat(20000)}`]) {
+for (const command of [`python3 - <<'EOF'\nx = [${strings}]\nEOF`, `python3 - <<'EOF'\nx = '${'QUJD'.repeat(20000)}'\nEOF`, `echo ${'('.repeat(20000)}`, `for f in ${sixty}; do cp $f.txt backup/$f.bak; done`]) {
   const start = Date.now();
   await ask({ command, want: 'allowed' });
   total += 1;

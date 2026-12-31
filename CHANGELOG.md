@@ -14,10 +14,11 @@ More ways past the check, found by reviewers and by our own reading of it. Each 
 - When git took too long to say what a checkout or a reset would replace, the command went through. Now it is refused, with the reason.
 - An apostrophe in a note on the same line, `/* don't */`, could hide a file name from the check.
 
-On a Mac the check could wait for ever:
+Slow or stuck before, and quick now:
 
-- A command that writes to `/dev/stderr` or `/dev/stdout`, such as `npm test | tee /dev/stderr`, made the check read from there. It reads files only now.
-- It never asks a server for a commit that is missing from a partial clone, and it gives git a limited time.
+- A loop over many files, such as `for f in …; do cp $f.txt backup/$f.bak; done`, took the check ten seconds and more. It takes a fraction of a second.
+- On a Mac, a command that writes to `/dev/stderr` or `/dev/stdout`, such as `npm test | tee /dev/stderr`, made the check wait for ever. It reads files only now.
+- The check never asks a server for a commit that is missing from a partial clone, and it gives git a limited time.
 
 Refused before, and let through now:
 

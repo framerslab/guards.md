@@ -936,7 +936,7 @@ fn matches_builtin_mcp_action(act_name: &str, tool_name: &str, tool_args: &Value
         return false;
     }
     let leaf = tool_name
-        .rsplit(|c| c == '/' || c == '.')
+        .rsplit(['/', '.'])
         .next()
         .unwrap_or(tool_name);
     let leaf = leaf.rsplit("__").next().unwrap_or(leaf);

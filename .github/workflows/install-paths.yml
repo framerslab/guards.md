@@ -1,0 +1,159 @@
+name: Install paths
+
+# Installs the published packages the way the documentation says to, on three systems, and follows each one through
+# blocking, configuring and removing. ci.yml tests the code in a pull request; this tests what people download.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published version to test
+        default: latest
+  schedule:
+    - cron: '17 9 * * 1'
+  pull_request:
+    paths:
+      - scripts/install-paths.mjs
+      - .github/workflows/install-paths.yml
+      - packages/guards-cli/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-paths-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GUARDS_VERSION: ${{ inputs.version || 'latest' }} # not VERSION: MSBuild would take that for the project's own
+
+jobs:
+  candidate:
+    # What this branch would publish: packed, installed from the file, and walked on three systems before any release.
+    name: This branch, packed (${{ matrix.path }}, ${{ matrix.os }})
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        path: [npx-tarball, npm-dev-tarball]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pack, then install, block, configure, repeat, remove
+        shell: bash
+        run: |
+          (cd packages/guards-cli && npm pack --silent && mv guards-md-*.tgz "$RUNNER_TEMP/candidate.tgz")
+          set +e
+          node scripts/install-paths.mjs --path "${{ matrix.path }}" --tarball "$RUNNER_TEMP/candidate.tgz" | tee row.json
+          RC=${PIPESTATUS[0]}
+          { echo "### ${{ matrix.path }} on ${{ matrix.os }}: $([ "$RC" = 0 ] && echo held || echo problems)"; echo '```json'; cat row.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$RC"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-${{ matrix.path }}-${{ matrix.os }}
+          path: row.json
+          retention-days: 7
+
+  path:
+    name: ${{ matrix.path }} (${{ matrix.os }})
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        path: [npx, npm-create, npm-dev, npm-global, pnpm-dlx, pnpm-create, yarn-dlx, bunx, bun-create, deno, brew, uvx, pipx, pip, go-run]
+        exclude:
+          - { os: windows-latest, path: brew }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: matrix.path == 'go-run'
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+      - name: Install the package manager under test
+        shell: bash
+        run: |
+          case "${{ matrix.path }}" in
+            pnpm-*) npm i -g pnpm ;;
+            yarn-dlx) npm i -g corepack --force && corepack enable && corepack prepare yarn@stable --activate ;;
+            bun*) npm i -g bun ;;
+            deno) npm i -g deno ;;
+            uvx) pip install -q uv ;;
+            pipx) pip install -q pipx; echo "PIPX_HOME=$RUNNER_TEMP/pipx" >> "$GITHUB_ENV"; echo "PIPX_BIN_DIR=$RUNNER_TEMP/pipx/bin" >> "$GITHUB_ENV" ;;
+            brew) [ -d /home/linuxbrew ] && echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH" ;;
+          esac
+      - name: Install, block, configure, repeat, remove
+        shell: bash
+        run: |
+          set +e
+          node scripts/install-paths.mjs --path "${{ matrix.path }}" --version "$GUARDS_VERSION" | tee row.json
+          RC=${PIPESTATUS[0]}
+          { echo "### ${{ matrix.path }} on ${{ matrix.os }}: $([ "$RC" = 0 ] && echo held || echo problems)"; echo '```json'; cat row.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$RC"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: row-${{ matrix.path }}-${{ matrix.os }}
+          path: row.json
+          retention-days: 7
+
+  documented:
+    name: Commands on the home page
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run each install command the home page shows, each in an empty folder
+        shell: bash
+        run: |
+          set +e
+          pip install -q uv 2>/dev/null; npm i -g pnpm bun >/dev/null 2>&1
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)" 2>/dev/null
+          node -e '
+            const html = require("fs").readFileSync("site/index.html", "utf8");
+            const un = (s) => s.replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&quot;/g, "\"").replace(/&amp;/g, "&");
+            for (const m of html.matchAll(/data-pm="([^"]+)" data-init-cmd="([^"]+)"/g)) console.log(m[1] + "\t" + un(m[2]));
+          ' > commands.tsv
+          FAIL=0
+          echo '| tab | command | exit | files written | coding agent hook installed |' > table.md
+          echo '| --- | --- | --- | --- | --- |' >> table.md
+          while IFS=$'\t' read -r PM CMD; do
+            D="$(mktemp -d)"; cd "$D" || exit 1; git init -q
+            case "$PM" in
+              cargo) cargo init -q --name demo . >/dev/null 2>&1 ;;
+              dotnet) dotnet new console >/dev/null 2>&1 ;;
+              jvm) V="$(sed -nE 's/.*guards-md-([0-9.]+)\.jar.*/\1/p' <<<"$CMD")"; curl -sSLO "https://github.com/framerslab/guards.md/releases/download/v$V/guards-md-$V.jar" ;;
+            esac
+            git add -A; git -c user.name=t -c user.email=t@example.com commit -qm base --allow-empty
+            timeout 170 bash -c "$CMD" > "$D.log" 2>&1 < /dev/null; RC=$?
+            [ "$RC" = 0 ] || { FAIL=1; echo "::group::$PM failed"; tail -30 "$D.log"; echo '::endgroup::'; }
+            FILES="$(git status --porcelain -uall | grep -vE '(^| )(bin|obj|node_modules)/' | awk '{print $2}' | head -12 | tr '\n' ' ')"
+            HOOK=no; [ -f .claude/settings.json ] && HOOK=yes
+            cd "$GITHUB_WORKSPACE"; echo "| $PM | \`$CMD\` | $RC | $FILES | $HOOK |" >> table.md
+          done < commands.tsv
+          cat table.md; cat table.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$FAIL"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: documented
+          path: table.md
+          retention-days: 7

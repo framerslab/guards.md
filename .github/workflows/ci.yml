@@ -227,19 +227,15 @@ jobs:
           printf 'export const ok = true;\n' > "$TMP/repo/src/index.ts"
           ln -s "$TMP/repo/.env.production" "$TMP/repo/src/innocent.txt"
 
-          # Verify Claude native permissions.deny & Codex 0.180.0 hooks.json & OpenCode V2 permissions
+          # Verify Claude native permissions.deny & Codex 0.180.0 hooks.json (OpenCode: scripts/test-install.mjs)
           node -e '
             const fs = require("fs");
             const claude = JSON.parse(fs.readFileSync(process.argv[1] + "/.claude/settings.json", "utf8"));
-            if (!claude.permissions?.deny?.includes("Read(./.env.*)")) throw new Error("Missing Claude native Read(./.env.*) deny");
+            if (!claude.permissions?.deny?.includes("Read(./*.pem)")) throw new Error("Missing Claude native Read(./*.pem) deny");
             if (!claude.permissions?.deny?.includes("Edit(./GUARDS.md)")) throw new Error("Missing Claude self-protect Edit(./GUARDS.md)");
             const codex = JSON.parse(fs.readFileSync(process.argv[1] + "/.codex/hooks.json", "utf8"));
             if ("guards_spec" in codex || "note" in codex || !Array.isArray(codex.hooks?.PreToolUse)) {
               throw new Error("Invalid Codex 0.180.0 hooks.json shape");
-            }
-            const oc = JSON.parse(fs.readFileSync(process.argv[1] + "/.opencode/opencode.json", "utf8"));
-            if (!Array.isArray(oc.permissions) || !oc.permissions.some((r) => r.action === "read" && r.effect === "deny")) {
-              throw new Error("Invalid OpenCode opencode.json permissions");
             }
           ' "$TMP/repo"
 
@@ -329,7 +325,7 @@ jobs:
             node -e '
               (async () => {
                 const pluginMod = (await import("./.opencode/plugins/guards-md-deny-paths.js")).default;
-                const hooks = pluginMod();
+                const hooks = await pluginMod.server();
                 await hooks["tool.execute.before"]({ tool: "read_file" }, { args: { filePath: "src/index.ts" } });
                 let blocked = false;
                 try {
@@ -348,6 +344,9 @@ jobs:
 
       - name: Git hooks in real repositories (own hooks, shared folder, Husky, worktree, upgrade, uninstall)
         run: node scripts/test-git-hooks.mjs
+
+      - name: What init --hooks writes for each agent, and where it writes nothing (home folder, upgrade from 1.3.2)
+        run: node scripts/test-install.mjs
 
       - name: Test 12-agent --all-agents hooks, discover/sync/uninstall, gate, ANSI pipe, pre-commit symlink, and commit-msg denylist
         run: |
@@ -396,7 +395,7 @@ jobs:
           for f in \
             .claude/settings.json \
             .codex/hooks.json \
-            .opencode/opencode.json \
+            .opencode/plugins/guards-md-deny-paths.js \
             .cursor/hooks.json \
             .cursorignore \
             .windsurf/hooks.json \
@@ -467,7 +466,7 @@ jobs:
             const fs = require("fs");
             const cfg = JSON.parse(fs.readFileSync(process.argv[1] + "/.claude/settings.json", "utf8"));
             if (!cfg.permissions?.deny?.includes("Bash(rm -rf /)")) throw new Error("Lost user custom Claude deny rule");
-            if (cfg.permissions.deny.includes("Read(./.env.*)")) throw new Error("Failed to remove managed Claude deny rule");
+            if (cfg.permissions.deny.includes("Read(./*.pem)")) throw new Error("Failed to remove managed Claude deny rule");
           ' "$TMP/all12"
           # Re-install default hooks on all12 for subsequent gate/pipe assertions
           node "$CLI" install-hooks --dir "$TMP/all12"
@@ -483,7 +482,7 @@ jobs:
             const dir = process.argv[1];
             const m = JSON.parse(fs.readFileSync(dir + "/.guards/managed.json", "utf8"));
             if (m.claudePermissionsDeny.includes("Read(./.env)")) throw new Error("Pre-existing Claude rule wrongly marked managed");
-            if (!m.claudePermissionsDeny.includes("Read(./.env.*)")) throw new Error("Newly added Claude rule missing from managed");
+            if (!m.claudePermissionsDeny.includes("Read(./*.pem)")) throw new Error("Newly added Claude rule missing from managed");
             if (m.openCodePermissions.includes("read:.env:deny")) throw new Error("Pre-existing OpenCode rule wrongly marked managed");
             const gem = JSON.parse(fs.readFileSync(dir + "/.gemini/settings.json", "utf8"));
             gem.theme = "dark";
@@ -497,7 +496,7 @@ jobs:
             const fs = require("fs");
             const dir = process.argv[1];
             const cl = JSON.parse(fs.readFileSync(dir + "/.claude/settings.json", "utf8"));
-            if (!cl.permissions?.deny?.includes("Read(./.env)") || cl.permissions.deny.includes("Read(./.env.*)")) {
+            if (!cl.permissions?.deny?.includes("Read(./.env)") || cl.permissions.deny.includes("Read(./*.pem)")) {
               throw new Error("Claude pre-existing rule preservation failed: " + JSON.stringify(cl));
             }
             const oc = JSON.parse(fs.readFileSync(dir + "/.opencode/opencode.json", "utf8"));

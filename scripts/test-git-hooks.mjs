@@ -193,7 +193,7 @@ for (const [name, text] of [
   p.put('packages/shop/package.json', '{}\n');
   const shop = path.join(p.dir, 'packages/shop');
   p.run(process.execPath, [CLI, 'init'], shop);
-  p.run(process.execPath, [CLI, 'install-hooks', '--claude', '--git'], shop);
+  p.run(process.execPath, [CLI, 'install-hooks', '--claude', '--git', '--subfolder'], shop);
   p.git('add', '-A');
   p.run('git', ['commit', '-qnm', 'add GUARDS.md to shop']);
   guarded(p, shop);

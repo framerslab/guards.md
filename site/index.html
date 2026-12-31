@@ -31,8 +31,8 @@
   <meta name="twitter:description" content="One file in your repository says what an AI agent may read, send and save. It works in Claude Code, Codex and other coding agents, in front of MCP servers, and in your own app." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/" />
-  <script src="/theme-init.js?v=20261231g"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231g" />
+  <script src="/theme-init.js?v=20261231k"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231k" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -185,60 +185,68 @@
 
   <main>
     <section class="hero">
-      <div class="wrap">
-        <div class="hero-top">
-          <div>
-            <h1>GUARDS.md <span class="h1-sub">A simple, open format for AI agent guardrails</span></h1>
-            <p class="hero-lead">
-              One file in your repository says what an AI agent may read, send and save. The guardrails are deterministic: a program checks every call, so they don't depend on the model following instructions. Run your agent in YOLO mode and they still apply. They work in coding agents, in front of MCP servers, and in your own app.
-            </p>
-            <p class="hero-next">
-              <a href="#tested">Test results</a> · <a href="#limits">What it does not stop</a> · <a href="/spec/">The format</a> · <a href="/packages/">Other languages</a>
-            </p>
-          </div>
-          <div class="hero-install">
-            <div class="cmd-carousel" data-cmd-carousel>
-              <div class="cmd-tabs" data-cmd-strip role="tablist" aria-label="Where you want to use it">
-                <button type="button" class="cmd-tab" role="tab" id="cmd-tab-agents" aria-selected="true" tabindex="0" aria-controls="init-cmd-text" data-pm="agents" data-init-cmd="npx guards-md init --hooks">Coding agents</button>
-                <button type="button" class="cmd-tab" role="tab" id="cmd-tab-mcp" aria-selected="false" tabindex="-1" aria-controls="init-cmd-text" data-pm="mcp" data-init-cmd="npx mcp-guards wrap-config .mcp.json">MCP servers</button>
-                <button type="button" class="cmd-tab" role="tab" id="cmd-tab-app" aria-selected="false" tabindex="-1" aria-controls="init-cmd-text" data-pm="app" data-init-cmd="npm install guards-sdk">Your own app</button>
-              </div>
+      <div class="wrap hero-pair">
+        <div class="hero-words">
+          <h1>GUARDS.md <span class="h1-sub">A simple, open format for AI agent guardrails</span></h1>
+          <p class="hero-lead">
+            One file in your repository says what an AI agent may read, send and save. A program checks every call against it, before the call runs, so the guardrails are deterministic and still apply in YOLO mode.
+          </p>
+          <div class="cmd-carousel" data-cmd-carousel>
+            <div class="cmd-tabs" data-cmd-strip role="tablist" aria-label="Where you want to use it">
+              <button type="button" class="cmd-tab" role="tab" id="cmd-tab-agents" aria-selected="true" tabindex="0" aria-controls="init-cmd-text" data-pm="agents" data-init-cmd="npx guards-md init --hooks">Coding agents</button>
+              <button type="button" class="cmd-tab" role="tab" id="cmd-tab-mcp" aria-selected="false" tabindex="-1" aria-controls="init-cmd-text" data-pm="mcp" data-init-cmd="npx mcp-guards wrap-config .mcp.json">MCP servers</button>
+              <button type="button" class="cmd-tab" role="tab" id="cmd-tab-app" aria-selected="false" tabindex="-1" aria-controls="init-cmd-text" data-pm="app" data-init-cmd="npm install guards-sdk">Your own app</button>
             </div>
-            <div class="cmd-box">
-              <div class="cmd-line">
-                <span class="cmd-prompt" aria-hidden="true">&gt;</span>
-                <code id="init-cmd-text" role="tabpanel" aria-labelledby="cmd-tab-agents" tabindex="0">npx guards-md init --hooks</code>
-              </div>
-              <button type="button" class="bar-btn" data-copy-target="#init-cmd-text">Copy</button>
-            </div>
-            <p class="hero-note" data-for="agents">
-              Writes the file and sets up Claude Code, Codex and OpenCode, also for work with permission prompts turned off. <code>npx guards-md uninstall</code> takes it out again.
-            </p>
-            <p class="hero-note" data-for="mcp" hidden>
-              Puts the rules in front of every server in that file that is started by a command.
-            </p>
-            <p class="hero-note" data-for="app" hidden>
-              Takes keys, passwords and personal data out of prompts and answers, also while an answer is being written.
-            </p>
           </div>
+          <div class="cmd-box">
+            <div class="cmd-line">
+              <span class="cmd-prompt" aria-hidden="true">&gt;</span>
+              <code id="init-cmd-text" role="tabpanel" aria-labelledby="cmd-tab-agents" tabindex="0">npx guards-md init --hooks</code>
+            </div>
+            <button type="button" class="bar-btn" data-copy-target="#init-cmd-text">Copy</button>
+          </div>
+          <p class="hero-note" data-for="agents">
+            Writes the file and sets up Claude Code, Codex and OpenCode. To take it out again: <code>npx guards-md uninstall</code>
+          </p>
+          <p class="hero-note" data-for="mcp" hidden>
+            Puts the rules in front of every server in that file that is started by a command.
+          </p>
+          <p class="hero-note" data-for="app" hidden>
+            Takes keys, passwords and personal data out of prompts and answers, also while an answer is being written.
+          </p>
+          <p class="hero-next">
+            <a href="#tested">Test results</a> · <a href="#limits">What it does not stop</a> · <a href="/spec/">The format</a> · <a href="/packages/">Other languages</a>
+          </p>
         </div>
+        <figure class="md-file">
+          <figcaption class="md-file-name"><span>GUARDS.md</span><button type="button" class="md-copy" data-copy-target="#example-file">Copy</button></figcaption>
+          <pre id="example-file" class="md-text" tabindex="0" aria-label="An example GUARDS.md"><span class="md-mark">---</span>
+<span class="md-key">guards_spec</span><span class="md-mark">:</span> <span class="md-value">&quot;1.0&quot;</span>
+<span class="md-key">mode</span><span class="md-mark">:</span> <span class="md-value">enforce</span>
 
-        <div class="trace" role="group" aria-label="Four calls, the line of GUARDS.md each one meets, and what comes back">
-          <div class="t-row"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f t-name">GUARDS.md</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f">---</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f">guards_spec: "1.0"</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f">mode: enforce</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f">pii_redaction:</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row"><div class="t-l t-place">Coding agents</div><div class="t-f">  deny_paths:</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row"><div class="t-l"><span class="t-call"><span class="cmd-prompt" aria-hidden="true">$</span> cat .env</span></div><div class="t-f t-lit t-stop" data-parent="deny_paths:">    - "**/.env"</div><div class="t-r t-refused"><span class="t-val decision-deny">GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")</span></div></div>
-          <div class="t-row"><div class="t-l t-next"><span class="t-call"><span class="cmd-prompt" aria-hidden="true">$</span> cat .env.example</span></div><div class="t-f t-through">&nbsp;</div><div class="t-r t-out"><span class="t-val">STRIPE_KEY=</span></div></div>
-          <div class="t-row"><div class="t-l t-place">MCP servers</div><div class="t-f">boundaries:</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row"><div class="t-l t-two"><span class="t-call">get_customer(42)</span><span class="t-before">"email": "ada@northwind.io"</span></div><div class="t-f t-lit" data-parent="boundaries:">  tool_output: redact</div><div class="t-r t-out"><span class="t-val">"email": "<span class="redact-token">[EMAIL]</span>"</span></div></div>
-          <div class="t-row"><div class="t-f">&nbsp;</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row"><div class="t-l t-place">Your own app</div><div class="t-f">&nbsp;</div><div class="t-r t-none" aria-hidden="true"></div></div>
-          <div class="t-row"><div class="t-l"><span class="t-call">Your key is sk-proj-9K8m…</span></div><div class="t-f t-lit" data-parent="boundaries:">  stream_output: redact</div><div class="t-r t-out"><span class="t-val">Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></span></div></div>
-          <div class="t-row"><div class="t-l t-none" aria-hidden="true"></div><div class="t-f t-last">---</div><div class="t-r t-none" aria-hidden="true"></div></div>
-        </div>
+<span class="md-key">pii_redaction</span><span class="md-mark">:</span>
+  <span class="md-mark"># opening these is refused</span>
+  <span class="md-key">deny_paths</span><span class="md-mark">:</span>
+    <span class="md-mark">-</span> <span class="md-value">&quot;.env&quot;</span>
+    <span class="md-mark">-</span> <span class="md-value">&quot;*.pem&quot;</span>
+
+<span class="md-mark"># keys and emails are removed</span>
+<span class="md-key">boundaries</span><span class="md-mark">:</span>
+  <span class="md-key">tool_output</span><span class="md-mark">:</span> <span class="md-value">redact</span>
+  <span class="md-key">stream_output</span><span class="md-mark">:</span> <span class="md-value">redact</span>
+<span class="md-mark">---</span>
+
+<span class="md-heading"><span class="md-mark">#</span> Guardrails for this repository</span>
+
+<span class="md-mark">-</span> Never print keys or passwords.
+<span class="md-mark">-</span> Ask before sharing customer data.</pre>
+          <pre class="md-answer" data-for="agents" tabindex="0" aria-label="An agent asks for a closed file and is refused"><span class="cmd-prompt" aria-hidden="true">$</span> cat .env
+<span class="decision-deny">GUARDS.md deny_paths blocked Bash on ".env"</span></pre>
+          <pre class="md-answer" data-for="mcp" tabindex="0" aria-label="An email address in what a server sends back, before and after" hidden><span class="does-in">"email": "ada@northwind.io"</span>
+"email": "<span class="redact-token">[EMAIL]</span>"</pre>
+          <pre class="md-answer" data-for="app" tabindex="0" aria-label="A key in an answer, as the model wrote it and as the user sees it" hidden><span class="does-in">Your key is sk-proj-9K8m…</span>
+Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></pre>
+        </figure>
       </div>
     </section>
 
@@ -250,14 +258,20 @@
           <div class="col-block">
             <h3><a href="/agents/">Coding agents</a></h3>
             <p>Claude Code, Codex, OpenCode, Gemini CLI and more. The rules are checked before the agent opens a file or runs a command.</p>
+            <pre class="does" tabindex="0" aria-label="The template without values opens as usual"><span class="does-in">$ cat .env.example</span>
+STRIPE_KEY=</pre>
           </div>
           <div class="col-block">
             <h3><a href="/agents/#mcp">MCP servers</a></h3>
             <p>A small program stands in front of each server. It refuses a call that breaks a rule, and takes secrets out of what the server sends back.</p>
+            <pre class="does" tabindex="0" aria-label="A card number in what a server sends back, before and after"><span class="does-in">"card": "4111 1111 1111 1111"</span>
+"card": "<span class="redact-token">[CREDIT_CARD]</span>"</pre>
           </div>
           <div class="col-block">
             <h3><a href="/redaction/">Your own app</a></h3>
             <p>A library for JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP. It takes keys and personal data out of text, also when a key arrives in two halves.</p>
+            <pre class="does" tabindex="0" aria-label="A key that arrives in two halves, and what the user sees"><span class="does-in">Your key is sk-pr</span> <span class="md-mark">|</span> <span class="does-in">oj-9K8m…</span>
+Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></pre>
           </div>
         </div>
       </div>
@@ -352,7 +366,7 @@
           </div>
         </div>
         <p class="prose">
-          Behind this is a list of 2,566 commands. The check has to refuse 1,622 of them and let 944 through, and we run them all on every change. <a href="/tests/">How we test</a>
+          Behind this is a list of 2,571 commands. The check has to refuse 1,625 of them and let 946 through, and we run them all on every change. <a href="/tests/">How we test</a>
         </p>
       </div>
     </section>
@@ -420,6 +434,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231g"></script>
+  <script type="module" src="/app.js?v=20261231k"></script>
 </body>
 </html>

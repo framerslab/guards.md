@@ -6232,9 +6232,11 @@ function runHookRuntime(deps) {
   }
 
   // Options after which git prints from commits that cannot be named here.
-  const WIDE_RE = /^--(?:stdin|bisect|merge|alternate-refs|exclude-hidden(?:=.*)?|single-worktree)$/;
+  const WIDE_RE = /^--(?:stdin|bisect|merge|alternate-refs|single-worktree|(?:exclude-hidden|interdiff|range-diff)(?:=.*)?)$/;
   // Options whose value may stand in the next word and that do not change which files are printed.
   const TAKES_RE = /^(?:-[OIlU]|--(?:date|encoding|output|format|unified|(?:src|dst|line)-prefix|inter-hunk-context|output-indicator-(?:new|old|context)|ws-error-highlight|diff-algorithm|anchored|word-diff-regex|ignore-matching-lines|skip-to|rotate-to|stat-(?:width|name-width|graph-width|count)))$/;
+  // The same for format-patch: where the patches go, their numbers, and what the mails say.
+  const MAIL_RE = /^(?:-[ov]|--(?:output-directory|start-number|reroll-count|suffix|subject-prefix|signature(?:-file)?|in-reply-to|to|cc|add-header|base|creation-factor|filename-max-length|cover-from-description|description-file))$/;
   // git show HEAD:src/a.js, git show :a.js: one file as it was, judged by its name like any other. Not :(top)src, :!src, :/words, and not the
   // colon in HEAD^{/fix: x} or HEAD@{10:20}.
   const isBlob = (word) => /^(?:[^-:][^:]*:.|:(?:\d:)?[^/!^(:])/.test(word.replace(/\{[^}]*\}/g, ''));
@@ -6273,7 +6275,7 @@ function runHookRuntime(deps) {
     const skip = sub === 'stash' || (sub === 'reflog' && flags[0] === 'show');
     for (let i = skip ? 1 : 0; i < flags.length; i += 1) {
       const word = flags[i];
-      if (TAKES_RE.test(word)) {
+      if (TAKES_RE.test(word) || (sub === 'format-patch' && MAIL_RE.test(word))) {
         i += 1;
         continue;
       }

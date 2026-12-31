@@ -122,7 +122,10 @@
       "cd .git && git log -p",
       "git -C .git log -p",
       "git -C .git show added",
-      "git log -p --find-object=$(git rev-parse added:.env) added"
+      "git log -p --find-object=$(git rev-parse added:.env) added",
+      "git format-patch -1 -o out added",
+      "git format-patch -1 --stdout --interdiff added",
+      "git format-patch -1 --stdout --range-diff=added"
     ],
     "git takes the check away": [
       "git reset --hard HEAD~1",
@@ -1766,7 +1769,9 @@
       "git log -p --date short -1 -- src",
       "git log -p --before 2030-01-01 -1 -- src",
       "git -C .git log --oneline",
-      "git -C .git log -p -1 -- src"
+      "git -C .git log -p -1 -- src",
+      "git format-patch -1 -o out",
+      "git format-patch -o out -v 2 --subject-prefix PATCH --to a@example.test --cc b@example.test HEAD~1"
     ],
     "git keeps the same check": [
       "git reset --hard HEAD",

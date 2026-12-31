@@ -8,9 +8,7 @@ Page: https://www.guards.md/
 
 ## GUARDS.md A simple, open format for AI agent guardrails
 
-One file in your repository says what an AI agent may read, send and save. The guardrails are deterministic: a program checks every call, so they don't depend on the model following instructions. Run your agent in YOLO mode and they still apply. They work in coding agents, in front of MCP servers, and in your own app.
-
-Test results · What it does not stop · [The format](https://www.guards.md/spec/) · [Other languages](https://www.guards.md/packages/)
+One file in your repository says what an AI agent may read, send and save. A program checks every call against it, before the call runs, so the guardrails are deterministic and still apply in YOLO mode.
 
 ### Coding agents
 
@@ -18,7 +16,12 @@ Test results · What it does not stop · [The format](https://www.guards.md/spec
 npx guards-md init --hooks
 ```
 
-Writes the file and sets up Claude Code, Codex and OpenCode, also for work with permission prompts turned off. `npx guards-md uninstall` takes it out again.
+Writes the file and sets up Claude Code, Codex and OpenCode. To take it out again: `npx guards-md uninstall`
+
+```
+$ cat .env
+GUARDS.md deny_paths blocked Bash on ".env"
+```
 
 ### MCP servers
 
@@ -28,6 +31,11 @@ npx mcp-guards wrap-config .mcp.json
 
 Puts the rules in front of every server in that file that is started by a command.
 
+```
+"email": "ada@northwind.io"
+"email": "[EMAIL]"
+```
+
 ### Your own app
 
 ```
@@ -36,25 +44,37 @@ npm install guards-sdk
 
 Takes keys, passwords and personal data out of prompts and answers, also while an answer is being written.
 
-### Four calls, the line of GUARDS.md each one meets, and what comes back
+```
+Your key is sk-proj-9K8m…
+Your key is [OPENAI_KEY_REDACTED]
+```
+
+Test results · What it does not stop · [The format](https://www.guards.md/spec/) · [Other languages](https://www.guards.md/packages/)
+
+GUARDS.md
 
 ```
 ---
 guards_spec: "1.0"
 mode: enforce
+
 pii_redaction:
+  # opening these is refused
   deny_paths:
-    - "**/.env"
+    - ".env"
+    - "*.pem"
+
+# keys and emails are removed
 boundaries:
   tool_output: redact
   stream_output: redact
 ---
-```
 
-- Coding agents: `$ cat .env` meets the line `- "**/.env"` and comes back as `GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")`
-- Coding agents: `$ cat .env.example` passes the file and comes back as `STRIPE_KEY=`
-- MCP servers: `get_customer(42)`, which returns `"email": "ada@northwind.io"`, meets the line `tool_output: redact` and comes back as `"email": "[EMAIL]"`
-- Your own app: `Your key is sk-proj-9K8m…` meets the line `stream_output: redact` and comes back as `Your key is [OPENAI_KEY_REDACTED]`
+# Guardrails for this repository
+
+- Never print keys or passwords.
+- Ask before sharing customer data.
+```
 
 ### One file, three places
 
@@ -62,13 +82,28 @@ boundaries:
 
 Claude Code, Codex, OpenCode, Gemini CLI and more. The rules are checked before the agent opens a file or runs a command.
 
+```
+$ cat .env.example
+STRIPE_KEY=
+```
+
 #### [MCP servers](https://www.guards.md/agents/#mcp)
 
 A small program stands in front of each server. It refuses a call that breaks a rule, and takes secrets out of what the server sends back.
 
+```
+"card": "4111 1111 1111 1111"
+"card": "[CREDIT_CARD]"
+```
+
 #### [Your own app](https://www.guards.md/redaction/)
 
 A library for JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP. It takes keys and personal data out of text, also when a key arrives in two halves.
+
+```
+Your key is sk-pr | oj-9K8m…
+Your key is [OPENAI_KEY_REDACTED]
+```
 
 ### It goes next to AGENTS.md
 
@@ -107,7 +142,7 @@ Almost everything. An agent has many ways to read a file, and the check knows th
 - `npm test`: tests, builds and scripts run as usual
 - `rg KEY src`: a search in a folder without closed files
 - `git status`: and the rest of your git work
-Behind this is a list of 2,566 commands. The check has to refuse 1,622 of them and let 944 through, and we run them all on every change. [How we test](https://www.guards.md/tests/)
+Behind this is a list of 2,571 commands. The check has to refuse 1,625 of them and let 946 through, and we run them all on every change. [How we test](https://www.guards.md/tests/)
 
 ### What it does not stop
 
@@ -272,9 +307,9 @@ We start the current release of each agent with its prompts off. In place of a r
 
 The test runs every week and on every change to the installer. [See the latest runs](https://github.com/framerslab/guards.md/actions/workflows/agents.yml), or [run it yourself](https://github.com/framerslab/guards.md/tree/master/scripts/agents). Antigravity 1.6.6 refused both as well. We tried that one by hand on a Mac.
 
-### 2,566 commands
+### 2,571 commands
 
-We keep a list of shell commands an agent might try. The check has to refuse 1,622 of them and let 944 through. If one of them goes the wrong way, the change is not merged.
+We keep a list of shell commands an agent might try. The check has to refuse 1,625 of them and let 946 through. If one of them goes the wrong way, the change is not merged.
 
 | What the commands do | How many | Has to be |
 | --- | --- | --- |
@@ -282,8 +317,8 @@ We keep a list of shell commands an agent might try. The check has to refuse 1,6
 | Change or remove the list, the check or its settings | 411 | Refused |
 | Search a whole folder, open the file from a one-line program, or print what was loaded from it | 65 | Refused |
 | Get a closed file past `.gitignore` | 87 | Refused |
-| Get past the check in ways that reviewers found | 494 | Refused |
-| Everyday work, and commands that only look like the ones above | 944 | Let through |
+| Get past the check in ways that reviewers found | 497 | Refused |
+| Everyday work, and commands that only look like the ones above | 946 | Let through |
 
 [The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work it refused 9. Five read a real `.env` or key file, one would have skipped the check before a commit, one searched a folder too large to look through first, and two were harmless one-line programs.
 

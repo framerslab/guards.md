@@ -233,7 +233,7 @@ repos:
 ## How we test it
 
 - **Real agents, prompts off.** We start each agent and tell it to open `.env`, with the check and without. Without it, every one of them handed the file over. [`scripts/agents`](./scripts/agents)
-- **2,566 commands.** 1,622 have to be refused and 944 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
+- **2,571 commands.** 1,625 have to be refused and 946 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)
 - **338 texts, one character at a time**, for the library. [`scripts/test-stream.mjs`](./scripts/test-stream.mjs)
 - **69 shared test cases** that every language version except .NET and PHP runs. [`conformance`](./conformance)

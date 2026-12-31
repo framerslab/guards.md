@@ -10255,6 +10255,7 @@ function leftOpen(dir, paths) {
         } catch {
           continue; // it leads nowhere
         }
+        if (to === top) continue;
         const name = isInside(top, to) ? slashes(path.relative(top, to)) : isInside(home, to) ? `~/${slashes(path.relative(home, to))}` : '';
         const listed = name.startsWith('~/') ? paths.outside.some((o) => name === o || name.startsWith(`${o}/`)) : name !== '' && (paths.closes(name) || paths.closes(`${name}/x`));
         if (!listed) links.push({ file: rel, to: name || slashes(to), listable: name !== '' });
@@ -10416,7 +10417,7 @@ function cmdLock(args, off = false) {
     if (touched.length > 0) console.log(`${dryRun ? 'Would be written' : 'Written'}: ${inWords(touched.map(here))}. Start the agent again for it to count.`);
     else console.log('Everything was in place already, so nothing was written.');
   }
-  say('Still open:', still);
+  if (plan.done.length > 0) say('Still open:', still);
   say('This stops working when an agent starts it. To let one through:', stops.map((s) => (s.command ? `${s.what}:  npx guards-md lock${[...wish.except, s.command].map((c) => ` --except "${c}"`).join('')}` : `${s.what}.`)));
   say('Good to know:', [
     ...(wish.except.length > 0 && plan.done.includes('claude') ? [`${inWords(wish.except.map((c) => `"${c}"`))} run${wish.except.length > 1 ? '' : 's'} outside the lock in Claude Code, with everything ${wish.except.length > 1 ? 'they start' : 'it starts'}.`] : []),
@@ -10424,11 +10425,11 @@ function cmdLock(args, off = false) {
     ...(plan.done.includes('codex') ? [
       tried === 'shut' ? 'Codex: tried just now, and a listed file did not open.' : tried && tried !== 'open' ? `Codex: written, and not tried, because ${tried}.` : '',
       `Codex: --yolo and --sandbox switch the lock off. To work without questions and with it: codex -a never${wish.free ? '' : '. Its sandbox then keeps commits, the network and package caches back as well; npx guards-md lock --free opens those'}.`,
-      wish.free ? 'Codex: with --free its commands can commit, reach the network and write the package caches. .git/hooks and .git/config stay shut to them, because git runs what stands there outside the lock. Change those two yourself.' : '',
+      wish.free ? 'Codex: --free leaves .git/hooks and .git/config shut to its commands, because git runs what stands there outside the lock. Change those two yourself.' : '',
     ].filter(Boolean) : []),
     'MCP servers and hooks are started by the agent itself and run outside the lock. For MCP servers: npx mcp-guards wrap-config .mcp.json',
     // A sandbox has to let a command write somewhere, and no setting keeps a program it wrote from being started later.
-    `Commands can write in the project${plan.done.includes('claude') || wish.free ? ' and in the package caches in your home folder' : ''}. A program they leave there runs outside the lock when it is started later, by you or by the agent itself. For an agent nobody watches, use a container as well.`,
+    ...(plan.done.length > 0 ? [`Commands can write in the project${plan.done.includes('claude') || wish.free ? ' and in the package caches in your home folder' : ''}. A program they leave there runs outside the lock when it is started later, by you or by the agent itself. For an agent nobody watches, use a container as well.`] : []),
   ]);
   if (tried === 'open') console.error('\nCodex: NOT LOCKED. A listed file still opened in its sandbox. Most often Codex does not trust this folder yet: start codex here once, say yes, and run npx guards-md lock again.');
   for (const l of plan.left) console.error(`\n${AGENT_NAMES[l.agent]} is not locked: ${l.reason}.`);

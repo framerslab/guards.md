@@ -13,6 +13,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const site = path.join(here, '..', '..', 'site');
 const read = (name) => fs.readFileSync(path.join(here, name), 'utf8').replace(/\r\n/g, '\n').trimEnd();
 const [header, footer] = [read('header.html'), read('footer.html')];
+// The wordmark uses Mono and the navigation uses Next on every page.
+const fonts = ['next', 'mono'].map(family =>
+  `  <link rel="preload" href="/fonts/atkinson-hyperlegible-${family}.woff2" as="font" type="font/woff2" crossorigin />`
+).join('\n');
 const check = process.argv.includes('--check');
 
 const pages = fs.readdirSync(site, { recursive: true }).map(String).filter((f) => f.endsWith('.html')).sort();
@@ -26,7 +30,11 @@ for (const page of pages) {
   const mark = (html) => html.replaceAll(`<a href="${current}"`, `<a href="${current}" aria-current="page"`)
     .replaceAll(`class="wordmark" href="${current}"`, `class="wordmark" href="${current}" aria-current="page"`);
   const parts = [[/^ *<header class="site-header">[\s\S]*?<\/header>/m, header], [/^ *<footer class="site-footer">[\s\S]*?<\/footer>/m, footer]];
-  let next = text;
+  let next = text.replace(/<head>[\s\S]*?<\/head>/, head => {
+    const clean = head.replace(/^ *<link rel="preload" href="\/fonts\/[^"]+\.woff2"[^>]*>\r?\n/gm, '');
+    return clean.replace(/^ *<meta name="theme-color"/m, line => fonts + '\n' + line);
+  });
+  if (!next.includes(fonts)) throw new Error(`${page} has no place for the font links`);
   for (const [pattern, part] of parts) {
     if (!pattern.test(next)) throw new Error(`${page} has no ${part.includes('<header') ? 'header' : 'footer'} to replace`);
     next = next.replace(pattern, () => mark(part));
@@ -51,7 +59,7 @@ if (dead.length > 0) {
 }
 
 if (check && wrong.length > 0) {
-  console.error(`The header or footer of these pages is not the shared one. Run node scripts/site/shared-parts.mjs:\n  ${wrong.join('\n  ')}`);
+  console.error(`These pages need the shared header, footer or font links. Run node scripts/site/shared-parts.mjs:\n  ${wrong.join('\n  ')}`);
   process.exit(1);
 }
 console.log(check ? `${pages.length} pages carry the shared header and footer, and every link inside the site leads somewhere` : `${wrong.length} of ${pages.length} pages updated`);

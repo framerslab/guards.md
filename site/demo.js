@@ -6,7 +6,8 @@ import {
   runAgentosGuardStream,
   runRandomCutEquivalence,
 } from './tier0-engine.js?v=20261230g';
-import { trackGuardsSiteEvent, initHorizontalCarousel } from './app.js?v=20261230g';
+import { bindTabs } from './ui.js';
+import { initHorizontalCarousel } from './app.js?v=20261230g';
 
 const EDITABLE_DEFAULT_POLICY = `---
 guards_spec: "1.0"
@@ -444,6 +445,7 @@ function initLiveTool() {
   policyEditor.value = policyText;
 
   function renderDiff() {
+    cutResult.textContent = '';
     if (hasPolicyError) {
       liveView.hidden = true;
       if (traceView) {
@@ -600,7 +602,6 @@ function initLiveTool() {
       if (staleBanner) staleBanner.hidden = true;
       if (receiptDrawer) receiptDrawer.hidden = true;
       if (receiptBtn) receiptBtn.setAttribute('aria-expanded', 'false');
-      cutResult.textContent = '';
       renderDiff();
       return;
     }
@@ -610,7 +611,6 @@ function initLiveTool() {
     policyError.hidden = true;
     if (staleBanner) staleBanner.hidden = true;
     activePolicy = parsed.policy;
-    cutResult.textContent = '';
     renderDiff();
   };
 
@@ -625,12 +625,25 @@ function initLiveTool() {
     });
   }
 
-  inputEditor.addEventListener('input', () => {
+  const markOld = () => {
+    cutResult.textContent = '';
+    policyError.hidden = true;
+    if (traceView) traceView.hidden = true;
     if (staleBanner) staleBanner.hidden = false;
-  });
-  policyEditor.addEventListener('input', () => {
-    if (staleBanner) staleBanner.hidden = false;
-  });
+    if (cutBtn) cutBtn.disabled = true;
+    if (receiptBtn) {
+      receiptBtn.disabled = true;
+      receiptBtn.setAttribute('aria-expanded', 'false');
+    }
+    if (receiptDrawer) receiptDrawer.hidden = true;
+    if (receiptJson) receiptJson.textContent = '';
+    liveView.hidden = true;
+    if (diffLiveSummary) diffLiveSummary.textContent = 'Press “Run it” to check the changes.';
+    if (toggleLinesBtn) toggleLinesBtn.hidden = true;
+    chunkBtns.forEach(button => { button.disabled = true; });
+  };
+  inputEditor.addEventListener('input', markOld);
+  policyEditor.addEventListener('input', markOld);
   if (runCustomBtn) runCustomBtn.addEventListener('click', applyCustomInputs);
 
   if (resetBtn) {
@@ -652,7 +665,6 @@ function initLiveTool() {
       policyError.hidden = true;
       if (staleBanner) staleBanner.hidden = true;
       if (cutBtn) cutBtn.disabled = false;
-      cutResult.textContent = '';
       renderDiff();
     });
   }
@@ -677,50 +689,28 @@ function initStacks() {
 
   const updateCarousel = initHorizontalCarousel('[data-stack-carousel]', '#stack-bar', '[data-stack-prev]', '[data-stack-next]');
 
-  const render = (focusActive = false) => {
-    const active = STACK_EXAMPLES.find((e) => e.id === activeId) || STACK_EXAMPLES[0];
-    listEl.innerHTML = STACK_EXAMPLES.map((ex) => {
-      const sel = ex.id === active.id;
-      return `<button type="button" id="stack-tab-${ex.id}" class="u-tab" role="tab" data-ex="${ex.id}" aria-selected="${sel}" aria-controls="stack-code" tabindex="${sel ? '0' : '-1'}">${escapeHtml(ex.label)}</button>`;
-    }).join('');
-
-    const items = Array.from(listEl.querySelectorAll('.u-tab'));
-    items.forEach((btn, idx) => {
-      btn.addEventListener('click', () => {
-        activeId = btn.dataset.ex;
-        window.history.replaceState(null, '', `#stack=${encodeURIComponent(activeId)}`);
-        render(false);
-      });
-      btn.addEventListener('keydown', (ev) => {
-        let nextIdx = -1;
-        if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % items.length;
-        else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + items.length) % items.length;
-        if (nextIdx !== -1) {
-          ev.preventDefault();
-          ev.stopPropagation();
-          activeId = STACK_EXAMPLES[nextIdx].id;
-          window.history.replaceState(null, '', `#stack=${encodeURIComponent(activeId)}`);
-          render(true);
-        }
-      });
-    });
-
-    if (focusActive) {
-      const target = document.getElementById(`stack-tab-${active.id}`);
-      if (target) {
-        target.focus();
-        target.scrollIntoView({ inline: 'nearest', block: 'nearest' });
-      }
-    }
-
+  const buttons = STACK_EXAMPLES.map(example => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'stack-tab-' + example.id;
+    button.className = 'u-tab';
+    button.setAttribute('role', 'tab');
+    button.setAttribute('data-ex', example.id);
+    button.setAttribute('aria-controls', codeEl.id);
+    button.textContent = example.label;
+    listEl.appendChild(button);
+    return button;
+  });
+  const choose = bindTabs(buttons, 'data-ex', (id, button, chosen) => {
+    const active = STACK_EXAMPLES.find(example => example.id === id);
+    if (chosen) window.history.replaceState(null, '', '#stack=' + encodeURIComponent(id));
     fileEl.textContent = `${active.file} (${active.deps})`;
-    codeEl.setAttribute('aria-labelledby', `stack-tab-${active.id}`);
+    codeEl.setAttribute('aria-labelledby', button.id);
     codeEl.textContent = active.code;
     if (summaryEl) summaryEl.textContent = active.note;
     if (updateCarousel) window.requestAnimationFrame(updateCarousel);
-  };
-
-  render(false);
+  });
+  choose(activeId);
 }
 
 initLiveTool();

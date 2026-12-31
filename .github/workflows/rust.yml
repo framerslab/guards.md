@@ -65,6 +65,15 @@ jobs:
         run: |
           cargo test --workspace
 
+      - name: Collect the licence texts that a release carries
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: |
+          stage="$(mktemp -d)"
+          cp THIRD-PARTY.md "$stage/"
+          python3 scripts/release/rust-licenses.py "$stage" x86_64-unknown-linux-gnu
+          tail -n 8 "$stage/THIRD-PARTY.md"
+
       - name: Run guards-md verify-conformance, check, redact, and mcp-guards CLI smoke tests
         run: |
           cargo build --workspace --bins

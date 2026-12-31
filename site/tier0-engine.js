@@ -1034,6 +1034,9 @@ function parseInlineBracketList(valRaw) {
 }
 
 /** Parse and fail-closed validate GUARDS.md 1.0 YAML frontmatter for the visual editor and stateless API. */
+// What YAML reads as a number, a yes or no, or a list, and not as a name (the same line as in the library).
+const NON_STRING_PATTERN = /^(?:true|false|null|~|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.inf|\.nan)$|^[\[{]|^[^"'].*:(?:[ \t]|$)/i;
+
 export function parseEditableGuardsPolicy(rawText) {
   const fullStr = String(rawText || '');
   const trimmed = fullStr.trim();
@@ -1103,6 +1106,7 @@ export function parseEditableGuardsPolicy(rawText) {
     const commentStripped = rawLine.replace(/(^|\s)#.*$/, '$1').trimEnd();
     if (!commentStripped.trim()) continue;
     const indent = commentStripped.length - commentStripped.trimStart().length;
+    if (commentStripped.slice(0, indent).includes('\t')) return { ok: false, error: `Line ${i + 2}: indent with spaces, not with tabs.` };
     if (indent % 2 !== 0 || indent > 6) {
       return { ok: false, error: `Line ${i + 2}: indentation must be a multiple of 2 spaces (at most 6).` };
     }
@@ -1160,6 +1164,7 @@ export function parseEditableGuardsPolicy(rawText) {
       if (content.startsWith('- ')) {
         const itemVal = stripYamlQuotes(content.slice(2).trim());
         if (section === 'pii_redaction' && activeListKey === 'deny_paths') {
+          if (NON_STRING_PATTERN.test(content.slice(2).trim())) return { ok: false, error: `Line ${i + 2}: put this name in quotes, or it is read as a number, a list or a yes or no.` };
           if (!resetDenyPaths) { settings.denyPaths = []; resetDenyPaths = true; }
           if (itemVal) settings.denyPaths.push(itemVal);
           continue;
@@ -1186,7 +1191,7 @@ export function parseEditableGuardsPolicy(rawText) {
         return { ok: false, error: `Line ${i + 2}: unexpected list item.` };
       }
       if (section === 'pii_redaction' && activeListKey === 'vault_allow_tools') {
-        const tm = /^([a-zA-Z0-9_.-]+)\s*:\s*(.*)$/.exec(content);
+        const tm = /^["']?([a-zA-Z0-9_.-]+)["']?\s*:\s*(.*)$/.exec(content);
         if (!tm) return { ok: false, error: `Line ${i + 2}: invalid vault_allow_tools entry.` };
         const [, toolKey, toolValRaw] = tm;
         if (forbiddenKeys.has(toolKey)) return { ok: false, error: `Line ${i + 2}: forbidden key "${toolKey}".` };
@@ -1301,6 +1306,9 @@ export function parseEditableGuardsPolicy(rawText) {
         } else {
           const parsed = parseInlineBracketList(trimmedVal);
           if (!parsed) return { ok: false, error: `Line ${i + 2}: ${key} must be a list.` };
+          if (key === 'deny_paths' && trimmedVal.slice(1, -1).split(',').some((one) => NON_STRING_PATTERN.test(one.trim()))) {
+            return { ok: false, error: `Line ${i + 2}: put each name in quotes, or it is read as a number, a list or a yes or no.` };
+          }
           if (key === 'deny_paths') { settings.denyPaths = parsed; resetDenyPaths = true; }
           else if (key === 'denylist') settings.denylist = parsed;
           else settings.allowlist = parsed;

@@ -4,19 +4,17 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>GUARDS.md editor: write and check the file in your browser</title>
-  <meta name="description" content="Write a GUARDS.md in your browser: choose which files stay closed to coding agents, check the file, try a path, and download it. What you type stays on your computer." />
+  <meta name="description" content="Write a GUARDS.md in your browser: choose which files stay closed to coding agents, check the file, try a path, and download it. What you type stays on your computer unless you share a link to it." />
   <link rel="canonical" href="https://www.guards.md/editor/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/editor/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/editor/" />
-  <link rel="preload" href="/fonts/atkinson-hyperlegible-next-400.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="preload" href="/fonts/atkinson-hyperlegible-next-600.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="preload" href="/fonts/atkinson-hyperlegible-mono-400.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="preload" href="/fonts/atkinson-hyperlegible-mono-600.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#050706" />
   <meta property="og:title" content="GUARDS.md editor: write and check the file in your browser" />
-  <meta property="og:description" content="Write a GUARDS.md in your browser: choose which files stay closed to coding agents, check the file, try a path, and download it. What you type stays on your computer." />
+  <meta property="og:description" content="Write a GUARDS.md in your browser: choose which files stay closed to coding agents, check the file, try a path, and download it. What you type stays on your computer unless you share a link to it." />
   <meta name="twitter:title" content="GUARDS.md editor: write and check the file in your browser" />
-  <meta name="twitter:description" content="Write a GUARDS.md in your browser: choose which files stay closed to coding agents, check the file, try a path, and download it. What you type stays on your computer." />
+  <meta name="twitter:description" content="Write a GUARDS.md in your browser: choose which files stay closed to coding agents, check the file, try a path, and download it. What you type stays on your computer unless you share a link to it." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/editor/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -137,15 +135,26 @@
         <div class="wb-top-row">
           <div>
             <h1 class="wb-title">Write a GUARDS.md</h1>
-            <p class="prose-muted">Say which files stay closed, download the file, and put it at the top of your repository. Then run <code>npx guards-md init --hooks</code> there. What you type here stays on your computer.</p>
+            <p class="prose-muted">Say which files stay closed, download the file, and put it at the top of your repository. Then run <code>npx guards-md init --hooks</code> there. What you type here stays on your computer unless you share a link to it.</p>
           </div>
           <div class="wb-actions">
             <label class="plain-btn" for="wb-load-file">Open a file<input id="wb-load-file" class="visually-hidden" type="file" accept=".md,.json,.yaml,.yml,.txt" /></label>
             <button id="wb-copy-btn" type="button" class="plain-btn">Copy</button>
             <button id="wb-download-btn" type="button" class="plain-btn is-solid">Download</button>
-            <button id="wb-share-btn" type="button" class="plain-btn">Copy a link to it</button>
+            <button id="wb-share-btn" type="button" class="plain-btn" aria-haspopup="dialog" aria-controls="wb-share">Share</button>
           </div>
         </div>
+
+        <dialog id="wb-share" aria-labelledby="wb-share-title" aria-describedby="wb-share-note" closedby="any">
+          <h2 id="wb-share-title">Share <span id="wb-share-file"></span></h2>
+          <p id="wb-share-note">The link itself contains the text of this file and any others you tick.</p>
+          <div id="wb-share-choices"></div>
+          <p id="wb-share-error" class="error-line" role="alert" hidden></p>
+          <div class="action-bar">
+            <button type="button" class="plain-btn is-solid" id="wb-share-copy">Copy link</button>
+            <button type="button" class="plain-btn" id="wb-share-cancel">Cancel</button>
+          </div>
+        </dialog>
 
         <form id="wb-compiler-form" class="wb-compiler-bar" autocomplete="off">
           <label class="wb-prompt-label" for="wb-prompt-input"><span aria-hidden="true">&gt;</span><span class="visually-hidden">Describe your project</span></label>
@@ -183,9 +192,7 @@
 
         <!-- TAB 2: VISUAL CONFIG + LIVE SOURCE PREVIEW -->
         <div id="wb-panel-config" class="wb-panel" role="tabpanel" aria-labelledby="wb-tab-config">
-          <p id="wb-config-lock-banner" class="error-line" role="alert" hidden>
-            There is a mistake in the file. Correct it under "The file itself", or start from an example, to use these settings again.
-          </p>
+          <p id="wb-config-lock-banner" class="status-note" role="status" hidden></p>
           <div class="wb-split">
             <div id="wb-config-controls" class="wb-controls-pane">
               <div class="wb-field-group">
@@ -319,7 +326,7 @@
                 <div class="wb-row-3">
                   <label class="wb-field">
                     <span>How sure it has to be (0 to 1)</span>
-                    <input id="cfg-prem-conf" class="wb-input" type="number" min="0" max="1" step="0.05" value="0.7" />
+                    <input id="cfg-prem-conf" class="wb-input" type="number" min="0" max="1" step="any" value="0.7" />
                   </label>
                   <label class="wb-field">
                     <span>A later change of an agreement</span>
@@ -363,6 +370,7 @@
                     <div class="file-tabs" data-wb-prevfile-strip role="tablist" aria-label="Preview file">
                       <button type="button" id="wb-prev-tab-guards" class="file-tab" role="tab" data-preview-file="guards" aria-selected="true" aria-controls="wb-live-preview" tabindex="0">GUARDS.md</button>
                       <button type="button" id="wb-prev-tab-agents" class="file-tab" role="tab" data-preview-file="agents" aria-selected="false" aria-controls="wb-live-preview" tabindex="-1">AGENTS.md</button>
+                      <button type="button" hidden id="wb-prev-tab-claude" class="file-tab" role="tab" data-preview-file="claude" aria-selected="false" aria-controls="wb-live-preview" tabindex="-1">CLAUDE.md</button>
                       <button type="button" id="wb-prev-tab-byog" class="file-tab" role="tab" data-preview-file="byog" aria-selected="false" aria-controls="wb-live-preview" tabindex="-1">Your own patterns</button>
                     </div>
                     <button type="button" class="nav-arrow" data-wb-prevfile-next aria-label="Scroll preview tabs right">›</button>
@@ -382,13 +390,19 @@
           <p class="prose-muted">
             This is the file as it will be saved. A misspelled setting shows up below at once.
           </p>
-          <div class="wb-subtabs" role="tablist" aria-label="Source files">
-            <button type="button" id="wb-src-tab-guards" class="seg-btn" role="tab" data-src-file="guards" aria-selected="true" aria-controls="wb-source-textarea" tabindex="0">GUARDS.md</button>
-            <button type="button" id="wb-src-tab-agents" class="seg-btn" role="tab" data-src-file="agents" aria-selected="false" aria-controls="wb-source-textarea" tabindex="-1">AGENTS.md</button>
-            <button type="button" id="wb-src-tab-byog" class="seg-btn" role="tab" data-src-file="byog" aria-selected="false" aria-controls="wb-source-textarea" tabindex="-1">Your own patterns</button>
+          <div class="tab-carousel" data-source-carousel>
+            <button type="button" class="nav-arrow" data-source-prev aria-label="Scroll files left">‹</button>
+            <div class="tab-strip" id="wb-source-tabs" role="tablist" aria-label="Files">
+              <button type="button" id="wb-src-tab-guards" class="u-tab" role="tab" data-src-file="guards" aria-selected="true" aria-controls="wb-source-file" tabindex="0">GUARDS.md</button>
+              <button type="button" id="wb-src-tab-agents" class="u-tab" role="tab" data-src-file="agents" aria-selected="false" aria-controls="wb-source-file" tabindex="-1">AGENTS.md</button>
+              <button type="button" hidden id="wb-src-tab-claude" class="u-tab" role="tab" data-src-file="claude" aria-selected="false" aria-controls="wb-source-file" tabindex="-1">CLAUDE.md</button>
+              <button type="button" id="wb-src-tab-byog" class="u-tab" role="tab" data-src-file="byog" aria-selected="false" aria-controls="wb-source-file" tabindex="-1">Your own patterns</button>
+            </div>
+            <button type="button" class="nav-arrow" data-source-next aria-label="Scroll files right">›</button>
           </div>
-          <label class="visually-hidden" for="wb-source-textarea">Selected file contents</label>
-          <textarea id="wb-source-textarea" class="editor-field wb-source-area" aria-label="Selected policy file contents" rows="20" spellcheck="false" autocomplete="off"></textarea>
+          <div id="wb-source-file" role="tabpanel" aria-labelledby="wb-src-tab-guards">
+            <textarea id="wb-source-textarea" class="editor-field wb-source-area" aria-label="File contents" rows="20" spellcheck="false" autocomplete="off"></textarea>
+          </div>
           <p id="wb-source-error" class="error-line" role="alert" hidden></p>
           <div class="action-bar">
             <button id="wb-download-active-btn" type="button" class="plain-btn is-solid">Download this one</button>

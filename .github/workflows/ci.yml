@@ -421,6 +421,10 @@ jobs:
         run: node scripts/test-output.mjs
       - name: Order, numbers and placeholder styles of streamed answers
         run: node scripts/test-stream-events.mjs
+      - name: The website's reader gives the library's answers
+        run: node scripts/test-site-engine.mjs
+      - name: The website's editor changes one setting at a time
+        run: node scripts/test-editor.mjs
 
       - name: Test setup, removal and Git hooks
         run: |

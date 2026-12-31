@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>AGENTS.md, GUARDS.md and llms.txt: which file does what</title>
-  <meta name="description" content="Three files for AI tools in one repository. AGENTS.md says how to work, GUARDS.md says what stays closed, and llms.txt says where the documentation is." />
+  <meta name="description" content="AGENTS.md tells an agent how to work. GUARDS.md holds the guardrails: which files stay closed, checked by a program. llms.txt says where the documentation is." />
   <link rel="canonical" href="https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/" />
@@ -12,9 +12,9 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
   <meta property="og:title" content="AGENTS.md, GUARDS.md and llms.txt: which file does what" />
-  <meta property="og:description" content="Three files for AI tools in one repository. AGENTS.md says how to work, GUARDS.md says what stays closed, and llms.txt says where the documentation is." />
+  <meta property="og:description" content="AGENTS.md tells an agent how to work. GUARDS.md holds the guardrails: which files stay closed, checked by a program. llms.txt says where the documentation is." />
   <meta name="twitter:title" content="AGENTS.md, GUARDS.md and llms.txt: which file does what" />
-  <meta name="twitter:description" content="Three files for AI tools in one repository. AGENTS.md says how to work, GUARDS.md says what stays closed, and llms.txt says where the documentation is." />
+  <meta name="twitter:description" content="AGENTS.md tells an agent how to work. GUARDS.md holds the guardrails: which files stay closed, checked by a program. llms.txt says where the documentation is." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -29,8 +29,8 @@
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
-  <script src="/theme-init.js?v=20261231o"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231o" />
+  <script src="/theme-init.js?v=20261231p"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231p" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -39,7 +39,7 @@
         "@type": "TechArticle",
         "name": "AGENTS.md, GUARDS.md and llms.txt: which file does what",
         "url": "https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/",
-        "description": "Three files for AI tools in one repository. AGENTS.md says how to work, GUARDS.md says what stays closed, and llms.txt says where the documentation is.",
+        "description": "AGENTS.md tells an agent how to work. GUARDS.md holds the guardrails: which files stay closed, checked by a program. llms.txt says where the documentation is.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -151,7 +151,7 @@
       <div class="wrap">
         <p class="breadcrumb"><a href="/blog/">Engineering notes</a> · <time datetime="2026-12-30">30 December 2026</time></p>
         <h1>AGENTS.md, GUARDS.md and llms.txt: which file does what</h1>
-        <p class="prose">A repository can hold three files for AI tools, and their names look alike. They have different readers and do different jobs. Here is what each one is for, with one project as the example.</p>
+        <p class="prose">A repository can hold three files for AI tools, and their names look alike. They have different readers and do different jobs. Here is what each one is for, with one project as the example. AGENTS.md is advice that a model reads. The guardrails are in GUARDS.md, and a program checks them.</p>
       </div>
     </section>
 
@@ -178,7 +178,7 @@
               <tr role="row">
                 <th role="rowheader" scope="row"><code>GUARDS.md</code></th>
                 <td role="cell" data-label="Who reads it">A program that runs beside the agent, and people</td>
-                <td role="cell" data-label="What it says">Which files stay closed</td>
+                <td role="cell" data-label="What it says">The guardrails: which files stay closed</td>
                 <td role="cell" data-label="What happens if a model ignores it">The file stays closed all the same.</td>
               </tr>
               <tr role="row">
@@ -200,7 +200,7 @@
             <span>A shop with a payments service</span>
             <button type="button" class="bar-btn" data-copy-target="#ar-tree" aria-label="Copy: A shop with a payments service">Copy</button>
           </div>
-          <pre role="group" id="ar-tree" class="code-body" tabindex="0" aria-label="A shop with a payments service">shop/
+          <pre role="group" id="ar-tree" class="code-body keeps-lines" tabindex="0" aria-label="A shop with a payments service">shop/
 ├── AGENTS.md                 how to build and test the shop
 ├── GUARDS.md                 .env files and keys stay closed
 ├── .guards/                  the check, written by the installer
@@ -283,6 +283,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231o"></script>
+  <script type="module" src="/app.js?v=20261231p"></script>
 </body>
 </html>

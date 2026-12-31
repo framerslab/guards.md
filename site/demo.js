@@ -5,9 +5,9 @@ import {
   parseEditableGuardsPolicy,
   runAgentosGuardStream,
   runRandomCutEquivalence,
-} from './tier0-engine.js?v=20261231o';
-import { bindTabs } from './ui.js';
-import { initHorizontalCarousel } from './app.js?v=20261231o';
+} from './tier0-engine.js?v=20261231p';
+import { bindTabs } from './ui.js?v=20261231p';
+import { initHorizontalCarousel } from './app.js?v=20261231p';
 
 const EDITABLE_DEFAULT_POLICY = `---
 guards_spec: "1.0"
@@ -468,7 +468,8 @@ function initLiveTool() {
         const inlineReset = traceView.querySelector('[data-inline-reset-policy]');
         if (inlineReset && resetBtn) {
           inlineReset.addEventListener('click', () => {
-            resetBtn.click();
+            policyEditor.value = EDITABLE_DEFAULT_POLICY;
+            applyCustomInputs();
             // This button is gone now, so the place moves to the rules. They may have been folded away since.
             const more = policyEditor.closest('details');
             if (more) more.open = true;

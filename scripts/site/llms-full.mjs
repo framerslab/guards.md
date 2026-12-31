@@ -35,7 +35,7 @@ function openTabs(html) {
   if (!names.size) throw new Error('No tabs found');
   return html
     .replace(/(<div [^>]*role="tabpanel"[^>]*aria-labelledby="([^"]+)"[^>]*>)/g, (_, start, id) => `${start}<h3>${names.get(id)}</h3>`)
-    .replace(/<pre class="rule"[\s\S]*?<\/pre>/g, '')
+    .replace(/<div class="rule"[\s\S]*?<\/div>/g, '')
     .replace(/<code id="(?:init-cmd-text|place-\w+)">([\s\S]*?)<\/code>/g, '<pre>$1</pre>')
     .replace(/<p class="ways-key">[\s\S]*?<\/p>/g, '');
 }

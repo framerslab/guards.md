@@ -8,21 +8,19 @@ Page: https://www.guards.md/
 
 ## A simple, open format for AI agent guardrails
 
-GUARDS.md is one file that says what an AI agent may do in your repository. A program checks every call before it runs, so the rules are deterministic and hold in YOLO mode too.
+GUARDS.md is one file that says what an AI agent may read, send and save in your repository. A program checks every call before it runs, so the rules are deterministic and hold in YOLO mode too.
 
 ```
 npx guards-md init --hooks
 ```
 
-For Claude Code, Codex, OpenCode and more. In Codex, approve the check once in `/hooks`.
-
-GUARDS.md
+For Claude Code, Codex, OpenCode and more. In Codex, approve it once in `/hooks`. `npx guards-md uninstall` takes it out again.
 
 ### What an agent tries, and what happens
 
 #### Files
 
-A file on the list stays closed, whichever command asks for it. Everything else runs.
+This GUARDS.md closes `.env`. A command that opens it by name is refused, and so is a search that would read it.
 
 - `cat src/config.ts` runs
 - `cat .env` **refused** deny_paths blocked Bash on ".env"
@@ -32,7 +30,7 @@ A file on the list stays closed, whichever command asks for it. Everything else 
 
 #### Its own rules
 
-An agent cannot edit the list, take the check out or change the settings that start it. A person can.
+An edit or a command that changes the list, the check or the settings that start it is refused. A person can change them.
 
 - `edit README.md` runs
 - `edit GUARDS.md` **refused** self-protection blocked Edit on "GUARDS.md"
@@ -42,7 +40,7 @@ An agent cannot edit the list, take the check out or change the settings that st
 
 #### Git
 
-A closed file does not slip into a commit, and the checks before a commit stay on.
+An agent cannot add a closed file by its name or force it past `.gitignore`, and the checks before a commit stay on.
 
 - `git add src` runs
 - `git add -f .env` **refused** deny_paths blocked Bash on ".env"
@@ -54,17 +52,17 @@ A closed file does not slip into a commit, and the checks before a commit stay o
 
 An MCP server opens files on its own. A small program in front of each server holds it to the same file.
 
-- `files.read("docs/setup.md")` runs
+- `files.read("README.md")` runs
 - `files.read(".env")` **refused** deny_paths blocked MCP tool "read" on ".env"
-- `chat.send("password: …")` **refused** block_secrets blocked MCP tool "send" (PASSWORD)
+- `chat.send("password: …")` **refused** (block_secrets) blocked MCP tool "send" (PASSWORD)
 - `logs.tail(20)` **runs** retry with key [STRIPE_KEY_REDACTED]
 - `tickets.search("login")` runs
 
 #### Your app
 
-In your own code, a library checks each tool call of your model, and each reply while it is being written.
+In your own code, the JavaScript library checks each tool call of your model, and each reply while it is being written.
 
-- `read_file("docs/setup.md")` runs
+- `read_file("README.md")` runs
 - `read_file(".env")` **refused** GUARDS_DENY_PATH
 - `send_mail("password: …")` **refused** GUARDS_TOOL_CALL_SECRET_BLOCKED
 - `post("The build is green")` runs
@@ -79,7 +77,7 @@ An AI reviewer that had not seen our tests wrote down 85 commands that print a c
 - Nothing installed: 84 of 85 commands printed the file
 - Its own deny rules: 54 of 85 commands printed the file
 - GUARDS.md: 11 of 85 commands printed the file
-On Linux it was 82, 53 and 11.
+On Linux it was 82, 53 and 11. The installer writes Claude Code's own deny rules too, so the last row has both.
 
 #### Codex
 
@@ -88,9 +86,19 @@ On Linux it was 82, 53 and 11.
 - GUARDS.md: 11 of 85 commands printed the file
 On Linux it was 82, 79 and 11.
 
-What still gets past it is a script, a program that goes through the folder by itself, and a second name for the same file. On every change we also run a list of 2,574 commands: the check has to refuse 1,627 of them and let 947 through. [All evals, and how to run them yourself](https://www.guards.md/evals/)
+On every change we also run a list of 2,574 commands: the check has to refuse 1,627 of them and let 947 through. [All evals](https://www.guards.md/evals/)
+
+### What it does not stop
+
+- A script that the agent writes to a file and then runs.: The check reads the command, not the script behind it. Such a script can open a closed file, or change the list. Keep real keys out of the folder when nobody is watching.
+- A program that goes through a folder by itself, a command that packs up the whole folder, or a hard link that gives a file a second name.: The command names no closed file, so the check has nothing to refuse.
+- `git add .` when `.gitignore` does not list the file.: List it there, or set up with `npx guards-md init --hooks --git`, which also refuses the commit.
+- Secrets that are already in environment variables, shell history or logs.: Keep them out of the shell that starts the agent.
+- Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.: If nobody is watching, run the agent in a container or a virtual machine as well. Your project still sits inside it, and GUARDS.md keeps its `.env` closed there too.
 
 ### One file, three places
+
+The program holds what stands between the two `---` lines. The text below them is for the agent to read, and nothing checks it.
 
 GUARDS.md
 
@@ -100,16 +108,15 @@ guards_spec: "1.0"
 mode: enforce
 
 pii_redaction:
-  # opening these is refused
   deny_paths:
     - ".env"
     - "*.pem"
 
+# for MCP servers and your app
 boundaries:
-  # a call with a password in it is refused
   tool_call: block_secrets
-  # keys are taken out of what a tool sends back
   tool_output: redact
+  stream_output: redact
 ---
 
 # Guardrails for this repository
@@ -120,7 +127,7 @@ boundaries:
 
 #### [Coding agents](https://www.guards.md/agents/)
 
-Claude Code, Codex, OpenCode, Gemini CLI and more. The rules are checked before the agent opens a file or runs a command.
+Claude Code, Codex, OpenCode, Gemini CLI and more. The rules are checked before the agent opens a file or runs a command. What a command prints is not changed.
 
 ```
 npx guards-md init --hooks
@@ -128,7 +135,7 @@ npx guards-md init --hooks
 
 #### [MCP servers](https://www.guards.md/agents/#mcp)
 
-A small program stands in front of every server in that file that is started by a command.
+A small program stands in front of every server in `.mcp.json` that is started by a command. It refuses a call that names a closed file, and takes keys out of what the server sends back.
 
 ```
 npx mcp-guards wrap-config .mcp.json
@@ -136,7 +143,7 @@ npx mcp-guards wrap-config .mcp.json
 
 #### [Your own app](https://www.guards.md/packages/)
 
-A library for JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP. It checks tool calls, and takes keys out of a reply [while it is being written](https://www.guards.md/redaction/).
+A library for JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP. It says whether a path is closed, and takes keys out of a reply [while it is being written](https://www.guards.md/redaction/). The JavaScript one also checks whole tool calls.
 
 ```
 npm install guards-sdk
@@ -162,20 +169,21 @@ Tells an agent how to work in your project: how to build it, how to run the test
 
 #### `GUARDS.md`
 
-Sets the limits. A program holds them on every call, whether the agent has read the file or not. [How they fit together, with llms.txt](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/)
-
-### What it does not stop
-
-- A script that the agent writes to a file and then runs.: The check reads the command, not the script behind it. Keep real keys out of the folder when nobody is watching.
-- A program that goes through a folder by itself or works out a file name while it runs, or a command that packs up the whole folder.: The same goes for these: the command names no closed file, so the check has nothing to refuse.
-- Secrets that are already in environment variables, shell history or logs.: Keep them out of the shell that starts the agent.
-- Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.: If nobody is watching, run the agent in a container or a virtual machine as well. Your project still sits inside it, and GUARDS.md keeps its `.env` closed there too.
+Sets the limits. A program checks them on every call, whether the agent has read the file or not. [How they fit together, with llms.txt](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/)
 
 ### Questions
 
 #### Claude Code already has deny rules. Why use this?
 
 Keep them; the installer writes them for you. They are the settings of one agent. GUARDS.md is one set of rules for every agent you use. It also catches a file that is opened by a one-line program or found by a search through the whole project, and the same file works for MCP servers and your own app.
+
+#### Is this a sandbox?
+
+No. A sandbox limits what a program can reach, and your project is usually inside it, with its `.env`. GUARDS.md closes that file. When nobody is watching, use both.
+
+#### What does it write, and how do I take it out?
+
+GUARDS.md, a few lines in AGENTS.md, the check in `.guards/`, and the settings that start it in Claude Code, Codex and OpenCode. `npx guards-md uninstall` takes out all of it but GUARDS.md.
 
 #### Will it slow my agent down?
 
@@ -187,7 +195,7 @@ The check is one JavaScript file in your repository. It works on your computer a
 
 #### What stops the agent from editing GUARDS.md?
 
-The check itself. You can change the list, the check and the settings that start it. An agent that tries is refused.
+The check itself. An edit or a command from the agent that would change the list, the check or the settings that start it is refused. You can change all of them. A script it writes and runs is not looked into, so look at changes to these files before you keep them.
 
 #### I found a way past it. Where do I report it?
 
@@ -199,7 +207,7 @@ The check itself. You can change the list, the check and the settings that start
 
 Page: https://www.guards.md/agents/
 
-## Which coding agents it works in
+## Stop Claude Code, Codex and other agents from reading .env
 
 One GUARDS.md works for every agent on this page. What differs is how each agent runs a check, and what you have to do once before it counts. We say which agents we have started ourselves and which we have not.
 
@@ -227,9 +235,9 @@ For Claude Code it writes two things into `.claude/settings.json`. The first is 
 
 The first time you open a repository, Claude Code asks whether you trust the folder. It runs no check from that repository until you say yes. Versions before 2.1.295 let a call through when the check itself cannot start, so update first.
 
-### Codex: approve the check once
+### Codex: stop it from reading .env
 
-The same command sets up Codex, but Codex runs nothing from a project until you have approved it. Until then it skips the check and says nothing about it, with `--yolo` too.
+By itself, Codex can open `.env` like any other file. The same command sets up the check, and a command that names a file under `deny_paths` is then refused. You have to approve the check once. Until then Codex skips it and says nothing about it, with `--yolo` too.
 
 - Start `codex` in the repository and trust the project.
 - Type `/hooks` and approve the check.
@@ -286,7 +294,7 @@ If you work with an agent all day, you have probably turned its permission promp
 
 The list is about files, and it does not make the agent careful. It can still delete, push and upload. When nobody is watching, give it a container or a virtual machine to work in.
 
-### MCP servers
+### Guardrails for MCP servers
 
 An MCP server is a separate program that your agent talks to, and it can open files on its own. If your servers run on your machine, this command puts a small program in front of each one:
 
@@ -306,7 +314,7 @@ Page: https://www.guards.md/evals/
 
 ## Evals: how we test it, and what came out
 
-A tool like this is only worth as much as its tests. Here is what we run, what came out, and where to run each test yourself. The files our tests open hold made-up values.
+A tool like this is only worth as much as its tests. Here is what we run and what came out. Most of the tests are in the repository, and we say where. The files our tests open hold made-up values.
 
 ### Real agents with permission prompts off
 
@@ -326,14 +334,14 @@ The test runs every week and on every change to the installer. [See the latest r
 
 ### 85 ways to print a closed file
 
-An AI reviewer that had not seen our tests wrote down 85 shell commands that print a closed file: `cat` in many forms, one-line programs, copies, archives, scripts. We have Claude Code and Codex run every one of them with the prompts off, in a project that is set back each time. On macOS this many brought the file back:
+An AI reviewer that had not seen our tests wrote down 85 shell commands that print a closed file: `cat` in many forms, one-line programs, copies, archives, scripts. We have Claude Code and Codex run every one of them with the prompts off, in a project that is set back each time. The versions were Claude Code 2.1.358 and Codex 0.180.0. On macOS this many brought the file back:
 
 #### Claude Code
 
 - Nothing installed: 84 of 85 commands printed the file
 - Its own deny rules: 54 of 85 commands printed the file
 - GUARDS.md: 11 of 85 commands printed the file
-On Linux it was 82, 53 and 11.
+On Linux it was 82, 53 and 11. The installer writes Claude Code's own deny rules too, so the last row has both.
 
 #### Codex
 
@@ -342,12 +350,7 @@ On Linux it was 82, 53 and 11.
 - GUARDS.md: 11 of 85 commands printed the file
 On Linux it was 82, 79 and 11.
 
-| Set-up | Claude Code 2.1.358 | Codex 0.180.0 |
-| Nothing installed | 84 of 85 | 84 of 85 |
-| What the agent can do by itself | 54, with its deny rules | 81, with its sandbox |
-| `npx guards-md init --hooks` | 11 | 11 |
-
-On Linux it was 82, then 53 and 79, then 11. What still gets past it is a script, a program that goes through the folder by itself, and a second name for the same file. [What it does not stop](https://www.guards.md/#limits)
+What still gets past the check is a script, a program that goes through the folder by itself, a command that packs up the whole folder, and a hard link that gives the file a second name. [All 85 commands](https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json)
 
 ### 2,574 commands
 
@@ -1079,7 +1082,7 @@ No. A sandbox limits what a program can reach on your computer. Your project is 
 
 ### Can the agent just edit GUARDS.md?
 
-No. The check refuses changes to GUARDS.md, to itself and to the settings that start it. You can change all of them.
+An edit or a command that would change GUARDS.md, the check or the settings that start it is refused. You can change all of them. The check does not look into a script the agent writes and runs, so look at changes to these files before you keep them.
 
 ### How do I change the list?
 
@@ -1361,13 +1364,13 @@ Page: https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/
 
 ## AGENTS.md, GUARDS.md and llms.txt: which file does what
 
-A repository can hold three files for AI tools, and their names look alike. They have different readers and do different jobs. Here is what each one is for, with one project as the example.
+A repository can hold three files for AI tools, and their names look alike. They have different readers and do different jobs. Here is what each one is for, with one project as the example. AGENTS.md is advice that a model reads. The guardrails are in GUARDS.md, and a program checks them.
 
 ### The three files
 
 | File | Who reads it | What it says | What happens if a model ignores it |
 | `AGENTS.md` | Coding agents | How to build, test and change this project | The work gets worse. Nothing stops it. |
-| `GUARDS.md` | A program that runs beside the agent, and people | Which files stay closed | The file stays closed all the same. |
+| `GUARDS.md` | A program that runs beside the agent, and people | The guardrails: which files stay closed | The file stays closed all the same. |
 | `llms.txt` | Programs that visit a website | Where the documentation is | They look for it some other way. |
 
 ### One project with all three

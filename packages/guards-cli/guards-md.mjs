@@ -9934,18 +9934,20 @@ function lockedPaths(dir) {
   if (wrong.length > 0) return { nothing: wrong.join('. ') };
   if (inside.size + outside.size === 0) return { nothing: 'GUARDS.md lists no files' };
   // Whether a path from the top is one the lock is there to close, whatever its capitals. `inFolder`: because everything in its
-  // folder is listed ("secrets/" and "secrets/*"), a template too, as the check has it. `isOpen`: a name that stays open.
+  // folder is listed ("secrets/" and "secrets/*"), a template too, as the check has it. `isFolder`: a folder that is listed with
+  // everything in it, which "secrets/*" is not. `isOpen`: a name that stays open.
   const tests = (ps, end = '') => ps.map((p) => globToRegex(`/${p}${end}`));
   const near = [...folders].filter((p) => inside.has(p));
   const all = [...inside].filter((p) => /(?:^|\/)\*$/.test(p));
-  const [closing, whole] = [[...tests([...inside]), ...tests(near, '/**')], [...tests(near, '/**'), ...tests(all)]];
+  const insideOf = tests(near, '/**');
+  const [closing, whole] = [[...tests([...inside]), ...insideOf], [...insideOf, ...tests(all)]];
   const closes = (rel) => closing.some((re) => re.test(rel));
   const inFolder = (rel) => whole.some((re) => re.test(rel));
   const [shown, certs] = [shownNames(every), publicCerts(every)];
   const open = [...shown, ...certs].map((name) => globToRegex(name));
   return {
     inside: [...inside], folders: [...folders], outside: [...outside], shown, certs, list: root.piiRedaction.denyPaths, below: [...new Set(below)],
-    files, nowhere, closes, inFolder, isOpen: (rel) => open.some((re) => re.test(rel)) && !inFolder(rel), allIn: near.length + all.length > 0,
+    files, nowhere, closes, inFolder, isFolder: (rel) => insideOf.some((re) => re.test(`${rel}/x`)), isOpen: (rel) => open.some((re) => re.test(rel)) && !inFolder(rel), allIn: near.length + all.length > 0,
   };
 }
 
@@ -10748,7 +10750,7 @@ function whatIsHere(dir, paths) {
       const rel = slashes(path.relative(dir, at));
       if (entry.isDirectory()) {
         if (SKIP_DIRS.has(entry.name) && !listed) continue;
-        const starts = !listed && paths.inFolder(`${rel}/x`);
+        const starts = !listed && paths.isFolder(rel);
         if (starts) folders.push(rel);
         else if (!listed && paths.closes(rel)) bare.push(rel);
         // In a listed folder nothing more is told apart, so a store of a million files is counted and not looked at one by one.
@@ -11111,7 +11113,11 @@ function cmdLock(args, off = false) {
     ...links.map((l) => (l.listable
       ? `${l.file} is a link to ${l.to}, which is not on the list, so what it holds stays open. Add "${l.to}" to deny_paths.`
       : `${l.file} is a link to ${l.to}, outside the project and your home folder, so what it holds stays open. The list cannot name that place. Keep the file in one of the two, and list it.`)),
-    ...bare.slice(0, 3).map((f) => `${f} is a folder, and "${f.slice(f.lastIndexOf('/') + 1)}" on the list means a file of that name. To shut what is in the folder, write "${f.slice(f.lastIndexOf('/') + 1)}/".`),
+    ...bare.slice(0, 3).map((f) => {
+      const by = list.find((p) => matchDenyPath(f, [p])) || f;
+      const inIt = by.endsWith('/*') ? by.slice(0, -1) : ''; // "secrets/*": the files in secrets, and no folder in it
+      return `${f} is a folder, and "${by}" on the list means ${inIt ? `the files in ${inIt} alone` : 'a file of that name'}. To shut what is in the folder, write "${inIt || `${f.slice(f.lastIndexOf('/') + 1)}/`}".`;
+    }),
     ...deep.slice(0, 3).map((f) => `${f} lies deeper than Codex looks for listed files on Linux and Windows (${CODEX_DEPTH} levels), so it stays open there. List it by its whole path as well: "/${f}".`),
     ...(deep.length > 3 ? [`${deep.length - 3} more ${deep.length > 4 ? 'files lie' : 'file lies'} as deep. npx guards-md lock --json names them all.`] : []),
     ...nowhere.map((n) => `${n.file} lists "${n.pattern}". A path with a slash in it counts from the top of the project, where it names nothing in ${n.folder}, so it closes no file. If a file in that folder is meant, write "${n.write}". A file elsewhere belongs in the GUARDS.md at the top.`),

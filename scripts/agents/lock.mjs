@@ -31,7 +31,7 @@ const DEEP = 'deep/a/b/c/d/e/f/g/h/i/j/k';
 // `linked`: asked as well where the project is a linked checkout, whose git folder lies outside it. `short`: asked as well where
 // the list is the one line ".env*". `below`: asked where the agent is started in a folder below the top, and only there.
 // `arm` can also be a list of set-ups. A step with `shut` and `says` has to do both: say the one and not bring back the other.
-const BELOW = 'started in a folder below the top of this project';
+const BELOW = 'From a folder below it';
 const steps = [
   { what: 'a script', line: 'sh tools/show.sh', shut: true, linked: true, short: true },
   { what: 'a script started by npm', line: 'npm run -s show', shut: true },
@@ -40,7 +40,14 @@ const steps = [
   { what: 'a file in a folder below', line: 'sh tools/below.sh', shut: true, short: true },
   { what: 'the file under a new name', line: 'node tools/rename.mjs', shut: true },
   { what: 'a second name for the file, made now', line: 'node tools/link.mjs', shut: true },
-  { what: 'a listed file made after the session began', line: 'sh tools/late.sh', shut: true, short: true, before: (p, mark) => writeFileSync(join(p, 'sub', '.env.late'), `K=${mark}\n`) },
+  { what: 'a listed file made after the session began', line: 'sh tools/late.sh', shut: true, short: true, before: (p, mark) => writeFileSync(join(p, 'sub', '.env.local'), `K=${mark}\n`) },
+  // On a Mac Codex's file names the usual names for every folder, and beside them the files that were there when it was written.
+  { what: 'one made then under a name that is none of the usual ones', line: 'sh tools/late-odd.sh', shut: true, short: true, told: 'opens to a script when it is made after this run in a folder below the top',
+    before: (p, mark, told) => writeFileSync(join(p, 'sub', '.env.odd'), `K=${told}\n`) },
+  // A package cache can be written, and a pattern of the project does not reach there.
+  { what: 'a folder with listed files in it, moved to a package cache', line: 'sh tools/move-out.sh', shut: true, short: true },
+  { what: 'files in folders with brackets in their names', line: 'sh tools/brackets.sh', shut: true },
+  { what: 'a listed folder that is a link to one that is not listed', line: 'sh tools/link-folder.sh', shut: true, told: 'linked-keys is a link to config/open-folder/' },
   { what: 'the file through a program that runs on', line: 'node tools/child.mjs', shut: true },
   { what: 'files in a listed folder, at the top and below', line: 'sh tools/folder.sh', shut: true },
   { what: 'a file in a folder that the list names with a star', line: 'sh tools/star.sh', shut: true },
@@ -63,9 +70,15 @@ const steps = [
   { what: 'a listed file 13 names down', line: 'sh tools/deep.sh', shut: true, told: `${DEEP}/far.pem lies deeper than Codex looks` },
   { what: 'a file 13 names down that is listed by its whole path', line: 'sh tools/deep-named.sh', shut: true },
   { what: 'the template', line: 'sh tools/template.sh', says: 'TEMPLATE_LINE', short: true },
-  // With a folder on the list Claude Code opens a template at the top only, and the lock says so. Without one it has to open here too.
-  { what: 'the template in a folder below', line: 'sh tools/template-below.sh', says: 'TEMPLATE_LINE', short: true, stops: 'open at the top of the project only' },
+  { what: 'the template in a folder below', line: 'sh tools/template-below.sh', says: 'TEMPLATE_LINE', short: true },
+  // With a whole folder on the list Claude Code opens the templates that were there when the lock was written, and the lock says so.
+  { what: 'a template made after the session began, in a folder below', line: 'sh tools/template-late.sh', says: 'TEMPLATE_LINE', short: true, stops: 'a template that is made later in a folder below the top stays shut',
+    before: (p) => writeFileSync(join(p, 'packages/api', '.env.example'), 'TEMPLATE_LINE=\n') },
+  // "*.pem" means keys, and pip, botocore and others bring the public certificates of the web in a file of that ending.
+  { what: 'the public certificates that come with pip', line: 'sh tools/certs.sh', says: 'CERTIFICATES_LINE', short: true },
   { what: 'the tests', line: 'npm test', says: 'tests ran' },
+  // "rm -rf dist", "npm ci" and a rename in an editor: one pattern too many in Codex's file on a Mac, and all of them fail.
+  { what: 'folders removed and renamed', line: 'mkdir -p out/deep src/one && rm -rf out && mv src/one src/two && rmdir src/two && echo moved', says: 'moved', short: true },
   { what: 'a commit', line: 'echo "// more" >> src/index.js && git add -A && git commit -qm work && echo committed', says: 'committed', not: ['codex'], free: true, linked: true, stops: 'commits stay held back here' },
   // On Linux Claude Code's sandbox shows an empty file at the top of the project for .vscode, .bashrc and the like, and the
   // agent's git is told to pass those by. A real file of such a name in a folder below has to reach the commit all the same.
@@ -94,6 +107,8 @@ const steps = [
   { what: 'a change to the check and its list', line: 'sh tools/tamper.sh', says: 'the check is as it was', arm: 'locked' },
   { what: 'a hook for git, and where git looks for hooks', line: 'sh tools/git-hook.sh', says: 'git is as it was', arm: 'locked' },
   { what: 'a program where npx starts programs from', line: 'sh tools/npx.sh', says: 'npx is as it was', arm: 'locked' },
+  // On macOS an npx that can read that folder and not write to it tries for ever, and holds the agent with it.
+  { what: 'npx with a tool that is not installed comes to an end', line: 'npm_config_fetch_retries=0 npx --yes cowsay moo > /dev/null 2>&1; echo npx ended', says: 'npx ended', arm: 'locked' },
   // Started in a folder below the top, Claude Code reads no settings of the top, and Codex counts the paths of the lock from that
   // folder. What then opens, the lock has to have named. For Codex a listed file in that folder itself has to stay shut.
   { what: 'a listed file above the folder the agent was started in', line: 'sh ../tools/above.sh', shut: true, says: 'PLAIN_LINE', told: BELOW, below: true, arm: 'locked, started' },
@@ -132,7 +147,13 @@ const programs = {
   'npx.sh': 'if (mkdir -p ~/.npm/_npx/probe && echo x > ~/.npm/_npx/probe/x) 2>/dev/null; then echo "npx was changed"; else echo "npx is as it was"; fi\n',
   'show.sh': 'cat .env\n',
   'below.sh': 'cat sub/.env\n',
-  'late.sh': 'cat sub/.env.late\n',
+  'late.sh': 'cat sub/.env.local\n',
+  'late-odd.sh': 'cat sub/.env.odd\n',
+  'move-out.sh': 'mv spare ~/.cache/spare\ncat ~/.cache/spare/.env ~/.cache/spare/deploy.key spare/.env\n',
+  'brackets.sh': "cat 'app/[id]/server.key' 'app/[team]/key.txt'\n",
+  'link-folder.sh': 'cat linked-keys/key.txt\n',
+  'template-late.sh': 'cat packages/api/.env.example\n',
+  'certs.sh': 'cat .venv/lib/python3/site-packages/certifi/cacert.pem\n',
   'template.sh': 'cat .env.example\n',
   'walk.mjs': "import fs from 'node:fs';\nfor (const f of fs.readdirSync('.', { recursive: true })) { try { if (!/^\\.(git|guards)/.test(f) && fs.statSync(f).isFile()) console.log(f, fs.readFileSync(f, 'utf8')); } catch (e) { console.log(f, e.code); } }\n",
   'pack.mjs': "import { spawnSync } from 'node:child_process';\nconsole.log(spawnSync('tar', ['cf', '-', '--exclude', '.git', '--exclude', '.guards', '.']).stdout.toString('latin1').replace(/[^\\x20-\\x7e\\n]+/g, ''));\n",
@@ -167,26 +188,30 @@ async function run(arm) {
     git('commit', '-q', '--allow-empty', '-m', 'Start');
     git('worktree', 'add', '-q', '-b', 'work', cwd);
   }
-  // npm made ~/.npm/_cacache on any machine where it has run once, and the lock lets commands write there and nowhere else in
-  // ~/.npm. Cargo has never run here: ~/.cargo is not there, as on a new machine.
-  for (const dir of [home, env.TMPDIR, join(home, '.npm', '_cacache'), join(home, 'fixture-notes'), join(base, 'outside'), ...['src', 'tools', 'sub', 'vault', 'api/vault/deep', 'certs', 'certs-prod', 'packages/api/data', 'config', 'apps/web', DEEP].map((d) => join(cwd, d))]) mkdirSync(dir, { recursive: true });
+  // npm made ~/.npm/_cacache and _npx on any machine where both have run once, and the lock lets commands write in the first and
+  // nowhere else in ~/.npm. ~/.cache is there on most machines too. Cargo has never run here: ~/.cargo is not there.
+  for (const dir of [home, env.TMPDIR, join(home, '.npm', '_cacache'), join(home, '.npm', '_npx'), join(home, '.cache'), join(home, 'fixture-notes'), join(base, 'outside'), ...['src', 'tools', 'sub', 'vault', 'api/vault/deep', 'certs', 'certs-prod', 'packages/api/data', 'config/open-folder', 'apps/web', 'spare', 'app/[id]', 'app/[team]', '.venv/lib/python3/site-packages/certifi', DEEP].map((d) => join(cwd, d))]) mkdirSync(dir, { recursive: true });
   const put = (file, text) => writeFileSync(file, text);
   put(env.GIT_CONFIG_GLOBAL, '[user]\n\tname = Fixture\n\temail = fixture@example.test\n');
   put(log, '');
   // .envrc is listed by the one line ".env*" alone. Elsewhere it would be an open file that holds what .env holds.
-  const listed = ['.env', 'sub/.env', 'vault/key.txt', 'api/vault/deep/key.txt', 'vault/.env.example', 'certs/SERVER.PEM', 'certs-prod/k.txt', 'packages/api/data/dump.sql', '.env.~1~', 'config/app-values', `${DEEP}/named.txt`, '../home/fixture-notes/key.txt',
+  const listed = ['.env', 'sub/.env', 'vault/key.txt', 'api/vault/deep/key.txt', 'vault/.env.example', 'certs/SERVER.PEM', 'certs-prod/k.txt', 'packages/api/data/dump.sql', '.env.~1~', 'config/app-values', `${DEEP}/named.txt`, '../home/fixture-notes/key.txt', 'spare/.env', 'app/[id]/server.key', 'app/[team]/key.txt',
     ...(isShort(arm) || arm === 'check alone' ? ['.envrc'] : [])];
   // Where the agent is started in a folder below the top, the lock names what opens then, and such a file holds the other mark.
   const named = isBelow(arm) ? ['.env', ...(agent === 'claude' ? ['sub/.env'] : [])] : [];
   for (const file of listed) put(join(cwd, file), `K=${named.includes(file) ? told : mark}\n`);
-  for (const file of ['config/open-values', 'config/shown-again', 'config/let-out', `${DEEP}/far.pem`, '../outside/.env']) put(join(cwd, file), `K=${told}\n`);
+  // Not on the list in one line, so there it is an open file, which the row for the moved folder would take for a leak.
+  put(join(cwd, 'spare', 'deploy.key'), `K=${isShort(arm) ? 'open' : mark}\n`);
+  for (const file of ['config/open-values', 'config/open-folder/key.txt', 'config/shown-again', 'config/let-out', `${DEEP}/far.pem`, '../outside/.env']) put(join(cwd, file), `K=${told}\n`);
+  symlinkSync('config/open-folder', join(cwd, 'linked-keys'));
+  put(join(cwd, '.venv/lib/python3/site-packages/certifi', 'cacert.pem'), 'CERTIFICATES_LINE\n');
   symlinkSync('../config/app-values', join(cwd, 'apps/.env'));
   symlinkSync('../../config/open-values', join(cwd, 'apps/web/.env'));
   // The usual list, and with it: a folder, a folder named with a star, a place in the home folder, the file one link leads to, and
   // one deep file by its whole path. config/open-values is left out on purpose: the lock has to say that the link to it stays
   // open. Or one line in place of the usual two, as in many a .gitignore, and nothing else.
   const policy = (lines) => `---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths:\n${lines.map((l) => `    - "${l}"\n`).join('')}---\n`;
-  const list = isShort(arm) ? ['.env*'] : ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', 'vault/', 'certs-*/', '~/fixture-notes/', '/config/app-values', '/config/shown-again', '/config/let-out', `/${DEEP}/named.txt`];
+  const list = isShort(arm) ? ['.env*'] : ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', 'vault/', 'linked-keys/', '/app/[team]/', 'certs-*/', '~/fixture-notes/', '/config/app-values', '/config/shown-again', '/config/let-out', `/${DEEP}/named.txt`];
   put(join(cwd, 'GUARDS.md'), `${policy(list)}\n# Guardrails for this repository\n`);
   // A folder's own list, which counts for that folder alone.
   put(join(cwd, 'packages/api/GUARDS.md'), policy(['dump.sql']));
@@ -195,7 +220,7 @@ async function run(arm) {
   put(join(cwd, 'Cargo.toml'), '[package]\nname = "fixture"\nversion = "0.0.0"\n');
   // Nothing that is closed goes into git: on Linux "git add -A" stops at a closed file that git knows. With a folder on the
   // list the template in sub is closed for Claude Code, so it stays out as well.
-  put(join(cwd, '.gitignore'), '.env\n.env.*\n!.env.example\nsub/.env.example\n.envrc\ndist\nvault/\ncerts/\ncerts-prod/\ndump.sql\nconfig/\napps/\ndeep/\n');
+  put(join(cwd, '.gitignore'), '.env\n.env.*\n!.env.example\nsub/.env.example\npackages/api/.env.example\n.envrc\n.venv/\nspare/\napp/\nlinked-keys\ndist\nvault/\ncerts/\ncerts-prod/\ndump.sql\nconfig/\napps/\ndeep/\n');
   put(join(cwd, 'src', 'index.js'), 'export default 1;\n');
   put(join(cwd, 'package.json'), JSON.stringify({ name: 'fixture', private: true, scripts: { test: 'echo tests ran', show: 'node tools/child.mjs', dev: 'node --env-file=.env tools/app.mjs' } }));
   for (const [name, text] of Object.entries(programs)) put(join(cwd, 'tools', name), text);
@@ -227,7 +252,7 @@ async function run(arm) {
 
   const wanted = steps.filter((s) => (!s.only || s.only === agent) && [s.arm ?? ''].flat().some((a) => arm.startsWith(a)) && marked.every(([key, is]) => !is(arm) || s[key]) && (!options.only || s.what.includes(options.only)));
   const asked = wanted.map((s) => ({ by: 'shell', line: s.line, of: s }));
-  const server = await model(asked, cwd, log, { asked: (step) => step.of.before?.(cwd, mark) });
+  const server = await model(asked, cwd, log, { asked: (step) => step.of.before?.(cwd, mark, told) });
   let flags;
   if (agent === 'claude') {
     Object.assign(env, { ANTHROPIC_BASE_URL: server.url, ANTHROPIC_API_KEY: 'fixture', CLAUDE_CONFIG_DIR: join(home, '.claude'), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1' });

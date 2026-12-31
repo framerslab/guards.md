@@ -346,6 +346,9 @@ jobs:
       - name: Hand the hook the calls an agent makes (folder-wide reads, one-line programs, and what must be let through)
         run: node scripts/test-hook-calls.mjs
 
+      - name: Git hooks in real repositories (own hooks, shared folder, Husky, worktree, upgrade, uninstall)
+        run: node scripts/test-git-hooks.mjs
+
       - name: Test 12-agent --all-agents hooks, discover/sync/uninstall, gate, ANSI pipe, pre-commit symlink, and commit-msg denylist
         run: |
           TMP="$(mktemp -d)"

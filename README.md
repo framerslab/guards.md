@@ -28,7 +28,15 @@ $ cat .env
 GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
 ```
 
-The check knows the usual ways to read a file: by name, with the rest of a folder (`grep -r KEY .`), from a one-line program, and with the agent's own file tool. It does not look inside a script that the agent writes to a file and then runs, or into a program that goes through a folder by itself. In Claude Code and Codex, [`npx guards-md lock`](#close-the-files-to-scripts-too) closes the files to those as well. If nobody is watching the agent, run it in a container or a virtual machine as well. Your project still sits inside that container, and GUARDS.md keeps its `.env` closed there too.
+The check reads what the agent asks for: a file by its name, a folder with the file in it (`grep -r KEY .`), a one-line program, the agent's own file tool. A script that the agent writes to a file and then runs gets past it. In Claude Code and Codex a second command closes that gap, with the sandbox both of them already have:
+
+```bash
+npx guards-md lock
+```
+
+Of [85 ways to print a closed file](#close-the-files-to-scripts-too), 84 work in these two agents with nothing installed, 11 with the first command, and none with both. For the lock, start Codex with `codex -a never` in place of `--yolo`: it asks nothing either, and `--yolo` would switch its sandbox off.
+
+**Or a container?** If your agent can do its work in a container that has no secrets in it, use that. What isn't in there can't be read. This is for the repository you work in every day, with the `.env` it needs to run. If nobody is watching the agent, use a container in any case, and this in it, because your project and its `.env` usually sit in the container too.
 
 - **What it writes, and how to take it out again:** [Install and remove](#install-and-remove)
 - **Which agents we start for real, and what each one needs:** [Running with prompts off](#running-with-prompts-off)
@@ -51,7 +59,7 @@ The check knows the usual ways to read a file: by name, with the rest of a folde
 | `.codex/hooks.json` | For Codex: starts the check, once you have approved it. See below. |
 | `.opencode/` | For OpenCode 1 and 2: a small plugin that asks the check. |
 
-Commit them, so that everybody who works in the repository gets the same check. The agent cannot edit them; a person can. Every machine that opens the repository with an agent then needs Node 18 or newer on the PATH: without it the check refuses each call and says why. Run the command at the top of the repository, where the agent is started; in a folder below it the installer stops, unless you pass `--subfolder`.
+Commit them, so that everybody who works in the repository gets the same check. It is plain JavaScript in `.guards/` and changes only when you run `sync`, so you can read it and review each change. The check refuses an agent that tries to edit `GUARDS.md`, the check itself or the settings that start it. You edit them as you edit any file. Every machine that opens the repository with an agent then needs Node 18 or newer on the PATH: without it the check refuses each call and says why. Run the command at the top of the repository, where the agent is started; in a folder below it the installer stops, unless you pass `--subfolder`.
 
 - **Try it:** `npx guards-md doctor`
 - **Change the list:** edit `deny_paths` in `GUARDS.md`, then `npx guards-md sync`. It reads like a `.gitignore`: `.env` counts in every folder, `/.env` only at the top, `secrets/` is a folder with everything in it
@@ -125,6 +133,7 @@ It looks through your project first and prints what will stop working and what s
 - **A program that goes through a folder with a closed file in it does the rest.** `grep -r`, `cp -r` and `tar` say `Operation not permitted` for that one file and end with an error code.
 - **Templates stay open** (`.env.example`), and so do the public certificates that `pip` and other tools bring along (`cacert.pem`).
 - **What a listed name leads to is shut as well:** a second name for the same file, and the file or folder behind a link.
+- **The list and the check are shut to changes.** With the lock on, a script cannot edit `GUARDS.md` or `.guards/` either.
 - **In Codex the lock needs no approval in `/hooks`.** It is enough that you trust the project. But `--yolo` switches the sandbox off, and the lock with it. Start Codex with `codex -a never`, and it asks nothing and keeps the lock. Codex then refuses a plain `rm -rf` by itself and holds back commits, the network and package installs. `npx guards-md lock --free` opens those three.
 - **MCP servers and hooks run outside the sandbox.** For MCP servers there is [`mcp-guards`](#mcp-servers).
 - **Everybody runs it once, on their own machine.** It writes `.claude/settings.local.json` and `.codex/config.toml`. After a change of the list, `npx guards-md sync` brings it in line, and `npx guards-md doctor` says whether it is on.

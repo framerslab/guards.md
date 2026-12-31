@@ -11221,12 +11221,16 @@ function writeLockNote(dir, note) {
 // Writes a plan. The note goes first: what is remembered and not there does no harm, what is there and not remembered cannot be taken out.
 function carryOutLock(dir, plan) {
   const changed = plan.writes.filter(([file, text]) => readOwnText(file) !== text);
-  // Until Claude Code's file is written, the note has what the lock before added to its lists as well as what this one adds. So
-  // whichever of the two stands in the file when a run is stopped half way, --off takes it out.
-  const [was, will] = [plan.before?.claude?.added, plan.note.claude?.added];
+  // Until Claude Code's file is written, the note has what the lock before put into it as well as what this one will. So whichever
+  // of the two stands in the file when a run is stopped half way, --off takes it out.
+  const [was, will] = [plan.before?.claude, plan.note.claude];
   const both = changed.length > 0 && was && will && !isDeepStrictEqual(was, will);
-  const all = both ? Object.fromEntries([...new Set([...Object.keys(was), ...Object.keys(will)])].map((key) => [key, [...new Set([...(was[key] || []), ...(will[key] || [])])]])) : will;
-  if (plan.note.agents.length > 0) writeLockNote(dir, both ? { ...plan.note, claude: { ...plan.note.claude, added: all } } : plan.note);
+  const deepFirst = (keys) => [...new Set(keys)].sort((a, b) => (b ? b.split('.').length : 0) - (a ? a.split('.').length : 0));
+  const either = () => ({
+    ...will, stood: { ...will.stood, ...was.stood }, made: deepFirst([...(was.made || []), ...(will.made || [])]),
+    added: Object.fromEntries(deepFirst([...Object.keys(was.added), ...Object.keys(will.added)]).map((key) => [key, [...new Set([...(was.added[key] || []), ...(will.added[key] || [])])]])),
+  });
+  if (plan.note.agents.length > 0) writeLockNote(dir, both ? { ...plan.note, claude: either() } : plan.note);
   for (const [file, text] of changed) writeWhole(file, text);
   if (both) writeLockNote(dir, plan.note);
   return changed.map(([file]) => file);
@@ -11727,7 +11731,14 @@ function cmdLock(args, off = false) {
   }
   const codexFile = path.join(dir, LOCK_FILES.codex);
   const stood = plan.done.includes('codex') && !dryRun ? readOwnText(codexFile) : null;
-  let touched = dryRun ? plan.writes.filter(([file, text]) => readOwnText(file) !== text).map(([file]) => file) : carryOutLock(dir, plan);
+  let touched;
+  try {
+    touched = dryRun ? plan.writes.filter(([file, text]) => readOwnText(file) !== text).map(([file]) => file) : carryOutLock(dir, plan);
+  } catch (err) {
+    if (!err.code) throw err;
+    console.error(`${err.path ? here(err.path.replace(/\.\d+\.tmp$/, '')) : dir} could not be written (${err.code}), so the lock is not complete. Put that right and run this again, or take it out: npx guards-md lock --off`);
+    process.exit(1);
+  }
   let tried = plan.done.includes('codex') && !dryRun ? tryCodexLock(dir, plan.paths, plan.here) : '';
   if (tried.startsWith('broken: ')) {
     // Every command would fail, so Codex's file goes back to what it was before this run: without the lock, or with the

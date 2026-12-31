@@ -905,6 +905,7 @@ if (!onWindows) {
   const json = JSON.parse(p.cli('lock', '--json').out);
   is('--json says the same', json.ok && json.locked.length === 2 && json.except[0] === 'npm run dev' && json.also.map((a) => `${a.name} ${a.by} ${a.of}`).sort().join() === 'config/app-values link apps/web/.env,copy.txt name .env' && json.links.length === 0 && json.shutNow.join() === '.env' && json.closed.slice(0, 2).join() === '.env,.env.*', JSON.stringify(json));
   p.put('GUARDS.md', p.read('GUARDS.md').replace(/deny_paths:\n/, 'deny_paths:\n    - "config/app-values"\n'));
+  p.cli('sync');
   const listed = p.cli('lock');
   is('once the file behind the link is listed itself, nothing is said of the link', !/config\/app-values/.test(listed.out.split('\n').find((l) => l.startsWith('Shut as well')) || '') && codexRules(p.read(CODEX)).lines.includes('config/app-values'), listed.out);
   fs.rmSync(path.join(p.dir, 'copy.txt'));
@@ -941,6 +942,7 @@ if (!onWindows) {
   for (const as of ['darwin', 'linux']) {
     const p = place(`behind-${as}`, { as, bin: as === 'linux' ? linuxSandbox : {} });
     p.put('GUARDS.md', policy('config/*/values.txt', '**/.env', '**/ключ.txt'));
+    p.cli('sync');
     p.put('data/values.txt', 'K=1\n');
     p.put('data/other.txt', 'open\n');
     p.put('sub/КЛЮЧ.txt', 'K=3\n');

@@ -370,6 +370,18 @@ if (!onWindows) {
     const o = p.cli('lock', '--off', '--agent', 'claude');
     is(`a note that reads ${JSON.stringify(text)} is kept, and nothing is changed by guesswork`, r.exit === 1 && /Nothing was locked\..*cannot be read as the note of the lock/.test(r.out) && o.exit === 1 && /Nothing was taken out/.test(o.out) && p.read(NOTE) === text && [CLAUDE, CODEX].map(p.read).join() === before, `${r.out}\n${o.out}`);
   }
+  {
+    // The record of what stood in Claude Code's file is there, and the list of agents no longer names it. Taking out the other
+    // agent's lock must not throw that record away.
+    fs.rmSync(path.join(p.dir, NOTE));
+    p.put(CLAUDE, claude);
+    p.cli('lock', '--off');
+    p.cli('lock');
+    const torn = JSON.stringify({ ...p.json(NOTE), agents: ['codex'] });
+    p.put(NOTE, torn);
+    const o = p.cli('lock', '--off', '--agent', 'codex');
+    is('a note whose agents and records do not belong together is kept as well', o.exit === 1 && p.read(NOTE) === torn, `${o.out}\n${p.read(NOTE)}`);
+  }
   is('doctor and sync say so too', /Lock: +NOT IN ORDER for Claude Code: .*cannot be read as the note/.test(p.cli('doctor').out) && p.cli('sync').exit === 1, p.cli('doctor').out);
   fs.rmSync(path.join(p.dir, NOTE));
   const un = p.cli('uninstall');
@@ -766,7 +778,25 @@ if (process.platform !== 'win32') {
   fine.put(CLAUDE, mine);
   const own = fine.cli('lock', '--agent', 'claude');
   is('Linux: git settings of the person\'s own under "env" stay as they are', own.exit === 0 && fine.json(CLAUDE).sandbox.enabled === true && JSON.stringify(fine.json(CLAUDE).env) === '{"GIT_CONFIG_KEY_0":"user.name","GIT_CONFIG_VALUE_0":"Me"}', fine.read(CLAUDE));
+  is('Linux: then the agent\'s git is told nothing, and that is said, with what to do', /your settings have GIT_CONFIG values of their own under "env", so its git is not told to pass by the empty files .* Add files by name there\./.test(own.out) && !/The names are in \.guards\/lock\.ignore/.test(own.out), own.out);
   is('Linux: and --off gives that file back byte for byte', fine.cli('lock', '--off').exit === 0 && fine.read(CLAUDE) === mine, fine.read(CLAUDE));
+  {
+    // Values with their number, the way git wants them: ours goes behind them, and git has to see both.
+    const two = '{\n  "env": {\n    "GIT_CONFIG_COUNT": "1",\n    "GIT_CONFIG_KEY_0": "user.name",\n    "GIT_CONFIG_VALUE_0": "Me"\n  }\n}\n';
+    fine.put(CLAUDE, two);
+    fine.cli('lock', '--agent', 'claude');
+    const { env } = fine.json(CLAUDE);
+    const asks = (key) => spawnSync('git', ['config', key], { cwd: fine.dir, encoding: 'utf8', env: { ...process.env, ...env } }).stdout.trim();
+    is('Linux: values for git that count already keep counting, with ours behind them', env.GIT_CONFIG_COUNT === '2' && asks('user.name') === 'Me' && asks('core.excludesFile') === path.join(fine.dir, '.guards/lock.ignore'), JSON.stringify(env));
+    is('Linux: a second run changes nothing, and --off gives the file back byte for byte', /nothing was written/.test(fine.cli('lock', '--agent', 'claude').out) && fine.cli('lock', '--off').exit === 0 && fine.read(CLAUDE) === two, fine.read(CLAUDE));
+    // Somebody changes the list that the lock named there. Then all of it is theirs.
+    fine.put(CLAUDE, '{}\n');
+    fine.cli('lock', '--agent', 'claude');
+    fine.put(CLAUDE, fine.read(CLAUDE).replace(/"GIT_CONFIG_VALUE_0": "[^"]*"/, '"GIT_CONFIG_VALUE_0": "/my/list"'));
+    fine.cli('lock', '--off');
+    is('Linux: a value for git that somebody changed since stays, with the two that belong to it', JSON.stringify(fine.json(CLAUDE).env) === '{"GIT_CONFIG_COUNT":"1","GIT_CONFIG_KEY_0":"core.excludesFile","GIT_CONFIG_VALUE_0":"/my/list"}', fine.read(CLAUDE));
+    fs.rmSync(path.join(fine.dir, CLAUDE));
+  }
   for (const text of ['{"env": null}', '{"env": {"A": "1"}}', '']) {
     fine.put(CLAUDE, text);
     const on = fine.cli('lock', '--agent', 'claude');
@@ -979,6 +1009,30 @@ if (!onWindows) {
   is('one rule for each path, the stricter one, and no cache opened inside a listed place', r.exit === 0 && keys.sort().join(', ') === '"~/.cache" deny, "~/.npm" deny, "~/.npm/_npx" deny, "~/go/pkg" write', keys.join(', '));
 }
 
+if (!onWindows) {
+  // A settings file that is no longer the one the lock was written into. A value in it that equals one of the lock's is the person's.
+  const p = place('replaced');
+  p.cli('lock', '--agent', 'claude');
+  const mine = '{"sandbox":{"enabled":true}}';
+  p.put(CLAUDE, mine);
+  is('--off leaves a settings file that somebody put in the place of the locked one', p.cli('lock', '--off').exit === 0 && p.read(CLAUDE) === mine && p.read(NOTE) === null, p.read(CLAUDE));
+  p.cli('lock', '--agent', 'claude');
+  p.put(CLAUDE, mine);
+  p.cli('lock', '--agent', 'claude');
+  is('and a lock over it gives it back as it was', p.json(CLAUDE).sandbox.failIfUnavailable === true && p.cli('lock', '--off').exit === 0 && p.read(CLAUDE) === mine, p.read(CLAUDE));
+}
+
+if (!onWindows) {
+  // An agent saves a permission into the same file while the command works out what to write. This git does it, at the moment the
+  // command asks whether Codex's file is in git, which is after it has read Claude Code's.
+  const p = place('meanwhile');
+  const saved = '{"permissions":{"allow":["Bash(ls)"]}}';
+  fs.writeFileSync(path.join(p.home, 'bin/git'), `#!/bin/sh\ncase "$*" in *--error-unmatch*) [ -e "$HOME/once" ] || { touch "$HOME/once"; printf '%s' '${saved}' > .claude/settings.local.json; };; esac\nexec "${git}" "$@"\n`, { mode: 0o755 });
+  const r = p.cli('lock');
+  is('what an agent wrote into its settings while the command ran is not written over', r.exit === 1 && /\.claude\/settings\.local\.json changed while this ran, and what was written there meanwhile is left as it is\. Run this again\./.test(r.out) && p.read(CLAUDE) === saved, `${r.out}\n${p.read(CLAUDE)}`);
+  is('the next run puts the lock in, and --off gives that file back', p.cli('lock').exit === 0 && p.json(CLAUDE).permissions.allow[0] === 'Bash(ls)' && p.json(CLAUDE).sandbox.enabled === true && p.cli('lock', '--off').exit === 0 && p.read(CLAUDE) === saved, p.read(CLAUDE));
+}
+
 if (!onWindows && process.getuid() !== 0) {
   // A run that is stopped half way, after the note and before Claude Code's file: here the folder cannot be written. What the lock
   // before put into the file has to be in the note still, or nothing could take it out again.
@@ -1012,9 +1066,9 @@ if (!onWindows) {
 
 if (!onWindows) {
   // A file or a folder that is listed by its whole path and is not there. For a plain path that is missing Codex on Linux shows
-  // an empty file in its place while a command runs, and "git add -A" meets it. So the lines are patterns then. A folder that is
-  // there gets its plain path, one line for any number of files. The file can be shared: a machine that has the folder and one
-  // that has not are both in line with it as it stands.
+  // an empty file in its place while a command runs, and "git add -A" meets it; for one in a folder that is missing too, an empty
+  // folder that no build can write to. So the lines are patterns, for a folder that is there as well: it can go. The file can be
+  // shared: a machine that has the folder and one that has not are both in line with it as it stands.
   const p = place('not-there', { as: 'linux', bin: linuxSandbox });
   p.put('GUARDS.md', policy('.env', '/config/keys.json', '/store/', '/123', 'secrets'));
   p.cli('sync');
@@ -1023,12 +1077,12 @@ if (!onWindows) {
   is('Linux: a listed path that is not there gets no plain line, and is shut once it is there', r.exit === 0 && first.lines.filter((x) => !x.startsWith('~')).every((x) => /[*?[]/.test(x)) && ['config/keys.json', 'Config/Keys.json', 'store/a', 'STORE/deep/a', '123'].every(first.shut), p.read(CODEX));
   p.put('store/a', 'K=1\n');
   is('Linux: the folder comes, and the file is in line as it stands', p.cli('sync', '--check').exit === 0 && /Lock: +on for Codex$/m.test(p.cli('doctor').out), `${p.cli('sync', '--check').out}\n${p.cli('doctor').out}`);
+  const before = p.read(CODEX);
   p.cli('lock', '--agent', 'codex');
-  const line = p.read(CODEX);
-  is('Linux: a run of lock gives a folder that is there one line', codexRules(line).lines.includes('store') && !codexRules(line).lines.some((x) => x.endsWith('/**') && /s.*t.*o.*r.*e/i.test(x)), line);
+  is('Linux: a run of lock with the folder there writes the same lines', p.read(CODEX) === before, p.read(CODEX));
   fs.rmSync(path.join(p.dir, 'store'), { recursive: true });
   fs.rmSync(path.join(p.dir, NOTE));
-  is('Linux: and a clone without the folder and without the note is in line with that too', p.cli('sync', '--check').exit === 0 && p.cli('sync').exit === 0 && p.read(CODEX) === line, p.cli('sync', '--check').out);
+  is('Linux: and a clone without the folder and without the note is in line with that too', p.cli('sync', '--check').exit === 0 && p.cli('sync').exit === 0 && p.read(CODEX) === before, p.cli('sync', '--check').out);
   p.put('secrets/a.txt', 'K=1\n');
   is('Linux: a folder that is listed without its slash comes: behind, and sync puts it in', p.cli('sync', '--check').exit === 1 && p.cli('sync').exit === 0 && codexRules(p.read(CODEX)).lines.includes('secrets') && p.cli('sync', '--check').exit === 0, p.read(CODEX));
   fs.rmSync(path.join(p.dir, 'secrets'), { recursive: true });
@@ -1048,6 +1102,10 @@ if (!onWindows) {
   fs.writeFileSync(path.join(p.home, 'bin/codex'), '#!/bin/sh\necho guards-md-plain\nexit 1\n', { mode: 0o755 });
   const s = p.cli('lock', '--agent', 'codex');
   is('listed that way it is one line', s.exit === 0 && codexRules(p.read(CODEX)).lines.includes('data/store') && !/8192/.test(s.out), `${s.out}\n${p.read(CODEX)}`);
+  const line = p.read(CODEX);
+  fs.rmSync(path.join(p.dir, 'data/store'), { recursive: true });
+  fs.rmSync(path.join(p.dir, NOTE));
+  is('and a clone without that folder and without the note is in line with it as it stands', p.cli('sync', '--check').exit === 0 && p.cli('sync').exit === 0 && p.read(CODEX) === line, p.cli('sync', '--check').out);
 }
 
 if (!onWindows) {
@@ -1211,6 +1269,14 @@ if (!onWindows) {
   if (!onWindows) {
     const r = p.cli('lock', '--agent', 'claude');
     is('a program that loads .env itself is named by the package that does it', r.out.includes('package.json has dotenv in it, which loads .env from inside a program:  npx guards-md lock --except "<the command that needs it>"') && !/"start" in package\.json/.test(r.out), r.out);
+    // A listed file of any other name, named by the option that loads it, also where the project has no .env.
+    p.put('vars/test.vars', 'K=1\n');
+    p.put('GUARDS.md', p.read('GUARDS.md').replace(/deny_paths:\n/, 'deny_paths:\n    - "vars/test.vars"\n'));
+    p.put('package.json', JSON.stringify({ scripts: { check: 'node --env-file=vars/test.vars --test', other: 'dotenv -e ./vars/test.vars -- node a.js', open: 'node --env-file=vars/open.vars a.js' } }));
+    fs.renameSync(path.join(p.dir, '.env'), path.join(p.home, 'env-aside'));
+    const named = p.cli('lock', '--agent', 'claude');
+    is('a script that loads a listed file of another name is named with that file', named.out.includes('"check" in package.json loads vars/test.vars:  npx guards-md lock --except "npm run check"') && /"other" in package\.json loads \S*vars\/test\.vars/.test(named.out) && !/"open" in package/.test(named.out), named.out);
+    fs.renameSync(path.join(p.home, 'env-aside'), path.join(p.dir, '.env'));
     is('a Makefile that reads .env is named', r.out.includes('Makefile reads .env:  npx guards-md lock --except "make <target>"'), r.out);
     is('Docker without a compose file is named', r.out.includes('Dockerfile: Docker is reached over a socket outside the project:  npx guards-md lock --except "docker build *"'), r.out);
     p.put('package.json', '{"scripts":{"lint":"eslint ."}}');

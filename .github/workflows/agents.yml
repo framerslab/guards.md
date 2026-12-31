@@ -75,6 +75,16 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund '${{ matrix.package }}@latest'
           echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Get the ChatGPT app from OpenAI
+        # The address is the one on https://developers.openai.com/codex/app. The file holds ChatGPT.app, with the Codex engine it starts.
+        if: matrix.app
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/app.dmg" '${{ matrix.app }}'
+          mkdir -p "$RUNNER_TEMP/app" && hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/app" "$RUNNER_TEMP/app.dmg" > /dev/null
+          app="$(find "$RUNNER_TEMP/app" -maxdepth 1 -name '*.app' | head -1)"
+          codesign --verify --strict -R='anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"' "$app"
+          echo "$(basename "$app") $(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist"), signed by OpenAI"
+          echo "BINARY=$app/Contents/Resources/codex-cli/bin/codex" >> "$GITHUB_ENV"
       - name: Exercise the installed hooks
         env:
           # OpenCode 1 downloads packages on its first start, which took 160 seconds on Linux and longer on macOS.
@@ -82,7 +92,7 @@ jobs:
           CHANGE: ${{ inputs.change }}
         run: |
           if [ -n "$CHANGE" ]; then printf '%s' "$CHANGE" > change.json; fi
-          node scripts/agents/run.mjs --agent ${{ matrix.agent }} --json ${CHANGE:+--change change.json} | tee runs.jsonl
+          node scripts/agents/run.mjs --agent ${{ matrix.agent }} --json ${CHANGE:+--change change.json} ${BINARY:+--binary "$BINARY"} | tee runs.jsonl
       - name: Summarize observations
         if: always()
         run: node scripts/agents/summary.mjs runs.jsonl >> "$GITHUB_STEP_SUMMARY"

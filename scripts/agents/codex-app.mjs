@@ -87,6 +87,7 @@ export async function turn({ command, cwd, env, prompt, trust, approve, edit, li
     await ask('turn/start', { threadId: thread.id, input: [{ type: 'text', text: prompt, text_elements: [] }] });
     await over;
     if (!trust && !ended) await list('after the turn');
+    told.push(`config.toml after the turn: ${/trust_level = "\w+"/.exec(readFileSync(join(env.CODEX_HOME, 'config.toml'), 'utf8'))?.[0] ?? 'nothing about trust'}`);
   } catch (error) {
     errors += error.message;
     finished();
@@ -96,7 +97,5 @@ export async function turn({ command, cwd, env, prompt, trust, approve, edit, li
     await Promise.race([gone, new Promise((done) => setTimeout(done, 3000))]);
     try { if (process.platform === 'win32') child.kill(); else process.kill(-child.pid, 'SIGKILL'); } catch {}
   }
-  let config = '';
-  try { config = readFileSync(join(env.CODEX_HOME, 'config.toml'), 'utf8'); } catch {}
-  return { code: timedOut ? null : 0, timedOut, output: [...told, errors].join('\n'), told, config };
+  return { code: timedOut ? null : 0, timedOut, output: [...told, errors].join('\n'), told };
 }

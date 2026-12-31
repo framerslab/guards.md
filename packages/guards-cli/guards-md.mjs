@@ -10637,13 +10637,12 @@ const NPX_PROGRAMS = '~/.npm/_npx';
 // one sign of those in it: "**/[team]" is a folder of that name, and to the sandbox also every folder called "a".
 const claudeDenies = (paths, here) => [
   ...paths.inside.flatMap((p) => (process.platform === 'linux' ? inBothCases(p) : [asItIs(p)])).map((p) => `./${p}`), ...paths.outside, NPX_PROGRAMS,
-  ...secondNames(here).map((f) => `./${f}`),
+  ...here.also.map((a) => (a.name.startsWith('~/') ? a.name : `./${a.name}`)),
   ...(process.platform === 'darwin' ? [...oneOfEachFolder([...here.files, ...here.folders]).map((f) => `./${f}`), ...usualNames(paths).map((name) => `/**/${name}`)] : here.bare.map((f) => `./${asItIs(f)}`)),
 ];
 
-// The other names that the listed files have in the project. Both sandboxes go by the name, so each of them has to be shut too.
-const secondNames = (here) => here.names.flatMap((n) => n.others);
-const SECOND_NAME = ' # the same file as a listed one, on this disk';
+// Of the lines for `also` that Codex's file has: they are about one disk, and a shared file is in line without them.
+const ON_THIS_DISK = ' # a listed file or folder leads here, on this disk';
 
 // What it opens again: templates and public certificates. An entry counts inside a closed folder too. So where a folder is
 // listed with everything in it, a template opens at the top and where one lies now, and a certificate where packages lie.
@@ -10730,6 +10729,7 @@ function splitLockBlocks(text, file) {
   const blocks = [];
   let from = -1;
   let atTop = false;
+  let cut = ''; // the line end that was taken off the line before a block, for the case that more text follows the block
   for (const [i, line] of lines.entries()) {
     if (line.trim() === LOCK_START) {
       if (from !== -1) throw new LeaveAlone(file, `"${LOCK_START}" stands in it twice without "${LOCK_END}" between them. Put that right by hand`);
@@ -10745,9 +10745,16 @@ function splitLockBlocks(text, file) {
       // The blank line between a block and the rest came with the block: behind the one at the top, before the one at the end.
       atTop = kept.length === 0;
       if (kept.length > 0 && /^\r?\n$/.test(kept[kept.length - 1])) kept.pop();
-      else if (kept.length > 0) kept[kept.length - 1] = kept[kept.length - 1].replace(/\r?\n$/, '');
+      else if (kept.length > 0) {
+        [cut] = /\r?\n$/.exec(kept[kept.length - 1]) || [''];
+        kept[kept.length - 1] = kept[kept.length - 1].slice(0, kept[kept.length - 1].length - cut.length);
+      }
     } else if (from === -1) {
-      if (!atTop || line.trim() !== '') kept.push(line);
+      if (!atTop || line.trim() !== '') {
+        if (cut) kept[kept.length - 1] += cut;
+        cut = '';
+        kept.push(line);
+      }
       atTop = false;
     }
   }
@@ -10853,14 +10860,14 @@ function codexDenies(paths, here, byName, isThere) {
     const lines = whole ? null : withoutOpen(p, paths);
     if (lines) inProject.push(`# ${p}, except ${inWords([...paths.shown, ...paths.certs].filter((name) => closesName(p, name)))}:`, ...lines);
     else if (whole) inProject.push(...(hasStar(p) ? [...inBothCases(p), `${inAnyCase(p)}/**`] : byName || isThere(p) ? asFolder(p) : [`${inAnyCase(p)}/**`]));
-    // Further down than Codex looks for the files of a pattern only the plain path closes a file.
-    else inProject.push(...(byName || hasStar(p) || p.split('/').length > CODEX_DEPTH ? inBothCases(p) : [asPattern(p)]));
+    else inProject.push(...(byName || hasStar(p) ? inBothCases(p) : [asPattern(p)]));
   };
   if (byName) {
     everywhere.push(...usualNames(paths).map((name) => `/**/${name}`));
     for (const p of pathsForCodex(paths)) {
       const flat = p.replace(/\*\*\//g, ''); // what the pattern means at the top, or in the first folder it names
-      put(flat, paths.folders.includes(p));
+      // A star in the name of a folder on the way, as in "packages/*/.env", would hold every folder of that place.
+      if (!hasStar(flat.slice(0, Math.max(0, flat.lastIndexOf('/'))))) put(flat, paths.folders.includes(p));
     }
     inProject.push(...here.files.filter((f) => f.includes('/')).map(asItIs));
   } else for (const p of pathsForCodex(paths)) put(p, paths.folders.includes(p));
@@ -10869,6 +10876,25 @@ function codexDenies(paths, here, byName, isThere) {
   const isCovered = (f) => inProject.includes(asItIs(f)) || (!byName && paths.inside.some((p) => paths.folders.includes(p) && globToRegex(`/${p}`).test(f) && (hasStar(p) || !isThere(p))));
   inProject.push(...here.folders.filter((f) => !isCovered(f)).flatMap(asFolder));
   return { everywhere: [...new Set(everywhere)], inProject: [...new Set(inProject)] };
+}
+
+// One line for each path: TOML takes no key twice, and of two rules for one path the stricter one counts.
+function oneRuleEach(lines) {
+  const strictness = ['write', 'read', 'deny'];
+  const ruleOf = (line) => /^("(?:[^"\\]|\\.)*") = "(write|read|deny)"/.exec(line) || [];
+  const kept = new Map();
+  for (const line of lines) {
+    const [, key, rule] = ruleOf(line);
+    if (key && (!kept.has(key) || strictness.indexOf(rule) > strictness.indexOf(ruleOf(kept.get(key))[2]))) kept.set(key, line);
+  }
+  const done = new Set();
+  return lines.filter((line) => {
+    const [, key] = ruleOf(line);
+    if (!key) return true;
+    if (done.has(key) || kept.get(key) !== line) return false;
+    done.add(key);
+    return true;
+  });
 }
 
 // Codex's settings with the lock in them: the profile's name above the first table, the profile itself at the end.
@@ -10888,6 +10914,9 @@ function withCodexLock(text, file, paths, free, dir, here, keep) {
   const elsewhere = lines.map((l) => /^"([^"*?[\\~]+)" = "deny"$/.exec(l)?.[1]).filter((f) => f && !paths.inside.includes(f) && (paths.isFolder(f) || paths.closes(f)));
   const denies = codexDenies(paths, { ...here, folders: [...new Set([...here.folders, ...elsewhere])].sort() }, byName, (p) => stands(p) ?? fs.existsSync(path.join(dir, p)));
   const denied = denies.inProject.map(deny);
+  // A plain path for what is there on a Mac. Elsewhere a pattern, since the place is missing on the next machine.
+  const leadsTo = (atHome) => here.also.filter((a) => a.name.startsWith('~/') === atHome)
+    .flatMap((a) => (atHome || byName ? asFolder(a.name) : [a.isFolder ? `${inAnyCase(a.name)}/**` : asPattern(a.name)])).map((p) => `${deny(p)}${ON_THIS_DISK}`);
   const clash = /^[ \t]*(?:\[+[ \t]*["']?permissions["']?[ \t]*\.[ \t]*["']?guards["']?[ \t]*[.\]]|["']?(?:default_permissions|permissions)["']?[ \t]*[.=]).*$/m.exec(own);
   if (clash) throw new LeaveAlone(file, `it has a permission profile of its own ("${clash[0].trim()}"). Add these lines to that profile: ${denied.filter((l) => !l.startsWith('#')).join(', ')}`);
   const block = (...lines) => [...lockBlock(lines), ''].join(eol);
@@ -10895,20 +10924,21 @@ function withCodexLock(text, file, paths, free, dir, here, keep) {
     '[permissions.guards]', 'extends = ":workspace"', '',
     ...(free ? ['[permissions.guards.network]', 'enabled = true', ''] : []),
     '[permissions.guards.filesystem]', `glob_scan_max_depth = ${CODEX_DEPTH}`,
-    ...(free ? LOCK_CACHES.filter((c) => fs.existsSync(path.join(os.homedir(), c.slice(2)))).map((c) => `${JSON.stringify(c)} = "write"`) : []),
-    // Only where it is there: on Linux a fixed path that is missing gets an empty file in its place while a command runs.
-    ...(process.platform === 'darwin' || fs.existsSync(path.join(os.homedir(), NPX_PROGRAMS.slice(2))) ? [deny(NPX_PROGRAMS)] : []),
-    ...denies.everywhere.map(deny), '',
+    ...oneRuleEach([
+      ...(free ? LOCK_CACHES.filter((c) => fs.existsSync(path.join(os.homedir(), c.slice(2))) && !paths.outside.some((o) => c.startsWith(`${o}/`))).map((c) => `${JSON.stringify(c)} = "write"`) : []),
+      // Only where it is there: on Linux a fixed path that is missing gets an empty file in its place while a command runs.
+      ...(process.platform === 'darwin' || fs.existsSync(path.join(os.homedir(), NPX_PROGRAMS.slice(2))) ? [deny(NPX_PROGRAMS)] : []),
+      ...denies.everywhere.map(deny), ...leadsTo(true),
+    ]), '',
     '[permissions.guards.filesystem.":workspace_roots"]',
     // Codex starts the check outside its sandbox, from .guards, and by the list in GUARDS.md. A command may read both and
     // change neither. Named one by one: a pattern with "read" does not hold on Linux.
-    ...['.guards', ...paths.files].filter((f) => fs.existsSync(path.join(dir, f))).map((f) => `${JSON.stringify(f)} = "read"`),
+    ...oneRuleEach([...['.guards', ...paths.files].filter((f) => fs.existsSync(path.join(dir, f))).map((f) => `${JSON.stringify(f)} = "read"`),
     // A commit needs .git. What git itself runs later, outside the sandbox, stays as it is: its hooks, and the file that says where they are.
     // In a linked checkout .git is a file that names a folder elsewhere. A line for something below a file keeps Codex's
     // sandbox on Linux from starting (bwrap.rs, plan_read_only_mount), and commits stay held back there in any case.
     ...(free && !isFile(path.join(dir, '.git')) ? ['".git" = "write"', '".git/hooks" = "read"', '".git/config" = "read"'] : []),
-    ...denied,
-    ...secondNames(here).map((f) => `${deny(byName ? asItIs(f) : asPattern(f))}${SECOND_NAME}`),
+    ...denied, ...leadsTo(false)]),
   ];
   return `${first}${block('default_permissions = "guards"')}${own ? eol + own : ''}${eol}${block(...body)}`;
 }
@@ -10926,7 +10956,7 @@ function readLockNote(dir) {
   } catch (err) {
     why = err.message;
   }
-  const whole = isPlainObject(note) && Array.isArray(note.agents) && (!note.agents.includes('claude') || (isPlainObject(note.claude) && isPlainObject(note.claude.was) && isPlainObject(note.claude.added)));
+  const whole = isPlainObject(note) && Array.isArray(note.agents) && (!note.agents.includes('claude') || (isPlainObject(note.claude?.was) && Object.keys(CLAUDE_LOCK).every((key) => Object.hasOwn(note.claude.was, key)) && ['filesystem.denyRead', 'filesystem.allowWrite'].every((key) => Array.isArray(note.claude.added?.[key]))));
   if (!whole) throw new LeaveAlone(file, `it cannot be read as the note of the lock (${why}). That note says what stood in ${LOCK_FILES.claude} before, and without it nothing is taken out of that file. Put it right, or take the lock out by hand and delete it. ${LOCK_BY_HAND}`);
   return { except: [], ...note };
 }
@@ -10962,15 +10992,15 @@ function codexLockIn(dir) {
 function planLock(dir, { agents, except, free }, note, keep) {
   const paths = lockedPaths(dir);
   const below = gitFolderBelowTop(dir) || '';
-  const plan = { paths, writes: [], done: [], left: [], note: { agents: [], except, free } };
+  const plan = { paths, writes: [], done: [], left: [], note: { agents: [], except, free }, before: note };
   if (paths.nothing) return plan;
   // The listed files that are there now. `keep` are those of the run before: for doctor and sync a file that has gone since is
   // no reason to call the lock behind, while a run of lock itself starts from what is there.
   plan.here = whatIsHere(dir, paths);
   const here = { ...plan.here };
   for (const key of ['files', 'folders', 'open']) here[key] = [...new Set([...here[key], ...(keep?.[key] || []).filter((f) => (key === 'open' ? paths.isOpen(f) : paths.closes(f) || paths.closes(`${f}/x`)))])].sort();
-  here.names = [...here.names, ...(keep?.names || []).filter((n) => paths.closes(n.file) && !here.names.some((m) => m.file === n.file))];
-  plan.note.here = { files: here.files, folders: here.folders, open: here.open, ...(secondNames(here).length > 0 ? { names: here.names } : {}) };
+  here.also = [...here.also, ...(keep?.also || []).filter((a) => (paths.closes(a.of) || paths.closes(`${a.of}/x`)) && !here.also.some((b) => b.name === a.name))];
+  plan.note.here = { files: here.files, folders: here.folders, open: here.open, ...(here.also.length > 0 ? { also: here.also } : {}) };
   const earlier = (agent) => (lockStands(agent, dir, note) ? { earlier: true } : {});
   for (const agent of agents) {
     const file = path.join(dir, LOCK_FILES[agent]);
@@ -11117,7 +11147,8 @@ const gitForAgent = (dir) => ({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.e
 function lockIgnoreText(dir) {
   let own = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'git/ignore');
   try {
-    own = execFileSync('git', ['config', '--global', '--type=path', 'core.excludesFile'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || own;
+    // The setting that counts here, be it the person's or this repository's, without the one that the lock gives the agent's git.
+    own = path.resolve(dir, execFileSync('git', ['config', '--type=path', 'core.excludesFile'], { cwd: dir, env: { ...process.env, GIT_CONFIG_COUNT: '0' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || own);
   } catch {
     // not set: git's own default place counts
   }
@@ -11154,7 +11185,7 @@ function tellGitAboutLock(dir, on) {
     const own = withoutLockBlocks(text, file);
     const top = gitFolderBelowTop(dir) || '';
     // On a Mac Codex's file holds what is on this one disk, and it would keep Codex from starting a command on Linux.
-    const mine = [LOCK_NOTE, LOCK_IGNORE, LOCK_FILES.claude, ...(codexByName(dir) ? [LOCK_FILES.codex] : [])];
+    const mine = [LOCK_NOTE, LOCK_IGNORE, LOCK_FILES.claude, ...([dir, ...otherCheckoutsWithLock(dir)].some(codexByName) ? [LOCK_FILES.codex] : [])];
     const lines = mine.map((rel) => `/${top ? `${top}/` : ''}${rel}`);
     const next = on ? `${own}${own ? '\n' : ''}${lockBlock(lines).join('\n')}\n` : own;
     if (next === text) return;
@@ -11190,8 +11221,14 @@ function writeLockNote(dir, note) {
 // Writes a plan. The note goes first: what is remembered and not there does no harm, what is there and not remembered cannot be taken out.
 function carryOutLock(dir, plan) {
   const changed = plan.writes.filter(([file, text]) => readOwnText(file) !== text);
-  if (plan.note.agents.length > 0) writeLockNote(dir, plan.note);
+  // Until Claude Code's file is written, the note has what the lock before added to its lists as well as what this one adds. So
+  // whichever of the two stands in the file when a run is stopped half way, --off takes it out.
+  const [was, will] = [plan.before?.claude?.added, plan.note.claude?.added];
+  const both = changed.length > 0 && was && will && !isDeepStrictEqual(was, will);
+  const all = both ? Object.fromEntries([...new Set([...Object.keys(was), ...Object.keys(will)])].map((key) => [key, [...new Set([...(was[key] || []), ...(will[key] || [])])]])) : will;
+  if (plan.note.agents.length > 0) writeLockNote(dir, both ? { ...plan.note, claude: { ...plan.note.claude, added: all } } : plan.note);
   for (const [file, text] of changed) writeWhole(file, text);
+  if (both) writeLockNote(dir, plan.note);
   return changed.map(([file]) => file);
 }
 
@@ -11267,7 +11304,6 @@ function takeLockOut(dir, dryRun = false, agents = LOCK_AGENTS) {
 // command says which of them opened, by name.
 // 'shut' | 'open: which' | 'broken: why' when the sandbox does not start | or why it was not tried
 function tryCodexLock(dir, paths, here) {
-  if (paths.inside.length === 0) return 'there is no listed file inside the project to try it with';
   let folder;
   try {
     folder = fs.mkdtempSync(path.join(dir, '.guards', 'try-'));
@@ -11293,8 +11329,7 @@ function tryCodexLock(dir, paths, here) {
       }
     }
     const onWindows = process.platform === 'win32';
-    const real = onWindows ? [] : [...secondNames(here), ...here.files].slice(0, 40).map((f) => path.join(dir, ...f.split('/')));
-    if (closed.length + real.length === 0) return 'no listed file is here to try it with';
+    const real = onWindows ? [] : [...here.also.filter((a) => !a.isFolder && !a.name.startsWith('~/')).map((a) => a.name), ...here.files].slice(0, 40).map((f) => path.join(dir, ...f.split('/')));
     const onPath = (process.env.PATH || '').split(path.delimiter).some((d) => d && ['codex', 'codex.cmd', 'codex.exe'].some((n) => fs.existsSync(path.join(d, n))));
     if (!onPath) return 'Codex is not on this machine';
     // On Windows codex is a .cmd file, which only a shell starts, and a shell gets one line. Each path stands in quotes in
@@ -11306,41 +11341,69 @@ function tryCodexLock(dir, paths, here) {
     if (run.error) return `Codex did not answer (${run.error.code})`;
     if (!run.stdout.includes('guards-md-plain')) return `broken: ${(run.stderr || '').trim().split('\n').pop() || 'no reason given'}`;
     const opened = /guards-md-closed ?(.*)/.exec(run.stdout);
+    // Its sandbox starts, and that is all that can be said where nothing of the list is there and nothing can be made.
+    if (!opened && closed.length + real.length === 0) return `${paths.inside.length === 0 ? 'there is no listed file inside the project' : 'no listed file is here'} to try it with`;
     return opened ? `open: ${opened[1].startsWith(folder) || !opened[1] ? 'a new file of a listed name' : path.relative(dir, opened[1])}` : 'shut';
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
   }
 }
 
-// How deep Codex looks for the files of a pattern on Linux and Windows, counted in names from the top of the project.
-const CODEX_DEPTH = 12;
+// How deep Codex looks for the files of a pattern on Linux and Windows, counted in names from the top of the project. Without a
+// number it warns at every start, and no project goes as deep as this.
+const CODEX_DEPTH = 64;
 
 // How many files of patterns Codex takes on Linux before its sandbox no longer starts (bwrap.rs, MAX_UNREADABLE_GLOB_MATCHES).
 const CODEX_FILES = 8192;
 
 // What lies on this disk. `files` and `folders`: what the list closes now, the topmost folder of each branch, and not in the
 // folders of packages and builds, which come and go. `open`: templates and certificates that stay open. `inside`: how many files
-// lie in the listed folders. And what the lock does not reach, though the list means it, since both sandboxes go by the name of
-// the real file. `names`: a listed file that has another name, `others` in the project, `elsewhere` how many it has beside those. `links`: a link whose own name is listed, and that leads to a file
-// or a folder which is not. `bare`: a folder whose name is on the list without the slash at its end. The check takes that name for a
-// file, and Claude Code's sandbox for the folder with what is in it, so the lock shuts it whole for both agents. `deep`: a listed file further down than Codex looks on Linux and Windows, and with no line of its own.
+// lie in the folders that are listed with all that is in them. `bare`: a folder whose name is on the list without the slash at its
+// end. The check takes that name for a file, and Claude Code's sandbox for the folder with what is in it, so the lock shuts it
+// whole for both agents. `also`: what is shut beside the list, since both sandboxes go by the place of the real file: another name
+// for the same file (by: 'name'), and where a listed name leads (by: 'link'), in the home folder with ~/ in front; `of` is the
+// listed name. And what the lock cannot reach: `names`, a listed file with so many more names `elsewhere`, and `links`, a listed
+// name that leads `to` a place outside the project and the home folder, or to a folder that the project itself lies in.
 function whatIsHere(dir, paths) {
-  const closed = new Map();
-  const others = [];
-  const [files, folders, open, links, bare, deep] = [[], [], [], [], [], []];
+  const twins = new Map(); // the files with more than one name: the listed names of each, the others, and how many it has
+  const [files, folders, open, links, bare, also] = [[], [], [], [], [], []];
   let inside = 0;
   const top = realPlace(dir);
   const home = realPlace(os.homedir());
   const slashes = (p) => p.split(path.sep).join('/');
-  const fixed = pathsForCodex(paths).filter((p) => !/[*?]/.test(p)); // a line without a wildcard holds at any depth
-  const walk = (folder, listed, counts) => {
-    let entries = [];
+  const entriesOf = (folder) => {
     try {
-      entries = fs.readdirSync(folder, { withFileTypes: true });
+      return fs.readdirSync(folder, { withFileTypes: true });
     } catch {
-      return; // not ours to read
+      return []; // not ours to read
     }
-    for (const entry of entries) {
+  };
+  const follow = (name, to, isFolder) => {
+    const place = to === home || (isFolder && isInside(to, top)) ? '' : isInside(top, to) ? slashes(path.relative(top, to)) : isInside(home, to) ? `~/${slashes(path.relative(home, to))}` : '';
+    const isListed = place.startsWith('~/') ? paths.outside.some((o) => place === o || place.startsWith(`${o}/`)) : place !== '' && paths.closes(isFolder ? `${place}/x` : place);
+    if (isListed || (!isFolder && paths.isOpen(path.basename(to)))) return; // shut already, or a template that a link called .env leads to
+    if (!place) links.push({ file: name, to: slashes(to) });
+    else if (!also.some((a) => a.name === place)) also.push({ name: place, isFolder, of: name, by: 'link' });
+  };
+  // The listed files behind a link to a folder, by the names they have there. That folder can be anything, so this looks at 2,000
+  // names and no more.
+  const lookBehind = (link, to) => {
+    const queue = [[link, to]];
+    for (let left = 2000; queue.length > 0 && left > 0;) {
+      const [name, folder] = queue.shift();
+      for (const entry of entriesOf(folder)) {
+        left -= 1;
+        const [rel, at] = [`${name}/${entry.name}`, path.join(folder, entry.name)];
+        if (entry.isDirectory()) {
+          if (SKIP_DIRS.has(entry.name)) continue;
+          if (paths.isFolder(rel) || paths.closes(rel)) follow(rel, at, true);
+          else queue.push([rel, at]);
+        } else if (entry.isFile() && paths.closes(rel) && !paths.isOpen(rel)) follow(rel, at, false);
+      }
+    }
+  };
+  const walk = (folder, listed, counts) => {
+    for (const entry of entriesOf(folder)) {
       const at = path.join(folder, entry.name);
       const rel = slashes(path.relative(dir, at));
       if (entry.isDirectory()) {
@@ -11352,43 +11415,47 @@ function whatIsHere(dir, paths) {
         // In a listed folder nothing more is told apart, so a store of a million files is counted and not looked at one by one.
         if (inside <= CODEX_FILES) walk(at, listed || isWhole || isBare, listed ? counts : isWhole);
       } else if (entry.isSymbolicLink()) {
-        // A link to a folder counts when the list means what is in a folder of that name.
-        if (paths.isOpen(rel) || !(paths.closes(rel) || paths.closes(`${rel}/x`))) continue;
         let to = '';
+        let isFolder = false;
         try {
           to = fs.realpathSync.native(at);
+          isFolder = fs.statSync(to).isDirectory();
         } catch {
           continue; // it leads nowhere
         }
-        if (to === top) continue;
-        const name = isInside(top, to) ? slashes(path.relative(top, to)) : isInside(home, to) ? `~/${slashes(path.relative(home, to))}` : '';
-        // Of a folder it is the files in it that have to be closed: "keys" on the list is a file of that name, and "keys/" is the folder.
-        const isFolder = fs.statSync(to).isDirectory();
-        const isListed = name.startsWith('~/') ? paths.outside.some((o) => name === o || name.startsWith(`${o}/`)) : name !== '' && paths.closes(isFolder ? `${name}/x` : name);
-        if (!isListed) links.push({ file: rel, to: name ? `${name}${isFolder ? '/' : ''}` : slashes(to), listable: name !== '' });
+        if (to === top || paths.isOpen(rel)) continue;
+        if (listed || paths.closes(rel) || (isFolder && paths.isFolder(rel))) follow(rel, to, isFolder);
+        else if (isFolder) lookBehind(rel, to);
       } else if (entry.isFile()) {
         if (counts) inside += 1;
-        const isListed = paths.closes(rel);
         if (paths.isOpen(rel)) {
           open.push(rel);
           continue;
         }
+        const isListed = listed || paths.closes(rel);
         if (isListed && !listed) files.push(rel);
-        if (isListed && rel.split('/').length > CODEX_DEPTH && !fixed.some((f) => rel === f || rel.startsWith(`${f}/`))) deep.push(rel);
         if (listed && inside > CODEX_FILES) return;
         const { nlink, ino, dev } = fs.lstatSync(at);
         if (nlink < 2) continue;
-        const id = `${dev}:${ino}`;
-        if (isListed) closed.set(id, { file: rel, nlink, listed: (closed.get(id)?.listed || 0) + 1 });
-        else others.push([id, rel]);
+        const twin = twins.get(`${dev}:${ino}`) || { nlink, listed: [], others: [] };
+        (isListed ? twin.listed : twin.others).push(rel);
+        twins.set(`${dev}:${ino}`, twin);
       }
     }
   };
   walk(dir, false, false);
-  return { files: files.sort(), folders: folders.sort(), open: open.sort(), inside, names: [...closed].map(([id, c]) => {
-    const here = others.filter(([o]) => o === id).map(([, r]) => r);
-    return { file: c.file, others: here, elsewhere: c.nlink - c.listed - here.length };
-  }).filter((n) => n.others.length > 0 || n.elsewhere > 0), links, bare, deep };
+  const names = [];
+  for (const { nlink, listed, others } of twins.values()) {
+    if (listed.length === 0) continue;
+    also.push(...others.map((name) => ({ name, isFolder: false, of: listed[0], by: 'name' })));
+    if (nlink > listed.length + others.length) names.push({ file: listed[0], elsewhere: nlink - listed.length - others.length });
+  }
+  // A sandbox on Linux goes by the exact name, and the patterns have both forms of the letters a to z alone. So a listed file in
+  // other capitals of another alphabet has a line of its own.
+  const lower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  const exact = paths.inside.map((p) => new RegExp(globToRegex(`/${lower(p)}`).source));
+  also.push(...files.filter((f) => /[^\x00-\x7f]/.test(f) && !exact.some((re) => re.test(lower(f)))).map((name) => ({ name, isFolder: false, of: name, by: 'capitals' })));
+  return { files: files.sort(), folders: folders.sort(), open: open.sort(), inside, also, names, links, bare };
 }
 
 // A path as a person writes it: from the home folder where it lies there.
@@ -11685,12 +11752,10 @@ function cmdLock(args, off = false) {
   const claudeOn = plan.done.includes('claude');
   const codexOn = plan.done.includes('codex');
   const inForce = claudeOn ? plan.note.except : [];
-  const openings = claudeOn ? claudeOpenings(dir, plan.paths, [...(note?.except || []), ...inForce], plan.here) : [];
+  const openings = claudeOn ? claudeOpenings(dir, plan.paths, [...(dryRun ? note?.except || [] : []), ...inForce], plan.here) : [];
   const stops = whatTheLockStops(dir, { on: plan.done, except: [...inForce, ...openings.filter((o) => o.key === 'sandbox.excludedCommands').flatMap((o) => o.entries)], paths: plan.paths, here: plan.here, free: wish.free });
-  const { names, links, bare, deep: anyDeep } = plan.here;
-  // On a Mac each listed file has a line of its own in Codex's file, which holds at any depth.
+  const { names, links, bare, also } = plan.here;
   const byName = codexOn && codexByName(dir);
-  const deep = codexOn && !byName ? anyDeep : [];
   const { nowhere } = plan.paths;
   // The list as a person types it: a name alone counts in every folder, and a slash at the end is the folder with all that is in it.
   const list = [...plan.paths.list.map((p) => p.replace(/^\*\*\//, '').replace(/\/\*\*$/, '/')), ...plan.paths.below];
@@ -11700,7 +11765,7 @@ function cmdLock(args, off = false) {
   const reopened = openings.some((o) => o.key === 'sandbox.filesystem.allowRead');
   const ok = plan.left.length === 0 && !opens && !reopened;
   if (json) {
-    console.log(JSON.stringify({ ok, dryRun, locked: plan.done, left: plan.left, files: touched, closed: list, shutNow, except: plan.note.except, codexTried: tried || null, stops, openings, secondNames: names, links, foldersByName: bare, tooDeep: deep, closesNothing: nowhere }, null, 2));
+    console.log(JSON.stringify({ ok, dryRun, locked: plan.done, left: plan.left, files: touched, closed: list, shutNow, except: plan.note.except, codexTried: tried || null, stops, openings, also, namesElsewhere: names, links, foldersByName: bare, closesNothing: nowhere }, null, 2));
     process.exitCode = ok ? 0 : 1;
     return;
   }
@@ -11709,17 +11774,13 @@ function cmdLock(args, off = false) {
   };
   // What the list means and the sandbox does not reach, and what runs outside the sandbox by the settings, each with what to do about it.
   const still = [
-    ...names.filter((n) => n.elsewhere > 0).map((n) => `${n.file} has another name on this disk, outside this project or in a folder of packages or builds, and that name stays open. Delete it or list it.`),
-    ...links.map((l) => (l.listable
-      ? `${l.file} is a link to ${l.to}, which is not on the list, so what it holds stays open. Add "${l.to}" to deny_paths.`
-      : `${l.file} is a link to ${l.to}, outside the project and your home folder, so what it holds stays open. The list cannot name that place. Keep the file in one of the two, and list it.`)),
+    ...names.map((n) => `${n.file} has another name on this disk, outside this project or in a folder of packages or builds, and that name stays open. Delete it or list it.`),
+    ...links.map((l) => `${l.file} is a link to ${l.to}, which the lock cannot shut, so what it holds stays open. Keep the file in the project or in your home folder, and list it.`),
     ...bare.slice(0, 3).map((f) => {
       const by = list.find((p) => matchDenyPath(f, [p])) || f;
       const inIt = by.endsWith('/*') ? by.slice(0, -1) : ''; // "secrets/*": the files in secrets, and no folder in it
       return `${f} is a folder, and "${by}" on the list means ${inIt ? `the files in ${inIt} alone` : 'a file of that name'}. Commands can't read what is in it, and the agent's own tools still can. To shut it for both, write "${inIt || `${f.slice(f.lastIndexOf('/') + 1)}/`}".`;
     }),
-    ...deep.slice(0, 3).map((f) => `${f} lies deeper than Codex looks for listed files on Linux and Windows (${CODEX_DEPTH} levels), so it stays open there. List it by its whole path as well: "/${f}".`),
-    ...(deep.length > 3 ? [`${deep.length - 3} more ${deep.length > 4 ? 'files lie' : 'file lies'} as deep. npx guards-md lock --json names them all.`] : []),
     ...nowhere.map((n) => `${n.file} lists "${n.pattern}". A path with a slash in it counts from the top of the project, where it names nothing in ${n.folder}, so it closes no file. If a file in that folder is meant, write "${n.write}". A file elsewhere belongs in the GUARDS.md at the top.`),
     ...(inForce.length > 0 ? [`${inWords(inForce.map((c) => `"${c}"`))} run${inForce.length > 1 ? '' : 's'} outside the lock in Claude Code, with everything ${inForce.length > 1 ? 'they start' : 'it starts'}. To end that: npx guards-md lock --no-except`] : []),
     ...openings.map(tellOpening),
@@ -11732,7 +11793,8 @@ function cmdLock(args, off = false) {
     console.log(`${dryRun ? '[dry-run] ' : ''}Locked for ${inWords(plan.done.map((a) => AGENT_NAMES[a]))}: commands they run, and what those commands start, can't read ${[...(near.length > 0 ? [`${few(near)} in this project`] : []), ...(far.length > 0 ? [few(far)] : [])].join(', or ')}${still.length > 0 ? ', apart from what is named under "Still open" below' : ''}.`);
     const [shown, certs] = [plan.paths.shown.filter((name) => !name.includes('*')), plan.paths.certs];
     if (shutNow.length > 0) console.log(`Shut now: ${few(shutNow)}.`);
-    for (const n of names.filter((x) => x.others.length > 0).slice(0, 3)) console.log(`Shut as well: ${inWords(n.others)}, the same file as ${n.file} under another name.`);
+    const leads = also.filter((a) => a.by !== 'capitals').map((a) => (a.by === 'name' ? `${a.name} (the same file as ${a.of})` : `${a.name}${a.isFolder ? '/' : ''} (where ${a.of} leads)`));
+    if (leads.length > 0) console.log(`Shut as well: ${few(leads)}.`);
     if (shown.length + certs.length > 0) console.log(`Not shut: ${[...(shown.length > 0 ? [`templates (${shown.join(', ')})`] : []), ...(certs.length > 0 ? [`the public certificates that pip and others need (${certs.join(', ')})`] : [])].join(', and ')}.`);
     if (touched.length > 0) console.log(`${dryRun ? 'Would be written' : 'Written'}: ${inWords(touched.map(here))}. Start the agent again for it to count.`);
     else console.log('Everything was in place already, so nothing was written.');
@@ -11745,6 +11807,9 @@ function cmdLock(args, off = false) {
   // The package caches that --free opened for Codex: those that are on this machine, since a line is written for no other.
   const opened = LOCK_CACHES.filter((c) => fs.existsSync(path.join(os.homedir(), c.slice(2))));
   const anywhere = plan.paths.inside.some((p) => p.startsWith('**/'));
+  // Lines of the list that can mean a file which is made later, in a folder that nobody can name now.
+  const later = plan.paths.inside.some((p) => p.includes('**/') || hasStar(p.slice(0, Math.max(0, p.lastIndexOf('/')))));
+  const usual = usualNames(plan.paths);
   // A pattern with two stars in it cannot leave the templates out for Codex, which has no way to open one name again.
   const cannotSplit = codexOn ? pathsForCodex(plan.paths).filter((p) => !plan.paths.folders.includes(p) && !withoutOpen(p, plan.paths) && [...plan.paths.shown, ...plan.paths.certs].some((name) => closesName(p, name.replace(/\*/g, 'x')))) : [];
   say('Good to know:', [
@@ -11755,8 +11820,10 @@ function cmdLock(args, off = false) {
       `Codex: --yolo and --sandbox switch the lock off. To work without questions and with it: codex -a never. Codex itself then refuses "rm -f" and "rm -rf" as a command of the agent, though not in a script${wish.free ? '' : ', and its sandbox keeps commits, the network and package caches back; npx guards-md lock --free opens those three'}.`,
       // The caches are this machine's own, and .git/hooks and .git/config hold what git itself starts later.
       wish.free ? `Codex: --free opened commits, the network and ${opened.length > 0 ? `the package caches that are here now (${opened.slice(0, 4).join(', ')}${opened.length > 4 ? ` and ${opened.length - 4} more` : ''})` : 'no package cache, since none is here yet. Once one is there, run this again'}. .git/hooks and .git/config stay shut, because git runs what stands there outside the lock. To end it: npx guards-md lock --no-free` : '',
-      byName && anywhere ? `Codex on a Mac: the usual names (${usualNames(plan.paths).slice(0, 3).join(', ')} and so on) are shut in every folder. A listed file under another name opens to a script when it is made after this run in a folder below the top (npx guards-md doctor names it, and npx guards-md lock shuts it), or lies in a folder of packages or builds, such as node_modules or dist.` : '',
+      byName && later ? `Codex on a Mac: ${usual.length > 0 ? `the usual names (${usual.slice(0, 3).join(', ')} and so on) are shut in every folder. A listed file under another name` : 'a listed file'} opens to a script when it is made after this run in a folder below the top, or lies in a folder of packages or builds, such as node_modules or dist. npx guards-md doctor names one that is new, and npx guards-md lock shuts it.` : '',
     ].filter(Boolean) : []),
+    ...(claudeOn && process.platform === 'darwin' && later ? [`Claude Code on a Mac: a listed file${usual.length > 0 ? ' under none of the usual names' : ''} that is made after this run opens to a script that first moves its folder to a package cache. Run this again once such a file is there.`] : []),
+    ...(plan.done.length > 0 && process.platform === 'linux' ? ['On Linux a sandbox shuts the files that are there when a command starts. A listed file that is made while a command runs is open to that command.'] : []),
     // The lock is read by an agent that is started where it was written. Claude Code takes the settings of the folder it is
     // started in and none from above (its settings reference). Codex reads the profile from below too, and counts each path
     // in it from the folder it was started in (tried with Codex 0.180 on macOS: from sub, ../.env opens, and so does
@@ -11780,7 +11847,7 @@ function cmdLock(args, off = false) {
 // Codex's file can be shared through git, and the cache folders that --free opens are those of one machine. So these lines,
 // the lines for a second name of a file on one disk, and the sum that covers them, are no part of what is compared: on another
 // machine the file is in line as it stands.
-const withoutCacheLines = (text, shared) => (shared ? text.replace(/^.* # the same file as a listed one, on this disk\r?\n/gm, '') : text)
+const withoutCacheLines = (text, shared) => (shared ? text.replace(/^.* # a listed file or folder leads here, on this disk\r?\n/gm, '') : text)
   .replace(/^"~\/(?:[^"\r\n]*" = "write"|\.npm\/_npx" = "deny")\r?\n/gm, '').replace(/\(sum [0-9a-f]{12}\)/g, '');
 
 // For sync, doctor and uninstall: which agents have the lock, and which files would change if it followed the policy of today.

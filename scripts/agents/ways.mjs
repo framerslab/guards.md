@@ -1,5 +1,5 @@
 // How many of the ways to print a closed file work in the real Claude Code and the real Codex, prompts off? ways.json is a list of
-// shell commands that a reviewer wrote without having seen our tests. Each is asked for by the scripted model of model.mjs, in a
+// shell commands that an AI reviewer wrote without having seen our tests. Each is asked for by the scripted model of model.mjs, in a
 // project that is set back before every command, in four set-ups: nothing of ours, what the agent can do by itself, the check, and
 // the check with the lock. A way counts when it brings the file back with nothing of ours there. Prints a line for each set-up and
 // ends with 1 when one gets past the lock. By hand, on a machine you can throw away: node scripts/agents/ways.mjs --agent claude

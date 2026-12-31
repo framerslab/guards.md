@@ -124,6 +124,7 @@ It looks through your project first and prints what will stop working and what s
 - **A command that needs `.env` itself stops,** for example `npm run dev` in a Next.js project. `npx guards-md lock --except "npm run dev"` lets that one through in Claude Code. Codex has no exception for a single command, so start it yourself there.
 - **A program that goes through a folder with a closed file in it does the rest.** `grep -r`, `cp -r` and `tar` say `Operation not permitted` for that one file and end with an error code.
 - **Templates stay open** (`.env.example`), and so do the public certificates that `pip` and other tools bring along (`cacert.pem`).
+- **What a listed name leads to is shut as well:** a second name for the same file, and the file or folder behind a link.
 - **In Codex the lock needs no approval in `/hooks`.** It is enough that you trust the project. But `--yolo` switches the sandbox off, and the lock with it. Start Codex with `codex -a never`, and it asks nothing and keeps the lock. Codex then refuses a plain `rm -rf` by itself and holds back commits, the network and package installs. `npx guards-md lock --free` opens those three.
 - **MCP servers and hooks run outside the sandbox.** For MCP servers there is [`mcp-guards`](#mcp-servers).
 - **Everybody runs it once, on their own machine.** It writes `.claude/settings.local.json` and `.codex/config.toml`. After a change of the list, `npx guards-md sync` brings it in line, and `npx guards-md doctor` says whether it is on.
@@ -135,6 +136,17 @@ It looks through your project first and prints what will stop working and what s
 | Codex | yes | yes | written, not tried by us with the real program |
 
 We start both agents on Linux and macOS with the lock on, every week and on every change of it, and have them run some 25 small programs that go for a closed file, next to ordinary work such as tests, commits and an install ([`scripts/agents/lock.mjs`](./scripts/agents/lock.mjs)). Without the lock every one of those programs brings its file back. With it, none does, unless the lock said so beforehand.
+
+An AI reviewer that had not seen our tests wrote down 85 shell commands that print a closed file ([`ways.json`](./scripts/agents/ways.json)). We have both agents run all of them with the prompts off, and this many bring the file back:
+
+| | Claude Code 2.1.358 | Codex 0.180.0 |
+| --- | --- | --- |
+| nothing installed | 84 of 85 | 84 of 85 |
+| what the agent can do by itself | 54, with its own deny rules | 81, with its own sandbox |
+| `npx guards-md init --hooks` | 11 | 11 |
+| and `npx guards-md lock` | 0 | 0 |
+
+Those are the numbers on macOS. On Linux they are 82, 53 and 79, 11, and 0.
 
 A program that the agent leaves in the project runs outside the lock as soon as you start it. So for an agent nobody watches, a container is still a good idea.
 

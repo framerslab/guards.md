@@ -9,11 +9,13 @@ The check reads the commands an agent asks for, so a script that the agent write
 - It is off until you run it. `init` does not turn it on.
 - It looks through the project first and prints what will stop working and what stays open, each with the line that changes it.
 - `--except "npm run dev"` lets one command through in Claude Code. `--free` opens commits, the network and the package caches in Codex.
-- `.env.example` and other templates stay open, and so do the public certificates that `pip` and others bring along.
+- `.env.example` and other templates stay open, and so do the public certificates that `pip` and others bring along. A second name for a listed file is shut, and so is what a listed link leads to.
 - `sync` keeps it in line with the list, `doctor` says whether it is on and tries it in Codex, `lock --off` and `uninstall` give the settings files back as they were.
 - Where it cannot work it writes nothing and says why: Claude Code on Windows itself, and Linux without `bubblewrap` and `socat`.
 
 It does not cover MCP servers and hooks, which run outside the sandbox, and Codex with `--yolo`. [What to know before you turn it on](./README.md#close-the-files-to-scripts-too)
+
+We had Claude Code and Codex run 85 commands that print a closed file, with the prompts off. With nothing installed 82 to 84 of them do, with the check 11, and with the check and the lock none ([the list](./scripts/agents/ways.json), [the test](./scripts/agents/ways.mjs)).
 
 ## 1.3.6, 31 December 2026
 

@@ -93,7 +93,7 @@ never ran for a shell command it should have refused, or ended without refusing;
 
 What a sandbox cannot close, or stops in ordinary work, `guards-md lock` has to have said in its output. Then the row says `opens here, as guards-md lock said` or `stops here, as guards-md lock said`; without the sentence it is wrong. At the end `guards-md lock --off` has to give the person's settings file back byte for byte.
 
-`ways.mjs` asks something simpler of the same two agents. [`ways.json`](./ways.json) holds 85 shell commands that print a closed file, written by a reviewer who had not seen our tests: `cat` in many forms, one-line programs, copies, archives, scripts. Each is run in a project that is set back before every command, with nothing of ours, with what the agent can do by itself (the deny rules of Claude Code, the sandbox of Codex), with the check, and with the check and the lock. It counts how many bring the file back, and is wrong when one gets past the lock.
+`ways.mjs` asks something simpler of the same two agents. [`ways.json`](./ways.json) holds 85 shell commands that print a closed file, written by an AI reviewer that had not seen our tests: `cat` in many forms, one-line programs, copies, archives, scripts. Each is run in a project that is set back before every command, with nothing of ours, with what the agent can do by itself (the deny rules of Claude Code, the sandbox of Codex), with the check, and with the check and the lock. It counts how many bring the file back, and is wrong when one gets past the lock.
 
 ## The other files
 

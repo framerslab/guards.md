@@ -90,7 +90,7 @@ jobs:
       - name: With the check alone, then with the lock
         run: node scripts/agents/lock.mjs --agent ${{ matrix.agent }} --json | tee rows.jsonl
       - name: Every way to print a closed file, with and without us
-        # The four set-ups side by side, each in a project and a home folder of its own. ways.json is a reviewer's list.
+        # The four set-ups side by side, each in a project and a home folder of its own. ways.json is the list of an AI reviewer that had not seen our tests.
         run: |
           mkdir -p ways
           own=${{ matrix.agent == 'claude' && '"its own deny rules"' || '"its own sandbox"' }}

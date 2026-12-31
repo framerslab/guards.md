@@ -31,14 +31,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Test it
 
-The 46 test cases that every language version shares are in the crate:
+The 69 test cases that every language version shares are in the crate:
 
 ```rust
 use guards::{verify_conformance, EMBEDDED_FIXTURES_JSON};
 
 let report = verify_conformance(EMBEDDED_FIXTURES_JSON);
 assert!(report.is_ok());
-assert_eq!(report.passed, 46);
+assert_eq!(report.passed, 69);
 ```
 
 ```bash

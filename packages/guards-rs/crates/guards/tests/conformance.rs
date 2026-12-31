@@ -23,7 +23,7 @@ fn split_n_chars(text: &str, step: usize) -> Vec<String> {
 }
 
 #[test]
-fn embedded_conformance_46_checks_pass() {
+fn embedded_conformance_65_checks_pass() {
     let parsed: serde_json::Value =
         serde_json::from_str(EMBEDDED_FIXTURES_JSON).expect("valid embedded fixtures.json");
     assert_eq!(parsed["specVersion"], "1.0");
@@ -34,8 +34,8 @@ fn embedded_conformance_46_checks_pass() {
         "conformance failures: {:?}",
         report.failures
     );
-    assert_eq!(report.passed, 46);
-    assert_eq!(report.total, 46);
+    assert_eq!(report.passed, 69);
+    assert_eq!(report.total, 69);
 }
 
 #[test]

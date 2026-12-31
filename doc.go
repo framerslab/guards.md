@@ -22,7 +22,7 @@
 //	reader := guards.NewReader(os.Stdin, guards.StreamOptionsFromPolicy(policy))
 //	_, _ = io.Copy(os.Stdout, reader)
 //
-// Run the 46 cross-language conformance checks from a checkout of the repository:
+// Run the 69 cross-language conformance checks from a checkout of the repository:
 //
 //	go run ./cmd/guards-md verify-conformance
 package guards

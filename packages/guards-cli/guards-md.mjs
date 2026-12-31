@@ -643,12 +643,6 @@ function runHookRuntime(deps) {
         try {
           if (!parsed) {
             parsed = parseGuardsPolicy(hFs.readFileSync(candidate, 'utf8'));
-            // secrets/ is a folder, as in .gitignore: everything in it, wherever it stands. /secrets/ is the one at the top.
-            const folders = (pat) => {
-              const bare = pat.replace(/^(?:\.?\/)+/, '');
-              return !/[^/]\/$/.test(bare) ? [bare || pat] : bare !== pat || bare.startsWith('**/') ? [`${bare}**`] : [`${bare}**`, `**/${bare}**`];
-            };
-            parsed = { ...parsed, piiRedaction: { ...parsed.piiRedaction, denyPaths: parsed.piiRedaction.denyPaths.flatMap(folders) } };
           }
           parsedPolicies.set(candidate, parsed);
         } catch (err) {

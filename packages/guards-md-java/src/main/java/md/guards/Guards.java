@@ -194,6 +194,7 @@ public final class Guards {
         String currentSection = null;
         String currentSubMap = null;
         List<Object> currentListTarget = null;
+        boolean inDenyPaths = false;
 
         for (int i = 1; i < endIdx; i++) {
             int lineNum = i + 1;
@@ -218,7 +219,9 @@ public final class Guards {
                     throw new GuardsParseException(
                             "Unexpected list item without a parent key", lineNum);
                 }
-                Object itemVal = parseScalar(trimmed.substring(2), lineNum);
+                Object itemVal = inDenyPaths
+                        ? parseListString(stripInlineComment(trimmed.substring(2)), lineNum, true)
+                        : parseScalar(trimmed.substring(2), lineNum);
                 if (!(itemVal instanceof String)) {
                     throw new GuardsParseException("Block list items must be strings", lineNum);
                 }
@@ -227,6 +230,7 @@ public final class Guards {
             }
 
             currentListTarget = null;
+            inDenyPaths = false;
             int colonIdx = trimmed.indexOf(':');
             if (colonIdx <= 0) {
                 throw new GuardsParseException(
@@ -249,7 +253,9 @@ public final class Guards {
                     root.put(key, new LinkedHashMap<String, Object>());
                     currentSection = key;
                 } else {
-                    root.put(key, parseScalar(rest, lineNum));
+                    root.put(key, "guards_spec".equals(key)
+                            ? unquoteString(rest, lineNum)
+                            : parseScalar(rest, lineNum));
                 }
             } else if (indent == 2) {
                 if (currentSection == null
@@ -271,11 +277,12 @@ public final class Guards {
                         List<Object> arr = new ArrayList<>();
                         parentObj.put(key, arr);
                         currentListTarget = arr;
+                        inDenyPaths = "deny_paths".equals(key);
                     }
                 } else if ("{}".equals(rest)) {
                     parentObj.put(key, new LinkedHashMap<String, Object>());
                 } else {
-                    parentObj.put(key, parseScalar(rest, lineNum));
+                    parentObj.put(key, parseScalar(rest, lineNum, "deny_paths".equals(key)));
                 }
             } else if (indent == 4) {
                 if (currentSection == null || currentSubMap == null) {
@@ -999,6 +1006,7 @@ public final class Guards {
             }
             if (pii.containsKey("deny_paths")) {
                 pDenyPaths = expectStrList(pii.get("deny_paths"), "pii_redaction.deny_paths", 1);
+                pDenyPaths.replaceAll(Guards::normalizeDenyPattern);
             }
             if (pii.containsKey("allowlist")) {
                 pAllowlist = expectStrList(pii.get("allowlist"), "pii_redaction.allowlist", 1);
@@ -1270,7 +1278,22 @@ public final class Guards {
         return val;
     }
 
+    private static final Pattern NON_STRING_PATTERN = Pattern.compile(
+            "^(?:true|false|null|~|[-+]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\\.inf|\\.nan)$|^[\\[{]|^[^\"'].*:(?:[ \\t]|$)",
+            Pattern.CASE_INSENSITIVE);
+
+    private static String parseListString(String raw, int lineNum, boolean denyPaths) {
+        if (denyPaths && (raw.isEmpty() || NON_STRING_PATTERN.matcher(raw).find())) {
+            throw new GuardsParseException("Each deny_paths entry must be a string", lineNum);
+        }
+        return unquoteString(raw, lineNum);
+    }
+
     private static Object parseScalar(String raw, int lineNum) {
+        return parseScalar(raw, lineNum, false);
+    }
+
+    private static Object parseScalar(String raw, int lineNum, boolean denyPaths) {
         String cleaned = stripInlineComment(raw);
         if (cleaned.startsWith("[") && cleaned.endsWith("]")) {
             String inner = cleaned.substring(1, cleaned.length() - 1).trim();
@@ -1296,7 +1319,7 @@ public final class Guards {
                     inDouble = !inDouble;
                     current.append(ch);
                 } else if (ch == ',' && !inSingle && !inDouble) {
-                    items.add(unquoteString(current.toString().trim(), lineNum));
+                    items.add(parseListString(current.toString().trim(), lineNum, denyPaths));
                     current.setLength(0);
                 } else {
                     current.append(ch);
@@ -1307,7 +1330,7 @@ public final class Guards {
             }
             String tail = current.toString().trim();
             if (!tail.isEmpty()) {
-                items.add(unquoteString(tail, lineNum));
+                items.add(parseListString(tail, lineNum, denyPaths));
             }
             return items;
         }
@@ -1414,10 +1437,37 @@ public final class Guards {
         return String.join("/", stack);
     }
 
-    private static Pattern globToRegex(String pattern) {
+    // A pattern reads as in .gitignore: a name alone counts in every folder, a slash in front or inside ties it to the top, and one at
+    // the end means the folder with everything in it. A single name at the top keeps its slash in front, so that reading the result
+    // again changes nothing.
+    private static String normalizeDenyPattern(String pattern) {
         String norm = pattern.replace('\\', '/');
-        while (norm.startsWith("./")) {
-            norm = norm.substring(2);
+        if (norm.startsWith("./")) {
+            while (norm.startsWith("./")) {
+                norm = norm.substring(2);
+            }
+            norm = "/" + norm;
+        }
+        boolean folder = norm.length() > 1 && norm.endsWith("/");
+        String name = folder ? norm.substring(0, norm.length() - 1) : norm;
+        if (!norm.isEmpty() && name.indexOf('/') == -1) {
+            norm = "**/" + norm;
+        }
+        if (folder) {
+            norm += "**";
+        }
+        int first = 0;
+        while (first < norm.length() && norm.charAt(first) == '/') {
+            first++;
+        }
+        norm = norm.substring(first);
+        return norm.indexOf('/') == -1 ? "/" + norm : norm;
+    }
+
+    private static Pattern globToRegex(String pattern) {
+        String norm = normalizeDenyPattern(pattern);
+        if (norm.startsWith("/")) {
+            norm = norm.substring(1);
         }
         StringBuilder out = new StringBuilder("^");
         int i = 0;

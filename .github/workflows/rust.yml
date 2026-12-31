@@ -71,11 +71,11 @@ jobs:
 
           OUT_EMBED="$(cargo run -q -p guards-md -- verify-conformance)"
           echo "$OUT_EMBED"
-          echo "$OUT_EMBED" | grep -q "CONFORMANCE PASS: 46 checks verified against"
+          echo "$OUT_EMBED" | grep -q "CONFORMANCE PASS: 69 checks verified against"
 
           OUT_FILE="$(cargo run -q -p guards-md -- verify-conformance --fixtures ../../conformance/guards-md-v1/fixtures.json)"
           echo "$OUT_FILE"
-          echo "$OUT_FILE" | grep -q "CONFORMANCE PASS: 46 checks verified against"
+          echo "$OUT_FILE" | grep -q "CONFORMANCE PASS: 69 checks verified against"
 
           cargo run -q -p guards-md -- check ../.. --json
 

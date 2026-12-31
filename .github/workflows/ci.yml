@@ -103,7 +103,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify pure Web Streams core (zero node:* imports), CLI syntax, catalog, and 46 conformance vectors
+      - name: Verify pure Web Streams core (zero node:* imports), CLI syntax, catalog, and 69 conformance vectors
         run: |
           node -c packages/guards-cli/guards-core.mjs
           node -c packages/guards-cli/guards-md.mjs
@@ -115,7 +115,7 @@ jobs:
           fi
           OUT="$(node packages/guards-cli/guards-md.mjs verify-conformance)"
           echo "$OUT"
-          echo "$OUT" | grep -q "CONFORMANCE PASS: 46 checks"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: 69 checks"
           node packages/guards-cli/guards-md.mjs check . --json
           node packages/guards-cli/guards-md.mjs catalog --json | node -e '
             const cat = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -392,6 +392,8 @@ jobs:
         run: node scripts/test-stream.mjs
       - name: Whole output for a slow reader
         run: node scripts/test-output.mjs
+      - name: Order, numbers and placeholder styles of streamed answers
+        run: node scripts/test-stream-events.mjs
 
       - name: Test 12-agent --all-agents hooks, discover/sync/uninstall, gate, ANSI pipe, pre-commit symlink, and commit-msg denylist
         run: |
@@ -1277,7 +1279,7 @@ jobs:
         run: |
           cmp -s conformance/guards-md-v1/fixtures.json packages/guards-rb/fixtures.json
           chmod +x packages/guards-rb/exe/guards-md
-          ./packages/guards-rb/exe/guards-md verify-conformance | grep -q "CONFORMANCE PASS: 46 checks"
+          ./packages/guards-rb/exe/guards-md verify-conformance | grep -q "CONFORMANCE PASS: 69 checks"
           RB_OUT="$(ruby packages/guards-rb/test_guards_md.rb)"
           echo "$RB_OUT"
           echo "$RB_OUT" | grep -q "RUBY GUARDS.MD PASS"

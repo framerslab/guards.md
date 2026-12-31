@@ -194,7 +194,7 @@ func TestRootGuardsMDParses(t *testing.T) {
 	}
 }
 
-func TestConformanceFixturesAll46(t *testing.T) {
+func TestConformanceFixturesAll65(t *testing.T) {
 	suite := loadFixtures(t)
 	checked := 0
 
@@ -321,8 +321,8 @@ func TestConformanceFixturesAll46(t *testing.T) {
 		checked++
 	}
 
-	if checked != 46 {
-		t.Fatalf("expected 46 conformance checks, ran %d", checked)
+	if checked != 69 {
+		t.Fatalf("expected 69 conformance checks, ran %d", checked)
 	}
 }
 

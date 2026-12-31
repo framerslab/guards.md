@@ -58,7 +58,7 @@ For reactive `java.util.concurrent.Flow` pipelines, call `redactor.asFlowProcess
 The jar is also a small program:
 
 ```bash
-# Run the 46 test cases that every language version shares
+# Run the 69 test cases that every language version shares
 java -jar guards-md-1.3.2.jar verify-conformance
 
 # Look for mistakes in every GUARDS.md of the repository

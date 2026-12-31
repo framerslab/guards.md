@@ -247,7 +247,16 @@ function unquoteString(val, lineNum) {
   return val;
 }
 
-function parseScalar(raw, lineNum) {
+const NON_STRING_PATTERN = /^(?:true|false|null|~|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.inf|\.nan)$|^[\[{]|^[^"'].*:(?:[ \t]|$)/i;
+
+function parseListString(raw, lineNum, key) {
+  if (key === 'deny_paths' && (!raw || NON_STRING_PATTERN.test(raw))) {
+    throw new GuardsPolicyParseError('Each deny_paths entry must be a string', lineNum);
+  }
+  return unquoteString(raw, lineNum);
+}
+
+function parseScalar(raw, lineNum, key) {
   const cleaned = stripInlineComment(raw);
   if (cleaned.startsWith('[') && cleaned.endsWith(']')) {
     const inner = cleaned.slice(1, -1).trim();
@@ -270,7 +279,7 @@ function parseScalar(raw, lineNum) {
         inDouble = !inDouble;
         current += ch;
       } else if (ch === ',' && !inSingle && !inDouble) {
-        items.push(unquoteString(current.trim(), lineNum));
+        items.push(parseListString(current.trim(), lineNum, key));
         current = '';
       } else {
         current += ch;
@@ -279,7 +288,7 @@ function parseScalar(raw, lineNum) {
     if (inSingle || inDouble) {
       throw new GuardsPolicyParseError('Unterminated quote inside inline array', lineNum);
     }
-    if (current.trim().length > 0) items.push(unquoteString(current.trim(), lineNum));
+    if (current.trim().length > 0) items.push(parseListString(current.trim(), lineNum, key));
     return items;
   }
   if (cleaned === 'true') return true;
@@ -439,7 +448,9 @@ function validateParsedRoot(root) {
         throw new GuardsPolicyParseError('Invalid pii_redaction.vault_allow_tools map');
       }
     }
-    if (p.deny_paths !== undefined) policy.piiRedaction.denyPaths = expectStrArray(p.deny_paths, 'pii_redaction.deny_paths', 1);
+    if (p.deny_paths !== undefined) {
+      policy.piiRedaction.denyPaths = expectStrArray(p.deny_paths, 'pii_redaction.deny_paths', 1).map(normalizeDenyPattern);
+    }
     if (p.allowlist !== undefined) policy.piiRedaction.allowlist = expectStrArray(p.allowlist, 'pii_redaction.allowlist', 1);
     if (p.denylist !== undefined) {
       const dl = expectStrArray(p.denylist, 'pii_redaction.denylist', 1);
@@ -533,7 +544,7 @@ export function parseGuardsPolicy(markdown) {
     if (!trimmed || trimmed.startsWith('#')) continue;
 
     const indent = rawLine.length - rawLine.trimStart().length;
-    if (indent % 2 !== 0) {
+    if (rawLine.slice(0, indent).includes('\t') || indent % 2 !== 0) {
       throw new GuardsPolicyParseError('Indentation must use multiples of 2 spaces', lineNum);
     }
 
@@ -545,7 +556,9 @@ export function parseGuardsPolicy(markdown) {
       if (!Array.isArray(arr)) {
         throw new GuardsPolicyParseError(`Cannot append list item to non-array "${currentListTarget.key}"`, lineNum);
       }
-      const itemVal = parseScalar(trimmed.slice(2), lineNum);
+      const itemVal = !currentSubMap && currentListTarget.key === 'deny_paths'
+        ? parseListString(stripInlineComment(trimmed.slice(2)), lineNum, currentListTarget.key)
+        : parseScalar(trimmed.slice(2), lineNum);
       if (typeof itemVal !== 'string') {
         throw new GuardsPolicyParseError('Block list items must be strings', lineNum);
       }
@@ -571,7 +584,7 @@ export function parseGuardsPolicy(markdown) {
         root[key] = Object.create(null);
         currentSection = key;
       } else {
-        root[key] = parseScalar(rest, lineNum);
+        root[key] = key === 'guards_spec' ? unquoteString(rest, lineNum) : parseScalar(rest, lineNum);
       }
     } else if (indent === 2) {
       if (!currentSection) throw new GuardsPolicyParseError(`Indented key "${key}" has no parent section`, lineNum);
@@ -591,7 +604,7 @@ export function parseGuardsPolicy(markdown) {
       } else if (rest === '{}') {
         parentObj[key] = Object.create(null);
       } else {
-        parentObj[key] = parseScalar(rest, lineNum);
+        parentObj[key] = parseScalar(rest, lineNum, key);
       }
     } else if (indent === 4) {
       if (!currentSection || !currentSubMap) {
@@ -792,8 +805,20 @@ export function unescapeGitDiffPath(rawHeader, opts = {}) {
   return s;
 }
 
+// A pattern reads as in .gitignore: a name alone counts in every folder, a slash in front or inside ties it to the top, and one at
+// the end means the folder with everything in it. A single name at the top keeps its slash in front, so that reading the result
+// again changes nothing.
+function normalizeDenyPattern(pattern) {
+  let path = pattern.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '/');
+  const folder = path.length > 1 && path.endsWith('/');
+  if (path && !(folder ? path.slice(0, -1) : path).includes('/')) path = `**/${path}`;
+  if (folder) path += '**';
+  path = path.replace(/^\/+/, '');
+  return path.includes('/') ? path : `/${path}`;
+}
+
 export function globToRegex(pattern) {
-  const norm = String(pattern).replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+  const norm = normalizeDenyPattern(String(pattern)).replace(/^\//, '');
   let out = '^';
   for (let i = 0; i < norm.length; ) {
     if (norm.slice(i, i + 3) === '**/') {
@@ -1752,11 +1777,6 @@ export function createGuardTransformStream(options = {}) {
 // SSE Multi-Provider Demultiplexer & Drop-In Guarded Fetch Wrapper
 // ---------------------------------------------------------------------------
 
-function formatSseFrame(nonDataLines, payloadObj) {
-  const prefix = nonDataLines.length > 0 ? `${nonDataLines.join('\n')}\n` : '';
-  return `${prefix}data: ${JSON.stringify(payloadObj)}`;
-}
-
 function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats) {
   if (typeof val === 'string') {
     if (val.length > 4096 && !val.includes('PRIVATE KEY-----') && (/^data:[^;]{1,128};base64,/i.test(val) || /^[A-Za-z0-9+/=\r\n]+$/.test(val))) {
@@ -1822,6 +1842,21 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
   const channels = new Map();
   const aggregateStats = { redactionCount: 0, categories: new Set() };
 
+  // Buffered text may be emitted after another event has used its number.
+  let lastSequence = -Infinity;
+  const formatSseFrame = (headers, payload, original) => {
+    if (Number.isSafeInteger(payload.sequence_number)) {
+      if (payload.sequence_number <= lastSequence) {
+        payload.sequence_number = lastSequence + 1;
+        original = undefined;
+      }
+      lastSequence = payload.sequence_number;
+    }
+    if (original !== undefined) return original;
+    const prefix = headers.length > 0 ? `${headers.join('\n')}\n` : '';
+    return `${prefix}data: ${JSON.stringify(payload)}`;
+  };
+
   const collectChannelStats = (entry) => {
     const st = entry.proc.stats();
     const delta = st.redactionCount - entry.lastRedactionCount;
@@ -1853,6 +1888,44 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
     collectChannelStats(entry);
     entry.flushed = true;
     return tail;
+  };
+
+  // The parts of a candidate or choice are one text, however many of them stand in an event: positions start over in each. What a
+  // model thinks aloud is a text of its own. When the kind changes, or a part comes that is no text (a function call, a picture),
+  // what was held back until then comes out first, in a part of its own kind.
+  const guardParts = (key, parts, finished, frameOf, partOf) => {
+    const kinds = ['thought', 'text'];
+    const out = [];
+    const release = (kind) => {
+      const entry = channels.get(`${key}:${kind}`);
+      const rest = entry ? flushChannel(entry) : '';
+      if (rest) out.push(partOf(kind, rest));
+    };
+    for (const part of parts) {
+      if (typeof part?.text !== 'string') {
+        if (part && typeof part === 'object') kinds.forEach(release);
+        out.push(part);
+        continue;
+      }
+      const kind = part.thought === true ? 'thought' : 'text';
+      kinds.filter((other) => other !== kind).forEach(release);
+      const entry = getChannel(`${key}:${kind}`);
+      entry.makeSyntheticFrame = (rest) => frameOf(partOf(kind, rest));
+      part.text = entry.proc.push(part.text);
+      collectChannelStats(entry);
+      if (part.thoughtSignature) part.text += flushChannel(entry); // a signature closes the text it stands on
+      out.push(part);
+    }
+    if (finished) {
+      for (const kind of kinds) {
+        const entry = channels.get(`${key}:${kind}`);
+        const rest = entry ? flushChannel(entry) : '';
+        const last = out.findLast((part) => typeof part?.text === 'string');
+        if (rest && last && (last.thought === true) === (kind === 'thought') && out[out.length - 1] === last) last.text += rest;
+        else if (rest) out.push(partOf(kind, rest));
+      }
+    }
+    return out;
   };
 
   const flushMatchingChannels = (prefix) => {
@@ -1899,6 +1972,7 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
     }
     if (!parsed || typeof parsed !== 'object') return [frame];
 
+    const originalFrame = () => formatSseFrame(nonDataLines, parsed, frame);
     const prefixFrames = [];
 
     // 1. OpenAI Chat Completions & OpenRouter (choices[].delta.content)
@@ -1909,33 +1983,40 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
         if (!choice || typeof choice !== 'object') continue;
         const idx = choice.index ?? i;
         const key = `openai:choice:${idx}`;
-        const hasContent = choice.delta && typeof choice.delta.content === 'string';
+        const content = choice.delta?.content;
+        const multipart = Array.isArray(content);
         const hasFinish = choice.finish_reason !== undefined && choice.finish_reason !== null;
-        if (hasContent) {
+        const frameWith = (tail) => formatSseFrame(nonDataLines, {
+          sequence_number: parsed.sequence_number,
+          id: parsed.id,
+          object: parsed.object || 'chat.completion.chunk',
+          created: parsed.created,
+          model: parsed.model,
+          choices: [{ index: idx, delta: { content: tail }, finish_reason: null }],
+        });
+        if (multipart) {
+          touched = true;
+          choice.delta.content = guardParts(key, content, hasFinish, (part) => frameWith([part]), (kind, text) => ({ type: 'text', text }));
+        } else if (typeof content === 'string') {
           touched = true;
           const entry = getChannel(key);
-          entry.makeSyntheticFrame = (tailText) => formatSseFrame(nonDataLines, {
-            id: parsed.id,
-            object: parsed.object || 'chat.completion.chunk',
-            created: parsed.created,
-            model: parsed.model,
-            choices: [{ index: idx, delta: { content: tailText }, finish_reason: null }],
-          });
-          let nextText = entry.proc.push(choice.delta.content);
+          entry.makeSyntheticFrame = frameWith;
+          choice.delta.content = entry.proc.push(content);
           collectChannelStats(entry);
-          if (hasFinish) nextText += flushChannel(entry);
-          choice.delta.content = nextText;
-        } else if (hasFinish && channels.has(key)) {
-          const tail = flushChannel(channels.get(key));
+          if (hasFinish) choice.delta.content += flushChannel(entry);
+        } else if (hasFinish) {
+          const last = channels.get(key) || channels.get(`${key}:text`); // what is held back of a text, or of a list of parts
+          const tail = last ? flushChannel(last) : '';
           if (tail) {
             touched = true;
-            choice.delta = { ...(choice.delta || {}), content: tail };
+            choice.delta = { ...(choice.delta || {}), content: channels.has(key) ? tail : [{ type: 'text', text: tail }] };
           }
         }
         if (typeof choice.text === 'string') {
           touched = true;
           const tEntry = getChannel(`openai:text:${idx}`);
           tEntry.makeSyntheticFrame = (tailText) => formatSseFrame(nonDataLines, {
+            sequence_number: parsed.sequence_number,
             id: parsed.id,
             object: parsed.object || 'text_completion',
             choices: [{ index: idx, text: tailText, finish_reason: null }],
@@ -1947,7 +2028,7 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
         }
       }
       if (touched) return [formatSseFrame(nonDataLines, parsed)];
-      return [frame];
+      return [originalFrame()];
     }
 
     // 2. Anthropic Messages SSE (content_block_delta / content_block_stop / message_stop)
@@ -1958,6 +2039,7 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
         const entry = getChannel(key);
         const deltaHeaders = nonDataLines.length > 0 ? [...nonDataLines] : ['event: content_block_delta'];
         entry.makeSyntheticFrame = (tailText) => formatSseFrame(deltaHeaders, {
+          sequence_number: parsed.sequence_number,
           type: 'content_block_delta',
           index: idx,
           delta: { type: 'text_delta', text: tailText },
@@ -1966,16 +2048,16 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
         collectChannelStats(entry);
         return [formatSseFrame(nonDataLines, parsed)];
       }
-      return [frame];
+      return [originalFrame()];
     }
     if (parsed.type === 'content_block_stop') {
       const idx = parsed.index ?? 0;
       const flushed = flushMatchingChannels(`anthropic:block:${idx}`);
-      return [...flushed, frame];
+      return [...flushed, originalFrame()];
     }
     if (parsed.type === 'message_stop') {
       const flushed = flushMatchingChannels('anthropic:block:');
-      return [...flushed, frame];
+      return [...flushed, originalFrame()];
     }
 
     // 3. OpenAI Responses API SSE (response.output_text.delta / .done / response.completed)
@@ -1987,6 +2069,7 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
       entry.makeSyntheticFrame = (tailText) => formatSseFrame(savedHeaders, { ...template, delta: tailText });
       parsed.delta = entry.proc.push(parsed.delta);
       collectChannelStats(entry);
+      if (!parsed.delta && template.delta && Number.isSafeInteger(parsed.sequence_number)) return [];
       return [formatSseFrame(nonDataLines, parsed)];
     }
     if (parsed.type === 'response.output_text.done') {
@@ -2016,44 +2099,20 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
         const cand = parsed.candidates[c];
         const cIdx = cand?.index ?? c;
         const parts = cand?.content?.parts;
-        const hasFinish = Boolean(cand?.finishReason);
-        if (Array.isArray(parts)) {
-          for (let p = 0; p < parts.length; p += 1) {
-            const part = parts[p];
-            if (part && typeof part.text === 'string' && !part.thoughtSignature) {
-              touched = true;
-              const key = `gemini:${cIdx}:${p}`;
-              const entry = getChannel(key);
-              const savedHeaders = [...nonDataLines];
-              entry.makeSyntheticFrame = (tailText) => formatSseFrame(savedHeaders, {
-                candidates: [{
-                  index: cIdx,
-                  content: { role: cand.content?.role || 'model', parts: [{ text: tailText }] },
-                }],
-              });
-              let nextText = entry.proc.push(part.text);
-              collectChannelStats(entry);
-              if (hasFinish) nextText += flushChannel(entry);
-              part.text = nextText;
-            }
-          }
-        }
-        if (hasFinish) {
-          for (const [key, entry] of channels.entries()) {
-            if (key.startsWith(`gemini:${cIdx}:`)) {
-              const tail = flushChannel(entry);
-              if (tail) {
-                touched = true;
-                if (!cand.content) cand.content = { role: 'model', parts: [] };
-                if (!Array.isArray(cand.content.parts)) cand.content.parts = [];
-                cand.content.parts.push({ text: tail });
-              }
-            }
-          }
-        }
+        const key = `gemini:${cIdx}`;
+        if (!Array.isArray(parts) && !cand?.finishReason) continue;
+        const role = cand.content?.role || 'model';
+        const next = guardParts(key, Array.isArray(parts) ? parts : [], Boolean(cand.finishReason), (part) => formatSseFrame(nonDataLines, {
+          sequence_number: parsed.sequence_number,
+          candidates: [{ index: cIdx, content: { role, parts: [part] } }],
+        }), (kind, text) => (kind === 'thought' ? { text, thought: true } : { text }));
+        if (!Array.isArray(parts) && next.length === 0) continue;
+        touched = true;
+        if (!cand.content) cand.content = { role };
+        cand.content.parts = next;
       }
       if (touched) return [formatSseFrame(nonDataLines, parsed)];
-      return [frame];
+      return [originalFrame()];
     }
 
     // 5. Vercel AI SDK UI Message Stream (text-delta / text-end / finish)
@@ -2069,6 +2128,7 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
         entry.makeSyntheticFrame = (tailText) => formatSseFrame(savedHeaders, { ...template, [field]: tailText });
         parsed[field] = entry.proc.push(parsed[field]);
         collectChannelStats(entry);
+        if (!parsed[field] && template[field] && Number.isSafeInteger(parsed.sequence_number)) return [];
         return [formatSseFrame(nonDataLines, parsed)];
       }
     }
@@ -2077,10 +2137,10 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
         ? `vercel:${parsed.id}`
         : 'vercel:';
       const flushed = flushMatchingChannels(prefix);
-      return [...flushed, frame];
+      return [...flushed, originalFrame()];
     }
 
-    return [frame];
+    return [originalFrame()];
   };
 
   const emitChunk = (controller, str) => {
@@ -2138,19 +2198,15 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
         rawBuf += '\r';
         trailingCr = false;
       }
-      if (rawBuf.trim().length > 0) {
-        const trailingNl = rawBuf.endsWith('\n') ? '\n' : '';
-        const outFrames = processSingleFrame(rawBuf.trimEnd());
-        for (let i = 0; i < outFrames.length; i += 1) {
-          const suffix = i < outFrames.length - 1 ? '\n\n' : trailingNl;
-          emitChunk(controller, `${outFrames[i]}${suffix}`);
-        }
-        rawBuf = '';
-      }
+      const trailingNl = rawBuf.endsWith('\n') ? '\n' : '';
+      const lastFrames = rawBuf.trim() ? processSingleFrame(rawBuf.trimEnd()) : [];
+      rawBuf = '';
       const eofFrames = flushMatchingChannels('');
-      for (let i = 0; i < eofFrames.length; i += 1) {
-        emitChunk(controller, `${eofFrames[i]}\n\n`);
+      for (let i = 0; i < lastFrames.length; i += 1) {
+        const hasNext = i + 1 < lastFrames.length || eofFrames.length > 0;
+        emitChunk(controller, lastFrames[i] + (hasNext ? '\n\n' : trailingNl));
       }
+      for (const frame of eofFrames) emitChunk(controller, frame + '\n\n');
       if (onReceipt) {
         onReceipt({
           boundary: 'stream_output',

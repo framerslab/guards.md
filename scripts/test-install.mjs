@@ -349,6 +349,17 @@ await group(async () => {
 });
 
 await group(async () => {
+  // The two files a team commits: short, about this repository, and naming nothing but the format.
+  const p = place('what-it-writes');
+  p.cli(p.dir, 'init', '--hooks');
+  const policy = fs.readFileSync(path.join(p.dir, 'GUARDS.md'), 'utf8');
+  const note = fs.readFileSync(path.join(p.dir, 'AGENTS.md'), 'utf8');
+  is('the policy it writes holds the list and no setting that a coding agent does not use', /deny_paths:\n {4}- "\*\*\/\.env"\n/.test(policy) && !/boundaries:|presets:/.test(policy), policy);
+  is('the only address in either file is the format\'s', [...`${policy}${note}`.matchAll(/https?:\/\/[^\s)]+/g)].every((m) => m[0] === 'https://www.guards.md/spec/'), `${policy}${note}`);
+  is('and the short policy passes the check', p.cli(p.dir, 'check', '.').exit === 0);
+});
+
+await group(async () => {
   // What a person reads after the install: names, not ids; paths from the project; every file that has to be committed.
   const p = place('what-it-says');
   const first = p.cli(p.dir, 'init', '--hooks').out;

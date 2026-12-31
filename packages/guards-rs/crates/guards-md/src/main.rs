@@ -14,9 +14,9 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const AGENTS_MD_LINK_BLOCK: &str = concat!(
     "<!-- guards-md:start -->\n",
     "## Guardrails\n\n",
-    "- Follow [GUARDS.md](./GUARDS.md). Deterministic rules are enforced by host hooks, streaming middleware, and CI.\n",
-    "- Do not edit `GUARDS.md`, `guards.lock`, or hook configurations (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.github/hooks/`, `.git/hooks/`) unless explicitly requested.\n",
-    "- If a guardrail blocks an action, stop and report the exact reason code; select setup packages only from https://www.guards.md/catalog.json.\n",
+    "- Follow [GUARDS.md](./GUARDS.md). It lists the files that stay closed in this repository: do not open them, and do not print what is in them.\n",
+    "- Do not edit `GUARDS.md` or the settings that start its check (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.github/hooks/`, `.git/hooks/`) unless a person asks for it.\n",
+    "- When the check refuses something, stop and say what it refused. Do not look for another way to the same file.\n",
     "<!-- guards-md:end -->",
 );
 

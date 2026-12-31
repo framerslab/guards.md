@@ -742,7 +742,8 @@ export default {
     }
 
     if (url.pathname === '/tests' || url.pathname === '/tests/') {
-      return Response.redirect(`${canonicalOrigin}/evals/`, 301);
+      const canonicalOrigin = url.hostname === 'guards.md' ? 'https://www.guards.md' : url.origin;
+      return Response.redirect(`${canonicalOrigin}/evals/${url.search}`, 301);
     }
     if (url.pathname === '/verifier' || url.pathname === '/verifier/') {
       const canonicalOrigin = url.hostname === 'guards.md' ? 'https://www.guards.md' : url.origin;

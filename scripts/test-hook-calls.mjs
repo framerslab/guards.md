@@ -159,6 +159,8 @@ for (const [tool, input] of [
   ['mcp__github__create_issue', { owner: 'a', repo: 'b', title: '.env', body: "Don't read .env, and never cat .env" }],
   ['mcp__chat__send_message', { channel: 'dev', text: "I can't read .env" }],
   ['mcp__serena__search_for_pattern', { substring_pattern: 'KEY', relative_path: 'src' }],
+  ['mcp__ai__run_agent', { input: 'Please say (briefly) what .env is for' }],
+  ['mcp__jira__create', { project: 'docs', summary: '.env' }],
   ['mcp__db__query', { sql: "select * from files where name = '.env'" }],
   ['mcp__commander__start_process', { command: 'npm test' }],
   ['mcp__commander__interact_with_process', { pid: 3, input: '1 + 1' }],

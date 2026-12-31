@@ -2,7 +2,7 @@
 
 ## 1.4.0, 31 December 2026
 
-The check itself is the one of 1.3.6, so if you have that version there is nothing to bring up to date. **If you installed 1.3.5 or earlier:** run `npx guards-md@latest sync` and commit the change.
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. The check is a new one.
 
 **New: `npx guards-md lock`** closes the files on your list to scripts too, in Claude Code and Codex.
 
@@ -23,6 +23,26 @@ It does not cover MCP servers and hooks, which run outside the sandbox, and Code
 **`npx guards-md uninstall` takes out more.** MCP servers that `mcp-guards wrap-config` had put behind it start as before again, and `npx mcp-guards wrap-config .mcp.json --off` does the same by itself. It names what stays: `GUARDS.md`, and `guards-sdk` if you added it to your app.
 
 We had Claude Code and Codex run 85 commands that print a closed file, with the prompts off. With nothing installed 82 to 84 of them do, with the check 11, and with the check and the lock none ([the list](./scripts/agents/ways.json), [the test](./scripts/agents/ways.mjs)).
+
+**The check stays out of the way of ordinary work.** These were refused and pass now:
+
+- Sign-in code, its messages, its types and its tests: `errors.password = 'Password is required'`, `{ accessToken: newAccessToken }`, `password: 'Password123!'`, `STRIPE_SECRET_KEY=your_stripe_secret_key`. Keys of a known form and values that are no words are refused as before. A password made of plain words only is no longer seen.
+- An edit that takes a key out of the code, and a patch that only shows one.
+- `grep -rn word .`, `rg word` and `git grep word` when no line of a listed file fits.
+- Starting a program with its `.env`: `node --env-file=.env server.js`, `docker run --env-file .env app`, `docker compose --env-file .env up`. `docker compose config`, `docker run ... env` and `node -p process.env` are refused.
+- `[ -f .env ] || cp .env.example .env`, `cp -n .env.example .env`, `grep -q KEY .env`, `git diff -S '.env'`, `jq -n '.env'`, and a `.pre-commit-config.yaml` without a step of ours.
+
+**More ways to a listed file are closed:**
+
+- One-line programs that name a file with a blank in its path, or join the name: `os.path.join`, `path.join`, `Path(...) / ...`, a name read after `os.chdir`.
+- Commands, programs, file names and `file://` addresses in the arguments of MCP tools and other tools the check doesn't know.
+- git commands that put the files of before the check in place: `reset --keep` and `--merge`, `bisect`, `rebase --onto`, `read-tree`, `sparse-checkout`, `revert`.
+- On a Mac, a look-alike letter in a name (`server.\u212Aey` opens `server.key` there).
+- A name glued to an option (`curl -d@.env`, `gh issue create --body-file=.env`), a text handed to `ssh`, `sqlite3` or `env -S`, `git cat-file --batch`, and names from `git show --name-only` or `git ls-tree` handed to `cat`.
+- Search patterns that ripgrep reads in another way than JavaScript, such as `\p{L}`.
+- A rule with a folder in it, such as `config/prod.yml`, holds in `.claude/worktrees/<name>/` too.
+
+**Faster:** `git log -p | head -50` no longer walks the whole history, a new branch takes fewer git processes, and thousands of line ends behind a command cost nothing. `git log -p` over a history that is too long to look through in a moment is refused, with the way to write it.
 
 ## 1.3.6, 31 December 2026
 

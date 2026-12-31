@@ -15,18 +15,32 @@ cargo add --git https://github.com/framerslab/guards.md --tag v1.3.2 guards
 ```rust
 use guards::{match_deny_path, parse_policy, StreamOptions, StreamRedactor};
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let markdown = std::fs::read_to_string("GUARDS.md")?;
-    let policy = parse_policy(&markdown)?;
-    assert!(match_deny_path("apps/web/.env.production", &policy.pii_redaction.deny_paths));
+fn main() {
+    let policy = parse_policy(r#"---
+guards_spec: "1.0"
+pii_redaction:
+  deny_paths:
+    - "**/.env"
+---
+"#).unwrap();
+    let mut guard = StreamRedactor::new(StreamOptions::from_policy(&policy));
+    let first = concat!("sk-", "proj-", "9K8mN7pQ6rS5tU4v");
+    let mut safe = guard.push(first);
+    safe.push_str(&guard.push("W3xY2zA1bC0dE9fG8hJ7kL6m"));
+    safe.push_str(&guard.flush());
+    println!("{safe}");
 
-    let mut redactor = StreamRedactor::new(StreamOptions::from_policy(&policy));
-    let mut out = redactor.push("Reach alice@company.org or ");
-    out.push_str(&redactor.push("bob@company.org"));
-    out.push_str(&redactor.flush());
-    assert_eq!(out, "Reach [EMAIL] or [EMAIL]");
-    Ok(())
+    for path in [".env", "src/index.ts"] {
+        let blocked = match_deny_path(path, &policy.pii_redaction.deny_paths);
+        println!("{path}: {}", if blocked { "blocked" } else { "allowed" });
+    }
 }
+```
+
+```text
+[OPENAI_KEY_REDACTED]
+.env: blocked
+src/index.ts: allowed
 ```
 
 ## Test it

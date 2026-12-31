@@ -29,7 +29,9 @@
     "guards-core.mjs",
     "guards-core.d.mts",
     "guards-core.d.ts",
-    "README.md"
+    "README.md",
+    "LICENSE",
+    "THIRD-PARTY.md"
   ],
   "engines": {
     "node": ">=18.0.0"

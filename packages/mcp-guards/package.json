@@ -38,7 +38,9 @@
     "guards-core.d.ts",
     "catalog.json",
     "fixtures.json",
-    "README.md"
+    "README.md",
+    "LICENSE",
+    "THIRD-PARTY.md"
   ],
   "engines": {
     "node": ">=18.0.0"

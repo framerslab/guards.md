@@ -11,16 +11,47 @@
 // executes in linear time without catastrophic backtracking, and streaming windows
 // count holdback and token limits in Unicode runes without splitting UTF-8 sequences.
 //
-// Minimal usage:
+// Save this as main.go and run go run main.go in your module.
 //
-//	policy, err := guards.ParsePolicy(markdown)
-//	if err != nil {
-//		log.Fatal(err)
+//	package main
+//
+//	import (
+//	    "fmt"
+//	    "log"
+//
+//	    "guards.md"
+//	)
+//
+//	func main() {
+//	    policy, err := guards.ParsePolicy(`---
+//	guards_spec: "1.0"
+//	pii_redaction:
+//	  deny_paths:
+//	    - "**/.env"
+//	---
+//	`)
+//	    if err != nil {
+//	        log.Fatal(err)
+//	    }
+//	    guard := guards.NewStreamRedactor(guards.StreamOptionsFromPolicy(policy))
+//	    safe := guard.Push("sk-" + "proj-" + "9K8mN7pQ6rS5tU4v")
+//	    safe += guard.Push("W3xY2zA1bC0dE9fG8hJ7kL6m")
+//	    fmt.Println(safe + guard.Flush())
+//
+//	    for _, path := range []string{".env", "src/index.ts"} {
+//	        result := "allowed"
+//	        if guards.MatchDenyPath(path, policy.PIIRedaction.DenyPaths) {
+//	            result = "blocked"
+//	        }
+//	        fmt.Println(path + ": " + result)
+//	    }
 //	}
-//	denied := guards.MatchDenyPath(".env.production", policy.PIIRedaction.DenyPaths)
-//	safe := guards.Redact("Wire BE68539007547034 USD to alice@company.rs")
-//	reader := guards.NewReader(os.Stdin, guards.StreamOptionsFromPolicy(policy))
-//	_, _ = io.Copy(os.Stdout, reader)
+//
+// Output:
+//
+//	[OPENAI_KEY_REDACTED]
+//	.env: blocked
+//	src/index.ts: allowed
 //
 // Run the 69 cross-language conformance checks from a checkout of the repository:
 //

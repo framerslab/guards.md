@@ -12,7 +12,7 @@ readme = "README.md"
 documentation = "https://docs.rs/guards"
 keywords = ["guardrails", "ai-agents", "pii", "redaction", "mcp"]
 categories = ["text-processing"]
-include = ["src/**/*", "tests/**/*", "fixtures.json", "README.md", "Cargo.toml"]
+include = ["src/**/*", "tests/**/*", "fixtures.json", "README.md", "LICENSE", "Cargo.toml"]
 
 [dependencies]
 regex-lite = "0.1"

@@ -26,9 +26,6 @@
       "default": "./guards-md.mjs"
     }
   },
-  "bin": {
-    "guards-md": "./guards-md.mjs"
-  },
   "files": [
     "guards-core.mjs",
     "guards-core.d.mts",
@@ -38,7 +35,9 @@
     "guards-md.d.ts",
     "catalog.json",
     "fixtures.json",
-    "README.md"
+    "README.md",
+    "LICENSE",
+    "THIRD-PARTY.md"
   ],
   "engines": {
     "node": ">=18.0.0"

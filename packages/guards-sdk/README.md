@@ -8,18 +8,50 @@ An answer arrives in small pieces, and a key can come in two halves. This librar
 npm install guards-sdk
 ```
 
-```ts
+Save this as `example.mjs` and run `node example.mjs`. The filter catches a made-up key that arrives in two pieces, then the program checks which files the policy blocks.
+
+```js
+import { createGuardPipeline, matchDenyPath, parseGuardsPolicy } from 'guards-sdk';
+
+const policy = parseGuardsPolicy(`---
+guards_spec: "1.0"
+pii_redaction:
+  deny_paths:
+    - "**/.env"
+---`);
+const guard = createGuardPipeline({ policy });
+const chunks = ['sk-' + 'proj-' + '9K8mN7pQ6rS5tU4v', 'W3xY2zA1bC0dE9fG8hJ7kL6m'];
+let safe = '';
+for await (const piece of guard.guardStream(chunks)) safe += piece;
+console.log(safe);
+
+for (const path of ['.env', 'src/index.ts']) {
+  const blocked = matchDenyPath(path, policy.piiRedaction.denyPaths);
+  console.log(path + ': ' + (blocked ? 'blocked' : 'allowed'));
+}
+```
+
+```text
+[OPENAI_KEY_REDACTED]
+.env: blocked
+src/index.ts: allowed
+```
+
+To use the same filter with OpenAI and Anthropic, install the clients and set `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in your environment. Each client uses the guarded fetch function for its requests and streamed replies.
+
+```bash
+npm install guards-sdk openai @anthropic-ai/sdk
+```
+
+```js
 import OpenAI from 'openai';
-import { createGuardedFetch, createGuardPipeline, parseGuardsPolicy } from 'guards-sdk';
+import Anthropic from '@anthropic-ai/sdk';
+import { createGuardedFetch, parseGuardsPolicy } from 'guards-sdk';
 
-const policy = parseGuardsPolicy(guardsPolicyMarkdown);
-const client = new OpenAI({
-  fetch: createGuardedFetch({ policy }),
-});
-
-const pipeline = createGuardPipeline({ policy });
-const inputGate = pipeline.guardInput(userPrompt);
-const toolGate = pipeline.guardToolCall({ toolName: 'read_file', args: { path: 'src/index.ts' } });
+const policy = parseGuardsPolicy('---\nguards_spec: "1.0"\nmode: enforce\n---\n');
+const guardedFetch = createGuardedFetch({ policy });
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, fetch: guardedFetch });
+const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: guardedFetch });
 ```
 
 The settings come from a `GUARDS.md` file, so an app and a coding agent can share one list. It runs on Node 18 and newer, Deno, Bun, Cloudflare Workers and in browsers, and needs no other package.

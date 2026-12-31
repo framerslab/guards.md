@@ -137,19 +137,50 @@ If your app shows a model's answer while it is being written, a key can arrive i
 npm install guards-sdk
 ```
 
-```ts
+Save this as `example.mjs` and run `node example.mjs`:
+
+```js
+import { createGuardPipeline, matchDenyPath, parseGuardsPolicy } from 'guards-sdk';
+
+const policy = parseGuardsPolicy(`---
+guards_spec: "1.0"
+pii_redaction:
+  deny_paths:
+    - .env
+---`);
+const guard = createGuardPipeline({ policy });
+const chunks = ['sk-' + 'proj-' + '9K8mN7pQ6rS5tU4v', 'W3xY2zA1bC0dE9fG8hJ7kL6m'];
+let safe = '';
+for await (const piece of guard.guardStream(chunks)) safe += piece;
+console.log(safe);
+
+for (const path of ['.env', 'src/index.ts']) {
+  const blocked = matchDenyPath(path, policy.piiRedaction.denyPaths);
+  console.log(path + ': ' + (blocked ? 'blocked' : 'allowed'));
+}
+```
+
+```text
+[OPENAI_KEY_REDACTED]
+.env: blocked
+src/index.ts: allowed
+```
+
+To use the same filter with OpenAI and Anthropic, install the clients and set `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in your environment. Each client uses the guarded fetch function for its requests and streamed replies.
+
+```bash
+npm install guards-sdk openai @anthropic-ai/sdk
+```
+
+```js
 import OpenAI from 'openai';
-import { createGuardedFetch, createGuardPipeline, parseGuardsPolicy } from 'guards-sdk';
+import Anthropic from '@anthropic-ai/sdk';
+import { createGuardedFetch, parseGuardsPolicy } from 'guards-sdk';
 
-const policy = parseGuardsPolicy(guardsPolicyText);
-
-const openai = new OpenAI({
-  fetch: createGuardedFetch({ policy }),
-});
-
-const pipeline = createGuardPipeline({ policy });
-const inputGate = pipeline.guardInput(userPrompt);
-const toolGate = pipeline.guardToolCall({ toolName: 'read_file', args: { path: 'src/index.ts' } });
+const policy = parseGuardsPolicy('---\nguards_spec: "1.0"\nmode: enforce\n---\n');
+const guardedFetch = createGuardedFetch({ policy });
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, fetch: guardedFetch });
+const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: guardedFetch });
 ```
 
 [See it work in your browser](https://www.guards.md/redaction/), with examples for Anthropic, the Vercel AI SDK, Python, Go, Rust and Java.

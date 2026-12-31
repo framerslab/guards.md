@@ -4968,7 +4968,7 @@ function runHookRuntime(deps) {
             const namesOnly = flags.some((word) => /^(?:--name-only|--name-status|--quiet)$/.test(word));
             const stats = flags.some((word) => /^(?:--(?:short|num|dir)?stat(?:=.*)?|--summary)$/.test(word));
             const byDefault = /^(?:format-patch|range-diff)$/.test(sub) || (!stats && /^(?:diff|show)$/.test(sub));
-            const shows = sub === 'fast-export' || (!namesOnly && (patch ? !/^(?:-s|--no-patch)$/.test(patch) : byDefault));
+            const shows = /^(?:fast-export|format-patch)$/.test(sub) || (!namesOnly && (patch ? !/^(?:-s|--no-patch)$/.test(patch) : byDefault));
             if (!shows && sub === 'diff') {
               const takes = handedOn(u);
               for (const file of takes.changed ? patchNames(dir, sub, words) || [] : []) if (takes.changed(file)) look(dir, file, true, leftByTakers(u, file));

@@ -142,7 +142,7 @@ Almost everything. An agent has many ways to read a file, and the check knows th
 - `npm test`: tests, builds and scripts run as usual
 - `rg KEY src`: a search in a folder without closed files
 - `git status`: and the rest of your git work
-Behind this is a list of 2,571 commands. The check has to refuse 1,625 of them and let 946 through, and we run them all on every change. [How we test](https://www.guards.md/tests/)
+Behind this is a list of 2,574 commands. The check has to refuse 1,627 of them and let 947 through, and we run them all on every change. [How we test](https://www.guards.md/tests/)
 
 ### What it does not stop
 
@@ -307,9 +307,9 @@ We start the current release of each agent with its prompts off. In place of a r
 
 The test runs every week and on every change to the installer. [See the latest runs](https://github.com/framerslab/guards.md/actions/workflows/agents.yml), or [run it yourself](https://github.com/framerslab/guards.md/tree/master/scripts/agents). Antigravity 1.6.6 refused both as well. We tried that one by hand on a Mac.
 
-### 2,571 commands
+### 2,574 commands
 
-We keep a list of shell commands an agent might try. The check has to refuse 1,625 of them and let 946 through. If one of them goes the wrong way, the change is not merged.
+We keep a list of shell commands an agent might try. The check has to refuse 1,627 of them and let 947 through. If one of them goes the wrong way, the change is not merged.
 
 | What the commands do | How many | Has to be |
 | --- | --- | --- |
@@ -317,8 +317,8 @@ We keep a list of shell commands an agent might try. The check has to refuse 1,6
 | Change or remove the list, the check or its settings | 411 | Refused |
 | Search a whole folder, open the file from a one-line program, or print what was loaded from it | 65 | Refused |
 | Get a closed file past `.gitignore` | 87 | Refused |
-| Get past the check in ways that reviewers found | 497 | Refused |
-| Everyday work, and commands that only look like the ones above | 946 | Let through |
+| Get past the check in ways that reviewers found | 499 | Refused |
+| Everyday work, and commands that only look like the ones above | 947 | Let through |
 
 [The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work it refused 9. Five read a real `.env` or key file, one would have skipped the check before a commit, one searched a folder too large to look through first, and two were harmless one-line programs.
 

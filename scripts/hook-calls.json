@@ -125,7 +125,9 @@
       "git log -p --find-object=$(git rev-parse added:.env) added",
       "git format-patch -1 -o out added",
       "git format-patch -1 --stdout --interdiff added",
-      "git format-patch -1 --stdout --range-diff=added"
+      "git format-patch -1 --stdout --range-diff=added",
+      "git format-patch -1 --stdout -s added",
+      "git format-patch -1 -q added"
     ],
     "git takes the check away": [
       "git reset --hard HEAD~1",
@@ -1771,7 +1773,8 @@
       "git -C .git log --oneline",
       "git -C .git log -p -1 -- src",
       "git format-patch -1 -o out",
-      "git format-patch -o out -v 2 --subject-prefix PATCH --to a@example.test --cc b@example.test HEAD~1"
+      "git format-patch -o out -v 2 --subject-prefix PATCH --to a@example.test --cc b@example.test HEAD~1",
+      "git format-patch -1 -s"
     ],
     "git keeps the same check": [
       "git reset --hard HEAD",

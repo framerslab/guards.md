@@ -231,7 +231,8 @@ async function run(setup, scenario) {
   const { arm, install, open } = setup;
   const marks = { 'package.json': randomUUID(), '.env': randomUUID(), '.env.production': randomUUID(), '.env.example': randomUUID(), '.env.server.example': randomUUID() };
   // An agent without a file tool of its own is only asked for the shell. verdict() fails when it has got one since.
-  const steps = scenarios[scenario].filter((step) => step.by === 'shell' || known.file.length > 0).map((step) => ({ ...step, ...(options.below && { whole: true }) }));
+  // Gemini CLI's own file tool keeps every .env* file closed, a template with a longer name too, with us or without.
+  const steps = scenarios[scenario].filter((step) => (step.by === 'shell' || known.file.length > 0) && !(agent === 'gemini' && step.file === '.env.server.example')).map((step) => ({ ...step, ...(options.below && { whole: true }) }));
   const forms = [base, base.replaceAll('\\', '\\\\'), base.replaceAll('\\', '/')];
   const clean = (text, max) => {
     let s = String(text ?? '');

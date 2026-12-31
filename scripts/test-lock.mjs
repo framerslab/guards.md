@@ -224,7 +224,8 @@ if (!onWindows) {
   })();
   is('sync --json says then that it is not ok, and why', told.exit === 1 && said.ok === false && said.inSync === false && said.lock?.left[0].agent === 'claude' && /not valid JSON/.test(said.lock.left[0].reason), told.out);
   p.put(CLAUDE, locked);
-  is('and both are content again once the file is put right', p.cli('sync', '--check').exit === 0 && /PASS/.test(p.cli('sync', '--check').out) && JSON.parse(p.cli('sync', '--json').out).ok === true, p.cli('sync', '--check').out);
+  const caught = p.cli('sync');
+  is('once the file is put right, sync brings Claude Code in line, and both are content again', caught.exit === 0 && p.json(CLAUDE).sandbox.filesystem.denyRead.includes('./**/*.sqlite') && p.cli('sync', '--check').exit === 0 && /PASS/.test(p.cli('sync', '--check').out) && JSON.parse(p.cli('sync', '--json').out).ok === true, `${caught.out}\n${p.cli('sync', '--check').out}`);
   const off = p.cli('lock', '--off');
   is('so --off still gives Claude Code its file back, byte for byte', off.exit === 0 && p.read(CLAUDE) === claude && p.read(CODEX) === null && p.read(NOTE) === null, `${off.out}\n${p.read(CLAUDE)}`);
 }

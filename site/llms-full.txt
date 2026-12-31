@@ -694,7 +694,7 @@ Page: https://www.guards.md/packages/
 
 ## AI guardrails libraries for eight languages
 
-Read a GUARDS.md file from your own program in JavaScript, Python, Go, Rust, Java, .NET, Ruby or PHP. Each library takes API keys, passwords and personal data out of text and out of streamed model replies, and says whether a file is closed to an agent.
+Check what an AI model may read and send from your own program, in JavaScript, TypeScript, Python, Go, Rust, Java, C#, Ruby or PHP. Each library reads a GUARDS.md file, says whether a path is closed, and takes API keys, passwords and personal data out of text and out of streamed model replies.
 
 To set up a coding agent you need no library, only this command from npm:
 
@@ -705,13 +705,13 @@ npx guards-md init --hooks
 ### Install it
 
 | Language | Install | Good to know |
-| JavaScript | `npm install guards-sdk` | For Node 18 and newer, Deno, Bun, Cloudflare Workers and the browser. It needs no other package. |
-| Python | `pip install guards-md` | Tested with Python 3.11 to 3.13. The command `guards-md` comes with it. |
-| Go | `go get guards.md@v1.4.0` | For Go 1.22 and newer, without dependencies. A small command line tool comes with it. |
-| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.4.0 guards` | For Rust 1.74 and newer. Not on crates.io yet, so cargo takes it from the repository. |
+| JavaScript, TypeScript | `npm install guards-sdk` | For Node 18 and newer, Deno, Bun, Cloudflare Workers and the browser. It needs no other package. |
+| Python | `pip install guards-md` | For Python 3.9 and newer, tested with 3.11 to 3.13. It needs no other package. The command `guards-md` comes with it. |
+| Go | `go get guards.md@v1.4.0` | For Go 1.22 and newer, without dependencies. As a command: `go run guards.md/cmd/guards-md@latest` |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.4.0 guards` | For Rust 1.74 and newer. Its only dependency is regex-lite. Not on crates.io yet, so cargo takes it from the repository. |
 | Java, Kotlin, Scala | `curl -LO https://github.com/framerslab/guards.md/releases/download/v1.4.0/guards-md-1.4.0.jar` | One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries. Not on Maven Central yet. |
-| .NET | `dotnet add package Guards.Md` | For .NET 8. |
-| Ruby | `gem install guards-md` | For Ruby 3.1 and newer. |
+| .NET, C# | `dotnet add package Guards.Md` | For .NET 8 and newer, without other packages. Tested with .NET 8. |
+| Ruby | `gem install guards-md` | For Ruby 3.1 and newer, without other gems. |
 | PHP | `curl -fsSL --create-dirs -o src/Guards.php https://raw.githubusercontent.com/framerslab/guards.md/v1.4.0/packages/guards-php/src/Guards.php` | One file for PHP 8.1 and newer. Not on Packagist yet, so this puts it into your project. |
 
 None of them needs an account, and all of them are under Apache-2.0. The JavaScript, Python, Go, Rust, Java and Ruby versions run the same [69 shared test cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on every change. The .NET and PHP versions have tests of their own.
@@ -733,7 +733,9 @@ For Node 18 and newer, Deno, Bun, Cloudflare Workers and the browser. It needs n
 - [guards-sdk on npm](https://www.npmjs.com/package/guards-sdk)
 - [JavaScript examples for OpenAI, Anthropic and the Vercel AI SDK](https://www.guards.md/redaction/#stacks)
 ```
-import { createGuardPipeline, matchDenyPath, parseGuardsPolicy } from 'guards-sdk';
+import {
+  createGuardPipeline, matchDenyPath, parseGuardsPolicy,
+} from 'guards-sdk';
 
 const policy = parseGuardsPolicy(`---
 guards_spec: "1.0"
@@ -742,7 +744,10 @@ pii_redaction:
     - "**/.env"
 ---`);
 const guard = createGuardPipeline({ policy });
-const chunks = ['sk-' + 'proj-' + '9K8mN7pQ6rS5tU4v', 'W3xY2zA1bC0dE9fG8hJ7kL6m'];
+const chunks = [
+  'sk-' + 'proj-' + '9K8mN7pQ6rS5tU4v',
+  'W3xY2zA1bC0dE9fG8hJ7kL6m',
+];
 let safe = '';
 for await (const piece of guard.guardStream(chunks)) safe += piece;
 console.log(safe);
@@ -755,12 +760,14 @@ for (const path of ['.env', 'src/index.ts']) {
 
 #### Python
 
-Tested with Python 3.11 to 3.13. The command `guards-md` comes with it.
+For Python 3.9 and newer, tested with 3.11 to 3.13. It needs no other package. The command `guards-md` comes with it.
 
 - [guards-md on PyPI](https://pypi.org/project/guards-md/)
 - [Source code for Python](https://github.com/framerslab/guards.md/tree/master/packages/guards-md-py)
 ```
-from guards_md import guard_stream, match_deny_path, parse_guards_policy
+from guards_md import (
+    guard_stream, match_deny_path, parse_guards_policy,
+)
 
 policy = parse_guards_policy("""---
 guards_spec: "1.0"
@@ -773,13 +780,14 @@ chunks = ["sk-" + "proj-" + "9K8mN7pQ6rS5tU4v", "W3xY2zA1bC0dE9fG8hJ7kL6m"]
 print("".join(guard_stream(chunks, policy=policy)))
 
 for path in [".env", "src/index.ts"]:
-    blocked = match_deny_path(path, policy["piiRedaction"]["denyPaths"])
+    closed = policy["piiRedaction"]["denyPaths"]
+    blocked = match_deny_path(path, closed)
     print(path, "blocked" if blocked else "allowed", sep=": ")
 ```
 
 #### Go
 
-For Go 1.22 and newer, without dependencies. A small command line tool comes with it.
+For Go 1.22 and newer, without dependencies. As a command: `go run guards.md/cmd/guards-md@latest`
 
 - [guards.md on pkg.go.dev](https://pkg.go.dev/guards.md)
 - [Source code for Go](https://github.com/framerslab/guards.md/blob/master/guards.go)
@@ -821,7 +829,7 @@ pii_redaction:
 
 #### Rust
 
-For Rust 1.74 and newer. Not on crates.io yet, so cargo takes it from the repository.
+For Rust 1.74 and newer. Its only dependency is regex-lite. Not on crates.io yet, so cargo takes it from the repository.
 
 - [Source code for Rust](https://github.com/framerslab/guards.md/tree/master/packages/guards-rs)
 ```
@@ -870,10 +878,13 @@ public class Example {
             """);
         var guard = new StreamRedactor(policy);
         String first = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4v";
-        System.out.println(guard.push(first) + guard.push("W3xY2zA1bC0dE9fG8hJ7kL6m") + guard.flush());
+        String second = "W3xY2zA1bC0dE9fG8hJ7kL6m";
+        String safe = guard.push(first) + guard.push(second);
+        System.out.println(safe + guard.flush());
 
         for (String path : new String[]{".env", "src/index.ts"}) {
-            boolean blocked = Guards.matchDenyPath(path, policy.piiRedaction().denyPaths());
+            var closed = policy.piiRedaction().denyPaths();
+            boolean blocked = Guards.matchDenyPath(path, closed);
             System.out.println(path + ": " + (blocked ? "blocked" : "allowed"));
         }
     }
@@ -882,7 +893,7 @@ public class Example {
 
 #### .NET and C#
 
-For .NET 8.
+For .NET 8 and newer, without other packages. Tested with .NET 8.
 
 - [Guards.Md on NuGet](https://www.nuget.org/packages/Guards.Md)
 - [Source code for .NET](https://github.com/framerslab/guards.md/tree/master/packages/guards-dotnet)
@@ -898,19 +909,25 @@ var policy = GuardsEngine.ParsePolicy("""
         - "**/.env"
     ---
     """);
-var chunks = new[] { "sk-" + "proj-" + "9K8mN7pQ6rS5tU4v", "W3xY2zA1bC0dE9fG8hJ7kL6m" };
-Console.WriteLine(string.Concat(GuardsEngine.GuardStream(chunks, policy)));
+var chunks = new[]
+{
+    "sk-" + "proj-" + "9K8mN7pQ6rS5tU4v",
+    "W3xY2zA1bC0dE9fG8hJ7kL6m",
+};
+var safe = GuardsEngine.GuardStream(chunks, policy);
+Console.WriteLine(string.Concat(safe));
 
 foreach (var path in new[] { ".env", "src/index.ts" })
 {
-    bool blocked = GuardsEngine.MatchDenyPath(path, policy.PiiRedaction.DenyPaths);
+    var closed = policy.PiiRedaction.DenyPaths;
+    bool blocked = GuardsEngine.MatchDenyPath(path, closed);
     Console.WriteLine(path + ": " + (blocked ? "blocked" : "allowed"));
 }
 ```
 
 #### Ruby
 
-For Ruby 3.1 and newer.
+For Ruby 3.1 and newer, without other gems.
 
 - [guards-md on RubyGems](https://rubygems.org/gems/guards-md)
 - [Source code for Ruby](https://github.com/framerslab/guards.md/tree/master/packages/guards-rb)
@@ -954,11 +971,16 @@ pii_redaction:
     - "**/.env"
 ---
 POLICY);
-$chunks = ['sk-' . 'proj-' . '9K8mN7pQ6rS5tU4v', 'W3xY2zA1bC0dE9fG8hJ7kL6m'];
-echo implode('', iterator_to_array(Guards::guardStream($chunks, $policy), false)), PHP_EOL;
+$chunks = [
+    'sk-' . 'proj-' . '9K8mN7pQ6rS5tU4v',
+    'W3xY2zA1bC0dE9fG8hJ7kL6m',
+];
+$safe = Guards::guardStream($chunks, $policy);
+echo implode('', iterator_to_array($safe, false)), PHP_EOL;
 
 foreach (['.env', 'src/index.ts'] as $path) {
-    $blocked = Guards::matchDenyPath($path, $policy['piiRedaction']['denyPaths']);
+    $closed = $policy['piiRedaction']['denyPaths'];
+    $blocked = Guards::matchDenyPath($path, $closed);
     echo $path, ': ', ($blocked ? 'blocked' : 'allowed'), PHP_EOL;
 }
 ```
@@ -967,8 +989,8 @@ foreach (['.env', 'src/index.ts'] as $path) {
 
 | What | How | Good to know |
 | GitHub Action | `uses: framerslab/guards.md@v1` | Checks that every GUARDS.md in a repository is valid. It refuses nothing by itself. |
-| Homebrew | `brew install framerslab/tap/guards-md` | A single program that writes and checks the file. It does not set up agents. |
-| Docker | `docker run --rm -v "$PWD:/w" -w /w ghcr.io/framerslab/guards-md check .` | The same program in a container. |
+| Homebrew | `brew install framerslab/tap/guards-md` | A single program that writes and checks the file. It does not set up agents. For Macs with Apple silicon and Linux on x86-64. |
+| Docker | `docker run --rm --platform linux/amd64 -v "$PWD:/w" -w /w ghcr.io/framerslab/guards-md check .` | The npm command guards-md in a container, so you need no Node. |
 | MCP servers | `npx mcp-guards wrap-config .mcp.json` | Puts the list in front of the MCP servers on your machine. [How it works with MCP servers](https://www.guards.md/agents/#mcp) |
 
 ### Add-ons from AgentOS
@@ -998,7 +1020,7 @@ GUARDS.md is about files and secrets while an agent works. These open source pro
 
 ### The list as data
 
-[catalog.json](https://www.guards.md/catalog.json) holds these packages with version, licence and download address. If your company keeps its own list, `npx guards-md catalog --catalog <file or address>` reads that one instead. To propose a package, [see the rules for adding one](https://github.com/framerslab/guards.md/blob/master/CONTRIBUTING.md).
+[catalog.json](https://www.guards.md/catalog.json) holds the npm, Python, Go, Rust and Java packages, the GitHub Action and the add-ons, with version, licence and download address. If your company keeps its own list, `npx guards-md catalog --catalog <file or address>` reads that one instead. To propose a package, [see the rules for adding one](https://github.com/framerslab/guards.md/blob/master/CONTRIBUTING.md).
 
 ---
 

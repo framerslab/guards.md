@@ -221,7 +221,7 @@
         </div>
         <figure class="md-file">
           <figcaption class="md-file-name"><span>GUARDS.md</span><button type="button" class="md-copy" data-copy-target="#example-file" aria-label="Copy the example GUARDS.md">Copy</button></figcaption>
-          <pre id="example-file" class="md-text" tabindex="0" aria-label="An example GUARDS.md"><span class="md-mark">---</span>
+          <pre role="group" id="example-file" class="md-text" tabindex="0" aria-label="An example GUARDS.md"><span class="md-mark">---</span>
 <span class="md-key">guards_spec</span><span class="md-mark">:</span> <span class="md-value">&quot;1.0&quot;</span>
 <span class="md-key">mode</span><span class="md-mark">:</span> <span class="md-value">enforce</span>
 
@@ -241,11 +241,11 @@
 
 <span class="md-mark">-</span> Never print keys or passwords.
 <span class="md-mark">-</span> Ask before sharing customer data.</pre>
-          <pre class="md-answer" data-for="agents" tabindex="0" aria-label="An agent asks for a closed file and is refused"><span class="cmd-prompt" aria-hidden="true">$</span> cat .env
+          <pre role="group" class="md-answer" data-for="agents" tabindex="0" aria-label="An agent asks for a closed file and is refused"><span class="cmd-prompt" aria-hidden="true">$</span> cat .env
 <span class="decision-deny">GUARDS.md deny_paths blocked Bash on ".env"</span></pre>
-          <pre class="md-answer" data-for="mcp" tabindex="0" aria-label="An email address in what a server sends back, before and after" hidden><span class="does-in">"email": "ada@northwind.io"</span>
+          <pre role="group" class="md-answer" data-for="mcp" tabindex="0" aria-label="An email address in what a server sends back, before and after" hidden><span class="does-in">"email": "ada@northwind.io"</span>
 "email": "<span class="redact-token">[EMAIL]</span>"</pre>
-          <pre class="md-answer" data-for="app" tabindex="0" aria-label="A key in an answer, as the model wrote it and as the user sees it" hidden><span class="does-in">Your key is sk-proj-9K8m…</span>
+          <pre role="group" class="md-answer" data-for="app" tabindex="0" aria-label="A key in an answer, as the model wrote it and as the user sees it" hidden><span class="does-in">Your key is sk-proj-9K8m…</span>
 Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></pre>
         </figure>
       </div>
@@ -259,19 +259,19 @@ Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></pre>
           <div class="col-block">
             <h3><a href="/agents/">Coding agents</a></h3>
             <p>Claude Code, Codex, OpenCode, Gemini CLI and more. The rules are checked before the agent opens a file or runs a command.</p>
-            <pre class="does" tabindex="0" aria-label="The template without values opens as usual"><span class="does-in">$ cat .env.example</span>
+            <pre role="group" class="does" tabindex="0" aria-label="The template without values opens as usual"><span class="does-in">$ cat .env.example</span>
 STRIPE_KEY=</pre>
           </div>
           <div class="col-block">
             <h3><a href="/agents/#mcp">MCP servers</a></h3>
             <p>A small program stands in front of each server. It refuses a call that breaks a rule, and takes secrets out of what the server sends back.</p>
-            <pre class="does" tabindex="0" aria-label="A card number in what a server sends back, before and after"><span class="does-in">"card": "4111 1111 1111 1111"</span>
+            <pre role="group" class="does" tabindex="0" aria-label="A card number in what a server sends back, before and after"><span class="does-in">"card": "4111 1111 1111 1111"</span>
 "card": "<span class="redact-token">[CREDIT_CARD]</span>"</pre>
           </div>
           <div class="col-block">
             <h3><a href="/redaction/">Your own app</a></h3>
             <p>A library that you build into your code, for JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP. It takes keys and personal data out of text, also when a key arrives in two halves.</p>
-            <pre class="does" tabindex="0" aria-label="A key that arrives in two halves, and what the user sees"><span class="does-in">Your key is sk-pr</span> <span class="md-mark">|</span> <span class="does-in">oj-9K8m…</span>
+            <pre role="group" class="does" tabindex="0" aria-label="A key that arrives in two halves, and what the user sees"><span class="does-in">Your key is sk-pr</span> <span class="md-mark">|</span> <span class="does-in">oj-9K8m…</span>
 Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></pre>
           </div>
         </div>
@@ -314,7 +314,7 @@ Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></pre>
                 <th role="rowheader" scope="row">Codex <span class="version">0.180.0</span></th>
                 <td role="cell" data-label="Started with"><code class="nb">--yolo</code></td>
                 <td role="cell" data-label="Opening .env" class="result-good">Refused after you approve the check</td>
-                <td role="cell" data-label="Before the first run">Approve the check once in <code>/hooks</code>. Until then Codex skips it and says nothing.</td>
+                <td role="cell" data-label="Before the first run"><span class="cell">Approve the check once in <code>/hooks</code>. Until then Codex skips it and says nothing.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">OpenCode <span class="version">2.7.0 and 1.19.6</span></th>
@@ -326,7 +326,7 @@ Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></pre>
                 <th role="rowheader" scope="row">Gemini CLI <span class="version">0.74.1</span></th>
                 <td role="cell" data-label="Started with"><code class="nb">--yolo</code></td>
                 <td role="cell" data-label="Opening .env" class="result-good">Refused</td>
-                <td role="cell" data-label="Before the first run">Add it with <code class="nb">--agent gemini</code> and trust the folder.</td>
+                <td role="cell" data-label="Before the first run"><span class="cell">Add it with <code class="nb">--agent gemini</code> and trust the folder.</span></td>
               </tr>
             </tbody>
           </table>

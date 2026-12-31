@@ -200,7 +200,7 @@
             <span>A shop with a payments service</span>
             <button type="button" class="bar-btn" data-copy-target="#ar-tree" aria-label="Copy: A shop with a payments service">Copy</button>
           </div>
-          <pre id="ar-tree" class="code-body" tabindex="0" aria-label="A shop with a payments service">shop/
+          <pre role="group" id="ar-tree" class="code-body" tabindex="0" aria-label="A shop with a payments service">shop/
 ├── AGENTS.md                 how to build and test the shop
 ├── GUARDS.md                 .env files and keys stay closed
 ├── .guards/                  the check, written by the installer
@@ -221,7 +221,7 @@
             <span>The call</span>
             <button type="button" class="bar-btn" data-copy-target="#ar-in" aria-label="Copy: The call">Copy</button>
           </div>
-          <pre id="ar-in" class="code-body" tabindex="0" aria-label="The call">{ "tool_name": "Read",
+          <pre role="group" id="ar-in" class="code-body" tabindex="0" aria-label="The call">{ "tool_name": "Read",
   "tool_input": { "file_path": "services/payments/.env.production" } }</pre>
         </div>
         <p>And this is what comes back, with an exit code that tells Claude Code not to go on:</p>
@@ -230,7 +230,7 @@
             <span>The answer</span>
             <button type="button" class="bar-btn" data-copy-target="#ar-out" aria-label="Copy: The answer">Copy</button>
           </div>
-          <pre id="ar-out" class="code-body" tabindex="0" aria-label="The answer">GUARDS.md deny_paths blocked Read on "services/payments/.env.production" (matched "**/.env.*")</pre>
+          <pre role="group" id="ar-out" class="code-body" tabindex="0" aria-label="The answer">GUARDS.md deny_paths blocked Read on "services/payments/.env.production" (matched "**/.env.*")</pre>
         </div>
         <p>You can try that without an agent, in a repository that has the check:</p>
         <div class="code-frame">
@@ -238,7 +238,7 @@
             <span>Try it yourself</span>
             <button type="button" class="bar-btn" data-copy-target="#ar-try" aria-label="Copy: Try it yourself">Copy</button>
           </div>
-          <pre id="ar-try" class="code-body" tabindex="0" aria-label="Try it yourself">echo '{"tool_name":"Read","tool_input":{"file_path":".env"}}' \
+          <pre role="group" id="ar-try" class="code-body" tabindex="0" aria-label="Try it yourself">echo '{"tool_name":"Read","tool_input":{"file_path":".env"}}' \
   | node .guards/deny-paths-hook.mjs --agent claude; echo "exit $?"</pre>
         </div>
       </div>

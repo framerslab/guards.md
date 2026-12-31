@@ -57,7 +57,8 @@
         }
       }
     } catch (e) {}
-    return 'dark';
+    // Pale letters on a dark ground blur for many people, so a light system gets the light look.
+    return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   }
 
   function updateMeta(theme) {

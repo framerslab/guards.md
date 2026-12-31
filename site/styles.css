@@ -35,7 +35,7 @@
   --accent: #B4F3B0;
   /* The green of the mark, for the logo and nothing that has to be read. */
   --brand: #9EF59B;
-  --deny: #FFC9C4;
+  --deny: #FFBEB7;
 
   --rule-subtle: #2B3A31;
   --rule-frame: #465C4E;
@@ -64,7 +64,7 @@
     monospace;
 
   --page-max: 72.5rem;
-  --measure: 68ch;
+  --measure: 41rem;
   --gutter: 24px;
   --header-height: 3.875rem;
 
@@ -102,12 +102,12 @@
 
   --bg: #FAFCFA;
   --surface: #F1F5F2;
-  --surface-elev: #E8EEEA;
+  --surface-elev: #EDF2EF;
   --text: #0A1610;
   --muted: #24382C;
-  --accent: #07401F;
+  --accent: #00461E;
   --brand: #0B5D34;
-  --deny: #6B1410;
+  --deny: #760E0A;
 
   --rule-subtle: #CBD7CF;
   --rule-frame: #93A69A;
@@ -294,8 +294,28 @@ a code {
 }
 
 @media (max-width: 26em) {
-  .stack-table code.nb {
+  .stack-table code.nb,
+  .hero-note code {
     white-space: normal;
+  }
+}
+
+/* A narrow screen with very large text: the label stands above its value. */
+@media (max-width: 20em) {
+  .stack-table tbody td {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .hero-note code,
+  :not(pre) > code.nb,
+  .nb {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .hero h1 {
+    font-size: 11vw;
   }
 }
 
@@ -398,7 +418,7 @@ h6 {
 .plain-list,
 .doc-section :where(p:not([class])) {
   max-width: var(--measure);
-  margin-bottom: 10px;
+  margin-bottom: 16px;
   font-size: var(--body-size);
   line-height: 1.54;
 }
@@ -1490,6 +1510,10 @@ main > .doc-section:first-child {
   scrollbar-color: var(--control) var(--surface);
 }
 
+.table-scroll + p {
+  margin-top: 18px;
+}
+
 .table-carousel-bar {
   display: none;
   align-items: center;
@@ -1572,6 +1596,11 @@ main > .doc-section:first-child {
 .mono-cell.cmd-cell code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+
+.ruled-table tbody th[scope="row"] {
+  white-space: normal;
 }
 
 .ruled-table th[scope="row"] {
@@ -1995,7 +2024,8 @@ input[type="radio"] {
 
 /* The result of a text or a rule that has been changed since. */
 #live-diff-view[data-old="true"] {
-  opacity: 0.45;
+  outline: 2px dashed var(--control);
+  outline-offset: 6px;
 }
 
 .verifier-more {
@@ -2259,7 +2289,7 @@ input[type="radio"] {
 /* 16. FAQ & Shared compact footer */
 
 .faq-list {
-  max-width: 78ch;
+  max-width: 46rem;
 }
 
 .faq-item {
@@ -2325,7 +2355,7 @@ input[type="radio"] {
 }
 
 .detector-xref {
-  max-width: 78ch;
+  max-width: 46rem;
   margin: 6px 0 10px;
   padding: 9px 12px;
   border: var(--border-frame);
@@ -2351,7 +2381,7 @@ input[type="radio"] {
   display: grid;
   gap: 14px;
   margin-top: 12px;
-  max-width: 78ch;
+  max-width: 46rem;
 }
 
 .blog-card {
@@ -2383,7 +2413,7 @@ input[type="radio"] {
 }
 
 .blog-install-bar {
-  max-width: 78ch;
+  max-width: 46rem;
   margin: 10px 0 14px;
   padding: 10px 13px;
   border: var(--border-frame);
@@ -2608,6 +2638,8 @@ input[type="radio"] {
     color: var(--muted);
     font: var(--regular) 1rem/1.4 var(--sans);
     content: attr(data-label);
+    /* The table's own header is read out. The printed word is not read a second time. */
+    content: attr(data-label) / "";
   }
 
   .stack-table .version {
@@ -2864,8 +2896,14 @@ main:focus {
   box-shadow: none;
 }
 
+.footer-links {
+  gap: 0 2px;
+  margin-inline-start: -7px;
+}
+
 .footer-links a {
-  min-width: 44px;
+  min-width: 0;
+  padding-inline: 7px;
 }
 
 .copy-row {
@@ -3047,10 +3085,18 @@ main:focus {
     box-shadow: none;
   }
 
+  .nav-links a,
+  :is(.cmd-tab, .file-tab, .u-tab, .workbench-tab, .preset-tab, .terminal-tab) {
+    border-color: Canvas;
+  }
+
   [aria-selected="true"],
   [aria-pressed="true"],
-  [aria-current="page"] {
-    border-color: Highlight;
+  .nav-links a[aria-current] {
+    forced-color-adjust: none;
+    border-color: Highlight !important;
+    background: Highlight !important;
+    color: HighlightText !important;
   }
 
   .leak-span,

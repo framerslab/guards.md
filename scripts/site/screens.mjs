@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Opens every page of site/ in a real browser at many widths, in dark and light, and measures what a reader would notice:
-// sideways scrolling, text under 14 px, weak contrast, targets that are hard to hit, and a menu that does not work.
+// sideways scrolling, text under 16 px, contrast under 10 to 1, targets that are hard to hit, and a menu that does not work.
 //
 //   node scripts/site/screens.mjs [--pages /,/spec/] [--widths 320,390,768,1440] [--themes dark,light] [--shots <folder>] [--full]
 //   node scripts/site/screens.mjs --card      draws site/og-image.png from scripts/site/og-image.html
@@ -100,15 +100,19 @@ const measure = () => {
     const s = getComputedStyle(e);
     if (s.clipPath !== 'none' && s.position === 'absolute') continue;
     const size = parseFloat(s.fontSize);
-    if (size < 14) small.set(`${size} px: "${text.slice(0, 40)}"`, 1);
+    if (size < 15.99) small.set(`${size} px: "${text.slice(0, 40)}"`, 1);
     const [a, b] = [light(rgb(s.color)), light(behind(e))].sort((x, y) => y - x);
     const contrast = (a + 0.05) / (b + 0.05);
-    if (contrast < 7 && !e.closest(':disabled')) weak.set(`${contrast.toFixed(1)} to 1: "${text.slice(0, 40)}"`, 1);
+    if (contrast < 10 && !e.closest(':disabled')) weak.set(`${contrast.toFixed(1)} to 1: "${text.slice(0, 40)}"`, 1);
   }
-  if (small.size) found.push(`text under 14 px: ${[...small.keys()].slice(0, 3).join('; ')}`);
-  if (weak.size) found.push(`contrast under 7: ${[...weak.keys()].slice(0, 3).join('; ')}`);
-  const low = [...document.querySelectorAll('header a, header button, main button, footer nav a')].filter((e) => e.checkVisibility() && !e.closest('[popover]:not(:popover-open)')).filter((e) => { const r = e.getBoundingClientRect(); return r.height < 43.5 || r.width < 24; });
-  if (low.length && window.innerWidth <= 760) found.push(`${low.length} targets lower than 44 px, first "${(low[0].textContent.trim() || low[0].getAttribute('aria-label') || '').slice(0, 30)}"`);
+  if (small.size) found.push(`text under 16 px: ${[...small.keys()].slice(0, 3).join('; ')}`);
+  if (weak.size) found.push(`contrast under 10: ${[...weak.keys()].slice(0, 3).join('; ')}`);
+  const low = [...document.querySelectorAll('header a:not(.skip-link), header button, main button, footer nav a')].filter((e) => e.checkVisibility() && !e.closest('[popover]:not(:popover-open)')).filter((e) => { const r = e.getBoundingClientRect(); return r.height < 43.5 || r.width < 24; });
+  const skip = document.querySelector('body a[href]');
+  if (skip?.getAttribute('href') !== '#main' || !document.querySelector('main#main')) found.push('the first link of the page does not lead past the header');
+  const lost = [...document.querySelectorAll('.stack-table')].filter((e) => e.getAttribute('role') !== 'table' || e.querySelector('tr:not([role]), th:not([role]), td:not([role])'));
+  if (lost.length) found.push(`${lost.length} tables lose their meaning for a screen reader when they are stacked`);
+  if (low.length) found.push(`${low.length} targets lower than 44 px, first "${(low[0].textContent.trim() || low[0].getAttribute('aria-label') || '').slice(0, 30)}"`);
   if (document.querySelectorAll('h1').length !== 1) found.push(`${document.querySelectorAll('h1').length} main headings`);
   return found;
 };

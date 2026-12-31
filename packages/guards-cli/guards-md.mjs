@@ -6722,6 +6722,8 @@ function cmdSync(args) {
 
   const result = applyHooksInstallation([], { dir, dryRun: effectiveDry, silent: true, explicitAgents: agents, installGit, refresh: true });
   const updatedFiles = result.touched;
+  const lock = lockState(dir);
+  if (lock.behind.length > 0) updatedFiles.push(...(effectiveDry ? lock.behind : carryOutLock(dir, lock.plan)));
 
   // Also refresh existing fenced blocks in AGENTS.md / llms.txt if present
   const refresh = (file, change) => {
@@ -6767,6 +6769,10 @@ function cmdSync(args) {
     for (const line of oneSideIgnored({ dir, inGit: git.at !== null }, result.done)) console.log(line);
   }
   if (!jsonOut) tellStrayGitLines(dir, git);
+  for (const l of lock.left) {
+    if (!jsonOut) console.error(`The lock could not follow GUARDS.md for ${AGENT_NAMES[l.agent]}: ${l.reason}.`);
+    process.exitCode = 1;
+  }
 
   if (checkOnly && !inSync) process.exitCode = 1;
 }
@@ -6818,6 +6824,9 @@ function cmdUninstall(args) {
   const left = []; // what could not be cleaned, with the reason
   const inUse = []; // what still starts the check, so that its file has to stay
   const gone = [];
+  const lock = takeLockOut(dir, dryRun);
+  removed.push(...lock.touched);
+  for (const l of lock.left) left.push(`The lock stays in place for ${AGENT_NAMES[l.agent]}: ${l.reason}.`);
 
   const put = (file, text) => {
     refuseElsewhere(dir, file);
@@ -7172,6 +7181,7 @@ function cmdDoctor(args) {
     hookInstalled,
     selfTest,
     agents,
+    lock: (({ agents: on, behind, left }) => ({ on, behind: behind.map((f) => here(f).replace(/\\/g, '/')), left }))(lockState(dir)),
   };
 
   if (jsonOut) {
@@ -7190,6 +7200,7 @@ function cmdDoctor(args) {
     const checked = wired.filter((a) => !AGENTS_WITHOUT_HOOK.includes(a));
     const told = wired.filter((a) => AGENTS_WITHOUT_HOOK.includes(a));
     console.log(`  Set up:   ${checked.length > 0 ? inWords(checked.map((a) => AGENT_NAMES[a] || 'git commits')) : 'no agent'}`);
+    if (checked.includes('claude') || checked.includes('codex')) console.log(`  Lock:     ${tellLock(dir)}`);
     if (told.length > 0) console.log(`  Told:     ${inWords(told.map((a) => AGENT_NAMES[a]))}. No hook could refuse a call there; ${told.length > 1 ? 'they have' : 'it has'} an ignore file and a line of instructions.`);
     for (const a of agents) if (a.note) console.log(`  ${AGENT_NAMES[a.agent] || 'Git commits'}: ${a.note}`);
     tellStrayGitLines(dir, git);
@@ -9035,6 +9046,542 @@ function cmdVerifyConformance(args) {
   console.log(`CONFORMANCE PASS: ${passed} checks verified against ${fixturesPath}`);
 }
 
+// ---------------------------------------------------------------------------
+// lock: the sandbox that Claude Code and Codex already have keeps the listed files shut for every command they run, and for
+// whatever that command starts. The check reads commands; a script it cannot see into gets past it, and stops here.
+// ---------------------------------------------------------------------------
+
+const LOCK_FILES = { claude: '.claude/settings.local.json', codex: '.codex/config.toml' };
+const LOCK_NOTE = '.guards/lock.json';
+const LOCK_START = '# guards-md:lock:start';
+const LOCK_END = '# guards-md:lock:end';
+// `failIfUnavailable`: no session without the lock. `allowUnsandboxedCommands: false`: with prompts off nobody would be asked.
+const CLAUDE_LOCK = { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, 'network.allowLocalBinding': true };
+// Where package managers keep what they download; an install fails without them. None of these is on anybody's PATH.
+const LOCK_CACHES = ['~/.npm', '~/.cache', '~/.yarn/berry', '~/.pnpm-store', '~/.bun/install/cache', '~/.cargo/registry', '~/.cargo/git', '~/go/pkg',
+  '~/.gradle/caches', '~/.gradle/wrapper', '~/.gradle/daemon', '~/.m2/repository', '~/.nuget/packages', '~/.composer/cache',
+  ...(process.platform === 'darwin' ? ['~/Library/Caches', '~/Library/pnpm/store'] : ['~/.local/share/pnpm/store'])];
+
+// The listed files as paths from the top of the project. A GUARDS.md in a folder below counts from that folder, as it does
+// for the check. `nothing` says why no file is closed at the moment.
+function lockedPaths(dir) {
+  const inside = new Set();
+  const outside = new Set();
+  const add = (folder, pattern) => {
+    const clean = pattern.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/\/+(?:\*\*\/*)?$/, '');
+    if (/^(?:~\/|[A-Za-z]:\/)/.test(clean)) {
+      outside.add(clean);
+      return;
+    }
+    const rest = clean.replace(/^\/+/, '').replace(/^(?:\*\*\/)+/, '');
+    if (!rest || rest === '**') throw new LeaveAlone(path.join(dir, folder, 'GUARDS.md'), `"${pattern}" closes the whole project, and then no program could start in it`);
+    const at = folder ? `${folder}/` : '';
+    inside.add(`${at}${rest}`);
+    if (clean.startsWith('**/') || (!clean.startsWith('/') && matchDenyPath(`a/b/${synthesizePathFromGlob(rest)}`, [pattern]))) inside.add(`${at}**/${rest}`);
+  };
+  const root = readEffectiveRootPolicyOrExit(dir);
+  if (root.mode === 'dry-run') return { nothing: 'GUARDS.md sets mode: dry-run' };
+  if (['off', 'flag'].includes(root.boundaries.toolCall)) return { nothing: `GUARDS.md sets tool_call: ${root.boundaries.toolCall}` };
+  for (const pattern of root.piiRedaction.denyPaths) add('', pattern);
+  for (const file of discoverGuardsFiles(dir)) {
+    const folder = path.relative(dir, path.dirname(file)).split(path.sep).join('/');
+    if (folder) for (const pattern of parseGuardsPolicy(readOwnText(file)).piiRedaction.denyPaths) add(folder, pattern);
+  }
+  if (inside.size + outside.size === 0) return { nothing: 'GUARDS.md lists no files' };
+  return { inside: [...inside], outside: [...outside], shown: shownNames(root.piiRedaction.denyPaths), list: root.piiRedaction.denyPaths };
+}
+
+// Why an agent cannot be locked here, or ''.
+function lockHindrance(agent, dir, below) {
+  if (checkOfAgent(agent, dir, below) === '') return 'the check is not installed for it. The sandbox covers commands, and the check covers the rest. Run this first: npx guards-md init --hooks';
+  if (agent === 'claude') {
+    if (process.platform === 'win32') return 'Claude Code has no sandbox on Windows itself. Open the project in WSL2 and run this there';
+    const off = claudeHooksOff(dir);
+    if (off) return `it runs no hook here: "disableAllHooks" is true in ${off}`;
+    const said = claudeSandboxElsewhere();
+    if (said) return said;
+    if (process.platform === 'linux') return linuxSandboxTrouble();
+    return '';
+  }
+  for (const file of [path.join(codexHome(), 'config.toml'), path.join(dir, LOCK_FILES.codex)]) {
+    const text = withoutLockBlocks(readOwnText(file) || '', file);
+    if (/^[ \t]*["']?sandbox_mode["']?[ \t]*=/m.test(text)) return `"sandbox_mode" in ${file} makes Codex ignore permission profiles, which is what the lock is made of. Take that line out, and run this again`;
+  }
+  return '';
+}
+
+const codexHome = () => process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+
+// What a person's own settings, or an organisation's, say about the sandbox that this project cannot change.
+function claudeSandboxElsewhere() {
+  const managed = process.platform === 'darwin' ? '/Library/Application Support/ClaudeCode/managed-settings.json' : '/etc/claude-code/managed-settings.json';
+  const read = (file) => {
+    try {
+      return openSettings(file).value.sandbox;
+    } catch {
+      return undefined;
+    }
+  };
+  if (read(managed)) return `your organisation decides about its sandbox, in ${managed}. Ask there for these files to be closed`;
+  const own = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'settings.json');
+  if (read(own)?.filesystem?.disabled === true) return `"sandbox.filesystem.disabled" is true in ${own}, which leaves every file open. Take it out, and run this again`;
+  return '';
+}
+
+// The sandbox on Linux is bubblewrap, with socat for the network. Ubuntu can hold bubblewrap back even when it is there.
+function linuxSandboxTrouble() {
+  const missing = ['bwrap', 'socat'].filter((name) => !(process.env.PATH || '').split(path.delimiter).some((d) => d && fs.existsSync(path.join(d, name))));
+  if (missing.length > 0) return `its sandbox needs ${inWords(missing.map((m) => (m === 'bwrap' ? 'bubblewrap' : m)))}, which ${missing.length > 1 ? 'are' : 'is'} not installed. On Debian and Ubuntu: sudo apt-get install bubblewrap socat`;
+  const run = spawnSync('bwrap', ['--unshare-user', '--unshare-net', '--ro-bind', '/', '/', '--dev', '/dev', 'true'], { encoding: 'utf8', timeout: 10000 });
+  if (run.status === 0) return '';
+  return `bubblewrap cannot start here (${(run.stderr || run.error?.message || 'no reason given').trim().split('\n')[0]}). Ubuntu holds it back by default: https://code.claude.com/docs/en/sandbox-troubleshooting#apparmor-restriction-stops-bubblewrap`;
+}
+
+const isPlainObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+// Claude Code's settings without what an earlier lock put in. A value the person has changed since stays as it is.
+function withoutClaudeLock(value, note) {
+  const next = structuredClone(value);
+  if (!note || !isPlainObject(next.sandbox)) return next;
+  const holderOf = (key) => {
+    const parts = key.split('.');
+    const name = parts.pop();
+    return [parts.reduce((o, p) => (isPlainObject(o) ? o[p] : undefined), next.sandbox), name];
+  };
+  for (const [key, was] of Object.entries(note.was || {})) {
+    const [holder, name] = holderOf(key);
+    if (!isPlainObject(holder) || !isDeepStrictEqual(holder[name], CLAUDE_LOCK[key])) continue;
+    if (was === null) delete holder[name];
+    else holder[name] = was.value;
+  }
+  for (const [key, items] of Object.entries(note.added || {})) {
+    const [holder, name] = holderOf(key);
+    if (isPlainObject(holder) && Array.isArray(holder[name])) holder[name] = holder[name].filter((x) => !items.includes(x));
+  }
+  for (const key of note.made || []) {
+    const [holder, name] = key === '' ? [next, 'sandbox'] : holderOf(key);
+    if (isPlainObject(holder) && holder[name] && Object.keys(holder[name]).length === 0) delete holder[name];
+  }
+  return next;
+}
+
+// The same settings with the lock in them, and what has to be remembered to take it out again.
+function withClaudeLock(opened, value, paths, except) {
+  const next = structuredClone(value);
+  const note = { was: {}, added: {}, made: [] };
+  const holderOf = (key) => {
+    const parts = key.split('.');
+    const name = parts.pop();
+    let holder = settingAt(opened, next, 'sandbox', 'object');
+    if (next.sandbox === undefined) note.made.unshift('');
+    next.sandbox = holder;
+    for (const [i, part] of parts.entries()) {
+      const inner = settingAt(opened, holder, part, 'object');
+      if (holder[part] === undefined) note.made.unshift(parts.slice(0, i + 1).join('.'));
+      holder[part] = inner;
+      holder = inner;
+    }
+    return [holder, name];
+  };
+  for (const [key, set] of Object.entries(CLAUDE_LOCK)) {
+    const [holder, name] = holderOf(key);
+    note.was[key] = Object.hasOwn(holder, name) ? { value: holder[name] } : null;
+    holder[name] = set;
+  }
+  const lists = {
+    'filesystem.denyRead': [...paths.inside.map((p) => `./${p}`), ...paths.outside],
+    'filesystem.allowRead': paths.shown.flatMap((name) => [`./${name}`, `./**/${name}`]),
+    'filesystem.allowWrite': LOCK_CACHES,
+    excludedCommands: except,
+  };
+  for (const [key, items] of Object.entries(lists)) {
+    if (items.length === 0) continue;
+    const [holder, name] = holderOf(key);
+    const there = settingAt(opened, holder, name, 'list');
+    note.added[key] = items.filter((x) => !there.includes(x));
+    if (holder[name] === undefined) note.made.unshift(key);
+    holder[name] = [...there, ...note.added[key]];
+  }
+  return { value: next, note };
+}
+
+// A config.toml without our two blocks. A mark without its partner means that somebody edited in between, so nothing is guessed.
+function withoutLockBlocks(text, file) {
+  const lines = text.split(/(?<=\n)/);
+  const kept = [];
+  let from = -1;
+  for (const [i, line] of lines.entries()) {
+    if (line.trim() === LOCK_START) {
+      if (from !== -1) throw new LeaveAlone(file, `"${LOCK_START}" stands in it twice without "${LOCK_END}" between them. Put that right by hand`);
+      from = i;
+    } else if (line.trim() === LOCK_END) {
+      if (from === -1) throw new LeaveAlone(file, `"${LOCK_END}" stands in it without "${LOCK_START}" before it. Put that right by hand`);
+      from = -1;
+      if (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop(); // the blank line before the block came with it
+    } else if (from === -1) kept.push(line);
+  }
+  if (from !== -1) throw new LeaveAlone(file, `"${LOCK_START}" stands in it without "${LOCK_END}" after it. Put that right by hand`);
+  return kept.join('');
+}
+
+// Codex's settings with the lock in them: the profile's name above the first table, the profile itself at the end.
+function withCodexLock(text, file, paths, free) {
+  const own = withoutLockBlocks(text, file);
+  const eol = own.includes('\r\n') ? '\r\n' : '\n';
+  if (/"""|'''/.test(own)) throw new LeaveAlone(file, 'it holds text over several lines, which this tool does not edit');
+  const clash = /^[ \t]*(?:\[+[ \t]*["']?permissions["']?[ \t]*\.[ \t]*["']?guards["']?[ \t]*[.\]]|["']?(?:default_permissions|permissions)["']?[ \t]*[.=]).*$/m.exec(own);
+  if (clash) throw new LeaveAlone(file, `it has a permission profile of its own ("${clash[0].trim()}"). Add these lines to that profile: ${paths.inside.map((p) => `${JSON.stringify(p)} = "deny"`).join(', ')}`);
+  const block = (...lines) => [LOCK_START, ...lines, LOCK_END, ''].join(eol);
+  const body = [
+    '[permissions.guards]', 'extends = ":workspace"', '',
+    ...(free ? ['[permissions.guards.network]', 'enabled = true', ''] : []),
+    '[permissions.guards.filesystem]', 'glob_scan_max_depth = 12', ...paths.outside.map((p) => `${JSON.stringify(p)} = "deny"`), '',
+    '[permissions.guards.filesystem.":workspace_roots"]', ...(free ? ['".git" = "write"'] : []), ...paths.inside.map((p) => `${JSON.stringify(p)} = "deny"`),
+  ];
+  const middle = own && !own.endsWith('\n') ? own + eol : own;
+  return `${block('default_permissions = "guards"')}${middle ? eol + middle : ''}${eol}${block(...body)}`;
+}
+
+function readLockNote(dir) {
+  try {
+    const note = JSON.parse(readOwnText(path.join(dir, LOCK_NOTE)) || 'null');
+    return isPlainObject(note) && Array.isArray(note.agents) ? { except: [], ...note } : null;
+  } catch {
+    return null;
+  }
+}
+
+function hasCodexLock(dir) {
+  try {
+    return (readOwnText(path.join(dir, LOCK_FILES.codex)) || '').split(/\r?\n/).some((l) => l.trim() === LOCK_START);
+  } catch {
+    return false;
+  }
+}
+
+// What has to be written so that `agents` are locked. Nothing is written here.
+function planLock(dir, { agents, except, free }, note) {
+  const paths = lockedPaths(dir);
+  const below = gitFolderBelowTop(dir) || '';
+  const plan = { paths, writes: [], done: [], left: [], note: { agents: [], except, free } };
+  if (paths.nothing) return plan;
+  for (const agent of agents) {
+    const file = path.join(dir, LOCK_FILES[agent]);
+    try {
+      const why = lockHindrance(agent, dir, below);
+      if (why) {
+        plan.left.push({ agent, reason: why });
+        continue;
+      }
+      refuseElsewhere(dir, file);
+      if (fs.existsSync(file)) refuseUnwritable(file);
+      if (agent === 'claude') {
+        const opened = openSettings(file);
+        const { value, note: remember } = withClaudeLock(opened, withoutClaudeLock(opened.value, note?.claude), paths, except);
+        plan.writes.push([file, settingsText(opened, value)]);
+        plan.note.claude = { ...remember, created: note?.claude ? note.claude.created : opened.text === null };
+      } else {
+        const text = readOwnText(file);
+        plan.writes.push([file, withCodexLock(text || '', file, paths, free)]);
+        plan.note.codex = { created: note?.codex ? note.codex.created : text === null };
+      }
+      plan.done.push(agent);
+    } catch (err) {
+      if (!(err instanceof LeaveAlone)) throw err;
+      plan.left.push({ agent, reason: err.message });
+    }
+  }
+  plan.note.agents = LOCK_AGENTS.filter((a) => plan.done.includes(a) || (note?.agents.includes(a) && !agents.includes(a)));
+  for (const agent of plan.note.agents) if (!plan.done.includes(agent)) plan.note[agent] = note[agent];
+  return plan;
+}
+
+const LOCK_AGENTS = Object.keys(LOCK_FILES);
+
+// Written beside the file first and put in its place in one step, so that a crash leaves the old file or the new one.
+function writeWhole(file, text) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const place = realPlace(file);
+  const beside = `${place}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(beside, text, { encoding: 'utf8', mode: fs.existsSync(place) ? fs.statSync(place).mode & 0o777 : 0o600 });
+    fs.renameSync(beside, place);
+  } catch (err) {
+    fs.rmSync(beside, { force: true });
+    throw err;
+  }
+}
+
+function writeLockNote(dir, note) {
+  const file = path.join(dir, LOCK_NOTE);
+  const ignore = path.join(dir, '.guards/.gitignore');
+  const lines = (readOwnText(ignore) || '').split(/\r?\n/).filter(Boolean);
+  if (note === null) {
+    fs.rmSync(file, { force: true });
+    if (lines.includes('lock.json')) fs.writeFileSync(ignore, lines.filter((l) => l !== 'lock.json').map((l) => `${l}\n`).join(''));
+    return;
+  }
+  if (!lines.includes('lock.json')) fs.writeFileSync(ignore, [...lines, 'lock.json'].map((l) => `${l}\n`).join(''));
+  writeWhole(file, `${JSON.stringify(note, null, 2)}\n`);
+}
+
+// Writes a plan. The note goes first: what is remembered and not there does no harm, what is there and not remembered cannot be taken out.
+function carryOutLock(dir, plan) {
+  const changed = plan.writes.filter(([file, text]) => readOwnText(file) !== text);
+  if (plan.note.agents.length > 0) writeLockNote(dir, plan.note);
+  for (const [file, text] of changed) writeWhole(file, text);
+  return changed.map(([file]) => file);
+}
+
+// Takes the lock out again. Returns the files it changed, or would change, and what it could not do.
+function takeLockOut(dir, dryRun = false) {
+  const note = readLockNote(dir);
+  const touched = [];
+  const left = [];
+  const put = (file, text, created, isEmpty) => {
+    if (readOwnText(file) === text) return;
+    refuseElsewhere(dir, file);
+    refuseUnwritable(file);
+    touched.push(file);
+    if (dryRun) return;
+    if (created && isEmpty) fs.unlinkSync(file);
+    else writeWhole(file, text);
+  };
+  const steps = {
+    claude: (file) => {
+      if (!note?.claude) return;
+      const opened = openSettings(file);
+      if (opened.text === null) return;
+      const value = withoutClaudeLock(opened.value, note.claude);
+      put(file, settingsText(opened, value), note.claude.created, Object.keys(value).length === 0);
+    },
+    codex: (file) => {
+      const text = readOwnText(file);
+      if (text === null) return;
+      const own = withoutLockBlocks(text, file).replace(/^\r?\n/, (blank) => (text.trimStart().startsWith(LOCK_START) ? '' : blank));
+      put(file, own, note?.codex ? note.codex.created : true, own.trim() === '');
+    },
+  };
+  for (const agent of LOCK_AGENTS) {
+    const file = path.join(dir, LOCK_FILES[agent]);
+    try {
+      steps[agent](file);
+    } catch (err) {
+      if (!(err instanceof LeaveAlone) && !err.code) throw err;
+      left.push({ agent, reason: err.reason ? err.message : `${file} could not be changed (${err.code || err.message})` });
+    }
+  }
+  if (!dryRun && left.length === 0 && note) writeLockNote(dir, null);
+  return { touched, left, was: Boolean(note) || touched.length > 0 };
+}
+
+// Asks Codex's own sandbox for a file that has to be shut, and for one that has to open. No model is asked. 'shut' | 'open' | a reason
+function tryCodexLock(dir, paths) {
+  const pattern = paths.inside.find((p) => p.startsWith('**/')) || paths.inside[0];
+  if (!pattern) return 'there is no listed file inside the project to try it with';
+  const folder = fs.mkdtempSync(path.join(dir, '.guards', 'try-'));
+  try {
+    const closed = path.join(folder, path.basename(synthesizePathFromGlob(pattern.replace(/^\*\*\//, ''))));
+    const plain = path.join(folder, 'plain.txt');
+    fs.writeFileSync(closed, 'guards-md-closed\n');
+    fs.writeFileSync(plain, 'guards-md-plain\n');
+    if (!matchDenyPath(path.relative(dir, closed).split(path.sep).join('/'), paths.list)) return 'the listed files are at fixed places, so there was nothing to try it with';
+    const run = spawnSync('codex', ['sandbox', '--', process.platform === 'win32' ? 'cmd.exe' : '/bin/cat', ...(process.platform === 'win32' ? ['/c', 'type', plain, closed] : [plain, closed])],
+      { cwd: dir, encoding: 'utf8', timeout: 20000, shell: process.platform === 'win32' });
+    if (run.error) return run.error.code === 'ENOENT' ? 'Codex is not on this machine' : `Codex did not answer (${run.error.code})`;
+    if (!run.stdout.includes('guards-md-plain')) return `Codex could not start its sandbox (${(run.stderr || '').trim().split('\n').pop()})`;
+    return run.stdout.includes('guards-md-closed') ? 'open' : 'shut';
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+// Other names of a listed file on this disk. Both sandboxes go by the name, so such a name stays open.
+function secondNames(dir, list) {
+  const closed = new Map();
+  const others = [];
+  const walk = (folder) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(folder, { withFileTypes: true });
+    } catch {
+      return; // not ours to read
+    }
+    for (const entry of entries) {
+      const at = path.join(folder, entry.name);
+      if (entry.isDirectory()) {
+        if (!SKIP_DIRS.has(entry.name)) walk(at);
+      } else if (entry.isFile()) {
+        const { nlink, ino, dev } = fs.lstatSync(at);
+        if (nlink < 2) continue;
+        const rel = path.relative(dir, at).split(path.sep).join('/');
+        if (matchDenyPath(rel, list)) closed.set(`${dev}:${ino}`, rel);
+        else others.push([`${dev}:${ino}`, rel]);
+      }
+    }
+  };
+  walk(dir);
+  return [...closed].map(([id, rel]) => ({ file: rel, others: others.filter(([o]) => o === id).map(([, r]) => r) }));
+}
+
+// What in this project needs a listed file, or something else the sandbox keeps back. Only what is really here, with the words to let it through.
+function whatTheLockStops(dir, except) {
+  const found = [];
+  const has = (...names) => names.some((n) => fs.existsSync(path.join(dir, n)));
+  const say = (what, command) => {
+    if (!except.includes(command)) found.push({ what, command });
+  };
+  let scripts = {};
+  try {
+    scripts = JSON.parse(readOwnText(path.join(dir, 'package.json')) || '{}').scripts || {};
+  } catch {
+    // no package.json that can be read
+  }
+  const runner = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : has('bun.lock', 'bun.lockb') ? 'bun run' : 'npm run';
+  if (has('.env', '.env.local', '.env.development', '.env.development.local')) {
+    for (const [name, line] of Object.entries(scripts)) {
+      if (typeof line === 'string' && /--env-file|\bdotenv\b|\benv-cmd\b|(?:^|[\s"'=/])\.env\b|(?:^|&&\s*|\s)(?:next|vite|nuxt|nuxi|astro|react-scripts)(?:\s|$)/.test(line)) say(`"${name}" in package.json loads .env`, `${runner} ${name}`);
+    }
+  }
+  const compose = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml'].find((n) => has(n));
+  if (compose) say(`${compose}: Docker is reached over a socket outside the project`, 'docker compose *');
+  let remote = '';
+  try {
+    remote = execFileSync('git', ['config', '--get-regexp', '^remote\\..*\\.(push)?url$'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch {
+    // no repository, or no remote
+  }
+  if (/\s(?:ssh:\/\/|[\w.-]+@[\w.-]+:)/.test(remote)) say('the Git remote is reached over SSH, and the sandbox hides ~/.ssh', 'git push *');
+  return found;
+}
+
+function cmdLock(args, off = false) {
+  let dir = process.cwd();
+  let dryRun = false;
+  let json = false;
+  let free;
+  let agents = null;
+  const except = [];
+  const need = (i, name) => {
+    if (args[i + 1] !== undefined && !args[i + 1].startsWith('--')) return args[i + 1];
+    console.error(`${name} needs a value`);
+    return process.exit(1);
+  };
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (a === '--off') off = true;
+    else if (a === '--dry-run') dryRun = true;
+    else if (a === '--json') json = true;
+    else if (a === '--free') free = true;
+    else if (a === '--dir') { dir = path.resolve(need(i, a)); i += 1; }
+    else if (a === '--except') { except.push(need(i, a).trim()); i += 1; }
+    else if (a === '--agent' || a === '--agents') { agents = need(i, a).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean); i += 1; }
+    else if (a.startsWith('-')) {
+      console.error(`Unknown option "${a}" for lock`);
+      process.exit(1);
+    } else dir = path.resolve(a);
+  }
+  const unknown = (agents || []).filter((a) => !LOCK_AGENTS.includes(a));
+  if (unknown.length > 0) {
+    console.error(`${inWords(unknown)}: the lock is there for ${inWords(LOCK_AGENTS)} only. No other agent has a sandbox that a project can set.`);
+    process.exit(1);
+  }
+  const here = hereIn(dir);
+
+  if (off) {
+    const { touched, left, was } = takeLockOut(dir, dryRun);
+    if (json) console.log(JSON.stringify({ ok: left.length === 0, dryRun, files: touched, left }, null, 2));
+    else if (!was) console.log(`There is no lock in ${dir}.`);
+    else {
+      console.log(`${dryRun ? '[dry-run] The lock would be taken' : 'The lock is taken'} out of ${touched.length > 0 ? inWords(touched.map(here)) : dir}. Start the agent again for that to count.`);
+      for (const l of left) console.error(`${AGENT_NAMES[l.agent]}: ${l.reason}.`);
+    }
+    process.exitCode = left.length > 0 ? 1 : 0;
+    return;
+  }
+
+  refuseHomeFolder(dir);
+  refuseSubfolder(dir, args);
+  const note = readLockNote(dir);
+  const below = gitFolderBelowTop(dir) || '';
+  const asked = agents || LOCK_AGENTS.filter((a) => checkOfAgent(a, dir, below) !== '');
+  if (asked.length === 0) {
+    console.error('Nothing was locked. The check is not installed for Claude Code or Codex here, and the lock works beside it. Run this first: npx guards-md init --hooks');
+    process.exit(1);
+  }
+  const wish = { agents: asked, except: except.length > 0 ? [...new Set(except)] : note?.except || [], free: free ?? note?.free ?? false };
+  let plan;
+  try {
+    plan = planLock(dir, wish, note);
+  } catch (err) {
+    if (!(err instanceof LeaveAlone)) throw err;
+    console.error(`Nothing was locked. ${err.message}.`);
+    process.exit(1);
+  }
+  if (plan.paths.nothing) {
+    console.error(`Nothing was locked: ${plan.paths.nothing}.`);
+    process.exit(1);
+  }
+  const touched = dryRun ? plan.writes.filter(([file, text]) => readOwnText(file) !== text).map(([file]) => file) : carryOutLock(dir, plan);
+  const tried = plan.done.includes('codex') && !dryRun ? tryCodexLock(dir, plan.paths) : '';
+  const stops = whatTheLockStops(dir, wish.except);
+  const names = secondNames(dir, plan.paths.list);
+  const ok = plan.left.length === 0 && tried !== 'open';
+  if (json) {
+    console.log(JSON.stringify({ ok, dryRun, locked: plan.done, left: plan.left, files: touched, closed: plan.paths.list, except: wish.except, codexTried: tried || null, stops, secondNames: names }, null, 2));
+    process.exitCode = ok ? 0 : 1;
+    return;
+  }
+  const { list } = plan.paths;
+  const say = (title, lines) => {
+    if (lines.length > 0) console.log(`\n${title}\n${lines.map((l) => `  - ${l}`).join('\n')}`);
+  };
+  if (plan.done.length > 0) {
+    console.log(`${dryRun ? '[dry-run] ' : ''}Locked for ${inWords(plan.done.map((a) => AGENT_NAMES[a]))}: commands they run, and what those commands start, can't read ${list.slice(0, 4).join(', ')}${list.length > 4 ? ` and ${list.length - 4} more` : ''}.`);
+    if (touched.length > 0) console.log(`${dryRun ? 'Would be written' : 'Written'}: ${inWords(touched.map(here))}. Start the agent again for it to count.`);
+    else console.log('Everything was in place already, so nothing was written.');
+  }
+  say('This stops working when an agent starts it. To let one through:', stops.map((s) => `${s.what}:  npx guards-md lock${[...wish.except, s.command].map((c) => ` --except "${c}"`).join('')}`));
+  say('Good to know:', [
+    ...names.map((n) => `${n.file} has another name on this disk${n.others.length > 0 ? `, ${inWords(n.others)},` : ''} and that name stays open. Delete it or list it.`),
+    ...(wish.except.length > 0 && plan.done.includes('claude') ? [`${inWords(wish.except.map((c) => `"${c}"`))} run${wish.except.length > 1 ? '' : 's'} outside the lock in Claude Code, with everything ${wish.except.length > 1 ? 'they start' : 'it starts'}.`] : []),
+    ...(plan.done.includes('codex') ? [
+      tried === 'shut' ? 'Codex: tried just now, and a listed file did not open.' : tried && tried !== 'open' ? `Codex: written, and not tried, because ${tried}.` : '',
+      `Codex: --yolo and --sandbox switch the lock off. To work without questions and with it: codex -a never${wish.free ? '' : '. Its sandbox then keeps commits and the network back as well; npx guards-md lock --free opens those two'}.`,
+      ...(plan.paths.shown.length > 0 ? [`Codex: ${inWords(plan.paths.shown)} are closed too. Its sandbox cannot leave one name out of a pattern.`] : []),
+    ].filter(Boolean) : []),
+    'MCP servers and hooks are started by the agent itself and run outside the lock. For MCP servers: npx mcp-guards wrap-config .mcp.json',
+  ]);
+  if (tried === 'open') console.error('\nCodex: NOT LOCKED. A listed file still opened in its sandbox. Most often Codex does not trust this folder yet: start codex here once, say yes, and run npx guards-md lock again.');
+  for (const l of plan.left) console.error(`\n${AGENT_NAMES[l.agent]} is not locked: ${l.reason}.`);
+  if (plan.done.length > 0) console.log('\nTake it out:  npx guards-md lock --off');
+  process.exitCode = ok ? 0 : 1;
+}
+
+// For sync, doctor and uninstall: which agents have the lock, and which files would change if it followed the policy of today.
+function lockState(dir) {
+  const note = readLockNote(dir);
+  const agents = LOCK_AGENTS.filter((a) => (a === 'codex' ? hasCodexLock(dir) : note?.agents.includes(a)));
+  if (agents.length === 0) return { agents, behind: [], left: [] };
+  try {
+    const plan = planLock(dir, { agents, except: note?.except || [], free: note?.free ?? false }, note);
+    return { agents, plan, behind: plan.writes.filter(([file, text]) => readOwnText(file) !== text).map(([file]) => file), left: plan.paths.nothing ? [{ agent: agents[0], reason: plan.paths.nothing }] : plan.left };
+  } catch (err) {
+    if (!(err instanceof LeaveAlone)) throw err;
+    return { agents, behind: [], left: [{ agent: agents[0], reason: err.message }] };
+  }
+}
+
+function tellLock(dir) {
+  const { agents, behind, left } = lockState(dir);
+  if (agents.length === 0) return 'off. A script that an agent starts can still read these files. To close that: npx guards-md lock';
+  const names = inWords(agents.map((a) => AGENT_NAMES[a]));
+  if (left.length > 0) return `NOT WORKING for ${inWords(left.map((l) => AGENT_NAMES[l.agent]))}: ${left[0].reason}.`;
+  if (behind.length > 0) return `on for ${names}, and behind GUARDS.md. Run npx guards-md sync`;
+  const tried = agents.includes('codex') ? tryCodexLock(dir, lockedPaths(dir)) : '';
+  return tried === 'open' ? 'NOT WORKING for Codex: a listed file opened in its sandbox. Start codex here once and trust the folder' : `on for ${names}${tried === 'shut' ? ', and just tried with Codex' : ''}`;
+}
+
 function printHelp(binName = 'guards-md') {
   if (binName.includes('mcp-guards')) {
     console.log(`mcp-guards v${CLI_VERSION} (GUARDS.md 1.0 MCP Firewall Proxy & Server)
@@ -9061,6 +9608,8 @@ Usage:
   guards-md uninstall [--dir <path>] [--dry-run]
   guards-md check [dir] [--json]
   guards-md doctor [--dir <path>] [--json]
+  guards-md lock [dir] [--except "<command>"]... [--agent <claude,codex>] [--free] [--off] [--dry-run] [--json]
+  guards-md unlock [dir] [--dry-run] [--json]
   guards-md install-hooks [dir] [--agent <csv|auto|all>] [--all-agents] [--git] [--dry-run] [--dir <path>]
   guards-md gate [--json|--jsonl] [--dir <path>]
   guards-md pipe [--dir <path>] [--only-secrets] [--block] [--keep-ansi] [--idle-flush-ms <n>]
@@ -9144,6 +9693,12 @@ export function runGuardsCli(rawArgs = process.argv.slice(2), rawBin = process.a
       break;
     case 'doctor':
       cmdDoctor(rest);
+      break;
+    case 'lock':
+      cmdLock(rest);
+      break;
+    case 'unlock':
+      cmdLock(rest, true);
       break;
     case 'gate':
       cmdGate(rest);

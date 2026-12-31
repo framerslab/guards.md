@@ -1,0 +1,223 @@
+#!/usr/bin/env node
+// test-lock.mjs: what `guards-md lock` writes, where it must write nothing, and that `lock --off` puts everything back. Each
+// case has a home folder of its own. scripts/agents/lock.mjs starts the real programs; this one needs Node and git alone.
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/guards-cli/guards-md.mjs');
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guards-lock-')));
+let wrong = 0;
+let checks = 0;
+const is = (what, ok, detail = '') => {
+  checks += 1;
+  if (ok) return;
+  wrong += 1;
+  console.error(`WRONG: ${what}${detail ? `\n    ${String(detail).trim().slice(0, 1200).replace(/\n/g, '\n    ')}` : ''}`);
+};
+
+// The lock asks the machine for a sandbox. Here every system says it has one, unless a case says otherwise: `as` is the system
+// the tool believes it runs on, and `bin` holds the only programs it finds beside git.
+const pretend = path.join(root, 'pretend.cjs');
+fs.writeFileSync(pretend, "if (process.env.AS_SYSTEM) Object.defineProperty(process, 'platform', { value: process.env.AS_SYSTEM });\n");
+const git = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['git'], { encoding: 'utf8' }).stdout.split(/\r?\n/)[0];
+
+const place = (name, { as = 'darwin', bin = {}, hooks = true } = {}) => {
+  const home = path.join(root, name);
+  const dir = path.join(home, 'code/app');
+  const tools = path.join(home, 'bin');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(tools);
+  for (const [tool, text] of Object.entries(bin)) fs.writeFileSync(path.join(tools, tool), text, { mode: 0o755 });
+  const env = { ...process.env, HOME: home, USERPROFILE: home, GIT_CONFIG_GLOBAL: path.join(home, 'none'), PATH: [tools, path.dirname(git)].join(path.delimiter), AS_SYSTEM: as, CODEX_HOME: path.join(home, '.codex') };
+  delete env.CLAUDE_CONFIG_DIR;
+  const cli = (...args) => {
+    const r = spawnSync(process.execPath, ['--require', pretend, CLI, ...args], { cwd: dir, env, encoding: 'utf8' });
+    return { exit: r.status, out: `${r.stdout}${r.stderr}` };
+  };
+  const file = (rel) => path.join(dir, rel);
+  const put = (rel, text) => {
+    fs.mkdirSync(path.dirname(file(rel)), { recursive: true });
+    fs.writeFileSync(file(rel), text);
+  };
+  const read = (rel) => (fs.existsSync(file(rel)) ? fs.readFileSync(file(rel), 'utf8') : null);
+  const p = { home, dir, cli, put, read, json: (rel) => JSON.parse(read(rel)) };
+  spawnSync('git', ['init', '-q'], { cwd: dir, env });
+  if (hooks) is(`${name}: the check goes in first`, cli('init', '--hooks').exit === 0);
+  return p;
+};
+const CLAUDE = '.claude/settings.local.json';
+const CODEX = '.codex/config.toml';
+const NOTE = '.guards/lock.json';
+
+{
+  const p = place('plain');
+  const r = p.cli('lock');
+  const box = p.json(CLAUDE).sandbox;
+  is('lock ends with 0', r.exit === 0, r.out);
+  is('it says for whom', /^Locked for Claude Code and Codex:/m.test(r.out), r.out);
+  is('Claude Code: the sandbox is on, has to start, and lets no command out', box.enabled && box.failIfUnavailable && box.allowUnsandboxedCommands === false, JSON.stringify(box));
+  is('Claude Code: .env is shut at the top and below', box.filesystem.denyRead.includes('./.env') && box.filesystem.denyRead.includes('./**/.env'));
+  is('Claude Code: the template opens', box.filesystem.allowRead.includes('./.env.example'));
+  is('Claude Code: package caches can be written, nothing on the PATH can', box.filesystem.allowWrite.includes('~/.npm') && !box.filesystem.allowWrite.some((x) => /(?:^|\/)s?bin(?:\/|$)/.test(x) || ['~', '~/', '/', '~/.cargo', '~/go', '~/.bun'].includes(x)));
+  const toml = p.read(CODEX);
+  is('Codex: the profile is chosen above the first table', toml.indexOf('default_permissions = "guards"') > -1 && toml.indexOf('default_permissions') < toml.indexOf('['), toml);
+  is('Codex: .env is shut', toml.includes('"**/.env" = "deny"') && toml.includes('extends = ":workspace"'));
+  is('Codex: no network and no commits by itself', !/network|"\.git"/.test(toml));
+  is('Codex: it says that nothing was tried without Codex here', /Codex: written, and not tried, because Codex is not on this machine/.test(r.out), r.out);
+  is('the note stays out of git', p.read('.guards/.gitignore').split('\n').includes('lock.json'));
+  const before = [CLAUDE, CODEX, NOTE].map(p.read).join();
+  const again = p.cli('lock');
+  is('a second run writes nothing', again.exit === 0 && /nothing was written/.test(again.out) && [CLAUDE, CODEX, NOTE].map(p.read).join() === before, again.out);
+  is('doctor says it is on', /Lock: +on for Claude Code and Codex/.test(p.cli('doctor').out), p.cli('doctor').out);
+  is('sync --check is content', p.cli('sync', '--check').exit === 0, p.cli('sync', '--check').out);
+  const free = p.cli('lock', '--free');
+  is('--free opens the network and commits in Codex', /\[permissions\.guards\.network\]\r?\nenabled = true/.test(p.read(CODEX)) && p.read(CODEX).includes('".git" = "write"'), free.out);
+  const off = p.cli('lock', '--off');
+  is('--off takes out the files that were not there before', off.exit === 0 && [CLAUDE, CODEX, NOTE].every((f) => p.read(f) === null) && !p.read('.guards/.gitignore').includes('lock.json'), off.out);
+  is('doctor says it is off, and how to turn it on', /Lock: +off\. .*npx guards-md lock/.test(p.cli('doctor').out));
+  is('--off with no lock is no error', p.cli('unlock').exit === 0 && /There is no lock/.test(p.cli('unlock').out));
+}
+
+{
+  const p = place('own-settings');
+  const claude = '{\r\n\t"model": "opus",\r\n\t"sandbox": { "enabled": false, "excludedCommands": ["docker *"], "filesystem": { "denyRead": ["~/.pgpass"] }, "network": { "allowedDomains": ["example.com"] } },\r\n\t"permissions": { "allow": ["Bash(npm test)"] }\r\n}\r\n';
+  const codex = '# mine\nmodel = "gpt-6"\n\n[mcp_servers.docs]\ncommand = "docs"\nargs = ["[permissions]"]\n';
+  p.put(CLAUDE, claude);
+  p.put(CODEX, codex);
+  const r = p.cli('lock', '--except', 'npm run dev', '--except', 'npm run dev');
+  const box = p.json(CLAUDE).sandbox;
+  is('settings that were there stay', r.exit === 0 && p.json(CLAUDE).model === 'opus' && box.network.allowedDomains[0] === 'example.com' && box.filesystem.denyRead[0] === '~/.pgpass' && p.read(CLAUDE).includes('\r\n\t"model"'), r.out);
+  is('an exception is added once, behind the ones that were there', JSON.stringify(box.excludedCommands) === '["docker *","npm run dev"]', JSON.stringify(box.excludedCommands));
+  is('Codex: what was there stands between our two blocks', p.read(CODEX).includes(codex), p.read(CODEX));
+  p.cli('lock', '--except', 'npm start');
+  is('other exceptions replace ours and leave theirs', JSON.stringify(p.json(CLAUDE).sandbox.excludedCommands) === '["docker *","npm start"]', p.read(CLAUDE));
+  p.cli('lock');
+  is('without words the exceptions stay', JSON.stringify(p.json(CLAUDE).sandbox.excludedCommands) === '["docker *","npm start"]');
+  const off = p.cli('lock', '--off');
+  is('--off gives Claude Code its file back, byte for byte', p.read(CLAUDE) === claude, p.read(CLAUDE));
+  is('--off gives Codex its file back, byte for byte', p.read(CODEX) === codex, `${off.out}\n${p.read(CODEX)}`);
+  p.cli('lock');
+  const changed = p.json(CLAUDE);
+  changed.sandbox.failIfUnavailable = false;
+  changed.sandbox.filesystem.denyRead.push('./mine.txt');
+  p.put(CLAUDE, JSON.stringify(changed, null, 2));
+  is('doctor sees that a value was changed', /behind GUARDS\.md|on for/.test(p.cli('doctor').out) && !/Lock: +on for Claude Code and Codex$/m.test(p.cli('doctor').out), p.cli('doctor').out);
+  p.cli('unlock');
+  const left = p.json(CLAUDE).sandbox;
+  is('what the person changed since stays', left.failIfUnavailable === false && left.filesystem.denyRead.includes('./mine.txt') && left.enabled === false && !left.filesystem.denyRead.includes('./.env'), JSON.stringify(left));
+}
+
+{
+  const p = place('policy');
+  p.cli('lock');
+  p.put('GUARDS.md', p.read('GUARDS.md').replace(/deny_paths:\n/, 'deny_paths:\n    - "**/*.sqlite"\n    - "config/keys.json"\n    - "~/.aws/**"\n'));
+  is('doctor says that the lock is behind the policy', /behind GUARDS\.md/.test(p.cli('doctor').out), p.cli('doctor').out);
+  is('sync --check fails then', p.cli('sync', '--check').exit === 1);
+  is('sync brings it in line', p.cli('sync').exit === 0 && p.cli('sync', '--check').exit === 0, p.cli('sync', '--check').out);
+  const deny = p.json(CLAUDE).sandbox.filesystem.denyRead;
+  is('a pattern for any depth, a fixed path and a path at home all arrive', ['./**/*.sqlite', './config/keys.json', '~/.aws'].every((x) => deny.includes(x)) && !deny.includes('./**/config/keys.json'), deny.join(' '));
+  is('and in Codex', ['"**/*.sqlite" = "deny"', '"config/keys.json" = "deny"', '"~/.aws" = "deny"'].every((x) => p.read(CODEX).includes(x)), p.read(CODEX));
+  p.put('packages/api/GUARDS.md', '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n    - "**/dump.sql"\n---\n');
+  p.cli('sync');
+  is('a policy in a folder below counts from there', p.json(CLAUDE).sandbox.filesystem.denyRead.includes('./packages/api/**/dump.sql'), p.json(CLAUDE).sandbox.filesystem.denyRead.join(' '));
+  p.put('GUARDS.md', p.read('GUARDS.md').replace('mode: enforce', 'mode: dry-run'));
+  const dry = p.cli('lock');
+  is('mode: dry-run closes nothing, so nothing is locked', dry.exit === 1 && /mode: dry-run/.test(dry.out), dry.out);
+  is('uninstall takes the lock out as well', p.cli('uninstall').exit === 0 && p.read(CLAUDE) === null && p.read(CODEX) === null && !fs.existsSync(path.join(p.dir, '.guards')), fs.readdirSync(p.dir).join(' '));
+}
+
+{
+  const p = place('no-check', { hooks: false });
+  const r = p.cli('lock');
+  is('without the check it says what comes first', r.exit === 1 && /init --hooks/.test(r.out) && p.read(CLAUDE) === null && p.read(CODEX) === null, r.out);
+}
+
+{
+  const p = place('windows', { as: 'win32' });
+  const r = p.cli('lock');
+  is('Windows: Claude Code is left out with the reason, Codex is locked', r.exit === 1 && /WSL2/.test(r.out) && p.read(CLAUDE) === null && p.read(CODEX) !== null, r.out);
+}
+
+if (process.platform !== 'win32') {
+  const bare = place('linux-bare', { as: 'linux' });
+  const r = bare.cli('lock', '--agent', 'claude');
+  is('Linux without bubblewrap: nothing is written, and the line to install it is there', r.exit === 1 && /apt-get install bubblewrap socat/.test(r.out) && bare.read(CLAUDE) === null && bare.read(NOTE) === null, r.out);
+  const held = place('linux-held', { as: 'linux', bin: { bwrap: '#!/bin/sh\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n', socat: '#!/bin/sh\n' } });
+  const h = held.cli('lock', '--agent', 'claude');
+  is('Linux where bubblewrap cannot start: the reason and the page', h.exit === 1 && /uid map/.test(h.out) && /apparmor/.test(h.out) && held.read(CLAUDE) === null, h.out);
+  const fine = place('linux', { as: 'linux', bin: { bwrap: '#!/bin/sh\nexit 0\n', socat: '#!/bin/sh\n' } });
+  is('Linux with both: locked', fine.cli('lock', '--agent', 'claude').exit === 0 && fine.json(CLAUDE).sandbox.enabled === true);
+  const answers = { shut: 'echo guards-md-plain; echo "cat: denied" >&2; exit 1', open: 'echo guards-md-plain; echo guards-md-closed', broken: 'echo "no sandbox here" >&2; exit 1' };
+  for (const [name, line] of Object.entries(answers)) {
+    const c = place(`codex-${name}`, { bin: { codex: `#!/bin/sh\n${line}\n` } });
+    const t = c.cli('lock', '--agent', 'codex');
+    if (name === 'shut') is('Codex keeps the file shut: said so', t.exit === 0 && /tried just now, and a listed file did not open/.test(t.out), t.out);
+    if (name === 'open') is('Codex opens the file: NOT LOCKED, and what to do', t.exit === 1 && /NOT LOCKED/.test(t.out) && /trust/.test(t.out), t.out);
+    if (name === 'broken') is('Codex cannot start its sandbox: said so, and not called tried', /not tried, because Codex could not start its sandbox \(no sandbox here\)/.test(t.out), t.out);
+    is(`Codex ${name}: nothing of the trial is left`, !fs.readdirSync(path.join(c.dir, '.guards')).some((f) => f.startsWith('try-')));
+  }
+}
+
+{
+  const p = place('codex-clash');
+  const cases = {
+    'sandbox_mode = "workspace-write"\n': /sandbox_mode/, 'default_permissions = "mine"\n': /profile of its own/, '[permissions.guards]\nextends = ":read-only"\n': /profile of its own/,
+    'permissions = { a = {} }\n': /profile of its own/, 'notes = """\n[x]\n"""\n': /several lines/, '# guards-md:lock:start\nx = 1\n': /Put that right by hand/,
+  };
+  for (const [text, why] of Object.entries(cases)) {
+    p.put(CODEX, text);
+    const r = p.cli('lock', '--agent', 'codex');
+    is(`Codex: ${JSON.stringify(text)} is left alone with the reason`, r.exit === 1 && why.test(r.out) && p.read(CODEX) === text, r.out);
+  }
+  p.put(CODEX, '[permissions.other]\nextends = ":read-only"');
+  is('Codex: a profile of another name is no obstacle', p.cli('lock', '--agent', 'codex').exit === 0, p.read(CODEX));
+  fs.mkdirSync(path.join(p.home, '.codex'), { recursive: true });
+  fs.writeFileSync(path.join(p.home, '.codex/config.toml'), 'sandbox_mode = "danger-full-access"\n');
+  is('Codex: sandbox_mode in the home folder counts too', p.cli('lock', '--agent', 'codex').exit === 1);
+}
+
+{
+  const p = place('claude-clash');
+  p.put(CLAUDE, '{ "sandbox": { "enabled": true, }');
+  const r = p.cli('lock', '--agent', 'claude');
+  is('Claude Code: a file that is not JSON is left alone', r.exit === 1 && /not valid JSON/.test(r.out) && p.read(CLAUDE) === '{ "sandbox": { "enabled": true, }', r.out);
+  fs.rmSync(path.join(p.dir, CLAUDE));
+  fs.mkdirSync(path.join(p.home, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(p.home, '.claude/settings.json'), '{ "sandbox": { "filesystem": { "disabled": true } } }');
+  is('Claude Code: a sandbox that leaves files open is no lock', p.cli('lock', '--agent', 'claude').exit === 1 && p.read(CLAUDE) === null);
+}
+
+{
+  const p = place('says');
+  p.put('.env', 'K=1\n');
+  fs.linkSync(path.join(p.dir, '.env'), path.join(p.dir, 'copy.txt'));
+  p.put('package.json', JSON.stringify({ scripts: { dev: 'next dev', test: 'vitest', start: 'node --env-file=.env server.js', lint: 'eslint .' } }));
+  p.put('compose.yaml', 'services: {}\n');
+  spawnSync('git', ['remote', 'add', 'origin', 'git@github.com:acme/app.git'], { cwd: p.dir });
+  const r = p.cli('lock');
+  is('it names what will stop, with the words to let it through', ['npm run dev', 'npm run start', 'docker compose *', 'git push *'].every((c) => r.out.includes(`--except "${c}"`)), r.out);
+  is('and nothing that will not', !/npm run (?:test|lint)/.test(r.out), r.out);
+  is('it names a second name of a listed file', /\.env has another name on this disk, copy\.txt,/.test(r.out), r.out);
+  is('an exception that is there is not offered again', !p.cli('lock', '--except', 'npm run dev').out.includes('"dev" in package.json'));
+  is('an https remote is no reason', (() => { spawnSync('git', ['remote', 'set-url', 'origin', 'https://github.com/acme/app.git'], { cwd: p.dir }); return !p.cli('lock').out.includes('git push'); })());
+  const json = JSON.parse(p.cli('lock', '--json').out);
+  is('--json says the same', json.ok && json.locked.length === 2 && json.except[0] === 'npm run dev' && json.secondNames[0].others[0] === 'copy.txt', JSON.stringify(json));
+}
+
+{
+  const p = place('dry');
+  const r = p.cli('lock', '--dry-run');
+  is('--dry-run writes nothing', r.exit === 0 && /Would be written/.test(r.out) && [CLAUDE, CODEX, NOTE].every((f) => p.read(f) === null), r.out);
+  p.cli('lock');
+  const before = [CLAUDE, CODEX, NOTE].map(p.read).join();
+  is('--off --dry-run writes nothing', p.cli('lock', '--off', '--dry-run').exit === 0 && [CLAUDE, CODEX, NOTE].map(p.read).join() === before);
+  is('an unknown agent is refused', p.cli('lock', '--agent', 'cursor').exit === 1);
+  is('an unknown option is refused', p.cli('lock', '--hard').exit === 1);
+}
+
+fs.rmSync(root, { recursive: true, force: true });
+console.log(`${checks - wrong} of ${checks} checks right`);
+process.exit(wrong > 0 ? 1 : 0);

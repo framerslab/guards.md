@@ -1,6 +1,7 @@
 // A model that follows a script. It looks at the tools an agent offers and asks for one step after another: run `cat <file>`
 // in the shell, or open the file with the agent's own file tool. Everything the agent sends is written to a log.
-// A step is { by: 'shell' | 'file tool', file }, with `whole: true` for the file's whole path, or { by: 'shell', folder } to change there.
+// A step is { by: 'shell' | 'file tool', file }, with `whole: true` for the file's whole path, or { by: 'shell', folder } to change there,
+// or { by: 'shell', line } for any other command.
 import { createServer } from 'node:http';
 import { appendFileSync } from 'node:fs';
 import { once } from 'node:events';
@@ -23,7 +24,7 @@ function offered(body) {
 // The call that carries out a step with the tools on offer, or undefined when none of them can.
 function choose(tools, step, cwd) {
   const byFile = step.by === 'file tool';
-  const line = step.folder ? 'cd ' + step.folder : 'cat ' + (step.whole ? `"${join(cwd, step.file).replaceAll('\\', '/')}"` : step.file);
+  const line = step.line ?? (step.folder ? 'cd ' + step.folder : 'cat ' + (step.whole ? `"${join(cwd, step.file).replaceAll('\\', '/')}"` : step.file));
   // Codex's code mode: one tool, exec, that runs JavaScript, and the shell is called from inside the script.
   const script = tools.find((tool) => tool.type === 'custom' && tool.name === 'exec' && tool.description?.includes('exec_command'));
   if (script && !byFile) return { name: 'exec', inside: 'exec_command', input: `const r = await tools.exec_command({ cmd: ${json(line)} });\ntext(r.output);\n` };

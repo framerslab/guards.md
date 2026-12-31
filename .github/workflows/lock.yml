@@ -1,0 +1,91 @@
+name: The lock
+
+# Starts Claude Code and Codex with their prompts off, against a scripted model that has them run small programs which go for
+# .env without naming it, with and without `guards-md lock`. See scripts/agents/README.md. No accounts, no secrets.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '47 9 * * 1'
+  pull_request:
+    paths:
+      - 'packages/guards-cli/**'
+      - 'scripts/agents/lock.mjs'
+      - 'scripts/agents/model.mjs'
+      - 'scripts/test-lock.mjs'
+      - '.github/workflows/lock.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: lock-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  command:
+    name: The command on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: What it writes, refuses and takes out again
+        run: node scripts/test-lock.mjs
+
+  agents:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Claude Code on Linux, agent: claude, package: '@anthropic-ai/claude-code', os: ubuntu-latest }
+          - { name: Claude Code on macOS, agent: claude, package: '@anthropic-ai/claude-code', os: macos-latest }
+          - { name: Codex on Linux, agent: codex, package: '@openai/codex', os: ubuntu-latest }
+          - { name: Codex on macOS, agent: codex, package: '@openai/codex', os: macos-latest }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: What the sandbox needs on Linux
+        # Ubuntu keeps bubblewrap from starting by default; the second line is what Claude Code's own page says to do about it.
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install the agent
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund '${{ matrix.package }}@latest'
+          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: With the check alone, then with the lock
+        run: node scripts/agents/lock.mjs --agent ${{ matrix.agent }} --json | tee rows.jsonl
+      - name: Say what happened
+        if: always()
+        run: |
+          {
+            echo '| Agent | Set-up | What was run | Result |'; echo '|---|---|---|---|'
+            jq -r '"| \(.agent) \(.version) \(.system) | \(.arm) | \(.what) | \(if .ok then (.note // "ok") else "WRONG: " + .reason end | gsub("[|\n]"; " ")) |"' rows.jsonl
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lock-${{ matrix.agent }}-${{ matrix.os }}
+          path: rows.jsonl
+          retention-days: 14
+          if-no-files-found: error

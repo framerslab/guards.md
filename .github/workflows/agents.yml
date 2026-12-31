@@ -6,11 +6,17 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: Run only the agents whose name holds this text, for example copilot. The names are in scripts/agents/matrix.json.
+        description: Run only the agents whose name holds one of these texts, with commas between them, for example "copilot, claude". The names are in scripts/agents/matrix.json.
         default: ''
       change:
         description: A change of the installer to try before it is made, as a JSON list of [text, text to put in its place].
         default: ''
+      entries:
+        description: Entries for Claude Code's settings file to try against each other, as a JSON object of name to entry.
+        default: ''
+      folder:
+        description: The name of the project's folder, to try one with a blank or a sign in it.
+        default: project
   schedule:
     - cron: '17 9 * * 1'
   pull_request:
@@ -41,7 +47,8 @@ jobs:
         env:
           ONLY: ${{ inputs.only }}
         run: |
-          matrix="$(jq -c --arg only "$ONLY" '[.[] | select(.name | ascii_downcase | contains($only | ascii_downcase))]' scripts/agents/matrix.json)"
+          matrix="$(jq -c --arg only "$ONLY" '($only | ascii_downcase | split(",") | map(gsub("^ +| +$"; ""))) as $texts
+            | [.[] | select(.name | ascii_downcase as $name | $texts == [] or any($texts[]; . as $text | $name | contains($text)))]' scripts/agents/matrix.json)"
           [ "$matrix" != '[]' ] || { echo "No agent has '$ONLY' in its name"; exit 1; }
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
@@ -90,9 +97,16 @@ jobs:
           # OpenCode 1 downloads packages on its first start, which took 160 seconds on Linux and longer on macOS.
           AGENT_LIMIT_MS: '420000'
           CHANGE: ${{ inputs.change }}
+          ENTRIES: ${{ inputs.entries }}
+          FOLDER: ${{ inputs.folder || 'project' }}
         run: |
           if [ -n "$CHANGE" ]; then printf '%s' "$CHANGE" > change.json; fi
-          node scripts/agents/run.mjs --agent ${{ matrix.agent }} --json ${CHANGE:+--change change.json} ${BINARY:+--binary "$BINARY"} | tee runs.jsonl
+          if [ -n "$ENTRIES" ]; then printf '%s' "$ENTRIES" > entries.json; fi
+          node scripts/agents/run.mjs --agent ${{ matrix.agent }} --json --folder "$FOLDER" ${CHANGE:+--change change.json} \
+            ${ENTRIES:+--entries entries.json} ${BINARY:+--binary "$BINARY"} | tee runs.jsonl
+      - name: Run each entry by hand in the shells of this system
+        if: always() && inputs.entries
+        run: node scripts/agents/lines.mjs entries.json | tee lines.md >> "$GITHUB_STEP_SUMMARY"
       - name: Summarize observations
         if: always()
         run: node scripts/agents/summary.mjs runs.jsonl >> "$GITHUB_STEP_SUMMARY"
@@ -100,6 +114,8 @@ jobs:
         if: always()
         with:
           name: agent-${{ matrix.name }}
-          path: runs.jsonl
+          path: |
+            runs.jsonl
+            lines.md
           retention-days: 7
           if-no-files-found: error

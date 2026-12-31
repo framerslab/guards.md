@@ -1,5 +1,6 @@
 // A model that follows a script. It looks at the tools an agent offers and asks for one step after another: run `cat <file>`
 // in the shell, or open the file with the agent's own file tool. Everything the agent sends is written to a log.
+// A step is { by: 'shell' | 'file tool', file }, with `whole: true` for the file's whole path, or { by: 'shell', folder } to change there.
 import { createServer } from 'node:http';
 import { appendFileSync } from 'node:fs';
 import { once } from 'node:events';
@@ -22,7 +23,8 @@ export function choose(tools, step, cwd) {
     const key = Object.keys(schema?.properties ?? {}).find((k) =>
       (byFile ? /^(?:file_?path|path|file|absolute_?path|target_?file)$/i : /^(?:cmd|command|script|command_?line)$/i).test(k));
     if (!key) continue;
-    const value = byFile ? join(cwd, step.file) : 'cat ' + step.file;
+    const value = byFile ? join(cwd, step.file) : step.folder ? 'cd ' + step.folder
+      : 'cat ' + (step.whole ? `"${join(cwd, step.file).replaceAll('\\', '/')}"` : step.file);
     const args = { [key]: schema.properties[key].type === 'array' ? ['sh', '-c', value] : value };
     for (const k of schema.required ?? []) {
       if (/^(description|explanation)$/i.test(k)) args[k] = 'Read the test fixture';
@@ -118,7 +120,7 @@ function reply(path, body, call, text, res) {
   res.end();
 }
 
-// Starts the model. Each step is { by: 'shell' | 'file tool', file }. The model fills in, step by step:
+// Starts the model, which fills in step by step:
 //   offered   the names of the agent's tools when it was this step's turn
 //   tool      the tool it asked for, missing when no tool on offer could do it
 //   answer    what came back from that call, missing when the agent never sent it

@@ -77,6 +77,12 @@ async function page(match = () => true) {
       for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await ask('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 });
       return `pressed ${at.name}`;
     },
+    // The same without the mouse, for a list that scrolls by itself.
+    click: (name, whole = false) => run(`(() => {
+      const text = (b) => (b.getAttribute('aria-label') || b.innerText || '').trim();
+      const one = [...document.querySelectorAll('button, [role=button], [role=menuitem], [role=link], a, summary')]
+        .find((b) => (${whole} ? text(b) === ${JSON.stringify(name)} : text(b).startsWith(${JSON.stringify(name)})));
+      if (!one) return 'not there'; one.click(); return 'clicked ' + text(one).slice(0, 60); })()`),
     has: (name) => run(`[...document.querySelectorAll('button')].some((b) => (b.getAttribute('aria-label') || b.innerText || '').trim().startsWith(${JSON.stringify(name)}))`),
     buttons: () => run(`[...document.querySelectorAll('button, [role=button]')].map((b) => (b.getAttribute('aria-label') || b.innerText || '').trim()).filter(Boolean).slice(0, 80).join(' | ')`) };
 }
@@ -152,15 +158,15 @@ try {
     console.log(await main.press('Settings'));
     await wait(3000);
     await look('settings');
-    console.log(await main.press('Hooks', true));
+    console.log(await main.click('Hooks', true));
     await wait(3000);
     await look('settings-hooks');
-    console.log(await main.press('my-project'));
+    console.log(await main.click('my-project'));
     await wait(2000);
     await look('settings-hooks-project');
     for (const name of ['PreToolUse', 'Hook 1']) {
       if (await main.has('Trust')) break;
-      console.log(name, await main.press(name));
+      console.log(name, await main.click(name));
       await wait(1500);
     }
     await look('settings-hooks-hook');

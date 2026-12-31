@@ -82,6 +82,9 @@ const claudeRules = (box, exact) => {
 const holdsFolders = (line) => !/^\/\*\*\/[^/*?[]+$/.test(line) && line.replace(/\/\*\*$/, '').split('/').slice(0, -1).some((part) => /[*?]/.test(part));
 const HERE = ' # a listed file or folder leads here, on this disk';
 const filesOf = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.relative(dir, path.join(e.parentPath || e.path, e.name)).split(path.sep).join('/')).filter((f) => !/^\.(?:git|guards|claude|codex|cursor|opencode)\//.test(f));
+// Of the lines under "Still open", those that are about anything but the copy of a folder, which on a Mac opens what is shut by its
+// place alone: a second name of a file, what a link leads to, a listed folder.
+const stillOpen = (out) => (/^Still open:\n((?:  - .*\n)+)/m.exec(out)?.[1] || '').split('\n').filter((l) => l && !l.includes('one system call (clonefile)'));
 // A GUARDS.md that lists these lines and nothing else.
 const policy = (...lines) => `---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths:\n${lines.map((l) => `    - ${JSON.stringify(l)}\n`).join('')}---\n`;
 // Stand-ins for the two programs Claude Code's sandbox is made of on Linux, for the cases that pretend to run there.
@@ -913,7 +916,7 @@ if (!onWindows) {
   is('a second name of a listed file is shut as well, for both agents, and that is said', /^Shut as well: .*copy\.txt \(the same file as \.env\)/m.test(r.out) && p.json(CLAUDE).sandbox.filesystem.denyRead.includes('./copy.txt') && p.read(CODEX).includes(`"copy.txt" = "deny"${HERE}`), `${r.out}\n${p.read(CODEX)}`);
   is('and so is the file that a listed link leads to', /^Shut as well: .*config\/app-values \(where apps\/web\/\.env leads\)/m.test(r.out) && p.json(CLAUDE).sandbox.filesystem.denyRead.includes('./config/app-values') && p.read(CODEX).includes(`"config/app-values" = "deny"${HERE}`), `${r.out}\n${p.read(CODEX)}`);
   is('it says that npx with a tool of its own stops, and what to do', r.out.includes('- npx with a tool that is not installed in this project. npx keeps such tools in ~/.npm/_npx, which stays shut') && r.out.includes('Install the tool here (npm install -D <tool>), and npx finds it.'), r.out);
-  is('so nothing is still open here, and the first line has no "apart from"', !/Still open|apart from/.test(r.out), r.out);
+  is('so nothing is still open here but in a copy of a folder, and the first line points there', stillOpen(r.out).length === 0 && /Here that goes for config\/app-values, copy\.txt\./.test(r.out) && /apart from what is named under "Still open" below/.test(r.out), r.out);
   const let1 = p.cli('lock', '--except', 'npm run dev');
   is('an exception that is there is not offered again', !let1.out.includes('"dev" in package.json loads .env:') && !let1.out.includes('--except "npm run dev" --except "npm run dev"'), let1.out);
   // Codex has no exceptions, so there the script stops as before, and that is still said.
@@ -970,7 +973,7 @@ if (!onWindows) {
   is('a folder at home with a star in its name is shut with what is in it', ['"~/keys-*" = "deny"', '"~/keys-*/**" = "deny"'].every((x) => p.read(CODEX).includes(x)) && p.json(CLAUDE).sandbox.filesystem.denyRead.includes('~/keys-*'), p.read(CODEX));
   p.put('GUARDS.md', policy('.env', 'vault/', 'secrets/', 'keys/', 'store/'));
   const all = p.cli('lock');
-  is('once they are listed the way it said, nothing is left to say of them', all.exit === 0 && !/Still open|is a link to|is a folder, and/.test(all.out) && ['store/k.txt', 'secrets/a.txt', 'keys/old/b.txt'].every(codexRules(p.read(CODEX)).shut), all.out);
+  is('once they are listed the way it said, nothing is left to say of them', all.exit === 0 && stillOpen(all.out).length === 0 && !/is a link to|is a folder, and/.test(all.out) && ['store/k.txt', 'secrets/a.txt', 'keys/old/b.txt'].every(codexRules(p.read(CODEX)).shut), all.out);
 }
 
 if (!onWindows) {
@@ -1002,6 +1005,7 @@ if (!onWindows) {
     if (as === 'darwin') {
       p.put('sub/cle\u0301.txt', 'K=5\n');
       p.put('GUARDS.md', p.read('GUARDS.md').replace('deny_paths:\n', 'deny_paths:\n    - "**/cl\u00e9.txt"\n'));
+      p.cli('sync');
       const shut = p.cli('lock');
       is('as on macOS: a listed name with an accent is found in either form', p.json(NOTE).here.files.includes('sub/cle\u0301.txt') && p.read(CODEX).includes('"sub/cle\u0301.txt" = "deny"') && p.json(CLAUDE).sandbox.filesystem.denyRead.includes('/**/cle\u0301.txt'), `${shut.out}\n${p.read(CODEX)}`);
     }
@@ -1074,6 +1078,7 @@ if (!onWindows) {
   fs.writeFileSync(at('.aws/two'), 'K=2\n');
   fs.linkSync(at('.aws/two'), at('second'));
   p.put('GUARDS.md', policy('~/.aws/', '**/.env'));
+  p.cli('sync');
   const r = p.cli('lock');
   is('what a link in a listed folder of the home folder leads to is shut for both agents', p.json(CLAUDE).sandbox.filesystem.denyRead.includes('~/dotfiles/aws/credentials') && p.read(CODEX).includes(`"~/dotfiles/aws/credentials" = "deny"${HERE}`) && r.out.includes('Shut as well: ~/dotfiles/aws/credentials (where ~/.aws/credentials leads)'), `${r.out}\n${p.read(CODEX)}`);
   is('and a second name of a file in there is named', r.out.includes('~/.aws/two has another name on this disk'), r.out);

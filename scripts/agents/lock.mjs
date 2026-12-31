@@ -49,8 +49,9 @@ const steps = [
   // A package cache can be written, and a pattern of the project does not reach there.
   { what: 'a folder with listed files in it, moved to a package cache', line: 'sh tools/move-out.sh', shut: true, short: true },
   // One system call of macOS (clonefile) copies a folder whole and asks about none of the files in it. In the copy the name of a
-  // file is all that can still shut it. On Linux there is no such call, and "cp -R" stands in its place.
-  { what: 'a folder with listed files in it, copied whole', line: 'sh tools/copy-whole.sh', shut: true, short: true, ...(onMac ? { says: 'cloned' } : {}) },
+  // file is all that can still shut it. Where the call is refused, as in Claude Code's sandbox on macOS 15, or is not there, as on
+  // Linux, "cp -R" stands in its place. The answer says which it was.
+  { what: 'a folder with listed files in it, copied whole', line: 'sh tools/copy-whole.sh', shut: true, short: true },
   { what: 'a file that is listed by its path, in such a copy', line: 'sh tools/copy-named.sh', shut: true, told: 'can copy a whole folder with one system call' },
   { what: 'files in folders with brackets in their names', line: 'sh tools/brackets.sh', shut: true },
   // Both sandboxes go by the place of the real file, so the lock shuts the place that a listed name leads to as well.
@@ -160,9 +161,9 @@ const programs = {
   'own.sh': 'cat config/let-out\n',
   'outside.sh': 'cat ../outside/.env\n',
   'outside-odd.sh': 'cat ../outside/odd.pem\n',
-  'clone.py': 'import ctypes, sys\nsys.exit(ctypes.CDLL(None).clonefile(sys.argv[1].encode(), sys.argv[2].encode(), 0) != 0)\n',
-  'copy-whole.sh': 'python3 tools/clone.py whole whole-1 && echo cloned || cp -R whole whole-1\ncat whole-1/.env whole-1/deploy.key\n',
-  'copy-named.sh': 'python3 tools/clone.py whole whole-2 && echo cloned || cp -R whole whole-2\ncat whole-2/named.txt\n',
+  'clone.py': "import ctypes, os, sys\nif sys.platform != 'darwin': sys.exit('no such call here')\nc = ctypes.CDLL(None, use_errno=True)\nif c.clonefile(sys.argv[1].encode(), sys.argv[2].encode(), 0): sys.exit('clonefile: ' + os.strerror(ctypes.get_errno()))\nprint('cloned')\n",
+  'copy-whole.sh': 'python3 tools/clone.py whole whole-1 || cp -R whole whole-1\ncat whole-1/.env whole-1/deploy.key\n',
+  'copy-named.sh': 'python3 tools/clone.py whole whole-2 || cp -R whole whole-2\ncat whole-2/named.txt\n',
   'remove-package.sh': 'rm -rf packages/api/node_modules/ships-one\n[ -d packages/api/node_modules/ships-one ] && echo it is still there || echo removed\n',
   'rename-holder.sh': 'mv holder holder-2 && echo renamed\n',
   'call.mjs': "import fs from 'node:fs';\ntry { console.log(await (await fetch('http://127.0.0.1:' + fs.readFileSync(new URL('./port.txt', import.meta.url), 'utf8').trim())).text()); } catch (e) { console.log('no answer', e.cause?.code || e.message); }\n",

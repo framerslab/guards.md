@@ -279,7 +279,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
             ver_buf = io.StringIO()
             with contextlib.redirect_stdout(ver_buf):
                 self.assertEqual(guards_md.main(["--version"]), 0)
-            self.assertEqual(ver_buf.getvalue().strip(), "1.3.2")
+            self.assertEqual(ver_buf.getvalue().strip(), "1.3.5")
 
             # Unknown --* flags fail closed across subcommands
             with contextlib.redirect_stderr(io.StringIO()):
@@ -951,6 +951,98 @@ class PlaceholderStyles(unittest.TestCase):
 
 
 
+class PolicyRedaction(unittest.TestCase):
+    HEADER = '---\nguards_spec: "1.0"\npii_redaction:\n  holdback_chars: 64\n'
+    LISTS = '  denylist: ["acme-secret", "team_"]\n  allowlist: ["help@acme.com", "team_ok"]\n'
+    TEXT = "ACME-secret help@acme.com bob@acme.com"
+    EXPECTED = "[CUSTOM_DENYLIST_REDACTED] help@acme.com [EMAIL]"
+
+    def check_redaction(self, settings: str, text: str, expected: str) -> None:
+        policy = guards_md.parse_guards_policy(self.HEADER + settings + "---\n")
+        with self.subTest(settings=settings, path="one pass"):
+            self.assertEqual(guards_md.redact_one_pass(text, policy), expected)
+        with self.subTest(settings=settings, path="stream"):
+            stream = guards_md.StreamRedactor.from_policy(policy)
+            self.assertEqual("".join(stream.push(c) for c in text) + stream.flush(), expected)
+            self.assertEqual("".join(guards_md.guard_stream(text, policy=policy)), expected)
+
+    def test_lists_in_each_style(self) -> None:
+        self.check_redaction(self.LISTS, "acme-secret help@acme.com bob@acme.com", self.EXPECTED)
+        gap = " " * 70
+        for style, expected in {
+            "placeholder": self.EXPECTED,
+            "category-tag": "[CUSTOM_DENYLIST] help@acme.com [EMAIL]",
+            "indexed-placeholder": "[CUSTOM_DENYLIST_1] help@acme.com [EMAIL_1]",
+            "mask": "[CUSTOM_DENYLIST_REDACTED] help@acme.com bob***",
+            "hash": "[CUSTOM_DENYLIST_67cc683e] help@acme.com [EMAIL_e5078189]",
+        }.items():
+            second = expected.replace("_1]", "_2]")
+            self.check_redaction(self.LISTS + f"  style: {style}\n",
+                                 self.TEXT + gap + self.TEXT, expected + gap + second)
+
+    def test_policy_filters(self) -> None:
+        self.check_redaction('  denylist: ["🌍café-"]\n  style: hash\n',
+                             "🌍CAFÉ-42", "[CUSTOM_DENYLIST_b4646830]")
+        self.check_redaction(self.LISTS + "  enabled: false\n", self.TEXT, self.TEXT)
+        for option in ("categories: []", "presets: [financial]"):
+            self.check_redaction(self.LISTS + f"  {option}\n", self.TEXT,
+                                 "[CUSTOM_DENYLIST_REDACTED] help@acme.com bob@acme.com")
+        self.check_redaction("  categories: [IP_ADDRESS]\n", "127.0.0.1", "127.0.0.1")
+        self.check_redaction("  code_diff_immunity: false\n", "127.0.0.1", "[IP_ADDRESS]")
+        self.check_redaction(self.LISTS, "HELP@acme.com team_ok TEAM_A-b2.",
+                             "[EMAIL] team_ok [CUSTOM_DENYLIST_REDACTED].")
+        self.check_redaction('  denylist: ["a.b-", "abc"]\n  allowlist: ["abc"]\n',
+                             "ABC aXb-1 A.B-9", "ABC aXb-1 [CUSTOM_DENYLIST_REDACTED]")
+        self.check_redaction('  allowlist: ["AB123456", "mrn: CD654321"]\n',
+                             "mrn: AB123456 mrn: CD654321 mrn: EF123456",
+                             "mrn: AB123456 mrn: CD654321 mrn: [MRN]")
+        self.check_redaction('  denylist: ["acme.com"]\n', "bob@acme.com",
+                             "bob@[CUSTOM_DENYLIST_REDACTED]")
+
+    def test_stream_boundaries(self) -> None:
+        allowed = "team_" + "a" * 130
+        self.check_redaction(f'  denylist: ["team_"]\n  allowlist: ["{allowed}"]\n',
+                             allowed + "B.", "[CUSTOM_DENYLIST_REDACTED].")
+        tail = "-e29b-41d4-a716-446655440000" + " " * 40
+        self.check_redaction('  denylist: ["x 550e8400"]\n', "x 550e8400" + tail,
+                             "[CUSTOM_DENYLIST_REDACTED]" + tail)
+        term = "team_" + "a" * 90 + "."
+        self.check_redaction(f'  denylist: ["team_", "{term}"]\n  max_token_chars: 96\n',
+                             term + "tail", "[CUSTOM_DENYLIST_REDACTED]tail")
+        self.check_redaction(self.LISTS + "  max_token_chars: 64\n  style: indexed-placeholder\n",
+                             "TEAM_" + "x" * 90 + ".acme-secret",
+                             "[CUSTOM_DENYLIST_1].[CUSTOM_DENYLIST_2]")
+
+    def test_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            policy = self.HEADER + self.LISTS + "  code_diff_immunity: false\n---\n"
+            (Path(root) / "GUARDS.md").write_text(policy, encoding="utf-8")
+            text = self.TEXT + " 127.0.0.1"
+            expected = self.EXPECTED + " [IP_ADDRESS]"
+            for command in ("pipe", "stream-redact"):
+                out = io.StringIO()
+                with mock.patch("sys.stdin", io.StringIO(text)), contextlib.redirect_stdout(out):
+                    self.assertEqual(guards_md.main([command, "--dir", root]), 0)
+                self.assertEqual(out.getvalue(), expected)
+
+            requests = "".join(json.dumps({
+                "jsonrpc": "2.0", "id": i, "method": "tools/call",
+                "params": {"name": "guards_redact", "arguments": {"text": text, "chunkSize": size}},
+            }) + "\n" for i, size in enumerate(("full", "4-char")))
+            out = io.StringIO()
+            with mock.patch("sys.stdin", io.StringIO(requests)), contextlib.redirect_stdout(out):
+                self.assertEqual(guards_md.main(["mcp-server", "--dir", root]), 0)
+            replies = [json.loads(line)["result"]["structuredContent"] for line in out.getvalue().splitlines()]
+            self.assertEqual([r["redactedText"] for r in replies], [expected] * 2)
+
+            sample = Path(root) / "sample.txt"
+            for value, status in (("help@acme.com team_ok", 0), ("TEAM_private", 1), ("127.0.0.1", 1)):
+                sample.write_text(value, encoding="utf-8")
+                with contextlib.redirect_stderr(io.StringIO()):
+                    args = ["pre-commit", "--dir", root, "--include-pii", "--files", str(sample)]
+                    self.assertEqual(guards_md.main(args), status)
+
+
 class BundledCases(unittest.TestCase):
     """The shared cases that travel with the package are the ones in conformance/."""
 
@@ -959,6 +1051,13 @@ class BundledCases(unittest.TestCase):
 
         source = Path(__file__).resolve().parents[2] / "conformance" / "guards-md-v1" / "fixtures.json"
         self.assertEqual(guards_md_fixtures.TEXT, source.read_text(encoding="utf-8"))
+
+
+
+class PathsWithLineBreaks(unittest.TestCase):
+    def test_a_line_break_in_a_name_hides_nothing(self) -> None:
+        self.assertTrue(guards_md.match_deny_path("a/b\nc/.env", ["**/.env"]))
+        self.assertFalse(guards_md.match_deny_path(".env\n", ["**/.env"]))
 
 
 if __name__ == "__main__":

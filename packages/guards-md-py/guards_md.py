@@ -27,6 +27,7 @@ from typing import (
     Iterable,
     Iterator,
     List,
+    NamedTuple,
     Optional,
     Sequence,
     Tuple,
@@ -770,8 +771,8 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
         else:
             parts.append(re.escape(norm[i]))
             i += 1
-    parts.append("$")
-    return re.compile("".join(parts), re.IGNORECASE)
+    parts.append(r"\Z")  # a file name may hold a line break
+    return re.compile("".join(parts), re.IGNORECASE | re.DOTALL)
 
 
 def load_policy_for_dir(directory: Union[str, os.PathLike[str]] = ".") -> Dict[str, Any]:
@@ -1592,12 +1593,24 @@ def _normalize_active_categories(
     return None
 
 
+class _Match(NamedTuple):
+    category: str
+    secret: bool
+    start: int
+    end: int
+    is_prefix: bool = False
+
+
 def _scan_deterministic(
     text: str,
     active_categories: Optional[AbstractSet[str]] = None,
-) -> Tuple[List[Tuple[str, bool, int, int]], List[Tuple[int, int]]]:
+    pii: Optional[Dict[str, Any]] = None,
+) -> Tuple[List[_Match], List[Tuple[int, int]]]:
+    pii = pii or {}
+    allowed = set(pii.get("allowlist", ()))
     immune: List[Tuple[int, int]] = []
-    for regex in _IMMUNE_RES:
+    immune_patterns = _IMMUNE_RES if pii.get("codeDiffImmunity", True) else ()
+    for regex in immune_patterns:
         for m in regex.finditer(text):
             if m.end() > m.start():
                 immune.append((m.start(), m.end()))
@@ -1605,7 +1618,7 @@ def _scan_deterministic(
     def overlaps_immune(s: int, e: int) -> bool:
         return any(ie > s and is_ < e for is_, ie in immune)
 
-    candidates: List[Tuple[str, bool, int, int]] = []
+    candidates: List[_Match] = []
     for cat, is_secret, stage, regex, val_group, validator in _RULES:
         if active_categories is not None and cat not in active_categories:
             if not (cat == "PASSWORD" and "ENV_SECRET_ASSIGNMENT" in active_categories):
@@ -1626,18 +1639,30 @@ def _scan_deterministic(
                 val = m.group(0)
                 start = m.start()
                 end = m.end()
+            if allowed and (val in allowed or m.group(0) in allowed):
+                continue
             if stage == "post" and overlaps_immune(start, end):
                 continue
             if validator is not None and not validator(val, text, start, m):
                 continue
-            candidates.append((cat, is_secret, start, end))
+            candidates.append(_Match(cat, is_secret, start, end))
 
-    candidates.sort(key=lambda c: (0 if c[1] else 1, -(c[3] - c[2]), c[2]))
-    kept: List[Tuple[str, bool, int, int]] = []
+    # Explicit denials apply even when the policy selects no built-in categories.
+    for term in pii.get("denylist", ()):
+        if not term or term in allowed:
+            continue
+        is_prefix = term.endswith(("-", "_"))
+        suffix = r"(?-i:[A-Za-z0-9_-]*)" if is_prefix else ""
+        for m in re.finditer(re.escape(term) + suffix, text, re.I):
+            if m.group(0) not in allowed:
+                candidates.append(_Match("CUSTOM_DENYLIST", True, m.start(), m.end(), is_prefix))
+
+    candidates.sort(key=lambda c: (not c.secret, -(c.end - c.start), c.start))
+    kept: List[_Match] = []
     for cand in candidates:
-        if not any(cand[2] < k[3] and cand[3] > k[2] for k in kept):
+        if not any(cand.start < k.end and cand.end > k.start for k in kept):
             kept.append(cand)
-    kept.sort(key=lambda c: c[2])
+    kept.sort(key=lambda c: c.start)
     return kept, immune
 
 
@@ -1673,20 +1698,22 @@ def redact_one_pass(
     categories: Optional[Sequence[str]] = None,
 ) -> str:
     """Synchronously redact Tier-0 secrets and structured PII in a complete string."""
-    if policy is not None and not policy.get("piiRedaction", {}).get("enabled", True):
+    pii = (policy or {}).get("piiRedaction", {})
+    if not pii.get("enabled", True):
         return text
     active_cats = _normalize_active_categories(policy=policy, categories=categories)
-    matches, _ = _scan_deterministic(text, active_categories=active_cats)
+    matches, _ = _scan_deterministic(text, active_cats, pii)
     if not matches:
         return text
-    style = (policy or {}).get("piiRedaction", {}).get("style", "placeholder")
+    style = pii.get("style", "placeholder")
     counts: Dict[str, int] = {}
     out: List[str] = []
     cur = 0
-    for cat, is_secret, start, end in matches:
-        out.append(text[cur:start])
-        out.append(_replacement(cat, is_secret, text[start:end], style, counts))
-        cur = end
+    for match in matches:
+        out.append(text[cur:match.start])
+        value = text[match.start:match.end]
+        out.append(_replacement(match.category, match.secret, value, style, counts))
+        cur = match.end
     out.append(text[cur:])
     return "".join(out)
 
@@ -1737,7 +1764,13 @@ class StreamRedactor:
             or "PASSWORD" in self._active_cats
             or "ENV_SECRET_ASSIGNMENT" in self._active_cats
         )
-        self._eff_holdback = max(32, resolved_holdback)
+        self._pii = pii_cfg
+        # An allowed value can still grow into a denied identifier.
+        longest_allowed = max(map(len, pii_cfg.get("allowlist", ())), default=0)
+        longest_denied = max(map(len, pii_cfg.get("denylist", ())), default=0)
+        self._eff_holdback = max(
+            32, resolved_holdback, longest_denied, min(longest_allowed, resolved_max_token)
+        )
         self._eff_left = max(96, left_context_chars)
         self._eff_max_token = max(self._eff_holdback, resolved_max_token)
         self._eff_max_block = max(self._eff_max_token, resolved_max_block)
@@ -1758,28 +1791,24 @@ class StreamRedactor:
     def _render_buf_prefix(
         self,
         cut_len: int,
-        buf_hits: Sequence[Tuple[str, bool, int, int]],
+        buf_hits: Sequence[_Match],
         base_idx: int,
     ) -> str:
         if cut_len <= 0:
             return ""
-        raw_p = self._buf[:cut_len]
-        cut_win = base_idx + cut_len
-        done_p = [m for m in buf_hits if m[3] <= cut_win]
-        out_p: List[str] = []
-        cur_p = 0
-        for cat_p, sec_p, st_p, en_p in done_p:
-            rs_p = st_p - base_idx
-            re_p = en_p - base_idx
-            if rs_p < cur_p or re_p > len(raw_p):
+        out: List[str] = []
+        cursor = 0
+        for match in buf_hits:
+            start = match.start - base_idx
+            end = match.end - base_idx
+            if start < cursor or end > cut_len:
                 continue
-            out_p.append(raw_p[cur_p:rs_p])
-            out_p.append(
-                _replacement(cat_p, sec_p, raw_p[rs_p:re_p], self._style, self._style_counts)
-            )
-            cur_p = re_p
-        out_p.append(raw_p[cur_p:])
-        return "".join(out_p)
+            out.append(self._buf[cursor:start])
+            value = self._buf[start:end]
+            out.append(_replacement(match.category, match.secret, value, self._style, self._style_counts))
+            cursor = end
+        out.append(self._buf[cursor:cut_len])
+        return "".join(out)
 
     def push(self, chunk: str) -> str:
         """Feed one incoming text chunk and return any prefix cleared past the holdback window."""
@@ -1833,8 +1862,9 @@ class StreamRedactor:
                 self._drain_tail = ""
             else:
                 return ""
-        elif self._drain_mode == "token":
-            stop_m = re.search(r"[\s\"'`<>()\[\]{},;]", chunk)
+        elif self._drain_mode in ("token", "identifier"):
+            stop = r"[^A-Za-z0-9_-]" if self._drain_mode == "identifier" else r"[\s\"'`<>()\[\]{},;]"
+            stop_m = re.search(stop, chunk)
             if stop_m:
                 chunk = chunk[stop_m.start() :]
                 self._drain_mode = None
@@ -1843,10 +1873,12 @@ class StreamRedactor:
                 return ""
 
         self._buf += chunk
+        if len(self._buf) < self._eff_holdback:
+            return ""
         win = self._left_context + self._buf
         base = len(self._left_context)
-        matches, immune = _scan_deterministic(win, active_categories=self._active_cats)
-        buf_matches = [m for m in matches if m[2] >= base]
+        matches, immune = _scan_deterministic(win, self._active_cats, self._pii)
+        buf_matches = [m for m in matches if m.start >= base]
 
         safe_cut = max(0, len(self._buf) - self._eff_holdback)
 
@@ -1871,31 +1903,36 @@ class StreamRedactor:
             self._buf = ""
             return "".join(emitted)
 
-        oversized_hit: Optional[Tuple[str, bool, int, int]] = None
+        oversized_hit: Optional[_Match] = None
         for m in buf_matches:
-            if m[3] == len(win):
-                if (m[3] - m[2]) >= self._eff_max_token:
+            if m.end == len(win):
+                if m.category == "CUSTOM_DENYLIST" and not m.is_prefix:
+                    continue
+                if m.end - m.start >= self._eff_max_token:
                     oversized_hit = m
                     break
-                safe_cut = min(safe_cut, m[2] - base)
+                safe_cut = min(safe_cut, m.start - base)
 
         if oversized_hit is not None:
             emitted = []
-            o_cat, o_secret, o_start, _o_end = oversized_hit
-            prefix_len = o_start - base
+            category = oversized_hit.category
+            start = oversized_hit.start
+            prefix_len = start - base
             if prefix_len > 0:
                 piece = self._render_buf_prefix(prefix_len, buf_matches, base)
                 if piece:
                     emitted.append(piece)
             emitted.append(
-                _replacement(o_cat, o_secret, win[o_start:_o_end], self._style, self._style_counts)
+                _replacement(category, oversized_hit.secret, win[start:], self._style, self._style_counts)
             )
-            if o_cat == "DATABASE_URI":
+            if category == "DATABASE_URI":
                 self._drain_mode = "uri"
-            elif o_cat in ("ENV_SECRET_ASSIGNMENT", "PASSWORD"):
-                if o_start > 0 and win[o_start - 1] == '"':
+            elif category == "CUSTOM_DENYLIST":
+                self._drain_mode = "identifier"
+            elif category in ("ENV_SECRET_ASSIGNMENT", "PASSWORD"):
+                if start > 0 and win[start - 1] == '"':
                     self._drain_mode = "env_val_double"
-                elif o_start > 0 and win[o_start - 1] == "'":
+                elif start > 0 and win[start - 1] == "'":
                     self._drain_mode = "env_val_single"
                 else:
                     self._drain_mode = "env_val"
@@ -1980,16 +2017,14 @@ class StreamRedactor:
 
         if safe_cut > 0:
             cut_w = base + safe_cut
-            for m in buf_matches:
-                if m[2] < cut_w < m[3]:
-                    safe_cut = (
-                        (m[3] - base) if m[3] < len(win) else min(safe_cut, m[2] - base)
-                    )
-                    break
-            next_cut_w = base + safe_cut
             for is_, ie in immune:
-                if is_ < next_cut_w < ie and is_ >= base and (ie - is_) <= 128:
-                    safe_cut = min(safe_cut, is_ - base)
+                if is_ < cut_w < ie and is_ >= base and (ie - is_) <= 128:
+                    safe_cut = is_ - base
+                    break
+            # Moving back to an immune span can put the cut inside a secret.
+            for m in buf_matches:
+                if m.start < base + safe_cut < m.end:
+                    safe_cut = m.start - base
                     break
 
         if safe_cut > 0:
@@ -2008,24 +2043,11 @@ class StreamRedactor:
         if self._buf and self._drain_mode is None:
             win = self._left_context + self._buf
             base = len(self._left_context)
-            matches, _ = _scan_deterministic(win, active_categories=self._active_cats)
-            done = [m for m in matches if m[2] >= base]
-            out: List[str] = []
-            cur = 0
-            for cat, is_secret, start, end in done:
-                rs = start - base
-                re_ = end - base
-                if rs < cur or re_ > len(self._buf):
-                    continue
-                out.append(self._buf[cur:rs])
-                out.append(
-                    _replacement(cat, is_secret, self._buf[rs:re_], self._style, self._style_counts)
-                )
-                cur = re_
-            out.append(self._buf[cur:])
+            matches, _ = _scan_deterministic(win, self._active_cats, self._pii)
+            out = self._render_buf_prefix(len(self._buf), matches, base)
             self._left_context = (self._left_context + self._buf)[-self._eff_left:]
             self._buf = ""
-            return "".join(out)
+            return out
         self._buf = ""
         self._drain_mode = None
         self._drain_tail = ""
@@ -2342,21 +2364,13 @@ def _scan_text_with_policy(text: str, policy: Dict[str, Any], include_pii: bool 
     if not policy.get("piiRedaction", {}).get("enabled", True):
         return []
     active_cats = _normalize_active_categories(policy=policy)
-    matches, _ = _scan_deterministic(text, active_categories=active_cats)
+    matches, _ = _scan_deterministic(text, active_cats, policy.get("piiRedaction"))
     cats: List[str] = []
-    for cat, is_secret, _s, _e in matches:
-        if not include_pii and not is_secret:
+    for match in matches:
+        if not include_pii and not match.secret:
             continue
-        if cat not in cats:
-            cats.append(cat)
-    denylist = policy.get("piiRedaction", {}).get("denylist", [])
-    if denylist:
-        lower_text = text.lower()
-        for term in denylist:
-            if term and term.lower() in lower_text:
-                if "CUSTOM_DENYLIST" not in cats:
-                    cats.append("CUSTOM_DENYLIST")
-                break
+        if match.category not in cats:
+            cats.append(match.category)
     return cats
 
 
@@ -3492,7 +3506,7 @@ def _cmd_py_mcp_server(args: Sequence[str], server_name: str = "guards-md") -> i
                     "result": {
                         "protocolVersion": req_ver or "2024-11-05",
                         "capabilities": {"tools": {"listChanged": False}},
-                        "serverInfo": {"name": server_name, "version": "1.3.2"},
+                        "serverInfo": {"name": server_name, "version": "1.3.5"},
                     },
                 }, framing)
             continue
@@ -3656,26 +3670,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if bin_base.startswith("create-"):
         if args and args[0] in ("-h", "--help"):
-            print(f"{bin_base} v1.3.2 (GUARDS.md 1.0 Python project initializer)\n\nUsage:\n  {bin_base} [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]")
+            print(f"{bin_base} v1.3.5 (GUARDS.md 1.0 Python project initializer)\n\nUsage:\n  {bin_base} [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]")
             return 0
         if args and args[0] in ("-v", "--version"):
-            print("1.3.2")
+            print("1.3.5")
             return 0
         forward = args[1:] if args and args[0] == "init" else args
         return _cmd_py_init(forward)
 
     if "mcp" in bin_base:
         if args and args[0] in ("-v", "--version"):
-            print("1.3.2")
+            print("1.3.5")
             return 0
         if (args and args[0] in ("-h", "--help")) or (not args and sys.stdin.isatty()):
-            print(f"{bin_base} v1.3.2 (GUARDS.md 1.0 Python stdio MCP server)\n\nUsage:\n  {bin_base} [--server] [--dir <path>]")
+            print(f"{bin_base} v1.3.5 (GUARDS.md 1.0 Python stdio MCP server)\n\nUsage:\n  {bin_base} [--server] [--dir <path>]")
             return 0
         return _cmd_py_mcp_server(args, server_name=bin_base)
 
     if not args or args[0] in ("-h", "--help"):
         print(
-            "guards-md v1.3.2 (Python standard-library CLI)\n\n"
+            "guards-md v1.3.5 (Python standard-library CLI)\n\n"
             "Usage:\n"
             "  guards-md init [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]\n"
             "  guards-md check [dir] [--json]\n"
@@ -3688,7 +3702,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     cmd, rest = args[0], args[1:]
     if cmd in ("-v", "--version"):
-        print("1.3.2")
+        print("1.3.5")
         return 0
     if cmd == "init":
         return _cmd_py_init(rest)

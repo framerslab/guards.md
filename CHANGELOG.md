@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.3.5, 31 December 2026
+
+**If you installed 1.3.4:** run `npx guards-md@latest sync` and commit the change.
+
+- On a checkout with Windows line ends (`core.autocrlf`, the default of Git for Windows), 1.3.4 refused `git switch`, `git checkout <branch>`, `git reset --hard` and `git stash`, because it took the files of the check for changed. It compares them the way git stores them now.
+
+## 1.3.4, 31 December 2026
+
+**If you installed 1.3.3 or earlier:** run `npx guards-md@latest sync` and commit the change.
+
+Four ways past the check, found by a reviewer on the day 1.3.3 came out:
+
+- A file name written with escapes in a one-line program, such as `"\x2eenv"`, was not recognised.
+- `git diff`, `git log -p` and `git show` printed a listed file when git tracks it. Now they are refused when what they would print includes one, and work as before otherwise.
+- `git reset --hard` and its relatives could take the working tree back to before the check was added. Now they are refused when the check, the policy or the settings would be gone or different afterwards.
+- A database address with a one-word host, such as `@db/`, let any password through. Only throwaway passwords and local hosts are let through now.
+
+Also:
+
+- Template files such as `.env.server.example` stay readable in Claude Code's own rules and in the ignore files.
+- Codex is asked about MCP tools too, on new installs. An entry you approved keeps its own list until you install again.
+
 ## 1.3.3, 31 December 2026
 
 **If you used an earlier version:** run `npx guards-md@latest sync` in each project, look at what changed, and commit it. The check itself is a file in your repository, so a new version of the program does not change it. Codex asks you to approve the check again when its line has changed.
@@ -22,7 +44,7 @@
 
 - Settings files are changed in place. Comments, order and spacing stay, and a file that cannot be changed safely is left alone with the reason.
 - Uninstall takes out only what the installer wrote. It leaves a `.guards` folder of another program alone.
-- `doctor` prints the paths it tried, the version of the check, and reports a Git check that is only half in place.
+- `doctor` prints the paths it tried and the version that wrote the check, and reports a Git check that is only half in place.
 
 ### The format
 
@@ -32,6 +54,7 @@
 
 ### Library and packages
 
+- Streams: a key in what a model thinks aloud, in a refusal or in plain text is replaced, as in the answer itself.
 - Streams: text parts keep their order, no event number comes twice, and what a model thinks aloud stays out of its answer.
 - `guards-core` no longer installs a `guards-md` command.
 - Each package carries its licence.

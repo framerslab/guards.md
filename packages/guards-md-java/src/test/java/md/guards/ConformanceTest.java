@@ -47,6 +47,35 @@ class ConformanceTest {
     }
 
     @Test
+    void policyRedactionInOnePassAndOneCharacterAtATime() {
+        String lists = "denylist: [\"acme-secret\"]\n  allowlist: [\"help@acme.com\"]";
+        String sample = "ACME-secret help@acme.com bob@acme.com";
+        checkRedaction(lists, sample, "[CUSTOM_DENYLIST_REDACTED] help@acme.com [EMAIL]");
+        checkRedaction(lists + "\n  enabled: false", sample, sample);
+        checkRedaction("code_diff_immunity: false", "127.0.0.1", "[IP_ADDRESS]");
+        checkRedaction("categories: []", sample, sample);
+        checkRedaction("presets: [financial]", sample, sample);
+        String unicode = "denylist: [\"🌍café-\"]\n  style: hash";
+        checkRedaction(unicode, "🌍CAFÉ-42", "[CUSTOM_DENYLIST_b4646830]");
+
+        String allowed = "my team_" + "a".repeat(130);
+        String settings = "denylist: [\"my team_\"]\n  allowlist: [\"" + allowed + "\"]";
+        checkRedaction(settings, allowed, allowed);
+        checkRedaction(settings, allowed + "B.", "[CUSTOM_DENYLIST_REDACTED].");
+    }
+
+    private static void checkRedaction(String settings, String input, String expected) {
+        GuardsPolicy policy =
+                Guards.parsePolicy(
+                        "---\nguards_spec: \"1.0\"\npii_redaction:\n  holdback_chars: 64\n  "
+                                + settings
+                                + "\n---\n");
+        assertEquals(expected, Guards.redact(input, policy));
+        List<String> pieces = Guards.redactStream(splitFixedCharUnits(input, 1), policy);
+        assertEquals(expected, String.join("", pieces));
+    }
+
+    @Test
     void rootGuardsMdAndEndToEndVectorsPass() throws IOException {
         GuardsPolicy p = Guards.parsePolicy(ROOT_GUARDS_MD);
         assertEquals("1.0", p.guardsSpec());
@@ -482,7 +511,7 @@ class ConformanceTest {
         CliRunResult confRes = runCli("verify-conformance");
         assertEquals(0, confRes.exitCode(), confRes.err());
         assertTrue(confRes.out().contains("CONFORMANCE PASS: 69 checks"));
-        assertEquals("1.3.2", Cli.VERSION);
+        assertEquals("1.3.5", Cli.VERSION);
 
         // Unknown flags fail closed
         assertEquals(1, runCli("verify-conformance", "--unknown").exitCode());

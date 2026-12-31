@@ -25,7 +25,7 @@ final class GuardsPolicyParseException extends \RuntimeException
  */
 final class Guards
 {
-    public const VERSION = '1.3.2';
+    public const VERSION = '1.3.5';
 
     private const VALID_TOP_KEYS = [
         '$schema', 'guards_spec', 'issuer', 'standard', 'license', 'mode', 'preset',
@@ -650,6 +650,10 @@ final class Guards
                 $hb = $tLen;
             }
         }
+        // An allowed value can still grow into a denied identifier.
+        foreach (($pr['allowlist'] ?? []) as $term) {
+            $hb = max($hb, min($configuredMaxTok, strlen($term)));
+        }
         $holdback = max(64, $hb);
         $maxToken = max($holdback, $configuredMaxTok);
         $maxBlockRaw = (int) ($pr['maxBlockChars'] ?? 4096);
@@ -828,18 +832,17 @@ final class Guards
 
             if ($safeCut > 0) {
                 $cutW = $base + $safeCut;
-                foreach ($bufMatches as $m) {
-                    if ($m['start'] < $cutW && $cutW < $m['end']) {
-                        $safeCut = $m['end'] < strlen($window)
-                            ? ($m['end'] - $base)
-                            : min($safeCut, $m['start'] - $base);
+                foreach ($immuneSpans as $sp) {
+                    if ($sp[0] < $cutW && $cutW < $sp[1] && $sp[0] >= $base && ($sp[1] - $sp[0] <= 128)) {
+                        $safeCut = $sp[0] - $base;
                         break;
                     }
                 }
-                $nextCutW = $base + $safeCut;
-                foreach ($immuneSpans as $sp) {
-                    if ($sp[0] < $nextCutW && $nextCutW < $sp[1] && $sp[0] >= $base && ($sp[1] - $sp[0] <= 128)) {
-                        $safeCut = min($safeCut, $sp[0] - $base);
+                // Moving back to an immune span can put the cut inside a secret.
+                $cutW = $base + $safeCut;
+                foreach ($bufMatches as $m) {
+                    if ($m['start'] < $cutW && $cutW < $m['end']) {
+                        $safeCut = $m['start'] - $base;
                         break;
                     }
                 }
@@ -1330,7 +1333,7 @@ final class Guards
                 $vEnd = $vStart + strlen($val);
 
                 if (isset($allowSet[$val]) || isset($allowSet[$m[0][0]])) {
-                    $pos = $m0Start + 1;
+                    $pos = $m0Start + strlen($m[0][0]);
                     continue;
                 }
                 if ($rule['post'] && $codeDiffImmunity && self::overlapsImmune($vStart, $vEnd, $immune)) {
@@ -1381,9 +1384,20 @@ final class Guards
                     continue;
                 }
                 $isPrefix = str_ends_with($term, '-') || str_ends_with($term, '_');
+                // stripos folds ASCII only. Keep byte offsets even when case changes byte length.
+                $pattern = preg_match('/[^\x00-\x7f]/', $term) ? '~' . preg_quote($term, '~') . '~iu' : null;
                 $pos = 0;
-                while (($idx = stripos($text, $term, $pos)) !== false) {
-                    $end = $idx + strlen($term);
+                while ($pos < $textLen) {
+                    if ($pattern !== null && preg_match($pattern, $text, $hit, PREG_OFFSET_CAPTURE, $pos) === 1) {
+                        [$literal, $idx] = $hit[0];
+                    } else {
+                        $idx = stripos($text, $term, $pos);
+                        if ($idx === false) {
+                            break;
+                        }
+                        $literal = $term;
+                    }
+                    $end = $idx + strlen($literal);
                     if ($isPrefix) {
                         while ($end < $textLen && (ctype_alnum($text[$end]) || $text[$end] === '_' || $text[$end] === '-')) {
                             $end++;
@@ -1470,8 +1484,24 @@ final class Guards
     {
         $h = 0x811c9dc5;
         $len = strlen($value);
+        // JavaScript hashes UTF-16 units. Keep the byte fallback for malformed input.
+        $utf8 = preg_match('//u', $value) === 1;
         for ($i = 0; $i < $len; $i++) {
-            $h ^= ord($value[$i]);
+            $unit = ord($value[$i]);
+            if ($utf8 && $unit >= 0xc0) {
+                $extra = $unit < 0xe0 ? 1 : ($unit < 0xf0 ? 2 : 3);
+                $unit &= 0x3f >> $extra;
+                for ($j = 0; $j < $extra; $j++) {
+                    $unit = ($unit << 6) | (ord($value[++$i]) & 0x3f);
+                }
+                if ($unit > 0xffff) {
+                    $unit -= 0x10000;
+                    $high = 0xd800 + ($unit >> 10);
+                    $h = (($h ^ $high) * 0x01000193) & 0xffffffff;
+                    $unit = 0xdc00 + ($unit & 0x3ff);
+                }
+            }
+            $h ^= $unit;
             $h = ($h * 0x01000193) & 0xffffffff;
         }
         return sprintf('%08x', $h);

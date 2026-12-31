@@ -11,15 +11,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-// The example file. It stands on the first screen up to the second line of dashes, and whole further down the page. A line with a
-// name lights up when a call meets it.
-const front = [
+// The file on the first screen. A line with a name lights up when a call meets it.
+const file = [
   '---',
   'guards_spec: "1.0"',
   'mode: enforce',
   'pii_redaction:',
   '  deny_paths:',
-  ['env', '    - ".env"'],
+  ['env', '    - ".env*"'],
   '    - "*.pem"',
   '# for MCP servers and your app',
   'boundaries:',
@@ -28,17 +27,15 @@ const front = [
   ['stream', '  stream_output: redact'],
   '---',
 ];
-const notes = ['', '# Guardrails for this repository', '', '- Ask before you push to main.', '- Never print a key or a password.'];
 const plain = (line) => (Array.isArray(line) ? line[1] : line);
-const policy = front.map(plain).join('\n') + '\n';
-const example = [...front.map(plain), ...notes].join('\n') + '\n';
+const policy = file.map(plain).join('\n') + '\n';
 
 // One tab each. A call is [what the agent tries, the answer when it is refused, the line of the file that answers, the text that
 // comes back when something was taken out of it]. "self" is the file itself, which an agent may not change. A call without an
 // answer runs.
 const stories = [
   { id: 'files', name: 'Files', asks: 'agent',
-    says: 'This GUARDS.md closes <code>.env</code>. A command that opens it by name is refused, and so is a search that would read it.',
+    says: 'This file closes <code>.env</code> and <code>.env.local</code>. Opening them by name is refused, and so is a search that would read them.',
     calls: [
       ['cat src/config.ts'],
       ['cat .env', 'deny_paths blocked Bash on ".env"', 'env'],
@@ -47,16 +44,16 @@ const stories = [
       ['npm test'],
     ] },
   { id: 'scripts', name: 'Scripts', asks: 'system',
-    says: 'A script can open files on its own. <code class="nb">npx guards-md lock</code> closes them to scripts too, in Claude Code and Codex.',
+    says: 'A script can open files by itself. After <code class="nb">npx guards-md lock</code> it can\'t, in Claude Code and in Codex without <code class="nb">--yolo</code>.',
     calls: [
       ['node tools/build.mjs'],
       ['sh tools/show.sh', 'cat: .env: Operation not permitted', 'env'],
       ['node tools/dump.mjs', "EPERM: operation not permitted, open '.env'", 'env'],
-      ['npm run build'],
+      ['npm run lint'],
       ['npm test'],
     ] },
   { id: 'rules', name: 'Its own rules', asks: 'agent',
-    says: 'An edit or a command that changes the list, the check or the settings that start it is refused. A person can change them.',
+    says: 'Edits of the list, the check and the settings that start it are refused, and so are commands that name them.',
     calls: [
       ['edit README.md'],
       ['edit GUARDS.md', 'self-protection blocked Edit on "GUARDS.md"', 'self'],
@@ -65,7 +62,7 @@ const stories = [
       ['npm run lint'],
     ] },
   { id: 'git', name: 'Git', asks: 'agent',
-    says: 'An agent cannot add a closed file by its name or force it past <code>.gitignore</code>, and the checks before a commit stay on.',
+    says: '<code>git add</code> on a closed file is refused, with <code>-f</code> too, and so is a commit with <code class="nb">--no-verify</code>.',
     calls: [
       ['git add src'],
       ['git add -f .env', 'deny_paths blocked Bash on ".env"', 'env'],
@@ -95,9 +92,9 @@ const stories = [
 
 // How many of 85 commands printed the file, on macOS. The runs are on /evals/.
 const ways = [
-  { id: 'claude', name: 'Claude Code', note: 'On Linux it was 82, 53, 11 and 0. The installer writes Claude Code\'s own deny rules too, so the row for GUARDS.md has both.',
+  { id: 'claude', name: 'Claude Code', note: 'On Linux it was 82, 53, 11 and 0. The installer writes Claude Code\'s own deny rules too, so the row for GUARDS.md has both. The lock is Claude Code\'s own sandbox with your list in it.',
     rows: [['Nothing installed', 84], ['Its own deny rules', 54], ['GUARDS.md', 11], ['GUARDS.md with the lock', 0]] },
-  { id: 'codex', name: 'Codex', note: 'On Linux it was 82, 79, 11 and 0.',
+  { id: 'codex', name: 'Codex', note: 'On Linux it was 82, 79, 11 and 0. The lock needs <code class="nb">codex -a never</code>, which asks nothing either: <code class="nb">--yolo</code> switches the sandbox off, and the lock with it.',
     rows: [['Nothing installed', 84], ['Its own sandbox', 81], ['GUARDS.md', 11], ['GUARDS.md with the lock', 0]] },
 ];
 
@@ -111,13 +108,6 @@ const shown = (lines) => lines.map((line) => {
   if (Array.isArray(line)) return `<span class="held${/^(output|stream)$/.test(line[0]) ? ' is-clean' : ''}" data-line="${line[0]}"${line[0] === 'env' ? ' data-lit' : ''}>${text(line[1])}</span>`;
   return /^(---|# )/.test(line) ? `<span class="md-mark">${text(line)}</span>` : text(line);
 }).join('\n');
-// Names in ink, values in green, everything else quiet.
-const coloured = (line) => {
-  if (line === '---' || line === '# for MCP servers and your app') return `<span class="md-mark">${line}</span>`;
-  if (line.startsWith('# ')) return `<span class="md-heading">${text(line)}</span>`;
-  return text(line).replace(/^(\s*)- (".*")$/, '$1<span class="md-mark">-</span> <span class="md-value">$2</span>').replace(/^- (?!<)/, '<span class="md-mark">-</span> ')
-    .replace(/^(\s*[a-z_]+):(?: (.+))?$/, (_, key, value) => `${key}<span class="md-mark">:</span>${value ? ` <span class="md-value">${value}</span>` : ''}`);
-};
 const copy = (id, what) => `<button type="button" class="copy-key" data-copy-target="#${id}" aria-label="${what}">Copy</button>`;
 
 const callOf = ([ask, no, line, clean]) => {
@@ -154,9 +144,7 @@ ${w.rows.map(([name, n]) => `    <div class="way" data-stopped="${Math.round((85
 
 const parts = {
   file: `<p class="rule-name"><span class="held" data-line="self">GUARDS.md</span> ${copy('hero-file', 'Copy this GUARDS.md')} <a class="copy-key" href="/editor/#policy=${Buffer.from(policy).toString('base64url')}" aria-label="Edit this GUARDS.md in the editor">Edit</a></p>
-<pre role="group" id="hero-file" tabindex="0" aria-label="A GUARDS.md">${shown(front)}</pre>`,
-  'whole-file': `<figcaption><span>GUARDS.md</span> ${copy('example-file', 'Copy the example GUARDS.md')}</figcaption>
-<pre role="group" id="example-file" tabindex="0" aria-label="An example GUARDS.md">${example.trimEnd().split('\n').map(coloured).join('\n')}</pre>`,
+<pre role="group" id="hero-file" tabindex="0" aria-label="A GUARDS.md">${shown(file)}</pre>`,
   stories: `<div class="stage-bar">\n${tabs('story', 'What an agent tries', stories)}\n<button type="button" class="play" data-play hidden>Pause</button>\n</div>\n${stories.map(storyOf).join('\n')}`,
   'ways-tabs': tabs('ways', 'The agent that ran them', ways),
   ways: ways.map(wayOf).join('\n'),
@@ -199,7 +187,7 @@ try {
   put('.env', 'STRIPE_KEY=made-up\n');
   put('src/config.ts', 'export const port = 3000;\n');
   put('README.md', '# Example\n');
-  put('GUARDS.md', example); // The file of the page is what all of the programs below read.
+  put('GUARDS.md', policy); // The file of the page is what all of the programs below read.
   put('tools/show.sh', 'cat .env\n');
   put('tools/dump.mjs', "import fs from 'node:fs';\nconsole.log(fs.readFileSync('.env', 'utf8'));\n");
   put('tools/build.mjs', "console.log('built');\n");
@@ -213,7 +201,7 @@ try {
   ran('git', ['init', '-q']);
   const made = ran(process.execPath, [path.join(root, 'packages', 'guards-cli', 'guards-md.mjs'), 'init', '--hooks']);
   if (made.status !== 0) throw new Error(made.stderr || made.stdout);
-  if (fs.readFileSync(path.join(project, 'GUARDS.md'), 'utf8') !== example) throw new Error('The installer changed the example file');
+  if (fs.readFileSync(path.join(project, 'GUARDS.md'), 'utf8') !== policy) throw new Error('The installer changed the example file');
 
   // What each program answers: { refused } with its words, { runs } with what came back, or { runs: '' }.
   const agent = (ask) => {
@@ -225,7 +213,7 @@ try {
   };
 
   const { createGuardPipeline, parseGuardsPolicy } = await import(pathToFileURL(path.join(root, 'packages', 'guards-cli', 'guards-core.mjs')));
-  const guards = createGuardPipeline({ policy: parseGuardsPolicy(example) });
+  const guards = createGuardPipeline({ policy: parseGuardsPolicy(policy) });
   const library = async (ask) => {
     const [, name, value] = /^(\w+)\("(.*)"\)$/.exec(ask);
     if (name === 'reply') {

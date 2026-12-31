@@ -8,19 +8,37 @@ Page: https://www.guards.md/
 
 ## A simple, open format for AI agent guardrails
 
-GUARDS.md is one file that says what an AI agent may read, send and save in your repository. A program checks every call before it runs, so the rules are deterministic and hold in YOLO mode too.
+GUARDS.md is a file in your repository that says which files an AI agent may not open. A program checks every call before it runs, so the rules are deterministic and hold in YOLO mode too.
 
 ```
 npx guards-md init --hooks
 ```
 
-It writes a GUARDS.md like this one and sets up Claude Code, Codex, OpenCode and more. In Codex, approve the check once in `/hooks`.
+It writes GUARDS.md into your repository and sets up the check in Claude Code, Codex, OpenCode and more. In Codex, approve the check once in `/hooks`.
+
+GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiMgZm9yIE1DUCBzZXJ2ZXJzIGFuZCB5b3VyIGFwcApib3VuZGFyaWVzOgogIHRvb2xfY2FsbDogYmxvY2tfc2VjcmV0cwogIHRvb2xfb3V0cHV0OiByZWRhY3QKICBzdHJlYW1fb3V0cHV0OiByZWRhY3QKLS0tCg)
+
+```
+---
+guards_spec: "1.0"
+mode: enforce
+pii_redaction:
+  deny_paths:
+    - ".env*"
+    - "*.pem"
+# for MCP servers and your app
+boundaries:
+  tool_call: block_secrets
+  tool_output: redact
+  stream_output: redact
+---
+```
 
 ### What an agent tries, and what happens
 
 #### Files
 
-This GUARDS.md closes `.env`. A command that opens it by name is refused, and so is a search that would read it.
+This file closes `.env` and `.env.local`. Opening them by name is refused, and so is a search that would read them.
 
 - `cat src/config.ts` runs
 - `cat .env` **refused** deny_paths blocked Bash on ".env"
@@ -30,17 +48,17 @@ This GUARDS.md closes `.env`. A command that opens it by name is refused, and so
 
 #### Scripts
 
-A script can open files on its own. `npx guards-md lock` closes them to scripts too, in Claude Code and Codex.
+A script can open files by itself. After `npx guards-md lock` it can't, in Claude Code and in Codex without `--yolo`.
 
 - `node tools/build.mjs` runs
 - `sh tools/show.sh` **refused** cat: .env: Operation not permitted
 - `node tools/dump.mjs` **refused** EPERM: operation not permitted, open '.env'
-- `npm run build` runs
+- `npm run lint` runs
 - `npm test` runs
 
 #### Its own rules
 
-An edit or a command that changes the list, the check or the settings that start it is refused. A person can change them.
+Edits of the list, the check and the settings that start it are refused, and so are commands that name them.
 
 - `edit README.md` runs
 - `edit GUARDS.md` **refused** self-protection blocked Edit on "GUARDS.md"
@@ -50,7 +68,7 @@ An edit or a command that changes the list, the check or the settings that start
 
 #### Git
 
-An agent cannot add a closed file by its name or force it past `.gitignore`, and the checks before a commit stay on.
+`git add` on a closed file is refused, with `-f` too, and so is a commit with `--no-verify`.
 
 - `git add src` runs
 - `git add -f .env` **refused** deny_paths blocked Bash on ".env"
@@ -88,7 +106,7 @@ An AI reviewer that had not seen our tests wrote down 85 commands that print a c
 - Its own deny rules: 54 of 85 commands printed the file
 - GUARDS.md: 11 of 85 commands printed the file
 - GUARDS.md with the lock: 0 of 85 commands printed the file
-On Linux it was 82, 53, 11 and 0. The installer writes Claude Code's own deny rules too, so the row for GUARDS.md has both.
+On Linux it was 82, 53, 11 and 0. The installer writes Claude Code's own deny rules too, so the row for GUARDS.md has both. The lock is Claude Code's own sandbox with your list in it.
 
 #### Codex
 
@@ -96,13 +114,13 @@ On Linux it was 82, 53, 11 and 0. The installer writes Claude Code's own deny ru
 - Its own sandbox: 81 of 85 commands printed the file
 - GUARDS.md: 11 of 85 commands printed the file
 - GUARDS.md with the lock: 0 of 85 commands printed the file
-On Linux it was 82, 79, 11 and 0.
+On Linux it was 82, 79, 11 and 0. The lock needs `codex -a never`, which asks nothing either: `--yolo` switches the sandbox off, and the lock with it.
 
 On every change we also run a list of 2,574 commands: the check has to refuse 1,627 of them and let 947 through. [All evals](https://www.guards.md/evals/)
 
 ### What it does not stop
 
-- A script that the agent writes to a file and then runs.: The check reads the command, not the script behind it. In Claude Code and Codex, [`npx guards-md lock`](https://www.guards.md/agents/#lock) closes the files to scripts as well, and the list with them.
+- A script that the agent writes to a file and then runs.: The check reads the command, not the script behind it. In Claude Code and Codex, [`npx guards-md lock`](https://www.guards.md/agents/#lock) closes the files to scripts as well, and the list with them. Start Codex with `codex -a never` for it, since `--yolo` switches it off. A command that needs `.env` itself then stops too, such as `npm run dev` in a Next.js project.
 - A program that goes through a folder by itself, a command that packs up the whole folder, or a hard link that gives a file a second name.: The command names no closed file, so the check has nothing to refuse. The lock closes the files to these too.
 - `git add .` when `.gitignore` does not list the file.: List it there, or set up with `npx guards-md init --hooks --git`, which also refuses the commit.
 - Secrets that are already in environment variables, shell history or logs.: Keep them out of the shell that starts the agent.
@@ -110,54 +128,31 @@ On every change we also run a list of 2,574 commands: the check has to refuse 1,
 
 ### One file, three places
 
-The program holds what stands between the two `---` lines. The text below them is for the agent to read, and nothing checks it.
-
-GUARDS.md
-
-```
----
-guards_spec: "1.0"
-mode: enforce
-pii_redaction:
-  deny_paths:
-    - ".env"
-    - "*.pem"
-# for MCP servers and your app
-boundaries:
-  tool_call: block_secrets
-  tool_output: redact
-  stream_output: redact
----
-
-# Guardrails for this repository
-
-- Ask before you push to main.
-- Never print a key or a password.
-```
+The program holds what stands between the two `---` lines. Text that you add below them is for the agent to read, and nothing checks it.
 
 #### [Coding agents](https://www.guards.md/agents/)
-
-Claude Code, Codex, OpenCode, Gemini CLI and more. The rules are checked before the agent opens a file or runs a command. What a command prints is not changed.
 
 ```
 npx guards-md init --hooks
 ```
 
-#### [MCP servers](https://www.guards.md/agents/#mcp)
+Claude Code, Codex, OpenCode, Gemini CLI and more. The rules are checked before the agent opens a file or runs a command. What a command prints is not changed.
 
-A small program stands in front of every server in `.mcp.json` that is started by a command. It refuses a call that names a closed file, and takes keys out of what the server sends back.
+#### [MCP servers](https://www.guards.md/agents/#mcp)
 
 ```
 npx mcp-guards wrap-config .mcp.json
 ```
 
-#### [Your own app](https://www.guards.md/packages/)
+A small program stands in front of every server in `.mcp.json` that is started by a command. It refuses a call that gives a closed file as a path, and takes keys out of what the server sends back.
 
-A library for JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP. It says whether a path is closed, and takes keys out of a reply [while it is being written](https://www.guards.md/redaction/). The JavaScript one also checks whole tool calls.
+#### [Your own app](https://www.guards.md/packages/)
 
 ```
 npm install guards-sdk
 ```
+
+A library for JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP. It says whether a path is closed, and takes keys out of a reply [while it is being written](https://www.guards.md/redaction/). The JavaScript one also checks whole tool calls.
 
 ### Tested in real agents, with permission prompts off
 
@@ -171,17 +166,11 @@ Many people run their agent with permission prompts off, also called YOLO mode. 
 
 It also held in GitHub Copilot, in Antigravity and in the ChatGPT app's Codex. Cursor and Cline get the same check with `--all-agents`, but we have not started those two ourselves yet. Start your agent at the top of the repository: from a folder below, Claude Code and Gemini CLI do not see the check. [What each agent needs](https://www.guards.md/agents/)
 
-### It goes next to AGENTS.md
-
-#### `AGENTS.md`
-
-Tells an agent how to work in your project: how to build it, how to run the tests, which style to follow. The agent reads it and does its best.
-
-#### `GUARDS.md`
-
-Sets the limits. A program checks them on every call, whether the agent has read the file or not. [How they fit together, with llms.txt](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/)
-
 ### Questions
+
+#### How does it go with AGENTS.md?
+
+AGENTS.md tells an agent how to work in your project, and the agent does its best. GUARDS.md sets the limits, and a program checks them on every call. [How they fit together, with llms.txt](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/)
 
 #### Claude Code already has deny rules. Why use this?
 
@@ -189,7 +178,7 @@ Keep them; the installer writes them for you. They are the settings of one agent
 
 #### Is this a sandbox?
 
-No. A sandbox limits what a program can reach, and your project is usually inside it, with its `.env`. GUARDS.md closes that file. When nobody is watching, use both.
+The check is not: it reads each call before it runs. The lock is. Claude Code and Codex have a sandbox of their own, and `npx guards-md lock` puts your list into it. If your agent can work in a container that has no secrets in it, use that.
 
 #### What does it write, and how do I take it out?
 
@@ -205,7 +194,7 @@ The check is one JavaScript file in your repository. It works on your computer a
 
 #### What stops the agent from editing GUARDS.md?
 
-The check itself. An edit or a command from the agent that would change the list, the check or the settings that start it is refused. You can change all of them. A script it writes and runs is not looked into, so look at changes to these files before you keep them.
+The check itself. An edit of the list, the check or the settings that start it is refused, and so is a command that names them. You can change all of them. A script it runs or an archive it unpacks is not looked into, so look at changes to these files before you keep them.
 
 #### I found a way past it. Where do I report it?
 
@@ -328,7 +317,7 @@ An MCP server is a separate program that your agent talks to, and it can open fi
 npx mcp-guards wrap-config .mcp.json
 ```
 
-It refuses a call that names a closed file and takes secrets out of what the server sends back. Add `--dry-run` to see the changes first, or `--off` to start the servers as before again.
+It refuses a call that gives a closed file as a path, and takes secrets out of what the server sends back. Add `--dry-run` to see the changes first, or `--off` to start the servers as before again.
 
 ### Your agent is missing?
 
@@ -368,7 +357,7 @@ An AI reviewer that had not seen our tests wrote down 85 shell commands that pri
 - Its own deny rules: 54 of 85 commands printed the file
 - GUARDS.md: 11 of 85 commands printed the file
 - GUARDS.md with the lock: 0 of 85 commands printed the file
-On Linux it was 82, 53, 11 and 0. The installer writes Claude Code's own deny rules too, so the row for GUARDS.md has both.
+On Linux it was 82, 53, 11 and 0. The installer writes Claude Code's own deny rules too, so the row for GUARDS.md has both. The lock is Claude Code's own sandbox with your list in it.
 
 #### Codex
 
@@ -376,9 +365,9 @@ On Linux it was 82, 53, 11 and 0. The installer writes Claude Code's own deny ru
 - Its own sandbox: 81 of 85 commands printed the file
 - GUARDS.md: 11 of 85 commands printed the file
 - GUARDS.md with the lock: 0 of 85 commands printed the file
-On Linux it was 82, 79, 11 and 0.
+On Linux it was 82, 79, 11 and 0. The lock needs `codex -a never`, which asks nothing either: `--yolo` switches the sandbox off, and the lock with it.
 
-What still gets past the check is a script, a program that goes through the folder by itself, a command that packs up the whole folder, and a hard link that gives the file a second name. [The lock](https://www.guards.md/agents/#lock) closes the file to those too. [All 85 commands](https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json)
+The 11 that still get past the check are scripts, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link that gives the file a second name. [The lock](https://www.guards.md/agents/#lock) closes the file to those too. [All 85 commands](https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json)
 
 ### 2,574 commands
 
@@ -1102,15 +1091,15 @@ Keep the deny rules; the installer writes them for you. They cover the agent's o
 
 ### What does it not stop?
 
-A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. Secrets that are already in environment variables or logs. And anything that is not about files, such as a wrong push. In Claude Code and Codex, [npx guards-md lock](https://www.guards.md/agents/#lock) closes the files to the first three. Use a container or a virtual machine as well when nobody is watching.
+A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. Secrets that are already in environment variables or logs. And anything that is not about files, such as a wrong push. In Claude Code and Codex, [npx guards-md lock](https://www.guards.md/agents/#lock) closes the files to the first three. Start Codex with `codex -a never` for it, since `--yolo` switches it off. Use a container or a virtual machine as well when nobody is watching.
 
 ### Is this a sandbox?
 
-No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its `.env` with it. GUARDS.md closes that file. Claude Code and Codex have a sandbox of their own, and [npx guards-md lock](https://www.guards.md/agents/#lock) puts your list into it, so that scripts cannot open the file either.
+No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its `.env` with it. GUARDS.md closes that file. Claude Code and Codex have a sandbox of their own, and [npx guards-md lock](https://www.guards.md/agents/#lock) puts your list into it, so that scripts cannot open the file either. In Codex that needs codex -a never in place of --yolo.
 
 ### Can the agent just edit GUARDS.md?
 
-An edit or a command that would change GUARDS.md, the check or the settings that start it is refused. You can change all of them. The check does not look into a script the agent writes and runs, so look at changes to these files before you keep them.
+An edit of GUARDS.md, the check or the settings that start it is refused, and so is a command that names them. You can change all of them. A script the agent runs or an archive it unpacks is not looked into, so look at changes to these files before you keep them.
 
 ### How do I change the list?
 

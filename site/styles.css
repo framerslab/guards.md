@@ -961,11 +961,12 @@ html:has(.site-menu:popover-open) {
   mask-image: linear-gradient(to bottom, transparent, rgb(0 0 0 / 0.55) 14%, rgb(0 0 0 / 0.8) 40%, #000 58%, #000 86%, transparent);
 }
 
-.split.on-line::before {
+.pairs.on-line::before {
   inset-block: -40px;
 }
 
 /* Daylight comes in on the side where a call gets through. */
+
 .gate::after,
 .on-line::after {
   position: absolute;
@@ -979,7 +980,8 @@ html:has(.site-menu:popover-open) {
 }
 
 /* Beside words the beam is no more than a hint. */
-.split.on-line {
+
+.pairs.on-line {
   --beam: 0.5;
 }
 
@@ -1080,15 +1082,8 @@ html:has(.site-menu:popover-open) {
   color: var(--muted);
 }
 
-.md-value {
-  color: var(--accent);
-}
-
-.md-heading {
-  font-weight: 650;
-}
-
 /* The line of the file that answered. */
+
 .held {
   transition: color 240ms ease;
 }
@@ -1102,6 +1097,7 @@ html:has(.site-menu:popover-open) {
 }
 
 /* All six stories lie in one place, as tall as the longest: nothing below moves when the next one comes. */
+
 .stage {
   position: relative;
   display: grid;
@@ -1175,6 +1171,7 @@ html:has(.site-menu:popover-open) {
 }
 
 /* While the examples play, the stroke under a tab fills as they go. */
+
 .is-playing .tab[aria-selected="true"]::after {
   animation: fill var(--story-time, 9s) linear both;
 }
@@ -1209,6 +1206,30 @@ html:has(.site-menu:popover-open) {
 
 .play[data-play="play"]::before {
   clip-path: polygon(8% 0, 100% 50%, 8% 100%);
+}
+
+/* Between a tablet and a desktop the tabs stand closer, so that the row ends before the beam. */
+
+@media (min-width: 60.0625em) and (max-width: 75em) {
+  .stage-bar {
+    max-width: calc(54% - 12px);
+    gap: 4px;
+  }
+
+  .tabs {
+    margin-left: -7px;
+    gap: 0;
+  }
+
+  .tab {
+    min-width: 0;
+    padding-inline: 7px;
+    font-size: 1.0625rem;
+  }
+
+  .tab[aria-selected="true"]::after {
+    inset-inline: 7px;
+  }
 }
 
 .story {
@@ -1249,6 +1270,7 @@ html:has(.site-menu:popover-open) {
 }
 
 /* The stroke from a call to the line. */
+
 .ask::after {
   flex: 1 1 0;
   min-width: 28px;
@@ -1297,6 +1319,7 @@ html:has(.site-menu:popover-open) {
 }
 
 /* A call that runs crosses the beam. A refused one ends in it, and the beam turns red there. */
+
 .answer::before {
   position: absolute;
   top: calc(50% - 17px);
@@ -1325,6 +1348,7 @@ html:has(.site-menu:popover-open) {
 }
 
 /* The light where a call is being checked, and the one that goes from the file to that place. */
+
 .call::after,
 .pulse {
   position: absolute;
@@ -1349,6 +1373,7 @@ html:has(.site-menu:popover-open) {
 }
 
 /* How an example plays: the call comes in, its stroke runs to the line, a light checks it, the answer appears. */
+
 .story[data-plays] .ask > span,
 .story[data-plays] .ask::after,
 .story[data-plays] .answer,
@@ -1461,6 +1486,7 @@ html:has(.site-menu:popover-open) {
 }
 
 /* 85 strokes in each row: the ones that were stopped on the left, the ones that got through on the right. */
+
 .ways.is-off {
   display: none;
 }
@@ -1469,10 +1495,11 @@ html:has(.site-menu:popover-open) {
   display: grid;
   gap: 34px;
   margin: 0;
-  padding-block: 6px 18px;
+  padding-block: 6px 34px;
 }
 
 /* What each side of the beam means. */
+
 .ways-key {
   display: grid;
   grid-template-columns: minmax(0, 54fr) minmax(0, 46fr);
@@ -1540,9 +1567,11 @@ html:has(.site-menu:popover-open) {
 }
 
 /* Each stroke is one command, so the far ends fade but never go out. */
+
 .way .stopped {
   justify-self: end;
-  width: 86%;
+  /* As wide as the other side: one command is as long on the left as on the right. */
+  width: calc(85.185% - 7.5rem);
   mask-image: linear-gradient(to right, rgb(0 0 0 / 0.34), #000 92%);
 }
 
@@ -1552,6 +1581,7 @@ html:has(.site-menu:popover-open) {
 }
 
 /* The light where they meet the beam. */
+
 .way dd::before {
   position: absolute;
   z-index: -1;
@@ -1591,6 +1621,7 @@ html:has(.site-menu:popover-open) {
 }
 
 /* The strokes run in when the picture comes into view. */
+
 .ways[data-plays] svg {
   transition: clip-path 900ms cubic-bezier(0.3, 0.7, 0.2, 1);
   clip-path: inset(0);
@@ -1612,27 +1643,15 @@ html:has(.site-menu:popover-open) {
   opacity: 0;
 }
 
-.whole-file figcaption {
-  display: flex;
-  min-height: var(--target);
-  margin-bottom: 12px;
-  align-items: center;
-  justify-content: space-between;
-  font: var(--regular) 1.25rem/1.4 var(--mono-own);
-}
-
-.whole-file pre {
-  font: var(--code-regular) 1.0625rem/1.62 var(--mono-own);
-}
-
 .places {
   display: grid;
   align-content: center;
   gap: 40px;
 }
 
-.place p {
-  margin-bottom: 14px;
+.pairs .copy-row {
+  max-width: 34rem;
+  margin-top: 12px;
 }
 
 .place h3 a {
@@ -1650,15 +1669,8 @@ html:has(.site-menu:popover-open) {
   padding: 4px 5px 4px 16px;
 }
 
-.side-words h3 {
-  font: var(--code-regular) 1.5rem/1.3 var(--mono-own);
-}
-
-.side-words h3 code {
-  font: inherit;
-}
-
 /* A question or a limit, and beside it the answer. */
+
 .pairs {
   display: grid;
   gap: 40px;
@@ -1686,9 +1698,14 @@ html:has(.site-menu:popover-open) {
 }
 
 /* A laptop's window is short, so everything stands closer and the calls come up into the first screen. */
+
 @media (min-width: 60.0625em) and (max-height: 54em) {
   .hero {
     padding-top: 14px;
+  }
+
+  .gate::before {
+    inset-block: -14px -60px;
   }
 
   .hero h1 {
@@ -1732,6 +1749,7 @@ html:has(.site-menu:popover-open) {
 }
 
 /* On a tablet the words have the whole width, and the beam stands beside the calls alone. */
+
 @media (max-width: 60em) {
   .hero {
     padding: 26px 0 44px;
@@ -1746,6 +1764,7 @@ html:has(.site-menu:popover-open) {
   }
 
   /* The file follows the calls. */
+
   .hero-file {
     grid-row: 3;
     margin-top: 34px;
@@ -1761,6 +1780,14 @@ html:has(.site-menu:popover-open) {
   .calls {
     position: relative;
     isolation: isolate;
+  }
+
+  .call {
+    padding-block: 6px;
+  }
+
+  .why {
+    font-size: 1rem;
   }
 
   .calls::before {
@@ -1797,6 +1824,7 @@ html:has(.site-menu:popover-open) {
 }
 
 /* On a phone the beam lies across the screen: what was refused stays above it, what runs is below. */
+
 @media (max-width: 47.5em) {
   .split,
   .story,
@@ -1857,6 +1885,7 @@ html:has(.site-menu:popover-open) {
   }
 
   /* The row runs on past the edge, and fades there to say so. */
+
   .stage-bar .tabs {
     padding-right: 56px;
     scroll-padding-inline: 56px;
@@ -1864,6 +1893,7 @@ html:has(.site-menu:popover-open) {
   }
 
   /* A file keeps its lines: its comments would fall under the wrong setting. */
+
   #spec-example-code,
   .keeps-lines {
     white-space: pre;
@@ -1897,6 +1927,7 @@ html:has(.site-menu:popover-open) {
   .call {
     order: 2;
     min-height: 0;
+    padding-block: 0;
     font-size: 1.0625rem;
   }
 
@@ -1905,6 +1936,7 @@ html:has(.site-menu:popover-open) {
   }
 
   /* The answer stands at the right edge in every row, and the reason under the call. */
+
   .call:is(.is-run, .is-refused, .is-clean) {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 2px 14px;
@@ -1955,6 +1987,7 @@ html:has(.site-menu:popover-open) {
   }
 
   /* Each row has its own piece of the beam, so that no word lies on it. */
+
   .way dd::after {
     position: absolute;
     z-index: -1;
@@ -2334,7 +2367,6 @@ main > .doc-section:first-child {
   font-weight: 600;
 }
 
-
 .mono-cell:first-child {
   white-space: nowrap;
 }
@@ -2357,17 +2389,7 @@ main > .doc-section:first-child {
   white-space: nowrap;
 }
 
-.decision-deny {
-  color: var(--deny);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 /* The outcome we want, in a table of test results. */
-
-.result-good {
-  font-weight: 600;
-}
 
 .result-refused {
   color: var(--deny);
@@ -2966,8 +2988,10 @@ input[type="radio"] {
 /* 17. Responsive breakpoints */
 
 @media (max-width: 60em) {
-  :root {
-    --gutter: 20px;
+  :root,
+  :root[data-theme="dark"],
+  :root[data-theme="light"] {
+    --gutter: 32px;
           --section-y: 32px;
     --frame-pad: 12px;
   }
@@ -3244,7 +3268,9 @@ input[type="radio"] {
 }
 
 @media (max-width: 24.375em) {
-  :root {
+  :root,
+  :root[data-theme="dark"],
+  :root[data-theme="light"] {
     --gutter: 16px;
     --frame-pad: 11px;
   }
@@ -3313,6 +3339,7 @@ main:focus {
 }
 
 /* In a table the row is the ground, so the command needs none of its own. */
+
 td .copy-row {
   min-height: 0;
   padding: 0;
@@ -3463,6 +3490,7 @@ td .copy-row {
   }
 
   /* What is drawn with a background keeps one. */
+
   .play::before,
   .menu-bars,
   .menu-bars::before,
@@ -3481,7 +3509,6 @@ td .copy-row {
 
   .leak-span,
   .redact-token,
-  .decision-deny,
   .is-refused strong,
   .result-refused {
     forced-color-adjust: auto;

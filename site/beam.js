@@ -1,6 +1,6 @@
 // Tabs, the examples of the home page that play one after the other until the reader takes over, and the strokes of the chart.
-import { bindTabs } from './ui.js?v=20261231p';
-import { trackGuardsSiteEvent } from './app.js?v=20261231p';
+import { bindTabs } from './ui.js?v=20261231q';
+import { trackGuardsSiteEvent } from './app.js?v=20261231q';
 
 const still = window.matchMedia('(prefers-reduced-motion: reduce)');
 const wide = window.matchMedia('(min-width: 60.0625em)');

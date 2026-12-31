@@ -1685,6 +1685,52 @@ html:has(.site-menu:popover-open) {
   text-wrap: pretty;
 }
 
+/* A laptop's window is short, so everything stands closer and the calls come up into the first screen. */
+@media (min-width: 60.0625em) and (max-height: 54em) {
+  .hero {
+    padding-top: 14px;
+  }
+
+  .hero h1 {
+    margin-bottom: 14px;
+    font-size: clamp(2.375rem, 1.1rem + 2.9vw, 3.5rem);
+  }
+
+  .hero-lead {
+    margin-bottom: 18px;
+    font-size: 1.1875rem;
+    line-height: 1.45;
+  }
+
+  .cmd-box {
+    min-height: 54px;
+    padding-block: 4px;
+  }
+
+  .hero-file {
+    font-size: 1rem;
+    line-height: 1.44;
+  }
+
+  .stage {
+    margin-top: 12px;
+  }
+
+  .story {
+    grid-template-rows: minmax(64px, auto) auto;
+  }
+
+  .story-says {
+    padding-bottom: 8px;
+    font-size: 1.0625rem;
+    line-height: 1.42;
+  }
+
+  .call {
+    min-height: 55px;
+  }
+}
+
 /* On a tablet the words have the whole width, and the beam stands beside the calls alone. */
 @media (max-width: 60em) {
   .hero {

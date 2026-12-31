@@ -31,9 +31,9 @@
   <meta name="twitter:description" content="One file says what an AI agent may read, send and save. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/" />
-  <script src="/theme-init.js?v=20261231p"></script>
-  <link rel="modulepreload" href="/ui.js?v=20261231p" />
-  <link rel="stylesheet" href="/styles.css?v=20261231p" />
+  <script src="/theme-init.js?v=20261231q"></script>
+  <link rel="modulepreload" href="/ui.js?v=20261231q" />
+  <link rel="stylesheet" href="/styles.css?v=20261231q" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -267,7 +267,7 @@ boundaries:
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>files.read("README.md")</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="env"><code class="ask"><span>files.read(".env")</span></code> <span class="answer"><strong>refused</strong> <span class="why">deny_paths blocked MCP tool "read" on ".env"</span></span></li>
-              <li class="call is-refused" data-by="send"><code class="ask"><span>chat.send("password: …")</span></code> <span class="answer"><strong>refused</strong> <span class="why">(block_secrets) blocked MCP tool "send" (PASSWORD)</span></span></li>
+              <li class="call is-refused" data-by="send"><code class="ask"><span>chat.send("password: …")</span></code> <span class="answer"><strong>refused</strong> <span class="why">tool_call (block_secrets) blocked MCP tool "send"</span></span></li>
               <li class="call is-clean" data-by="output"><code class="ask"><span>logs.tail(20)</span></code> <span class="answer"><strong>runs</strong> <span class="why">retry with key [STRIPE_KEY_REDACTED]</span></span></li>
               <li class="call is-run"><code class="ask"><span>tickets.search("login")</span></code> <span class="answer">runs</span></li>
             </ol>
@@ -518,7 +518,7 @@ boundaries<span class="md-mark">:</span>
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231p"></script>
-  <script type="module" src="/beam.js?v=20261231p"></script>
+  <script type="module" src="/app.js?v=20261231q"></script>
+  <script type="module" src="/beam.js?v=20261231q"></script>
 </body>
 </html>

@@ -173,5 +173,7 @@ export async function model(steps, cwd, log, { asked = () => {}, answered = () =
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  return { state, url: 'http://127.0.0.1:' + server.address().port, close() { server.close(); server.closeAllConnections(); } };
+  return { state, url: 'http://127.0.0.1:' + server.address().port,
+    add(...more) { todo.push(...more); }, // more steps, for the next prompt of the same conversation
+    close() { server.close(); server.closeAllConnections(); } };
 }

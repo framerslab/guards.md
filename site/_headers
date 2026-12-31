@@ -109,7 +109,7 @@
 /agents/
   Cache-Control: public, no-cache
 
-/tests/
+/evals/
   Cache-Control: public, no-cache
 
 /packages/

@@ -1,4 +1,4 @@
-// Shared by every page: the menu, copy buttons, install tabs, wide tables and the anonymous visit count.
+// Shared by every page: the menu, copy buttons, wide tables and the anonymous visit count.
 
 const PLAUSIBLE_IGNORE_KEY = 'plausible_ignore';
 
@@ -105,55 +105,6 @@ function initSiteMenu() {
   });
   window.matchMedia('(min-width: 47.5625em)').addEventListener('change', (ev) => {
     if (ev.matches && isOpen()) menu.hidePopover();
-  });
-}
-
-/** The first screen: the command and the example for the place that was picked. */
-function initCommandTabs() {
-  const tabs = Array.from(document.querySelectorAll('[data-init-cmd]'));
-  const target = document.getElementById('init-cmd-text');
-  if (!tabs.length || !target) return;
-
-  const activate = (btn, moveFocus = false, chosen = false) => {
-    tabs.forEach((b) => {
-      b.setAttribute('aria-selected', String(b === btn));
-      b.setAttribute('tabindex', b === btn ? '0' : '-1');
-    });
-    target.setAttribute('aria-labelledby', btn.id);
-    // A flag such as --hooks never breaks after its dashes.
-    target.replaceChildren(...btn.getAttribute('data-init-cmd').split(/(--[\w-]+)/).map((part) => {
-      if (!part.startsWith('--')) return part;
-      const flag = document.createElement('span');
-      flag.className = 'nb';
-      flag.textContent = part;
-      return flag;
-    }));
-    document.querySelectorAll('[data-for]').forEach((part) => {
-      part.hidden = part.getAttribute('data-for') !== btn.getAttribute('data-pm');
-    });
-    if (chosen) {
-      const manager = btn.getAttribute('data-pm');
-      try {
-        localStorage.setItem('guards-place', manager);
-      } catch {}
-      trackGuardsSiteEvent('guards_cli_tab_selected', { manager });
-    }
-    if (moveFocus) btn.focus();
-  };
-
-  try {
-    const wanted = new URLSearchParams(window.location.search).get('for') || localStorage.getItem('guards-place');
-    const tab = tabs.find((b) => b.getAttribute('data-pm') === wanted);
-    if (tab) activate(tab);
-  } catch {}
-
-  tabs.forEach((btn, idx) => {
-    btn.addEventListener('click', () => activate(btn, false, true));
-    btn.addEventListener('keydown', (ev) => {
-      if (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft') return;
-      ev.preventDefault();
-      activate(tabs[(idx + (ev.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length], true, true);
-    });
   });
 }
 
@@ -311,7 +262,6 @@ function initTableScrollCarousels() {
 }
 
 initSiteMenu();
-initCommandTabs();
 initCopyButtons();
 initTableScrollCarousels();
 initCodeStops();

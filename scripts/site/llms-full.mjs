@@ -29,34 +29,15 @@ const inline = (html) => decode(withoutTags(html
   .replace(/<(?:strong|b)(?: [^>]*)?>([\s\S]*?)<\/(?:strong|b)>/g, '**$1**')
   ).replace(/\s+/g, ' ')).trim();
 
-// Group each install choice with its own command, note and example before removing buttons.
-function installChoices(html) {
-  const choices = new Map();
-  for (const [, attrs, title] of html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)) {
-    const key = /data-pm="([^"]+)"/.exec(attrs)?.[1];
-    if (!key) continue;
-    const command = /data-init-cmd="([^"]+)"/.exec(attrs)?.[1];
-    choices.set(key, { title, command });
-  }
-  const rest = html.replace(/<(p|figcaption|pre)\b[^>]*>([\s\S]*?)<\/\1>/g, (block, tag, body) => {
-    if (!block.includes('data-for=')) return block;
-    if (tag === 'figcaption') {
-      for (const [, key, label] of body.matchAll(/<span data-for="([^"]+)"[^>]*>([\s\S]*?)<\/span>/g)) {
-        choices.get(key).label = label;
-      }
-    } else {
-      const key = /data-for="([^"]+)"/.exec(block)[1];
-      choices.get(key)[tag] = body;
-    }
-    return '';
-  });
-  if (!choices.size || !rest.includes('id="init-cmd-text"')) throw new Error('No install choices found');
-  const sections = [...choices.values()].map(({ title, command, p, label, pre }) => {
-    if (!title || !command || !p) throw new Error('Missing install instructions for ' + title);
-    return `<h2>${title}</h2><pre>${command}</pre><p>${p}</p>` +
-      (label ? `<p>${label}</p>` : '') + (pre ? `<pre>${pre}</pre>` : '');
-  });
-  return rest.replace(/<code id="init-cmd-text"[^>]*>[\s\S]*?<\/code>/, () => sections.join('\n'));
+// Every tab becomes a heading over what it opens. The parts of the file beside the examples are in the whole file further down.
+function openTabs(html) {
+  const names = new Map([...html.matchAll(/<button [^>]*role="tab" id="([^"]+)"[^>]*>([^<]+)<\/button>/g)].map(([, id, name]) => [id, name]));
+  if (!names.size) throw new Error('No tabs found');
+  return html
+    .replace(/(<div [^>]*role="tabpanel"[^>]*aria-labelledby="([^"]+)"[^>]*>)/g, (_, start, id) => `${start}<h3>${names.get(id)}</h3>`)
+    .replace(/<pre class="rule"[\s\S]*?<\/pre>/g, '')
+    .replace(/<code id="(?:init-cmd-text|place-\w+)">([\s\S]*?)<\/code>/g, '<pre>$1</pre>')
+    .replace(/<p class="ways-key">[\s\S]*?<\/p>/g, '');
 }
 
 function editorSections(html) {
@@ -84,7 +65,7 @@ const without = (html, elements) => {
 const toText = (html, page) => {
   let body = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/)?.[1];
   if (!body || !body.includes('<h1')) throw new Error('No main heading on ' + page);
-  if (page === '/') body = installChoices(body);
+  if (page === '/' || page === '/evals/') body = openTabs(body);
   if (page === '/editor/') body = editorSections(body);
   const main = without(body, /<(script|style|svg|button|textarea)\b[\s\S]*?<\/\1>/g)
     .replace(/<div class="code-head">[\s\S]*?<\/div>/g, '')

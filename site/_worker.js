@@ -10,6 +10,7 @@
  * - /mcp (and https://mcp.guards.md/mcp): Stateless Streamable-HTTP JSON-RPC 2.0 MCP server exposing
  *   guards_compile_policy, guards_validate, guards_redact, guards_check_path, and guards_catalog.
  * - /verifier: 301 redirect to /editor/#validate.
+ * - /tests/: 301 redirect to /evals/, its new name.
  * - POST /api/event: cookieless Plausible aggregate visit counts (honors Sec-GPC: 1 and DNT: 1; strips query strings, fragments, and referrers).
  */
 
@@ -740,6 +741,9 @@ export default {
       return new Response(null, { status: 405 });
     }
 
+    if (url.pathname === '/tests' || url.pathname === '/tests/') {
+      return Response.redirect(`${canonicalOrigin}/evals/`, 301);
+    }
     if (url.pathname === '/verifier' || url.pathname === '/verifier/') {
       const canonicalOrigin = url.hostname === 'guards.md' ? 'https://www.guards.md' : url.origin;
       return Response.redirect(`${canonicalOrigin}/editor/#validate`, 301);

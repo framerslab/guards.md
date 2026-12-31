@@ -32,18 +32,18 @@ The hook refuses the ordinary ways a file gets read: by name, with the rest of a
 
 ## Install and remove
 
-`npx guards-md init --hooks` asks nothing and writes eight files to commit, plus `.guards/managed.json`, its own note of what it installed, which git ignores:
+`npx guards-md init --hooks` asks nothing and writes nine files:
 
 | File | What it is |
 | --- | --- |
 | `GUARDS.md` | The policy. `deny_paths` is the list of files kept from the agent. |
 | `AGENTS.md` | A short block that points the agent at `GUARDS.md`. An existing file keeps its text. |
-| `.guards/deny-paths-hook.mjs`, `.guards/.gitignore` | The hook, one file with no dependencies. It needs Node 18 or newer. |
+| `.guards/deny-paths-hook.mjs`, `.guards/managed.json`, `.guards/.gitignore` | The hook, one file with no dependencies, and a note of what was installed, so that `sync` and `uninstall` work in every clone. |
 | `.claude/settings.json` | Claude Code: the hook, and deny rules for the same files. Your own settings stay. |
 | `.codex/hooks.json` | Codex: the hook. Codex runs it only once you have approved it, see below. |
 | `.opencode/plugins/guards-md-deny-paths.js`, `.opencode/package.json` | OpenCode 1 and 2: a plugin that asks the hook. |
 
-Commit them, so that everybody who works in the repository gets the same check. The agent cannot edit them; a person can.
+Commit them, so that everybody who works in the repository gets the same check. The agent cannot edit them; a person can. Every machine that opens the repository with an agent then needs Node 18 or newer on the PATH: without it the hook refuses each call and says why. Run the command at the top of the repository, where the agent is started; in a folder below it the installer stops, unless you pass `--subfolder`.
 
 - **Try it:** `npx guards-md doctor`
 - **Change the list:** edit `deny_paths` in `GUARDS.md`, then `npx guards-md sync`

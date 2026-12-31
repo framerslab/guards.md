@@ -127,6 +127,10 @@ public final class StreamRedactor {
                 longestDenylistCp = Math.max(longestDenylistCp, CodePoints.count(term));
             }
         }
+        // An allowed value can still grow into a denied identifier, even across a space.
+        for (String term : scanOptions.allowlist()) {
+            holdbackChars = Math.max(holdbackChars, Math.min(maxTokenChars, CodePoints.count(term)));
+        }
         this.effHoldback = Math.max(32, Math.max(holdbackChars, longestDenylistCp));
         this.effLeft = Math.max(48, leftContextChars);
         this.effMaxToken = Math.max(this.effHoldback, maxTokenChars);

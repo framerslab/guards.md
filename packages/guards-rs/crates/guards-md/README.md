@@ -1,36 +1,38 @@
-# guards-md
+# guards-md for the terminal, in Rust
 
-Command-line tool and library re-export for the `GUARDS.md` 1.0 policy format, directory tree validation, legacy guardrail rule migration, conformance verification, and streaming stdin-to-stdout secret and PII redaction.
+A single program that writes a [GUARDS.md](https://www.guards.md/) file, looks for mistakes in it, and takes secrets out of what a command prints.
+
+It does not set up coding agents. For that, use `npx guards-md init --hooks`.
 
 ## Install
 
 ```bash
-# Install the CLI binary
-cargo install --git https://github.com/framerslab/guards.md --tag v1.3.2 guards-md
+# The program
+cargo install --git https://github.com/framerslab/guards.md --tag v1.3.3 guards-md
 
-# Or add the library crate (re-exports guards::*)
-cargo add --git https://github.com/framerslab/guards.md --tag v1.3.2 guards-md
+# Or as a library, the same as the guards crate
+cargo add --git https://github.com/framerslab/guards.md --tag v1.3.3 guards-md
 ```
 
-## CLI Usage
+## Use it
 
 ```bash
-# Write a canonical GUARDS.md policy (and update AGENTS.md if present)
+# Write a GUARDS.md, and a note in AGENTS.md if there is one
 guards-md init
 
-# Also create AGENTS.md when absent
+# Write an AGENTS.md too if there is none
 guards-md init --link-agents-md
 
-# Validate root and nested GUARDS.md files with monotonic inheritance
+# Look for mistakes in every GUARDS.md of the repository
 guards-md check . --json
 
-# Stream-redact secrets and PII from stdin to stdout
+# Take secrets out of a text
 your-command | guards-md redact
 
-# Stream-redact ANSI-colored terminal output
+# The same for coloured terminal output
 your-command | guards-md pipe
 
-# Run all 46 cross-language GUARDS.md 1.0 conformance checks
+# Run the 69 test cases that every language version shares
 guards-md verify-conformance
 ```
 
@@ -49,4 +51,4 @@ fn main() -> Result<(), ParseError> {
 
 ## License
 
-Apache-2.0. Built and maintained by [Framers Lab, Inc.](https://www.guards.md)
+Apache-2.0, made by [Framers Lab](https://www.guards.md/about/).

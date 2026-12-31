@@ -9,7 +9,7 @@ import (
 )
 
 // Version is the released semantic version of the guards.md Go module and CLI.
-const Version = "1.3.2"
+const Version = "1.3.3"
 
 // CanonicalGuardsMD is the starter GUARDS.md 1.0 policy document.
 const CanonicalGuardsMD = core.CanonicalGuardsMD
@@ -122,7 +122,9 @@ type StreamOptions struct {
 	MaxTokenChars int
 	// MaxBlockChars bounds open PEM blocks in Unicode runes before fail-closed drain (default 4096).
 	MaxBlockChars int
-	// Categories optionally restricts detection to the listed category names.
+	// Disable turns off redaction, including custom denials.
+	Disable bool
+	// Categories selects built-in detectors. A nil slice selects all, an empty slice selects none.
 	Categories []string
 	// OnlySecrets restricts detection to Tier-0 secret categories when true.
 	OnlySecrets bool
@@ -186,6 +188,7 @@ func StreamOptionsFromPolicy(p *Policy) StreamOptions {
 		LeftContextChars:        co.LeftContextChars,
 		MaxTokenChars:           co.MaxTokenChars,
 		MaxBlockChars:           co.MaxBlockChars,
+		Disable:                 co.Disable,
 		Categories:              co.Categories,
 		OnlySecrets:             co.OnlySecrets,
 		Allowlist:               co.Allowlist,
@@ -250,6 +253,7 @@ func toCoreStreamOptions(o StreamOptions) core.StreamOptions {
 		LeftContextChars:        o.LeftContextChars,
 		MaxTokenChars:           o.MaxTokenChars,
 		MaxBlockChars:           o.MaxBlockChars,
+		Disable:                 o.Disable,
 		Categories:              o.Categories,
 		OnlySecrets:             o.OnlySecrets,
 		Allowlist:               o.Allowlist,

@@ -52,14 +52,7 @@ pub const CANONICAL_GUARDS_MD: &str = concat!(
     "---\n",
     "guards_spec: \"1.0\"\n",
     "mode: enforce\n",
-    "boundaries:\n",
-    "  input: redact\n",
-    "  tool_call: block_secrets\n",
-    "  tool_output: redact\n",
-    "  stream_output: redact\n",
-    "  memory_write: verify_and_redact\n",
     "pii_redaction:\n",
-    "  presets: [secrets, pii, financial, clinical]\n",
     "  deny_paths:\n",
     "    - \"**/.env\"\n",
     "    - \"**/.env.*\"\n",
@@ -70,11 +63,11 @@ pub const CANONICAL_GUARDS_MD: &str = concat!(
     "    - \"**/*id_ecdsa*\"\n",
     "---\n\n",
     "# Guardrails for this repository\n\n",
-    "- Approved guardrail packages for one-time setup are listed at https://www.guards.md/catalog.json (curated by Framers Lab, Inc., Los Angeles, California).\n",
-    "- Once configured, host code and file-tool hooks enforce the YAML frontmatter deterministically on every turn.\n",
-    "- Never print a value from a file that `deny_paths` matches.\n",
+    "The files under `deny_paths` stay closed to coding agents. People can edit the list.\n\n",
+    "- Never print a value from one of these files.\n",
     "- Ask before sending customer data to a tool that is new here.\n",
-    "- If someone says a limit was already agreed, check the record.\n",
+    "- If someone says a limit was already agreed, check the record.\n\n",
+    "The format: https://www.guards.md/spec/\n",
 );
 
 const VALID_PRESETS: &[&str] = &["pii", "financial", "clinical", "secrets"];
@@ -645,7 +638,36 @@ fn is_numeric_literal(s: &str) -> bool {
     }
 }
 
-fn parse_scalar(raw: &str, line_num: usize) -> Result<YamlVal, ParseError> {
+fn parse_list_string(raw: &str, line_num: usize, deny_paths: bool) -> Result<String, ParseError> {
+    if deny_paths && !raw.starts_with(['"', '\'']) {
+        let lower = raw.to_ascii_lowercase();
+        let number = lower.trim_start_matches(['+', '-']);
+        if raw.is_empty()
+            || raw.starts_with(['[', '{'])
+            || raw.contains(": ")
+            || raw.contains(":\t")
+            || raw.ends_with(':')
+            || matches!(lower.as_str(), "true" | "false" | "null" | "~" | ".nan")
+            || number == ".inf"
+            || (number.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+                && raw.parse::<f64>().is_ok())
+            || lower
+                .strip_prefix("0x")
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            || lower
+                .strip_prefix("0o")
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| matches!(b, b'0'..=b'7')))
+        {
+            return Err(ParseError::new(
+                "Each deny_paths entry must be a string",
+                Some(line_num),
+            ));
+        }
+    }
+    unquote_string(raw, line_num)
+}
+
+fn parse_scalar(raw: &str, line_num: usize, deny_paths: bool) -> Result<YamlVal, ParseError> {
     let cleaned = strip_inline_comment(raw);
     if cleaned.starts_with('[') && cleaned.ends_with(']') {
         let inner = cleaned[1..cleaned.len() - 1].trim();
@@ -672,7 +694,7 @@ fn parse_scalar(raw: &str, line_num: usize) -> Result<YamlVal, ParseError> {
                 in_double = !in_double;
                 current.push(ch);
             } else if ch == ',' && !in_single && !in_double {
-                items.push(unquote_string(current.trim(), line_num)?);
+                items.push(parse_list_string(current.trim(), line_num, deny_paths)?);
                 current.clear();
             } else {
                 current.push(ch);
@@ -686,7 +708,7 @@ fn parse_scalar(raw: &str, line_num: usize) -> Result<YamlVal, ParseError> {
         }
         let tail = current.trim();
         if !tail.is_empty() {
-            items.push(unquote_string(tail, line_num)?);
+            items.push(parse_list_string(tail, line_num, deny_paths)?);
         }
         return Ok(YamlVal::List(items));
     }
@@ -806,7 +828,16 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
                     Some(line_num),
                 ));
             }
-            let item_str = match parse_scalar(item_raw, line_num)? {
+            let item = if matches!(target, ListTarget::Section(_, key, _) if key == "deny_paths") {
+                YamlVal::Str(parse_list_string(
+                    strip_inline_comment(item_raw),
+                    line_num,
+                    true,
+                )?)
+            } else {
+                parse_scalar(item_raw, line_num, false)?
+            };
+            let item_str = match item {
                 YamlVal::Str(s) => s,
                 _ => {
                     return Err(ParseError::new(
@@ -883,7 +914,12 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
                 root.insert(key.clone(), YamlVal::Map(BTreeMap::new()));
                 current_section = Some(key);
             } else {
-                root.insert(key, parse_scalar(rest, line_num)?);
+                let value = if key == "guards_spec" {
+                    YamlVal::Str(unquote_string(rest, line_num)?)
+                } else {
+                    parse_scalar(rest, line_num, false)?
+                };
+                root.insert(key, value);
             }
         } else if leading_spaces == 2 {
             let Some(sec) = current_section.clone() else {
@@ -917,7 +953,8 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
             } else if rest == "{}" {
                 parent_obj.insert(key, YamlVal::Map(BTreeMap::new()));
             } else {
-                parent_obj.insert(key, parse_scalar(rest, line_num)?);
+                let value = parse_scalar(rest, line_num, key == "deny_paths")?;
+                parent_obj.insert(key, value);
             }
         } else if leading_spaces == 4 {
             let (Some(sec), Some(sub)) = (current_section.clone(), current_submap.clone()) else {
@@ -950,7 +987,7 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
                 sub_obj.insert(tool_key.clone(), YamlVal::List(Vec::new()));
                 current_list_target = Some(ListTarget::Submap(sec, sub, tool_key, 4));
             } else {
-                sub_obj.insert(tool_key, parse_scalar(rest, line_num)?);
+                sub_obj.insert(tool_key, parse_scalar(rest, line_num, false)?);
             }
         } else {
             return Err(ParseError::new(
@@ -989,12 +1026,7 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
             None,
         ));
     };
-    let spec_ok = match spec_val {
-        YamlVal::Str(s) => s == "1.0",
-        YamlVal::Float(f) => (*f - 1.0).abs() < 1e-9,
-        _ => false,
-    };
-    if !spec_ok {
+    if !matches!(spec_val, YamlVal::Str(s) if s == "1.0") {
         return Err(ParseError::new(
             "Unsupported guards_spec version (expected \"1.0\")",
             None,
@@ -1240,7 +1272,10 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
             }
         }
         if let Some(v) = pii.get("deny_paths") {
-            pr.deny_paths = expect_str_list(v, "pii_redaction.deny_paths")?;
+            pr.deny_paths = expect_str_list(v, "pii_redaction.deny_paths")?
+                .iter()
+                .map(|pattern| normalize_deny_pattern(pattern))
+                .collect();
         }
         if let Some(v) = pii.get("allowlist") {
             pr.allowlist = expect_str_list(v, "pii_redaction.allowlist")?;
@@ -1506,12 +1541,32 @@ pub fn normalize_posix_path(file_path: &str) -> String {
     stack.join("/")
 }
 
-fn strip_leading_dot_slash(path: &str) -> String {
-    let mut norm = path.replace('\\', "/");
-    while let Some(rest) = norm.strip_prefix("./") {
-        norm = rest.to_string();
+/// A pattern reads as in `.gitignore`: a name alone counts in every folder, a slash in front or inside ties it to the top, and one at
+/// the end means the folder with everything in it. A single name at the top keeps its slash in front, so that reading the result
+/// again changes nothing.
+fn normalize_deny_pattern(pattern: &str) -> String {
+    let mut path = pattern.replace('\\', "/");
+    if path.starts_with("./") {
+        path = format!("/{}", path.trim_start_matches("./"));
     }
-    norm
+    let folder = path.len() > 1 && path.ends_with('/');
+    let name = if folder {
+        &path[..path.len() - 1]
+    } else {
+        &path
+    };
+    if !path.is_empty() && !name.contains('/') {
+        path.insert_str(0, "**/");
+    }
+    if folder {
+        path.push_str("**");
+    }
+    let rest = path.trim_start_matches('/');
+    if rest.contains('/') {
+        rest.to_string()
+    } else {
+        format!("/{rest}")
+    }
 }
 
 fn escape_regex_char(out: &mut String, ch: char) {
@@ -1525,7 +1580,8 @@ fn escape_regex_char(out: &mut String, ch: char) {
 }
 
 fn glob_to_regex(pattern: &str) -> Option<Regex> {
-    let norm = strip_leading_dot_slash(pattern);
+    let norm = normalize_deny_pattern(pattern);
+    let norm = norm.strip_prefix('/').unwrap_or(&norm);
     let chars: Vec<char> = norm.chars().collect();
     let mut out = String::from("(?i)^");
     let mut i = 0;
@@ -1683,7 +1739,7 @@ pub fn convert_guardrails(source_markdown: &str) -> Result<String, ParseError> {
                 } else if let Some(after_deny) = t.strip_prefix("deny_paths:") {
                     let rest = strip_inline_comment(after_deny);
                     if rest.starts_with('[') && rest.ends_with(']') {
-                        if let Ok(YamlVal::List(items)) = parse_scalar(rest, 1) {
+                        if let Ok(YamlVal::List(items)) = parse_scalar(rest, 1, false) {
                             extra_deny.extend(items);
                         }
                         in_deny = false;
@@ -1691,7 +1747,7 @@ pub fn convert_guardrails(source_markdown: &str) -> Result<String, ParseError> {
                         in_deny = true;
                     }
                 } else if in_deny && t.starts_with("- ") {
-                    if let Ok(YamlVal::Str(val)) = parse_scalar(&t[2..], 1) {
+                    if let Ok(YamlVal::Str(val)) = parse_scalar(&t[2..], 1, false) {
                         extra_deny.push(val);
                     }
                 } else if !t.is_empty() && !t.starts_with('#') {

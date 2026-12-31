@@ -1,27 +1,27 @@
-# mcp-guards
+# mcp-guards in Rust
 
-Native stdio JSON-RPC firewall proxy for Model Context Protocol (MCP) servers. `mcp-guards` launches any child MCP server after `--`, inspects bidirectional JSON-RPC traffic (both newline-delimited JSON and `Content-Length` framing), blocks `tools/call` and `resources/read` requests targeting `deny_paths` or self-protected policy files, blocks outbound secrets in tool arguments, and redacts secrets and PII in `tool_output` payloads and error responses.
+Goes in front of an MCP server that runs on your machine. It refuses a call that names a file on your [GUARDS.md](https://www.guards.md/) list, and takes secrets out of what the server sends back. One program, no Node.
 
 ## Install
 
 ```bash
-cargo install --git https://github.com/framerslab/guards.md --tag v1.3.2 mcp-guards
+cargo install --git https://github.com/framerslab/guards.md --tag v1.3.3 mcp-guards
 ```
 
 ## Usage
 
 ```bash
-# Wrap any stdio MCP server using GUARDS.md in the current directory
+# Start a server behind it, with the GUARDS.md of this folder
 mcp-guards -- npx -y @modelcontextprotocol/server-filesystem .
 
-# Specify a repository root directory explicitly
+# With the GUARDS.md of another folder
 mcp-guards --dir /path/to/repo -- python3 my_mcp_server.py
 
-# Return JSON-RPC -32002 error frames instead of MCP tool isError results
+# Answer a refused call with a JSON-RPC error and not with a tool result
 mcp-guards --jsonrpc-errors -- ./my-mcp-binary
 ```
 
-## MCP Client Configuration Example
+## In your .mcp.json
 
 ```json
 {
@@ -34,7 +34,7 @@ mcp-guards --jsonrpc-errors -- ./my-mcp-binary
 }
 ```
 
-## Conformance and Firewall Smoke Test
+## Test it
 
 ```bash
 cargo test -p mcp-guards
@@ -42,4 +42,4 @@ cargo test -p mcp-guards
 
 ## License
 
-Apache-2.0. Built and maintained by [Framers Lab, Inc.](https://www.guards.md)
+Apache-2.0, made by [Framers Lab](https://www.guards.md/about/).

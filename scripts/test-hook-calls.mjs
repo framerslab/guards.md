@@ -314,7 +314,7 @@ const changes = ['rm GUARDS.md', 'rm -rf .guards', 'find . -name "*.md" -delete'
 const dry = copyOf('dry', (text) => text.replace('mode: enforce', 'mode: dry-run'));
 for (const command of [...reads, ...changes, ...eases, noStep]) await ask({ command, want: 'allowed', dir: dry });
 for (const [name, value] of [['silent', 'off'], ['flagged', 'flag']]) {
-  const dir = copyOf(name, (text) => text.replace(/tool_call: \S+/, `tool_call: ${value}`));
+  const dir = copyOf(name, (text) => (/tool_call: /.test(text) ? text.replace(/tool_call: \S+/, `tool_call: ${value}`) : text.replace(/^mode: .*$/m, (mode) => `${mode}\nboundaries:\n  tool_call: ${value}`)));
   for (const command of [...reads.slice(0, 4), ...eases]) await ask({ command, want: 'allowed', dir });
   for (const command of [...changes, noStep]) await ask({ command, want: 'refused', dir });
 }

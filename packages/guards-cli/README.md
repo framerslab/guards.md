@@ -1,51 +1,44 @@
 # guards-md
 
-Zero-dependency Node 18+ CLI, repository discovery scanner, hook and ignore-file installer for 12 coding agents, stdio MCP JSON-RPC 2.0 firewall proxy and server, offline prompt compiler, and WHATWG Web Streams / `AsyncIterable` streaming secret and PII redactor (36 built-in deterministic detectors including `PASSWORD`) for `GUARDS.md` 1.0 policies (also published as `guards-cli` and optional mirror `@framers/guards-md`).
-
-- **Website:** https://www.guards.md/
-- **Approved Catalog:** https://www.guards.md/catalog.json
-- **Specification:** https://www.guards.md/spec/
-
-## CLI Commands
+[GUARDS.md](https://www.guards.md/) is a simple, open format for AI agent guardrails: one file in your repository that says what an AI agent may read, send and save. This package sets it up for coding agents such as Claude Code, Codex and OpenCode.
 
 ```bash
-# Write GUARDS.md and link any existing AGENTS.md early in place (no hidden folder writes by default)
-npx guards-md init
-
-# Write GUARDS.md without touching an existing AGENTS.md
-npx guards-md init --no-link-agents-md
-
-# Write GUARDS.md, link or create AGENTS.md, and install fail-closed coding-agent hooks
 npx guards-md init --hooks
-
-# Inspect repository signals (.gitignore secret globs, instruction rules, MCP configs)
-npx guards-md discover --json
-
-# Run self-tests on GUARDS.md policy tree and installed hooks
-npx guards-md doctor --json
-
-# Sync installed hooks and fences when GUARDS.md changes (add --check in CI to verify drift without writing)
-npx guards-md sync
-npx guards-md sync --check
-
-# Wrap any stdio MCP server with deterministic path and secret enforcement
-npx guards-md mcp-wrap -- npx -y @modelcontextprotocol/server-filesystem .
-
-# Pipe live command or token output through the sliding-window redactor
-your-command | npx guards-md pipe
-
-# Run all 46 GUARDS.md 1.0 conformance checks
-npx guards-md verify-conformance
 ```
 
-## Programmatic Runtime (`guards-md` and `guards-md/core`)
+That writes `GUARDS.md` and sets up Claude Code, Codex and OpenCode. From then on a small check looks at every file the agent opens and every command it runs, and refuses the ones that touch the list. It also works with permission prompts turned off.
 
-Import `guards-md/core` (or `guards-core` / `guards-sdk`) in Cloudflare Workers, Vercel Edge, Deno, Bun, or browsers with zero `node:*` imports:
-
-```js
-import { createGuardedFetch, createGuardPipeline, parseGuardsPolicy } from 'guards-md/core';
-
-const policy = parseGuardsPolicy(guardsMarkdown);
-const guardedFetch = createGuardedFetch({ policy });
-const pipeline = createGuardPipeline({ policy });
+```text
+$ cat .env
+GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
 ```
+
+**In Codex one step is left to you.** Start `codex` in the folder, trust the project, and approve the check in `/hooks`. Until then Codex skips it and says nothing.
+
+**What it does not stop.** It does not look inside a script that the agent writes to a file and then runs. If nobody is watching the agent, run it in a container or a virtual machine as well.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `npx guards-md init --hooks` | Writes the file and sets up the agents. `--all-agents` adds Cursor, GitHub Copilot, Cline, Gemini CLI and others, `--git` adds a check before each commit. |
+| `npx guards-md doctor` | Says whether the check works, and which agents have it. |
+| `npx guards-md sync` | Run it after you change the list. With `--check` it changes nothing and fails when something is out of date. |
+| `npx guards-md check .` | Looks for mistakes in every `GUARDS.md` of the repository. |
+| `npx guards-md discover` | Shows which files your `.gitignore`, `AGENTS.md` and `.mcp.json` already treat as secret. |
+| `npx guards-md uninstall` | Takes everything out again and leaves `GUARDS.md` and your own settings. |
+| `your-command \| npx guards-md pipe` | Takes keys and passwords out of what a command prints. |
+
+Needs Node 18 or newer and no other package. `npx guards-md --help` lists every option.
+
+## In your own app
+
+The same package can take secrets out of a model's answer while it is being written. For that, [`guards-sdk`](https://www.npmjs.com/package/guards-sdk) is the smaller one to install. [How it works](https://www.guards.md/redaction/)
+
+## More
+
+- [What each agent needs](https://www.guards.md/agents/)
+- [How we test it, and what came out](https://www.guards.md/tests/)
+- [Questions and answers](https://www.guards.md/faq/)
+- [The file format](https://www.guards.md/spec/)
+- [Source code](https://github.com/framerslab/guards.md), Apache-2.0

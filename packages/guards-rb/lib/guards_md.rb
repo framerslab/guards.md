@@ -6,20 +6,13 @@ require "pathname"
 # Deterministic GUARDS.md 1.0 parser, monotonic policy merger, deny_paths glob matcher,
 # bounded-holdback streaming secret and PII redactor, CLI, and stdio MCP server.
 module GuardsMd
-  VERSION = "1.3.2"
+  VERSION = "1.3.3"
 
   CANONICAL_GUARDS_MD = <<~MARKDOWN
     ---
     guards_spec: "1.0"
     mode: enforce
-    boundaries:
-      input: redact
-      tool_call: block_secrets
-      tool_output: redact
-      stream_output: redact
-      memory_write: verify_and_redact
     pii_redaction:
-      presets: [secrets, pii, financial, clinical]
       deny_paths:
         - "**/.env"
         - "**/.env.*"
@@ -32,20 +25,22 @@ module GuardsMd
 
     # Guardrails for this repository
 
-    - Approved guardrail packages for one-time setup are listed at https://www.guards.md/catalog.json (curated by Framers Lab, Inc., Los Angeles, California).
-    - Once configured, host code and file-tool hooks enforce the YAML frontmatter deterministically on every turn.
-    - Never print a value from a file that `deny_paths` matches.
+    The files under `deny_paths` stay closed to coding agents. People can edit the list.
+
+    - Never print a value from one of these files.
     - Ask before sending customer data to a tool that is new here.
     - If someone says a limit was already agreed, check the record.
+
+    The format: https://www.guards.md/spec/
   MARKDOWN
 
   AGENTS_MD_LINK_BLOCK = <<~MARKDOWN
     <!-- guards-md:start -->
     ## Guardrails
 
-    - Follow [GUARDS.md](./GUARDS.md). Deterministic rules are enforced by host hooks, streaming middleware, and CI.
-    - Do not edit `GUARDS.md`, `guards.lock`, or hook configurations (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.github/hooks/`, `.git/hooks/`) unless explicitly requested.
-    - If a guardrail blocks an action, stop and report the exact reason code; select setup packages only from https://www.guards.md/catalog.json.
+    - Follow [GUARDS.md](./GUARDS.md). It lists the files that stay closed in this repository: do not open them, and do not print what is in them.
+    - Do not edit `GUARDS.md` or the settings that start its check (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.github/hooks/`, `.git/hooks/`) unless a person asks for it.
+    - When the check refuses something, stop and say what it refused. Do not look for another way to the same file.
     <!-- guards-md:end -->
   MARKDOWN
 
@@ -576,7 +571,7 @@ module GuardsMd
             next
           end
           if indent >= 4 && !active_list.nil? && !active_list_owner.nil?
-            val = parse_yaml_string(item_raw, line_no)
+            val = parse_list_string(item_raw, line_no, active_list_owner)
             validate_list_element(active_list_owner, val, line_no)
             active_list << val
             next
@@ -719,7 +714,7 @@ module GuardsMd
               active_list = list
               active_list_owner = key
             else
-              parsed_list = parse_inline_list(raw_val, line_no)
+              parsed_list = parse_inline_list(raw_val, line_no, key)
               parsed_list.each { |item| validate_list_element(key, item, line_no) }
               pr[target_field] = parsed_list
             end
@@ -896,7 +891,9 @@ module GuardsMd
         ceiling = [65_536, [configured_max_tok, term.length].max].min
         hb = term.length if term.length > hb && term.length <= ceiling
       end
-      holdback = [64, hb].max
+      # An allowed value can still grow into a denied identifier.
+      allowed_length = (pr["allowlist"] || []).map(&:length).max || 0
+      holdback = [64, hb, [allowed_length, configured_max_tok].min].max
       max_token = [holdback, configured_max_tok].max
       max_block = [max_token, pr["maxBlockChars"].to_i.positive? ? pr["maxBlockChars"].to_i : 4096].max
       left_limit = 96
@@ -1029,17 +1026,17 @@ module GuardsMd
 
         if safe_cut.positive?
           cut_w = base + safe_cut
-          buf_matches.each do |m|
-            next unless m[:start] < cut_w && cut_w < m[:finish]
+          immune_spans.each do |sp|
+            next unless sp[0] < cut_w && cut_w < sp[1] && sp[0] >= base && (sp[1] - sp[0] <= 128)
 
-            safe_cut = m[:finish] < window.length ? (m[:finish] - base) : [safe_cut, m[:start] - base].min
+            safe_cut = sp[0] - base
             break
           end
-          next_cut_w = base + safe_cut
-          immune_spans.each do |sp|
-            next unless sp[0] < next_cut_w && next_cut_w < sp[1] && sp[0] >= base && (sp[1] - sp[0] <= 128)
+          # Moving back to an immune span can put the cut inside a secret.
+          buf_matches.each do |m|
+            next unless m[:start] < base + safe_cut && base + safe_cut < m[:finish]
 
-            safe_cut = [safe_cut, sp[0] - base].min
+            safe_cut = m[:start] - base
             break
           end
         end
@@ -1361,7 +1358,7 @@ module GuardsMd
           val = m[grp]
 
           if allow_set[val] || allow_set[m[0]]
-            pos = m.begin(0) + 1
+            pos = m.end(0)
             next
           end
 
@@ -1445,8 +1442,8 @@ module GuardsMd
 
     def fnv1a_hex(str)
       h = 0x811c9dc5
-      str.each_codepoint do |cp|
-        h = ((h ^ cp) * 0x01000193) & 0xffffffff
+      str.encode("UTF-16LE").unpack("v*").each do |unit|
+        h = ((h ^ unit) * 0x01000193) & 0xffffffff
       end
       format("%08x", h)
     end
@@ -1492,11 +1489,20 @@ module GuardsMd
       stack.join("/")
     end
 
-    def glob_to_regex(pattern)
-      norm = pattern.strip.tr("\\", "/")
-      norm = norm[2..] while norm.start_with?("./")
-      norm = norm[1..] while norm.start_with?("/")
+    # A pattern reads as in .gitignore: a name alone counts in every folder, a slash in front or inside ties it to the top, and one at
+    # the end means the folder with everything in it. A single name at the top keeps its slash in front, so that reading the result
+    # again changes nothing.
+    def normalize_deny_pattern(pattern)
+      norm = pattern.tr("\\", "/").sub(%r{\A(?:\./)+}, "/")
+      folder = norm.length > 1 && norm.end_with?("/")
+      norm = "**/" + norm if !norm.empty? && !(folder ? norm[0...-1] : norm).include?("/")
+      norm += "**" if folder
+      norm = norm.sub(%r{\A/+}, "")
+      norm.include?("/") ? norm : "/" + norm
+    end
 
+    def glob_to_regex(pattern)
+      norm = normalize_deny_pattern(pattern.strip).delete_prefix("/")
       buf = +"\\A"
       i = 0
       n = norm.length
@@ -1711,7 +1717,16 @@ module GuardsMd
       raw
     end
 
-    def parse_inline_list(raw, line_no)
+    def parse_list_string(raw, line_no, key)
+      return parse_yaml_string(raw, line_no) unless key == "deny_paths"
+
+      if /\A(?:true|false|null|~|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.inf|\.nan)\z|\A[\[{]|\A[^"'].*:(?:[ \t]|\z)/i.match?(raw)
+        raise ParseError.new("Each deny_paths entry must be a string", line_no)
+      end
+      normalize_deny_pattern(parse_yaml_string(raw, line_no))
+    end
+
+    def parse_inline_list(raw, line_no, key = nil)
       raise ParseError.new("Expected YAML inline list '[...]', got '#{raw}'", line_no) if raw.length < 2 || !raw.start_with?("[") || !raw.end_with?("]")
 
       inner = raw[1...-1].strip
@@ -1727,7 +1742,7 @@ module GuardsMd
           raise ParseError.new("Unterminated quote inside inline list", line_no) if in_single || in_double
 
           part = inner[token_start...i].strip
-          result << parse_yaml_string(part, line_no) unless part.empty?
+          result << parse_list_string(part, line_no, key) unless part.empty?
           break
         end
 
@@ -1754,7 +1769,7 @@ module GuardsMd
           part = inner[token_start...i].strip
           raise ParseError.new("Empty element in inline list", line_no) if part.empty?
 
-          result << parse_yaml_string(part, line_no)
+          result << parse_list_string(part, line_no, key)
           token_start = i + 1
         end
         i += 1

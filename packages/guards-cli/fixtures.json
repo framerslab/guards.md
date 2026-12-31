@@ -114,6 +114,36 @@
           "categories": ["PASSWORD", "EMAIL"]
         }
       }
+    },
+    {
+      "id": "valid-unquoted-version",
+      "markdown": "---\nguards_spec: 1.0\n---\n",
+      "expected": {
+        "guardsSpec": "1.0"
+      }
+    },
+    {
+      "id": "valid-folder-patterns",
+      "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  deny_paths:\n    - secrets/\n    - config/secrets/\n    - /secrets/\n    - ./private/\n---\n",
+      "expected": {
+        "piiRedaction": {
+          "denyPaths": [
+            "**/secrets/**",
+            "config/secrets/**",
+            "secrets/**",
+            "private/**"
+          ]
+        }
+      }
+    },
+    {
+      "id": "valid-inline-patterns",
+      "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  deny_paths: [secrets/, /.env, \"123\", \"true\", \"null\"]\n---\n",
+      "expected": {
+        "piiRedaction": {
+          "denyPaths": ["**/secrets/**", "/.env", "**/123", "**/true", "**/null"]
+        }
+      }
     }
   ],
   "parseInvalid": [
@@ -186,6 +216,46 @@
       "id": "invalid-unknown-category",
       "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  categories: [\"EMIAL_TYPO\"]\n---\n",
       "reason": "Unknown PII category"
+    },
+    {
+      "id": "invalid-tabs-before-key",
+      "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n\t\tdeny_paths: [secrets/]\n---\n",
+      "reason": "Indentation must use spaces"
+    },
+    {
+      "id": "invalid-tab-before-item",
+      "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  deny_paths:\n  \t\t- secrets/\n---\n",
+      "reason": "List indentation must use spaces"
+    },
+    {
+      "id": "invalid-number-pattern",
+      "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  deny_paths:\n    - 123\n---\n",
+      "reason": "Each deny_paths entry must be a string"
+    },
+    {
+      "id": "invalid-inline-number-pattern",
+      "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  deny_paths: [123, secrets/]\n---\n",
+      "reason": "Each deny_paths entry must be a string"
+    },
+    {
+      "id": "invalid-boolean-pattern",
+      "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  deny_paths: [secrets/, false]\n---\n",
+      "reason": "Each deny_paths entry must be a string"
+    },
+    {
+      "id": "invalid-null-pattern",
+      "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  deny_paths:\n    - null\n---\n",
+      "reason": "Each deny_paths entry must be a string"
+    },
+    {
+      "id": "invalid-mapping-pattern",
+      "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  deny_paths:\n    - {path: private}\n---\n",
+      "reason": "Each deny_paths entry must be a string"
+    },
+    {
+      "id": "invalid-list-pattern",
+      "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  deny_paths: [[private]]\n---\n",
+      "reason": "Each deny_paths entry must be a string"
     }
   ],
   "mergeMonotonic": [
@@ -248,7 +318,19 @@
     { "path": ".ssh/id_rsa", "patterns": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"], "denied": true },
     { "path": ".ssh/id_ed25519", "patterns": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"], "denied": true },
     { "path": "docs/schema.keywords.md", "patterns": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"], "denied": false },
-    { "path": "src/config/env.ts", "patterns": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"], "denied": false }
+    { "path": "src/config/env.ts", "patterns": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"], "denied": false },
+    { "path": "apps/web/.env", "patterns": [".env"], "denied": true },
+    { "path": "deep/er/Site.PEM", "patterns": ["*.pem"], "denied": true },
+    { "path": "app/.env", "patterns": ["./.env"], "denied": false },
+    { "path": "app/config/prod.json", "patterns": ["config/prod.json"], "denied": false },
+    {"path": "secrets/a.txt", "patterns": ["secrets/"], "denied": true},
+    {"path": "apps/Secrets/deep/a.txt", "patterns": ["secrets/"], "denied": true},
+    {"path": "apps/secrets", "patterns": ["secrets/"], "denied": false},
+    {"path": "config/secrets/a.txt", "patterns": ["config/secrets/"], "denied": true},
+    {"path": "apps/config/secrets/a.txt", "patterns": ["config/secrets/"], "denied": false},
+    {"path": "apps/secrets/a.txt", "patterns": ["/secrets/"], "denied": false},
+    {"path": ".env", "patterns": ["/.env"], "denied": true},
+    {"path": "app/.env", "patterns": ["/.env"], "denied": false}
   ],
   "streamingVectors": [
     {

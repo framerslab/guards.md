@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- The picture that shows when somebody shares a link to the site: site/og-image.png, 1200 by 630.
+     Draw it again with: node scripts/site/screens.mjs --card -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  @font-face { font-family: "Card Sans"; src: url("/fonts/atkinson-hyperlegible-next.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+  @font-face { font-family: "Card Mono"; src: url("/fonts/atkinson-hyperlegible-mono.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+  * { margin: 0; box-sizing: border-box; }
+  body { position: relative; width: 1200px; height: 630px; overflow: hidden; background: #050706; color: #F3F9F4; -webkit-font-smoothing: antialiased; }
+  svg { position: absolute; inset: 0; }
+  h1 { position: absolute; top: 84px; left: 66px; font: 600 104px/1 "Card Mono"; letter-spacing: -0.065em; }
+  p { position: absolute; top: 236px; left: 72px; width: 660px; font: 600 62px/1.13 "Card Sans"; letter-spacing: -0.028em; }
+  ul { position: absolute; bottom: 74px; left: 72px; display: flex; gap: 40px; padding: 0; list-style: none; font: 600 29px/1 "Card Sans"; color: #9EF59B; white-space: nowrap; }
+</style>
+</head>
+<body>
+  <svg width="1200" height="630" viewBox="0 0 1200 630">
+    <g fill="#2C7A45">
+      <polygon points="967.0,91.0 967.0,170.5 997.0,194.5 997.0,115.0"/>
+      <polygon points="781.5,170.5 781.5,356.0 811.5,380.0 811.5,194.5"/>
+      <polygon points="1126.0,250.0 1126.0,515.0 1156.0,539.0 1156.0,274.0"/>
+      <polygon points="967.0,250.0 967.0,356.0 997.0,380.0 997.0,274.0"/>
+    </g>
+    <g fill="#174D2B">
+      <polygon points="967.0,170.5 781.5,170.5 811.5,194.5 997.0,194.5"/>
+      <polygon points="781.5,356.0 702.0,356.0 732.0,380.0 811.5,380.0"/>
+      <polygon points="1126.0,515.0 861.0,515.0 891.0,539.0 1156.0,539.0"/>
+      <polygon points="967.0,356.0 861.0,356.0 891.0,380.0 997.0,380.0"/>
+    </g>
+    <g fill="#9EF59B">
+      <polygon points="702.0,91.0 967.0,91.0 967.0,170.5 781.5,170.5 781.5,356.0 702.0,356.0"/>
+      <polygon points="1046.5,250.0 1126.0,250.0 1126.0,515.0 861.0,515.0 861.0,435.5 1046.5,435.5"/>
+      <polygon points="861.0,250.0 967.0,250.0 967.0,356.0 861.0,356.0"/>
+    </g>
+  </svg>
+  <h1>GUARDS.md</h1>
+  <p>A simple, open<br />format for AI agent guardrails</p>
+  <ul><li>Coding agents</li><li>MCP servers</li><li>Your own app</li></ul>
+</body>
+</html>

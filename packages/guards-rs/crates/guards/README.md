@@ -1,11 +1,13 @@
-# guards
+# guards for Rust
 
-Deterministic Rust runtime for the `GUARDS.md` 1.0 open policy format, monotonic directory inheritance, `deny_paths` glob matching, legacy guardrail rule conversion, and bounded-lookahead streaming secret and PII redaction across 36 built-in detectors. All regular expressions execute in guaranteed linear time on `regex-lite` with zero transitive runtime dependencies and explicit code-point window tracking.
+Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is still writing it. For Rust 1.74 and newer. The only dependency is `regex-lite`.
+
+To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 
 ## Install
 
 ```bash
-cargo add --git https://github.com/framerslab/guards.md --tag v1.3.2 guards
+cargo add --git https://github.com/framerslab/guards.md --tag v1.3.3 guards
 ```
 
 ## Example
@@ -13,30 +15,44 @@ cargo add --git https://github.com/framerslab/guards.md --tag v1.3.2 guards
 ```rust
 use guards::{match_deny_path, parse_policy, StreamOptions, StreamRedactor};
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let markdown = std::fs::read_to_string("GUARDS.md")?;
-    let policy = parse_policy(&markdown)?;
-    assert!(match_deny_path("apps/web/.env.production", &policy.pii_redaction.deny_paths));
+fn main() {
+    let policy = parse_policy(r#"---
+guards_spec: "1.0"
+pii_redaction:
+  deny_paths:
+    - "**/.env"
+---
+"#).unwrap();
+    let mut guard = StreamRedactor::new(StreamOptions::from_policy(&policy));
+    let first = concat!("sk-", "proj-", "9K8mN7pQ6rS5tU4v");
+    let mut safe = guard.push(first);
+    safe.push_str(&guard.push("W3xY2zA1bC0dE9fG8hJ7kL6m"));
+    safe.push_str(&guard.flush());
+    println!("{safe}");
 
-    let mut redactor = StreamRedactor::new(StreamOptions::from_policy(&policy));
-    let mut out = redactor.push("Reach alice@company.org or ");
-    out.push_str(&redactor.push("bob@company.org"));
-    out.push_str(&redactor.flush());
-    assert_eq!(out, "Reach [EMAIL] or [EMAIL]");
-    Ok(())
+    for path in [".env", "src/index.ts"] {
+        let blocked = match_deny_path(path, &policy.pii_redaction.deny_paths);
+        println!("{path}: {}", if blocked { "blocked" } else { "allowed" });
+    }
 }
 ```
 
-## Conformance
+```text
+[OPENAI_KEY_REDACTED]
+.env: blocked
+src/index.ts: allowed
+```
 
-Run the 46 cross-language `GUARDS.md` 1.0 conformance checks in code or via `cargo test`:
+## Test it
+
+The 69 test cases that every language version shares are in the crate:
 
 ```rust
 use guards::{verify_conformance, EMBEDDED_FIXTURES_JSON};
 
 let report = verify_conformance(EMBEDDED_FIXTURES_JSON);
 assert!(report.is_ok());
-assert_eq!(report.passed, 46);
+assert_eq!(report.passed, 69);
 ```
 
 ```bash
@@ -45,4 +61,4 @@ cargo test -p guards
 
 ## License
 
-Apache-2.0. Built and maintained by [Framers Lab, Inc.](https://www.guards.md)
+Apache-2.0, made by [Framers Lab](https://www.guards.md/about/).

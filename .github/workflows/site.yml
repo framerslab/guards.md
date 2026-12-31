@@ -1,0 +1,46 @@
+name: Site
+
+# Opens every page of guards.md in a real browser at twelve widths, in dark and light, and checks what a reader would
+# notice. See scripts/site/screens.mjs. The pictures are kept for a week.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'site/**'
+      - 'scripts/site/**'
+      - '.github/workflows/site.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pages:
+    name: Every page at every width
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: One header and footer, no dead links, and the text for AI tools is current
+        run: |
+          node scripts/site/shared-parts.mjs --check
+          node scripts/site/llms-full.mjs --check
+      - name: Every page in a browser
+        run: |
+          npm install --no-save --no-audit --no-fund puppeteer@24
+          node scripts/site/screens.mjs --full --shots shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pages
+          path: shots
+          retention-days: 7
+          if-no-files-found: ignore

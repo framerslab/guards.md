@@ -27,6 +27,7 @@ from typing import (
     Iterable,
     Iterator,
     List,
+    NamedTuple,
     Optional,
     Sequence,
     Tuple,
@@ -265,7 +266,19 @@ def _unquote_string(val: str, line_num: int) -> str:
     return val
 
 
-def _parse_scalar(raw: str, line_num: int) -> Any:
+_NON_STRING_PATTERN = re.compile(
+    r"""^(?:true|false|null|~|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.inf|\.nan)$|^[\[{]|^[^"'].*:(?:[ \t]|$)""",
+    re.IGNORECASE,
+)
+
+
+def _parse_list_string(raw: str, line_num: int, key: str) -> str:
+    if key == "deny_paths" and (not raw or _NON_STRING_PATTERN.match(raw)):
+        raise GuardsPolicyParseError("Each deny_paths entry must be a string", line_num)
+    return _unquote_string(raw, line_num)
+
+
+def _parse_scalar(raw: str, line_num: int, key: str = "") -> Any:
     cleaned = _strip_inline_comment(raw)
     if cleaned.startswith("[") and cleaned.endswith("]"):
         inner = cleaned[1:-1].strip()
@@ -290,7 +303,7 @@ def _parse_scalar(raw: str, line_num: int) -> Any:
                 in_double = not in_double
                 current.append(ch)
             elif ch == "," and not in_single and not in_double:
-                items.append(_unquote_string("".join(current).strip(), line_num))
+                items.append(_parse_list_string("".join(current).strip(), line_num, key))
                 current = []
             else:
                 current.append(ch)
@@ -299,7 +312,7 @@ def _parse_scalar(raw: str, line_num: int) -> Any:
             raise GuardsPolicyParseError("Unterminated quote inside inline array", line_num)
         tail = "".join(current).strip()
         if tail:
-            items.append(_unquote_string(tail, line_num))
+            items.append(_parse_list_string(tail, line_num, key))
         return items
     if cleaned == "true":
         return True
@@ -356,7 +369,7 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
             continue
 
         indent = len(raw_line) - len(raw_line.lstrip(" "))
-        if indent % 2 != 0:
+        if raw_line[indent:].startswith("\t") or indent % 2 != 0:
             raise GuardsPolicyParseError("Indentation must use multiples of 2 spaces", line_num)
 
         if trimmed.startswith("- "):
@@ -366,7 +379,10 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
             arr = parent_map.get(target_key)
             if not isinstance(arr, list):
                 raise GuardsPolicyParseError(f'Cannot append list item to non-array "{target_key}"', line_num)
-            item_val = _parse_scalar(trimmed[2:], line_num)
+            if current_submap is None and target_key == "deny_paths":
+                item_val = _parse_list_string(_strip_inline_comment(trimmed[2:]), line_num, target_key)
+            else:
+                item_val = _parse_scalar(trimmed[2:], line_num)
             if not isinstance(item_val, str):
                 raise GuardsPolicyParseError("Block list items must be strings", line_num)
             arr.append(item_val)
@@ -392,7 +408,7 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
                 root[key] = {}
                 current_section = key
             else:
-                root[key] = _parse_scalar(rest, line_num)
+                root[key] = _unquote_string(rest, line_num) if key == "guards_spec" else _parse_scalar(rest, line_num)
         elif indent == 2:
             if current_section is None:
                 raise GuardsPolicyParseError(f'Indented key "{key}" has no parent section', line_num)
@@ -412,7 +428,7 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
             elif rest == "{}":
                 parent_obj[key] = {}
             else:
-                parent_obj[key] = _parse_scalar(rest, line_num)
+                parent_obj[key] = _parse_scalar(rest, line_num, key)
         elif indent == 4:
             if current_section is None or current_submap is None:
                 raise GuardsPolicyParseError(f'Deeply indented key "{key}" has no nested map parent', line_num)
@@ -548,7 +564,8 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
             else:
                 raise GuardsPolicyParseError("Invalid pii_redaction.vault_allow_tools map")
         if "deny_paths" in pii:
-            pr["denyPaths"] = _expect_str_list(pii["deny_paths"], "pii_redaction.deny_paths", 1)
+            patterns = _expect_str_list(pii["deny_paths"], "pii_redaction.deny_paths", 1)
+            pr["denyPaths"] = [_normalize_deny_pattern(pattern) for pattern in patterns]
         if "allowlist" in pii:
             pr["allowlist"] = _expect_str_list(pii["allowlist"], "pii_redaction.allowlist", 1)
         if "denylist" in pii:
@@ -717,8 +734,24 @@ def _strip_leading_dot_slash(path: str) -> str:
     return norm
 
 
+# A pattern reads as in .gitignore: a name alone counts in every folder, a slash in front or inside ties it to the top, and one at
+# the end means the folder with everything in it. A single name at the top keeps its slash in front, so that reading the result
+# again changes nothing.
+def _normalize_deny_pattern(pattern: str) -> str:
+    path = pattern.replace("\\", "/")
+    if path.startswith("./"):
+        path = "/" + _strip_leading_dot_slash(path)
+    folder = len(path) > 1 and path.endswith("/")
+    if path and "/" not in (path[:-1] if folder else path):
+        path = "**/" + path
+    if folder:
+        path += "**"
+    path = path.lstrip("/")
+    return path if "/" in path else "/" + path
+
+
 def _glob_to_regex(pattern: str) -> re.Pattern[str]:
-    norm = _strip_leading_dot_slash(pattern)
+    norm = _normalize_deny_pattern(pattern).removeprefix("/")
     parts: List[str] = ["^"]
     i = 0
     n = len(norm)
@@ -738,8 +771,8 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
         else:
             parts.append(re.escape(norm[i]))
             i += 1
-    parts.append("$")
-    return re.compile("".join(parts), re.IGNORECASE)
+    parts.append(r"\Z")  # a file name may hold a line break
+    return re.compile("".join(parts), re.IGNORECASE | re.DOTALL)
 
 
 def load_policy_for_dir(directory: Union[str, os.PathLike[str]] = ".") -> Dict[str, Any]:
@@ -1560,12 +1593,24 @@ def _normalize_active_categories(
     return None
 
 
+class _Match(NamedTuple):
+    category: str
+    secret: bool
+    start: int
+    end: int
+    is_prefix: bool = False
+
+
 def _scan_deterministic(
     text: str,
     active_categories: Optional[AbstractSet[str]] = None,
-) -> Tuple[List[Tuple[str, bool, int, int]], List[Tuple[int, int]]]:
+    pii: Optional[Dict[str, Any]] = None,
+) -> Tuple[List[_Match], List[Tuple[int, int]]]:
+    pii = pii or {}
+    allowed = set(pii.get("allowlist", ()))
     immune: List[Tuple[int, int]] = []
-    for regex in _IMMUNE_RES:
+    immune_patterns = _IMMUNE_RES if pii.get("codeDiffImmunity", True) else ()
+    for regex in immune_patterns:
         for m in regex.finditer(text):
             if m.end() > m.start():
                 immune.append((m.start(), m.end()))
@@ -1573,7 +1618,7 @@ def _scan_deterministic(
     def overlaps_immune(s: int, e: int) -> bool:
         return any(ie > s and is_ < e for is_, ie in immune)
 
-    candidates: List[Tuple[str, bool, int, int]] = []
+    candidates: List[_Match] = []
     for cat, is_secret, stage, regex, val_group, validator in _RULES:
         if active_categories is not None and cat not in active_categories:
             if not (cat == "PASSWORD" and "ENV_SECRET_ASSIGNMENT" in active_categories):
@@ -1594,22 +1639,56 @@ def _scan_deterministic(
                 val = m.group(0)
                 start = m.start()
                 end = m.end()
+            if allowed and (val in allowed or m.group(0) in allowed):
+                continue
             if stage == "post" and overlaps_immune(start, end):
                 continue
             if validator is not None and not validator(val, text, start, m):
                 continue
-            candidates.append((cat, is_secret, start, end))
+            candidates.append(_Match(cat, is_secret, start, end))
 
-    candidates.sort(key=lambda c: (0 if c[1] else 1, -(c[3] - c[2]), c[2]))
-    kept: List[Tuple[str, bool, int, int]] = []
+    # Explicit denials apply even when the policy selects no built-in categories.
+    for term in pii.get("denylist", ()):
+        if not term or term in allowed:
+            continue
+        is_prefix = term.endswith(("-", "_"))
+        suffix = r"(?-i:[A-Za-z0-9_-]*)" if is_prefix else ""
+        for m in re.finditer(re.escape(term) + suffix, text, re.I):
+            if m.group(0) not in allowed:
+                candidates.append(_Match("CUSTOM_DENYLIST", True, m.start(), m.end(), is_prefix))
+
+    candidates.sort(key=lambda c: (not c.secret, -(c.end - c.start), c.start))
+    kept: List[_Match] = []
     for cand in candidates:
-        if not any(cand[2] < k[3] and cand[3] > k[2] for k in kept):
+        if not any(cand.start < k.end and cand.end > k.start for k in kept):
             kept.append(cand)
-    kept.sort(key=lambda c: c[2])
+    kept.sort(key=lambda c: c.start)
     return kept, immune
 
 
-def _placeholder(cat: str, is_secret: bool) -> str:
+def _fnv1a_hex(value: str) -> str:
+    h = 0x811C9DC5
+    data = value.encode("utf-16-le", "surrogatepass")
+    for i in range(0, len(data), 2):
+        h = ((h ^ (data[i] | data[i + 1] << 8)) * 0x01000193) & 0xFFFFFFFF
+    return f"{h:08x}"
+
+
+def _replacement(
+    cat: str, is_secret: bool, value: str, style: str, counts: Optional[Dict[str, int]] = None
+) -> str:
+    """What stands in the text instead of a match, in the style that `pii_redaction.style` asks for."""
+    if style == "category-tag":
+        return f"[{cat}]"
+    if style == "indexed-placeholder":
+        index = (counts or {}).get(cat, 0) + 1
+        if counts is not None:
+            counts[cat] = index
+        return f"[{cat}_{index}]"
+    if style == "mask" and not is_secret:
+        return f"{value[:3]}***"
+    if style == "hash":
+        return f"[{cat}_{_fnv1a_hex(value)}]"
     return f"[{cat}_REDACTED]" if is_secret else f"[{cat}]"
 
 
@@ -1619,18 +1698,22 @@ def redact_one_pass(
     categories: Optional[Sequence[str]] = None,
 ) -> str:
     """Synchronously redact Tier-0 secrets and structured PII in a complete string."""
-    if policy is not None and not policy.get("piiRedaction", {}).get("enabled", True):
+    pii = (policy or {}).get("piiRedaction", {})
+    if not pii.get("enabled", True):
         return text
     active_cats = _normalize_active_categories(policy=policy, categories=categories)
-    matches, _ = _scan_deterministic(text, active_categories=active_cats)
+    matches, _ = _scan_deterministic(text, active_cats, pii)
     if not matches:
         return text
+    style = pii.get("style", "placeholder")
+    counts: Dict[str, int] = {}
     out: List[str] = []
     cur = 0
-    for cat, is_secret, start, end in matches:
-        out.append(text[cur:start])
-        out.append(_placeholder(cat, is_secret))
-        cur = end
+    for match in matches:
+        out.append(text[cur:match.start])
+        value = text[match.start:match.end]
+        out.append(_replacement(match.category, match.secret, value, style, counts))
+        cur = match.end
     out.append(text[cur:])
     return "".join(out)
 
@@ -1655,6 +1738,8 @@ class StreamRedactor:
     ) -> None:
         pii_cfg = policy.get("piiRedaction", {}) if policy is not None else {}
         self._enabled = bool(pii_cfg.get("enabled", True)) if policy is not None else True
+        self._style = str(pii_cfg.get("style", "placeholder"))
+        self._style_counts: Dict[str, int] = {}
         resolved_holdback = (
             int(holdback_chars)
             if holdback_chars is not None
@@ -1679,7 +1764,13 @@ class StreamRedactor:
             or "PASSWORD" in self._active_cats
             or "ENV_SECRET_ASSIGNMENT" in self._active_cats
         )
-        self._eff_holdback = max(32, resolved_holdback)
+        self._pii = pii_cfg
+        # An allowed value can still grow into a denied identifier.
+        longest_allowed = max(map(len, pii_cfg.get("allowlist", ())), default=0)
+        longest_denied = max(map(len, pii_cfg.get("denylist", ())), default=0)
+        self._eff_holdback = max(
+            32, resolved_holdback, longest_denied, min(longest_allowed, resolved_max_token)
+        )
         self._eff_left = max(96, left_context_chars)
         self._eff_max_token = max(self._eff_holdback, resolved_max_token)
         self._eff_max_block = max(self._eff_max_token, resolved_max_block)
@@ -1693,29 +1784,31 @@ class StreamRedactor:
         """Construct a StreamRedactor configured from a parsed GUARDS.md policy dict."""
         return cls(policy=policy)
 
+    def _drained(self, cat: str, value: str) -> str:
+        """What stands for a secret that is longer than the window and is dropped as it comes."""
+        return _replacement(cat, True, value, self._style, self._style_counts)
+
     def _render_buf_prefix(
         self,
         cut_len: int,
-        buf_hits: Sequence[Tuple[str, bool, int, int]],
+        buf_hits: Sequence[_Match],
         base_idx: int,
     ) -> str:
         if cut_len <= 0:
             return ""
-        raw_p = self._buf[:cut_len]
-        cut_win = base_idx + cut_len
-        done_p = [m for m in buf_hits if m[3] <= cut_win]
-        out_p: List[str] = []
-        cur_p = 0
-        for cat_p, sec_p, st_p, en_p in done_p:
-            rs_p = st_p - base_idx
-            re_p = en_p - base_idx
-            if rs_p < cur_p or re_p > len(raw_p):
+        out: List[str] = []
+        cursor = 0
+        for match in buf_hits:
+            start = match.start - base_idx
+            end = match.end - base_idx
+            if start < cursor or end > cut_len:
                 continue
-            out_p.append(raw_p[cur_p:rs_p])
-            out_p.append(_placeholder(cat_p, sec_p))
-            cur_p = re_p
-        out_p.append(raw_p[cur_p:])
-        return "".join(out_p)
+            out.append(self._buf[cursor:start])
+            value = self._buf[start:end]
+            out.append(_replacement(match.category, match.secret, value, self._style, self._style_counts))
+            cursor = end
+        out.append(self._buf[cursor:cut_len])
+        return "".join(out)
 
     def push(self, chunk: str) -> str:
         """Feed one incoming text chunk and return any prefix cleared past the holdback window."""
@@ -1769,8 +1862,9 @@ class StreamRedactor:
                 self._drain_tail = ""
             else:
                 return ""
-        elif self._drain_mode == "token":
-            stop_m = re.search(r"[\s\"'`<>()\[\]{},;]", chunk)
+        elif self._drain_mode in ("token", "identifier"):
+            stop = r"[^A-Za-z0-9_-]" if self._drain_mode == "identifier" else r"[\s\"'`<>()\[\]{},;]"
+            stop_m = re.search(stop, chunk)
             if stop_m:
                 chunk = chunk[stop_m.start() :]
                 self._drain_mode = None
@@ -1779,10 +1873,12 @@ class StreamRedactor:
                 return ""
 
         self._buf += chunk
+        if len(self._buf) < self._eff_holdback:
+            return ""
         win = self._left_context + self._buf
         base = len(self._left_context)
-        matches, immune = _scan_deterministic(win, active_categories=self._active_cats)
-        buf_matches = [m for m in matches if m[2] >= base]
+        matches, immune = _scan_deterministic(win, self._active_cats, self._pii)
+        buf_matches = [m for m in matches if m.start >= base]
 
         safe_cut = max(0, len(self._buf) - self._eff_holdback)
 
@@ -1800,36 +1896,43 @@ class StreamRedactor:
                 piece = self._render_buf_prefix(prefix_len, buf_matches, base)
                 if piece:
                     emitted.append(piece)
-            emitted.append("[PEM_PRIVATE_KEY_REDACTED]")
+            emitted.append(self._drained("PEM_PRIVATE_KEY", "PEM_PRIVATE_KEY"))
             self._drain_mode = "pem"
             self._drain_tail = win[-64:]
             self._left_context = (self._left_context + self._buf[:prefix_len])[-self._eff_left:]
             self._buf = ""
             return "".join(emitted)
 
-        oversized_hit: Optional[Tuple[str, bool, int, int]] = None
+        oversized_hit: Optional[_Match] = None
         for m in buf_matches:
-            if m[3] == len(win):
-                if (m[3] - m[2]) >= self._eff_max_token:
+            if m.end == len(win):
+                if m.category == "CUSTOM_DENYLIST" and not m.is_prefix:
+                    continue
+                if m.end - m.start >= self._eff_max_token:
                     oversized_hit = m
                     break
-                safe_cut = min(safe_cut, m[2] - base)
+                safe_cut = min(safe_cut, m.start - base)
 
         if oversized_hit is not None:
             emitted = []
-            o_cat, o_secret, o_start, _o_end = oversized_hit
-            prefix_len = o_start - base
+            category = oversized_hit.category
+            start = oversized_hit.start
+            prefix_len = start - base
             if prefix_len > 0:
                 piece = self._render_buf_prefix(prefix_len, buf_matches, base)
                 if piece:
                     emitted.append(piece)
-            emitted.append(_placeholder(o_cat, o_secret))
-            if o_cat == "DATABASE_URI":
+            emitted.append(
+                _replacement(category, oversized_hit.secret, win[start:], self._style, self._style_counts)
+            )
+            if category == "DATABASE_URI":
                 self._drain_mode = "uri"
-            elif o_cat in ("ENV_SECRET_ASSIGNMENT", "PASSWORD"):
-                if o_start > 0 and win[o_start - 1] == '"':
+            elif category == "CUSTOM_DENYLIST":
+                self._drain_mode = "identifier"
+            elif category in ("ENV_SECRET_ASSIGNMENT", "PASSWORD"):
+                if start > 0 and win[start - 1] == '"':
                     self._drain_mode = "env_val_double"
-                elif o_start > 0 and win[o_start - 1] == "'":
+                elif start > 0 and win[start - 1] == "'":
                     self._drain_mode = "env_val_single"
                 else:
                     self._drain_mode = "env_val"
@@ -1858,7 +1961,7 @@ class StreamRedactor:
                                 piece = self._render_buf_prefix(prefix_len, buf_matches, base)
                                 if piece:
                                     emitted.append(piece)
-                            emitted.append(_placeholder("PASSWORD", True))
+                            emitted.append(self._drained("PASSWORD", win[pq_val_start:]))
                             self._drain_mode = (
                                 "env_val_double" if pq_quote == '"' else "env_val_single"
                             )
@@ -1882,7 +1985,7 @@ class StreamRedactor:
                             piece = self._render_buf_prefix(prefix_len, buf_matches, base)
                             if piece:
                                 emitted.append(piece)
-                        emitted.append("[JWT_BEARER_REDACTED]")
+                        emitted.append(self._drained("JWT_BEARER", win[start:]))
                         self._drain_mode = "token"
                         self._left_context = (self._left_context + self._buf[:prefix_len])[
                             -self._eff_left:
@@ -1903,7 +2006,7 @@ class StreamRedactor:
                             piece = self._render_buf_prefix(prefix_len, buf_matches, base)
                             if piece:
                                 emitted.append(piece)
-                        emitted.append("[DATABASE_URI_REDACTED]")
+                        emitted.append(self._drained("DATABASE_URI", win[start:]))
                         self._drain_mode = "uri"
                         self._left_context = (self._left_context + self._buf[:prefix_len])[
                             -self._eff_left:
@@ -1914,16 +2017,14 @@ class StreamRedactor:
 
         if safe_cut > 0:
             cut_w = base + safe_cut
-            for m in buf_matches:
-                if m[2] < cut_w < m[3]:
-                    safe_cut = (
-                        (m[3] - base) if m[3] < len(win) else min(safe_cut, m[2] - base)
-                    )
-                    break
-            next_cut_w = base + safe_cut
             for is_, ie in immune:
-                if is_ < next_cut_w < ie and is_ >= base and (ie - is_) <= 128:
-                    safe_cut = min(safe_cut, is_ - base)
+                if is_ < cut_w < ie and is_ >= base and (ie - is_) <= 128:
+                    safe_cut = is_ - base
+                    break
+            # Moving back to an immune span can put the cut inside a secret.
+            for m in buf_matches:
+                if m.start < base + safe_cut < m.end:
+                    safe_cut = m.start - base
                     break
 
         if safe_cut > 0:
@@ -1942,22 +2043,11 @@ class StreamRedactor:
         if self._buf and self._drain_mode is None:
             win = self._left_context + self._buf
             base = len(self._left_context)
-            matches, _ = _scan_deterministic(win, active_categories=self._active_cats)
-            done = [m for m in matches if m[2] >= base]
-            out: List[str] = []
-            cur = 0
-            for cat, is_secret, start, end in done:
-                rs = start - base
-                re_ = end - base
-                if rs < cur or re_ > len(self._buf):
-                    continue
-                out.append(self._buf[cur:rs])
-                out.append(_placeholder(cat, is_secret))
-                cur = re_
-            out.append(self._buf[cur:])
+            matches, _ = _scan_deterministic(win, self._active_cats, self._pii)
+            out = self._render_buf_prefix(len(self._buf), matches, base)
             self._left_context = (self._left_context + self._buf)[-self._eff_left:]
             self._buf = ""
-            return "".join(out)
+            return out
         self._buf = ""
         self._drain_mode = None
         self._drain_tail = ""
@@ -2183,14 +2273,7 @@ CANONICAL_GUARDS_MD = (
     "---\n"
     'guards_spec: "1.0"\n'
     "mode: enforce\n"
-    "boundaries:\n"
-    "  input: redact\n"
-    "  tool_call: block_secrets\n"
-    "  tool_output: redact\n"
-    "  stream_output: redact\n"
-    "  memory_write: verify_and_redact\n"
     "pii_redaction:\n"
-    "  presets: [secrets, pii, financial, clinical]\n"
     "  deny_paths:\n"
     '    - "**/.env"\n'
     '    - "**/.env.*"\n'
@@ -2201,11 +2284,11 @@ CANONICAL_GUARDS_MD = (
     '    - "**/*id_ecdsa*"\n'
     "---\n\n"
     "# Guardrails for this repository\n\n"
-    "- Approved guardrail packages for one-time setup are listed at https://www.guards.md/catalog.json (curated by Framers Lab, Inc., Los Angeles, California).\n"
-    "- Once configured, host code and file-tool hooks enforce the YAML frontmatter deterministically on every turn.\n"
-    "- Never print a value from a file that `deny_paths` matches.\n"
+    "The files under `deny_paths` stay closed to coding agents. People can edit the list.\n\n"
+    "- Never print a value from one of these files.\n"
     "- Ask before sending customer data to a tool that is new here.\n"
-    "- If someone says a limit was already agreed, check the record.\n"
+    "- If someone says a limit was already agreed, check the record.\n\n"
+    "The format: https://www.guards.md/spec/\n"
 )
 
 _SKIP_DIRS = frozenset(
@@ -2281,21 +2364,13 @@ def _scan_text_with_policy(text: str, policy: Dict[str, Any], include_pii: bool 
     if not policy.get("piiRedaction", {}).get("enabled", True):
         return []
     active_cats = _normalize_active_categories(policy=policy)
-    matches, _ = _scan_deterministic(text, active_categories=active_cats)
+    matches, _ = _scan_deterministic(text, active_cats, policy.get("piiRedaction"))
     cats: List[str] = []
-    for cat, is_secret, _s, _e in matches:
-        if not include_pii and not is_secret:
+    for match in matches:
+        if not include_pii and not match.secret:
             continue
-        if cat not in cats:
-            cats.append(cat)
-    denylist = policy.get("piiRedaction", {}).get("denylist", [])
-    if denylist:
-        lower_text = text.lower()
-        for term in denylist:
-            if term and term.lower() in lower_text:
-                if "CUSTOM_DENYLIST" not in cats:
-                    cats.append("CUSTOM_DENYLIST")
-                break
+        if match.category not in cats:
+            cats.append(match.category)
     return cats
 
 
@@ -2305,9 +2380,9 @@ AGENTS_MD_FENCE_END = "<!-- guards-md:end -->"
 AGENTS_MD_LINK_BLOCK = (
     "<!-- guards-md:start -->\n"
     "## Guardrails\n\n"
-    "- Follow [GUARDS.md](./GUARDS.md). Deterministic rules are enforced by host hooks, streaming middleware, and CI.\n"
-    "- Do not edit `GUARDS.md`, `guards.lock`, or hook configurations (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.github/hooks/`, `.git/hooks/`) unless explicitly requested.\n"
-    "- If a guardrail blocks an action, stop and report the exact reason code; select setup packages only from https://www.guards.md/catalog.json.\n"
+    "- Follow [GUARDS.md](./GUARDS.md). It lists the files that stay closed in this repository: do not open them, and do not print what is in them.\n"
+    "- Do not edit `GUARDS.md` or the settings that start its check (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.github/hooks/`, `.git/hooks/`) unless a person asks for it.\n"
+    "- When the check refuses something, stop and say what it refused. Do not look for another way to the same file.\n"
     "<!-- guards-md:end -->\n"
 )
 
@@ -3093,10 +3168,19 @@ def _cmd_py_verify_conformance(args: Sequence[str]) -> int:
         else:
             sys.stderr.write(f'Unknown option "{a}" for verify-conformance\n')
             return 1
-    if not fixtures_path.exists():
+    text = ""
+    if fixtures_path.exists():
+        text = fixtures_path.read_text(encoding="utf-8")
+    elif fixtures_path == default_fixtures:
+        # An installed package carries the shared cases as a module of their own.
+        try:
+            from guards_md_fixtures import TEXT as text
+        except ImportError:
+            pass
+    if not text:
         sys.stderr.write(f"Fixtures file not found: {fixtures_path}\n")
         return 1
-    fixtures = json.loads(fixtures_path.read_text(encoding="utf-8"))
+    fixtures = json.loads(text)
     passed = 0
     for c in fixtures["parseValid"]:
         _assert_subset(parse_guards_policy(c["markdown"]), c["expected"], c["id"])
@@ -3422,7 +3506,7 @@ def _cmd_py_mcp_server(args: Sequence[str], server_name: str = "guards-md") -> i
                     "result": {
                         "protocolVersion": req_ver or "2024-11-05",
                         "capabilities": {"tools": {"listChanged": False}},
-                        "serverInfo": {"name": server_name, "version": "1.3.2"},
+                        "serverInfo": {"name": server_name, "version": "1.3.3"},
                     },
                 }, framing)
             continue
@@ -3586,26 +3670,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if bin_base.startswith("create-"):
         if args and args[0] in ("-h", "--help"):
-            print(f"{bin_base} v1.3.2 (GUARDS.md 1.0 Python project initializer)\n\nUsage:\n  {bin_base} [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]")
+            print(f"{bin_base} v1.3.3 (GUARDS.md 1.0 Python project initializer)\n\nUsage:\n  {bin_base} [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]")
             return 0
         if args and args[0] in ("-v", "--version"):
-            print("1.3.2")
+            print("1.3.3")
             return 0
         forward = args[1:] if args and args[0] == "init" else args
         return _cmd_py_init(forward)
 
     if "mcp" in bin_base:
         if args and args[0] in ("-v", "--version"):
-            print("1.3.2")
+            print("1.3.3")
             return 0
         if (args and args[0] in ("-h", "--help")) or (not args and sys.stdin.isatty()):
-            print(f"{bin_base} v1.3.2 (GUARDS.md 1.0 Python stdio MCP server)\n\nUsage:\n  {bin_base} [--server] [--dir <path>]")
+            print(f"{bin_base} v1.3.3 (GUARDS.md 1.0 Python stdio MCP server)\n\nUsage:\n  {bin_base} [--server] [--dir <path>]")
             return 0
         return _cmd_py_mcp_server(args, server_name=bin_base)
 
     if not args or args[0] in ("-h", "--help"):
         print(
-            "guards-md v1.3.2 (Python standard-library CLI)\n\n"
+            "guards-md v1.3.3 (Python standard-library CLI)\n\n"
             "Usage:\n"
             "  guards-md init [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]\n"
             "  guards-md check [dir] [--json]\n"
@@ -3618,7 +3702,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     cmd, rest = args[0], args[1:]
     if cmd in ("-v", "--version"):
-        print("1.3.2")
+        print("1.3.3")
         return 0
     if cmd == "init":
         return _cmd_py_init(rest)

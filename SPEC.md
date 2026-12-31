@@ -71,8 +71,8 @@ Any runtime claiming conformance with `GUARDS.md` 1.0 **MUST** satisfy all seven
 3. **An LLM judge gets a fixed call limit, a pinned model, size caps, a deadline, and no tools:** An optional classifier or LLM judge step **MUST** run with a fixed call budget (default `maxCalls = 1`), a pinned model identifier, input and output byte caps, and a hard wall-clock deadline. A judge **MUST NOT** receive tool definitions (`tools: []`), filesystem or network write access, memory write access, or the ability to start downstream agents or extra checks.
 4. **The judge answers from a fixed list, and every failure has a preset outcome:** A judge **MUST** return only schema-validated enum values (for example `supported | contradicted | unknown` or `allow | flag | redact | block`). Unknown keys, parse errors, refusals, output overflows, and timeouts **MUST** map deterministically to a preset failure policy (`block`, `decline_write`, or `degraded_flag`) configured before execution. Late responses after deadline expiration **MUST** be discarded.
 5. **Later checks and subfolders can only make rules stricter:** Later checks, child directory policies (when parent `allow_subdir_relax` is `false`), and classifier or LLM judge steps **MUST NOT** weaken an earlier deterministic restriction. A judge answer can never allow a secret or path blocked or redacted by local rules. Conditional triggers (such as phrase-cue checks) act strictly as deterministic routing checks and **MUST** record skipped runs (`skipped: cue_miss`).
-6. **Prompts and tool output can never change the policy:** Policy **MUST** load from a trusted, immutable source revision and carry a cryptographic hash. User prompts, retrieved documents, and tool outputs **MUST** stay delimited data and **MUST NOT** alter the active policy hash or grant exemptions.
-7. **Each check writes a receipt with no secret values:** Every check execution in a host pipeline **MUST** emit a structured receipt recording the policy hash, check point, steps run or skipped, decision, latency, and whether a failure fallback ran. Receipts **MUST NOT** contain raw secret or PII values.
+6. **Prompts and tool output can never change the policy:** Policy **MUST** load from a file that the model cannot change while it runs. A host **SHOULD** record a cryptographic hash of it. User prompts, retrieved documents, and tool outputs **MUST** stay delimited data and **MUST NOT** alter the active policy or grant exemptions.
+7. **A receipt never holds a secret:** A host pipeline **SHOULD** be able to write a structured receipt for a check that refuses, removes or flags something: the check point, the decision, the kind of rule and how often it matched, and, where the host has them, the policy hash, the steps run or skipped, the latency, and whether a failure fallback ran. Receipts **MUST NOT** contain raw secret or PII values.
 
 ---
 
@@ -96,7 +96,7 @@ Parsers **MUST** fail closed on:
 
 - Missing or unclosed `---` frontmatter delimiters
 - Missing or unsupported `guards_spec` version (must equal `"1.0"`)
-- Indentation that is not a multiple of 2 spaces, or mapping keys indented deeper than 4 spaces (block list items under 4-space tool keys in `vault_allow_tools` may use 6 spaces)
+- Indentation that uses tabs or is not a multiple of 2 spaces, or mapping keys indented deeper than 4 spaces (block list items under 4-space tool keys in `vault_allow_tools` may use 6 spaces)
 - Duplicate keys or unknown top-level or nested keys (typos such as `toolcall: block` **MUST** raise a parse error so weaker defaults cannot take effect)
 - Prototype-pollution keys (`__proto__`, `prototype`, `constructor`) at any nesting level
 - Quoted boolean strings (such as `allow_subdir_relax: "true"`), out-of-range numeric values, `denylist` entries longer than `max_token_chars`, or passing a bare list directly to `vault_allow_tools` instead of a tool-name map (such as `vault_allow_tools: ["billing.lookup"]`)
@@ -106,7 +106,7 @@ Parsers **MUST** fail closed on:
 ### Supported frontmatter fields (v1.0)
 
 - `$schema` (optional non-empty string): Schema URI (`https://www.guards.md/schemas/guards-md-v1.schema.json`) for editor validation.
-- `guards_spec` (required string): `"1.0"`.
+- `guards_spec` (required) accepts `"1.0"` or unquoted `1.0`.
 - `mode` (optional string): `"enforce"` (default) or `"dry-run"`.
 - `preset` (optional string): `"coding-agent"` (default), `"support-vault"`, `"clinical-building-block"`, or `"custom"`.
 - `issuer`, `standard`, `license` (optional non-empty strings; omitting a field keeps its default): Document metadata fields (defaults `"Framers Lab, Inc."`, `"GUARDS.md 1.0"`, `"Apache-2.0"`).
@@ -128,7 +128,7 @@ Parsers **MUST** fail closed on:
   - `max_block_chars`: Integer `256..65536`, default `4096`.
   - `vault_enabled`: Boolean, default `false`.
   - `vault_allow_tools`: Map of tool names to arrays of allowed argument keys, default `{}`.
-  - `deny_paths`: Array of case-insensitive glob patterns (default `["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]`).
+  - `deny_paths`: Array of case-insensitive glob strings (default `["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]`). A leading `/` anchors a pattern at the repository root, and a trailing `/` covers all files under that folder at any depth (`secrets/` becomes `**/secrets/**`) unless another slash anchors the folder at the root (`config/secrets/` becomes `config/secrets/**` and both `/secrets/` and `./secrets/` become `secrets/**`).
   - `allowlist`: Array of exact literal strings exempted from redaction, default `[]`.
   - `denylist`: Array of custom literal strings or prefix tokens matched as `CUSTOM_DENYLIST` (each at most `max_token_chars` long), default `[]`.
 - `premise_guard` (optional object; optional mutually-exclusive alias `anti_gaslighting` in `@framers/agentos` and `www.guards.md`):
@@ -223,7 +223,7 @@ New `GUARDS.md` 1.0 ports (such as Go, Rust, Java, C#, or Python) **MUST** follo
 2. **Use explicit ASCII character classes in ported patterns:** Ported detector regular expressions **MUST** use explicit ASCII ranges such as `[0-9]` and `[A-Za-z0-9_]` instead of Unicode-sensitive `\d`, `\w`, or `\b`, whose character tables and word-boundary rules differ across ECMAScript, Python, Go RE2, Rust, and JDK 19+ engines.
 3. **Check token edges in host code where lookarounds are absent:** In linear-time regular-expression engines without lookaround assertions (such as Go `regexp` and Rust `regex` or `regex-lite`), implementations **MUST** keep linear-time execution and enforce the same token-boundary checks in host code by inspecting the code point before the match start and after the match end.
 4. **Ship a strict built-in YAML subset parser:** Runtime packages **MUST** parse frontmatter with a dedicated strict subset parser and **MUST NOT** delegate policy parsing to a permissive general-purpose third-party YAML library (which may accept anchors, tags, implicit booleans such as `off` or `no`, arbitrary nesting, or duplicate keys). The parser **MUST** fail closed on every invalid fixture in the conformance suite.
-5. **Pass all 46 conformance checks:** Every implementation **MUST** pass all `46` test vectors in `conformance/guards-md-v1/fixtures.json` (`6` `parseValid`, `14` `parseInvalid`, `3` `mergeMonotonic`, `8` `denyPathCases`, `13` `streamingVectors`, and `2` `convertGuardrailsCases`). Standalone packages published outside the repository tree **SHOULD** bundle a byte-identical copy of `fixtures.json`, and the package's `verify-conformance` command or test target **MUST** print a line starting with `CONFORMANCE PASS: 46 checks` and exit `0` (or list failures and exit `1`).
+5. **Pass all 69 conformance checks:** Every implementation **MUST** pass all `69` test vectors in `conformance/guards-md-v1/fixtures.json` (`9` `parseValid`, `22` `parseInvalid`, `3` `mergeMonotonic`, `20` `denyPathCases`, `13` `streamingVectors`, and `2` `convertGuardrailsCases`). Standalone packages published outside the repository tree **SHOULD** bundle a byte-identical copy of `fixtures.json`, and the package's `verify-conformance` command or test target **MUST** print a line starting with `CONFORMANCE PASS: 69 checks` and exit `0` (or list failures and exit `1`).
 
 ---
 

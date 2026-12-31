@@ -157,7 +157,7 @@ public sealed class GuardsPolicy
 /// </summary>
 public static class GuardsEngine
 {
-    public const string Version = "1.3.2";
+    public const string Version = "1.3.3";
 
     private const RegexOptions NonBt = RegexOptions.NonBacktracking | RegexOptions.CultureInvariant;
     private const RegexOptions NonBtCI = RegexOptions.NonBacktracking | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
@@ -407,7 +407,7 @@ public static class GuardsEngine
                 }
                 if (indent >= 4 && activeList is not null && activeListOwner is not null)
                 {
-                    var val = ParseYamlString(itemRaw, lineNo);
+                    var val = ParseListString(itemRaw, lineNo, activeListOwner);
                     ValidateListElement(activeListOwner, val, lineNo);
                     activeList.Add(val);
                     continue;
@@ -928,6 +928,11 @@ public static class GuardsEngine
                     hb = term.Length;
                 }
             }
+            // An allowed value can still grow into a denied identifier.
+            foreach (var term in policy.PiiRedaction.Allowlist)
+            {
+                hb = Math.Max(hb, Math.Min(configuredMaxTok, term.Length));
+            }
             _holdback = Math.Max(64, hb);
             _maxToken = Math.Max(_holdback, configuredMaxTok);
             _maxBlock = Math.Max(_maxToken, policy.PiiRedaction.MaxBlockChars > 0 ? policy.PiiRedaction.MaxBlockChars : 4096);
@@ -1127,27 +1132,21 @@ public static class GuardsEngine
             if (safeCut > 0)
             {
                 var cutW = baseOffset + safeCut;
+                foreach (var sp in immuneSpans)
+                {
+                    if (sp.Start < cutW && cutW < sp.End && sp.Start >= baseOffset && sp.End - sp.Start <= 128)
+                    {
+                        safeCut = sp.Start - baseOffset;
+                        break;
+                    }
+                }
+                // Moving back to an immune span can put the cut inside a secret.
+                cutW = baseOffset + safeCut;
                 foreach (var m in bufMatches)
                 {
                     if (m.Start < cutW && cutW < m.End)
                     {
-                        if (m.End < window.Length)
-                        {
-                            safeCut = m.End - baseOffset;
-                        }
-                        else
-                        {
-                            safeCut = Math.Min(safeCut, m.Start - baseOffset);
-                        }
-                        break;
-                    }
-                }
-                var nextCutW = baseOffset + safeCut;
-                foreach (var sp in immuneSpans)
-                {
-                    if (sp.Start < nextCutW && nextCutW < sp.End && sp.Start >= baseOffset && sp.End - sp.Start <= 128)
-                    {
-                        safeCut = Math.Min(safeCut, sp.Start - baseOffset);
+                        safeCut = m.Start - baseOffset;
                         break;
                     }
                 }
@@ -1856,7 +1855,7 @@ public static class GuardsEngine
                 var val = vg.Value;
                 if (allowSet is not null && (allowSet.Contains(val) || allowSet.Contains(m.Value)))
                 {
-                    pos = m.Index + 1;
+                    pos = m.Index + m.Length;
                     continue;
                 }
                 if (rule.PostStage && policy.PiiRedaction.CodeDiffImmunity && OverlapsImmune(vg.Index, vg.Index + vg.Length, immune))
@@ -2018,9 +2017,9 @@ public static class GuardsEngine
     private static string Fnv1aHex(string value)
     {
         var h = 0x811c9dc5u;
-        foreach (var rune in value.EnumerateRunes())
+        foreach (var unit in value)
         {
-            h ^= (uint)rune.Value;
+            h ^= unit;
             h *= 0x01000193u;
         }
         return h.ToString("x8", CultureInfo.InvariantCulture);
@@ -2447,18 +2446,27 @@ public static class GuardsEngine
         return string.Join('/', stack);
     }
 
+    private static string NormalizeDenyPattern(string pattern)
+    {
+        // A pattern reads as in .gitignore: a name alone counts in every folder, a slash in front or inside ties it to the top, and one at
+        // the end means the folder with everything in it. A single name at the top keeps its slash in front, so that reading the result
+        // again changes nothing.
+        var norm = pattern.Replace('\\', '/');
+        if (norm.StartsWith("./", StringComparison.Ordinal))
+        {
+            while (norm.StartsWith("./", StringComparison.Ordinal)) norm = norm[2..];
+            norm = "/" + norm;
+        }
+        var folder = norm.Length > 1 && norm.EndsWith('/');
+        if (norm.Length > 0 && !(folder ? norm[..^1] : norm).Contains('/')) norm = "**/" + norm;
+        if (folder) norm += "**";
+        norm = norm.TrimStart('/');
+        return norm.Contains('/') ? norm : "/" + norm;
+    }
+
     private static Regex GlobToRegex(string pattern)
     {
-        var norm = pattern.Trim().Replace('\\', '/');
-        while (norm.StartsWith("./", StringComparison.Ordinal))
-        {
-            norm = norm[2..];
-        }
-        while (norm.StartsWith('/'))
-        {
-            norm = norm[1..];
-        }
-
+        var norm = NormalizeDenyPattern(pattern.Trim()).TrimStart('/');
         var sb = new StringBuilder("^");
         var i = 0;
         var n = norm.Length;
@@ -2573,7 +2581,7 @@ public static class GuardsEngine
         }
         activeList = null;
         activeListOwner = null;
-        var parsed = ParseInlineList(rawVal, lineNo);
+        var parsed = ParseInlineList(rawVal, lineNo, key);
         foreach (var item in parsed)
         {
             ValidateListElement(key, item, lineNo);
@@ -2783,7 +2791,21 @@ public static class GuardsEngine
         return raw;
     }
 
-    private static List<string> ParseInlineList(string raw, int lineNo)
+    private static readonly Regex NonStringPattern = new(
+        @"^(?:true|false|null|~|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.inf|\.nan)$|^[\[{]|^[^""'].*:(?:[ \t]|$)",
+        NonBtCI);
+
+    private static string ParseListString(string raw, int lineNo, string key)
+    {
+        if (key != "deny_paths") return ParseYamlString(raw, lineNo);
+        if (NonStringPattern.IsMatch(raw))
+        {
+            throw new GuardsPolicyParseException("Each deny_paths entry must be a string", lineNo);
+        }
+        return NormalizeDenyPattern(ParseYamlString(raw, lineNo));
+    }
+
+    private static List<string> ParseInlineList(string raw, int lineNo, string key = "")
     {
         if (raw.Length < 2 || raw[0] != '[' || raw[^1] != ']')
         {
@@ -2810,7 +2832,7 @@ public static class GuardsEngine
                 var part = inner[tokenStart..i].Trim();
                 if (part.Length > 0)
                 {
-                    result.Add(ParseYamlString(part, lineNo));
+                    result.Add(ParseListString(part, lineNo, key));
                 }
                 break;
             }
@@ -2839,7 +2861,7 @@ public static class GuardsEngine
                     {
                         throw new GuardsPolicyParseException("Empty element in inline list", lineNo);
                     }
-                    result.Add(ParseYamlString(part, lineNo));
+                    result.Add(ParseListString(part, lineNo, key));
                     tokenStart = i + 1;
                 }
             }

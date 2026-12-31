@@ -34,16 +34,45 @@ class ConformanceTest {
     private static final Path ROOT_GUARDS_MD = REPO_ROOT.resolve("GUARDS.md");
 
     @Test
-    void bundledAndCanonicalFixturesPassAll46Checks() throws IOException {
+    void bundledAndCanonicalFixturesPassAll65Checks() throws IOException {
         Conformance.Result bundled = Conformance.verifyBundled();
         assertTrue(bundled.ok(), () -> "Bundled failures: " + bundled.failures());
-        assertEquals(46, bundled.checksPassed());
+        assertEquals(69, bundled.checksPassed());
 
         try (InputStream fis = Files.newInputStream(CANONICAL_FIXTURES)) {
             Conformance.Result external = Conformance.verify(fis);
             assertTrue(external.ok(), () -> "Canonical failures: " + external.failures());
-            assertEquals(46, external.checksPassed());
+            assertEquals(69, external.checksPassed());
         }
+    }
+
+    @Test
+    void policyRedactionInOnePassAndOneCharacterAtATime() {
+        String lists = "denylist: [\"acme-secret\"]\n  allowlist: [\"help@acme.com\"]";
+        String sample = "ACME-secret help@acme.com bob@acme.com";
+        checkRedaction(lists, sample, "[CUSTOM_DENYLIST_REDACTED] help@acme.com [EMAIL]");
+        checkRedaction(lists + "\n  enabled: false", sample, sample);
+        checkRedaction("code_diff_immunity: false", "127.0.0.1", "[IP_ADDRESS]");
+        checkRedaction("categories: []", sample, sample);
+        checkRedaction("presets: [financial]", sample, sample);
+        String unicode = "denylist: [\"🌍café-\"]\n  style: hash";
+        checkRedaction(unicode, "🌍CAFÉ-42", "[CUSTOM_DENYLIST_b4646830]");
+
+        String allowed = "my team_" + "a".repeat(130);
+        String settings = "denylist: [\"my team_\"]\n  allowlist: [\"" + allowed + "\"]";
+        checkRedaction(settings, allowed, allowed);
+        checkRedaction(settings, allowed + "B.", "[CUSTOM_DENYLIST_REDACTED].");
+    }
+
+    private static void checkRedaction(String settings, String input, String expected) {
+        GuardsPolicy policy =
+                Guards.parsePolicy(
+                        "---\nguards_spec: \"1.0\"\npii_redaction:\n  holdback_chars: 64\n  "
+                                + settings
+                                + "\n---\n");
+        assertEquals(expected, Guards.redact(input, policy));
+        List<String> pieces = Guards.redactStream(splitFixedCharUnits(input, 1), policy);
+        assertEquals(expected, String.join("", pieces));
     }
 
     @Test
@@ -481,8 +510,8 @@ class ConformanceTest {
         // verify-conformance
         CliRunResult confRes = runCli("verify-conformance");
         assertEquals(0, confRes.exitCode(), confRes.err());
-        assertTrue(confRes.out().contains("CONFORMANCE PASS: 46 checks"));
-        assertEquals("1.3.2", Cli.VERSION);
+        assertTrue(confRes.out().contains("CONFORMANCE PASS: 69 checks"));
+        assertEquals("1.3.3", Cli.VERSION);
 
         // Unknown flags fail closed
         assertEquals(1, runCli("verify-conformance", "--unknown").exitCode());
@@ -635,7 +664,7 @@ class ConformanceTest {
                 Guards.convertGuardrails(
                         "---\ndeny_paths:\n  - 'secret\\\"file'\n---\n\n# Body\n");
         GuardsPolicy migratedPol = Guards.parsePolicy(migrated);
-        assertTrue(migratedPol.piiRedaction().denyPaths().contains("secret\\\"file"));
+        assertTrue(migratedPol.piiRedaction().denyPaths().contains("secret/\"file"));
 
         // 12. ssh://git@host/path and git@host:path remain untouched by EMAIL detector
         assertEquals(

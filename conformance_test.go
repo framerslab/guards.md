@@ -162,9 +162,45 @@ func runStreamChunks(chunks []string, opts guards.StreamOptions) string {
 	return b.String()
 }
 
+func TestPolicyRedaction(t *testing.T) {
+	const lists = "denylist: [\"acme-secret\", \"team_\"]\n  allowlist: [\"help@acme.com\", \"team_ok\"]"
+	const sample = "ACME-secret help@acme.com bob@acme.com team_ok TEAM_A-b2."
+	allowed := "team_" + strings.Repeat("a", 130)
+	tail := "-e29b-41d4-a716-446655440000" + strings.Repeat(" ", 40)
+	for _, tc := range []struct{ settings, input, want string }{
+		{lists, sample, "[CUSTOM_DENYLIST_REDACTED] help@acme.com [EMAIL] team_ok [CUSTOM_DENYLIST_REDACTED]."},
+		{lists + "\n  style: mask", "ACME-secret bob@acme.com", "[CUSTOM_DENYLIST_REDACTED] bob***"},
+		{lists + "\n  style: category-tag", "ACME-secret bob@acme.com", "[CUSTOM_DENYLIST] [EMAIL]"},
+		{lists + "\n  style: indexed-placeholder", "ACME-secret team_X", "[CUSTOM_DENYLIST_1] [CUSTOM_DENYLIST_2]"},
+		{lists + "\n  enabled: false", sample, sample},
+		{"allowlist: [\"help.desk@acme.com\"]", "help.desk@acme.com", "help.desk@acme.com"},
+		{"denylist: [\"🌍café-\"]\n  style: hash", "🌍CAFÉ-42", "[CUSTOM_DENYLIST_b4646830]"},
+		{"code_diff_immunity: false", "127.0.0.1", "[IP_ADDRESS]"},
+		{"categories: [IP_ADDRESS]", "127.0.0.1 bob@acme.com", "127.0.0.1 bob@acme.com"},
+		{"presets: [financial]", "bob@acme.com 4111111111111111", "bob@acme.com [CREDIT_CARD]"},
+		{"categories: []", sample, sample},
+		{"presets: []", sample, sample},
+		{lists + "\n  categories: []", "acme-secret bob@acme.com", "[CUSTOM_DENYLIST_REDACTED] bob@acme.com"},
+		{"denylist: [\"team_\"]\n  allowlist: [\"" + allowed + "\"]", allowed + "B.", "[CUSTOM_DENYLIST_REDACTED]."},
+		{"denylist: [\"x 550e8400\"]", "x 550e8400" + tail, "[CUSTOM_DENYLIST_REDACTED]" + tail},
+	} {
+		policy, err := guards.ParsePolicy("---\nguards_spec: \"1.0\"\npii_redaction:\n  holdback_chars: 64\n  " + tc.settings + "\n---\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts := guards.StreamOptionsFromPolicy(policy)
+		if got := guards.RedactWithOptions(tc.input, opts); got != tc.want {
+			t.Errorf("%s one pass: got %q, want %q", tc.settings, got, tc.want)
+		}
+		if got := runStreamChunks(splitRuneChunks(tc.input, "1-rune"), opts); got != tc.want {
+			t.Errorf("%s stream: got %q, want %q", tc.settings, got, tc.want)
+		}
+	}
+}
+
 func TestRootGuardsMDParses(t *testing.T) {
-	if guards.Version != "1.3.2" {
-		t.Fatalf("expected guards.Version 1.3.2, got %q", guards.Version)
+	if guards.Version != "1.3.3" {
+		t.Fatalf("expected guards.Version 1.3.3, got %q", guards.Version)
 	}
 	raw, err := os.ReadFile("GUARDS.md")
 	if err != nil {
@@ -194,7 +230,7 @@ func TestRootGuardsMDParses(t *testing.T) {
 	}
 }
 
-func TestConformanceFixturesAll46(t *testing.T) {
+func TestConformanceFixturesAll65(t *testing.T) {
 	suite := loadFixtures(t)
 	checked := 0
 
@@ -321,8 +357,8 @@ func TestConformanceFixturesAll46(t *testing.T) {
 		checked++
 	}
 
-	if checked != 46 {
-		t.Fatalf("expected 46 conformance checks, ran %d", checked)
+	if checked != 69 {
+		t.Fatalf("expected 69 conformance checks, ran %d", checked)
 	}
 }
 

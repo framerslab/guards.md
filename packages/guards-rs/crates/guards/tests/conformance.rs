@@ -23,7 +23,7 @@ fn split_n_chars(text: &str, step: usize) -> Vec<String> {
 }
 
 #[test]
-fn embedded_conformance_46_checks_pass() {
+fn embedded_conformance_65_checks_pass() {
     let parsed: serde_json::Value =
         serde_json::from_str(EMBEDDED_FIXTURES_JSON).expect("valid embedded fixtures.json");
     assert_eq!(parsed["specVersion"], "1.0");
@@ -34,8 +34,46 @@ fn embedded_conformance_46_checks_pass() {
         "conformance failures: {:?}",
         report.failures
     );
-    assert_eq!(report.passed, 46);
-    assert_eq!(report.total, 46);
+    assert_eq!(report.passed, 69);
+    assert_eq!(report.total, 69);
+}
+
+#[test]
+fn policy_redaction_in_one_pass_and_one_character_at_a_time() {
+    fn check(settings: &str, input: &str, expected: &str) {
+        let header = "---\nguards_spec: \"1.0\"\npii_redaction:\n  holdback_chars: 64\n";
+        let markdown = format!("{header}  {settings}\n---\n");
+        let policy = parse_policy(&markdown).expect("valid policy");
+        assert_eq!(guards::redact_with_policy(input, &policy), expected);
+        let chunks = split_n_chars(input, 1);
+        let streamed = stream_all(&chunks, StreamOptions::from_policy(&policy));
+        assert_eq!(streamed, expected);
+    }
+
+    let lists = "denylist: [\"acme-secret\", \"team_\"]\n  allowlist: [\"team_team_ok\"]";
+    let sample = "ACME-secret team_team_ok bob@acme.com";
+    let expected = "[CUSTOM_DENYLIST_REDACTED] team_team_ok [EMAIL]";
+    check(lists, sample, expected);
+    check(&format!("{lists}\n  enabled: false"), sample, sample);
+    check("code_diff_immunity: false", "127.0.0.1", "[IP_ADDRESS]");
+    check("categories: []", sample, sample);
+    check("presets: [financial]", sample, sample);
+    let unicode = "denylist: [\"🌍café-\"]\n  style: hash";
+    check(unicode, "🌍CAFÉ-42", "[CUSTOM_DENYLIST_b4646830]");
+    let iban = "BE68539007547034 USD";
+    check(&format!("allowlist: [\"{iban}\"]"), iban, iban);
+
+    let allowed = format!("team_{}", "a".repeat(130));
+    let settings = format!("denylist: [\"team_\"]\n  allowlist: [\"{allowed}\"]");
+    let extended = format!("{allowed}B.");
+    check(&settings, &extended, "[CUSTOM_DENYLIST_REDACTED].");
+
+    let tail = format!("-e29b-41d4-a716-446655440000{}", " ".repeat(40));
+    check(
+        "denylist: [\"x 550e8400\"]",
+        &format!("x 550e8400{tail}"),
+        &format!("[CUSTOM_DENYLIST_REDACTED]{tail}"),
+    );
 }
 
 #[test]

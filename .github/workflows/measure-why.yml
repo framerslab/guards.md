@@ -1,0 +1,36 @@
+name: Measure speed
+on:
+  push:
+    branches: ['measure/**']
+permissions:
+  contents: read
+jobs:
+  speed:
+    name: ${{ matrix.agent }} on ${{ matrix.os }}, ${{ matrix.files }} files, ${{ matrix.listed }} listed
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        agent: [claude]
+        files: ['100000']
+        listed: ['3']
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: What the sandbox needs on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap socat
+          for f in /etc/apparmor.d/bwrap-userns-restrict; do if [ -e "$f" ]; then sudo apparmor_parser -R "$f" || true; sudo mv "$f" /etc/apparmor.d/disable/ || true; fi; done
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n  include if exists <local/bwrap>\n}\n' | sudo tee /etc/apparmor.d/bwrap > /dev/null
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund '${{ matrix.agent == 'claude' && '@anthropic-ai/claude-code' || '@openai/codex' }}@latest'
+          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - env: { WHY: "1" }
+        run: node scripts/agents/speed.mjs --agent ${{ matrix.agent }} --files ${{ matrix.files }} --listed ${{ matrix.listed }} --json

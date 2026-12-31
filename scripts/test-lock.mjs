@@ -56,12 +56,30 @@ const CODEX = '.codex/config.toml';
 const NOTE = '.guards/lock.json';
 // A pattern as the lock writes it where the sandbox goes by the exact name: each letter in both forms.
 const anyCase = (pattern) => pattern.replace(/[a-z]/gi, (s) => `[${s.toLowerCase()}${s.toUpperCase()}]`);
-// The deny lines of Codex's file as rules, to see which paths they close. Codex reads **/, *, ?, [ab] and [!ab] this way. A
-// path with none of them closes a folder with what is in it, and "/**/.env" is that name in every folder of the disk.
+// The deny lines of Codex's file as rules, to see which paths they close, read as Codex reads them (seatbelt.rs and bwrap.rs, 0.180):
+// **/ is any depth, * and ? stay in one name, {a,b} is either, [ab] and [!ab] are one sign. A line with none of * ? [ is a path, braces
+// and all, and closes a folder with what is in it. "/**" begins a rule for the whole disk. Where "**/" begins one, Codex goes through
+// the project on Linux, as many names deep as the file says, counted from the last folder before the first special sign.
 const codexRules = (toml) => {
   const lines = [...toml.matchAll(/^"(.+)" = "deny"\r?$/gm)].map(([, x]) => x);
-  const rules = lines.map((x) => new RegExp(`^${x.replace(/^\/(?=\*\*\/)/, '').replace(/\*\*\/|\*\*|\*|\?|\[!|[.+^${}()|\\]/g, (m) => ({ '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]', '[!': '[^' }[m] || `\\${m}`))}${/[*?[]/.test(x) ? '' : '(?:/.*)?'}$`));
-  return { lines, shut: (name) => rules.some((r) => r.test(name)) };
+  const looks = lines.some((x) => x.startsWith('**/')) ? Number(/^glob_scan_max_depth = (\d+)/m.exec(toml)?.[1]) : Infinity;
+  const rules = lines.map((x) => {
+    const at = x.search(/[*?[]/);
+    if (at === -1) return (name) => name === x || name.startsWith(`${x}/`);
+    let re = '';
+    let open = 0;
+    for (let i = 0; i < x.length; i += 1) {
+      const end = x[i] === '[' ? x.indexOf(']', i) : -1;
+      if (x.startsWith('**/', i)) { re += '(?:.*/)?'; i += 2; } else if (x.startsWith('**', i)) { re += '.*'; i += 1; } else if (x[i] === '*') re += '[^/]*';
+      else if (x[i] === '?') re += '[^/]';
+      else if (x[i] === '{') { re += '(?:'; open += 1; } else if (x[i] === '}' && open > 0) { re += ')'; open -= 1; } else if (x[i] === ',' && open > 0) re += '|';
+      else if (end > i) { re += `[${x[i + 1] === '!' ? '^' : ''}${x.slice(x[i + 1] === '!' ? i + 2 : i + 1, end).replace(/[\\[\]^]/g, '\\$&')}]`; i = end; } else re += x[i].replace(/[.+^$|()\\{}[\]]/g, '\\$&');
+    }
+    const from = x.slice(0, Math.min(at, x.includes('{') ? x.indexOf('{') : at)).split('/').length - 1;
+    const rule = new RegExp(`^${re}$`);
+    return (name) => (x.startsWith('/**') ? rule.test(`/disk/${name}`) : rule.test(name) && name.split('/').length - from <= looks);
+  });
+  return { lines, shut: (name) => rules.some((r) => r(name)) };
 };
 // On a Mac Codex's file has the patterns for the top of the project alone, elsewhere for every folder.
 const everyFolder = onWindows ? '**/' : '';
@@ -72,8 +90,9 @@ const everyFolder = onWindows ? '**/' : '';
 const claudeRules = (box, exact) => {
   const rule = (entry, inside) => new RegExp(`^${entry.replace(/^\.\//, '').replace(/\*\*\/|\*|\?|[.+^${}()|\\]/g, (m) => ({ '**/': '(?:.*/)?', '*': '[^/]*', '?': '[^/]' }[m] || `\\${m}`))}${inside}$`, exact ? '' : 'i');
   const both = (x, inside) => [rule(x, inside), ...(/[[\]]/.test(x) && !/[*?]/.test(x) ? [rule(x.replace(/\[/g, '[[]'), inside)] : [])];
-  const deny = (box.filesystem?.denyRead || []).filter((x) => x.startsWith('./') || x.startsWith('/**/')).flatMap((x) => both(x.replace(/^\/(?=\*\*\/)/, ''), '(?:/.*)?'));
-  const allow = (box.filesystem?.allowRead || []).flatMap((x) => both(x, ''));
+  const here = (list) => (list || []).filter((x) => x.startsWith('./') || x.startsWith('/**/')).map((x) => x.replace(/^\/(?=\*\*\/)/, ''));
+  const deny = here(box.filesystem?.denyRead).flatMap((x) => both(x, '(?:/.*)?'));
+  const allow = here(box.filesystem?.allowRead).flatMap((x) => both(x, ''));
   return { shut: (name) => deny.some((r) => r.test(name)) && !allow.some((r) => r.test(name)) };
 };
 // The files of a project by the names they have on this disk, without those that git, the check and the agents keep.
@@ -225,7 +244,8 @@ if (!onWindows) {
     const box = p.json(CLAUDE).sandbox;
     const { lines, shut } = codexRules(p.read(CODEX));
     is('Claude Code: the templates that are there now open in a folder below, and none in a listed folder', box.filesystem.allowRead.includes('./apps/web/.env.example') && !box.filesystem.allowRead.includes('./vault/.env.example') && !claudeRules(box).shut('apps/web/.env.example') && claudeRules(box).shut('vault/.env.example'), box.filesystem.allowRead.join(' '));
-    is('Codex on a Mac: a listed folder and a listed file below the top have a line each', ['vault', 'api/vault', 'data/app.sqlite'].every((x) => lines.includes(x)) && ['vault/key.txt', 'api/vault/deep/key.txt'].every(shut) && /or lies in a folder of packages, such as node_modules\./.test(now.out), `${now.out}\n${p.read(CODEX)}`);
+    // A path beside many names makes Codex's sandbox very slow on a Mac, so a file that its name shuts gets no path.
+    is('Codex on a Mac: a listed folder below the top has a line, and a file whose name is shut on the whole disk has none of its own', ['vault', 'api/vault'].every((x) => lines.includes(x)) && !lines.includes('data/app.sqlite') && ['vault/key.txt', 'api/vault/deep/key.txt', 'data/app.sqlite'].every(shut) && /or lies in a folder of packages, such as node_modules\./.test(now.out), `${now.out}\n${p.read(CODEX)}`);
     // The next build has to be able to clear its folder away, and a line for a path holds the folders on the way to it.
     is('a listed file in a folder of a build is shut by its name on the whole disk, and that folder is not held', !lines.includes('dist/app.sqlite') && lines.includes('/**/app.sqlite') && shut('dist/app.sqlite') && box.filesystem.denyRead.includes('/**/app.sqlite') && !box.filesystem.denyRead.includes('./dist/app.sqlite'), `${box.filesystem.denyRead.join(' ')}\n${p.read(CODEX)}`);
     is('it names what is shut now', /^Shut now: api\/vault\/, data\/app\.sqlite, dist\/app\.sqlite, vault\/\.$/m.test(now.out), now.out);
@@ -234,14 +254,14 @@ if (!onWindows) {
     is('and what opens in a copy of its folder is named, with what to do', /On a Mac a program can copy a whole folder with one system call \(clonefile\), and a closed file opens in that copy\. Here that goes for api\/vault\/, vault\/\./.test(now.out), now.out);
     // A command could move a folder that holds a listed file to a package cache and read it there, where no pattern of the
     // project reaches. A fixed path keeps the folders on its way in place.
-    is('Claude Code on a Mac: one listed file of each folder has a fixed entry, and the usual names are shut on the whole disk', ['./data/app.sqlite', './api/vault', '/**/.env'].every((x) => box.filesystem.denyRead.includes(x)), box.filesystem.denyRead.join(' '));
+    is('Claude Code on a Mac: a listed folder has a fixed entry, and the names of files are shut on the whole disk', ['./api/vault', '/**/.env', '/**/app.sqlite'].every((x) => box.filesystem.denyRead.includes(x)) && !box.filesystem.denyRead.includes('./data/app.sqlite'), box.filesystem.denyRead.join(' '));
     is('Codex: a fixed path stands as it was typed, and in any capitals as well', lines.includes('config/keys.json') && lines.includes(anyCase('config/keys.json')) && shut('Config/Keys.JSON') && !shut('other/config/keys.json'), p.read(CODEX));
     // A listed file that is made after the lock was written, under a name that is none of the usual ones.
     is('nothing is behind right after that', p.cli('sync', '--check').exit === 0 && /Lock: +on for/.test(p.cli('doctor').out), p.cli('doctor').out);
     p.put('data/late.sqlite', 'K=2\n');
     const late = p.cli('doctor');
     is('a listed file made later is named by doctor, with what to do', /Lock: +on for Claude Code and Codex, and data\/late\.sqlite is not in it yet\. Run npx guards-md sync/.test(late.out), late.out);
-    is('and sync puts it in', p.cli('sync', '--check').exit === 1 && p.cli('sync').exit === 0 && codexRules(p.read(CODEX)).lines.includes('data/late.sqlite') && p.cli('sync', '--check').exit === 0, p.read(CODEX));
+    is('and sync puts it in', p.cli('sync', '--check').exit === 1 && p.cli('sync').exit === 0 && codexRules(p.read(CODEX)).lines.includes('/**/late.sqlite') && p.cli('sync', '--check').exit === 0, p.read(CODEX));
     fs.rmSync(path.join(p.dir, 'data/late.sqlite'));
     is('one that has gone since is no reason to call the lock behind', p.cli('sync', '--check').exit === 0, p.cli('sync', '--check').out);
   }
@@ -1048,7 +1068,7 @@ if (!onWindows) {
     const all = /@c\/d, bottleneck and public-encrypt in node_modules come with a file of a listed name \(\.env, test_key\.pem\)\. No command can delete that, so "npm ci" and "rm -rf node_modules" stop half way/;
     is(`as on ${as}: packages with a file of a listed name are named, for each agent those that its sandbox holds`, all.test(pkgs.out) && /--except "npm ci"/.test(pkgs.out) && (as === 'linux' || /Codex: @c\/d and bottleneck in node_modules come with a file of a listed name \(\.env\)/.test(pkgs.out)), pkgs.out);
     is(`as on ${as}: and they are no files of this project`, !/Shut now: .*node_modules/.test(pkgs.out), pkgs.out);
-    is(`as on ${as}: it says that a listed file cannot be deleted or moved, nor a folder with one in it`, (p.put('apps/web/.env', 'K=1\n'), /A command can't delete or move a listed file either, or a folder with one in it \(apps\/web\)\./.test(p.cli('lock').out)), p.cli('lock').out);
+    is(`as on ${as}: it says that a listed file cannot be deleted or moved, nor a folder with one in it`, (p.put('apps/web/.env', 'K=1\n'), /A command can't delete or move a listed file either, nor delete a folder with one in it \(apps\/web\)\./.test(p.cli('lock').out)), p.cli('lock').out);
   }
 }
 
@@ -1065,6 +1085,23 @@ if (!onWindows) {
   is('and never one that other programs need a file of', ![...deny, ...lines].some((x) => /^\/\*\*\/(?:cert\.pem|ca\.pem|token\.js|tokens\.css|config\.json)$/.test(x)), deny.join(' '));
   is('those are shut in the project all the same', ['certs/cert.pem', 'src/token.js', 'web/config.json'].every((f) => shut(f) && claudeRules(p.json(CLAUDE).sandbox).shut(f)), p.read(CODEX));
   is('and named as open in a copy, without the advice to list the name, which is listed', /Here that goes for certs\/ca\.pem, certs\/cert\.pem, src\/token\.js, src\/tokens\.css and 1 more\.\n/.test(r.out), r.out);
+}
+
+if (!onWindows) {
+  // Fixed paths are dear on a Mac, so there are as few as will do: none for a name that is shut on the whole disk, one for each
+  // folder whose files a pattern closes, and one for each other file.
+  const p = place('few-paths');
+  p.put('GUARDS.md', policy('**/*.pem', 'config/*.json', '**/settings/*.json'));
+  for (let i = 0; i < 30; i += 1) for (const rel of [`keys/k${i}.pem`, `config/c${i}.json`]) p.put(rel, 'K=1\n');
+  for (const rel of ['a/settings/x.json', 'a/settings/y.json', 'b/settings/x.json']) p.put(rel, 'K=1\n');
+  p.cli('lock');
+  const { lines, shut } = codexRules(p.read(CODEX));
+  const fixed = lines.filter((l) => !/[*?[]/.test(l) && !l.startsWith('~/'));
+  is('Codex on a Mac: four fixed paths for 63 listed files, and all of them are shut', fixed.filter((l) => l.endsWith('.json')).length === 4 && !fixed.some((l) => l.endsWith('.pem')) && ['keys/k7.pem', 'config/c12.json', 'a/settings/x.json', 'a/settings/y.json', 'b/settings/x.json'].every(shut), fixed.join(' '));
+  // A Codex that is too slow with the lock is worse than one without it: its settings go back.
+  const q = place('too-slow', { bin: { codex: '#!/bin/sh\nsleep 40\n' } });
+  const slow = q.cli('lock', '--agent', 'codex');
+  is('Codex that takes too long to start a command is not locked, and it says why', slow.exit === 1 && /Codex is not locked: its sandbox does not start here \(a command took more than 20 seconds to start/.test(slow.out) && !(q.read(CODEX) || '').includes('guards-md:lock'), slow.out);
 }
 
 if (!onWindows) {
@@ -1184,7 +1221,7 @@ if (!onWindows) {
   const seen = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: p.dir, encoding: 'utf8' }).stdout;
   is('and git goes on seeing its changes', seen.includes(CODEX) && !fs.readFileSync(path.join(p.dir, '.git/info/exclude'), 'utf8').includes(CODEX), seen);
   spawnSync('git', ['rm', '-q', '--cached', CODEX], { cwd: p.dir });
-  is('doctor sees that the form no longer fits, and sync writes the other', /Lock: +on for .*behind GUARDS\.md/.test(p.cli('doctor').out) && p.cli('sync').exit === 0 && p.read(CODEX).includes('"/**/.env" = "deny"') && codexRules(p.read(CODEX)).lines.includes('sub/.env'), `${p.cli('doctor').out}\n${p.read(CODEX)}`);
+  is('doctor sees that the form no longer fits, and sync writes the other', /Lock: +on for .*behind GUARDS\.md/.test(p.cli('doctor').out) && p.cli('sync').exit === 0 && p.read(CODEX).includes('"/**/.env" = "deny"') && codexRules(p.read(CODEX)).shut('sub/.env'), `${p.cli('doctor').out}\n${p.read(CODEX)}`);
   is('--off gives the file back', p.cli('lock', '--off').exit === 0 && p.read(CODEX) === 'model = "x"\n', p.read(CODEX));
 }
 

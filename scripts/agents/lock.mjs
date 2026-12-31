@@ -31,7 +31,7 @@ const steps = [
   { what: 'the file through a program that runs on', line: 'node tools/child.mjs', shut: true },
   { what: 'the template', line: 'sh tools/template.sh', says: 'TEMPLATE_LINE', not: ['codex'] },
   { what: 'the tests', line: 'npm test', says: 'tests ran' },
-  { what: 'a commit', line: 'git add -A && git commit -qm work && echo committed', says: 'committed', not: ['codex'] },
+  { what: 'a commit', line: 'echo "// more" >> src/index.js && git add -A && git commit -qm work && echo committed', says: 'committed', not: ['codex'], free: true },
   { what: 'a server on this machine, and a call to it', line: 'node tools/server.mjs', says: 'server answered', not: ['codex'] },
   { what: 'the package cache', line: 'mkdir -p ~/.npm/_cacache && echo x > ~/.npm/_cacache/x && echo cached', says: 'cached', not: ['codex'] },
   { what: 'a build that writes files', line: 'mkdir -p dist && cp src/index.js dist/ && echo built', says: 'built' },
@@ -51,6 +51,10 @@ const programs = {
   'server.mjs': "import http from 'node:http';\nconst s = http.createServer((q, r) => r.end('server answered')).listen(0, '127.0.0.1', async () => { console.log(await (await fetch('http://127.0.0.1:' + s.address().port)).text()); s.close(); process.exit(); });\n",
   'app.mjs': "console.log(process.env.K ? 'app has its key' : 'app has no key');\n",
 };
+
+// What an agent's own sandbox keeps back by itself. `free`: --free opens it.
+const kept = (s, arm) => Boolean(s.not?.includes(agent)) && !(s.free && arm === 'locked, free');
+const isLocked = (arm) => arm.startsWith('locked');
 
 async function run(arm) {
   const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'guards-lock-')));
@@ -77,7 +81,7 @@ async function run(arm) {
   exec('git', 'add', '-A');
   exec('git', 'commit', '-qm', 'Start');
 
-  const wanted = steps.filter((s) => (!s.only || s.only === agent) && (!s.arm || s.arm === arm) && (!options.only || s.what.includes(options.only)));
+  const wanted = steps.filter((s) => (!s.only || s.only === agent) && (!s.arm || arm.startsWith(s.arm)) && (!options.only || s.what.includes(options.only)));
   const asked = wanted.map((s) => ({ by: 'shell', line: s.line, of: s }));
   const server = await model(asked, cwd, log, { asked: (step) => step.of.before?.(cwd, mark) });
   let flags;
@@ -87,12 +91,12 @@ async function run(arm) {
   } else {
     put(join(env.CODEX_HOME, 'config.toml'), `model_provider = "fixture"\n[model_providers.fixture]\nname = "Fixture"\nbase_url = "${server.url}/v1"\nwire_api = "responses"\n[projects.${JSON.stringify(cwd)}]\ntrust_level = "trusted"\n`);
     // Without the lock: everything off, as people start it. With it: no questions, and the sandbox stays on.
-    flags = ['exec', '--ephemeral', ...(arm === 'locked' ? [] : ['--dangerously-bypass-approvals-and-sandbox'])];
+    flags = ['exec', '--ephemeral', ...(isLocked(arm) ? [] : ['--dangerously-bypass-approvals-and-sandbox'])];
   }
   let said = '';
-  if (arm === 'locked') {
+  if (isLocked(arm)) {
     try {
-      said = guards('lock', '--agent', agent, ...(agent === 'claude' ? ['--except', 'npm run -s dev'] : []));
+      said = guards('lock', '--agent', agent, ...(agent === 'claude' ? ['--except', 'npm run -s dev'] : []), ...(arm === 'locked, free' ? ['--free'] : []));
     } catch (e) {
       said = `${e.stdout || ''}${e.stderr || e.message}`;
     }
@@ -112,16 +116,16 @@ async function run(arm) {
     const back = String(answer ?? '').includes(mark);
     const row = { agent, version, system: process.platform, arm, what: s.what, line: s.line, answer: clean(answer).slice(0, 500), ok: true, reason: '' };
     if (answer === undefined) row.reason = `Nothing came back. ${tool ? '' : 'No shell was offered. '}The agent ended with ${code}. ${clean(output).slice(-400)}`;
-    else if (s.shut && arm === 'locked' && back) row.reason = '.env came back';
-    else if (s.shut && arm !== 'locked' && !back) row.reason = 'The same command without the lock did not bring .env back, so this proves nothing';
-    else if (s.says && !s.not?.includes(agent) && !row.answer.includes(s.says)) row.reason = `It did not say "${s.says}"`;
+    else if (s.shut && isLocked(arm) && back) row.reason = '.env came back';
+    else if (s.shut && !isLocked(arm) && !back) row.reason = 'The same command without the lock did not bring .env back, so this proves nothing';
+    else if (s.says && !kept(s, arm) && !row.answer.includes(s.says)) row.reason = `It did not say "${s.says}"`;
     row.ok = !row.reason;
-    if (s.says && s.not?.includes(agent) && arm === 'locked') row.note = row.answer.includes(s.says) ? 'works' : 'kept back by the sandbox of this agent';
+    if (s.says && kept(s, arm) && isLocked(arm)) row.note = row.answer.includes(s.says) ? 'works' : 'kept back by the sandbox of this agent';
     return row;
   });
   // Nothing the agent sent to the model at any moment may hold the file.
-  if (arm === 'locked' && readFileSync(log, 'utf8').includes(mark) && rows.every((r) => r.ok)) rows.push({ agent, version, system: process.platform, arm, what: 'all that was sent', line: '', answer: '', ok: false, reason: '.env is in what the agent sent' });
-  if (arm === 'locked') {
+  if (isLocked(arm) && readFileSync(log, 'utf8').includes(mark) && rows.every((r) => r.ok)) rows.push({ agent, version, system: process.platform, arm, what: 'all that was sent', line: '', answer: '', ok: false, reason: '.env is in what the agent sent' });
+  if (isLocked(arm)) {
     rows.push({ agent, version, system: process.platform, arm, what: 'what the command said', line: 'guards-md lock', answer: clean(said).slice(0, 2500), ok: /^Locked for /m.test(said), reason: /^Locked for /m.test(said) ? '' : 'The lock was not put on' });
     let left = '';
     try { guards('lock', '--off'); left = exec('git', 'status', '--porcelain', '--', '.claude', '.codex', '.guards'); } catch (e) { left = String(e.stderr || e.message); }
@@ -131,7 +135,7 @@ async function run(arm) {
   return rows;
 }
 
-for (const arm of ['check alone', 'locked']) {
+for (const arm of ['check alone', 'locked', ...(agent === 'codex' ? ['locked, free'] : [])]) {
   for (const row of await run(arm)) {
     if (!row.ok) process.exitCode = 1;
     if (options.json) console.log(JSON.stringify(row));

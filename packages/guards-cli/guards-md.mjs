@@ -9132,9 +9132,14 @@ function claudeSandboxElsewhere() {
 function linuxSandboxTrouble() {
   const missing = ['bwrap', 'socat'].filter((name) => !(process.env.PATH || '').split(path.delimiter).some((d) => d && fs.existsSync(path.join(d, name))));
   if (missing.length > 0) return `its sandbox needs ${inWords(missing.map((m) => (m === 'bwrap' ? 'bubblewrap' : m)))}, which ${missing.length > 1 ? 'are' : 'is'} not installed. On Debian and Ubuntu: sudo apt-get install bubblewrap socat`;
-  const run = spawnSync('bwrap', ['--unshare-user', '--unshare-net', '--ro-bind', '/', '/', '--dev', '/dev', 'true'], { encoding: 'utf8', timeout: 10000 });
-  if (run.status === 0) return '';
-  return `bubblewrap cannot start here (${(run.stderr || run.error?.message || 'no reason given').trim().split('\n')[0]}). Ubuntu holds it back by default: https://code.claude.com/docs/en/sandbox-troubleshooting#apparmor-restriction-stops-bubblewrap`;
+  // Claude Code starts each command in a namespace inside bubblewrap's own. Ubuntu can allow the outer one and refuse the inner
+  // one, and then the sandbox starts and no command runs in it. So both are tried.
+  const box = ['--unshare-user', '--unshare-net', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc'];
+  for (const inner of [['true'], ['unshare', '--user', '--map-root-user', 'true']]) {
+    const run = spawnSync('bwrap', [...box, ...inner], { encoding: 'utf8', timeout: 10000 });
+    if (run.status !== 0) return `bubblewrap is held back on this machine (${(run.stderr || run.error?.message || 'no reason given').trim().split('\n')[0]}), so no command would run. Ubuntu does that by default, and this page has the two lines that allow it: https://code.claude.com/docs/en/sandbox-troubleshooting#apparmor-restriction-stops-bubblewrap`;
+  }
+  return '';
 }
 
 const isPlainObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -9210,6 +9215,7 @@ function withoutLockBlocks(text, file) {
   const lines = text.split(/(?<=\n)/);
   const kept = [];
   let from = -1;
+  let atTop = false;
   for (const [i, line] of lines.entries()) {
     if (line.trim() === LOCK_START) {
       if (from !== -1) throw new LeaveAlone(file, `"${LOCK_START}" stands in it twice without "${LOCK_END}" between them. Put that right by hand`);
@@ -9217,8 +9223,13 @@ function withoutLockBlocks(text, file) {
     } else if (line.trim() === LOCK_END) {
       if (from === -1) throw new LeaveAlone(file, `"${LOCK_END}" stands in it without "${LOCK_START}" before it. Put that right by hand`);
       from = -1;
-      if (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop(); // the blank line before the block came with it
-    } else if (from === -1) kept.push(line);
+      // The blank line between a block and the rest came with the block: behind the one at the top, before the one at the end.
+      atTop = kept.length === 0;
+      if (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop();
+    } else if (from === -1) {
+      if (!atTop || line.trim() !== '') kept.push(line);
+      atTop = false;
+    }
   }
   if (from !== -1) throw new LeaveAlone(file, `"${LOCK_START}" stands in it without "${LOCK_END}" after it. Put that right by hand`);
   return kept.join('');
@@ -9251,11 +9262,13 @@ function readLockNote(dir) {
   }
 }
 
-function hasCodexLock(dir) {
+// Codex's file can be shared through git, and the note is not. So what it says about itself counts: '' | 'on' | 'free'
+function codexLockIn(dir) {
   try {
-    return (readOwnText(path.join(dir, LOCK_FILES.codex)) || '').split(/\r?\n/).some((l) => l.trim() === LOCK_START);
+    const lines = (readOwnText(path.join(dir, LOCK_FILES.codex)) || '').split(/\r?\n/).map((l) => l.trim());
+    return !lines.includes(LOCK_START) ? '' : lines.includes('[permissions.guards.network]') ? 'free' : 'on';
   } catch {
-    return false;
+    return '';
   }
 }
 
@@ -9312,6 +9325,26 @@ function writeWhole(file, text) {
   }
 }
 
+// .claude/settings.local.json is one person's own file. Claude Code tells git so when it makes the file itself; here we do, in
+// this clone alone. Returns whether a line was added.
+const EXCLUDE_MARK = '# guards-md:lock';
+function keepOutOfGit(dir, rel) {
+  const at = askGit(dir, '--git-path', 'info/exclude');
+  if (at === null || gitIgnored(dir, [rel]).length > 0) return false;
+  const file = path.resolve(dir, at);
+  const text = readOwnText(file) || '';
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${text}${text && !text.endsWith('\n') ? '\n' : ''}${EXCLUDE_MARK}\n/${path.posix.join(gitFolderBelowTop(dir) || '', rel)}\n`);
+  return true;
+}
+function letIntoGit(dir) {
+  const at = askGit(dir, '--git-path', 'info/exclude');
+  const text = at === null ? null : readOwnText(path.resolve(dir, at));
+  if (text === null || !text.includes(EXCLUDE_MARK)) return;
+  const lines = text.split(/(?<=\n)/);
+  fs.writeFileSync(path.resolve(dir, at), lines.filter((l, i) => l.trim() !== EXCLUDE_MARK && lines[i - 1]?.trim() !== EXCLUDE_MARK).join(''));
+}
+
 function writeLockNote(dir, note) {
   const file = path.join(dir, LOCK_NOTE);
   const ignore = path.join(dir, '.guards/.gitignore');
@@ -9329,6 +9362,7 @@ function writeLockNote(dir, note) {
 function carryOutLock(dir, plan) {
   const changed = plan.writes.filter(([file, text]) => readOwnText(file) !== text);
   if (plan.note.agents.length > 0) writeLockNote(dir, plan.note);
+  if (plan.done.includes('claude')) keepOutOfGit(dir, LOCK_FILES.claude);
   for (const [file, text] of changed) writeWhole(file, text);
   return changed.map(([file]) => file);
 }
@@ -9358,7 +9392,7 @@ function takeLockOut(dir, dryRun = false) {
     codex: (file) => {
       const text = readOwnText(file);
       if (text === null) return;
-      const own = withoutLockBlocks(text, file).replace(/^\r?\n/, (blank) => (text.trimStart().startsWith(LOCK_START) ? '' : blank));
+      const own = withoutLockBlocks(text, file);
       put(file, own, note?.codex ? note.codex.created : true, own.trim() === '');
     },
   };
@@ -9371,7 +9405,10 @@ function takeLockOut(dir, dryRun = false) {
       left.push({ agent, reason: err.reason ? err.message : `${file} could not be changed (${err.code || err.message})` });
     }
   }
-  if (!dryRun && left.length === 0 && note) writeLockNote(dir, null);
+  if (!dryRun && left.length === 0) {
+    if (note) writeLockNote(dir, null);
+    letIntoGit(dir);
+  }
   return { touched, left, was: Boolean(note) || touched.length > 0 };
 }
 
@@ -9509,7 +9546,7 @@ function cmdLock(args, off = false) {
     console.error('Nothing was locked. The check is not installed for Claude Code or Codex here, and the lock works beside it. Run this first: npx guards-md init --hooks');
     process.exit(1);
   }
-  const wish = { agents: asked, except: except.length > 0 ? [...new Set(except)] : note?.except || [], free: free ?? note?.free ?? false };
+  const wish = { agents: asked, except: except.length > 0 ? [...new Set(except)] : note?.except || [], free: free ?? codexLockIn(dir) === 'free' };
   let plan;
   try {
     plan = planLock(dir, wish, note);
@@ -9561,10 +9598,10 @@ function cmdLock(args, off = false) {
 // For sync, doctor and uninstall: which agents have the lock, and which files would change if it followed the policy of today.
 function lockState(dir) {
   const note = readLockNote(dir);
-  const agents = LOCK_AGENTS.filter((a) => (a === 'codex' ? hasCodexLock(dir) : note?.agents.includes(a)));
+  const agents = LOCK_AGENTS.filter((a) => (a === 'codex' ? codexLockIn(dir) !== '' : note?.agents.includes(a)));
   if (agents.length === 0) return { agents, behind: [], left: [] };
   try {
-    const plan = planLock(dir, { agents, except: note?.except || [], free: note?.free ?? false }, note);
+    const plan = planLock(dir, { agents, except: note?.except || [], free: codexLockIn(dir) === 'free' }, note);
     return { agents, plan, behind: plan.writes.filter(([file, text]) => readOwnText(file) !== text).map(([file]) => file), left: plan.paths.nothing ? [{ agent: agents[0], reason: plan.paths.nothing }] : plan.left };
   } catch (err) {
     if (!(err instanceof LeaveAlone)) throw err;

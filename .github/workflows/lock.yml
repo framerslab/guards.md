@@ -63,11 +63,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Linux as it comes, where the lock has to say no and write nothing
+        if: runner.os == 'Linux' && matrix.agent == 'claude'
+        run: |
+          try() { (cd "$1" && set +e; node "$GITHUB_WORKSPACE/packages/guards-cli/guards-md.mjs" lock --agent claude > said.txt 2>&1; code=$?; cat said.txt; [ $code -eq 1 ] && grep -q "$2" said.txt && [ ! -e .claude/settings.local.json ]); }
+          p="$RUNNER_TEMP/bare" && mkdir -p "$p" && cd "$p" && git init -q && node "$GITHUB_WORKSPACE/packages/guards-cli/guards-md.mjs" init --hooks > /dev/null
+          if ! command -v bwrap > /dev/null; then try "$p" 'apt-get install bubblewrap socat'; fi
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap socat
+          try "$p" 'apparmor-restriction-stops-bubblewrap'
       - name: What the sandbox needs on Linux
-        # Ubuntu keeps bubblewrap from starting by default; the second line is what Claude Code's own page says to do about it.
+        # What Claude Code's own page says to do about Ubuntu: a profile for bubblewrap, in place of the one that holds it back.
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap socat
+          sudo apt-get install -y -qq bubblewrap socat
+          for f in /etc/apparmor.d/bwrap-userns-restrict; do if [ -e "$f" ]; then sudo apparmor_parser -R "$f" || true; sudo mv "$f" /etc/apparmor.d/disable/ || true; fi; done
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n  include if exists <local/bwrap>\n}\n' | sudo tee /etc/apparmor.d/bwrap > /dev/null
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Install the agent
         run: |

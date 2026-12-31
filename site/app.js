@@ -4,7 +4,7 @@ import {
   parseEditableGuardsPolicy,
   runAgentosGuardStream,
   runRandomCutEquivalence,
-} from './tier0-engine.js?v=20261230f';
+} from './tier0-engine.js?v=20261230g';
 
 const PLAUSIBLE_IGNORE_KEY = 'plausible_ignore';
 

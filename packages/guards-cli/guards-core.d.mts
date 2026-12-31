@@ -46,6 +46,27 @@ export declare const CLINICAL_CATEGORIES: readonly string[];
 export declare const PERSONAL_CATEGORIES: readonly string[];
 export declare const ALL_CATEGORIES: ReadonlySet<string>;
 export declare const SELF_PROTECTED_PATTERNS: readonly string[];
+export declare const BUILTIN_ACTION_NAMES: readonly GuardsBuiltInActionName[];
+
+export type GuardsBuiltInActionName =
+  | 'send_email'
+  | 'send_message'
+  | 'post_public'
+  | 'deploy'
+  | 'publish_package'
+  | 'spend_money'
+  | 'delete_data';
+
+export type GuardsActionDecision = 'ask' | 'deny';
+
+export interface GuardsActionRuleObject {
+  decision: GuardsActionDecision;
+  tools?: string[];
+  commands?: string[];
+  review?: string[];
+}
+
+export type GuardsActionRule = GuardsActionDecision | GuardsActionRuleObject;
 
 export type GuardsMode = 'enforce' | 'dry-run';
 export type GuardsPreset = 'coding-agent' | 'support-vault' | 'clinical-building-block' | 'custom';
@@ -100,6 +121,7 @@ export interface GuardsPolicy {
   boundaries: GuardsBoundaries;
   piiRedaction: GuardsPiiRedactionPolicy;
   premiseGuard: GuardsPremiseGuardPolicy;
+  actions: Record<string, GuardsActionRule>;
 }
 
 export interface GuardsScanOptions {
@@ -219,8 +241,28 @@ export interface GuardsGateResult<T = unknown> {
   record?: T | null;
   draftReply?: string;
   matchedPath?: string;
+  actionDecision?: GuardsActionDecision;
   premiseResult?: GuardsPremiseVerdict;
   error?: string;
+}
+
+export interface GuardsActionGateResult {
+  matched: boolean;
+  decision: 'allow' | GuardsActionDecision;
+  action: string | null;
+  reasonCode: string | null;
+  reason: string | null;
+}
+
+export interface GuardsSessionOverlay {
+  session_overlay_spec?: '1.0';
+  sessionId?: string;
+  prompt?: string;
+  createdAt?: string;
+  expiresAt?: string;
+  actions?: Record<string, GuardsActionRule>;
+  denyPaths?: string[];
+  denylist?: string[];
 }
 
 export interface GuardPipeline {
@@ -260,10 +302,36 @@ export declare class GuardsBlockedError extends Error {
 
 export declare function createDefaultGuardsPolicy(): GuardsPolicy;
 export declare function parseGuardsPolicy(markdownOrJson: string): GuardsPolicy;
+export declare function validateActionsSection(rawActions: Record<string, unknown>): Record<string, GuardsActionRule>;
+export declare function mergeActionMaps(
+  parentActions?: Record<string, GuardsActionRule>,
+  childActions?: Record<string, GuardsActionRule>,
+): Record<string, GuardsActionRule>;
 export declare function mergeGuardsPolicies(parent: GuardsPolicy, child: GuardsPolicy): GuardsPolicy;
+export declare function mergeSessionOverlay(basePolicy: GuardsPolicy, overlay: GuardsSessionOverlay | null | undefined): GuardsPolicy;
+export declare function evaluateActionGate(
+  policy: GuardsPolicy,
+  input?: {
+    toolName?: string;
+    toolArgs?: unknown;
+    command?: string;
+    host?: string;
+    interactive?: boolean;
+  },
+): GuardsActionGateResult;
+export declare function compileSessionOverlayFromPrompt(rawPrompt: string): {
+  ok: boolean;
+  error?: string;
+  session_overlay_spec?: '1.0';
+  actions?: Record<string, GuardsActionDecision>;
+  denyPaths?: string[];
+  denylist?: string[];
+  warnings?: Array<{ code: string; message: string }>;
+};
 export declare function unionStrings(a: readonly string[], b: readonly string[]): string[];
 export declare function expandCategories(piiPolicy: GuardsPiiRedactionPolicy): string[];
 export declare function policyToScanOptions(policy?: GuardsPolicy, overrides?: Partial<GuardsScanOptions>): GuardsScanOptions;
+export declare function normalizeDenyPattern(pattern: string): string;
 export declare function globToRegex(pattern: string): RegExp;
 export declare function unescapeGitDiffPath(rawHeader: string, opts?: { stripBPrefix?: boolean }): string;
 export declare function normalizePosixPath(filePath: string): string;

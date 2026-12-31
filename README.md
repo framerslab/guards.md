@@ -54,7 +54,10 @@ The check knows the usual ways to read a file: by name, with the rest of a folde
 Commit them, so that everybody who works in the repository gets the same check. The agent cannot edit them; a person can. Every machine that opens the repository with an agent then needs Node 18 or newer on the PATH: without it the check refuses each call and says why. Run the command at the top of the repository, where the agent is started; in a folder below it the installer stops, unless you pass `--subfolder`.
 
 - **Try it:** `npx guards-md doctor`
-- **Change the list:** edit `deny_paths` in `GUARDS.md`, then `npx guards-md sync`. It reads like a `.gitignore`: `.env` counts in every folder, `/.env` only at the top, `secrets/` is a folder with everything in it
+- **Change the list:** edit `deny_paths` or `actions` in `GUARDS.md`, then `npx guards-md sync`. Path rules read like a `.gitignore`: `.env` counts in every folder, `/.env` only at the top, `secrets/` is a folder with everything in it.
+- **Require approval or refuse actions:** add `actions:` (`ask` or `deny`) in `GUARDS.md` for `send_email`, `send_message`, `post_public`, `deploy`, `publish_package`, `spend_money`, `delete_data`, or custom tool and command patterns.
+- **Tighten one session:** `npx guards-md session apply --prompt "Draft emails only, never send any email or deploy today"` adds temporary tighten-only rules under `.guards/sessions/` until `npx guards-md session clear` or expiry.
+- **Installed guardrail packs:** when a catalog-approved guardrail package in `node_modules` declares `"guardsMd"` rules, `init --hooks` and `sync` lock them into `.guards/packs.lock.json` and enforce them automatically.
 - **Look without refusing:** set `mode: dry-run` in `GUARDS.md`. Every call goes through, and the check only prints what it would have refused.
 - **Remove it:** `npx guards-md uninstall` takes out everything but `GUARDS.md`, and your own settings are as they were.
 - **Git hooks as well:** `npx guards-md init --hooks --git` also stops a commit that holds a denied file. A hooks folder outside the repository (a global `core.hooksPath`) is left alone, and the command prints the line to add by hand.
@@ -80,7 +83,7 @@ We start the current release of each agent with its prompts off, against a scrip
 | OpenCode 1 | 1.19.6 | `--auto` | refused | refused | The first start in a project takes two to three minutes, while OpenCode installs what plugins need. |
 | Gemini CLI | 0.74.1 | `--yolo` | refused | not judged | Add it with `--agent gemini` and trust the folder. With Gemini's `--skip-trust` flag the project's settings are dropped, and the check with them. |
 
-For Cursor, GitHub Copilot and Cline, `--all-agents` writes the check in the place each vendor documents. We have not started those three ourselves yet, so we don't say that it holds there. It also writes the file that older versions of Windsurf read; the agent that has replaced it since does not. On Windows we test the installer and the check, and have not started an agent there yet.
+For Cursor, GitHub Copilot, Cline, Antigravity, Kimi Code, Qwen Code, Kiro and Factory Droid, `--all-agents` writes the hook in the place each vendor documents, and writes native permissions or ignore files for Amp, Zed, Roo Code, Continue, Goose, Aider, JetBrains AI, Augment Code and Trae (22 coding agents and IDEs in total). It also writes the file that older versions of Windsurf read; the agent that has replaced it since does not.
 
 A wider list for unattended runs is in [`examples/prompts-off`](./examples/prompts-off): cloud credentials, package tokens and Terraform state as well as `.env` and keys.
 
@@ -109,9 +112,10 @@ For those, run the agent in a container or a virtual machine with only the repos
 
 | Command | What it does |
 | --- | --- |
-| `npx guards-md init --hooks` | Writes the file and sets up Claude Code, Codex and OpenCode. `--all-agents` adds the others, `--git` adds a check before each commit. |
-| `npx guards-md doctor` | Says whether the check works, and which agents have it. |
-| `npx guards-md sync` | Run it after you change the list. With `--check` it changes nothing and fails when something is out of date, for CI. |
+| `npx guards-md init --hooks` | Writes the file and sets up Claude Code, Codex and OpenCode. `--all-agents` adds all 22 supported coding agents and IDEs, `--git` adds a check before each commit. |
+| `npx guards-md doctor` | Says whether the check works, which agents have it, and which installed guardrail packs are active. |
+| `npx guards-md session <apply\|status\|clear\|promote>` | Applies, inspects, clears, or promotes tighten-only session rules from a starting prompt. |
+| `npx guards-md sync` | Run it after you change `GUARDS.md` or installed packs. With `--check` it changes nothing and fails when something is out of date, for CI. |
 | `npx guards-md check .` | Looks for mistakes in every `GUARDS.md` of the repository. |
 | `npx guards-md discover` | Shows which files your `.gitignore`, `AGENTS.md` and `.mcp.json` already treat as secret. `init --from-repo` puts them on the list. |
 | `npx guards-md uninstall` | Takes everything out again and leaves `GUARDS.md` and your own settings. |
@@ -189,12 +193,12 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: 
 | --- | --- | --- |
 | JavaScript | `npm install guards-sdk` | Node, Deno, Bun, Cloudflare Workers, browsers |
 | Python | `pip install guards-md` | [README](./packages/guards-md-py/README.md) |
-| Go | `go get guards.md@v1.3.2` | [pkg.go.dev](https://pkg.go.dev/guards.md) |
-| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.3.2 guards` | Not on crates.io yet. [README](./packages/guards-rs/crates/guards/README.md) |
-| Java, Kotlin, Scala | [guards-md-1.3.2.jar](https://github.com/framerslab/guards.md/releases/download/v1.3.2/guards-md-1.3.2.jar) | Not on Maven Central yet. [README](./packages/guards-md-java/README.md) |
+| Go | `go get guards.md@v1.3.3` | [pkg.go.dev](https://pkg.go.dev/guards.md) |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.3.3 guards` | [README](./packages/guards-rs/crates/guards/README.md) |
+| Java, Kotlin, Scala | [guards-md-1.3.3.jar](https://github.com/framerslab/guards.md/releases/download/v1.3.3/guards-md-1.3.3.jar) | [README](./packages/guards-md-java/README.md) |
 | .NET | `dotnet add package Guards.Md` | [README](./packages/guards-dotnet/Guards.Md/README.md) |
 | Ruby | `gem install guards-md` | [README](./packages/guards-rb/README.md) |
-| PHP | from [this repository](./packages/guards-php) | Not on Packagist yet |
+| PHP | from [this repository](./packages/guards-php) | Composer package in tree |
 
 Only the npm package sets up coding agents. The others read the file, check a path and take secrets out of text.
 
@@ -213,7 +217,7 @@ With [pre-commit](https://pre-commit.com), a commit that holds a closed file or 
 ```yaml
 repos:
   - repo: https://github.com/framerslab/guards.md
-    rev: v1.3.2
+    rev: v1.3.3
     hooks:
       - id: guards-md-check
       - id: guards-md-pre-commit

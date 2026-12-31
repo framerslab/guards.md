@@ -10,6 +10,7 @@ Uses Python standard library modules only.
 from __future__ import annotations
 
 import copy
+import io
 import json
 import os
 import posixpath
@@ -29,6 +30,7 @@ from typing import (
     List,
     Optional,
     Sequence,
+    Set,
     Tuple,
     Union,
 )
@@ -38,6 +40,7 @@ __all__ = [
     "AGENTS_MD_FENCE_START",
     "AGENTS_MD_LINK_BLOCK",
     "ALL_PII_CATEGORIES",
+    "BUILTIN_ACTION_NAMES",
     "CANONICAL_GUARDS_MD",
     "CLINICAL_PII_CATEGORIES",
     "FINANCIAL_PII_CATEGORIES",
@@ -122,6 +125,20 @@ ALL_PII_CATEGORIES = frozenset(
     + ("CUSTOM_DENYLIST",)
 )
 
+BUILTIN_ACTION_NAMES: Tuple[str, ...] = (
+    "send_email",
+    "send_message",
+    "post_public",
+    "deploy",
+    "publish_package",
+    "spend_money",
+    "delete_data",
+)
+_BUILTIN_ACTION_SET = frozenset(BUILTIN_ACTION_NAMES)
+_VALID_ACTION_DECISIONS = frozenset(("ask", "deny"))
+_VALID_ACTION_RULE_KEYS = frozenset(("decision", "tools", "commands", "review"))
+_ACTION_DECISION_RANK: Dict[str, int] = {"ask": 1, "deny": 2}
+
 VALID_PRESETS = frozenset(("pii", "financial", "clinical", "secrets"))
 VALID_STYLES = frozenset(("placeholder", "indexed-placeholder", "mask", "hash", "category-tag"))
 FORBIDDEN_KEYS = frozenset(("__proto__", "prototype", "constructor"))
@@ -138,6 +155,7 @@ _VALID_TOP_KEYS = frozenset(
         "boundaries",
         "pii_redaction",
         "premise_guard",
+        "actions",
     )
 )
 _VALID_BOUNDARY_KEYS = frozenset(("input", "tool_call", "tool_output", "stream_output", "memory_write"))
@@ -231,6 +249,7 @@ def create_default_guards_policy() -> Dict[str, Any]:
             "revisions": "allow",
             "failOpen": True,
         },
+        "actions": {},
     }
 
 
@@ -359,6 +378,7 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
     current_section: Optional[str] = None
     current_submap: Optional[str] = None
     current_list_target: Optional[Tuple[Dict[str, Any], str]] = None
+    current_list_indent: int = 0
 
     for i in range(1, end_idx):
         line_num = i + 1
@@ -372,7 +392,7 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
             raise GuardsPolicyParseError("Indentation must use multiples of 2 spaces", line_num)
 
         if trimmed.startswith("- "):
-            if current_list_target is None:
+            if current_list_target is None or (indent != current_list_indent and indent != current_list_indent + 2):
                 raise GuardsPolicyParseError("Unexpected list item without a parent key", line_num)
             parent_map, target_key = current_list_target
             arr = parent_map.get(target_key)
@@ -406,6 +426,8 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
             if not rest:
                 root[key] = {}
                 current_section = key
+            elif rest == "{}":
+                root[key] = {}
             else:
                 root[key] = _unquote_string(rest, line_num) if key == "guards_spec" else _parse_scalar(rest, line_num)
         elif indent == 2:
@@ -418,12 +440,13 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
                 raise GuardsPolicyParseError(f'Duplicate key "{path_key}"', line_num)
             seen_paths.add(path_key)
             if not rest:
-                if key == "vault_allow_tools":
+                if key == "vault_allow_tools" or current_section == "actions":
                     parent_obj[key] = {}
                     current_submap = key
                 else:
                     parent_obj[key] = []
                     current_list_target = (parent_obj, key)
+                    current_list_indent = 2
             elif rest == "{}":
                 parent_obj[key] = {}
             else:
@@ -442,6 +465,7 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
             if not rest:
                 sub_obj[tool_key] = []
                 current_list_target = (sub_obj, tool_key)
+                current_list_indent = 4
             else:
                 sub_obj[tool_key] = _parse_scalar(rest, line_num)
         else:
@@ -600,6 +624,69 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
         if "fail_open" in pg:
             pout["failOpen"] = _expect_bool(pg["fail_open"], "premise_guard.fail_open", 1)
 
+    if "actions" in root:
+        raw_actions = root["actions"]
+        if not isinstance(raw_actions, dict):
+            raise GuardsPolicyParseError("actions must be a mapping")
+        norm_actions: Dict[str, Any] = {}
+        for act_name, raw_rule in raw_actions.items():
+            if not act_name or act_name in FORBIDDEN_KEYS:
+                raise GuardsPolicyParseError(f'Forbidden or empty action key "{act_name}"')
+            if isinstance(raw_rule, str):
+                if raw_rule not in _VALID_ACTION_DECISIONS:
+                    raise GuardsPolicyParseError(
+                        f'Invalid action decision "{raw_rule}" for actions.{act_name} (expected "ask" or "deny")'
+                    )
+                if act_name not in _BUILTIN_ACTION_SET:
+                    raise GuardsPolicyParseError(
+                        f'Unknown built-in action "{act_name}"; custom actions must specify {{ decision, tools }} or {{ decision, commands }}'
+                    )
+                norm_actions[act_name] = raw_rule
+            elif isinstance(raw_rule, dict):
+                for rk in raw_rule:
+                    if rk in FORBIDDEN_KEYS:
+                        raise GuardsPolicyParseError(f'Forbidden key "{rk}" in actions.{act_name}')
+                    if rk not in _VALID_ACTION_RULE_KEYS:
+                        raise GuardsPolicyParseError(f'Unknown key "{rk}" in actions.{act_name}')
+                dec = raw_rule.get("decision")
+                if not isinstance(dec, str) or dec not in _VALID_ACTION_DECISIONS:
+                    raise GuardsPolicyParseError(
+                        f'Invalid decision "{dec}" in actions.{act_name} (expected "ask" or "deny")'
+                    )
+                tools_l = (
+                    _expect_str_list(raw_rule["tools"], f"actions.{act_name}.tools", 1)
+                    if "tools" in raw_rule
+                    else []
+                )
+                cmds_l = (
+                    _expect_str_list(raw_rule["commands"], f"actions.{act_name}.commands", 1)
+                    if "commands" in raw_rule
+                    else []
+                )
+                rev_l = (
+                    _expect_str_list(raw_rule["review"], f"actions.{act_name}.review", 1)
+                    if "review" in raw_rule
+                    else []
+                )
+                if any(not s.strip() for s in tools_l + cmds_l + rev_l):
+                    raise GuardsPolicyParseError(f"actions.{act_name} pattern entries must be non-empty strings")
+                if act_name not in _BUILTIN_ACTION_SET and not tools_l and not cmds_l:
+                    raise GuardsPolicyParseError(
+                        f'Custom action "{act_name}" must specify at least one pattern in tools or commands'
+                    )
+                if act_name in _BUILTIN_ACTION_SET and not tools_l and not cmds_l and not rev_l:
+                    norm_actions[act_name] = dec
+                else:
+                    norm_actions[act_name] = {
+                        "decision": dec,
+                        "tools": tools_l,
+                        "commands": cmds_l,
+                        "review": rev_l,
+                    }
+            else:
+                raise GuardsPolicyParseError(f"Invalid rule for actions.{act_name}")
+        policy["actions"] = norm_actions
+
     return policy
 
 
@@ -723,7 +810,41 @@ def merge_guards_policies(parent: Dict[str, Any], child: Dict[str, Any]) -> Dict
             "revisions": "deny" if (pg_p["revisions"] == "deny" or pg_c["revisions"] == "deny") else "allow",
             "failOpen": bool(pg_p["failOpen"] and pg_c["failOpen"]),
         },
+        "actions": _merge_action_maps_py(parent.get("actions", {}), child.get("actions", {})),
     }
+
+
+def _merge_action_maps_py(parent_actions: Dict[str, Any], child_actions: Dict[str, Any]) -> Dict[str, Any]:
+    keys = _union_preserve(list((parent_actions or {}).keys()), list((child_actions or {}).keys()))
+    out: Dict[str, Any] = {}
+    for k in keys:
+        if k in FORBIDDEN_KEYS:
+            continue
+        has_p = k in (parent_actions or {})
+        has_c = k in (child_actions or {})
+        if has_p and not has_c:
+            out[k] = copy.deepcopy(parent_actions[k])
+            continue
+        if has_c and not has_p:
+            out[k] = copy.deepcopy(child_actions[k])
+            continue
+        p_raw = parent_actions[k]
+        c_raw = child_actions[k]
+        p_obj = {"decision": p_raw, "tools": [], "commands": [], "review": []} if isinstance(p_raw, str) else p_raw
+        c_obj = {"decision": c_raw, "tools": [], "commands": [], "review": []} if isinstance(c_raw, str) else c_raw
+        dec = (
+            p_obj["decision"]
+            if _ACTION_DECISION_RANK.get(p_obj["decision"], 0) >= _ACTION_DECISION_RANK.get(c_obj["decision"], 0)
+            else c_obj["decision"]
+        )
+        tools_u = _union_preserve(p_obj.get("tools", []), c_obj.get("tools", []))
+        cmds_u = _union_preserve(p_obj.get("commands", []), c_obj.get("commands", []))
+        rev_u = _union_preserve(p_obj.get("review", []), c_obj.get("review", []))
+        if k in _BUILTIN_ACTION_SET and not tools_u and not cmds_u and not rev_u:
+            out[k] = dec
+        else:
+            out[k] = {"decision": dec, "tools": tools_u, "commands": cmds_u, "review": rev_u}
+    return out
 
 
 def _strip_leading_dot_slash(path: str) -> str:
@@ -3492,7 +3613,7 @@ def _cmd_py_mcp_server(args: Sequence[str], server_name: str = "guards-md") -> i
                     "result": {
                         "protocolVersion": req_ver or "2024-11-05",
                         "capabilities": {"tools": {"listChanged": False}},
-                        "serverInfo": {"name": server_name, "version": "1.3.2"},
+                        "serverInfo": {"name": server_name, "version": "1.3.3"},
                     },
                 }, framing)
             continue
@@ -3649,33 +3770,35 @@ def _cmd_py_mcp_server(args: Sequence[str], server_name: str = "guards-md") -> i
     return 0
 
 
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Command-line entrypoint for Python `guards-md`, `guardrails-md`, `mcp-guards`, and aliases."""
+    """Command-line entrypoint for Python `guards-md`, `guardrails-md`, and `mcp-guards` commands."""
     args = list(sys.argv[1:] if argv is None else argv)
     bin_base = Path(sys.argv[0]).stem.lower() if argv is None and sys.argv else "guards-md"
 
     if bin_base.startswith("create-"):
         if args and args[0] in ("-h", "--help"):
-            print(f"{bin_base} v1.3.2 (GUARDS.md 1.0 Python project initializer)\n\nUsage:\n  {bin_base} [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]")
+            print(f"{bin_base} v1.3.3 (GUARDS.md 1.0 Python project initializer)\n\nUsage:\n  {bin_base} [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]")
             return 0
         if args and args[0] in ("-v", "--version"):
-            print("1.3.2")
+            print("1.3.3")
             return 0
         forward = args[1:] if args and args[0] == "init" else args
         return _cmd_py_init(forward)
 
     if "mcp" in bin_base:
         if args and args[0] in ("-v", "--version"):
-            print("1.3.2")
+            print("1.3.3")
             return 0
         if (args and args[0] in ("-h", "--help")) or (not args and sys.stdin.isatty()):
-            print(f"{bin_base} v1.3.2 (GUARDS.md 1.0 Python stdio MCP server)\n\nUsage:\n  {bin_base} [--server] [--dir <path>]")
+            print(f"{bin_base} v1.3.3 (GUARDS.md 1.0 Python stdio MCP server)\n\nUsage:\n  {bin_base} [--server] [--dir <path>]")
             return 0
         return _cmd_py_mcp_server(args, server_name=bin_base)
 
     if not args or args[0] in ("-h", "--help"):
         print(
-            "guards-md v1.3.2 (Python standard-library CLI)\n\n"
+            "guards-md v1.3.3 (Python standard-library CLI)\n\n"
             "Usage:\n"
             "  guards-md init [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]\n"
             "  guards-md check [dir] [--json]\n"
@@ -3688,7 +3811,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     cmd, rest = args[0], args[1:]
     if cmd in ("-v", "--version"):
-        print("1.3.2")
+        print("1.3.3")
         return 0
     if cmd == "init":
         return _cmd_py_init(rest)

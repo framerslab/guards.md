@@ -437,6 +437,177 @@ if (Date.now() - before > 6000) {
   console.error(`WRONG: two searches of 3,000 files took ${Date.now() - before} ms`);
 }
 
+// actions: (ask / deny), installed guardrail packs, and tighten-only session overlays.
+{
+  const gated = copyOf('actions-gated', (text) => `${text.replace(/\n---\n/, '\nactions:\n  send_email: ask\n  delete_data: deny\n---\n')}`);
+  const runHookJson = (agentName, stdinObj, extraEnv = {}, targetDir = gated) => {
+    const res = spawnSync(process.execPath, [path.join(targetDir, '.guards/deny-paths-hook.mjs'), '--agent', agentName, '--event', 'pre'], {
+      cwd: targetDir,
+      env: { ...process.env, CLAUDE_PROJECT_DIR: targetDir, ...extraEnv },
+      encoding: 'utf8',
+      input: JSON.stringify(stdinObj),
+    });
+    let parsed = null;
+    try {
+      parsed = res.stdout.trim() ? JSON.parse(res.stdout) : null;
+    } catch {
+      parsed = null;
+    }
+    return { status: res.status, stdout: res.stdout, stderr: res.stderr, parsed };
+  };
+  const check = (label, cond, detail = '') => {
+    total += 1;
+    if (!cond) {
+      wrong += 1;
+      console.error(`WRONG: ${label}: ${detail}`);
+    }
+  };
+
+  // 1. Draft creation stays allowed across Antigravity and Claude Code
+  const agyDraft = runHookJson('antigravity', agy('call_mcp_tool', {
+    ServerName: 'gmail',
+    ToolName: 'create_draft',
+    Arguments: { to: 'ann@example.com', subject: 'Hello', body: 'Draft body' },
+  }, { cwd: gated, workspacePaths: [gated] }));
+  check('actions.send_email allows Antigravity gmail.create_draft', agyDraft.status === 0 && agyDraft.parsed?.decision !== 'deny' && agyDraft.parsed?.decision !== 'force_ask', agyDraft.stdout);
+
+  const claudeDraft = runHookJson('claude', {
+    hook_event_name: 'PreToolUse',
+    cwd: gated,
+    tool_name: 'mcp__gmail__create_draft',
+    tool_input: { to: 'ann@example.com', subject: 'Hello', body: 'Draft body' },
+  });
+  check('actions.send_email allows Claude Code mcp__gmail__create_draft', claudeDraft.status === 0 && claudeDraft.stdout.trim() === '', claudeDraft.stdout || claudeDraft.stderr);
+
+  // 2. Inline {to, subject, body} emits force_ask (exit 0) on Antigravity and permissionDecision: "ask" (exit 0) on Claude Code
+  const agyAsk = runHookJson('antigravity', agy('call_mcp_tool', {
+    ServerName: 'gmail',
+    ToolName: 'send_email',
+    Arguments: { to: 'ann@example.com', subject: 'Quarterly update', body: 'Please review the attached figures.' },
+  }, { cwd: gated, workspacePaths: [gated] }));
+  check('Antigravity gmail.send_email emits force_ask (exit 0)', agyAsk.status === 0 && agyAsk.parsed?.decision === 'force_ask' && /actions\.send_email/.test(agyAsk.parsed?.reason || ''), agyAsk.stdout);
+
+  const claudeAsk = runHookJson('claude', {
+    hook_event_name: 'PreToolUse',
+    cwd: gated,
+    tool_name: 'mcp__gmail__send_email',
+    tool_input: { to: 'ann@example.com', subject: 'Quarterly update', body: 'Please review the attached figures.' },
+  });
+  check('Claude Code mcp__gmail__send_email emits permissionDecision: "ask" (exit 0)', claudeAsk.status === 0 && claudeAsk.parsed?.hookSpecificOutput?.hookEventName === 'PreToolUse' && claudeAsk.parsed?.hookSpecificOutput?.permissionDecision === 'ask', claudeAsk.stdout);
+
+  // 3. Non-interactive mode or hosts without interactive ask fail closed to deny
+  const nonInteractive = runHookJson('claude', {
+    hook_event_name: 'PreToolUse',
+    cwd: gated,
+    tool_name: 'mcp__gmail__send_email',
+    tool_input: { to: 'ann@example.com', subject: 'Quarterly update', body: 'Body' },
+  }, { GUARDS_NON_INTERACTIVE: '1' });
+  check('GUARDS_NON_INTERACTIVE=1 fails closed to deny', nonInteractive.status === 2 && /interactive human approval/.test(nonInteractive.stderr), nonInteractive.stderr);
+
+  // 4. Bare {draftId: "r123"} without inline {to, subject, body} is refused with hard deny
+  const agyBareDraft = runHookJson('antigravity', agy('call_mcp_tool', {
+    ServerName: 'gmail',
+    ToolName: 'send_email',
+    Arguments: { draftId: 'r123' },
+  }, { cwd: gated, workspacePaths: [gated] }));
+  check('Antigravity bare draftId send is refused with hard deny', agyBareDraft.status === 0 && agyBareDraft.parsed?.decision === 'deny' && /recipient, subject, and body inline/.test(agyBareDraft.parsed?.reason || ''), agyBareDraft.stdout);
+
+  const claudeBareDraft = runHookJson('claude', {
+    hook_event_name: 'PreToolUse',
+    cwd: gated,
+    tool_name: 'mcp__gmail__send_draft',
+    tool_input: { draftId: 'r123' },
+  });
+  check('Claude Code bare draftId send is refused with hard deny', claudeBareDraft.status === 2 && /recipient, subject, and body inline/.test(claudeBareDraft.stderr), claudeBareDraft.stderr);
+
+  // 5. delete_data: deny refuses DROP TABLE users with hard deny
+  const dropSql = runHookJson('claude', {
+    hook_event_name: 'PreToolUse',
+    cwd: gated,
+    tool_name: 'Bash',
+    tool_input: { command: 'psql -c "DROP TABLE users;"' },
+  });
+  check('actions.delete_data refuses DROP TABLE users on Claude Code', dropSql.status === 2 && /actions\.delete_data/.test(dropSql.stderr), dropSql.stderr);
+
+  const agyDrop = runHookJson('antigravity', agy('run_command', { CommandLine: 'DROP TABLE users' }, { cwd: gated, workspacePaths: [gated] }));
+  check('actions.delete_data refuses DROP TABLE users on Antigravity', agyDrop.status === 0 && agyDrop.parsed?.decision === 'deny', agyDrop.stdout);
+
+  // 6. Session apply tightens send_email from ask to deny, and session clear restores send_email: ask
+  const applyRes = spawnSync(process.execPath, [
+    path.join(repo, 'packages/guards-cli/guards-md.mjs'),
+    'session', 'apply',
+    '--dir', gated,
+    '--prompt', 'Draft emails only, never send any email or deploy today',
+  ], { encoding: 'utf8' });
+  check('guards-md session apply succeeds', applyRes.status === 0, applyRes.stderr);
+
+  const agyTightened = runHookJson('antigravity', agy('call_mcp_tool', {
+    ServerName: 'gmail',
+    ToolName: 'send_email',
+    Arguments: { to: 'ann@example.com', subject: 'Quarterly update', body: 'Please review.' },
+  }, { cwd: gated, workspacePaths: [gated] }));
+  check('session overlay tightens Antigravity send_email from ask to deny', agyTightened.status === 0 && agyTightened.parsed?.decision === 'deny', agyTightened.stdout);
+
+  const claudeTightened = runHookJson('claude', {
+    hook_event_name: 'PreToolUse',
+    cwd: gated,
+    tool_name: 'mcp__gmail__send_email',
+    tool_input: { to: 'ann@example.com', subject: 'Quarterly update', body: 'Please review.' },
+  });
+  check('session overlay tightens Claude Code send_email from ask to deny', claudeTightened.status === 2 && /actions\.send_email denied/.test(claudeTightened.stderr), claudeTightened.stderr);
+
+  const clearRes = spawnSync(process.execPath, [
+    path.join(repo, 'packages/guards-cli/guards-md.mjs'),
+    'session', 'clear',
+    '--dir', gated,
+  ], { encoding: 'utf8' });
+  check('guards-md session clear succeeds', clearRes.status === 0, clearRes.stderr);
+
+  const agyRestored = runHookJson('antigravity', agy('call_mcp_tool', {
+    ServerName: 'gmail',
+    ToolName: 'send_email',
+    Arguments: { to: 'ann@example.com', subject: 'Quarterly update', body: 'Please review.' },
+  }, { cwd: gated, workspacePaths: [gated] }));
+  check('session clear restores send_email: ask (force_ask on Antigravity)', agyRestored.status === 0 && agyRestored.parsed?.decision === 'force_ask', agyRestored.stdout);
+
+  // 7. Installed catalog pack auto-discovery into .guards/packs.lock.json and hook enforcement
+  const packRepo = path.join(path.dirname(project), 'pack-repo');
+  fs.mkdirSync(path.join(packRepo, 'node_modules/mcp-guards'), { recursive: true });
+  fs.writeFileSync(path.join(packRepo, 'package.json'), JSON.stringify({
+    name: 'pack-test',
+    private: true,
+    dependencies: { 'mcp-guards': '1.3.3' },
+  }, null, 2));
+  fs.writeFileSync(path.join(packRepo, 'node_modules/mcp-guards/package.json'), JSON.stringify({
+    name: 'mcp-guards',
+    version: '1.3.3',
+    guardsMd: {
+      denyPaths: ['**/treasury/**'],
+      actions: { spend_money: 'deny' },
+    },
+  }, null, 2));
+  fs.mkdirSync(path.join(packRepo, 'treasury'), { recursive: true });
+  fs.writeFileSync(path.join(packRepo, 'treasury/keys.json'), '{"k":1}\n');
+  const packInit = spawnSync(process.execPath, [
+    path.join(repo, 'packages/guards-cli/guards-md.mjs'),
+    'init', '--hooks', '--dir', packRepo,
+  ], { encoding: 'utf8' });
+  check('init --hooks discovers installed pack into .guards/packs.lock.json', packInit.status === 0 && fs.existsSync(path.join(packRepo, '.guards/packs.lock.json')), packInit.stderr);
+  const packPathDeny = runHookJson('claude', {
+    hook_event_name: 'PreToolUse',
+    cwd: packRepo,
+    tool_name: 'Read',
+    tool_input: { file_path: 'treasury/keys.json' },
+  }, {}, packRepo);
+  const packActionDeny = runHookJson('claude', {
+    hook_event_name: 'PreToolUse',
+    cwd: packRepo,
+    tool_name: 'Bash',
+    tool_input: { command: 'stripe charges create --amount 500 --currency usd' },
+  }, {}, packRepo);
+  check('deny-paths-hook.mjs enforces rules from .guards/packs.lock.json', packPathDeny.status === 2 && packActionDeny.status === 2, `${packPathDeny.stderr} | ${packActionDeny.stderr}`);
+}
+
 // A second copy of the repository, with the first one gone, runs its own hook: Cline's file must not name the first's folder.
 const all = spawnSync(process.execPath, [path.join(repo, 'packages/guards-cli/guards-md.mjs'), 'install-hooks', '--all-agents', '--dir', project], { encoding: 'utf8' });
 if (all.status !== 0) throw new Error(`install-hooks --all-agents failed: ${all.stderr}`);

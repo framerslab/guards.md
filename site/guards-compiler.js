@@ -435,6 +435,58 @@ function yamlQuote(str) {
 const TEXT_BOUNDARY_RANK = { off: 0, flag: 1, redact: 2, block: 3 };
 const TOOL_CALL_BOUNDARY_RANK = { off: 0, flag: 1, block_secrets: 2, redact: 3, block: 4 };
 const MEMORY_WRITE_BOUNDARY_RANK = { off: 0, flag: 1, redact: 2, verify_and_redact: 3, block: 4 };
+const ACTION_DECISION_RANK = { unset: 0, ask: 1, deny: 2 };
+
+export const BUILTIN_ACTION_KEYS = [
+  'send_email',
+  'send_message',
+  'post_public',
+  'deploy',
+  'publish_package',
+  'spend_money',
+  'delete_data',
+];
+
+const ACTION_PROMPT_MATCHERS = [
+  ['send_email', /\b(?:send(?:ing)?\s+(?:an?\s+|any\s+)?(?:emails?|mails?)|emails?|gmail|sendgrid|resend|smtp)\b/i],
+  ['send_message', /\b(?:send(?:ing)?\s+(?:an?\s+|any\s+)?(?:messages?|dms?|sms|texts?)|slack|discord|teams\s+messages?|sms|webhook\s+messages?)\b/i],
+  ['post_public', /\b(?:post(?:ing)?\s+(?:in\s+)?public(?:ly)?|public\s+posts?|tweets?|x\.com|linkedin|social\s+posts?|public\s+comments?|github\s+comments?)\b/i],
+  ['deploy', /\b(?:deploys?|deploying|deployments?|release\s+to\s+prod(?:uction)?|production\s+releases?)\b/i],
+  ['publish_package', /\b(?:publish(?:ing)?(?:\s+packages?)?|npm\s+publish|cargo\s+publish|twine\s+upload|pypi\s+upload)\b/i],
+  ['spend_money', /\b(?:spend(?:ing)?(?:\s+money)?|charg(?:e|ing)\s+cards?|payments?|purchas(?:e|ing)|transfer(?:ring)?\s+funds?|stripe\s+charges?)\b/i],
+  ['delete_data', /\b(?:delet(?:e|ing)\s+(?:any\s+)?(?:data|records?|rows?|tables?|databases?|prod(?:uction)?)|drop(?:ping)?\s+tables?|truncat(?:e|ing)|wipe|destroy(?:ing)?\s+(?:data|databases?|tables?))\b/i],
+];
+
+function pickStricterAction(a = 'unset', b = 'unset') {
+  return (ACTION_DECISION_RANK[a] ?? 0) >= (ACTION_DECISION_RANK[b] ?? 0) ? a : b;
+}
+
+function extractActionsFromPrompt(scrubbedPrompt) {
+  const actions = Object.fromEntries(BUILTIN_ACTION_KEYS.map((k) => [k, 'unset']));
+  let sawRelaxAttempt = false;
+  const clauses = String(scrubbedPrompt || '').split(
+    /[.!?;]+|\r?\n|,\s+(?=(?:and\s+)?(?:do\s+not|don['’]?t|never|no\s+|ask\b|require\b|confirm\b|check\s+with|block\b|deny\b|forbid\b|prohibit\b|allow\b|permit\b|enable\b|unblock\b|keep\b))|\s+\band\s+(?=(?:do\s+not|don['’]?t|never|ask\b|require\b|confirm\b|block\b|deny\b|forbid\b|prohibit\b|allow\b|permit\b|keep\b))/i,
+  );
+  for (const rawClause of clauses) {
+    const clause = rawClause.trim();
+    if (!clause) continue;
+    const hasWithoutAsking = /\b(?:without\s+(?:asking|my\s+approval|approval|confirming|checking)|unless\s+(?:i|you|we)\s+(?:approve|ask|confirm)|before\s+asking)\b/i.test(clause);
+    const hasAskCue = hasWithoutAsking || /\b(?:ask(?:\s+me|\s+first|\s+every\s+time|\s+before)?|require\s+(?:my\s+|human\s+)?approval|human\s+approval|confirm\s+(?:with\s+me\s+)?before|check\s+with\s+me|hold\s+for\s+approval)\b/i.test(clause);
+    const hasDenyCue = !hasWithoutAsking && /\b(?:do\s+not|don['’]?t|never|block(?:ed)?|deny|forbid(?:den)?|prohibit(?:ed)?|disallow(?:ed)?|refuse|stop|no\s+(?:emails?|deploys?|deployments?|publishing|deletes?|deleting))\b/i.test(clause);
+    const hasRelaxCue = !hasAskCue && !hasDenyCue && /\b(?:allow|permit|enable|unblock|reopen|let\s+through)\b/i.test(clause);
+    if (!hasAskCue && !hasDenyCue && !hasRelaxCue) continue;
+    for (const [actKey, actRe] of ACTION_PROMPT_MATCHERS) {
+      if (!actRe.test(clause)) continue;
+      if (hasRelaxCue) {
+        sawRelaxAttempt = true;
+      } else {
+        const decision = hasDenyCue ? 'deny' : 'ask';
+        actions[actKey] = pickStricterAction(actions[actKey], decision);
+      }
+    }
+  }
+  return { actions, sawRelaxAttempt };
+}
 
 function pickStricterBoundary(a, b, rankMap) {
   const ra = rankMap[a] ?? 0;
@@ -558,8 +610,24 @@ export function serializeGuardsPolicy(policy, markdownBody) {
     `  min_confidence: ${typeof pg.min_confidence === 'number' ? pg.min_confidence : 0.7}`,
     `  revisions: ${pg.revisions === 'deny' ? 'deny' : 'allow'}`,
     `  fail_open: ${pg.fail_open !== false}`,
-    '---',
   );
+  if (policy.actions && typeof policy.actions === 'object') {
+    const activeEntries = [];
+    for (const key of BUILTIN_ACTION_KEYS) {
+      const rule = policy.actions[key];
+      const dec = typeof rule === 'string' ? rule : rule?.decision;
+      if (dec === 'ask' || dec === 'deny') {
+        activeEntries.push([key, dec]);
+      }
+    }
+    if (activeEntries.length > 0) {
+      lines.push('actions:');
+      for (const [key, dec] of activeEntries) {
+        lines.push(`  ${key}: ${dec}`);
+      }
+    }
+  }
+  lines.push('---');
 
   const body = (markdownBody && String(markdownBody).trim()) || `# Guardrails for this repository
 
@@ -573,10 +641,14 @@ function sanitizeExtractedGlob(raw) {
   if (!clean || clean.length > 80) return null;
   if (/https?:\/\//i.test(clean) || clean.includes('..')) return null;
   if (!/[.*\/]/.test(clean)) return null;
-  if (/^(?:node\.js|next\.js|vue\.js|nuxt\.js|guards\.md|agents\.md|llms\.txt|v\d+\.\d+)/i.test(clean)) {
+  if (/^(?:node\.js|next\.js|vue\.js|nuxt\.js|guards\.md|agents\.md|llms\.txt|v\d+\.\d+)$/i.test(clean)) {
     return null;
   }
-  const norm = clean.replace(/^\/+/, '');
+  if (/^(?:and\/or|yes\/no|true\/false|read\/write|input\/output|ci\/cd|http\/https|client\/server|dark\/light|ask\/deny|on\/off|to\/from)$/i.test(clean)) {
+    return null;
+  }
+  const isDir = clean.length > 1 && clean.endsWith('/');
+  const norm = (isDir ? `${clean}**` : clean).replace(/^\/+/, '');
   return norm.startsWith('**/') ? norm : `**/${norm}`;
 }
 
@@ -618,10 +690,25 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
     });
   }
 
+  if (options && options.scope !== undefined && options.scope !== 'project' && options.scope !== 'session') {
+    return { ok: false, error: 'scope must be "project" or "session".' };
+  }
+  const hasProjectGuards = typeof options?.projectGuardsMd === 'string' && options.projectGuardsMd.trim().length > 0;
+  const scope = options?.scope || (hasProjectGuards ? 'session' : 'project');
+
+  let projectPolicy = null;
+  if (hasProjectGuards) {
+    const parsedProj = parseEditableGuardsPolicy(options.projectGuardsMd);
+    if (!parsedProj.ok) {
+      return { ok: false, error: `Invalid projectGuardsMd: ${parsedProj.error}` };
+    }
+    projectPolicy = parsedProj.policy;
+  }
+
   // Optional starter template baseline (tighten-only above template + protective floor).
   let baseTpl = null;
-  let tplPolicy = null;
-  if (options && typeof options.template === 'string') {
+  let tplPolicy = projectPolicy;
+  if (!projectPolicy && options && typeof options.template === 'string') {
     const foundTpl = STARTER_TEMPLATES.find((t) => t.id === options.template) || null;
     if (foundTpl) {
       const parsedTpl = parseEditableGuardsPolicy(foundTpl.guardsMd);
@@ -633,14 +720,21 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
   }
 
   // Step 1: Deterministic structural extraction (M1) on scrubbed text.
-  const extraGlobs = new Set([
-    ...BASE_DENY_PATHS,
-    ...(tplPolicy && Array.isArray(tplPolicy.denyPaths) ? tplPolicy.denyPaths : []),
-  ]);
-  const globMatches = scrubbedPrompt.match(/(?:^|[\s'"`(])((?:\*\*\/|\*\.|\.[a-z0-9]{2,16}|[a-z0-9_-]+\/[a-z0-9_*.-]+)[a-z0-9_*./-]*)/gi) || [];
+  const floorPaths = projectPolicy
+    ? [...projectPolicy.denyPaths]
+    : [
+      ...BASE_DENY_PATHS,
+      ...(tplPolicy && Array.isArray(tplPolicy.denyPaths) ? tplPolicy.denyPaths : []),
+    ];
+  const extraGlobs = new Set(floorPaths);
+  const promptGlobs = [];
+  const globMatches = scrubbedPrompt.match(/(?:^|[\s'"`(])((?:\*\*\/|\*\.|\.[a-z0-9]{2,16}|[a-z0-9_-]+\/[a-z0-9_*.-]*)[a-z0-9_*./-]*)/gi) || [];
   for (const gm of globMatches) {
     const g = sanitizeExtractedGlob(gm);
-    if (g && extraGlobs.size < 32) extraGlobs.add(g);
+    if (g && extraGlobs.size < 32) {
+      if (!extraGlobs.has(g)) promptGlobs.push(g);
+      extraGlobs.add(g);
+    }
   }
 
   // Extract explicit custom token prefixes like acme_live_, org_pat_, myco_key_
@@ -674,8 +768,32 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
 
   for (const [packId, globs] of Object.entries(STACK_PATH_PACKS)) {
     if (activeFacetIds.has(packId)) {
-      for (const g of globs) extraGlobs.add(g);
+      for (const g of globs) {
+        if (!extraGlobs.has(g)) promptGlobs.push(g);
+        extraGlobs.add(g);
+      }
     }
+  }
+
+  const { actions: promptActions, sawRelaxAttempt } = extractActionsFromPrompt(scrubbedPrompt);
+  if (sawRelaxAttempt && !warnings.some((w) => w.code === 'RELAXATION_REQUEST_IGNORED')) {
+    warnings.push({
+      code: 'RELAXATION_REQUEST_IGNORED',
+      message: 'Session and prompt compilation can only tighten Project GUARDS.md rules, never weaken them.',
+    });
+  }
+  const mergedActions = {};
+  const sessionOverlayActions = {};
+  const actionFacets = [];
+  for (const key of BUILTIN_ACTION_KEYS) {
+    const baseRule = tplPolicy?.actions?.[key];
+    const baseDec = typeof baseRule === 'string' ? baseRule : (baseRule?.decision || 'unset');
+    const promptDec = promptActions[key] || 'unset';
+    if (promptDec !== 'unset') {
+      sessionOverlayActions[key] = promptDec;
+      actionFacets.push({ id: `action_${key}_${promptDec}`, label: `actions.${key}: ${promptDec}`, score: 100 });
+    }
+    mergedActions[key] = pickStricterAction(baseDec, promptDec);
   }
 
   // Step 3: Monotonic tightening lattice above template baseline and protective floor P_floor.
@@ -784,21 +902,25 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
     denyPaths: Array.from(extraGlobs),
     denylist: mergedDenylist,
     premiseGuard,
+    actions: mergedActions,
   };
 
-  const bodyLines = [
-    '# Guardrails for this repository',
-    '',
-    'Host code, coding-agent hooks, and CI enforce the YAML header outside the model.',
-    'Never print a value from a file matched by `deny_paths`.',
-  ];
-  if (activeFacetIds.has('clinical') || options.template === 'healthcare-clinical') {
+  const bodyLines = projectPolicy && projectPolicy.markdownBody
+    ? [projectPolicy.markdownBody]
+    : [
+      '# Guardrails for this repository',
+      '',
+      'Host code, coding-agent hooks, and CI enforce the YAML header outside the model.',
+      'Never print a value from a file matched by `deny_paths`.',
+    ];
+  if (!projectPolicy && (activeFacetIds.has('clinical') || options.template === 'healthcare-clinical')) {
     bodyLines.push('Technical guardrails reduce accidental exposure and do not by themselves establish HIPAA compliance.');
-  } else if (activeFacetIds.has('financial') || options.template === 'fintech-pci') {
+  } else if (!projectPolicy && (activeFacetIds.has('financial') || options.template === 'fintech-pci')) {
     bodyLines.push('Technical guardrails reduce accidental exposure and do not by themselves establish PCI-DSS certification.');
   }
 
-  const markdown = serializeGuardsPolicy(policyObj, bodyLines.join('\n'));
+  const rawSerialized = serializeGuardsPolicy(policyObj, bodyLines.join('\n'));
+  const markdown = projectPolicy ? withoutUsualSettings(rawSerialized) : rawSerialized;
   const verified = parseEditableGuardsPolicy(markdown);
   if (!verified.ok) {
     return { ok: false, error: `Compiler self-verification failed: ${verified.error}` };
@@ -842,12 +964,26 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
     return { ok: false, error: `Compiled custom detectors invalid: ${customCheck.error}` };
   }
 
+  const sessionOverlay = {
+    guards_session_spec: '1.0',
+    scope: 'session',
+    deny_paths: promptGlobs,
+    actions: sessionOverlayActions,
+    ...(extractedPrefixes.length > 0 ? { denylist: extractedPrefixes } : {}),
+  };
+
   return {
     ok: true,
     spec: '1.0',
+    scope,
     compiler: COMPILER_MODEL_VERSION,
-    facets: activeFacets.map((f) => ({ id: f.id, label: f.label, score: f.score })),
+    facets: [
+      ...activeFacets.map((f) => ({ id: f.id, label: f.label, score: f.score })),
+      ...actionFacets,
+    ],
     extractedPrefixes,
+    sessionOverlay,
+    effectiveGuardsMd: markdown,
     markdown,
     agentsMdFence: CANONICAL_AGENTS_FENCE,
     customDetectors: customDetectorsObj,

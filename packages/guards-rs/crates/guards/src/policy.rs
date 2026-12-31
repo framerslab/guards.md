@@ -48,6 +48,16 @@ pub const PERSONAL_PII_CATEGORIES: &[&str] = &[
     "CRYPTO_ADDRESS",
 ];
 
+pub const BUILTIN_ACTION_NAMES: &[&str] = &[
+    "send_email",
+    "send_message",
+    "post_public",
+    "deploy",
+    "publish_package",
+    "spend_money",
+    "delete_data",
+];
+
 pub const CANONICAL_GUARDS_MD: &str = concat!(
     "---\n",
     "guards_spec: \"1.0\"\n",
@@ -91,7 +101,10 @@ const VALID_TOP_KEYS: &[&str] = &[
     "boundaries",
     "pii_redaction",
     "premise_guard",
+    "actions",
 ];
+const VALID_ACTION_DECISIONS: &[&str] = &["ask", "deny"];
+const VALID_ACTION_RULE_KEYS: &[&str] = &["decision", "tools", "commands", "review"];
 const VALID_BOUNDARY_KEYS: &[&str] = &[
     "input",
     "tool_call",
@@ -246,6 +259,14 @@ pub struct PremiseGuard {
     pub fail_open: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActionRule {
+    pub decision: String,
+    pub tools: Vec<String>,
+    pub commands: Vec<String>,
+    pub review: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Policy {
     pub guards_spec: String,
@@ -258,6 +279,7 @@ pub struct Policy {
     pub boundaries: Boundaries,
     pub pii_redaction: PiiRedaction,
     pub premise_guard: PremiseGuard,
+    pub actions: BTreeMap<String, ActionRule>,
 }
 
 impl Default for Policy {
@@ -312,6 +334,7 @@ impl Default for Policy {
                 revisions: "allow".to_string(),
                 fail_open: true,
             },
+            actions: BTreeMap::new(),
         }
     }
 }
@@ -457,6 +480,33 @@ impl Policy {
             JsonValue::Bool(self.premise_guard.fail_open),
         );
 
+        let mut act_map = BTreeMap::new();
+        for (name, rule) in &self.actions {
+            if BUILTIN_ACTION_NAMES.contains(&name.as_str())
+                && rule.tools.is_empty()
+                && rule.commands.is_empty()
+                && rule.review.is_empty()
+            {
+                act_map.insert(name.clone(), JsonValue::Str(rule.decision.clone()));
+            } else {
+                let mut r_obj = BTreeMap::new();
+                r_obj.insert("decision".to_string(), JsonValue::Str(rule.decision.clone()));
+                r_obj.insert(
+                    "tools".to_string(),
+                    JsonValue::Array(rule.tools.iter().cloned().map(JsonValue::Str).collect()),
+                );
+                r_obj.insert(
+                    "commands".to_string(),
+                    JsonValue::Array(rule.commands.iter().cloned().map(JsonValue::Str).collect()),
+                );
+                r_obj.insert(
+                    "review".to_string(),
+                    JsonValue::Array(rule.review.iter().cloned().map(JsonValue::Str).collect()),
+                );
+                act_map.insert(name.clone(), JsonValue::Object(r_obj));
+            }
+        }
+
         let mut root = BTreeMap::new();
         root.insert(
             "guardsSpec".to_string(),
@@ -477,6 +527,7 @@ impl Policy {
         root.insert("boundaries".to_string(), JsonValue::Object(b_map));
         root.insert("piiRedaction".to_string(), JsonValue::Object(p_map));
         root.insert("premiseGuard".to_string(), JsonValue::Object(pg_map));
+        root.insert("actions".to_string(), JsonValue::Object(act_map));
         JsonValue::Object(root)
     }
 }
@@ -913,6 +964,8 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
             if rest.is_empty() {
                 root.insert(key.clone(), YamlVal::Map(BTreeMap::new()));
                 current_section = Some(key);
+            } else if rest == "{}" {
+                root.insert(key, YamlVal::Map(BTreeMap::new()));
             } else {
                 let value = if key == "guards_spec" {
                     YamlVal::Str(unquote_string(rest, line_num)?)
@@ -943,7 +996,7 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
                 ));
             };
             if rest.is_empty() {
-                if key == "vault_allow_tools" {
+                if key == "vault_allow_tools" || sec == "actions" {
                     parent_obj.insert(key.clone(), YamlVal::Map(BTreeMap::new()));
                     current_submap = Some(key);
                 } else {
@@ -1349,6 +1402,123 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
         }
     }
 
+    if let Some(actions_val) = root.get("actions") {
+        let YamlVal::Map(raw_actions) = actions_val else {
+            return Err(ParseError::new("actions must be a mapping", None));
+        };
+        let mut norm_actions = BTreeMap::new();
+        for (act_name, raw_rule) in raw_actions {
+            if act_name.is_empty() || FORBIDDEN_KEYS.contains(&act_name.as_str()) {
+                return Err(ParseError::new(
+                    format!("Forbidden or empty action key \"{act_name}\""),
+                    None,
+                ));
+            }
+            match raw_rule {
+                YamlVal::Str(dec) => {
+                    if !VALID_ACTION_DECISIONS.contains(&dec.as_str()) {
+                        return Err(ParseError::new(
+                            format!(
+                                "Invalid action decision \"{dec}\" for actions.{act_name} (expected \"ask\" or \"deny\")"
+                            ),
+                            None,
+                        ));
+                    }
+                    if !BUILTIN_ACTION_NAMES.contains(&act_name.as_str()) {
+                        return Err(ParseError::new(
+                            format!(
+                                "Unknown built-in action \"{act_name}\"; custom actions must specify {{ decision, tools }} or {{ decision, commands }}"
+                            ),
+                            None,
+                        ));
+                    }
+                    norm_actions.insert(
+                        act_name.clone(),
+                        ActionRule {
+                            decision: dec.clone(),
+                            tools: Vec::new(),
+                            commands: Vec::new(),
+                            review: Vec::new(),
+                        },
+                    );
+                }
+                YamlVal::Map(rule_map) => {
+                    for rk in rule_map.keys() {
+                        if FORBIDDEN_KEYS.contains(&rk.as_str()) {
+                            return Err(ParseError::new(
+                                format!("Forbidden key \"{rk}\" in actions.{act_name}"),
+                                None,
+                            ));
+                        }
+                        if !VALID_ACTION_RULE_KEYS.contains(&rk.as_str()) {
+                            return Err(ParseError::new(
+                                format!("Unknown key \"{rk}\" in actions.{act_name}"),
+                                None,
+                            ));
+                        }
+                    }
+                    let dec = match rule_map.get("decision") {
+                        Some(YamlVal::Str(s)) if VALID_ACTION_DECISIONS.contains(&s.as_str()) => {
+                            s.clone()
+                        }
+                        _ => {
+                            return Err(ParseError::new(
+                                format!(
+                                    "Invalid decision in actions.{act_name} (expected \"ask\" or \"deny\")"
+                                ),
+                                None,
+                            ));
+                        }
+                    };
+                    let parse_pattern_list = |field_name: &str| -> Result<Vec<String>, ParseError> {
+                        let Some(val) = rule_map.get(field_name) else {
+                            return Ok(Vec::new());
+                        };
+                        let label = format!("actions.{act_name}.{field_name}");
+                        let items = expect_str_list(val, &label)?;
+                        if items.iter().any(|s| s.trim().is_empty()) {
+                            return Err(ParseError::new(
+                                format!("{label} entries must be non-empty strings"),
+                                None,
+                            ));
+                        }
+                        Ok(items)
+                    };
+                    let tools = parse_pattern_list("tools")?;
+                    let commands = parse_pattern_list("commands")?;
+                    let review = parse_pattern_list("review")?;
+                    if !BUILTIN_ACTION_NAMES.contains(&act_name.as_str())
+                        && tools.is_empty()
+                        && commands.is_empty()
+                    {
+                        return Err(ParseError::new(
+                            format!(
+                                "Custom action \"{act_name}\" must specify at least one pattern in tools or commands"
+                            ),
+                            None,
+                        ));
+                    }
+                    norm_actions.insert(
+                        act_name.clone(),
+                        ActionRule {
+                            decision: dec,
+                            tools,
+                            commands,
+                            review,
+                        },
+                    );
+                }
+                _ => {
+                    return Err(ParseError::new(
+                        format!("Invalid rule for actions.{act_name}"),
+                        None,
+                    ));
+                }
+            }
+        }
+        policy.actions = norm_actions;
+    }
+
     Ok(policy)
 }
 
@@ -1513,7 +1683,57 @@ pub fn merge_policies(parent: &Policy, child: &Policy) -> Policy {
             revisions,
             fail_open: pg_p.fail_open && pg_c.fail_open,
         },
+        actions: merge_action_maps(&parent.actions, &child.actions),
     }
+}
+
+fn action_decision_rank(decision: &str) -> u8 {
+    match decision {
+        "deny" => 2,
+        "ask" => 1,
+        _ => 0,
+    }
+}
+
+fn merge_action_maps(
+    parent_actions: &BTreeMap<String, ActionRule>,
+    child_actions: &BTreeMap<String, ActionRule>,
+) -> BTreeMap<String, ActionRule> {
+    let mut out = BTreeMap::new();
+    for (k, p_rule) in parent_actions {
+        if FORBIDDEN_KEYS.contains(&k.as_str()) {
+            continue;
+        }
+        if let Some(c_rule) = child_actions.get(k) {
+            let decision =
+                if action_decision_rank(&p_rule.decision) >= action_decision_rank(&c_rule.decision)
+                {
+                    p_rule.decision.clone()
+                } else {
+                    c_rule.decision.clone()
+                };
+            out.insert(
+                k.clone(),
+                ActionRule {
+                    decision,
+                    tools: union_preserve(&p_rule.tools, &c_rule.tools),
+                    commands: union_preserve(&p_rule.commands, &c_rule.commands),
+                    review: union_preserve(&p_rule.review, &c_rule.review),
+                },
+            );
+        } else {
+            out.insert(k.clone(), p_rule.clone());
+        }
+    }
+    for (k, c_rule) in child_actions {
+        if FORBIDDEN_KEYS.contains(&k.as_str()) {
+            continue;
+        }
+        if !parent_actions.contains_key(k) {
+            out.insert(k.clone(), c_rule.clone());
+        }
+    }
+    out
 }
 
 pub fn normalize_posix_path(file_path: &str) -> String {

@@ -25,11 +25,25 @@ final class GuardsPolicyParseException extends \RuntimeException
  */
 final class Guards
 {
-    public const VERSION = '1.3.2';
+    public const VERSION = '1.3.3';
+
+    public const BUILTIN_ACTION_NAMES = [
+        'send_email',
+        'send_message',
+        'post_public',
+        'deploy',
+        'publish_package',
+        'spend_money',
+        'delete_data',
+    ];
+
+    private const VALID_ACTION_DECISIONS = ['ask', 'deny'];
+    private const VALID_ACTION_RULE_KEYS = ['decision', 'tools', 'commands', 'review'];
+    private const ACTION_DECISION_RANK = ['ask' => 1, 'deny' => 2];
 
     private const VALID_TOP_KEYS = [
         '$schema', 'guards_spec', 'issuer', 'standard', 'license', 'mode', 'preset',
-        'allow_subdir_relax', 'boundaries', 'pii_redaction', 'premise_guard',
+        'allow_subdir_relax', 'boundaries', 'pii_redaction', 'premise_guard', 'actions',
     ];
 
     private const FORBIDDEN_KEYS = ['__proto__', 'prototype', 'constructor'];
@@ -162,6 +176,7 @@ final class Guards
                 'revisions' => 'allow',
                 'failOpen' => true,
             ],
+            'actions' => [],
         ];
     }
 
@@ -203,6 +218,10 @@ final class Guards
         $activeListField = null;
         $inVaultAllowTools = false;
         $currentVaultTool = null;
+        $currentActionName = null;
+        $currentActionSeenProps = [];
+        $currentActionListField = null;
+        $rawActionObjects = [];
 
         for ($i = 1; $i < $closeIdx; $i++) {
             $lineNo = $i + 1;
@@ -217,6 +236,14 @@ final class Guards
 
             if ($trimmed === '-' || str_starts_with($trimmed, '- ')) {
                 $itemRaw = strlen($trimmed) > 1 ? trim(substr($trimmed, 1)) : '';
+                if (($indent === 4 || $indent === 6) && $currentSection === 'actions' && $currentActionName !== null && $currentActionListField !== null) {
+                    $val = self::parseYamlString($itemRaw, $lineNo);
+                    if (trim($val) === '') {
+                        throw new GuardsPolicyParseException('Action pattern list entries must be non-empty strings', $lineNo);
+                    }
+                    $rawActionObjects[$currentActionName][$currentActionListField][] = $val;
+                    continue;
+                }
                 if ($indent >= 6 && $inVaultAllowTools && $currentVaultTool !== null) {
                     $val = self::parseYamlString($itemRaw, $lineNo);
                     $policy['piiRedaction']['vaultAllowTools'][$currentVaultTool][] = $val;
@@ -231,6 +258,7 @@ final class Guards
                 throw new GuardsPolicyParseException("Unexpected YAML list item '{$trimmed}'", $lineNo);
             }
 
+            $currentActionListField = null;
             $colonIdx = self::findKeyColon($trimmed);
             if ($colonIdx <= 0) {
                 throw new GuardsPolicyParseException("Malformed YAML entry '{$trimmed}'", $lineNo);
@@ -250,6 +278,8 @@ final class Guards
                 $activeListField = null;
                 $inVaultAllowTools = false;
                 $currentVaultTool = null;
+                $currentActionName = null;
+                $currentActionSeenProps = [];
 
                 if (!in_array($key, self::VALID_TOP_KEYS, true)) {
                     throw new GuardsPolicyParseException("Unknown top-level key '{$key}'", $lineNo);
@@ -296,11 +326,14 @@ final class Guards
                     case 'boundaries':
                     case 'pii_redaction':
                     case 'premise_guard':
+                    case 'actions':
                         if ($rawVal !== '' && $rawVal !== '{}') {
                             throw new GuardsPolicyParseException("Section '{$key}' must be a mapping", $lineNo);
                         }
-                        $currentSection = $key;
-                        $seenNested[$key] = [];
+                        if ($rawVal === '') {
+                            $currentSection = $key;
+                            $seenNested[$key] = [];
+                        }
                         break;
                 }
                 continue;
@@ -308,6 +341,40 @@ final class Guards
 
             if ($currentSection === null) {
                 throw new GuardsPolicyParseException("Unexpected indented key '{$key}' outside section", $lineNo);
+            }
+
+            if ($indent >= 4 && $currentSection === 'actions' && $currentActionName !== null) {
+                if ($indent !== 4) {
+                    throw new GuardsPolicyParseException("Unexpected indentation ({$indent} spaces) for '{$key}'", $lineNo);
+                }
+                if (!in_array($key, self::VALID_ACTION_RULE_KEYS, true)) {
+                    throw new GuardsPolicyParseException("Unknown key '{$key}' in actions.{$currentActionName}", $lineNo);
+                }
+                if (isset($currentActionSeenProps[$key])) {
+                    throw new GuardsPolicyParseException("Duplicate key '{$key}' in actions.{$currentActionName}", $lineNo);
+                }
+                $currentActionSeenProps[$key] = true;
+                if ($key === 'decision') {
+                    $dec = self::parseYamlString($rawVal, $lineNo);
+                    if (!in_array($dec, self::VALID_ACTION_DECISIONS, true)) {
+                        throw new GuardsPolicyParseException("Invalid decision '{$dec}' in actions.{$currentActionName} (expected 'ask' or 'deny')", $lineNo);
+                    }
+                    $rawActionObjects[$currentActionName]['decision'] = $dec;
+                } else {
+                    if ($rawVal === '') {
+                        $rawActionObjects[$currentActionName][$key] = [];
+                        $currentActionListField = $key;
+                    } else {
+                        $parsedList = self::parseInlineList($rawVal, $lineNo);
+                        foreach ($parsedList as $entry) {
+                            if (trim($entry) === '') {
+                                throw new GuardsPolicyParseException("actions.{$currentActionName}.{$key} entries must be non-empty strings", $lineNo);
+                            }
+                        }
+                        $rawActionObjects[$currentActionName][$key] = $parsedList;
+                    }
+                }
+                continue;
             }
 
             if ($indent >= 4 && $currentSection === 'pii_redaction' && $inVaultAllowTools) {
@@ -329,13 +396,40 @@ final class Guards
             $activeListField = null;
             $inVaultAllowTools = false;
             $currentVaultTool = null;
+            $currentActionName = null;
+            $currentActionSeenProps = [];
 
             if (isset($seenNested[$currentSection][$key])) {
                 throw new GuardsPolicyParseException("Duplicate key '{$key}' in '{$currentSection}'", $lineNo);
             }
             $seenNested[$currentSection][$key] = true;
 
-            if ($currentSection === 'boundaries') {
+            if ($currentSection === 'actions') {
+                if ($key === '') {
+                    throw new GuardsPolicyParseException('Action key must not be empty', $lineNo);
+                }
+                if ($rawVal === '') {
+                    $currentActionName = $key;
+                    $rawActionObjects[$key] = [
+                        'decision' => null,
+                        'tools' => [],
+                        'commands' => [],
+                        'review' => [],
+                    ];
+                    $policy['actions'][$key] = null;
+                } elseif ($rawVal === '{}') {
+                    throw new GuardsPolicyParseException("Invalid empty rule for actions.{$key} (missing required decision)", $lineNo);
+                } else {
+                    $dec = self::parseYamlString($rawVal, $lineNo);
+                    if (!in_array($dec, self::VALID_ACTION_DECISIONS, true)) {
+                        throw new GuardsPolicyParseException("Invalid action decision '{$dec}' for actions.{$key} (expected 'ask' or 'deny')", $lineNo);
+                    }
+                    if (!in_array($key, self::BUILTIN_ACTION_NAMES, true)) {
+                        throw new GuardsPolicyParseException("Unknown built-in action '{$key}'; custom actions must specify tools or commands", $lineNo);
+                    }
+                    $policy['actions'][$key] = $dec;
+                }
+            } elseif ($currentSection === 'boundaries') {
                 if (!in_array($key, self::VALID_BOUNDARY_KEYS, true)) {
                     throw new GuardsPolicyParseException("Unknown boundaries key '{$key}'", $lineNo);
                 }
@@ -451,6 +545,29 @@ final class Guards
             throw new GuardsPolicyParseException("Missing required 'guards_spec: \"1.0\"' field in frontmatter", 1);
         }
 
+        foreach ($rawActionObjects as $actName => $obj) {
+            $dec = $obj['decision'];
+            if (!is_string($dec) || !in_array($dec, self::VALID_ACTION_DECISIONS, true)) {
+                throw new GuardsPolicyParseException("Invalid or missing decision in actions.{$actName} (expected 'ask' or 'deny')");
+            }
+            $tools = $obj['tools'];
+            $cmds = $obj['commands'];
+            $rev = $obj['review'];
+            if (!in_array($actName, self::BUILTIN_ACTION_NAMES, true) && $tools === [] && $cmds === []) {
+                throw new GuardsPolicyParseException("Custom action '{$actName}' must specify at least one pattern in tools or commands");
+            }
+            if (in_array($actName, self::BUILTIN_ACTION_NAMES, true) && $tools === [] && $cmds === [] && $rev === []) {
+                $policy['actions'][$actName] = $dec;
+            } else {
+                $policy['actions'][$actName] = [
+                    'decision' => $dec,
+                    'tools' => $tools,
+                    'commands' => $cmds,
+                    'review' => $rev,
+                ];
+            }
+        }
+
         return $policy;
     }
 
@@ -475,6 +592,8 @@ final class Guards
         if (array_key_exists('presets', $child['piiRedaction'] ?? [])) {
             $c['piiRedaction']['presets'] = $child['piiRedaction']['presets'];
         }
+        $p['actions'] = is_array($parent['actions'] ?? null) ? $parent['actions'] : [];
+        $c['actions'] = is_array($child['actions'] ?? null) ? $child['actions'] : [];
 
         if (!empty($p['allowSubdirRelax'])) {
             $relaxed = $c;
@@ -552,7 +671,58 @@ final class Guards
                 'revisions' => ($pPg['revisions'] === 'deny' || $cPg['revisions'] === 'deny') ? 'deny' : 'allow',
                 'failOpen' => !empty($pPg['failOpen']) && !empty($cPg['failOpen']),
             ],
+            'actions' => self::mergeActionMaps($p['actions'], $c['actions']),
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $parentActions
+     * @param array<string, mixed> $childActions
+     * @return array<string, mixed>
+     */
+    private static function mergeActionMaps(array $parentActions, array $childActions): array
+    {
+        $keys = self::unionPreserve(
+            array_map('strval', array_keys($parentActions)),
+            array_map('strval', array_keys($childActions))
+        );
+        $out = [];
+        foreach ($keys as $k) {
+            if (in_array($k, self::FORBIDDEN_KEYS, true)) {
+                continue;
+            }
+            $hasP = array_key_exists($k, $parentActions);
+            $hasC = array_key_exists($k, $childActions);
+            if ($hasP && !$hasC) {
+                $out[$k] = $parentActions[$k];
+                continue;
+            }
+            if (!$hasP && $hasC) {
+                $out[$k] = $childActions[$k];
+                continue;
+            }
+            $pRaw = $parentActions[$k];
+            $cRaw = $childActions[$k];
+            $pObj = is_string($pRaw) ? ['decision' => $pRaw, 'tools' => [], 'commands' => [], 'review' => []] : (array) $pRaw;
+            $cObj = is_string($cRaw) ? ['decision' => $cRaw, 'tools' => [], 'commands' => [], 'review' => []] : (array) $cRaw;
+            $pDec = (string) ($pObj['decision'] ?? 'ask');
+            $cDec = (string) ($cObj['decision'] ?? 'ask');
+            $dec = (self::ACTION_DECISION_RANK[$pDec] ?? 0) >= (self::ACTION_DECISION_RANK[$cDec] ?? 0) ? $pDec : $cDec;
+            $tools = self::unionPreserve($pObj['tools'] ?? [], $cObj['tools'] ?? []);
+            $cmds = self::unionPreserve($pObj['commands'] ?? [], $cObj['commands'] ?? []);
+            $rev = self::unionPreserve($pObj['review'] ?? [], $cObj['review'] ?? []);
+            if (in_array($k, self::BUILTIN_ACTION_NAMES, true) && $tools === [] && $cmds === [] && $rev === []) {
+                $out[$k] = $dec;
+            } else {
+                $out[$k] = [
+                    'decision' => $dec,
+                    'tools' => $tools,
+                    'commands' => $cmds,
+                    'review' => $rev,
+                ];
+            }
+        }
+        return $out;
     }
 
     /**

@@ -9,10 +9,33 @@ import (
 )
 
 // Version is the released semantic version of the guards.md Go module and CLI.
-const Version = "1.3.2"
+const Version = "1.3.3"
 
 // CanonicalGuardsMD is the starter GUARDS.md 1.0 policy document.
 const CanonicalGuardsMD = core.CanonicalGuardsMD
+
+// BuiltinActionNames lists all 7 built-in GUARDS.md 1.0 action names.
+var BuiltinActionNames = []string{
+	"send_email",
+	"send_message",
+	"post_public",
+	"deploy",
+	"publish_package",
+	"spend_money",
+	"delete_data",
+}
+
+// ActionRule configures an ask or deny gate for a built-in or custom action in GUARDS.md 1.0.
+type ActionRule struct {
+	// Decision is "ask" or "deny".
+	Decision string `json:"decision"`
+	// Tools lists optional MCP or host tool glob patterns matched by this action.
+	Tools []string `json:"tools"`
+	// Commands lists optional shell command glob patterns matched by this action.
+	Commands []string `json:"commands"`
+	// Review lists optional argument field names required for inline human review.
+	Review []string `json:"review"`
+}
 
 // Boundaries configures enforcement actions across the five runtime boundaries.
 type Boundaries struct {
@@ -94,6 +117,8 @@ type Policy struct {
 	PIIRedaction PIIRedaction `json:"piiRedaction"`
 	// PremiseGuard holds memory_write premise verification settings.
 	PremiseGuard PremiseGuard `json:"premiseGuard"`
+	// Actions maps built-in or custom action names to ask/deny rules.
+	Actions map[string]ActionRule `json:"actions"`
 }
 
 // ParseError reports a syntax, schema, or constraint failure in GUARDS.md frontmatter.
@@ -312,7 +337,34 @@ func toCorePolicy(p *Policy) *core.Policy {
 			Revisions:     p.PremiseGuard.Revisions,
 			FailOpen:      p.PremiseGuard.FailOpen,
 		},
+		Actions: toCoreActions(p.Actions),
 	}
+}
+
+func toCoreActions(in map[string]ActionRule) map[string]core.ActionRule {
+	out := make(map[string]core.ActionRule, len(in))
+	for k, v := range in {
+		out[k] = core.ActionRule{
+			Decision: v.Decision,
+			Tools:    append([]string{}, v.Tools...),
+			Commands: append([]string{}, v.Commands...),
+			Review:   append([]string{}, v.Review...),
+		}
+	}
+	return out
+}
+
+func fromCoreActions(in map[string]core.ActionRule) map[string]ActionRule {
+	out := make(map[string]ActionRule, len(in))
+	for k, v := range in {
+		out[k] = ActionRule{
+			Decision: v.Decision,
+			Tools:    append([]string{}, v.Tools...),
+			Commands: append([]string{}, v.Commands...),
+			Review:   append([]string{}, v.Review...),
+		}
+	}
+	return out
 }
 
 func fromCorePolicy(p *core.Policy) *Policy {
@@ -345,5 +397,6 @@ func fromCorePolicy(p *core.Policy) *Policy {
 			Denylist:         cp.PIIRedaction.Denylist,
 		},
 		PremiseGuard: PremiseGuard(cp.PremiseGuard),
+		Actions:      fromCoreActions(cp.Actions),
 	}
 }

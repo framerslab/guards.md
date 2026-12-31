@@ -22,6 +22,7 @@ import java.util.Set;
  * @param boundaries Enforcement actions across the five agent execution boundaries
  * @param piiRedaction Tier-0 PII and secret redaction configuration
  * @param premiseGuard Premise verification configuration for memory writes
+ * @param actions Built-in and custom external action approval or refusal rules
  */
 public record GuardsPolicy(
         String guardsSpec,
@@ -33,7 +34,47 @@ public record GuardsPolicy(
         boolean allowSubdirRelax,
         Boundaries boundaries,
         PiiRedaction piiRedaction,
-        PremiseGuard premiseGuard) {
+        PremiseGuard premiseGuard,
+        Map<String, ActionRule> actions) {
+
+    /**
+     * Backward-compatible constructor defaulting {@code actions} to an empty map.
+     *
+     * @param guardsSpec Specification version string ({@code "1.0"})
+     * @param issuer Policy issuer identifier
+     * @param standard Guardrail standard identifier
+     * @param license Policy license identifier
+     * @param mode Enforcement mode ({@code "enforce"} or {@code "dry-run"})
+     * @param preset Top-level policy preset name
+     * @param allowSubdirRelax Whether child directories are allowed to relax parent settings
+     * @param boundaries Enforcement actions across the five agent execution boundaries
+     * @param piiRedaction Tier-0 PII and secret redaction configuration
+     * @param premiseGuard Premise verification configuration for memory writes
+     */
+    public GuardsPolicy(
+            String guardsSpec,
+            String issuer,
+            String standard,
+            String license,
+            String mode,
+            String preset,
+            boolean allowSubdirRelax,
+            Boundaries boundaries,
+            PiiRedaction piiRedaction,
+            PremiseGuard premiseGuard) {
+        this(
+                guardsSpec,
+                issuer,
+                standard,
+                license,
+                mode,
+                preset,
+                allowSubdirRelax,
+                boundaries,
+                piiRedaction,
+                premiseGuard,
+                Map.of());
+    }
 
     /**
      * Validates non-null components for an immutable {@link GuardsPolicy}.
@@ -48,6 +89,7 @@ public record GuardsPolicy(
      * @param boundaries Enforcement actions across the five agent execution boundaries
      * @param piiRedaction Tier-0 PII and secret redaction configuration
      * @param premiseGuard Premise verification configuration for memory writes
+     * @param actions Built-in and custom external action rules
      */
     public GuardsPolicy {
         Objects.requireNonNull(guardsSpec, "guardsSpec");
@@ -59,6 +101,58 @@ public record GuardsPolicy(
         Objects.requireNonNull(boundaries, "boundaries");
         Objects.requireNonNull(piiRedaction, "piiRedaction");
         Objects.requireNonNull(premiseGuard, "premiseGuard");
+        Objects.requireNonNull(actions, "actions");
+        Map<String, ActionRule> copiedActions = new LinkedHashMap<>();
+        for (Map.Entry<String, ActionRule> entry : actions.entrySet()) {
+            copiedActions.put(
+                    Objects.requireNonNull(entry.getKey(), "actions key"),
+                    Objects.requireNonNull(entry.getValue(), "actions value"));
+        }
+        actions = Collections.unmodifiableMap(copiedActions);
+    }
+
+    /**
+     * Approval ({@code "ask"}) or refusal ({@code "deny"}) rule for a built-in or custom action.
+     *
+     * @param decision Required decision ({@code "ask"} or {@code "deny"})
+     * @param tools Optional MCP or host tool glob patterns
+     * @param commands Optional shell command glob patterns
+     * @param review Optional argument field names required for inline review
+     */
+    public record ActionRule(
+            String decision,
+            List<String> tools,
+            List<String> commands,
+            List<String> review) {
+
+        /**
+         * Defensively copies pattern lists for immutability.
+         *
+         * @param decision Required decision ({@code "ask"} or {@code "deny"})
+         * @param tools Optional MCP or host tool glob patterns
+         * @param commands Optional shell command glob patterns
+         * @param review Optional argument field names required for inline review
+         */
+        public ActionRule {
+            Objects.requireNonNull(decision, "decision");
+            tools = List.copyOf(Objects.requireNonNull(tools, "tools"));
+            commands = List.copyOf(Objects.requireNonNull(commands, "commands"));
+            review = List.copyOf(Objects.requireNonNull(review, "review"));
+        }
+
+        /**
+         * Converts this action rule into an ordered map representation.
+         *
+         * @return Immutable map matching the GUARDS.md JSON object representation
+         */
+        public Map<String, Object> toMap() {
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("decision", decision);
+            map.put("tools", tools);
+            map.put("commands", commands);
+            map.put("review", review);
+            return Collections.unmodifiableMap(map);
+        }
     }
 
     /**
@@ -305,7 +399,8 @@ public record GuardsPolicy(
                         List.of("**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"),
                         List.of(),
                         List.of()),
-                new PremiseGuard(true, true, 0.7, "allow", true));
+                new PremiseGuard(true, true, 0.7, "allow", true),
+                Map.of());
     }
 
     /**
@@ -325,6 +420,20 @@ public record GuardsPolicy(
         map.put("boundaries", boundaries.toMap());
         map.put("piiRedaction", piiRedaction.toMap());
         map.put("premiseGuard", premiseGuard.toMap());
+        Map<String, Object> actionsMap = new LinkedHashMap<>();
+        for (Map.Entry<String, ActionRule> entry : actions.entrySet()) {
+            String key = entry.getKey();
+            ActionRule rule = entry.getValue();
+            if (Guards.BUILTIN_ACTION_NAMES.contains(key)
+                    && rule.tools().isEmpty()
+                    && rule.commands().isEmpty()
+                    && rule.review().isEmpty()) {
+                actionsMap.put(key, rule.decision());
+            } else {
+                actionsMap.put(key, rule.toMap());
+            }
+        }
+        map.put("actions", Collections.unmodifiableMap(actionsMap));
         return Collections.unmodifiableMap(new LinkedHashMap<>(map));
     }
 

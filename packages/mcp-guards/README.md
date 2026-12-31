@@ -1,6 +1,6 @@
 # mcp-guards
 
-AI agent guardrails for MCP servers, with the rules in a [GUARDS.md](https://www.guards.md/) file. An MCP server is a separate program that your agent talks to, and it can open files on its own. This puts a small program in front of each server on your machine. It refuses a call that names a closed file, and takes secrets out of what the server sends back.
+AI agent guardrails for MCP servers, with the rules in a [GUARDS.md](https://www.guards.md/) file. An MCP server is a separate program that your agent talks to, and it can open files or trigger side effects on its own. This puts a small program in front of each server on your machine. It refuses a call that names a closed file, enforces `actions:` (`ask` or `deny`) rules, and takes secrets out of what the server sends back.
 
 ```bash
 # Put it in front of every server in .mcp.json. Leave out --dry-run to change the file.

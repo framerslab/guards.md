@@ -86,8 +86,45 @@ var PersonalCategories = []string{
 	"CRYPTO_ADDRESS",
 }
 
+// BuiltinActionNames lists all 7 built-in GUARDS.md 1.0 action names.
+var BuiltinActionNames = []string{
+	"send_email",
+	"send_message",
+	"post_public",
+	"deploy",
+	"publish_package",
+	"spend_money",
+	"delete_data",
+}
+
 var (
 	allCategoriesSet = buildAllCategoriesSet()
+	builtinActionSet = map[string]bool{
+		"send_email":      true,
+		"send_message":    true,
+		"post_public":     true,
+		"deploy":          true,
+		"publish_package": true,
+		"spend_money":     true,
+		"delete_data":     true,
+	}
+
+	validActionDecisions = map[string]bool{
+		"ask":  true,
+		"deny": true,
+	}
+
+	validActionRuleKeys = map[string]bool{
+		"decision": true,
+		"tools":    true,
+		"commands": true,
+		"review":   true,
+	}
+
+	actionDecisionRank = map[string]int{
+		"ask":  1,
+		"deny": 2,
+	}
 
 	validPresets = map[string]bool{
 		"pii":       true,
@@ -122,6 +159,7 @@ var (
 		"boundaries":         true,
 		"pii_redaction":      true,
 		"premise_guard":      true,
+		"actions":            true,
 	}
 
 	validBoundaryKeys = map[string]bool{
@@ -263,6 +301,18 @@ type PremiseGuard struct {
 	FailOpen bool `json:"failOpen"`
 }
 
+// ActionRule configures an ask or deny gate for a built-in or custom action in GUARDS.md 1.0.
+type ActionRule struct {
+	// Decision is "ask" or "deny".
+	Decision string `json:"decision"`
+	// Tools lists optional MCP or host tool glob patterns matched by this action.
+	Tools []string `json:"tools"`
+	// Commands lists optional shell command glob patterns matched by this action.
+	Commands []string `json:"commands"`
+	// Review lists optional argument field names required for inline human review.
+	Review []string `json:"review"`
+}
+
 // Policy represents a parsed and validated GUARDS.md 1.0 policy document.
 type Policy struct {
 	// GuardsSpec is the GUARDS.md specification version ("1.0").
@@ -285,6 +335,8 @@ type Policy struct {
 	PIIRedaction PIIRedaction `json:"piiRedaction"`
 	// PremiseGuard holds memory_write premise verification settings.
 	PremiseGuard PremiseGuard `json:"premiseGuard"`
+	// Actions maps built-in or custom action names to ask/deny rules.
+	Actions map[string]ActionRule `json:"actions"`
 }
 
 // ParseError reports a syntax, schema, or constraint failure in GUARDS.md frontmatter.
@@ -342,6 +394,7 @@ func DefaultPolicy() *Policy {
 			Revisions:     "allow",
 			FailOpen:      true,
 		},
+		Actions: map[string]ActionRule{},
 	}
 }
 
@@ -365,6 +418,16 @@ func ClonePolicy(p *Policy) *Policy {
 		vat[k] = cloneStringSliceNonNil(v)
 	}
 	cp.PIIRedaction.VaultAllowTools = vat
+	acts := make(map[string]ActionRule, len(p.Actions))
+	for k, v := range p.Actions {
+		acts[k] = ActionRule{
+			Decision: v.Decision,
+			Tools:    cloneStringSliceNonNil(v.Tools),
+			Commands: cloneStringSliceNonNil(v.Commands),
+			Review:   cloneStringSliceNonNil(v.Review),
+		}
+	}
+	cp.Actions = acts
 	return &cp
 }
 
@@ -692,6 +755,8 @@ func ParsePolicy(markdown string) (*Policy, error) {
 			if rest == "" {
 				root[key] = make(map[string]any)
 				currentSection = key
+			} else if rest == "{}" {
+				root[key] = make(map[string]any)
 			} else {
 				val, err := parseScalar(rest, lineNum, key)
 				if err != nil {
@@ -714,7 +779,7 @@ func ParsePolicy(markdown string) (*Policy, error) {
 			}
 			seenPaths[pathKey] = true
 			if rest == "" {
-				if key == "vault_allow_tools" {
+				if key == "vault_allow_tools" || currentSection == "actions" {
 					parentObj[key] = make(map[string]any)
 					currentSubmap = key
 				} else {
@@ -1077,6 +1142,96 @@ func validateParsedRoot(root map[string]any) (*Policy, error) {
 		}
 	}
 
+	if rawActions, ok := root["actions"]; ok {
+		aMap, isMap := rawActions.(map[string]any)
+		if !isMap {
+			return nil, &ParseError{Message: "actions must be a mapping"}
+		}
+		normActions := make(map[string]ActionRule, len(aMap))
+		for actName, rawRule := range aMap {
+			if actName == "" || forbiddenKeys[actName] {
+				return nil, &ParseError{Message: fmt.Sprintf("Forbidden or empty action key %q", actName)}
+			}
+			switch rule := rawRule.(type) {
+			case string:
+				if !validActionDecisions[rule] {
+					return nil, &ParseError{
+						Message: fmt.Sprintf("Invalid action decision %q for actions.%s (expected \"ask\" or \"deny\")", rule, actName),
+					}
+				}
+				if !builtinActionSet[actName] {
+					return nil, &ParseError{
+						Message: fmt.Sprintf("Unknown built-in action %q; custom actions must specify { decision, tools } or { decision, commands }", actName),
+					}
+				}
+				normActions[actName] = ActionRule{
+					Decision: rule,
+					Tools:    []string{},
+					Commands: []string{},
+					Review:   []string{},
+				}
+			case map[string]any:
+				for rk := range rule {
+					if forbiddenKeys[rk] {
+						return nil, &ParseError{Message: fmt.Sprintf("Forbidden key %q in actions.%s", rk, actName)}
+					}
+					if !validActionRuleKeys[rk] {
+						return nil, &ParseError{Message: fmt.Sprintf("Unknown key %q in actions.%s", rk, actName)}
+					}
+				}
+				decRaw, hasDec := rule["decision"]
+				decStr, isDecStr := decRaw.(string)
+				if !hasDec || !isDecStr || !validActionDecisions[decStr] {
+					return nil, &ParseError{
+						Message: fmt.Sprintf("Invalid decision %q in actions.%s (expected \"ask\" or \"deny\")", fmt.Sprint(decRaw), actName),
+					}
+				}
+				parsePatternList := func(fieldName string) ([]string, error) {
+					v, exists := rule[fieldName]
+					if !exists {
+						return []string{}, nil
+					}
+					items, err := expectStrList(v, "actions."+actName+"."+fieldName, 1)
+					if err != nil {
+						return nil, err
+					}
+					for _, s := range items {
+						if strings.TrimSpace(s) == "" {
+							return nil, &ParseError{Message: fmt.Sprintf("actions.%s.%s entries must be non-empty strings", actName, fieldName)}
+						}
+					}
+					return items, nil
+				}
+				tools, err := parsePatternList("tools")
+				if err != nil {
+					return nil, err
+				}
+				cmds, err := parsePatternList("commands")
+				if err != nil {
+					return nil, err
+				}
+				rev, err := parsePatternList("review")
+				if err != nil {
+					return nil, err
+				}
+				if !builtinActionSet[actName] && len(tools) == 0 && len(cmds) == 0 {
+					return nil, &ParseError{
+						Message: fmt.Sprintf("Custom action %q must specify at least one pattern in tools or commands", actName),
+					}
+				}
+				normActions[actName] = ActionRule{
+					Decision: decStr,
+					Tools:    tools,
+					Commands: cmds,
+					Review:   rev,
+				}
+			default:
+				return nil, &ParseError{Message: fmt.Sprintf("Invalid rule for actions.%s", actName)}
+			}
+		}
+		policy.Actions = normActions
+	}
+
 	return policy, nil
 }
 
@@ -1252,7 +1407,51 @@ func MergePolicies(parent, child *Policy) *Policy {
 			Revisions:     revisions,
 			FailOpen:      parent.PremiseGuard.FailOpen && child.PremiseGuard.FailOpen,
 		},
+		Actions: mergeActionMaps(parent.Actions, child.Actions),
 	}
+}
+
+func mergeActionMaps(parentActions, childActions map[string]ActionRule) map[string]ActionRule {
+	out := make(map[string]ActionRule, len(parentActions)+len(childActions))
+	for k, pRule := range parentActions {
+		if forbiddenKeys[k] {
+			continue
+		}
+		cRule, hasC := childActions[k]
+		if !hasC {
+			out[k] = ActionRule{
+				Decision: pRule.Decision,
+				Tools:    cloneStringSliceNonNil(pRule.Tools),
+				Commands: cloneStringSliceNonNil(pRule.Commands),
+				Review:   cloneStringSliceNonNil(pRule.Review),
+			}
+			continue
+		}
+		dec := pRule.Decision
+		if actionDecisionRank[cRule.Decision] > actionDecisionRank[pRule.Decision] {
+			dec = cRule.Decision
+		}
+		out[k] = ActionRule{
+			Decision: dec,
+			Tools:    unionPreserve(pRule.Tools, cRule.Tools),
+			Commands: unionPreserve(pRule.Commands, cRule.Commands),
+			Review:   unionPreserve(pRule.Review, cRule.Review),
+		}
+	}
+	for k, cRule := range childActions {
+		if forbiddenKeys[k] {
+			continue
+		}
+		if _, hasP := parentActions[k]; !hasP {
+			out[k] = ActionRule{
+				Decision: cRule.Decision,
+				Tools:    cloneStringSliceNonNil(cRule.Tools),
+				Commands: cloneStringSliceNonNil(cRule.Commands),
+				Review:   cloneStringSliceNonNil(cRule.Review),
+			}
+		}
+	}
+	return out
 }
 
 // normalizeDenyPattern reads a pattern as .gitignore does: a name alone counts in every folder, a slash in front or inside ties it

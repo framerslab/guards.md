@@ -51,6 +51,7 @@ export declare function wrapMcpConfigObject(config: McpConfigDocument): {
   config: McpConfigDocument;
   wrapped: string[];
   skipped: string[];
+  why: Record<string, string>;
 };
 
 export declare function runGuardsCli(rawArgs?: string[], rawBin?: string): void;

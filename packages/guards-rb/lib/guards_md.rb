@@ -6,7 +6,7 @@ require "pathname"
 # Deterministic GUARDS.md 1.0 parser, monotonic policy merger, deny_paths glob matcher,
 # bounded-holdback streaming secret and PII redactor, CLI, and stdio MCP server.
 module GuardsMd
-  VERSION = "1.3.2"
+  VERSION = "1.3.3"
 
   CANONICAL_GUARDS_MD = <<~MARKDOWN
     ---
@@ -100,13 +100,21 @@ module GuardsMd
     SECRET_CATEGORIES + FINANCIAL_CATEGORIES + CLINICAL_CATEGORIES + PERSONAL_CATEGORIES + ["CUSTOM_DENYLIST"]
   ).freeze
 
+  BUILTIN_ACTION_NAMES = %w[
+    send_email send_message post_public deploy
+    publish_package spend_money delete_data
+  ].freeze
+  VALID_ACTION_DECISIONS = %w[ask deny].freeze
+  VALID_ACTION_RULE_KEYS = %w[decision tools commands review].freeze
+  ACTION_DECISION_RANK = { "ask" => 1, "deny" => 2 }.freeze
+
   VALID_PRESETS = %w[secrets pii financial clinical].freeze
   VALID_STYLES = %w[placeholder indexed-placeholder mask hash category-tag].freeze
   FORBIDDEN_KEYS = %w[__proto__ prototype constructor].freeze
 
   VALID_TOP_KEYS = %w[
     $schema guards_spec issuer standard license mode preset
-    allow_subdir_relax boundaries pii_redaction premise_guard
+    allow_subdir_relax boundaries pii_redaction premise_guard actions
   ].freeze
 
   VALID_BOUNDARY_KEYS = %w[input tool_call tool_output stream_output memory_write].freeze
@@ -523,7 +531,8 @@ module GuardsMd
           "minConfidence" => 0.7,
           "revisions" => "allow",
           "failOpen" => true
-        }
+        },
+        "actions" => {}
       )
     end
 
@@ -553,6 +562,10 @@ module GuardsMd
       active_list = nil
       in_vault_allow_tools = false
       current_vault_tool = nil
+      current_action_name = nil
+      current_action_seen_props = nil
+      current_action_list = nil
+      raw_action_objects = {}
 
       (1...close_idx).each do |idx|
         line_no = idx + 1
@@ -565,6 +578,13 @@ module GuardsMd
 
         if trimmed == "-" || trimmed.start_with?("- ")
           item_raw = trimmed.length > 1 ? trimmed[1..].strip : ""
+          if (indent == 4 || indent == 6) && current_section == "actions" && !current_action_list.nil?
+            val = parse_yaml_string(item_raw, line_no)
+            raise ParseError.new("Action pattern list entries must be non-empty strings", line_no) if val.strip.empty?
+
+            current_action_list << val
+            next
+          end
           if indent >= 6 && in_vault_allow_tools && !current_vault_tool.nil?
             val = parse_yaml_string(item_raw, line_no)
             policy["piiRedaction"]["vaultAllowTools"][current_vault_tool] << val
@@ -579,6 +599,7 @@ module GuardsMd
           raise ParseError.new("Unexpected YAML list item '#{trimmed}'", line_no)
         end
 
+        current_action_list = nil
         colon_idx = find_key_colon(trimmed)
         raise ParseError.new("Malformed YAML entry '#{trimmed}'", line_no) if colon_idx.nil? || colon_idx <= 0
 
@@ -594,6 +615,8 @@ module GuardsMd
           active_list = nil
           in_vault_allow_tools = false
           current_vault_tool = nil
+          current_action_name = nil
+          current_action_seen_props = nil
 
           raise ParseError.new("Unknown top-level key '#{key}'", line_no) unless VALID_TOP_KEYS.include?(key)
           raise ParseError.new("Duplicate top-level key '#{key}'", line_no) if seen_top[key]
@@ -624,16 +647,53 @@ module GuardsMd
             policy["preset"] = parse_yaml_string(raw_val, line_no)
           when "allow_subdir_relax"
             policy["allowSubdirRelax"] = parse_yaml_bool(raw_val, key, line_no)
-          when "boundaries", "pii_redaction", "premise_guard"
+          when "boundaries", "pii_redaction", "premise_guard", "actions"
             raise ParseError.new("Section '#{key}' must be a mapping", line_no) if !raw_val.empty? && raw_val != "{}"
 
-            current_section = key
-            seen_nested[key] = {}
+            if raw_val.empty?
+              current_section = key
+              seen_nested[key] = {}
+            end
           end
           next
         end
 
         raise ParseError.new("Unexpected indented key '#{key}' outside section", line_no) if current_section.nil?
+
+        if indent >= 4 && current_section == "actions" && !current_action_name.nil?
+          raise ParseError.new("Unexpected indentation (#{indent} spaces) for '#{key}'", line_no) unless indent == 4
+          unless VALID_ACTION_RULE_KEYS.include?(key)
+            raise ParseError.new("Unknown key '#{key}' in actions.#{current_action_name}", line_no)
+          end
+          if current_action_seen_props[key]
+            raise ParseError.new("Duplicate key '#{key}' in actions.#{current_action_name}", line_no)
+          end
+
+          current_action_seen_props[key] = true
+          act_obj = raw_action_objects[current_action_name]
+          if key == "decision"
+            dec = parse_yaml_string(raw_val, line_no)
+            unless VALID_ACTION_DECISIONS.include?(dec)
+              raise ParseError.new("Invalid decision '#{dec}' in actions.#{current_action_name} (expected 'ask' or 'deny')", line_no)
+            end
+
+            act_obj["decision"] = dec
+          else
+            if raw_val.empty?
+              target_list = []
+              act_obj[key] = target_list
+              current_action_list = target_list
+            else
+              parsed_list = parse_inline_list(raw_val, line_no)
+              if parsed_list.any? { |s| s.strip.empty? }
+                raise ParseError.new("actions.#{current_action_name}.#{key} entries must be non-empty strings", line_no)
+              end
+
+              act_obj[key] = parsed_list
+            end
+          end
+          next
+        end
 
         if indent >= 4 && current_section == "pii_redaction" && in_vault_allow_tools
           current_vault_tool = key
@@ -652,12 +712,35 @@ module GuardsMd
         active_list = nil
         in_vault_allow_tools = false
         current_vault_tool = nil
+        current_action_name = nil
+        current_action_seen_props = nil
 
         raise ParseError.new("Duplicate key '#{key}' in '#{current_section}'", line_no) if seen_nested[current_section][key]
 
         seen_nested[current_section][key] = true
 
         case current_section
+        when "actions"
+          raise ParseError.new("Action key must not be empty", line_no) if key.empty?
+
+          if raw_val.empty?
+            current_action_name = key
+            current_action_seen_props = {}
+            raw_action_objects[key] = { "decision" => nil, "tools" => [], "commands" => [], "review" => [] }
+            policy["actions"][key] = nil
+          elsif raw_val == "{}"
+            raise ParseError.new("Invalid empty rule for actions.#{key} (missing required decision)", line_no)
+          else
+            dec = parse_yaml_string(raw_val, line_no)
+            unless VALID_ACTION_DECISIONS.include?(dec)
+              raise ParseError.new("Invalid action decision '#{dec}' for actions.#{key} (expected 'ask' or 'deny')", line_no)
+            end
+            unless BUILTIN_ACTION_NAMES.include?(key)
+              raise ParseError.new("Unknown built-in action '#{key}'; custom actions must specify tools or commands", line_no)
+            end
+
+            policy["actions"][key] = dec
+          end
         when "boundaries"
           raise ParseError.new("Unknown boundaries key '#{key}'", line_no) unless VALID_BOUNDARY_KEYS.include?(key)
 
@@ -748,6 +831,27 @@ module GuardsMd
 
       raise ParseError.new("Missing required 'guards_spec: \"1.0\"' field in frontmatter", 1) unless saw_guards_spec
 
+      raw_action_objects.each do |act_name, obj|
+        dec = obj["decision"]
+        unless VALID_ACTION_DECISIONS.include?(dec)
+          raise ParseError.new("Invalid or missing decision in actions.#{act_name} (expected 'ask' or 'deny')")
+        end
+
+        tools = obj["tools"] || []
+        cmds = obj["commands"] || []
+        rev = obj["review"] || []
+        if !BUILTIN_ACTION_NAMES.include?(act_name) && tools.empty? && cmds.empty?
+          raise ParseError.new("Custom action '#{act_name}' must specify at least one pattern in tools or commands")
+        end
+
+        policy["actions"][act_name] =
+          if BUILTIN_ACTION_NAMES.include?(act_name) && tools.empty? && cmds.empty? && rev.empty?
+            dec
+          else
+            PolicyHash.wrap("decision" => dec, "tools" => tools, "commands" => cmds, "review" => rev)
+          end
+      end
+
       policy
     end
 
@@ -825,8 +929,51 @@ module GuardsMd
           "minConfidence" => [p_pg["minConfidence"].to_f, c_pg["minConfidence"].to_f].min,
           "revisions" => (p_pg["revisions"] == "deny" || c_pg["revisions"] == "deny" ? "deny" : "allow"),
           "failOpen" => (p_pg["failOpen"] && c_pg["failOpen"])
-        }
+        },
+        "actions" => merge_action_maps(p["actions"] || {}, c["actions"] || {})
       )
+    end
+
+    def merge_action_maps(parent_actions, child_actions)
+      p_map = parent_actions || {}
+      c_map = child_actions || {}
+      keys = union_preserve(p_map.keys.map(&:to_s), c_map.keys.map(&:to_s))
+      out = PolicyHash.new
+      keys.each do |k|
+        next if FORBIDDEN_KEYS.include?(k)
+
+        has_p = p_map.key?(k)
+        has_c = c_map.key?(k)
+        if has_p && !has_c
+          out[k] = PolicyHash.wrap(p_map[k].is_a?(Hash) ? JSON.parse(JSON.generate(p_map[k])) : p_map[k])
+          next
+        end
+        if !has_p && has_c
+          out[k] = PolicyHash.wrap(c_map[k].is_a?(Hash) ? JSON.parse(JSON.generate(c_map[k])) : c_map[k])
+          next
+        end
+
+        p_raw = p_map[k]
+        c_raw = c_map[k]
+        p_obj = p_raw.is_a?(String) ? { "decision" => p_raw, "tools" => [], "commands" => [], "review" => [] } : p_raw
+        c_obj = c_raw.is_a?(String) ? { "decision" => c_raw, "tools" => [], "commands" => [], "review" => [] } : c_raw
+        dec =
+          if ACTION_DECISION_RANK.fetch(p_obj["decision"], 0) >= ACTION_DECISION_RANK.fetch(c_obj["decision"], 0)
+            p_obj["decision"]
+          else
+            c_obj["decision"]
+          end
+        tools = union_preserve(p_obj["tools"] || [], c_obj["tools"] || [])
+        cmds = union_preserve(p_obj["commands"] || [], c_obj["commands"] || [])
+        rev = union_preserve(p_obj["review"] || [], c_obj["review"] || [])
+        out[k] =
+          if BUILTIN_ACTION_NAMES.include?(k) && tools.empty? && cmds.empty? && rev.empty?
+            dec
+          else
+            PolicyHash.wrap("decision" => dec, "tools" => tools, "commands" => cmds, "review" => rev)
+          end
+      end
+      out
     end
 
     def match_deny_path?(path, patterns)

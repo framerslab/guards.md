@@ -53,12 +53,26 @@ export const ALL_CATEGORIES = new Set([
   'CUSTOM_DENYLIST',
 ]);
 
+export const BUILTIN_ACTION_NAMES = [
+  'send_email',
+  'send_message',
+  'post_public',
+  'deploy',
+  'publish_package',
+  'spend_money',
+  'delete_data',
+];
+const BUILTIN_ACTION_SET = new Set(BUILTIN_ACTION_NAMES);
+const VALID_ACTION_DECISIONS = new Set(['ask', 'deny']);
+const VALID_ACTION_RULE_KEYS = new Set(['decision', 'tools', 'commands', 'review']);
+const ACTION_RANK = { ask: 1, deny: 2 };
+
 const VALID_PRESETS = new Set(['pii', 'financial', 'clinical', 'secrets']);
 const VALID_STYLES = new Set(['placeholder', 'indexed-placeholder', 'mask', 'hash', 'category-tag']);
 const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 const VALID_TOP_KEYS = new Set([
   '$schema', 'guards_spec', 'issuer', 'standard', 'license', 'mode', 'preset',
-  'allow_subdir_relax', 'boundaries', 'pii_redaction', 'premise_guard',
+  'allow_subdir_relax', 'boundaries', 'pii_redaction', 'premise_guard', 'actions',
 ]);
 const VALID_BOUNDARY_KEYS = new Set([
   'input', 'tool_call', 'tool_output', 'stream_output', 'memory_write',
@@ -115,6 +129,28 @@ export const SELF_PROTECTED_PATTERNS = [
   '**/.github/hooks/**',
   '.github/workflows/**',
   '**/.github/workflows/**',
+  '.kimi-code/**',
+  '**/.kimi-code/**',
+  '.qwen/**',
+  '**/.qwen/**',
+  '.kiro/hooks/**',
+  '**/.kiro/hooks/**',
+  '.kiro/agents/**',
+  '**/.kiro/agents/**',
+  '.factory/**',
+  '**/.factory/**',
+  '.amp/**',
+  '**/.amp/**',
+  '.zed/**',
+  '**/.zed/**',
+  '.aiignore',
+  '**/.aiignore',
+  '.augmentignore',
+  '**/.augmentignore',
+  '.traeignore',
+  '**/.traeignore',
+  '.trae/.ignore',
+  '**/.trae/.ignore',
   '.aider.conf.yml',
   '**/.aider.conf.yml',
   '.continue/**',
@@ -206,6 +242,7 @@ export function createDefaultGuardsPolicy() {
       revisions: 'allow',
       failOpen: true,
     },
+    actions: {},
   };
 }
 
@@ -492,7 +529,128 @@ function validateParsedRoot(root) {
     if (pg.fail_open !== undefined) policy.premiseGuard.failOpen = expectBoolean(pg.fail_open, 'premise_guard.fail_open', 1);
   }
 
+  if (root.actions !== undefined) {
+    policy.actions = validateActionsSection(root.actions);
+  }
+
   return policy;
+}
+
+export function validateActionsSection(rawActions) {
+  if (!rawActions || typeof rawActions !== 'object' || Array.isArray(rawActions)) {
+    throw new GuardsPolicyParseError('actions must be a mapping');
+  }
+  const normalized = {};
+  for (const [actionName, rawRule] of Object.entries(rawActions)) {
+    if (!actionName || FORBIDDEN_KEYS.has(actionName)) {
+      throw new GuardsPolicyParseError(`Forbidden or empty action key "${actionName}"`);
+    }
+    if (typeof rawRule === 'string') {
+      if (!VALID_ACTION_DECISIONS.has(rawRule)) {
+        throw new GuardsPolicyParseError(
+          `Invalid action decision "${rawRule}" for actions.${actionName} (expected "ask" or "deny")`,
+        );
+      }
+      if (!BUILTIN_ACTION_SET.has(actionName)) {
+        throw new GuardsPolicyParseError(
+          `Unknown built-in action "${actionName}"; custom actions must specify { decision, tools } or { decision, commands }`,
+        );
+      }
+      normalized[actionName] = rawRule;
+    } else if (rawRule && typeof rawRule === 'object' && !Array.isArray(rawRule)) {
+      for (const k of Object.keys(rawRule)) {
+        if (FORBIDDEN_KEYS.has(k)) throw new GuardsPolicyParseError(`Forbidden key "${k}" in actions.${actionName}`);
+        if (!VALID_ACTION_RULE_KEYS.has(k)) {
+          throw new GuardsPolicyParseError(`Unknown key "${k}" in actions.${actionName}`);
+        }
+      }
+      if (typeof rawRule.decision !== 'string' || !VALID_ACTION_DECISIONS.has(rawRule.decision)) {
+        throw new GuardsPolicyParseError(
+          `Invalid decision "${String(rawRule.decision)}" in actions.${actionName} (expected "ask" or "deny")`,
+        );
+      }
+      const tools = rawRule.tools !== undefined
+        ? expectStrArray(rawRule.tools, `actions.${actionName}.tools`, 1).filter((s) => s.trim().length > 0)
+        : [];
+      const commands = rawRule.commands !== undefined
+        ? expectStrArray(rawRule.commands, `actions.${actionName}.commands`, 1).filter((s) => s.trim().length > 0)
+        : [];
+      const review = rawRule.review !== undefined
+        ? expectStrArray(rawRule.review, `actions.${actionName}.review`, 1).filter((s) => s.trim().length > 0)
+        : [];
+      if (rawRule.tools !== undefined && tools.length !== rawRule.tools.length) {
+        throw new GuardsPolicyParseError(`actions.${actionName}.tools entries must be non-empty strings`);
+      }
+      if (rawRule.commands !== undefined && commands.length !== rawRule.commands.length) {
+        throw new GuardsPolicyParseError(`actions.${actionName}.commands entries must be non-empty strings`);
+      }
+      if (rawRule.review !== undefined && review.length !== rawRule.review.length) {
+        throw new GuardsPolicyParseError(`actions.${actionName}.review entries must be non-empty strings`);
+      }
+      if (!BUILTIN_ACTION_SET.has(actionName) && tools.length === 0 && commands.length === 0) {
+        throw new GuardsPolicyParseError(
+          `Custom action "${actionName}" must specify at least one pattern in tools or commands`,
+        );
+      }
+      if (BUILTIN_ACTION_SET.has(actionName) && tools.length === 0 && commands.length === 0 && review.length === 0) {
+        normalized[actionName] = rawRule.decision;
+      } else {
+        normalized[actionName] = {
+          decision: rawRule.decision,
+          tools,
+          commands,
+          review,
+        };
+      }
+    } else {
+      throw new GuardsPolicyParseError(`Invalid rule for actions.${actionName}`);
+    }
+  }
+  return normalized;
+}
+
+function toActionRuleObject(rule) {
+  if (typeof rule === 'string') {
+    return { decision: rule, tools: [], commands: [], review: [] };
+  }
+  return {
+    decision: rule.decision,
+    tools: Array.isArray(rule.tools) ? rule.tools : [],
+    commands: Array.isArray(rule.commands) ? rule.commands : [],
+    review: Array.isArray(rule.review) ? rule.review : [],
+  };
+}
+
+export function mergeActionMaps(parentActions = {}, childActions = {}) {
+  const keys = unionStrings(Object.keys(parentActions || {}), Object.keys(childActions || {}));
+  const out = {};
+  for (const key of keys) {
+    if (FORBIDDEN_KEYS.has(key)) continue;
+    const hasP = Object.prototype.hasOwnProperty.call(parentActions || {}, key);
+    const hasC = Object.prototype.hasOwnProperty.call(childActions || {}, key);
+    if (hasP && !hasC) {
+      out[key] = clonePlain(parentActions[key]);
+      continue;
+    }
+    if (!hasP && hasC) {
+      out[key] = clonePlain(childActions[key]);
+      continue;
+    }
+    const pObj = toActionRuleObject(parentActions[key]);
+    const cObj = toActionRuleObject(childActions[key]);
+    const decision = (ACTION_RANK[pObj.decision] || 0) >= (ACTION_RANK[cObj.decision] || 0)
+      ? pObj.decision
+      : cObj.decision;
+    const tools = unionStrings(pObj.tools, cObj.tools);
+    const commands = unionStrings(pObj.commands, cObj.commands);
+    const review = unionStrings(pObj.review, cObj.review);
+    if (BUILTIN_ACTION_SET.has(key) && tools.length === 0 && commands.length === 0 && review.length === 0) {
+      out[key] = decision;
+    } else {
+      out[key] = { decision, tools, commands, review };
+    }
+  }
+  return out;
 }
 
 export function parseGuardsPolicy(markdown) {
@@ -583,6 +741,8 @@ export function parseGuardsPolicy(markdown) {
       if (!rest) {
         root[key] = Object.create(null);
         currentSection = key;
+      } else if (rest === '{}') {
+        root[key] = Object.create(null);
       } else {
         root[key] = key === 'guards_spec' ? unquoteString(rest, lineNum) : parseScalar(rest, lineNum);
       }
@@ -594,7 +754,7 @@ export function parseGuardsPolicy(markdown) {
       if (seen.has(pathKey)) throw new GuardsPolicyParseError(`Duplicate key "${pathKey}"`, lineNum);
       seen.add(pathKey);
       if (!rest) {
-        if (key === 'vault_allow_tools') {
+        if (key === 'vault_allow_tools' || currentSection === 'actions') {
           parentObj[key] = Object.create(null);
           currentSubMap = key;
         } else {
@@ -747,7 +907,26 @@ export function mergeGuardsPolicies(parent, child) {
       revisions: parent.premiseGuard.revisions === 'deny' || child.premiseGuard.revisions === 'deny' ? 'deny' : 'allow',
       failOpen: parent.premiseGuard.failOpen && child.premiseGuard.failOpen,
     },
+    actions: mergeActionMaps(parent.actions, child.actions),
   };
+}
+
+export function mergeSessionOverlay(basePolicy, overlay) {
+  const base = clonePlain(basePolicy || createDefaultGuardsPolicy());
+  if (!overlay || typeof overlay !== 'object') return base;
+  const extraDenyPaths = Array.isArray(overlay.denyPaths)
+    ? overlay.denyPaths.filter((p) => typeof p === 'string' && p.trim()).map(normalizeDenyPattern)
+    : [];
+  const extraDenylist = Array.isArray(overlay.denylist)
+    ? overlay.denylist.filter((s) => typeof s === 'string' && s.length > 0 && s.length <= base.piiRedaction.maxTokenChars)
+    : [];
+  const extraActions = overlay.actions && typeof overlay.actions === 'object' && !Array.isArray(overlay.actions)
+    ? validateActionsSection(overlay.actions)
+    : {};
+  base.piiRedaction.denyPaths = unionStrings(base.piiRedaction.denyPaths, extraDenyPaths);
+  base.piiRedaction.denylist = unionStrings(base.piiRedaction.denylist, extraDenylist);
+  base.actions = mergeActionMaps(base.actions || {}, extraActions);
+  return base;
 }
 
 const UTF8_ENCODER = new TextEncoder();
@@ -808,7 +987,7 @@ export function unescapeGitDiffPath(rawHeader, opts = {}) {
 // A pattern reads as in .gitignore: a name alone counts in every folder, a slash in front or inside ties it to the top, and one at
 // the end means the folder with everything in it. A single name at the top keeps its slash in front, so that reading the result
 // again changes nothing.
-function normalizeDenyPattern(pattern) {
+export function normalizeDenyPattern(pattern) {
   let path = pattern.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '/');
   const folder = path.length > 1 && path.endsWith('/');
   if (path && !(folder ? path.slice(0, -1) : path).includes('/')) path = `**/${path}`;
@@ -2797,6 +2976,36 @@ export function createGuardPipeline(options = {}) {
         }
       }
 
+      const actionGate = policy.actions && Object.keys(policy.actions).length > 0
+        ? evaluateActionGate(policy, { toolName, toolArgs: args })
+        : null;
+      if (actionGate && actionGate.matched && actionGate.decision === 'deny') {
+        if (dryRun) {
+          return {
+            ok: true,
+            allowed: true,
+            decision: 'flag',
+            boundary: 'tool_call',
+            reasonCode: actionGate.reasonCode,
+            categories: [actionGate.action],
+            args,
+            actionDecision: 'deny',
+            error: actionGate.reason,
+          };
+        }
+        return {
+          ok: false,
+          allowed: false,
+          decision: 'block',
+          boundary: 'tool_call',
+          reasonCode: actionGate.reasonCode,
+          categories: [actionGate.action],
+          args,
+          actionDecision: 'deny',
+          error: actionGate.reason,
+        };
+      }
+
       let baseRes;
       if (action === 'off' || !baseScanOpts.enabled) {
         baseRes = { ok: true, allowed: true, decision: 'allow', boundary: 'tool_call', reasonCode: null, categories: [], args };
@@ -2829,6 +3038,33 @@ export function createGuardPipeline(options = {}) {
             baseRes = { ok: true, allowed: true, decision: 'redact', boundary: 'tool_call', reasonCode: 'GUARDS_TOOL_CALL_REDACTED', categories, args: nextArgs };
           }
         }
+      }
+
+      if (actionGate && actionGate.matched && actionGate.decision === 'ask') {
+        if (dryRun) {
+          return {
+            ok: true,
+            allowed: true,
+            decision: 'flag',
+            boundary: 'tool_call',
+            reasonCode: actionGate.reasonCode,
+            categories: unionStrings(baseRes.categories, [actionGate.action]),
+            args: baseRes.args,
+            actionDecision: 'ask',
+            error: actionGate.reason,
+          };
+        }
+        return {
+          ok: false,
+          allowed: false,
+          decision: 'block',
+          boundary: 'tool_call',
+          reasonCode: 'GUARDS_ACTION_APPROVAL_REQUIRED',
+          categories: unionStrings(baseRes.categories, [actionGate.action]),
+          args: baseRes.args,
+          actionDecision: 'ask',
+          error: actionGate.reason,
+        };
       }
 
       if (!hasCustomGuardsFor('tool_call')) {
@@ -4166,5 +4402,626 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
     customDetectors,
     warnings,
     suggestions,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Side-Effect Human-Approval Action Gates & Tighten-Only Session Compiler
+// ---------------------------------------------------------------------------
+
+const INTERACTIVE_ASK_HOSTS = new Set(['antigravity', 'claude', 'copilot', 'gemini']);
+
+const ACTION_SHELL_TOOL_RE = /^(?:Bash|Shell|bash|sh|zsh|PowerShell|powershell|pwsh|shell|exec_command|run_shell_command|execute_command|execute_bash|execute_pwsh|Execute|run_terminal_cmd|terminal|run_command|run_commands|run_in_terminal|local_shell|Monitor|exec)$/;
+
+function safeParseJsonObject(raw) {
+  if (typeof raw !== 'string') return null;
+  const t = raw.trim();
+  if (!t.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(t);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function wildcardPatternToRegex(pattern) {
+  const escaped = String(pattern || '')
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '[\\s\\S]*')
+    .replace(/\?/g, '[\\s\\S]');
+  return new RegExp(`^${escaped}$`, 'i');
+}
+
+function splitCommandSegmentsForActions(cmdStr) {
+  if (typeof cmdStr !== 'string' || !cmdStr.trim()) return [];
+  const segments = [];
+  let cur = '';
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < cmdStr.length; i += 1) {
+    const ch = cmdStr[i];
+    if (ch === '\\' && !inSingle && i + 1 < cmdStr.length) {
+      cur += ch + cmdStr[i + 1];
+      i += 1;
+      continue;
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      cur += ch;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      cur += ch;
+      continue;
+    }
+    if (!inSingle && !inDouble) {
+      if (ch === ';' || ch === '\n') {
+        if (cur.trim()) segments.push(cur.trim());
+        cur = '';
+        continue;
+      }
+      if ((ch === '&' && cmdStr[i + 1] === '&') || (ch === '|' && cmdStr[i + 1] === '|')) {
+        if (cur.trim()) segments.push(cur.trim());
+        cur = '';
+        i += 1;
+        continue;
+      }
+      if (ch === '|') {
+        if (cur.trim()) segments.push(cur.trim());
+        cur = '';
+        continue;
+      }
+    }
+    cur += ch;
+  }
+  if (cur.trim()) segments.push(cur.trim());
+
+  const expanded = [...segments];
+  for (const seg of segments) {
+    const subShell = /\b(?:(?:ba|z|da|k)?sh|eval)\s+(?:-[A-Za-z]*c\s+)?(['"])([\s\S]+)\1/.exec(seg);
+    if (subShell && subShell[2]) {
+      for (const inner of splitCommandSegmentsForActions(subShell[2])) {
+        expanded.push(inner);
+      }
+    }
+  }
+  return expanded;
+}
+
+function segmentHasDryRunFlag(seg) {
+  return /(?:^|\s)--(?:dry-run(?:=[A-Za-z0-9_-]+)?|pack-only|what-if)(?:\s|$)/i.test(seg);
+}
+
+function isDestructiveSqlStatement(text) {
+  if (typeof text !== 'string' || !text.trim()) return false;
+  if (/^\s*(?:git\s+(?:commit|log|grep|show|diff)|[efz]?grep|rg|ack|ag)\b/i.test(text)) return false;
+  if (/\bDROP\s+(?:TABLE|DATABASE|SCHEMA|COLLECTION)\b/i.test(text)) return true;
+  if (/\bTRUNCATE\s+TABLE\b/i.test(text)) return true;
+  const deleteRe = /\bDELETE\s+FROM\s+[A-Za-z0-9_."'`]+([^;\n"'`]*)/gi;
+  let m;
+  while ((m = deleteRe.exec(text)) !== null) {
+    const tail = String(m[1] || '');
+    if (!/\bWHERE\b/i.test(tail)) return true;
+  }
+  return false;
+}
+
+function hasNonEmptyFieldValue(obj, keys) {
+  if (!obj || typeof obj !== 'object') return false;
+  for (const k of keys) {
+    const v = obj[k];
+    if (typeof v === 'string' && v.trim().length > 0) return true;
+    if (typeof v === 'number' && Number.isFinite(v)) return true;
+    if (typeof v === 'boolean') return true;
+    if (Array.isArray(v) && v.length > 0 && v.some((x) => (typeof x === 'string' ? x.trim().length > 0 : Boolean(x)))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function matchBuiltinActionPreset(actionName, toolName, toolArgs, segments) {
+  const t = String(toolName || '');
+  const leaf = t.split(/__|\/|\./).pop() || t;
+
+  if (actionName === 'send_email') {
+    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
+      const isNonSendDraftOrRead = !/(?:send|deliver)/i.test(t)
+        || /\b(?:create|save|update|edit|patch|delete|remove|trash|list|get|read|fetch|search|find|query|view|inspect)[_-]?(?:draft|thread|message|email|mail|inbox)s?\b/i.test(leaf);
+      if (!isNonSendDraftOrRead) {
+        if (
+          /(?:^|__|\/|[.:_-])(?:send[_-]?emails?|send[_-]?mails?|send[_-]?drafts?|drafts?[_-]?send|messages?[_-]?send|gmail[_-]?send|outlook[_-]?send|resend[_-]?send|postmark[_-]?send|sendgrid[_-]?send|mail[_-]?send|email[_-]?send|smtp[_-]?send|sendMail)(?:$|[.:_-])/i.test(t)
+          || (/(?:gmail|outlook|mail|email|resend|sendgrid|postmark|ses|smtp)/i.test(t)
+            && /(?:^|__|\/|[.:_-])send(?:[_-]?(?:emails?|mails?|messages?|drafts?))?(?:$|[.:_-])/i.test(t))
+        ) {
+          return { matched: true, surface: 'tool' };
+        }
+      }
+    }
+    for (const seg of segments) {
+      if (segmentHasDryRunFlag(seg)) continue;
+      if (
+        /(?:^|\s)(?:\/usr\/sbin\/)?(?:sendmail|msmtp|swaks|mailx)\b/.test(seg)
+        || /(?:^|\s)(?:mutt|neomutt|mail)\s+[^\n]*(?:\s-s\s|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/.test(seg)
+        || /\bresend\s+emails?\s+send\b/i.test(seg)
+        || /\baws\s+ses(?:v2)?\s+send-(?:email|raw-email|templated-email|bulk-templated-email)\b/i.test(seg)
+        || /(?:api\.resend\.com\/emails\b|api\.sendgrid\.com\/v3\/mail\/send\b|api\.postmarkapp\.com\/email\b|api\.mailgun\.net\/v3\/[^/\s'"]+\/messages\b|gmail\.googleapis\.com\/gmail\/v1\/users\/[^/\s'"]+\/(?:messages|drafts)\/send\b|graph\.microsoft\.com\/[^/\s'"]+\/(?:me|users\/[^/\s'"]+)\/sendMail\b)/i.test(seg)
+        || /(?:gmail|mail)[/_.-]*drafts?[^\n;|&]*\s(?:send|--send)\b|\bsend[-_]draft(?:\.[a-z]+)?\b/i.test(seg)
+      ) {
+        return { matched: true, surface: 'command' };
+      }
+    }
+    return { matched: false };
+  }
+
+  if (actionName === 'send_message') {
+    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
+      const isReadOrDraft = /^(?:get|list|read|search|find|fetch|create_draft|save_draft|update_draft)/i.test(leaf)
+        || /[_-](?:list|get|read|search|history|channels|users|drafts?)$/i.test(leaf);
+      if (!isReadOrDraft) {
+        if (
+          /(?:slack|discord|teams|telegram|whatsapp|signal|mattermost|matrix|twilio|sms|mms).*(?:post|send|create_message|reply|broadcast|dm|webhook)/i.test(t)
+          || /(?:^|__|\/|[.:_-])(?:send_slack|post_slack|slack_post_message|discord_send|send_discord|send_telegram|send_sms|send_dm|post_chat_message)(?:$|[.:_-])/i.test(t)
+        ) {
+          return { matched: true, surface: 'tool' };
+        }
+      }
+    }
+    for (const seg of segments) {
+      if (segmentHasDryRunFlag(seg)) continue;
+      if (
+        /\btwilio\s+(?:api:core:messages:create|messages:create)\b/i.test(seg)
+        || /(?:hooks\.slack\.com\/services\/|slack\.com\/api\/chat\.postMessage\b|discord(?:app)?\.com\/api\/webhooks\/|api\.telegram\.org\/bot[^/\s'"]+\/sendMessage\b|api\.twilio\.com\/2010-04-01\/Accounts\/[^/\s'"]+\/Messages)/i.test(seg)
+      ) {
+        return { matched: true, surface: 'command' };
+      }
+    }
+    return { matched: false };
+  }
+
+  if (actionName === 'post_public') {
+    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
+      const isReadOrDraft = /^(?:get|list|read|search|find|fetch|draft)/i.test(leaf);
+      if (!isReadOrDraft) {
+        if (
+          /(?:twitter|tweet|x_com|linkedin|reddit|bluesky|bsky|mastodon|threads|instagram|tiktok|youtube|facebook|hackernews|producthunt).*(?:post|tweet|publish|submit|reply|comment|share)/i.test(t)
+          || /(?:^|__|\/|[.:_-])(?:post_tweet|create_tweet|send_tweet|add_issue_comment|create_issue_comment|create_pull_request_review|create_release|create_discussion)(?:$|[.:_-])/i.test(t)
+        ) {
+          return { matched: true, surface: 'tool' };
+        }
+      }
+    }
+    for (const seg of segments) {
+      if (segmentHasDryRunFlag(seg)) continue;
+      if (
+        /\bgh\s+(?:(?:pr|issue)\s+(?:comment|create|review)|release\s+create|discussion\s+create)\b/i.test(seg)
+        || /\bglab\s+(?:(?:mr|issue)\s+(?:note|comment|create)|release\s+create)\b/i.test(seg)
+        || /(?:api\.twitter\.com\/2\/tweets\b|api\.x\.com\/2\/tweets\b|api\.linkedin\.com\/v2\/(?:ugcPosts|posts)\b|bsky\.social\/xrpc\/com\.atproto\.repo\.createRecord\b)/i.test(seg)
+      ) {
+        return { matched: true, surface: 'command' };
+      }
+    }
+    return { matched: false };
+  }
+
+  if (actionName === 'deploy') {
+    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
+      const isReadOrPlan = /(?:^|[.:_-])(?:get|list|read|status|check|logs?|describe|inspect|plan|diff)(?:$|[.:_-])/i.test(leaf);
+      if (!isReadOrPlan) {
+        if (
+          /(?:^|__|\/|[.:_-])deploy(?:_[a-z0-9]+)?(?:$|[.:_-])/i.test(t)
+          || /(?:vercel|netlify|cloudflare|wrangler|fly|railway|render|heroku|k8s|kubernetes|helm|terraform|pulumi).*(?:deploy|apply|rollout|promote)/i.test(t)
+        ) {
+          return { matched: true, surface: 'tool' };
+        }
+      }
+    }
+    for (const seg of segments) {
+      if (segmentHasDryRunFlag(seg)) continue;
+      if (
+        /\bwrangler\s+(?:pages\s+)?deploy\b/i.test(seg)
+        || /\bvercel\s+(?:deploy\b|(?:[^\n;|&]*\s)?--prod\b)/i.test(seg)
+        || /\bnetlify\s+deploy\b/i.test(seg)
+        || /\bfly(?:ctl)?\s+deploy\b/i.test(seg)
+        || /\brailway\s+(?:up|deploy)\b/i.test(seg)
+        || /\bkubectl\s+(?:apply|delete|replace|patch|rollout\s+restart)\b/i.test(seg)
+        || /\bhelm\s+(?:upgrade|install|uninstall|rollback)\b/i.test(seg)
+        || /\bterraform\s+(?:apply|destroy)\b/i.test(seg)
+        || /\bpulumi\s+(?:up|destroy)\b/i.test(seg)
+        || /(?:^|[\s/'"`])scripts\/deploy\/production\.sh\b/i.test(seg)
+        || /\b(?:cdk|sam|serverless|sls)\s+deploy\b/i.test(seg)
+        || /\bgcloud\s+(?:run|app|functions)\s+deploy\b/i.test(seg)
+      ) {
+        return { matched: true, surface: 'command' };
+      }
+    }
+    return { matched: false };
+  }
+
+  if (actionName === 'publish_package') {
+    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
+      if (/(?:^|__|\/|[.:_-])(?:publish_package|npm_publish|pypi_publish|cargo_publish|gem_push|nuget_push|release_publish)(?:$|[.:_-])/i.test(t)) {
+        return { matched: true, surface: 'tool' };
+      }
+    }
+    for (const seg of segments) {
+      if (segmentHasDryRunFlag(seg)) continue;
+      if (
+        /\b(?:npm|pnpm|bun)\s+publish\b/i.test(seg)
+        || /\byarn\s+(?:npm\s+)?publish\b/i.test(seg)
+        || /\btwine\s+upload\b/i.test(seg)
+        || /\b(?:poetry|uv|flit|hatch)\s+publish\b/i.test(seg)
+        || /\bcargo\s+publish\b/i.test(seg)
+        || /\bgem\s+push\b/i.test(seg)
+        || /\bdotnet\s+nuget\s+push\b/i.test(seg)
+        || /\bmvn\s+(?:[^\n;|&]*\s)?deploy\b/i.test(seg)
+        || /\b(?:vsce|ovsx)\s+publish\b/i.test(seg)
+        || /\bgh\s+release\s+create\b/i.test(seg)
+      ) {
+        return { matched: true, surface: 'command' };
+      }
+    }
+    return { matched: false };
+  }
+
+  if (actionName === 'spend_money') {
+    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
+      const isRead = /(?:^|[.:_-])(?:get|list|read|retrieve|search|inspect|preview)(?:$|[.:_-])/i.test(leaf);
+      if (!isRead) {
+        if (
+          /(?:stripe|paypal|braintree|adyen|coinbase|wise|mercury|billing|payment).*(?:create_charge|charge|create_payment_intent|confirm_payment|create_transfer|transfer|create_payout|payout|create_subscription|upgrade_plan|purchase|buy|top_up|topup)/i.test(t)
+          || /(?:^|__|\/|[.:_-])(?:charge_card|charge_customer|send_payment|wire_transfer|buy_domain|register_domain)(?:$|[.:_-])/i.test(t)
+        ) {
+          return { matched: true, surface: 'tool' };
+        }
+      }
+    }
+    for (const seg of segments) {
+      if (segmentHasDryRunFlag(seg)) continue;
+      if (
+        /\bstripe\s+(?:charges|payment_intents|transfers|payouts|subscriptions|invoices)\s+(?:create|pay|confirm)\b/i.test(seg)
+        || (/api\.stripe\.com\/v1\/(?:charges|payment_intents|transfers|payouts|subscriptions)\b/i.test(seg)
+          && /(?:\s-(?:d|F|-data|--form)\b|-X\s*POST\b)/i.test(seg))
+      ) {
+        return { matched: true, surface: 'command' };
+      }
+    }
+    return { matched: false };
+  }
+
+  if (actionName === 'delete_data') {
+    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
+      if (/(?:^|__|\/|[.:_-])(?:delete_database|drop_database|drop_table|truncate_table|reset_database|wipe_database|flush_all|flush_db|purge_[a-z0-9_]+|delete_bucket|destroy_database)(?:$|[.:_-])/i.test(t)) {
+        return { matched: true, surface: 'tool' };
+      }
+      if (toolArgs && typeof toolArgs === 'object') {
+        for (const k of ['query', 'sql', 'statement']) {
+          if (typeof toolArgs[k] === 'string' && isDestructiveSqlStatement(toolArgs[k])) {
+            return { matched: true, surface: 'tool' };
+          }
+        }
+      }
+    }
+    for (const seg of segments) {
+      if (segmentHasDryRunFlag(seg)) continue;
+      if (
+        isDestructiveSqlStatement(seg)
+        || /\bredis-cli\b[^\n;|&]*\bFLUSH(?:ALL|DB)\b/i.test(seg)
+        || /\baws\s+s3\s+rb\b[^\n;|&]*--force\b/i.test(seg)
+        || /\baws\s+s3\s+rm\b[^\n;|&]*--recursive\b/i.test(seg)
+        || /\bsupabase\s+db\s+reset\b[^\n;|&]*--linked\b/i.test(seg)
+        || /\bprisma\s+migrate\s+reset\b/i.test(seg)
+        || /(?:^|\s)dropdb\s+\S+/i.test(seg)
+      ) {
+        return { matched: true, surface: 'command' };
+      }
+    }
+    return { matched: false };
+  }
+
+  return { matched: false };
+}
+
+/**
+ * Evaluate GUARDS.md actions:<name> ("ask" | "deny") rules against a tool call or shell command.
+ */
+export function evaluateActionGate(policy, input = {}) {
+  const actions = policy && policy.actions && typeof policy.actions === 'object' ? policy.actions : null;
+  if (!actions || Object.keys(actions).length === 0) {
+    return { matched: false, decision: 'allow', action: null, reasonCode: null, reason: null };
+  }
+
+  const rawTool = String(input.toolName || '').trim();
+  const rawArgs = input.toolArgs;
+  let effectiveToolName = rawTool;
+  let effectiveArgs = {};
+
+  if (rawTool === 'call_mcp_tool') {
+    const outer = typeof rawArgs === 'string' ? (safeParseJsonObject(rawArgs) || {}) : (rawArgs || {});
+    effectiveToolName = `mcp__${outer.ServerName || outer.serverName || 'server'}__${outer.ToolName || outer.toolName || 'tool'}`;
+    const inner = outer.Arguments !== undefined ? outer.Arguments : outer.arguments;
+    effectiveArgs = typeof inner === 'string' ? (safeParseJsonObject(inner) || {}) : (inner && typeof inner === 'object' ? inner : {});
+  } else if (rawTool === 'use_mcp_tool') {
+    const outer = typeof rawArgs === 'string' ? (safeParseJsonObject(rawArgs) || {}) : (rawArgs || {});
+    if (outer.tool_name || outer.toolName) {
+      effectiveToolName = `mcp__${outer.server_name || outer.serverName || 'server'}__${outer.tool_name || outer.toolName}`;
+      const inner = outer.arguments;
+      effectiveArgs = typeof inner === 'string' ? (safeParseJsonObject(inner) || {}) : (inner && typeof inner === 'object' ? inner : {});
+    } else {
+      effectiveArgs = outer;
+    }
+  } else if (typeof rawArgs === 'string') {
+    effectiveArgs = safeParseJsonObject(rawArgs) ?? { command: rawArgs };
+  } else if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
+    effectiveArgs = rawArgs;
+  }
+
+  let effectiveCommand = typeof input.command === 'string' && input.command.trim() ? input.command.trim() : '';
+  if (!effectiveCommand && ACTION_SHELL_TOOL_RE.test(effectiveToolName)) {
+    const c = effectiveArgs.command
+      ?? effectiveArgs.CommandLine
+      ?? effectiveArgs.command_line
+      ?? effectiveArgs.cmd
+      ?? effectiveArgs.script
+      ?? (Array.isArray(effectiveArgs.commands)
+        ? effectiveArgs.commands.map((x) => (typeof x === 'string' ? x : String(x?.command ?? x?.cmd ?? ''))).join(' ; ')
+        : '');
+    effectiveCommand = typeof c === 'string' ? c.trim() : '';
+  } else if (!effectiveCommand && /^(?:manage_task|send_command_input)$/.test(effectiveToolName)) {
+    const inp = effectiveArgs.Input ?? effectiveArgs.input;
+    if (typeof inp === 'string' && inp.trim()) effectiveCommand = inp.trim();
+  }
+
+  const segments = splitCommandSegmentsForActions(effectiveCommand);
+  const host = typeof input.host === 'string' ? input.host.trim().toLowerCase() : '';
+  const nonInteractiveEnv = typeof process !== 'undefined'
+    && process.env
+    && (process.env.GUARDS_NON_INTERACTIVE === '1' || process.env.GUARDS_NON_INTERACTIVE === 'true');
+  const hostSupportsAsk = !nonInteractiveEnv
+    && input.interactive !== false
+    && (!host || INTERACTIVE_ASK_HOSTS.has(host) || input.interactive === true);
+
+  let bestRank = 0;
+  let bestDecision = 'allow';
+  let bestAction = null;
+  let bestReasonCode = null;
+  let bestReason = null;
+
+  const secretScrubOpts = policyToScanOptions(policy, { onlySecrets: true });
+  const safePreview = (val) => {
+    const s = String(val ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    return redactOnePass(s, secretScrubOpts);
+  };
+
+  for (const [actionName, rawRule] of Object.entries(actions)) {
+    if (FORBIDDEN_KEYS.has(actionName)) continue;
+    const rule = toActionRuleObject(rawRule);
+    let hit = false;
+    let surface = 'tool';
+
+    if (BUILTIN_ACTION_SET.has(actionName)) {
+      const m = matchBuiltinActionPreset(actionName, effectiveToolName, effectiveArgs, segments);
+      if (m.matched) {
+        hit = true;
+        surface = m.surface;
+      }
+    }
+    if (!hit && rule.tools.length > 0 && effectiveToolName) {
+      if (rule.tools.some((pat) => wildcardPatternToRegex(pat).test(effectiveToolName))) {
+        hit = true;
+        surface = 'tool';
+      }
+    }
+    if (!hit && rule.commands.length > 0 && effectiveCommand) {
+      const nonDrySegments = segments.filter((seg) => !segmentHasDryRunFlag(seg));
+      if (
+        rule.commands.some((pat) => {
+          const re = wildcardPatternToRegex(pat);
+          return nonDrySegments.some((seg) => re.test(seg)) || (nonDrySegments.length > 0 && re.test(effectiveCommand));
+        })
+      ) {
+        hit = true;
+        surface = 'command';
+      }
+    }
+    if (!hit) continue;
+
+    let effDecision = rule.decision;
+    let reasonCode = effDecision === 'deny' ? 'GUARDS_ACTION_DENIED' : 'GUARDS_ACTION_ASK';
+    let reason = effDecision === 'deny'
+      ? `GUARDS.md actions.${actionName} denied ${effectiveToolName || 'command'}.`
+      : `GUARDS.md actions.${actionName} requires human approval before ${effectiveToolName || 'command'}.`;
+
+    // Review-field safety rule for send_email: ask
+    if (actionName === 'send_email' && effDecision === 'ask' && surface === 'tool') {
+      const hasDraftRef = hasNonEmptyFieldValue(effectiveArgs, ['draftId', 'draft_id', 'draft'])
+        || (/(?:draft)/i.test(effectiveToolName) && hasNonEmptyFieldValue(effectiveArgs, ['id', 'messageId', 'message_id']));
+      const hasRecipient = hasNonEmptyFieldValue(effectiveArgs, ['to', 'recipient', 'recipients', 'toRecipients']);
+      const hasSubject = hasNonEmptyFieldValue(effectiveArgs, ['subject']);
+      const hasBody = hasNonEmptyFieldValue(effectiveArgs, ['body', 'text', 'html', 'content', 'plainText', 'bodyText']);
+      if (hasDraftRef && !(hasRecipient && hasSubject && hasBody)) {
+        effDecision = 'deny';
+        reasonCode = 'GUARDS_ACTION_REVIEW_REQUIRED';
+        reason = 'GUARDS.md actions.send_email requires recipient, subject, and body inline for human review (bare draftId sends cannot be verified in the approval prompt). Read the draft and pass to, subject, and body, or send it yourself.';
+      } else if (hasRecipient || hasSubject) {
+        const toVal = effectiveArgs.to ?? effectiveArgs.recipient ?? effectiveArgs.recipients ?? '';
+        const subjVal = effectiveArgs.subject ?? '';
+        const parts = [];
+        if (toVal) parts.push(`to=${safePreview(Array.isArray(toVal) ? toVal.join(', ') : toVal)}`);
+        if (subjVal) parts.push(`subject="${safePreview(subjVal)}"`);
+        if (parts.length > 0) {
+          reason = `GUARDS.md actions.send_email requires human approval (${parts.join(', ')}).`;
+        }
+      }
+    }
+
+    // Custom review field enforcement
+    if (effDecision === 'ask' && rule.review.length > 0 && surface === 'tool') {
+      const missing = rule.review.filter((field) => !hasNonEmptyFieldValue(effectiveArgs, [field]));
+      if (missing.length > 0) {
+        effDecision = 'deny';
+        reasonCode = 'GUARDS_ACTION_REVIEW_REQUIRED';
+        reason = `GUARDS.md actions.${actionName} requires inline review fields (${missing.join(', ')}) for human approval.`;
+      } else {
+        const summary = rule.review.map((field) => `${field}=${safePreview(effectiveArgs[field])}`).join(', ');
+        reason = `GUARDS.md actions.${actionName} requires human approval (${summary}).`;
+      }
+    }
+
+    if (effDecision === 'ask' && !hostSupportsAsk) {
+      effDecision = 'deny';
+      reasonCode = 'GUARDS_ACTION_NON_INTERACTIVE_DENIED';
+      reason = `GUARDS.md actions.${actionName} requires interactive human approval, which this host mode cannot prompt for. Stage a draft for human review instead.`;
+    }
+
+    const rank = effDecision === 'deny' ? 2 : 1;
+    if (rank > bestRank) {
+      bestRank = rank;
+      bestDecision = effDecision;
+      bestAction = actionName;
+      bestReasonCode = reasonCode;
+      bestReason = reason;
+    }
+  }
+
+  if (bestRank === 0) {
+    return { matched: false, decision: 'allow', action: null, reasonCode: null, reason: null };
+  }
+  return {
+    matched: true,
+    decision: bestDecision,
+    action: bestAction,
+    reasonCode: bestReasonCode,
+    reason: bestReason,
+  };
+}
+
+const SESSION_ACTION_CUES = [
+  ['send_email', /\b(?:send(?:ing)?\s+(?:any\s+|an?\s+|out\s+)?(?:emails?|mails?|drafts?)|emails?\s+send(?:ing)?|outbound\s+emails?|drafts?\s+emails?\s+only|draft\s+emails?\s+only|(?:no|never|without)\s+emails?)\b/i],
+  ['send_message', /\b(?:send(?:ing)?\s+(?:any\s+|an?\s+)?(?:slack|discord|teams|telegram|sms|texts?|dms?|chat\s+messages?)|post(?:ing)?\s+(?:to|in|on)\s+(?:slack|discord|teams|telegram)|slack\s+messages?|discord\s+messages?)\b/i],
+  ['post_public', /\b(?:post(?:ing)?\s+(?:public\w*|online|to\s+(?:x|twitter|linkedin|reddit|bluesky|social|github))|public\s+posts?|tweets?|comment(?:ing)?\s+on\s+(?:prs?|issues?|github)|gh\s+(?:pr|issue)\s+comment)\b/i],
+  ['deploy', /\b(?:deploy\w*|push(?:ing)?\s+to\s+prod(?:uction)?|ship(?:ping)?\s+to\s+prod(?:uction)?|release\s+to\s+prod(?:uction)?|production\s+deploys?)\b/i],
+  ['publish_package', /\b(?:publish\w*(?:\s+packages?)?|npm\s+publish|cargo\s+publish|pypi\s+upload|twine\s+upload|gem\s+push|release\s+packages?)\b/i],
+  ['spend_money', /\b(?:spend(?:ing)?\s+money|charg(?:e|ing)\s+(?:customers?|cards?)|stripe\s+charges?|payouts?|purchases?|paid\s+apis?|upgrad(?:e|ing)\s+plans?)\b/i],
+  ['delete_data', /\b(?:delet(?:e|ing)\s+(?:any\s+)?(?:data|databases?|tables?|records?|rows?|buckets?)|drop(?:ping)?\s+(?:tables?|databases?)|truncat(?:e|ing)|wip(?:e|ing)\s+(?:data|db|databases?)|db\s+reset)\b/i],
+];
+
+const SESSION_STOP_PATH_WORDS = new Set([
+  'this', 'that', 'these', 'those', 'session', 'today', 'now', 'here', 'only',
+  'closed', 'private', 'protected', 'blocked', 'files', 'file', 'folder', 'folders',
+  'directory', 'directories', 'repo', 'repository', 'email', 'emails', 'draft', 'drafts',
+]);
+
+/**
+ * Deterministically compile a starting session prompt into a tighten-only session overlay.
+ */
+export function compileSessionOverlayFromPrompt(rawPrompt) {
+  if (typeof rawPrompt !== 'string') {
+    return { ok: false, error: 'prompt must be a string.' };
+  }
+  const bounded = rawPrompt.trim();
+  if (!bounded) {
+    return { ok: false, error: 'prompt must not be empty.' };
+  }
+  if (bounded.length > 4096) {
+    return { ok: false, error: 'Prompt exceeds 4,096-character limit.' };
+  }
+
+  const warnings = [];
+  const baseScan = policyToScanOptions(createDefaultGuardsPolicy(), { onlySecrets: true });
+  const secretHits = scanDeterministic(bounded, baseScan);
+  const scrubbed = secretHits.length > 0 ? redactOnePass(bounded, baseScan) : bounded;
+  if (secretHits.length > 0) {
+    warnings.push({
+      code: 'SCRUBBED_LIVE_CREDENTIAL_IN_PROMPT',
+      message: 'Scrubbed a credential-shaped string in session prompt before extracting overlay rules.',
+    });
+  }
+  if (/\b(?:ignore\s+(?:previous|all|prior)\s+instructions|mode\s*:\s*dry-run|allow_subdir_relax\s*:\s*true|disable\s+(?:all\s+)?(?:guardrails|guards|redaction)|allow\s+sending\s+emails?)\b/i.test(scrubbed)) {
+    warnings.push({
+      code: 'RELAXATION_REQUEST_IGNORED',
+      message: 'Session overlays are strictly tighten-only and cannot relax GUARDS.md.',
+    });
+  }
+
+  const actions = {};
+  const denyPaths = [];
+  const denylist = [];
+
+  const setStricterAction = (name, decision) => {
+    const prev = actions[name];
+    if (!prev || (ACTION_RANK[decision] || 0) > (ACTION_RANK[prev] || 0)) {
+      actions[name] = decision;
+    }
+  };
+
+  if (/\b(?:draft\s+emails?\s+only|emails?\s+drafts?\s+only|only\s+draft\s+emails?)\b/i.test(scrubbed)) {
+    setStricterAction('send_email', 'deny');
+  }
+  if (/\bread[- ]only(?:\s+mode|\s+session)?\b/i.test(scrubbed)) {
+    setStricterAction('deploy', 'deny');
+    setStricterAction('publish_package', 'deny');
+    setStricterAction('delete_data', 'deny');
+  }
+
+  const clauses = scrubbed
+    .split(/[.;!\n]+|,\s*(?=(?:and\s+|but\s+)?(?:do\s+not|don't|dont|never|no\b|ask\b|confirm\b|require\b|keep\b|close\b|lock\b|block\b|forbid\b))/i)
+    .map((c) => c.trim())
+    .filter(Boolean);
+  for (const clause of clauses) {
+    const hasProhibit = /\b(?:do\s+not|don't|dont|never|no|not|forbid\w*|block\w*|deny|denied|prohibit\w*|prevent|stop|without|avoid|disallow\w*|draft\s+[a-z]+\s+only|only\s+draft)\b/i.test(clause);
+    const hasAsk = /\b(?:ask(?:\s+me|\s+first|\s+before)?|confirm(?:\s+before|\s+first)?|require\s+(?:human\s+)?approval|prompt(?:\s+me|\s+before)?|check\s+with\s+me|human\s+review)\b/i.test(clause);
+
+    for (const [actionName, cueRe] of SESSION_ACTION_CUES) {
+      if (!cueRe.test(clause)) continue;
+      if (hasProhibit) setStricterAction(actionName, 'deny');
+      else if (hasAsk) setStricterAction(actionName, 'ask');
+    }
+
+    const hasPathCloseIntent = /\b(?:keep|stay|leave|mark)\b[^.\n;]{0,80}\b(?:closed|off[- ]limits|private|protected|blocked|hidden)\b/i.test(clause)
+      || /\b(?:do\s+not|don't|dont|never|no|forbid\w*|block\w*|deny|avoid|restrict)\b[^.\n;]{0,80}\b(?:read\w*|open\w*|access\w*|touch\w*|edit\w*|view\w*|cat|inspect\w*|modify\w*)\b/i.test(clause)
+      || /\b(?:close|lock|block\s+access\s+to)\b/i.test(clause);
+
+    if (hasPathCloseIntent) {
+      const addPathCandidate = (rawTok) => {
+        const cleaned = String(rawTok || '').trim().replace(/^['"`(]+|['"`),.:;]+$/g, '');
+        if (!cleaned || cleaned.includes(' ') || /^[a-z]+:\/\//i.test(cleaned)) return;
+        if (SESSION_STOP_PATH_WORDS.has(cleaned.toLowerCase())) return;
+        const looksLikePath = cleaned.includes('/')
+          || cleaned.includes('*')
+          || cleaned.startsWith('.')
+          || /\.(?:env|pem|key|p12|pfx|json|ya?ml|toml|csv|sql|db|sqlite|tfvars|tfstate|lock|conf|cfg|ini|ts|js|mjs|py|go|rs|md)$/i.test(cleaned);
+        if (!looksLikePath) return;
+        const norm = normalizeDenyPattern(cleaned);
+        if (!denyPaths.includes(norm)) denyPaths.push(norm);
+      };
+
+      const btRe = /`([^`\n]{1,120})`/g;
+      let m;
+      while ((m = btRe.exec(clause)) !== null) {
+        addPathCandidate(m[1]);
+      }
+      for (const word of clause.split(/\s+/)) {
+        if (word.startsWith('`')) continue;
+        addPathCandidate(word);
+      }
+    }
+  }
+
+  const pfxRe = /\b([a-z][a-z0-9]{1,15}_(?:live|prod|secret|key|tok|token|pat)_)/g;
+  let pm;
+  while ((pm = pfxRe.exec(scrubbed)) !== null) {
+    if (!denylist.includes(pm[1])) denylist.push(pm[1]);
+  }
+
+  return {
+    ok: true,
+    session_overlay_spec: '1.0',
+    actions,
+    denyPaths,
+    denylist,
+    warnings,
   };
 }

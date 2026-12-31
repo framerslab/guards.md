@@ -54,7 +54,7 @@ const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, fetch: guardedFe
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: guardedFetch });
 ```
 
-The settings come from a `GUARDS.md` file, so an app and a coding agent can share one list. It runs on Node 18 and newer, Deno, Bun, Cloudflare Workers and in browsers, and needs no other package.
+The settings come from a `GUARDS.md` file (including `deny_paths`, `boundaries`, and `actions:` `ask` or `deny` rules), so an app and a coding agent can share one list. It runs on Node 18 and newer, Deno, Bun, Cloudflare Workers and in browsers, and needs no other package.
 
 - [Examples for OpenAI, Anthropic and the Vercel AI SDK](https://www.guards.md/redaction/#stacks)
 - [The 36 formats it recognises, and what it does not find](https://www.guards.md/redaction/#formats)

@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GUARDS.md for JavaScript, Python, Go, Rust, Java, .NET, Ruby</title>
-  <meta name="description" content="Install GUARDS.md for coding agents with npx, or read the file from your own program in Python, Go, Rust, Java, .NET, Ruby or PHP. All open source." />
+  <title>GUARDS.md packages: MCP tools, JavaScript, Python, Go, Rust, Java</title>
+  <meta name="description" content="Set up 22 coding agents with npx guards-md, wrap MCP servers with npx mcp-guards, or read GUARDS.md in 8 languages." />
   <link rel="canonical" href="https://www.guards.md/packages/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/packages/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/packages/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#050706" />
-  <meta property="og:title" content="GUARDS.md for JavaScript, Python, Go, Rust, Java, .NET, Ruby" />
-  <meta property="og:description" content="Install GUARDS.md for coding agents with npx, or read the file from your own program in Python, Go, Rust, Java, .NET, Ruby or PHP. All open source." />
-  <meta name="twitter:title" content="GUARDS.md for JavaScript, Python, Go, Rust, Java, .NET, Ruby" />
-  <meta name="twitter:description" content="Install GUARDS.md for coding agents with npx, or read the file from your own program in Python, Go, Rust, Java, .NET, Ruby or PHP. All open source." />
+  <meta property="og:title" content="GUARDS.md packages: MCP tools, JavaScript, Python, Go, Rust, Java" />
+  <meta property="og:description" content="Set up 22 coding agents with npx guards-md, wrap MCP servers with npx mcp-guards, or read GUARDS.md in 8 languages." />
+  <meta name="twitter:title" content="GUARDS.md packages: MCP tools, JavaScript, Python, Go, Rust, Java" />
+  <meta name="twitter:description" content="Set up 22 coding agents with npx guards-md, wrap MCP servers with npx mcp-guards, or read GUARDS.md in 8 languages." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/packages/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -39,7 +39,7 @@
         "@type": "WebPage",
         "name": "Packages",
         "url": "https://www.guards.md/packages/",
-        "description": "Install GUARDS.md for coding agents with npx, or read the file from your own program in Python, Go, Rust, Java, .NET, Ruby or PHP. All open source.",
+        "description": "Set up 22 coding agents with npx guards-md, wrap MCP servers with npx mcp-guards, or read GUARDS.md in 8 languages.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -115,7 +115,7 @@
         </nav>
         <nav class="menu-more" aria-label="More pages">
           <a href="/redaction/">Secrets in streamed replies</a>
-          <a href="/self-host/">Run it yourself</a>
+          <a href="/self-host/">Self-host</a>
           <a href="/blog/">Engineering notes</a>
           <a href="/about/">About</a>
           <a href="/contact/">Contact</a>
@@ -135,14 +135,14 @@
       <div class="wrap">
         <h1>Packages</h1>
         <p class="prose">
-          To set up coding agents you need one command, and it comes from npm. Everything else on this page is for people who want to read a GUARDS.md from their own program.
+          To set up coding agents you need one command from npm. Below it are libraries for reading a GUARDS.md in eight languages and tools for MCP servers, CI, and containers.
         </p>
         <div class="code-frame">
           <div class="code-head">
-            <span>Set up Claude Code, Codex and OpenCode</span>
+            <span>Set up detected coding agents in this repository</span>
             <button type="button" class="bar-btn" data-copy-target="#pk-cmd">Copy</button>
           </div>
-          <pre id="pk-cmd" class="code-body" tabindex="0" aria-label="Set up Claude Code, Codex and OpenCode">npx guards-md init --hooks</pre>
+          <pre id="pk-cmd" class="code-body" tabindex="0" aria-label="Set up detected coding agents in this repository">npx guards-md init --hooks</pre>
         </div>
       </div>
     </section>
@@ -163,7 +163,7 @@
               <tr>
                 <th scope="row">JavaScript</th>
                 <td data-label="Install"><code>npx guards-md init --hooks</code></td>
-                <td data-label="What you get">Sets up coding agents. This is the only package that does.</td>
+                <td data-label="What you get">Sets up 22 coding agents, manages session overlays and guardrail packs, and checks repository policies.</td>
               </tr>
               <tr>
                 <th scope="row">JavaScript, in your app</th>
@@ -177,18 +177,18 @@
               </tr>
               <tr>
                 <th scope="row">Go</th>
-                <td data-label="Install"><code>go get guards.md@v1.3.2</code></td>
+                <td data-label="Install"><code>go get guards.md@v1.3.3</code></td>
                 <td data-label="What you get">The same for Go 1.22 and newer, with a small command line tool.</td>
               </tr>
               <tr>
                 <th scope="row">Rust</th>
-                <td data-label="Install"><code>cargo add --git https://github.com/framerslab/guards.md --tag v1.3.2 guards</code></td>
-                <td data-label="What you get">The same for Rust 1.74 and newer. Not on crates.io yet.</td>
+                <td data-label="Install"><code>cargo add --git https://github.com/framerslab/guards.md --tag v1.3.3 guards</code></td>
+                <td data-label="What you get">The same for Rust 1.74 and newer, installed from the tagged GitHub release.</td>
               </tr>
               <tr>
                 <th scope="row">Java, Kotlin, Scala</th>
-                <td data-label="Install"><a href="https://github.com/framerslab/guards.md/releases/download/v1.3.2/guards-md-1.3.2.jar" target="_blank" rel="noopener noreferrer">guards-md-1.3.2.jar</a></td>
-                <td data-label="What you get">The same for Java 17 and newer. Not on Maven Central yet.</td>
+                <td data-label="Install"><a href="https://github.com/framerslab/guards.md/releases/download/v1.3.3/guards-md-1.3.3.jar" target="_blank" rel="noopener noreferrer">guards-md-1.3.3.jar</a></td>
+                <td data-label="What you get">Zero-dependency release JAR for Java 17 and newer.</td>
               </tr>
               <tr>
                 <th scope="row">.NET</th>
@@ -203,7 +203,7 @@
               <tr>
                 <th scope="row">PHP</th>
                 <td data-label="Install"><a href="https://github.com/framerslab/guards.md/tree/master/packages/guards-php" target="_blank" rel="noopener noreferrer">from the repository</a></td>
-                <td data-label="What you get">The same for PHP 8.1 and newer. Not on Packagist yet.</td>
+                <td data-label="What you get">The same for PHP 8.1 and newer, installed from the repository source.</td>
               </tr>
             </tbody>
           </table>
@@ -359,7 +359,7 @@
         <a href="/editor/">Editor</a>
         <a href="/packages/" aria-current="page">Packages</a>
         <a href="/redaction/">Secrets in streamed replies</a>
-        <a href="/self-host/">Run it yourself</a>
+        <a href="/self-host/">Self-host</a>
         <a href="/GUARDS.md">Example file</a>
         <a href="/schemas/guards-md-v1.schema.json">Schema</a>
         <a href="/llms.txt">llms.txt</a>

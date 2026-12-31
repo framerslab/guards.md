@@ -1,4 +1,5 @@
 // Shared by every page: the menu, copy buttons, install tabs, wide tables and the anonymous visit count.
+import { initStaticCodeHighlighting } from './syntax-highlight.js?v=20261230g';
 
 const PLAUSIBLE_IGNORE_KEY = 'plausible_ignore';
 
@@ -56,7 +57,7 @@ function initCookielessPlausible() {
   const host = document.getElementById('plausible-optout-host');
   if (!host) return;
   const renderOptOut = () => {
-    host.innerHTML = '';
+    host.replaceChildren();
     if (hasBrowserPrivacySignal()) {
       const p = document.createElement('p');
       p.className = 'prose-muted';
@@ -272,6 +273,7 @@ initSiteMenu();
 initCommandTabs();
 initCopyButtons();
 initTableScrollCarousels();
+initStaticCodeHighlighting();
 initCookielessPlausible();
 
 export { trackGuardsSiteEvent, initHorizontalCarousel };

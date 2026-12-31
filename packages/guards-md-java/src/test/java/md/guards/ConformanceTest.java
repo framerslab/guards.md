@@ -482,7 +482,7 @@ class ConformanceTest {
         CliRunResult confRes = runCli("verify-conformance");
         assertEquals(0, confRes.exitCode(), confRes.err());
         assertTrue(confRes.out().contains("CONFORMANCE PASS: 69 checks"));
-        assertEquals("1.3.2", Cli.VERSION);
+        assertEquals("1.3.3", Cli.VERSION);
 
         // Unknown flags fail closed
         assertEquals(1, runCli("verify-conformance", "--unknown").exitCode());
@@ -988,5 +988,100 @@ class ConformanceTest {
             i += step;
         }
         return out;
+    }
+
+    @Test
+    void actionsParsingValidationAndMonotonicMerge() {
+        assertEquals(7, Guards.BUILTIN_ACTION_NAMES.size());
+        assertTrue(Guards.parsePolicy("---\nguards_spec: \"1.0\"\n---\n").actions().isEmpty());
+        assertTrue(Guards.parsePolicy("---\nguards_spec: \"1.0\"\nactions: {}\n---\n").actions().isEmpty());
+
+        GuardsPolicy parsed =
+                Guards.parsePolicy(
+                        """
+                        ---
+                        guards_spec: "1.0"
+                        actions:
+                          send_email: ask
+                          send_message: ask
+                          post_public: deny
+                          deploy:
+                            decision: ask
+                            commands:
+                              - "vercel --prod*"
+                          publish_package:
+                            decision: deny
+                          spend_money:
+                            decision: ask
+                            tools: ["stripe.create_*"]
+                            review: ["amount", "currency"]
+                          delete_data: deny
+                          rotate_keys:
+                            decision: ask
+                            tools:
+                              - "kms.rotate_*"
+                            commands: ["vault key rotate*"]
+                        ---
+                        """);
+        assertEquals("ask", parsed.actions().get("send_email").decision());
+        assertEquals("deny", parsed.actions().get("delete_data").decision());
+        assertEquals(List.of("kms.rotate_*"), parsed.actions().get("rotate_keys").tools());
+        assertEquals(List.of("vault key rotate*"), parsed.actions().get("rotate_keys").commands());
+        assertEquals("ask", ((Map<?, ?>) parsed.toMap().get("actions")).get("send_email"));
+
+        List<String> invalidCases =
+                List.of(
+                        "---\nguards_spec: \"1.0\"\nactions:\n  send_email: allow\n---\n",
+                        "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: allow\n---\n",
+                        "---\nguards_spec: \"1.0\"\nactions:\n  send_emial: ask\n---\n",
+                        "---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n---\n",
+                        "---\nguards_spec: \"1.0\"\nactions:\n  send_email: {}\n---\n",
+                        "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: ask\n    extra: [\"x\"]\n---\n",
+                        "---\nguards_spec: \"1.0\"\nactions:\n  constructor: ask\n---\n",
+                        "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: ask\n    __proto__: [\"x\"]\n---\n",
+                        "---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n    tools: [\"   \"]\n---\n");
+        for (String md : invalidCases) {
+            assertThrows(GuardsParseException.class, () -> Guards.parsePolicy(md), md);
+        }
+
+        GuardsPolicy parent =
+                Guards.parsePolicy(
+                        """
+                        ---
+                        guards_spec: "1.0"
+                        actions:
+                          send_email: ask
+                          spend_money: deny
+                          rotate_keys:
+                            decision: ask
+                            tools: ["kms.rotate_*"]
+                            review: ["key_id"]
+                        ---
+                        """);
+        GuardsPolicy child =
+                Guards.parsePolicy(
+                        """
+                        ---
+                        guards_spec: "1.0"
+                        actions:
+                          send_email: deny
+                          spend_money: ask
+                          deploy: ask
+                          rotate_keys:
+                            decision: deny
+                            tools: ["kms.rotate_*", "vault.rotate_*"]
+                            commands: ["vault key rotate*"]
+                            review: ["key_id", "reason"]
+                        ---
+                        """);
+        GuardsPolicy merged = Guards.mergePolicies(parent, child);
+        assertEquals("deny", merged.actions().get("send_email").decision());
+        assertEquals("deny", merged.actions().get("spend_money").decision());
+        assertEquals("ask", merged.actions().get("deploy").decision());
+        GuardsPolicy.ActionRule rk = merged.actions().get("rotate_keys");
+        assertEquals("deny", rk.decision());
+        assertEquals(List.of("kms.rotate_*", "vault.rotate_*"), rk.tools());
+        assertEquals(List.of("vault key rotate*"), rk.commands());
+        assertEquals(List.of("key_id", "reason"), rk.review());
     }
 }

@@ -542,3 +542,101 @@ fn password_detector_positive_negative_and_streaming() {
     let got_legacy_stream = stream_all(&legacy_chunks, legacy_stream);
     assert_eq!(got_legacy_stream, "DB_PASSWORD=[PASSWORD_REDACTED]");
 }
+
+#[test]
+fn actions_parsing_validation_and_monotonic_merge() {
+    assert_eq!(guards::BUILTIN_ACTION_NAMES.len(), 7);
+
+    let default_pol = parse_policy("---\nguards_spec: \"1.0\"\n---\n").unwrap();
+    assert!(default_pol.actions.is_empty());
+
+    let empty_pol = parse_policy("---\nguards_spec: \"1.0\"\nactions: {}\n---\n").unwrap();
+    assert!(empty_pol.actions.is_empty());
+
+    let valid_md = concat!(
+        "---\n",
+        "guards_spec: \"1.0\"\n",
+        "actions:\n",
+        "  send_email: ask\n",
+        "  send_message: ask\n",
+        "  post_public: deny\n",
+        "  deploy:\n",
+        "    decision: ask\n",
+        "    commands:\n",
+        "      - \"vercel --prod*\"\n",
+        "  publish_package:\n",
+        "    decision: deny\n",
+        "  spend_money:\n",
+        "    decision: ask\n",
+        "    tools: [\"stripe.create_*\"]\n",
+        "    review: [\"amount\", \"currency\"]\n",
+        "  delete_data: deny\n",
+        "  rotate_keys:\n",
+        "    decision: ask\n",
+        "    tools:\n",
+        "      - \"kms.rotate_*\"\n",
+        "    commands: [\"vault key rotate*\"]\n",
+        "---\n",
+    );
+    let parsed = parse_policy(valid_md).expect("valid actions policy");
+    assert_eq!(parsed.actions["send_email"].decision, "ask");
+    assert_eq!(parsed.actions["delete_data"].decision, "deny");
+    assert_eq!(parsed.actions["rotate_keys"].tools, vec!["kms.rotate_*"]);
+    assert_eq!(
+        parsed.actions["rotate_keys"].commands,
+        vec!["vault key rotate*"]
+    );
+
+    let invalid_cases = [
+        "---\nguards_spec: \"1.0\"\nactions:\n  send_email: allow\n---\n",
+        "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: allow\n---\n",
+        "---\nguards_spec: \"1.0\"\nactions:\n  send_emial: ask\n---\n",
+        "---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n---\n",
+        "---\nguards_spec: \"1.0\"\nactions:\n  send_email: {}\n---\n",
+        "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: ask\n    extra: [\"x\"]\n---\n",
+        "---\nguards_spec: \"1.0\"\nactions:\n  constructor: ask\n---\n",
+        "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: ask\n    __proto__: [\"x\"]\n---\n",
+        "---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n    tools: [\"   \"]\n---\n",
+    ];
+    for md in invalid_cases {
+        assert!(parse_policy(md).is_err(), "expected error for:\n{md}");
+    }
+
+    let parent = parse_policy(concat!(
+        "---\n",
+        "guards_spec: \"1.0\"\n",
+        "actions:\n",
+        "  send_email: ask\n",
+        "  spend_money: deny\n",
+        "  rotate_keys:\n",
+        "    decision: ask\n",
+        "    tools: [\"kms.rotate_*\"]\n",
+        "    review: [\"key_id\"]\n",
+        "---\n",
+    ))
+    .unwrap();
+    let child = parse_policy(concat!(
+        "---\n",
+        "guards_spec: \"1.0\"\n",
+        "actions:\n",
+        "  send_email: deny\n",
+        "  spend_money: ask\n",
+        "  deploy: ask\n",
+        "  rotate_keys:\n",
+        "    decision: deny\n",
+        "    tools: [\"kms.rotate_*\", \"vault.rotate_*\"]\n",
+        "    commands: [\"vault key rotate*\"]\n",
+        "    review: [\"key_id\", \"reason\"]\n",
+        "---\n",
+    ))
+    .unwrap();
+    let merged = guards::merge_policies(&parent, &child);
+    assert_eq!(merged.actions["send_email"].decision, "deny");
+    assert_eq!(merged.actions["spend_money"].decision, "deny");
+    assert_eq!(merged.actions["deploy"].decision, "ask");
+    let rk = &merged.actions["rotate_keys"];
+    assert_eq!(rk.decision, "deny");
+    assert_eq!(rk.tools, vec!["kms.rotate_*", "vault.rotate_*"]);
+    assert_eq!(rk.commands, vec!["vault key rotate*"]);
+    assert_eq!(rk.review, vec!["key_id", "reason"]);
+}

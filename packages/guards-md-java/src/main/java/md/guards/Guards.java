@@ -70,6 +70,17 @@ public final class Guards {
     /** Complete set of valid {@code pii_redaction.categories} values in GUARDS.md 1.0. */
     public static final Set<String> ALL_CATEGORIES = buildAllCategories();
 
+    /** Built-in {@code actions} identifiers in GUARDS.md 1.0. */
+    public static final List<String> BUILTIN_ACTION_NAMES =
+            List.of(
+                    "send_email",
+                    "send_message",
+                    "post_public",
+                    "deploy",
+                    "publish_package",
+                    "spend_money",
+                    "delete_data");
+
     /** Canonical starter {@code GUARDS.md} 1.0 template written by {@code init}. */
     public static final String CANONICAL_GUARDS_MD =
             "---\n"
@@ -110,7 +121,13 @@ public final class Guards {
                     "allow_subdir_relax",
                     "boundaries",
                     "pii_redaction",
-                    "premise_guard");
+                    "premise_guard",
+                    "actions");
+    private static final Set<String> VALID_ACTION_DECISIONS = Set.of("ask", "deny");
+    private static final Set<String> VALID_ACTION_RULE_KEYS =
+            Set.of("decision", "tools", "commands", "review");
+    private static final Set<String> BUILTIN_ACTION_SET = Set.copyOf(BUILTIN_ACTION_NAMES);
+    private static final Map<String, Integer> ACTION_DECISION_RANK = Map.of("ask", 1, "deny", 2);
     private static final Set<String> VALID_BOUNDARY_KEYS =
             Set.of("input", "tool_call", "tool_output", "stream_output", "memory_write");
     private static final Set<String> VALID_PII_KEYS =
@@ -194,6 +211,7 @@ public final class Guards {
         String currentSection = null;
         String currentSubMap = null;
         List<Object> currentListTarget = null;
+        int currentListIndent = 0;
         boolean inDenyPaths = false;
 
         for (int i = 1; i < endIdx; i++) {
@@ -215,7 +233,9 @@ public final class Guards {
             }
 
             if (trimmed.startsWith("- ") || trimmed.equals("-")) {
-                if (currentListTarget == null || trimmed.equals("-")) {
+                if (currentListTarget == null
+                        || trimmed.equals("-")
+                        || (indent != currentListIndent && indent != currentListIndent + 2)) {
                     throw new GuardsParseException(
                             "Unexpected list item without a parent key", lineNum);
                 }
@@ -252,6 +272,8 @@ public final class Guards {
                 if (rest.isEmpty()) {
                     root.put(key, new LinkedHashMap<String, Object>());
                     currentSection = key;
+                } else if ("{}".equals(rest)) {
+                    root.put(key, new LinkedHashMap<String, Object>());
                 } else {
                     root.put(key, "guards_spec".equals(key)
                             ? unquoteString(rest, lineNum)
@@ -270,13 +292,14 @@ public final class Guards {
                     throw new GuardsParseException("Duplicate key \"" + pathKey + "\"", lineNum);
                 }
                 if (rest.isEmpty()) {
-                    if ("vault_allow_tools".equals(key)) {
+                    if ("vault_allow_tools".equals(key) || "actions".equals(currentSection)) {
                         parentObj.put(key, new LinkedHashMap<String, Object>());
                         currentSubMap = key;
                     } else {
                         List<Object> arr = new ArrayList<>();
                         parentObj.put(key, arr);
                         currentListTarget = arr;
+                        currentListIndent = 2;
                         inDenyPaths = "deny_paths".equals(key);
                     }
                 } else if ("{}".equals(rest)) {
@@ -305,6 +328,7 @@ public final class Guards {
                     List<Object> arr = new ArrayList<>();
                     subObj.put(toolKey, arr);
                     currentListTarget = arr;
+                    currentListIndent = 4;
                 } else {
                     subObj.put(toolKey, parseScalar(rest, lineNum));
                 }
@@ -385,7 +409,8 @@ public final class Guards {
                     allowRelax,
                     child.boundaries(),
                     child.piiRedaction(),
-                    child.premiseGuard());
+                    child.premiseGuard(),
+                    child.actions());
         }
 
         GuardsPolicy.Boundaries pb = parent.boundaries();
@@ -479,7 +504,43 @@ public final class Guards {
                 false,
                 mergedBoundaries,
                 mergedPii,
-                mergedPremise);
+                mergedPremise,
+                mergeActionMaps(parent.actions(), child.actions()));
+    }
+
+    private static Map<String, GuardsPolicy.ActionRule> mergeActionMaps(
+            Map<String, GuardsPolicy.ActionRule> parentActions,
+            Map<String, GuardsPolicy.ActionRule> childActions) {
+        Map<String, GuardsPolicy.ActionRule> out = new LinkedHashMap<>();
+        Set<String> allKeys = new LinkedHashSet<>();
+        allKeys.addAll(parentActions.keySet());
+        allKeys.addAll(childActions.keySet());
+        for (String key : allKeys) {
+            if (FORBIDDEN_KEYS.contains(key)) {
+                continue;
+            }
+            GuardsPolicy.ActionRule pRule = parentActions.get(key);
+            GuardsPolicy.ActionRule cRule = childActions.get(key);
+            if (pRule != null && cRule == null) {
+                out.put(key, pRule);
+            } else if (pRule == null && cRule != null) {
+                out.put(key, cRule);
+            } else if (pRule != null) {
+                String dec =
+                        ACTION_DECISION_RANK.getOrDefault(pRule.decision(), 0)
+                                        >= ACTION_DECISION_RANK.getOrDefault(cRule.decision(), 0)
+                                ? pRule.decision()
+                                : cRule.decision();
+                out.put(
+                        key,
+                        new GuardsPolicy.ActionRule(
+                                dec,
+                                GuardsPolicy.unionPreserve(pRule.tools(), cRule.tools()),
+                                GuardsPolicy.unionPreserve(pRule.commands(), cRule.commands()),
+                                GuardsPolicy.unionPreserve(pRule.review(), cRule.review())));
+            }
+        }
+        return out;
     }
 
     /**
@@ -1079,6 +1140,82 @@ public final class Guards {
             }
         }
 
+        Map<String, GuardsPolicy.ActionRule> parsedActions = new LinkedHashMap<>();
+        if (root.containsKey("actions")) {
+            Object aRaw = root.get("actions");
+            if (!(aRaw instanceof Map<?, ?> rawMap)) {
+                throw new GuardsParseException("actions must be a mapping");
+            }
+            for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
+                String actName = String.valueOf(entry.getKey());
+                if (actName.isEmpty() || FORBIDDEN_KEYS.contains(actName)) {
+                    throw new GuardsParseException(
+                            "Forbidden or empty action key \"" + actName + "\"");
+                }
+                Object rawRule = entry.getValue();
+                if (rawRule instanceof String dec) {
+                    if (!VALID_ACTION_DECISIONS.contains(dec)) {
+                        throw new GuardsParseException(
+                                "Invalid action decision \""
+                                        + dec
+                                        + "\" for actions."
+                                        + actName
+                                        + " (expected \"ask\" or \"deny\")");
+                    }
+                    if (!BUILTIN_ACTION_SET.contains(actName)) {
+                        throw new GuardsParseException(
+                                "Unknown built-in action \""
+                                        + actName
+                                        + "\"; custom actions must specify { decision, tools } or { decision, commands }");
+                    }
+                    parsedActions.put(
+                            actName,
+                            new GuardsPolicy.ActionRule(dec, List.of(), List.of(), List.of()));
+                } else if (rawRule instanceof Map<?, ?> ruleMap) {
+                    for (Object rkObj : ruleMap.keySet()) {
+                        String rk = String.valueOf(rkObj);
+                        if (FORBIDDEN_KEYS.contains(rk)) {
+                            throw new GuardsParseException(
+                                    "Forbidden key \"" + rk + "\" in actions." + actName);
+                        }
+                        if (!VALID_ACTION_RULE_KEYS.contains(rk)) {
+                            throw new GuardsParseException(
+                                    "Unknown key \"" + rk + "\" in actions." + actName);
+                        }
+                    }
+                    Object decObj = ruleMap.get("decision");
+                    if (!(decObj instanceof String dec)
+                            || !VALID_ACTION_DECISIONS.contains(dec)) {
+                        throw new GuardsParseException(
+                                "Invalid decision \""
+                                        + decObj
+                                        + "\" in actions."
+                                        + actName
+                                        + " (expected \"ask\" or \"deny\")");
+                    }
+                    List<String> tools =
+                            parseActionPatternList(ruleMap, "tools", actName);
+                    List<String> commands =
+                            parseActionPatternList(ruleMap, "commands", actName);
+                    List<String> review =
+                            parseActionPatternList(ruleMap, "review", actName);
+                    if (!BUILTIN_ACTION_SET.contains(actName)
+                            && tools.isEmpty()
+                            && commands.isEmpty()) {
+                        throw new GuardsParseException(
+                                "Custom action \""
+                                        + actName
+                                        + "\" must specify at least one pattern in tools or commands");
+                    }
+                    parsedActions.put(
+                            actName,
+                            new GuardsPolicy.ActionRule(dec, tools, commands, review));
+                } else {
+                    throw new GuardsParseException("Invalid rule for actions." + actName);
+                }
+            }
+        }
+
         return new GuardsPolicy(
                 "1.0",
                 issuer,
@@ -1104,7 +1241,23 @@ public final class Guards {
                         pAllowlist,
                         pDenylist),
                 new GuardsPolicy.PremiseGuard(
-                        pgEnabled, pgCueGate, pgMinConfidence, pgRevisions, pgFailOpen));
+                        pgEnabled, pgCueGate, pgMinConfidence, pgRevisions, pgFailOpen),
+                parsedActions);
+    }
+
+    private static List<String> parseActionPatternList(
+            Map<?, ?> ruleMap, String fieldName, String actName) {
+        if (!ruleMap.containsKey(fieldName)) {
+            return List.of();
+        }
+        String label = "actions." + actName + "." + fieldName;
+        List<String> items = expectStrList(ruleMap.get(fieldName), label, 1);
+        for (String item : items) {
+            if (item.trim().isEmpty()) {
+                throw new GuardsParseException(label + " entries must be non-empty strings");
+            }
+        }
+        return items;
     }
 
     private static String expectRankAction(

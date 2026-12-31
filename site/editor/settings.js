@@ -14,6 +14,14 @@ const fields = [
 for (const key of ['input', 'tool_call', 'tool_output', 'stream_output', 'memory_write']) {
   fields.push(['cfg-b-' + key.replace('_', '-'), 'boundaries.' + key, 'boundaries.' + key]);
 }
+for (const [id, key] of [
+  ['cfg-act-send-email', 'send_email'],
+  ['cfg-act-post-public', 'post_public'],
+  ['cfg-act-deploy', 'deploy'],
+  ['cfg-act-delete-data', 'delete_data'],
+]) {
+  fields.push([id, 'actions.' + key, 'actions.' + key]);
+}
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const quote = item => item.includes('"') || item.includes('\\') ? `'${item}'` : JSON.stringify(item);
@@ -35,12 +43,41 @@ function changeSetting(text, name, value) {
   const lines = text.split(/(?<=\n)/);
   const newline = text.includes('\r\n') ? '\r\n' : '\n';
   const start = lines.findIndex(line => line.trim() === '---') + 1;
-  const end = lines.findIndex((line, i) => i >= start && line.trim() === '---');
+  let end = lines.findIndex((line, i) => i >= start && line.trim() === '---');
   let [section, child] = name.split('.');
   if (section === 'premise_guard' && lines.slice(start, end).some(line => lineKey(line) === 'anti_gaslighting')) {
     section = 'anti_gaslighting';
   }
   let row = lines.findIndex((line, i) => i >= start && i < end && /^\w/.test(line) && lineKey(line) === section);
+  if (section === 'actions' && value === 'unset') {
+    if (row < 0) return lines.join('');
+    let childRow = row + 1;
+    while (childRow < end && !/^[^\s#]/.test(lines[childRow])) {
+      if (/^  \w/.test(lines[childRow]) && lineKey(lines[childRow]) === child) break;
+      childRow++;
+    }
+    if (childRow < end && /^  \w/.test(lines[childRow]) && lineKey(lines[childRow]) === child) {
+      const comment = lines[childRow].match(/\s+#.*/);
+      if (comment) lines[childRow] = '  ' + lines[childRow].slice(comment.index).trimStart();
+      else {
+        lines.splice(childRow, 1);
+        end -= 1;
+      }
+    }
+    let hasRemainingChild = false;
+    for (let k = row + 1; k < end && !/^[^\s#]/.test(lines[k]); k++) {
+      if (/^  \w/.test(lines[k])) {
+        hasRemainingChild = true;
+        break;
+      }
+    }
+    if (!hasRemainingChild) {
+      const secComment = lines[row].match(/\s+#.*/);
+      if (secComment) lines[row] = lines[row].slice(secComment.index).trimStart();
+      else lines.splice(row, 1);
+    }
+    return lines.join('');
+  }
   const list = Array.isArray(value);
   const block = list && child !== 'presets' && value.length > 0;
   const replacement = block ? '' : list ? '[' + value.join(', ') + ']' : String(value);
@@ -112,12 +149,22 @@ function textOnlyParts(text, parsed) {
   const extra = [];
   const shown = new Set(fields.map(([, name]) => name.split('.').pop()));
   let section = '';
-  for (const [, indent, key] of header.matchAll(/^(  )?([\w$]+) *:/gm)) {
-    if (!indent) section = key;
-    if (shown.has(key) || ['guards_spec', 'boundaries', 'pii_redaction', 'premise_guard', 'anti_gaslighting', 'presets'].includes(key)) continue;
+  let lastActionKey = '';
+  const objectActions = new Set();
+  for (const [, indent, key] of header.matchAll(/^(    |  )?([\w$]+) *:/gm)) {
+    if (!indent) {
+      section = key;
+      lastActionKey = '';
+    } else if (indent === '  ') {
+      lastActionKey = section === 'actions' ? key : '';
+    } else if (indent === '    ') {
+      if (section === 'actions' && lastActionKey) objectActions.add(lastActionKey);
+      continue;
+    }
+    if (shown.has(key) || ['guards_spec', 'boundaries', 'pii_redaction', 'premise_guard', 'anti_gaslighting', 'presets', 'actions'].includes(key)) continue;
     extra.push(key === 'enabled' ? section + '.' + key : key);
   }
-  return extra;
+  return { extra, objectActions };
 }
 
 export function bindSettings(parse, save) {
@@ -179,7 +226,9 @@ export function bindSettings(parse, save) {
     policy = parsed.policy;
     current = original = text;
     edits.clear();
-    const extra = textOnlyParts(text, parsed);
+    const inspected = parsed.ok ? textOnlyParts(text, parsed) : { extra: textOnlyParts(text, parsed), objectActions: new Set() };
+    const extra = Array.isArray(inspected) ? inspected : inspected.extra;
+    const objectActions = Array.isArray(inspected) ? new Set() : inspected.objectActions;
     for (const control of controls) {
       const { el, property } = control;
       el.disabled = !parsed.ok;
@@ -190,6 +239,7 @@ export function bindSettings(parse, save) {
       }
       const value = readSetting(parsed.policy, property);
       control.initial = value;
+      const actionKey = control.name.startsWith('actions.') ? control.name.slice('actions.'.length) : '';
       if (property === 'presets') el.checked = value.includes(el.getAttribute('data-cfg-preset'));
       else if (el.type === 'checkbox') el.checked = value;
       else if (Array.isArray(value)) {
@@ -197,6 +247,10 @@ export function bindSettings(parse, save) {
         el.disabled = value.some(item => item !== item.trim() || /\\|''|^["']|["']$/.test(item));
         if (el.disabled) extra.push(control.name.split('.').pop());
         el.value = el.disabled ? '' : value.join('\n');
+      } else if ((value && typeof value === 'object') || (actionKey && objectActions.has(actionKey))) {
+        el.disabled = true;
+        extra.push(control.name.split('.').pop());
+        el.value = typeof value === 'string' ? value : 'unset';
       } else el.value = String(value);
     }
     notice = extra.length ? 'Edit ' + extra.join(', ') + ' under “The file itself”.' : '';

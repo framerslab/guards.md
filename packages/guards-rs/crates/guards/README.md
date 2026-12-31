@@ -1,13 +1,13 @@
 # guards for Rust
 
-Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is still writing it. For Rust 1.74 and newer. The only dependency is `regex-lite`.
+Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, parses `actions:` (`ask` or `deny`) rules, and takes keys, passwords and personal data out of text, also while a model is still writing it. For Rust 1.74 and newer. The only dependency is `regex-lite`.
 
 To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 
 ## Install
 
 ```bash
-cargo add --git https://github.com/framerslab/guards.md --tag v1.3.2 guards
+cargo add --git https://github.com/framerslab/guards.md --tag v1.3.3 guards
 ```
 
 ## Example

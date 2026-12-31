@@ -122,6 +122,25 @@ public sealed class GuardsPremiseGuard
 }
 
 /// <summary>
+/// Approval ("ask") or refusal ("deny") rule for a built-in or custom action in GUARDS.md 1.0.
+/// </summary>
+public sealed class GuardsActionRule
+{
+    public string Decision { get; set; } = "ask";
+    public List<string> Tools { get; set; } = new();
+    public List<string> Commands { get; set; } = new();
+    public List<string> Review { get; set; } = new();
+
+    public GuardsActionRule Clone() => new()
+    {
+        Decision = Decision,
+        Tools = new List<string>(Tools),
+        Commands = new List<string>(Commands),
+        Review = new List<string>(Review),
+    };
+}
+
+/// <summary>
 /// Parsed and validated GUARDS.md 1.0 policy configuration.
 /// </summary>
 public sealed class GuardsPolicy
@@ -136,20 +155,30 @@ public sealed class GuardsPolicy
     public GuardsBoundaries Boundaries { get; set; } = new();
     public GuardsPiiRedaction PiiRedaction { get; set; } = new();
     public GuardsPremiseGuard PremiseGuard { get; set; } = new();
+    public Dictionary<string, GuardsActionRule> Actions { get; set; } = new(StringComparer.Ordinal);
 
-    public GuardsPolicy Clone() => new()
+    public GuardsPolicy Clone()
     {
-        GuardsSpec = GuardsSpec,
-        Issuer = Issuer,
-        Standard = Standard,
-        License = License,
-        Mode = Mode,
-        Preset = Preset,
-        AllowSubdirRelax = AllowSubdirRelax,
-        Boundaries = Boundaries.Clone(),
-        PiiRedaction = PiiRedaction.Clone(),
-        PremiseGuard = PremiseGuard.Clone(),
-    };
+        var actionsCopy = new Dictionary<string, GuardsActionRule>(StringComparer.Ordinal);
+        foreach (var kv in Actions)
+        {
+            actionsCopy[kv.Key] = kv.Value.Clone();
+        }
+        return new GuardsPolicy
+        {
+            GuardsSpec = GuardsSpec,
+            Issuer = Issuer,
+            Standard = Standard,
+            License = License,
+            Mode = Mode,
+            Preset = Preset,
+            AllowSubdirRelax = AllowSubdirRelax,
+            Boundaries = Boundaries.Clone(),
+            PiiRedaction = PiiRedaction.Clone(),
+            PremiseGuard = PremiseGuard.Clone(),
+            Actions = actionsCopy,
+        };
+    }
 }
 
 /// <summary>
@@ -157,7 +186,18 @@ public sealed class GuardsPolicy
 /// </summary>
 public static class GuardsEngine
 {
-    public const string Version = "1.3.2";
+    public const string Version = "1.3.3";
+
+    public static IReadOnlyList<string> BuiltinActionNames { get; } = new[]
+    {
+        "send_email",
+        "send_message",
+        "post_public",
+        "deploy",
+        "publish_package",
+        "spend_money",
+        "delete_data",
+    };
 
     private const RegexOptions NonBt = RegexOptions.NonBacktracking | RegexOptions.CultureInvariant;
     private const RegexOptions NonBtCI = RegexOptions.NonBacktracking | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
@@ -168,7 +208,25 @@ public static class GuardsEngine
     private static readonly HashSet<string> ValidTopKeys = new(StringComparer.Ordinal)
     {
         "$schema", "guards_spec", "issuer", "standard", "license", "mode", "preset",
-        "allow_subdir_relax", "boundaries", "pii_redaction", "premise_guard",
+        "allow_subdir_relax", "boundaries", "pii_redaction", "premise_guard", "actions",
+    };
+
+    private static readonly HashSet<string> BuiltinActionSet = new(BuiltinActionNames, StringComparer.Ordinal);
+
+    private static readonly HashSet<string> ValidActionDecisions = new(StringComparer.Ordinal)
+    {
+        "ask", "deny",
+    };
+
+    private static readonly HashSet<string> ValidActionRuleKeys = new(StringComparer.Ordinal)
+    {
+        "decision", "tools", "commands", "review",
+    };
+
+    private static readonly Dictionary<string, int> ActionDecisionRank = new(StringComparer.Ordinal)
+    {
+        ["ask"] = 1,
+        ["deny"] = 2,
     };
 
     private static readonly HashSet<string> ForbiddenKeys = new(StringComparer.Ordinal)
@@ -382,6 +440,9 @@ public static class GuardsEngine
         List<string>? activeList = null;
         var inVaultAllowTools = false;
         string? currentVaultTool = null;
+        string? currentActionName = null;
+        HashSet<string>? currentActionSeenProps = null;
+        List<string>? currentActionList = null;
 
         for (var i = 1; i < closeIdx; i++)
         {
@@ -399,6 +460,16 @@ public static class GuardsEngine
             if (trimmed.StartsWith("- ", StringComparison.Ordinal) || trimmed == "-")
             {
                 var itemRaw = trimmed.Length > 1 ? trimmed[1..].Trim() : string.Empty;
+                if ((indent == 4 || indent == 6) && currentSection == "actions" && currentActionList is not null)
+                {
+                    var val = ParseYamlString(itemRaw, lineNo);
+                    if (string.IsNullOrWhiteSpace(val))
+                    {
+                        throw new GuardsPolicyParseException("Action pattern list entries must be non-empty strings", lineNo);
+                    }
+                    currentActionList.Add(val);
+                    continue;
+                }
                 if (indent >= 6 && inVaultAllowTools && currentVaultTool is not null)
                 {
                     var val = ParseYamlString(itemRaw, lineNo);
@@ -415,6 +486,7 @@ public static class GuardsEngine
                 throw new GuardsPolicyParseException($"Unexpected YAML list item '{trimmed}'", lineNo);
             }
 
+            currentActionList = null;
             var colonIdx = FindKeyColon(trimmed);
             if (colonIdx <= 0)
             {
@@ -437,6 +509,8 @@ public static class GuardsEngine
                 activeList = null;
                 inVaultAllowTools = false;
                 currentVaultTool = null;
+                currentActionName = null;
+                currentActionSeenProps = null;
 
                 if (!ValidTopKeys.Contains(key))
                 {
@@ -487,12 +561,16 @@ public static class GuardsEngine
                     case "boundaries":
                     case "pii_redaction":
                     case "premise_guard":
+                    case "actions":
                         if (rawVal.Length > 0 && rawVal != "{}")
                         {
                             throw new GuardsPolicyParseException($"Section '{key}' must be a mapping", lineNo);
                         }
-                        currentSection = key;
-                        seenNested[key] = new HashSet<string>(StringComparer.Ordinal);
+                        if (rawVal.Length == 0)
+                        {
+                            currentSection = key;
+                            seenNested[key] = new HashSet<string>(StringComparer.Ordinal);
+                        }
                         break;
                 }
                 continue;
@@ -501,6 +579,65 @@ public static class GuardsEngine
             if (currentSection is null)
             {
                 throw new GuardsPolicyParseException($"Unexpected indented key '{key}' outside section", lineNo);
+            }
+
+            if (indent >= 4 && currentSection == "actions" && currentActionName is not null)
+            {
+                if (indent != 4)
+                {
+                    throw new GuardsPolicyParseException($"Unexpected indentation ({indent} spaces) for '{key}'", lineNo);
+                }
+                if (!ValidActionRuleKeys.Contains(key))
+                {
+                    throw new GuardsPolicyParseException($"Unknown key '{key}' in actions.{currentActionName}", lineNo);
+                }
+                if (currentActionSeenProps is not null && !currentActionSeenProps.Add(key))
+                {
+                    throw new GuardsPolicyParseException($"Duplicate key '{key}' in actions.{currentActionName}", lineNo);
+                }
+                var actRule = policy.Actions[currentActionName];
+                if (key == "decision")
+                {
+                    var dec = ParseYamlString(rawVal, lineNo);
+                    if (!ValidActionDecisions.Contains(dec))
+                    {
+                        throw new GuardsPolicyParseException($"Invalid decision '{dec}' in actions.{currentActionName} (expected 'ask' or 'deny')", lineNo);
+                    }
+                    actRule.Decision = dec;
+                }
+                else
+                {
+                    List<string> targetList;
+                    if (rawVal.Length == 0)
+                    {
+                        targetList = new List<string>();
+                        currentActionList = targetList;
+                    }
+                    else
+                    {
+                        targetList = ParseInlineList(rawVal, lineNo);
+                        foreach (var entry in targetList)
+                        {
+                            if (string.IsNullOrWhiteSpace(entry))
+                            {
+                                throw new GuardsPolicyParseException($"actions.{currentActionName}.{key} entries must be non-empty strings", lineNo);
+                            }
+                        }
+                    }
+                    switch (key)
+                    {
+                        case "tools":
+                            actRule.Tools = targetList;
+                            break;
+                        case "commands":
+                            actRule.Commands = targetList;
+                            break;
+                        case "review":
+                            actRule.Review = targetList;
+                            break;
+                    }
+                }
+                continue;
             }
 
             if (indent >= 4 && currentSection == "pii_redaction" && inVaultAllowTools)
@@ -530,13 +667,45 @@ public static class GuardsEngine
             activeList = null;
             inVaultAllowTools = false;
             currentVaultTool = null;
+            currentActionName = null;
+            currentActionSeenProps = null;
 
             if (!seenNested[currentSection].Add(key))
             {
                 throw new GuardsPolicyParseException($"Duplicate key '{key}' in '{currentSection}'", lineNo);
             }
 
-            if (currentSection == "boundaries")
+            if (currentSection == "actions")
+            {
+                if (key.Length == 0)
+                {
+                    throw new GuardsPolicyParseException("Action key must not be empty", lineNo);
+                }
+                if (rawVal.Length == 0)
+                {
+                    currentActionName = key;
+                    currentActionSeenProps = new HashSet<string>(StringComparer.Ordinal);
+                    policy.Actions[key] = new GuardsActionRule { Decision = string.Empty };
+                }
+                else if (rawVal == "{}")
+                {
+                    throw new GuardsPolicyParseException($"Invalid empty rule for actions.{key} (missing required decision)", lineNo);
+                }
+                else
+                {
+                    var dec = ParseYamlString(rawVal, lineNo);
+                    if (!ValidActionDecisions.Contains(dec))
+                    {
+                        throw new GuardsPolicyParseException($"Invalid action decision '{dec}' for actions.{key} (expected 'ask' or 'deny')", lineNo);
+                    }
+                    if (!BuiltinActionSet.Contains(key))
+                    {
+                        throw new GuardsPolicyParseException($"Unknown built-in action '{key}'; custom actions must specify tools or commands", lineNo);
+                    }
+                    policy.Actions[key] = new GuardsActionRule { Decision = dec };
+                }
+            }
+            else if (currentSection == "boundaries")
             {
                 if (!ValidBoundaryKeys.Contains(key))
                 {
@@ -667,6 +836,20 @@ public static class GuardsEngine
             throw new GuardsPolicyParseException("Missing required 'guards_spec: \"1.0\"' field in frontmatter", 1);
         }
 
+        foreach (var kv in policy.Actions)
+        {
+            var actName = kv.Key;
+            var rule = kv.Value;
+            if (!ValidActionDecisions.Contains(rule.Decision))
+            {
+                throw new GuardsPolicyParseException($"Invalid or missing decision in actions.{actName} (expected 'ask' or 'deny')");
+            }
+            if (!BuiltinActionSet.Contains(actName) && rule.Tools.Count == 0 && rule.Commands.Count == 0)
+            {
+                throw new GuardsPolicyParseException($"Custom action '{actName}' must specify at least one pattern in tools or commands");
+            }
+        }
+
         return policy;
     }
 
@@ -761,7 +944,46 @@ public static class GuardsEngine
                 Revisions = parent.PremiseGuard.Revisions == "deny" || child.PremiseGuard.Revisions == "deny" ? "deny" : "allow",
                 FailOpen = parent.PremiseGuard.FailOpen && child.PremiseGuard.FailOpen,
             },
+            Actions = MergeActionMaps(parent.Actions, child.Actions),
         };
+    }
+
+    private static Dictionary<string, GuardsActionRule> MergeActionMaps(
+        Dictionary<string, GuardsActionRule> parentActions,
+        Dictionary<string, GuardsActionRule> childActions)
+    {
+        var outMap = new Dictionary<string, GuardsActionRule>(StringComparer.Ordinal);
+        var keys = UnionPreserve(parentActions.Keys, childActions.Keys);
+        foreach (var k in keys)
+        {
+            if (ForbiddenKeys.Contains(k))
+            {
+                continue;
+            }
+            var hasP = parentActions.TryGetValue(k, out var pRule);
+            var hasC = childActions.TryGetValue(k, out var cRule);
+            if (hasP && !hasC && pRule is not null)
+            {
+                outMap[k] = pRule.Clone();
+            }
+            else if (!hasP && hasC && cRule is not null)
+            {
+                outMap[k] = cRule.Clone();
+            }
+            else if (pRule is not null && cRule is not null)
+            {
+                var pRank = ActionDecisionRank.GetValueOrDefault(pRule.Decision, 0);
+                var cRank = ActionDecisionRank.GetValueOrDefault(cRule.Decision, 0);
+                outMap[k] = new GuardsActionRule
+                {
+                    Decision = pRank >= cRank ? pRule.Decision : cRule.Decision,
+                    Tools = UnionPreserve(pRule.Tools, cRule.Tools),
+                    Commands = UnionPreserve(pRule.Commands, cRule.Commands),
+                    Review = UnionPreserve(pRule.Review, cRule.Review),
+                };
+            }
+        }
+        return outMap;
     }
 
     public static bool MatchDenyPath(string filePath, IEnumerable<string> patterns)

@@ -34,9 +34,22 @@ class Element {
   close() { this.open = false; }
   focus() { document.activeElement = this; }
   scrollIntoView() {}
-  append(...children) { this.children.push(...children); }
-  appendChild(child) { this.append(child); }
-  replaceChildren(...children) { this.children = children; }
+  append(...children) {
+    for (const c of children) {
+      if (c && c.tagName === '#FRAGMENT') this.children.push(...c.children);
+      else this.children.push(c);
+    }
+  }
+  appendChild(child) { this.append(child); return child; }
+  replaceChildren(...children) { this.children = []; this.append(...children); }
+  get textContent() {
+    if (this._text !== undefined) return this._text;
+    return this.children.map(c => typeof c === 'string' ? c : (c?.textContent ?? '')).join('');
+  }
+  set textContent(v) {
+    this._text = String(v ?? '');
+    this.children = [];
+  }
   querySelector() { return null; }
 }
 const page = source => [...source.matchAll(/<(\w+)\s+([^>]+)>/g)].map(([, tag, attributes]) => new Element(tag, attributes));
@@ -45,7 +58,14 @@ const byId = id => elements.find(el => el.id === id);
 const all = selector => elements.filter(el => selector.includes('[') && selector.slice(selector.indexOf('[') + 1, -1) in el.attributes);
 const controls = elements.filter(el => el.id?.startsWith('cfg-') || el.getAttribute('data-cfg-preset'));
 // The stream preview is independent of these checks. Avoid running it for each keystroke.
-globalThis.document = { getElementById: id => id === 'val-naive-pre' ? null : byId(id), querySelectorAll: all, querySelector: () => null, createElement: tag => new Element(tag) };
+globalThis.document = {
+  getElementById: id => id === 'val-naive-pre' ? null : byId(id),
+  querySelectorAll: all,
+  querySelector: () => null,
+  createElement: tag => new Element(tag),
+  createTextNode: text => { const n = new Element('#text'); n.textContent = text; return n; },
+  createDocumentFragment: () => new Element('#fragment'),
+};
 const preferences = new Map();
 Object.defineProperty(globalThis, 'localStorage', {
   value: { getItem: key => preferences.get(key), setItem: (key, value) => preferences.set(key, value) },
@@ -129,6 +149,7 @@ mode: dry-run
 policies.push(['comments and settings switched off', unusual.replaceAll('\n', '\r\n')]);
 policies.push(['one group', '---\nguards_spec: "1.0"\npii_redaction:\n  presets:\n    - pii # last one\n  categories: []\n---']);
 policies.push(['no settings', '---\nguards_spec: "1.0"\n---\n']);
+policies.push(['with actions', '---\nguards_spec: "1.0"\nactions:\n  send_email: ask\n  delete_data: deny\n---\n']);
 
 const fields = {
   'cfg-mode': ['mode', 'mode'],
@@ -141,6 +162,10 @@ const fields = {
   'cfg-prem-conf': ['premise_guard.min_confidence', 'premiseGuard.min_confidence'],
   'cfg-prem-rev': ['premise_guard.revisions', 'premiseGuard.revisions'],
   'cfg-prem-failopen': ['premise_guard.fail_open', 'premiseGuard.fail_open'],
+  'cfg-act-send-email': ['actions.send_email', 'actions.send_email'],
+  'cfg-act-post-public': ['actions.post_public', 'actions.post_public'],
+  'cfg-act-deploy': ['actions.deploy', 'actions.deploy'],
+  'cfg-act-delete-data': ['actions.delete_data', 'actions.delete_data'],
 };
 for (const key of ['input', 'tool_call', 'tool_output', 'stream_output', 'memory_write']) {
   fields['cfg-b-' + key.replace('_', '-')] = ['boundaries.' + key, 'boundaries.' + key];
@@ -170,6 +195,23 @@ function exceptSetting(text, name, original) {
     }
     return true;
   });
+  if (section === 'actions') {
+    for (let i = 0; i < lines.length; i += 1) {
+      if (!lines[i].startsWith(' ') && lines[i].match(/^ *(\w+) *:/)?.[1] === 'actions') {
+        let hasChild = false;
+        for (let j = i + 1; j < lines.length; j += 1) {
+          if (lines[j].trim() === '---' || (!lines[j].startsWith(' ') && /^\w/.test(lines[j]))) break;
+          if (/^  \w/.test(lines[j])) { hasChild = true; break; }
+        }
+        if (!hasChild) {
+          const secComment = lines[i].match(/\s+#.*/);
+          if (secComment) lines[i] = lines[i].slice(secComment.index).trimStart();
+          else lines.splice(i, 1);
+          break;
+        }
+      }
+    }
+  }
   return [lines.join(''), comments];
 }
 
@@ -205,8 +247,12 @@ for (const [name, source] of policies) {
     const attr = el.type === 'checkbox' ? 'checked' : 'value';
     const old = el[attr];
     if (el.disabled) {
-      assert.equal(el.id, 'cfg-denylist', where);
-      assert.match(name, /^valid-crlf-comments-escaped-quotes/);
+      if (el.id.startsWith('cfg-act-')) {
+        assert.equal(typeof current, 'object', where);
+      } else {
+        assert.equal(el.id, 'cfg-denylist', where);
+        assert.match(name, /^valid-crlf-comments-escaped-quotes/);
+      }
       assert.ok(!banner.hidden && banner.textContent.includes(setting.split('.').at(-1)), where);
       assert.equal(preview(), source, where);
       continue;
@@ -291,6 +337,24 @@ await press('val-run-200-btn');
 await load(read('GUARDS.md'));
 assert.equal(byId('val-stream-badge').textContent, 'Not tried');
 assert.equal(byId('val-path-result').textContent, 'Closed');
+byId('cfg-act-send-email').value = 'ask';
+await byId('cfg-act-send-email').fire('change');
+byId('cfg-act-delete-data').value = 'deny';
+await byId('cfg-act-delete-data').fire('change');
+await press('val-act-draft');
+assert.equal(byId('val-action-result').textContent, 'Allowed');
+await press('val-act-send');
+assert.equal(byId('val-action-result').textContent, 'Asks you every time');
+await press('val-act-bare');
+assert.equal(byId('val-action-result').textContent, 'Refused: missing to, subject, body');
+await press('val-act-drop');
+assert.equal(byId('val-action-result').textContent, 'Refused');
+await press('wb-prev-tab-antigravity');
+assert.match(preview(), /"force_ask"/);
+await press('wb-prev-tab-claude-settings');
+assert.match(preview(), /"PreToolUse"/);
+await press('wb-prev-tab-guards');
+await load(read('GUARDS.md'));
 
 let copied;
 Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText(text) { copied = text; } } }, configurable: true });

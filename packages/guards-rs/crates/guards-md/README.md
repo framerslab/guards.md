@@ -1,6 +1,6 @@
 # guards-md for the terminal, in Rust
 
-A single program that writes a [GUARDS.md](https://www.guards.md/) file, looks for mistakes in it, and takes secrets out of what a command prints.
+A single program that writes a [GUARDS.md](https://www.guards.md/) file, looks for mistakes in it (including `deny_paths` and `actions:` `ask` or `deny` rules), and takes secrets out of what a command prints.
 
 It does not set up coding agents. For that, use `npx guards-md init --hooks`.
 
@@ -8,10 +8,10 @@ It does not set up coding agents. For that, use `npx guards-md init --hooks`.
 
 ```bash
 # The program
-cargo install --git https://github.com/framerslab/guards.md --tag v1.3.2 guards-md
+cargo install --git https://github.com/framerslab/guards.md --tag v1.3.3 guards-md
 
 # Or as a library, the same as the guards crate
-cargo add --git https://github.com/framerslab/guards.md --tag v1.3.2 guards-md
+cargo add --git https://github.com/framerslab/guards.md --tag v1.3.3 guards-md
 ```
 
 ## Use it

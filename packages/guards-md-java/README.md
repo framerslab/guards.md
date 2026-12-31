@@ -1,6 +1,6 @@
 # guards-md for Java, Kotlin and Scala
 
-Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is still writing it. One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries.
+Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, parses `actions:` (`ask` or `deny`) rules, and takes keys, passwords and personal data out of text, also while a model is still writing it. One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries.
 
 To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 
@@ -9,27 +9,27 @@ To set up a coding agent, use `npx guards-md init --hooks`; this package is for 
 It is not on Maven Central yet. Download the jar and put it into your project, for example in `libs/`:
 
 ```bash
-curl -LO https://github.com/framerslab/guards.md/releases/download/v1.3.2/guards-md-1.3.2.jar
+curl -LO https://github.com/framerslab/guards.md/releases/download/v1.3.3/guards-md-1.3.3.jar
 ```
 
 ```kotlin
 // Gradle
 dependencies {
-    implementation(files("libs/guards-md-1.3.2.jar"))
+    implementation(files("libs/guards-md-1.3.3.jar"))
 }
 ```
 
 ```scala
 // sbt
-Compile / unmanagedJars += file("libs/guards-md-1.3.2.jar")
+Compile / unmanagedJars += file("libs/guards-md-1.3.3.jar")
 
 // Scala CLI
-//> using jar libs/guards-md-1.3.2.jar
+//> using jar libs/guards-md-1.3.3.jar
 ```
 
 ## Use it
 
-Save this as `Example.java` next to the jar and run `java -cp guards-md-1.3.2.jar Example.java`.
+Save this as `Example.java` next to the jar and run `java -cp guards-md-1.3.3.jar Example.java`.
 
 ```java
 import md.guards.Guards;
@@ -76,11 +76,11 @@ The jar is also a small program:
 
 ```bash
 # Run the 69 test cases that every language version shares
-java -jar guards-md-1.3.2.jar verify-conformance
+java -jar guards-md-1.3.3.jar verify-conformance
 
 # Look for mistakes in every GUARDS.md of the repository
-java -jar guards-md-1.3.2.jar check . --json
+java -jar guards-md-1.3.3.jar check . --json
 
 # Take secrets out of what a command prints
-your-command | java -jar guards-md-1.3.2.jar redact
+your-command | java -jar guards-md-1.3.3.jar redact
 ```

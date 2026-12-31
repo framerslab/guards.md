@@ -46,7 +46,7 @@ const GO_VANITY_HTML = `<!doctype html>
 
 const MCP_INFO_JSON = {
   name: 'guards-md-remote',
-  version: '1.3.2',
+  version: '1.3.3',
   transport: 'streamable-http',
   endpoint: 'https://mcp.guards.md/mcp',
   spec: 'https://www.guards.md/spec/',
@@ -86,6 +86,15 @@ const REMOTE_MCP_TOOLS = [
           type: 'string',
           enum: ['coding-agent', 'fintech-pci', 'healthcare-clinical', 'support-vault', 'byog-custom', 'air-gapped'],
           description: 'Optional starter workload template to merge.',
+        },
+        projectGuardsMd: {
+          type: 'string',
+          description: 'Optional repository GUARDS.md baseline to tighten monotonically for a session.',
+        },
+        scope: {
+          type: 'string',
+          enum: ['project', 'session'],
+          description: 'Compilation target scope: permanent project GUARDS.md or temporary session overlay.',
         },
       },
       required: ['prompt'],
@@ -343,12 +352,16 @@ async function handleApiV1(request, env, url) {
   }
 
   if (url.pathname === '/api/v1/compile') {
-    const body = await readBoundedJson(request, MAX_SAMPLE_BODY_BYTES);
+    const body = await readBoundedJson(request, MAX_POLICY_BODY_BYTES);
     if (!body.ok) return jsonResponse({ ok: false, error: body.error }, body.status);
     if (!body.data || typeof body.data !== 'object' || Array.isArray(body.data)) {
       return jsonResponse({ ok: false, error: 'Expected JSON object with "prompt".' }, 400);
     }
-    const res = compilePolicyFromPrompt(body.data.prompt, { template: body.data.template });
+    const res = compilePolicyFromPrompt(body.data.prompt, {
+      template: body.data.template,
+      projectGuardsMd: body.data.projectGuardsMd,
+      scope: body.data.scope,
+    });
     if (!res.ok) return jsonResponse(res, 422);
     return jsonResponse(res, 200);
   }
@@ -460,7 +473,7 @@ async function handleMcpJsonRpcItem(msg, env, origin) {
       result: {
         protocolVersion: requested,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'guards-md-remote', version: '1.3.2' },
+        serverInfo: { name: 'guards-md-remote', version: '1.3.3' },
       },
     };
   }
@@ -490,7 +503,11 @@ async function handleMcpJsonRpcItem(msg, env, origin) {
     });
 
     if (name === 'guards_compile_policy' || name === 'guards_compile') {
-      const res = compilePolicyFromPrompt(String(args.prompt ?? ''), { template: args.template });
+      const res = compilePolicyFromPrompt(String(args.prompt ?? ''), {
+        template: args.template,
+        projectGuardsMd: args.projectGuardsMd,
+        scope: args.scope,
+      });
       return wrapTool(res, !res.ok);
     }
     if (name === 'guards_validate_policy' || name === 'guards_validate') {

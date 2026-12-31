@@ -44,6 +44,13 @@
   --link: var(--accent);
   --ok: var(--accent);
 
+  --syn-kw: #9EF59B;
+  --syn-key: #8CE0FF;
+  --syn-str: #E6DFA8;
+  --syn-num: #F7C59F;
+  --syn-comment: #A3B8AB;
+  --syn-del: #FFACA6;
+
   --sans:
     "Atkinson Hyperlegible Next",
     system-ui,
@@ -106,6 +113,13 @@
   --rule-frame: #C3CFC7;
   --control: #5B7162;
   --rule: var(--rule-frame);
+
+  --syn-kw: #09522C;
+  --syn-key: #0A4766;
+  --syn-str: #5C3B00;
+  --syn-num: #6E2B0E;
+  --syn-comment: #384D40;
+  --syn-del: #8A221D;
 }
 
 /* 03. Global reset */
@@ -1640,7 +1654,7 @@ main > .doc-section:first-child {
 .plain-btn,
 .seg-btn {
   display: inline-flex;
-  min-height: 40px;
+  min-height: 44px;
   min-width: 44px;
   max-width: 100%;
   padding: 6px 12px;
@@ -2080,6 +2094,134 @@ input[type="radio"] {
   border-color: var(--deny);
 }
 
+/* 15b. Syntax highlight tokens (>= 8.1:1 light, >= 9.2:1 dark) & interactive action / session cards */
+
+.hl-kw,
+.hl-add,
+.hl-tok {
+  color: var(--syn-kw);
+}
+
+.hl-key {
+  color: var(--syn-key);
+}
+
+.hl-str {
+  color: var(--syn-str);
+}
+
+.hl-num {
+  color: var(--syn-num);
+}
+
+.hl-c {
+  color: var(--syn-comment);
+}
+
+.hl-del {
+  color: var(--syn-del);
+}
+
+.ask-word {
+  color: var(--syn-str);
+  font-weight: 600;
+}
+
+.wb-group-help {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 14.5px;
+  line-height: 1.46;
+}
+
+.wb-action-tester,
+.sh-merge-card {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: var(--border-frame);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.wb-action-head {
+  margin: 0 0 8px;
+  font: 600 15px/1.38 var(--sans);
+  color: var(--text);
+}
+
+.wb-action-presets,
+.sh-merge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.wb-action-btn,
+.sh-merge-actions .plain-btn {
+  min-height: var(--target);
+}
+
+.wb-action-readout {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.wb-action-call {
+  font: 400 14px/1.45 var(--mono);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.wb-action-outcome-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  font-size: 14.5px;
+  line-height: 1.45;
+}
+
+.sh-merge-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 14px;
+  align-items: start;
+  margin-bottom: 12px;
+}
+
+.sh-merge-grid > .file-frame,
+.sh-merge-grid > .code-frame {
+  margin: 0;
+}
+
+.sh-prompt-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sh-prompt-label {
+  font: 600 15px/1.38 var(--sans);
+  color: var(--text);
+}
+
+.sh-prompt-input {
+  min-height: var(--target) !important;
+  font-size: 15px !important;
+}
+
+@media (max-width: 960px) {
+  .sh-merge-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* 16. FAQ & Shared compact footer */
 
 .faq-list {
@@ -2422,13 +2564,18 @@ input[type="radio"] {
   }
 
   .stack-table tbody td {
-    display: grid;
-    grid-template-columns: 8.6em minmax(0, 1fr);
-    gap: 10px;
-    align-items: baseline;
+    display: block;
+    position: relative;
+    min-height: 1.5em;
+    padding-left: 9.2em;
+    overflow-wrap: break-word;
   }
 
   .stack-table tbody td::before {
+    position: absolute;
+    left: 0;
+    top: 3px;
+    width: 8.6em;
     color: var(--muted);
     font: 400 15px/1.4 var(--sans);
     content: attr(data-label);

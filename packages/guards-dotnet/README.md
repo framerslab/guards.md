@@ -1,13 +1,13 @@
 # Guards.Md for .NET
 
-Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is still writing it. For .NET 8, without other packages.
+Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, parses `actions:` (`ask` or `deny`) rules, and takes keys, passwords and personal data out of text, also while a model is still writing it. For .NET 8, without other packages.
 
 To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 
 ## Install
 
 ```bash
-dotnet add package Guards.Md --version 1.3.2
+dotnet add package Guards.Md --version 1.3.3
 ```
 
 ## Usage

@@ -306,7 +306,9 @@ jobs:
           cp packages/guards-cli/guards-core.d.mts packages/guards-sdk/index.d.mts
           cp packages/guards-cli/guards-core.d.ts packages/guards-sdk/index.d.ts
 
-          chmod +x packages/create-guards/create-guards.mjs packages/mcp-guards/mcp-guards.mjs
+          chmod +x \
+            packages/create-guards/create-guards.mjs \
+            packages/mcp-guards/mcp-guards.mjs
 
           ln -sf "$PWD/packages/guards-cli/guards-md.mjs" "$RUNNER_TEMP/guards-md-bin"
           "$RUNNER_TEMP/guards-md-bin" verify-conformance

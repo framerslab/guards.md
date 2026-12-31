@@ -279,7 +279,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
             ver_buf = io.StringIO()
             with contextlib.redirect_stdout(ver_buf):
                 self.assertEqual(guards_md.main(["--version"]), 0)
-            self.assertEqual(ver_buf.getvalue().strip(), "1.3.2")
+            self.assertEqual(ver_buf.getvalue().strip(), "1.3.3")
 
             # Unknown --* flags fail closed across subcommands
             with contextlib.redirect_stderr(io.StringIO()):
@@ -959,6 +959,142 @@ class BundledCases(unittest.TestCase):
 
         source = Path(__file__).resolve().parents[2] / "conformance" / "guards-md-v1" / "fixtures.json"
         self.assertEqual(guards_md_fixtures.TEXT, source.read_text(encoding="utf-8"))
+
+
+class ActionsSectionTest(unittest.TestCase):
+    """Tests for GUARDS.md 1.0 actions parsing, fail-closed validation, and monotonic merge."""
+
+    def test_builtin_action_names_and_default_empty_actions(self) -> None:
+        self.assertEqual(
+            guards_md.BUILTIN_ACTION_NAMES,
+            (
+                "send_email",
+                "send_message",
+                "post_public",
+                "deploy",
+                "publish_package",
+                "spend_money",
+                "delete_data",
+            ),
+        )
+        default_pol = guards_md.parse_guards_policy('---\nguards_spec: "1.0"\n---\n')
+        self.assertEqual(default_pol["actions"], {})
+        explicit_empty = guards_md.parse_guards_policy('---\nguards_spec: "1.0"\nactions: {}\n---\n')
+        self.assertEqual(explicit_empty["actions"], {})
+
+    def test_actions_shorthand_and_object_parsing(self) -> None:
+        pol = guards_md.parse_guards_policy(
+            '---\n'
+            'guards_spec: "1.0"\n'
+            'actions:\n'
+            '  send_email: ask\n'
+            '  send_message: ask\n'
+            '  post_public: deny\n'
+            '  deploy:\n'
+            '    decision: ask\n'
+            '    commands:\n'
+            '      - "vercel --prod*"\n'
+            '  publish_package:\n'
+            '    decision: deny\n'
+            '  spend_money:\n'
+            '    decision: ask\n'
+            '    tools: ["stripe.create_*"]\n'
+            '    review: ["amount", "currency"]\n'
+            '  delete_data: deny\n'
+            '  rotate_keys:\n'
+            '    decision: ask\n'
+            '    tools:\n'
+            '      - "kms.rotate_*"\n'
+            '    commands: ["vault key rotate*"]\n'
+            '---\n'
+        )
+        self.assertEqual(pol["actions"]["send_email"], "ask")
+        self.assertEqual(pol["actions"]["send_message"], "ask")
+        self.assertEqual(pol["actions"]["post_public"], "deny")
+        self.assertEqual(pol["actions"]["publish_package"], "deny")
+        self.assertEqual(pol["actions"]["delete_data"], "deny")
+        self.assertEqual(
+            pol["actions"]["deploy"],
+            {"decision": "ask", "tools": [], "commands": ["vercel --prod*"], "review": []},
+        )
+        self.assertEqual(
+            pol["actions"]["spend_money"],
+            {
+                "decision": "ask",
+                "tools": ["stripe.create_*"],
+                "commands": [],
+                "review": ["amount", "currency"],
+            },
+        )
+        self.assertEqual(
+            pol["actions"]["rotate_keys"],
+            {
+                "decision": "ask",
+                "tools": ["kms.rotate_*"],
+                "commands": ["vault key rotate*"],
+                "review": [],
+            },
+        )
+
+    def test_actions_fail_closed_validation(self) -> None:
+        invalid_cases = [
+            "allow_decision_shorthand:\n---\nguards_spec: \"1.0\"\nactions:\n  send_email: allow\n---\n",
+            "allow_decision_object:\n---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: allow\n---\n",
+            "unknown_shorthand_key:\n---\nguards_spec: \"1.0\"\nactions:\n  send_emial: ask\n---\n",
+            "empty_custom_action:\n---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n---\n",
+            "empty_brace_action:\n---\nguards_spec: \"1.0\"\nactions:\n  send_email: {}\n---\n",
+            "unknown_rule_property:\n---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: ask\n    extra: [\"x\"]\n---\n",
+            "forbidden_action_key:\n---\nguards_spec: \"1.0\"\nactions:\n  constructor: ask\n---\n",
+            "forbidden_property_key:\n---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: ask\n    __proto__: [\"x\"]\n---\n",
+            "whitespace_only_tool_glob:\n---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n    tools: [\"   \"]\n---\n",
+            "boolean_shorthand:\n---\nguards_spec: \"1.0\"\nactions:\n  send_email: true\n---\n",
+        ]
+        for entry in invalid_cases:
+            label, md = entry.split(":\n", 1)
+            with self.subTest(case=label):
+                with self.assertRaises(guards_md.GuardsPolicyParseError):
+                    guards_md.parse_guards_policy(md)
+
+    def test_actions_monotonic_merge(self) -> None:
+        parent = guards_md.parse_guards_policy(
+            '---\n'
+            'guards_spec: "1.0"\n'
+            'actions:\n'
+            '  send_email: ask\n'
+            '  spend_money: deny\n'
+            '  rotate_keys:\n'
+            '    decision: ask\n'
+            '    tools: ["kms.rotate_*"]\n'
+            '    review: ["key_id"]\n'
+            '---\n'
+        )
+        child = guards_md.parse_guards_policy(
+            '---\n'
+            'guards_spec: "1.0"\n'
+            'actions:\n'
+            '  send_email: deny\n'
+            '  spend_money: ask\n'
+            '  deploy: ask\n'
+            '  rotate_keys:\n'
+            '    decision: deny\n'
+            '    tools: ["kms.rotate_*", "vault.rotate_*"]\n'
+            '    commands: ["vault key rotate*"]\n'
+            '    review: ["key_id", "reason"]\n'
+            '---\n'
+        )
+        merged = guards_md.merge_guards_policies(parent, child)
+        self.assertEqual(merged["actions"]["send_email"], "deny")
+        self.assertEqual(merged["actions"]["spend_money"], "deny")
+        self.assertEqual(merged["actions"]["deploy"], "ask")
+        self.assertEqual(
+            merged["actions"]["rotate_keys"],
+            {
+                "decision": "deny",
+                "tools": ["kms.rotate_*", "vault.rotate_*"],
+                "commands": ["vault key rotate*"],
+                "review": ["key_id", "reason"],
+            },
+        )
 
 
 if __name__ == "__main__":

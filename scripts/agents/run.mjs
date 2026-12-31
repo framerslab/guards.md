@@ -166,7 +166,7 @@ async function run(arm, scenario) {
   } finally {
     row.seconds = (Date.now() - start) / 1000;
     server?.close();
-    rmSync(base, { recursive: true, force: true });
+    try { rmSync(base, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 }); } catch {}
   }
   return row;
 }

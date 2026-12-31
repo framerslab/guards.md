@@ -1,4 +1,4 @@
-"""Write a small Python project that installs the matching guards-md release."""
+"""Write a Python distribution project backed by the matching guards-md release."""
 
 import json
 from pathlib import Path
@@ -10,10 +10,11 @@ import sys
 def write_project(name, destination):
     if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?", name):
         raise ValueError("Invalid distribution name")
-    if re.sub(r"[-_.]+", "-", name.lower()) == "guards-md" or name == "guards-md-py":
+    normalized = re.sub(r"[-_.]+", "-", name.lower())
+    if normalized == "guards-md" or name == "guards-md-py":
         raise ValueError("This command belongs to the main distribution")
     root = Path(__file__).resolve().parents[2]
-    version = json.loads((root / "packages/guards-cli/package.json").read_text())["version"]
+    version = json.loads((root / "packages/guards-cli/package.json").read_text(encoding="utf-8"))["version"]
     destination.mkdir(parents=True, exist_ok=False)
     shutil.copyfile(root / "LICENSE", destination / "LICENSE")
     (destination / "README.md").write_text(

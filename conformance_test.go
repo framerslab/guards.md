@@ -163,8 +163,8 @@ func runStreamChunks(chunks []string, opts guards.StreamOptions) string {
 }
 
 func TestRootGuardsMDParses(t *testing.T) {
-	if guards.Version != "1.3.2" {
-		t.Fatalf("expected guards.Version 1.3.2, got %q", guards.Version)
+	if guards.Version != "1.3.3" {
+		t.Fatalf("expected guards.Version 1.3.3, got %q", guards.Version)
 	}
 	raw, err := os.ReadFile("GUARDS.md")
 	if err != nil {
@@ -1048,5 +1048,128 @@ func TestInsertOrUpdateEarlyFenceAndInitCLI(t *testing.T) {
 	}
 	if !strings.Contains(string(claudeUpdated), "<!-- guards-md:start -->") {
 		t.Fatalf("expected CLAUDE.md updated through symlink, got:\n%s", string(claudeUpdated))
+	}
+}
+
+func TestActionsParsingValidationAndMonotonicMerge(t *testing.T) {
+	if len(guards.BuiltinActionNames) != 7 {
+		t.Fatalf("expected 7 built-in actions, got %d", len(guards.BuiltinActionNames))
+	}
+
+	defPol, err := guards.ParsePolicy("---\nguards_spec: \"1.0\"\n---\n")
+	if err != nil {
+		t.Fatalf("default parse failed: %v", err)
+	}
+	if len(defPol.Actions) != 0 {
+		t.Fatalf("expected empty default Actions, got %v", defPol.Actions)
+	}
+
+	emptyPol, err := guards.ParsePolicy("---\nguards_spec: \"1.0\"\nactions: {}\n---\n")
+	if err != nil {
+		t.Fatalf("actions: {} parse failed: %v", err)
+	}
+	if len(emptyPol.Actions) != 0 {
+		t.Fatalf("expected empty Actions for actions: {}, got %v", emptyPol.Actions)
+	}
+
+	validMD := "---\n" +
+		"guards_spec: \"1.0\"\n" +
+		"actions:\n" +
+		"  send_email: ask\n" +
+		"  send_message: ask\n" +
+		"  post_public: deny\n" +
+		"  deploy:\n" +
+		"    decision: ask\n" +
+		"    commands:\n" +
+		"      - \"vercel --prod*\"\n" +
+		"  publish_package:\n" +
+		"    decision: deny\n" +
+		"  spend_money:\n" +
+		"    decision: ask\n" +
+		"    tools: [\"stripe.create_*\"]\n" +
+		"    review: [\"amount\", \"currency\"]\n" +
+		"  delete_data: deny\n" +
+		"  rotate_keys:\n" +
+		"    decision: ask\n" +
+		"    tools:\n" +
+		"      - \"kms.rotate_*\"\n" +
+		"    commands: [\"vault key rotate*\"]\n" +
+		"---\n"
+	parsed, err := guards.ParsePolicy(validMD)
+	if err != nil {
+		t.Fatalf("valid actions parse failed: %v", err)
+	}
+	if parsed.Actions["send_email"].Decision != "ask" || parsed.Actions["delete_data"].Decision != "deny" {
+		t.Fatalf("unexpected shorthand actions: %+v", parsed.Actions)
+	}
+	if len(parsed.Actions["rotate_keys"].Tools) != 1 || parsed.Actions["rotate_keys"].Tools[0] != "kms.rotate_*" {
+		t.Fatalf("unexpected rotate_keys tools: %+v", parsed.Actions["rotate_keys"])
+	}
+
+	invalidCases := []struct {
+		name string
+		md   string
+	}{
+		{"allow_shorthand", "---\nguards_spec: \"1.0\"\nactions:\n  send_email: allow\n---\n"},
+		{"allow_object", "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: allow\n---\n"},
+		{"unknown_shorthand", "---\nguards_spec: \"1.0\"\nactions:\n  send_emial: ask\n---\n"},
+		{"empty_custom_action", "---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n---\n"},
+		{"empty_brace_rule", "---\nguards_spec: \"1.0\"\nactions:\n  send_email: {}\n---\n"},
+		{"unknown_rule_key", "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: ask\n    extra: [\"x\"]\n---\n"},
+		{"forbidden_action_key", "---\nguards_spec: \"1.0\"\nactions:\n  constructor: ask\n---\n"},
+		{"forbidden_rule_key", "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: ask\n    __proto__: [\"x\"]\n---\n"},
+		{"whitespace_pattern", "---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n    tools: [\"  \"]\n---\n"},
+	}
+	for _, tc := range invalidCases {
+		if _, err := guards.ParsePolicy(tc.md); err == nil {
+			t.Fatalf("expected parse error for %s", tc.name)
+		}
+	}
+
+	parent, err := guards.ParsePolicy(
+		"---\n" +
+			"guards_spec: \"1.0\"\n" +
+			"actions:\n" +
+			"  send_email: ask\n" +
+			"  spend_money: deny\n" +
+			"  rotate_keys:\n" +
+			"    decision: ask\n" +
+			"    tools: [\"kms.rotate_*\"]\n" +
+			"    review: [\"key_id\"]\n" +
+			"---\n",
+	)
+	if err != nil {
+		t.Fatalf("parent parse failed: %v", err)
+	}
+	child, err := guards.ParsePolicy(
+		"---\n" +
+			"guards_spec: \"1.0\"\n" +
+			"actions:\n" +
+			"  send_email: deny\n" +
+			"  spend_money: ask\n" +
+			"  deploy: ask\n" +
+			"  rotate_keys:\n" +
+			"    decision: deny\n" +
+			"    tools: [\"kms.rotate_*\", \"vault.rotate_*\"]\n" +
+			"    commands: [\"vault key rotate*\"]\n" +
+			"    review: [\"key_id\", \"reason\"]\n" +
+			"---\n",
+	)
+	if err != nil {
+		t.Fatalf("child parse failed: %v", err)
+	}
+	merged := guards.MergePolicies(parent, child)
+	if merged.Actions["send_email"].Decision != "deny" {
+		t.Fatalf("expected send_email tightened to deny, got %q", merged.Actions["send_email"].Decision)
+	}
+	if merged.Actions["spend_money"].Decision != "deny" {
+		t.Fatalf("expected spend_money preserved as deny, got %q", merged.Actions["spend_money"].Decision)
+	}
+	if merged.Actions["deploy"].Decision != "ask" {
+		t.Fatalf("expected deploy=ask, got %q", merged.Actions["deploy"].Decision)
+	}
+	rk := merged.Actions["rotate_keys"]
+	if rk.Decision != "deny" || len(rk.Tools) != 2 || len(rk.Commands) != 1 || len(rk.Review) != 2 {
+		t.Fatalf("unexpected merged rotate_keys rule: %+v", rk)
 	}
 }

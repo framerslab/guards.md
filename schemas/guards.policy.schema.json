@@ -275,6 +275,67 @@
           "description": "When true (default), verifier timeouts or errors withhold the memory write and let the turn continue; when false, abort the turn."
         }
       }
+    },
+    "actions": {
+      "type": "object",
+      "description": "Human-approval and denial gates (ask or deny) for built-in side-effect presets and custom tool or command patterns.",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1
+      },
+      "properties": {
+        "send_email": { "$ref": "#/definitions/builtinActionRule" },
+        "send_message": { "$ref": "#/definitions/builtinActionRule" },
+        "post_public": { "$ref": "#/definitions/builtinActionRule" },
+        "deploy": { "$ref": "#/definitions/builtinActionRule" },
+        "publish_package": { "$ref": "#/definitions/builtinActionRule" },
+        "spend_money": { "$ref": "#/definitions/builtinActionRule" },
+        "delete_data": { "$ref": "#/definitions/builtinActionRule" }
+      },
+      "additionalProperties": { "$ref": "#/definitions/customActionRule" }
+    }
+  },
+  "definitions": {
+    "actionDecision": {
+      "type": "string",
+      "enum": ["ask", "deny"]
+    },
+    "actionObjectRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["decision"],
+      "properties": {
+        "decision": { "$ref": "#/definitions/actionDecision" },
+        "tools": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "commands": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "review": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "builtinActionRule": {
+      "oneOf": [
+        { "$ref": "#/definitions/actionDecision" },
+        { "$ref": "#/definitions/actionObjectRule" }
+      ]
+    },
+    "customActionRule": {
+      "allOf": [
+        { "$ref": "#/definitions/actionObjectRule" },
+        {
+          "anyOf": [
+            { "required": ["tools"], "properties": { "tools": { "minItems": 1 } } },
+            { "required": ["commands"], "properties": { "commands": { "minItems": 1 } } }
+          ]
+        }
+      ]
     }
   },
   "not": {

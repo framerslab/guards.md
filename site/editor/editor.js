@@ -1,5 +1,6 @@
 import { bindTabs } from '../ui.js';
 import { bindSettings } from './settings.js';
+import { renderHighlightedPre } from '../syntax-highlight.js?v=20261230g';
 import {
   buildDemoPresets,
   matchDenyPath,
@@ -142,11 +143,17 @@ let agentsSource = defaultTpl.agentsMd || EARLY_AGENTS_MD_SAMPLE;
 let byogSource = defaultTpl.customDetectorsJson;
 let claudeSource;
 const fileNames = { guards: 'GUARDS.md', agents: 'AGENTS.md', claude: 'CLAUDE.md', byog: 'custom-detectors.json' };
+const downloadNames = {
+  ...fileNames,
+  'antigravity-hooks': 'hooks.json',
+  'claude-settings': 'settings.json',
+};
 const fileKeys = { guards: 'g', agents: 'a', claude: 'c', byog: 'b' };
 let activeTab = 'config';
 let activePreviewFile = 'guards';
 let activeSourceFile = 'guards';
 let activeChunkMode = '16-char';
+let activeActionPreset = 'send-email';
 
 const demoPreset = buildDemoPresets()[0];
 let sampleStreamText = demoPreset.sampleInput;
@@ -230,6 +237,9 @@ const valStreamBadge = document.getElementById('val-stream-badge');
 const valStreamDetail = document.getElementById('val-stream-detail');
 const valPathInput = document.getElementById('val-path-input');
 const valPathResult = document.getElementById('val-path-result');
+const valActionCall = document.getElementById('val-action-call');
+const valActionResult = document.getElementById('val-action-result');
+const valActionDetail = document.getElementById('val-action-detail');
 const valSampleInput = document.getElementById('val-sample-input');
 const valDiffSummary = document.getElementById('val-diff-summary');
 const valNaivePre = document.getElementById('val-naive-pre');
@@ -243,11 +253,169 @@ const syncSettings = bindSettings(parseEditableGuardsPolicy, text => {
   refreshAll(false);
 });
 
+const ANTIGRAVITY_CMD = "node ../.guards/deny-paths-hook.mjs --agent antigravity --event pre || printf '{\"decision\":\"deny\",\"reason\":\"GUARDS.md: the check could not run. It needs Node 18 or newer, and the folder .guards of this repository.\"}' || echo {\"decision\":\"deny\",\"reason\":\"GUARDS.md: the check could not run. It needs Node 18 or newer, and the folder .guards of this repository.\"}";
+const CLAUDE_CMD = 'node -e "import(url.pathToFileURL((process.env.CLAUDE_PROJECT_DIR||\'.\')+\'/.guards/deny-paths-hook.mjs\'))"';
+const CLAUDE_ACTION_PATTERNS = {
+  send_email: ['mcp__*send_email*', 'mcp__*send_mail*', 'mcp__*send_draft*'],
+  send_message: ['mcp__*send_message*', 'mcp__*slack*post*'],
+  post_public: ['mcp__*post*', 'Bash(gh issue comment:*)', 'Bash(gh pr comment:*)'],
+  deploy: ['Bash(npx wrangler deploy:*)', 'Bash(vercel deploy:*)', 'Bash(kubectl apply:*)'],
+  publish_package: ['Bash(npm publish:*)', 'Bash(cargo publish:*)', 'Bash(twine upload:*)'],
+  spend_money: ['mcp__*charge*', 'mcp__*payment*'],
+  delete_data: ['mcp__*delete*', 'Bash(psql:*DROP*)', 'Bash(rm -rf:*)'],
+};
+
+function getActionDecision(policy, name) {
+  const raw = policy?.actions?.[name];
+  if (typeof raw === 'string') return raw;
+  if (raw && typeof raw === 'object' && typeof raw.decision === 'string') return raw.decision;
+  return 'unset';
+}
+
+function buildAntigravityHooksPreview(parsed) {
+  const actionDecisions = {};
+  if (parsed.ok && parsed.policy.mode === 'enforce') {
+    for (const key of Object.keys(CLAUDE_ACTION_PATTERNS)) {
+      const dec = getActionDecision(parsed.policy, key);
+      if (dec === 'ask') actionDecisions[key] = 'force_ask';
+      else if (dec === 'deny') actionDecisions[key] = 'deny';
+    }
+  }
+  return JSON.stringify({
+    'guards-md': {
+      ...(Object.keys(actionDecisions).length > 0 ? { actionDecisions } : {}),
+      PreToolUse: [
+        {
+          matcher: '*',
+          hooks: [
+            {
+              type: 'command',
+              command: ANTIGRAVITY_CMD,
+            },
+          ],
+        },
+      ],
+    },
+  }, null, 2);
+}
+
+function buildClaudeSettingsPreview(parsed) {
+  const deny = [];
+  const ask = [];
+  if (parsed.ok && parsed.policy.mode === 'enforce') {
+    if (parsed.policy.boundaries.tool_call !== 'off' && parsed.policy.boundaries.tool_call !== 'flag') {
+      for (const rawPat of parsed.policy.denyPaths) {
+        const clean = String(rawPat).replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+        const forms = clean.startsWith('**/')
+          ? [clean, `./${clean.slice(3)}`]
+          : clean.startsWith('/') ? [clean] : [clean, `./${clean}`];
+        for (const f of forms) {
+          if (!deny.includes(`Read(${f})`)) deny.push(`Read(${f})`);
+          if (!deny.includes(`Edit(${f})`)) deny.push(`Edit(${f})`);
+        }
+      }
+      for (const selfPat of ['./GUARDS.md', '**/GUARDS.md', './.guards/**', './.claude/settings.json', './.agents/hooks.json']) {
+        if (!deny.includes(`Edit(${selfPat})`)) deny.push(`Edit(${selfPat})`);
+      }
+    }
+    for (const [actKey, rules] of Object.entries(CLAUDE_ACTION_PATTERNS)) {
+      const dec = getActionDecision(parsed.policy, actKey);
+      if (dec === 'deny') {
+        for (const r of rules) if (!deny.includes(r)) deny.push(r);
+      } else if (dec === 'ask') {
+        for (const r of rules) if (!ask.includes(r)) ask.push(r);
+      }
+    }
+  }
+  return JSON.stringify({
+    permissions: {
+      deny,
+      ...(ask.length > 0 ? { ask } : {}),
+    },
+    hooks: {
+      PreToolUse: [
+        {
+          matcher: '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell|Grep|Glob|Monitor|mcp__.*)$',
+          hooks: [
+            {
+              type: 'command',
+              command: CLAUDE_CMD,
+              onFailure: 'block',
+            },
+          ],
+        },
+      ],
+    },
+  }, null, 2);
+}
+
+function previewLangFor(kind) {
+  if (kind === 'guards') return 'guards';
+  if (kind === 'agents' || kind === 'claude') return 'md';
+  return 'json';
+}
+
 function getPreviewContent(kind) {
+  if (kind === 'antigravity-hooks') return buildAntigravityHooksPreview(parseEditableGuardsPolicy(guardsSource));
+  if (kind === 'claude-settings') return buildClaudeSettingsPreview(parseEditableGuardsPolicy(guardsSource));
   if (kind === 'claude') return claudeSource;
   if (kind === 'agents') return agentsSource;
   if (kind === 'byog') return byogSource;
   return guardsSource;
+}
+
+function evaluateActionPreset(presetId, parsedPolicy) {
+  const calls = {
+    'create-draft': 'gmail.create_draft { to: "alex@example.com", subject: "Invoice copy", body: "Attached." }',
+    'send-email': 'gmail.send_email { to: "alex@example.com", subject: "Invoice copy", body: "Attached." }',
+    'send-bare-draft': 'gmail.send_draft { draftId: "r19" }',
+    'drop-table': 'psql -c "DROP TABLE users"',
+  };
+  const call = calls[presetId] || calls['send-email'];
+  if (!parsedPolicy.ok) {
+    return { call, status: 'Check the file first', cls: 'deny-word', detail: 'Fix the mistake in GUARDS.md before checking tool calls.' };
+  }
+  const dry = parsedPolicy.policy.mode === 'dry-run';
+  if (presetId === 'create-draft') {
+    return { call, status: 'Allowed', cls: 'ok-word', detail: 'Creates a draft only; nothing is sent outward.' };
+  }
+  if (presetId === 'send-bare-draft') {
+    const dec = getActionDecision(parsedPolicy.policy, 'send_email');
+    if (dec === 'deny') {
+      return dry
+        ? { call, status: 'Would be refused', cls: 'deny-word', detail: 'mode is dry-run: actions.send_email would refuse this send.' }
+        : { call, status: 'Refused', cls: 'deny-word', detail: 'actions.send_email is deny: blocked before the tool runs.' };
+    }
+    return dry
+      ? { call, status: 'Would be refused: missing to, subject, body', cls: 'deny-word', detail: 'mode is dry-run: mcp-guards flags bare draftId sends without recipient, subject, and body.' }
+      : { call, status: 'Refused: missing to, subject, body', cls: 'deny-word', detail: 'A bare draftId hides who receives the mail and what it says. Pass to, subject, and body.' };
+  }
+  if (presetId === 'drop-table') {
+    const dec = getActionDecision(parsedPolicy.policy, 'delete_data');
+    if (dec === 'deny') {
+      return dry
+        ? { call, status: 'Would be refused', cls: 'deny-word', detail: 'mode is dry-run: actions.delete_data would block this command.' }
+        : { call, status: 'Refused', cls: 'deny-word', detail: 'actions.delete_data is deny: destructive SQL command blocked.' };
+    }
+    if (dec === 'ask') {
+      return dry
+        ? { call, status: 'Would ask you first', cls: 'ask-word', detail: 'mode is dry-run: actions.delete_data would prompt for approval.' }
+        : { call, status: 'Asks you every time', cls: 'ask-word', detail: 'actions.delete_data is ask: held for your approval (force_ask / ask).' };
+    }
+    return { call, status: 'Allowed (agent default)', cls: 'ok-word', detail: 'Set Deleting data to Always block under Settings to refuse DROP TABLE and destructive deletes.' };
+  }
+  const dec = getActionDecision(parsedPolicy.policy, 'send_email');
+  if (dec === 'deny') {
+    return dry
+      ? { call, status: 'Would be refused', cls: 'deny-word', detail: 'mode is dry-run: actions.send_email would block this send.' }
+      : { call, status: 'Refused', cls: 'deny-word', detail: 'actions.send_email is deny: blocked before the tool runs.' };
+  }
+  if (dec === 'ask') {
+    return dry
+      ? { call, status: 'Would ask you first', cls: 'ask-word', detail: 'mode is dry-run: actions.send_email would prompt for approval.' }
+      : { call, status: 'Asks you every time', cls: 'ask-word', detail: 'Returns force_ask / ask with to, subject, and body shown for your approval.' };
+  }
+  return { call, status: 'Allowed (agent default)', cls: 'ok-word', detail: 'Set Sending email to Ask every time under Settings to hold this call for approval (force_ask / ask).' };
 }
 
 function renderValidatorTab(parsedPolicy, byogParsed) {
@@ -272,6 +440,14 @@ function renderValidatorTab(parsedPolicy, byogParsed) {
     valPathResult.textContent = !parsedPolicy.ok ? 'Check the file first' : !denied ? 'Open'
       : parsedPolicy.policy.mode === 'dry-run' ? 'Would be refused' : 'Closed';
     valPathResult.className = `mono-cell ${!parsedPolicy.ok || denied ? 'deny-word' : 'ok-word'}`;
+  }
+
+  if (valActionCall && valActionResult && valActionDetail) {
+    const actRes = evaluateActionPreset(activeActionPreset, parsedPolicy);
+    valActionCall.textContent = actRes.call;
+    valActionResult.textContent = actRes.status;
+    valActionResult.className = `mono-cell ${actRes.cls}`;
+    valActionDetail.textContent = actRes.detail;
   }
 
   if (!valNaivePre || !valGuardedPre) return;
@@ -324,7 +500,7 @@ function refreshAll(syncForm = true) {
   if (syncForm) syncSettings(guardsSource, parsed);
 
   if (livePreviewEl) {
-    livePreviewEl.textContent = getPreviewContent(activePreviewFile);
+    renderHighlightedPre(livePreviewEl, getPreviewContent(activePreviewFile), previewLangFor(activePreviewFile));
   }
   if (sourceTextarea && document.activeElement !== sourceTextarea) {
     sourceTextarea.value = getPreviewContent(activeSourceFile);
@@ -466,7 +642,7 @@ const sourceFileTabs = Array.from(document.querySelectorAll('[data-src-file]'));
 const setActivePreviewFile = bindTabs(previewFileTabs, 'data-preview-file', (file, button) => {
   activePreviewFile = file;
   livePreviewEl.setAttribute('aria-labelledby', button.id);
-  livePreviewEl.textContent = getPreviewContent(file);
+  renderHighlightedPre(livePreviewEl, getPreviewContent(file), previewLangFor(file));
   if (updatePrevFileCarousel) window.requestAnimationFrame(updatePrevFileCarousel);
 });
 const setActiveSourceFile = bindTabs(sourceFileTabs, 'data-src-file', (file, button) => {
@@ -541,6 +717,16 @@ document.querySelectorAll('[data-wb-chunk]').forEach((btn) => {
       b.setAttribute('aria-pressed', String(b === btn));
     });
     refreshAll(false);
+  });
+});
+
+document.querySelectorAll('[data-wb-action]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    activeActionPreset = btn.getAttribute('data-wb-action') || 'send-email';
+    document.querySelectorAll('[data-wb-action]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b === btn));
+    });
+    renderValidatorTab(parseEditableGuardsPolicy(guardsSource), validateCustomDetectorsConfig(byogSource));
   });
 });
 
@@ -630,13 +816,18 @@ function showFile(kind) {
   document.getElementById('wb-src-tab-claude').hidden = claudeSource === undefined;
   document.getElementById('wb-prev-tab-claude').hidden = claudeSource === undefined;
   setActivePreviewFile(kind);
-  setActiveSourceFile(kind);
+  if (fileKeys[kind]) setActiveSourceFile(kind);
 }
 
 function visibleFile() {
   if (activeTab === 'source') return activeSourceFile;
   if (activeTab === 'config') return activePreviewFile;
   return 'guards';
+}
+
+function visibleShareableFile() {
+  const vis = visibleFile();
+  return fileKeys[vis] ? vis : 'guards';
 }
 
 const wbCopyBtn = document.getElementById('wb-copy-btn');
@@ -646,7 +837,7 @@ const previewCopyBtn = document.getElementById('wb-preview-copy');
 if (previewCopyBtn) previewCopyBtn.addEventListener('click', () => copyTextWithFeedback(previewCopyBtn, getPreviewContent(activePreviewFile)));
 
 const wbDownloadBtn = document.getElementById('wb-download-btn');
-if (wbDownloadBtn) wbDownloadBtn.addEventListener('click', () => triggerDownload(fileNames[visibleFile()], getPreviewContent(visibleFile())));
+if (wbDownloadBtn) wbDownloadBtn.addEventListener('click', () => triggerDownload(downloadNames[visibleFile()] || 'GUARDS.md', getPreviewContent(visibleFile())));
 
 const wbDownloadActiveBtn = document.getElementById('wb-download-active-btn');
 if (wbDownloadActiveBtn) {
@@ -679,7 +870,7 @@ const extras = new Map();
 let mainFile;
 
 wbShareBtn.addEventListener('click', () => {
-  mainFile = visibleFile();
+  mainFile = visibleShareableFile();
   document.getElementById('wb-share-file').textContent = fileNames[mainFile];
   shareError.hidden = true;
   choices.replaceChildren();

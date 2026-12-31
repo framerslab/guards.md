@@ -96,11 +96,11 @@ Parsers **MUST** fail closed on:
 
 - Missing or unclosed `---` frontmatter delimiters
 - Missing or unsupported `guards_spec` version (must equal `"1.0"`)
-- Indentation that uses tabs or is not a multiple of 2 spaces, or mapping keys indented deeper than 4 spaces (block list items under 4-space tool keys in `vault_allow_tools` may use 6 spaces)
-- Duplicate keys or unknown top-level or nested keys (typos such as `toolcall: block` **MUST** raise a parse error so weaker defaults cannot take effect)
+- Indentation that uses tabs or is not a multiple of 2 spaces, or mapping keys indented deeper than 4 spaces (block list items under 4-space keys in `vault_allow_tools` and `actions.<name>` may use 6 spaces)
+- Duplicate keys or unknown top-level or nested keys (typos such as `toolcall: block` or unknown shorthand action names such as `send_emial: ask` without `tools` or `commands` **MUST** raise a parse error so weaker defaults cannot take effect)
 - Prototype-pollution keys (`__proto__`, `prototype`, `constructor`) at any nesting level
 - Quoted boolean strings (such as `allow_subdir_relax: "true"`), out-of-range numeric values, `denylist` entries longer than `max_token_chars`, or passing a bare list directly to `vault_allow_tools` instead of a tool-name map (such as `vault_allow_tools: ["billing.lookup"]`)
-- Unsupported enum values for `mode` (`enforce`, `dry-run`), `preset`, `pii_redaction.presets`, `pii_redaction.categories`, `pii_redaction.style`, `premise_guard.revisions`, or any boundary action
+- Unsupported enum values for `mode` (`enforce`, `dry-run`), `preset`, `pii_redaction.presets`, `pii_redaction.categories`, `pii_redaction.style`, `premise_guard.revisions`, `actions.<name>` (`ask`, `deny`; `"allow"` is rejected), or any boundary action
 - Declaring both `premise_guard` and its legacy alias `anti_gaslighting` in the same file
 
 ### Supported frontmatter fields (v1.0)
@@ -137,6 +137,23 @@ Parsers **MUST** fail closed on:
   - `min_confidence`: Number `0..1`, default `0.7`.
   - `revisions`: `"allow"` (default) or `"deny"`.
   - `fail_open`: Boolean, default `true` (when `true`, verifier timeouts or errors withhold the memory write and let the turn continue; when `false`, verifier timeouts or errors abort the turn and block the memory write).
+- `actions` (optional object, default `{}`): Human-approval and hard-deny rules for high-impact tool calls and shell commands.
+  - Built-in action preset names: `send_email`, `send_message`, `post_public`, `deploy`, `publish_package`, `spend_money`, and `delete_data`.
+  - Shorthand values on built-in presets: `"ask"` or `"deny"` (`"allow"` is forbidden so a policy never bypasses a host agent's native permission prompt).
+  - Custom or extended action objects under `actions.<name>`: `{ decision: "ask" | "deny", tools?: string[], commands?: string[], review?: string[] }`. Unknown action names **MUST** declare at least one non-empty `tools` or `commands` wildcard array.
+  - Draft, read, status, plan, and `--dry-run` operations remain allowed under built-in presets. Under `send_email: ask`, outbound sends by bare `draftId` / `draft_id` without inline recipient, subject, and body **MUST** fail closed with `deny` so a human reviewer sees the message contents in the prompt.
+  - Interactive hosts emit protocol-native approval prompts (`{"decision":"force_ask","reason":...}` on Antigravity, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":...}}` on Claude Code, `permissionDecision: "ask"` on GitHub Copilot, and `decision: "ask"` on Gemini CLI). When `GUARDS_NON_INTERACTIVE=1` is set or when running on a host without interactive hook prompts (`codex`, `cursor`, `windsurf`, `opencode`, `cline`, `kimi`, `qwen`, `kiro`, `factory`, or `mcp-wrap`), `"ask"` **MUST** fail closed to `"deny"`.
+
+```yaml
+actions:
+  send_email: ask
+  delete_data: deny
+  charge_customer:
+    decision: ask
+    tools: ["mcp__stripe__create_*", "*charge*"]
+    commands: ["stripe charges create*"]
+    review: ["amount", "currency", "customer"]
+```
 
 ---
 
@@ -171,6 +188,7 @@ When `parent.allow_subdir_relax` is `false` (the default), merging **MUST** only
 - `holdback_chars`, `max_token_chars`, `max_block_chars`: Maximum of parent and child
 - `issuer`, `standard`, `license`, `pii_redaction.style`: Kept from parent (`preset` stays parent unless child sets `"custom"`)
 - `premise_guard` (and legacy alias `anti_gaslighting` where supported, normalized before merge): `enabled` (`false < true`), `cue_gate` (`true < false`), `min_confidence` (minimum of parent and child), `revisions` (`allow < deny`), `fail_open` (`true < false`)
+- `actions`: `unset < ask < deny` per action key, with set union of custom `tools`, `commands`, and `review` arrays
 - `allow_subdir_relax`: `false`
 
 ---
@@ -231,7 +249,9 @@ New `GUARDS.md` 1.0 ports (such as Go, Rust, Java, C#, or Python) **MUST** follo
 
 `GUARDS.md` separates one-time human-reviewed setup from runtime enforcement:
 
-- **Setup time (human-reviewed):** A maintainer creates `GUARDS.md` (`npm create guards`, `npx guards-md init`, `uvx guards-md init`, or `go run guards.md/cmd/guards-md@latest init`). When an `AGENTS.md` file already exists in the target directory, `init` inserts or updates a fenced `<!-- guards-md:start -->` reference block near the top (immediately after the `#` title and introductory paragraph; pass `--no-link-agents-md` to skip editing `AGENTS.md`). Adding `--hooks` wires native coding-agent permissions and fail-closed `PreToolUse` hooks for default and detected agents (or `--all-agents` for all 12 supported coding agents: Eight get a fail-closed hook, and Roo Code, Continue, Goose, and Aider get an ignore file). Maintainers select pinned runtime packages (`--save-exact --ignore-scripts`) from the open-source catalog (`https://www.guards.md/catalog.json` or a private `--catalog <file-or-https-url>` / `GUARDS_CATALOG_URL`). Autonomous agents reading repository Markdown at runtime **MUST NOT** execute unreviewed package installs.
+- **Setup time (human-reviewed):** A maintainer creates `GUARDS.md` (`npm create guards`, `npx guards-md init`, `uvx guards-md init`, or `go run guards.md/cmd/guards-md@latest init`). When an `AGENTS.md` file already exists in the target directory, `init` inserts or updates a fenced `<!-- guards-md:start -->` reference block near the top (immediately after the `#` title and introductory paragraph; pass `--no-link-agents-md` to skip editing `AGENTS.md`). Adding `--hooks` wires native coding-agent permissions and fail-closed `PreToolUse` hooks for default and detected agents (or `--all-agents` for all 22 supported coding agents and IDEs: 13 get a fail-closed hook across Claude Code, Codex, OpenCode, Cursor, Windsurf, Cline, Gemini CLI, GitHub Copilot, Antigravity, Kimi Code, Qwen Code, Kiro, and Factory Droid, while Amp, Zed, Roo Code, Continue, Goose, Aider, JetBrains AI, Augment Code, and Trae get native permissions or ignore files). Maintainers select pinned runtime packages (`--save-exact --ignore-scripts`) from the open-source catalog (`https://www.guards.md/catalog.json` or a private `--catalog <file-or-https-url>` / `GUARDS_CATALOG_URL`). Autonomous agents reading repository Markdown at runtime **MUST NOT** execute unreviewed package installs.
+- **Installed guardrail packs (`.guards/packs.lock.json`):** During `guards-md init --hooks` and `guards-md sync`, the CLI scans `package.json`, `pyproject.toml`, and `requirements.txt` for installed guardrail packages approved in `catalog.json` (or listed in root `package.json` `guardsMd.allowPacks`) that declare inert `"guardsMd"` rules (`denyPaths`, `denylist`, `actions`, `customDetectors`), compiling them into `.guards/packs.lock.json` with zero JavaScript execution and merging them monotonically onto `GUARDS.md`.
+- **Tighten-only session overlays (`.guards/sessions/<sessionKey>.json`):** `guards-md session apply --prompt "<starting prompt>"` compiles temporary per-session rules (default 8-hour TTL, gitignored under `.guards/sessions/`) that coding-agent hooks and `mcp-wrap` merge monotonically onto `GUARDS.md` (`unset < ask < deny` for `actions`, union for `deny_paths` and `denylist`). A session overlay can tighten project rules (`ask` to `deny`) and add extra closed paths, and can never weaken `GUARDS.md`.
 - **Bring your own guardrails (BYOG):** Repository-local custom token rules live in `.guards/custom-detectors.json` (`https://www.guards.md/schemas/custom-detectors-v1.schema.json`), which declares inert, linear-time `prefix` and `literal` detectors verified against `must_match` and `must_not_match` samples without executable scripts or backtracking regexes. Application code can also register programmatic linear-time `customDetectors` and bounded tighten-only `customGuards` in `createGuardPipeline({ policy, customDetectors, customGuards })`.
 - **Runtime (programmatic and deterministic):** At application startup, host code parses and compiles `GUARDS.md` frontmatter once into a fixed check pipeline (`parseGuardsPolicy` -> `createGuardPipeline` / `guardStream`). On every turn, host code and hooks run all five check points programmatically without relying on prompt instructions.
 

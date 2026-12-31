@@ -1076,17 +1076,29 @@ export function parseEditableGuardsPolicy(rawText) {
       revisions: 'allow',
       fail_open: true,
     },
+    actions: {
+      send_email: 'unset',
+      send_message: 'unset',
+      post_public: 'unset',
+      deploy: 'unset',
+      publish_package: 'unset',
+      spend_money: 'unset',
+      delete_data: 'unset',
+    },
     markdownBody: (fmMatch[2] || '').trim(),
   };
-  const validTop = new Set(['$schema', 'guards_spec', 'issuer', 'standard', 'license', 'mode', 'preset', 'allow_subdir_relax', 'boundaries', 'pii_redaction', 'premise_guard', 'anti_gaslighting']);
+  const validTop = new Set(['$schema', 'guards_spec', 'issuer', 'standard', 'license', 'mode', 'preset', 'allow_subdir_relax', 'boundaries', 'pii_redaction', 'premise_guard', 'anti_gaslighting', 'actions']);
   const validB = new Set(['input', 'tool_call', 'tool_output', 'stream_output', 'memory_write']);
   const validStream = new Set(['off', 'flag', 'redact', 'block']);
   const validToolCall = new Set(['off', 'flag', 'block_secrets', 'redact', 'block']);
   const validMemoryWrite = new Set(['off', 'flag', 'redact', 'verify_and_redact', 'block']);
   const validStyles = new Set(['placeholder', 'indexed-placeholder', 'mask', 'hash', 'category-tag']);
-  const blockSections = new Set(['boundaries', 'pii_redaction', 'premise_guard', 'anti_gaslighting']);
+  const blockSections = new Set(['boundaries', 'pii_redaction', 'premise_guard', 'anti_gaslighting', 'actions']);
   const validPii = new Set(['enabled', 'presets', 'categories', 'style', 'code_diff_immunity', 'holdback_chars', 'max_token_chars', 'max_block_chars', 'vault_enabled', 'vault_allow_tools', 'deny_paths', 'allowlist', 'denylist']);
   const validPrem = new Set(['enabled', 'cue_gate', 'min_confidence', 'revisions', 'fail_open']);
+  const builtinActions = new Set(['send_email', 'send_message', 'post_public', 'deploy', 'publish_package', 'spend_money', 'delete_data']);
+  const validActionDecisions = new Set(['ask', 'deny']);
+  const validActionRuleKeys = new Set(['decision', 'tools', 'commands', 'review']);
   const validPresets = new Set(['secrets', 'pii', 'financial', 'clinical']);
   const validPresetNames = new Set(['coding-agent', 'support-vault', 'clinical-building-block', 'custom']);
   const validCategories = new Set([...TIER0_CATEGORIES.map((c) => c.id), 'CUSTOM_DENYLIST']);
@@ -1098,6 +1110,9 @@ export function parseEditableGuardsPolicy(rawText) {
   let section = '';
   let activeListKey = '';
   let activeVaultTool = '';
+  let activeActionName = '';
+  let activeActionListKey = '';
+  const pendingActionRules = new Map();
   let resetDenyPaths = false;
 
   const lines = fmMatch[1].split(/\r?\n/);
@@ -1114,6 +1129,8 @@ export function parseEditableGuardsPolicy(rawText) {
     if (indent === 0) {
       activeListKey = '';
       activeVaultTool = '';
+      activeActionName = '';
+      activeActionListKey = '';
       const m = /^(\$schema|[a-zA-Z0-9_]+)\s*:\s*(.*)$/.exec(content);
       if (!m) return { ok: false, error: `Line ${i + 2}: invalid top-level YAML syntax.` };
       const [, key, valRaw] = m;
@@ -1206,6 +1223,48 @@ export function parseEditableGuardsPolicy(rawText) {
         settings.vaultAllowTools[toolKey] = inlineArgs;
         continue;
       }
+      if (section === 'actions' && activeActionName) {
+        const am = /^([a-zA-Z0-9_]+)\s*:\s*(.*)$/.exec(content);
+        if (!am) return { ok: false, error: `Line ${i + 2}: invalid actions.${activeActionName} entry.` };
+        const [, actField, actValRaw] = am;
+        if (forbiddenKeys.has(actField)) return { ok: false, error: `Line ${i + 2}: forbidden key "${actField}".` };
+        if (!validActionRuleKeys.has(actField)) {
+          return { ok: false, error: `Line ${i + 2}: unknown key "${actField}" in actions.${activeActionName}.` };
+        }
+        const ruleObj = pendingActionRules.get(activeActionName);
+        if (ruleObj.seen.has(actField)) {
+          return { ok: false, error: `Line ${i + 2}: duplicate key "actions.${activeActionName}.${actField}".` };
+        }
+        ruleObj.seen.add(actField);
+        const trimmedActVal = actValRaw.trim();
+        if (actField === 'decision') {
+          const dec = stripYamlQuotes(trimmedActVal);
+          if (!validActionDecisions.has(dec)) {
+            return { ok: false, error: `Line ${i + 2}: actions.${activeActionName}.decision must be "ask" or "deny".` };
+          }
+          activeActionListKey = '';
+          ruleObj.decision = dec;
+          continue;
+        }
+        if (trimmedActVal === '') {
+          activeActionListKey = actField;
+          ruleObj[actField] = [];
+          ruleObj.definedLists.add(actField);
+          continue;
+        }
+        const inlineItems = parseInlineBracketList(trimmedActVal);
+        if (!inlineItems) {
+          return { ok: false, error: `Line ${i + 2}: actions.${activeActionName}.${actField} must be a list of non-empty strings.` };
+        }
+        const rawInner = trimmedActVal.slice(1, -1).trim();
+        if (rawInner && rawInner.split(',').some((part) => !stripYamlQuotes(part.trim()).trim())) {
+          return { ok: false, error: `Line ${i + 2}: actions.${activeActionName}.${actField} entries must be non-empty strings.` };
+        }
+        activeActionListKey = '';
+        ruleObj[actField] = inlineItems;
+        ruleObj.definedLists.add(actField);
+        continue;
+      }
       return { ok: false, error: `Line ${i + 2}: unexpected 4-space indentation.` };
     }
 
@@ -1215,12 +1274,22 @@ export function parseEditableGuardsPolicy(rawText) {
         if (argVal) settings.vaultAllowTools[activeVaultTool].push(argVal);
         continue;
       }
+      if (section === 'actions' && activeActionName && activeActionListKey && content.startsWith('- ')) {
+        const itemVal = stripYamlQuotes(content.slice(2).trim());
+        if (!itemVal || !itemVal.trim()) {
+          return { ok: false, error: `Line ${i + 2}: actions.${activeActionName}.${activeActionListKey} entries must be non-empty strings.` };
+        }
+        pendingActionRules.get(activeActionName)[activeActionListKey].push(itemVal);
+        continue;
+      }
       return { ok: false, error: `Line ${i + 2}: unexpected 6-space indentation.` };
     }
 
     // indent === 2
     activeListKey = '';
     activeVaultTool = '';
+    activeActionName = '';
+    activeActionListKey = '';
     if (content.startsWith('- ')) {
       return { ok: false, error: `Line ${i + 2}: list items under a nested key must be indented 4 spaces.` };
     }
@@ -1343,8 +1412,47 @@ export function parseEditableGuardsPolicy(rawText) {
         }
         settings.premiseGuard.min_confidence = n;
       }
+    } else if (section === 'actions') {
+      if (trimmedVal === '') {
+        activeActionName = key;
+        pendingActionRules.set(key, {
+          line: i + 2,
+          decision: '',
+          tools: [],
+          commands: [],
+          review: [],
+          seen: new Set(),
+          definedLists: new Set(),
+        });
+      } else {
+        if (!validActionDecisions.has(val)) {
+          return { ok: false, error: `Line ${i + 2}: actions.${key} must be "ask" or "deny".` };
+        }
+        if (!builtinActions.has(key)) {
+          return { ok: false, error: `Line ${i + 2}: unknown built-in action "${key}"; custom actions must specify { decision, tools } or { decision, commands }.` };
+        }
+        settings.actions[key] = val;
+      }
     } else {
       return { ok: false, error: `Line ${i + 2}: unexpected nested key under "${section}".` };
+    }
+  }
+  for (const [actName, ruleObj] of pendingActionRules.entries()) {
+    if (!validActionDecisions.has(ruleObj.decision)) {
+      return { ok: false, error: `Line ${ruleObj.line}: actions.${actName} must specify decision: "ask" or "deny".` };
+    }
+    if (!builtinActions.has(actName) && ruleObj.tools.length === 0 && ruleObj.commands.length === 0) {
+      return { ok: false, error: `Line ${ruleObj.line}: custom action "${actName}" must specify at least one pattern in tools or commands.` };
+    }
+    if (builtinActions.has(actName) && ruleObj.tools.length === 0 && ruleObj.commands.length === 0 && ruleObj.review.length === 0) {
+      settings.actions[actName] = ruleObj.decision;
+    } else {
+      settings.actions[actName] = {
+        decision: ruleObj.decision,
+        tools: ruleObj.tools,
+        commands: ruleObj.commands,
+        review: ruleObj.review,
+      };
     }
   }
   if (!sawSpec) return { ok: false, error: 'Missing required guards_spec: "1.0".' };

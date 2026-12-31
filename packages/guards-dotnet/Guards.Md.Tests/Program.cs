@@ -220,5 +220,91 @@ var hugePrefixStream = "head ACME-" + new string('A', 12000) + " tail";
 var drainedPrefix = string.Concat(GuardsEngine.GuardStream(SplitFixed(hugePrefixStream, 128), longDenylistPolicy));
 AssertEqual("head [CUSTOM_DENYLIST_REDACTED] tail", drainedPrefix, "Oversized denylist prefix drains in bounded memory");
 
+// 8. actions: parsing, fail-closed validation, and monotonic merge
+AssertEqual(7, GuardsEngine.BuiltinActionNames.Count, "BuiltinActionNames.Count");
+AssertEqual(0, GuardsEngine.ParsePolicy("---\nguards_spec: \"1.0\"\n---\n").Actions.Count, "Default empty actions");
+AssertEqual(0, GuardsEngine.ParsePolicy("---\nguards_spec: \"1.0\"\nactions: {}\n---\n").Actions.Count, "actions: {} empty");
+
+var actionsPol = GuardsEngine.ParsePolicy("""
+---
+guards_spec: "1.0"
+actions:
+  send_email: ask
+  send_message: ask
+  post_public: deny
+  deploy:
+    decision: ask
+    commands:
+      - "vercel --prod*"
+  publish_package:
+    decision: deny
+  spend_money:
+    decision: ask
+    tools: ["stripe.create_*"]
+    review: ["amount", "currency"]
+  delete_data: deny
+  rotate_keys:
+    decision: ask
+    tools:
+      - "kms.rotate_*"
+    commands: ["vault key rotate*"]
+---
+""");
+AssertEqual("ask", actionsPol.Actions["send_email"].Decision, "actions.send_email");
+AssertEqual("deny", actionsPol.Actions["delete_data"].Decision, "actions.delete_data");
+Assert(actionsPol.Actions["rotate_keys"].Tools.SequenceEqual(new[] { "kms.rotate_*" }), "actions.rotate_keys.tools");
+Assert(actionsPol.Actions["rotate_keys"].Commands.SequenceEqual(new[] { "vault key rotate*" }), "actions.rotate_keys.commands");
+
+foreach (var badActions in new[]
+{
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_email: allow\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: allow\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_emial: ask\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_email: {}\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: ask\n    extra: [\"x\"]\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  constructor: ask\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: ask\n    __proto__: [\"x\"]\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n    tools: [\"   \"]\n---\n",
+})
+{
+    AssertThrowsParse(badActions, badActions);
+}
+
+var actParent = GuardsEngine.ParsePolicy("""
+---
+guards_spec: "1.0"
+actions:
+  send_email: ask
+  spend_money: deny
+  rotate_keys:
+    decision: ask
+    tools: ["kms.rotate_*"]
+    review: ["key_id"]
+---
+""");
+var actChild = GuardsEngine.ParsePolicy("""
+---
+guards_spec: "1.0"
+actions:
+  send_email: deny
+  spend_money: ask
+  deploy: ask
+  rotate_keys:
+    decision: deny
+    tools: ["kms.rotate_*", "vault.rotate_*"]
+    commands: ["vault key rotate*"]
+    review: ["key_id", "reason"]
+---
+""");
+var actMerged = GuardsEngine.MergePolicies(actParent, actChild);
+AssertEqual("deny", actMerged.Actions["send_email"].Decision, "Merged send_email");
+AssertEqual("deny", actMerged.Actions["spend_money"].Decision, "Merged spend_money");
+AssertEqual("ask", actMerged.Actions["deploy"].Decision, "Merged deploy");
+AssertEqual("deny", actMerged.Actions["rotate_keys"].Decision, "Merged rotate_keys.decision");
+Assert(actMerged.Actions["rotate_keys"].Tools.SequenceEqual(new[] { "kms.rotate_*", "vault.rotate_*" }), "Merged rotate_keys.tools");
+Assert(actMerged.Actions["rotate_keys"].Commands.SequenceEqual(new[] { "vault key rotate*" }), "Merged rotate_keys.commands");
+Assert(actMerged.Actions["rotate_keys"].Review.SequenceEqual(new[] { "key_id", "reason" }), "Merged rotate_keys.review");
+
 Console.WriteLine("DOTNET GUARDS.MD PASS");
 return 0;

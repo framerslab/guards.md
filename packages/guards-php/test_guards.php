@@ -246,4 +246,89 @@ foreach (Guards::guardStream(splitChunks('head ACME-' . str_repeat('A', 12000) .
 }
 assertSameValue('head [CUSTOM_DENYLIST_REDACTED] tail', $hugePrefixOut, 'Oversized denylist prefix drains cleanly');
 
+// actions: parsing, fail-closed validation, and monotonic merge
+assertSameValue(7, count(Guards::BUILTIN_ACTION_NAMES), '7 built-in action names');
+assertSameValue([], Guards::parsePolicy("---\nguards_spec: \"1.0\"\n---\n")['actions'], 'default empty actions');
+assertSameValue([], Guards::parsePolicy("---\nguards_spec: \"1.0\"\nactions: {}\n---\n")['actions'], 'actions: {} empty');
+
+$actionsPol = Guards::parsePolicy(<<<'MD'
+---
+guards_spec: "1.0"
+actions:
+  send_email: ask
+  send_message: ask
+  post_public: deny
+  deploy:
+    decision: ask
+    commands:
+      - "vercel --prod*"
+  publish_package:
+    decision: deny
+  spend_money:
+    decision: ask
+    tools: ["stripe.create_*"]
+    review: ["amount", "currency"]
+  delete_data: deny
+  rotate_keys:
+    decision: ask
+    tools:
+      - "kms.rotate_*"
+    commands: ["vault key rotate*"]
+---
+MD);
+assertSameValue('ask', $actionsPol['actions']['send_email'], 'actions.send_email');
+assertSameValue('deny', $actionsPol['actions']['publish_package'], 'actions.publish_package normalized shorthand');
+assertSameValue('deny', $actionsPol['actions']['delete_data'], 'actions.delete_data');
+assertSameValue(['kms.rotate_*'], $actionsPol['actions']['rotate_keys']['tools'], 'actions.rotate_keys.tools');
+assertSameValue(['vault key rotate*'], $actionsPol['actions']['rotate_keys']['commands'], 'actions.rotate_keys.commands');
+
+foreach ([
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_email: allow\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: allow\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_emial: ask\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_email: {}\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: ask\n    extra: [\"x\"]\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  constructor: ask\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: ask\n    __proto__: [\"x\"]\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n    tools: [\"   \"]\n---\n",
+] as $badActions) {
+    assertThrowsParse($badActions, $badActions);
+}
+
+$actParent = Guards::parsePolicy(<<<'MD'
+---
+guards_spec: "1.0"
+actions:
+  send_email: ask
+  spend_money: deny
+  rotate_keys:
+    decision: ask
+    tools: ["kms.rotate_*"]
+    review: ["key_id"]
+---
+MD);
+$actChild = Guards::parsePolicy(<<<'MD'
+---
+guards_spec: "1.0"
+actions:
+  send_email: deny
+  spend_money: ask
+  deploy: ask
+  rotate_keys:
+    decision: deny
+    tools: ["kms.rotate_*", "vault.rotate_*"]
+    commands: ["vault key rotate*"]
+    review: ["key_id", "reason"]
+---
+MD);
+$actMerged = Guards::mergePolicies($actParent, $actChild);
+assertSameValue('deny', $actMerged['actions']['send_email'], 'merged send_email');
+assertSameValue('deny', $actMerged['actions']['spend_money'], 'merged spend_money');
+assertSameValue('ask', $actMerged['actions']['deploy'], 'merged deploy');
+assertSameValue('deny', $actMerged['actions']['rotate_keys']['decision'], 'merged rotate_keys.decision');
+assertSameValue(['kms.rotate_*', 'vault.rotate_*'], $actMerged['actions']['rotate_keys']['tools'], 'merged rotate_keys.tools');
+assertSameValue(['vault key rotate*'], $actMerged['actions']['rotate_keys']['commands'], 'merged rotate_keys.commands');
+assertSameValue(['key_id', 'reason'], $actMerged['actions']['rotate_keys']['review'], 'merged rotate_keys.review');
+
 echo "PHP GUARDS.MD PASS\n";

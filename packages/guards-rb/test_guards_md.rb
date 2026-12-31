@@ -248,4 +248,89 @@ rc_vc = GuardsMd::CLI.run(["verify-conformance"], stdout: out_vc, stderr: err_vc
 assert_equal(0, rc_vc, "CLI verify-conformance exit code (#{err_vc.string})")
 assert_true(out_vc.string.include?("CONFORMANCE PASS: 69 checks"), "CLI verify-conformance 69 checks output")
 
+# actions: parsing, fail-closed validation, and monotonic merge
+assert_equal(7, GuardsMd::BUILTIN_ACTION_NAMES.length, "7 built-in action names")
+assert_equal({}, GuardsMd.parse_policy("---\nguards_spec: \"1.0\"\n---\n")["actions"], "default empty actions")
+assert_equal({}, GuardsMd.parse_policy("---\nguards_spec: \"1.0\"\nactions: {}\n---\n")["actions"], "actions: {} empty")
+
+actions_pol = GuardsMd.parse_policy(<<~MD)
+  ---
+  guards_spec: "1.0"
+  actions:
+    send_email: ask
+    send_message: ask
+    post_public: deny
+    deploy:
+      decision: ask
+      commands:
+        - "vercel --prod*"
+    publish_package:
+      decision: deny
+    spend_money:
+      decision: ask
+      tools: ["stripe.create_*"]
+      review: ["amount", "currency"]
+    delete_data: deny
+    rotate_keys:
+      decision: ask
+      tools:
+        - "kms.rotate_*"
+      commands: ["vault key rotate*"]
+  ---
+MD
+assert_equal("ask", actions_pol["actions"]["send_email"], "actions.send_email")
+assert_equal("deny", actions_pol["actions"]["publish_package"], "actions.publish_package normalized shorthand")
+assert_equal("deny", actions_pol["actions"]["delete_data"], "actions.delete_data")
+assert_equal(["kms.rotate_*"], actions_pol["actions"]["rotate_keys"]["tools"], "actions.rotate_keys.tools")
+assert_equal(["vault key rotate*"], actions_pol["actions"]["rotate_keys"]["commands"], "actions.rotate_keys.commands")
+
+[
+  "---\nguards_spec: \"1.0\"\nactions:\n  send_email: allow\n---\n",
+  "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: allow\n---\n",
+  "---\nguards_spec: \"1.0\"\nactions:\n  send_emial: ask\n---\n",
+  "---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n---\n",
+  "---\nguards_spec: \"1.0\"\nactions:\n  send_email: {}\n---\n",
+  "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: ask\n    extra: [\"x\"]\n---\n",
+  "---\nguards_spec: \"1.0\"\nactions:\n  constructor: ask\n---\n",
+  "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: ask\n    __proto__: [\"x\"]\n---\n",
+  "---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n    tools: [\"   \"]\n---\n"
+].each do |bad_md|
+  assert_raises_parse(bad_md, bad_md)
+end
+
+act_parent = GuardsMd.parse_policy(<<~MD)
+  ---
+  guards_spec: "1.0"
+  actions:
+    send_email: ask
+    spend_money: deny
+    rotate_keys:
+      decision: ask
+      tools: ["kms.rotate_*"]
+      review: ["key_id"]
+  ---
+MD
+act_child = GuardsMd.parse_policy(<<~MD)
+  ---
+  guards_spec: "1.0"
+  actions:
+    send_email: deny
+    spend_money: ask
+    deploy: ask
+    rotate_keys:
+      decision: deny
+      tools: ["kms.rotate_*", "vault.rotate_*"]
+      commands: ["vault key rotate*"]
+      review: ["key_id", "reason"]
+  ---
+MD
+act_merged = GuardsMd.merge_policies(act_parent, act_child)
+assert_equal("deny", act_merged["actions"]["send_email"], "merged send_email")
+assert_equal("deny", act_merged["actions"]["spend_money"], "merged spend_money")
+assert_equal("ask", act_merged["actions"]["deploy"], "merged deploy")
+assert_equal("deny", act_merged["actions"]["rotate_keys"]["decision"], "merged rotate_keys.decision")
+assert_equal(["kms.rotate_*", "vault.rotate_*"], act_merged["actions"]["rotate_keys"]["tools"], "merged rotate_keys.tools")
+assert_equal(["vault key rotate*"], act_merged["actions"]["rotate_keys"]["commands"], "merged rotate_keys.commands")
+assert_equal(["key_id", "reason"], act_merged["actions"]["rotate_keys"]["review"], "merged rotate_keys.review")
+
 puts "RUBY GUARDS.MD PASS"

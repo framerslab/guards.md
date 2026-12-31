@@ -1,20 +1,20 @@
 # GUARDS.md
 
-> A simple, open format for AI agent guardrails. One file at the top of a repository says what an AI agent may read, send and save: which files stay closed, and what happens to keys and personal data. A program checks the rules in coding agents (`npx guards-md init --hooks`), in front of MCP servers (`npx mcp-guards wrap-config .mcp.json`) and in an app (`npm install guards-sdk`).
+> A simple, open format for AI agent guardrails. One file at the top of a repository says what an AI agent may read, send and save: which files stay closed, which actions ask for human approval, and what happens to keys and personal data. A program checks the rules across 22 coding agents (`npx guards-md init --hooks`), in front of MCP servers (`npx mcp-guards wrap-config .mcp.json`) and in an app (`npm install guards-sdk`).
 
-In a coding agent the check refuses a closed file before the agent opens it, also with permission prompts turned off. It does not look inside a script that the agent writes and then runs, so an agent that nobody watches should also work in a container or a virtual machine. In Codex the check runs only after a person has approved it in `/hooks`.
+In a coding agent the check refuses a closed file before the agent opens it and pauses or blocks external actions in `actions:`, also with general permission prompts turned off. Temporary session overlays (`.guards/sessions/`) can tighten Project `GUARDS.md` from a starting prompt without weakening committed rules. Hooks do not look inside a script that the agent writes and then runs, so an unattended agent should also run inside a container or virtual machine. In Codex the check runs once a person has approved it in `/hooks`.
 
 ## Use it
 
 - [Overview](https://www.guards.md/): what it is, how to set it up, and what it does not stop
-- [Agents](https://www.guards.md/agents/): Claude Code, Codex, OpenCode, Gemini CLI, Cursor, GitHub Copilot and Cline, and what each one needs
+- [Agents](https://www.guards.md/agents/): all 22 coding agents and IDEs (interactive `ask`/`force_ask` + `deny` hooks, `PreToolUse` `deny` hooks, and ignore-file agents)
 - [Questions and answers](https://www.guards.md/faq/)
-- [Editor](https://www.guards.md/editor/): write and check a GUARDS.md in the browser
+- [Editor](https://www.guards.md/editor/): write, simulate actions, preview hook files, and check a GUARDS.md in the browser
 
 ## Look closer
 
 - [Tests](https://www.guards.md/tests/): what happened when we started each agent with its prompts off
-- [Specification](https://www.guards.md/spec/): the file format, line by line
+- [Specification](https://www.guards.md/spec/): the file format, check points, `actions:` gates, and Project + Session overlays, line by line
 - [Schema](https://www.guards.md/schemas/guards-md-v1.schema.json)
 - [An example file](https://www.guards.md/GUARDS.md)
 - [Source code](https://github.com/framerslab/guards.md)
@@ -22,8 +22,8 @@ In a coding agent the check refuses a closed file before the agent opens it, als
 ## For your own app
 
 - [Secrets in streamed replies](https://www.guards.md/redaction/): take keys and passwords out of a model's answer while it is being written
-- [Packages](https://www.guards.md/packages/): JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP
-- [Run it yourself](https://www.guards.md/self-host/): the site, the web API and the MCP server
+- [Packages](https://www.guards.md/packages/): `npx guards-md`, `npx mcp-guards`, and libraries for JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP
+- [Self-host the site and platform service](https://www.guards.md/self-host/): Project and Session guardrails, the static site and editor, `POST /api/v1/compile`, and the MCP server
 
 ## Optional
 

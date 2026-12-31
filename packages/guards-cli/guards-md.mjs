@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * guards-md.mjs: Zero-dependency Node 18+ CLI, repo discovery engine,
- * hook and ignore-file installer for 13 coding agents, stdio MCP firewall proxy and server, git
+ * hook and ignore-file installer for 22 coding agents and IDEs, stdio MCP firewall proxy and server, git
  * pre-commit & commit-msg scanner, UNIX pipe redactor, and reference
  * runtime for GUARDS.md 1.0.
  */
@@ -18,18 +18,24 @@ import { isDeepStrictEqual } from 'node:util';
 export * from './guards-core.mjs';
 
 import {
+  BUILTIN_ACTION_NAMES,
   CANONICAL_GUARDS_MD,
   SELF_PROTECTED_PATTERNS,
   compilePolicyFromPrompt,
+  compileSessionOverlayFromPrompt,
   convertGuardrailsMd,
   createDefaultGuardsPolicy,
   createGuardPipeline,
   createStreamProcessor,
+  evaluateActionGate,
   globToRegex,
   guardStreamSync,
   isSelfProtectedPath,
   matchDenyPath,
+  mergeActionMaps,
   mergeGuardsPolicies,
+  mergeSessionOverlay,
+  normalizeDenyPattern,
   parseGuardsPolicy,
   policyToScanOptions,
   redactOnePass,
@@ -37,6 +43,7 @@ import {
   stripAnsiSgr,
   unescapeGitDiffPath,
   unionStrings,
+  validateActionsSection,
   validateCustomDetectorsConfig,
 } from './guards-core.mjs';
 
@@ -50,7 +57,7 @@ const SELF_FILE = (() => {
 })();
 const __dirname = path.dirname(SELF_FILE);
 
-const CLI_VERSION = '1.3.2';
+const CLI_VERSION = '1.3.3';
 
 const FENCE_START = '<!-- guards-md:start -->';
 const FENCE_END = '<!-- guards-md:end -->';
@@ -88,9 +95,18 @@ const ALL_CODING_AGENTS = [
   'gemini',
   'copilot',
   'antigravity',
+  'kimi',
+  'qwen',
+  'kiro',
+  'factory',
+  'amp',
   'aider',
   'goose',
   'continue',
+  'jetbrains',
+  'zed',
+  'augment',
+  'trae',
 ];
 
 const DEFAULT_CORE_AGENTS = ['claude', 'codex', 'opencode'];
@@ -117,10 +133,12 @@ function renderCanonicalGuardsMd(denyPaths = DEFAULT_CANONICAL_DENY_PATHS) {
 // ---------------------------------------------------------------------------
 
 // Returns whether the file changes, so that a dry run and `sync --check` can say so.
-function ensureGuardsDirGitignore(guardsDir, dryRun = false) {
+function ensureGuardsDirGitignore(guardsDir, dryRun = false, includeSessions = false) {
   const giPath = path.join(guardsDir, '.gitignore');
   // managed.json is committed: without it sync and uninstall cannot tell our rules from the user's in a second clone.
-  const entries = ['receipts.jsonl'];
+  const entries = includeSessions || fs.existsSync(path.join(guardsDir, 'sessions'))
+    ? ['receipts.jsonl', 'sessions/']
+    : ['receipts.jsonl'];
   const cur = fs.existsSync(giPath) ? fs.readFileSync(giPath, 'utf8') : null;
   const lines = (cur ?? '').split(/\r?\n/).filter((l) => l !== 'managed.json');
   const missing = entries.filter((e) => !lines.includes(e));
@@ -432,6 +450,358 @@ function validatePolicyTree(targetDir) {
   };
 }
 
+const APPROVED_OFFICIAL_PACK_DEFAULTS = {
+  'mcp-guards': {},
+  '@framers/mcp-guards': {},
+};
+
+function sortJsonKeysDeep(val) {
+  if (Array.isArray(val)) return val.map(sortJsonKeysDeep);
+  if (val && typeof val === 'object') {
+    const out = {};
+    for (const k of Object.keys(val).sort()) {
+      out[k] = sortJsonKeysDeep(val[k]);
+    }
+    return out;
+  }
+  return val;
+}
+
+function loadCatalogSyncForPacks() {
+  const source = String(process.env.GUARDS_CATALOG_URL || '').trim();
+  if (source && !/^https?:\/\//i.test(source)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.resolve(source), 'utf8'));
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.packages)) return parsed;
+    } catch {
+      // fall back to bundled catalog
+    }
+  }
+  try {
+    return loadApprovedCatalogObject();
+  } catch {
+    return { packages: [] };
+  }
+}
+
+function normalizeDeclarativePackRules(rawObj) {
+  if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) {
+    return { denyPaths: [], denylist: [], actions: {}, customDetectors: [] };
+  }
+  const rawDeny = Array.isArray(rawObj.denyPaths)
+    ? rawObj.denyPaths
+    : (Array.isArray(rawObj.deny_paths) ? rawObj.deny_paths : []);
+  const denyPaths = unionStrings(
+    [],
+    rawDeny.filter((p) => typeof p === 'string' && p.trim() && !p.includes('\0')).map(normalizeDenyPattern),
+  );
+  const denylist = unionStrings(
+    [],
+    (Array.isArray(rawObj.denylist) ? rawObj.denylist : []).filter(
+      (s) => typeof s === 'string' && s.length > 0 && s.length <= 2048,
+    ),
+  );
+  const actions = rawObj.actions && typeof rawObj.actions === 'object' && !Array.isArray(rawObj.actions)
+    ? validateActionsSection(rawObj.actions)
+    : {};
+  let customDetectors = [];
+  const rawDetectors = Array.isArray(rawObj.customDetectors)
+    ? rawObj.customDetectors
+    : (Array.isArray(rawObj.custom_detectors) ? rawObj.custom_detectors : []);
+  if (rawDetectors.length > 0) {
+    const cd = validateCustomDetectorsConfig({ version: '1.0', detectors: rawDetectors });
+    if (!cd.ok) throw new Error(`Invalid customDetectors in pack declaration: ${cd.error}`);
+    customDetectors = cd.detectors;
+  }
+  return { denyPaths, denylist, actions, customDetectors };
+}
+
+function extractPythonDeclaredPackages(dir) {
+  const names = new Set();
+  const reqPath = path.join(dir, 'requirements.txt');
+  if (fs.existsSync(reqPath) && fs.lstatSync(reqPath).isFile()) {
+    try {
+      for (const line of fs.readFileSync(reqPath, 'utf8').split(/\r?\n/)) {
+        const clean = line.split('#', 1)[0].trim();
+        const m = /^([A-Za-z0-9_.-]+)/.exec(clean);
+        if (m) names.add(m[1].toLowerCase());
+      }
+    } catch {
+      // ignore unreadable requirements.txt
+    }
+  }
+  const pyPath = path.join(dir, 'pyproject.toml');
+  if (fs.existsSync(pyPath) && fs.lstatSync(pyPath).isFile()) {
+    try {
+      const text = fs.readFileSync(pyPath, 'utf8');
+      for (const m of text.matchAll(/["']([A-Za-z0-9_.-]+)(?:\[[^\]]+\])?\s*(?:[><=!~][^"']*)?["']/g)) {
+        if (m[1]) names.add(m[1].toLowerCase());
+      }
+    } catch {
+      // ignore unreadable pyproject.toml
+    }
+  }
+  return names;
+}
+
+function discoverInstalledPacks(dir) {
+  const catalog = loadCatalogSyncForPacks();
+  const approvedNames = new Set(Object.keys(APPROVED_OFFICIAL_PACK_DEFAULTS));
+  const catalogPackRules = new Map();
+  for (const [k, v] of Object.entries(APPROVED_OFFICIAL_PACK_DEFAULTS)) {
+    if (v && Object.keys(v).length > 0) catalogPackRules.set(k, v);
+  }
+  for (const pkg of catalog?.packages || []) {
+    const names = [pkg?.package_name, pkg?.alias_package_name, pkg?.mirror_package_name]
+      .map((v) => String(v || '').trim())
+      .filter(Boolean);
+    if (names.length === 0) continue;
+    const decl = pkg.guardsMd || pkg.default_rules || null;
+    for (const pName of names) {
+      approvedNames.add(pName);
+      approvedNames.add(pName.toLowerCase());
+      if (decl && typeof decl === 'object' && !Array.isArray(decl)) {
+        catalogPackRules.set(pName, decl);
+        catalogPackRules.set(pName.toLowerCase(), decl);
+      }
+    }
+  }
+
+  let rootPkg = null;
+  const rootPkgPath = path.join(dir, 'package.json');
+  if (fs.existsSync(rootPkgPath) && fs.lstatSync(rootPkgPath).isFile()) {
+    try {
+      rootPkg = JSON.parse(fs.readFileSync(rootPkgPath, 'utf8'));
+    } catch {
+      rootPkg = null;
+    }
+  }
+  const allowPacks = new Set(
+    Array.isArray(rootPkg?.guardsMd?.allowPacks)
+      ? rootPkg.guardsMd.allowPacks.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim())
+      : [],
+  );
+
+  const candidates = new Set();
+  for (const depName of Object.keys({ ...(rootPkg?.dependencies || {}), ...(rootPkg?.devDependencies || {}) })) {
+    candidates.add(depName);
+  }
+  for (const pyDep of extractPythonDeclaredPackages(dir)) {
+    candidates.add(pyDep);
+  }
+  // Also discover approved catalog packs installed directly in local node_modules with an explicit "guardsMd" manifest.
+  const nmDir = path.join(dir, 'node_modules');
+  if (fs.existsSync(nmDir) && fs.lstatSync(nmDir).isDirectory()) {
+    for (const approved of approvedNames) {
+      if (approved.includes(' ')) continue;
+      const pkgManifest = path.join(nmDir, ...approved.split('/'), 'package.json');
+      if (fs.existsSync(pkgManifest)) candidates.add(approved);
+    }
+  }
+
+  const rootReal = realPlace(dir);
+  const packs = [];
+  let mergedDenyPaths = [];
+  let mergedDenylist = [];
+  let mergedActions = {};
+  const mergedCustomDetectors = [];
+  const seenDetectorIds = new Set();
+
+  for (const pkgName of Array.from(candidates).sort()) {
+    const isTrusted = approvedNames.has(pkgName)
+      || approvedNames.has(pkgName.toLowerCase())
+      || allowPacks.has(pkgName);
+    if (!isTrusted) continue;
+
+    let nmGuardsMd = null;
+    let nmVersion = '';
+    let source = '';
+    const nmPkgPath = path.join(dir, 'node_modules', ...pkgName.split('/'), 'package.json');
+    if (fs.existsSync(nmPkgPath)) {
+      try {
+        const realPkg = realPlace(nmPkgPath);
+        if (isInside(rootReal, realPkg) && fs.statSync(realPkg).isFile() && fs.statSync(realPkg).size <= 262144) {
+          const parsedPkg = JSON.parse(fs.readFileSync(realPkg, 'utf8'));
+          nmVersion = typeof parsedPkg?.version === 'string' ? parsedPkg.version : '';
+          if (parsedPkg?.guardsMd && typeof parsedPkg.guardsMd === 'object' && !Array.isArray(parsedPkg.guardsMd)) {
+            nmGuardsMd = parsedPkg.guardsMd;
+            source = `node_modules/${pkgName}/package.json`;
+          }
+        }
+      } catch {
+        // ignore unreadable package.json in node_modules
+      }
+    }
+
+    const catDecl = catalogPackRules.get(pkgName) || catalogPackRules.get(pkgName.toLowerCase()) || null;
+    // If pkgName was only found via node_modules scan (not declared in package.json/pyproject/requirements), require explicit guardsMd in its package.json.
+    const declaredInRepo = Boolean(
+      rootPkg?.dependencies?.[pkgName]
+      || rootPkg?.devDependencies?.[pkgName]
+      || extractPythonDeclaredPackages(dir).has(pkgName.toLowerCase()),
+    );
+    if (!declaredInRepo && !nmGuardsMd) continue;
+    if (!nmGuardsMd && !catDecl) continue;
+
+    const fromCat = catDecl ? normalizeDeclarativePackRules(catDecl) : { denyPaths: [], denylist: [], actions: {}, customDetectors: [] };
+    const fromNm = nmGuardsMd ? normalizeDeclarativePackRules(nmGuardsMd) : { denyPaths: [], denylist: [], actions: {}, customDetectors: [] };
+    const packDenyPaths = unionStrings(fromCat.denyPaths, fromNm.denyPaths);
+    const packDenylist = unionStrings(fromCat.denylist, fromNm.denylist);
+    const packActions = mergeActionMaps(fromCat.actions, fromNm.actions);
+    const packDetectors = [...fromCat.customDetectors, ...fromNm.customDetectors];
+
+    if (
+      packDenyPaths.length === 0
+      && packDenylist.length === 0
+      && Object.keys(packActions).length === 0
+      && packDetectors.length === 0
+    ) {
+      continue;
+    }
+
+    mergedDenyPaths = unionStrings(mergedDenyPaths, packDenyPaths);
+    mergedDenylist = unionStrings(mergedDenylist, packDenylist);
+    mergedActions = mergeActionMaps(mergedActions, packActions);
+    for (const det of packDetectors) {
+      if (!seenDetectorIds.has(det.id)) {
+        seenDetectorIds.add(det.id);
+        mergedCustomDetectors.push(det);
+      }
+    }
+
+    packs.push({
+      name: pkgName,
+      ...(nmVersion ? { version: nmVersion } : {}),
+      source: source || 'catalog.json',
+      denyPaths: packDenyPaths,
+      denylist: packDenylist,
+      actions: packActions,
+      customDetectorsCount: packDetectors.length,
+    });
+  }
+
+  return {
+    version: '1.0',
+    packs,
+    denyPaths: mergedDenyPaths,
+    denylist: mergedDenylist,
+    actions: mergedActions,
+    customDetectors: mergedCustomDetectors,
+  };
+}
+
+function renderPacksLockJson(lockObj) {
+  return `${JSON.stringify(sortJsonKeysDeep(lockObj), null, 2)}\n`;
+}
+
+function readPacksLockOrNull(dir) {
+  const lockPath = path.join(dir, '.guards', 'packs.lock.json');
+  let st;
+  try {
+    st = fs.lstatSync(lockPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    console.error(`Failed to stat ${lockPath} (failing closed): ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(2);
+  }
+  try {
+    const rootReal = realPlace(dir);
+    const lockReal = realPlace(lockPath);
+    if (!isInside(rootReal, lockReal)) {
+      throw new Error('symlink resolves outside repository root');
+    }
+    const realSt = fs.statSync(lockReal);
+    if (!realSt.isFile() || realSt.size > 262144) {
+      throw new Error('packs.lock.json must be a regular file <= 256 KB');
+    }
+    const parsed = JSON.parse(fs.readFileSync(lockReal, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('packs.lock.json root must be an object');
+    }
+    const rules = normalizeDeclarativePackRules(parsed);
+    const packs = Array.isArray(parsed.packs) ? parsed.packs : [];
+    return {
+      version: String(parsed.version || '1.0'),
+      packs,
+      ...rules,
+    };
+  } catch (err) {
+    console.error(`Malformed .guards/packs.lock.json at ${lockPath} (failing closed): ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(2);
+  }
+}
+
+function sanitizeSessionId(raw) {
+  const cleaned = String(raw || 'active')
+    .trim()
+    .replace(/[^A-Za-z0-9._-]/g, '_')
+    .replace(/^\.+/, '_')
+    .slice(0, 120);
+  return cleaned || 'active';
+}
+
+function defaultSessionIdFromEnv() {
+  return sanitizeSessionId(
+    process.env.GUARDS_SESSION_ID
+      || process.env.CLAUDE_SESSION_ID
+      || process.env.AGY_CONVERSATION_ID
+      || 'active',
+  );
+}
+
+function readSingleSessionOverlay(dir, rawSessionId) {
+  const sessionId = sanitizeSessionId(rawSessionId);
+  const file = path.join(dir, '.guards', 'sessions', `${sessionId}.json`);
+  if (!fs.existsSync(file)) return null;
+  try {
+    if (!isInside(realPlace(dir), realPlace(file))) return null;
+    const st = fs.statSync(file);
+    if (!st.isFile() || st.size > 65536) return null;
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    if (parsed.expiresAt !== undefined) {
+      const exp = Date.parse(String(parsed.expiresAt));
+      if (!Number.isFinite(exp) || exp <= Date.now()) return null;
+    }
+    const rules = normalizeDeclarativePackRules(parsed);
+    return {
+      version: String(parsed.version || '1.0'),
+      sessionId,
+      createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : '',
+      expiresAt: typeof parsed.expiresAt === 'string' ? parsed.expiresAt : '',
+      ttlMinutes: typeof parsed.ttlMinutes === 'number' ? parsed.ttlMinutes : 480,
+      prompt: typeof parsed.prompt === 'string' ? parsed.prompt : '',
+      actions: rules.actions,
+      denyPaths: rules.denyPaths,
+      denylist: rules.denylist,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function loadActiveSessionOverlayForDir(dir, explicitSessionId = '') {
+  const keys = ['active'];
+  const target = sanitizeSessionId(explicitSessionId || defaultSessionIdFromEnv());
+  if (!keys.includes(target)) keys.push(target);
+  let found = null;
+  for (const k of keys) {
+    const one = readSingleSessionOverlay(dir, k);
+    if (!one) continue;
+    if (!found) {
+      found = { ...one };
+    } else {
+      found = {
+        ...one,
+        actions: mergeActionMaps(found.actions, one.actions),
+        denyPaths: unionStrings(found.denyPaths, one.denyPaths),
+        denylist: unionStrings(found.denylist, one.denylist),
+      };
+    }
+  }
+  return found;
+}
+
 function collectEffectivePolicyForRelPath(repoRoot, targetRel) {
   const cleanRel = String(targetRel || '').replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
   const segments = cleanRel.split('/').filter(Boolean);
@@ -449,20 +819,34 @@ function collectEffectivePolicyForRelPath(repoRoot, targetRel) {
       eff = eff ? mergeGuardsPolicies(eff, parsed) : parsed;
     }
   }
-  return eff || createDefaultGuardsPolicy();
+  let resolved = eff || createDefaultGuardsPolicy();
+  const packsLock = readPacksLockOrNull(repoRoot);
+  if (packsLock) resolved = mergeSessionOverlay(resolved, packsLock);
+  return resolved;
 }
 
-function readEffectiveRootPolicyOrExit(dir) {
+function readEffectiveRootPolicyOrExit(dir, opts = {}) {
   const guardsPath = path.join(dir, 'GUARDS.md');
+  let policy;
   if (!fs.existsSync(guardsPath)) {
-    return createDefaultGuardsPolicy();
+    policy = createDefaultGuardsPolicy();
+  } else {
+    try {
+      policy = parseGuardsPolicy(fs.readFileSync(guardsPath, 'utf8'));
+    } catch (err) {
+      console.error(`Malformed GUARDS.md at ${guardsPath} (failing closed): ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(2);
+    }
   }
-  try {
-    return parseGuardsPolicy(fs.readFileSync(guardsPath, 'utf8'));
-  } catch (err) {
-    console.error(`Malformed GUARDS.md at ${guardsPath} (failing closed): ${err instanceof Error ? err.message : String(err)}`);
-    process.exit(2);
+  if (!opts.ignorePacks) {
+    const packsLock = readPacksLockOrNull(dir);
+    if (packsLock) policy = mergeSessionOverlay(policy, packsLock);
   }
+  if (opts.includeSession) {
+    const sess = loadActiveSessionOverlayForDir(dir, opts.sessionId || '');
+    if (sess) policy = mergeSessionOverlay(policy, sess);
+  }
+  return policy;
 }
 
 function readEffectiveRootDenyPaths(dir) {
@@ -486,9 +870,9 @@ function runHookRuntime(deps) {
   const HOOK_DIR = hPath.dirname(hFileUrlToPath(importMetaUrl));
   const INSTALLED_REPO_ROOT = hPath.resolve(HOOK_DIR, '..');
 
-  const FILE_TOOL_RE = /^(Read|read_files|editor|Edit|MultiEdit|Write|NotebookEdit|read|edit|write|read_file|write_file|edit_file|apply_patch|view_file|write_to_file|replace_in_file|apply_diff|insert_content|replace|replace_file_content|multi_replace_file_content|view|create|str_replace_editor)$/;
-  const WRITE_TOOL_RE = /^(editor|Edit|MultiEdit|Write|NotebookEdit|edit|write|write_file|edit_file|apply_patch|write_to_file|replace_in_file|apply_diff|insert_content|replace|replace_file_content|multi_replace_file_content|create|str_replace_editor)$/;
-  const SHELL_TOOL_RE = /^(Bash|Shell|bash|sh|zsh|PowerShell|powershell|pwsh|shell|exec_command|run_shell_command|execute_command|run_terminal_cmd|terminal|run_command|run_commands|run_in_terminal|local_shell|Monitor|exec)$/;
+  const FILE_TOOL_RE = /^(Read|read_files|editor|Edit|MultiEdit|Write|NotebookEdit|read|edit|write|read_file|write_file|edit_file|apply_patch|view_file|write_to_file|replace_in_file|apply_diff|insert_content|replace|replace_file_content|multi_replace_file_content|view|create|str_replace_editor|ReadFile|WriteFile|StrReplaceFile|Create|ApplyPatch|fs_read|fs_write)$/;
+  const WRITE_TOOL_RE = /^(editor|Edit|MultiEdit|Write|NotebookEdit|edit|write|write_file|edit_file|apply_patch|write_to_file|replace_in_file|apply_diff|insert_content|replace|replace_file_content|multi_replace_file_content|create|str_replace_editor|WriteFile|StrReplaceFile|Create|ApplyPatch|fs_write)$/;
+  const SHELL_TOOL_RE = /^(Bash|Shell|bash|sh|zsh|PowerShell|powershell|pwsh|shell|exec_command|run_shell_command|execute_command|run_terminal_cmd|terminal|run_command|run_commands|run_in_terminal|local_shell|Monitor|exec|Execute|execute_bash|execute_pwsh)$/;
   const PATH_ARG_KEYS = new Set([
     'file_path', 'filePath', 'path', 'target_file', 'targetFile', 'notebook_path', 'notebookPath', 'cwd',
   ]);
@@ -578,6 +962,32 @@ function runHookRuntime(deps) {
     process.exit(2);
   }
 
+  function emitProtocolAsk(msg) {
+    if (agent === 'antigravity') {
+      hFs.writeSync(1, `${JSON.stringify({ decision: 'force_ask', reason: msg })}\n`);
+      process.exit(0);
+    }
+    if (agent === 'claude') {
+      hFs.writeSync(1, `${JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'ask',
+          permissionDecisionReason: msg,
+        },
+      })}\n`);
+      process.exit(0);
+    }
+    if (agent === 'copilot') {
+      process.stdout.write(`${JSON.stringify({ permissionDecision: 'ask', permissionDecisionReason: msg })}\n`);
+      process.exit(0);
+    }
+    if (agent === 'gemini') {
+      process.stdout.write(`${JSON.stringify({ decision: 'ask', reason: msg, systemMessage: msg })}\n`);
+      process.exit(0);
+    }
+    emitProtocolDeny(msg);
+  }
+
   function resolveRealPathBestEffort(absPath, depth = 0) {
     if (depth > 16) {
       emitProtocolDeny('GUARDS.md hook: symlink resolution exceeded 16 hops (failing closed)', true);
@@ -625,6 +1035,114 @@ function runHookRuntime(deps) {
   }
 
   const parsedPolicies = new Map();
+  let hookPacksOverlay = null;
+  let hookPackCustomDetectors = [];
+  let hookSessionOverlay = null;
+
+  function sanitizeHookSessionId(raw) {
+    const cleaned = String(raw || 'active')
+      .trim()
+      .replace(/[^A-Za-z0-9._-]/g, '_')
+      .replace(/^\.+/, '_')
+      .slice(0, 120);
+    return cleaned || 'active';
+  }
+
+  function isInsideRepoRoot(repoRoot, candidateReal) {
+    const rel = hPath.relative(repoRoot, candidateReal);
+    return rel !== '..' && !rel.startsWith(`..${hPath.sep}`) && !hPath.isAbsolute(rel);
+  }
+
+  function loadHookPacksLock(repoRoot) {
+    const lockPath = hPath.join(repoRoot, '.guards', 'packs.lock.json');
+    if (!hFs.existsSync(lockPath)) return null;
+    try {
+      const lockReal = resolveRealPathBestEffort(lockPath);
+      if (!isInsideRepoRoot(repoRoot, lockReal)) {
+        throw new Error('packs.lock.json symlink escapes repository root');
+      }
+      const st = hFs.statSync(lockReal);
+      if (!st.isFile() || st.size > 262144) {
+        throw new Error('packs.lock.json must be a regular file <= 256 KB');
+      }
+      const parsed = JSON.parse(hFs.readFileSync(lockReal, 'utf8'));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('packs.lock.json must hold a JSON object');
+      }
+      const denyPaths = Array.isArray(parsed.denyPaths)
+        ? parsed.denyPaths.filter((p) => typeof p === 'string' && p.trim() && !p.includes('\0')).map(normalizeDenyPattern)
+        : [];
+      const denylist = Array.isArray(parsed.denylist)
+        ? parsed.denylist.filter((s) => typeof s === 'string' && s.length > 0 && s.length <= 2048)
+        : [];
+      const actions = parsed.actions && typeof parsed.actions === 'object' && !Array.isArray(parsed.actions)
+        ? validateActionsSection(parsed.actions)
+        : {};
+      if (Array.isArray(parsed.customDetectors) && parsed.customDetectors.length > 0) {
+        const cd = validateCustomDetectorsConfig({ version: '1.0', detectors: parsed.customDetectors });
+        if (!cd.ok) throw new Error(cd.error);
+        hookPackCustomDetectors = cd.detectors;
+      }
+      return { denyPaths, denylist, actions };
+    } catch (err) {
+      emitProtocolDeny(
+        `GUARDS.md hook: malformed .guards/packs.lock.json (${err && err.message ? err.message : String(err)}); failing closed`,
+        true,
+      );
+      return null;
+    }
+  }
+
+  function loadHookSessionOverlay(repoRoot, extraKey = '') {
+    const sessionsDir = hPath.join(repoRoot, '.guards', 'sessions');
+    if (!hFs.existsSync(sessionsDir)) return null;
+    const keys = ['active'];
+    const envKey = process.env.GUARDS_SESSION_ID || process.env.CLAUDE_SESSION_ID || process.env.AGY_CONVERSATION_ID || '';
+    if (envKey) {
+      const sk = sanitizeHookSessionId(envKey);
+      if (!keys.includes(sk)) keys.push(sk);
+    }
+    if (extraKey) {
+      const xk = sanitizeHookSessionId(extraKey);
+      if (!keys.includes(xk)) keys.push(xk);
+    }
+    let merged = null;
+    for (const k of keys) {
+      const file = hPath.join(sessionsDir, `${k}.json`);
+      if (!hFs.existsSync(file)) continue;
+      try {
+        const fileReal = resolveRealPathBestEffort(file);
+        if (!isInsideRepoRoot(repoRoot, fileReal)) continue;
+        const st = hFs.statSync(fileReal);
+        if (!st.isFile() || st.size > 65536) continue;
+        const parsed = JSON.parse(hFs.readFileSync(fileReal, 'utf8'));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+        if (parsed.expiresAt !== undefined) {
+          const exp = Date.parse(String(parsed.expiresAt));
+          if (!Number.isFinite(exp) || exp <= Date.now()) continue;
+        }
+        const denyPaths = Array.isArray(parsed.denyPaths)
+          ? parsed.denyPaths.filter((p) => typeof p === 'string' && p.trim() && !p.includes('\0')).map(normalizeDenyPattern)
+          : [];
+        const denylist = Array.isArray(parsed.denylist)
+          ? parsed.denylist.filter((s) => typeof s === 'string' && s.length > 0 && s.length <= 2048)
+          : [];
+        const actions = parsed.actions && typeof parsed.actions === 'object' && !Array.isArray(parsed.actions)
+          ? validateActionsSection(parsed.actions)
+          : {};
+        merged = merged
+          ? {
+            denyPaths: unionStrings(merged.denyPaths, denyPaths),
+            denylist: unionStrings(merged.denylist, denylist),
+            actions: mergeActionMaps(merged.actions, actions),
+          }
+          : { denyPaths, denylist, actions };
+      } catch {
+        // ignore unreadable/expired session overlay file
+      }
+    }
+    return merged;
+  }
 
   function collectPolicyForTarget(repoRoot, targetRel) {
     const cleanTargetRel = String(targetRel || '').replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
@@ -654,7 +1172,10 @@ function runHookRuntime(deps) {
         eff = eff ? mergeGuardsPolicies(eff, parsed) : parsed;
       }
     }
-    return eff || createDefaultGuardsPolicy();
+    let resolved = eff || createDefaultGuardsPolicy();
+    if (hookPacksOverlay) resolved = mergeSessionOverlay(resolved, hookPacksOverlay);
+    if (hookSessionOverlay) resolved = mergeSessionOverlay(resolved, hookSessionOverlay);
+    return resolved;
   }
 
   function toCheckablePath(repoRoot, absPath) {
@@ -1854,9 +2375,9 @@ function runHookRuntime(deps) {
   const LEFT_OUT_RE = /^--?(?:exclude|exclude-dir|exclude-from|ignore|ignores|ignore-dir|ignore-pattern|ignore-glob|omit)$/;
   const OUTPUT_RE = /^(?:-o|-O|-out|--out|--output|--output-file|--output-document|--outfile|--out-file)$/;
   const TEMPLATE_RE = /\.(?:example|sample|template|defaults|dist|schema|d\.ts)$/i;
-  const OWN_HINT_RE = /guards\.(?:md|lock)$|[\\/]\.(?:guards|claude|codex|opencode|cursor|windsurf|clinerules|roo|gemini|agents|github|git|aider|continue|pre-commit)/i;
+  const OWN_HINT_RE = /guards\.(?:md|lock)$|[\\/]\.(?:guards|claude|codex|opencode|cursor|windsurf|clinerules|roo|gemini|agents|github|git|kimi-code|qwen|kiro|factory|amp|aider|continue|zed|trae|pre-commit)/i;
   // The policy, the hook and the settings that switch it on: a program nobody here knows is not let near them.
-  const CORE_OWN_RE = /(?:^|\/)(?:guards\.(?:md|lock)$|\.guards(?:\/|$)|\.claude\/(?:settings|hooks)|\.codex\/|\.cursor\/hooks|\.windsurf\/hooks|\.clinerules\/hooks|\.gemini\/(?:settings|config\/hooks)|\.agents\/hooks|\.opencode\/|\.github\/hooks)/i;
+  const CORE_OWN_RE = /(?:^|\/)(?:guards\.(?:md|lock)$|\.guards(?:\/|$)|\.claude\/(?:settings|hooks)|\.codex\/|\.cursor\/hooks|\.windsurf\/hooks|\.clinerules\/hooks|\.gemini\/(?:settings|config\/hooks)|\.agents\/hooks|\.opencode\/|\.github\/hooks|\.kimi-code\/|\.qwen\/|\.kiro\/(?:hooks|agents)|\.factory\/|\.amp\/|\.zed\/)/i;
   const ONLY_LOOKS_RE = /^(?:--check|--dry-run|--list-different|--diff|check|lint|validate|doctor|sync|verify-conformance|view|show|status)$/;
   const FOLDER_FILES_MAX = 200000;
   const FOLDER_TIME_MAX_MS = 2500;
@@ -3910,7 +4431,8 @@ function runHookRuntime(deps) {
         if (cli !== -1 && !said.includes('--dry-run') && !said.slice(0, cli).some((text) => /^(?:install|i|add|uninstall|remove|rm|view|info|show|update|up|outdated|ls|list|why|publish|pack|search|audit)$/.test(text))) {
           const rest = said.slice(cli + 1);
           const older = /@[\d^~v]/.test(programName(said[cli])) && rest.some((text) => /^(?:install-hooks|--hooks)$/.test(text));
-          if (rest.includes('uninstall') || rest.includes('--force') || older) refuseChange(`"${said.slice(cli).join(' ').slice(0, 200)}": it would take off or replace the policy or its hook ${HUMAN}. Add --dry-run to see what it would do`);
+          const clearsSession = rest[0] === 'session' && rest.includes('clear');
+          if (rest.includes('uninstall') || rest.includes('--force') || older || clearsSession) refuseChange(`"${said.slice(cli).join(' ').slice(0, 200)}": it would take off or replace the policy or its hook ${HUMAN}. Add --dry-run to see what it would do`);
         }
 
         // Commands that print what they load: docker compose config, dotenv list, bun -p process.env.
@@ -4775,11 +5297,13 @@ function runHookRuntime(deps) {
     process.env.GUARDS_REPO_ROOT || (/^git-/.test(agent) ? '' : process.env.CLAUDE_PROJECT_DIR) || INSTALLED_REPO_ROOT,
   );
   const repoRootReal = resolveRealPathBestEffort(repoRootRaw);
-  const rootPolicy = collectPolicyForTarget(repoRootReal, '');
+  hookPacksOverlay = loadHookPacksLock(repoRootReal);
+  hookSessionOverlay = loadHookSessionOverlay(repoRootReal);
+  let rootPolicy = collectPolicyForTarget(repoRootReal, '');
 
   // Mode 1: UNIX streaming redaction (--event stream-redact)
   if (event === 'stream-redact') {
-    const proc = createStreamProcessor(policyToScanOptions(rootPolicy, { stripAnsi: true }));
+    const proc = createStreamProcessor(policyToScanOptions(rootPolicy, { stripAnsi: true, customDetectors: hookPackCustomDetectors }));
     const decoder = new HStringDecoder('utf8');
     process.stdout.on('error', (err) => {
       if (err && err.code === 'EPIPE') process.exit(0);
@@ -5017,6 +5541,15 @@ function runHookRuntime(deps) {
     emitProtocolDeny('GUARDS.md hook: malformed JSON payload (failing closed)', true);
   }
 
+  const payloadSessionKey = String(
+    payload?.conversationId || payload?.session_id || payload?.sessionId || payload?.conversation_id || '',
+  ).trim();
+  if (payloadSessionKey) {
+    hookSessionOverlay = loadHookSessionOverlay(repoRootReal, payloadSessionKey);
+    folderPolicies.clear();
+    rootPolicy = collectPolicyForTarget(repoRootReal, '');
+  }
+
   let toolName = '';
   let toolInput = {};
   let toolOutput = null;
@@ -5103,8 +5636,10 @@ function runHookRuntime(deps) {
       baseCwd = payload.cwd || process.cwd();
     } else {
       toolName = String(payload.tool_name || payload.toolName || '');
-      const ti = payload.tool_input ?? payload.toolInput ?? {};
-      toolInput = typeof ti === 'string' && agent === 'gemini' ? JSON.parse(ti) : ti;
+      const ti = payload.tool_input ?? payload.toolInput ?? payload.toolArgs ?? {};
+      const encoded = typeof ti === 'string' && (agent === 'gemini'
+        || (['kimi', 'qwen', 'kiro', 'factory'].includes(agent) && /^\s*\{/.test(ti)));
+      toolInput = encoded ? JSON.parse(ti) : ti;
       toolOutput = payload.tool_response ?? payload.tool_output ?? payload.output ?? null;
       baseCwd = typeof payload.cwd === 'string' && payload.cwd ? payload.cwd : process.cwd();
     }
@@ -5115,7 +5650,7 @@ function runHookRuntime(deps) {
   if (event === 'post') {
     if (rootPolicy.boundaries.toolOutput === 'block' && rootPolicy.mode === 'enforce' && toolOutput !== null) {
       const serializedOut = stripAnsiSgr(typeof toolOutput === 'string' ? toolOutput : JSON.stringify(toolOutput));
-      const hits = scanDeterministic(serializedOut, policyToScanOptions(rootPolicy));
+      const hits = scanDeterministic(serializedOut, policyToScanOptions(rootPolicy, { customDetectors: hookPackCustomDetectors }));
       if (hits.length > 0) {
         const cats = Array.from(new Set(hits.map((h) => h.category))).join(', ');
         emitProtocolDeny(`GUARDS.md boundaries.tool_output blocked ${toolName} response (${cats})`);
@@ -5173,12 +5708,16 @@ function runHookRuntime(deps) {
     if (allStrings.length > 0) {
       const scanOpts = policyToScanOptions(rootPolicy, {
         onlySecrets: tcAction === 'block_secrets',
+        customDetectors: hookPackCustomDetectors,
       });
       const text = stripAnsiSgr(allStrings.join('\n'));
       hits.push(...scanDeterministic(text, scanOpts).filter(real(text)));
     }
     if (secretOnlyStrings.length > 0) {
-      const secretOpts = policyToScanOptions(rootPolicy, { onlySecrets: true });
+      const secretOpts = policyToScanOptions(rootPolicy, {
+        onlySecrets: true,
+        customDetectors: hookPackCustomDetectors,
+      });
       const text = stripAnsiSgr(secretOnlyStrings.join('\n'));
       hits.push(...scanDeterministic(text, secretOpts).filter(real(text)));
     }
@@ -5192,6 +5731,31 @@ function runHookRuntime(deps) {
     }
   }
 
+  let actionCommand = '';
+  if (SHELL_TOOL_RE.test(toolName)) {
+    const given = typeof toolInput === 'string' ? toolInput : toolInput?.command ?? toolInput?.commands ?? toolInput?.command_line ?? toolInput?.cmd ?? toolInput?.script ?? '';
+    const texts = (Array.isArray(given) ? given : [given]).map((one) => (one && typeof one === 'object' ? String(one.command ?? one.cmd ?? '') : String(one ?? '')));
+    actionCommand = texts.filter(Boolean).join(' ; ');
+  }
+  const actionRes = evaluateActionGate(rootPolicy, {
+    toolName,
+    toolArgs: toolInput,
+    command: actionCommand,
+    host: agent,
+  });
+  if (actionRes.matched) {
+    if (rootPolicy.mode === 'dry-run') {
+      recordHookReceipt(repoRootReal, 'action', 'flag', actionRes.reasonCode || 'GUARDS_ACTION_FLAGGED', [actionRes.action]);
+      process.stderr.write(`[dry-run] ${actionRes.reason}\n`);
+    } else if (actionRes.decision === 'deny') {
+      recordHookReceipt(repoRootReal, 'action', 'block', actionRes.reasonCode || 'GUARDS_ACTION_DENIED', [actionRes.action]);
+      emitProtocolDeny(actionRes.reason);
+    } else if (actionRes.decision === 'ask') {
+      recordHookReceipt(repoRootReal, 'action', 'ask', actionRes.reasonCode || 'GUARDS_ACTION_ASK', [actionRes.action]);
+      emitProtocolAsk(actionRes.reason);
+    }
+  }
+
   emitProtocolAllow();
 }
 
@@ -5202,7 +5766,7 @@ function buildDenyPathsHookScript() {
     '#!/usr/bin/env node',
     '/**',
     ` * Universal fail-closed coding-agent and git hook generated by guards-md ${CLI_VERSION}. npx guards-md sync writes this file again, so do not edit it.`,
-    ' * Supports --agent <claude|codex|opencode|cursor|windsurf|cline|gemini|copilot|antigravity|git-pre-commit|git-commit-msg|aider-lint>',
+    ' * Supports --agent <claude|codex|opencode|cursor|windsurf|cline|gemini|copilot|antigravity|kimi|qwen|kiro|factory|git-pre-commit|git-commit-msg|aider-lint>',
     ' * and --event <pre|post|stream-redact> (default: --agent claude --event pre).',
     ' *',
     ' * Copyright 2026 Framers Lab, Inc. SPDX-License-Identifier: Apache-2.0',
@@ -5528,8 +6092,9 @@ const firstJson = (text) => {
 const OWN_FILES = {
   'deny-paths-hook.mjs': (text) => text.slice(0, 600).includes('generated by guards-md'),
   'managed.json': (text) => NOTE_LISTS.every((k) => Array.isArray(firstJson(text)?.[k])),
+  'packs.lock.json': (text) => firstJson(text)?.version === '1.0' && Array.isArray(firstJson(text)?.packs),
   'receipts.jsonl': (text) => text.trim() === '' || ['boundary', 'decision', 'reasonCode'].every((k) => typeof firstJson(text.trim().split('\n', 1)[0])?.[k] === 'string'),
-  '.gitignore': (text) => text.split(/\r?\n/).every((l) => ['', 'receipts.jsonl', 'managed.json'].includes(l)),
+  '.gitignore': (text) => text.split(/\r?\n/).every((l) => ['', 'receipts.jsonl', 'managed.json', 'sessions/'].includes(l)),
 };
 function isOwnFile(dir, name) {
   try {
@@ -5569,9 +6134,18 @@ const AGENT_FILES = {
   gemini: ['.gemini/settings.json', '.geminiignore'],
   copilot: ['.github/hooks/guards-md.json'],
   antigravity: ['.agents/hooks.json'],
+  kimi: ['.kimi-code/config.toml'],
+  qwen: ['.qwen/settings.json'],
+  kiro: ['.kiro/hooks/guards-md.json'],
+  factory: ['.factory/hooks.json'],
+  amp: ['.amp/settings.json'],
   aider: ['.aider.conf.yml', '.aiderignore'],
   goose: ['.goosehints', '.gooseignore'],
   continue: ['.continue/rules/guards-md.md', '.continueignore'],
+  jetbrains: ['.aiignore'],
+  zed: ['.zed/settings.json'],
+  augment: ['.augmentignore'],
+  trae: ['.trae/.ignore'],
 };
 
 // The line Claude Code starts the hook with, and prints in front of every refusal. The folder comes from Node and not from the
@@ -5588,6 +6162,8 @@ const plainCommand = (agent, event = 'pre') => `node ${HOOK_FILE} --agent ${agen
 const ANTIGRAVITY_REFUSAL = '{"decision":"deny","reason":"GUARDS.md: the check could not run. It needs Node 18 or newer, and the folder .guards of this repository."}';
 const ANTIGRAVITY_COMMAND = `node ../${HOOK_FILE} --agent antigravity --event pre || printf '${ANTIGRAVITY_REFUSAL}' || echo ${ANTIGRAVITY_REFUSAL}`;
 
+const FACTORY_COMMAND = `node "\${FACTORY_PROJECT_DIR:-.}/${HOOK_FILE}" --agent factory --event pre`;
+
 // Every line a version of this tool has written for an agent. Only an entry that is one of these, whole, is ours.
 const OLD_CLAUDE_COMMAND = `node "\${CLAUDE_PROJECT_DIR:-.}/${HOOK_FILE}" --agent claude --event pre`;
 const ownCommands = (agent, below) => ({
@@ -5595,17 +6171,27 @@ const ownCommands = (agent, below) => ({
   codex: [codexCommand(below), codexCommand(''), `node ${HOOK_FILE}`],
   gemini: [plainCommand('gemini'), plainCommand('gemini', 'post')],
   antigravity: [ANTIGRAVITY_COMMAND],
+  factory: [FACTORY_COMMAND, plainCommand('factory'), `node ${HOOK_FILE}`],
 })[agent] || [plainCommand(agent), `node ${HOOK_FILE}`];
 
-const CLAUDE_MATCHER = '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell|Grep|Glob|Monitor)$';
+const CLAUDE_MATCHER = '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell|Grep|Glob|Monitor|mcp__.*)$';
 const CODEX_MATCHER = '^(apply_patch|read_file|write_file|edit_file|view_file|Bash|shell|exec_command)$';
 // What earlier versions wrote there. Any other matcher is the user's.
-const OLD_CLAUDE_MATCHERS = ['^(Read|Edit|MultiEdit|Write|NotebookEdit)$', '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash)$', '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell)$'];
+const OLD_CLAUDE_MATCHERS = [
+  '^(Read|Edit|MultiEdit|Write|NotebookEdit)$',
+  '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash)$',
+  '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell)$',
+  '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell|Grep|Glob|Monitor)$',
+];
 
 // Whose entry it is: 'ours', 'theirs' for a line of the user's that starts this folder's hook in its own way, or '' for
 // anything else. The check of another folder (`packages/api/.guards/...`) is not this folder's.
 function whoseHook(hook, agent, dir, below) {
-  const command = typeof hook?.command === 'string' ? hook.command : hook?.bash;
+  const command = typeof hook?.command === 'string'
+    ? hook.command
+    : typeof hook?.action?.command === 'string'
+      ? hook.action.command
+      : hook?.bash;
   if (typeof command !== 'string') return '';
   if (hook.args === undefined && ownCommands(agent, below).includes(command)) return 'ours';
   const line = [command, ...(Array.isArray(hook.args) ? hook.args : [])].join(' ').replace(/\$\([^()]*\)/g, '$TOP').replace(/["'`]/g, '').replaceAll('\\', '/');
@@ -5671,16 +6257,61 @@ const HOOK_EVENTS = {
   windsurf: ['pre_read_code', 'pre_write_code', 'pre_run_command', 'pre_mcp_tool_use'],
   gemini: ['BeforeTool', 'AfterTool'],
   copilot: ['preToolUse'],
+  qwen: ['PreToolUse'],
 };
 
 // Every hook entry in the settings of an agent, whatever the shape: a flat list, or groups with a list in each.
 function hookEntries(agent, settings) {
+  if (agent === 'kiro') return Array.isArray(settings?.hooks) ? settings.hooks : [];
+  if (agent === 'factory') {
+    return (Array.isArray(settings?.PreToolUse) ? settings.PreToolUse : []).flatMap((h) => (Array.isArray(h?.hooks) ? h.hooks : [h]));
+  }
   const events = agent === 'antigravity' ? Object.values(settings || {}).filter((v) => v?.enabled !== false) : [settings?.hooks];
   return events.flatMap((e) => Object.values(e && typeof e === 'object' ? e : {}))
     .flatMap((list) => (Array.isArray(list) ? list : [])).flatMap((h) => (Array.isArray(h?.hooks) ? h.hooks : [h]));
 }
 
-const agentComments = (agent) => agent === 'gemini'; // Gemini CLI reads its settings with comments in them
+const agentComments = (agent) => agent === 'gemini' || agent === 'zed'; // Gemini CLI and Zed read their settings with comments in them
+
+const ampRuleKey = (r) => `${r?.tool}:${r?.matches?.path}:${r?.action}`;
+
+function buildAmpPermissionRules(denyPaths, dryPolicy = false) {
+  if (dryPolicy) return [];
+  const readAndWritePaths = new Set(denyPaths);
+  for (const pattern of denyPaths) {
+    if (pattern.startsWith('**/')) readAndWritePaths.add(pattern.slice(3));
+  }
+  const writeOnlySelfProtected = [
+    'GUARDS.md',
+    '**/GUARDS.md',
+    'guards.lock',
+    '**/guards.lock',
+    '.guards/*',
+    '**/.guards/*',
+    '.amp/*',
+    '**/.amp/*',
+    '.claude/settings.json',
+    '.claude/settings.local.json',
+    '.claude/hooks/*',
+    '.codex/*',
+    '.opencode/*',
+  ];
+  const rules = [];
+  const seen = new Set();
+  const pushRule = (tool, pattern) => {
+    const key = `${tool}:${pattern}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    rules.push({ tool, matches: { path: pattern }, action: 'reject' });
+  };
+  for (const tool of ['Read', 'Edit', 'Write']) {
+    for (const pattern of readAndWritePaths) pushRule(tool, pattern);
+  }
+  for (const tool of ['Edit', 'Write']) {
+    for (const pattern of writeOnlySelfProtected) pushRule(tool, pattern);
+  }
+  return rules;
+}
 
 // How an agent's check stands in this folder: 'ours', 'theirs' or ''.
 function checkOfAgent(agent, dir, below) {
@@ -5689,10 +6320,31 @@ function checkOfAgent(agent, dir, below) {
   try {
     text = readOwnText(file);
     if (text === null) return '';
-    if (HOOK_EVENTS[agent] || agent === 'antigravity') {
+    if (HOOK_EVENTS[agent] || ['antigravity', 'factory', 'kiro'].includes(agent)) {
       const found = hookEntries(agent, openSettings(file, agentComments(agent)).value).map((h) => whoseHook(h, agent, dir, below));
       return found.includes('ours') ? 'ours' : found.includes('theirs') ? 'theirs' : '';
     }
+    if (agent === 'kimi') {
+      const at = findBlock(text, IGNORE_START, IGNORE_END);
+      if (at && text.slice(at.from, at.to).includes(HOOK_FILE)) return 'ours';
+      return text.includes(HOOK_FILE) ? 'theirs' : '';
+    }
+    if (agent === 'amp') {
+      const perms = openSettings(file).value?.['amp.permissions'];
+      if (!Array.isArray(perms)) return '';
+      const rawNote = firstJson(readOwnText(path.join(dir, '.guards', 'managed.json')) || '');
+      if (Array.isArray(rawNote?.agents) && rawNote.agents.includes('amp')) return 'ours';
+      return perms.some((r) => r?.action === 'reject' && ['.guards/*', '.amp/*', 'GUARDS.md'].includes(r?.matches?.path)) ? 'ours' : '';
+    }
+    if (agent === 'zed') {
+      const priv = openSettings(file, true).value?.private_files;
+      if (!Array.isArray(priv)) return '';
+      const rawNote = firstJson(readOwnText(path.join(dir, '.guards', 'managed.json')) || '');
+      if (Array.isArray(rawNote?.agents) && rawNote.agents.includes('zed')) return 'ours';
+      if (Array.isArray(rawNote?.zedPrivateFiles) && rawNote.zedPrivateFiles.some((p) => priv.includes(p))) return 'ours';
+      return '';
+    }
+    if (['jetbrains', 'augment', 'trae'].includes(agent)) return text.includes(IGNORE_START) ? 'ours' : '';
     if (agent === 'aider') return text.includes('deny-paths-hook.mjs') || (readOwnText(path.join(dir, '.aiderignore')) || '').includes('# guards-md:start') ? 'ours' : '';
     if (agent === 'goose') return text.includes('guards-md:managed') ? 'ours' : '';
   } catch {
@@ -6060,9 +6712,26 @@ function readManagedManifest(dir) {
   const standing = ALL_CODING_AGENTS.filter((a) => checkOfAgent(a, dir, below) !== '');
   const installed = standing.length > 0 || fs.existsSync(path.join(dir, HOOK_FILE));
   if (note && (Array.isArray(note.agents) || NOTE_LISTS.some((k) => note[k].length > 0) || !installed)) {
-    return { wereEmpty: {}, ...note, agents: Array.isArray(note.agents) ? note.agents.filter((a) => ALL_CODING_AGENTS.includes(a)) : [], old: !Array.isArray(note.agents) };
+    return {
+      wereEmpty: {},
+      ampPermissions: [],
+      zedPrivateFiles: [],
+      ...note,
+      ampPermissions: Array.isArray(note.ampPermissions) ? note.ampPermissions : [],
+      zedPrivateFiles: Array.isArray(note.zedPrivateFiles) ? note.zedPrivateFiles : [],
+      agents: Array.isArray(note.agents) ? note.agents.filter((a) => ALL_CODING_AGENTS.includes(a)) : [],
+      old: !Array.isArray(note.agents),
+    };
   }
-  const empty = { agents: [], claudePermissionsDeny: [], openCodePermissions: [], createdFiles: [], wereEmpty: {} };
+  const empty = {
+    agents: [],
+    claudePermissionsDeny: [],
+    openCodePermissions: [],
+    ampPermissions: [],
+    zedPrivateFiles: [],
+    createdFiles: [],
+    wereEmpty: {},
+  };
   if (!installed) return empty;
   let listed = [];
   try {
@@ -6084,14 +6753,30 @@ function readManagedManifest(dir) {
     ...empty,
     claudePermissionsDeny: now.length > then.length ? now : then,
     openCodePermissions: ourRun(listIn('.opencode/opencode.json', (s) => s.permissions).map(openCodeRuleKey), legacyOpenCodeRuleKeys(listed)),
-    createdFiles: ['.claude/settings.json', '.codex/hooks.json', '.opencode/opencode.json', '.opencode/package.json', '.cursor/hooks.json', '.windsurf/hooks.json', '.gemini/settings.json'],
+    ampPermissions: listIn('.amp/settings.json', (s) => s['amp.permissions']).map(ampRuleKey).filter((k) => buildAmpPermissionRules(listed).map(ampRuleKey).includes(k)),
+    zedPrivateFiles: listIn('.zed/settings.json', (s) => s.private_files).filter((p) => listed.includes(p)),
+    createdFiles: ['.claude/settings.json', '.codex/hooks.json', '.opencode/opencode.json', '.opencode/package.json', '.cursor/hooks.json', '.windsurf/hooks.json', '.gemini/settings.json', '.qwen/settings.json', '.factory/hooks.json', '.kiro/hooks/guards-md.json', '.amp/settings.json', '.zed/settings.json'],
     old: true,
     guessed: why,
   };
 }
 
-const noteText = ({ agents, claudePermissionsDeny, openCodePermissions, createdFiles, wereEmpty }) => `${JSON.stringify({
-  agents, claudePermissionsDeny, openCodePermissions, createdFiles, ...(Object.keys(wereEmpty).length > 0 ? { wereEmpty } : {}),
+const noteText = ({
+  agents,
+  claudePermissionsDeny,
+  openCodePermissions,
+  ampPermissions = [],
+  zedPrivateFiles = [],
+  createdFiles,
+  wereEmpty,
+}) => `${JSON.stringify({
+  agents,
+  claudePermissionsDeny,
+  openCodePermissions,
+  ...(ampPermissions.length > 0 ? { ampPermissions } : {}),
+  ...(zedPrivateFiles.length > 0 ? { zedPrivateFiles } : {}),
+  createdFiles,
+  ...(Object.keys(wereEmpty).length > 0 ? { wereEmpty } : {}),
 }, null, 2)}\n`;
 
 // The rules 1.3.2 and earlier wrote into opencode.json for a list of denied paths, as the keys the note of what was
@@ -6133,9 +6818,18 @@ function detectExistingOptionalAgents(dir) {
     ['gemini', ['.gemini', '.geminiignore', 'GEMINI.md']],
     ['antigravity', ['.agents/hooks.json', '.agents/rules', '.agents/workflows', '.agent/rules', '.agent/workflows']],
     ['copilot', ['.github/hooks', '.github/copilot-instructions.md']],
+    ['kimi', ['.kimi-code']],
+    ['qwen', ['.qwen']],
+    ['kiro', ['.kiro']],
+    ['factory', ['.factory']],
+    ['amp', ['.amp', 'AGENT.md']],
     ['aider', ['.aider.conf.yml', '.aiderignore']],
     ['goose', ['.goosehints', '.gooseignore']],
     ['continue', ['.continue', '.continueignore']],
+    ['jetbrains', ['.idea', '.junie', '.aiignore']],
+    ['zed', ['.zed']],
+    ['augment', ['.augment', '.augmentignore']],
+    ['trae', ['.trae', '.traeignore']],
   ];
   for (const [name, markers] of checks) {
     if (markers.some((m) => fs.existsSync(path.join(dir, m)))) {
@@ -6217,11 +6911,31 @@ function refuseSubfolder(dir, args) {
 
 // The names people know the agents by, for the messages a person reads.
 const AGENT_NAMES = {
-  claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', cursor: 'Cursor', copilot: 'GitHub Copilot', cline: 'Cline', windsurf: 'Windsurf',
-  gemini: 'Gemini CLI', antigravity: 'Antigravity', roo: 'Roo Code', continue: 'Continue', goose: 'Goose', aider: 'Aider',
+  claude: 'Claude Code',
+  codex: 'Codex',
+  opencode: 'OpenCode',
+  cursor: 'Cursor',
+  copilot: 'GitHub Copilot',
+  cline: 'Cline',
+  windsurf: 'Windsurf',
+  gemini: 'Gemini CLI',
+  antigravity: 'Antigravity',
+  kimi: 'Kimi Code',
+  qwen: 'Qwen Code',
+  kiro: 'Kiro',
+  factory: 'Factory Droid',
+  amp: 'Amp',
+  roo: 'Roo Code',
+  continue: 'Continue',
+  goose: 'Goose',
+  aider: 'Aider',
+  jetbrains: 'JetBrains AI',
+  zed: 'Zed',
+  augment: 'Augment Code',
+  trae: 'Trae',
 };
-// These have no hook of their own that could refuse a call; they get an ignore file and a line of instructions.
-const AGENTS_WITHOUT_HOOK = ['roo', 'continue', 'goose', 'aider'];
+// These have no hook of their own that could refuse a call; they get native permissions or an ignore file and instructions.
+const AGENTS_WITHOUT_HOOK = ['roo', 'continue', 'goose', 'aider', 'amp', 'jetbrains', 'zed', 'augment', 'trae'];
 const inWords = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
 
 const CODEX_APPROVAL = 'Start codex in this folder, trust the project, then open /hooks and approve this hook. Until you do, Codex skips it and says nothing, with --yolo too.';
@@ -6440,6 +7154,17 @@ const CLINE_SCRIPT = [
 // Any of the scripts a version of this tool wrote there, whole.
 const OUR_CLINE_SCRIPT = /^#!\/usr\/bin\/env sh\n# guards-md managed Cline PreToolUse hook\n(?:#[^\n]*\n)*ROOT=[^\n]*\nexec node "[^"\n]*\.guards\/deny-paths-hook\.mjs" --agent cline --event pre\n$/;
 
+const KIMI_BLOCK = [
+  IGNORE_START,
+  '# Start per repository: kimi --config-file .kimi-code/config.toml',
+  '[[hooks]]',
+  'event = "PreToolUse"',
+  'matcher = ".*"',
+  `command = "${plainCommand('kimi')}"`,
+  'timeout = 5',
+  IGNORE_END,
+  '',
+].join('\n');
 const AIDER_COMMAND = `node ${HOOK_FILE} --agent aider-lint`;
 const AIDER_BLOCK = `${IGNORE_START}\nread:\n  - GUARDS.md\nlint-cmd: "${AIDER_COMMAND}"\n${IGNORE_END}\n`;
 const GOOSE_LINE = '<!-- guards-md:managed --> Follow deterministic policy rules in GUARDS.md.';
@@ -6574,6 +7299,84 @@ const PLANS = {
       return { ...settings, 'guards-md': { ...ours, PreToolUse: withOurHook(at(ours, 'PreToolUse', 'list'), whose, { matcher: ANTIGRAVITY_MATCHER, hook }) } };
     });
   },
+  kimi(ctx) {
+    const file = path.join(ctx.dir, AGENT_FILES.kimi[0]);
+    const text = readOwnText(file) || '';
+    const at = findBlock(text, IGNORE_START, IGNORE_END);
+    const theirs = at ? `${text.slice(0, at.from)}${text.slice(at.to)}` : text;
+    if (theirs.includes('deny-paths-hook.mjs')) return { writes: at ? [[file, theirs]] : [] };
+    const block = withLineEndsOf(text, KIMI_BLOCK);
+    return { writes: [[file, at ? `${text.slice(0, at.from)}${block}${text.slice(at.to)}` : `${text}${text && !text.endsWith('\n') ? '\n' : ''}${block}`]] };
+  },
+  qwen(ctx) {
+    return planSettings(ctx, 'qwen', (settings, at, whose) => {
+      const hooks = at(settings, 'hooks', 'object');
+      return {
+        ...settings,
+        hooks: {
+          ...hooks,
+          PreToolUse: withOurHook(at(hooks, 'PreToolUse', 'list'), whose, {
+            matcher: '.*',
+            hook: { type: 'command', command: plainCommand('qwen') },
+          }),
+        },
+      };
+    });
+  },
+  kiro(ctx) {
+    return planSettings(ctx, 'kiro', (settings, at, whose) => {
+      if (settings.version !== undefined && settings.version !== 'v1') {
+        throw new LeaveAlone(path.join(ctx.dir, AGENT_FILES.kiro[0]), `unsupported Kiro hooks version ${JSON.stringify(settings.version)}`);
+      }
+      return {
+        version: 'v1',
+        ...settings,
+        hooks: withOurEntry(at(settings, 'hooks', 'list'), whose, {
+          name: 'guards-md-pre-tool-use',
+          trigger: 'PreToolUse',
+          matcher: '*',
+          action: { type: 'command', command: plainCommand('kiro') },
+        }),
+      };
+    }, { version: 'v1' });
+  },
+  factory(ctx) {
+    return planSettings(ctx, 'factory', (settings, at, whose) => ({
+      ...settings,
+      PreToolUse: withOurHook(at(settings, 'PreToolUse', 'list'), whose, {
+        matcher: '.*',
+        hook: { type: 'command', command: FACTORY_COMMAND },
+      }),
+    }));
+  },
+  amp(ctx) {
+    let rules;
+    const plan = planSettings(ctx, 'amp', (settings, at) => {
+      const list = at(settings, 'amp.permissions', 'list');
+      const before = new Set(ctx.note.ampPermissions || []);
+      const theirs = list.filter((r) => !before.has(ampRuleKey(r)));
+      const theirsKeys = new Set(theirs.map(ampRuleKey));
+      const desired = buildAmpPermissionRules(ctx.closed, ctx.dryPolicy);
+      rules = desired.filter((r) => before.has(ampRuleKey(r)) || !theirsKeys.has(ampRuleKey(r)));
+      return { ...settings, 'amp.permissions': [...rules, ...theirs] };
+    });
+    return { ...plan, note: { ampPermissions: rules.map(ampRuleKey) } };
+  },
+  zed(ctx) {
+    let rules;
+    const plan = planSettings(ctx, 'zed', (settings, at) => {
+      const list = at(settings, 'private_files', 'list');
+      const before = new Set(ctx.note.zedPrivateFiles || []);
+      const theirs = list.filter((r) => !before.has(r));
+      const desired = [...new Set(ctx.closed)];
+      rules = desired.filter((r) => before.has(r) || !theirs.includes(r));
+      return { ...settings, private_files: [...theirs, ...rules] };
+    });
+    return { ...plan, note: { zedPrivateFiles: rules } };
+  },
+  jetbrains: () => ({ writes: [] }),
+  augment: () => ({ writes: [] }),
+  trae: () => ({ writes: [] }),
   cline(ctx) {
     const file = path.join(ctx.dir, AGENT_FILES.cline[0]);
     const now = readOwnText(file);
@@ -6632,6 +7435,7 @@ const KNOWN_INSTALL_FLAGS = new Set([
   '--agents',
   '--all-agents',
   '--git',
+  '--packs',
   '--subfolder',
   '--dry-run',
   '--force',
@@ -6757,6 +7561,7 @@ const KNOWN_INIT_FLAGS = new Set([
   '--policy-url',
   '--from-repo',
   '--hooks',
+  '--packs',
   '--all',
   '--all-agents',
   '--git',
@@ -6850,7 +7655,11 @@ function cmdInit(args) {
     } else if (a === '--hooks' || a === '--all') {
       linkAgentsMd = true;
       installHooks = true;
-    } else if (a === '--subfolder') {
+    } else if (a === '--subfolder' || a === '--packs') {
+      if (a === '--packs') {
+        linkAgentsMd = true;
+        installHooks = true;
+      }
       hookForwardArgs.push(a);
     } else if (a === '--all-agents' || a === '--git' || (a.startsWith('--') && ALL_CODING_AGENTS.includes(a.slice(2)))) {
       linkAgentsMd = true;
@@ -7057,7 +7866,9 @@ function applyHooksInstallation(args, opts = {}) {
   refuseHomeFolder(dir);
   if (!opts.explicitAgents) refuseSubfolder(dir, args);
 
-  const policy = opts.policy || readEffectiveRootPolicyOrExit(dir);
+  const discoveredPacks = discoverInstalledPacks(dir);
+  const rawPolicy = opts.policy || readEffectiveRootPolicyOrExit(dir, { ignorePacks: true });
+  const policy = discoveredPacks.packs.length > 0 ? mergeSessionOverlay(rawPolicy, discoveredPacks) : rawPolicy;
   const { denyPaths } = policy.piiRedaction;
   const hookPath = path.join(dir, HOOK_FILE);
   const hookText = buildDenyPathsHookScript();
@@ -7065,10 +7876,12 @@ function applyHooksInstallation(args, opts = {}) {
   const below = gitFolderBelowTop(dir);
   const note = readManagedManifest(dir);
   const here = hereIn(dir);
+  const dryPolicy = policy.mode === 'dry-run' || ['off', 'flag'].includes(policy.boundaries.toolCall);
   const ctx = {
     dir, here, note, below: below || '', inGit: below !== null, refresh: Boolean(opts.refresh),
+    dryPolicy,
     // With mode: dry-run, or tool_call off or flag, no listed file is closed, so no agent gets a rule or an ignore line for one.
-    closed: policy.mode === 'dry-run' || ['off', 'flag'].includes(policy.boundaries.toolCall) ? [] : denyPaths,
+    closed: dryPolicy ? [] : denyPaths,
   };
 
   const touched = [];
@@ -7078,7 +7891,13 @@ function applyHooksInstallation(args, opts = {}) {
   const byHand = [];
   const gone = [];
   const created = new Set([...note.createdFiles, ...(opts.made || [])]);
-  const next = { claudePermissionsDeny: note.claudePermissionsDeny, openCodePermissions: note.openCodePermissions, wereEmpty: { ...note.wereEmpty } };
+  const next = {
+    claudePermissionsDeny: note.claudePermissionsDeny,
+    openCodePermissions: note.openCodePermissions,
+    ampPermissions: note.ampPermissions,
+    zedPrivateFiles: note.zedPrivateFiles,
+    wereEmpty: { ...note.wereEmpty },
+  };
 
   const differs = ([file, text]) => (text === null ? fs.existsSync(file) : !sameLines(readOwnText(file), text));
   const put = (file, text, mode) => {
@@ -7098,6 +7917,12 @@ function applyHooksInstallation(args, opts = {}) {
     if (ensureGuardsDirGitignore(path.dirname(hookPath), dryRun)) touched.push(path.join(path.dirname(hookPath), '.gitignore'));
     // A check that differs only in the version that wrote it is the same check.
     if (hookNow === null || hookSum(hookNow) !== hookSum(hookText)) put(hookPath, hookText, 0o755);
+    const packsLockPath = path.join(path.dirname(hookPath), 'packs.lock.json');
+    if (discoveredPacks.packs.length > 0 || args.includes('--packs')) {
+      put(packsLockPath, renderPacksLockJson(discoveredPacks));
+    } else if (fs.existsSync(packsLockPath) && isOwnFile(dir, 'packs.lock.json')) {
+      put(packsLockPath, null);
+    }
   }
 
   for (const agent of agents) {
@@ -7393,7 +8218,7 @@ function cmdUninstall(args) {
     inUse.push(file);
   };
 
-  for (const agent of [...Object.keys(HOOK_EVENTS), 'antigravity']) {
+  for (const agent of [...Object.keys(HOOK_EVENTS), 'antigravity', 'factory', 'kiro']) {
     const [rel] = AGENT_FILES[agent];
     attempt(rel, (file) => {
       const opened = openSettings(file, agentComments(agent));
@@ -7404,21 +8229,73 @@ function cmdUninstall(args) {
         return kept.length === entry.hooks.length ? [entry] : kept.length > 0 ? [{ ...entry, hooks: kept }] : [];
       }));
       const next = structuredClone(opened.value);
-      const place = agent === 'antigravity' ? 'guards-md' : 'hooks';
-      if (next[place] && typeof next[place] === 'object' && !Array.isArray(next[place])) for (const event of Object.keys(next[place])) next[place][event] = without(next[place][event]);
+      if (agent === 'factory') {
+        if (Array.isArray(next.PreToolUse)) next.PreToolUse = without(next.PreToolUse);
+      } else if (agent === 'kiro') {
+        if (Array.isArray(next.hooks)) next.hooks = without(next.hooks);
+      } else {
+        const place = agent === 'antigravity' ? 'guards-md' : 'hooks';
+        if (next[place] && typeof next[place] === 'object' && !Array.isArray(next[place])) for (const event of Object.keys(next[place])) next[place][event] = without(next[place][event]);
+      }
       if (agent === 'claude' && Array.isArray(next.permissions?.deny)) {
         const ours = new Set(note.claudePermissionsDeny);
         if (note.guessed) gone.push(...next.permissions.deny.filter((r) => ours.has(r)));
         next.permissions.deny = next.permissions.deny.filter((r) => !ours.has(r));
       }
       pruneEmptied(next, opened.value, note.wereEmpty[rel]);
-      for (const h of hookEntries(agent, next)) if (whose(h) === 'theirs') theirs(file, [h.command || h.bash, ...(h.args || [])].join(' '));
+      for (const h of hookEntries(agent, next)) {
+        if (whose(h) === 'theirs') {
+          const rawCmd = h.command || h?.action?.command || h.bash;
+          theirs(file, [rawCmd, ...(h.args || [])].join(' '));
+        }
+      }
       if (isDeepStrictEqual(next, opened.value)) return;
-      const nothingLeft = Object.keys(next).length === 0 || isDeepStrictEqual(next, { version: 1 });
+      const nothingLeft = Object.keys(next).length === 0
+        || isDeepStrictEqual(next, { version: 1 })
+        || (agent === 'kiro' && isDeepStrictEqual(next, { version: 'v1' }));
       const wasEmpty = (note.wereEmpty[rel] || []).includes('');
       put(file, !nothingLeft ? settingsText(opened, next) : created.has(rel) ? null : wasEmpty ? '' : settingsText(opened, next));
     });
   }
+
+  attempt(AGENT_FILES.amp[0], (file) => {
+    const rel = AGENT_FILES.amp[0];
+    const opened = openSettings(file);
+    const next = structuredClone(opened.value);
+    if (Array.isArray(next['amp.permissions'])) {
+      const ours = new Set(note.ampPermissions || []);
+      next['amp.permissions'] = next['amp.permissions'].filter((r) => !ours.has(ampRuleKey(r)));
+    }
+    pruneEmptied(next, opened.value, note.wereEmpty[rel]);
+    if (isDeepStrictEqual(next, opened.value)) return;
+    const nothingLeft = Object.keys(next).length === 0;
+    const wasEmpty = (note.wereEmpty[rel] || []).includes('');
+    put(file, !nothingLeft ? settingsText(opened, next) : created.has(rel) ? null : wasEmpty ? '' : settingsText(opened, next));
+  });
+
+  attempt(AGENT_FILES.zed[0], (file) => {
+    const rel = AGENT_FILES.zed[0];
+    const opened = openSettings(file, true);
+    const next = structuredClone(opened.value);
+    if (Array.isArray(next.private_files)) {
+      const ours = new Set(note.zedPrivateFiles || []);
+      next.private_files = next.private_files.filter((r) => !ours.has(r));
+    }
+    pruneEmptied(next, opened.value, note.wereEmpty[rel]);
+    if (isDeepStrictEqual(next, opened.value)) return;
+    const nothingLeft = Object.keys(next).length === 0;
+    const wasEmpty = (note.wereEmpty[rel] || []).includes('');
+    put(file, !nothingLeft ? settingsText(opened, next) : created.has(rel) ? null : wasEmpty ? '' : settingsText(opened, next));
+  });
+
+  attempt(AGENT_FILES.kimi[0], (file) => {
+    const text = readOwnText(file);
+    const at = findBlock(text, IGNORE_START, IGNORE_END);
+    const next = at ? `${text.slice(0, at.from)}${text.slice(at.to)}` : text;
+    if (next !== text) put(file, next.trim() ? next : null);
+    const own = next.split('\n').find((l) => l.includes('deny-paths-hook.mjs'));
+    if (own) theirs(file, own.trim());
+  });
 
   attempt(AGENT_FILES.opencode[0], (file) => {
     if (readOwnText(file).includes(HOOK_FILE)) put(file, null);
@@ -7500,6 +8377,16 @@ function cmdUninstall(args) {
   const hadCheck = isOwnFile(dir, 'deny-paths-hook.mjs');
   if (inUse.length === 0) {
     if (!hadCheck && fs.existsSync(path.join(dir, HOOK_FILE))) left.push(`${here(path.join(dir, HOOK_FILE))} is not a file this tool wrote, so it is left there.`);
+    const sessionsDir = path.join(guards, 'sessions');
+    if (fs.existsSync(sessionsDir) && fs.lstatSync(sessionsDir).isDirectory()) {
+      for (const entry of fs.readdirSync(sessionsDir)) {
+        if (!entry.endsWith('.json')) continue;
+        attempt(path.join('.guards', 'sessions', entry), (file) => {
+          const parsed = firstJson(readOwnText(file) || '');
+          if (parsed && typeof parsed.sessionId === 'string') put(file, null);
+        });
+      }
+    }
     for (const name of Object.keys(OWN_FILES)) attempt(path.join('.guards', name), (file) => {
       if (isOwnFile(dir, name) || (name === 'managed.json' && hadCheck)) put(file, null); // a merge can damage the note
     });
@@ -7539,9 +8426,13 @@ function pruneEmptied(next, before, keep = []) {
     const emptied = emptyParts(next).filter((p) => !were.has(p));
     if (emptied.length === 0) return;
     for (const p of emptied) {
+      if (Object.hasOwn(next, p)) {
+        delete next[p];
+        continue;
+      }
       const [outer, ...inner] = p.split('.');
       if (inner.length === 0) delete next[outer];
-      else delete next[outer][inner.join('.')];
+      else if (next[outer] && typeof next[outer] === 'object') delete next[outer][inner.join('.')];
     }
   }
 }
@@ -7551,13 +8442,27 @@ function pruneEmptied(next, before, keep = []) {
 // ---------------------------------------------------------------------------
 
 function loadRepoCustomDetectorsResult(dir) {
+  const packsLock = readPacksLockOrNull(dir);
+  const packDetectors = Array.isArray(packsLock?.customDetectors) ? packsLock.customDetectors : [];
+  const mergeWithPackDetectors = (base) => {
+    const seen = new Set(base.map((d) => d.id));
+    const out = [...base];
+    for (const d of packDetectors) {
+      if (!seen.has(d.id)) {
+        seen.add(d.id);
+        out.push(d);
+      }
+    }
+    return out;
+  };
+
   const relFile = path.join('.guards', 'custom-detectors.json');
   const fullPath = path.join(dir, relFile);
   let st;
   try {
     st = fs.lstatSync(fullPath);
   } catch (err) {
-    if (err && err.code === 'ENOENT') return { present: false, ok: true, detectors: [] };
+    if (err && err.code === 'ENOENT') return { present: packDetectors.length > 0, ok: true, detectors: packDetectors };
     return { present: true, ok: false, error: `Failed to stat ${relFile}: ${err instanceof Error ? err.message : String(err)}`, detectors: [] };
   }
   try {
@@ -7578,7 +8483,7 @@ function loadRepoCustomDetectorsResult(dir) {
     if (!parsed.ok) {
       return { present: true, ok: false, error: `${relFile}: ${parsed.error}`, detectors: [] };
     }
-    return { present: true, ok: true, detectors: parsed.detectors };
+    return { present: true, ok: true, detectors: mergeWithPackDetectors(parsed.detectors) };
   } catch (err) {
     return { present: true, ok: false, error: `Failed to read ${relFile}: ${err instanceof Error ? err.message : String(err)}`, detectors: [] };
   }
@@ -7688,10 +8593,15 @@ function cmdDoctor(args) {
     passed: false,
   };
 
+  const packsLock = readPacksLockOrNull(dir);
+  const effRootPolicy = packsLock && tree.rootPolicy
+    ? mergeSessionOverlay(tree.rootPolicy, packsLock)
+    : tree.rootPolicy;
+
   if (hookVersion && tree.ok) {
     selfTest.ran = true;
-    const rootDenyList = tree.rootPolicy?.piiRedaction?.denyPaths || [];
-    const hasDenyRule = rootDenyList.length > 0 && tree.rootPolicy?.boundaries?.toolCall !== 'off';
+    const rootDenyList = effRootPolicy?.piiRedaction?.denyPaths || [];
+    const hasDenyRule = rootDenyList.length > 0 && effRootPolicy?.boundaries?.toolCall !== 'off';
     const probeDenyPath = hasDenyRule
       ? (matchDenyPath('.env', rootDenyList) ? '.env' : synthesizePathFromGlob(rootDenyList[0]))
       : 'GUARDS.md';
@@ -7711,7 +8621,7 @@ function cmdDoctor(args) {
     selfTest.asked = [`${probeToolName === 'Read' ? 'Reading' : 'Editing'} ${probeDenyPath}`, `reading ${allowCandidate}`];
     selfTest.denyEnvExitCode = denyRun.status;
     selfTest.allowSrcExitCode = allowRun.status;
-    const isSoftMode = tree.rootPolicy?.mode === 'dry-run' || (hasDenyRule && tree.rootPolicy?.boundaries?.toolCall === 'flag');
+    const isSoftMode = effRootPolicy?.mode === 'dry-run' || (hasDenyRule && effRootPolicy?.boundaries?.toolCall === 'flag');
     const expectedDeny = isSoftMode ? 0 : 2;
     selfTest.passed = denyRun.status === expectedDeny && allowRun.status === 0;
   }
@@ -7726,6 +8636,7 @@ function cmdDoctor(args) {
     errors: tree.errors,
     hookInstalled,
     ...(hookInstalled ? { hookVersion: hookVersion || 'unknown', programVersion: CLI_VERSION } : {}),
+    ...(packsLock ? { installedPacks: packsLock.packs.map((p) => p.name), activePacks: packsLock.packs } : {}),
     selfTest,
     agents,
   };
@@ -7738,6 +8649,9 @@ function cmdDoctor(args) {
     console.log(`${ok ? 'OK' : 'NOT OK'}: ${os.homedir() && isInside(os.homedir(), dir) ? path.join('~', path.relative(os.homedir(), dir)) : dir}`);
     console.log(`  Policy:   ${tree.filesChecked} GUARDS.md file${tree.filesChecked === 1 ? '' : 's'} read, ${tree.ok ? 'no mistakes' : 'with mistakes'}`);
     for (const e of tree.errors) console.log(`            ${e}`);
+    if (packsLock) {
+      console.log(`  Packs:    ${packsLock.packs.length > 0 ? packsLock.packs.map((p) => (p.version ? `${p.name}@${p.version}` : p.name)).join(', ') : 'none'}`);
+    }
     if (selfTest.ran) {
       console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}, ${selfTest.asked[1]} was ${selfTest.allowSrcExitCode === 0 ? 'let through' : 'not let through'}.`);
     } else {
@@ -7812,6 +8726,7 @@ function evaluateSingleGatePayload(pipeline, payload) {
       text: typeof payload.text === 'string'
         ? (res.decision === 'redact' && typeof res.args?.text === 'string' ? res.args.text : payload.text)
         : JSON.stringify(res.args ?? toolArgs),
+      ...(res.actionDecision ? { actionDecision: res.actionDecision } : {}),
       ...(payload.args !== undefined ? { args: res.args } : {}),
     };
   }
@@ -7853,16 +8768,41 @@ function evaluateSingleGatePayload(pipeline, payload) {
 // Ends the program once everything it wrote has been taken. process.exit alone cuts off what a slow reader has not read yet.
 function endAfterOutput(code) {
   process.exitCode = code;
-  process.stdout.write('', () => process.exit(code));
+  if (process.stdout.destroyed || !process.stdout.writable) {
+    process.exit(code);
+    return;
+  }
+  const hold = setInterval(() => {}, 60_000);
+  process.stdout.write('', () => {
+    clearInterval(hold);
+    process.exit(code);
+  });
 }
 
 // Reads one stream as fast as the other one takes what comes of it, so that nothing piles up in memory.
 function readAtPaceOf(from, to, onData) {
+  let hold = null;
+  const release = () => {
+    if (hold !== null) {
+      clearInterval(hold);
+      hold = null;
+    }
+  };
   from.on('data', (chunk) => {
     onData(chunk);
     if (!to.writableNeedDrain) return;
     from.pause();
-    to.once('drain', () => from.resume());
+    if (hold === null) hold = setInterval(() => {}, 60_000);
+    const resume = () => {
+      to.removeListener('drain', resume);
+      to.removeListener('close', resume);
+      to.removeListener('error', resume);
+      release();
+      from.resume();
+    };
+    to.once('drain', resume);
+    to.once('close', resume);
+    to.once('error', resume);
   });
 }
 
@@ -7888,7 +8828,7 @@ function cmdGate(args) {
       process.exit(1);
     }
   }
-  const policy = readEffectiveRootPolicyOrExit(dir);
+  const policy = readEffectiveRootPolicyOrExit(dir, { includeSession: true });
   const pipeline = createGuardPipeline({ policy, repoRoot: dir });
   const raw = fs.readFileSync(0, 'utf8').trim();
   if (!raw) {
@@ -8377,11 +9317,14 @@ function createJsonRpcReader(onMessage, onParseError) {
 
 function writeJsonRpcMessage(stream, msg, framing = 'ndjson') {
   const payload = JSON.stringify(msg);
-  if (framing === 'content-length') {
-    const byteLen = Buffer.byteLength(payload, 'utf8');
-    stream.write(`Content-Length: ${byteLen}\r\n\r\n${payload}`);
+  const frame = framing === 'content-length'
+    ? `Content-Length: ${Buffer.byteLength(payload, 'utf8')}\r\n\r\n${payload}`
+    : `${payload}\n`;
+  if (stream === process.stdout && !stream.destroyed && stream.writable) {
+    const hold = setInterval(() => {}, 60_000);
+    stream.write(frame, () => clearInterval(hold));
   } else {
-    stream.write(`${payload}\n`);
+    stream.write(frame);
   }
 }
 
@@ -8546,9 +9489,16 @@ function cmdMcpWrap(args) {
     process.exit(2);
   }
 
-  const policy = readEffectiveRootPolicyOrExit(dir);
-  const dryRun = policy.mode === 'dry-run';
-  const scanOpts = policyToScanOptions(policy);
+  const basePolicy = readEffectiveRootPolicyOrExit(dir);
+  const customRes = loadRepoCustomDetectorsResult(dir);
+  const dryRun = basePolicy.mode === 'dry-run';
+  const getActiveMcpPolicy = () => {
+    const sess = loadActiveSessionOverlayForDir(dir);
+    return sess ? mergeSessionOverlay(basePolicy, sess) : basePolicy;
+  };
+  const scanOpts = policyToScanOptions(basePolicy, {
+    customDetectors: customRes.ok ? customRes.detectors : [],
+  });
   const pendingRequests = new Map();
   let clientFraming = 'ndjson';
   let childFraming = null;
@@ -8572,6 +9522,10 @@ function cmdMcpWrap(args) {
 
     if (!msg || typeof msg !== 'object') return;
     const isRequest = typeof msg.method === 'string' && hasJsonRpcId(msg);
+    const policy = getActiveMcpPolicy();
+    const effScanOpts = policyToScanOptions(policy, {
+      customDetectors: customRes.ok ? customRes.detectors : [],
+    });
 
     if (msg.method === 'tools/call' && isRequest) {
       const toolName = String(msg.params?.name || '');
@@ -8608,8 +9562,8 @@ function cmdMcpWrap(args) {
       }
 
       const tcAction = policy.boundaries.toolCall;
-      if (tcAction !== 'off' && scanOpts.enabled) {
-        const tcScanOpts = tcAction === 'block_secrets' ? { ...scanOpts, onlySecrets: true } : scanOpts;
+      if (tcAction !== 'off' && effScanOpts.enabled) {
+        const tcScanOpts = tcAction === 'block_secrets' ? { ...effScanOpts, onlySecrets: true } : effScanOpts;
         const stats = { hitCount: 0, categories: new Set() };
         const scrubbedArgs = scrubMcpValue(toolArgs, tcScanOpts, stats, tcAction === 'redact' && !dryRun);
         if (stats.hitCount > 0) {
@@ -8626,6 +9580,25 @@ function cmdMcpWrap(args) {
           if (tcAction === 'redact' && !dryRun && msg.params) {
             msg.params = { ...msg.params, arguments: scrubbedArgs };
           }
+        }
+      }
+
+      const actionRes = evaluateActionGate(policy, {
+        toolName,
+        toolArgs,
+        host: 'mcp-wrap',
+        interactive: false,
+      });
+      if (actionRes.matched) {
+        if (dryRun) {
+          process.stderr.write(`[dry-run] ${actionRes.reason}\n`);
+        } else {
+          if (jsonrpcErrors) {
+            sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: actionRes.reason } });
+          } else {
+            sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: actionRes.reason }] } });
+          }
+          return;
         }
       }
     }
@@ -8663,6 +9636,7 @@ function cmdMcpWrap(args) {
 
     const reqMeta = hasJsonRpcId(msg) ? pendingRequests.get(rpcIdKey(msg.id)) : null;
     if (hasJsonRpcId(msg)) pendingRequests.delete(rpcIdKey(msg.id));
+    const policy = getActiveMcpPolicy();
 
     const outAction = policy.boundaries.toolOutput;
     if (msg.result && typeof msg.result === 'object' && outAction !== 'off' && scanOpts.enabled) {
@@ -9602,6 +10576,315 @@ function cmdVerifyConformance(args) {
   console.log(`CONFORMANCE PASS: ${passed} checks verified against ${fixturesPath}`);
 }
 
+function formatActionRuleSummary(actionsObj) {
+  const entries = Object.entries(actionsObj || {});
+  if (entries.length === 0) return 'none';
+  return entries
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${k}=${typeof v === 'string' ? v : v.decision}`)
+    .join(', ');
+}
+
+function renderSessionPromoteYaml(overlay, basePolicy) {
+  const baseDeny = new Set(basePolicy?.piiRedaction?.denyPaths || []);
+  const baseDenylist = new Set(basePolicy?.piiRedaction?.denylist || []);
+  const baseActions = basePolicy?.actions || {};
+  const addedDenyPaths = (overlay.denyPaths || []).filter((p) => !baseDeny.has(p));
+  const addedDenylist = (overlay.denylist || []).filter((s) => !baseDenylist.has(s));
+  const mergedActions = mergeActionMaps(baseActions, overlay.actions || {});
+  const tightenedActions = {};
+  for (const [k, v] of Object.entries(mergedActions)) {
+    if (!isDeepStrictEqual(baseActions[k], v)) {
+      tightenedActions[k] = v;
+    }
+  }
+
+  const lines = [];
+  if (addedDenyPaths.length > 0 || addedDenylist.length > 0) {
+    lines.push('pii_redaction:');
+    if (addedDenyPaths.length > 0) {
+      lines.push('  deny_paths:');
+      for (const p of addedDenyPaths) {
+        lines.push(`    - "${p.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
+      }
+    }
+    if (addedDenylist.length > 0) {
+      lines.push('  denylist:');
+      for (const s of addedDenylist) {
+        lines.push(`    - "${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
+      }
+    }
+  }
+  if (Object.keys(tightenedActions).length > 0) {
+    lines.push('actions:');
+    for (const [name, rule] of Object.entries(tightenedActions).sort(([a], [b]) => a.localeCompare(b))) {
+      if (typeof rule === 'string') {
+        lines.push(`  ${name}: ${rule}`);
+      } else {
+        lines.push(`  ${name}:`);
+        lines.push(`    decision: ${rule.decision}`);
+        if (Array.isArray(rule.tools) && rule.tools.length > 0) {
+          lines.push(`    tools: ${JSON.stringify(rule.tools)}`);
+        }
+        if (Array.isArray(rule.commands) && rule.commands.length > 0) {
+          lines.push(`    commands: ${JSON.stringify(rule.commands)}`);
+        }
+        if (Array.isArray(rule.review) && rule.review.length > 0) {
+          lines.push(`    review: ${JSON.stringify(rule.review)}`);
+        }
+      }
+    }
+  }
+  return {
+    addedDenyPaths,
+    addedDenylist,
+    tightenedActions,
+    yamlSnippet: lines.length > 0 ? `${lines.join('\n')}\n` : '# Active session adds no rules beyond GUARDS.md\n',
+  };
+}
+
+function cmdSession(args) {
+  const sub = args[0] && !args[0].startsWith('-') ? args[0] : '';
+  const rest = sub ? args.slice(1) : args;
+  if (!['apply', 'status', 'clear', 'promote'].includes(sub)) {
+    console.error('Usage: guards-md session <apply|status|clear|promote> [options]');
+    process.exit(1);
+  }
+
+  let dir = process.cwd();
+  let explicitSession = '';
+  let prompt = '';
+  const promptParts = [];
+  let ttlMinutes = 480;
+  let clearAll = false;
+  let jsonOut = false;
+
+  for (let i = 0; i < rest.length; i += 1) {
+    const a = rest[i];
+    if (a === '--dir') {
+      if (!rest[i + 1]) {
+        console.error('Missing value for --dir');
+        process.exit(1);
+      }
+      dir = path.resolve(rest[i + 1]);
+      i += 1;
+    } else if (a === '--session') {
+      if (!rest[i + 1]) {
+        console.error('Missing value for --session');
+        process.exit(1);
+      }
+      explicitSession = rest[i + 1];
+      i += 1;
+    } else if (a === '--prompt') {
+      if (!rest[i + 1]) {
+        console.error('Missing value for --prompt');
+        process.exit(1);
+      }
+      prompt = rest[i + 1];
+      i += 1;
+    } else if (a === '--ttl-minutes') {
+      if (!rest[i + 1]) {
+        console.error('Missing value for --ttl-minutes');
+        process.exit(1);
+      }
+      ttlMinutes = Number(rest[i + 1]);
+      if (!Number.isFinite(ttlMinutes) || ttlMinutes <= 0 || ttlMinutes > 43200) {
+        console.error('Invalid --ttl-minutes (expected a positive number up to 43200)');
+        process.exit(1);
+      }
+      i += 1;
+    } else if (a === '--all' && sub === 'clear') {
+      clearAll = true;
+    } else if (a === '--json') {
+      jsonOut = true;
+    } else if (a.startsWith('-')) {
+      console.error(`Unknown option "${a}" for session ${sub}`);
+      process.exit(1);
+    } else if (sub === 'apply') {
+      promptParts.push(a);
+    } else {
+      dir = path.resolve(a);
+    }
+  }
+
+  const sessionId = sanitizeSessionId(explicitSession || defaultSessionIdFromEnv());
+  const guardsDir = path.join(dir, '.guards');
+  const sessionsDir = path.join(guardsDir, 'sessions');
+
+  if (sub === 'apply') {
+    const fullPrompt = (prompt || promptParts.join(' ')).trim();
+    if (!fullPrompt) {
+      console.error('Usage: guards-md session apply --prompt "<starting prompt>" [--session <id>] [--ttl-minutes <n>] [--dir <path>] [--json]');
+      process.exit(1);
+    }
+    const compiled = compileSessionOverlayFromPrompt(fullPrompt);
+    if (!compiled.ok) {
+      console.error(`Session compile failed: ${compiled.error}`);
+      process.exit(1);
+    }
+    const projectPolicy = readEffectiveRootPolicyOrExit(dir);
+    const existing = readSingleSessionOverlay(dir, sessionId);
+    const mergedActions = existing ? mergeActionMaps(existing.actions, compiled.actions) : compiled.actions;
+    const mergedDenyPaths = existing ? unionStrings(existing.denyPaths, compiled.denyPaths) : compiled.denyPaths;
+    const mergedDenylist = existing ? unionStrings(existing.denylist, compiled.denylist) : compiled.denylist;
+    const scrubbedPrompt = redactOnePass(
+      fullPrompt,
+      policyToScanOptions(createDefaultGuardsPolicy(), { onlySecrets: true }),
+    );
+
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + Math.round(ttlMinutes * 60_000)).toISOString();
+    const record = {
+      version: '1.0',
+      sessionId,
+      createdAt: existing?.createdAt || now.toISOString(),
+      expiresAt,
+      ttlMinutes,
+      prompt: scrubbedPrompt,
+      actions: mergedActions,
+      denyPaths: mergedDenyPaths,
+      denylist: mergedDenylist,
+    };
+
+    refuseHomeFolder(dir);
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    refuseElsewhere(dir, sessionsDir);
+    ensureGuardsDirGitignore(guardsDir, false, true);
+    const sessionFile = path.join(sessionsDir, `${sessionId}.json`);
+    refuseElsewhere(dir, sessionFile);
+    fs.writeFileSync(sessionFile, `${JSON.stringify(sortJsonKeysDeep(record), null, 2)}\n`, 'utf8');
+
+    const effectivePolicy = mergeSessionOverlay(projectPolicy, record);
+    if (jsonOut) {
+      console.log(JSON.stringify({
+        ok: true,
+        sessionId,
+        sessionFile,
+        expiresAt,
+        ttlMinutes,
+        overlay: {
+          actions: record.actions,
+          denyPaths: record.denyPaths,
+          denylist: record.denylist,
+        },
+        warnings: compiled.warnings,
+        effectivePolicy: {
+          mode: effectivePolicy.mode,
+          actions: effectivePolicy.actions,
+          denyPaths: effectivePolicy.piiRedaction.denyPaths,
+          denylist: effectivePolicy.piiRedaction.denylist,
+        },
+      }, null, 2));
+      return;
+    }
+    console.log(`Applied tighten-only session overlay "${sessionId}" in ${dir}`);
+    console.log(`  Expires:      ${expiresAt} (${ttlMinutes} min)`);
+    console.log(`  Actions:      ${formatActionRuleSummary(record.actions)}`);
+    console.log(`  Deny paths:   ${record.denyPaths.length > 0 ? record.denyPaths.join(', ') : 'none added'}`);
+    if (record.denylist.length > 0) {
+      console.log(`  Denylist:     ${record.denylist.length} literal token(s) added`);
+    }
+    console.log(`  Effective:    actions=[${formatActionRuleSummary(effectivePolicy.actions)}], deny_paths=${effectivePolicy.piiRedaction.denyPaths.length}`);
+    return;
+  }
+
+  if (sub === 'status') {
+    const projectPolicy = readEffectiveRootPolicyOrExit(dir);
+    const overlay = explicitSession
+      ? readSingleSessionOverlay(dir, sessionId)
+      : loadActiveSessionOverlayForDir(dir, sessionId);
+    const effectivePolicy = overlay ? mergeSessionOverlay(projectPolicy, overlay) : projectPolicy;
+    const out = {
+      ok: true,
+      rootDir: dir,
+      sessionId,
+      active: Boolean(overlay),
+      session: overlay,
+      projectPolicy: {
+        mode: projectPolicy.mode,
+        actions: projectPolicy.actions,
+        denyPaths: projectPolicy.piiRedaction.denyPaths,
+        denylist: projectPolicy.piiRedaction.denylist,
+      },
+      effectivePolicy: {
+        mode: effectivePolicy.mode,
+        actions: effectivePolicy.actions,
+        denyPaths: effectivePolicy.piiRedaction.denyPaths,
+        denylist: effectivePolicy.piiRedaction.denylist,
+      },
+    };
+    if (jsonOut) {
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+    console.log(`GUARDS.md Session Status (${dir})`);
+    console.log(`  Project policy:    mode=${projectPolicy.mode}, actions=[${formatActionRuleSummary(projectPolicy.actions)}], deny_paths=${projectPolicy.piiRedaction.denyPaths.length}`);
+    if (overlay) {
+      console.log(`  Session overlay:   ${overlay.sessionId} (expires ${overlay.expiresAt})`);
+      console.log(`                     actions=[${formatActionRuleSummary(overlay.actions)}], deny_paths=[${overlay.denyPaths.join(', ') || 'none'}]`);
+    } else {
+      console.log(`  Session overlay:   none active for "${sessionId}"`);
+    }
+    console.log(`  Effective policy:  mode=${effectivePolicy.mode}, actions=[${formatActionRuleSummary(effectivePolicy.actions)}], deny_paths=${effectivePolicy.piiRedaction.denyPaths.length}`);
+    return;
+  }
+
+  if (sub === 'clear') {
+    const cleared = [];
+    if (fs.existsSync(sessionsDir) && fs.lstatSync(sessionsDir).isDirectory()) {
+      refuseElsewhere(dir, sessionsDir);
+      const targets = clearAll
+        ? fs.readdirSync(sessionsDir).filter((f) => f.endsWith('.json'))
+        : [`${sessionId}.json`];
+      for (const fname of targets) {
+        const fp = path.join(sessionsDir, fname);
+        if (fs.existsSync(fp)) {
+          refuseElsewhere(dir, fp);
+          fs.unlinkSync(fp);
+          cleared.push(fname.replace(/\.json$/, ''));
+        }
+      }
+      try {
+        if (fs.readdirSync(sessionsDir).length === 0) fs.rmdirSync(sessionsDir);
+      } catch {
+        // ignore non-empty sessions directory
+      }
+    }
+    if (jsonOut) {
+      console.log(JSON.stringify({ ok: true, rootDir: dir, cleared }, null, 2));
+      return;
+    }
+    console.log(
+      cleared.length > 0
+        ? `Cleared session overlay (${cleared.join(', ')}) in ${dir}`
+        : `No active session overlay "${sessionId}" in ${dir}`,
+    );
+    return;
+  }
+
+  if (sub === 'promote') {
+    const overlay = explicitSession
+      ? readSingleSessionOverlay(dir, sessionId)
+      : loadActiveSessionOverlayForDir(dir, sessionId);
+    if (!overlay) {
+      console.error(`No active session overlay found for "${sessionId}" in ${dir}`);
+      process.exit(1);
+    }
+    const basePolicy = readEffectiveRootPolicyOrExit(dir, { ignorePacks: true });
+    const promoted = renderSessionPromoteYaml(overlay, basePolicy);
+    if (jsonOut) {
+      console.log(JSON.stringify({
+        ok: true,
+        rootDir: dir,
+        sessionId: overlay.sessionId,
+        ...promoted,
+      }, null, 2));
+      return;
+    }
+    process.stdout.write(promoted.yamlSnippet);
+  }
+}
+
 function printHelp(binName = 'guards-md') {
   if (binName.includes('mcp-guards')) {
     console.log(`mcp-guards v${CLI_VERSION} (GUARDS.md 1.0 MCP Firewall Proxy & Server)
@@ -9636,6 +10919,7 @@ Usage:
   guards-md mcp-wrap [--dir <path>] [--jsonrpc-errors] [--] <command> [args...]
   guards-md mcp-server [--dir <path>]
   guards-md mcp-wrap-config <mcp.json> [--dry-run]
+  guards-md session <apply|status|clear|promote> [--prompt "<text>"] [--session <id>] [--ttl-minutes <n>] [--dir <path>] [--json]
   guards-md compile "<prompt>" [--out <path>] [--write-custom-detectors] [--json] [--dry-run] [--force]
   guards-md catalog [--catalog <path-or-https-url>] [--json]
   guards-md convert-guardrails <source> [--out <dest>] [--dry-run] [--report] [--force]
@@ -9737,6 +11021,9 @@ export function runGuardsCli(rawArgs = process.argv.slice(2), rawBin = process.a
       break;
     case 'compile':
       cmdCompile(rest);
+      break;
+    case 'session':
+      cmdSession(rest);
       break;
     case 'catalog':
       cmdCatalog(rest);

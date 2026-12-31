@@ -114,7 +114,7 @@
         </nav>
         <nav class="menu-more" aria-label="More pages">
           <a href="/redaction/">Secrets in streamed replies</a>
-          <a href="/self-host/">Run it yourself</a>
+          <a href="/self-host/">Self-host</a>
           <a href="/blog/">Engineering notes</a>
           <a href="/about/">About</a>
           <a href="/contact/">Contact</a>
@@ -212,6 +212,44 @@
                     <select id="cfg-mode" class="wb-select">
                       <option value="enforce">Refuse it</option>
                       <option value="dry-run">Let it through and only report it</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+              <div class="wb-field-group">
+                <h2 class="wb-group-title">Actions that ask you first</h2>
+                <p class="wb-group-help">Coding-agent hooks and mcp-guards hold these tool calls and commands for your approval, or block them outright.</p>
+                <div class="wb-row-2">
+                  <label class="wb-field">
+                    <span>Sending email</span>
+                    <select id="cfg-act-send-email" class="wb-select">
+                      <option value="unset">Use agent default</option>
+                      <option value="ask">Ask every time</option>
+                      <option value="deny">Always block</option>
+                    </select>
+                  </label>
+                  <label class="wb-field">
+                    <span>Posting in public</span>
+                    <select id="cfg-act-post-public" class="wb-select">
+                      <option value="unset">Use agent default</option>
+                      <option value="ask">Ask every time</option>
+                      <option value="deny">Always block</option>
+                    </select>
+                  </label>
+                  <label class="wb-field">
+                    <span>Deploying</span>
+                    <select id="cfg-act-deploy" class="wb-select">
+                      <option value="unset">Use agent default</option>
+                      <option value="ask">Ask every time</option>
+                      <option value="deny">Always block</option>
+                    </select>
+                  </label>
+                  <label class="wb-field">
+                    <span>Deleting data</span>
+                    <select id="cfg-act-delete-data" class="wb-select">
+                      <option value="unset">Use agent default</option>
+                      <option value="ask">Ask every time</option>
+                      <option value="deny">Always block</option>
                     </select>
                   </label>
                 </div>
@@ -372,6 +410,8 @@
                       <button type="button" id="wb-prev-tab-agents" class="file-tab" role="tab" data-preview-file="agents" aria-selected="false" aria-controls="wb-live-preview" tabindex="-1">AGENTS.md</button>
                       <button type="button" hidden id="wb-prev-tab-claude" class="file-tab" role="tab" data-preview-file="claude" aria-selected="false" aria-controls="wb-live-preview" tabindex="-1">CLAUDE.md</button>
                       <button type="button" id="wb-prev-tab-byog" class="file-tab" role="tab" data-preview-file="byog" aria-selected="false" aria-controls="wb-live-preview" tabindex="-1">Your own patterns</button>
+                      <button type="button" id="wb-prev-tab-antigravity" class="file-tab" role="tab" data-preview-file="antigravity-hooks" aria-selected="false" aria-controls="wb-live-preview" tabindex="-1">.agents/hooks.json</button>
+                      <button type="button" id="wb-prev-tab-claude-settings" class="file-tab" role="tab" data-preview-file="claude-settings" aria-selected="false" aria-controls="wb-live-preview" tabindex="-1">.claude/settings.json</button>
                     </div>
                     <button type="button" class="nav-arrow" data-wb-prevfile-next aria-label="Scroll preview tabs right">›</button>
                   </div>
@@ -451,6 +491,23 @@
             <span id="val-path-result" class="mono-cell deny-word">Closed</span>
           </div>
 
+          <div class="wb-action-tester">
+            <p class="wb-action-head">Action and tool call check</p>
+            <div class="wb-action-presets" role="group" aria-label="Sample tool calls and commands">
+              <button type="button" id="val-act-draft" class="seg-btn wb-action-btn" data-wb-action="create-draft" aria-pressed="false">Save email draft</button>
+              <button type="button" id="val-act-send" class="seg-btn wb-action-btn" data-wb-action="send-email" aria-pressed="true">Send email (with to/subject/body)</button>
+              <button type="button" id="val-act-bare" class="seg-btn wb-action-btn" data-wb-action="send-bare-draft" aria-pressed="false">Send bare draftId</button>
+              <button type="button" id="val-act-drop" class="seg-btn wb-action-btn" data-wb-action="drop-table" aria-pressed="false">Drop table</button>
+            </div>
+            <div class="wb-action-readout">
+              <code id="val-action-call" class="wb-action-call">gmail.send_email { to: "alex@example.com", subject: "Invoice copy", body: "Attached." }</code>
+              <div class="wb-action-outcome-row">
+                <span id="val-action-result" class="mono-cell ok-word">Allowed (agent default)</span>
+                <span id="val-action-detail" class="prose-muted">Set Sending email to Ask every time under Settings to hold this call for approval (force_ask / ask).</span>
+              </div>
+            </div>
+          </div>
+
           <div class="diff-toolbar">
             <div class="inline-group chunk-grid" role="group" aria-label="How many characters arrive at a time">
               <button type="button" class="seg-btn wb-chunk-btn" data-wb-chunk="4-char" aria-pressed="false">4 characters</button>
@@ -497,7 +554,7 @@
         <a href="/editor/" aria-current="page">Editor</a>
         <a href="/packages/">Packages</a>
         <a href="/redaction/">Secrets in streamed replies</a>
-        <a href="/self-host/">Run it yourself</a>
+        <a href="/self-host/">Self-host</a>
         <a href="/GUARDS.md">Example file</a>
         <a href="/schemas/guards-md-v1.schema.json">Schema</a>
         <a href="/llms.txt">llms.txt</a>

@@ -127,6 +127,8 @@ const look = async () => {
     const { theme, page } = job;
     const context = await browser.createBrowserContext();
     const tab = await context.newPage();
+    // At rest: the examples on the home page only play for readers who allow motion.
+    await tab.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
     tab.on('pageerror', (e) => say(`${tab.url().replace(base, '')} ${theme}`, `script error ${e.message}`));
     tab.on('console', (m) => { if (m.type() === 'error' && !/favicon|api\/event/.test(m.text())) say(`${tab.url().replace(base, '')} ${theme}`, `console ${m.text().slice(0, 160)}`); });
     await tab.evaluateOnNewDocument((t) => { localStorage.setItem('guards-theme', t); localStorage.setItem('plausible_ignore', 'true'); }, theme);

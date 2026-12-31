@@ -38,7 +38,7 @@ The same package can take secrets out of a model's answer while it is being writ
 ## More
 
 - [What each agent needs](https://www.guards.md/agents/)
-- [How we test it, and what came out](https://www.guards.md/tests/)
+- [How we test it, and what came out](https://www.guards.md/evals/)
 - [Questions and answers](https://www.guards.md/faq/)
 - [The file format](https://www.guards.md/spec/)
 - [Source code](https://github.com/framerslab/guards.md), Apache-2.0

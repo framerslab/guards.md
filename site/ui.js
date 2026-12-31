@@ -33,26 +33,3 @@ export function bindTabs(buttons, attribute, onSelect) {
   }
   return select;
 }
-
-// Keep the command, note and example together when the reader chooses a place to install.
-export function initCommandTabs(track) {
-  const buttons = Array.from(document.querySelectorAll('[data-init-cmd]'));
-  const command = document.getElementById('init-cmd-text');
-  if (!buttons.length || !command) return;
-  const choose = bindTabs(buttons, 'data-pm', (manager, button, chosen) => {
-    command.setAttribute('aria-labelledby', button.id);
-    command.textContent = button.getAttribute('data-init-cmd');
-    document.querySelectorAll('[data-for]').forEach(part => {
-      part.hidden = part.getAttribute('data-for') !== manager;
-    });
-    if (!chosen) return;
-    try {
-      localStorage.setItem('guards-place', manager);
-    } catch {}
-    track('guards_cli_tab_selected', { manager });
-  });
-  try {
-    const place = new URLSearchParams(window.location.search).get('for') || localStorage.getItem('guards-place');
-    if (place) choose(place);
-  } catch {}
-}

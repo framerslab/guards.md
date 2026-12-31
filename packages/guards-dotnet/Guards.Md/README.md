@@ -5,7 +5,7 @@ Zero-dependency .NET 8 policy parser, monotonic subdirectory policy merger, `den
 ## Install
 
 ```bash
-dotnet add package Guards.Md --version 1.3.1
+dotnet add package Guards.Md --version 1.3.2
 ```
 
 ## Usage

@@ -61,15 +61,15 @@ npm i guards-md
 pip install guards-md
 
 # 7. Install the zero-dependency Go 1.22+ module and CLI
-go get guards.md@v1.3.1
-go install guards.md/cmd/guards-md@v1.3.1
+go get guards.md@v1.3.2
+go install guards.md/cmd/guards-md@v1.3.2
 
 # 8. Install the Rust 1.74+ library, CLI, and native stdio MCP firewall
-cargo add --git https://github.com/framerslab/guards.md --tag v1.3.1 guards
-cargo install --git https://github.com/framerslab/guards.md --tag v1.3.1 guards-md mcp-guards
+cargo add --git https://github.com/framerslab/guards.md --tag v1.3.2 guards
+cargo install --git https://github.com/framerslab/guards.md --tag v1.3.2 guards-md mcp-guards
 
 # 9. Download the zero-dependency Java 17+ JAR (Java, Scala 2.13/3, and Kotlin) from the GitHub release; not on Maven Central yet
-curl -LO https://github.com/framerslab/guards.md/releases/download/v1.3.1/guards-md-1.3.1.jar
+curl -LO https://github.com/framerslab/guards.md/releases/download/v1.3.2/guards-md-1.3.2.jar
 
 # 10. Wrap any stdio MCP server with deterministic deny_paths and output redaction
 npx mcp-guards -- npx -y @modelcontextprotocol/server-filesystem .
@@ -176,7 +176,7 @@ for safe_chunk in guard_stream(token_stream, holdback_chars=policy["piiRedaction
 All 36 built-in detectors compile to Go's linear-time RE2 engine without backtracking, and streaming windows count holdback bounds in Unicode runes without splitting multi-byte UTF-8 sequences:
 
 ```bash
-go get guards.md@v1.3.1
+go get guards.md@v1.3.2
 go run guards.md/cmd/guards-md@latest init
 ```
 
@@ -210,8 +210,8 @@ func main() {
 Uses `regex-lite` for linear-time DFA/NFA scanning with zero transitive runtime dependencies in `guards`, counting streaming windows in Unicode scalar values:
 
 ```bash
-cargo add --git https://github.com/framerslab/guards.md --tag v1.3.1 guards
-cargo install --git https://github.com/framerslab/guards.md --tag v1.3.1 guards-md mcp-guards
+cargo add --git https://github.com/framerslab/guards.md --tag v1.3.2 guards
+cargo install --git https://github.com/framerslab/guards.md --tag v1.3.2 guards-md mcp-guards
 ```
 
 ```rust
@@ -237,10 +237,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 One `java.base`-only Java 17 JAR serves Java 17+, Scala 2.13, Scala 3, and Kotlin without Jackson or Gson dependency conflicts, counting streaming windows in Unicode code points without splitting UTF-16 surrogate pairs:
 
 ```kotlin
-// With guards-md-1.3.1.jar from the GitHub release in libs/ (it is not on Maven Central yet):
-// Gradle (Kotlin DSL): implementation(files("libs/guards-md-1.3.1.jar"))
-// sbt (Scala 2.13 & 3): Compile / unmanagedJars += file("libs/guards-md-1.3.1.jar")
-// Scala CLI:            //> using jar libs/guards-md-1.3.1.jar
+// With guards-md-1.3.2.jar from the GitHub release in libs/ (it is not on Maven Central yet):
+// Gradle (Kotlin DSL): implementation(files("libs/guards-md-1.3.2.jar"))
+// sbt (Scala 2.13 & 3): Compile / unmanagedJars += file("libs/guards-md-1.3.2.jar")
+// Scala CLI:            //> using jar libs/guards-md-1.3.2.jar
 ```
 
 ```java
@@ -274,7 +274,7 @@ GitHub Actions workflow check:
 ```yaml
 repos:
   - repo: https://github.com/framerslab/guards.md
-    rev: v1.3.1
+    rev: v1.3.2
     hooks:
       - id: guards-md-check
       - id: guards-md-pre-commit
@@ -303,7 +303,7 @@ repos:
 | [`conformance/guards-md-v1/fixtures.json`](./conformance/guards-md-v1/fixtures.json) | 46 language-neutral JSON test vectors verified across TypeScript, Node CLI, Python, Go, Rust, Java 17/21, Scala 2.13/3, and Kotlin |
 | [`go.mod`](./go.mod) · [`guards.go`](./guards.go) · [`doc.go`](./doc.go) · [`cmd/guards-md/`](./cmd/guards-md/) | Zero-dependency Go 1.22+ root module (`import "guards.md"`, required at the root for Go module resolution) and CLI (`go run guards.md/cmd/guards-md@latest init`) |
 | [`packages/guards-rs/`](./packages/guards-rs/) | Rust 1.74+ Cargo workspace: `guards` library, `guards-md` CLI, and `mcp-guards` native stdio MCP firewall |
-| [`packages/guards-md-java/`](./packages/guards-md-java/) | Zero-dependency Java 17+ runtime JAR (`md.guards:guards-md:1.3.1`) for Java, Scala 2.13/3, and Kotlin |
+| [`packages/guards-md-java/`](./packages/guards-md-java/) | Zero-dependency Java 17+ runtime JAR (`md.guards:guards-md:1.3.2`) for Java, Scala 2.13/3, and Kotlin |
 | [`packages/guards-cli/`](./packages/guards-cli/) | Zero-dependency Node 18+ CLI (`guards-md` and `guards-cli`) and Web Streams core |
 | [`packages/create-guards/`](./packages/create-guards/) | `npm create guards` project initializer (`create-guards` and `create-guards-md`) |
 | [`packages/guards-core/`](./packages/guards-core/) | Pure Edge/Browser/Workers/Node runtime (`guards-core`) |

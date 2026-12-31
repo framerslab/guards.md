@@ -3,8 +3,8 @@
 //
 // Install the module and CLI with the standard Go toolchain, or initialize a repository directly:
 //
-//	go get guards.md@v1.3.1
-//	go install guards.md/cmd/guards-md@v1.3.1
+//	go get guards.md@v1.3.2
+//	go install guards.md/cmd/guards-md@v1.3.2
 //	go run guards.md/cmd/guards-md@latest init
 //
 // Every built-in detector compiles to Go's standard regexp RE2 engine so scanning

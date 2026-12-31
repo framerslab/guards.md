@@ -233,6 +233,22 @@ function initCopyButtons() {
   document.querySelectorAll('pre, code').forEach((el) => { el.translate = false; });
 }
 
+// A code box is a stop for the keyboard only while there is something in it to scroll.
+function initCodeStops() {
+  // Without a way to notice a change, every box stays a stop.
+  if (typeof ResizeObserver !== 'function' || typeof MutationObserver !== 'function') return;
+  const update = (box) => {
+    const more = box.scrollWidth > box.clientWidth + 1 || box.scrollHeight > box.clientHeight + 1;
+    box.setAttribute('tabindex', more ? '0' : '-1');
+  };
+  const sizes = new ResizeObserver((list) => list.forEach((entry) => update(entry.target)));
+  document.querySelectorAll('pre[tabindex="0"]').forEach((box) => {
+    update(box);
+    sizes.observe(box);
+    new MutationObserver(() => update(box)).observe(box, { childList: true, characterData: true, subtree: true });
+  });
+}
+
 function initTableScrollCarousels() {
   document.querySelectorAll('.table-scroll').forEach((track, idx) => {
     if (track.dataset.carouselBound === '1') return;
@@ -298,6 +314,7 @@ initSiteMenu();
 initCommandTabs();
 initCopyButtons();
 initTableScrollCarousels();
+initCodeStops();
 initCookielessPlausible();
 
 export { trackGuardsSiteEvent, initHorizontalCarousel };

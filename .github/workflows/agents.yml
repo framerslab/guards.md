@@ -17,6 +17,10 @@ on:
       folder:
         description: The name of the project's folder, to try one with a blank or a sign in it.
         default: project
+      window:
+        description: Only open the ChatGPT app on a hosted Mac and take pictures of what it asks about the hook.
+        type: boolean
+        default: false
   schedule:
     - cron: '17 9 * * 1'
   pull_request:
@@ -35,6 +39,7 @@ defaults:
 jobs:
   pick:
     name: Pick the agents
+    if: ${{ !inputs.window }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -117,5 +122,34 @@ jobs:
           path: |
             runs.jsonl
             lines.md
+          retention-days: 7
+          if-no-files-found: error
+
+  window:
+    name: Pictures of the ChatGPT app
+    if: ${{ inputs.window }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Get the ChatGPT app from OpenAI
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/app.dmg" "$(jq -r '.[] | select(.app) | .app' scripts/agents/matrix.json)"
+          mkdir -p "$RUNNER_TEMP/app" && hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/app" "$RUNNER_TEMP/app.dmg" > /dev/null
+          app="$(find "$RUNNER_TEMP/app" -maxdepth 1 -name '*.app' | head -1)"
+          codesign --verify --strict -R='anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"' "$app"
+          cp -R "$app" "$RUNNER_TEMP/ChatGPT.app"
+      - name: Open a project in it
+        run: node scripts/agents/app-window.mjs "$RUNNER_TEMP/ChatGPT.app" pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: pictures
           retention-days: 7
           if-no-files-found: error

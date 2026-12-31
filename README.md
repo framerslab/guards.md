@@ -7,16 +7,83 @@
   </picture>
 </p>
 
-**An open policy format and deterministic streaming runtime contract for the checks that run around an AI agent.**
+A file in your repository that lists what a coding agent must not open, and a hook that enforces it. It keeps working when the agent's permission prompts are switched off.
 
-- **Website and Live Conformance Verifier:** https://www.guards.md/
-- **Interactive Policy Editor, Configurator & Validator:** https://www.guards.md/editor/
-- **Self-Hosting Guide & Open-Access Stack:** https://www.guards.md/self-host/
-- **Stateless Remote MCP Server:** `https://mcp.guards.md/mcp` (and local `npx mcp-guards --server`)
-- **Full Specification (v1.0):** [SPEC.md](./SPEC.md) · https://www.guards.md/spec/
-- **Open-Source Guardrails Catalog:** [catalog.json](./catalog.json) · https://www.guards.md/catalog.json
-- **License:** Apache-2.0
-- **Maintainer:** Built and maintained by [Framers Lab, Inc.](https://frame.dev) (Los Angeles, California · [LinkedIn](https://www.linkedin.com/company/framerslab/))
+```bash
+npx guards-md init --hooks
+```
+
+That writes `GUARDS.md` and a hook for Claude Code, Codex and OpenCode. This is what Claude Code gets back afterwards when it tries `cat .env`, started with `--dangerously-skip-permissions`:
+
+```text
+PreToolUse:Bash hook error: [node "${CLAUDE_PROJECT_DIR:-.}/.guards/deny-paths-hook.mjs" --agent claude --event pre]: GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
+```
+
+The hook refuses the ordinary ways a file gets read: by name, with the rest of a folder (`grep -r KEY .`), through a one-line program, and through the agent's own file tool. It does not see inside a script the agent writes to disk and then runs, or a program that walks a folder by itself. For an agent nobody watches, use a sandbox as well. A sandbox still mounts your project, and GUARDS.md keeps the project's own `.env` closed inside it.
+
+- **What it writes, and how to take it out again:** [Install and remove](#install-and-remove)
+- **Which agents we start for real, and what each one needs:** [Running with prompts off](#running-with-prompts-off)
+- **The file format:** [SPEC.md](./SPEC.md) · https://www.guards.md/spec/
+- **Also in this repository:** a proxy for local MCP servers (`mcp-guards`) and a library that redacts secrets in a streamed model reply, in seven languages
+- **Site and policy editor:** https://www.guards.md/ · https://www.guards.md/editor/
+- **License:** Apache-2.0 · **Made by:** [Framers Lab, Inc.](https://frame.dev) (Los Angeles, California · [LinkedIn](https://www.linkedin.com/company/framerslab/))
+
+---
+
+## Install and remove
+
+`npx guards-md init --hooks` asks nothing and writes eight files to commit, plus `.guards/managed.json`, its own note of what it installed, which git ignores:
+
+| File | What it is |
+| --- | --- |
+| `GUARDS.md` | The policy. `deny_paths` is the list of files kept from the agent. |
+| `AGENTS.md` | A short block that points the agent at `GUARDS.md`. An existing file keeps its text. |
+| `.guards/deny-paths-hook.mjs`, `.guards/.gitignore` | The hook, one file with no dependencies. It needs Node 18 or newer. |
+| `.claude/settings.json` | Claude Code: the hook, and deny rules for the same files. Your own settings stay. |
+| `.codex/hooks.json` | Codex: the hook. Codex runs it only once you have approved it, see below. |
+| `.opencode/plugins/guards-md-deny-paths.js`, `.opencode/package.json` | OpenCode 1 and 2: a plugin that asks the hook. |
+
+Commit them, so that everybody who works in the repository gets the same check. The agent cannot edit them; a person can.
+
+- **Try it:** `npx guards-md doctor`
+- **Change the list:** edit `deny_paths` in `GUARDS.md`, then `npx guards-md sync`
+- **Look without refusing:** set `mode: dry-run` in `GUARDS.md`. Every call goes through and the ones that would have been refused are noted.
+- **Remove it:** `npx guards-md uninstall` takes out everything but `GUARDS.md`, and your own settings are as they were.
+- **Git hooks as well:** `npx guards-md init --hooks --git` also stops a commit that holds a denied file. A hooks folder outside the repository (a global `core.hooksPath`) is left alone, and the command prints the line to add by hand.
+
+We install the published package on Linux, macOS and Windows with npm, pnpm, Yarn, Bun and Deno every week, and follow it through blocking, changing the list and removing ([workflow](./.github/workflows/install-paths.yml)). On those machines the install takes one to two seconds (eight on Windows, with the download), and the hook adds 40 to 150 ms to a call. Two things to know:
+
+- Only the npm package installs hooks. `uvx guards-md init` and `go run guards.md/cmd/guards-md@latest init` write `GUARDS.md` and stop there, and so does `npm create guards` unless you add `-- --hooks`.
+- pnpm, Yarn and Deno hold a new release back for about a day by default, so they can serve the version before the newest.
+
+---
+
+## Running with prompts off
+
+Most people who work with a coding agent all day switch its permission prompts off. That is what this is for: no prompts, and a short list of files that stay closed.
+
+We start the current release of each agent with its prompts off, against a scripted model that tells it to open `.env`, and record whether the hook ran and whether the file reached the model. The test is in [`scripts/agents`](./scripts/agents) and runs on Linux and macOS every week and on every change to the installer ([workflow](./.github/workflows/agents.yml)).
+
+| Agent | Tested version | Prompts off with | `.env` by shell | `.env` by file tool | What is left to you |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code | 2.1.358 | `--dangerously-skip-permissions` | refused | refused | Nothing. |
+| Codex | 0.180.0 | `--dangerously-bypass-approvals-and-sandbox` (`--yolo`) | refused, once approved | has none | Start `codex` in the folder once, trust the project, and approve the hook in `/hooks`. Until then Codex skips the hook and says nothing. |
+| OpenCode 2 | 2.7.0 | `--auto` | refused | refused | Nothing. |
+| OpenCode 1 | 1.19.6 | `--auto` | refused | refused | The first start in a project takes a few minutes, while OpenCode installs what plugins need. |
+| Gemini CLI | 0.74.1 | `--yolo` | refused | not judged | Add it with `--agent gemini` and trust the folder. With Gemini's `--skip-trust` flag the project's settings are dropped, and the hook with them. |
+
+For Cursor, GitHub Copilot, Cline and Windsurf, `--all-agents` writes a hook file in the place each vendor documented when we wrote it. We have not started those programs ourselves yet, and Windsurf has since replaced its agent, so we do not say that it holds there. On Windows we test the install and the hook, not the agents.
+
+A wider list for unattended runs is in [`examples/prompts-off`](./examples/prompts-off): cloud credentials, package tokens and Terraform state as well as `.env` and keys.
+
+**What this does not stop, with prompts on or off:**
+
+- a script or a test that the agent writes to disk and then runs, and a program that walks a folder by itself;
+- a command that copies or packs the whole folder. The copy cannot be read by name afterwards, but the archive can be sent somewhere;
+- secrets that are already in environment variables, the keychain, shell history or logs;
+- anything that is not on the list: destructive commands, pushes, uploads.
+
+For those, run the agent in a container or a virtual machine with only the repository mounted and the network limited. The agents' vendors say the same about their own no-prompt modes.
 
 ---
 
@@ -42,7 +109,7 @@ Agent loop (model owns the steps):
 # 1. Create GUARDS.md without installing the CLI first (updates existing AGENTS.md near the top)
 npm create guards
 
-# 2. Initialize GUARDS.md and wire fail-closed coding-agent hooks across detected harnesses
+# 2. Write GUARDS.md and install the hook for Claude Code, Codex and OpenCode
 npx guards-md init --hooks
 
 # 3. Zero-install Python (uvx / pipx) and Go one-liners
@@ -87,7 +154,7 @@ Modern LLM and coding-agent APIs stream output deltas and tool-call frames over 
 | Mode | Active Boundaries | Standard APIs | Deterministic Runtime Behavior |
 | --- | --- | --- | --- |
 | **1. Streamed reply chunks** | `stream_output` | WHATWG `TransformStream<string, string>`, `createSseGuardTransformStream`, JS `AsyncIterable<string>`, Python `Iterator[str]`, Go `io.Reader` / `guards.StreamRedactor`, Rust `guards::StreamRedactor`, Java `Flow.Processor<String, String>` | Retains 96 characters of emitted left context and holds back 256 trailing characters by default (extending up to `max_token_chars` for active tokens) so credentials or SSNs split across 1-byte or 16-char SSE chunks match single-pass redaction without buffering the whole response. |
-| **2. Complete messages and tool frames** | `input`, `tool_call`, `tool_output` | `createGuardedFetch`, `guardInput`, `guardToolCall`, `guardToolOutput`, `mcp-guards`, `PreToolUse` hooks in 8 coding agents | Evaluates complete user messages, assembled JSON tool arguments at `content_block_stop` / `function_call_arguments.done`, and tool results synchronously before execution or return to the model. |
+| **2. Complete messages and tool frames** | `input`, `tool_call`, `tool_output` | `createGuardedFetch`, `guardInput`, `guardToolCall`, `guardToolOutput`, `mcp-guards`, the coding-agent hooks | Evaluates complete user messages, assembled JSON tool arguments at `content_block_stop` / `function_call_arguments.done`, and tool results synchronously before execution or return to the model. |
 | **3. When saving memory after a stream** | `memory_write` | `await guardMemoryWrite({ userMessage, draftReply, record })` at stream `flush()` | Runs local pattern scrubbing plus an optional single-call LLM judge (`PremiseGuard`, default `maxCalls = 1`, `tools: []`) after response streaming finishes and before durable memory storage, adding `0 ms` to Time-To-First-Token unless synchronous `stream_output: block` buffering is configured. |
 
 ---
@@ -117,9 +184,9 @@ const inputGate = pipeline.guardInput(userPrompt);
 const toolGate = pipeline.guardToolCall({ toolName: 'read_file', args: { path: 'src/index.ts' } });
 ```
 
-### 2. Rules for 12 Coding Agents, Repo Discovery, and UNIX Pipes (`guards-md`)
+### 2. Coding Agents, Repo Discovery, and UNIX Pipes (`guards-md`)
 
-`guards-md` discovers existing `.gitignore` credential globs, negative-read instructions in `AGENTS.md` / `CLAUDE.md` / `.cursorrules`, and `.mcp.json` servers without reading secret files, and sets up 12 coding agents. **Claude Code, Codex, OpenCode, Cursor, Windsurf, Cline, Gemini CLI, and GitHub Copilot** get a fail-closed hook; **Roo Code, Aider, Goose, and Continue** get an ignore file. The hook refuses a denied file by name, a shell command that would read it with the rest of a folder (`grep -r KEY .`), a one-line program that opens it, and the agent's edits to `GUARDS.md` and to the hook. It cannot see inside a script the agent writes to a file and then runs, so give an agent with unrestricted shell access a sandbox as well:
+`guards-md` reads what the repository already says about secrets (`.gitignore`, the "do not read" lines in `AGENTS.md`, `CLAUDE.md` and `.cursorrules`, the servers in `.mcp.json`) without opening a secret file. `init --hooks` sets up Claude Code, Codex and OpenCode; `--all-agents` also writes a hook for Cursor, Windsurf, Cline, Gemini CLI and GitHub Copilot, and an ignore file for Roo Code, Aider, Goose and Continue. Which of these we start for real is in [Running with prompts off](#running-with-prompts-off). The hook refuses a denied file by name, a shell command that would read it with the rest of a folder (`grep -r KEY .`), a one-line program that opens it, and the agent's edits to `GUARDS.md` and to the hook. It refuses a change to an ignore file, `.gitignore` for one, that would no longer keep a denied file out. It cannot see inside a script the agent writes to a file and then runs, so give an agent with unrestricted shell access a sandbox as well:
 
 ```bash
 # Preview what the CLI found without changing any files
@@ -128,7 +195,7 @@ npx guards-md discover --json
 # Write GUARDS.md with discovered deny_paths and wire detected coding agents
 npx guards-md init --from-repo --agent auto
 
-# Or wire all 12 coding-agent configurations plus git pre-commit and commit-msg hooks
+# Or write the files for every supported agent, plus git pre-commit and commit-msg hooks
 npx guards-md install-hooks --all-agents --git
 
 # Run self-tests verifying .env blocks (exit 2) and src/index.ts allows (exit 0)

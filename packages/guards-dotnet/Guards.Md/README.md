@@ -1,6 +1,8 @@
-# Guards.Md (.NET 8+)
+# Guards.Md for .NET
 
-Zero-dependency .NET 8 policy parser, monotonic subdirectory policy merger, `deny_paths` glob matcher, and `RegexOptions.NonBacktracking` streaming secret and PII redactor for [GUARDS.md 1.0](https://www.guards.md/).
+Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is still writing it. For .NET 8, without other packages.
+
+To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 
 ## Install
 

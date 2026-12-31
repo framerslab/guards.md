@@ -1,11 +1,11 @@
-# GUARDS.md GitHub Action
+# GUARDS.md check for GitHub Actions
 
-Reusable zero-dependency composite GitHub Action that validates root and nested `GUARDS.md` 1.0 files, verifies monotonic tightening across subdirectories, and posts a structured JSON summary to the workflow Step Summary.
+Fails a pull request when a [GUARDS.md](https://www.guards.md/) file in the repository has a mistake in it, for example a misspelled setting. The result is on the summary page of the run. It does not refuse anything to an agent; for that, run `npx guards-md init --hooks` in the repository.
 
-## Workflow example
+## Use it
 
 ```yaml
-name: Policy Check
+name: GUARDS.md
 on: [pull_request]
 
 permissions:

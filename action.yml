@@ -1,6 +1,6 @@
 name: 'GUARDS.md Check'
 author: 'Framers Lab, Inc.'
-description: 'Validate GUARDS.md 1.0 frontmatter, monotonic directory inheritance, and deny_paths policy in CI.'
+description: 'Fails when a GUARDS.md file in the repository has a mistake in it.'
 branding:
   icon: 'shield'
   color: 'green'

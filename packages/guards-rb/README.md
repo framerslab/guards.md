@@ -1,6 +1,8 @@
-# guards-md (Ruby 3.1+)
+# guards-md for Ruby
 
-Zero-dependency Ruby 3.1+ policy parser, monotonic subdirectory policy inheritance, `deny_paths` glob matcher, CLI, stdio MCP server, and bounded-holdback streaming secret and PII redactor for [GUARDS.md 1.0](https://www.guards.md/).
+Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is still writing it. For Ruby 3.1 and newer, without other gems.
+
+To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 
 ## Install
 

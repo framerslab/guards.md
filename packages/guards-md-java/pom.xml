@@ -10,7 +10,7 @@
   <packaging>jar</packaging>
 
   <name>GUARDS.md Java Runtime</name>
-  <description>Zero-dependency Java 17 runtime, policy parser, monotonic directory merger, deny_paths glob matcher, and bounded code-point streaming PII/secret redactor for GUARDS.md 1.0 across Java, Scala, and Kotlin.</description>
+  <description>AI agent guardrails from a GUARDS.md file: says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is writing it. For Java, Kotlin and Scala.</description>
   <url>https://www.guards.md</url>
 
   <licenses>

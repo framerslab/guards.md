@@ -1,6 +1,6 @@
 {
   "name": "framerslab/guards-md",
-  "description": "Zero-dependency PHP 8.1+ policy parser, monotonic subdirectory policy inheritance, deny_paths glob matcher, and streaming secret and PII redactor for GUARDS.md 1.0.",
+  "description": "Reads a GUARDS.md file, says whether a path is closed, and takes keys, passwords and personal data out of text. PHP 8.1 and newer.",
   "type": "library",
   "license": "Apache-2.0",
   "homepage": "https://www.guards.md/",

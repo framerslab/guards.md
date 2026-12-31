@@ -6,8 +6,8 @@ Gem::Specification.new do |spec|
   spec.authors = ["Framers Lab, Inc."]
   spec.email = ["team@manic.agency"]
 
-  spec.summary = "Zero-dependency Ruby policy parser, deny_paths matcher, and streaming secret/PII redactor for GUARDS.md 1.0."
-  spec.description = "Zero-dependency Ruby 3.1+ policy parser, monotonic subdirectory policy inheritance, deny_paths glob matcher, CLI, stdio MCP server, and bounded-holdback streaming secret and PII redactor for GUARDS.md 1.0."
+  spec.summary = "Reads a GUARDS.md file, checks a path against its list, and takes secrets out of text."
+  spec.description = "AI agent guardrails from a GUARDS.md file: says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is writing it. For Ruby 3.1 and newer."
   spec.homepage = "https://www.guards.md/"
   spec.license = "Apache-2.0"
   spec.required_ruby_version = ">= 3.1"

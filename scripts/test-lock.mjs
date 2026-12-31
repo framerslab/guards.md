@@ -614,7 +614,7 @@ if (!onWindows) {
     [['certs-*/'], ['certs-prod/k.txt', 'ops/certs-old/deep/k.txt', 'CERTS-x/k.txt'], ['certs.txt', 'certs/k.txt', 'mycerts-a/k.txt']],
     [['**/logs/**'], ['logs/a.txt', 'x/logs/deep/a.txt'], ['logs.txt', 'mylogs/a.txt']],
     [['secrets/**'], ['secrets/a.txt', 'secrets/deep/a.txt', 'secrets/.env.example'], ['api/secrets/a.txt', 'secrets.txt']],
-    [['secrets/*'], ['secrets/a.txt', 'secrets/.env.example', 'Secrets/A.TXT'], ['api/secrets/a.txt', 'secrets.txt', 'secrets/deep/a.txt']],
+    [['secrets/*'], ['secrets/a.txt', 'secrets/.env.example', 'Secrets/A.TXT'], ['api/secrets/a.txt', 'secrets.txt']],
     // the lines for .env: the usual two, and the one that many a .gitignore has. The last list is what the lock leaves open:
     // templates, which the check lets through as well, and the public certificates that pip and others cannot do without.
     [['**/.env', '**/.env.*'], ['.env', 'a/.env', '.env.local', '.Env.Local', 'a/.env.e', '.env.examples', 'a/.env. copy', 'a/.env.ключ', '.env.example.local'], ['.envrc', 'env', 'a.env'], ['.env.example', '.env.sample', '.env.template', 'a/.env.example', '.env.server.example', 'a/.env.prod.template']],
@@ -880,8 +880,9 @@ if (!onWindows) {
 }
 
 if (!onWindows) {
-  // Folders that the list names in other ways than "vault/": a link to a folder, a folder by its name alone, a folder whose files
-  // are listed with a star. What the list does not close is named with the line that does.
+  // Folders that the list names in other ways than "vault/": a link to a folder, a folder by its name alone, a folder in one whose
+  // files are listed with a star. Commands can read none of the last two: Claude Code's sandbox takes such a name for the folder,
+  // and Codex gets a line for it. The check, which stands before the agent's own tools, takes it for a file, and that is said.
   const p = place('folders');
   p.put('GUARDS.md', policy('.env', 'vault/', 'secrets', 'keys/*', '~/keys-*/'));
   p.put('store/k.txt', 'K=1\n');
@@ -891,9 +892,9 @@ if (!onWindows) {
   fs.symlinkSync('store', path.join(p.dir, 'vault'));
   const r = p.cli('lock');
   is('a link to a folder that is not on the list is named, with the folder to list', r.out.includes('vault is a link to store/, which is not on the list, so what it holds stays open. Add "store/" to deny_paths.'), r.out);
-  is('a folder that is on the list by its name alone is named, with the slash that shuts it', r.out.includes('secrets is a folder, and "secrets" on the list means a file of that name. To shut what is in the folder, write "secrets/".'), r.out);
-  is('and so is a folder inside one whose files are listed with a star', r.out.includes('keys/old is a folder, and "keys/*" on the list means the files in keys/ alone. To shut what is in the folder, write "keys/".'), r.out);
-  is('neither is shut by a line of its own, and the file beside it is', !codexRules(p.read(CODEX)).shut('secrets/a.txt') && !codexRules(p.read(CODEX)).shut('keys/old/b.txt') && codexRules(p.read(CODEX)).shut('keys/a.txt'), p.read(CODEX));
+  is('a folder that is on the list by its name alone is named, with the slash that shuts it', r.out.includes('secrets is a folder, and "secrets" on the list means a file of that name. Commands can\'t read what is in it, and the agent\'s own tools still can. To shut it for both, write "secrets/".'), r.out);
+  is('and so is a folder inside one whose files are listed with a star', r.out.includes('keys/old is a folder, and "keys/*" on the list means the files in keys/ alone. Commands can\'t read what is in it, and the agent\'s own tools still can. To shut it for both, write "keys/".'), r.out);
+  is('commands of both agents can read none of them', ['secrets/a.txt', 'keys/old/b.txt', 'keys/a.txt'].every((f) => codexRules(p.read(CODEX)).shut(f) && claudeRules(p.json(CLAUDE).sandbox).shut(f)), `${p.read(CODEX)}\n${p.read(CLAUDE)}`);
   is('a folder at home with a star in its name is shut with what is in it', ['"~/keys-*" = "deny"', '"~/keys-*/**" = "deny"'].every((x) => p.read(CODEX).includes(x)) && p.json(CLAUDE).sandbox.filesystem.denyRead.includes('~/keys-*'), p.read(CODEX));
   p.put('GUARDS.md', policy('.env', 'vault/', 'secrets/', 'keys/', 'store/'));
   const all = p.cli('lock');

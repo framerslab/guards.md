@@ -10636,7 +10636,7 @@ const NPX_PROGRAMS = '~/.npm/_npx';
 // one sign of those in it: "**/[team]" is a folder of that name, and to the sandbox also every folder called "a".
 const claudeDenies = (paths, here) => [
   ...paths.inside.flatMap((p) => (process.platform === 'linux' ? inBothCases(p) : [asItIs(p)])).map((p) => `./${p}`), ...paths.outside, NPX_PROGRAMS,
-  ...(process.platform === 'darwin' ? [...oneOfEachFolder([...here.files, ...here.folders]).map((f) => `./${f}`), ...usualNames(paths).map((name) => `/**/${name}`)] : []),
+  ...(process.platform === 'darwin' ? [...oneOfEachFolder([...here.files, ...here.folders]).map((f) => `./${f}`), ...usualNames(paths).map((name) => `/**/${name}`)] : here.bare.map((f) => `./${asItIs(f)}`)),
 ];
 
 // What it opens again: templates and public certificates. An entry counts inside a closed folder too. So where a folder is
@@ -11296,7 +11296,8 @@ const CODEX_FILES = 8192;
 // folders of packages and builds, which come and go. `open`: templates and certificates that stay open. `inside`: how many files
 // lie in the listed folders. And what the lock does not reach, though the list means it, since both sandboxes go by the name of
 // the real file. `names`: a listed file that has another name. `links`: a link whose own name is listed, and that leads to a file
-// or a folder which is not. `bare`: a folder whose name is on the list without the slash at its end. `deep`: a listed file further down than Codex looks on Linux and Windows, and with no line of its own.
+// or a folder which is not. `bare`: a folder whose name is on the list without the slash at its end. The check takes that name for a
+// file, and Claude Code's sandbox for the folder with what is in it, so the lock shuts it whole for both agents. `deep`: a listed file further down than Codex looks on Linux and Windows, and with no line of its own.
 function whatIsHere(dir, paths) {
   const closed = new Map();
   const others = [];
@@ -11306,7 +11307,7 @@ function whatIsHere(dir, paths) {
   const home = realPlace(os.homedir());
   const slashes = (p) => p.split(path.sep).join('/');
   const fixed = pathsForCodex(paths).filter((p) => !/[*?]/.test(p)); // a line without a wildcard holds at any depth
-  const walk = (folder, listed) => {
+  const walk = (folder, listed, counts) => {
     let entries = [];
     try {
       entries = fs.readdirSync(folder, { withFileTypes: true });
@@ -11318,11 +11319,12 @@ function whatIsHere(dir, paths) {
       const rel = slashes(path.relative(dir, at));
       if (entry.isDirectory()) {
         if (SKIP_DIRS.has(entry.name) && !listed) continue;
-        const starts = !listed && paths.isFolder(rel);
-        if (starts) folders.push(rel);
-        else if (!listed && paths.closes(rel)) bare.push(rel);
+        const isWhole = !listed && paths.isFolder(rel);
+        const isBare = !listed && !isWhole && paths.closes(rel);
+        if (isWhole || isBare) folders.push(rel);
+        if (isBare) bare.push(rel);
         // In a listed folder nothing more is told apart, so a store of a million files is counted and not looked at one by one.
-        if (inside <= CODEX_FILES) walk(at, listed || starts);
+        if (inside <= CODEX_FILES) walk(at, listed || isWhole || isBare, listed ? counts : isWhole);
       } else if (entry.isSymbolicLink()) {
         // A link to a folder counts when the list means what is in a folder of that name.
         if (paths.isOpen(rel) || !(paths.closes(rel) || paths.closes(`${rel}/x`))) continue;
@@ -11339,7 +11341,7 @@ function whatIsHere(dir, paths) {
         const isListed = name.startsWith('~/') ? paths.outside.some((o) => name === o || name.startsWith(`${o}/`)) : name !== '' && paths.closes(isFolder ? `${name}/x` : name);
         if (!isListed) links.push({ file: rel, to: name ? `${name}${isFolder ? '/' : ''}` : slashes(to), listable: name !== '' });
       } else if (entry.isFile()) {
-        if (listed) inside += 1;
+        if (counts) inside += 1;
         const isListed = paths.closes(rel);
         if (paths.isOpen(rel)) {
           open.push(rel);
@@ -11355,7 +11357,7 @@ function whatIsHere(dir, paths) {
       }
     }
   };
-  walk(dir, false);
+  walk(dir, false, false);
   return { files: files.sort(), folders: folders.sort(), open: open.sort(), inside, names: [...closed].map(([id, rel]) => ({ file: rel, others: others.filter(([o]) => o === id).map(([, r]) => r) })), links, bare, deep };
 }
 
@@ -11684,7 +11686,7 @@ function cmdLock(args, off = false) {
     ...bare.slice(0, 3).map((f) => {
       const by = list.find((p) => matchDenyPath(f, [p])) || f;
       const inIt = by.endsWith('/*') ? by.slice(0, -1) : ''; // "secrets/*": the files in secrets, and no folder in it
-      return `${f} is a folder, and "${by}" on the list means ${inIt ? `the files in ${inIt} alone` : 'a file of that name'}. To shut what is in the folder, write "${inIt || `${f.slice(f.lastIndexOf('/') + 1)}/`}".`;
+      return `${f} is a folder, and "${by}" on the list means ${inIt ? `the files in ${inIt} alone` : 'a file of that name'}. Commands can't read what is in it, and the agent's own tools still can. To shut it for both, write "${inIt || `${f.slice(f.lastIndexOf('/') + 1)}/`}".`;
     }),
     ...deep.slice(0, 3).map((f) => `${f} lies deeper than Codex looks for listed files on Linux and Windows (${CODEX_DEPTH} levels), so it stays open there. List it by its whole path as well: "/${f}".`),
     ...(deep.length > 3 ? [`${deep.length - 3} more ${deep.length > 4 ? 'files lie' : 'file lies'} as deep. npx guards-md lock --json names them all.`] : []),

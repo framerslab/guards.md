@@ -29,8 +29,8 @@
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
-  <script src="/theme-init.js?v=20261231o"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231o" />
+  <script src="/theme-init.js?v=20261231p"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231p" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -171,7 +171,7 @@ pii_redaction:
     <section id="all-settings" class="doc-section" aria-labelledby="all-settings-title">
       <div class="wrap">
         <h2 id="all-settings-title">A file with every kind of setting</h2>
-        <div class="code-frame">
+        <div class="code-frame is-wide">
           <div class="code-head">
             <span>GUARDS.md</span>
             <button type="button" class="bar-btn" data-copy-target="#spec-example-code" aria-label="Copy: GUARDS.md">Copy</button>
@@ -238,7 +238,7 @@ Never print a value from a file that `deny_paths` matches.</pre>
           records), provided that trusted host code owns the step order, permissions, call limits,
           timeouts, and enforcement actions.
         </p>
-        <div class="code-frame">
+        <div class="code-frame is-wide">
           <pre class="code-body">Conformant guardrail (host code owns the steps):
   event -&gt; local rules -&gt; [LLM judge (default 1 call, no tools): pass | flag | block] -&gt; fixed rule -&gt; action + receipt
 
@@ -607,6 +607,6 @@ Agent loop (model owns the steps):
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231o"></script>
+  <script type="module" src="/app.js?v=20261231p"></script>
 </body>
 </html>

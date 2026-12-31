@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Stop Claude Code, Codex and other agents from reading .env</title>
-  <meta name="description" content="How to keep .env and key files closed to Claude Code, Codex, the ChatGPT app, GitHub Copilot, OpenCode, Gemini CLI, Antigravity, Cursor and Cline, and what each one needs from you once." />
+  <meta name="description" content="Keep .env and key files closed to Claude Code, Codex, GitHub Copilot, OpenCode, Gemini CLI and Antigravity, and see what each one needs from you once." />
   <link rel="canonical" href="https://www.guards.md/agents/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/agents/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/agents/" />
@@ -12,9 +12,9 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
   <meta property="og:title" content="Stop Claude Code, Codex and other agents from reading .env" />
-  <meta property="og:description" content="How to keep .env and key files closed to Claude Code, Codex, the ChatGPT app, GitHub Copilot, OpenCode, Gemini CLI, Antigravity, Cursor and Cline, and what each one needs from you once." />
+  <meta property="og:description" content="Keep .env and key files closed to Claude Code, Codex, GitHub Copilot, OpenCode, Gemini CLI and Antigravity, and see what each one needs from you once." />
   <meta name="twitter:title" content="Stop Claude Code, Codex and other agents from reading .env" />
-  <meta name="twitter:description" content="How to keep .env and key files closed to Claude Code, Codex, the ChatGPT app, GitHub Copilot, OpenCode, Gemini CLI, Antigravity, Cursor and Cline, and what each one needs from you once." />
+  <meta name="twitter:description" content="Keep .env and key files closed to Claude Code, Codex, GitHub Copilot, OpenCode, Gemini CLI and Antigravity, and see what each one needs from you once." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/agents/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -29,8 +29,8 @@
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
-  <script src="/theme-init.js?v=20261231o"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231o" />
+  <script src="/theme-init.js?v=20261231p"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231p" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -39,7 +39,7 @@
         "@type": "WebPage",
         "name": "Agents",
         "url": "https://www.guards.md/agents/",
-        "description": "How to keep .env and key files closed to Claude Code, Codex, the ChatGPT app, GitHub Copilot, OpenCode, Gemini CLI, Antigravity, Cursor and Cline, and what each one needs from you once.",
+        "description": "Keep .env and key files closed to Claude Code, Codex, GitHub Copilot, OpenCode, Gemini CLI and Antigravity, and see what each one needs from you once.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -134,7 +134,7 @@
   <main id="main" tabindex="-1">
     <section class="doc-section page-intro">
       <div class="wrap">
-        <h1>Which coding agents it works in</h1>
+        <h1>Stop Claude Code, Codex and other agents from reading .env</h1>
         <p class="prose">
           One GUARDS.md works for every agent on this page. What differs is how each agent runs a check, and what you have to do once before it counts. We say which agents we have started ourselves and which we have not.
         </p>
@@ -222,8 +222,8 @@
 
     <section id="codex" class="doc-section" aria-labelledby="codex-title">
       <div class="wrap">
-        <h2 id="codex-title">Codex: approve the check once</h2>
-        <p>The same command sets up Codex, but Codex runs nothing from a project until you have approved it. Until then it skips the check and says nothing about it, with <code class="nb">--yolo</code> too.</p>
+        <h2 id="codex-title">Codex: stop it from reading .env</h2>
+        <p>By itself, Codex can open <code>.env</code> like any other file. The same command sets up the check, and a command that names a file under <code>deny_paths</code> is then refused. You have to approve the check once. Until then Codex skips it and says nothing about it, with <code class="nb">--yolo</code> too.</p>
         <ol class="plain-list">
           <li>Start <code>codex</code> in the repository and trust the project.</li>
           <li>Type <code>/hooks</code> and approve the check.</li>
@@ -340,7 +340,7 @@
 
     <section id="mcp" class="doc-section" aria-labelledby="mcp-title">
       <div class="wrap">
-        <h2 id="mcp-title">MCP servers</h2>
+        <h2 id="mcp-title">Guardrails for MCP servers</h2>
         <p>An MCP server is a separate program that your agent talks to, and it can open files on its own. If your servers run on your machine, this command puts a small program in front of each one:</p>
         <div class="code-frame">
           <div class="code-head">
@@ -391,6 +391,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231o"></script>
+  <script type="module" src="/app.js?v=20261231p"></script>
 </body>
 </html>

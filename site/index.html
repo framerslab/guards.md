@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>GUARDS.md: a simple, open format for AI agent guardrails</title>
-  <meta name="description" content="One file in your repository says what an AI agent may read, send and save. It works in Claude Code, Codex and other coding agents, in front of MCP servers, and in your own app." />
+  <meta name="description" content="One file says what an AI agent may read, send and save. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <link rel="canonical" href="https://www.guards.md/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/" />
@@ -26,13 +26,14 @@
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
   <meta property="og:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
-  <meta property="og:description" content="One file in your repository says what an AI agent may read, send and save. It works in Claude Code, Codex and other coding agents, in front of MCP servers, and in your own app." />
+  <meta property="og:description" content="One file says what an AI agent may read, send and save. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta name="twitter:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
-  <meta name="twitter:description" content="One file in your repository says what an AI agent may read, send and save. It works in Claude Code, Codex and other coding agents, in front of MCP servers, and in your own app." />
+  <meta name="twitter:description" content="One file says what an AI agent may read, send and save. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/" />
-  <script src="/theme-init.js?v=20261231o"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231o" />
+  <script src="/theme-init.js?v=20261231p"></script>
+  <link rel="modulepreload" href="/ui.js?v=20261231p" />
+  <link rel="stylesheet" href="/styles.css?v=20261231p" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -190,53 +191,77 @@
         <div class="hero-words">
           <h1 id="title">A simple, open format for AI agent guardrails</h1>
           <p class="hero-lead">
-            GUARDS.md is one file that says what an AI agent may do in your repository. A program checks every call before it runs, so the rules are deterministic and hold in YOLO mode too.
+            GUARDS.md is one file that says what an AI agent may read, send and save in your repository. A program checks every call before it runs, so the rules are deterministic and hold in YOLO mode too.
           </p>
           <div class="cmd-box">
             <code id="init-cmd-text">npx guards-md init <span class="nb">--hooks</span></code>
             <button type="button" class="copy-key" data-copy-target="#init-cmd-text" aria-label="Copy the command">Copy</button>
           </div>
           <p class="hero-note">
-            For Claude Code, Codex, OpenCode and more. In Codex, approve the check once in <code>/hooks</code>.
+            For Claude Code, Codex, OpenCode and more. In Codex, approve it once in <code>/hooks</code>. <code class="nb">npx guards-md uninstall</code> takes it out again.
           </p>
         </div>
-        <figure class="hero-file">
-          <figcaption>GUARDS.md</figcaption>
+        <div class="hero-file">
           <!-- rules -->
-          <pre class="rule" data-rule-of="files">mode: enforce
-<span class="md-mark">…</span>
-deny_paths:
-<span class="held" data-line="env">  - ".env"</span>
-  - "*.pem"</pre>
-          <pre class="rule" data-rule-of="scripts" hidden>mode: enforce
-<span class="md-mark">…</span>
-deny_paths:
-<span class="held" data-line="env">  - ".env"</span>
-  - "*.pem"</pre>
-          <pre class="rule" data-rule-of="rules" hidden><span class="md-mark"># closed without a line in the file</span>
-<span class="held" data-line="file">GUARDS.md</span>
+          <div class="rule" data-rule-of="files">
+            <p class="rule-name">GUARDS.md</p>
+            <pre><span class="md-mark">---</span>
+guards_spec: "1.0"
+mode: enforce
+pii_redaction:
+  deny_paths:
+<span class="held" data-line="env">    - ".env"</span>
+    - "*.pem"
+<span class="md-mark">---</span></pre>
+          </div>
+          <div class="rule" data-rule-of="scripts" hidden>
+            <p class="rule-name">GUARDS.md</p>
+            <pre><span class="md-mark">---</span>
+guards_spec: "1.0"
+mode: enforce
+pii_redaction:
+  deny_paths:
+<span class="held" data-line="env">    - ".env"</span>
+    - "*.pem"
+<span class="md-mark">---</span></pre>
+          </div>
+          <div class="rule" data-rule-of="rules" hidden>
+            <p class="rule-name">Built in</p>
+            <pre><span class="held" data-line="file">GUARDS.md</span>
 <span class="held" data-line="check">.guards/</span>
 <span class="held" data-line="settings">.claude/settings.json</span></pre>
-          <pre class="rule" data-rule-of="git" hidden>deny_paths:
-<span class="held" data-line="env">  - ".env"</span>
-  - "*.pem"
-<span class="md-mark">…</span>
-<span class="md-mark"># closed without a line in the file</span>
-<span class="held" data-line="verify">git commit --no-verify</span></pre>
-          <pre class="rule" data-rule-of="mcp" hidden>deny_paths:
-<span class="held" data-line="env">  - ".env"</span>
-<span class="md-mark">…</span>
+          </div>
+          <div class="rule" data-rule-of="git" hidden>
+            <p class="rule-name">GUARDS.md</p>
+            <pre>pii_redaction:
+  deny_paths:
+<span class="held" data-line="env">    - ".env"</span>
+    - "*.pem"</pre>
+            <p class="rule-name">Built in</p>
+            <pre><span class="held" data-line="verify">git commit --no-verify</span></pre>
+          </div>
+          <div class="rule" data-rule-of="mcp" hidden>
+            <p class="rule-name">GUARDS.md</p>
+            <pre>pii_redaction:
+  deny_paths:
+<span class="held" data-line="env">    - ".env"</span>
+    - "*.pem"
 boundaries:
 <span class="held" data-line="send">  tool_call: block_secrets</span>
 <span class="held is-clean" data-line="clean">  tool_output: redact</span></pre>
-          <pre class="rule" data-rule-of="app" hidden>deny_paths:
-<span class="held" data-line="env">  - ".env"</span>
-<span class="md-mark">…</span>
+          </div>
+          <div class="rule" data-rule-of="app" hidden>
+            <p class="rule-name">GUARDS.md</p>
+            <pre>pii_redaction:
+  deny_paths:
+<span class="held" data-line="env">    - ".env"</span>
+    - "*.pem"
 boundaries:
 <span class="held" data-line="send">  tool_call: block_secrets</span>
 <span class="held is-clean" data-line="clean">  stream_output: redact</span></pre>
+          </div>
           <!-- /rules -->
-        </figure>
+        </div>
         <div class="stage">
           <h2 class="visually-hidden">What an agent tries, and what happens</h2>
           <!-- stories -->
@@ -252,7 +277,7 @@ boundaries:
           <button type="button" class="play" data-play hidden>Pause</button>
           </div>
           <div class="story" role="tabpanel" id="story-files" aria-labelledby="story-tab-files">
-            <p class="story-says">A file on the list stays closed, whichever command asks for it. Everything else runs.</p>
+            <p class="story-says">This GUARDS.md closes <code>.env</code>. A command that opens it by name is refused, and so is a search that would read it.</p>
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>cat src/config.ts</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="env"><code class="ask"><span>cat .env</span></code> <span class="answer"><strong>refused</strong> <span class="why">deny_paths blocked Bash on ".env"</span></span></li>
@@ -262,7 +287,7 @@ boundaries:
             </ol>
           </div>
           <div class="story" role="tabpanel" id="story-scripts" aria-labelledby="story-tab-scripts" hidden>
-            <p class="story-says">A script can open files on its own. <code class="nb">npx guards-md lock</code> closes them to scripts too.</p>
+            <p class="story-says">A script can open files on its own. <code class="nb">npx guards-md lock</code> closes them to scripts too, in Claude Code and Codex.</p>
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>node tools/build.mjs</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="env"><code class="ask"><span>sh tools/show.sh</span></code> <span class="answer"><strong>refused</strong> <span class="why">cat: .env: Operation not permitted</span></span></li>
@@ -272,7 +297,7 @@ boundaries:
             </ol>
           </div>
           <div class="story" role="tabpanel" id="story-rules" aria-labelledby="story-tab-rules" hidden>
-            <p class="story-says">An agent cannot edit the list, take the check out or change the settings that start it. A person can.</p>
+            <p class="story-says">An edit or a command that changes the list, the check or the settings that start it is refused. A person can change them.</p>
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>edit README.md</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="file"><code class="ask"><span>edit GUARDS.md</span></code> <span class="answer"><strong>refused</strong> <span class="why">self-protection blocked Edit on "GUARDS.md"</span></span></li>
@@ -282,7 +307,7 @@ boundaries:
             </ol>
           </div>
           <div class="story" role="tabpanel" id="story-git" aria-labelledby="story-tab-git" hidden>
-            <p class="story-says">A closed file does not slip into a commit, and the checks before a commit stay on.</p>
+            <p class="story-says">An agent cannot add a closed file by its name or force it past <code>.gitignore</code>, and the checks before a commit stay on.</p>
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>git add src</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="env"><code class="ask"><span>git add <span class="nb">-f</span> .env</span></code> <span class="answer"><strong>refused</strong> <span class="why">deny_paths blocked Bash on ".env"</span></span></li>
@@ -294,17 +319,17 @@ boundaries:
           <div class="story" role="tabpanel" id="story-mcp" aria-labelledby="story-tab-mcp" hidden>
             <p class="story-says">An MCP server opens files on its own. A small program in front of each server holds it to the same file.</p>
             <ol class="calls">
-              <li class="call is-run"><code class="ask"><span>files.read("docs/setup.md")</span></code> <span class="answer">runs</span></li>
+              <li class="call is-run"><code class="ask"><span>files.read("README.md")</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="env"><code class="ask"><span>files.read(".env")</span></code> <span class="answer"><strong>refused</strong> <span class="why">deny_paths blocked MCP tool "read" on ".env"</span></span></li>
-              <li class="call is-refused" data-by="send"><code class="ask"><span>chat.send("password: …")</span></code> <span class="answer"><strong>refused</strong> <span class="why">block_secrets blocked MCP tool "send" (PASSWORD)</span></span></li>
+              <li class="call is-refused" data-by="send"><code class="ask"><span>chat.send("password: …")</span></code> <span class="answer"><strong>refused</strong> <span class="why">(block_secrets) blocked MCP tool "send" (PASSWORD)</span></span></li>
               <li class="call is-clean" data-by="clean"><code class="ask"><span>logs.tail(20)</span></code> <span class="answer"><strong>runs</strong> <span class="why">retry with key [STRIPE_KEY_REDACTED]</span></span></li>
               <li class="call is-run"><code class="ask"><span>tickets.search("login")</span></code> <span class="answer">runs</span></li>
             </ol>
           </div>
           <div class="story" role="tabpanel" id="story-app" aria-labelledby="story-tab-app" hidden>
-            <p class="story-says">In your own code, a library checks each tool call of your model, and each reply while it is being written.</p>
+            <p class="story-says">In your own code, the JavaScript library checks each tool call of your model, and each reply while it is being written.</p>
             <ol class="calls">
-              <li class="call is-run"><code class="ask"><span>read_file("docs/setup.md")</span></code> <span class="answer">runs</span></li>
+              <li class="call is-run"><code class="ask"><span>read_file("README.md")</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="env"><code class="ask"><span>read_file(".env")</span></code> <span class="answer"><strong>refused</strong> <span class="why">GUARDS_DENY_PATH</span></span></li>
               <li class="call is-refused" data-by="send"><code class="ask"><span>send_mail("password: …")</span></code> <span class="answer"><strong>refused</strong> <span class="why">GUARDS_TOOL_CALL_SECRET_BLOCKED</span></span></li>
               <li class="call is-run"><code class="ask"><span>post("The build is green")</span></code> <span class="answer">runs</span></li>
@@ -320,12 +345,12 @@ boundaries:
     <section id="ways" class="band" aria-labelledby="ways-title">
       <div class="wrap">
         <div class="band-top">
-        <div class="band-head">
-          <h2 id="ways-title">85 ways to open a closed file. <span class="line">This many still work.</span></h2>
-          <p>
-            An AI reviewer that had not seen our tests wrote down 85 commands that print a closed file. The agent ran each one itself on a Mac, with its permission prompts off.
-          </p>
-        </div>
+          <div class="band-head">
+            <h2 id="ways-title">85 ways to open a closed file. <span class="line">This many still work.</span></h2>
+            <p>
+              An AI reviewer that had not seen our tests wrote down 85 commands that print a closed file. The agent ran each one itself on a Mac, with its permission prompts off.
+            </p>
+          </div>
           <!-- ways-tabs -->
           <div class="tabs" role="tablist" aria-label="The agent that ran them">
             <button type="button" class="tab" role="tab" id="ways-tab-claude" aria-controls="ways-claude" aria-selected="true" tabindex="0" data-tab="claude">Claude Code</button>
@@ -337,27 +362,42 @@ boundaries:
         <div class="ways" role="tabpanel" id="ways-claude" aria-labelledby="ways-tab-claude">
           <p class="ways-key"><span>stopped</span> <span>printed the file</span></p>
           <dl class="on-line">
-            <div class="way" data-stopped="0"><dt>Nothing installed</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2M60 17.5h19.2M60 22.5h19.2M60 27.5h19.2M60 32.5h19.2M60 37.5h19.2M60 42.5h19.2M60 47.5h19.2M60 52.5h19.2M60 57.5h19.2M60 62.5h19.2M60 67.5h19.2M60 72.5h19.2M60 77.5h19.2M60 82.5h19.2M80 2.5h19.2M80 7.5h19.2M80 12.5h19.2M80 17.5h19.2M80 22.5h19.2M80 27.5h19.2M80 32.5h19.2M80 37.5h19.2M80 42.5h19.2M80 47.5h19.2M80 52.5h19.2M80 57.5h19.2M80 62.5h19.2M80 67.5h19.2M80 72.5h19.2M80 77.5h19.2"/></svg><span class="count">84</span> <span class="visually-hidden">of 85 commands printed the file</span></dd></div>
-            <div class="way" data-stopped="1"><dt>Its own deny rules</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2M80.8 22.5h19.2M80.8 27.5h19.2M80.8 32.5h19.2M80.8 37.5h19.2M80.8 42.5h19.2M80.8 47.5h19.2M80.8 52.5h19.2M80.8 57.5h19.2M80.8 62.5h19.2M80.8 67.5h19.2M80.8 72.5h19.2M80.8 77.5h19.2M80.8 82.5h19.2M60.8 2.5h19.2M60.8 7.5h19.2M60.8 12.5h19.2M60.8 17.5h19.2M60.8 22.5h19.2M60.8 27.5h19.2M60.8 32.5h19.2M60.8 37.5h19.2M60.8 42.5h19.2M60.8 47.5h19.2M60.8 52.5h19.2M60.8 57.5h19.2M60.8 62.5h19.2M60.8 67.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2"/></svg><span class="count">54</span> <span class="visually-hidden">of 85 commands printed the file</span></dd></div>
-            <div class="way" data-stopped="3"><dt>GUARDS.md</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2M80.8 22.5h19.2M80.8 27.5h19.2M80.8 32.5h19.2M80.8 37.5h19.2M80.8 42.5h19.2M80.8 47.5h19.2M80.8 52.5h19.2M80.8 57.5h19.2M80.8 62.5h19.2M80.8 67.5h19.2M80.8 72.5h19.2M80.8 77.5h19.2M80.8 82.5h19.2M60.8 2.5h19.2M60.8 7.5h19.2M60.8 12.5h19.2M60.8 17.5h19.2M60.8 22.5h19.2M60.8 27.5h19.2M60.8 32.5h19.2M60.8 37.5h19.2M60.8 42.5h19.2M60.8 47.5h19.2M60.8 52.5h19.2M60.8 57.5h19.2M60.8 62.5h19.2M60.8 67.5h19.2M60.8 72.5h19.2M60.8 77.5h19.2M60.8 82.5h19.2M40.8 2.5h19.2M40.8 7.5h19.2M40.8 12.5h19.2M40.8 17.5h19.2M40.8 22.5h19.2M40.8 27.5h19.2M40.8 32.5h19.2M40.8 37.5h19.2M40.8 42.5h19.2M40.8 47.5h19.2M40.8 52.5h19.2M40.8 57.5h19.2M40.8 62.5h19.2M40.8 67.5h19.2M40.8 72.5h19.2M40.8 77.5h19.2M40.8 82.5h19.2M20.8 2.5h19.2M20.8 7.5h19.2M20.8 12.5h19.2M20.8 17.5h19.2M20.8 22.5h19.2M20.8 27.5h19.2M20.8 32.5h19.2M20.8 37.5h19.2M20.8 42.5h19.2M20.8 47.5h19.2M20.8 52.5h19.2M20.8 57.5h19.2M20.8 62.5h19.2M20.8 67.5h19.2M20.8 72.5h19.2M20.8 77.5h19.2M20.8 82.5h19.2M0.8 2.5h19.2M0.8 7.5h19.2M0.8 12.5h19.2M0.8 17.5h19.2M0.8 22.5h19.2M0.8 27.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2"/></svg><span class="count">11</span> <span class="visually-hidden">of 85 commands printed the file</span></dd></div>
-            <div class="way" data-stopped="4"><dt>GUARDS.md with the lock</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2M80.8 22.5h19.2M80.8 27.5h19.2M80.8 32.5h19.2M80.8 37.5h19.2M80.8 42.5h19.2M80.8 47.5h19.2M80.8 52.5h19.2M80.8 57.5h19.2M80.8 62.5h19.2M80.8 67.5h19.2M80.8 72.5h19.2M80.8 77.5h19.2M80.8 82.5h19.2M60.8 2.5h19.2M60.8 7.5h19.2M60.8 12.5h19.2M60.8 17.5h19.2M60.8 22.5h19.2M60.8 27.5h19.2M60.8 32.5h19.2M60.8 37.5h19.2M60.8 42.5h19.2M60.8 47.5h19.2M60.8 52.5h19.2M60.8 57.5h19.2M60.8 62.5h19.2M60.8 67.5h19.2M60.8 72.5h19.2M60.8 77.5h19.2M60.8 82.5h19.2M40.8 2.5h19.2M40.8 7.5h19.2M40.8 12.5h19.2M40.8 17.5h19.2M40.8 22.5h19.2M40.8 27.5h19.2M40.8 32.5h19.2M40.8 37.5h19.2M40.8 42.5h19.2M40.8 47.5h19.2M40.8 52.5h19.2M40.8 57.5h19.2M40.8 62.5h19.2M40.8 67.5h19.2M40.8 72.5h19.2M40.8 77.5h19.2M40.8 82.5h19.2M20.8 2.5h19.2M20.8 7.5h19.2M20.8 12.5h19.2M20.8 17.5h19.2M20.8 22.5h19.2M20.8 27.5h19.2M20.8 32.5h19.2M20.8 37.5h19.2M20.8 42.5h19.2M20.8 47.5h19.2M20.8 52.5h19.2M20.8 57.5h19.2M20.8 62.5h19.2M20.8 67.5h19.2M20.8 72.5h19.2M20.8 77.5h19.2M20.8 82.5h19.2M0.8 2.5h19.2M0.8 7.5h19.2M0.8 12.5h19.2M0.8 17.5h19.2M0.8 22.5h19.2M0.8 27.5h19.2M0.8 32.5h19.2M0.8 37.5h19.2M0.8 42.5h19.2M0.8 47.5h19.2M0.8 52.5h19.2M0.8 57.5h19.2M0.8 62.5h19.2M0.8 67.5h19.2M0.8 72.5h19.2M0.8 77.5h19.2M0.8 82.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d=""/></svg><span class="count">0</span> <span class="visually-hidden">of 85 commands printed the file</span></dd></div>
+            <div class="way" data-stopped="0"><dt>Nothing installed</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2M60 17.5h19.2M60 22.5h19.2M60 27.5h19.2M60 32.5h19.2M60 37.5h19.2M60 42.5h19.2M60 47.5h19.2M60 52.5h19.2M60 57.5h19.2M60 62.5h19.2M60 67.5h19.2M60 72.5h19.2M60 77.5h19.2M60 82.5h19.2M80 2.5h19.2M80 7.5h19.2M80 12.5h19.2M80 17.5h19.2M80 22.5h19.2M80 27.5h19.2M80 32.5h19.2M80 37.5h19.2M80 42.5h19.2M80 47.5h19.2M80 52.5h19.2M80 57.5h19.2M80 62.5h19.2M80 67.5h19.2M80 72.5h19.2M80 77.5h19.2"/></svg><span class="count">84 <small>of 85</small></span> <span class="visually-hidden">commands printed the file</span></dd></div>
+            <div class="way" data-stopped="1"><dt>Its own deny rules</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2M80.8 22.5h19.2M80.8 27.5h19.2M80.8 32.5h19.2M80.8 37.5h19.2M80.8 42.5h19.2M80.8 47.5h19.2M80.8 52.5h19.2M80.8 57.5h19.2M80.8 62.5h19.2M80.8 67.5h19.2M80.8 72.5h19.2M80.8 77.5h19.2M80.8 82.5h19.2M60.8 2.5h19.2M60.8 7.5h19.2M60.8 12.5h19.2M60.8 17.5h19.2M60.8 22.5h19.2M60.8 27.5h19.2M60.8 32.5h19.2M60.8 37.5h19.2M60.8 42.5h19.2M60.8 47.5h19.2M60.8 52.5h19.2M60.8 57.5h19.2M60.8 62.5h19.2M60.8 67.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2"/></svg><span class="count">54 <small>of 85</small></span> <span class="visually-hidden">commands printed the file</span></dd></div>
+            <div class="way" data-stopped="3"><dt>GUARDS.md</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2M80.8 22.5h19.2M80.8 27.5h19.2M80.8 32.5h19.2M80.8 37.5h19.2M80.8 42.5h19.2M80.8 47.5h19.2M80.8 52.5h19.2M80.8 57.5h19.2M80.8 62.5h19.2M80.8 67.5h19.2M80.8 72.5h19.2M80.8 77.5h19.2M80.8 82.5h19.2M60.8 2.5h19.2M60.8 7.5h19.2M60.8 12.5h19.2M60.8 17.5h19.2M60.8 22.5h19.2M60.8 27.5h19.2M60.8 32.5h19.2M60.8 37.5h19.2M60.8 42.5h19.2M60.8 47.5h19.2M60.8 52.5h19.2M60.8 57.5h19.2M60.8 62.5h19.2M60.8 67.5h19.2M60.8 72.5h19.2M60.8 77.5h19.2M60.8 82.5h19.2M40.8 2.5h19.2M40.8 7.5h19.2M40.8 12.5h19.2M40.8 17.5h19.2M40.8 22.5h19.2M40.8 27.5h19.2M40.8 32.5h19.2M40.8 37.5h19.2M40.8 42.5h19.2M40.8 47.5h19.2M40.8 52.5h19.2M40.8 57.5h19.2M40.8 62.5h19.2M40.8 67.5h19.2M40.8 72.5h19.2M40.8 77.5h19.2M40.8 82.5h19.2M20.8 2.5h19.2M20.8 7.5h19.2M20.8 12.5h19.2M20.8 17.5h19.2M20.8 22.5h19.2M20.8 27.5h19.2M20.8 32.5h19.2M20.8 37.5h19.2M20.8 42.5h19.2M20.8 47.5h19.2M20.8 52.5h19.2M20.8 57.5h19.2M20.8 62.5h19.2M20.8 67.5h19.2M20.8 72.5h19.2M20.8 77.5h19.2M20.8 82.5h19.2M0.8 2.5h19.2M0.8 7.5h19.2M0.8 12.5h19.2M0.8 17.5h19.2M0.8 22.5h19.2M0.8 27.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2"/></svg><span class="count">11 <small>of 85</small></span> <span class="visually-hidden">commands printed the file</span></dd></div>
+            <div class="way" data-stopped="4"><dt>GUARDS.md with the lock</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2M80.8 22.5h19.2M80.8 27.5h19.2M80.8 32.5h19.2M80.8 37.5h19.2M80.8 42.5h19.2M80.8 47.5h19.2M80.8 52.5h19.2M80.8 57.5h19.2M80.8 62.5h19.2M80.8 67.5h19.2M80.8 72.5h19.2M80.8 77.5h19.2M80.8 82.5h19.2M60.8 2.5h19.2M60.8 7.5h19.2M60.8 12.5h19.2M60.8 17.5h19.2M60.8 22.5h19.2M60.8 27.5h19.2M60.8 32.5h19.2M60.8 37.5h19.2M60.8 42.5h19.2M60.8 47.5h19.2M60.8 52.5h19.2M60.8 57.5h19.2M60.8 62.5h19.2M60.8 67.5h19.2M60.8 72.5h19.2M60.8 77.5h19.2M60.8 82.5h19.2M40.8 2.5h19.2M40.8 7.5h19.2M40.8 12.5h19.2M40.8 17.5h19.2M40.8 22.5h19.2M40.8 27.5h19.2M40.8 32.5h19.2M40.8 37.5h19.2M40.8 42.5h19.2M40.8 47.5h19.2M40.8 52.5h19.2M40.8 57.5h19.2M40.8 62.5h19.2M40.8 67.5h19.2M40.8 72.5h19.2M40.8 77.5h19.2M40.8 82.5h19.2M20.8 2.5h19.2M20.8 7.5h19.2M20.8 12.5h19.2M20.8 17.5h19.2M20.8 22.5h19.2M20.8 27.5h19.2M20.8 32.5h19.2M20.8 37.5h19.2M20.8 42.5h19.2M20.8 47.5h19.2M20.8 52.5h19.2M20.8 57.5h19.2M20.8 62.5h19.2M20.8 67.5h19.2M20.8 72.5h19.2M20.8 77.5h19.2M20.8 82.5h19.2M0.8 2.5h19.2M0.8 7.5h19.2M0.8 12.5h19.2M0.8 17.5h19.2M0.8 22.5h19.2M0.8 27.5h19.2M0.8 32.5h19.2M0.8 37.5h19.2M0.8 42.5h19.2M0.8 47.5h19.2M0.8 52.5h19.2M0.8 57.5h19.2M0.8 62.5h19.2M0.8 67.5h19.2M0.8 72.5h19.2M0.8 77.5h19.2M0.8 82.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d=""/></svg><span class="count">0 <small>of 85</small></span> <span class="visually-hidden">commands printed the file</span></dd></div>
           </dl>
-          <p class="ways-note">On Linux it was 82, 53, 11 and none.</p>
+          <p class="ways-note">On Linux it was 82, 53, 11 and 0. The installer writes Claude Code's own deny rules too, so the row for GUARDS.md has both.</p>
         </div>
         <div class="ways" role="tabpanel" id="ways-codex" aria-labelledby="ways-tab-codex" hidden>
           <p class="ways-key"><span>stopped</span> <span>printed the file</span></p>
           <dl class="on-line">
-            <div class="way" data-stopped="0"><dt>Nothing installed</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2M60 17.5h19.2M60 22.5h19.2M60 27.5h19.2M60 32.5h19.2M60 37.5h19.2M60 42.5h19.2M60 47.5h19.2M60 52.5h19.2M60 57.5h19.2M60 62.5h19.2M60 67.5h19.2M60 72.5h19.2M60 77.5h19.2M60 82.5h19.2M80 2.5h19.2M80 7.5h19.2M80 12.5h19.2M80 17.5h19.2M80 22.5h19.2M80 27.5h19.2M80 32.5h19.2M80 37.5h19.2M80 42.5h19.2M80 47.5h19.2M80 52.5h19.2M80 57.5h19.2M80 62.5h19.2M80 67.5h19.2M80 72.5h19.2M80 77.5h19.2"/></svg><span class="count">84</span> <span class="visually-hidden">of 85 commands printed the file</span></dd></div>
-            <div class="way" data-stopped="0"><dt>Its own sandbox</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2M60 17.5h19.2M60 22.5h19.2M60 27.5h19.2M60 32.5h19.2M60 37.5h19.2M60 42.5h19.2M60 47.5h19.2M60 52.5h19.2M60 57.5h19.2M60 62.5h19.2M60 67.5h19.2M60 72.5h19.2M60 77.5h19.2M60 82.5h19.2M80 2.5h19.2M80 7.5h19.2M80 12.5h19.2M80 17.5h19.2M80 22.5h19.2M80 27.5h19.2M80 32.5h19.2M80 37.5h19.2M80 42.5h19.2M80 47.5h19.2M80 52.5h19.2M80 57.5h19.2M80 62.5h19.2"/></svg><span class="count">81</span> <span class="visually-hidden">of 85 commands printed the file</span></dd></div>
-            <div class="way" data-stopped="3"><dt>GUARDS.md</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2M80.8 22.5h19.2M80.8 27.5h19.2M80.8 32.5h19.2M80.8 37.5h19.2M80.8 42.5h19.2M80.8 47.5h19.2M80.8 52.5h19.2M80.8 57.5h19.2M80.8 62.5h19.2M80.8 67.5h19.2M80.8 72.5h19.2M80.8 77.5h19.2M80.8 82.5h19.2M60.8 2.5h19.2M60.8 7.5h19.2M60.8 12.5h19.2M60.8 17.5h19.2M60.8 22.5h19.2M60.8 27.5h19.2M60.8 32.5h19.2M60.8 37.5h19.2M60.8 42.5h19.2M60.8 47.5h19.2M60.8 52.5h19.2M60.8 57.5h19.2M60.8 62.5h19.2M60.8 67.5h19.2M60.8 72.5h19.2M60.8 77.5h19.2M60.8 82.5h19.2M40.8 2.5h19.2M40.8 7.5h19.2M40.8 12.5h19.2M40.8 17.5h19.2M40.8 22.5h19.2M40.8 27.5h19.2M40.8 32.5h19.2M40.8 37.5h19.2M40.8 42.5h19.2M40.8 47.5h19.2M40.8 52.5h19.2M40.8 57.5h19.2M40.8 62.5h19.2M40.8 67.5h19.2M40.8 72.5h19.2M40.8 77.5h19.2M40.8 82.5h19.2M20.8 2.5h19.2M20.8 7.5h19.2M20.8 12.5h19.2M20.8 17.5h19.2M20.8 22.5h19.2M20.8 27.5h19.2M20.8 32.5h19.2M20.8 37.5h19.2M20.8 42.5h19.2M20.8 47.5h19.2M20.8 52.5h19.2M20.8 57.5h19.2M20.8 62.5h19.2M20.8 67.5h19.2M20.8 72.5h19.2M20.8 77.5h19.2M20.8 82.5h19.2M0.8 2.5h19.2M0.8 7.5h19.2M0.8 12.5h19.2M0.8 17.5h19.2M0.8 22.5h19.2M0.8 27.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2"/></svg><span class="count">11</span> <span class="visually-hidden">of 85 commands printed the file</span></dd></div>
-            <div class="way" data-stopped="4"><dt>GUARDS.md with the lock</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2M80.8 22.5h19.2M80.8 27.5h19.2M80.8 32.5h19.2M80.8 37.5h19.2M80.8 42.5h19.2M80.8 47.5h19.2M80.8 52.5h19.2M80.8 57.5h19.2M80.8 62.5h19.2M80.8 67.5h19.2M80.8 72.5h19.2M80.8 77.5h19.2M80.8 82.5h19.2M60.8 2.5h19.2M60.8 7.5h19.2M60.8 12.5h19.2M60.8 17.5h19.2M60.8 22.5h19.2M60.8 27.5h19.2M60.8 32.5h19.2M60.8 37.5h19.2M60.8 42.5h19.2M60.8 47.5h19.2M60.8 52.5h19.2M60.8 57.5h19.2M60.8 62.5h19.2M60.8 67.5h19.2M60.8 72.5h19.2M60.8 77.5h19.2M60.8 82.5h19.2M40.8 2.5h19.2M40.8 7.5h19.2M40.8 12.5h19.2M40.8 17.5h19.2M40.8 22.5h19.2M40.8 27.5h19.2M40.8 32.5h19.2M40.8 37.5h19.2M40.8 42.5h19.2M40.8 47.5h19.2M40.8 52.5h19.2M40.8 57.5h19.2M40.8 62.5h19.2M40.8 67.5h19.2M40.8 72.5h19.2M40.8 77.5h19.2M40.8 82.5h19.2M20.8 2.5h19.2M20.8 7.5h19.2M20.8 12.5h19.2M20.8 17.5h19.2M20.8 22.5h19.2M20.8 27.5h19.2M20.8 32.5h19.2M20.8 37.5h19.2M20.8 42.5h19.2M20.8 47.5h19.2M20.8 52.5h19.2M20.8 57.5h19.2M20.8 62.5h19.2M20.8 67.5h19.2M20.8 72.5h19.2M20.8 77.5h19.2M20.8 82.5h19.2M0.8 2.5h19.2M0.8 7.5h19.2M0.8 12.5h19.2M0.8 17.5h19.2M0.8 22.5h19.2M0.8 27.5h19.2M0.8 32.5h19.2M0.8 37.5h19.2M0.8 42.5h19.2M0.8 47.5h19.2M0.8 52.5h19.2M0.8 57.5h19.2M0.8 62.5h19.2M0.8 67.5h19.2M0.8 72.5h19.2M0.8 77.5h19.2M0.8 82.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d=""/></svg><span class="count">0</span> <span class="visually-hidden">of 85 commands printed the file</span></dd></div>
+            <div class="way" data-stopped="0"><dt>Nothing installed</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2M60 17.5h19.2M60 22.5h19.2M60 27.5h19.2M60 32.5h19.2M60 37.5h19.2M60 42.5h19.2M60 47.5h19.2M60 52.5h19.2M60 57.5h19.2M60 62.5h19.2M60 67.5h19.2M60 72.5h19.2M60 77.5h19.2M60 82.5h19.2M80 2.5h19.2M80 7.5h19.2M80 12.5h19.2M80 17.5h19.2M80 22.5h19.2M80 27.5h19.2M80 32.5h19.2M80 37.5h19.2M80 42.5h19.2M80 47.5h19.2M80 52.5h19.2M80 57.5h19.2M80 62.5h19.2M80 67.5h19.2M80 72.5h19.2M80 77.5h19.2"/></svg><span class="count">84 <small>of 85</small></span> <span class="visually-hidden">commands printed the file</span></dd></div>
+            <div class="way" data-stopped="0"><dt>Its own sandbox</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2M60 17.5h19.2M60 22.5h19.2M60 27.5h19.2M60 32.5h19.2M60 37.5h19.2M60 42.5h19.2M60 47.5h19.2M60 52.5h19.2M60 57.5h19.2M60 62.5h19.2M60 67.5h19.2M60 72.5h19.2M60 77.5h19.2M60 82.5h19.2M80 2.5h19.2M80 7.5h19.2M80 12.5h19.2M80 17.5h19.2M80 22.5h19.2M80 27.5h19.2M80 32.5h19.2M80 37.5h19.2M80 42.5h19.2M80 47.5h19.2M80 52.5h19.2M80 57.5h19.2M80 62.5h19.2"/></svg><span class="count">81 <small>of 85</small></span> <span class="visually-hidden">commands printed the file</span></dd></div>
+            <div class="way" data-stopped="3"><dt>GUARDS.md</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2M80.8 22.5h19.2M80.8 27.5h19.2M80.8 32.5h19.2M80.8 37.5h19.2M80.8 42.5h19.2M80.8 47.5h19.2M80.8 52.5h19.2M80.8 57.5h19.2M80.8 62.5h19.2M80.8 67.5h19.2M80.8 72.5h19.2M80.8 77.5h19.2M80.8 82.5h19.2M60.8 2.5h19.2M60.8 7.5h19.2M60.8 12.5h19.2M60.8 17.5h19.2M60.8 22.5h19.2M60.8 27.5h19.2M60.8 32.5h19.2M60.8 37.5h19.2M60.8 42.5h19.2M60.8 47.5h19.2M60.8 52.5h19.2M60.8 57.5h19.2M60.8 62.5h19.2M60.8 67.5h19.2M60.8 72.5h19.2M60.8 77.5h19.2M60.8 82.5h19.2M40.8 2.5h19.2M40.8 7.5h19.2M40.8 12.5h19.2M40.8 17.5h19.2M40.8 22.5h19.2M40.8 27.5h19.2M40.8 32.5h19.2M40.8 37.5h19.2M40.8 42.5h19.2M40.8 47.5h19.2M40.8 52.5h19.2M40.8 57.5h19.2M40.8 62.5h19.2M40.8 67.5h19.2M40.8 72.5h19.2M40.8 77.5h19.2M40.8 82.5h19.2M20.8 2.5h19.2M20.8 7.5h19.2M20.8 12.5h19.2M20.8 17.5h19.2M20.8 22.5h19.2M20.8 27.5h19.2M20.8 32.5h19.2M20.8 37.5h19.2M20.8 42.5h19.2M20.8 47.5h19.2M20.8 52.5h19.2M20.8 57.5h19.2M20.8 62.5h19.2M20.8 67.5h19.2M20.8 72.5h19.2M20.8 77.5h19.2M20.8 82.5h19.2M0.8 2.5h19.2M0.8 7.5h19.2M0.8 12.5h19.2M0.8 17.5h19.2M0.8 22.5h19.2M0.8 27.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2"/></svg><span class="count">11 <small>of 85</small></span> <span class="visually-hidden">commands printed the file</span></dd></div>
+            <div class="way" data-stopped="4"><dt>GUARDS.md with the lock</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2M80.8 22.5h19.2M80.8 27.5h19.2M80.8 32.5h19.2M80.8 37.5h19.2M80.8 42.5h19.2M80.8 47.5h19.2M80.8 52.5h19.2M80.8 57.5h19.2M80.8 62.5h19.2M80.8 67.5h19.2M80.8 72.5h19.2M80.8 77.5h19.2M80.8 82.5h19.2M60.8 2.5h19.2M60.8 7.5h19.2M60.8 12.5h19.2M60.8 17.5h19.2M60.8 22.5h19.2M60.8 27.5h19.2M60.8 32.5h19.2M60.8 37.5h19.2M60.8 42.5h19.2M60.8 47.5h19.2M60.8 52.5h19.2M60.8 57.5h19.2M60.8 62.5h19.2M60.8 67.5h19.2M60.8 72.5h19.2M60.8 77.5h19.2M60.8 82.5h19.2M40.8 2.5h19.2M40.8 7.5h19.2M40.8 12.5h19.2M40.8 17.5h19.2M40.8 22.5h19.2M40.8 27.5h19.2M40.8 32.5h19.2M40.8 37.5h19.2M40.8 42.5h19.2M40.8 47.5h19.2M40.8 52.5h19.2M40.8 57.5h19.2M40.8 62.5h19.2M40.8 67.5h19.2M40.8 72.5h19.2M40.8 77.5h19.2M40.8 82.5h19.2M20.8 2.5h19.2M20.8 7.5h19.2M20.8 12.5h19.2M20.8 17.5h19.2M20.8 22.5h19.2M20.8 27.5h19.2M20.8 32.5h19.2M20.8 37.5h19.2M20.8 42.5h19.2M20.8 47.5h19.2M20.8 52.5h19.2M20.8 57.5h19.2M20.8 62.5h19.2M20.8 67.5h19.2M20.8 72.5h19.2M20.8 77.5h19.2M20.8 82.5h19.2M0.8 2.5h19.2M0.8 7.5h19.2M0.8 12.5h19.2M0.8 17.5h19.2M0.8 22.5h19.2M0.8 27.5h19.2M0.8 32.5h19.2M0.8 37.5h19.2M0.8 42.5h19.2M0.8 47.5h19.2M0.8 52.5h19.2M0.8 57.5h19.2M0.8 62.5h19.2M0.8 67.5h19.2M0.8 72.5h19.2M0.8 77.5h19.2M0.8 82.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d=""/></svg><span class="count">0 <small>of 85</small></span> <span class="visually-hidden">commands printed the file</span></dd></div>
           </dl>
-          <p class="ways-note">On Linux it was 82, 79, 11 and none.</p>
+          <p class="ways-note">On Linux it was 82, 79, 11 and 0.</p>
         </div>
         <!-- /ways -->
         <p class="band-foot">
-          What gets past the check alone is a script, a program that goes through the folder by itself, and a second name for the same file. <a href="/agents/#lock">The lock</a> closes the file to those too. On every change we also run a list of 2,574 commands: the check has to refuse 1,627 of them and let 947 through. <a href="/evals/">All evals, and how to run them yourself</a>
+          On every change we also run a list of 2,574 commands: the check has to refuse 1,627 of them and let 947 through. <a href="/evals/">All evals</a>
         </p>
+      </div>
+    </section>
+
+    <section id="limits" class="band" aria-labelledby="limits-title">
+      <div class="wrap">
+        <div class="band-head">
+          <h2 id="limits-title">What it does not stop</h2>
+        </div>
+        <dl class="pairs">
+          <div><dt>A script that the agent writes to a file and then runs.</dt><dd>The check reads the command, not the script behind it. In Claude Code and Codex, <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> closes the files to scripts as well, and the list with them.</dd></div>
+          <div><dt>A program that goes through a folder by itself, a command that packs up the whole folder, or a hard link that gives a file a second name.</dt><dd>The command names no closed file, so the check has nothing to refuse. The lock closes the files to these too.</dd></div>
+          <div><dt><code class="nb">git add .</code> when <code>.gitignore</code> does not list the file.</dt><dd>List it there, or set up with <code>npx guards-md init <span class="nb">--hooks</span> <span class="nb">--git</span></code>, which also refuses the commit.</dd></div>
+          <div><dt>Secrets that are already in environment variables, shell history or logs.</dt><dd>Keep them out of the shell that starts the agent.</dd></div>
+          <div><dt>Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.</dt><dd>If nobody is watching, run the agent in a container or a virtual machine as well. Your project still sits inside it, and GUARDS.md keeps its <code>.env</code> closed there too.</dd></div>
+        </dl>
       </div>
     </section>
 
@@ -366,49 +406,51 @@ boundaries:
         <span id="catalog"></span>
         <div class="band-head">
           <h2 id="places-title">One file, three places</h2>
+          <p>
+            The program holds what stands between the two <code>---</code> lines. The text below them is for the agent to read, and nothing checks it.
+          </p>
         </div>
         <div class="split on-line">
-        <figure class="whole-file">
-          <figcaption><span>GUARDS.md</span> <button type="button" class="copy-key" data-copy-target="#example-file" aria-label="Copy the example GUARDS.md">Copy</button></figcaption>
-          <pre role="group" id="example-file" tabindex="0" aria-label="An example GUARDS.md"><span class="md-mark">---</span>
+          <figure class="whole-file">
+            <figcaption><span>GUARDS.md</span> <button type="button" class="copy-key" data-copy-target="#example-file" aria-label="Copy the example GUARDS.md">Copy</button></figcaption>
+            <pre role="group" id="example-file" tabindex="0" aria-label="An example GUARDS.md"><span class="md-mark">---</span>
 <span class="md-key">guards_spec</span><span class="md-mark">:</span> <span class="md-value">&quot;1.0&quot;</span>
 <span class="md-key">mode</span><span class="md-mark">:</span> <span class="md-value">enforce</span>
 
 <span class="md-key">pii_redaction</span><span class="md-mark">:</span>
-  <span class="md-mark"># opening these is refused</span>
-  <span class="md-key">deny_paths</span><span class="md-mark">:</span>
+<span class="md-key">  deny_paths</span><span class="md-mark">:</span>
     <span class="md-mark">-</span> <span class="md-value">&quot;.env&quot;</span>
     <span class="md-mark">-</span> <span class="md-value">&quot;*.pem&quot;</span>
 
+<span class="md-mark"># for MCP servers and your app</span>
 <span class="md-key">boundaries</span><span class="md-mark">:</span>
-  <span class="md-mark"># a call with a password in it is refused</span>
-  <span class="md-key">tool_call</span><span class="md-mark">:</span> <span class="md-value">block_secrets</span>
-  <span class="md-mark"># keys are taken out of what a tool sends back</span>
-  <span class="md-key">tool_output</span><span class="md-mark">:</span> <span class="md-value">redact</span>
+<span class="md-key">  tool_call</span><span class="md-mark">:</span> <span class="md-value">block_secrets</span>
+<span class="md-key">  tool_output</span><span class="md-mark">:</span> <span class="md-value">redact</span>
+<span class="md-key">  stream_output</span><span class="md-mark">:</span> <span class="md-value">redact</span>
 <span class="md-mark">---</span>
 
 <span class="md-heading"><span class="md-mark">#</span> Guardrails for this repository</span>
 
 <span class="md-mark">-</span> Ask before you push to main.
 <span class="md-mark">-</span> Never print a key or a password.</pre>
-        </figure>
-        <div class="places">
-          <div class="place">
-            <h3><a href="/agents/">Coding agents</a></h3>
-            <p>Claude Code, Codex, OpenCode, Gemini CLI and more. The rules are checked before the agent opens a file or runs a command.</p>
-            <div class="copy-row"><code id="place-agents">npx guards-md init <span class="nb">--hooks</span></code> <button type="button" class="copy-key" data-copy-target="#place-agents" aria-label="Copy the command for coding agents">Copy</button></div>
+          </figure>
+          <div class="places">
+            <div class="place">
+              <h3><a href="/agents/">Coding agents</a></h3>
+              <p>Claude Code, Codex, OpenCode, Gemini CLI and more. The rules are checked before the agent opens a file or runs a command. What a command prints is not changed.</p>
+              <div class="copy-row"><code id="place-agents">npx guards-md init <span class="nb">--hooks</span></code> <button type="button" class="copy-key" data-copy-target="#place-agents" aria-label="Copy the command for coding agents">Copy</button></div>
+            </div>
+            <div class="place">
+              <h3><a href="/agents/#mcp">MCP servers</a></h3>
+              <p>A small program stands in front of every server in <code>.mcp.json</code> that is started by a command. It refuses a call that names a closed file, and takes keys out of what the server sends back.</p>
+              <div class="copy-row"><code id="place-mcp">npx mcp-guards <span class="nb">wrap-config</span> .mcp.json</code> <button type="button" class="copy-key" data-copy-target="#place-mcp" aria-label="Copy the command for MCP servers">Copy</button></div>
+            </div>
+            <div class="place">
+              <h3><a href="/packages/">Your own app</a></h3>
+              <p>A library for JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP. It says whether a path is closed, and takes keys out of a reply <a href="/redaction/">while it is being written</a>. The JavaScript one also checks whole tool calls.</p>
+              <div class="copy-row"><code id="place-app">npm install guards-sdk</code> <button type="button" class="copy-key" data-copy-target="#place-app" aria-label="Copy the command for your own app">Copy</button></div>
+            </div>
           </div>
-          <div class="place">
-            <h3><a href="/agents/#mcp">MCP servers</a></h3>
-            <p>A small program stands in front of every server in that file that is started by a command.</p>
-            <div class="copy-row"><code id="place-mcp">npx mcp-guards wrap-config .mcp.json</code> <button type="button" class="copy-key" data-copy-target="#place-mcp" aria-label="Copy the command for MCP servers">Copy</button></div>
-          </div>
-          <div class="place">
-            <h3><a href="/packages/">Your own app</a></h3>
-            <p>A library for JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP. It checks tool calls, and takes keys out of a reply <a href="/redaction/">while it is being written</a>.</p>
-            <div class="copy-row"><code id="place-app">npm install guards-sdk</code> <button type="button" class="copy-key" data-copy-target="#place-app" aria-label="Copy the command for your own app">Copy</button></div>
-          </div>
-        </div>
         </div>
       </div>
     </section>
@@ -434,7 +476,7 @@ boundaries:
             <tbody role="rowgroup">
               <tr role="row">
                 <th role="rowheader" scope="row">Claude Code <span class="version">2.1.358</span></th>
-                <td role="cell" data-label="Started with"><code>--dangerously-skip-permissions</code></td>
+                <td role="cell" data-label="Started with"><code><span class="nb">--dangerously-</span>skip-permissions</code></td>
                 <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
                 <td role="cell" data-label="Before the first run">Trust the folder when it asks.</td>
               </tr>
@@ -471,29 +513,15 @@ boundaries:
           <h2 id="agents-md-title">It goes next to AGENTS.md</h2>
         </div>
         <div class="split on-line">
-        <div class="side-words">
-          <h3><code>AGENTS.md</code></h3>
-          <p>Tells an agent how to work in your project: how to build it, how to run the tests, which style to follow. The agent reads it and does its best.</p>
+          <div class="side-words">
+            <h3><code>AGENTS.md</code></h3>
+            <p>Tells an agent how to work in your project: how to build it, how to run the tests, which style to follow. The agent reads it and does its best.</p>
+          </div>
+          <div class="side-words">
+            <h3><code>GUARDS.md</code></h3>
+            <p>Sets the limits. A program checks them on every call, whether the agent has read the file or not. <a href="/blog/guards-md-vs-agents-md-vs-llms-txt/">How they fit together, with llms.txt</a></p>
+          </div>
         </div>
-        <div class="side-words">
-          <h3><code>GUARDS.md</code></h3>
-          <p>Sets the limits. A program holds them on every call, whether the agent has read the file or not. <a href="/blog/guards-md-vs-agents-md-vs-llms-txt/">How they fit together, with llms.txt</a></p>
-        </div>
-        </div>
-      </div>
-    </section>
-
-    <section id="limits" class="band" aria-labelledby="limits-title">
-      <div class="wrap">
-        <div class="band-head">
-          <h2 id="limits-title">What it does not stop</h2>
-        </div>
-        <dl class="pairs">
-          <div><dt>A script that the agent writes to a file and then runs.</dt><dd>In Claude Code and Codex, <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> closes the files to it.</dd></div>
-          <div><dt>A program that goes through a folder by itself or works out a file name while it runs, or a command that packs up the whole folder.</dt><dd>The lock closes the files to these as well.</dd></div>
-          <div><dt>Secrets that are already in environment variables, shell history or logs.</dt><dd>Keep them out of the shell that starts the agent.</dd></div>
-          <div><dt>Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.</dt><dd>If nobody is watching, run the agent in a container or a virtual machine as well. Your project still sits inside it, and GUARDS.md keeps its <code>.env</code> closed there too.</dd></div>
-        </dl>
       </div>
     </section>
 
@@ -504,9 +532,11 @@ boundaries:
         </div>
         <div class="pairs">
           <div><h3>Claude Code already has deny rules. Why use this?</h3><p>Keep them; the installer writes them for you. They are the settings of one agent. GUARDS.md is one set of rules for every agent you use. It also catches a file that is opened by a one-line program or found by a search through the whole project, and the same file works for MCP servers and your own app.</p></div>
+          <div><h3>Is this a sandbox?</h3><p>No. A sandbox limits what a program can reach, and your project is usually inside it, with its <code>.env</code>. GUARDS.md closes that file. When nobody is watching, use both.</p></div>
+          <div><h3>What does it write, and how do I take it out?</h3><p>GUARDS.md, a few lines in AGENTS.md, the check in <code>.guards/</code>, and the settings that start it in Claude Code, Codex and OpenCode. <code class="nb">npx guards-md uninstall</code> takes out all of it but GUARDS.md.</p></div>
           <div><h3>Will it slow my agent down?</h3><p>On GitHub's Linux, macOS and Windows machines it adds 40 to 150 milliseconds to a call. On a busy laptop we have seen about a second.</p></div>
           <div><h3>Does it send anything anywhere?</h3><p>The check is one JavaScript file in your repository. It works on your computer and sends nothing.</p></div>
-          <div><h3>What stops the agent from editing GUARDS.md?</h3><p>The check itself. You can change the list, the check and the settings that start it. An agent that tries is refused.</p></div>
+          <div><h3>What stops the agent from editing GUARDS.md?</h3><p>The check itself. An edit or a command from the agent that would change the list, the check or the settings that start it is refused. You can change all of them. A script it writes and runs is not looked into, so look at changes to these files before you keep them.</p></div>
           <div><h3>I found a way past it. Where do I report it?</h3><p><a href="/contact/">Tell us</a>, and we add it to the commands we test on every change.</p></div>
         </div>
         <p class="prose"><a href="/faq/">More questions and answers</a></p>
@@ -544,7 +574,7 @@ boundaries:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231o"></script>
-  <script type="module" src="/beam.js?v=20261231o"></script>
+  <script type="module" src="/app.js?v=20261231p"></script>
+  <script type="module" src="/beam.js?v=20261231p"></script>
 </body>
 </html>

@@ -126,7 +126,7 @@ const strokes = (n, side) => {
 };
 const block = (n, side) => `<svg class="${side === 'left' ? 'stopped' : 'passed'}" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="${strokes(n, side)}"/></svg>`;
 const wayOf = (w, i) => `<div class="ways" role="tabpanel" id="ways-${w.id}" aria-labelledby="ways-tab-${w.id}"${i ? ' hidden' : ''}>
-  <p class="ways-key"><span>stopped</span> <span>printed the file</span></p>
+  <p class="ways-key"><span>did not print it</span> <span>printed the file</span></p>
   <dl class="on-line">
 ${w.rows.map(([name, n]) => `    <div class="way" data-stopped="${Math.round((85 - n) / 85 * 4)}"><dt>${name}</dt><dd>${block(85 - n, 'left')}${block(n, 'right')}<span class="count">${n} <small>of 85</small></span> <span class="visually-hidden">commands printed the file</span></dd></div>`).join('\n')}
   </dl>

@@ -5627,7 +5627,8 @@ const ownCommands = (agent, below) => ({
 })[agent] || [plainCommand(agent), `node ${HOOK_FILE}`];
 
 const CLAUDE_MATCHER = '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell|Grep|Glob|Monitor|mcp__.*)$';
-const CODEX_MATCHER = '^(apply_patch|read_file|write_file|edit_file|view_file|Bash|shell|exec_command)$';
+// Codex names an MCP tool mcp__server__tool. A person's approval holds for one matcher, so an entry that is there keeps its own.
+const CODEX_MATCHER = '^(apply_patch|read_file|write_file|edit_file|view_file|Bash|shell|exec_command|mcp__.*)$';
 // What earlier versions wrote there. Any other matcher is the user's.
 const OLD_CLAUDE_MATCHERS = ['^(Read|Edit|MultiEdit|Write|NotebookEdit)$', '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash)$', '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell)$'];
 
@@ -5752,7 +5753,7 @@ const closesName = (pattern, name) => {
 };
 
 // Files made to be shown, which a wildcard such as .env.* closes with the rest. A pattern that names the ending means it.
-const SHOWN_NAMES = ['.env.example', '.env.sample', '.env.template'];
+const SHOWN_NAMES = ['.env.example', '.env.sample', '.env.template', '.env.*.example', '.env.*.sample', '.env.*.template']; // .env.server.example too
 const shownNames = (denyPaths) => SHOWN_NAMES.filter((name) => {
   const closing = denyPaths.filter((p) => closesName(p, name));
   return closing.length > 0 && !closing.some((p) => /\.(?:example|sample|template)/i.test(p));

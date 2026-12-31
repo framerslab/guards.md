@@ -1,6 +1,6 @@
 {
   "name": "create-guards",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "description": "npm create guards: writes a GUARDS.md, the open format for AI agent guardrails, and sets up Claude Code, Codex and OpenCode to keep to it.",
   "license": "Apache-2.0",
   "author": "Framers Lab, Inc. <team@frame.dev> (https://frame.dev)",

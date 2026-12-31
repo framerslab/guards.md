@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.4, 31 December 2026
+
+**If you installed 1.3.3 or earlier:** run `npx guards-md@latest sync` and commit the change.
+
+Four ways past the check, found by a reviewer on the day 1.3.3 came out:
+
+- A file name written with escapes in a one-line program, such as `"\x2eenv"`, was not recognised.
+- `git diff`, `git log -p` and `git show` printed a listed file when git tracks it. Now they are refused when what they would print includes one, and work as before otherwise.
+- `git reset --hard` and its relatives could take the working tree back to before the check was added. Now they are refused when the check, the policy or the settings would be gone or different afterwards.
+- A database address with a one-word host, such as `@db/`, let any password through. Only throwaway passwords and local hosts are let through now.
+
+Also:
+
+- Template files such as `.env.server.example` stay readable in Claude Code's own rules and in the ignore files.
+- Codex is asked about MCP tools too, on new installs. An entry you approved keeps its own list until you install again.
+
 ## 1.3.3, 31 December 2026
 
 **If you used an earlier version:** run `npx guards-md@latest sync` in each project, look at what changed, and commit it. The check itself is a file in your repository, so a new version of the program does not change it. Codex asks you to approve the check again when its line has changed.

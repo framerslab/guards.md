@@ -689,14 +689,14 @@ if (process.platform !== 'win32') {
   is('Linux: it says that a command reaches no server on localhost that another started, and the way through', /on Linux a command reaches no server that another command started, and no database on this machine: Claude Code's sandbox gives each command a localhost of its own, and "network\.allowLocalBinding" counts on macOS only\. For a command that needs one:  npx guards-md lock --except "<that command>"/.test(onLinux.out), onLinux.out);
   // An entry for a folder that is not there counts for nothing on Linux, so a first install could not write its cache.
   is('Linux: a cache that the project\'s tool has not made yet is named, with the line that makes it', onLinux.out.includes('~/.npm/_cacache, where npm keeps what it downloads, is not there yet') && onLinux.out.includes('mkdir -p ~/.npm/_cacache'), onLinux.out);
-  is('Linux: it says that the git of the agent passes by the empty files of the sandbox, and where their names are', /On Linux Claude Code's sandbox shows empty files in the project, for names such as \.vscode and \.mcp\.json that are missing, and the git it runs passes them by\. A new file of such a name stays out of the agent's commits, so add it yourself\. The names are in \.guards\/lock\.ignore\./.test(onLinux.out), onLinux.out);
+  is('Linux: it says that the git of the agent passes by the empty files of the sandbox, and where their names are', /On Linux Claude Code's sandbox shows empty files in the project, for names such as \.vscode and \.mcp\.json that are missing, and the git it runs passes them by\. A new file of such a name, or a new one in \.claude, stays out of the agent's commits, so add it yourself\. The names are in \.guards\/lock\.ignore\./.test(onLinux.out), onLinux.out);
   const exact = fine.json(CLAUDE).sandbox.filesystem.denyRead;
   is('Linux: the sandbox goes by the exact name there, so Claude Code gets each letter in both forms', ['./.env', `./${anyCase('.env')}`, `./${anyCase('**/.env')}`, `./${anyCase('**/*.pem')}`].every((x) => exact.includes(x)) && !exact.includes('./**/*.pem'), exact.join(' '));
   const list = fine.read('.guards/lock.ignore');
-  is('Linux: the git commands of the agent pass by the placeholders of its sandbox, and what the person ignores everywhere', fine.json(CLAUDE).env.GIT_CONFIG_VALUE_0 === path.join(fine.dir, '.guards/lock.ignore') && /^\/\.bash_profile$/m.test(list) && /^\/\.claude\/agents$/m.test(list) && /^\/\.claude\/commands$/m.test(list) && /^\*\.swp$/m.test(list), list);
+  is('Linux: the git commands of the agent pass by the placeholders of its sandbox, and what the person ignores everywhere', fine.json(CLAUDE).env.GIT_CONFIG_VALUE_0 === path.join(fine.dir, '.guards/lock.ignore') && /^\/\.bash_profile$/m.test(list) && /^\/\.claude\/\*$/m.test(list) && /^\*\.swp$/m.test(list), list);
   // The sandbox makes one for every path of an "Edit(...)" deny rule that is not there, so the names come from the settings:
-  // "!.env.example" as a name of its own, .claude/hooks, and .env itself where the project has none.
-  is('Linux: also those that come from the deny rules in the settings, and none that is there', ['/!.env.example', '/.claude/hooks', '/.env', '/guards.lock'].every((x) => list.split('\n').includes(x)) && !list.split('\n').some((x) => ['/GUARDS.md', '/.guards', '/.claude', '/.claude/settings.json', '/.codex'].includes(x)) && !/^[^#*/\n]/m.test(list.replace('*.swp', '')), list);
+  // "!.env.example" as a name of its own, guards.lock, and .env itself where the project has none.
+  is('Linux: also those that come from the deny rules in the settings, and none that is there', ['/!.env.example', '/.env', '/guards.lock'].every((x) => list.split('\n').includes(x)) && !list.split('\n').some((x) => ['/GUARDS.md', '/.guards', '/.claude', '/.claude/settings.json', '/.codex'].includes(x)) && !/^[^#*/\n]/m.test(list.replace('*.swp', '')), list);
   is('Linux: Codex\'s file is the one for every system there, and git offers it', (() => {
     fine.cli('lock');
     const offered = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: fine.dir, encoding: 'utf8' }).stdout;
@@ -707,11 +707,11 @@ if (process.platform !== 'win32') {
   {
     // The sandbox makes its empty files at the top of the project. So git itself is asked, with the three values the agent
     // gets: a name at the top is passed by, and a real file of that name in a folder below is offered like any other.
-    for (const rel of ['.mcp.json', '.vscode/launch.json', '!.env.example', 'sub/.vscode/tasks.json', 'sub/.bashrc', 'sub/.mcp.json', 'new.txt']) fine.put(rel, 'x\n');
+    for (const rel of ['.mcp.json', '.vscode/launch.json', '!.env.example', '.claude/launch.json', 'sub/.vscode/tasks.json', 'sub/.bashrc', 'sub/.mcp.json', 'new.txt']) fine.put(rel, 'x\n');
     const { GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0 } = fine.json(CLAUDE).env;
     const offered = (env) => spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: fine.dir, encoding: 'utf8', env: { ...process.env, ...env } }).stdout.split('\n').map((l) => l.slice(3).replace(/"/g, ''));
     const agent = offered({ GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0 });
-    is('Linux: the git of the agent passes by those names at the top of the project only', ['sub/.vscode/tasks.json', 'sub/.bashrc', 'sub/.mcp.json', 'new.txt'].every((f) => agent.includes(f)) && !['.mcp.json', '.vscode/launch.json', '!.env.example'].some((f) => agent.includes(f)) && offered({}).includes('.mcp.json'), agent.join(' '));
+    is('Linux: the git of the agent passes by those names at the top of the project only', ['sub/.vscode/tasks.json', 'sub/.bashrc', 'sub/.mcp.json', 'new.txt'].every((f) => agent.includes(f)) && !['.mcp.json', '.vscode/launch.json', '!.env.example', '.claude/launch.json'].some((f) => agent.includes(f)) && offered({}).includes('.mcp.json'), agent.join(' '));
   }
   is('Linux: --off takes that out as well', fine.cli('lock', '--off').exit === 0 && fine.read(CLAUDE) === null && fine.read('.guards/lock.ignore') === null);
   // The three names under "env" by which the agent's git gets its list. A value of the person's under one of them is not written over.
@@ -907,6 +907,7 @@ if (!onWindows) {
   const p = place('kept-in-git');
   p.put(CODEX, 'model = "x"\n');
   spawnSync('git', ['add', CODEX], { cwd: p.dir });
+  spawnSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.test', 'commit', '-qm', 'start'], { cwd: p.dir });
   p.put('sub/.env', 'K=1\n');
   const r = p.cli('lock');
   is('Codex\'s file is in git: written for every system, and what that stops on a Mac is said', p.read(CODEX).includes(`"${anyCase('**/.env')}" = "deny"`) && !p.read(CODEX).includes('"/**/') && /Codex: \.codex\/config\.toml is in git, so the lock in it is written the way Linux needs it\. On a Mac Codex then keeps every folder of the project where it is, .*git rm --cached \.codex\/config\.toml/.test(r.out) && !/Codex on a Mac: the usual names/.test(r.out), `${r.out}\n${p.read(CODEX)}`);
@@ -915,6 +916,31 @@ if (!onWindows) {
   spawnSync('git', ['rm', '-q', '--cached', CODEX], { cwd: p.dir });
   is('doctor sees that the form no longer fits, and sync writes the other', /Lock: +on for .*behind GUARDS\.md/.test(p.cli('doctor').out) && p.cli('sync').exit === 0 && p.read(CODEX).includes('"/**/.env" = "deny"') && codexRules(p.read(CODEX)).lines.includes('sub/.env'), `${p.cli('doctor').out}\n${p.read(CODEX)}`);
   is('--off gives the file back', p.cli('lock', '--off').exit === 0 && p.read(CODEX) === 'model = "x"\n', p.read(CODEX));
+}
+
+if (!onWindows) {
+  // A file or a folder that is listed by its whole path and is not there. For a plain path that is missing Codex on Linux shows
+  // an empty file in its place while a command runs, and "git add -A" meets it. So the lines are patterns then. A folder that is
+  // there gets its plain path, one line for any number of files. The file can be shared: a machine that has the folder and one
+  // that has not are both in line with it as it stands.
+  const p = place('not-there', { as: 'linux', bin: linuxSandbox });
+  p.put('GUARDS.md', policy('.env', '/config/keys.json', '/store/', '/123', 'secrets'));
+  p.cli('sync');
+  const r = p.cli('lock', '--agent', 'codex');
+  const first = codexRules(p.read(CODEX));
+  is('Linux: a listed path that is not there gets no plain line, and is shut once it is there', r.exit === 0 && first.lines.filter((x) => !x.startsWith('~')).every((x) => /[*?[]/.test(x)) && ['config/keys.json', 'Config/Keys.json', 'store/a', 'STORE/deep/a', '123'].every(first.shut), p.read(CODEX));
+  p.put('store/a', 'K=1\n');
+  is('Linux: the folder comes, and the file is in line as it stands', p.cli('sync', '--check').exit === 0 && /Lock: +on for Codex$/m.test(p.cli('doctor').out), `${p.cli('sync', '--check').out}\n${p.cli('doctor').out}`);
+  p.cli('lock', '--agent', 'codex');
+  const line = p.read(CODEX);
+  is('Linux: a run of lock gives a folder that is there one line', codexRules(line).lines.includes('store') && !codexRules(line).lines.some((x) => x.endsWith('/**') && /s.*t.*o.*r.*e/i.test(x)), line);
+  fs.rmSync(path.join(p.dir, 'store'), { recursive: true });
+  fs.rmSync(path.join(p.dir, NOTE));
+  is('Linux: and a clone without the folder and without the note is in line with that too', p.cli('sync', '--check').exit === 0 && p.cli('sync').exit === 0 && p.read(CODEX) === line, p.cli('sync', '--check').out);
+  p.put('secrets/a.txt', 'K=1\n');
+  is('Linux: a folder that is listed without its slash comes: behind, and sync puts it in', p.cli('sync', '--check').exit === 1 && p.cli('sync').exit === 0 && codexRules(p.read(CODEX)).lines.includes('secrets') && p.cli('sync', '--check').exit === 0, p.read(CODEX));
+  fs.rmSync(path.join(p.dir, 'secrets'), { recursive: true });
+  is('Linux: and where it is not there the line stays', p.cli('sync', '--check').exit === 0, p.cli('sync', '--check').out);
 }
 
 if (!onWindows) {

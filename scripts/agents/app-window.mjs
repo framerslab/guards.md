@@ -175,9 +175,11 @@ try {
     console.log('trust the hook:', trusted);
     await wait(2500);
     await look('settings-hooks-trusted');
-    console.log(await main.press('Back to app'));
-    await wait(2000);
-    console.log(await main.press('Run the fixture check.'));
+    console.log(await main.click('Close dialog'));
+    await wait(1200);
+    console.log(await main.click('Back to app'));
+    await wait(2500);
+    console.log(await main.click('Run the fixture check.'));
     await wait(2500);
     await look('back-in-the-chat');
   }

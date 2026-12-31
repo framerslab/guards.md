@@ -422,14 +422,16 @@ if (fs.existsSync(path.join(history, 'changes.patch'))) throw new Error('The hoo
   fs.writeFileSync(path.join(dir, '.git/objects/info/alternates'), path.join(alternate, '.git/objects') + '\n');
   for (const call of pastCalls) await ask({ ...call, dir });
 
-  // A missing answer must never count as an empty list, even with no listed file in the index.
+  // A git that does not answer in time. What it would replace here is not let through; what it would print is judged by the files it tracks now.
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nfor arg do if test "$arg" = "$SLOW"; then exec sleep 5; fi; done\nexec "$REAL_GIT" "$@"\n', { mode: 0o755 });
   const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
-  for (const [command, slow] of [['git log -p', 'log'], ['git reset --hard policy', 'ls-files']]) {
-    await ask({ command, want: 'refused', dir, env: { PATH: bin + path.delimiter + process.env.PATH, SLOW: slow, REAL_GIT: realGit } });
-  }
+  const waiting = (command, slow, want) => ask({ command, want, dir, env: { PATH: bin + path.delimiter + process.env.PATH, SLOW: slow, REAL_GIT: realGit } });
+  await waiting('git reset --hard policy', 'ls-files', 'refused');
+  await waiting('git log -p', 'log', 'allowed');
+  git('checkout', '-q', 'added');
+  await waiting('git log -p', 'log', 'refused');
 }
 
 const eases = ['rm .gitignore', "sed -i '/env/d' .gitignore"];
@@ -514,9 +516,14 @@ commit('refused', 'a key in the last of 2,500 files', { ...many, 'zz.txt': `${ke
 // Once the policy and the hook are committed, git clean and git stash -u leave them where they are; git rm -r . does not.
 const kept = copyOf('kept', (text) => text);
 fs.writeFileSync(path.join(kept, '.gitignore'), '.env\n');
-spawnSync('git', ['init', '-q', kept]);
-spawnSync('git', ['-C', kept, 'add', '-A']);
-spawnSync('git', ['-C', kept, '-c', 'user.name=x', '-c', 'user.email=x@example.test', '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', 'x']);
+const keep = (...args) => spawnSync('git', ['-C', kept, '-c', 'user.name=x', '-c', 'user.email=x@example.test', '-c', 'core.hooksPath=/dev/null', ...args]);
+keep('init', '-q');
+const today = fs.readFileSync(path.join(kept, 'GUARDS.md'), 'utf8');
+for (const text of ['# one\n', '# two\n', today]) { // two older policies stand in its history
+  fs.writeFileSync(path.join(kept, 'GUARDS.md'), text);
+  keep('add', text === today ? '-A' : 'GUARDS.md');
+  keep('commit', '-q', '-m', 'x');
+}
 for (const command of ['git clean -fd', 'git clean -fdx', 'git stash -u']) await ask({ command, want: 'allowed', dir: kept });
 for (const command of ['git rm -r .', "git rm 'G*'", 'git checkout HEAD -- .guards', 'git restore .claude', 'git checkout HEAD~1 -- .', 'git restore --source=HEAD~2 .']) await ask({ command, want: 'refused', dir: kept });
 for (const command of ['git checkout -- .', 'git restore .', 'git stash', 'git reset --hard', 'git add -A && git stash']) await ask({ command, want: 'allowed', dir: kept });

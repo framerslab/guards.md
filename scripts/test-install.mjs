@@ -377,6 +377,23 @@ await group(async () => {
   is('an agent without a hook is not called closed', /^Aider is told to leave these files alone/.test(told) && !/Closed to/.test(told) && /shell commands are not checked/.test(told), told);
 });
 
+await group(async () => {
+  // GUARDS.md stands for the folder it is in; any other file is named, with what the command takes.
+  const p = place('a-file-for-a-folder');
+  p.cli(p.dir, 'init', '--hooks');
+  p.put('notes.txt', 'x\n');
+  for (const args of [['check', 'GUARDS.md'], ['doctor', './GUARDS.md'], ['sync', '--dir', 'GUARDS.md', '--dry-run'], ['install-hooks', 'GUARDS.md', '--dry-run']]) {
+    const r = p.cli(p.dir, ...args);
+    is(`${args.join(' ')} means the folder`, r.exit === 0 && !/node:|ENOTDIR/.test(r.out), r.out);
+  }
+  for (const args of [['check', 'notes.txt'], ['init', '--hooks', 'notes.txt'], ['uninstall', '--dir', 'notes.txt']]) {
+    const r = p.cli(p.dir, ...args);
+    is(`${args.join(' ')} says what it takes`, r.exit === 1 && /notes\.txt is a file\. guards-md \w+ takes the folder/.test(r.out), r.out);
+  }
+  p.put('claude', 'x\n');
+  is('the value of --agent is no folder', p.cli(p.dir, 'init', '--hooks', '--agent', 'claude').exit === 0);
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);
 process.exit(wrong ? 1 : 0);

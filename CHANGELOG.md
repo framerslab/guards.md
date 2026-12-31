@@ -11,7 +11,13 @@ More ways past the check, found by reviewers and by our own reading of it. Each 
 - A name decoded in the shell: `cat $(echo LmVudg== | base64 -d)`.
 - git commands that print a listed file which is in the history: `git log --dd`, `--binary` and `--remerge-diff`, `git diff-tree -p`, `git format-patch`, `git fast-export`, `git reflog -p`, and `git log -p` with `--invert-grep`, `-R` or `--full-diff`.
 - `git checkout <old commit> -- .` and `git restore --source <old commit> .` could put older versions of `.claude/commands`, `.claude/agents` and other hooks back.
-- When git took too long to answer, the check let the command through. Now it refuses and says so.
+- When git took too long to say what a checkout or a reset would replace, the command went through. Now it is refused, with the reason.
+- An apostrophe in a note on the same line, `/* don't */`, could hide a file name from the check.
+
+On a Mac the check could wait for ever:
+
+- A command that writes to `/dev/stderr` or `/dev/stdout`, such as `npm test | tee /dev/stderr`, made the check read from there. It reads files only now.
+- It never asks a server for a commit that is missing from a partial clone, and it gives git a limited time.
 
 Refused before, and let through now:
 

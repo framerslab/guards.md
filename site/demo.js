@@ -5,9 +5,9 @@ import {
   parseEditableGuardsPolicy,
   runAgentosGuardStream,
   runRandomCutEquivalence,
-} from './tier0-engine.js?v=20261230g';
+} from './tier0-engine.js?v=20261231g';
 import { bindTabs } from './ui.js';
-import { initHorizontalCarousel } from './app.js?v=20261230g';
+import { initHorizontalCarousel } from './app.js?v=20261231g';
 
 const EDITABLE_DEFAULT_POLICY = `---
 guards_spec: "1.0"

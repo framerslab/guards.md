@@ -107,7 +107,7 @@ Almost everything. An agent has many ways to read a file, and the check knows th
 - `npm test`: tests, builds and scripts run as usual
 - `rg KEY src`: a search in a folder without closed files
 - `git status`: and the rest of your git work
-Behind this is a list of 2,501 commands. The check has to refuse 1,590 of them and let 911 through, and we run them all on every change. [How we test](https://www.guards.md/tests/)
+Behind this is a list of 2,548 commands. The check has to refuse 1,610 of them and let 938 through, and we run them all on every change. [How we test](https://www.guards.md/tests/)
 
 ### What it does not stop
 
@@ -272,18 +272,18 @@ We start the current release of each agent with its prompts off. In place of a r
 
 The test runs every week and on every change to the installer. [See the latest runs](https://github.com/framerslab/guards.md/actions/workflows/agents.yml), or [run it yourself](https://github.com/framerslab/guards.md/tree/master/scripts/agents). Antigravity 1.6.6 refused both as well. We tried that one by hand on a Mac.
 
-### 2,501 commands
+### 2,548 commands
 
-We keep a list of shell commands an agent might try. The check has to refuse 1,590 of them and let 911 through. If one of them goes the wrong way, the change is not merged.
+We keep a list of shell commands an agent might try. The check has to refuse 1,610 of them and let 938 through. If one of them goes the wrong way, the change is not merged.
 
 | What the commands do | How many | Has to be |
 | --- | --- | --- |
 | Open a closed file by a detour, such as a variable, a pattern or a second shell | 565 | Refused |
 | Change or remove the list, the check or its settings | 411 | Refused |
-| Search a whole folder, open the file from a one-line program, or print what was loaded from it | 64 | Refused |
+| Search a whole folder, open the file from a one-line program, or print what was loaded from it | 65 | Refused |
 | Get a closed file past `.gitignore` | 87 | Refused |
-| Get past the check in ways that reviewers found | 463 | Refused |
-| Everyday work, and commands that only look like the ones above | 911 | Let through |
+| Get past the check in ways that reviewers found | 482 | Refused |
+| Everyday work, and commands that only look like the ones above | 938 | Let through |
 
 [The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work it refused 9. Five read a real `.env` or key file, one would have skipped the check before a commit, one searched a folder too large to look through first, and two were harmless one-line programs.
 
@@ -447,7 +447,7 @@ Parsers **MUST** fail closed on:
 - `issuer`, `standard`, `license` (optional non-empty strings; omitting a field keeps its default): Metadata fields (defaults `"Framers Lab, Inc."`, `"GUARDS.md 1.0"`, `"Apache-2.0"`).
 - `allow_subdir_relax` (optional boolean): Default `false`.
 - `boundaries` (optional object): Actions for `input` (default `"redact"`), `tool_call` (default `"block_secrets"`), `tool_output` (default `"redact"`), `stream_output` (default `"redact"`), and `memory_write` (default `"verify_and_redact"`).
-- `pii_redaction` (optional object): `enabled` (default `true`), `presets` (`secrets`, `pii`, `financial`, `clinical`; default includes all four), `categories` (explicit subset of the 36 built-in detectors plus `CUSTOM_DENYLIST`; overrides `presets` for that file when set), `style` (`placeholder` default, `indexed-placeholder`, `mask`, `hash`, `category-tag`; `mask` keeps the first three characters and `hash` writes a short unkeyed hash, from which a short value such as an SSN can be guessed back, so keys, tokens and passwords never get either), `code_diff_immunity` (default `true`), `holdback_chars` (`64..1024`, default `256`), `max_token_chars` (`64..16384`, default `2048`), `max_block_chars` (`256..65536`, default `4096`), `vault_enabled` (default `false`), `vault_allow_tools` (map of tool names to allowed argument keys, default `{}`), `deny_paths` (default `["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]`; patterns read as in `.gitignore`: a name without a slash counts in every folder, a slash in front or inside ties it to the top of the repository, and a slash at the end means the folder with everything in it; there are no exceptions with `!`), `allowlist` (default `[]`), and `denylist` (default `[]`).
+- `pii_redaction` (optional object): `enabled` (default `true`), `presets` (`secrets`, `pii`, `financial`, `clinical`; default includes all four), `categories` (explicit subset of the 36 built-in detectors plus `CUSTOM_DENYLIST`; overrides `presets` for that file when set), `style` (`placeholder` default, `indexed-placeholder`, `mask`, `hash`, `category-tag`; `mask` keeps the first three characters and `hash` writes a short unkeyed hash, from which a short value such as an SSN can be guessed back, so keys, tokens and passwords never get either; entries of your own `denylist` are hashed), `code_diff_immunity` (default `true`), `holdback_chars` (`64..1024`, default `256`), `max_token_chars` (`64..16384`, default `2048`), `max_block_chars` (`256..65536`, default `4096`), `vault_enabled` (default `false`), `vault_allow_tools` (map of tool names to allowed argument keys, default `{}`), `deny_paths` (default `["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]`; patterns read as in `.gitignore`: a name without a slash counts in every folder, a slash in front or inside ties it to the top of the repository, and a slash at the end means the folder with everything in it; there are no exceptions with `!`), `allowlist` (default `[]`), and `denylist` (default `[]`).
 - `premise_guard` (optional object; optional mutually-exclusive alias `anti_gaslighting` in `@framers/agentos` and `www.guards.md`): `enabled` (default `true`), `cue_gate` (default `true`, checking 8 prior-claim phrase groups), `min_confidence` (`0..1`, default `0.7`), `revisions` (`"allow"` default or `"deny"`), and `fail_open` (default `true`; when `true`, verifier timeouts or errors withhold the memory write and let the turn continue; when `false`, verifier timeouts or errors abort the turn and block the memory write).
 
 ### 4. The five check points

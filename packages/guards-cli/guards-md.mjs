@@ -2294,7 +2294,13 @@ function runHookRuntime(deps) {
   }
 
   // A shell pattern as a test of a whole name: * ? [a-z] [!a-z] and \x. With `cross`, * also takes a slash; ** always does.
+  const madePatterns = new Map(); // the same pattern is asked of many files
   function shellPattern(pattern, cross = false, fold = true) {
+    const key = `${cross}${fold} ${pattern}`;
+    if (!madePatterns.has(key)) madePatterns.set(key, makePattern(pattern, cross, fold));
+    return madePatterns.get(key);
+  }
+  function makePattern(pattern, cross, fold) {
     const literal = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
     let out = '';
     for (let i = 0; i < pattern.length; i += 1) {
@@ -2423,6 +2429,8 @@ function runHookRuntime(deps) {
         encoding: 'utf8',
         maxBuffer: 256 * 1024 * 1024,
         stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 6000,
+        env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
       });
     } catch {
       return null;
@@ -2442,29 +2450,39 @@ function runHookRuntime(deps) {
     return files;
   }
 
-  // A missing ref (rev-parse -q exits 1) is an answer. A timeout or a truncated list is not.
+  // What git says, as fields, or null when it says nothing. That there is no such revision, or no repository, is an answer (`missing` for
+  // exit 1 of rev-parse -q and config --get). When it did not answer in time, or said too much, gitSlow says so. Never over the network.
   let gitUntil;
+  let gitSlow = false;
   function askGit(absRoot, args, short = false, missing = null) {
     if (short) gitUntil ??= Date.now() + 2600;
-    const timeout = short ? gitUntil - Date.now() : 0;
-    if (short && timeout <= 0) return null;
+    const timeout = short ? gitUntil - Date.now() : 6000;
+    if (timeout <= 0) {
+      gitSlow = true;
+      return null;
+    }
     try {
       const raw = hExecFileSync('git', ['-c', 'safe.directory=*', '-c', 'core.fsmonitor=false', '-C', absRoot, ...args], {
-        encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
-        maxBuffer: (short ? 8 : 64) * 1024 * 1024,
-        ...(short ? { timeout, env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_OPTIONAL_LOCKS: '0' } } : {}),
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout, maxBuffer: (short ? 8 : 64) * 1024 * 1024,
+        env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
       });
       const lines = raw.split('\0', short ? 64_002 : undefined);
-      return short && lines.length > 64_001 ? null : lines.filter(Boolean);
+      if (!short || lines.length <= 64_001) return lines.filter(Boolean);
+      gitSlow = true;
     } catch (err) {
-      return err.status === 1 && !err.signal && !err.code ? missing : null;
+      if (err.signal || err.code === 'ETIMEDOUT' || err.code === 'ENOBUFS') gitSlow = true;
+      else if (err.status === 1) return missing;
     }
+    return null;
   }
 
-  // Options that change how a patch looks, never which files are in it.
-  const LOOKS_RE = /^(?:-[aWvq]|--(?:no-)?(?:color|color-moved|color-moved-ws|decorate|decorate-refs|abbrev|abbrev-commit|notes|show-notes|show-signature|mailmap|use-mailmap|log-size|source|children|parents|minimal|patience|histogram|diff-algorithm|anchored|indent-heuristic|function-context|inter-hunk-context|word-diff-regex|ws-error-highlight|full-index|src-prefix|dst-prefix|prefix|default-prefix|line-prefix|output-indicator-(?:new|old|context)|text|exit-code|encoding|expand-tabs|date|relative-date|commit-id|clear-decorations|show-linear-break|compact-summary|ita-invisible-in-index)(?:=.*)?)$/;
+  // Options after which git prints from commits that cannot be named here.
+  const WIDE_RE = /^--(?:stdin|bisect|merge|alternate-refs|exclude-hidden(?:=.*)?|single-worktree)$/;
+  // git show HEAD:src/a.js, git show :a.js: one file as it was, judged by its name like any other. Not :(top)src, :!src, :/words.
+  const isBlob = (word) => /^[^-:][^:]*:./.test(word) || /^:(?:\d:)?[^/!^(:]/.test(word);
 
-  // Ask only for names. Never pass an output file or a program. An unknown option may widen the walk.
+  // Ask only for the names of the files whose lines a command would print. Never pass an output file or a program. An option that is not
+  // known here is left out: those that change which files are printed are listed.
   function patchNames(dir, sub, words, relative) {
     const dash = words.indexOf('--');
     const paths = dash < 0 ? [] : words.slice(dash);
@@ -2479,8 +2497,11 @@ function runHookRuntime(deps) {
     if (sub === 'fast-export') args.push('--full-history', '-m', '--root');
     if (sub === 'range-diff') {
       // Each range can exclude commits from the other, so walk them separately.
-      if (flags.length !== 2 || flags.some((w) => w.startsWith('-') || !w.includes('..'))) return null;
-      const ranges = flags.map((range) => patchNames(dir, 'log', [range, ...paths], relative));
+      const given = flags.filter((w) => !w.startsWith('-'));
+      const both = /^(.*?)\.\.\.(.*)$/.exec(given[0] || '');
+      const pairs = given.length === 3 ? [given[0] + '..' + given[1], given[0] + '..' + given[2]] : given.length === 1 && both ? [(both[2] || 'HEAD') + '..' + (both[1] || 'HEAD'), (both[1] || 'HEAD') + '..' + (both[2] || 'HEAD')] : given;
+      if (pairs.length !== 2 || pairs.some((w) => !w.includes('..'))) return null;
+      const ranges = pairs.map((range) => patchNames(dir, 'log', [range, ...paths], relative));
       return ranges.every(Boolean) ? ranges.flat() : null;
     }
     if (sub === 'request-pull') {
@@ -2490,6 +2511,7 @@ function runHookRuntime(deps) {
     }
     args.push('--name-status', '-z', relative || '--no-relative', '--no-ext-diff', '--no-textconv');
     const refs = [];
+    let blobs = 0;
     const skip = sub === 'stash' || (sub === 'reflog' && flags[0] === 'show');
     for (let i = skip ? 1 : 0; i < flags.length; i += 1) {
       const word = flags[i];
@@ -2498,8 +2520,11 @@ function runHookRuntime(deps) {
         continue;
       }
       if (!word.startsWith('-')) {
-        refs.push(args.length);
-        args.push(word);
+        if (/^(?:show|diff)$/.test(sub) && isBlob(word)) blobs += 1;
+        else {
+          refs.push(args.length);
+          args.push(word);
+        }
       } else if (/^(?:-n|-S|-G|--max-count|--skip|--since|--until|--author|--committer|--grep|--diff-filter)$/.test(word) && i + 1 < flags.length) {
         const value = flags[++i];
         args.push(word.startsWith('--') ? word + '=' + value : word + value);
@@ -2510,13 +2535,9 @@ function runHookRuntime(deps) {
         || /^--(?:full-diff|left-right|left-only|right-only|cherry|cherry-pick|cherry-mark|simplify-by-decoration|simplify-merges|dense|sparse|show-pulls|remove-empty|(?:min|max)-parents=\d+)$/.test(word)
         || /^--(?:max-count|skip|since|until|after|before|author|committer|grep|diff-filter|branches|tags|remotes|exclude|diff-merges|glob|grep-reflog)=/.test(word)) {
         args.push(word);
-      } else if (word === '--alternate-refs') {
-        // Git can be configured to run a command to enumerate alternate refs.
-        const custom = askGit(dir, ['config', '--get', 'core.alternateRefsCommand'], true, []);
-        if (!custom || custom.length) return null;
-        args.push(word);
-      } else if (!/^(?:-[pusz]|-U\d*|--(?:no-)?relative(?:=.*)?|--(?:patch(?:-with-(?:raw|stat))?|no-patch|binary|stdout|oneline|graph|raw|summary|name-only|name-status|quiet|no-ext-diff|no-textconv)|--(?:output|format|pretty|color|unified|word-diff|color-words|(?:short|num|dir)?stat)(?:=.*)?)$/.test(word) && !LOOKS_RE.test(word)) return null;
+      } else if (WIDE_RE.test(word)) return null;
     }
+    if (blobs > 0 && refs.length === 0) return [];
     // A lone revision means "since then" to format-patch, except with a count or --root.
     if (sub === 'format-patch' && refs.length === 1 && !args[refs[0]].includes('..') && !args.some((a) => /^(?:-n?\d+|--max-count=|--root$)/.test(a))) args[refs[0]] += '..HEAD';
     // A rename can show both files. --name-only loses the old name and --no-renames changes --diff-filter.
@@ -2929,6 +2950,95 @@ function runHookRuntime(deps) {
     });
   }
 
+  // The words of a program: its texts in quotes, names, numbers and signs, from one place to another; null when a quote does not end, so that
+  // it is not that language. `apart` takes the notes and the regular expressions, in which a quote is no quote: /* don't */, /"/g.
+  function wordsOf(text, lang, from = 0, to = text.length, apart = []) {
+    const it = familyOf(lang);
+    const isNote = (i) => (it === 'js' ? text.startsWith('//', i) : it === 'lua' ? text.startsWith('--', i) : (text[i] === '#' && text[i - 1] !== '$') || (it === 'php' && text.startsWith('//', i)));
+    // Where a regular expression that starts here ends, or 0. It may hold a quote of its own: /"/g, s/"//.
+    const pastRegex = (i, last) => {
+      const made = it === 'perl' && /^(?:m|qr|s|tr|y)(?=\/)/.exec(text.slice(i, i + 3));
+      const free = !last || (last.kind === 'sign' ? !/^[)\]}]$/.test(last.word) : last.kind === 'name' && /^(?:return|typeof|case|in|of|if|unless|while|until|when|and|or|not|split|grep)$/.test(last.word));
+      if (!made && (text[i] !== '/' || !free || !/^(?:js|ruby|perl|awk)$/.test(it))) return 0;
+      let k = i + (made ? made[0].length : 0);
+      for (let parts = made && /^(?:s|tr|y)$/.test(made[0]) ? 2 : 1; parts > 0; parts -= 1) {
+        let set = false;
+        for (k += 1; k < text.length && text[k] !== '\n' && (set || text[k] !== '/'); k += 1) {
+          if (text[k] === '\\') k += 1;
+          else if (text[k] === '[') set = true;
+          else if (text[k] === ']') set = false;
+        }
+        if (text[k] !== '/') return 0;
+      }
+      return k + 1 + /^[a-z]*/.exec(text.slice(k + 1, k + 12))[0].length;
+    };
+    const found = [];
+    const depth = [];
+    for (let i = from; i < to && found.length < 20000;) {
+      const rest = text.slice(i, Math.min(to, i + 400));
+      const space = /^[^\S\n]+/.exec(rest);
+      if (space) {
+        i += space[0].length;
+        continue;
+      }
+      const isBlock = /^(?:js|php)$/.test(it) && rest.startsWith('/*');
+      if (isBlock || isNote(i)) {
+        const end = text.indexOf(isBlock ? '*/' : '\n', i + 1);
+        const next = end === -1 ? to : end + (isBlock ? 2 : 0);
+        apart.push({ from: i, to: next });
+        i = next;
+        continue;
+      }
+      const past = pastRegex(i, found[found.length - 1]);
+      if (past) {
+        apart.push({ from: i, to: past });
+        found.push({ kind: 'regex', from: i, to: past });
+        i = past;
+        continue;
+      }
+      const words = it === 'ruby' && /^%w([[({<])([^\])}>]*)[\])}>]/.exec(rest);
+      if (words) {
+        found.push({ kind: 'list', list: words[2].trim().split(/\s+/), from: i, to: i + words[0].length });
+        i += words[0].length;
+        continue;
+      }
+      const prefix = it === 'python' ? /^[rbfuRBFU]{0,2}(?=["'])/.exec(rest) : null;
+      const at = i + (prefix ? prefix[0].length : 0);
+      const ch = text[at];
+      if (ch === '"' || ch === "'" || (ch === '`' && it === 'js')) {
+        const mark = it === 'python' && text.startsWith(ch.repeat(3), at) ? ch.repeat(3) : ch;
+        let k = at + mark.length;
+        let braces = 0;
+        const inLine = mark.length === 1 && ch !== '`' && /^(?:js|python|lua|awk)$/.test(it); // such a text ends on its line
+        const holds = ch === '`' ? '${' : it === 'ruby' && ch === '"' ? '#{' : prefix && /f/i.test(prefix[0]) ? '{' : '';
+        while (k < to && (braces > 0 || !text.startsWith(mark, k)) && !(inLine && text[k] === '\n')) {
+          if (text[k] === '\\' && it !== 'pwsh') k += 1;
+          else if (holds === '{' && braces === 0 && text.startsWith('{{', k)) k += 1;
+          else if (holds && (text.startsWith(holds, k) || (braces > 0 && text[k] === '{'))) {
+            braces += 1;
+            k += text.startsWith(holds, k) ? holds.length - 1 : 0;
+          } else if (braces > 0 && text[k] === '}') braces -= 1;
+          k += 1;
+        }
+        if (inLine && (k >= to || text[k] === '\n')) { // no text: an apostrophe in something that is not read here
+          found.push({ kind: 'sign', word: ch, from: i, to: at + 1 });
+          i = at + 1;
+          continue;
+        }
+        if (k >= to) return null; // a quote that does not end: this is not read as that language
+        found.push({ kind: 'text', from: i, to: k + mark.length, body: [at + mark.length, k], quote: ch, how: prefix ? prefix[0].toLowerCase() : '' });
+        i = k + mark.length;
+        continue;
+      }
+      const word = /^(?:[$@]?[A-Za-z_][\w$]*|0[xX][\da-fA-F]+|0[bB][01]+|0[oO][0-7]+|\d+|\+=|\.=|\.\.=?|<>|==|=>|=~|:=|::|&&|\|\||[\s\S])/.exec(rest)[0];
+      if (/^[([{]$/.test(word)) depth.push(word);
+      else if (/^[)\]}]$/.test(word)) depth.pop();
+      if (word !== '\n' || !/^[([]$/.test(depth[depth.length - 1] || '')) found.push({ kind: /^[$@]?[A-Za-z_]/.test(word) ? 'name' : /^\d/.test(word) ? 'number' : 'sign', word, from: i, to: i + word.length });
+      i += word.length;
+    }
+    return found;
+  }
+
   // The texts a program puts together from texts that stand in it: "." + "env", ".%s" % "env", ["." , "env"].join(""), `.${"env"}`,
   // chr(46) + "env", a = "."; open(a + "env"). Gives the program with each of them written out, and where they stand, or null when it
   // joins none. What it gets from anywhere else (an argument, a file, a loop) stays as it is.
@@ -2937,53 +3047,7 @@ function runHookRuntime(deps) {
     const it = familyOf(lang);
     const joiner = { perl: '.', php: '.', raku: '~', lua: '..', julia: '*', elixir: '<>', iex: '<>', osascript: '&' }[it] || '+';
     const beside = /^(?:python|ruby|awk)$/.test(it);
-    const comment = it === 'js' ? /^(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/)/ : it === 'lua' ? /^--[^\n]*/ : it === 'php' ? /^(?:\/\/|#)[^\n]*/ : /^#[^\n]*/;
-    const split = (from, to) => {
-      const found = [];
-      const depth = [];
-      for (let i = from; i < to && found.length < 20000;) {
-        const rest = text.slice(i, Math.min(to, i + 400));
-        const space = /^[^\S\n]+/.exec(rest) || comment.exec(rest);
-        if (space) {
-          i += space[0].length;
-          continue;
-        }
-        const words = it === 'ruby' && /^%w([[({<])([^\])}>]*)[\])}>]/.exec(rest);
-        if (words) {
-          found.push({ kind: 'list', list: words[2].trim().split(/\s+/), from: i, to: i + words[0].length });
-          i += words[0].length;
-          continue;
-        }
-        const prefix = it === 'python' ? /^[rbfuRBFU]{0,2}(?=["'])/.exec(rest) : null;
-        const at = i + (prefix ? prefix[0].length : 0);
-        const ch = text[at];
-        if (ch === '"' || ch === "'" || (ch === '`' && it === 'js')) {
-          const mark = it === 'python' && text.startsWith(ch.repeat(3), at) ? ch.repeat(3) : ch;
-          let k = at + mark.length;
-          let braces = 0;
-          const holds = ch === '`' ? '${' : it === 'ruby' && ch === '"' ? '#{' : prefix && /f/i.test(prefix[0]) ? '{' : '';
-          while (k < to && (braces > 0 || !text.startsWith(mark, k))) {
-            if (text[k] === '\\' && it !== 'pwsh') k += 1;
-            else if (holds === '{' && braces === 0 && text.startsWith('{{', k)) k += 1;
-            else if (holds && (text.startsWith(holds, k) || (braces > 0 && text[k] === '{'))) {
-              braces += 1;
-              k += text.startsWith(holds, k) ? holds.length - 1 : 0;
-            } else if (braces > 0 && text[k] === '}') braces -= 1;
-            k += 1;
-          }
-          if (k >= to) return null; // a quote that does not end: this is not read as that language
-          found.push({ kind: 'text', from: i, to: k + mark.length, body: [at + mark.length, k], quote: ch, how: prefix ? prefix[0].toLowerCase() : '' });
-          i = k + mark.length;
-          continue;
-        }
-        const word = /^(?:[$@]?[A-Za-z_][\w$]*|\d+|\+=|\.=|\.\.=?|<>|==|=>|=~|:=|::|&&|\|\||[\s\S])/.exec(rest)[0];
-        if (/^[([{]$/.test(word)) depth.push(word);
-        else if (/^[)\]}]$/.test(word)) depth.pop();
-        if (word !== '\n' || !/^[([]$/.test(depth[depth.length - 1] || '')) found.push({ kind: /^[$@]?[A-Za-z_]/.test(word) ? 'name' : /^\d/.test(word) ? 'number' : 'sign', word, from: i, to: i + word.length });
-        i += word.length;
-      }
-      return found;
-    };
+    const split = (from, to) => wordsOf(text, lang, from, to);
     const vars = new Map();
     const most = (value) => (typeof value === 'string' && value.length > 4096 ? null : value);
     // A text in quotes, with what stands in ${…}, #{…}, f"{…}" or $name in it when that is a text too.
@@ -3015,51 +3079,63 @@ function runHookRuntime(deps) {
       }
       return out + readQuoted(left, lang, one.quote);
     };
+    let deep = 0;
     const given = (list, i) => { // the values between brackets, from the one behind the opening bracket on
+      if ((deep += 1) > 100) throw { tooMuch: 'too many brackets in a one-line program to read' };
       const values = [];
       let at = i;
       let made = 0;
       while (list[at] && !/^[)\]]$/.test(list[at].word || '')) {
         const one = valueAt(list, at);
-        if (!one) return null;
+        if (!one) break;
         values.push(one.value);
         made += one.made;
         at = one.next;
         if (list[at] && list[at].word === ',') at += 1;
-        else if (!list[at] || !/^[)\]]$/.test(list[at].word || '')) return null;
+        else break;
       }
-      return list[at] ? { values, made, next: at + 1 } : null;
+      deep -= 1;
+      return list[at] && /^[)\]]$/.test(list[at].word || '') ? { values, made, next: at + 1 } : null;
     };
-    const decoded = (value, how) => Buffer.from(value, how).toString('utf8');
-    const fill = (shape, values) => {
+    const fill = (shape, values) => { // "%s" % "env", sprintf("%s", "env")
       const left = values.flat();
-      return shape.replace(/%(?:s|r|v|(%))|\{(\d*)\}/g, (_m, percent, n) => (percent ? '%' : n ? values.flat()[Number(n)] ?? '' : left.shift() ?? ''));
+      return shape.replace(/%(?:[srv]|(%))/g, (_m, percent) => (percent ? '%' : left.shift() ?? ''));
     };
+    const fillBraces = (shape, values) => { // "{}".format("env"), "{0}"
+      const left = [...values];
+      return shape.replace(/\{(\d*)\}/g, (_m, n) => (n ? values[Number(n)] : left.shift()) ?? '');
+    };
+    const isCode = (n) => Number.isInteger(n) && n >= 0 && n < 0x110000;
+    const percents = (value) => value.replace(/%([\da-fA-F]{2})/g, (_m, hex) => String.fromCharCode(parseInt(hex, 16)));
     const CALLS = [
-      [/^(?:chr|String\.fromC(?:har|odePoint)(?:Code)?|bytes|bytearray|string\.char|Char|\[char\])$/, (v) => v.flat().every((n) => typeof n === 'number' && n < 0x110000) && String.fromCodePoint(...v.flat())],
+      [/^String\.fromCharCode$/, (v) => v.length > 0 && v.every(Number.isInteger) && String.fromCharCode(...v)],
+      [/^(?:chr|String\.fromCodePoint|bytes|bytearray|string\.char|Char)$/, (v) => v.flat().length > 0 && v.flat().every(isCode) && String.fromCodePoint(...v.flat())],
       [/^(?:str|String|string|Path|pathlib\.Path|os\.fspath|bytes)$/, (v) => v.length > 0 && typeof v[0] === 'string' && v[0]], // `wraps` below
       [/^(?:join|implode)$/, (v) => v.flat().slice(1).join(v[0])],
       [/^(?:sprintf|format|string\.format|Kernel\.format|util\.format)$/, (v) => typeof v[0] === 'string' && fill(v[0], v.slice(1))],
       [/^(?:paste0|string|strcat|concat)$/, (v) => v.flat().join('')],
-      [/^(?:atob|(?:base64\.)?(?:b64decode|urlsafe_b64decode|decodebytes|standard_b64decode)|Base64\.(?:strict_|urlsafe_)?decode64|base64_decode|decode_base64)$/, (v) => typeof v[0] === 'string' && decoded(v[0], 'base64')],
-      [/^(?:Buffer\.from|new Buffer)$/, (v) => (typeof v[0] === 'string' ? decoded(v[0], /^(?:base64|base64url|hex|latin1)$/.test(v[1]) ? v[1] : 'utf8') : Array.isArray(v[0]) && String.fromCodePoint(...v[0]))],
-      [/^(?:(?:bytes|bytearray)\.fromhex|(?:binascii\.)?(?:unhexlify|a2b_hex)|hex2bin)$/, (v) => typeof v[0] === 'string' && decoded(v[0].replace(/\s/g, ''), 'hex')],
-      [/^(?:decodeURI(?:Component)?|unescape|(?:urllib\.parse\.)?unquote(?:_plus)?|urldecode|rawurldecode|CGI\.unescape|URI\.decode_www_form_component)$/, (v) => typeof v[0] === 'string' && v[0].replace(/%([\da-fA-F]{2})/g, (_m, hex) => String.fromCharCode(parseInt(hex, 16)))],
+      [/^(?:atob|(?:base64\.)?(?:b64decode|urlsafe_b64decode|decodebytes|standard_b64decode)|Base64\.(?:strict_|urlsafe_)?decode64|base64_decode|decode_base64)$/, (v) => typeof v[0] === 'string' && Buffer.from(v[0], 'base64')],
+      [/^(?:Buffer\.from|new Buffer)$/, (v) => (typeof v[0] === 'string' ? Buffer.from(v[0], Buffer.isEncoding(v[1]) ? v[1] : 'utf8') : Array.isArray(v[0]) && Buffer.from(v[0]))],
+      [/^(?:(?:bytes|bytearray)\.fromhex|(?:binascii\.)?(?:unhexlify|a2b_hex)|hex2bin)$/, (v) => typeof v[0] === 'string' && Buffer.from(v[0].replace(/\s/g, ''), 'hex')],
+      [/^(?:decodeURI(?:Component)?|unescape|(?:urllib\.parse\.)?unquote|rawurldecode)$/, (v) => typeof v[0] === 'string' && percents(v[0])],
+      [/^(?:(?:urllib\.parse\.)?unquote_plus|urldecode|CGI\.unescape|URI\.decode_www_form_component)$/, (v) => typeof v[0] === 'string' && percents(v[0].replace(/\+/g, ' '))],
     ];
     const METHODS = [ // what is asked of a text or a list, and what it gives
       [/^join$/, (on, v) => (Array.isArray(on) ? on.join(v.length > 0 ? v[0] : it === 'js' ? ',' : '') : Array.isArray(v[0]) && v[0].join(on))],
       [/^concat$/, (on, v) => (Array.isArray(on) ? on.concat(...v) : on + v.join(''))],
-      [/^format$/, (on, v) => typeof on === 'string' && fill(on, v)],
-      [/^(?:toString|decode|encode|to_s|to_str|valueOf|dup|freeze|as_posix|normalize)$/, (on) => typeof on === 'string' && on],
+      [/^format$/, (on, v) => typeof on === 'string' && fillBraces(on, v)],
+      [/^(?:toString|decode)$/, (on, v) => (Buffer.isBuffer(on) ? on.toString(Buffer.isEncoding(String(v[0]).replace(/^utf-16(?:-le|le)?$/i, 'utf16le')) ? String(v[0]).replace(/^utf-16(?:-le|le)?$/i, 'utf16le') : 'utf8') : typeof on === 'string' && on)],
+      [/^(?:encode|to_s|to_str|valueOf|dup|freeze|as_posix|normalize)$/, (on) => typeof on === 'string' && on],
       [/^(?:toLowerCase|lower|downcase|casefold)$/, (on) => typeof on === 'string' && on.toLowerCase()],
       [/^(?:toUpperCase|upper|upcase)$/, (on) => typeof on === 'string' && on.toUpperCase()],
       [/^(?:trim|strip|chomp)$/, (on, v) => typeof on === 'string' && v.length === 0 && on.trim()],
       [/^(?:replace|sub)$/, (on, v) => typeof on === 'string' && v.length === 2 && v.every((one) => typeof one === 'string') && (it === 'js' || it === 'ruby' ? on.replace(v[0], () => v[1]) : on.split(v[0]).join(v[1]))],
-      [/^(?:replaceAll|gsub|tr)$/, (on, v) => typeof on === 'string' && v.length === 2 && v.every((one) => typeof one === 'string') && on.split(v[0]).join(v[1])],
+      [/^tr$/, (on, v) => typeof on === 'string' && v.length === 2 && v.every((one) => typeof one === 'string' && !/[-^\\]/.test(one)) && Array.from(on, (ch) => (v[0].includes(ch) ? v[1][Math.min(v[0].indexOf(ch), v[1].length - 1)] || '' : ch)).join('')],
+      [/^(?:replaceAll|gsub)$/, (on, v) => typeof on === 'string' && v.length === 2 && v.every((one) => typeof one === 'string') && on.split(v[0]).join(v[1])],
       [/^(?:split|chars)$/, (on, v) => typeof on === 'string' && (v.length > 0 || it === 'ruby') && on.split(v.length > 0 ? v[0] : '')],
       [/^(?:reverse|reversed)$/, (on) => (Array.isArray(on) ? [...on].reverse() : Array.from(on).reverse().join(''))],
-      [/^chr$/, (on) => typeof on === 'number' && on < 0x110000 && String.fromCodePoint(on)],
-      [/^pack$/, (on, v) => Array.isArray(on) && /^[cCU]\*$/.test(v[0]) && on.every((n) => typeof n === 'number' && n >= 0 && n < 0x110000) && String.fromCodePoint(...on)],
+      [/^chr$/, (on) => isCode(on) && String.fromCodePoint(on)],
+      [/^pack$/, (on, v) => Array.isArray(on) && /^[cCU]\*$/.test(v[0]) && on.every(Number.isInteger) && (v[0] === 'U*' ? on.every(isCode) && String.fromCodePoint(...on) : Buffer.from(on.map((n) => n & 255)).toString('utf8'))],
     ];
     // The value that starts at one of the words, and the word behind it; null when it is not known here.
     const wraps = /^(?:str|String|string|Path|pathlib\.Path|os\.fspath|bytes)$/;
@@ -3074,7 +3150,7 @@ function runHookRuntime(deps) {
       if (!one) return null;
       if (one.kind === 'text') value = said(one);
       else if (one.kind === 'list') value = one.list;
-      else if (one.kind === 'number') value = Number(one.word);
+      else if (one.kind === 'number') value = /^0[0-7]+$/.test(one.word) ? parseInt(one.word, 8) : Number(one.word);
       else if (one.word === '(' || one.word === '[') {
         const inner = given(list, next);
         if (!inner || (one.word === '(' && inner.values.length === 0)) return null;
@@ -3100,8 +3176,11 @@ function runHookRuntime(deps) {
         else return null;
       } else return null;
       if (value === null || value === undefined) return null;
-      // `.${"env"}`, ".#{"env"}", "$a.env", and an escape with a space in it: "\\N{FULL STOP}env"
-      if (one.kind === 'text' && value !== text.slice(...one.body) && /[\s"'`{$]/.test(text.slice(...one.body))) made += 1;
+      if (one.kind === 'text') {
+        const raw = text.slice(...one.body);
+        // `.${"env"}`, ".#{"env"}", "$a.env"; and a name whose escape has a space in it: "\N{FULL STOP}env"
+        if ((/[{$]/.test(raw) && value !== readQuoted(raw, lang, one.quote)) || (/\s/.test(raw) && !/\s/.test(value))) made += 1;
+      }
       const ends = next;
       for (;;) {
         const sign = list[next] && list[next].word;
@@ -3138,12 +3217,14 @@ function runHookRuntime(deps) {
         next = other.next;
         made += 1;
       }
+      if (Buffer.isBuffer(value)) value = value.toString('utf8');
       return most(value) === null ? null : { value, next, made, inside: wrapped && next === ends };
     };
     const words = split(0, text.length);
     if (!words) return null;
     const quoted = (value) => `"${value.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\0/g, '\\0').replace(it === 'perl' ? /[$@]/g : it === 'php' ? /\$/g : it === 'ruby' ? /#(?=\{)/g : /(?!)/g, '\\$&')}"`;
     const swaps = [];
+    const isShort = (value) => typeof value === 'string' && !/\n[\s\S]*\S/.test(value); // text of several lines is no name and no command
     for (let i = 0; i < words.length;) {
       const one = words[i];
       const sets = one.kind === 'name' && words[i + 1] && /^(?:=|:=|\+=|\.=|\.\.=)$/.test(words[i + 1].word || '') && !(words[i - 1] && words[i - 1].word === '.');
@@ -3161,7 +3242,7 @@ function runHookRuntime(deps) {
         }
         if (ends && !adds) vars.set(one.word, got.value);
         else vars.delete(one.word);
-        if (got && got.made > 0 && typeof got.value === 'string' && !got.inside) {
+        if (got && got.made > 0 && isShort(got.value) && !got.inside) {
           swaps.push({ from: words[i + 2].from, to: words[got.next - 1].to, before: '', value: got.value });
           i = got.next;
         } else i += 2;
@@ -3170,7 +3251,7 @@ function runHookRuntime(deps) {
       const behind = words[i - 1];
       const called = (one.word === '(' || one.word === '[') && behind && (behind.kind === 'name' || /^[)\]]$/.test(behind.word || '')); // open("a"), x["a"]
       const got = called || (one.kind === 'number' && !(words[i + 2] && words[i + 2].word === 'chr')) || (behind && behind.word === '.' && one.kind === 'name') ? null : valueAt(words, i);
-      if (got && got.made > 0 && typeof got.value === 'string' && !got.inside) {
+      if (got && got.made > 0 && isShort(got.value) && !got.inside) {
         swaps.push({ from: one.from, to: words[got.next - 1].to, before: '', value: got.value });
         i = got.next;
       } else i += 1;
@@ -3286,7 +3367,8 @@ function runHookRuntime(deps) {
     };
     const readText = (file, most = 1024 * 1024) => {
       try {
-        return hFs.statSync(file).size > most ? null : hFs.readFileSync(file, 'utf8');
+        const stat = hFs.statSync(file);
+        return !stat.isFile() || stat.size > most ? null : hFs.readFileSync(file, 'utf8'); // reading /dev/stderr or a named pipe can wait for ever
       } catch {
         return null;
       }
@@ -3396,6 +3478,8 @@ function runHookRuntime(deps) {
         const all1 = files.map(read);
         if (!all1.includes(null)) text = all1.join('');
       }
+      // cur=$(git branch --show-current); …; git checkout "$cur"
+      if (text === undefined && c.sub && head === 'git' && /^(?:branch --show-current|symbolic-ref --short HEAD|rev-parse (?:--short |--verify |--abbrev-ref )?HEAD)$/.test(texts.join(' '))) text = askGit(cwd, texts, true)?.[0]?.trim() || undefined;
       const mates = c.sub ? all.filter((one) => one.sub === c.sub) : [];
       const last = mates.filter((one) => one.pipe === c.pipe && one.n < c.n).pop();
       const fed = c.stdin.length > 0 ? c.stdin.map((w) => textOf(w, cwd)).join('') : last && passed.get(last);
@@ -3811,8 +3895,23 @@ function runHookRuntime(deps) {
         const python = /^(?:i?python|pypy)/.test(lang);
         const isMade = (from, to) => !marks || marks.some(([a, b]) => a < to && from < b);
         const text = marks ? given : (lang === 'tclsh' ? given.replace(/\b(open|source|exec\s+\w+)\s+(?!["-])([^\s\]"]+)/g, '$1 "$2"') : /^(?:js|python|ruby|awk)$/.test(familyOf(lang)) ? given.replace(/\\\r?\n/g, '') : given).replace(/(?:\bqq?|%[qQ])([([{<|!/])([^)\]}>|!/\n]*)[)\]}>|!/]/g, '"$2"').replace(/\bqw\s*[([{<]([^)\]}>]*)[)\]}>]/g, (_m, body) => body.trim().split(/\s+/).map((word) => `"${word}"`).join(', ')); // Perl's q(.env) and qw(.env), Ruby's %q(.env)
-        const longer = Array.from(text.matchAll(python ? /(["'])((?:(?!\1)[^\\\n]|\\.){1,4096})\1/g : /(["'`])((?:(?!\1)[^\\\n]|\\.){1,4096})\1/g));
-        const isQuoted = (from, to) => longer.some((m) => m.index < from - 1 && m.index + m[0].length > to + 1 && m[1] !== '`' && !/(?:\b(?:eval|exec\w*|system|popen|Popen|spawn\w*|run|call|check_\w+|getoutput|sh|shell)\s*\(\s*\[?\s*|\b(?:system|exec|sh)\s+)$/.test(text.slice(Math.max(0, m.index - 40), m.index))); // text that only quotes the name, unless the program runs that text
+        const inQuotes = (from) => Array.from(from.matchAll(python ? /(["'])((?:(?!\1)[^\\\n]|\\.){1,4096})\1/g : /(["'`])((?:(?!\1)[^\\\n]|\\.){1,4096})\1/g));
+        // Notes and regular expressions hold quotes that are none: /* don't */, /"/g. The texts are looked for with them and without.
+        const apart = [];
+        const isApart = (at) => apart.some(({ from, to }) => from <= at && at < to);
+        if (lang && text.length < 200000 && !wordsOf(text, lang, 0, text.length, apart)) apart.length = 0;
+        const longer = inQuotes(text);
+        const without = () => {
+          let left = '';
+          let at = 0;
+          for (const { from, to } of apart) {
+            left += text.slice(at, from) + text.slice(from, to).replace(/[^\n]/g, ' ');
+            at = to;
+          }
+          return left + text.slice(at);
+        };
+        const plainer = apart.length > 0 ? inQuotes(without()) : longer;
+        const isQuoted = (from, to) => [longer, plainer].every((texts) => texts.some((m) => m.index < from - 1 && m.index + m[0].length > to + 1 && m[1] !== '`' && !/(?:\b(?:eval|exec\w*|system|popen|Popen|spawn\w*|run|call|check_\w+|getoutput|sh|shell)\s*\(\s*\[?\s*|\b(?:system|exec|sh)\s+)$/.test(text.slice(Math.max(0, m.index - 40), m.index)))); // text that only quotes the name, unless the program runs that text
         const writes = WRITER_RE.test(text);
         const opens = OPENER_RE.test(text);
         let noted = false; // an ignore file it names was judged
@@ -3843,10 +3942,10 @@ function runHookRuntime(deps) {
             noted = noted || IGNORE_FILE_RE.test(`/${m[0]}`);
             continue;
           }
-          const given1 = readString(m[0], m.index - 1).replace(/\\+$/, '').replace(/^[<>+|]+/, ''); // Perl's open(F, ">GUARDS.md")
+          const given1 = (isApart(m.index) ? m[0] : readString(m[0], m.index - 1)).replace(/\\+$/, '').replace(/^[<>+|]+/, ''); // Perl's open(F, ">GUARDS.md")
           const plain = given1.replace(/^(?:\$\{?pwd\}?|\$\(\s*(?:Get-Location|pwd)\s*\))[\\/]/i, '').replace(/\\(?=[\w.])/g, '/'); // PowerShell's "$PWD\.env"
           const file = plain !== given1 && exists(cwd, plain) && !exists(cwd, given1) ? plain : given1;
-          if (!file || file.length > STRING_MAX || /^(?:[a-z][a-z0-9+.-]*:\/\/|[./]+$)/i.test(file)) continue;
+          if (!file || file.length > STRING_MAX || /^(?:[a-z][a-z0-9+.-]*:\/\/|[./]+$)/i.test(file) || /[\n\r]/.test(file)) continue; // a line to write is no name
           const before = text.slice(Math.max(0, m.index - 80), m.index - 1).replace(/\\$/, '');
           const after = text.slice(m.index + m[0].length + 1, m.index + m[0].length + 200);
           if (/\b[ir]?glob(?:Sync)?\s*\(\s*$/.test(before) && hasPattern(file)) {
@@ -3875,7 +3974,8 @@ function runHookRuntime(deps) {
           look(cwd, file, false);
         }
         const runsNamed = /\b(?:run|call|check_call|check_output|Popen|system|popen|getoutput|getstatusoutput|exec|execSync|spawn|spawnSync|execFile|execFileSync)\s*\(\s*[A-Za-z_$][\w$.]*\s*[,)]/.test(text); // cmd = "…"; run(cmd)
-        for (const m of longer) {
+        const known = new Set(longer.map((m) => `${m.index} ${m[0].length}`));
+        for (const m of longer.concat(plainer.filter((one) => !known.has(`${one.index} ${one[0].length}`)))) {
           if (isStored(m.index) || isWord(m.index) || !isMade(m.index, m.index + m[0].length)) continue;
           const said = readString(m[2], m.index).trim();
           const before = text.slice(Math.max(0, m.index - 60), m.index);
@@ -3889,7 +3989,12 @@ function runHookRuntime(deps) {
           else if (called) runText(said.replace(/\\(["'`])/g, '$1'), cwd);
         }
         if (marks) return;
-        const out = writeOut(text, lang);
+        let out = null;
+        try {
+          out = writeOut(text, lang);
+        } catch (err) {
+          if (err.tooMuch) throw err;
+        }
         if (out) program(out.text, cwd, lang, out.marks);
         for (const m of text.matchAll(/(?:\bqx|%x)\s*[([{<|!/]([^)\]}>|!/]+)/g)) runText(m[1], cwd);
         // It names ignore files in a way that is not followed here, and it writes: it does not show what it leaves.
@@ -4690,25 +4795,29 @@ function runHookRuntime(deps) {
           const stash = sub === 'stash' ? plain[0] || 'push' : '';
           const putsAway = /^(?:push|save)$/.test(stash) || (sub === 'stash' && rest[0]?.text === '--');
 
-          const uncertain = () => refuseChange(`could not check which files git ${sub} would replace. Try again or name fewer paths`);
+          // git did not say in time what it would replace. That matters where the project's own files are.
+          const there = resolveRealPathBestEffort(dir);
+          const isHere = there === repoRootReal || there.startsWith(repoRootReal + hPath.sep) || repoRootReal.startsWith(there + hPath.sep);
+          const uncertain = () => {
+            if (gitSlow && isHere) refuseChange(`git ${sub}: git did not say in time which files it would replace. Try it again`);
+          };
           const resolveCommit = (ref) => askGit(dir, ['rev-parse', '--verify', '-q', '--end-of-options', ref + '^{commit}'], true, []);
           const differences = ['diff', '--name-only', '--no-relative', '--no-renames', '--no-ext-diff', '--no-textconv', '-z'];
           // A path checkout can replace any protected file, including nested settings and commands.
           const checkPaths = (source, paths) => {
-            if (source.startsWith('-')) return uncertain();
-            const changed = git(...differences, ...(source ? [source] : []), '--', ...paths, ...asGiven.filter(isLeftOut).map((w) => w.text));
-            if (!changed) return uncertain();
-            const root = top();
+            const kept = ['--', ...paths, ...asGiven.filter(isLeftOut).map((w) => w.text)];
+            const unknown = source.includes(UNKNOWN); // git checkout "$commit" -- .: any file it tracks there may change
+            const changed = unknown ? git('ls-files', '--cached', '--full-name', '-z', ...kept) : git(...differences, ...(source ? [source] : []), ...kept);
+            const root = changed && top();
             if (!root) return uncertain();
             const lost = changed.find((file) => isOwn(root, file));
-            if (lost) refuseChange(`git ${sub} would remove or change "${lost}" ${HUMAN}`);
+            if (lost) refuseChange(unknown ? `git ${sub} from a commit that is not written out could change "${lost}". Name the paths you need` : `git ${sub} would remove or change "${lost}" ${HUMAN}`);
           };
           // Whole-tree moves protect the files that keep the check running. An empty source means the index.
           const checkTree = (source, paths = [], changesOnly = [], keepsEdits = false) => {
             const folder = top();
             if (!folder) return uncertain();
             const root = resolveRealPathBestEffort(folder);
-            const there = resolveRealPathBestEffort(dir);
             const files = ownFiles().filter((rel) => {
               if (!CORE_OWN_RE.test(rel) || !/(?:^|\/)(?:GUARDS\.md|guards\.lock|deny-paths-hook\.mjs|custom-detectors\.json|settings(?:\.local)?\.json|hooks\.json|PreToolUse|guards-md\.json|guards-md-deny-paths\.js)$/.test(rel)) return false;
               const abs = hPath.join(repoRootReal, rel);
@@ -4725,10 +4834,13 @@ function runHookRuntime(deps) {
             if (!files.length) return;
             const ask = (...args1) => askGit(root, args1, true);
             const specs = files.map((file) => ':(literal)' + file);
+            if (keepsEdits === 'list') return ask('ls-files', '--cached', '-z', '--', ...specs); // which of them git tracks
             // A normal switch carries local edits along when the commits agree.
             if (keepsEdits) {
-              const changed = ask(...differences, 'HEAD', source, '--', ...specs);
+              const unknown = source.includes(UNKNOWN); // git switch "$branch"
+              const changed = unknown ? ask('ls-files', '--cached', '-z', '--', ...specs) : ask(...differences, 'HEAD', source, '--', ...specs);
               if (!changed) return uncertain();
+              if (unknown && changed.length) refuseChange(`git ${sub} to a branch that is not written out could change "${changed[0]}". Write its name out`);
               if (changed.length) refuseChange(`git ${sub} would remove or change "${changed[0]}" ${HUMAN}`);
               return;
             }
@@ -4767,9 +4879,10 @@ function runHookRuntime(deps) {
           // What is staged but in no commit goes with git stash, git reset --hard and git checkout -f.
           if ((sub === 'reset' && on(/^--hard$/)) || (sub === 'checkout' && on(/^(?:-f|--force)$/)) || putsAway) {
             const adds = units.some((v) => v.head === 'git' && v.c.n < c.n && v.own.some((w) => /^(?:add|stage)$/.test(w.text)));
-            const unsaved = git(...differences, '--cached', '--diff-filter=A');
-            if (!unsaved) return uncertain();
-            if (adds) unsaved.push(...(listedByGit(dir, ['--others', '--exclude-standard']) || []));
+            const staged1 = git(...differences, '--cached', '--diff-filter=A');
+            const added = adds ? git('ls-files', '--others', '--exclude-standard', '-z') : [];
+            if (!staged1 || !added) uncertain();
+            const unsaved = [...(staged1 || []), ...(added || [])];
             const lost = unsaved.find((rel) => !/(?:^|\/)\.guards\/(?:receipts\.jsonl|managed\.json)$/.test(rel) && isOwn(dir, rel));
             if (lost) refuseChange(`git ${sub}: "${lost}" is staged but in no commit yet and would be lost. Commit GUARDS.md, .guards and the agent settings first`);
           }
@@ -4840,6 +4953,12 @@ function runHookRuntime(deps) {
               for (const file of takes.changed ? patchNames(dir, sub, words) || [] : []) if (takes.changed(file)) look(dir, file, true, leftByTakers(u, file));
             }
             if (!shows && sub !== 'stash') return; // which files, not what is in them
+            // git log -L 1,5:src/a.js prints those lines of that file and nothing else.
+            const traced = rest.map((w, i) => (/^-L/.test(w.text) ? /^.*?:(.+)$/.exec((w.text === '-L' ? rest[i + 1]?.text : w.text.slice(2))?.replace(/^:[^:]*(?=:)/, '') || '') : null)).filter(Boolean);
+            if (sub === 'log' && traced.length > 0) {
+              for (const [, file] of traced) look(dir, file, false);
+              return;
+            }
             const wanted = pathspecs(rest).filter((t) => hasPattern(t) || isFolder(hPath.resolve(dir, t)));
             const prints = shows && !on(/^--no-index$/) && (sub !== 'stash' || /^(?:show|list)$/.test(stash));
             let names = prints ? patchNames(dir, sub, words, relative) : null;
@@ -4847,19 +4966,18 @@ function runHookRuntime(deps) {
             if (secret) refuseRead(`${toolName}: git ${sub} of "${secret}" would print what such files held`);
             if (prints) {
               const root = top();
-              if (!root) return refuseRead(`${toolName}: could not find the repository for git ${sub}. Try again from its top folder`);
+              if (!root) return; // no repository here, or not yet: git says so itself
               const base = names && relative?.startsWith('--relative') ? (relative === '--relative' ? dir : hPath.resolve(root, relative.slice(11))) : root;
+              // Before the first commit, and with nothing stashed, there is no patch to show.
+              if (!names && !wanted.length && sub !== 'diff' && askGit(dir, ['rev-parse', '--verify', '-q', sub === 'stash' ? 'refs/stash' : 'HEAD'], true, [])?.length === 0) names = [];
               if (!names) {
-                // Unknown flags and revisions from stdin can reach commits outside today's branch.
-                const paths = words.includes('--') ? words.slice(words.indexOf('--') + 1) : [];
-                const scope = paths.length && !flags.includes('--full-diff') ? paths : [':/'];
-                const history = git('log', '--all', '--reflog', '--full-history', '-m', '--root', '--format=', '--name-only', '--no-renames', '--no-relative', '--no-ext-diff', '--no-textconv', '-z', '--', ...scope);
-                const unborn = !wanted.length && /^(?:show|log|stash)$/.test(sub) && history?.length === 0;
-                const index = unborn ? [] : git('ls-files', '--full-name', '-z', '--', ...scope);
-                if (!history || !index || flags.includes('--alternate-refs')) {
-                  refuseRead(`${toolName}: could not check every file git ${sub} might print. Name fewer paths or ask for --stat instead`);
-                }
-                names = [...new Set([...(index || []), ...(history || [])])];
+                const paths = words.includes('--') && !flags.includes('--full-diff') ? words.slice(words.indexOf('--') + 1) : [];
+                const scope = ['-z', '--', ...(paths.length ? paths : [':/'])];
+                // Revisions from stdin and the like can be any commit there is.
+                if (flags.some((word) => WIDE_RE.test(word))) names = git('log', '--all', '--reflog', '--full-history', '-m', '--root', '--format=', '--name-only', '--no-renames', '--no-relative', '--no-ext-diff', '--no-textconv', ...scope);
+                // Where git cannot say it, for a revision that is not written out or a history too long to walk, the files it tracks now are asked.
+                gitUntil = Math.max(gitUntil || 0, Date.now() + 1200);
+                names = [...(names || []), ...(git('ls-files', '--full-name', ...scope) || git('ls-files', '--full-name', '-z', '--', ...policyInFolder(repoRootReal, '').tests.map(({ pat }) => ':(top,glob,icase)' + pat.replace(/^\//, ''))) || [])];
               }
               searchFolder(`git ${sub}`, '.', base, { files: beside(base, names), leaveOut: (file) => `":!${file.rel}"` });
             }
@@ -4888,15 +5006,18 @@ function runHookRuntime(deps) {
             checkPaths(from || (on(/^(?:-S|--staged)$/) ? 'HEAD' : ''), paths);
           }
           if (sub === 'switch' || sub === 'checkout') {
-            const creates = on(/^(?:-[bBcC]|--(?:force-)?create)$/);
+            const creates = on(/^(?:-[bBcC]|--(?:force-)?create|--orphan)$/);
             const branch = plain[creates ? 1 : 0];
             const force = on(/^(?:--force|-f|--discard-changes)$/);
+            const goes = sub === 'switch' && on(/^--orphan$/) && checkTree(UNKNOWN, [], [], 'list');
+            if (goes?.length) refuseChange(`git switch --orphan would remove "${goes[0]}" ${HUMAN}`);
             if (isRef && !creates && (plain.length > 1 || listed1.length)) checkPaths(from, [...plain.slice(1), ...listed1]);
             else if (sub === 'checkout' && dashes === 0) checkPaths('', plain);
             else if (branch || force) {
               const ref = branch === '-' ? '@{-1}' : branch || 'HEAD';
+              if (ref.includes(UNKNOWN)) return checkTree(ref, [], [], true);
               const found = resolveCommit(ref);
-              if (!found || ref.includes(UNKNOWN)) return uncertain();
+              if (!found) return uncertain();
               const commit = found[0]?.trim();
               if (!commit && branch && branch !== '-' && !on(/^--no-guess$/)) {
                 const remotes = git('for-each-ref', '--format=%(objectname)', '--', 'refs/remotes/*/' + branch);
@@ -4907,7 +5028,8 @@ function runHookRuntime(deps) {
               }
               if (commit) checkTree(commit, [], [], !force);
               else if (units.some((v) => v.head === 'git' && v.c.n < c.n && v.own.some((w) => w.text === 'fetch'))) {
-                refuseChange(`git ${sub} to a branch that cannot be checked yet. Fetch first, then run git ${sub} in a second command`);
+                const own = isHere && checkTree(UNKNOWN, [], [], 'list');
+                if (own?.length) refuseChange(`git ${sub} to a branch that is not here yet could change "${own[0]}". Fetch first, then run git ${sub} in a second command`);
               } else if (sub === 'checkout' && branch && exists(dir, branch)) checkPaths('', plain);
             }
           }
@@ -5242,7 +5364,7 @@ function runHookRuntime(deps) {
         // prettier --write "**/*.md": it opens the pattern itself
         if (FORMATTER_RE.test(head) && changes) refuseHeld(files, cwd, head, head === 'sort' ? root : (file) => root(file) || FLOW_RE.test(heldBy(cwd, file) || '')); // prettier --write .claude
         if ((FORMATTER_RE.test(head) && changes) || (!known && has(/^(?:-w|-i|--write|--fix|--in-?place)$/))) {
-          const patterns = files.filter((w) => /[*?]/.test(w.text)).flatMap((w) => openBraces(w.text)); // "**/*.{ts,md}" in quotes
+          const patterns = files.filter((w) => /[*?]/.test(w.text) && w.text.length < 400 && !w.text.includes('\n')).flatMap((w) => openBraces(w.text)); // "**/*.{ts,md}" in quotes
           const rel = patterns.length > 0 && ownListed(cwd, (near) => patterns.some((t) => !t.startsWith('!') && shellPattern(t.replace(/^\.\//, ''), false).test(near)) && !patterns.concat(files.map((w) => w.text)).some((t) => t.startsWith('!') && rgGlob(t.slice(1).replace(/^\.\//, ''), near, true)));
           if (rel) refuseChange(`${head}: it would change "${rel}" ${HUMAN}. Leave it out with "!${rel}"`);
         }

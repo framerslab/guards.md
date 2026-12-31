@@ -490,7 +490,10 @@ impl Policy {
                 act_map.insert(name.clone(), JsonValue::Str(rule.decision.clone()));
             } else {
                 let mut r_obj = BTreeMap::new();
-                r_obj.insert("decision".to_string(), JsonValue::Str(rule.decision.clone()));
+                r_obj.insert(
+                    "decision".to_string(),
+                    JsonValue::Str(rule.decision.clone()),
+                );
                 r_obj.insert(
                     "tools".to_string(),
                     JsonValue::Array(rule.tools.iter().cloned().map(JsonValue::Str).collect()),
@@ -1705,13 +1708,13 @@ fn merge_action_maps(
             continue;
         }
         if let Some(c_rule) = child_actions.get(k) {
-            let decision =
-                if action_decision_rank(&p_rule.decision) >= action_decision_rank(&c_rule.decision)
-                {
-                    p_rule.decision.clone()
-                } else {
-                    c_rule.decision.clone()
-                };
+            let decision = if action_decision_rank(&p_rule.decision)
+                >= action_decision_rank(&c_rule.decision)
+            {
+                p_rule.decision.clone()
+            } else {
+                c_rule.decision.clone()
+            };
             out.insert(
                 k.clone(),
                 ActionRule {

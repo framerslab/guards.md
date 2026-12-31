@@ -843,13 +843,9 @@ function policyToScanOptions(policy, overrides = {}) {
   if (Array.isArray(denylist) && denylist.length > 0) {
     cats.add('CUSTOM_DENYLIST');
   }
-  const baseDetectors = Array.isArray(eff.customDetectors) ? eff.customDetectors : [];
-  const extraDetectors = Array.isArray(overrides.customDetectors) ? overrides.customDetectors : [];
-  const customDetectors = extraDetectors.length === 0
-    ? baseDetectors
-    : baseDetectors.length === 0
-      ? extraDetectors
-      : [...baseDetectors, ...extraDetectors.filter((d) => !baseDetectors.some((b) => b && d && b.id === d.id))];
+  const customDetectors = overrides.customDetectors !== undefined
+    ? (Array.isArray(overrides.customDetectors) ? overrides.customDetectors : [])
+    : (Array.isArray(eff.customDetectors) ? eff.customDetectors : []);
   return {
     enabled: overrides.enabled !== undefined ? Boolean(overrides.enabled) : pr.enabled !== false,
     categories: cats,
@@ -10531,7 +10527,7 @@ function runHookRuntime(deps) {
 
   // Mode 1: UNIX streaming redaction (--event stream-redact)
   if (event === 'stream-redact') {
-    const proc = createStreamProcessor(policyToScanOptions(rootPolicy, { stripAnsi: true, customDetectors: hookPackCustomDetectors }));
+    const proc = createStreamProcessor(policyToScanOptions(rootPolicy, { stripAnsi: true }));
     const decoder = new HStringDecoder('utf8');
     process.stdout.on('error', (err) => {
       if (err && err.code === 'EPIPE') process.exit(0);
@@ -10879,7 +10875,7 @@ function runHookRuntime(deps) {
   if (event === 'post') {
     if (rootPolicy.boundaries.toolOutput === 'block' && rootPolicy.mode === 'enforce' && toolOutput !== null) {
       const serializedOut = stripAnsiSgr(typeof toolOutput === 'string' ? toolOutput : JSON.stringify(toolOutput));
-      const hits = scanDeterministic(serializedOut, policyToScanOptions(rootPolicy, { customDetectors: hookPackCustomDetectors }));
+      const hits = scanDeterministic(serializedOut, policyToScanOptions(rootPolicy));
       if (hits.length > 0) {
         const cats = Array.from(new Set(hits.map((h) => h.category))).join(', ');
         emitProtocolDeny(`GUARDS.md boundaries.tool_output blocked ${toolName} response (${cats})`);

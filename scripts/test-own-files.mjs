@@ -376,7 +376,7 @@ for (const agents of ['opencode', 'opencode,codex']) group(() => {
   const p = place(agents);
   p.put(plugin, ownPlugin);
   const r = p.cli('init', '--agent', agents, '--json');
-  const j = parse(r.rawStdout);
+  const j = r.json;
   is('the result names the skipped agent and reports failure', r.exit === 1 && j?.ok === false && /opencode/i.test(JSON.stringify(j.skipped)), r.out); // B2
   const installed = agents.includes('codex');
   is('the result counts only hooks actually installed', j?.enforcedHooksInstalled === installed && p.text(codex).includes(hook) === installed && p.same(plugin, ownPlugin), r.out); // B2
@@ -385,7 +385,7 @@ for (const agents of ['opencode', 'opencode,codex']) group(() => {
 group(() => {
   const p = place('git outside a repository');
   const r = p.cli('init', '--agent', 'git', '--json');
-  const j = parse(r.rawStdout);
+  const j = r.json;
   is('the result names git as skipped', r.exit === 1 && j?.ok === false && /git/i.test(JSON.stringify(j.skipped)), r.out); // B2
   is('the result counts no installed hooks', j?.enforcedHooksInstalled === false && !bothHooks(p), r.out); // B2
 });
@@ -797,6 +797,7 @@ group(() => {
   const doc = p.cli('doctor', '--json').json;
   const extraNine = ['kimi', 'qwen', 'kiro', 'factory', 'amp', 'jetbrains', 'zed', 'augment', 'trae'];
   is('doctor reports all 22 coding agents + git-hooks (23 entries)', doc?.agents?.length === 23 && extraNine.every((name) => doc.agents.some((a) => a.agent === name && a.configured)), JSON.stringify(doc?.agents));
+  is('JetBrains, Augment and Trae privacy ignore files are written', ['.aiignore', '.augmentignore', '.trae/.ignore'].every((f) => p.text(f).includes('# guards-md:start')));
   const zedParsed = parse(p.text('.zed/settings.json').replace(/^\s*\/\/.*$/gm, ''));
   is('Zed keeps its JSONC comment and private_files', p.text('.zed/settings.json').includes('// Keep Zed font size') && Array.isArray(zedParsed?.private_files) && zedParsed.private_files.includes('**/.env'), p.text('.zed/settings.json'));
   const check = p.cli('sync', '--check');

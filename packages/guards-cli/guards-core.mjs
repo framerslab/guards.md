@@ -828,13 +828,9 @@ export function policyToScanOptions(policy, overrides = {}) {
   if (Array.isArray(denylist) && denylist.length > 0) {
     cats.add('CUSTOM_DENYLIST');
   }
-  const baseDetectors = Array.isArray(eff.customDetectors) ? eff.customDetectors : [];
-  const extraDetectors = Array.isArray(overrides.customDetectors) ? overrides.customDetectors : [];
-  const customDetectors = extraDetectors.length === 0
-    ? baseDetectors
-    : baseDetectors.length === 0
-      ? extraDetectors
-      : [...baseDetectors, ...extraDetectors.filter((d) => !baseDetectors.some((b) => b && d && b.id === d.id))];
+  const customDetectors = overrides.customDetectors !== undefined
+    ? (Array.isArray(overrides.customDetectors) ? overrides.customDetectors : [])
+    : (Array.isArray(eff.customDetectors) ? eff.customDetectors : []);
   return {
     enabled: overrides.enabled !== undefined ? Boolean(overrides.enabled) : pr.enabled !== false,
     categories: cats,

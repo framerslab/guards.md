@@ -6040,7 +6040,7 @@ function runHookRuntime(deps) {
 
   // Mode 1: UNIX streaming redaction (--event stream-redact)
   if (event === 'stream-redact') {
-    const proc = createStreamProcessor(policyToScanOptions(rootPolicy, { stripAnsi: true, customDetectors: hookPackCustomDetectors }));
+    const proc = createStreamProcessor(policyToScanOptions(rootPolicy, { stripAnsi: true }));
     const decoder = new HStringDecoder('utf8');
     process.stdout.on('error', (err) => {
       if (err && err.code === 'EPIPE') process.exit(0);
@@ -6388,7 +6388,7 @@ function runHookRuntime(deps) {
   if (event === 'post') {
     if (rootPolicy.boundaries.toolOutput === 'block' && rootPolicy.mode === 'enforce' && toolOutput !== null) {
       const serializedOut = stripAnsiSgr(typeof toolOutput === 'string' ? toolOutput : JSON.stringify(toolOutput));
-      const hits = scanDeterministic(serializedOut, policyToScanOptions(rootPolicy, { customDetectors: hookPackCustomDetectors }));
+      const hits = scanDeterministic(serializedOut, policyToScanOptions(rootPolicy));
       if (hits.length > 0) {
         const cats = Array.from(new Set(hits.map((h) => h.category))).join(', ');
         emitProtocolDeny(`GUARDS.md boundaries.tool_output blocked ${toolName} response (${cats})`);
@@ -7571,7 +7571,7 @@ function detectExistingOptionalAgents(dir) {
     ['jetbrains', ['.idea', '.junie', '.aiignore']],
     ['zed', ['.zed']],
     ['augment', ['.augment', '.augmentignore']],
-    ['trae', ['.trae', '.traeignore']],
+    ['trae', ['.trae', '.trae/.ignore', '.traeignore']],
   ];
   for (const [name, markers] of checks) {
     if (markers.some((m) => fs.existsSync(path.join(dir, m)))) {
@@ -9653,12 +9653,13 @@ function cmdPipe(args) {
     process.exit(1);
   }
   const shouldBlock = blockMode || (policy.boundaries.streamOutput === 'block' && policy.mode === 'enforce');
+  const mergedStreamDetectors = [...(policy.customDetectors || []), ...(customRes.detectors || []).filter((d) => !(policy.customDetectors || []).some((b) => b && d && b.id === d.id))];
   const scanOpts = policyToScanOptions(policy, {
     onlySecrets,
     blockOnMatch: shouldBlock,
     observeOnly: !blockMode && (policy.boundaries.streamOutput === 'flag' || policy.mode === 'dry-run'),
     stripAnsi: !keepAnsi,
-    customDetectors: customRes.detectors,
+    customDetectors: mergedStreamDetectors,
   });
   const proc = createStreamProcessor(scanOpts);
   const decoder = new StringDecoder('utf8');
@@ -10264,8 +10265,10 @@ function cmdMcpWrap(args) {
     const sess = loadActiveSessionOverlayForDir(dir);
     return sess ? mergeSessionOverlay(basePolicy, sess) : basePolicy;
   };
+  const repoMcpDetectors = customRes.ok ? customRes.detectors : [];
+  const mergeWithRepoDetectors = (pol) => [...(pol.customDetectors || []), ...repoMcpDetectors.filter((d) => !(pol.customDetectors || []).some((b) => b && d && b.id === d.id))];
   const scanOpts = policyToScanOptions(basePolicy, {
-    customDetectors: customRes.ok ? customRes.detectors : [],
+    customDetectors: mergeWithRepoDetectors(basePolicy),
   });
   const pendingRequests = new Map();
   let clientFraming = 'ndjson';
@@ -10292,7 +10295,7 @@ function cmdMcpWrap(args) {
     const isRequest = typeof msg.method === 'string' && hasJsonRpcId(msg);
     const policy = getActiveMcpPolicy();
     const effScanOpts = policyToScanOptions(policy, {
-      customDetectors: customRes.ok ? customRes.detectors : [],
+      customDetectors: mergeWithRepoDetectors(policy),
     });
 
     if (msg.method === 'tools/call' && isRequest) {
@@ -10407,7 +10410,7 @@ function cmdMcpWrap(args) {
     if (hasJsonRpcId(msg)) pendingRequests.delete(rpcIdKey(msg.id));
     const policy = getActiveMcpPolicy();
     const effOutScanOpts = policyToScanOptions(policy, {
-      customDetectors: customRes.ok ? customRes.detectors : [],
+      customDetectors: mergeWithRepoDetectors(policy),
     });
 
     const outAction = policy.boundaries.toolOutput;
@@ -10775,9 +10778,10 @@ function cmdMcpServer(args) {
             });
             return;
           }
+          const mergedToolDetectors = [...(policy.customDetectors || []), ...(customRes.detectors || []).filter((d) => !(policy.customDetectors || []).some((b) => b && d && b.id === d.id))];
           const scanOpts = policyToScanOptions(policy, {
             onlySecrets: Boolean(tArgs.onlySecrets),
-            customDetectors: customRes.detectors,
+            customDetectors: mergedToolDetectors,
           });
           const chunkMode = ['4-char', '16-char', '64-char', 'full'].includes(tArgs.chunkSize)
             ? tArgs.chunkSize

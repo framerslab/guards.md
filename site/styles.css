@@ -2725,7 +2725,7 @@ input[type="radio"] {
     position: relative;
     min-height: 1.5em;
     padding-left: 9.2em;
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
   }
 
   .stack-table tbody td::before {
@@ -2937,6 +2937,19 @@ input[type="radio"] {
   :root {
     --gutter: 16px;
     --frame-pad: 11px;
+  }
+}
+
+@media (max-width: 359px) {
+  .stack-table tbody td {
+    padding-left: 0;
+  }
+
+  .stack-table tbody td::before {
+    position: static;
+    display: block;
+    width: auto;
+    margin-bottom: 1px;
   }
 }
 

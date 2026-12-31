@@ -9958,7 +9958,7 @@ function splitLockBlocks(text, file) {
       if (from === -1) throw new LeaveAlone(file, `"${LOCK_END}" stands in it without "${LOCK_START}" before it. Put that right by hand`);
       const [head = '', ...inside] = lines.slice(from + 1, i).map((l) => l.replace(/\r?\n$/, ''));
       if (/\(sum ([0-9a-f]+)\)$/.exec(head)?.[1] !== lockSum(inside)) {
-        throw new LeaveAlone(file, `the lines between "${LOCK_START}" and "${LOCK_END}" are not as guards-md wrote them, and it replaces or deletes all that stands there. Move your own lines out from between the marks. If a line of the lock itself was changed, delete both blocks by hand, marks included, and run npx guards-md lock again`);
+        throw new LeaveAlone(file, `the lines between "${LOCK_START}" and "${LOCK_END}" are not as guards-md wrote them, and it replaces or deletes all that stands there. Move your own lines out from between the marks. If a line of the lock itself was changed, delete each block by hand, marks included, and run npx guards-md lock again`);
       }
       blocks.push(inside);
       from = -1;
@@ -10241,8 +10241,6 @@ function lockIgnoreText() {
   return `# guards-md: names that Claude Code's sandbox shows as empty files on Linux. Only the git commands it runs read this.\n${PLACEHOLDERS.join('\n')}\n${theirs ? `# from ${own}\n${theirs}` : ''}`;
 }
 
-// The note and .claude/settings.local.json are one person's own, so this clone of git is told to pass them by. Claude Code
-// does the same for the second when it makes the file itself. The lines stand in .git/info/exclude, which nobody else gets.
 // The other checkouts of this repository that have a lock. All of them share one .git/info/exclude.
 function otherCheckoutsWithLock(dir) {
   try {
@@ -10254,6 +10252,8 @@ function otherCheckoutsWithLock(dir) {
   }
 }
 
+// The note and .claude/settings.local.json are one person's own, so this clone of git is told to pass them by. Claude Code
+// does the same for the second when it makes the file itself. The lines stand in .git/info/exclude, which nobody else gets.
 function tellGitAboutLock(dir, on) {
   const at = askGit(dir, '--git-path', 'info/exclude');
   if (at === null) return;
@@ -10545,7 +10545,8 @@ function cmdLock(args, off = false) {
     else if (!was) console.log(`There is no lock${agents ? ` for ${inWords(agents.map((a) => AGENT_NAMES[a]))}` : ''} in ${dir}.${above ? ` There is one at the top of this repository. To take it out: npx guards-md lock --off ${top}` : ''}`);
     else {
       if (touched.length > 0 || left.length === 0) console.log(`${dryRun ? '[dry-run] The lock would be taken' : 'The lock is taken'} out of ${touched.length > 0 ? inWords(touched.map(here)) : dir}. Start the agent again for that to count.`);
-      for (const l of left) console.error(`${touched.length > 0 ? '' : 'Nothing was taken out. '}${AGENT_NAMES[l.agent]}: ${l.reason}.`);
+      if (touched.length === 0 && left.length > 0) console.error('Nothing was taken out.');
+      for (const l of left) console.error(`${AGENT_NAMES[l.agent]}: ${l.reason}.`);
     }
     process.exitCode = left.length > 0 || above ? 1 : 0;
     return;

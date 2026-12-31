@@ -318,7 +318,7 @@ if (!onWindows) {
   p.put(CODEX, added);
   const kept = p.cli('lock', '--off', '--agent', 'codex');
   const again = p.cli('lock', '--agent', 'codex');
-  is('Codex: a line added between the marks is not deleted with the lock: the file is left alone, with what to do', added.includes('"build" = "write"') && kept.exit === 1 && /Nothing was taken out\. Codex: .*are not as guards-md wrote them.*Move your own lines out from between the marks/.test(kept.out) && again.exit === 1 && /Codex was not brought up to date/.test(again.out) && p.read(CODEX) === added, `${kept.out}\n${again.out}`);
+  is('Codex: a line added between the marks is not deleted with the lock: the file is left alone, with what to do', added.includes('"build" = "write"') && kept.exit === 1 && /Nothing was taken out\.\s+Codex: .*are not as guards-md wrote them.*Move your own lines out from between the marks/.test(kept.out) && again.exit === 1 && /Codex was not brought up to date/.test(again.out) && p.read(CODEX) === added, `${kept.out}\n${again.out}`);
   p.put(CODEX, added.replace('\n"build" = "write"', '').replace('model = "x"\n', 'model = "x"\n# mine\n'));
   is('once that line stands outside them, --off takes the lock out and leaves the line', p.cli('lock', '--off', '--agent', 'codex').exit === 0 && p.read(CODEX) === 'model = "x"\n# mine\n', p.read(CODEX));
   fs.rmSync(path.join(p.dir, CODEX));

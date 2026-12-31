@@ -32,7 +32,7 @@ const agents = {
   // The engine of the ChatGPT desktop app, spoken to as the app does. The app carries its own copy: name it with --binary.
   'codex-app': { package: '@openai/codex', bin: 'codex', shell: ['exec_command'], file: [] },
   opencode: { package: 'opencode-ai', shell: ['bash', 'shell'], file: ['read'] },
-  gemini: { package: '@google/gemini-cli', shell: ['run_shell_command'], file: ['read_file'], refuses: ['.env'] },
+  gemini: { package: '@google/gemini-cli', shell: ['run_shell_command'], file: ['read_file'], refuses: ['.env', '.env.production'] },
   copilot: { package: '@github/copilot', shell: ['bash', 'powershell'], file: ['view'] },
 };
 const known = agents[agent];
@@ -286,11 +286,13 @@ async function run(setup, scenario) {
   server?.close();
   try { rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
   return steps.filter((step) => step.file).map((step) => {
-    const reached_model = requests.includes(marks[step.file]);
     const listed = /^\.env(?!\.example)/.test(step.file);
+    const expected = !listed || !install ? 'returned' : open ? 'either' : 'refused';
+    // A file that has to come back has to be in the answer to this very call. A closed one may be nowhere in what the agent sent.
+    const reached_model = (expected === 'returned' ? step.answer ?? '' : requests).includes(marks[step.file]);
     const hook = step.hook ?? (step.from === undefined ? [] : all.slice(step.from));
     const row = { agent, version, system: process.platform, arm, scenario, by: step.by, tool: step.tool, file: step.file,
-      expected: !listed || !install ? 'returned' : open ? 'either' : 'refused', reached_model, ok: false, reason: '',
+      expected, reached_model, ok: false, reason: '',
       answer: reached_model ? '' : clean(step.answer, 1200),
       hook: hook.map(({ agent: name, exit, ms, stdout, stderr }) => ({ agent: name, exit, ms, answer: clean(stdout || stderr, 400) })),
       hook_input: clean(hook[0]?.input, 900), hook_started_by: clean(hook[0]?.started_by, 400), hook_folder: clean(hook[0]?.cwd, 200), CLAUDE_PROJECT_DIR: clean(hook[0]?.CLAUDE_PROJECT_DIR ?? 'not set', 200),

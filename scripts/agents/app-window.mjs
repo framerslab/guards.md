@@ -96,7 +96,7 @@ try {
     console.log(`--- step ${i}:`, (await main.text())?.replace(/\s+/g, ' ').slice(0, 700), '\nbuttons:', await main.buttons());
     console.log('chose:', await main.run(`(() => { const one = document.querySelector('[role=radio], [role=checkbox][aria-checked=false], input[type=radio]'); if (!one) return 'nothing to choose'; one.click(); return 'the first answer'; })()`));
     await wait(700);
-    for (const name of ['Skip', 'Not now', 'Maybe later', 'Continue', 'Next', 'Get started', 'Start', 'Done', 'Got it']) {
+    for (const name of ['Go to ChatGPT', 'Skip', 'Not now', 'Maybe later', 'Continue', 'Next', 'Get started', 'Start', 'Done', 'Got it']) {
       const pressed = await main.press(name);
       if (pressed !== 'not there') { console.log(pressed); break; }
     }

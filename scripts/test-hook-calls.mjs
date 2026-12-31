@@ -148,6 +148,7 @@ await ask({ agent: 'cursor', payload: cursor([{ old_string: 'keys\n', new_string
 // The last line of a file without a line end takes what is added to it: .envdist keeps nothing out.
 fs.writeFileSync(path.join(project, 'src/.gitignore'), 'out\n.env.local');
 await ask({ command: 'echo dist >> src/.gitignore', want: 'refused' });
+await ask({ command: 'date >> src/.gitignore', want: 'refused' });
 await ask({ command: "printf '\\ndist\\n' >> src/.gitignore", want: 'allowed' });
 fs.rmSync(path.join(project, 'src/.gitignore'));
 for (const command of ["Set-Content .gitignore 'node_modules'", "(Get-Content .gitignore) | Where-Object { $_ -ne '.env' } | Set-Content .gitignore", 'Remove-Item .gitignore', "Add-Content .gitignore '!.env'"]) await ask({ command, want: 'refused', tool: 'PowerShell' });
@@ -270,6 +271,34 @@ for (const tool of ['Read', 'Edit', 'Write', 'Bash', 'Grep']) {
   }
 }
 
+// What a review of the ignore-file rule found.
+for (const command of ["printf '%.0s' .env > .gitignore", "printf '%.3s\\n' .env certs keys private > .gitignore", 'test -f src || rm .gitignore', "python3 -c \"s=open('.gitignore').read(); open('.gitignore','w').write(s.upper())\"", "sed -i -E '/^(\\.env|\\.e)+$/d' .gitignore"]) await ask({ command, want: 'refused' });
+for (const command of ['cp lists/same*.gitignore .gitignore', "printf '%-8s|%5.1f\\n' a 2 >> notes.txt", "printf '%04d\\n' 7", 'date >> .gitignore', 'test -f src || echo no']) await ask({ command, want: 'allowed' });
+
+// Cursor's preToolUse, by its page: Shell, Read, Write, Grep, Delete and MCP:name.
+const pre = (name, input) => ({ hook_event_name: 'preToolUse', conversation_id: '1', cwd: project, workspace_roots: [project], tool_name: name, tool_input: input, tool_use_id: '1' });
+for (const payload of [
+  pre('Shell', { command: 'cat .env', working_directory: project }),
+  pre('Shell', { command: 'cat .env', working_directory: path.join(project, 'private') }),
+  pre('Read', { file_path: '.env' }),
+  pre('Read', { path: path.join(project, '.env') }),
+  pre('Write', { file_path: 'GUARDS.md', content: 'x' }),
+  pre('Write', { path: file, contents: 'dist\n' }),
+  pre('Delete', { path: file }),
+  pre('Delete', { path: 'GUARDS.md' }),
+  pre('Grep', { pattern: 'KEY', path: 'deep' }),
+  pre('MCP:read_file', { path: '.env' }),
+]) await ask({ agent: 'cursor', payload, want: 'refused' });
+for (const payload of [
+  pre('Shell', { command: 'npm test', working_directory: project }),
+  pre('Read', { file_path: 'README.md' }),
+  pre('Write', { file_path: 'src/new.js', content: 'x' }),
+  pre('Delete', { path: 'notes.txt' }),
+  pre('Grep', { pattern: 'export const' }),
+  pre('MCP:read_file', { path: 'GUARDS.md' }),
+  pre('Task', { prompt: 'say what .env.example is for' }),
+]) await ask({ agent: 'cursor', payload, want: 'allowed' });
+
 // What the policy's modes do: dry-run refuses nothing, tool_call off or flag lets a read through and still keeps the policy.
 const copyOf = (name, edit) => {
   const dir = path.join(path.dirname(project), name);
@@ -289,6 +318,24 @@ for (const [name, value] of [['silent', 'off'], ['flagged', 'flag']]) {
   for (const command of [...reads.slice(0, 4), ...eases]) await ask({ command, want: 'allowed', dir });
   for (const command of [...changes, noStep]) await ask({ command, want: 'refused', dir });
 }
+
+// A folder in deny_paths may be written as .gitignore has it.
+const folders = copyOf('folders', (text) => text.replace('  deny_paths:\n', '  deny_paths:\n    - "vault/"\n    - "/top/"\n'));
+for (const name of ['vault/a.txt', 'deep/vault/b/a.txt', 'top/a.txt', 'deep/top/a.txt']) {
+  fs.mkdirSync(path.dirname(path.join(folders, name)), { recursive: true });
+  fs.writeFileSync(path.join(folders, name), 'x\n');
+}
+for (const command of ['cat vault/a.txt', 'cat deep/vault/b/a.txt', 'cat top/a.txt', 'cat .env', 'grep -r x vault']) await ask({ command, want: 'refused', dir: folders });
+for (const command of ['cat deep/top/a.txt', 'cat README.md', 'ls vault']) await ask({ command, want: 'allowed', dir: folders });
+
+// A policy further down holds for what the ignore file above it keeps out.
+const nested = copyOf('nested', (text) => text);
+fs.mkdirSync(path.join(nested, 'apps/api'), { recursive: true });
+fs.writeFileSync(path.join(nested, 'apps/api/GUARDS.md'), '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n    - "**/confidential.txt"\n---\n');
+fs.writeFileSync(path.join(nested, 'apps/api/confidential.txt'), 'x\n');
+fs.writeFileSync(path.join(nested, '.gitignore'), '.env\napps/api/confidential.txt\n');
+await ask({ command: "sed -i '/confidential/d' .gitignore", want: 'refused', dir: nested });
+await ask({ command: 'echo dist >> .gitignore', want: 'allowed', dir: nested });
 
 // Where capitals do not count, guards.md on a command line is the policy's own file, or a domain, a module, a package.
 const mac = copyOf('mac', (text) => text);
@@ -361,6 +408,11 @@ for (const text of ['node_modules\n', 'node_modules\n.env\n']) {
 for (const command of ['git checkout HEAD~1 -- .gitignore', 'git restore --source=HEAD~1 .gitignore', 'git restore -s HEAD~1 .gitignore']) await ask({ command, want: 'refused', dir: older });
 fs.writeFileSync(path.join(older, '.git/info/exclude'), 'certs\n');
 for (const command of ['git checkout HEAD~1 -- .gitignore && ls', ': > .git/info/exclude']) await ask({ command, want: 'refused', dir: older });
+fs.writeFileSync(path.join(older, '.gitignore'), 'node_modules\n');
+git('add', '.gitignore', 'README.md');
+fs.writeFileSync(path.join(older, '.gitignore'), 'node_modules\n.env\n'); // the index holds less than the file
+for (const command of ['git checkout -- .gitignore README.md', 'git checkout .gitignore README.md']) await ask({ command, want: 'refused', dir: older });
+git('reset', '-q', '--hard');
 for (const command of ['git checkout HEAD -- .gitignore', 'git restore .gitignore', 'git checkout .gitignore', 'git restore --staged .gitignore']) await ask({ command, want: 'allowed', dir: older });
 
 // A program with a thousand strings, and a long one, answer in a moment.

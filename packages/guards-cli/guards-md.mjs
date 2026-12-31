@@ -488,7 +488,7 @@ function runHookRuntime(deps) {
 
   const FILE_TOOL_RE = /^(Read|read_files|editor|Edit|MultiEdit|Write|NotebookEdit|read|edit|write|read_file|write_file|edit_file|apply_patch|view_file|write_to_file|replace_in_file|apply_diff|insert_content|replace|replace_file_content|multi_replace_file_content|view|create|str_replace_editor)$/;
   const WRITE_TOOL_RE = /^(editor|Edit|MultiEdit|Write|NotebookEdit|edit|write|write_file|edit_file|apply_patch|write_to_file|replace_in_file|apply_diff|insert_content|replace|replace_file_content|multi_replace_file_content|create|str_replace_editor)$/;
-  const SHELL_TOOL_RE = /^(Bash|bash|sh|zsh|PowerShell|powershell|pwsh|shell|exec_command|run_shell_command|execute_command|run_terminal_cmd|terminal|run_command|run_commands|run_in_terminal|local_shell|Monitor|exec)$/;
+  const SHELL_TOOL_RE = /^(Bash|Shell|bash|sh|zsh|PowerShell|powershell|pwsh|shell|exec_command|run_shell_command|execute_command|run_terminal_cmd|terminal|run_command|run_commands|run_in_terminal|local_shell|Monitor|exec)$/;
   const PATH_ARG_KEYS = new Set([
     'file_path', 'filePath', 'path', 'target_file', 'targetFile', 'notebook_path', 'notebookPath', 'cwd',
   ]);
@@ -641,7 +641,15 @@ function runHookRuntime(deps) {
       if (hFs.existsSync(candidate)) {
         let parsed = parsedPolicies.get(candidate);
         try {
-          if (!parsed) parsed = parseGuardsPolicy(hFs.readFileSync(candidate, 'utf8'));
+          if (!parsed) {
+            parsed = parseGuardsPolicy(hFs.readFileSync(candidate, 'utf8'));
+            // secrets/ is a folder, as in .gitignore: everything in it, wherever it stands. /secrets/ is the one at the top.
+            const folders = (pat) => {
+              const bare = pat.replace(/^(?:\.?\/)+/, '');
+              return !/[^/]\/$/.test(bare) ? [bare || pat] : bare !== pat || bare.startsWith('**/') ? [`${bare}**`] : [`${bare}**`, `**/${bare}**`];
+            };
+            parsed = { ...parsed, piiRedaction: { ...parsed.piiRedaction, denyPaths: parsed.piiRedaction.denyPaths.flatMap(folders) } };
+          }
           parsedPolicies.set(candidate, parsed);
         } catch (err) {
           emitProtocolDeny(
@@ -1029,10 +1037,12 @@ function runHookRuntime(deps) {
       const says = (name, later) => (!later && big ? 'out' : GITS_OWN_RE.test(file) ? saidByGit(repoRootReal, (one) => rulesOf(one, later), prefix + name) : saidOf(later ? now : old, name, /dockerignore$/i.test(file)));
       const asked = new Set();
       const judge = (name) => {
-        if (!name || name.length > 200 || asked.has(name)) return null;
+        if (!name || name.length > 1000 || asked.has(name)) return null;
         if (asked.size > 4000 || Date.now() > until) return lines ? null : tooLong;
         asked.add(name);
-        const hit = tests.find(({ pat, re }) => re.test(prefix + name) && !isTemplate(name, pat));
+        const full = prefix + name;
+        const near = policyInFolder(repoRootReal, full.includes('/') ? full.slice(0, full.lastIndexOf('/')) : ''); // a folder below may have a policy of its own
+        const hit = near.tests.find(({ pat, re }) => re.test(full) && !isTemplate(name, pat));
         if (!hit) return null;
         if (lines) {
           for (const rule of old) if (!rule.not && saidOf([rule], name) === 'out') kept.add(rule.name);
@@ -1041,7 +1051,7 @@ function runHookRuntime(deps) {
         const is = says(name, true);
         if (is === 'out') return null;
         const was = says(name, false);
-        return was === 'out' || (is === 'in' && was !== 'in') ? { file, name: prefix + name, pat: hit.pat, eff } : null;
+        return was === 'out' || (is === 'in' && was !== 'in') ? { file, name: full, pat: hit.pat, eff: near.eff } : null;
       };
       // One or two names for every deny_paths pattern, those the lines themselves name, those below a folder a new ! line takes
       // back, and the denied files that are there.
@@ -1285,7 +1295,7 @@ function runHookRuntime(deps) {
         fresh = false;
       }
     }
-    if (/\((?:[^()\\]|\\[\s\S])*[*+{](?:[^()\\]|\\[\s\S])*\)[*+{]/.test(out)) return null; // it could take for ever
+    if (/\((?:[^()\\]|\\[\s\S])*[*+{|](?:[^()\\]|\\[\s\S])*\)[*+{]/.test(out)) return null; // it could take for ever
     try {
       return new RegExp(out, fold ? 'i' : '');
     } catch {
@@ -1516,7 +1526,7 @@ function runHookRuntime(deps) {
   // What perl -pi -e or -ni -e makes of a text, for a substitution or two and for print with a condition. null for the rest.
   function perlMakes(program, text, { quiet, slurp }) {
     const re = (given, flags) => {
-      if (/[xem]/.test(flags) || /\$(?![)|]|$)|@|\\[QEAzZhHRKGpPXN]|\(\?[^:=!<]|\(\?<[^=!]|[*+?}]\+/.test(given) || given === '' || given.length > 300) return null;
+      if (/[xem]/.test(flags) || /\$(?![)|]|$)|@|\\[QEAzZhHRKGpPXN]|\(\?[^:=!<]|\(\?<[^=!]|[*+?}]\+/.test(given) || given === '' || given.length > 300 || /\((?:[^()\\]|\\[\s\S])*[*+{|](?:[^()\\]|\\[\s\S])*\)[*+{]/.test(given)) return null;
       // Without /m Perl's $ also stands before the last line end.
       const text = flags.includes('m') ? given : given.replace(/\\[\s\S]|\[(?:\\[\s\S]|[^\]\\])*\]|\$/g, (m) => (m === '$' ? '(?=\\n?(?![\\s\\S]))' : m));
       try {
@@ -1915,10 +1925,15 @@ function runHookRuntime(deps) {
     let out = '';
     do {
       const before = given.length;
-      out += shape.replace(/%(?:[-+ 0#]*(?:\d+|\*)?(?:\.\d+)?([sbqcdiuxXo])|%)/g, (m, kind) => {
+      out += shape.replace(/%([-+ 0#]*)(\d+|\*)?(?:\.(\d+|\*)?)?([a-zA-Z])|%%/g, (m, flags, width, precision, kind) => {
         if (m === '%%') return '%';
         const word = given.shift() || '';
-        return kind === 'b' ? readEscapes(word) : kind === 'c' ? word.slice(0, 1) : word;
+        if (width === '*' || precision === '*' || !/[sbqcdiuxXofF]/.test(kind)) return UNKNOWN;
+        const number = Number(word) || 0;
+        let said = kind === 'b' ? readEscapes(word) : kind === 'c' ? word.slice(0, 1) : /[sq]/.test(kind) ? word : /[fF]/.test(kind) ? number.toFixed(Math.min(20, Number(precision === undefined ? 6 : precision))) : Math.trunc(number).toString(/x/i.test(kind) ? 16 : kind === 'o' ? 8 : 10);
+        if (/[sb]/.test(kind) && m.includes('.')) said = said.slice(0, Number(precision || 0));
+        const wide = Math.min(4096, Number(width || 0));
+        return flags.includes('-') ? said.padEnd(wide) : said.padStart(wide, flags.includes('0') && !/[sbcq]/.test(kind) ? '0' : ' ');
       });
       if (given.length === before || out.length > 1000000) break;
     } while (given.length > 0);
@@ -3719,7 +3734,7 @@ function runHookRuntime(deps) {
           const made = /e/.test(flags) ? [readEscapes(said)] : !/\\[nt0x\\]/.test(said) || /\bbash$/.test(shellNow) ? [said] : /\b(?:zsh|dash|sh)$/.test(shellNow) ? [readEscapes(said)] : [said, readEscapes(said)];
           return made.map((text) => `${text}${flags.includes('n') ? '' : '\n'}`);
         }
-        if (head === 'printf') return texts[0] === '-v' ? [''] : [printfText(texts)];
+        if (head === 'printf') return texts[0] === '-v' ? [''] : [printfText(texts)].map((text) => (text.includes(UNKNOWN) ? null : text));
         const flags = texts.filter((text) => /^-./.test(text));
         const files = texts.filter((text) => !/^-./.test(text));
         const input = (names = files) => (names.length === 0 ? inputOf(u, cwd) : strung(names.map((file) => (file === '-' ? inputOf(u, cwd) : textsAt(cwd, file).map((text) => (text === GONE ? '' : text))))));
@@ -3768,7 +3783,7 @@ function runHookRuntime(deps) {
         if (held === null) return null;
         if (text !== null) return `${held}${text}`;
         const backs = visibleBacks();
-        return backs.length > 0 ? `${held}\n${backs.join('\n')}\n` : held;
+        return backs.length > 0 ? `${held}\n${backs.join('\n')}\n` : held === '' || held.endsWith('\n') ? held : null; // it would be glued to the last line
       });
       // What a redirect leaves in the file behind it.
       const leftByRedirect = (u, w, cwd) => Object.assign((held) => leavesBehind(u, w, cwd, held), { appends: Boolean(w.more) });
@@ -3845,7 +3860,7 @@ function runHookRuntime(deps) {
         if (held === null) return null;
         if (!OVERWRITES_RE.test(text)) return `${held}${more}`;
         if (/["'`](?:rm|mv|cp|sed|tee|dd|truncate|perl|awk|ln|install)["'`\s]/.test(text) || /\b(?:unlink\w*|rmSync|rmtree|truncate\w*|rename\w*|shutil\.\w+|copy\w*|symlink\w*|move)\b|\bos\.(?:remove|replace)\b|\.rm\(|\bremove\s*\(\s*(?:["'`]|p\b|path\b|f\b)|\.replace\(\s*["'`][^"'`]*["'`]\s*\)|r\+|\+r|O_TRUNC|O_WRONLY|O_RDWR|inplace|\$\^I|\bseek\b/.test(text)) return null;
-        if (/\bfor\b[^\n;]*\bin\b[^\n;]*\bif\b|\bcontinue\b|\bfilter\b|\bsplice\b|\bslice\b|\.pop\(|\.remove\(|\.discard\(|\bdel\b|\.shift\(|\[\s*-?\d*\s*:\s*-?\d*\s*\]|startswith|endswith|startsWith|endsWith|!=|\bcompile\b|\.sub\((?!\s*r?["'])|\bprint\b[^\n]*>/.test(text)) return null;
+        if (/\bfor\b[^\n;]*\bin\b[^\n;]*\bif\b|\bcontinue\b|\bfilter\b|\bsplice\b|\bslice\b|\.pop\(|\.remove\(|\.discard\(|\bdel\b|\.shift\(|\[\s*-?\d*\s*:\s*-?\d*\s*\]|startswith|endswith|startsWith|endsWith|!=|\bcompile\b|\.(?:upper|lower|swapcase|title|capitalize|casefold|translate|reverse|toUpperCase|toLowerCase)\s*\(|\breversed\s*\(|\[::|\.sub\((?!\s*r?["'])|\bprint\b[^\n]*>/.test(text)) return null;
         const writes = text.match(/\b(?:write_text|write_bytes|writeFile(?:Sync)?|createWriteStream|put_contents|writelines|write)\s*\(|File\.write|IO\.write|Set-Content|WriteAll/g) || [];
         const reads = /\bread\w*\s*\(|readFile|read_text|\.\s*read\b|file_get_contents|Get-Content|ReadAll|\bgc\b|\bfor\s+\w+\s+in\s+(?:open|f\b|fh\b)|\bset\s*\(\s*open|\bopen\s*\([^()]*\)\s*as\b/.test(text);
         // It reads: what it writes has to come from what it read, and from this file.
@@ -4327,7 +4342,9 @@ function runHookRuntime(deps) {
           const joinedTo = rest.map((one) => /^(?:-s|--source=)(.+)$/.exec(one.text)).find(Boolean);
           const fromFile = rest.map((w) => /^--pathspec-from-file=(.+)$/.exec(w.text)).find(Boolean);
           const listed1 = (fromFile ? (fromFile[1] === '-' ? textsInto(u) : textsAt(dir, fromFile[1])) : []).filter((text) => text && text !== GONE).flatMap((text) => text.split(/[\n\0]/)).map((text) => text.trim()).filter(Boolean);
-          const isRef = sub === 'checkout' && (plain.length > 1 || (listed1.length > 0 && plain.length === 1));
+          const dashes = rest.findIndex((one) => one.text === '--');
+          const isRef = sub === 'checkout' && (dashes !== -1 ? rest.slice(0, dashes).some((one) => !one.text.startsWith('-'))
+            : (plain.length > 1 && (plain[0].includes(UNKNOWN) || askGit(dir, ['rev-parse', '--verify', '-q', `${plain[0]}^{commit}`]) !== null)) || (listed1.length > 0 && plain.length === 1));
           const from = isRef ? plain[0] : joinedTo ? joinedTo[1] : flagged === -1 ? '' : (rest[flagged + 1] || { text: '' }).text;
           const indexed = sub === 'restore' && on(/^(?:-S|--staged)$/) && !on(/^(?:-W|--worktree)$/);
           const leftByGit = (file) => () => {
@@ -4624,6 +4641,7 @@ function runHookRuntime(deps) {
           const away = remote || (to || '').includes(UNKNOWN);
           for (const w of sources) {
             const texts = w.text.includes(UNKNOWN) ? [null] : textsAt(cwd, w.text);
+            const heldBefore = new Map(w.text.includes(UNKNOWN) ? [] : pathsOf(w, cwd).map((file) => [file, textsAt(cwd, file)])); // mv takes it away
             const leaves = (file, one = null) => () => (spares && exists(cwd, file) ? undefined : links && has(/^-(?!-)[A-Za-z]*s|^--symbolic$/) && GITS_OWN_RE.test(file) ? '' : one || texts);
             name(w, cwd, moves, false, () => (links ? undefined : GONE));
             for (const file of away || w.text.includes(UNKNOWN) ? [] : pathsOf(w, cwd)) {
@@ -4631,7 +4649,7 @@ function runHookRuntime(deps) {
               const made = inside || !isThere ? hPath.resolve(cwd, to || '.') : hPath.resolve(cwd, to || '.', hPath.basename(file));
               if (links && !IGNORE_FILE_RE.test(made) && !FLOW_RE.test(made.replace(/\\/g, '/'))) linked.set(made, placeOf(cwd, file));
               if (hPath.relative(repoRootRaw, made).startsWith('..')) continue;
-              if (!inside || !isFolder(hPath.resolve(cwd, file))) look(cwd, made, true, leaves(made), fresh);
+              if (!inside || !isFolder(hPath.resolve(cwd, file))) look(cwd, made, true, leaves(made, heldBefore.get(file)), fresh);
               for (const one of isFolder(hPath.resolve(cwd, file)) ? filesUnder(hPath.resolve(cwd, file), (folder) => folder !== 'node_modules', false) : []) {
                 if (one.tooMany) break;
                 if (OWN_HINT_RE.test(`${made}/${one.rel}`)) look(cwd, hPath.join(made, one.rel), true, leaves(hPath.join(made, one.rel), [one.name && IGNORE_FILE_RE.test(`/${one.name}`) ? ignoreText(one.abs) : null]));
@@ -4688,7 +4706,16 @@ function runHookRuntime(deps) {
         if (!/^-[efs]$/.test(flag || '') || !file || words.length !== (not ? 3 : 2) || file.includes(UNKNOWN)) return undefined;
         const texts = holding.get(placeOf(u.dirs[0], file));
         if (texts && texts.length > 1) return undefined;
-        return (texts ? texts[0] !== GONE : exists(u.dirs[0], file)) !== not;
+        if (texts && texts[0] === null) return undefined;
+        const holds = () => {
+          try {
+            const stat = hFs.statSync(hPath.resolve(u.dirs[0], file));
+            return flag === '-f' ? stat.isFile() : flag === '-e' || stat.size > 0;
+          } catch {
+            return false;
+          }
+        };
+        return (texts ? texts[0] !== GONE && (flag !== '-s' || texts[0] !== '') : holds()) !== not;
       };
       const goesByThem = ({ head, own }) => (head === 'git' ? own.slice(1).some((w) => /^(?:add|stage|commit|stash|archive|push)$/.test(w.text)) : head !== '' && !isKnown(head) && !SILENT_RE.test(head));
       const around1 = running;
@@ -5016,9 +5043,10 @@ function runHookRuntime(deps) {
         toolName = 'Bash';
         toolInput = { command: payload.command };
       } else {
-        toolName = String(payload.tool_name || payload.toolName || ev || '');
+        toolName = String(payload.tool_name || payload.toolName || ev || '').replace(/^MCP:/, 'mcp__'); // preToolUse: Shell, Read, Write, Grep, Delete, MCP:name
         const ti = payload.tool_input ?? payload.toolInput ?? {};
         toolInput = typeof ti === 'string' ? JSON.parse(ti) : ti;
+        if (toolInput && typeof toolInput.working_directory === 'string') toolInput = { ...toolInput, workdir: toolInput.working_directory };
       }
       baseCwd = payload.cwd || (Array.isArray(payload.workspace_roots) && payload.workspace_roots[0]) || process.cwd();
     } else if (agent === 'windsurf') {

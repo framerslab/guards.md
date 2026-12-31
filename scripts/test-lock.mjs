@@ -296,6 +296,19 @@ if (!onWindows) {
   p.cli('lock', '--agent', 'codex');
   is('Codex: a byte order mark stays the first sign of the file, with the lock behind it', p.read(CODEX).startsWith('\uFEFF# guards-md:lock:start') && p.read(CODEX).lastIndexOf('\uFEFF') === 0, JSON.stringify(p.read(CODEX).slice(0, 80)));
   p.cli('lock', '--off', '--agent', 'codex');
+  // What stands between the two marks is replaced at the next run and deleted by --off. A line that somebody put there since
+  // must not go with it, so a block that is not as it was written is left alone.
+  p.put(CODEX, 'model = "x"\n');
+  p.cli('lock', '--agent', 'codex');
+  is('Codex: each block says in its first line that it is replaced, and that a person\'s lines belong outside', (p.read(CODEX).match(/^# guards-md writes, replaces and deletes what stands between these two marks\. Keep your own lines outside them\. \(sum [0-9a-f]{12}\)$/gm) || []).length === 2, p.read(CODEX));
+  const added = p.read(CODEX).replace('"GUARDS.md" = "read"', '"GUARDS.md" = "read"\n"build" = "write"');
+  p.put(CODEX, added);
+  const kept = p.cli('lock', '--off', '--agent', 'codex');
+  const again = p.cli('lock', '--agent', 'codex');
+  is('Codex: a line added between the marks is not deleted with the lock: the file is left alone, with what to do', added.includes('"build" = "write"') && kept.exit === 1 && /Nothing was taken out\. Codex: .*are not as guards-md wrote them.*Move your own lines out from between the marks/.test(kept.out) && again.exit === 1 && /Codex was not brought up to date/.test(again.out) && p.read(CODEX) === added, `${kept.out}\n${again.out}`);
+  p.put(CODEX, added.replace('\n"build" = "write"', '').replace('model = "x"\n', 'model = "x"\n# mine\n'));
+  is('once that line stands outside them, --off takes the lock out and leaves the line', p.cli('lock', '--off', '--agent', 'codex').exit === 0 && p.read(CODEX) === 'model = "x"\n# mine\n', p.read(CODEX));
+  fs.rmSync(path.join(p.dir, CODEX));
   const exclude = path.join(p.dir, '.git/info/exclude');
   fs.mkdirSync(path.dirname(exclude), { recursive: true });
   for (const text of ['*.log\n\n', '*.log', '*.log\n', '*.log\r\n']) {

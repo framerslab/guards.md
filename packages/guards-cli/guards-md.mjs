@@ -9918,10 +9918,20 @@ function withClaudeLock(opened, value, paths, except, dir) {
 // The text comes back byte for byte without a note to go by: a block at the end is written one line end behind the person's
 // text. Where that text ended with a line end of its own there is a blank line before the block, and that line goes with it;
 // where it did not, the line end before the block goes. A byte order mark stays the first sign of the file.
-function withoutLockBlocks(text, file) {
+const withoutLockBlocks = (text, file) => splitLockBlocks(text, file).own;
+
+// What stands between the two marks is the lock's alone: it is replaced at the next run and deleted by --off. The first line
+// there says so, and holds a sum of the lines behind it. A block that is not as it was written may hold a line of the
+// person's, and then the file is left as it is.
+const lockSum = (lines) => createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 12);
+const lockBlock = (lines) => [LOCK_START, `# guards-md writes, replaces and deletes what stands between these two marks. Keep your own lines outside them. (sum ${lockSum(lines)})`, ...lines, LOCK_END];
+
+// `own`: the text without our blocks. `blocks`: the lines of each block, without the first.
+function splitLockBlocks(text, file) {
   const first = text.startsWith('\uFEFF') ? '\uFEFF' : '';
   const lines = text.slice(first.length).split(/(?<=\n)/);
   const kept = [];
+  const blocks = [];
   let from = -1;
   let atTop = false;
   for (const [i, line] of lines.entries()) {
@@ -9930,6 +9940,11 @@ function withoutLockBlocks(text, file) {
       from = i;
     } else if (line.trim() === LOCK_END) {
       if (from === -1) throw new LeaveAlone(file, `"${LOCK_END}" stands in it without "${LOCK_START}" before it. Put that right by hand`);
+      const [head = '', ...inside] = lines.slice(from + 1, i).map((l) => l.replace(/\r?\n$/, ''));
+      if (/\(sum ([0-9a-f]+)\)$/.exec(head)?.[1] !== lockSum(inside)) {
+        throw new LeaveAlone(file, `the lines between "${LOCK_START}" and "${LOCK_END}" are not as guards-md wrote them, and it replaces or deletes all that stands there. Move your own lines out from between the marks. If a line of the lock itself was changed, delete both blocks by hand, marks included, and run npx guards-md lock again`);
+      }
+      blocks.push(inside);
       from = -1;
       // The blank line between a block and the rest came with the block: behind the one at the top, before the one at the end.
       atTop = kept.length === 0;
@@ -9941,7 +9956,7 @@ function withoutLockBlocks(text, file) {
     }
   }
   if (from !== -1) throw new LeaveAlone(file, `"${LOCK_START}" stands in it without "${LOCK_END}" after it. Put that right by hand`);
-  return first + kept.join('');
+  return { own: first + kept.join(''), blocks };
 }
 
 // The check takes a name whatever its capitals. A sandbox that goes by the exact name gets each letter of a pattern in both
@@ -10009,7 +10024,7 @@ function withCodexLock(text, file, paths, free, dir) {
   });
   const clash = /^[ \t]*(?:\[+[ \t]*["']?permissions["']?[ \t]*\.[ \t]*["']?guards["']?[ \t]*[.\]]|["']?(?:default_permissions|permissions)["']?[ \t]*[.=]).*$/m.exec(own);
   if (clash) throw new LeaveAlone(file, `it has a permission profile of its own ("${clash[0].trim()}"). Add these lines to that profile: ${denied.filter((l) => !l.startsWith('#')).join(', ')}`);
-  const block = (...lines) => [LOCK_START, ...lines, LOCK_END, ''].join(eol);
+  const block = (...lines) => [...lockBlock(lines), ''].join(eol);
   const body = [
     '[permissions.guards]', 'extends = ":workspace"', '',
     ...(free ? ['[permissions.guards.network]', 'enabled = true', ''] : []),
@@ -10216,14 +10231,20 @@ function tellGitAboutLock(dir, on) {
   const at = askGit(dir, '--git-path', 'info/exclude');
   if (at === null) return;
   const file = path.resolve(dir, at);
-  const text = readOwnText(file) || '';
-  const own = withoutLockBlocks(text, file);
-  const top = gitFolderBelowTop(dir) || '';
-  const lines = [LOCK_NOTE, LOCK_IGNORE, LOCK_FILES.claude].map((rel) => `/${top ? `${top}/` : ''}${rel}`);
-  const next = on ? `${own}${own ? '\n' : ''}${[LOCK_START, ...lines, LOCK_END].join('\n')}\n` : own;
-  if (next === text) return;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, next);
+  try {
+    const text = readOwnText(file) || '';
+    const own = withoutLockBlocks(text, file);
+    const top = gitFolderBelowTop(dir) || '';
+    const lines = [LOCK_NOTE, LOCK_IGNORE, LOCK_FILES.claude].map((rel) => `/${top ? `${top}/` : ''}${rel}`);
+    const next = on ? `${own}${own ? '\n' : ''}${lockBlock(lines).join('\n')}\n` : own;
+    if (next === text) return;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, next);
+  } catch (err) {
+    if (!(err instanceof LeaveAlone)) throw err;
+    // The person's own file, and a help for git that is no part of the lock: it stays as it is, and the run goes on.
+    console.error(`${err.message}.`);
+  }
 }
 
 // The list is ours by its first line. A file of that name that somebody else put there is neither written over nor deleted.

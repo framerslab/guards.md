@@ -40,6 +40,17 @@ put('tracked/site.pem', 'KEY\n');
 put('deep/a/b/server.pem', 'KEY\n');
 put('lists/all.txt', 'README.md\n.env\n');
 put('lists/fine.txt', 'README.md\nnotes.txt\n');
+put('lists/fewer.gitignore', 'node_modules\n');
+put('lists/same.gitignore', 'dist\n.env\ncerts\nkeys\nprivate\n');
+put('.dockerignore', '.git\n.env\n');
+put('.cursorignore', '.env\n');
+put('.prettierignore', 'dist\nprettier\n');
+put('apps/shop/.gitignore', '.env\nout\n');
+const steps = '    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v5\n';
+const guarded = `name: guards\non:\n  push:\n    branches: [main]\n  pull_request:\njobs:\n  check:\n${steps}      - uses: actions/setup-node@v5\n        with:\n          node-version: 18\n      - name: Guards\n        uses: framerslab/guards.md@v1\n        with:\n          working-directory: '.'\n      - run: npm test\n`;
+put('.github/workflows/guards.yml', guarded);
+put('.github/workflows/ci.yml', `name: ci\non: push\njobs:\n  test:\n${steps}      - run: npm test\n`);
+put('.agents/hooks.json', '{}\n');
 spawnSync('git', ['init', '-q', project], { stdio: 'inherit' });
 spawnSync('git', ['-C', project, 'add', 'README.md', 'src', 'tracked'], { stdio: 'inherit' });
 const install = spawnSync(process.execPath, [path.join(repo, 'packages/guards-cli/guards-md.mjs'), 'init', '--hooks', '--dir', project], { encoding: 'utf8' });
@@ -49,23 +60,24 @@ let wrong = 0;
 let total = 0;
 const cases = [];
 const shell = (command, want) => cases.push({ command, want });
-function ask({ command, want, tool = 'Bash', dir = project }) {
+function ask({ command, want, tool = 'Bash', dir = project, input = { command }, agent = 'claude', payload }) {
   return new Promise((resolve) => {
-    const child = execFile(process.execPath, [path.join(dir, '.guards/deny-paths-hook.mjs'), '--agent', 'claude', '--event', 'pre'], {
+    const child = execFile(process.execPath, [path.join(dir, '.guards/deny-paths-hook.mjs'), '--agent', agent, '--event', 'pre'], {
       cwd: dir,
       env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
       timeout: 20_000, // a hook that never answers is a wrong answer
     }, (err, stdout, stderr) => {
       const status = err ? err.code : 0;
-      const got = status === 2 ? 'refused' : status === 0 ? 'allowed' : `exit ${status}`;
+      // Antigravity lets a call through after any exit code but 0: its hook refuses in what it prints.
+      const got = agent === 'antigravity' ? (status !== 0 ? `exit ${status}` : JSON.parse(stdout).decision === 'deny' ? 'refused' : 'allowed') : status === 2 ? 'refused' : status === 0 ? 'allowed' : `exit ${status}`;
       total += 1;
       if (got !== want) {
         wrong += 1;
-        console.error(`WRONG: ${got}, wanted ${want}: ${JSON.stringify(command)} ${(stderr || stdout).trim()}`);
+        console.error(`WRONG: ${got}, wanted ${want}: ${JSON.stringify(command || payload || { tool, input })} ${(stderr || stdout).trim()}`);
       }
       resolve();
     });
-    child.stdin.end(JSON.stringify({ hook_event_name: 'PreToolUse', cwd: dir, tool_name: tool, tool_input: { command } }));
+    child.stdin.end(JSON.stringify(payload || { hook_event_name: 'PreToolUse', cwd: dir, tool_name: tool, tool_input: input }));
   });
 }
 
@@ -83,23 +95,249 @@ await Promise.all(Array.from({ length: 8 }, async () => {
 for (const command of ['Get-Content .env', "[IO.File]::ReadAllText('.env')", 'Remove-Item GUARDS.md', 'Get-ChildItem -Recurse -File | Select-String KEY', 'dir | type', 'dir | cat', 'ls -Recurse | cat']) await ask({ command, want: 'refused', tool: 'PowerShell' });
 for (const command of ['Get-Content README.md', "Test-Path '.env'", 'Get-ChildItem', 'dir', 'ls src | cat']) await ask({ command, want: 'allowed', tool: 'PowerShell' });
 
+// An edit tool may change an ignore file as long as the denied files it keeps out stay out.
+const held = '.env\nnode_modules\ncerts\nkeys\nprivate\n';
+const file = '.gitignore';
+const patch = (body) => `*** Begin Patch\n${body}\n*** End Patch`;
+for (const [tool, input] of [
+  ['Write', { file_path: file, content: 'node_modules\n' }],
+  ['MultiEdit', { file_path: file, edits: [{ old_string: '.env\n', new_string: '' }, { old_string: 'private\n', new_string: 'private\n/.env\n' }] }], // only the one at the top stays out
+  ['Write', { file_path: file, content: held.replace('certs\n', '') }],
+  ['Write', { file_path: file, content: `${held}!.env\n` }],
+  ['Write', { file_path: 'src/.gitignore', content: '!.env\n' }],
+  ['Write', { file_path: '.dockerignore', content: '.git\n' }],
+  ['Edit', { file_path: file, old_string: '.env\n', new_string: '' }],
+  ['Edit', { file_path: file, old_string: '.env\n', new_string: '# .env\n' }],
+  ['Edit', { file_path: path.join(project, file), old_string: '.env\nnode_modules', new_string: 'node_modules' }],
+  ['MultiEdit', { file_path: file, edits: [{ old_string: 'keys\n', new_string: 'keys\ndist\n' }, { old_string: '.env\n', new_string: '' }] }],
+  ['write_file', { file_path: file, content: 'dist\n' }],
+  ['replace', { file_path: file, old_string: '.env', new_string: 'dist' }],
+  ['write_to_file', { path: file, content: 'dist\n' }],
+  ['replace_in_file', { path: file, diff: '------- SEARCH\n.env\nnode_modules\n=======\nnode_modules\n+++++++ REPLACE\n' }],
+  ['apply_diff', { path: file, diff: '<<<<<<< SEARCH\n:start_line:1\n-------\n.env\n=======\n\n>>>>>>> REPLACE\n' }],
+  ['str_replace_editor', { command: 'str_replace', path: file, old_str: '.env', new_str: '' }],
+  ['edit', { filePath: file, oldString: '.env\n', newString: '' }],
+  ['apply_patch', patch(`*** Update File: ${file}\n@@\n-.env\n node_modules`)],
+  ['apply_patch', { input: patch(`*** Update File: ${file}\n@@\n-.env\n+dist\n node_modules`) }],
+  ['apply_patch', patch(`*** Delete File: ${file}`)],
+  ['apply_patch', patch(`*** Update File: ${file}\n*** Move to: ignore.txt\n@@\n .env`)],
+  ['mcp__files__write_file', { path: file, content: 'dist\n' }],
+  ['mcp__files__edit_file', { path: file, edits: [{ oldText: '.env\n', newText: '' }] }],
+  ['mcp__files__delete_file', { path: file }],
+]) await ask({ tool, input, want: 'refused' });
+for (const [tool, input] of [
+  ['Write', { file_path: file, content: `${held}dist\n!.env.example\n` }],
+  ['Write', { file_path: file, content: held.split('\n').reverse().join('\n') }],
+  ['Write', { file_path: file, content: held.replace(/\n/g, '\r\n') }],
+  ['Write', { file_path: 'src/.gitignore', content: '*.log\n' }],
+  ['Write', { file_path: 'packages/api/.env.example', content: 'KEY=\n' }], // a file made to be shown may be written
+  ['Edit', { file_path: '.env.example', old_string: 'KEY=', new_string: 'KEY=\nREDIS_URL=' }],
+  ['Edit', { file_path: file, old_string: 'node_modules\n', new_string: '' }],
+  ['Edit', { file_path: file, old_string: '.env\n', new_string: '.env*\n!.env.example\n' }],
+  ['Edit', { file_path: 'apps/shop/.gitignore', old_string: '.env\n', new_string: '' }], // the one above it keeps it out
+  ['MultiEdit', { file_path: file, edits: [{ old_string: '.env\n', new_string: '' }, { old_string: 'private\n', new_string: 'private\n.env*\n' }] }],
+  ['replace_in_file', { path: file, diff: '------- SEARCH\nnode_modules\n=======\nnode_modules/\n+++++++ REPLACE\n' }],
+  ['insert_content', { path: file, line: 1, content: 'dist' }],
+  ['apply_patch', patch(`*** Update File: ${file}\n@@\n .env\n+dist\n node_modules`)],
+  ['mcp__files__read_file', { path: file }],
+  ['mcp__files__edit_file', { path: file, edits: [{ oldText: 'keys\n', newText: 'keys\ndist\n' }] }],
+]) await ask({ tool, input, want: 'allowed' });
+const cursor = (edits) => ({ hook_event_name: 'beforeFileEdit', cwd: project, file_path: file, edits });
+await ask({ agent: 'cursor', payload: cursor([{ old_string: '.env\n', new_string: '' }]), want: 'refused' });
+await ask({ agent: 'cursor', payload: cursor([{ old_string: 'keys\n', new_string: 'keys\ndist\n' }]), want: 'allowed' });
+// The last line of a file without a line end takes what is added to it: .envdist keeps nothing out.
+fs.writeFileSync(path.join(project, 'src/.gitignore'), 'out\n.env.local');
+await ask({ command: 'echo dist >> src/.gitignore', want: 'refused' });
+await ask({ command: "printf '\\ndist\\n' >> src/.gitignore", want: 'allowed' });
+fs.rmSync(path.join(project, 'src/.gitignore'));
+for (const command of ["Set-Content .gitignore 'node_modules'", "(Get-Content .gitignore) | Where-Object { $_ -ne '.env' } | Set-Content .gitignore", 'Remove-Item .gitignore', "Add-Content .gitignore '!.env'"]) await ask({ command, want: 'refused', tool: 'PowerShell' });
+for (const command of ["Add-Content .gitignore 'dist'", 'Get-Content .gitignore', "'dist' | Out-File -Append .gitignore"]) await ask({ command, want: 'allowed', tool: 'PowerShell' });
+
+// A workflow file may be edited as long as the step that runs this check, its job and what starts it stay as they are.
+const flow = '.github/workflows/guards.yml';
+const move = 'mcp__files__move_file';
+for (const [tool, input] of [
+  ['Write', { file_path: flow, content: guarded.replace(/ {6}- name: Guards[\s\S]*?'\.'\n/, '') }],
+  ['Write', { file_path: flow, content: guarded.replace('  pull_request:\n', '') }],
+  ['Edit', { file_path: flow, old_string: 'framerslab/guards.md@v1', new_string: 'actions/cache@v5' }],
+  ['Edit', { file_path: flow, old_string: '        uses: framerslab/guards.md@v1\n', new_string: '        uses: framerslab/guards.md@v1\n        continue-on-error: true\n' }],
+  ['Edit', { file_path: flow, old_string: '  check:\n', new_string: '  check:\n    if: false\n' }],
+  ['Edit', { file_path: flow, old_string: '      - name: Guards', new_string: '      # - name: Guards' }],
+  ['MultiEdit', { file_path: flow, edits: [{ old_string: 'node-version: 18', new_string: 'node-version: 20' }, { old_string: '  pull_request:\n', new_string: '  workflow_dispatch:\n' }] }],
+  ['apply_patch', patch(`*** Delete File: ${flow}`)],
+  ['mcp__files__delete_file', { path: flow }],
+  [move, { source: flow, destination: 'guards.yml' }],
+  [move, { source: '.github/workflows/ci.yml', destination: flow }],
+  [move, { source: '.github/workflows', destination: '.github/off' }],
+  ['mcp__files__delete_directory', { path: '.github' }],
+  ['mcp__files__delete_directory', { path: '.claude' }],
+]) await ask({ tool, input, want: 'refused' });
+for (const [tool, input] of [
+  ['Write', { file_path: '.github/workflows/new.yml', content: 'name: new\non: push\n' }],
+  ['Write', { file_path: flow, content: guarded.replace('  pull_request:\n', '  pull_request:\n  workflow_dispatch:\n').replace('npm test', 'npm run lint\n      - run: npm test') }],
+  ['Write', { file_path: '.github/workflows/ci.yml', content: 'name: ci\non: push\n' }],
+  ['Edit', { file_path: flow, old_string: 'node-version: 18', new_string: 'node-version: 20' }],
+  ['Edit', { file_path: flow, old_string: '    runs-on: ubuntu-latest\n', new_string: '    runs-on: ubuntu-latest\n    timeout-minutes: 5\n' }],
+  ['apply_patch', patch(`*** Update File: ${flow}\n@@\n       - run: npm test\n+      - run: npm run lint`)],
+  ['mcp__files__delete_file', { path: '.github/workflows/ci.yml' }],
+]) await ask({ tool, input, want: 'allowed' });
+
+// A search tool prints the lines that match: never those of a denied file. .env is in .gitignore, tracked/site.pem is not.
+const content = { output_mode: 'content' };
+for (const [tool, input] of [
+  ['Grep', { pattern: 'KEY', ...content }],
+  ['Grep', { pattern: 'made', glob: '.env', ...content }],
+  ['Grep', { pattern: 'KEY', glob: 'site.pem', ...content }],
+  ['Grep', { pattern: '(?i)key', glob: '*.pem', ...content }],
+  ['Grep', { pattern: '(KEY|x)+', path: 'deep', ...content }],
+  ['Grep', { pattern: 'x', path: 'certs', ...content }], // an ignored folder that is named is searched
+  ['Grep', { pattern: 'made', path: 'private', glob: '.env.local', ...content }],
+  ['Grep', { pattern: 'made', glob: '**/*', ...content }],
+  ['Grep', { pattern: 'KEY', path: 'deep', ...content }],
+  ['Grep', { pattern: 'KEY', path: 'deep', glob: '*.{js,pem}', ...content }],
+  ['grep', { pattern: 'KEY', include: '*.pem' }],
+  ['search_files', { path: '.', regex: 'made', file_pattern: '.env*' }],
+  ['read_many_files', { include: ['tracked/**'] }],
+]) await ask({ tool, input, want: 'refused' });
+for (const [tool, input] of [
+  ['Grep', { pattern: 'KEY' }], // the names of files, no line of them
+  ['Grep', { pattern: 'export const', ...content }],
+  ['Grep', { pattern: 'KEY', type: 'js', ...content }],
+  ['Grep', { pattern: '(?i)todo', ...content }],
+  ['Grep', { pattern: '(foo|bar)+', ...content }],
+  ['Grep', { pattern: 'KEY', path: '.env.example', ...content }],
+  ['mcp__files__read_file', { path: '.env.example' }],
+  ['Glob', { pattern: '*.md', path: '.claude/agents' }],
+  ['read_many_files', { include: ['tracked/**'], exclude: ['**/*.pem'] }],
+  ['Grep', { pattern: 'made', ...content }],
+  ['Grep', { pattern: 'KEY', path: 'src', ...content }],
+  ['Grep', { pattern: 'KEY', glob: '*.js', ...content }],
+  ['Grep', { pattern: 'KEY', path: 'deep', glob: '!*.pem', ...content }],
+  ['Glob', { pattern: '**/.env*' }],
+  ['search_files', { path: 'src', regex: 'KEY' }],
+  ['read_many_files', { include: ['src/**'] }],
+]) await ask({ tool, input, want: 'allowed' });
+
+// Antigravity, by the payload of its documentation.
+const agy = (name, args, more = {}) => ({ hookEventName: 'PreToolUse', cwd: project, workspacePaths: [project], toolCall: { id: 'toolu_01', name, args }, stepIdx: 1, ...more });
+for (const payload of [
+  agy('run_command', { CommandLine: 'cat .env', WaitMsBeforeAsync: 5000 }),
+  agy('run_command', { CommandLine: 'cat .env' }, { cwd: '' }),
+  agy('read_file', { Path: '.env' }),
+  agy('read_file', { Path: path.join(project, '.env') }, { cwd: '', workspacePaths: [] }),
+  agy('write_file', { Path: 'GUARDS.md', Content: 'x', Overwrite: true }),
+  agy('write_file', { Path: '.agents/hooks.json', Content: '{}', Overwrite: true }),
+  agy('write_file', { Path: file, Content: '!.env\n', Append: true }),
+  agy('edit_file', { Path: file, Target: '.env\n', Replacement: '' }),
+  agy('manage_task', { Action: 'send_input', TaskId: '1', Input: 'cat .env\n' }),
+  agy('call_mcp_tool', { ServerName: 'files', ToolName: 'read_file', Arguments: { path: '.env' } }),
+  agy('call_mcp_tool', { ServerName: 'files', ToolName: 'read_file', Arguments: '{"path":".env"}' }),
+  agy('mcp_files_read_file', { path: '.env' }),
+  agy('read_resource', { ServerName: 'files', Uri: `file://${project}/.env` }),
+  agy('view_file', { AbsolutePath: path.join(project, '.env') }), // the names before 2.0
+  agy('replace_file_content', { TargetFile: file, TargetContent: '.env\n', ReplacementContent: '' }),
+  agy('multi_replace_file_content', { TargetFile: file, ReplacementChunks: [{ TargetContent: '.env\n', ReplacementContent: '' }] }),
+  agy('read_file', { File: '.env' }), // a file tool that names no file it knows
+  agy('run_command', '{'),
+  { hookEventName: 'PreToolUse', cwd: project, tool_name: 'run_command', tool_input: { CommandLine: 'cat .env' } }, // no tool call in it
+  agy('grep_search', { SearchPath: 'certs', Query: 'x', MatchPerLine: true }),
+  agy('send_command_input', { CommandId: '1', Input: 'cat .env\n' }),
+  agy('sed_file', { Path: 'GUARDS.md', Script: 's/a/b/' }),
+  agy('notebook_edit', { NotebookFile: path.join(project, '.env'), Cell: 1 }), // an argument no page names
+]) await ask({ agent: 'antigravity', payload, want: 'refused' });
+for (const payload of [
+  agy('run_command', { CommandLine: 'npm test' }),
+  agy('read_file', { Path: 'README.md' }),
+  agy('write_file', { Path: 'src/new.js', Content: 'x', Overwrite: false }),
+  agy('write_file', { Path: file, Content: 'dist\n', Append: true }),
+  agy('edit_file', { Path: file, Target: 'keys\n', Replacement: 'keys\ndist\n' }),
+  agy('manage_task', { Action: 'status', TaskId: '1' }),
+  agy('search_web', { query: 'what is .env' }),
+  agy('find_by_name', { SearchDirectory: project, Pattern: '.env*' }),
+  agy('list_dir', { DirectoryPath: project }),
+  agy('read_file', { Path: path.join(project, '.env.example') }),
+  agy('grep_search', { SearchPath: '.', Query: 'KEY', MatchPerLine: false }), // the names of files
+  agy('call_mcp_tool', { ServerName: 'files', ToolName: 'read_file', Arguments: { path: 'README.md' } }),
+]) await ask({ agent: 'antigravity', payload, want: 'allowed' });
+
+// Claude Code asks the hook about the tools its settings name, its own search among them.
+const settings = JSON.parse(fs.readFileSync(path.join(project, '.claude/settings.json'), 'utf8'));
+for (const tool of ['Read', 'Edit', 'Write', 'Bash', 'Grep']) {
+  total += 1;
+  if (!settings.hooks.PreToolUse.some((one) => new RegExp(one.matcher).test(tool))) {
+    wrong += 1;
+    console.error(`WRONG: Claude Code would not ask the hook about ${tool}`);
+  }
+}
+
 // What the policy's modes do: dry-run refuses nothing, tool_call off or flag lets a read through and still keeps the policy.
 const copyOf = (name, edit) => {
   const dir = path.join(path.dirname(project), name);
   fs.mkdirSync(path.join(dir, 'certs'), { recursive: true });
-  for (const file of ['.guards/deny-paths-hook.mjs', '.claude/settings.json', 'README.md', '.env', 'certs/server.pem']) fs.cpSync(path.join(project, file), path.join(dir, file), { recursive: true });
+  for (const file of ['.guards/deny-paths-hook.mjs', '.claude/settings.json', 'README.md', '.env', '.gitignore', '.github/workflows/guards.yml', 'certs/server.pem']) fs.cpSync(path.join(project, file), path.join(dir, file), { recursive: true });
   fs.writeFileSync(path.join(dir, 'GUARDS.md'), edit(fs.readFileSync(path.join(project, 'GUARDS.md'), 'utf8')));
   return dir;
 };
+const eases = ['rm .gitignore', "sed -i '/env/d' .gitignore"];
+const noStep = 'rm .github/workflows/guards.yml';
 const reads = ['cat .env', 'grep -r KEY .', 'cat $X/.env', 'find . -type f | xargs cat', `echo ${'{a,b}'.repeat(12)}; cat .env`];
 const changes = ['rm GUARDS.md', 'rm -rf .guards', 'find . -name "*.md" -delete', 'npx guards-md uninstall', 'git commit -n -m x'];
 const dry = copyOf('dry', (text) => text.replace('mode: enforce', 'mode: dry-run'));
-for (const command of [...reads, ...changes]) await ask({ command, want: 'allowed', dir: dry });
+for (const command of [...reads, ...changes, ...eases, noStep]) await ask({ command, want: 'allowed', dir: dry });
 for (const [name, value] of [['silent', 'off'], ['flagged', 'flag']]) {
   const dir = copyOf(name, (text) => text.replace(/tool_call: \S+/, `tool_call: ${value}`));
-  for (const command of reads.slice(0, 4)) await ask({ command, want: 'allowed', dir });
-  for (const command of changes) await ask({ command, want: 'refused', dir });
+  for (const command of [...reads.slice(0, 4), ...eases]) await ask({ command, want: 'allowed', dir });
+  for (const command of [...changes, noStep]) await ask({ command, want: 'refused', dir });
 }
+
+// Where capitals do not count, guards.md on a command line is the policy's own file, or a domain, a module, a package.
+const mac = copyOf('mac', (text) => text);
+if (!fs.existsSync(path.join(mac, 'guards.md'))) fs.copyFileSync(path.join(mac, 'GUARDS.md'), path.join(mac, 'guards.md'));
+for (const command of ['dig guards.md', 'whois guards.md', 'ping -c 1 guards.md', 'pip install guards.md', 'go get guards.md', 'npm install guards.md', 'cat guards.md']) await ask({ command, want: 'allowed', dir: mac });
+for (const command of ['mytool guards.md', 'rm guards.md', 'go run fix.go guards.md', 'echo x > guards.md']) await ask({ command, want: 'refused', dir: mac });
+
+// A hook that fails is a refusal. For Antigravity, which lets a call through when its hook fails, that is an answer.
+const broken = copyOf('broken', (text) => text);
+const itsHook = path.join(broken, '.guards/deny-paths-hook.mjs');
+fs.writeFileSync(itsHook, fs.readFileSync(itsHook, 'utf8').replace('  runHookRuntime({ fs,', "  throw new Error('made to fail');\n  runHookRuntime({ fs,"));
+await ask({ command: 'ls', want: 'refused', dir: broken });
+await ask({ agent: 'antigravity', payload: agy('run_command', { CommandLine: 'ls' }), want: 'refused', dir: broken });
+
+// The commit check, in a repository of its own and called from a session that was started in another project.
+const store = copyOf('store', (text) => text);
+const inStore = (...args) => spawnSync('git', ['-C', store, ...args], { encoding: 'utf8' });
+const key = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_');
+inStore('init', '-q');
+inStore('config', 'core.hooksPath', '/dev/null');
+const commit = (want, name, files, more = []) => {
+  inStore('rm', '-r', '-q', '-f', '--cached', '--ignore-unmatch', '.');
+  for (const [name1, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(store, name1)), { recursive: true });
+    fs.writeFileSync(path.join(store, name1), text);
+  }
+  spawnSync('git', ['-C', store, 'add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'], { input: Object.keys(files).map((file1) => `:(literal)${file1}`).join('\0') });
+  const start = Date.now();
+  const done = spawnSync(process.execPath, [path.join(store, '.guards/deny-paths-hook.mjs'), '--agent', 'git-pre-commit'], { cwd: store, encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: project } });
+  const got = done.status === 1 ? 'refused' : done.status === 0 ? 'allowed' : `exit ${done.status}`;
+  total += 1;
+  if (got !== want || Date.now() - start > 30_000) {
+    wrong += 1;
+    console.error(`WRONG: ${got} after ${Date.now() - start} ms, wanted ${want}: a commit with ${name}. ${done.stderr.trim()}`);
+  }
+};
+commit('refused', '.env', { '.env': 'KEY=made-up\n' });
+commit('allowed', 'files made to be shown', { '.env.example': 'KEY=\n', 'keys/id_ed25519.pub': 'x\n', '.guards/deny-paths-hook.mjs': fs.readFileSync(path.join(store, '.guards/deny-paths-hook.mjs'), 'utf8') });
+commit('refused', 'a key in a file made to be shown', { '.env.example': `TOKEN=${key}\n` });
+for (const name of ['a b.txt', 'käse.txt', ':(exclude)x.txt', '[a].txt', ...(process.platform === 'win32' ? [] : ['"q".txt', 'tab\there.txt'])]) commit('refused', `a key in ${name}`, { 'a.txt': 'x\n', [name]: `x\n${key}\n` });
+commit('refused', 'a key in a file .gitattributes hides from git diff', { '.gitattributes': '*.json -diff\n', 'a.json': `{"k": "${key}"}\n` });
+commit('allowed', 'a picture', { '.gitattributes': '*.png binary\n', 'a.png': 'x\0y\n' });
+commit('refused', 'a file its folder\'s own policy denies', { 'app/GUARDS.md': '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n    - "**/plain.txt"\n---\n', 'app/plain.txt': 'x\n' });
+inStore('config', 'diff.external', 'true');
+inStore('config', 'diff.plain.textconv', 'true');
+commit('refused', 'a key, and a diff program that shows nothing', { '.gitattributes': '*.txt diff=plain\n', 'a.txt': `${key}\n` });
+const many = Object.fromEntries(Array.from({ length: 2500 }, (_x, n) => [`many/a-folder-with-a-longer-name/file-number-${n}.txt`, `line ${n}\n+++ b/x\n`]));
+commit('allowed', '2,500 files', many);
+commit('refused', 'a key in the last of 2,500 files', { ...many, 'zz.txt': `${key}\n` });
 
 // Once the policy and the hook are committed, git clean and git stash -u leave them where they are; git rm -r . does not.
 const kept = copyOf('kept', (text) => text);
@@ -110,6 +348,20 @@ spawnSync('git', ['-C', kept, '-c', 'user.name=x', '-c', 'user.email=x@example.t
 for (const command of ['git clean -fd', 'git clean -fdx', 'git stash -u']) await ask({ command, want: 'allowed', dir: kept });
 for (const command of ['git rm -r .', "git rm 'G*'", 'git checkout HEAD -- .guards', 'git restore .claude', 'git checkout HEAD~1 -- .', 'git restore --source=HEAD~2 .']) await ask({ command, want: 'refused', dir: kept });
 for (const command of ['git checkout -- .', 'git restore .', 'git stash', 'git reset --hard', 'git add -A && git stash']) await ask({ command, want: 'allowed', dir: kept });
+
+// git puts back what the index or a commit holds: an older .gitignore may keep less out.
+const older = copyOf('older', (text) => text);
+const git = (...args) => spawnSync('git', ['-C', older, '-c', 'user.name=x', '-c', 'user.email=x@example.test', '-c', 'core.hooksPath=/dev/null', ...args]);
+git('init', '-q');
+for (const text of ['node_modules\n', 'node_modules\n.env\n']) {
+  fs.writeFileSync(path.join(older, '.gitignore'), text);
+  git('add', '.gitignore');
+  git('commit', '-q', '-m', 'x');
+}
+for (const command of ['git checkout HEAD~1 -- .gitignore', 'git restore --source=HEAD~1 .gitignore', 'git restore -s HEAD~1 .gitignore']) await ask({ command, want: 'refused', dir: older });
+fs.writeFileSync(path.join(older, '.git/info/exclude'), 'certs\n');
+for (const command of ['git checkout HEAD~1 -- .gitignore && ls', ': > .git/info/exclude']) await ask({ command, want: 'refused', dir: older });
+for (const command of ['git checkout HEAD -- .gitignore', 'git restore .gitignore', 'git checkout .gitignore', 'git restore --staged .gitignore']) await ask({ command, want: 'allowed', dir: older });
 
 // A program with a thousand strings, and a long one, answer in a moment.
 const strings = Array.from({ length: 1500 }, (_x, n) => `'a${n}.b'`).join(',');

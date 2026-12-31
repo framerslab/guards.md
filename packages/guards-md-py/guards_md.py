@@ -3165,6 +3165,8 @@ _PY_SELF_PROTECTED_GLOBS: Tuple[str, ...] = (
     "**/.clinerules/hooks/**",
     ".gemini/settings.json",
     "**/.gemini/settings.json",
+    ".agents/hooks.json",
+    "**/.agents/hooks.json",
     ".github/hooks/**",
     "**/.github/hooks/**",
     ".opencode/**",

@@ -1093,6 +1093,10 @@ html:has(.site-menu:popover-open) {
   white-space: normal;
 }
 
+.md-answer .redact-token {
+  font-weight: 400;
+}
+
 .hero-note code {
   white-space: nowrap;
 }
@@ -1140,6 +1144,13 @@ html:has(.site-menu:popover-open) {
   .md-text,
   .md-answer {
     padding-inline: 16px;
+  }
+}
+
+@media (max-width: 360px) {
+  .md-text,
+  .md-answer {
+    font-size: 14px;
   }
 }
 

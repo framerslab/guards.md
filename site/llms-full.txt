@@ -18,6 +18,11 @@ npx guards-md init --hooks
 
 Writes the file and sets up Claude Code, Codex and OpenCode. To take it out again: `npx guards-md uninstall`
 
+```
+$ cat .env
+GUARDS.md deny_paths blocked Bash on ".env"
+```
+
 ### MCP servers
 
 ```
@@ -26,6 +31,11 @@ npx mcp-guards wrap-config .mcp.json
 
 Puts the rules in front of every server in that file that is started by a command.
 
+```
+"email": "ada@northwind.io"
+"email": "[EMAIL]"
+```
+
 ### Your own app
 
 ```
@@ -33,6 +43,11 @@ npm install guards-sdk
 ```
 
 Takes keys, passwords and personal data out of prompts and answers, also while an answer is being written.
+
+```
+Your key is sk-proj-9K8m…
+Your key is [OPENAI_KEY_REDACTED]
+```
 
 Test results · What it does not stop · [The format](https://www.guards.md/spec/) · [Other languages](https://www.guards.md/packages/)
 
@@ -44,12 +59,12 @@ guards_spec: "1.0"
 mode: enforce
 
 pii_redaction:
-  # a call that opens one of these is refused
+  # opening these is refused
   deny_paths:
     - ".env"
     - "*.pem"
 
-# keys and personal data are taken out
+# keys and emails are removed
 boundaries:
   tool_output: redact
   stream_output: redact
@@ -57,13 +72,8 @@ boundaries:
 
 # Guardrails for this repository
 
-- Never print a key or a password.
-- Ask before you send customer data to a new tool.
-```
-
-```
-$ cat .env
-GUARDS.md deny_paths blocked Bash on ".env"
+- Never print keys or passwords.
+- Ask before sharing customer data.
 ```
 
 ### One file, three places
@@ -82,8 +92,8 @@ STRIPE_KEY=
 A small program stands in front of each server. It refuses a call that breaks a rule, and takes secrets out of what the server sends back.
 
 ```
-"email": "ada@northwind.io"
-"email": "[EMAIL]"
+"card": "4111 1111 1111 1111"
+"card": "[CREDIT_CARD]"
 ```
 
 #### [Your own app](https://www.guards.md/redaction/)
@@ -91,7 +101,7 @@ A small program stands in front of each server. It refuses a call that breaks a 
 A library for JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP. It takes keys and personal data out of text, also when a key arrives in two halves.
 
 ```
-Your key is sk-proj-9K8m…
+Your key is sk-pr | oj-9K8m…
 Your key is [OPENAI_KEY_REDACTED]
 ```
 

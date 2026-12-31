@@ -32,7 +32,7 @@
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/" />
   <script src="/theme-init.js?v=20261230g"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231h" />
+  <link rel="stylesheet" href="/styles.css?v=20261231i" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -225,12 +225,12 @@
 <span class="md-key">mode</span><span class="md-mark">:</span> <span class="md-value">enforce</span>
 
 <span class="md-key">pii_redaction</span><span class="md-mark">:</span>
-  <span class="md-mark"># a call that opens one of these is refused</span>
+  <span class="md-mark"># opening these is refused</span>
   <span class="md-key">deny_paths</span><span class="md-mark">:</span>
     <span class="md-mark">-</span> <span class="md-value">&quot;.env&quot;</span>
     <span class="md-mark">-</span> <span class="md-value">&quot;*.pem&quot;</span>
 
-<span class="md-mark"># keys and personal data are taken out</span>
+<span class="md-mark"># keys and emails are removed</span>
 <span class="md-key">boundaries</span><span class="md-mark">:</span>
   <span class="md-key">tool_output</span><span class="md-mark">:</span> <span class="md-value">redact</span>
   <span class="md-key">stream_output</span><span class="md-mark">:</span> <span class="md-value">redact</span>
@@ -238,10 +238,14 @@
 
 <span class="md-heading"><span class="md-mark">#</span> Guardrails for this repository</span>
 
-<span class="md-mark">-</span> Never print a key or a password.
-<span class="md-mark">-</span> Ask before you send customer data to a new tool.</pre>
-          <pre class="md-answer" tabindex="0" aria-label="An agent asks for a closed file and is refused"><span class="cmd-prompt" aria-hidden="true">$</span> cat .env
+<span class="md-mark">-</span> Never print keys or passwords.
+<span class="md-mark">-</span> Ask before sharing customer data.</pre>
+          <pre class="md-answer" data-for="agents" tabindex="0" aria-label="An agent asks for a closed file and is refused"><span class="cmd-prompt" aria-hidden="true">$</span> cat .env
 <span class="decision-deny">GUARDS.md deny_paths blocked Bash on ".env"</span></pre>
+          <pre class="md-answer" data-for="mcp" tabindex="0" aria-label="An email address in what a server sends back, before and after" hidden><span class="does-in">"email": "ada@northwind.io"</span>
+"email": "<span class="redact-token">[EMAIL]</span>"</pre>
+          <pre class="md-answer" data-for="app" tabindex="0" aria-label="A key in an answer, as the model wrote it and as the user sees it" hidden><span class="does-in">Your key is sk-proj-9K8m…</span>
+Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></pre>
         </figure>
       </div>
     </section>
@@ -260,13 +264,13 @@ STRIPE_KEY=</pre>
           <div class="col-block">
             <h3><a href="/agents/#mcp">MCP servers</a></h3>
             <p>A small program stands in front of each server. It refuses a call that breaks a rule, and takes secrets out of what the server sends back.</p>
-            <pre class="does" tabindex="0" aria-label="An email address in what a server sends back, before and after"><span class="does-in">"email": "ada@northwind.io"</span>
-"email": "<span class="redact-token">[EMAIL]</span>"</pre>
+            <pre class="does" tabindex="0" aria-label="A card number in what a server sends back, before and after"><span class="does-in">"card": "4111 1111 1111 1111"</span>
+"card": "<span class="redact-token">[CREDIT_CARD]</span>"</pre>
           </div>
           <div class="col-block">
             <h3><a href="/redaction/">Your own app</a></h3>
             <p>A library for JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP. It takes keys and personal data out of text, also when a key arrives in two halves.</p>
-            <pre class="does" tabindex="0" aria-label="A key in an answer, as the model wrote it and as the user sees it"><span class="does-in">Your key is sk-proj-9K8m…</span>
+            <pre class="does" tabindex="0" aria-label="A key that arrives in two halves, and what the user sees"><span class="does-in">Your key is sk-pr</span> <span class="md-mark">|</span> <span class="does-in">oj-9K8m…</span>
 Your key is <span class="redact-token">[OPENAI_KEY_REDACTED]</span></pre>
           </div>
         </div>

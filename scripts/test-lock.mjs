@@ -75,6 +75,9 @@ if (!onWindows) {
   // npx starts programs from ~/.npm/_npx, and an MCP server started with npx runs outside the sandbox.
   is('Claude Code: of ~/.npm only the downloads and the logs, not the programs that npx starts', !box.filesystem.allowWrite.some((x) => x === '~/.npm' || x.includes('_npx')) && box.filesystem.allowWrite.includes('~/.npm/_logs'), box.filesystem.allowWrite.join(' '));
   is('it says where commands can still write, and what that means', /Commands can write in the project and in the package caches in your home folder\. A program they leave there runs outside the lock/.test(r.out), r.out);
+  // The check refuses "cat ../other/.env" too. A sandbox closes paths, and the ones written count from the top of the project.
+  is('it says that the files are shut inside this project, and that a listed name elsewhere stays open', /^Locked for .* can't read .* inside this project\.$/m.test(r.out) && /The lock holds inside this project\. A file of a listed name in another folder stays open to a script/.test(r.out) && /list it with ~\/ in front/.test(r.out), r.out);
+  is('nothing is said of Linux or of a linked checkout where neither is so', !/On Linux|localhost|linked checkout|is not there yet/.test(r.out), r.out);
   const toml = p.read(CODEX);
   is('Codex: the profile is chosen above the first table', toml.indexOf('default_permissions = "guards"') > -1 && toml.indexOf('default_permissions') < toml.indexOf('['), toml);
   is('Codex: .env is shut, in every folder and whatever its capitals', toml.includes(`"${anyCase('**/.env')}" = "deny"`) && toml.includes('extends = ":workspace"'), toml);
@@ -163,6 +166,7 @@ if (!onWindows) {
   // Claude Code opens what allowRead names inside a closed folder too, and the check keeps vault/.env.example shut.
   const allow = p.json(CLAUDE).sandbox.filesystem.allowRead;
   is('with a folder on the list a template opens at the top only, so the one inside that folder stays shut', allow.includes('./.env.example') && !allow.some((x) => x.includes('**')) && /open at the top of the project only/.test(p.cli('lock').out), allow.join(' '));
+  is('a place in the home folder is named apart from what is shut inside this project', /can't read .* and \d+ more inside this project, or ~\/\.aws\/\*\*/.test(p.cli('lock').out), p.cli('lock').out);
   is('and in Codex', ['top.txt', anyCase('**/*.sqlite'), 'config/keys.json', '~/.aws'].every((x) => p.read(CODEX).includes(`"${x}" = "deny"`)), p.read(CODEX));
   {
     const { lines, shut } = codexRules(p.read(CODEX));
@@ -380,10 +384,19 @@ if (!onWindows) {
   is('--off in one checkout leaves the lines for git while another checkout has a lock', first.exit === 0 && p.read(CODEX) === null && fs.existsSync(path.join(second, NOTE)) && exclude().includes('/.guards/lock.json') && offered().includes('GUARDS.md') && !/lock\.json/.test(offered()), `${exclude()}\n${offered()}`);
   const last = p.cli('lock', '--off', '--dir', second);
   is('and the last --off takes them out', last.exit === 0 && !fs.existsSync(path.join(second, NOTE)) && !exclude().includes('guards-md'), exclude());
+  // Codex keeps the git folder read-only, and --free opens the one inside the project. A linked checkout has its git folder
+  // in the first checkout, so commits stay held back there, and the lock has to say so.
+  const linked = p.cli('lock', '--agent', 'codex', '--free', '--dir', second);
+  const first1 = p.cli('lock', '--agent', 'codex', '--free');
+  is('--free in a linked checkout says that commits stay held back there, and what to do', linked.exit === 0 && /this is a linked checkout, with its git folder at .*worktrees.second, outside the project\. Codex keeps that folder read-only, with --free too, so commits stay held back here\. Commit yourself, or let Codex work in the main checkout\./.test(linked.out) && !/linked checkout/.test(first1.out), `${linked.out}\n${first1.out}`);
+  p.cli('lock', '--off', '--dir', second);
+  p.cli('lock', '--off');
   fs.mkdirSync(path.join(p.dir, 'src'));
   p.cli('lock', '--agent', 'codex');
   const below = p.cli('lock', '--off', '--dir', path.join(p.dir, 'src'));
   is('--off in a folder below the top takes nothing out, and says where the lock is', below.exit === 1 && /There is no lock in .*src\. There is one at the top of this repository\. To take it out: npx guards-md lock --off /.test(below.out) && p.read(CODEX) !== null && exclude().includes('/.guards/lock.json'), below.out);
+  const under = p.cli('lock', '--dir', path.join(p.dir, 'src'));
+  is('and lock in a folder below the top is refused in its own words', under.exit === 1 && /The lock is written at the top of a repository only/.test(under.out) && !/--subfolder/.test(under.out), under.out);
 }
 
 {
@@ -479,11 +492,27 @@ if (process.platform !== 'win32') {
   is('Linux where bubblewrap starts and nothing runs in it: refused as well', i.exit === 1 && /setgroups/.test(i.out) && inner.read(CLAUDE) === null, i.out);
   fs.mkdirSync(path.join(fine.home, '.config/git'), { recursive: true });
   fs.writeFileSync(path.join(fine.home, '.config/git/ignore'), '*.swp\n');
-  is('Linux with both: locked', fine.cli('lock', '--agent', 'claude').exit === 0 && fine.json(CLAUDE).sandbox.enabled === true);
+  fine.put('package.json', '{"name":"app"}');
+  const onLinux = fine.cli('lock', '--agent', 'claude');
+  is('Linux with both: locked', onLinux.exit === 0 && fine.json(CLAUDE).sandbox.enabled === true);
+  // "network.allowLocalBinding" counts on macOS alone: on Linux each command has a localhost of its own.
+  is('Linux: it says that a command reaches no server on localhost that another started, and the way through', /on Linux a command reaches no server that another command started, and no database on this machine: Claude Code's sandbox gives each command a localhost of its own, and "network\.allowLocalBinding" counts on macOS only\. For a command that needs one:  npx guards-md lock --except "<that command>"/.test(onLinux.out), onLinux.out);
+  // An entry for a folder that is not there counts for nothing on Linux, so a first install could not write its cache.
+  is('Linux: a cache that the project\'s tool has not made yet is named, with the line that makes it', onLinux.out.includes('~/.npm/_cacache, where npm keeps what it downloads, is not there yet') && onLinux.out.includes('mkdir -p ~/.npm/_cacache'), onLinux.out);
+  is('Linux: it names what the git of the agent passes by, and where', /On Linux the git that Claude Code runs passes by \.bash_profile, .*\.mcp\.json, .*\.vscode, \.zprofile and \.zshrc at the top of the project\..* A new file of such a name stays out of the agent's commits, so add it yourself\./.test(onLinux.out), onLinux.out);
   const exact = fine.json(CLAUDE).sandbox.filesystem.denyRead;
   is('Linux: the sandbox goes by the exact name there, so Claude Code gets each letter in both forms', ['./.env', `./${anyCase('.env')}`, `./${anyCase('**/.env')}`, `./${anyCase('**/*.pem')}`].every((x) => exact.includes(x)) && !exact.includes('./**/*.pem'), exact.join(' '));
   const list = fine.read('.guards/lock.ignore');
-  is('Linux: the git commands of the agent pass by the placeholders of its sandbox, and what the person ignores everywhere', fine.json(CLAUDE).env.GIT_CONFIG_VALUE_0 === path.join(fine.dir, '.guards/lock.ignore') && /^\.bash_profile$/m.test(list) && /^\.claude\/agents$/m.test(list) && /^\.claude\/commands$/m.test(list) && /^\*\.swp$/m.test(list), list);
+  is('Linux: the git commands of the agent pass by the placeholders of its sandbox, and what the person ignores everywhere', fine.json(CLAUDE).env.GIT_CONFIG_VALUE_0 === path.join(fine.dir, '.guards/lock.ignore') && /^\/\.bash_profile$/m.test(list) && /^\/\.claude\/agents$/m.test(list) && /^\/\.claude\/commands$/m.test(list) && /^\*\.swp$/m.test(list), list);
+  {
+    // The sandbox makes its empty files at the top of the project. So git itself is asked, with the three values the agent
+    // gets: a name at the top is passed by, and a real file of that name in a folder below is offered like any other.
+    for (const rel of ['.mcp.json', '.vscode/launch.json', '!.env.example', 'sub/.vscode/tasks.json', 'sub/.bashrc', 'sub/.mcp.json', 'new.txt']) fine.put(rel, 'x\n');
+    const { GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0 } = fine.json(CLAUDE).env;
+    const offered = (env) => spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: fine.dir, encoding: 'utf8', env: { ...process.env, ...env } }).stdout.split('\n').map((l) => l.slice(3).replace(/"/g, ''));
+    const agent = offered({ GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0 });
+    is('Linux: the git of the agent passes by those names at the top of the project only', ['sub/.vscode/tasks.json', 'sub/.bashrc', 'sub/.mcp.json', 'new.txt'].every((f) => agent.includes(f)) && !['.mcp.json', '.vscode/launch.json', '!.env.example'].some((f) => agent.includes(f)) && offered({}).includes('.mcp.json'), agent.join(' '));
+  }
   is('Linux: --off takes that out as well', fine.cli('lock', '--off').exit === 0 && fine.read(CLAUDE) === null && fine.read('.guards/lock.ignore') === null);
   // The three names under "env" by which the agent's git gets its list. A value of the person's under one of them is not written over.
   const mine = '{\n  "env": {\n    "GIT_CONFIG_KEY_0": "user.name",\n    "GIT_CONFIG_VALUE_0": "Me"\n  }\n}\n';
@@ -585,19 +614,178 @@ if (!onWindows) {
   fs.symlinkSync('../../config/app-values', path.join(p.dir, 'apps/web/.env'));
   const r = p.cli('lock');
   is('it names what will stop, with the words to let it through', ['npm run dev', 'npm run start', 'docker compose *', 'git push *'].every((c) => r.out.includes(`--except "${c}"`)), r.out);
+  // Without a star an exception is the exact words, so "npm run start" does not let "npm start" through. And fetch and pull need the key as push does.
+  is('for "start" it gives both ways npm has to say it, and for SSH all three git commands', r.out.includes('--except "npm run start" --except "npm start"') && r.out.includes('--except "git fetch *" --except "git pull *" --except "git push *"'), r.out);
+  is('with both agents locked it says that an exception is Claude Code\'s, and marks what stops in one agent alone', /To let one through in Claude Code \(Codex has no such exception, so start it yourself there\):/.test(r.out) && r.out.includes('- Claude Code: compose.yaml: Docker') && r.out.includes('- "dev" in package.json loads .env:'), r.out);
   is('and nothing that will not', !/npm run (?:test|lint)/.test(r.out), r.out);
   is('it names a second name of a listed file', /\.env has another name on this disk, copy\.txt,/.test(r.out), r.out);
   is('it names a link whose file is not on the list, and what to add', r.out.includes('apps/web/.env is a link to config/app-values, which is not on the list, so what it holds stays open. Add "config/app-values" to deny_paths.'), r.out);
   is('it names a listed file that lies deeper than Codex looks on Linux and Windows, and how to list it', r.out.includes(`${deep} lies deeper than Codex looks`) && r.out.includes(`"/${deep}"`) && !r.out.includes('near.pem'), r.out);
   is('and the first line does not say that the listed files cannot be read without pointing there', /^Locked for .*, apart from what is named under "Still open" below\.$/m.test(r.out), r.out);
-  is('an exception that is there is not offered again', !p.cli('lock', '--except', 'npm run dev').out.includes('"dev" in package.json'));
-  is('an https remote is no reason', (() => { spawnSync('git', ['remote', 'set-url', 'origin', 'https://github.com/acme/app.git'], { cwd: p.dir }); return !p.cli('lock').out.includes('git push'); })());
+  const let1 = p.cli('lock', '--except', 'npm run dev');
+  is('an exception that is there is not offered again', !let1.out.includes('"dev" in package.json loads .env:') && !let1.out.includes('--except "npm run dev" --except "npm run dev"'), let1.out);
+  // Codex has no exceptions, so there the script stops as before, and that is still said.
+  is('and it is still named for Codex, where it stops as before', let1.out.includes('- Codex: "dev" in package.json loads .env.') && /"npm run dev" runs outside the lock in Claude Code/.test(let1.out) && /apart from what is named under "Still open" below/.test(let1.out), let1.out);
+  // A remote without a user before the host, and one that git's own "insteadOf" turns into SSH, are SSH as well.
+  const remote = (url) => spawnSync('git', ['remote', 'set-url', 'origin', url], { cwd: p.dir });
+  remote('github.com:acme/app.git');
+  is('a remote written host:path is SSH too', p.cli('lock').out.includes('--except "git fetch *"'));
+  remote('https://github.com/acme/app.git');
+  spawnSync('git', ['config', 'url.git@github.com:.insteadOf', 'https://github.com/'], { cwd: p.dir });
+  is('and so is an https remote that git turns into SSH', p.cli('lock').out.includes('the Git remote is reached over SSH'));
+  spawnSync('git', ['config', '--unset', 'url.git@github.com:.insteadOf'], { cwd: p.dir });
+  is('an https remote is no reason', !p.cli('lock').out.includes('git push'));
+  // Signed commits: gpg keeps its keys in ~/.gnupg, which Claude Code's sandbox hides, and the lock lets no command out to try again.
+  const gitSet = (...args) => spawnSync('git', ['config', ...args], { cwd: p.dir });
+  is('nothing is said of signing where commits are not signed', !/are signed here/.test(p.cli('lock').out));
+  gitSet('commit.gpgsign', 'true');
+  const signed = p.cli('lock');
+  is('signed commits are named, with both ways on', /Claude Code: commits are signed here, and the sandbox hides ~\/\.gnupg, so "git commit" stops at signing\. Commit yourself, or let it through:  npx guards-md lock --except "npm run dev" --except "git commit \*"/.test(signed.out), signed.out);
+  gitSet('gpg.format', 'ssh');
+  gitSet('user.signingkey', '~/.ssh/id_sign');
+  is('signing with a key in ~/.ssh is named for what it is', /the sandbox hides ~\/\.ssh and the SSH agent, so "git commit" stops at signing/.test(p.cli('lock').out), p.cli('lock').out);
+  gitSet('user.signingkey', path.join(p.home, 'keys/sign'));
+  is('a signing key kept elsewhere is no reason', !/are signed here/.test(p.cli('lock').out), p.cli('lock').out);
+  gitSet('--unset', 'commit.gpgsign');
   const json = JSON.parse(p.cli('lock', '--json').out);
   is('--json says the same', json.ok && json.locked.length === 2 && json.except[0] === 'npm run dev' && json.secondNames[0].others[0] === 'copy.txt' && json.links[0].file === 'apps/web/.env' && json.links[0].to === 'config/app-values' && json.tooDeep[0] === deep, JSON.stringify(json));
   is('Claude Code alone has no such depth, so nothing is said of it', !p.cli('lock', '--agent', 'claude').out.includes('lies deeper'));
   p.put('GUARDS.md', p.read('GUARDS.md').replace(/deny_paths:\n/, `deny_paths:\n    - "config/app-values"\n    - "/${deep}"\n`));
   const listed = p.cli('lock');
   is('once both are listed the way it said, they are shut and nothing is left to say of them', !/is a link to|lies deeper/.test(listed.out) && p.read(CODEX).includes(`"${deep}" = "deny"`) && p.read(CODEX).includes('"config/app-values" = "deny"'), listed.out);
+}
+
+if (!onWindows) {
+  // What a person's settings held before and lets a command past the lock. Claude Code joins "excludedCommands" from its three
+  // files, and an "allowRead" entry that names a listed file opens it again. Each is named with its file, and nothing is guessed.
+  const p = place('openings');
+  const local = '{ "sandbox": { "excludedCommands": ["node *"], "filesystem": { "allowRead": ["./.env", "./docs"] } } }\n';
+  p.put(CLAUDE, local);
+  const shared = p.json('.claude/settings.json');
+  p.put('.claude/settings.json', JSON.stringify({ ...shared, sandbox: { excludedCommands: ['sh *', 'bash *'] } }, null, 2));
+  fs.mkdirSync(path.join(p.home, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(p.home, '.claude/settings.json'), '{ "sandbox": { "excludedCommands": ["python3 *"], "allowAppleEvents": true } }');
+  const r = p.cli('lock', '--agent', 'claude');
+  is('commands that the settings take out of the sandbox are named, each with its file', ['~/.claude/settings.json takes "python3 *" out of Claude Code\'s sandbox', '.claude/settings.json takes "sh *" and "bash *" out', '.claude/settings.local.json takes "node *" out'].every((x) => r.out.includes(x)) && /so they run outside the lock, with everything they start\. Take them out there if that is not meant\./.test(r.out), r.out);
+  is('an entry that opens a listed file again is named, and the lock does not end with 0', r.exit === 1 && r.out.includes('.claude/settings.local.json opens "./.env" to commands again ("sandbox.filesystem.allowRead")') && /Claude Code: NOT LOCKED for what its own settings open again/.test(r.out) && !r.out.includes('"./docs"'), r.out);
+  is('a switch in the person\'s own settings that lets a program out is named', r.out.includes('~/.claude/settings.json sets "sandbox.allowAppleEvents"'), r.out);
+  is('and the first line points there', /^Locked for Claude Code: .*, apart from what is named under "Still open" below\.$/m.test(r.out), r.out);
+  const told = JSON.parse(p.cli('lock', '--agent', 'claude', '--json').out);
+  is('--json says the same', told.ok === false && told.openings.length === 5 && told.openings.some((o) => o.key === 'sandbox.filesystem.allowRead' && o.entries.join() === './.env') && told.openings.some((o) => o.file === '.claude/settings.json' && o.entries.join() === 'sh *,bash *'), JSON.stringify(told.openings));
+  is('doctor says that the settings let commands past the lock, and where to read which', /Lock: +on for Claude Code\. Claude Code's settings let commands past it in 5 places: npx guards-md lock names them/.test(p.cli('doctor').out), p.cli('doctor').out);
+  const mine = p.json(CLAUDE);
+  mine.sandbox.filesystem.allowRead = mine.sandbox.filesystem.allowRead.filter((x) => x !== './.env');
+  p.put(CLAUDE, JSON.stringify(mine));
+  const after = p.cli('lock', '--agent', 'claude');
+  is('once that entry is out the lock ends with 0, and still names the commands that run outside it', after.exit === 0 && !/opens "/.test(after.out) && after.out.includes('takes "node *" out'), after.out);
+  // A command that the settings let through already is not offered as an exception.
+  p.put('compose.yaml', 'services: {}\n');
+  p.put(CLAUDE, JSON.stringify({ sandbox: { excludedCommands: ['docker *'] } }));
+  is('what the settings let through already is not offered again', !p.cli('lock', '--agent', 'claude').out.includes('--except "docker compose *"'), p.cli('lock', '--agent', 'claude').out);
+  p.cli('lock', '--off');
+  p.put(CLAUDE, local);
+  p.cli('lock', '--agent', 'claude');
+  is('and --off gives the person\'s file back with all of it, byte for byte', p.cli('lock', '--off').exit === 0 && p.read(CLAUDE) === local, p.read(CLAUDE));
+}
+
+{
+  // The lock is written at the top of a repository only. In a folder below, where the check was installed with --subfolder,
+  // it says so in its own words, and neither it nor doctor names an option or a step that does not work there.
+  const p = place('below', { hooks: false });
+  const api = path.join(p.dir, 'packages/api');
+  fs.mkdirSync(api, { recursive: true });
+  const check = p.cli('init', '--hooks', '--subfolder', '--dir', api);
+  const r = p.cli('lock', '--dir', api);
+  is('in a folder below the top the lock is refused in its own words, without naming --subfolder', check.exit === 0 && r.exit === 1 && /is a folder inside the repository at .*The lock is written at the top of a repository only.*Nothing was written\. Run this at the top: npx guards-md lock /.test(r.out) && !/--subfolder/.test(r.out) && !fs.existsSync(path.join(api, CODEX)) && !fs.existsSync(path.join(api, NOTE)), `${check.out}\n${r.out}`);
+  const d = p.cli('doctor', '--dir', api);
+  is('doctor there says where the lock goes, and what comes first', /Lock: +off\. .*The lock is written at the top of a repository only, and this folder lies below it\. To close that, run npx guards-md init --hooks and then npx guards-md lock in /.test(d.out) && !/To close that: npx guards-md lock$/m.test(d.out), d.out);
+  p.cli('init', '--hooks');
+  p.cli('lock', '--agent', 'codex');
+  const on = p.cli('doctor', '--dir', api);
+  is('and with a lock at the top it says that one is there', /Lock: +off in this folder\. There is a lock at the top of this repository, .*, and it counts for an agent that is started there/.test(on.out), on.out);
+}
+
+{
+  // Codex has no exception for one command. So with Codex alone no --except is offered, the word is refused with the reason,
+  // and it does not go into the note, from where the next run for both agents would hand it to Claude Code unasked.
+  const p = place('codex-alone');
+  p.put('.env', 'K=1\n');
+  p.put('package.json', JSON.stringify({ scripts: { dev: 'next dev' } }));
+  const r = p.cli('lock', '--agent', 'codex');
+  is('with Codex alone no --except is offered, and the script is named as what stops', r.exit === 0 && !/--except/.test(r.out) && /This stops working when Codex starts it\. It has no exception for one command, so start it yourself:\n +- "dev" in package\.json loads \.env\./.test(r.out), r.out);
+  const before = [CODEX, NOTE].map(p.read).join();
+  const x = p.cli('lock', '--agent', 'codex', '--except', 'npm run dev');
+  is('--except for Codex alone is refused with the reason, and nothing is written', x.exit === 1 && /--except is for Claude Code alone: Codex has no way to let one command out of its sandbox\. Nothing was written\./.test(x.out) && [CODEX, NOTE].map(p.read).join() === before, x.out);
+  const n = p.cli('lock', '--agent', 'codex', '--no-except');
+  is('and so is --no-except', n.exit === 1 && /--no-except is for Claude Code alone/.test(n.out) && [CODEX, NOTE].map(p.read).join() === before, n.out);
+  is('the script is still named at the next run', p.cli('lock', '--agent', 'codex').out.includes('"dev" in package.json loads .env.'));
+  if (!onWindows) {
+    const both = p.cli('lock');
+    is('and a later run for both agents gives Claude Code no exception that nobody asked for', both.exit === 0 && !('excludedCommands' in p.json(CLAUDE).sandbox) && p.json(NOTE).except.length === 0, p.read(CLAUDE));
+    // The other way round: Claude Code has an exception, and a run for Codex alone leaves it where it is.
+    p.cli('lock', '--except', 'npm run dev');
+    p.cli('lock', '--agent', 'codex');
+    is('a run for Codex alone leaves Claude Code\'s exception as it is', p.json(NOTE).except.join() === 'npm run dev' && p.json(CLAUDE).sandbox.excludedCommands.join() === 'npm run dev' && p.cli('sync', '--check').exit === 0, p.read(NOTE));
+  }
+}
+
+{
+  // --free opens the package caches for Codex, and a line is written only for a folder that is there. Codex's file can be
+  // shared, so on a machine with other folders it is in line as it stands: sync --check and doctor do not go by those lines.
+  const p = place('caches');
+  const cache = (rel) => path.join(p.home, rel);
+  const r = p.cli('lock', '--agent', 'codex', '--free');
+  is('--free on a machine without package caches writes no line for one, and says so', r.exit === 0 && !/^"~\//m.test(p.read(CODEX)) && /Codex: --free found no package cache on this machine to open\. For one that is made later, run npx guards-md lock again\./.test(r.out), `${r.out}\n${p.read(CODEX)}`);
+  const shared = p.read(CODEX);
+  fs.mkdirSync(cache('.npm/_cacache'), { recursive: true });
+  fs.mkdirSync(cache('go/pkg'), { recursive: true });
+  is('on a machine with other cache folders the shared file is in line as it stands', p.cli('sync', '--check').exit === 0 && !/behind/.test(p.cli('doctor').out) && p.cli('sync').exit === 0 && p.read(CODEX) === shared, `${p.cli('sync', '--check').out}\n${p.cli('doctor').out}`);
+  const here = p.cli('lock', '--agent', 'codex');
+  is('lock writes the caches of the machine it is run on, and names them', ['"~/.npm/_cacache" = "write"', '"~/go/pkg" = "write"'].every((x) => p.read(CODEX).includes(x)) && /Codex: --free opened the package caches that are on this machine now: ~\/\.npm\/_cacache and ~\/go\/pkg\./.test(here.out), `${here.out}\n${p.read(CODEX)}`);
+  fs.rmSync(cache('go'), { recursive: true });
+  fs.rmSync(cache('.npm'), { recursive: true });
+  is('and where those folders are missing again the file is still in line', p.cli('sync', '--check').exit === 0 && !/behind/.test(p.cli('doctor').out), p.cli('sync', '--check').out);
+  // The comparison still sees every other line.
+  p.put('GUARDS.md', p.read('GUARDS.md').replace(/deny_paths:\r?\n/, 'deny_paths:\n    - "**/*.sqlite"\n'));
+  is('a change of the policy is still seen, and sync follows it', p.cli('sync', '--check').exit === 1 && p.cli('sync').exit === 0 && p.read(CODEX).includes(anyCase('**/*.sqlite')) && p.cli('sync', '--check').exit === 0, p.cli('sync', '--check').out);
+  // A first install: the tool this project uses has no cache folder yet, and no command under the lock can make one.
+  p.put('package.json', '{"name":"app"}');
+  const first = p.cli('lock', '--agent', 'codex');
+  is('a cache that the project\'s tool has not made yet is named, with the line that makes it', first.out.includes('~/.npm/_cacache, where npm keeps what it downloads, is not there yet') && first.out.includes('Make it, then run this again:  mkdir -p ~/.npm/_cacache'), first.out);
+  fs.mkdirSync(cache('.npm/_cacache'), { recursive: true });
+  is('once it is there nothing is said of it', !/is not there yet/.test(p.cli('lock', '--agent', 'codex').out) && p.read(CODEX).includes('"~/.npm/_cacache" = "write"'));
+  is('without --free nothing is said of caches for Codex', !/is not there yet|package caches that are on this machine/.test((() => { fs.rmSync(cache('.npm'), { recursive: true }); return p.cli('lock', '--agent', 'codex', '--no-free').out; })()));
+}
+
+{
+  // What else stops in Claude Code's sandbox and no script shows: a program that loads .env itself, a Makefile that reads
+  // it, Docker without a compose file. Only what is in the project is named.
+  const p = place('says-more');
+  p.put('.env', 'K=1\n');
+  p.put('package.json', JSON.stringify({ scripts: { start: 'node server.js', lint: 'eslint .' }, dependencies: { dotenv: '^16' } }));
+  p.put('Dockerfile', 'FROM node:22\n');
+  p.put('Makefile', 'include .env\nup:\n\tnode server.js\n');
+  if (!onWindows) {
+    const r = p.cli('lock', '--agent', 'claude');
+    is('a program that loads .env itself is named by the package that does it', r.out.includes('package.json has dotenv in it, which loads .env from inside a program:  npx guards-md lock --except "<the command that needs it>"') && !/"start" in package\.json/.test(r.out), r.out);
+    is('a Makefile that reads .env is named', r.out.includes('Makefile reads .env:  npx guards-md lock --except "make <target>"'), r.out);
+    is('Docker without a compose file is named', r.out.includes('Dockerfile: Docker is reached over a socket outside the project:  npx guards-md lock --except "docker build *"'), r.out);
+    p.put('package.json', '{"scripts":{"lint":"eslint ."}}');
+    fs.rmSync(path.join(p.dir, 'Dockerfile'));
+    fs.rmSync(path.join(p.dir, 'Makefile'));
+    is('and none of it where the project has none of it', !/This stops working/.test(p.cli('lock', '--agent', 'claude').out), p.cli('lock', '--agent', 'claude').out);
+  } else {
+    const r = p.cli('lock', '--agent', 'codex');
+    is('for Codex the same things are named without an exception', r.out.includes('package.json has dotenv in it, which loads .env from inside a program.') && r.out.includes('Makefile reads .env.') && !/--except|Dockerfile/.test(r.out), r.out);
+  }
+}
+
+if (onWindows) {
+  // On Windows codex is a .cmd file, and the trial goes through a shell. A path with a space in it has to arrive in one piece:
+  // this stand-in prints its sixth word as a file, the way `cmd.exe /c type` would behind the real one.
+  const c = place('codex space', { bin: { 'codex.cmd': '@echo off\r\ntype %6\r\nexit /b 1\r\n' } });
+  const t = c.cli('lock', '--agent', 'codex');
+  is('Windows: with a space in the path of the project the trial still reads its file, and the lock stays in', t.exit === 0 && /tried just now, and a listed file did not open/.test(t.out) && c.read(CODEX) !== null, t.out);
 }
 
 if (!onWindows) {

@@ -25,7 +25,7 @@ final class GuardsPolicyParseException extends \RuntimeException
  */
 final class Guards
 {
-    public const VERSION = '1.3.5';
+    public const VERSION = '1.3.6';
 
     private const VALID_TOP_KEYS = [
         '$schema', 'guards_spec', 'issuer', 'standard', 'license', 'mode', 'preset',
@@ -1475,7 +1475,8 @@ final class Guards
                 return "[{$cat}_{$counts[$cat]}]";
             })(),
             'mask' => $match['secret'] ? "[{$cat}_REDACTED]" : (substr($rawVal, 0, 3) . '***'),
-            'hash' => "[{$cat}_" . self::fnv1aHex($rawVal) . ']',
+            // A short hash of a password can be guessed back.
+            'hash' => $match['secret'] && $cat !== 'CUSTOM_DENYLIST' ? "[{$cat}_REDACTED]" : "[{$cat}_" . self::fnv1aHex($rawVal) . ']',
             default => $match['secret'] ? "[{$cat}_REDACTED]" : "[{$cat}]",
         };
     }

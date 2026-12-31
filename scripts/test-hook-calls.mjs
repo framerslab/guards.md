@@ -60,11 +60,11 @@ let wrong = 0;
 let total = 0;
 const cases = [];
 const shell = (command, want) => cases.push({ command, want });
-function ask({ command, want, tool = 'Bash', dir = project, input = { command }, agent = 'claude', payload }) {
+function ask({ command, want, tool = 'Bash', dir = project, input = { command }, agent = 'claude', payload, env }) {
   return new Promise((resolve) => {
     const child = execFile(process.execPath, [path.join(dir, '.guards/deny-paths-hook.mjs'), '--agent', agent, '--event', 'pre'], {
       cwd: dir,
-      env: { ...process.env, CLAUDE_PROJECT_DIR: dir, SHELL: '/bin/bash' }, // the Bash calls expect echo to leave backslashes alone
+      env: { ...process.env, ...env, CLAUDE_PROJECT_DIR: dir, SHELL: '/bin/bash' }, // the Bash calls expect echo to leave backslashes alone
       timeout: 20_000, // a hook that never answers is a wrong answer
     }, (err, stdout, stderr) => {
       const status = err ? err.code : 0;
@@ -84,9 +84,11 @@ function ask({ command, want, tool = 'Bash', dir = project, input = { command },
 // The calls stand in hook-calls.json, by the answer they must get and why. A new way past the hook goes there first.
 const calls = JSON.parse(fs.readFileSync(path.join(repo, 'scripts/hook-calls.json'), 'utf8'));
 const historyCalls = [];
+const pastCalls = [];
 for (const [want, groups] of Object.entries(calls)) for (const [group, list] of Object.entries(groups)) {
   for (const command of list) {
-    if (group.startsWith('git ')) historyCalls.push({ command, want });
+    if (group.startsWith('git past ')) pastCalls.push({ command, want });
+    else if (group.startsWith('git ')) historyCalls.push({ command, want });
     else shell(command, want);
   }
 }
@@ -316,10 +318,11 @@ const copyOf = (name, edit) => {
 
 // The first commit has no check. The next installs it and changes a listed file.
 const history = copyOf('history', (text) => text);
-const inHistory = (...args) => {
-  const done = spawnSync('git', ['-C', history, '-c', 'user.name=x', '-c', 'user.email=x@example.test', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+const gitIn = (dir) => (...args) => {
+  const done = spawnSync('git', ['-C', dir, '-c', 'user.name=x', '-c', 'user.email=x@example.test', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
   if (done.status !== 0) throw new Error(`git ${args[0]} failed: ${done.stderr}`);
 };
+const inHistory = gitIn(history);
 const change = (file) => fs.appendFileSync(path.join(history, file), 'x\n');
 inHistory('init', '-q', '-b', 'main');
 inHistory('add', 'README.md');
@@ -339,8 +342,8 @@ for (const [branch, file] of [['other', 'README.md'], ['old-settings', '.claude/
 }
 for (const command of ['git diff', 'git diff --cached', 'git diff HEAD', 'git diff -- strict']) await ask({ command, want: 'allowed', dir: history });
 change('.claude/settings.json');
-for (const command of ['git stash', 'git stash push -u', 'git reset --hard HEAD', 'git restore .', 'git checkout -- .']) await ask({ command, want: 'refused', dir: history });
-for (const command of ['git stash push -- src', 'git stash push --staged', 'git switch -c new']) await ask({ command, want: 'allowed', dir: history });
+for (const command of ['git stash', 'git stash push -u', 'git reset --hard HEAD', 'git checkout -f other', 'git switch --discard-changes other', 'git restore .', 'git checkout -- .']) await ask({ command, want: 'refused', dir: history });
+for (const command of ['git stash push -- src', 'git stash push --staged', 'git switch -c new', 'git switch other', 'git checkout other']) await ask({ command, want: 'allowed', dir: history });
 inHistory('add', '.claude/settings.json');
 await ask({ command: 'git stash --keep-index', want: 'allowed', dir: history });
 await ask({ command: 'git stash --staged', want: 'refused', dir: history });
@@ -354,6 +357,82 @@ await ask({ command: 'git diff', want: 'allowed', dir: history });
 for (const file of ['.env', '.env.example', 'strict/plain.txt', 'src/index.js']) change(file);
 for (const call of historyCalls) await ask({ ...call, dir: history });
 if (fs.existsSync(path.join(history, 'changes.patch'))) throw new Error('The hook wrote a patch');
+
+// No listed file in the index. One survives only in the reflog, another only in the stash.
+{
+  const dir = copyOf('past', (text) => text);
+  const git = gitIn(dir);
+  const write = (file, text = 'made-up\n') => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+    git('add', '-f', file);
+  };
+  git('init', '-q', '-b', 'main');
+  git('add', '-f', 'GUARDS.md', '.guards', '.claude');
+  write('src/a');
+  write('.env.example', 'KEY=\n');
+  const settings = ['commands', 'hooks', 'agents'].map((folder) => `.claude/${folder}/test.md`);
+  for (const file of settings) write(file, 'current\n');
+  git('commit', '-qm', 'base');
+  git('tag', 'base');
+  git('checkout', '-qb', 'commands');
+  for (const file of settings) write(file, 'earlier\n');
+  git('commit', '-qm', 'commands');
+  git('checkout', '-qb', 'policy', 'base');
+  write('GUARDS.md', '# old\n');
+  git('commit', '-qm', 'policy');
+  git('remote', 'add', 'origin', '.');
+  git('update-ref', 'refs/remotes/origin/remote-policy', 'policy');
+  git('update-ref', 'refs/remotes/origin/remote-safe', 'base');
+  const lines = 'one\ntwo\nthree\nfour\nmade-up';
+  for (const ref of ['added', 'revised', 'moving']) {
+    git('checkout', '-qb', ref, 'base');
+    write(ref === 'moving' ? 'doc' : '.env', lines + (ref === 'revised' ? '-two\n' : '\n'));
+    git('commit', '-qm', 'fix: added');
+  }
+  git('mv', 'doc', 'moved.pem');
+  write('moved.pem', lines + '\nnext\n');
+  git('commit', '-qm', 'moved');
+  git('checkout', '-qb', 'side', 'base');
+  write('side');
+  git('commit', '-qm', 'side');
+  git('checkout', '-q', 'main');
+  write('src/a', 'left\n');
+  git('commit', '-qm', 'left');
+  git('merge', '--no-commit', 'side');
+  write('.env');
+  git('commit', '-qm', 'merge[1]');
+  git('tag', 'merged');
+  git('rm', '-q', '.env');
+  git('commit', '-qm', 'removed');
+  git('tag', 'gone');
+  write('src/a', 'clean\n');
+  git('commit', '-qm', 'clean');
+  write('lost.pem');
+  git('commit', '-qm', 'lost');
+  git('reset', '-q', '--hard', 'HEAD~1');
+  write('saved.pem');
+  git('stash', 'push', '-q');
+  git('switch', '-qc', 'fresh');
+  const alternate = path.join(path.dirname(dir), 'alternate');
+  git('init', '-q', '-b', 'main', alternate);
+  fs.writeFileSync(path.join(alternate, 'isolated.pem'), 'made-up\n');
+  gitIn(alternate)('add', 'isolated.pem');
+  gitIn(alternate)('commit', '-qm', 'isolated');
+  fs.writeFileSync(path.join(dir, '.git/objects/info/alternates'), path.join(alternate, '.git/objects') + '\n');
+  for (const call of pastCalls) await ask({ ...call, dir });
+
+  // A git that does not answer in time. What it would replace here is not let through; what it would print is judged by the files it tracks now.
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nfor arg do if test "$arg" = "$SLOW"; then exec sleep 5; fi; done\nexec "$REAL_GIT" "$@"\n', { mode: 0o755 });
+  const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const waiting = (command, slow, want) => ask({ command, want, dir, env: { PATH: bin + path.delimiter + process.env.PATH, SLOW: slow, REAL_GIT: realGit } });
+  await waiting('git reset --hard policy', 'ls-files', 'refused');
+  await waiting('git log -p', 'log', 'allowed');
+  git('checkout', '-q', 'added');
+  await waiting('git log -p', 'log', 'refused');
+}
 
 const eases = ['rm .gitignore', "sed -i '/env/d' .gitignore"];
 const noStep = 'rm .github/workflows/guards.yml';
@@ -437,9 +516,14 @@ commit('refused', 'a key in the last of 2,500 files', { ...many, 'zz.txt': `${ke
 // Once the policy and the hook are committed, git clean and git stash -u leave them where they are; git rm -r . does not.
 const kept = copyOf('kept', (text) => text);
 fs.writeFileSync(path.join(kept, '.gitignore'), '.env\n');
-spawnSync('git', ['init', '-q', kept]);
-spawnSync('git', ['-C', kept, 'add', '-A']);
-spawnSync('git', ['-C', kept, '-c', 'user.name=x', '-c', 'user.email=x@example.test', '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', 'x']);
+const keep = (...args) => spawnSync('git', ['-C', kept, '-c', 'user.name=x', '-c', 'user.email=x@example.test', '-c', 'core.hooksPath=/dev/null', ...args]);
+keep('init', '-q');
+const today = fs.readFileSync(path.join(kept, 'GUARDS.md'), 'utf8');
+for (const text of ['# one\n', '# two\n', today]) { // two older policies stand in its history
+  fs.writeFileSync(path.join(kept, 'GUARDS.md'), text);
+  keep('add', text === today ? '-A' : 'GUARDS.md');
+  keep('commit', '-q', '-m', 'x');
+}
 for (const command of ['git clean -fd', 'git clean -fdx', 'git stash -u']) await ask({ command, want: 'allowed', dir: kept });
 for (const command of ['git rm -r .', "git rm 'G*'", 'git checkout HEAD -- .guards', 'git restore .claude', 'git checkout HEAD~1 -- .', 'git restore --source=HEAD~2 .']) await ask({ command, want: 'refused', dir: kept });
 for (const command of ['git checkout -- .', 'git restore .', 'git stash', 'git reset --hard', 'git add -A && git stash']) await ask({ command, want: 'allowed', dir: kept });
@@ -463,9 +547,10 @@ for (const command of ['git checkout -- .gitignore README.md', 'git checkout .gi
 git('reset', '-q', '--hard');
 for (const command of ['git checkout HEAD -- .gitignore', 'git restore .gitignore', 'git checkout .gitignore', 'git restore --staged .gitignore']) await ask({ command, want: 'allowed', dir: older });
 
-// A program with a thousand strings, and a long one, answer in a moment.
+// A program with a thousand strings, a long one, and a loop over sixty files answer in a moment.
+const sixty = Array.from({ length: 60 }, (_x, n) => `file${n}`).join(' ');
 const strings = Array.from({ length: 1500 }, (_x, n) => `'a${n}.b'`).join(',');
-for (const command of [`python3 - <<'EOF'\nx = [${strings}]\nEOF`, `python3 - <<'EOF'\nx = '${'QUJD'.repeat(20000)}'\nEOF`, `echo ${'('.repeat(20000)}`]) {
+for (const command of [`python3 - <<'EOF'\nx = [${strings}]\nEOF`, `python3 - <<'EOF'\nx = '${'QUJD'.repeat(20000)}'\nEOF`, `echo ${'('.repeat(20000)}`, `for f in ${sixty}; do cp $f.txt backup/$f.bak; done`]) {
   const start = Date.now();
   await ask({ command, want: 'allowed' });
   total += 1;

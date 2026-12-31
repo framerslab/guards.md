@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "guards-md"
-version = "1.3.5"
+version = "1.3.6"
 description = "AI agent guardrails from a GUARDS.md file: says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is writing it."
 readme = "README.md"
 requires-python = ">=3.9"

@@ -1428,7 +1428,7 @@ export function formatTag(hit, value = '', opts = {}, counts = null) {
     const prefix = String(value || '').slice(0, 3);
     return `${prefix}***`;
   }
-  if (style === 'hash') {
+  if (style === 'hash' && (!hit.isSecret || hit.category === 'CUSTOM_DENYLIST')) { // a short hash of a password can be guessed back
     return `[${hit.category}_${fnv1aHex(String(value || ''))}]`;
   }
   return hit.isSecret ? `[${hit.category}_REDACTED]` : `[${hit.category}]`;

@@ -6,7 +6,7 @@ require "pathname"
 # Deterministic GUARDS.md 1.0 parser, monotonic policy merger, deny_paths glob matcher,
 # bounded-holdback streaming secret and PII redactor, CLI, and stdio MCP server.
 module GuardsMd
-  VERSION = "1.3.5"
+  VERSION = "1.3.6"
 
   CANONICAL_GUARDS_MD = <<~MARKDOWN
     ---
@@ -1434,6 +1434,8 @@ module GuardsMd
 
         "#{raw_val[0, 3]}***"
       when "hash"
+        return "[#{cat}_REDACTED]" if match[:secret] && cat != "CUSTOM_DENYLIST" # a short hash of a password can be guessed back
+
         "[#{cat}_#{fnv1a_hex(raw_val)}]"
       else
         match[:secret] ? "[#{cat}_REDACTED]" : "[#{cat}]"

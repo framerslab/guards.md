@@ -1893,7 +1893,10 @@ fn format_tag(
                 format!("{prefix}***")
             }
         }
-        "hash" => format!("[{category}_{}]", fnv1a_hex(value)),
+        // A short hash of a password can be guessed back.
+        "hash" if !is_secret || category == "CUSTOM_DENYLIST" => {
+            format!("[{category}_{}]", fnv1a_hex(value))
+        }
         _ => {
             if is_secret {
                 format!("[{category}_REDACTED]")

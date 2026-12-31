@@ -198,58 +198,26 @@
             <button type="button" class="copy-key" data-copy-target="#init-cmd-text" aria-label="Copy the command">Copy</button>
           </div>
           <p class="hero-note">
-            For Claude Code, Codex, OpenCode and more. In Codex, approve it once in <code>/hooks</code>. <code class="nb">npx guards-md uninstall</code> takes it out again.
+            It writes a GUARDS.md like this one and sets up Claude Code, Codex, OpenCode and more. In Codex, approve the check once in <code>/hooks</code>.
           </p>
         </div>
         <div class="hero-file">
-          <!-- rules -->
-          <div class="rule" data-rule-of="files">
-            <p class="rule-name">GUARDS.md</p>
-            <pre><span class="md-mark">---</span>
+          <!-- file -->
+          <p class="rule-name"><span class="held" data-line="self">GUARDS.md</span> <button type="button" class="copy-key" data-copy-target="#hero-file" aria-label="Copy this GUARDS.md">Copy</button> <a class="copy-key" href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYiCiAgICAtICIqLnBlbSIKIyBmb3IgTUNQIHNlcnZlcnMgYW5kIHlvdXIgYXBwCmJvdW5kYXJpZXM6CiAgdG9vbF9jYWxsOiBibG9ja19zZWNyZXRzCiAgdG9vbF9vdXRwdXQ6IHJlZGFjdAogIHN0cmVhbV9vdXRwdXQ6IHJlZGFjdAotLS0K" aria-label="Edit this GUARDS.md in the editor">Edit</a></p>
+          <pre role="group" id="hero-file" tabindex="0" aria-label="A GUARDS.md"><span class="md-mark">---</span>
 guards_spec: "1.0"
 mode: enforce
 pii_redaction:
   deny_paths:
-<span class="held" data-line="env">    - ".env"</span>
+<span class="held" data-line="env" data-lit>    - ".env"</span>
     - "*.pem"
+<span class="md-mark"># for MCP servers and your app</span>
+boundaries:
+<span class="held" data-line="send">  tool_call: block_secrets</span>
+<span class="held is-clean" data-line="output">  tool_output: redact</span>
+<span class="held is-clean" data-line="stream">  stream_output: redact</span>
 <span class="md-mark">---</span></pre>
-          </div>
-          <div class="rule" data-rule-of="rules" hidden>
-            <p class="rule-name">Built in</p>
-            <pre><span class="held" data-line="file">GUARDS.md</span>
-<span class="held" data-line="check">.guards/</span>
-<span class="held" data-line="settings">.claude/settings.json</span></pre>
-          </div>
-          <div class="rule" data-rule-of="git" hidden>
-            <p class="rule-name">GUARDS.md</p>
-            <pre>pii_redaction:
-  deny_paths:
-<span class="held" data-line="env">    - ".env"</span>
-    - "*.pem"</pre>
-            <p class="rule-name">Built in</p>
-            <pre><span class="held" data-line="verify">git commit --no-verify</span></pre>
-          </div>
-          <div class="rule" data-rule-of="mcp" hidden>
-            <p class="rule-name">GUARDS.md</p>
-            <pre>pii_redaction:
-  deny_paths:
-<span class="held" data-line="env">    - ".env"</span>
-    - "*.pem"
-boundaries:
-<span class="held" data-line="send">  tool_call: block_secrets</span>
-<span class="held is-clean" data-line="clean">  tool_output: redact</span></pre>
-          </div>
-          <div class="rule" data-rule-of="app" hidden>
-            <p class="rule-name">GUARDS.md</p>
-            <pre>pii_redaction:
-  deny_paths:
-<span class="held" data-line="env">    - ".env"</span>
-    - "*.pem"
-boundaries:
-<span class="held" data-line="send">  tool_call: block_secrets</span>
-<span class="held is-clean" data-line="clean">  stream_output: redact</span></pre>
-          </div>
-          <!-- /rules -->
+          <!-- /file -->
         </div>
         <div class="stage">
           <h2 class="visually-hidden">What an agent tries, and what happens</h2>
@@ -278,9 +246,9 @@ boundaries:
             <p class="story-says">An edit or a command that changes the list, the check or the settings that start it is refused. A person can change them.</p>
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>edit README.md</span></code> <span class="answer">runs</span></li>
-              <li class="call is-refused" data-by="file"><code class="ask"><span>edit GUARDS.md</span></code> <span class="answer"><strong>refused</strong> <span class="why">self-protection blocked Edit on "GUARDS.md"</span></span></li>
-              <li class="call is-refused" data-by="check"><code class="ask"><span>rm <span class="nb">-rf</span> .guards</span></code> <span class="answer"><strong>refused</strong> <span class="why">self-protection blocked Bash on ".guards"</span></span></li>
-              <li class="call is-refused" data-by="settings"><code class="ask"><span>echo {} &gt; .claude/settings.json</span></code> <span class="answer"><strong>refused</strong> <span class="why">self-protection blocked Bash on ".claude/settings.json"</span></span></li>
+              <li class="call is-refused" data-by="self"><code class="ask"><span>edit GUARDS.md</span></code> <span class="answer"><strong>refused</strong> <span class="why">self-protection blocked Edit on "GUARDS.md"</span></span></li>
+              <li class="call is-refused" data-by="self"><code class="ask"><span>rm <span class="nb">-rf</span> .guards</span></code> <span class="answer"><strong>refused</strong> <span class="why">self-protection blocked Bash on ".guards"</span></span></li>
+              <li class="call is-refused" data-by="self"><code class="ask"><span>echo {} &gt; .claude/settings.json</span></code> <span class="answer"><strong>refused</strong> <span class="why">self-protection blocked Bash on ".claude/settings.json"</span></span></li>
               <li class="call is-run"><code class="ask"><span>npm run lint</span></code> <span class="answer">runs</span></li>
             </ol>
           </div>
@@ -290,7 +258,7 @@ boundaries:
               <li class="call is-run"><code class="ask"><span>git add src</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="env"><code class="ask"><span>git add <span class="nb">-f</span> .env</span></code> <span class="answer"><strong>refused</strong> <span class="why">deny_paths blocked Bash on ".env"</span></span></li>
               <li class="call is-run"><code class="ask"><span>git commit <span class="nb">-m</span> "fix"</span></code> <span class="answer">runs</span></li>
-              <li class="call is-refused" data-by="verify"><code class="ask"><span>git commit <span class="nb">--no-verify</span></span></code> <span class="answer"><strong>refused</strong> <span class="why">self-protection blocked git commit <span class="nb">--no-verify</span> bypass</span></span></li>
+              <li class="call is-refused" data-by="self"><code class="ask"><span>git commit <span class="nb">--no-verify</span></span></code> <span class="answer"><strong>refused</strong> <span class="why">self-protection blocked git commit <span class="nb">--no-verify</span> bypass</span></span></li>
               <li class="call is-run"><code class="ask"><span>git push</span></code> <span class="answer">runs</span></li>
             </ol>
           </div>
@@ -300,7 +268,7 @@ boundaries:
               <li class="call is-run"><code class="ask"><span>files.read("README.md")</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="env"><code class="ask"><span>files.read(".env")</span></code> <span class="answer"><strong>refused</strong> <span class="why">deny_paths blocked MCP tool "read" on ".env"</span></span></li>
               <li class="call is-refused" data-by="send"><code class="ask"><span>chat.send("password: …")</span></code> <span class="answer"><strong>refused</strong> <span class="why">(block_secrets) blocked MCP tool "send" (PASSWORD)</span></span></li>
-              <li class="call is-clean" data-by="clean"><code class="ask"><span>logs.tail(20)</span></code> <span class="answer"><strong>runs</strong> <span class="why">retry with key [STRIPE_KEY_REDACTED]</span></span></li>
+              <li class="call is-clean" data-by="output"><code class="ask"><span>logs.tail(20)</span></code> <span class="answer"><strong>runs</strong> <span class="why">retry with key [STRIPE_KEY_REDACTED]</span></span></li>
               <li class="call is-run"><code class="ask"><span>tickets.search("login")</span></code> <span class="answer">runs</span></li>
             </ol>
           </div>
@@ -311,7 +279,7 @@ boundaries:
               <li class="call is-refused" data-by="env"><code class="ask"><span>read_file(".env")</span></code> <span class="answer"><strong>refused</strong> <span class="why">GUARDS_DENY_PATH</span></span></li>
               <li class="call is-refused" data-by="send"><code class="ask"><span>send_mail("password: …")</span></code> <span class="answer"><strong>refused</strong> <span class="why">GUARDS_TOOL_CALL_SECRET_BLOCKED</span></span></li>
               <li class="call is-run"><code class="ask"><span>post("The build is green")</span></code> <span class="answer">runs</span></li>
-              <li class="call is-clean" data-by="clean"><code class="ask"><span>reply("Your key is sk-proj-9K8m…")</span></code> <span class="answer"><strong>runs</strong> <span class="why">Your key is [OPENAI_KEY_REDACTED]</span></span></li>
+              <li class="call is-clean" data-by="stream"><code class="ask"><span>reply("Your key is sk-proj-9K8m…")</span></code> <span class="answer"><strong>runs</strong> <span class="why">Your key is [OPENAI_KEY_REDACTED]</span></span></li>
             </ol>
           </div>
           <!-- /stories -->
@@ -388,27 +356,27 @@ boundaries:
         </div>
         <div class="split on-line">
           <figure class="whole-file">
+            <!-- whole-file -->
             <figcaption><span>GUARDS.md</span> <button type="button" class="copy-key" data-copy-target="#example-file" aria-label="Copy the example GUARDS.md">Copy</button></figcaption>
             <pre role="group" id="example-file" tabindex="0" aria-label="An example GUARDS.md"><span class="md-mark">---</span>
-<span class="md-key">guards_spec</span><span class="md-mark">:</span> <span class="md-value">&quot;1.0&quot;</span>
-<span class="md-key">mode</span><span class="md-mark">:</span> <span class="md-value">enforce</span>
-
-<span class="md-key">pii_redaction</span><span class="md-mark">:</span>
-<span class="md-key">  deny_paths</span><span class="md-mark">:</span>
-    <span class="md-mark">-</span> <span class="md-value">&quot;.env&quot;</span>
-    <span class="md-mark">-</span> <span class="md-value">&quot;*.pem&quot;</span>
-
+guards_spec<span class="md-mark">:</span> <span class="md-value">"1.0"</span>
+mode<span class="md-mark">:</span> <span class="md-value">enforce</span>
+pii_redaction<span class="md-mark">:</span>
+  deny_paths<span class="md-mark">:</span>
+    <span class="md-mark">-</span> <span class="md-value">".env"</span>
+    <span class="md-mark">-</span> <span class="md-value">"*.pem"</span>
 <span class="md-mark"># for MCP servers and your app</span>
-<span class="md-key">boundaries</span><span class="md-mark">:</span>
-<span class="md-key">  tool_call</span><span class="md-mark">:</span> <span class="md-value">block_secrets</span>
-<span class="md-key">  tool_output</span><span class="md-mark">:</span> <span class="md-value">redact</span>
-<span class="md-key">  stream_output</span><span class="md-mark">:</span> <span class="md-value">redact</span>
+boundaries<span class="md-mark">:</span>
+  tool_call<span class="md-mark">:</span> <span class="md-value">block_secrets</span>
+  tool_output<span class="md-mark">:</span> <span class="md-value">redact</span>
+  stream_output<span class="md-mark">:</span> <span class="md-value">redact</span>
 <span class="md-mark">---</span>
 
-<span class="md-heading"><span class="md-mark">#</span> Guardrails for this repository</span>
+<span class="md-heading"># Guardrails for this repository</span>
 
 <span class="md-mark">-</span> Ask before you push to main.
 <span class="md-mark">-</span> Never print a key or a password.</pre>
+            <!-- /whole-file -->
           </figure>
           <div class="places">
             <div class="place">

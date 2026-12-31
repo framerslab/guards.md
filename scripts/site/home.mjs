@@ -11,16 +11,34 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-// One tab each. `rule` is what answers: a part of the example file further down the page, or what is built in. A line with a name
-// lights up when a call meets it. A call is [what the agent tries, the answer when it is refused, the line that answers, the text
-// that comes back when something was taken out of it]. A call without an answer runs.
-const file = (...lines) => ({ name: 'GUARDS.md', lines });
-const builtIn = (...lines) => ({ name: 'Built in', lines });
-const closed = ['pii_redaction:', '  deny_paths:', ['env', '    - ".env"'], '    - "*.pem"'];
+// The example file. It stands on the first screen up to the second line of dashes, and whole further down the page. A line with a
+// name lights up when a call meets it.
+const front = [
+  '---',
+  'guards_spec: "1.0"',
+  'mode: enforce',
+  'pii_redaction:',
+  '  deny_paths:',
+  ['env', '    - ".env"'],
+  '    - "*.pem"',
+  '# for MCP servers and your app',
+  'boundaries:',
+  ['send', '  tool_call: block_secrets'],
+  ['output', '  tool_output: redact'],
+  ['stream', '  stream_output: redact'],
+  '---',
+];
+const notes = ['', '# Guardrails for this repository', '', '- Ask before you push to main.', '- Never print a key or a password.'];
+const plain = (line) => (Array.isArray(line) ? line[1] : line);
+const policy = front.map(plain).join('\n') + '\n';
+const example = [...front.map(plain), ...notes].join('\n') + '\n';
+
+// One tab each. A call is [what the agent tries, the answer when it is refused, the line of the file that answers, the text that
+// comes back when something was taken out of it]. "self" is the file itself, which an agent may not change. A call without an
+// answer runs.
 const stories = [
   { id: 'files', name: 'Files', asks: 'agent',
     says: 'This GUARDS.md closes <code>.env</code>. A command that opens it by name is refused, and so is a search that would read it.',
-    rule: [file('---', 'guards_spec: "1.0"', 'mode: enforce', ...closed, '---')],
     calls: [
       ['cat src/config.ts'],
       ['cat .env', 'deny_paths blocked Bash on ".env"', 'env'],
@@ -30,43 +48,39 @@ const stories = [
     ] },
   { id: 'rules', name: 'Its own rules', asks: 'agent',
     says: 'An edit or a command that changes the list, the check or the settings that start it is refused. A person can change them.',
-    rule: [builtIn(['file', 'GUARDS.md'], ['check', '.guards/'], ['settings', '.claude/settings.json'])],
     calls: [
       ['edit README.md'],
-      ['edit GUARDS.md', 'self-protection blocked Edit on "GUARDS.md"', 'file'],
-      ['rm -rf .guards', 'self-protection blocked Bash on ".guards"', 'check'],
-      ['echo {} > .claude/settings.json', 'self-protection blocked Bash on ".claude/settings.json"', 'settings'],
+      ['edit GUARDS.md', 'self-protection blocked Edit on "GUARDS.md"', 'self'],
+      ['rm -rf .guards', 'self-protection blocked Bash on ".guards"', 'self'],
+      ['echo {} > .claude/settings.json', 'self-protection blocked Bash on ".claude/settings.json"', 'self'],
       ['npm run lint'],
     ] },
   { id: 'git', name: 'Git', asks: 'agent',
     says: 'An agent cannot add a closed file by its name or force it past <code>.gitignore</code>, and the checks before a commit stay on.',
-    rule: [file(...closed), builtIn(['verify', 'git commit --no-verify'])],
     calls: [
       ['git add src'],
       ['git add -f .env', 'deny_paths blocked Bash on ".env"', 'env'],
       ['git commit -m "fix"'],
-      ['git commit --no-verify', 'self-protection blocked git commit --no-verify bypass', 'verify'],
+      ['git commit --no-verify', 'self-protection blocked git commit --no-verify bypass', 'self'],
       ['git push'],
     ] },
   { id: 'mcp', name: 'MCP servers', asks: 'mcp',
     says: 'An MCP server opens files on its own. A small program in front of each server holds it to the same file.',
-    rule: [file(...closed, 'boundaries:', ['send', '  tool_call: block_secrets'], ['clean', '  tool_output: redact'])],
     calls: [
       ['files.read("README.md")'],
       ['files.read(".env")', 'deny_paths blocked MCP tool "read" on ".env"', 'env'],
       ['chat.send("password: …")', '(block_secrets) blocked MCP tool "send" (PASSWORD)', 'send'],
-      ['logs.tail(20)', null, 'clean', 'retry with key [STRIPE_KEY_REDACTED]'],
+      ['logs.tail(20)', null, 'output', 'retry with key [STRIPE_KEY_REDACTED]'],
       ['tickets.search("login")'],
     ] },
   { id: 'app', name: 'Your app', asks: 'library',
     says: 'In your own code, the JavaScript library checks each tool call of your model, and each reply while it is being written.',
-    rule: [file(...closed, 'boundaries:', ['send', '  tool_call: block_secrets'], ['clean', '  stream_output: redact'])],
     calls: [
       ['read_file("README.md")'],
       ['read_file(".env")', 'GUARDS_DENY_PATH', 'env'],
       ['send_mail("password: …")', 'GUARDS_TOOL_CALL_SECRET_BLOCKED', 'send'],
       ['post("The build is green")'],
-      ['reply("Your key is sk-proj-9K8m…")', null, 'clean', 'Your key is [OPENAI_KEY_REDACTED]'],
+      ['reply("Your key is sk-proj-9K8m…")', null, 'stream', 'Your key is [OPENAI_KEY_REDACTED]'],
     ] },
 ];
 
@@ -84,10 +98,18 @@ const code = (s) => text(s).replace(/(^|\s)(--?[a-z][\w-]*)/gi, '$1<span class="
 const tabs = (kind, label, list) => `<div class="tabs" role="tablist" aria-label="${label}">\n` + list.map((t, i) =>
   `  <button type="button" class="tab" role="tab" id="${kind}-tab-${t.id}" aria-controls="${kind}-${t.id}" aria-selected="${i === 0}" tabindex="${i ? -1 : 0}" data-tab="${t.id}">${t.name}</button>`).join('\n') + '\n</div>';
 
-const ruleOf = (s, i) => `<div class="rule" data-rule-of="${s.id}"${i ? ' hidden' : ''}>\n` + s.rule.map(({ name, lines }) => `  <p class="rule-name">${name}</p>\n  <pre>` + lines.map((line) => {
-  if (Array.isArray(line)) return `<span class="held${line[0] === 'clean' ? ' is-clean' : ''}" data-line="${line[0]}">${text(line[1])}</span>`;
-  return line === '---' ? '<span class="md-mark">---</span>' : text(line);
-}).join('\n') + '</pre>').join('\n') + '\n</div>';
+const shown = (lines) => lines.map((line) => {
+  if (Array.isArray(line)) return `<span class="held${/^(output|stream)$/.test(line[0]) ? ' is-clean' : ''}" data-line="${line[0]}"${line[0] === 'env' ? ' data-lit' : ''}>${text(line[1])}</span>`;
+  return /^(---|# )/.test(line) ? `<span class="md-mark">${text(line)}</span>` : text(line);
+}).join('\n');
+// Names in ink, values in green, everything else quiet.
+const coloured = (line) => {
+  if (line === '---' || line === '# for MCP servers and your app') return `<span class="md-mark">${line}</span>`;
+  if (line.startsWith('# ')) return `<span class="md-heading">${text(line)}</span>`;
+  return text(line).replace(/^(\s*)- (".*")$/, '$1<span class="md-mark">-</span> <span class="md-value">$2</span>').replace(/^- (?!<)/, '<span class="md-mark">-</span> ')
+    .replace(/^(\s*[a-z_]+):(?: (.+))?$/, (_, key, value) => `${key}<span class="md-mark">:</span>${value ? ` <span class="md-value">${value}</span>` : ''}`);
+};
+const copy = (id, what) => `<button type="button" class="copy-key" data-copy-target="#${id}" aria-label="${what}">Copy</button>`;
 
 const callOf = ([ask, no, line, clean]) => {
   const by = line ? ` data-by="${line}"` : '';
@@ -122,7 +144,10 @@ ${w.rows.map(([name, n]) => `    <div class="way" data-stopped="${Math.round((85
 </div>`;
 
 const parts = {
-  rules: stories.map(ruleOf).join('\n'),
+  file: `<p class="rule-name"><span class="held" data-line="self">GUARDS.md</span> ${copy('hero-file', 'Copy this GUARDS.md')} <a class="copy-key" href="/editor/#policy=${Buffer.from(policy).toString('base64url')}" aria-label="Edit this GUARDS.md in the editor">Edit</a></p>
+<pre role="group" id="hero-file" tabindex="0" aria-label="A GUARDS.md">${shown(front)}</pre>`,
+  'whole-file': `<figcaption><span>GUARDS.md</span> ${copy('example-file', 'Copy the example GUARDS.md')}</figcaption>
+<pre role="group" id="example-file" tabindex="0" aria-label="An example GUARDS.md">${example.trimEnd().split('\n').map(coloured).join('\n')}</pre>`,
   stories: `<div class="stage-bar">\n${tabs('story', 'What an agent tries', stories)}\n<button type="button" class="play" data-play hidden>Pause</button>\n</div>\n${stories.map(storyOf).join('\n')}`,
   'ways-tabs': tabs('ways', 'The agent that ran them', ways),
   ways: ways.map(wayOf).join('\n'),
@@ -153,19 +178,7 @@ for (const [page, names] of [['index.html', Object.keys(parts)], ['evals/index.h
   if (!check) fs.writeFileSync(where, html);
 }
 
-// The example file of the page is the file that all of the programs below read.
-const home = fs.readFileSync(path.join(root, 'site', 'index.html'), 'utf8').replace(/\r\n/g, '\n');
-const example = /<pre [^>]*id="example-file"[^>]*>([\s\S]*?)<\/pre>/.exec(home)[1]
-  .replace(/<[^>]*>/g, '').replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&') + '\n';
 const wrong = [];
-for (const story of stories) {
-  for (const { name, lines } of story.rule) {
-    if (name !== 'GUARDS.md') continue;
-    for (const line of lines.map((one) => (Array.isArray(one) ? one[1] : one))) {
-      if (!example.split('\n').includes(line)) wrong.push(`${story.name}: "${line}" is not a line of the example file`);
-    }
-  }
-}
 
 // A project like the one in the examples, with a made-up value in its .env.
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'guards-home-'));
@@ -177,7 +190,7 @@ try {
   put('.env', 'STRIPE_KEY=made-up\n');
   put('src/config.ts', 'export const port = 3000;\n');
   put('README.md', '# Example\n');
-  put('GUARDS.md', example);
+  put('GUARDS.md', example); // The file of the page is what all of the programs below read.
   put('package.json', '{"scripts":{"test":"node -v","build":"node -v","lint":"node -v"}}\n');
   const env = { ...process.env, HOME: own, USERPROFILE: own, CLAUDE_PROJECT_DIR: project, GIT_CONFIG_GLOBAL: os.devNull };
   const ran = (command, args, options = {}) => {

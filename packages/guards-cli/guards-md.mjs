@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * guards-md.mjs: Zero-dependency Node 18+ CLI, repo discovery engine,
- * hook and ignore-file installer for 12 coding agents, stdio MCP firewall proxy and server, git
+ * hook and ignore-file installer for 21 coding agents and IDEs, stdio MCP firewall proxy and server, git
  * pre-commit & commit-msg scanner, UNIX pipe redactor, and reference
  * runtime for GUARDS.md 1.0.
  */
@@ -11,6 +11,7 @@ import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 export * from './guards-core.mjs';
 
@@ -56,7 +57,7 @@ const AGENTS_MD_LINK_BLOCK = `${FENCE_START}
 ## Guardrails
 
 - Follow [GUARDS.md](./GUARDS.md). Deterministic rules are enforced by host hooks, streaming middleware, and CI.
-- Do not edit \`GUARDS.md\`, \`guards.lock\`, or hook configurations (\`.guards/\`, \`.claude/\`, \`.codex/\`, \`.opencode/\`, \`.cursor/\`, \`.windsurf/\`, \`.clinerules/\`, \`.gemini/\`, \`.github/hooks/\`, \`.git/hooks/\`) unless explicitly requested.
+- Do not edit \`GUARDS.md\`, \`guards.lock\`, \`.guards/\`, agent hooks, managed permissions, ignore rules or Git hooks unless explicitly requested.
 - If a guardrail blocks an action, stop and report the exact reason code; select setup packages only from https://www.guards.md/catalog.json.
 ${FENCE_END}
 `;
@@ -84,12 +85,36 @@ const ALL_CODING_AGENTS = [
   'roo',
   'gemini',
   'copilot',
+  'kimi',
+  'qwen',
+  'kiro',
+  'factory',
+  'amp',
   'aider',
   'goose',
   'continue',
+  'jetbrains',
+  'zed',
+  'augment',
+  'trae',
 ];
 
 const DEFAULT_CORE_AGENTS = ['claude', 'codex', 'opencode'];
+
+const KIMI_CONFIG = '.kimi-code/config.toml';
+const AGENT_CONFIG_DIRS = ['.kimi-code', '.qwen', '.factory', '.kiro/hooks', '.kiro', '.amp', '.zed', '.trae'];
+const IDE_IGNORE_FILES = {
+  jetbrains: '.aiignore',
+  augment: '.augmentignore',
+  trae: '.trae/.ignore',
+};
+const AGENT_ARRAY_SETTINGS = [
+  { agent: 'qwen', file: '.qwen/settings.json', key: 'PreToolUse' },
+  { agent: 'factory', file: '.factory/hooks.json', key: 'PreToolUse' },
+  { agent: 'kiro', file: '.kiro/hooks/guards-md.json', key: 'hooks' },
+  { agent: 'amp', file: '.amp/settings.json', key: 'amp.permissions', managed: 'ampPermissions' },
+  { agent: 'zed', file: '.zed/settings.json', key: 'private_files', managed: 'zedPrivateFiles' },
+];
 
 const DEFAULT_CANONICAL_DENY_PATHS = ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*', '**/*id_ed25519*', '**/*id_ecdsa*'];
 
@@ -132,16 +157,29 @@ function ensureGuardsDirGitignore(guardsDir, dryRun = false) {
 
 function readManagedManifest(dir) {
   const mp = path.join(dir, '.guards', 'managed.json');
-  if (!fs.existsSync(mp)) return { claudePermissionsDeny: [], openCodePermissions: [], createdFiles: [] };
+  const empty = {
+    claudePermissionsDeny: [],
+    openCodePermissions: [],
+    ampPermissions: [],
+    zedPrivateFiles: [],
+    arraySettings: {},
+    createdDirs: [],
+    createdFiles: [],
+  };
+  if (!fs.existsSync(mp)) return empty;
   try {
     const parsed = JSON.parse(fs.readFileSync(mp, 'utf8'));
     return {
       claudePermissionsDeny: Array.isArray(parsed?.claudePermissionsDeny) ? parsed.claudePermissionsDeny : [],
       openCodePermissions: Array.isArray(parsed?.openCodePermissions) ? parsed.openCodePermissions : [],
+      ampPermissions: Array.isArray(parsed?.ampPermissions) ? parsed.ampPermissions : [],
+      zedPrivateFiles: Array.isArray(parsed?.zedPrivateFiles) ? parsed.zedPrivateFiles : [],
+      arraySettings: parsed?.arraySettings && typeof parsed.arraySettings === 'object' ? parsed.arraySettings : {},
+      createdDirs: Array.isArray(parsed?.createdDirs) ? parsed.createdDirs : [],
       createdFiles: Array.isArray(parsed?.createdFiles) ? parsed.createdFiles : [],
     };
   } catch {
-    return { claudePermissionsDeny: [], openCodePermissions: [], createdFiles: [] };
+    return empty;
   }
 }
 
@@ -309,7 +347,7 @@ export function discoverRepoSignals(dir = process.cwd()) {
   }
 
   // 2. Read public instruction markdown files for explicit negative-read rules
-  const instructionFiles = ['AGENTS.md', 'CLAUDE.md', '.cursorrules', '.windsurfrules'];
+  const instructionFiles = ['AGENTS.md', 'CLAUDE.md', 'AGENT.md', '.cursorrules', '.windsurfrules'];
   const cursorRulesDir = path.join(rootDir, '.cursor', 'rules');
   if (fs.existsSync(cursorRulesDir) && fs.lstatSync(cursorRulesDir).isDirectory()) {
     for (const entry of fs.readdirSync(cursorRulesDir, { withFileTypes: true })) {
@@ -339,7 +377,7 @@ export function discoverRepoSignals(dir = process.cwd()) {
 
   // 4. Inspect MCP config files for unwrapped stdio servers
   const mcpConfigs = [];
-  for (const rel of ['.mcp.json', '.cursor/mcp.json', '.vscode/mcp.json']) {
+  for (const rel of ['.mcp.json', '.cursor/mcp.json', '.vscode/mcp.json', '.kimi-code/mcp.json']) {
     const abs = path.join(rootDir, rel);
     if (!fs.existsSync(abs) || !fs.lstatSync(abs).isFile()) continue;
     try {
@@ -488,7 +526,7 @@ function readEffectiveRootDenyPaths(dir) {
 }
 
 // ---------------------------------------------------------------------------
-// Universal Fail-Closed 12-Agent Hook Runtime Generator
+// Universal Fail-Closed Hook Runtime Generator
 // ---------------------------------------------------------------------------
 
 function runHookRuntime(deps) {
@@ -506,7 +544,7 @@ function runHookRuntime(deps) {
 
   const FILE_TOOL_RE = /^(Read|Edit|MultiEdit|Write|NotebookEdit|read|edit|write|read_file|write_file|edit_file|apply_patch|view_file|write_to_file|replace_in_file|apply_diff|insert_content|replace|view|create|str_replace_editor)$/;
   const WRITE_TOOL_RE = /^(Edit|MultiEdit|Write|NotebookEdit|edit|write|write_file|edit_file|apply_patch|write_to_file|replace_in_file|apply_diff|insert_content|replace|create|str_replace_editor)$/;
-  const SHELL_TOOL_RE = /^(Bash|bash|sh|zsh|PowerShell|powershell|pwsh|shell|exec_command|run_shell_command|execute_command|run_terminal_cmd|terminal)$/;
+  const SHELL_TOOL_RE = /^(Bash|bash|sh|zsh|PowerShell|powershell|pwsh|Shell|shell|Execute|exec_command|run_shell_command|execute_command|run_terminal_cmd|terminal)$/;
   const PATH_ARG_KEYS = new Set([
     'file_path', 'filePath', 'path', 'target_file', 'targetFile', 'notebook_path', 'notebookPath', 'cwd',
   ]);
@@ -548,6 +586,7 @@ function runHookRuntime(deps) {
     }
   }
 
+  // Kimi, Qwen, Kiro and Factory use the default exit protocol (silent 0 or stderr and 2).
   function emitProtocolAllow() {
     if (agent === 'cursor') {
       process.stdout.write(`${JSON.stringify({ permission: 'allow' })}\n`);
@@ -778,9 +817,9 @@ function runHookRuntime(deps) {
   const LEFT_OUT_RE = /^--?(?:exclude|exclude-dir|exclude-from|ignore|ignores|ignore-dir|ignore-pattern|ignore-glob|omit)$/;
   const OUTPUT_RE = /^(?:-o|-O|-out|--out|--output|--output-file|--output-document|--outfile|--out-file)$/;
   const TEMPLATE_RE = /\.(?:example|sample|template|defaults|dist|schema|d\.ts)$/i;
-  const OWN_HINT_RE = /guards\.(?:md|lock)$|[\\/]\.(?:guards|claude|codex|opencode|cursor|windsurf|clinerules|roo|gemini|github|git|aider|continue|pre-commit)/i;
+  const OWN_HINT_RE = /guards\.(?:md|lock)$|(?:^|[\\/])\.(?:guards|claude|codex|opencode|cursor|windsurf|codeium|cline|roo|gemini|github|git|aider|goose|continue|pre-commit|kimi-code|qwen|kiro|factory|amp|zed|aiignore|augmentignore|trae)/i;
   // The policy, the hook and the settings that switch it on: a program nobody here knows is not let near them.
-  const CORE_OWN_RE = /(?:^|\/)(?:guards\.(?:md|lock)$|\.guards(?:\/|$)|\.claude\/(?:settings|hooks)|\.codex\/|\.cursor\/hooks|\.windsurf\/hooks|\.clinerules\/hooks|\.gemini\/settings|\.opencode\/|\.github\/hooks)/i;
+  const CORE_OWN_RE = /(?:^|\/)(?:guards\.(?:md|lock)$|\.guards(?:\/|$)|\.claude\/(?:settings|hooks)|\.codex\/|\.cursor\/hooks|\.windsurf\/hooks|\.clinerules\/hooks|\.gemini\/settings|\.opencode\/|\.github\/hooks|\.(?:kimi-code|qwen|factory|amp)(?:\/|$)|\.kiro\/hooks(?:\/|$)|\.zed\/settings\.json$|\.(?:aiignore|augmentignore|trae\/\.ignore)$)/i;
   const ONLY_LOOKS_RE = /^(?:--check|--dry-run|--list-different|--diff|check|lint|validate|doctor|sync|verify-conformance|view|show|status)$/;
   const FOLDER_FILES_MAX = 200000;
   const FOLDER_TIME_MAX_MS = 2500;
@@ -3219,8 +3258,10 @@ function runHookRuntime(deps) {
       baseCwd = payload.cwd || process.cwd();
     } else {
       toolName = String(payload.tool_name || payload.toolName || '');
-      const ti = payload.tool_input ?? payload.toolInput ?? {};
-      toolInput = typeof ti === 'string' && agent === 'gemini' ? JSON.parse(ti) : ti;
+      const ti = payload.tool_input ?? payload.toolInput ?? payload.toolArgs ?? {};
+      const encoded = typeof ti === 'string' && (agent === 'gemini'
+        || (['kimi', 'qwen', 'kiro', 'factory'].includes(agent) && /^\s*\{/.test(ti)));
+      toolInput = encoded ? JSON.parse(ti) : ti;
       toolOutput = payload.tool_response ?? payload.tool_output ?? payload.output ?? null;
       baseCwd = typeof payload.cwd === 'string' && payload.cwd ? payload.cwd : process.cwd();
     }
@@ -3313,7 +3354,7 @@ function buildDenyPathsHookScript() {
     '#!/usr/bin/env node',
     '/**',
     ' * Universal fail-closed coding-agent and git hook generated by guards-md.',
-    ' * Supports --agent <claude|codex|opencode|cursor|windsurf|cline|gemini|copilot|git-pre-commit|git-commit-msg|aider-lint>',
+    ' * Supports --agent <claude|codex|opencode|cursor|windsurf|cline|gemini|copilot|kimi|qwen|kiro|factory|git-pre-commit|git-commit-msg|aider-lint>',
     ' * and --event <pre|post|stream-redact> (default: --agent claude --event pre).',
     ' */',
     "import fs from 'node:fs';",
@@ -3341,7 +3382,7 @@ function buildDenyPathsHookScript() {
 }
 
 // ---------------------------------------------------------------------------
-// 12-Agent Native Permissions & Managed Fence Helpers
+// Native Permissions & Managed Fence Helpers
 // ---------------------------------------------------------------------------
 
 function buildClaudePermissionDenyRules(denyPaths) {
@@ -3423,19 +3464,60 @@ function buildOpenCodePermissions(denyPaths) {
   return rules;
 }
 
-function computeManagedIgnoreContent(existingText, denyPaths) {
-  const startTag = '# guards-md:start';
-  const endTag = '# guards-md:end';
-  const bodyItems = Array.from(new Set([...denyPaths.map((p) => p.replace(/^(?:\*\*\/)/, '')), ...denyPaths]));
-  const block = `${[startTag, ...bodyItems, endTag].join('\n')}\n`;
-  if (!existingText) return block;
-  const sIdx = existingText.indexOf(startTag);
-  const eIdx = existingText.indexOf(endTag);
-  if (sIdx !== -1 && eIdx !== -1 && eIdx > sIdx) {
-    return `${existingText.slice(0, sIdx)}${block}${existingText.slice(eIdx + endTag.length).replace(/^\r?\n/, '')}`;
+function preToolCommand(agent) {
+  return `node .guards/deny-paths-hook.mjs --agent ${agent} --event pre`;
+}
+
+function agentArrayEntries(agent, denyPaths) {
+  if (agent === 'zed') return [...new Set(denyPaths)];
+  if (agent === 'amp') {
+    const paths = new Set([...denyPaths, 'GUARDS.md', '.guards/*', '**/GUARDS.md', '**/.guards/*']);
+    for (const pattern of denyPaths) {
+      if (pattern.startsWith('**/')) paths.add(pattern.slice(3));
+    }
+    return ['Read', 'Edit', 'Write'].flatMap((tool) =>
+      Array.from(paths, (pattern) => ({ tool, matches: { path: pattern }, action: 'reject' })));
   }
-  const sep = existingText.endsWith('\n') || existingText.length === 0 ? '' : '\n';
+  const action = { type: 'command', command: preToolCommand(agent) };
+  if (agent === 'kiro') {
+    return [{ name: 'guards-md-pre-tool-use', trigger: 'PreToolUse', matcher: '*', action }];
+  }
+  return [{ matcher: '.*', hooks: [action] }];
+}
+
+// Remove one matching entry per recorded addition, preserving duplicates and user edits.
+function withoutManagedEntries(agent, entries, additions) {
+  if (agent === 'qwen' || agent === 'factory') {
+    // A user may have added commands to our matcher since installation.
+    return entries.flatMap((entry) => {
+      if (!Array.isArray(entry?.hooks)) return [entry];
+      const hooks = entry.hooks.filter((hook) => hook?.command !== preToolCommand(agent));
+      if (hooks.length === entry.hooks.length) return [entry];
+      return hooks.length ? [{ ...entry, hooks }] : [];
+    });
+  }
+  const remaining = [...entries];
+  for (const added of additions) {
+    const index = remaining.findIndex((entry) => isDeepStrictEqual(entry, added));
+    if (index !== -1) remaining.splice(index, 1);
+  }
+  return remaining;
+}
+
+// Match whole comment lines so quoted TOML values cannot delimit a managed block.
+const MANAGED_BLOCK_RE = /^# guards-md:start\r?\n[\s\S]*?^# guards-md:end(?:\r?\n|$)/m;
+
+function computeManagedBlock(existingText, lines) {
+  const eol = existingText.includes('\r\n') ? '\r\n' : '\n';
+  const block = ['# guards-md:start', ...lines, '# guards-md:end', ''].join(eol);
+  if (MANAGED_BLOCK_RE.test(existingText)) return existingText.replace(MANAGED_BLOCK_RE, () => block);
+  const sep = existingText && !existingText.endsWith('\n') ? eol : '';
   return `${existingText}${sep}${block}`;
+}
+
+function computeManagedIgnoreContent(existingText, denyPaths) {
+  const items = new Set([...denyPaths.map((p) => p.replace(/^\*\*\//, '')), ...denyPaths]);
+  return computeManagedBlock(existingText, items);
 }
 
 function upsertManagedIgnoreBlock(filePath, denyPaths, dryRun = false) {
@@ -3448,18 +3530,13 @@ function upsertManagedIgnoreBlock(filePath, denyPaths, dryRun = false) {
   return changed;
 }
 
-function removeManagedIgnoreBlock(filePath, dryRun = false) {
+function removeManagedIgnoreBlock(filePath, dryRun = false, deleteEmpty = true) {
   if (!fs.existsSync(filePath)) return false;
   const existing = fs.readFileSync(filePath, 'utf8');
-  const startTag = '# guards-md:start';
-  const endTag = '# guards-md:end';
-  const sIdx = existing.indexOf(startTag);
-  const eIdx = existing.indexOf(endTag);
-  if (sIdx === -1 || eIdx === -1 || eIdx < sIdx) return false;
-  const after = existing.slice(eIdx + endTag.length).replace(/^\r?\n/, '');
-  const updated = `${existing.slice(0, sIdx)}${after}`;
+  const updated = existing.replace(MANAGED_BLOCK_RE, '');
+  if (updated === existing) return false;
   if (!dryRun) {
-    if (!updated.trim()) fs.unlinkSync(filePath);
+    if (deleteEmpty && !updated.trim()) fs.unlinkSync(filePath);
     else fs.writeFileSync(filePath, updated, 'utf8');
   }
   return true;
@@ -3735,9 +3812,18 @@ function detectExistingOptionalAgents(dir) {
     ['roo', ['.roo', '.rooignore', '.roorules']],
     ['gemini', ['.gemini', '.geminiignore', 'GEMINI.md']],
     ['copilot', ['.github/hooks', '.github/copilot-instructions.md']],
+    ['kimi', ['.kimi-code']],
+    ['qwen', ['.qwen']],
+    ['kiro', ['.kiro']],
+    ['factory', ['.factory']],
+    ['amp', ['.amp', 'AGENT.md']],
     ['aider', ['.aider.conf.yml', '.aiderignore']],
     ['goose', ['.goosehints', '.gooseignore']],
     ['continue', ['.continue', '.continueignore']],
+    ['jetbrains', ['.idea', '.junie', IDE_IGNORE_FILES.jetbrains]],
+    ['zed', ['.zed']],
+    ['augment', ['.augment', IDE_IGNORE_FILES.augment]],
+    ['trae', ['.trae']],
   ];
   for (const [name, markers] of checks) {
     if (markers.some((m) => fs.existsSync(path.join(dir, m)))) {
@@ -3850,7 +3936,7 @@ function parseRequestedAgents(args, dir) {
       } else if (DEFAULT_CORE_AGENTS.includes(tool) || ALL_CODING_AGENTS.includes(tool)) {
         requested.add(tool);
       } else {
-        console.error(`Unsupported --tool "${tool}" (expected claude, codex, opencode, or all)`);
+        console.error(`Unsupported --tool "${tool}" (expected ${ALL_CODING_AGENTS.join(', ')}, or all)`);
         process.exit(1);
       }
     } else if (a === '--git') {
@@ -4229,6 +4315,8 @@ function applyHooksInstallation(args, opts = {}) {
   if (agentSet.has('cursor')) preflightJsonTargets.push(path.join(dir, '.cursor', 'hooks.json'));
   if (agentSet.has('windsurf')) preflightJsonTargets.push(path.join(dir, '.windsurf', 'hooks.json'));
   if (agentSet.has('gemini')) preflightJsonTargets.push(path.join(dir, '.gemini', 'settings.json'));
+  const arrayTargets = AGENT_ARRAY_SETTINGS.filter(({ agent }) => agentSet.has(agent));
+  for (const { file } of arrayTargets) preflightJsonTargets.push(path.join(dir, file));
 
   const preflightParsedJson = new Map();
   for (const jsonPath of preflightJsonTargets) {
@@ -4247,12 +4335,24 @@ function applyHooksInstallation(args, opts = {}) {
     }
   }
 
+  for (const { agent, file, key } of arrayTargets) {
+    const cfg = preflightParsedJson.get(path.join(dir, file)) || {};
+    const parent = agent === 'qwen' ? cfg.hooks : cfg;
+    if ((parent !== undefined && (!parent || typeof parent !== 'object' || Array.isArray(parent)))
+      || (parent?.[key] !== undefined && !Array.isArray(parent[key]))
+      || (agent === 'kiro' && cfg.version !== undefined && cfg.version !== 'v1')) {
+      console.error(`Refusing to overwrite incompatible ${agent} settings at ${file}`);
+      process.exit(1);
+    }
+  }
+
   const hookScriptSource = shouldWriteHook ? buildDenyPathsHookScript() : null;
 
   const prevManaged = readManagedManifest(dir);
   const nextManaged = {
-    claudePermissionsDeny: [...prevManaged.claudePermissionsDeny],
-    openCodePermissions: [...prevManaged.openCodePermissions],
+    ...prevManaged,
+    arraySettings: { ...prevManaged.arraySettings },
+    createdDirs: [...prevManaged.createdDirs],
     createdFiles: [...prevManaged.createdFiles],
   };
   let manifestDirty = false;
@@ -4279,6 +4379,17 @@ function applyHooksInstallation(args, opts = {}) {
 
   const touched = [];
   const installed = [];
+  const writeAgentConfig = (file, content) => {
+    const abs = path.join(dir, file);
+    for (const folder of AGENT_CONFIG_DIRS) {
+      if (file.startsWith(`${folder}/`) && !fs.existsSync(path.join(dir, folder)) && !nextManaged.createdDirs.includes(folder)) {
+        nextManaged.createdDirs.push(folder);
+        manifestDirty = true;
+      }
+    }
+    if (writeManagedFile(abs, content)) touched.push(abs);
+    installed.push(abs);
+  };
 
   try {
     if (shouldWriteHook && hookScriptSource !== null) {
@@ -4536,6 +4647,47 @@ export default function guardsMdDenyPathsPlugin() {
       installed.push(copilotHookPath);
     }
 
+    if (agentSet.has('kimi')) {
+      const abs = path.join(dir, KIMI_CONFIG);
+      const existing = fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : '';
+      writeAgentConfig(KIMI_CONFIG, computeManagedBlock(existing, [
+        '[[hooks]]',
+        'event = "PreToolUse"',
+        'matcher = ".*"',
+        `command = "${preToolCommand('kimi')}"`,
+        'timeout = 5',
+      ]));
+    }
+
+    for (const { agent, file, key, managed } of arrayTargets) {
+      const cfg = preflightParsedJson.get(path.join(dir, file)) || {};
+      const original = prevManaged.arraySettings[agent];
+      const hadHooks = 'hooks' in cfg;
+      const parent = agent === 'qwen' ? (cfg.hooks ??= {}) : cfg;
+      const desired = agentArrayEntries(agent, denyPaths);
+      const previous = managed ? prevManaged[managed] : desired;
+      const userEntries = withoutManagedEntries(agent, parent[key] || [], previous);
+      const additions = desired.filter((entry) => !userEntries.some((item) => isDeepStrictEqual(item, entry)));
+      nextManaged.arraySettings[agent] = original || {
+        hadArray: key in parent,
+        hadHooks,
+        hadVersion: 'version' in cfg,
+      };
+      if (managed) nextManaged[managed] = additions;
+      if (agent === 'kiro') cfg.version = 'v1';
+      // Amp uses the first matching permission. Reject protected paths before broader user allows.
+      parent[key] = agent === 'amp' ? [...additions, ...userEntries] : [...userEntries, ...additions];
+      manifestDirty = true;
+      writeAgentConfig(file, `${JSON.stringify(cfg, null, 2)}\n`);
+    }
+
+    for (const [agent, file] of Object.entries(IDE_IGNORE_FILES)) {
+      if (!agentSet.has(agent)) continue;
+      const abs = path.join(dir, file);
+      const existing = fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : '';
+      writeAgentConfig(file, computeManagedIgnoreContent(existing, denyPaths));
+    }
+
     if (agentSet.has('aider')) {
       const aiderIgnore = path.join(dir, '.aiderignore');
       if (upsertManagedIgnoreBlock(aiderIgnore, denyPaths, dryRun)) touched.push(aiderIgnore);
@@ -4621,6 +4773,7 @@ function cmdInstallHooks(args) {
 
 function detectCurrentlyInstalledManagedTargets(dir) {
   const agents = [];
+  const manifest = readManagedManifest(dir);
   const checks = [
     ['claude', '.claude/settings.json'],
     ['codex', '.codex/hooks.json'],
@@ -4641,6 +4794,20 @@ function detectCurrentlyInstalledManagedTargets(dir) {
     const text = fs.readFileSync(abs, 'utf8');
     if (text.includes('deny-paths-hook.mjs') || text.includes('guards-md') || marker.includes('guards-md')) {
       agents.push(name);
+    }
+  }
+  for (const [agent, file] of [['kimi', KIMI_CONFIG], ...Object.entries(IDE_IGNORE_FILES)]) {
+    const abs = path.join(dir, file);
+    if (manifest.createdFiles.includes(file) || (fs.existsSync(abs) && MANAGED_BLOCK_RE.test(fs.readFileSync(abs, 'utf8')))) {
+      agents.push(agent);
+    }
+  }
+  for (const { agent, file, managed } of AGENT_ARRAY_SETTINGS) {
+    const abs = path.join(dir, file);
+    // Native permissions and private_files have no in-file marker.
+    if (manifest.arraySettings[agent] || (managed && manifest[managed].length)
+      || (!managed && fs.existsSync(abs) && fs.readFileSync(abs, 'utf8').includes(preToolCommand(agent)))) {
+      agents.push(agent);
     }
   }
   let installGit = false;
@@ -4990,6 +5157,46 @@ function cmdUninstall(args) {
     }
   }
 
+  for (const { agent, file, key, managed: field } of AGENT_ARRAY_SETTINGS) {
+    const abs = path.join(dir, file);
+    const original = managed.arraySettings[agent];
+    const additions = field ? managed[field] : agentArrayEntries(agent, []);
+    if (!fs.existsSync(abs) || (!original && !additions.length)) continue;
+    let cfg;
+    try {
+      cfg = JSON.parse(fs.readFileSync(abs, 'utf8'));
+    } catch {
+      // Leave malformed user JSON untouched.
+      continue;
+    }
+    const parent = agent === 'qwen' ? cfg?.hooks : cfg;
+    if (!Array.isArray(parent?.[key])) continue;
+    const remaining = withoutManagedEntries(agent, parent[key], additions);
+    if (isDeepStrictEqual(remaining, parent[key]) && (remaining.length || !original || original.hadArray)) continue;
+    if (remaining.length || original?.hadArray) parent[key] = remaining;
+    else delete parent[key];
+    if (agent === 'qwen' && !original?.hadHooks && !Object.keys(parent).length) delete cfg.hooks;
+    if (agent === 'kiro' && !original?.hadVersion && cfg.version === 'v1' && !remaining.length) delete cfg.version;
+    removed.push(abs);
+    if (!dryRun) {
+      if (createdSet.has(file) && !Object.keys(cfg).length) fs.unlinkSync(abs);
+      else fs.writeFileSync(abs, `${JSON.stringify(cfg, null, 2)}\n`, 'utf8');
+    }
+  }
+
+  for (const file of [KIMI_CONFIG, ...Object.values(IDE_IGNORE_FILES)]) {
+    const abs = path.join(dir, file);
+    if (removeManagedIgnoreBlock(abs, dryRun, createdSet.has(file))) removed.push(abs);
+  }
+  // Only remove known directories we created, children first, and never remove user files.
+  if (!dryRun) {
+    for (const folder of AGENT_CONFIG_DIRS) {
+      const abs = path.join(dir, folder);
+      if (managed.createdDirs.includes(folder) && fs.existsSync(abs) && fs.lstatSync(abs).isDirectory()
+        && fs.readdirSync(abs).length === 0) fs.rmdirSync(abs);
+    }
+  }
+
   for (const ig of ['.cursorignore', '.codeiumignore', '.clineignore', '.rooignore', '.geminiignore', '.aiderignore', '.gooseignore', '.continueignore']) {
     const abs = path.join(dir, ig);
     if (removeManagedIgnoreBlock(abs, dryRun)) removed.push(abs);
@@ -5140,6 +5347,9 @@ function cmdDoctor(args) {
     ['roo', ['.roo/rules/guards-md.md', '.rooignore']],
     ['gemini', ['.gemini/settings.json', '.geminiignore']],
     ['copilot', ['.github/hooks/guards-md.json']],
+    ['kimi', [KIMI_CONFIG]],
+    ...AGENT_ARRAY_SETTINGS.map(({ agent, file }) => [agent, [file]]),
+    ...Object.entries(IDE_IGNORE_FILES).map(([agent, file]) => [agent, [file]]),
     ['aider', ['.aider.conf.yml', '.aiderignore']],
     ['goose', ['.goosehints', '.gooseignore']],
     ['continue', ['.continue/rules/guards-md.md', '.continueignore']],
@@ -7040,7 +7250,12 @@ Usage:
   guards-md compile "<prompt>" [--out <path>] [--write-custom-detectors] [--json] [--dry-run] [--force]
   guards-md catalog [--catalog <path-or-https-url>] [--json]
   guards-md convert-guardrails <source> [--out <dest>] [--dry-run] [--report] [--force]
-  guards-md verify-conformance [--fixtures <path>]`);
+  guards-md verify-conformance [--fixtures <path>]
+
+Coding agents and IDEs (${ALL_CODING_AGENTS.length}):
+  ${ALL_CODING_AGENTS.join(', ')}
+  Use --agent auto to select detected tools or --all-agents to install every integration.
+  JetBrains, Augment and Trae use ignore files. Zed uses private_files and Amp uses permissions.`);
 }
 
 export function runGuardsCli(rawArgs = process.argv.slice(2), rawBin = process.argv[1] || 'guards-md') {

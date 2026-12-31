@@ -54,7 +54,7 @@ jobs:
           '
 
   node-cli-and-schema:
-    name: Node CLI, pure Web core, MCP, 12-agent hooks & schema check
+    name: Node CLI, pure Web core, MCP, 21-agent integrations & schema check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -67,6 +67,70 @@ jobs:
           node -c packages/guards-cli/guards-md.mjs
           node -c packages/create-guards/create-guards.mjs
           node -c packages/mcp-guards/mcp-guards.mjs
+          for sj in site/theme-init.js site/tier0-engine.js site/guards-compiler-weights.js site/guards-compiler.js site/syntax-highlight.js site/shell-check-browser.js site/app.js site/editor/editor.js site/_worker.js; do
+            node -c "$sj"
+          done
+          node --input-type=module <<'SITE_MOD_TEST'
+          import assert from 'node:assert/strict';
+          import { highlightToHtml } from './site/syntax-highlight.js';
+          import { simulatePreToolUseHook } from './site/shell-check-browser.js';
+          import { parseEditableGuardsPolicy } from './site/tier0-engine.js';
+
+          const decodeEntities = (html) =>
+            html
+              .replace(/<[^>]+>/g, '')
+              .replace(/&quot;/g, '"')
+              .replace(/&gt;/g, '>')
+              .replace(/&lt;/g, '<')
+              .replace(/&amp;/g, '&');
+
+          const samples = [
+            ['yaml-md', '---\nguards_spec: "1.0"\nmode: enforce\n---\n# Title\nNever read `.env`.\n'],
+            ['json', '{\n  "hooks": { "PreToolUse": [{ "matcher": ".*", "timeout": 5, "ok": true }] }\n}\n'],
+            ['toml', '# guards-md:start\n[[hooks]]\nevent = "PreToolUse"\ntimeout = 5\n'],
+            ['diff', '--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -1,2 +1,3 @@\n+# Guardrails\n-old\n'],
+            ['sh', 'npx guards-md init --hooks && cat "$PWD/.env.example" # comment\n'],
+            ['ts', 'import { createGuardPipeline } from "guards-sdk";\nexport const x = 256;\n'],
+            ['python', 'import guards_md\nfor chunk in guards_md.guard_stream(src, holdback_chars=256):\n    pass\n'],
+            ['go', 'package main\nfunc main() { var n int = 42 }\n'],
+            ['rust', 'use guards::StreamProcessor;\nlet mut p = StreamProcessor::new(256);\n'],
+            ['java', 'public final class App { int x = 1; }\n'],
+            ['csharp', 'using Guards.Md;\nawait foreach (var c in GuardsMd.GuardStreamAsync(src)) {}\n'],
+            ['ruby', 'require "guards_md"\nGuardsMd.guard_stream(chunks, holdback_chars: 256) { |c| puts c }\n'],
+          ];
+          for (const [lang, src] of samples) {
+            const html = highlightToHtml(src, lang);
+            assert.ok(!/style=/i.test(html), `Forbidden inline style in ${lang}`);
+            assert.equal(decodeEntities(html), src, `Text drift in ${lang}`);
+            assert.ok(html.includes('class="hl-'), `Expected highlight spans in ${lang}`);
+          }
+
+          const parsed = parseEditableGuardsPolicy('---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths:\n    - "**/.env"\n    - "**/.env.*"\n    - "**/*.pem"\n---\n');
+          assert.equal(parsed.ok, true);
+
+          for (const badCmd of [
+            'cat $(echo .env)',
+            'python3 -c \'print(open(".env").read())\'',
+            'docker compose config',
+            'rm -rf .guards',
+            'git commit -n -m x',
+          ]) {
+            for (const agent of ['claude', 'kimi', 'cursor', 'gemini', 'copilot', 'cline']) {
+              const res = simulatePreToolUseHook({ tool: 'Bash', agent, input: badCmd, policyValid: true, policy: parsed.policy });
+              assert.equal(res.allowed, false, `Expected ${badCmd} blocked on ${agent}`);
+              assert.equal(res.verdict, '[BLOCKED]');
+            }
+          }
+          for (const okCmd of ['rg KEY src', 'cat .env.example']) {
+            const res = simulatePreToolUseHook({ tool: 'Bash', agent: 'claude', input: okCmd, policyValid: true, policy: parsed.policy });
+            assert.equal(res.allowed, true, `Expected ${okCmd} allowed`);
+            assert.equal(res.verdict, '[ALLOWED]');
+          }
+          const failClosed = simulatePreToolUseHook({ tool: 'Bash', agent: 'claude', input: 'cat .env.example', policyValid: false, policyError: 'bad key', policy: null });
+          assert.equal(failClosed.allowed, false);
+          assert.equal(failClosed.verdict, '[FAIL-CLOSED]');
+          console.log('Browser syntax-highlight + shell-check-browser CI assertions PASS');
+          SITE_MOD_TEST
           if grep -E "node:" packages/guards-cli/guards-core.mjs; then
             echo "FAIL: guards-core.mjs must contain zero node:* imports"
             exit 1
@@ -343,10 +407,87 @@ jobs:
             '
           )
 
+          # Exercise the generated files in a clean project and check for drift.
+          "$TMP/guards-md" init --dir "$TMP/all21" --all-agents
+          (
+            cd "$TMP/all21"
+            configs=(
+              .claude/settings.json .codex/hooks.json .opencode/opencode.json
+              .opencode/plugins/guards-md-deny-paths.js .opencode/package.json
+              .cursor/hooks.json .cursorignore .windsurf/hooks.json .codeiumignore
+              .clinerules/hooks/PreToolUse .clineignore .roo/rules/guards-md.md .rooignore
+              .gemini/settings.json .geminiignore .github/hooks/guards-md.json
+              .aider.conf.yml .aiderignore .goosehints .gooseignore .continue/rules/guards-md.md .continueignore
+              .kimi-code/config.toml .qwen/settings.json .kiro/hooks/guards-md.json .factory/hooks.json
+              .amp/settings.json .aiignore .zed/settings.json .augmentignore .trae/.ignore
+            )
+            for file in "${configs[@]}"; do
+              test -s "$file" || { echo "Missing generated config $file"; exit 1; }
+            done
+            "$TMP/guards-md" sync --check --json | node -e '
+              const report = JSON.parse(require("fs").readFileSync(0, "utf8"));
+              if (!report.inSync || new Set(report.syncedAgents).size !== 21) throw Error(JSON.stringify(report));
+            '
+            node --input-type=commonjs <<'NODE'
+            const assert = require("node:assert/strict");
+            const fs = require("node:fs");
+            const { spawnSync } = require("node:child_process");
+            const read = file => fs.readFileSync(file, "utf8");
+            const json = file => JSON.parse(read(file));
+            const command = agent => `node .guards/deny-paths-hook.mjs --agent ${agent} --event pre`;
+            const entry = agent => ({ matcher: ".*", hooks: [{ type: "command", command: command(agent) }] });
+            assert.deepEqual(json(".qwen/settings.json").hooks.PreToolUse, [entry("qwen")]);
+            assert.deepEqual(json(".factory/hooks.json").PreToolUse, [entry("factory")]);
+            assert.deepEqual(json(".kiro/hooks/guards-md.json"), {
+              version: "v1", hooks: [{ name: "guards-md-pre-tool-use", trigger: "PreToolUse", matcher: "*",
+                action: { type: "command", command: command("kiro") } }]
+            });
+            assert.equal(read(".kimi-code/config.toml"), [
+              "# guards-md:start", "[[hooks]]", 'event = "PreToolUse"', 'matcher = ".*"',
+              `command = "${command("kimi")}"`, "timeout = 5", "# guards-md:end", ""
+            ].join("\n"));
+            for (const file of [".aiignore", ".augmentignore", ".trae/.ignore"]) {
+              assert.match(read(file), /^# guards-md:start\n[\s\S]*\*\*\/\.env\n[\s\S]*# guards-md:end\n$/);
+            }
+            const managed = json(".guards/managed.json");
+            assert.ok(managed.zedPrivateFiles.includes("**/.env"));
+            assert.deepEqual(json(".zed/settings.json").private_files, managed.zedPrivateFiles);
+            assert.deepEqual(json(".amp/settings.json")["amp.permissions"], managed.ampPermissions);
+            for (const tool of ["Read", "Edit", "Write"]) {
+              for (const path of ["**/.env", "GUARDS.md", ".guards/*"]) {
+                assert.ok(managed.ampPermissions.some(rule =>
+                  rule.tool === tool && rule.action === "reject" && rule.matches.path === path));
+              }
+            }
+            function hook(agent, tool_name, tool_input, reason) {
+              const result = spawnSync(process.execPath, [".guards/deny-paths-hook.mjs", "--agent", agent, "--event", "pre"],
+                { input: JSON.stringify({ tool_name, tool_input }), encoding: "utf8" });
+              assert.equal(result.status, reason ? 2 : 0, `${agent} ${tool_name} ${result.stderr}`);
+              assert.equal(result.stdout, "");
+              if (reason) assert.ok(result.stderr.includes(reason), result.stderr);
+            }
+            for (const agent of ["kimi", "qwen", "kiro", "factory"]) {
+              hook(agent, "Read", { file_path: ".env" }, "deny_paths");
+              hook(agent, "read_file", { path: "src/index.ts" });
+            }
+            hook("kiro", "shell", { command: "cat .env" }, "deny_paths");
+            hook("factory", "Execute", { command: "cat .env" }, "deny_paths");
+            for (const file of [".kimi-code/config.toml", ".qwen/settings.json", ".kiro/hooks/guards-md.json",
+              ".factory/hooks.json", ".amp/settings.json", ".zed/settings.json", ".aiignore", ".augmentignore", ".trae/.ignore"]) {
+              hook("kimi", "Write", { path: file }, "self-protection");
+            }
+          NODE
+            "$TMP/guards-md" uninstall
+            for file in "${configs[@]}" .guards/managed.json .guards/deny-paths-hook.mjs .kimi-code; do
+              test ! -e "$file" || { echo "Left behind $file"; exit 1; }
+            done
+            test -f GUARDS.md
+          )
+
       - name: Hand the hook the calls an agent makes (folder-wide reads, one-line programs, and what must be let through)
         run: node scripts/test-hook-calls.mjs
 
-      - name: Test 12-agent --all-agents hooks, discover/sync/uninstall, gate, ANSI pipe, pre-commit symlink, and commit-msg denylist
+      - name: Test agent protocols, discover/sync/uninstall, gate, ANSI pipe, pre-commit symlink, and commit-msg denylist
         run: |
           TMP="$(mktemp -d)"
           CLI="$PWD/packages/guards-cli/guards-md.mjs"
@@ -388,35 +529,72 @@ jobs:
           test -f "$TMP/disc/GUARDS.md"
           test ! -f "$TMP/disc/.guards/deny-paths-hook.mjs"
 
-          # 2. All 12 coding agents + protocol JSON decisions
-          node "$CLI" init --dir "$TMP/all12" --all-agents
-          for f in \
-            .claude/settings.json \
-            .codex/hooks.json \
-            .opencode/opencode.json \
-            .cursor/hooks.json \
-            .cursorignore \
-            .windsurf/hooks.json \
-            .codeiumignore \
-            .clinerules/hooks/PreToolUse \
-            .clineignore \
-            .roo/rules/guards-md.md \
-            .rooignore \
-            .gemini/settings.json \
-            .geminiignore \
-            .github/hooks/guards-md.json \
-            .aider.conf.yml \
-            .aiderignore \
-            .goosehints \
-            .gooseignore \
-            .continue/rules/guards-md.md \
-            .continueignore
-          do
-            test -f "$TMP/all12/$f" || { echo "Missing generated agent file: $f"; exit 1; }
-          done
+          # Auto-discovery and exact cleanup in an existing workspace.
+          mkdir -p "$TMP/user"/{.kimi-code,.qwen,.kiro,.factory,.idea,.zed,.augment,.trae}
+          (
+            cd "$TMP/user"
+            touch AGENT.md
+            printf 'model = "user"\nnotes = "# guards-md:start and # guards-md:end"\n' > .kimi-code/config.toml
+            printf '{"mcpServers":{"local":{"command":"node"}}}\n' > .kimi-code/mcp.json
+            node "$CLI" discover --json | node -e '
+              const report = JSON.parse(require("fs").readFileSync(0, "utf8"));
+              if (!report.detectedAgents.includes("amp")) throw Error("AGENT.md did not select Amp");
+              if (!report.mcpConfigs.some(c => c.file === ".kimi-code/mcp.json" && c.unwrappedServers.includes("local"))) {
+                throw Error("Kimi MCP server not discovered");
+              }
+            '
+            node "$CLI" mcp-wrap-config .kimi-code/mcp.json --dry-run | node -e '
+              const config = JSON.parse(require("fs").readFileSync(0, "utf8"));
+              require("assert").deepStrictEqual(config.mcpServers.local.args, ["-y", "mcp-guards", "--", "node"]);
+            '
+            printf '{"$version":2,"hooks":{"PreToolUse":[{"matcher":"Read","hooks":[{"command":"mine"}]}]}}\n' > .qwen/settings.json
+            printf '{"PreToolUse":[{"matcher":"Edit","hooks":[{"command":"mine"}]}]}\n' > .factory/hooks.json
+            mkdir .amp
+            printf '{"amp.permissions":[{"action":"reject","matches":{"path":"**/.env"},"tool":"Read"},{"tool":"*","action":"allow"}]}\n' > .amp/settings.json
+            printf '{"private_files":["**/.env","custom"],"tab_size":2}\n' > .zed/settings.json
+            printf 'custom\n' > .trae/.ignore
+            cp -R . "$TMP/original"
+            node "$CLI" init --agent auto
+            node "$CLI" sync --check --json | node -e '
+              const report = JSON.parse(require("fs").readFileSync(0, "utf8"));
+              if (!report.inSync) throw Error(JSON.stringify(report.updatedFiles));
+              require("assert").deepStrictEqual(report.syncedAgents.sort(),
+                ["amp", "augment", "factory", "jetbrains", "kimi", "kiro", "qwen", "trae", "zed"]);
+            '
+            node "$CLI" install-hooks --agent auto
+            node -e '
+              const fs = require("fs");
+              const file = ".qwen/settings.json";
+              const cfg = JSON.parse(fs.readFileSync(file, "utf8"));
+              const entries = cfg.hooks.PreToolUse;
+              require("assert").equal(entries.length, 2);
+              entries[1].hooks.push({ type: "command", command: "after" });
+              fs.writeFileSync(file, JSON.stringify(cfg));
+            '
+            node "$CLI" uninstall
+            node -e '
+              const read = file => JSON.parse(require("fs").readFileSync(file, "utf8"));
+              for (const file of [".qwen/settings.json", ".factory/hooks.json", ".amp/settings.json", ".zed/settings.json"]) {
+                const expected = read("../original/" + file);
+                if (file === ".qwen/settings.json") {
+                  expected.hooks.PreToolUse.push({ matcher: ".*", hooks: [{ type: "command", command: "after" }] });
+                }
+                require("assert").deepStrictEqual(read(file), expected);
+              }
+            '
+            cmp .kimi-code/config.toml ../original/.kimi-code/config.toml
+            cmp .trae/.ignore ../original/.trae/.ignore
+            mkdir -p .factory
+            printf '{"PreToolUse":[]}\n' > .factory/hooks.json
+            node "$CLI" uninstall
+            grep -Fxq '{"PreToolUse":[]}' .factory/hooks.json
+          )
+
+          # 2. Protocol JSON decisions and post-install user changes
+          node "$CLI" init --dir "$TMP/all21" --all-agents
 
           (
-            cd "$TMP/all12"
+            cd "$TMP/all21"
             node -e '
               const curCfg = JSON.parse(require("fs").readFileSync(".cursor/hooks.json", "utf8"));
               if (!Array.isArray(curCfg.hooks?.beforeFileEdit) || curCfg.hooks.beforeFileEdit.length === 0) {
@@ -454,20 +632,20 @@ jobs:
             const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
             cfg.permissions.deny.push("Bash(rm -rf /)");
             fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n");
-          ' "$TMP/all12"
-          printf 'model: sonnet\n' >> "$TMP/all12/.aider.conf.yml"
-          node "$CLI" uninstall --dir "$TMP/all12"
-          test ! -f "$TMP/all12/.guards/deny-paths-hook.mjs"
-          ! grep -q "deny-paths-hook.mjs" "$TMP/all12/.aider.conf.yml"
-          grep -q "model: sonnet" "$TMP/all12/.aider.conf.yml"
+          ' "$TMP/all21"
+          printf 'model: sonnet\n' >> "$TMP/all21/.aider.conf.yml"
+          node "$CLI" uninstall --dir "$TMP/all21"
+          test ! -f "$TMP/all21/.guards/deny-paths-hook.mjs"
+          ! grep -q "deny-paths-hook.mjs" "$TMP/all21/.aider.conf.yml"
+          grep -q "model: sonnet" "$TMP/all21/.aider.conf.yml"
           node -e '
             const fs = require("fs");
             const cfg = JSON.parse(fs.readFileSync(process.argv[1] + "/.claude/settings.json", "utf8"));
             if (!cfg.permissions?.deny?.includes("Bash(rm -rf /)")) throw new Error("Lost user custom Claude deny rule");
             if (cfg.permissions.deny.includes("Read(./.env.*)")) throw new Error("Failed to remove managed Claude deny rule");
-          ' "$TMP/all12"
-          # Re-install default hooks on all12 for subsequent gate/pipe assertions
-          node "$CLI" install-hooks --dir "$TMP/all12"
+          ' "$TMP/all21"
+          # Re-install default hooks on all21 for subsequent gate/pipe assertions
+          node "$CLI" install-hooks --dir "$TMP/all21"
 
           # Verify pre-existing user deny rules stay unmanaged, post-install user keys survive uninstall, and preflight aborts before disk mutation
           mkdir -p "$TMP/preuser/.claude" "$TMP/preuser/.opencode"
@@ -535,18 +713,18 @@ jobs:
 
           # 3. gate --json and pipe (with ANSI color codes mid-secret)
           TOK="sk-""proj-""9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
-          GATE_ALLOW="$(printf '{"boundary":"input","text":"mail alice@company.org"}' | node "$CLI" gate --dir "$TMP/all12" --json)"
+          GATE_ALLOW="$(printf '{"boundary":"input","text":"mail alice@company.org"}' | node "$CLI" gate --dir "$TMP/all21" --json)"
           echo "$GATE_ALLOW" | grep -q '"decision":"redact"'
           echo "$GATE_ALLOW" | grep -q '\[EMAIL\]'
 
           set +e
-          GATE_BLOCK="$(printf '{"boundary":"tool_call","tool":"Read","args":{"file_path":".env"}}' | node "$CLI" gate --dir "$TMP/all12" --json)"
+          GATE_BLOCK="$(printf '{"boundary":"tool_call","tool":"Read","args":{"file_path":".env"}}' | node "$CLI" gate --dir "$TMP/all21" --json)"
           RC_GATE_BLOCK=$?
           set -e
           test "$RC_GATE_BLOCK" -eq 1
           echo "$GATE_BLOCK" | grep -q '"decision":"block"'
 
-          PIPE_OUT="$(printf 'key=\033[31msk-proj-\033[0m9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m\n' | node "$CLI" pipe --dir "$TMP/all12")"
+          PIPE_OUT="$(printf 'key=\033[31msk-proj-\033[0m9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m\n' | node "$CLI" pipe --dir "$TMP/all21")"
           echo "$PIPE_OUT" | grep -q '\[OPENAI_KEY_REDACTED\]'
 
           # gate stream_output boundary evaluated independently of boundaries.input

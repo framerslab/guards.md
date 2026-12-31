@@ -1002,7 +1002,7 @@ if (!onWindows) {
   const shared = a.read(CODEX) || '';
   const b = place('home-b');
   b.put(CODEX, shared);
-  is('a file that --free wrote on one machine is in line in a second home folder, where its caches are not', shared.includes('"~/.cargo/registry" = "write"') && b.cli('sync', '--check').exit === 0 && /Lock: +on for Codex$/m.test(b.cli('doctor').out) && b.cli('sync').exit === 0 && b.read(CODEX) === shared, `${b.cli('sync', '--check').out}\n${b.cli('doctor').out}`);
+  is('a file that --free wrote on one machine is in line in a second home folder, where its caches are not', shared.includes('"~/.cargo/registry" = "write"') && b.cli('sync', '--check').exit === 0 && /Lock: +on for Codex/.test(b.cli('doctor').out) && !/Lock: .*(?:behind|NOT)/.test(b.cli('doctor').out) && b.cli('sync').exit === 0 && b.read(CODEX) === shared, `${b.cli('sync', '--check').out}\n${b.cli('doctor').out}`);
   is('and --off there takes the lock out of it', b.cli('lock', '--off').exit === 0 && b.read(CODEX) === null, b.read(CODEX));
 }
 

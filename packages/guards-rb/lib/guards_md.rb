@@ -134,6 +134,7 @@ module GuardsMd
     .windsurf .windsurf/* .windsurf/** **/.windsurf **/.windsurf/**
     .clinerules .clinerules/* .clinerules/** **/.clinerules **/.clinerules/**
     .gemini .gemini/* .gemini/** **/.gemini **/.gemini/**
+    .agents/hooks.json **/.agents/hooks.json
     .github/hooks .github/hooks/* .github/hooks/** **/.github/hooks/**
     .git/hooks .git/hooks/* .git/hooks/** **/.git/hooks/**
   ].freeze

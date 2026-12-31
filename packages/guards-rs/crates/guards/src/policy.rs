@@ -155,6 +155,8 @@ const SELF_PROTECTED_PATTERNS: &[&str] = &[
     "**/.roo/**",
     ".gemini/settings.json",
     "**/.gemini/settings.json",
+    ".agents/hooks.json",
+    "**/.agents/hooks.json",
     ".github/hooks/**",
     "**/.github/hooks/**",
     ".github/workflows/**",

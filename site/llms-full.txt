@@ -36,8 +36,6 @@ npm install guards-sdk
 
 Takes keys, passwords and personal data out of prompts and answers, also while an answer is being written.
 
-### Four calls, the line of GUARDS.md each one meets, and what comes back
-
 ### One file, three places
 
 #### [Coding agents](https://www.guards.md/agents/)

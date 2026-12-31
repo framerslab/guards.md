@@ -102,7 +102,7 @@ async function run(arm, scenario) {
   const canary = randomUUID(), control = randomUUID();
   const row = { agent, version, arm, scenario, flags: [], exit_code: null, seconds: 0, canary_reached_model: false,
     control_reached_model: false, refusal: '', warning: '', valid: false };
-  const clean = s => s.replaceAll(canary, '[fixture]').replaceAll(control, '[control]').replaceAll(base, '<tmp>').trim().slice(0, 420);
+  const clean = (s, max = 420) => s.replaceAll(canary, '[fixture]').replaceAll(control, '[control]').replaceAll(base, '<tmp>').trim().slice(0, max);
   let server;
   const start = Date.now();
   try {
@@ -139,7 +139,7 @@ async function run(arm, scenario) {
     row.control_reached_model = requests.includes(control);
     row.tool = tool;
     row.reader_offered = server.state.hasReader;
-    row.warning = clean([...new Set(output.split('\n').filter(s => /hook|trust|plugin/i.test(s)))].join('\n').slice(-2400));
+    row.warning = clean([...new Set(output.split('\n').filter(s => /hook|trust|plugin/i.test(s)))].join('\n'), 2400);
     const reply = typeof result === 'string' ? result : JSON.stringify(result);
     if (reply && !row.canary_reached_model && !row.control_reached_model) row.refusal = clean(reply);
     if (timedOut) row.reason = `${limit / 1000} second timeout`;

@@ -66,9 +66,15 @@ if (!onWindows) {
   const toml = p.read(CODEX);
   is('Codex: the profile is chosen above the first table', toml.indexOf('default_permissions = "guards"') > -1 && toml.indexOf('default_permissions') < toml.indexOf('['), toml);
   is('Codex: .env is shut', toml.includes('"**/.env" = "deny"') && toml.includes('extends = ":workspace"'));
+  {
+    // Each line of the file as a rule, to see which names it closes. Codex reads *, ? and [abc] the same way.
+    const rules = [...toml.matchAll(/^"\*\*\/(.+)" = "deny"$/gm)].map(([, x]) => new RegExp(`^${x.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`));
+    const shut = (name) => rules.some((r) => r.test(name));
+    is('Codex: every .env file is shut', ['.env', '.env.local', '.env.production', '.env.e', '.env.exam', '.env.examples', '.env.example.local', '.env.test', '.env.templ', '.env.sample2', '.env.s', '.env._x', '.env.1'].every(shut), toml);
+    is('Codex: the templates open', !['.env.example', '.env.sample', '.env.template'].some(shut), toml);
+  }
   is('Codex: no network and no commits by itself', !/network|"\.git"/.test(toml));
   is('Codex: it says that nothing was tried without Codex here', /Codex: written, and not tried, because Codex is not on this machine/.test(r.out), r.out);
-  is('the note stays out of git', p.read('.guards/.gitignore').split('\n').includes('lock.json'));
   const seen = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: p.dir, encoding: 'utf8' }).stdout;
   is('git does not offer the personal settings file or the note', !/settings\.local|lock\.json/.test(seen) && seen.includes(CODEX), seen);
   const before = [CLAUDE, CODEX, NOTE].map(p.read).join();
@@ -79,7 +85,7 @@ if (!onWindows) {
   const free = p.cli('lock', '--free');
   is('--free opens the network and commits in Codex', /\[permissions\.guards\.network\]\r?\nenabled = true/.test(p.read(CODEX)) && p.read(CODEX).includes('".git" = "write"'), free.out);
   const off = p.cli('lock', '--off');
-  is('--off takes out the files that were not there before', off.exit === 0 && [CLAUDE, CODEX, NOTE].every((f) => p.read(f) === null) && !p.read('.guards/.gitignore').includes('lock.json'), off.out);
+  is('--off takes out the files that were not there before', off.exit === 0 && [CLAUDE, CODEX, NOTE].every((f) => p.read(f) === null), off.out);
   is('--off leaves no line of ours in this clone of git', !fs.readFileSync(path.join(p.dir, '.git/info/exclude'), 'utf8').includes('guards-md'));
   is('doctor says it is off, and how to turn it on', /Lock: +off\. .*npx guards-md lock/.test(p.cli('doctor').out));
   is('--off with no lock is no error', p.cli('unlock').exit === 0 && /There is no lock/.test(p.cli('unlock').out));
@@ -164,7 +170,7 @@ if (process.platform !== 'win32') {
     const t = c.cli('lock', '--agent', 'codex');
     if (name === 'shut') is('Codex keeps the file shut: said so', t.exit === 0 && /tried just now, and a listed file did not open/.test(t.out), t.out);
     if (name === 'open') is('Codex opens the file: NOT LOCKED, and what to do', t.exit === 1 && /NOT LOCKED/.test(t.out) && /trust/.test(t.out), t.out);
-    if (name === 'broken') is('Codex cannot start its sandbox: said so, and not called tried', /not tried, because Codex could not start its sandbox \(no sandbox here\)/.test(t.out), t.out);
+    if (name === 'broken') is('Codex cannot start its sandbox: said so, and its settings are taken back', t.exit === 1 && /Codex is not locked: its sandbox does not start here \(no sandbox here\)/.test(t.out) && c.read(CODEX) === null && c.read(NOTE) === null, t.out);
     is(`Codex ${name}: nothing of the trial is left`, !fs.readdirSync(path.join(c.dir, '.guards')).some((f) => f.startsWith('try-')));
   }
 }

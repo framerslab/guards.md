@@ -9235,6 +9235,44 @@ function withoutLockBlocks(text, file) {
   return kept.join('');
 }
 
+// Codex's sandbox cannot open one name again behind a pattern. So a pattern such as .env.* becomes the patterns for every
+// name it stands for except those made to be shown: any other first letter, then the same letter and any other second one, and
+// so on. Capitals count as the same letter, as they do for the sandbox on macOS.
+function withoutShown(pattern, shown) {
+  const last = pattern.slice(pattern.lastIndexOf('/') + 1);
+  const before = pattern.slice(0, -1);
+  const head = last.slice(0, -1);
+  if (!last.endsWith('*') || /[*?[\]{}]/.test(head)) return [pattern];
+  const words = shown.filter((name) => name.startsWith(head)).map((name) => name.slice(head.length)).filter(Boolean);
+  if (words.length === 0) return [pattern];
+  const sign = (s) => (/[a-z]/.test(s) ? `[${s}${s.toUpperCase()}]` : s);
+  // Every sign but these, written as ranges: 0-9, _, letters without the ones that lead on to a shown name, and . and -
+  const others = (not) => {
+    const ranges = [];
+    for (const s of 'abcdefghijklmnopqrstuvwxyz') {
+      if (not.includes(s)) continue;
+      const open = ranges[ranges.length - 1];
+      if (open && open[1].charCodeAt(0) === s.charCodeAt(0) - 1) open[1] = s;
+      else ranges.push([s, s]);
+    }
+    const written = ranges.map(([a, b]) => (a === b ? a : `${a}-${b}`)).join('');
+    return `[0-9_.${written}${written.toUpperCase()}-]`;
+  };
+  const out = [];
+  const walk = (start) => {
+    const next = [...new Set(words.filter((w) => w.startsWith(start) && w.length > start.length).map((w) => w[start.length]))];
+    const at = before + [...start].map(sign).join('');
+    if (words.includes(start)) out.push(`${at}?*`);
+    else {
+      if (start) out.push(at);
+      if (next.length > 0) out.push(`${at}${others(next)}*`);
+    }
+    for (const s of next) walk(start + s);
+  };
+  walk('');
+  return out;
+}
+
 // Codex's settings with the lock in them: the profile's name above the first table, the profile itself at the end.
 function withCodexLock(text, file, paths, free) {
   const own = withoutLockBlocks(text, file);
@@ -9243,11 +9281,18 @@ function withCodexLock(text, file, paths, free) {
   const clash = /^[ \t]*(?:\[+[ \t]*["']?permissions["']?[ \t]*\.[ \t]*["']?guards["']?[ \t]*[.\]]|["']?(?:default_permissions|permissions)["']?[ \t]*[.=]).*$/m.exec(own);
   if (clash) throw new LeaveAlone(file, `it has a permission profile of its own ("${clash[0].trim()}"). Add these lines to that profile: ${paths.inside.map((p) => `${JSON.stringify(p)} = "deny"`).join(', ')}`);
   const block = (...lines) => [LOCK_START, ...lines, LOCK_END, ''].join(eol);
+  // Codex reads **/ as any depth, the top included, so a path that is there in both forms needs one line.
+  const denied = paths.inside.filter((p) => !paths.inside.includes(p.replace(/^(.*\/)?(?!\*\*\/)([^/]*)$/, '$1**/$2'))).flatMap((p) => {
+    const written = withoutShown(p, paths.shown);
+    return [...(written.length > 1 ? [`# ${p}, except ${inWords(paths.shown)}:`] : []), ...written.map((w) => `${JSON.stringify(w)} = "deny"`)];
+  });
   const body = [
     '[permissions.guards]', 'extends = ":workspace"', '',
     ...(free ? ['[permissions.guards.network]', 'enabled = true', ''] : []),
-    '[permissions.guards.filesystem]', 'glob_scan_max_depth = 12', ...paths.outside.map((p) => `${JSON.stringify(p)} = "deny"`), '',
-    '[permissions.guards.filesystem.":workspace_roots"]', ...(free ? ['".git" = "write"'] : []), ...paths.inside.map((p) => `${JSON.stringify(p)} = "deny"`),
+    '[permissions.guards.filesystem]', 'glob_scan_max_depth = 12',
+    ...(free ? LOCK_CACHES.filter((c) => fs.existsSync(path.join(os.homedir(), c.slice(2)))).map((c) => `${JSON.stringify(c)} = "write"`) : []),
+    ...paths.outside.map((p) => `${JSON.stringify(p)} = "deny"`), '',
+    '[permissions.guards.filesystem.":workspace_roots"]', ...(free ? ['".git" = "write"'] : []), ...denied,
   ];
   const middle = own && !own.endsWith('\n') ? own + eol : own;
   return `${block('default_permissions = "guards"')}${middle ? eol + middle : ''}${eol}${block(...body)}`;
@@ -9325,50 +9370,40 @@ function writeWhole(file, text) {
   }
 }
 
-// .claude/settings.local.json is one person's own file. Claude Code tells git so when it makes the file itself; here we do, in
-// this clone alone. Returns whether a line was added.
-const EXCLUDE_MARK = '# guards-md:lock';
-function keepOutOfGit(dir, rel) {
+// The note and .claude/settings.local.json are one person's own, so this clone of git is told to pass them by. Claude Code
+// does the same for the second when it makes the file itself. On Linux its sandbox also shows an empty file for each rule
+// that begins with !, and "git add -A" stops at that one. The lines stand in .git/info/exclude, which nobody else gets.
+function tellGitAboutLock(dir, on) {
   const at = askGit(dir, '--git-path', 'info/exclude');
-  if (at === null || gitIgnored(dir, [rel]).length > 0) return false;
+  if (at === null) return;
   const file = path.resolve(dir, at);
   const text = readOwnText(file) || '';
+  const own = withoutLockBlocks(text, file);
+  const top = gitFolderBelowTop(dir) || '';
+  const lines = [LOCK_NOTE, LOCK_FILES.claude, '\\!.env.*'].map((rel) => `/${top ? `${top}/` : ''}${rel}`);
+  const next = on ? `${own}${own && !own.endsWith('\n') ? '\n' : ''}${[LOCK_START, ...lines, LOCK_END].join('\n')}\n` : own;
+  if (next === text) return;
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${text}${text && !text.endsWith('\n') ? '\n' : ''}${EXCLUDE_MARK}\n/${path.posix.join(gitFolderBelowTop(dir) || '', rel)}\n`);
-  return true;
-}
-function letIntoGit(dir) {
-  const at = askGit(dir, '--git-path', 'info/exclude');
-  const text = at === null ? null : readOwnText(path.resolve(dir, at));
-  if (text === null || !text.includes(EXCLUDE_MARK)) return;
-  const lines = text.split(/(?<=\n)/);
-  fs.writeFileSync(path.resolve(dir, at), lines.filter((l, i) => l.trim() !== EXCLUDE_MARK && lines[i - 1]?.trim() !== EXCLUDE_MARK).join(''));
+  fs.writeFileSync(file, next);
 }
 
 function writeLockNote(dir, note) {
   const file = path.join(dir, LOCK_NOTE);
-  const ignore = path.join(dir, '.guards/.gitignore');
-  const lines = (readOwnText(ignore) || '').split(/\r?\n/).filter(Boolean);
-  if (note === null) {
-    fs.rmSync(file, { force: true });
-    if (lines.includes('lock.json')) fs.writeFileSync(ignore, lines.filter((l) => l !== 'lock.json').map((l) => `${l}\n`).join(''));
-    return;
-  }
-  if (!lines.includes('lock.json')) fs.writeFileSync(ignore, [...lines, 'lock.json'].map((l) => `${l}\n`).join(''));
-  writeWhole(file, `${JSON.stringify(note, null, 2)}\n`);
+  tellGitAboutLock(dir, note !== null);
+  if (note === null) fs.rmSync(file, { force: true });
+  else writeWhole(file, `${JSON.stringify(note, null, 2)}\n`);
 }
 
 // Writes a plan. The note goes first: what is remembered and not there does no harm, what is there and not remembered cannot be taken out.
 function carryOutLock(dir, plan) {
   const changed = plan.writes.filter(([file, text]) => readOwnText(file) !== text);
   if (plan.note.agents.length > 0) writeLockNote(dir, plan.note);
-  if (plan.done.includes('claude')) keepOutOfGit(dir, LOCK_FILES.claude);
   for (const [file, text] of changed) writeWhole(file, text);
   return changed.map(([file]) => file);
 }
 
 // Takes the lock out again. Returns the files it changed, or would change, and what it could not do.
-function takeLockOut(dir, dryRun = false) {
+function takeLockOut(dir, dryRun = false, agents = LOCK_AGENTS) {
   const note = readLockNote(dir);
   const touched = [];
   const left = [];
@@ -9396,7 +9431,7 @@ function takeLockOut(dir, dryRun = false) {
       put(file, own, note?.codex ? note.codex.created : true, own.trim() === '');
     },
   };
-  for (const agent of LOCK_AGENTS) {
+  for (const agent of agents) {
     const file = path.join(dir, LOCK_FILES[agent]);
     try {
       steps[agent](file);
@@ -9406,13 +9441,14 @@ function takeLockOut(dir, dryRun = false) {
     }
   }
   if (!dryRun && left.length === 0) {
-    if (note) writeLockNote(dir, null);
-    letIntoGit(dir);
+    const rest = (note?.agents || []).filter((x) => !agents.includes(x));
+    writeLockNote(dir, rest.length > 0 ? Object.fromEntries(Object.entries({ ...note, agents: rest }).filter(([k]) => !agents.includes(k))) : null);
   }
   return { touched, left, was: Boolean(note) || touched.length > 0 };
 }
 
-// Asks Codex's own sandbox for a file that has to be shut, and for one that has to open. No model is asked. 'shut' | 'open' | a reason
+// Asks Codex's own sandbox for a file that has to be shut, and for one that has to open. No model is asked.
+// 'shut' | 'open' | 'broken: why' when the sandbox does not start | or why it was not tried
 function tryCodexLock(dir, paths) {
   const pattern = paths.inside.find((p) => p.startsWith('**/')) || paths.inside[0];
   if (!pattern) return 'there is no listed file inside the project to try it with';
@@ -9426,7 +9462,7 @@ function tryCodexLock(dir, paths) {
     const run = spawnSync('codex', ['sandbox', '--', process.platform === 'win32' ? 'cmd.exe' : '/bin/cat', ...(process.platform === 'win32' ? ['/c', 'type', plain, closed] : [plain, closed])],
       { cwd: dir, encoding: 'utf8', timeout: 20000, shell: process.platform === 'win32' });
     if (run.error) return run.error.code === 'ENOENT' ? 'Codex is not on this machine' : `Codex did not answer (${run.error.code})`;
-    if (!run.stdout.includes('guards-md-plain')) return `Codex could not start its sandbox (${(run.stderr || '').trim().split('\n').pop()})`;
+    if (!run.stdout.includes('guards-md-plain')) return `broken: ${(run.stderr || '').trim().split('\n').pop() || 'no reason given'}`;
     return run.stdout.includes('guards-md-closed') ? 'open' : 'shut';
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
@@ -9462,7 +9498,7 @@ function secondNames(dir, list) {
 }
 
 // What in this project needs a listed file, or something else the sandbox keeps back. Only what is really here, with the words to let it through.
-function whatTheLockStops(dir, except) {
+function whatTheLockStops(dir, except, list) {
   const found = [];
   const has = (...names) => names.some((n) => fs.existsSync(path.join(dir, n)));
   const say = (what, command) => {
@@ -9482,6 +9518,15 @@ function whatTheLockStops(dir, except) {
   }
   const compose = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml'].find((n) => has(n));
   if (compose) say(`${compose}: Docker is reached over a socket outside the project`, 'docker compose *');
+  if (process.platform === 'linux') {
+    let kept = [];
+    try {
+      kept = execFileSync('git', ['ls-files', '-z'], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }).split('\0').filter((f) => f && matchDenyPath(f, list) && !SHOWN_NAMES.includes(path.posix.basename(f)));
+    } catch {
+      // no repository
+    }
+    if (kept.length > 0) found.push({ what: `${kept.slice(0, 3).join(', ')}${kept.length > 3 ? ` and ${kept.length - 3} more` : ''} ${kept.length > 1 ? 'are' : 'is'} closed and in git, so "git add -A" and "git commit -a" stop there. Add files by name, or take ${kept.length > 1 ? 'them' : 'it'} off the list`, command: '' });
+  }
   let remote = '';
   try {
     remote = execFileSync('git', ['config', '--get-regexp', '^remote\\..*\\.(push)?url$'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
@@ -9560,8 +9605,15 @@ function cmdLock(args, off = false) {
     process.exit(1);
   }
   const touched = dryRun ? plan.writes.filter(([file, text]) => readOwnText(file) !== text).map(([file]) => file) : carryOutLock(dir, plan);
-  const tried = plan.done.includes('codex') && !dryRun ? tryCodexLock(dir, plan.paths) : '';
-  const stops = whatTheLockStops(dir, wish.except);
+  let tried = plan.done.includes('codex') && !dryRun ? tryCodexLock(dir, plan.paths) : '';
+  if (tried.startsWith('broken: ')) {
+    // Every command would fail, so Codex gets its settings back.
+    takeLockOut(dir, false, ['codex']);
+    plan.done = plan.done.filter((x) => x !== 'codex');
+    plan.left.push({ agent: 'codex', reason: `its sandbox does not start here (${tried.slice(8)}), and its settings are as they were` });
+    tried = '';
+  }
+  const stops = whatTheLockStops(dir, wish.except, plan.paths.list);
   const names = secondNames(dir, plan.paths.list);
   const ok = plan.left.length === 0 && tried !== 'open';
   if (json) {
@@ -9578,14 +9630,13 @@ function cmdLock(args, off = false) {
     if (touched.length > 0) console.log(`${dryRun ? 'Would be written' : 'Written'}: ${inWords(touched.map(here))}. Start the agent again for it to count.`);
     else console.log('Everything was in place already, so nothing was written.');
   }
-  say('This stops working when an agent starts it. To let one through:', stops.map((s) => `${s.what}:  npx guards-md lock${[...wish.except, s.command].map((c) => ` --except "${c}"`).join('')}`));
+  say('This stops working when an agent starts it. To let one through:', stops.map((s) => (s.command ? `${s.what}:  npx guards-md lock${[...wish.except, s.command].map((c) => ` --except "${c}"`).join('')}` : `${s.what}.`)));
   say('Good to know:', [
     ...names.map((n) => `${n.file} has another name on this disk${n.others.length > 0 ? `, ${inWords(n.others)},` : ''} and that name stays open. Delete it or list it.`),
     ...(wish.except.length > 0 && plan.done.includes('claude') ? [`${inWords(wish.except.map((c) => `"${c}"`))} run${wish.except.length > 1 ? '' : 's'} outside the lock in Claude Code, with everything ${wish.except.length > 1 ? 'they start' : 'it starts'}.`] : []),
     ...(plan.done.includes('codex') ? [
       tried === 'shut' ? 'Codex: tried just now, and a listed file did not open.' : tried && tried !== 'open' ? `Codex: written, and not tried, because ${tried}.` : '',
-      `Codex: --yolo and --sandbox switch the lock off. To work without questions and with it: codex -a never${wish.free ? '' : '. Its sandbox then keeps commits and the network back as well; npx guards-md lock --free opens those two'}.`,
-      ...(plan.paths.shown.length > 0 ? [`Codex: ${inWords(plan.paths.shown)} are closed too. Its sandbox cannot leave one name out of a pattern.`] : []),
+      `Codex: --yolo and --sandbox switch the lock off. To work without questions and with it: codex -a never${wish.free ? '' : '. Its sandbox then keeps commits, the network and package caches back as well; npx guards-md lock --free opens those'}.`,
     ].filter(Boolean) : []),
     'MCP servers and hooks are started by the agent itself and run outside the lock. For MCP servers: npx mcp-guards wrap-config .mcp.json',
   ]);
@@ -9616,6 +9667,7 @@ function tellLock(dir) {
   if (left.length > 0) return `NOT WORKING for ${inWords(left.map((l) => AGENT_NAMES[l.agent]))}: ${left[0].reason}.`;
   if (behind.length > 0) return `on for ${names}, and behind GUARDS.md. Run npx guards-md sync`;
   const tried = agents.includes('codex') ? tryCodexLock(dir, lockedPaths(dir)) : '';
+  if (tried.startsWith('broken: ')) return `NOT WORKING for Codex: its sandbox does not start here (${tried.slice(8)})`;
   return tried === 'open' ? 'NOT WORKING for Codex: a listed file opened in its sandbox. Start codex here once and trust the folder' : `on for ${names}${tried === 'shut' ? ', and just tried with Codex' : ''}`;
 }
 

@@ -1,6 +1,6 @@
 // Tabs, the examples of the home page that play one after the other until the reader takes over, and the strokes of the chart.
-import { bindTabs } from './ui.js';
-import { trackGuardsSiteEvent } from './app.js?v=20261231o';
+import { bindTabs } from './ui.js?v=20261231p';
+import { trackGuardsSiteEvent } from './app.js?v=20261231p';
 
 const still = window.matchMedia('(prefers-reduced-motion: reduce)');
 const wide = window.matchMedia('(min-width: 60.0625em)');
@@ -8,16 +8,14 @@ const phone = window.matchMedia('(max-width: 47.5em)');
 
 function tabsOf(kind, onSelect) {
   const buttons = [...document.querySelectorAll(`[id^="${kind}-tab-"]`)];
-  if (!buttons.length) return null;
+  const panels = buttons.map((button) => document.getElementById(button.getAttribute('aria-controls')));
+  if (!buttons.length || panels.some((panel) => !panel)) return null;
   const select = bindTabs(buttons, 'data-tab', (name, _, chosen) => {
-    for (const button of buttons) {
-      document.getElementById(button.getAttribute('aria-controls')).classList.toggle('is-off', button.getAttribute('data-tab') !== name);
-    }
+    buttons.forEach((button, i) => panels[i].classList.toggle('is-off', button.getAttribute('data-tab') !== name));
     onSelect(name, chosen);
   });
   // The page comes with the first one open and the others hidden, for readers without scripts.
-  for (const button of buttons) {
-    const panel = document.getElementById(button.getAttribute('aria-controls'));
+  for (const panel of panels) {
     panel.classList.toggle('is-off', panel.hidden);
     panel.hidden = false;
   }
@@ -26,30 +24,52 @@ function tabsOf(kind, onSelect) {
 
 function initStage() {
   const gate = document.querySelector('[data-stage]');
-  if (!gate) return;
-  const stage = gate.querySelector('.stage');
-  const key = gate.querySelector('.play');
+  const stage = gate?.querySelector('.stage');
+  const key = gate?.querySelector('.play');
+  if (!stage || !key) return;
   const pulse = gate.querySelector('.pulse');
-  const rules = [...gate.querySelectorAll('[data-rule-of]')];
-  let current = 'files';
-  let round = 0; // The run that is on. An older one stops at its next step.
-  let playing = false;
-  let held = false; // The pointer or the keyboard is on the examples: the next one waits.
+  const lines = [...gate.querySelectorAll('[data-line]')];
+  const reader = { looks: false, points: false, focuses: false };
+  let current = '';
+  let run = null; // What plays now. Aborting it ends its timers as well.
+  let goesOn = false; // The next example follows by itself.
 
-  const pause = (ms) => new Promise((done) => { window.setTimeout(done, ms); });
   const storyOf = (name) => document.getElementById(`story-${name}`);
-  const linesOf = (name) => [...rules.find((rule) => rule.dataset.ruleOf === name).querySelectorAll('[data-line]')];
 
+  // Both waits answer false when the run is over.
+  const wait = (ms, signal) => new Promise((done) => {
+    if (signal.aborted) return done(false);
+    const end = () => { window.clearTimeout(timer); done(false); };
+    const timer = window.setTimeout(() => { signal.removeEventListener('abort', end); done(true); }, ms);
+    signal.addEventListener('abort', end, { once: true });
+  });
+  const waiting = new Set();
+  const changed = () => [...waiting].forEach((look) => look());
+  const until = (test, signal) => new Promise((done) => {
+    const look = () => {
+      if (!signal.aborted && !test()) return;
+      waiting.delete(look);
+      signal.removeEventListener('abort', look);
+      done(!signal.aborted);
+    };
+    waiting.add(look);
+    signal.addEventListener('abort', look);
+    look();
+  });
+  const looks = () => reader.looks && !document.hidden;
+
+  // Everything is there and nothing moves.
   const rest = (name) => {
-    const story = storyOf(name);
-    story.removeAttribute('data-plays');
-    story.querySelectorAll('.call').forEach((call) => call.removeAttribute('data-at'));
-    linesOf(name).forEach((line) => line.removeAttribute('data-off'));
+    storyOf(name).removeAttribute('data-plays');
+    storyOf(name).querySelectorAll('.call').forEach((call) => call.removeAttribute('data-at'));
+    // The lines of the file that answered in this example stay lit.
+    const met = new Set([...storyOf(name).querySelectorAll('[data-by]')].map((call) => call.dataset.by));
+    lines.forEach((line) => line.toggleAttribute('data-lit', met.has(line.dataset.line)));
   };
 
-  // A small light goes down the line, from the file to the call that it answers.
+  // A small light goes down the beam, from the line of the file to the call that it answers.
   const send = (line, call) => {
-    if (!wide.matches || !line || typeof pulse.animate !== 'function') return;
+    if (!wide.matches || typeof pulse?.animate !== 'function') return;
     const top = gate.getBoundingClientRect().top;
     const middle = (el) => { const box = el.getBoundingClientRect(); return box.top + box.height / 2 - top; };
     pulse.animate([
@@ -60,99 +80,101 @@ function initStage() {
     ], { duration: 420, easing: 'cubic-bezier(0.4, 0, 0.3, 1)' });
   };
 
-  const play = async (name) => {
-    const mine = ++round;
+  const play = async (name, signal) => {
     const story = storyOf(name);
     const calls = [...story.querySelectorAll('.call')];
-    const lines = linesOf(name);
     calls.forEach((call) => call.setAttribute('data-at', 'wait'));
-    lines.forEach((line) => line.setAttribute('data-off', ''));
+    lines.forEach((line) => line.removeAttribute('data-lit'));
     story.getBoundingClientRect();
     story.setAttribute('data-plays', '');
-    await pause(260);
+    if (!(await wait(260, signal))) return false;
     for (const call of calls) {
-      if (mine !== round) return false;
       call.setAttribute('data-at', 'asks');
-      await pause(240);
-      if (mine !== round) return false;
-      const line = lines.find((l) => l.dataset.line === call.dataset.by);
+      if (!(await wait(240, signal))) return false;
+      const line = lines.find((one) => one.dataset.line === call.dataset.by);
       if (line) {
-        line.removeAttribute('data-off');
+        line.setAttribute('data-lit', '');
         send(line, call);
       }
       call.setAttribute('data-at', 'checks');
-      await pause(line ? 400 : 260);
-      if (mine !== round) return false;
+      if (!(await wait(line ? 400 : 260, signal))) return false;
       call.setAttribute('data-at', 'done');
-      await pause(300);
+      if (!(await wait(300, signal))) return false;
     }
-    return mine === round;
+    return true;
   };
 
-  const shown = () => stage.getBoundingClientRect().top < window.innerHeight * 0.92 && stage.getBoundingClientRect().bottom > 0 && !document.hidden;
-
+  const show = () => {
+    key.dataset.play = goesOn ? 'pause' : 'play';
+    key.setAttribute('aria-label', goesOn ? 'Pause the examples' : 'Play the examples');
+  };
   const stop = () => {
-    playing = false;
-    round += 1;
+    run?.abort();
+    run = null;
+    goesOn = false;
     gate.classList.remove('is-playing');
     rest(current);
-    key.dataset.play = 'play';
-    key.setAttribute('aria-label', 'Play the examples');
+    show();
   };
-
-  const run = async () => {
-    // On a phone there is no room for the key that pauses, so there the first example plays once and stays.
-    if (phone.matches) {
-      while (!shown()) await pause(400);
+  const start = async (onlyThisOne) => {
+    stop();
+    run = new AbortController();
+    const { signal } = run;
+    goesOn = !onlyThisOne;
+    show();
+    for (;;) {
+      if (!(await until(looks, signal))) return;
       const name = current;
-      if (round === 0 && await play(name)) rest(name);
-      return;
-    }
-    playing = true;
-    key.dataset.play = 'pause';
-    key.setAttribute('aria-label', 'Pause the examples');
-    while (playing) {
-      while (playing && !shown()) await pause(400);
-      if (!playing) return;
-      gate.classList.remove('is-playing');
-      stage.getBoundingClientRect();
-      gate.classList.add('is-playing');
-      const name = current;
-      if (!(await play(name))) return;
-      const mine = round;
-      await pause(4200);
-      while (playing && mine === round && (held || !shown())) await pause(300);
-      if (!playing || mine !== round) return;
+      if (goesOn) {
+        gate.classList.remove('is-playing');
+        stage.getBoundingClientRect();
+        gate.classList.add('is-playing');
+      }
+      if (!(await play(name, signal))) return;
+      if (!goesOn) break;
+      // It stays for as long as somebody points at it or stands on its tab.
+      if (!(await wait(4200, signal)) || !(await until(() => looks() && !reader.points && !reader.focuses, signal))) return;
       rest(name);
       tabs.select(tabs.names[(tabs.names.indexOf(name) + 1) % tabs.names.length]);
     }
+    stop();
   };
 
   const tabs = tabsOf('story', (name, chosen) => {
-    current = name;
-    rules.forEach((rule) => { rule.hidden = rule.dataset.ruleOf !== name; });
-    if (!chosen) return;
     // The reader has picked one: it plays once and stays.
+    if (chosen) stop();
+    current = name;
+    if (!chosen) return;
+    rest(name);
     trackGuardsSiteEvent('guards_example_opened', { example: name });
-    stop();
-    if (!still.matches) play(name).then((whole) => { if (whole) rest(name); });
+    if (!still.matches) start(true);
   });
   if (!tabs) return;
+  [current] = tabs.names;
 
   key.textContent = '';
-  key.addEventListener('click', () => { if (playing) stop(); else run(); });
-  for (const [on, off] of [['pointerenter', 'pointerleave'], ['focusin', 'focusout']]) {
-    stage.addEventListener(on, () => { held = true; });
-    stage.addEventListener(off, () => { held = false; });
+  show();
+  key.addEventListener('click', () => { if (goesOn) stop(); else start(false); });
+  stage.addEventListener('pointerover', (ev) => { reader.points = ev.pointerType === 'mouse' && Boolean(ev.target.closest('.story')); changed(); });
+  stage.addEventListener('pointerleave', () => { reader.points = false; changed(); });
+  const tabRow = stage.querySelector('.tabs');
+  tabRow.addEventListener('focusin', () => { reader.focuses = true; });
+  tabRow.addEventListener('focusout', () => { reader.focuses = false; changed(); });
+  document.addEventListener('visibilitychange', changed);
+  // The key that pauses has no room on a phone, so there nothing goes on by itself.
+  phone.addEventListener('change', stop);
+  still.addEventListener('change', () => { stop(); key.hidden = still.matches; });
+  if (typeof IntersectionObserver === 'function') {
+    new IntersectionObserver(([entry]) => { reader.looks = entry.isIntersecting; changed(); }, { threshold: 0.15 }).observe(stage);
+  } else {
+    reader.looks = true;
   }
-  still.addEventListener('change', () => { if (still.matches) { stop(); key.hidden = true; } else key.hidden = false; });
   if (still.matches) return;
   key.hidden = false;
-  run();
+  start(phone.matches);
 }
 
 function initWays() {
-  const panels = [...document.querySelectorAll('.ways')];
   const start = (panel) => {
     if (still.matches) return;
     panel.setAttribute('data-plays', 'wait');
@@ -161,13 +183,13 @@ function initWays() {
   };
   const tabs = tabsOf('ways', (name, chosen) => { if (chosen) start(document.getElementById(`ways-${name}`)); });
   if (!tabs || still.matches || typeof IntersectionObserver !== 'function') return;
-  const first = panels.find((panel) => !panel.classList.contains('is-off'));
+  const first = document.getElementById(`ways-${tabs.names[0]}`);
   first.setAttribute('data-plays', 'wait');
   const seen = new IntersectionObserver((list) => {
     if (!list.some((entry) => entry.isIntersecting)) return;
     seen.disconnect();
     first.setAttribute('data-plays', 'go');
-  }, { threshold: 0.25 });
+  }, { threshold: 0.2 });
   seen.observe(first);
 }
 

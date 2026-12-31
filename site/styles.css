@@ -46,7 +46,6 @@
   --light: #E9FFF3;
   --beam: 0.78;
   --beside: transparent;
-  --through: #7FD6A6;
 
   /* The foot of a field that can be typed in. */
   --control: #8FAC9A;
@@ -120,7 +119,6 @@
   --light: #0B6B3C;
   --beam: 0.72;
   --beside: #EDF5EF;
-  --through: #2C7E58;
 
   --control: #4C6153;
 }
@@ -541,11 +539,17 @@ blockquote {
   font-weight: 500;
 }
 
-.nav-links a[aria-current="page"],
-.nav-links a[aria-current="location"] {
+.nav-links a[aria-current="page"] {
+  position: relative;
   color: var(--accent);
-  border-bottom-color: var(--accent);
-  font-weight: 500;
+}
+
+.nav-links a[aria-current="page"]::after {
+  position: absolute;
+  inset: auto 10px 3px;
+  height: 2px;
+  background: currentColor;
+  content: "";
 }
 
 .theme-toggle,
@@ -602,6 +606,12 @@ blockquote {
 .github-cta {
   padding-inline: 12px;
   font: 600 var(--ui-size)/1.35 var(--sans);
+}
+
+@media (min-width: 60.0625em) {
+  .github-cta {
+    margin-right: -12px;
+  }
 }
 
 .github-cta svg {
@@ -946,11 +956,20 @@ html:has(.site-menu:popover-open) {
   pointer-events: none;
 }
 
+.gate::before {
+  inset-block: -34px -60px;
+  mask-image: linear-gradient(to bottom, transparent, rgb(0 0 0 / 0.55) 14%, rgb(0 0 0 / 0.8) 40%, #000 58%, #000 86%, transparent);
+}
+
+.split.on-line::before {
+  inset-block: -40px;
+}
+
 /* Daylight comes in on the side where a call gets through. */
 .gate::after,
 .on-line::after {
   position: absolute;
-  z-index: -1;
+  z-index: -2;
   inset-block: 0;
   left: 54%;
   width: 46%;
@@ -1030,21 +1049,30 @@ html:has(.site-menu:popover-open) {
   color: var(--muted);
   font-size: 1.0625rem;
   line-height: 1.5;
-  text-wrap: balance;
+  text-wrap: pretty;
 }
 
 .hero-file {
   position: relative;
   padding-left: var(--after);
-  font: var(--regular) 1.125rem/1.62 var(--mono-own);
+  font: var(--regular) 1.0625rem/1.56 var(--mono-own);
 }
 
-.hero-file figcaption {
-  margin: 4px 0 8px;
+.rule-name {
+  display: flex;
+  flex-wrap: wrap;
+  min-height: var(--target);
+  margin: -6px 0 6px;
+  align-items: center;
+  gap: 8px;
   font-size: 1.25rem;
 }
 
-.rule {
+.rule-name > :first-child {
+  margin-right: 10px;
+}
+
+.hero-file pre {
   font: inherit;
 }
 
@@ -1062,11 +1090,14 @@ html:has(.site-menu:popover-open) {
 
 /* The line of the file that answered. */
 .held {
-  color: var(--deny);
   transition: color 240ms ease;
 }
 
-.held.is-clean {
+.held[data-lit] {
+  color: var(--deny);
+}
+
+.held.is-clean[data-lit] {
   color: var(--accent);
 }
 
@@ -1242,12 +1273,12 @@ html:has(.site-menu:popover-open) {
   display: grid;
   min-width: 0;
   padding-left: var(--after);
-  gap: 1px;
   color: var(--muted);
 }
 
 .answer strong {
   font-weight: inherit;
+  line-height: 1.25;
 }
 
 .is-refused strong {
@@ -1257,7 +1288,7 @@ html:has(.site-menu:popover-open) {
 .why {
   color: var(--text);
   font-size: 1.0625rem;
-  line-height: 1.4;
+  line-height: 1.3;
   overflow-wrap: anywhere;
 }
 
@@ -1318,9 +1349,12 @@ html:has(.site-menu:popover-open) {
 }
 
 /* How an example plays: the call comes in, its stroke runs to the line, a light checks it, the answer appears. */
-.story[data-plays] :is(.ask > span, .ask::after, .answer > *, .answer::before),
-.story[data-plays] .is-run .answer {
-  transition: opacity 260ms ease, transform 380ms cubic-bezier(0.3, 0.7, 0.2, 1);
+.story[data-plays] .ask > span,
+.story[data-plays] .ask::after,
+.story[data-plays] .answer,
+.story[data-plays] .answer > *,
+.story[data-plays] .answer::before {
+  transition: opacity 260ms ease, color 260ms ease, transform 380ms cubic-bezier(0.3, 0.7, 0.2, 1);
 }
 
 .story[data-plays] .ask > span {
@@ -1332,8 +1366,7 @@ html:has(.site-menu:popover-open) {
   transform: translateX(-14px);
 }
 
-.call:is([data-at="wait"], [data-at="asks"]) :is(.ask, .answer)::after,
-.call:is([data-at="wait"], [data-at="asks"]) .ask::after {
+.call[data-at="wait"] .ask::after {
   transform: scaleX(0);
 }
 
@@ -1373,10 +1406,6 @@ html:has(.site-menu:popover-open) {
     opacity: 0.2;
     transform: scale(0.8);
   }
-}
-
-.held[data-off] {
-  color: var(--text);
 }
 
 /* 07b. The sections below it */
@@ -1487,7 +1516,7 @@ html:has(.site-menu:popover-open) {
 }
 
 .passed path {
-  stroke: var(--through);
+  stroke: var(--text);
 }
 
 .way[data-stopped="0"] {
@@ -1542,6 +1571,19 @@ html:has(.site-menu:popover-open) {
   font: 480 3.75rem/1 var(--sans);
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
+}
+
+.ways + p {
+  margin-top: 18px;
+}
+
+.count small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font: var(--regular) 1rem/1.2 var(--sans);
+  letter-spacing: 0;
+  text-align: right;
 }
 
 .ways-note {
@@ -1657,7 +1699,13 @@ html:has(.site-menu:popover-open) {
     padding-right: 0;
   }
 
-  .hero-file,
+  /* The file follows the calls. */
+  .hero-file {
+    grid-row: 3;
+    margin-top: 34px;
+    padding: 0;
+  }
+
   .pulse,
   .gate::before,
   .gate::after {
@@ -1762,8 +1810,18 @@ html:has(.site-menu:popover-open) {
     display: none;
   }
 
-  .tabs {
-    padding-right: var(--gutter);
+  /* The row runs on past the edge, and fades there to say so. */
+  .stage-bar .tabs {
+    padding-right: 56px;
+    scroll-padding-inline: 56px;
+    mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent);
+  }
+
+  /* A file keeps its lines: its comments would fall under the wrong setting. */
+  #spec-example-code,
+  .keeps-lines {
+    white-space: pre;
+    overflow-wrap: normal;
   }
 
   .story-says {
@@ -1793,7 +1851,7 @@ html:has(.site-menu:popover-open) {
   .call {
     order: 2;
     min-height: 0;
-    font-size: 1.125rem;
+    font-size: 1.0625rem;
   }
 
   .call.is-refused {
@@ -1876,6 +1934,10 @@ html:has(.site-menu:popover-open) {
   .count {
     bottom: calc(100% + 4px);
     font-size: 2.25rem;
+  }
+
+  .count small {
+    display: inline;
   }
 
   .split {
@@ -2082,6 +2144,10 @@ html:has(.site-menu:popover-open) {
   margin-block: 14px;
 }
 
+.doc-section > .wrap > .code-frame:not(.is-wide) {
+  max-width: var(--measure);
+}
+
 .code-head > span {
   min-width: 0;
   padding-block: 6px;
@@ -2198,7 +2264,7 @@ main > .doc-section:first-child {
 
 .ruled-table th,
 .ruled-table td {
-  padding: 16px 20px;
+  padding: 13px 20px;
   border: 0;
   text-align: left;
   vertical-align: top;
@@ -2222,17 +2288,9 @@ main > .doc-section:first-child {
   font-weight: 600;
 }
 
-/* Every second row lies on a soft fill. */
-.ruled-table tbody tr:nth-child(odd) > * {
-  background: var(--surface);
-}
 
-.ruled-table tbody tr > :first-child {
-  border-radius: var(--radius-large) 0 0 var(--radius-large);
-}
-
-.ruled-table tbody tr > :last-child {
-  border-radius: 0 var(--radius-large) var(--radius-large) 0;
+.mono-cell:first-child {
+  white-space: nowrap;
 }
 
 .mono-cell {
@@ -2485,12 +2543,12 @@ input[type="radio"] {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px 16px;
-  margin-bottom: 10px;
+  margin-bottom: 22px;
 }
 
 .wb-title {
-  margin: 0;
-  font-size: clamp(1.5rem, 2.8vw, 1.875rem);
+  margin: 0 0 10px;
+  font-size: clamp(1.9375rem, 1.3rem + 1.9vw, 2.875rem);
 }
 
 .wb-compiler-bar,
@@ -2565,7 +2623,7 @@ input[type="radio"] {
 .wb-split {
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: 14px;
+  gap: 28px 40px;
   align-items: start;
   margin-top: 8px;
 }
@@ -2573,20 +2631,17 @@ input[type="radio"] {
 .wb-controls-pane {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 28px;
 }
 
 .wb-field-group {
-  padding: 11px 12px;
   border: var(--edge);
-  border-radius: var(--radius);
-  background: var(--surface);
 }
 
 .wb-group-title {
   margin: 0 0 8px;
-  font: 600 1rem/1.35 var(--sans);
-  color: var(--accent);
+  font: 540 1.25rem/1.35 var(--sans);
+  letter-spacing: -0.012em;
   text-wrap: balance;
 }
 
@@ -2665,13 +2720,9 @@ input[type="radio"] {
 }
 
 .wb-status-bar {
-  margin-top: 12px;
-  padding: 9px 12px;
-  border: var(--edge);
-  border-radius: var(--radius);
-  background: var(--surface);
+  margin-top: 18px;
   color: var(--accent);
-  font: 600 1rem/1.45 var(--sans);
+  font: 500 1.0625rem/1.45 var(--sans);
 }
 
 .wb-status-bar.is-error {
@@ -2947,12 +2998,7 @@ input[type="radio"] {
   }
 
   .stack-table tbody tr {
-    padding: 14px var(--in);
-    border-radius: var(--radius-large);
-  }
-
-  .stack-table tbody tr:nth-child(odd) {
-    background: var(--surface);
+    padding: 16px var(--in);
   }
 
   .stack-table tbody tr:nth-child(n) > * {
@@ -3320,7 +3366,6 @@ td .copy-row {
     --muted: #FFFFFF;
     --accent: #C9FFC5;
     --deny: #FFDAD6;
-    --through: #C9FFC5;
     --control: #FFFFFF;
     --edge: 1px solid #C5D6CB;
     --beam: 1;
@@ -3335,7 +3380,6 @@ td .copy-row {
     --muted: #000000;
     --accent: #003114;
     --deny: #570B08;
-    --through: #003114;
     --control: #000000;
     --edge: 1px solid #24382C;
     --beam: 1;
@@ -3396,5 +3440,15 @@ td .copy-row {
   .result-refused {
     forced-color-adjust: auto;
     font-weight: 700;
+  }
+}
+
+/* On paper nothing plays. */
+
+@media print {
+  .ways[data-plays] svg,
+  .ways[data-plays] .count {
+    opacity: 1;
+    clip-path: none;
   }
 }

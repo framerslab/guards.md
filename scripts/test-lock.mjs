@@ -1027,7 +1027,7 @@ if (!onWindows) {
   // command asks whether Codex's file is in git, which is after it has read Claude Code's.
   const p = place('meanwhile');
   const saved = '{"permissions":{"allow":["Bash(ls)"]}}';
-  fs.writeFileSync(path.join(p.home, 'bin/git'), `#!/bin/sh\ncase "$*" in *--error-unmatch*) [ -e "$HOME/once" ] || { touch "$HOME/once"; printf '%s' '${saved}' > .claude/settings.local.json; };; esac\nexec "${git}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(p.home, 'bin/git'), `#!/bin/sh\ncase "$*" in *--error-unmatch*) [ -e "$HOME/once" ] || { : > "$HOME/once"; printf '%s' '${saved}' > .claude/settings.local.json; };; esac\nexec "${git}" "$@"\n`, { mode: 0o755 });
   const r = p.cli('lock');
   is('what an agent wrote into its settings while the command ran is not written over', r.exit === 1 && /\.claude\/settings\.local\.json changed while this ran, and what was written there meanwhile is left as it is\. Run this again\./.test(r.out) && p.read(CLAUDE) === saved, `${r.out}\n${p.read(CLAUDE)}`);
   is('the next run puts the lock in, and --off gives that file back', p.cli('lock').exit === 0 && p.json(CLAUDE).permissions.allow[0] === 'Bash(ls)' && p.json(CLAUDE).sandbox.enabled === true && p.cli('lock', '--off').exit === 0 && p.read(CLAUDE) === saved, p.read(CLAUDE));

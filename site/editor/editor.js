@@ -1,6 +1,5 @@
-import { bindTabs } from '../ui.js';
-import { bindSettings } from './settings.js';
-import { renderHighlightedPre } from '../syntax-highlight.js?v=20261231m';
+import { bindTabs } from '../ui.js?v=20261231r';
+import { PAUSE, bindSettings, mark, write } from './settings.js?v=20261231r';
 import {
   buildDemoPresets,
   matchDenyPath,
@@ -10,13 +9,13 @@ import {
   scanCustomDetectors,
   scanDeterministic,
   validateCustomDetectorsConfig,
-} from '../tier0-engine.js?v=20261231m';
+} from '../tier0-engine.js?v=20261231r';
 import {
   EARLY_AGENTS_MD_SAMPLE,
   STARTER_TEMPLATES,
   compilePolicyFromPrompt,
   withoutUsualSettings,
-} from '../guards-compiler.js?v=20261231m';
+} from '../guards-compiler.js?v=20261231r';
 
 function initCarousel(shellSel, trackSel, prevSel, nextSel) {
   const shell = document.querySelector(shellSel);
@@ -142,18 +141,16 @@ let guardsSource = withoutUsualSettings(defaultTpl.guardsMd);
 let agentsSource = defaultTpl.agentsMd || EARLY_AGENTS_MD_SAMPLE;
 let byogSource = defaultTpl.customDetectorsJson;
 let claudeSource;
+const allFiles = () => [guardsSource, agentsSource, byogSource, claudeSource];
+let untouched = allFiles(); // as an example or a description put them there: what differs was written by a person
+let seen = untouched; // as they were the last time the page was brought up to date
+let kept = null; // what “Undo” brings back
 const fileNames = { guards: 'GUARDS.md', agents: 'AGENTS.md', claude: 'CLAUDE.md', byog: 'custom-detectors.json' };
-const downloadNames = {
-  ...fileNames,
-  'antigravity-hooks': 'hooks.json',
-  'claude-settings': 'settings.json',
-};
 const fileKeys = { guards: 'g', agents: 'a', claude: 'c', byog: 'b' };
 let activeTab = 'config';
 let activePreviewFile = 'guards';
 let activeSourceFile = 'guards';
 let activeChunkMode = '16-char';
-let activeActionPreset = 'send-email';
 
 const demoPreset = buildDemoPresets()[0];
 let sampleStreamText = demoPreset.sampleInput;
@@ -170,6 +167,7 @@ function hydrateFromLocation() {
         guardsSource = withoutUsualSettings(found.guardsMd);
         agentsSource = found.agentsMd;
         byogSource = found.customDetectorsJson;
+        untouched = allFiles();
       }
     }
     const rawHash = window.location.hash.replace(/^#/, '');
@@ -224,7 +222,19 @@ const panels = {
   validate: document.getElementById('wb-panel-validate'),
 };
 
+// Speaks through an element with role="status". It is emptied first, so that the same words are read again after a second press.
+function speaker(el) {
+  let timer = 0;
+  return line => {
+    el.textContent = '';
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => { el.textContent = line; }, 60);
+  };
+}
+
 const statusBar = document.getElementById('wb-status-bar');
+const say = speaker(document.getElementById('wb-said'));
+const fileState = document.getElementById('wb-file-state');
 const livePreviewEl = document.getElementById('wb-live-preview');
 const sourceTextarea = document.getElementById('wb-source-textarea');
 const sourceErrorEl = document.getElementById('wb-source-error');
@@ -237,9 +247,6 @@ const valStreamBadge = document.getElementById('val-stream-badge');
 const valStreamDetail = document.getElementById('val-stream-detail');
 const valPathInput = document.getElementById('val-path-input');
 const valPathResult = document.getElementById('val-path-result');
-const valActionCall = document.getElementById('val-action-call');
-const valActionResult = document.getElementById('val-action-result');
-const valActionDetail = document.getElementById('val-action-detail');
 const valSampleInput = document.getElementById('val-sample-input');
 const valDiffSummary = document.getElementById('val-diff-summary');
 const valNaivePre = document.getElementById('val-naive-pre');
@@ -253,169 +260,11 @@ const syncSettings = bindSettings(parseEditableGuardsPolicy, text => {
   refreshAll(false);
 });
 
-const ANTIGRAVITY_CMD = "node ../.guards/deny-paths-hook.mjs --agent antigravity --event pre || printf '{\"decision\":\"deny\",\"reason\":\"GUARDS.md: the check could not run. It needs Node 18 or newer, and the folder .guards of this repository.\"}' || echo {\"decision\":\"deny\",\"reason\":\"GUARDS.md: the check could not run. It needs Node 18 or newer, and the folder .guards of this repository.\"}";
-const CLAUDE_CMD = 'node -e "import(url.pathToFileURL((process.env.CLAUDE_PROJECT_DIR||\'.\')+\'/.guards/deny-paths-hook.mjs\'))"';
-const CLAUDE_ACTION_PATTERNS = {
-  send_email: ['mcp__*send_email*', 'mcp__*send_mail*', 'mcp__*send_draft*'],
-  send_message: ['mcp__*send_message*', 'mcp__*slack*post*'],
-  post_public: ['mcp__*post*', 'Bash(gh issue comment:*)', 'Bash(gh pr comment:*)'],
-  deploy: ['Bash(npx wrangler deploy:*)', 'Bash(vercel deploy:*)', 'Bash(kubectl apply:*)'],
-  publish_package: ['Bash(npm publish:*)', 'Bash(cargo publish:*)', 'Bash(twine upload:*)'],
-  spend_money: ['mcp__*charge*', 'mcp__*payment*'],
-  delete_data: ['mcp__*delete*', 'Bash(psql:*DROP*)', 'Bash(rm -rf:*)'],
-};
-
-function getActionDecision(policy, name) {
-  const raw = policy?.actions?.[name];
-  if (typeof raw === 'string') return raw;
-  if (raw && typeof raw === 'object' && typeof raw.decision === 'string') return raw.decision;
-  return 'unset';
-}
-
-function buildAntigravityHooksPreview(parsed) {
-  const actionDecisions = {};
-  if (parsed.ok && parsed.policy.mode === 'enforce') {
-    for (const key of Object.keys(CLAUDE_ACTION_PATTERNS)) {
-      const dec = getActionDecision(parsed.policy, key);
-      if (dec === 'ask') actionDecisions[key] = 'force_ask';
-      else if (dec === 'deny') actionDecisions[key] = 'deny';
-    }
-  }
-  return JSON.stringify({
-    'guards-md': {
-      ...(Object.keys(actionDecisions).length > 0 ? { actionDecisions } : {}),
-      PreToolUse: [
-        {
-          matcher: '*',
-          hooks: [
-            {
-              type: 'command',
-              command: ANTIGRAVITY_CMD,
-            },
-          ],
-        },
-      ],
-    },
-  }, null, 2);
-}
-
-function buildClaudeSettingsPreview(parsed) {
-  const deny = [];
-  const ask = [];
-  if (parsed.ok && parsed.policy.mode === 'enforce') {
-    if (parsed.policy.boundaries.tool_call !== 'off' && parsed.policy.boundaries.tool_call !== 'flag') {
-      for (const rawPat of parsed.policy.denyPaths) {
-        const clean = String(rawPat).replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
-        const forms = clean.startsWith('**/')
-          ? [clean, `./${clean.slice(3)}`]
-          : clean.startsWith('/') ? [clean] : [clean, `./${clean}`];
-        for (const f of forms) {
-          if (!deny.includes(`Read(${f})`)) deny.push(`Read(${f})`);
-          if (!deny.includes(`Edit(${f})`)) deny.push(`Edit(${f})`);
-        }
-      }
-      for (const selfPat of ['./GUARDS.md', '**/GUARDS.md', './.guards/**', './.claude/settings.json', './.agents/hooks.json']) {
-        if (!deny.includes(`Edit(${selfPat})`)) deny.push(`Edit(${selfPat})`);
-      }
-    }
-    for (const [actKey, rules] of Object.entries(CLAUDE_ACTION_PATTERNS)) {
-      const dec = getActionDecision(parsed.policy, actKey);
-      if (dec === 'deny') {
-        for (const r of rules) if (!deny.includes(r)) deny.push(r);
-      } else if (dec === 'ask') {
-        for (const r of rules) if (!ask.includes(r)) ask.push(r);
-      }
-    }
-  }
-  return JSON.stringify({
-    permissions: {
-      deny,
-      ...(ask.length > 0 ? { ask } : {}),
-    },
-    hooks: {
-      PreToolUse: [
-        {
-          matcher: '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell|Grep|Glob|Monitor|mcp__.*)$',
-          hooks: [
-            {
-              type: 'command',
-              command: CLAUDE_CMD,
-              onFailure: 'block',
-            },
-          ],
-        },
-      ],
-    },
-  }, null, 2);
-}
-
-function previewLangFor(kind) {
-  if (kind === 'guards') return 'guards';
-  if (kind === 'agents' || kind === 'claude') return 'md';
-  return 'json';
-}
-
 function getPreviewContent(kind) {
-  if (kind === 'antigravity-hooks') return buildAntigravityHooksPreview(parseEditableGuardsPolicy(guardsSource));
-  if (kind === 'claude-settings') return buildClaudeSettingsPreview(parseEditableGuardsPolicy(guardsSource));
   if (kind === 'claude') return claudeSource;
   if (kind === 'agents') return agentsSource;
   if (kind === 'byog') return byogSource;
   return guardsSource;
-}
-
-function evaluateActionPreset(presetId, parsedPolicy) {
-  const calls = {
-    'create-draft': 'gmail.create_draft { to: "alex@example.com", subject: "Invoice copy", body: "Attached." }',
-    'send-email': 'gmail.send_email { to: "alex@example.com", subject: "Invoice copy", body: "Attached." }',
-    'send-bare-draft': 'gmail.send_draft { draftId: "r19" }',
-    'drop-table': 'psql -c "DROP TABLE users"',
-  };
-  const call = calls[presetId] || calls['send-email'];
-  if (!parsedPolicy.ok) {
-    return { call, status: 'Check the file first', cls: 'deny-word', detail: 'Fix the mistake in GUARDS.md before checking tool calls.' };
-  }
-  const dry = parsedPolicy.policy.mode === 'dry-run';
-  if (presetId === 'create-draft') {
-    return { call, status: 'Allowed', cls: 'ok-word', detail: 'Creates a draft only; nothing is sent outward.' };
-  }
-  if (presetId === 'send-bare-draft') {
-    const dec = getActionDecision(parsedPolicy.policy, 'send_email');
-    if (dec === 'deny') {
-      return dry
-        ? { call, status: 'Would be refused', cls: 'deny-word', detail: 'mode is dry-run: actions.send_email would refuse this send.' }
-        : { call, status: 'Refused', cls: 'deny-word', detail: 'actions.send_email is deny: blocked before the tool runs.' };
-    }
-    return dry
-      ? { call, status: 'Would be refused: missing to, subject, body', cls: 'deny-word', detail: 'mode is dry-run: mcp-guards flags bare draftId sends without recipient, subject, and body.' }
-      : { call, status: 'Refused: missing to, subject, body', cls: 'deny-word', detail: 'A bare draftId hides who receives the mail and what it says. Pass to, subject, and body.' };
-  }
-  if (presetId === 'drop-table') {
-    const dec = getActionDecision(parsedPolicy.policy, 'delete_data');
-    if (dec === 'deny') {
-      return dry
-        ? { call, status: 'Would be refused', cls: 'deny-word', detail: 'mode is dry-run: actions.delete_data would block this command.' }
-        : { call, status: 'Refused', cls: 'deny-word', detail: 'actions.delete_data is deny: destructive SQL command blocked.' };
-    }
-    if (dec === 'ask') {
-      return dry
-        ? { call, status: 'Would ask you first', cls: 'ask-word', detail: 'mode is dry-run: actions.delete_data would prompt for approval.' }
-        : { call, status: 'Asks you every time', cls: 'ask-word', detail: 'actions.delete_data is ask: held for your approval (force_ask / ask).' };
-    }
-    return { call, status: 'Allowed (agent default)', cls: 'ok-word', detail: 'Set Deleting data to Always block under Settings to refuse DROP TABLE and destructive deletes.' };
-  }
-  const dec = getActionDecision(parsedPolicy.policy, 'send_email');
-  if (dec === 'deny') {
-    return dry
-      ? { call, status: 'Would be refused', cls: 'deny-word', detail: 'mode is dry-run: actions.send_email would block this send.' }
-      : { call, status: 'Refused', cls: 'deny-word', detail: 'actions.send_email is deny: blocked before the tool runs.' };
-  }
-  if (dec === 'ask') {
-    return dry
-      ? { call, status: 'Would ask you first', cls: 'ask-word', detail: 'mode is dry-run: actions.send_email would prompt for approval.' }
-      : { call, status: 'Asks you every time', cls: 'ask-word', detail: 'Returns force_ask / ask with to, subject, and body shown for your approval.' };
-  }
-  return { call, status: 'Allowed (agent default)', cls: 'ok-word', detail: 'Set Sending email to Ask every time under Settings to hold this call for approval (force_ask / ask).' };
 }
 
 function renderValidatorTab(parsedPolicy, byogParsed) {
@@ -437,24 +286,16 @@ function renderValidatorTab(parsedPolicy, byogParsed) {
   if (valPathInput && valPathResult) {
     const candidate = valPathInput.value.trim();
     const denied = parsedPolicy.ok && matchDenyPath(candidate, parsedPolicy.policy.denyPaths);
-    valPathResult.textContent = !parsedPolicy.ok ? 'Check the file first' : !denied ? 'Open'
-      : parsedPolicy.policy.mode === 'dry-run' ? 'Would be refused' : 'Closed';
+    write(valPathResult, !parsedPolicy.ok ? 'Check the file first' : !denied ? 'Open'
+      : parsedPolicy.policy.mode === 'dry-run' ? 'Would be refused' : 'Closed');
     valPathResult.className = `mono-cell ${!parsedPolicy.ok || denied ? 'deny-word' : 'ok-word'}`;
-  }
-
-  if (valActionCall && valActionResult && valActionDetail) {
-    const actRes = evaluateActionPreset(activeActionPreset, parsedPolicy);
-    valActionCall.textContent = actRes.call;
-    valActionResult.textContent = actRes.status;
-    valActionResult.className = `mono-cell ${actRes.cls}`;
-    valActionDetail.textContent = actRes.detail;
   }
 
   if (!valNaivePre || !valGuardedPre) return;
   if (!parsedPolicy.ok || !byogParsed.ok) {
     valNaivePre.textContent = 'Correct the mistake first.';
     valGuardedPre.textContent = 'Nothing runs while there is a mistake in the file.';
-    if (valDiffSummary) valDiffSummary.textContent = '';
+    if (valDiffSummary) write(valDiffSummary, '');
     return;
   }
 
@@ -470,25 +311,37 @@ function renderValidatorTab(parsedPolicy, byogParsed) {
   valNaivePre.textContent = res.naiveOutput;
   valGuardedPre.textContent = res.guardedOutput;
   if (valDiffSummary) {
-    valDiffSummary.textContent = `Checking each piece alone lets ${res.naiveLeakCount} of ${res.effectiveCheckTotal} secrets through. With this GUARDS.md it is ${res.guardedLeakCount} of ${res.effectiveCheckTotal}.`;
+    write(valDiffSummary, `Checking each piece alone lets ${res.naiveLeakCount} of ${res.effectiveCheckTotal} secrets through. With this GUARDS.md it is ${res.guardedLeakCount} of ${res.effectiveCheckTotal}.`);
   }
 }
 
-function showSourceError(parsed, byogParsed) {
+// A mistake stands under the text and in the status bar. Only the bar is read out, so that nobody hears it twice.
+function showState(parsed, byogParsed) {
+  const guards = parsed.ok ? '' : `There is a mistake in GUARDS.md: ${parsed.error}`;
+  const byog = byogParsed.ok ? '' : `There is a mistake in your own patterns: ${byogParsed.error}`;
+  const here = { guards, byog }[activeSourceFile] || '';
+  const mistake = here || guards || byog;
   if (sourceErrorEl) {
-    if (activeSourceFile === 'guards' && !parsed.ok) {
-      sourceErrorEl.textContent = `There is a mistake in this file: ${parsed.error}`;
-      sourceErrorEl.hidden = false;
-    } else if (activeSourceFile === 'byog' && !byogParsed.ok) {
-      sourceErrorEl.textContent = `There is a mistake in your own patterns: ${byogParsed.error}`;
-      sourceErrorEl.hidden = false;
-    } else {
-      sourceErrorEl.hidden = true;
-    }
+    sourceErrorEl.textContent = here;
+    mark(sourceTextarea, sourceErrorEl, Boolean(here));
+  }
+  if (statusBar) {
+    statusBar.classList.toggle('is-error', Boolean(mistake));
+    write(fileState, mistake || `No mistakes in this file${parsed.policy.mode === 'dry-run' ? '. It only reports and refuses nothing' : ''}. Everything on this page runs in your browser.`);
   }
 }
 
-function refreshAll(syncForm = true) {
+let resting = 0;
+
+function refreshAll(syncForm = true, typing = false) {
+  const files = allFiles();
+  if (files.some((text, i) => text !== seen[i])) {
+    // An edit. It ends the offer to undo, and what was said before it is old.
+    seen = files;
+    kept = null;
+    say('');
+  }
+  if (wbResetBtn) write(wbResetBtn, kept ? 'Undo' : 'Start again');
   if (valStreamBadge && valStreamDetail) {
     valStreamBadge.textContent = 'Not tried';
     valStreamBadge.className = 'mono-cell';
@@ -500,27 +353,52 @@ function refreshAll(syncForm = true) {
   if (syncForm) syncSettings(guardsSource, parsed);
 
   if (livePreviewEl) {
-    renderHighlightedPre(livePreviewEl, getPreviewContent(activePreviewFile), previewLangFor(activePreviewFile));
+    livePreviewEl.textContent = getPreviewContent(activePreviewFile);
   }
   if (sourceTextarea && document.activeElement !== sourceTextarea) {
     sourceTextarea.value = getPreviewContent(activeSourceFile);
   }
 
-  showSourceError(parsed, byogParsed);
-
-  if (statusBar) {
-    if (parsed.ok && byogParsed.ok) {
-      statusBar.textContent = `No mistakes in this file${parsed.policy.mode === 'dry-run' ? '. It only reports and refuses nothing' : ''}. Everything on this page runs in your browser.`;
-      statusBar.classList.remove('is-error');
-    } else {
-      const msg = !parsed.ok ? parsed.error : byogParsed.error;
-      statusBar.textContent = msg;
-      statusBar.classList.add('is-error');
-    }
-  }
-
-  renderValidatorTab(parsed, byogParsed);
+  const show = () => {
+    showState(parsed, byogParsed);
+    renderValidatorTab(parsed, byogParsed);
+  };
+  const { ok } = activeSourceFile === 'byog' ? byogParsed : parsed;
+  window.clearTimeout(resting);
+  if (typing && !ok) resting = window.setTimeout(show, PAUSE);
+  else show();
   syncTemplatePressedButtons();
+}
+
+// “Use this one”, “Write it for me” and “Start again” put other files in the place of these. What a person wrote
+// is kept until the next edit, and “Start again” reads “Undo” for that long.
+function putFiles(files) {
+  [guardsSource, agentsSource, byogSource, claudeSource] = files;
+  seen = files; // this is no edit
+  if (compilerReceipt) compilerReceipt.hidden = true; // “Written below” was about the files before these
+}
+
+function replaceFiles(files) {
+  const before = allFiles();
+  // On a second press in a row, the texts kept at the first one are those the person wrote.
+  if (!kept && before.some((text, i) => text !== untouched[i])) {
+    kept = { files: before, shown: activeSourceFile, template: activeTemplateId };
+  }
+  untouched = files.map((text, i) => (text === before[i] ? untouched[i] : text));
+  putFiles(files);
+}
+
+function startFrom(tpl) {
+  replaceFiles([withoutUsualSettings(tpl.guardsMd), tpl.agentsMd, tpl.customDetectorsJson, undefined]);
+  activeTemplateId = tpl.id;
+  showFile('guards');
+  refreshAll(true);
+}
+
+// Says what was done, and where the way back is when a person had written something.
+function sayReplaced(line) {
+  const where = activeTab === 'source' ? '' : 'under “The file itself” ';
+  say([line, kept && `Until your next change, “Undo” ${where}brings your file back.`].filter(Boolean).join(' '));
 }
 
 const switchTab = bindTabs(tabButtons, 'data-wb-tab', nextTab => {
@@ -572,16 +450,11 @@ if (templateGrid) {
     btn.className = 'plain-btn';
     btn.setAttribute('aria-pressed', String(tpl.id === activeTemplateId && guardsSource === withoutUsualSettings(tpl.guardsMd)));
     btn.textContent = 'Use this one';
+    btn.setAttribute('aria-label', 'Use this one: ' + tpl.label);
     btn.addEventListener('click', () => {
-      activeTemplateId = tpl.id;
-      guardsSource = withoutUsualSettings(tpl.guardsMd);
-      agentsSource = tpl.agentsMd;
-      byogSource = tpl.customDetectorsJson;
-      claudeSource = undefined;
-      showFile('guards');
-      if (sourceTextarea) sourceTextarea.value = getPreviewContent(activeSourceFile);
-      refreshAll(true);
-      switchTab('config', false);
+      startFrom(tpl);
+      switchTab('config', true); // this button goes away with its panel, so the place moves to the tab
+      sayReplaced(`The example “${tpl.label}” is loaded.`);
     });
     templateLoadButtons.push({ tpl, btn });
     card.append(title, desc, btn);
@@ -591,19 +464,19 @@ if (templateGrid) {
 
 // Add a pattern without replacing a file we cannot read.
 const byogAddBtn = document.getElementById('byog-add-btn');
-const byogAddStatus = document.getElementById('byog-add-status');
 if (byogAddBtn) {
+  const answer = speaker(document.getElementById('byog-add-status'));
   byogAddBtn.addEventListener('click', () => {
     const idRaw = (document.getElementById('byog-id')?.value || '').trim().toUpperCase();
     const pfxRaw = (document.getElementById('byog-prefix')?.value || '').trim();
     const charset = document.getElementById('byog-charset')?.value || 'base62';
     if (!validateCustomDetectorsConfig(byogSource).ok) {
-      byogAddStatus.textContent = 'Check your patterns under “The file itself” first.';
+      answer('Check your patterns under “The file itself” first.');
       return;
     }
     const parsedObj = JSON.parse(byogSource);
     if (parsedObj.detectors.some(rule => rule.id === idRaw)) {
-      byogAddStatus.textContent = 'That name is in use. Choose a new name or edit the pattern under “The file itself”.';
+      answer('That name is in use. Choose a new name or edit the pattern under “The file itself”.');
       return;
     }
     const sampleBody = charset === 'digits' ? '202604819201' : (charset === 'hex' ? '9a8b7c6d5e4f3a2b1c0d' : '9a8B7c6D5e4F3g2H1j0K');
@@ -627,12 +500,12 @@ if (byogAddBtn) {
     };
     const check = validateCustomDetectorsConfig(candidate);
     if (!check.ok) {
-      if (byogAddStatus) byogAddStatus.textContent = `That does not work: ${check.error}`;
+      answer(`That does not work: ${check.error}`);
       return;
     }
     byogSource = JSON.stringify(candidate, null, 2);
     setActivePreviewFile('byog', false);
-    if (byogAddStatus) byogAddStatus.textContent = `Added ${idRaw} (${pfxRaw}*)`;
+    answer(`Added ${idRaw} (${pfxRaw}*)`);
     refreshAll(false);
   });
 }
@@ -642,14 +515,14 @@ const sourceFileTabs = Array.from(document.querySelectorAll('[data-src-file]'));
 const setActivePreviewFile = bindTabs(previewFileTabs, 'data-preview-file', (file, button) => {
   activePreviewFile = file;
   livePreviewEl.setAttribute('aria-labelledby', button.id);
-  renderHighlightedPre(livePreviewEl, getPreviewContent(file), previewLangFor(file));
+  livePreviewEl.textContent = getPreviewContent(file);
   if (updatePrevFileCarousel) window.requestAnimationFrame(updatePrevFileCarousel);
 });
 const setActiveSourceFile = bindTabs(sourceFileTabs, 'data-src-file', (file, button) => {
   activeSourceFile = file;
   document.getElementById('wb-source-file').setAttribute('aria-labelledby', button.id);
   sourceTextarea.value = getPreviewContent(file);
-  showSourceError(parseEditableGuardsPolicy(guardsSource), validateCustomDetectorsConfig(byogSource));
+  showState(parseEditableGuardsPolicy(guardsSource), validateCustomDetectorsConfig(byogSource));
   if (updateSourceCarousel) window.requestAnimationFrame(updateSourceCarousel);
 });
 
@@ -660,7 +533,7 @@ if (sourceTextarea) {
     else if (activeSourceFile === 'agents') agentsSource = val;
     else if (activeSourceFile === 'byog') byogSource = val;
     else guardsSource = val;
-    refreshAll(activeSourceFile === 'guards');
+    refreshAll(activeSourceFile === 'guards', true);
   });
 }
 
@@ -681,8 +554,7 @@ if (compilerForm && promptInput) {
       compilerReceipt.hidden = false;
       return;
     }
-    guardsSource = withoutUsualSettings(res.markdown);
-    byogSource = JSON.stringify(
+    const patterns = JSON.stringify(
       res.customDetectors || {
         $schema: 'https://www.guards.md/schemas/custom-detectors-v1.schema.json',
         custom_detectors_spec: '1.0',
@@ -691,12 +563,14 @@ if (compilerForm && promptInput) {
       null,
       2,
     );
+    replaceFiles([withoutUsualSettings(res.markdown), agentsSource, patterns, claudeSource]);
     showFile('guards');
     const facetSummary = res.facets.length > 0 ? res.facets.map((f) => f.label).join(', ') : 'nothing special, so this is the usual list';
     const sugSummary = res.suggestions.length > 0 ? ` ${res.suggestions[0]}` : '';
     compilerReceipt.textContent = `Written below. It recognised: ${facetSummary}.${sugSummary}`;
     compilerReceipt.hidden = false;
     refreshAll(true);
+    sayReplaced(''); // the line above has said the rest
   });
 }
 
@@ -720,16 +594,6 @@ document.querySelectorAll('[data-wb-chunk]').forEach((btn) => {
   });
 });
 
-document.querySelectorAll('[data-wb-action]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    activeActionPreset = btn.getAttribute('data-wb-action') || 'send-email';
-    document.querySelectorAll('[data-wb-action]').forEach((b) => {
-      b.setAttribute('aria-pressed', String(b === btn));
-    });
-    renderValidatorTab(parseEditableGuardsPolicy(guardsSource), validateCustomDetectorsConfig(byogSource));
-  });
-});
-
 const MAX_RANDOM_CUT_SAMPLE_CHARS = 16384;
 
 const run200Btn = document.getElementById('val-run-200-btn');
@@ -737,13 +601,17 @@ if (run200Btn) {
   run200Btn.addEventListener('click', () => {
     const parsed = parseEditableGuardsPolicy(guardsSource);
     const byogParsed = validateCustomDetectorsConfig(byogSource);
-    if (!parsed.ok || !byogParsed.ok) return;
+    if (!parsed.ok || !byogParsed.ok) {
+      say('Correct the mistake first.');
+      return;
+    }
     const text = valSampleInput ? valSampleInput.value : sampleStreamText;
     if (text.length > MAX_RANDOM_CUT_SAMPLE_CHARS) {
       if (valStreamBadge && valStreamDetail) {
         valStreamBadge.textContent = 'Too long';
         valStreamBadge.className = 'mono-cell deny-word';
         valStreamDetail.textContent = 'This test takes up to 16,384 characters. Shorten the text and try again.';
+        say(valStreamDetail.textContent);
       }
       return;
     }
@@ -756,6 +624,7 @@ if (run200Btn) {
       valStreamBadge.textContent = ok ? 'OK' : 'Different';
       valStreamBadge.className = `mono-cell ${ok ? 'ok-word' : 'deny-word'}`;
       valStreamDetail.textContent = `${eq.passed} of ${eq.total} random ways to cut the text gave the same result (${eq.elapsedMs} ms)`;
+      say(valStreamDetail.textContent + '.');
     }
   });
 }
@@ -797,26 +666,42 @@ if (loadInput) {
     if (activeTab !== 'config' && activeTab !== 'source') switchTab('source');
     refreshAll(kind === 'guards');
     loadInput.value = '';
+    say(`Opened ${file.name}.`);
   });
 }
 
-async function copyTextWithFeedback(btn, text) {
+// Puts another word on a button for a moment. Its own word is read once, so that two quick presses do not leave “Copied” on it.
+function briefly(btn) {
+  const word = btn.textContent;
+  let back = 0;
+  return now => {
+    btn.textContent = now;
+    window.clearTimeout(back);
+    back = window.setTimeout(() => { btn.textContent = word; }, 1600);
+  };
+}
+
+function bindCopy(btn, file) {
   if (!btn) return;
-  const orig = btn.textContent;
-  try {
-    await navigator.clipboard.writeText(text);
-    btn.textContent = 'Copied';
-  } catch {
-    btn.textContent = 'Failed';
-  }
-  window.setTimeout(() => { btn.textContent = orig; }, 1600);
+  const show = briefly(btn);
+  btn.addEventListener('click', async () => {
+    const kind = file();
+    try {
+      await navigator.clipboard.writeText(getPreviewContent(kind));
+      show('Copied');
+      say(`Copied ${fileNames[kind]}.`);
+    } catch {
+      show('Failed');
+      say('Could not copy. Allow clipboard access and try again.');
+    }
+  });
 }
 
 function showFile(kind) {
   document.getElementById('wb-src-tab-claude').hidden = claudeSource === undefined;
   document.getElementById('wb-prev-tab-claude').hidden = claudeSource === undefined;
   setActivePreviewFile(kind);
-  if (fileKeys[kind]) setActiveSourceFile(kind);
+  setActiveSourceFile(kind);
 }
 
 function visibleFile() {
@@ -825,19 +710,11 @@ function visibleFile() {
   return 'guards';
 }
 
-function visibleShareableFile() {
-  const vis = visibleFile();
-  return fileKeys[vis] ? vis : 'guards';
-}
-
-const wbCopyBtn = document.getElementById('wb-copy-btn');
-if (wbCopyBtn) wbCopyBtn.addEventListener('click', () => copyTextWithFeedback(wbCopyBtn, getPreviewContent(visibleFile())));
-
-const previewCopyBtn = document.getElementById('wb-preview-copy');
-if (previewCopyBtn) previewCopyBtn.addEventListener('click', () => copyTextWithFeedback(previewCopyBtn, getPreviewContent(activePreviewFile)));
+bindCopy(document.getElementById('wb-copy-btn'), visibleFile);
+bindCopy(document.getElementById('wb-preview-copy'), () => activePreviewFile);
 
 const wbDownloadBtn = document.getElementById('wb-download-btn');
-if (wbDownloadBtn) wbDownloadBtn.addEventListener('click', () => triggerDownload(downloadNames[visibleFile()] || 'GUARDS.md', getPreviewContent(visibleFile())));
+if (wbDownloadBtn) wbDownloadBtn.addEventListener('click', () => triggerDownload(fileNames[visibleFile()], getPreviewContent(visibleFile())));
 
 const wbDownloadActiveBtn = document.getElementById('wb-download-active-btn');
 if (wbDownloadActiveBtn) {
@@ -850,19 +727,27 @@ if (wbDownloadActiveBtn) {
 const wbResetBtn = document.getElementById('wb-reset-btn');
 if (wbResetBtn) {
   wbResetBtn.addEventListener('click', () => {
-    activeTemplateId = defaultTpl.id;
-    guardsSource = withoutUsualSettings(defaultTpl.guardsMd);
-    agentsSource = defaultTpl.agentsMd;
-    byogSource = defaultTpl.customDetectorsJson;
-    claudeSource = undefined;
-    showFile('guards');
-    if (sourceTextarea) sourceTextarea.value = getPreviewContent(activeSourceFile);
+    if (kept) {
+      const { files, shown, template, address } = kept;
+      kept = null;
+      putFiles(files);
+      activeTemplateId = template;
+      if (address) window.history.replaceState(null, '', address);
+      showFile(shown);
+      refreshAll(true);
+      say('Your file is back.');
+      return;
+    }
+    const address = window.location.href;
+    startFrom(defaultTpl);
+    if (kept) kept.address = address;
     window.history.replaceState(null, '', window.location.pathname); // the link to the file before is over
-    refreshAll(true);
+    sayReplaced('Started again.');
   });
 }
 
 const wbShareBtn = document.getElementById('wb-share-btn');
+const showOnShare = briefly(wbShareBtn);
 const share = document.getElementById('wb-share');
 const choices = document.getElementById('wb-share-choices');
 const shareError = document.getElementById('wb-share-error');
@@ -870,7 +755,7 @@ const extras = new Map();
 let mainFile;
 
 wbShareBtn.addEventListener('click', () => {
-  mainFile = visibleShareableFile();
+  mainFile = visibleFile();
   document.getElementById('wb-share-file').textContent = fileNames[mainFile];
   shareError.hidden = true;
   choices.replaceChildren();
@@ -978,8 +863,8 @@ document.getElementById('wb-share-copy').addEventListener('click', async () => {
       await navigator.clipboard.writeText(window.location.origin + '/editor/' + hash);
       window.history.replaceState(null, '', hash);
       share.close();
-      wbShareBtn.textContent = 'Copied';
-      window.setTimeout(() => { wbShareBtn.textContent = 'Share'; }, 1600);
+      showOnShare('Copied');
+      say('The link is copied.');
       return;
     } catch {
       shareError.textContent = 'Could not copy the link. Allow clipboard access and try again.';

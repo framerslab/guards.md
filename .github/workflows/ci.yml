@@ -200,7 +200,7 @@ jobs:
                 "site/index.html",
                 "site/404.html",
                 "site/agents/index.html",
-                "site/tests/index.html",
+                "site/evals/index.html",
                 "site/packages/index.html",
                 "site/redaction/index.html",
                 "site/spec/index.html",
@@ -423,6 +423,8 @@ jobs:
         run: node scripts/test-stream-events.mjs
       - name: The website's reader gives the library's answers
         run: node scripts/test-site-engine.mjs
+      - name: The examples on the home page are what the programs answer
+        run: node scripts/site/home.mjs --check
       - name: The website's editor changes one setting at a time
         run: node scripts/test-editor.mjs
 

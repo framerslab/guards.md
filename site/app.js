@@ -1,5 +1,4 @@
-// Shared by every page: the menu, copy buttons, install tabs, wide tables and the anonymous visit count.
-import { initStaticCodeHighlighting } from './syntax-highlight.js?v=20261231m';
+// Shared by every page: the menu, copy buttons, wide tables and the anonymous visit count.
 
 const PLAUSIBLE_IGNORE_KEY = 'plausible_ignore';
 
@@ -57,7 +56,7 @@ function initCookielessPlausible() {
   const host = document.getElementById('plausible-optout-host');
   if (!host) return;
   const renderOptOut = () => {
-    host.replaceChildren();
+    host.innerHTML = '';
     if (hasBrowserPrivacySignal()) {
       const p = document.createElement('p');
       p.className = 'prose-muted';
@@ -106,55 +105,6 @@ function initSiteMenu() {
   });
   window.matchMedia('(min-width: 47.5625em)').addEventListener('change', (ev) => {
     if (ev.matches && isOpen()) menu.hidePopover();
-  });
-}
-
-/** The first screen: the command and the example for the place that was picked. */
-function initCommandTabs() {
-  const tabs = Array.from(document.querySelectorAll('[data-init-cmd]'));
-  const target = document.getElementById('init-cmd-text');
-  if (!tabs.length || !target) return;
-
-  const activate = (btn, moveFocus = false, chosen = false) => {
-    tabs.forEach((b) => {
-      b.setAttribute('aria-selected', String(b === btn));
-      b.setAttribute('tabindex', b === btn ? '0' : '-1');
-    });
-    target.setAttribute('aria-labelledby', btn.id);
-    // A flag such as --hooks never breaks after its dashes.
-    target.replaceChildren(...btn.getAttribute('data-init-cmd').split(/(--[\w-]+)/).map((part) => {
-      if (!part.startsWith('--')) return part;
-      const flag = document.createElement('span');
-      flag.className = 'nb';
-      flag.textContent = part;
-      return flag;
-    }));
-    document.querySelectorAll('[data-for]').forEach((part) => {
-      part.hidden = part.getAttribute('data-for') !== btn.getAttribute('data-pm');
-    });
-    if (chosen) {
-      const manager = btn.getAttribute('data-pm');
-      try {
-        localStorage.setItem('guards-place', manager);
-      } catch {}
-      trackGuardsSiteEvent('guards_cli_tab_selected', { manager });
-    }
-    if (moveFocus) btn.focus();
-  };
-
-  try {
-    const wanted = new URLSearchParams(window.location.search).get('for') || localStorage.getItem('guards-place');
-    const tab = tabs.find((b) => b.getAttribute('data-pm') === wanted);
-    if (tab) activate(tab);
-  } catch {}
-
-  tabs.forEach((btn, idx) => {
-    btn.addEventListener('click', () => activate(btn, false, true));
-    btn.addEventListener('keydown', (ev) => {
-      if (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft') return;
-      ev.preventDefault();
-      activate(tabs[(idx + (ev.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length], true, true);
-    });
   });
 }
 
@@ -234,6 +184,22 @@ function initCopyButtons() {
   document.querySelectorAll('pre, code').forEach((el) => { el.translate = false; });
 }
 
+// A code box is a stop for the keyboard only while there is something in it to scroll.
+function initCodeStops() {
+  // Without a way to notice a change, every box stays a stop.
+  if (typeof ResizeObserver !== 'function' || typeof MutationObserver !== 'function') return;
+  const update = (box) => {
+    const more = box.scrollWidth > box.clientWidth + 1 || box.scrollHeight > box.clientHeight + 1;
+    box.setAttribute('tabindex', more ? '0' : '-1');
+  };
+  const sizes = new ResizeObserver((list) => list.forEach((entry) => update(entry.target)));
+  document.querySelectorAll('pre[tabindex="0"]').forEach((box) => {
+    update(box);
+    sizes.observe(box);
+    new MutationObserver(() => update(box)).observe(box, { childList: true, characterData: true, subtree: true });
+  });
+}
+
 function initTableScrollCarousels() {
   document.querySelectorAll('.table-scroll').forEach((track, idx) => {
     if (track.dataset.carouselBound === '1') return;
@@ -295,32 +261,10 @@ function initTableScrollCarousels() {
   });
 }
 
-function initStackTableRoles() {
-  document.querySelectorAll('.stack-table').forEach((table) => {
-    if (!table.getAttribute('role')) table.setAttribute('role', 'table');
-    table.querySelectorAll('thead, tbody, tfoot').forEach((g) => {
-      if (!g.getAttribute('role')) g.setAttribute('role', 'rowgroup');
-    });
-    table.querySelectorAll('tr').forEach((tr) => {
-      if (!tr.getAttribute('role')) tr.setAttribute('role', 'row');
-    });
-    table.querySelectorAll('th').forEach((th) => {
-      if (!th.getAttribute('role')) {
-        th.setAttribute('role', th.getAttribute('scope') === 'row' ? 'rowheader' : 'columnheader');
-      }
-    });
-    table.querySelectorAll('td').forEach((td) => {
-      if (!td.getAttribute('role')) td.setAttribute('role', 'cell');
-    });
-  });
-}
-
 initSiteMenu();
-initCommandTabs();
 initCopyButtons();
-initStackTableRoles();
 initTableScrollCarousels();
-initStaticCodeHighlighting();
+initCodeStops();
 initCookielessPlausible();
 
 export { trackGuardsSiteEvent, initHorizontalCarousel };

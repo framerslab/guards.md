@@ -14,13 +14,23 @@ const fields = [
 for (const key of ['input', 'tool_call', 'tool_output', 'stream_output', 'memory_write']) {
   fields.push(['cfg-b-' + key.replace('_', '-'), 'boundaries.' + key, 'boundaries.' + key]);
 }
-for (const [id, key] of [
-  ['cfg-act-send-email', 'send_email'],
-  ['cfg-act-post-public', 'post_public'],
-  ['cfg-act-deploy', 'deploy'],
-  ['cfg-act-delete-data', 'delete_data'],
-]) {
-  fields.push([id, 'actions.' + key, 'actions.' + key]);
+
+// While a person types, half a word or half a number counts as a mistake. It is named when the keys have rested this long, in milliseconds.
+export const PAUSE = 700;
+
+// A screen reader reads a live element again whenever it is written to, even when the words are the same.
+export const write = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+
+// A field with a mistake in it points to the words that name it, for as long as they stand there.
+export function mark(field, note, wrong) {
+  note.hidden = !wrong;
+  if (wrong) {
+    field.setAttribute('aria-invalid', 'true');
+    field.setAttribute('aria-describedby', note.id);
+  } else {
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+  }
 }
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -43,41 +53,12 @@ function changeSetting(text, name, value) {
   const lines = text.split(/(?<=\n)/);
   const newline = text.includes('\r\n') ? '\r\n' : '\n';
   const start = lines.findIndex(line => line.trim() === '---') + 1;
-  let end = lines.findIndex((line, i) => i >= start && line.trim() === '---');
+  const end = lines.findIndex((line, i) => i >= start && line.trim() === '---');
   let [section, child] = name.split('.');
   if (section === 'premise_guard' && lines.slice(start, end).some(line => lineKey(line) === 'anti_gaslighting')) {
     section = 'anti_gaslighting';
   }
   let row = lines.findIndex((line, i) => i >= start && i < end && /^\w/.test(line) && lineKey(line) === section);
-  if (section === 'actions' && value === 'unset') {
-    if (row < 0) return lines.join('');
-    let childRow = row + 1;
-    while (childRow < end && !/^[^\s#]/.test(lines[childRow])) {
-      if (/^  \w/.test(lines[childRow]) && lineKey(lines[childRow]) === child) break;
-      childRow++;
-    }
-    if (childRow < end && /^  \w/.test(lines[childRow]) && lineKey(lines[childRow]) === child) {
-      const comment = lines[childRow].match(/\s+#.*/);
-      if (comment) lines[childRow] = '  ' + lines[childRow].slice(comment.index).trimStart();
-      else {
-        lines.splice(childRow, 1);
-        end -= 1;
-      }
-    }
-    let hasRemainingChild = false;
-    for (let k = row + 1; k < end && !/^[^\s#]/.test(lines[k]); k++) {
-      if (/^  \w/.test(lines[k])) {
-        hasRemainingChild = true;
-        break;
-      }
-    }
-    if (!hasRemainingChild) {
-      const secComment = lines[row].match(/\s+#.*/);
-      if (secComment) lines[row] = lines[row].slice(secComment.index).trimStart();
-      else lines.splice(row, 1);
-    }
-    return lines.join('');
-  }
   const list = Array.isArray(value);
   const block = list && child !== 'presets' && value.length > 0;
   const replacement = block ? '' : list ? '[' + value.join(', ') + ']' : String(value);
@@ -149,37 +130,27 @@ function textOnlyParts(text, parsed) {
   const extra = [];
   const shown = new Set(fields.map(([, name]) => name.split('.').pop()));
   let section = '';
-  let lastActionKey = '';
-  const objectActions = new Set();
-  for (const [, indent, key] of header.matchAll(/^(    |  )?([\w$]+) *:/gm)) {
-    if (!indent) {
-      section = key;
-      lastActionKey = '';
-    } else if (indent === '  ') {
-      lastActionKey = section === 'actions' ? key : '';
-    } else if (indent === '    ') {
-      if (section === 'actions' && lastActionKey) objectActions.add(lastActionKey);
-      continue;
-    }
-    if (shown.has(key) || ['guards_spec', 'boundaries', 'pii_redaction', 'premise_guard', 'anti_gaslighting', 'presets', 'actions'].includes(key)) continue;
+  for (const [, indent, key] of header.matchAll(/^(  )?([\w$]+) *:/gm)) {
+    if (!indent) section = key;
+    if (shown.has(key) || ['guards_spec', 'boundaries', 'pii_redaction', 'premise_guard', 'anti_gaslighting', 'presets'].includes(key)) continue;
     extra.push(key === 'enabled' ? section + '.' + key : key);
   }
-  return { extra, objectActions };
+  return extra;
 }
 
 export function bindSettings(parse, save) {
-  const controls = fields.map(([id, name, property]) => ({ el: document.getElementById(id), name, property }));
+  const controls = fields.map(([id, name, property]) => ({ el: document.getElementById(id), note: document.getElementById('note-' + id), name, property }));
   const groups = Array.from(document.querySelectorAll('[data-cfg-preset]'));
   for (const el of groups) controls.push({ el, name: 'pii_redaction.presets', property: 'presets' });
   const banner = document.getElementById('wb-config-lock-banner');
   let edits = new Map();
   let original, current, policy, notice;
-  function show(message) {
-    banner.textContent = message;
-    banner.hidden = !message;
-  }
+  const show = message => write(banner, message);
+  // A number that was not saved stays named until it is right.
+  const remind = () => show(controls.filter(({ note }) => note && !note.hidden).map(({ note }) => note.textContent).join(' ') || notice);
 
-  function update({ el, name, property, initial }) {
+  function update(control, typing) {
+    const { el, note, name, property, initial } = control;
     if (el.disabled) return;
     let value;
     if (name === 'pii_redaction.presets') {
@@ -194,8 +165,13 @@ export function bindSettings(parse, save) {
     } else if (el.type === 'checkbox') value = el.checked;
     else if (typeof initial === 'boolean') value = el.value === 'true';
     else if (typeof initial === 'number') {
-      if (el.value === '' || el.validity?.valid === false) return;
-      value = Number(el.value);
+      const wrong = el.value === '' || el.validity?.valid === false;
+      window.clearTimeout(control.timer);
+      if (wrong && typing) control.timer = window.setTimeout(() => { mark(el, note, true); remind(); }, PAUSE);
+      else mark(el, note, wrong);
+      // 999 on the way to 9999 was never meant. A wrong number puts back the one from before the first key.
+      value = wrong ? control.saved : Number(el.value);
+      if (!typing) control.saved = value;
     } else value = el.value;
 
     // Start at the last text edit. Removing a change brings back the original lines exactly.
@@ -210,7 +186,7 @@ export function bindSettings(parse, save) {
       return;
     }
     edits = changes;
-    show(notice);
+    remind();
     if (next === current) return;
     current = next;
     policy = result.policy;
@@ -219,18 +195,18 @@ export function bindSettings(parse, save) {
 
   for (const control of controls) {
     const { el } = control;
-    el.addEventListener('change', () => update(control));
-    if (el.tagName === 'TEXTAREA' || el.type === 'number') el.addEventListener('input', () => update(control));
+    el.addEventListener('change', () => update(control, false));
+    if (el.tagName === 'TEXTAREA' || el.type === 'number') el.addEventListener('input', () => update(control, true));
   }
   return (text, parsed) => {
     policy = parsed.policy;
     current = original = text;
     edits.clear();
-    const inspected = parsed.ok ? textOnlyParts(text, parsed) : { extra: textOnlyParts(text, parsed), objectActions: new Set() };
-    const extra = Array.isArray(inspected) ? inspected : inspected.extra;
-    const objectActions = Array.isArray(inspected) ? new Set() : inspected.objectActions;
+    const extra = textOnlyParts(text, parsed);
     for (const control of controls) {
-      const { el, property } = control;
+      const { el, note, property } = control;
+      window.clearTimeout(control.timer);
+      if (note) mark(el, note, false);
       el.disabled = !parsed.ok;
       if (!parsed.ok) {
         if (el.type === 'checkbox') el.checked = false;
@@ -238,8 +214,7 @@ export function bindSettings(parse, save) {
         continue;
       }
       const value = readSetting(parsed.policy, property);
-      control.initial = value;
-      const actionKey = control.name.startsWith('actions.') ? control.name.slice('actions.'.length) : '';
+      control.initial = control.saved = value;
       if (property === 'presets') el.checked = value.includes(el.getAttribute('data-cfg-preset'));
       else if (el.type === 'checkbox') el.checked = value;
       else if (Array.isArray(value)) {
@@ -247,10 +222,6 @@ export function bindSettings(parse, save) {
         el.disabled = value.some(item => item !== item.trim() || /\\|''|^["']|["']$/.test(item));
         if (el.disabled) extra.push(control.name.split('.').pop());
         el.value = el.disabled ? '' : value.join('\n');
-      } else if ((value && typeof value === 'object') || (actionKey && objectActions.has(actionKey))) {
-        el.disabled = true;
-        extra.push(control.name.split('.').pop());
-        el.value = typeof value === 'string' ? value : 'unset';
       } else el.value = String(value);
     }
     notice = extra.length ? 'Edit ' + extra.join(', ') + ' under “The file itself”.' : '';

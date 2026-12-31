@@ -4,17 +4,17 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>AGENTS.md, GUARDS.md and llms.txt: which file does what</title>
-  <meta name="description" content="Three files for AI tools in one repository. AGENTS.md says how to work, GUARDS.md says what stays closed, and llms.txt says where the documentation is." />
+  <meta name="description" content="AGENTS.md tells an agent how to work. GUARDS.md holds the guardrails: which files stay closed, checked by a program. llms.txt says where the documentation is." />
   <link rel="canonical" href="https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
-  <meta name="theme-color" content="#0B100D" />
+  <meta name="theme-color" content="#090E0B" />
   <meta property="og:title" content="AGENTS.md, GUARDS.md and llms.txt: which file does what" />
-  <meta property="og:description" content="Three files for AI tools in one repository. AGENTS.md says how to work, GUARDS.md says what stays closed, and llms.txt says where the documentation is." />
+  <meta property="og:description" content="AGENTS.md tells an agent how to work. GUARDS.md holds the guardrails: which files stay closed, checked by a program. llms.txt says where the documentation is." />
   <meta name="twitter:title" content="AGENTS.md, GUARDS.md and llms.txt: which file does what" />
-  <meta name="twitter:description" content="Three files for AI tools in one repository. AGENTS.md says how to work, GUARDS.md says what stays closed, and llms.txt says where the documentation is." />
+  <meta name="twitter:description" content="AGENTS.md tells an agent how to work. GUARDS.md holds the guardrails: which files stay closed, checked by a program. llms.txt says where the documentation is." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231c" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231o" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231c" />
-  <script src="/theme-init.js?v=20261231m"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231m" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
+  <script src="/theme-init.js?v=20261231r"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231r" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -39,7 +39,7 @@
         "@type": "TechArticle",
         "name": "AGENTS.md, GUARDS.md and llms.txt: which file does what",
         "url": "https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/",
-        "description": "Three files for AI tools in one repository. AGENTS.md says how to work, GUARDS.md says what stays closed, and llms.txt says where the documentation is.",
+        "description": "AGENTS.md tells an agent how to work. GUARDS.md holds the guardrails: which files stay closed, checked by a program. llms.txt says where the documentation is.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -93,7 +93,7 @@
       </a>
       <nav class="nav-links" aria-label="Main">
         <a href="/agents/">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -122,7 +122,7 @@
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
           <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Which ones it works in, and what each one needs</span></a>
-          <a href="/tests/"><span class="menu-name">Tests</span> <span class="menu-line">What we run, and what came out</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">What we run, and what came out</span></a>
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
@@ -130,7 +130,7 @@
         </nav>
         <nav class="menu-more" aria-label="More pages">
           <a href="/redaction/">Secrets in streamed replies</a>
-          <a href="/self-host/">Self-host</a>
+          <a href="/self-host/">Run it yourself</a>
           <a href="/blog/" aria-current="page">Engineering notes</a>
           <a href="/about/">About</a>
           <a href="/contact/">Contact</a>
@@ -151,7 +151,7 @@
       <div class="wrap">
         <p class="breadcrumb"><a href="/blog/">Engineering notes</a> · <time datetime="2026-12-30">30 December 2026</time></p>
         <h1>AGENTS.md, GUARDS.md and llms.txt: which file does what</h1>
-        <p class="prose">A repository can hold three files for AI tools, and their names look alike. They have different readers and do different jobs. Here is what each one is for, with one project as the example.</p>
+        <p class="prose">A repository can hold three files for AI tools, and their names look alike. They have different readers and do different jobs. Here is what each one is for, with one project as the example. AGENTS.md is advice that a model reads. The guardrails are in GUARDS.md, and a program checks them.</p>
       </div>
     </section>
 
@@ -178,7 +178,7 @@
               <tr role="row">
                 <th role="rowheader" scope="row"><code>GUARDS.md</code></th>
                 <td role="cell" data-label="Who reads it">A program that runs beside the agent, and people</td>
-                <td role="cell" data-label="What it says">Which files stay closed</td>
+                <td role="cell" data-label="What it says">The guardrails: which files stay closed</td>
                 <td role="cell" data-label="What happens if a model ignores it">The file stays closed all the same.</td>
               </tr>
               <tr role="row">
@@ -200,7 +200,7 @@
             <span>A shop with a payments service</span>
             <button type="button" class="bar-btn" data-copy-target="#ar-tree" aria-label="Copy: A shop with a payments service">Copy</button>
           </div>
-          <pre id="ar-tree" class="code-body" tabindex="0" aria-label="A shop with a payments service">shop/
+          <pre role="group" id="ar-tree" class="code-body keeps-lines" tabindex="0" aria-label="A shop with a payments service">shop/
 ├── AGENTS.md                 how to build and test the shop
 ├── GUARDS.md                 .env files and keys stay closed
 ├── .guards/                  the check, written by the installer
@@ -221,7 +221,7 @@
             <span>The call</span>
             <button type="button" class="bar-btn" data-copy-target="#ar-in" aria-label="Copy: The call">Copy</button>
           </div>
-          <pre id="ar-in" class="code-body" tabindex="0" aria-label="The call">{ "tool_name": "Read",
+          <pre role="group" id="ar-in" class="code-body" tabindex="0" aria-label="The call">{ "tool_name": "Read",
   "tool_input": { "file_path": "services/payments/.env.production" } }</pre>
         </div>
         <p>And this is what comes back, with an exit code that tells Claude Code not to go on:</p>
@@ -230,7 +230,7 @@
             <span>The answer</span>
             <button type="button" class="bar-btn" data-copy-target="#ar-out" aria-label="Copy: The answer">Copy</button>
           </div>
-          <pre id="ar-out" class="code-body" tabindex="0" aria-label="The answer">GUARDS.md deny_paths blocked Read on "services/payments/.env.production" (matched "**/.env.*")</pre>
+          <pre role="group" id="ar-out" class="code-body" tabindex="0" aria-label="The answer">GUARDS.md deny_paths blocked Read on "services/payments/.env.production" (matched "**/.env.*")</pre>
         </div>
         <p>You can try that without an agent, in a repository that has the check:</p>
         <div class="code-frame">
@@ -238,7 +238,7 @@
             <span>Try it yourself</span>
             <button type="button" class="bar-btn" data-copy-target="#ar-try" aria-label="Copy: Try it yourself">Copy</button>
           </div>
-          <pre id="ar-try" class="code-body" tabindex="0" aria-label="Try it yourself">echo '{"tool_name":"Read","tool_input":{"file_path":".env"}}' \
+          <pre role="group" id="ar-try" class="code-body" tabindex="0" aria-label="Try it yourself">echo '{"tool_name":"Read","tool_input":{"file_path":".env"}}' \
   | node .guards/deny-paths-hook.mjs --agent claude; echo "exit $?"</pre>
         </div>
       </div>
@@ -247,7 +247,7 @@
       <div class="wrap">
         <h2 id="which-title">Which ones do you need?</h2>
         <p>Start with <code>AGENTS.md</code> if you use a coding agent at all. Add <code>GUARDS.md</code> when there is something in the folder that the agent should not see, which is true for most projects with a <code>.env</code> file. Add <code>llms.txt</code> when you publish documentation that other people's tools should find.</p>
-        <p><a href="/">Set up GUARDS.md</a> · <a href="/tests/">What we tested</a></p>
+        <p><a href="/">Set up GUARDS.md</a> · <a href="/evals/">What we tested</a></p>
       </div>
     </section>
     </article>
@@ -258,12 +258,12 @@
       <nav class="footer-links" aria-label="The format and the tools">
         <a href="/">Overview</a>
         <a href="/agents/">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
         <a href="/redaction/">Secrets in streamed replies</a>
-        <a href="/self-host/">Self-host</a>
+        <a href="/self-host/">Run it yourself</a>
         <a href="/GUARDS.md">Example file</a>
         <a href="/schemas/guards-md-v1.schema.json">Schema</a>
         <a href="/llms.txt">llms.txt</a>
@@ -283,6 +283,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231m"></script>
+  <script type="module" src="/app.js?v=20261231r"></script>
 </body>
 </html>

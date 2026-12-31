@@ -11,7 +11,9 @@ npm install guards-sdk
 Save this as `example.mjs` and run `node example.mjs`. The filter catches a made-up key that arrives in two pieces, then the program checks which files the policy blocks.
 
 ```js
-import { createGuardPipeline, matchDenyPath, parseGuardsPolicy } from 'guards-sdk';
+import {
+  createGuardPipeline, matchDenyPath, parseGuardsPolicy,
+} from 'guards-sdk';
 
 const policy = parseGuardsPolicy(`---
 guards_spec: "1.0"
@@ -20,7 +22,10 @@ pii_redaction:
     - "**/.env"
 ---`);
 const guard = createGuardPipeline({ policy });
-const chunks = ['sk-' + 'proj-' + '9K8mN7pQ6rS5tU4v', 'W3xY2zA1bC0dE9fG8hJ7kL6m'];
+const chunks = [
+  'sk-' + 'proj-' + '9K8mN7pQ6rS5tU4v',
+  'W3xY2zA1bC0dE9fG8hJ7kL6m',
+];
 let safe = '';
 for await (const piece of guard.guardStream(chunks)) safe += piece;
 console.log(safe);

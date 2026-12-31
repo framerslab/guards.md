@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Self-host the site and platform service</title>
-  <meta name="description" content="Host the GUARDS.md static site, browser editor, stateless HTTP compile API, and MCP platform service on your own machines, with Project and Session guardrails." />
+  <title>Run GUARDS.md yourself: site, editor, web API and MCP server</title>
+  <meta name="description" content="Host the GUARDS.md site, editor, web API and MCP server on your own machines, use your own package list, and check everything without a network." />
   <link rel="canonical" href="https://www.guards.md/self-host/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/self-host/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/self-host/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
-  <meta name="theme-color" content="#0B100D" />
-  <meta property="og:title" content="Self-host the site and platform service" />
-  <meta property="og:description" content="Host the GUARDS.md static site, browser editor, stateless HTTP compile API, and MCP platform service on your own machines, with Project and Session guardrails." />
-  <meta name="twitter:title" content="Self-host the site and platform service" />
-  <meta name="twitter:description" content="Host the GUARDS.md static site, browser editor, stateless HTTP compile API, and MCP platform service on your own machines, with Project and Session guardrails." />
+  <meta name="theme-color" content="#090E0B" />
+  <meta property="og:title" content="Run GUARDS.md yourself: site, editor, web API and MCP server" />
+  <meta property="og:description" content="Host the GUARDS.md site, editor, web API and MCP server on your own machines, use your own package list, and check everything without a network." />
+  <meta name="twitter:title" content="Run GUARDS.md yourself: site, editor, web API and MCP server" />
+  <meta name="twitter:description" content="Host the GUARDS.md site, editor, web API and MCP server on your own machines, use your own package list, and check everything without a network." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/self-host/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -24,22 +24,22 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231m" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231o" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231m" />
-  <script src="/theme-init.js?v=20261231m"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231m" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
+  <script src="/theme-init.js?v=20261231r"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231r" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@graph": [
       {
         "@type": "WebPage",
-        "name": "Self-host the site and platform service",
+        "name": "Run it yourself",
         "url": "https://www.guards.md/self-host/",
-        "description": "Host the GUARDS.md static site, browser editor, stateless HTTP compile API, and MCP platform service on your own machines, with Project and Session guardrails.",
+        "description": "Host the GUARDS.md site, editor, web API and MCP server on your own machines, use your own package list, and check everything without a network.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -58,7 +58,7 @@
           {
             "@type": "ListItem",
             "position": 2,
-            "name": "Self-host the site and platform service",
+            "name": "Run it yourself",
             "item": "https://www.guards.md/self-host/"
           }
         ]
@@ -79,7 +79,7 @@
       </a>
       <nav class="nav-links" aria-label="Main">
         <a href="/agents/">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -108,7 +108,7 @@
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
           <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Which ones it works in, and what each one needs</span></a>
-          <a href="/tests/"><span class="menu-name">Tests</span> <span class="menu-line">What we run, and what came out</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">What we run, and what came out</span></a>
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
@@ -116,7 +116,7 @@
         </nav>
         <nav class="menu-more" aria-label="More pages">
           <a href="/redaction/">Secrets in streamed replies</a>
-          <a href="/self-host/" aria-current="page">Self-host</a>
+          <a href="/self-host/" aria-current="page">Run it yourself</a>
           <a href="/blog/">Engineering notes</a>
           <a href="/about/">About</a>
           <a href="/contact/">Contact</a>
@@ -134,228 +134,91 @@
   <main id="main" tabindex="-1">
     <section class="doc-section page-intro">
       <div class="wrap">
-        <h1>Self-host the site and platform service</h1>
+        <h1>Run it yourself</h1>
         <p class="prose">
-          Hook checks and library redaction run on your own machine from the start and call nothing of ours. You can also host this static site with its browser editor and the stateless HTTP API and MCP platform service that compiles any starting prompt into active guardrails, with zero external LLM calls and zero data retention.
+          The check runs on your own computer from the start and needs nothing from us. This page is about the other parts: this site with its editor, the web API, the MCP server and your own list of packages.
         </p>
-      </div>
-    </section>
-
-    <section id="project-and-session" class="doc-section" aria-labelledby="project-and-session-title">
-      <div class="wrap">
-        <h2 id="project-and-session-title">Project and session guardrails</h2>
-        <p>
-          Teams separate permanent repository rules from extra limits for one task. Both run locally or through your self-hosted platform service, and a session prompt can only tighten what the repository commits.
-        </p>
-        <div class="table-scroll" role="region" aria-label="Project baseline and session overlay comparison">
-          <table role="table" class="ruled-table stack-table">
-            <thead role=\"rowgroup\">
-              <tr role="row">
-                <th role=\"columnheader\" scope="col">Layer</th>
-                <th role=\"columnheader\" scope="col">Where it lives</th>
-                <th role=\"columnheader\" scope="col">Who shares it</th>
-                <th role=\"columnheader\" scope="col">How rules combine</th>
-              </tr>
-            </thead>
-            <tbody role=\"rowgroup\">
-              <tr role="row">
-                <th role=\"rowheader\" scope="row">Project baseline</th>
-                <td role="cell" data-label="Where it lives"><code>GUARDS.md</code> and <code>.guards/packs.lock.json</code> in Git</td>
-                <td role="cell" data-label="Who shares it">Every teammate, coding agent, and CI run</td>
-                <td role="cell" data-label="How rules combine">Sets the permanent floor for <code>deny_paths</code>, <code>actions</code>, and <code>boundaries</code> across every session</td>
-              </tr>
-              <tr role="row">
-                <th role=\"rowheader\" scope="row">Session overlay</th>
-                <td role="cell" data-label="Where it lives"><code>.guards/sessions/&lt;session&gt;.json</code> (gitignored)</td>
-                <td role="cell" data-label="Who shares it">One session, compiled locally in under 1 ms or via <code>POST /api/v1/compile</code> and <code>mcp-guards</code></td>
-                <td role="cell" data-label="How rules combine">Tightens Project rules only (<code>ask</code> to <code>deny</code>, extra <code>deny_paths</code>), expires when the session ends or with <code>guards-md session clear</code>, and promotes with <code>guards-md session promote</code></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <h3>Try merging a session prompt with Project GUARDS.md</h3>
-        <p class="prose-muted">
-          Edit the starting prompt below or try asking to <code>allow deleting tables</code>. A session prompt can move <code>send_email</code> from <code>ask</code> to <code>deny</code>, and can never reopen <code>**/.env</code> or weaken <code>delete_data: deny</code>.
-        </p>
-
-        <div class="sh-merge-card">
-          <div class="sh-merge-grid">
-            <div class="code-frame">
-              <div class="code-head">
-                <span>Project GUARDS.md (committed in Git)</span>
-                <button type="button" class="bar-btn" data-copy-target="#sh-project-guards">Copy</button>
-              </div>
-              <pre id="sh-project-guards" class="code-body" data-lang="guards" tabindex="0" aria-label="Project GUARDS.md">---
-guards_spec: "1.0"
-mode: enforce
-pii_redaction:
-  deny_paths:
-    - "**/.env"
-actions:
-  send_email: ask
-  delete_data: deny
----</pre>
-            </div>
-
-            <div class="sh-prompt-box">
-              <form id="sh-merge-form" autocomplete="off">
-                <label class="sh-prompt-label" for="sh-session-prompt">Starting prompt for this session</label>
-                <input
-                  id="sh-session-prompt"
-                  class="sh-prompt-input mt-12"
-                  type="text"
-                  maxlength="4096"
-                  spellcheck="false"
-                  autocomplete="off"
-                  value="Draft customer replies in billing, do not send any email or deploy today, and keep invoices/ closed"
-                />
-                <div class="sh-merge-actions mt-12">
-                  <button id="sh-apply-btn" type="submit" class="plain-btn is-solid">Apply to session</button>
-                  <button id="sh-end-btn" type="button" class="plain-btn" aria-pressed="false">End example session</button>
-                </div>
-              </form>
-              <div class="code-frame">
-                <div class="code-head">
-                  <span>.guards/sessions/current.json</span>
-                  <button type="button" class="bar-btn" data-copy-target="#sh-session-json">Copy</button>
-                </div>
-                <pre id="sh-session-json" class="code-body" data-lang="json" tabindex="0" aria-label="Compiled session overlay JSON">{
-  "guards_session_spec": "1.0",
-  "scope": "session",
-  "deny_paths": [
-    "**/invoices/**"
-  ],
-  "actions": {
-    "send_email": "deny",
-    "deploy": "deny"
-  }
-}</pre>
-              </div>
-            </div>
-          </div>
-
-          <p id="sh-merge-receipt" class="status-note" role="status" aria-live="polite" hidden></p>
-
-          <div class="table-scroll" role="region" aria-label="Effective rules for this session">
-            <table role="table" class="ruled-table stack-table">
-              <thead role=\"rowgroup\">
-                <tr role="row">
-                  <th role=\"columnheader\" scope="col">Rule</th>
-                  <th role=\"columnheader\" scope="col">Project GUARDS.md</th>
-                  <th role=\"columnheader\" scope="col">Session overlay</th>
-                  <th role=\"columnheader\" scope="col">Effective for this session</th>
-                </tr>
-              </thead>
-              <tbody role=\"rowgroup\" id="sh-effective-tbody">
-                <tr role="row">
-                  <th role=\"rowheader\" scope="row">Closed paths</th>
-                  <td role="cell" data-label="Project GUARDS.md"><code>**/.env</code></td>
-                  <td role="cell" data-label="Session overlay" class="mono-cell">+ **/invoices/**</td>
-                  <td role="cell" data-label="Effective for this session"><code>**/.env</code>, <code>**/invoices/**</code></td>
-                </tr>
-                <tr role="row">
-                  <th role=\"rowheader\" scope="row"><code>actions.send_email</code></th>
-                  <td role="cell" data-label="Project GUARDS.md">Ask every time</td>
-                  <td role="cell" data-label="Session overlay">Block for this session</td>
-                  <td role="cell" data-label="Effective for this session"><strong class="deny-word">Blocked for this session</strong></td>
-                </tr>
-                <tr role="row">
-                  <th role=\"rowheader\" scope="row"><code>actions.deploy</code></th>
-                  <td role="cell" data-label="Project GUARDS.md">Use agent default</td>
-                  <td role="cell" data-label="Session overlay">Block for this session</td>
-                  <td role="cell" data-label="Effective for this session"><strong class="deny-word">Blocked for this session</strong></td>
-                </tr>
-                <tr role="row">
-                  <th role=\"rowheader\" scope="row"><code>actions.delete_data</code></th>
-                  <td role="cell" data-label="Project GUARDS.md">Always blocked</td>
-                  <td role="cell" data-label="Session overlay">Cannot weaken GUARDS.md</td>
-                  <td role="cell" data-label="Effective for this session"><strong class="deny-word">Always blocked</strong></td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
       </div>
     </section>
 
     <section id="site" class="doc-section" aria-labelledby="site-title">
       <div class="wrap">
-        <h2 id="site-title">Host the static site and editor</h2>
-        <p>The site and visual editor are static files, so nginx, an internal Pages deployment, or Python's built-in server can serve them offline. A copy hosted on your own domain sends zero visit counts to us.</p>
+        <h2 id="site-title">The site and the editor</h2>
+        <p>They are plain files, so any web server can show them. The editor works without a network.</p>
         <div class="code-frame">
           <div class="code-head">
-            <span>Serve the static site and editor locally</span>
-            <button type="button" class="bar-btn" data-copy-target="#sh-site" aria-label="Copy: Serve the static site and editor locally">Copy</button>
+            <span>Serve the site on your computer</span>
+            <button type="button" class="bar-btn" data-copy-target="#sh-site" aria-label="Copy: Serve the site on your computer">Copy</button>
           </div>
-          <pre id="sh-site" class="code-body" tabindex="0" aria-label="Serve the static site and editor locally">git clone --depth 1 https://github.com/framerslab/guards.md.git
+          <pre role="group" id="sh-site" class="code-body" tabindex="0" aria-label="Serve the site on your computer">git clone --depth 1 https://github.com/framerslab/guards.md.git
 cd guards.md/site
 python3 -m http.server 8080 --bind 127.0.0.1</pre>
         </div>
-        <p>Deploy the same folder to your own Cloudflare Pages account to host both the static site and the stateless edge Worker in <code>site/_worker.js</code>:</p>
+        <p>The web API and the hosted MCP server are part of the same folder and run on Cloudflare. This puts all of it into your own account:</p>
         <div class="code-frame">
           <div class="code-head">
-            <span>Deploy site and edge API to Cloudflare Pages</span>
-            <button type="button" class="bar-btn" data-copy-target="#sh-cf" aria-label="Copy: Deploy site and edge API to Cloudflare Pages">Copy</button>
+            <span>With the web API, on Cloudflare Pages</span>
+            <button type="button" class="bar-btn" data-copy-target="#sh-cf" aria-label="Copy: With the web API, on Cloudflare Pages">Copy</button>
           </div>
-          <pre id="sh-cf" class="code-body" tabindex="0" aria-label="Deploy site and edge API to Cloudflare Pages">npx wrangler pages deploy . --project-name guards-md-internal</pre>
+          <pre role="group" id="sh-cf" class="code-body" tabindex="0" aria-label="With the web API, on Cloudflare Pages">npx wrangler pages deploy . <span class="nb">--project-name guards-md-internal</span></pre>
         </div>
+        <p>A copy on your own address sends no visit counts to us.</p>
       </div>
     </section>
 
     <section id="mcp" class="doc-section" aria-labelledby="mcp-title">
       <div class="wrap">
-        <h2 id="mcp-title">Host the platform API and MCP service</h2>
-        <p>Your self-hosted Worker serves <code>POST /api/v1/compile</code> (accepting <code>{ prompt, projectGuardsMd, scope: "session" }</code> and returning <code>{ ok: true, scope, sessionOverlay, effectiveGuardsMd }</code> with <code>Cache-Control: no-store</code>) alongside <code>/mcp</code>. You can also apply a session prompt directly on the command line or run the MCP server locally:</p>
+        <h2 id="mcp-title">An MCP server for your agent</h2>
+        <p>With this server your agent can write a GUARDS.md, check one, ask whether a path is closed, take secrets out of a text and look up packages. It runs on your computer and only sees the folder you name.</p>
         <div class="code-frame">
           <div class="code-head">
-            <span>Apply a session overlay and start the local MCP server</span>
-            <button type="button" class="bar-btn" data-copy-target="#sh-mcp" aria-label="Copy: Apply a session overlay and start the local MCP server">Copy</button>
+            <span>Start the MCP server</span>
+            <button type="button" class="bar-btn" data-copy-target="#sh-mcp" aria-label="Copy: Start the MCP server">Copy</button>
           </div>
-          <pre id="sh-mcp" class="code-body" tabindex="0" aria-label="Apply a session overlay and start the local MCP server">npx guards-md session apply --prompt "Do not send email or deploy today, keep invoices/ closed"
-npx mcp-guards --server --dir .</pre>
+          <pre role="group" id="sh-mcp" class="code-body" tabindex="0" aria-label="Start the MCP server">npx mcp-guards <span class="nb">--server</span> <span class="nb">--dir</span> .</pre>
         </div>
         <p>The same in a container without a network. Run this at the top of a copy of the repository:</p>
         <div class="code-frame">
           <div class="code-head">
-            <span>Air-gapped MCP server in Docker</span>
-            <button type="button" class="bar-btn" data-copy-target="#sh-docker" aria-label="Copy: Air-gapped MCP server in Docker">Copy</button>
+            <span>Without a network, in Docker</span>
+            <button type="button" class="bar-btn" data-copy-target="#sh-docker" aria-label="Copy: Without a network, in Docker">Copy</button>
           </div>
-          <pre id="sh-docker" class="code-body" tabindex="0" aria-label="Air-gapped MCP server in Docker">docker run --rm -i --network none --read-only --cap-drop ALL \
+          <pre role="group" id="sh-docker" class="code-body" tabindex="0" aria-label="Without a network, in Docker">docker run --rm -i --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges \
   -v "$PWD:/workspace:ro" -w /workspace \
   node:22-alpine node packages/guards-cli/guards-md.mjs mcp-server --dir /workspace</pre>
         </div>
-        <p>We run a public instance at <code>https://mcp.guards.md/mcp</code> without an account for testing with synthetic samples.</p>
+        <p>We run one as well, at <code>https://mcp.guards.md/mcp</code>, without an account. It is there for trying things out, so send it made-up values only.</p>
       </div>
     </section>
 
     <section id="catalog" class="doc-section" aria-labelledby="catalog-title">
       <div class="wrap">
-        <h2 id="catalog-title">Point at your own catalog.json and guardrail packs</h2>
-        <p>Point <code>GUARDS_CATALOG_URL</code> at an internal HTTPS mirror or file path so package lookups fail closed if your mirror is unreachable. Installed guardrail packs in <code>.guards/packs.lock.json</code> activate automatically whenever someone runs <code>npx guards-md init --hooks</code> or <code>npx guards-md sync</code>.</p>
+        <h2 id="catalog-title">Your own list of packages</h2>
+        <p>If your company decides which packages may be used, point the tool at your own list. When it cannot reach that list it stops with an error and does not fall back to ours.</p>
         <div class="code-frame">
           <div class="code-head">
-            <span>Private catalog mirror and locked guardrail packs</span>
-            <button type="button" class="bar-btn" data-copy-target="#sh-cat" aria-label="Copy: Private catalog mirror and locked guardrail packs">Copy</button>
+            <span>Use your own catalog.json</span>
+            <button type="button" class="bar-btn" data-copy-target="#sh-cat" aria-label="Copy: Use your own catalog.json">Copy</button>
           </div>
-          <pre id="sh-cat" class="code-body" tabindex="0" aria-label="Private catalog mirror and locked guardrail packs">export GUARDS_CATALOG_URL="https://packages.example.com/guards/catalog.json"
-npx guards-md catalog --catalog ./internal/catalog.json
-npx guards-md sync</pre>
+          <pre role="group" id="sh-cat" class="code-body" tabindex="0" aria-label="Use your own catalog.json">npx guards-md catalog --catalog ./internal/catalog.json
+
+# or for every call on this machine
+export GUARDS_CATALOG_URL="https://packages.example.com/guards/catalog.json"</pre>
         </div>
       </div>
     </section>
 
     <section id="own-checks" class="doc-section" aria-labelledby="own-checks-title">
       <div class="wrap">
-        <h2 id="own-checks-title">Bring your own local classifier in guards-sdk</h2>
-        <p>Built-in detectors catch structured credentials and numbers in local memory. When your application also runs a local named-entity model for free-text person names or diagnoses, attach it through <code>customGuards</code> so every check stays on your servers. Optional <code>PremiseGuard</code> phrase routing adds <code>&lt;0.1 ms</code> on <code>224/224</code> ordinary turns and costs <code>~$0.0008</code> per disputed turn when paired with <code>gpt-4o-mini</code>.</p>
+        <h2 id="own-checks-title">Your own checks in an app</h2>
+        <p>Patterns find keys and numbers. They do not find a name or a diagnosis in a sentence. If you have a model for that, you can call it from the same place, and everything stays on your servers:</p>
         <div class="code-frame">
           <div class="code-head">
-            <span>Attach a local classifier in JavaScript</span>
-            <button type="button" class="bar-btn" data-copy-target="#sh-own" aria-label="Copy: Attach a local classifier in JavaScript">Copy</button>
+            <span>A check of your own, in JavaScript</span>
+            <button type="button" class="bar-btn" data-copy-target="#sh-own" aria-label="Copy: A check of your own, in JavaScript">Copy</button>
           </div>
-          <pre id="sh-own" class="code-body" tabindex="0" aria-label="Attach a local classifier in JavaScript">import { readFileSync } from 'node:fs';
+          <pre role="group" id="sh-own" class="code-body" tabindex="0" aria-label="A check of your own, in JavaScript">import { readFileSync } from 'node:fs';
 import { createGuardPipeline, parseGuardsPolicy } from 'guards-sdk';
 import { removeNames } from './your-local-model.mjs';
 
@@ -377,14 +240,14 @@ export const guards = createGuardPipeline({
 
     <section id="offline" class="doc-section" aria-labelledby="offline-title">
       <div class="wrap">
-        <h2 id="offline-title">Verify offline</h2>
-        <p>Both commands run offline once the package is cached on the machine.</p>
+        <h2 id="offline-title">Check it without a network</h2>
+        <p>Both commands work offline once the package is on the machine.</p>
         <div class="code-frame">
           <div class="code-head">
-            <span>Validate policies and run the shared conformance suite</span>
-            <button type="button" class="bar-btn" data-copy-target="#sh-off" aria-label="Copy: Validate policies and run the shared conformance suite">Copy</button>
+            <span>Check your files, and the tool itself</span>
+            <button type="button" class="bar-btn" data-copy-target="#sh-off" aria-label="Copy: Check your files, and the tool itself">Copy</button>
           </div>
-          <pre id="sh-off" class="code-body" tabindex="0" aria-label="Validate policies and run the shared conformance suite">npx guards-md check .              # every GUARDS.md in this repository
+          <pre role="group" id="sh-off" class="code-body" tabindex="0" aria-label="Check your files, and the tool itself">npx guards-md check .              # every GUARDS.md in this repository
 npx guards-md verify-conformance   # the 69 shared test cases</pre>
         </div>
       </div>
@@ -396,12 +259,12 @@ npx guards-md verify-conformance   # the 69 shared test cases</pre>
       <nav class="footer-links" aria-label="The format and the tools">
         <a href="/">Overview</a>
         <a href="/agents/">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
         <a href="/redaction/">Secrets in streamed replies</a>
-        <a href="/self-host/" aria-current="page">Self-host</a>
+        <a href="/self-host/" aria-current="page">Run it yourself</a>
         <a href="/GUARDS.md">Example file</a>
         <a href="/schemas/guards-md-v1.schema.json">Schema</a>
         <a href="/llms.txt">llms.txt</a>
@@ -421,6 +284,6 @@ npx guards-md verify-conformance   # the 69 shared test cases</pre>
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231m"></script>
+  <script type="module" src="/app.js?v=20261231r"></script>
 </body>
 </html>

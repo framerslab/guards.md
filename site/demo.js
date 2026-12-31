@@ -5,9 +5,9 @@ import {
   parseEditableGuardsPolicy,
   runAgentosGuardStream,
   runRandomCutEquivalence,
-} from './tier0-engine.js?v=20261231m';
-import { bindTabs } from './ui.js';
-import { initHorizontalCarousel } from './app.js?v=20261231m';
+} from './tier0-engine.js?v=20261231r';
+import { bindTabs } from './ui.js?v=20261231r';
+import { initHorizontalCarousel } from './app.js?v=20261231r';
 
 const EDITABLE_DEFAULT_POLICY = `---
 guards_spec: "1.0"
@@ -301,7 +301,7 @@ pub fn stream_guarded_chunks<'a>(
     id: 'jvm-jar',
     label: 'Java',
     file: 'GuardedStream.java',
-    deps: 'needs guards-md-1.3.7.jar',
+    deps: 'needs guards-md-1.3.6.jar',
     code: `import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -309,9 +309,9 @@ import md.guards.Guards;
 import md.guards.GuardsPolicy;
 import md.guards.StreamRedactor;
 
-// With guards-md-1.3.7.jar from the release in libs/ (not on Maven Central yet):
-// Gradle Kotlin DSL: implementation(files("libs/guards-md-1.3.7.jar"))
-// sbt (Scala 2.13 / 3): Compile / unmanagedJars += file("libs/guards-md-1.3.7.jar")
+// With guards-md-1.3.6.jar from the release in libs/ (not on Maven Central yet):
+// Gradle Kotlin DSL: implementation(files("libs/guards-md-1.3.6.jar"))
+// sbt (Scala 2.13 / 3): Compile / unmanagedJars += file("libs/guards-md-1.3.6.jar")
 public final class GuardedStream {
   private final GuardsPolicy policy;
 
@@ -446,6 +446,18 @@ function initLiveTool() {
   inputEditor.value = sampleText;
   policyEditor.value = policyText;
 
+  // The rules point to the words about their mistake for as long as these stand there.
+  function markPolicy(wrong) {
+    policyError.hidden = !wrong;
+    if (wrong) {
+      policyEditor.setAttribute('aria-invalid', 'true');
+      policyEditor.setAttribute('aria-describedby', policyError.id);
+    } else {
+      policyEditor.removeAttribute('aria-invalid');
+      policyEditor.removeAttribute('aria-describedby');
+    }
+  }
+
   function renderDiff() {
     cutResult.textContent = '';
     if (hasPolicyError) {
@@ -455,7 +467,16 @@ function initLiveTool() {
         traceView.innerHTML = `<p class="error-line">This GUARDS.md has a mistake in it, so nothing runs. Correct it below, or <button type="button" class="plain-btn" data-inline-reset-policy>Reset default policy</button>.</p>`;
         const inlineReset = traceView.querySelector('[data-inline-reset-policy]');
         if (inlineReset && resetBtn) {
-          inlineReset.addEventListener('click', () => resetBtn.click());
+          inlineReset.addEventListener('click', () => {
+            policyEditor.value = EDITABLE_DEFAULT_POLICY;
+            applyCustomInputs();
+            // This button is gone now, so the place moves to the rules. They may have been folded away since.
+            const more = policyEditor.closest('details');
+            if (more) more.open = true;
+            if (editorDrawer) editorDrawer.hidden = false;
+            if (editorBtn) editorBtn.setAttribute('aria-expanded', 'true');
+            policyEditor.focus();
+          });
         }
       }
       if (editorDrawer && editorDrawer.hidden) {
@@ -601,7 +622,7 @@ function initLiveTool() {
     if (!parsed.ok) {
       hasPolicyError = true;
       policyError.textContent = `There is a mistake in this GUARDS.md: ${parsed.error}`;
-      policyError.hidden = false;
+      markPolicy(true);
       if (staleBanner) staleBanner.hidden = true;
       if (receiptDrawer) receiptDrawer.hidden = true;
       if (receiptBtn) receiptBtn.setAttribute('aria-expanded', 'false');
@@ -611,7 +632,7 @@ function initLiveTool() {
     sampleText = candidateSample;
     policyText = candidatePolicy;
     hasPolicyError = false;
-    policyError.hidden = true;
+    markPolicy(false);
     if (staleBanner) staleBanner.hidden = true;
     activePolicy = parsed.policy;
     renderDiff();
@@ -630,7 +651,7 @@ function initLiveTool() {
 
   const markOld = () => {
     cutResult.textContent = '';
-    policyError.hidden = true;
+    markPolicy(false);
     if (traceView) traceView.hidden = true;
     if (staleBanner) staleBanner.hidden = false;
     if (cutBtn) cutBtn.disabled = true;
@@ -641,7 +662,9 @@ function initLiveTool() {
     if (receiptDrawer) receiptDrawer.hidden = true;
     if (receiptJson) receiptJson.textContent = '';
     liveView.setAttribute('data-old', 'true'); // it stays where it is, so that the page does not move under the person who is typing
-    if (diffLiveSummary) diffLiveSummary.textContent = 'Press “Run it” to check the changes.';
+    // Written once and not with every key, because a screen reader reads it each time.
+    const next = 'Press “Run it” to check the changes.';
+    if (diffLiveSummary && diffLiveSummary.textContent !== next) diffLiveSummary.textContent = next;
     if (toggleLinesBtn) toggleLinesBtn.hidden = true;
     chunkBtns.forEach(button => { button.disabled = true; });
   };
@@ -665,7 +688,7 @@ function initLiveTool() {
       hasPolicyError = false;
       inputEditor.value = sampleText;
       policyEditor.value = policyText;
-      policyError.hidden = true;
+      markPolicy(false);
       if (staleBanner) staleBanner.hidden = true;
       if (cutBtn) cutBtn.disabled = false;
       renderDiff();

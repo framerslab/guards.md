@@ -20,11 +20,16 @@ pii_redaction:
     - "**/.env"
 ---
 POLICY);
-$chunks = ['sk-' . 'proj-' . '9K8mN7pQ6rS5tU4v', 'W3xY2zA1bC0dE9fG8hJ7kL6m'];
-echo implode('', iterator_to_array(Guards::guardStream($chunks, $policy), false)), PHP_EOL;
+$chunks = [
+    'sk-' . 'proj-' . '9K8mN7pQ6rS5tU4v',
+    'W3xY2zA1bC0dE9fG8hJ7kL6m',
+];
+$safe = Guards::guardStream($chunks, $policy);
+echo implode('', iterator_to_array($safe, false)), PHP_EOL;
 
 foreach (['.env', 'src/index.ts'] as $path) {
-    $blocked = Guards::matchDenyPath($path, $policy['piiRedaction']['denyPaths']);
+    $closed = $policy['piiRedaction']['denyPaths'];
+    $blocked = Guards::matchDenyPath($path, $closed);
     echo $path, ': ', ($blocked ? 'blocked' : 'allowed'), PHP_EOL;
 }
 ```

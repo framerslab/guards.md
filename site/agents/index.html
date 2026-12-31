@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Stop Claude Code, Codex, Antigravity and 19 more agents from reading .env</title>
-  <meta name="description" content="How one GUARDS.md sets up closed paths and action approval hooks across 22 coding agents and IDEs, including Claude Code, Antigravity, Codex, Cursor, Windsurf and Gemini CLI." />
+  <title>Stop Claude Code, Codex and other agents from reading .env</title>
+  <meta name="description" content="Keep .env and key files closed to Claude Code, Codex, GitHub Copilot, OpenCode, Gemini CLI and Antigravity, and see what each one needs from you once." />
   <link rel="canonical" href="https://www.guards.md/agents/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/agents/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/agents/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
-  <meta name="theme-color" content="#0B100D" />
-  <meta property="og:title" content="Stop Claude Code, Codex, Antigravity and 19 more agents from reading .env" />
-  <meta property="og:description" content="How one GUARDS.md sets up closed paths and action approval hooks across 22 coding agents and IDEs, including Claude Code, Antigravity, Codex, Cursor, Windsurf and Gemini CLI." />
-  <meta name="twitter:title" content="Stop Claude Code, Codex, Antigravity and 19 more agents from reading .env" />
-  <meta name="twitter:description" content="How one GUARDS.md sets up closed paths and action approval hooks across 22 coding agents and IDEs, including Claude Code, Antigravity, Codex, Cursor, Windsurf and Gemini CLI." />
+  <meta name="theme-color" content="#090E0B" />
+  <meta property="og:title" content="Stop Claude Code, Codex and other agents from reading .env" />
+  <meta property="og:description" content="Keep .env and key files closed to Claude Code, Codex, GitHub Copilot, OpenCode, Gemini CLI and Antigravity, and see what each one needs from you once." />
+  <meta name="twitter:title" content="Stop Claude Code, Codex and other agents from reading .env" />
+  <meta name="twitter:description" content="Keep .env and key files closed to Claude Code, Codex, GitHub Copilot, OpenCode, Gemini CLI and Antigravity, and see what each one needs from you once." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/agents/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231m" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231o" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231m" />
-  <script src="/theme-init.js?v=20261231m"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231m" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
+  <script src="/theme-init.js?v=20261231r"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231r" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -39,7 +39,7 @@
         "@type": "WebPage",
         "name": "Agents",
         "url": "https://www.guards.md/agents/",
-        "description": "How one GUARDS.md sets up closed paths and action approval hooks across 22 coding agents and IDEs, including Claude Code, Antigravity, Codex, Cursor, Windsurf and Gemini CLI.",
+        "description": "Keep .env and key files closed to Claude Code, Codex, GitHub Copilot, OpenCode, Gemini CLI and Antigravity, and see what each one needs from you once.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -79,7 +79,7 @@
       </a>
       <nav class="nav-links" aria-label="Main">
         <a href="/agents/" aria-current="page">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -108,7 +108,7 @@
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
           <a href="/agents/" aria-current="page"><span class="menu-name">Agents</span> <span class="menu-line">Which ones it works in, and what each one needs</span></a>
-          <a href="/tests/"><span class="menu-name">Tests</span> <span class="menu-line">What we run, and what came out</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">What we run, and what came out</span></a>
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
@@ -116,7 +116,7 @@
         </nav>
         <nav class="menu-more" aria-label="More pages">
           <a href="/redaction/">Secrets in streamed replies</a>
-          <a href="/self-host/">Self-host</a>
+          <a href="/self-host/">Run it yourself</a>
           <a href="/blog/">Engineering notes</a>
           <a href="/about/">About</a>
           <a href="/contact/">Contact</a>
@@ -134,207 +134,68 @@
   <main id="main" tabindex="-1">
     <section class="doc-section page-intro">
       <div class="wrap">
-        <h1>Which coding agents it works in</h1>
+        <h1>Stop Claude Code, Codex and other agents from reading .env</h1>
         <p class="prose">
-          One GUARDS.md sets up 22 coding agents and IDEs from the same rules. What differs is whether an agent supports interactive approval prompts (<code>ask</code> and <code>force_ask</code>) alongside hard refusals (<code>deny</code>), supports pre-tool refusal hooks only, or reads repository ignore and rule files.
+          One GUARDS.md works for every agent on this page. What differs is how each agent runs a check, and what you have to do once before it counts. We say which agents we have started ourselves and which we have not.
         </p>
-        <div class="code-frame">
-          <div class="code-head">
-            <span>Set up detected agents, or write all 22 integrations</span>
-            <button type="button" class="bar-btn" data-copy-target="#all-cmd" aria-label="Copy: Set up detected agents, or write all 22 integrations">Copy</button>
-          </div>
-          <pre id="all-cmd" class="code-body" tabindex="0" aria-label="Set up detected agents, or write all 22 integrations">npx guards-md init --hooks
-npx guards-md init --hooks --all-agents</pre>
-        </div>
-      </div>
-    </section>
-
-    <section id="ask-hooks" class="doc-section" aria-labelledby="ask-hooks-title">
-      <div class="wrap">
-        <h2 id="ask-hooks-title">Interactive ask and deny hook agents (4)</h2>
-        <p>
-          These four agents run our local hook script before file reads, shell commands, and MCP tool calls. Closed paths in <code>deny_paths</code> and actions set to <code>deny</code> are refused outright, while actions set to <code>ask</code> (such as <code>send_email: ask</code> or <code>deploy: ask</code>) pause and ask you to approve the exact arguments in the agent UI.
-        </p>
-        <div class="table-scroll" role="region" aria-label="Interactive ask and deny hook agents">
+        <div class="table-scroll" role="region" aria-label="Agents at a glance">
           <table role="table" class="ruled-table stack-table">
-            <thead role=\"rowgroup\">
+            <thead role="rowgroup">
               <tr role="row">
-                <th role=\"columnheader\" scope="col">Agent</th>
-                <th role=\"columnheader\" scope="col">Files written</th>
-                <th role=\"columnheader\" scope="col">Hook response</th>
-                <th role=\"columnheader\" scope="col">What you do once</th>
+                <th role="columnheader" scope="col">Agent</th>
+                <th role="columnheader" scope="col">Started by us</th>
+                <th role="columnheader" scope="col">Opening <code>.env</code></th>
+                <th role="columnheader" scope="col">What you do once</th>
               </tr>
             </thead>
-            <tbody role=\"rowgroup\">
+            <tbody role="rowgroup">
               <tr role="row">
-                <th role=\"rowheader\" scope="row"><a href="#claude-code">Claude Code</a></th>
-                <td role="cell" data-label="Files written"><code>.claude/settings.json</code></td>
-                <td role="cell" data-label="Hook response" class="result-good"><code>ask</code> and <code>deny</code> + native deny rules</td>
-                <td role="cell" data-label="What you do once">Trust the folder when it asks (tested on 2.1.358)</td>
+                <th role="rowheader" scope="row"><a href="#claude-code">Claude Code</a></th>
+                <td role="cell" data-label="Started by us">Yes, 2.1.358</td>
+                <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
+                <td role="cell" data-label="What you do once">Trust the folder when it asks</td>
               </tr>
               <tr role="row">
-                <th role=\"rowheader\" scope="row"><a href="#antigravity">Antigravity</a></th>
-                <td role="cell" data-label="Files written"><code>.agents/hooks.json</code></td>
-                <td role="cell" data-label="Hook response" class="result-good"><code>force_ask</code> and <code>deny</code> on <code>PreToolUse</code></td>
-                <td role="cell" data-label="What you do once">Open the workspace so <code>.agents/hooks.json</code> loads</td>
+                <th role="rowheader" scope="row"><a href="#codex">Codex</a></th>
+                <td role="cell" data-label="Started by us">Yes, 0.180.0</td>
+                <td role="cell" data-label="Opening .env" class="result-refused">Refused after you approve the check</td>
+                <td role="cell" data-label="What you do once">Trust the project and approve the check</td>
               </tr>
               <tr role="row">
-                <th role=\"rowheader\" scope="row"><a href="#copilot">GitHub Copilot</a></th>
-                <td role="cell" data-label="Files written"><code>.github/hooks/guards-md.json</code></td>
-                <td role="cell" data-label="Hook response" class="result-good"><code>permissionDecision: "ask"</code> and <code>"deny"</code></td>
-                <td role="cell" data-label="What you do once">Open in a trusted repository folder</td>
+                <th role="rowheader" scope="row"><a href="#opencode">OpenCode</a></th>
+                <td role="cell" data-label="Started by us">Yes, 2.7.0 and 1.19.6</td>
+                <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
+                <td role="cell" data-label="What you do once">Nothing</td>
               </tr>
               <tr role="row">
-                <th role=\"rowheader\" scope="row"><a href="#gemini-cli">Gemini CLI</a></th>
-                <td role="cell" data-label="Files written"><code>.gemini/settings.json</code>, <code>.geminiignore</code></td>
-                <td role="cell" data-label="Hook response" class="result-good"><code>BeforeTool</code> <code>ask</code> and <code>deny</code></td>
-                <td role="cell" data-label="What you do once">Trust the folder (tested on 0.74.1; omit <code>--skip-trust</code>)</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <section id="others" class="doc-section" aria-labelledby="others-title">
-      <div class="wrap">
-        <span id="deny-hooks"></span>
-        <h2 id="others-title">PreToolUse deny hook and plugin agents (10)</h2>
-        <p>
-          These ten agents run a pre-tool hook, local plugin, or permissions gate that blocks closed paths and denied actions before execution. When an action is configured as <code>ask</code> and the host harness has no interactive hook prompt, the hook fails closed to <code>deny</code> with instructions to stage a draft for your review.
-        </p>
-        <div class="table-scroll" role="region" aria-label="PreToolUse deny hook and plugin agents">
-          <table role="table" class="ruled-table stack-table">
-            <thead role=\"rowgroup\">
-              <tr role="row">
-                <th role=\"columnheader\" scope="col">Agent</th>
-                <th role=\"columnheader\" scope="col">Files written</th>
-                <th role=\"columnheader\" scope="col">How it blocks</th>
-                <th role=\"columnheader\" scope="col">What you do once</th>
-              </tr>
-            </thead>
-            <tbody role=\"rowgroup\">
-              <tr role="row">
-                <th role=\"rowheader\" scope="row"><a href="#codex">Codex</a></th>
-                <td role="cell" data-label="Files written"><code>.codex/hooks.json</code></td>
-                <td role="cell" data-label="How it blocks" class="result-good"><code>PreToolUse</code> exit <code>2</code> refusal</td>
-                <td role="cell" data-label="What you do once">Trust the project and approve in <code>/hooks</code> (tested on 0.180.0 and <a href="#chatgpt-app">ChatGPT app 26.1218</a>)</td>
+                <th role="rowheader" scope="row"><a href="#gemini-cli">Gemini CLI</a></th>
+                <td role="cell" data-label="Started by us">Yes, 0.74.1</td>
+                <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
+                <td role="cell" data-label="What you do once">Add it, and trust the folder</td>
               </tr>
               <tr role="row">
-                <th role=\"rowheader\" scope="row"><a href="#opencode">OpenCode</a></th>
-                <td role="cell" data-label="Files written"><code>.opencode/plugins/guards-md-deny-paths.js</code></td>
-                <td role="cell" data-label="How it blocks" class="result-good"><code>tool.execute.before</code> plugin gate</td>
-                <td role="cell" data-label="What you do once">Nothing extra (tested on 2.7.0 and 1.19.6)</td>
+                <th role="rowheader" scope="row"><a href="#chatgpt-app">Codex in the ChatGPT app</a></th>
+                <td role="cell" data-label="Started by us">Yes, 26.1218</td>
+                <td role="cell" data-label="Opening .env" class="result-refused">Refused after you approve the check</td>
+                <td role="cell" data-label="What you do once">Trust the folder and approve the check</td>
               </tr>
               <tr role="row">
-                <th role=\"rowheader\" scope="row">Cursor</th>
-                <td role="cell" data-label="Files written"><code>.cursor/hooks.json</code>, <code>.cursorignore</code></td>
-                <td role="cell" data-label="How it blocks" class="result-good"><code>preToolUse</code> <code>permission: "deny"</code></td>
-                <td role="cell" data-label="What you do once">Trust the repository hooks when Cursor prompts</td>
+                <th role="rowheader" scope="row"><a href="#copilot">GitHub Copilot CLI</a></th>
+                <td role="cell" data-label="Started by us">Yes, 1.0.129</td>
+                <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
+                <td role="cell" data-label="What you do once">Trust the folder</td>
               </tr>
               <tr role="row">
-                <th role=\"rowheader\" scope="row">Windsurf</th>
-                <td role="cell" data-label="Files written"><code>.windsurf/hooks.json</code>, <code>.codeiumignore</code></td>
-                <td role="cell" data-label="How it blocks" class="result-good">Cascade <code>pre_read_code</code> and <code>pre_run_command</code> exit <code>2</code></td>
-                <td role="cell" data-label="What you do once">Enable Cascade workspace hooks in Windsurf settings</td>
+                <th role="rowheader" scope="row"><a href="#antigravity">Antigravity CLI</a></th>
+                <td role="cell" data-label="Started by us">Yes, 1.6.6</td>
+                <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
+                <td role="cell" data-label="What you do once">Add it</td>
               </tr>
               <tr role="row">
-                <th role=\"rowheader\" scope="row">Cline</th>
-                <td role="cell" data-label="Files written"><code>.clinerules/hooks/PreToolUse</code>, <code>.clineignore</code></td>
-                <td role="cell" data-label="How it blocks" class="result-good">Executable hook returning <code>cancel: true</code></td>
-                <td role="cell" data-label="What you do once">Switch hooks on in Cline settings</td>
-              </tr>
-              <tr role="row">
-                <th role=\"rowheader\" scope="row">Kimi Code</th>
-                <td role="cell" data-label="Files written"><code>.kimi-code/config.toml</code></td>
-                <td role="cell" data-label="How it blocks" class="result-good"><code>PreToolUse</code> hook exit <code>2</code> refusal</td>
-                <td role="cell" data-label="What you do once">Pass <code>--config-file .kimi-code/config.toml</code> or merge into user config</td>
-              </tr>
-              <tr role="row">
-                <th role=\"rowheader\" scope="row">Qwen Code</th>
-                <td role="cell" data-label="Files written"><code>.qwen/settings.json</code></td>
-                <td role="cell" data-label="How it blocks" class="result-good"><code>BeforeTool</code> JSON <code>deny</code> gate</td>
-                <td role="cell" data-label="What you do once">Trust the project folder on first launch</td>
-              </tr>
-              <tr role="row">
-                <th role=\"rowheader\" scope="row">AWS Kiro</th>
-                <td role="cell" data-label="Files written"><code>.kiro/hooks/guards-md.json</code></td>
-                <td role="cell" data-label="How it blocks" class="result-good"><code>preToolUse</code> exit <code>2</code> refusal</td>
-                <td role="cell" data-label="What you do once">Approve workspace hooks in Kiro</td>
-              </tr>
-              <tr role="row">
-                <th role=\"rowheader\" scope="row">Factory Droid</th>
-                <td role="cell" data-label="Files written"><code>.factory/hooks.json</code></td>
-                <td role="cell" data-label="How it blocks" class="result-good"><code>PreToolUse</code> exit <code>2</code> refusal</td>
-                <td role="cell" data-label="What you do once">Approve repository hooks in workspace settings</td>
-              </tr>
-              <tr role="row">
-                <th role=\"rowheader\" scope="row">Sourcegraph Amp</th>
-                <td role="cell" data-label="Files written"><code>.amp/settings.json</code></td>
-                <td role="cell" data-label="How it blocks" class="result-good"><code>amp.permissions</code> reject rules</td>
-                <td role="cell" data-label="What you do once">Trust the workspace when Amp opens the repo</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <section id="ignore-agents" class="doc-section" aria-labelledby="ignore-agents-title">
-      <div class="wrap">
-        <h2 id="ignore-agents-title">Ignore-file and settings-file agents (8)</h2>
-        <p>
-          These eight tools do not expose a pre-command shell hook. The installer writes each tool's native file-exclusion list or privacy setting so closed paths stay out of indexing and context, and you can wrap any MCP server they call with <code>npx mcp-guards</code>.
-        </p>
-        <div class="table-scroll" role="region" aria-label="Ignore-file and settings-file agents">
-          <table role="table" class="ruled-table stack-table">
-            <thead role=\"rowgroup\">
-              <tr role="row">
-                <th role=\"columnheader\" scope="col">Agent or IDE</th>
-                <th role=\"columnheader\" scope="col">Files written</th>
-                <th role=\"columnheader\" scope="col">What it enforces</th>
-              </tr>
-            </thead>
-            <tbody role=\"rowgroup\">
-              <tr role="row">
-                <th role=\"rowheader\" scope="row">JetBrains Junie</th>
-                <td role="cell" data-label="Files written"><code>.aiignore</code></td>
-                <td role="cell" data-label="What it enforces">Excludes <code>deny_paths</code> from JetBrains AI Assistant and Junie indexing</td>
-              </tr>
-              <tr role="row">
-                <th role=\"rowheader\" scope="row">Zed</th>
-                <td role="cell" data-label="Files written"><code>.zed/settings.json</code></td>
-                <td role="cell" data-label="What it enforces">Adds <code>deny_paths</code> to Zed <code>private_files</code> while preserving JSONC comments</td>
-              </tr>
-              <tr role="row">
-                <th role=\"rowheader\" scope="row">Augment</th>
-                <td role="cell" data-label="Files written"><code>.augmentignore</code></td>
-                <td role="cell" data-label="What it enforces">Excludes <code>deny_paths</code> from Augment workspace indexing and context</td>
-              </tr>
-              <tr role="row">
-                <th role=\"rowheader\" scope="row">Trae</th>
-                <td role="cell" data-label="Files written"><code>.trae/.ignore</code></td>
-                <td role="cell" data-label="What it enforces">Excludes <code>deny_paths</code> from Trae AI workspace indexing and file context</td>
-              </tr>
-              <tr role="row">
-                <th role=\"rowheader\" scope="row">Roo Code</th>
-                <td role="cell" data-label="Files written"><code>.rooignore</code>, <code>.roo/rules/guards-md.md</code></td>
-                <td role="cell" data-label="What it enforces">Blocks Roo file tools from reading or editing paths matched by <code>.rooignore</code></td>
-              </tr>
-              <tr role="row">
-                <th role=\"rowheader\" scope="row">Continue</th>
-                <td role="cell" data-label="Files written"><code>.continueignore</code>, <code>.continue/rules/guards-md.md</code></td>
-                <td role="cell" data-label="What it enforces">Excludes <code>deny_paths</code> from Continue context providers and indexing</td>
-              </tr>
-              <tr role="row">
-                <th role=\"rowheader\" scope="row">Goose</th>
-                <td role="cell" data-label="Files written"><code>.gooseignore</code>, <code>.goosehints</code></td>
-                <td role="cell" data-label="What it enforces">Excludes closed paths from Goose developer file tools and pairs with MCP wrappers</td>
-              </tr>
-              <tr role="row">
-                <th role=\"rowheader\" scope="row">Aider</th>
-                <td role="cell" data-label="Files written"><code>.aiderignore</code>, <code>.aider.conf.yml</code></td>
-                <td role="cell" data-label="What it enforces">Keeps closed files out of Aider's repository map and chat files</td>
+                <th role="rowheader" scope="row"><a href="#others">Cursor, Cline</a></th>
+                <td role="cell" data-label="Started by us">Not yet</td>
+                <td role="cell" data-label="Opening .env">Not tested by us</td>
+                <td role="cell" data-label="What you do once">Add them, and switch hooks on where the agent asks for it</td>
               </tr>
             </tbody>
           </table>
@@ -345,37 +206,37 @@ npx guards-md init --hooks --all-agents</pre>
 
     <section id="claude-code" class="doc-section" aria-labelledby="claude-code-title">
       <div class="wrap">
-        <h2 id="claude-code-title">Claude Code and Antigravity: ask and deny hooks</h2>
-        <p>By itself, Claude Code can open <code>.env</code> like any other file. Running the installer in your repository sets up both path refusals and action prompts:</p>
+        <h2 id="claude-code-title">Claude Code: stop it from reading .env</h2>
+        <p>By itself, Claude Code can open <code>.env</code> like any other file. This command changes that for one repository:</p>
         <div class="code-frame">
           <div class="code-head">
-            <span>Set up Claude Code, Antigravity, Codex and OpenCode</span>
-            <button type="button" class="bar-btn" data-copy-target="#cc-cmd" aria-label="Copy: Set up Claude Code, Antigravity, Codex and OpenCode">Copy</button>
+            <span>Claude Code, Codex and OpenCode</span>
+            <button type="button" class="bar-btn" data-copy-target="#cc-cmd" aria-label="Copy: Claude Code, Codex and OpenCode">Copy</button>
           </div>
-          <pre id="cc-cmd" class="code-body" tabindex="0" aria-label="Set up Claude Code, Antigravity, Codex and OpenCode">npx guards-md init --hooks</pre>
+          <pre role="group" id="cc-cmd" class="code-body" tabindex="0" aria-label="Claude Code, Codex and OpenCode">npx guards-md init <span class="nb">--hooks</span></pre>
         </div>
-        <p>For Claude Code it writes two things into <code>.claude/settings.json</code>: the <code>PreToolUse</code> hook check before every file, command, and MCP call, plus native <code>permissions.deny</code> rules for the same closed paths. Both keep working with <code>--dangerously-skip-permissions</code>, as documented in <a href="https://code.claude.com/docs/en/permission-modes">Anthropic's permission modes guide</a>. For Antigravity, <code>--agent antigravity</code> (or <code>--all-agents</code>) writes <code>.agents/hooks.json</code>, returning <code>force_ask</code> for <code>actions: ask</code> even when autonomous tool execution is switched on.</p>
+        <p>For Claude Code it writes two things into <code>.claude/settings.json</code>. The first is the check, which runs before every file it opens and every command it runs. The second is a set of deny rules for the same files. Both keep working with <code>--dangerously-skip-permissions</code>. <a href="https://code.claude.com/docs/en/permission-modes">Anthropic's documentation</a> says so, and it is how we test.</p>
         <p>The first time you open a repository, Claude Code asks whether you trust the folder. It runs no check from that repository until you say yes. Versions before 2.1.295 let a call through when the check itself cannot start, so update first.</p>
       </div>
     </section>
 
     <section id="codex" class="doc-section" aria-labelledby="codex-title">
       <div class="wrap">
-        <h2 id="codex-title">Codex: approve the check once</h2>
-        <p>The same command sets up Codex, and Codex runs nothing from a project until you have approved it once in <code>/hooks</code>.</p>
+        <h2 id="codex-title">Codex: stop it from reading .env</h2>
+        <p>By itself, Codex can open <code>.env</code> like any other file. The same command sets up the check, and a command that names a file under <code>deny_paths</code> is then refused. You have to approve the check once. Until then Codex skips it and says nothing about it, with <code class="nb">--yolo</code> too.</p>
         <ol class="plain-list">
           <li>Start <code>codex</code> in the repository and trust the project.</li>
           <li>Type <code>/hooks</code> and approve the check.</li>
-          <li>From that point on the check runs with <code class="nb">--yolo</code> too.</li>
+          <li>From now on you can start it with <code class="nb">--yolo</code>.</li>
         </ol>
-        <p>On a build machine, where nobody can approve interactively, start Codex with <code>--dangerously-bypass-hook-trust</code>. Updating <code class="nb">guards-md</code> can change the hook script hash, and Codex then asks for approval again.</p>
+        <p>On a build machine, where nobody can approve anything, start Codex with <code>--dangerously-bypass-hook-trust</code>. An update of <code class="nb">guards-md</code> can change the line that starts the check, and Codex then asks for the approval again.</p>
       </div>
     </section>
 
     <section id="opencode" class="doc-section" aria-labelledby="opencode-title">
       <div class="wrap">
         <h2 id="opencode-title">OpenCode, version 1 and version 2</h2>
-        <p>The installer adds a plugin in <code>.opencode/plugins/guards-md-deny-paths.js</code>. It checks every tool call before execution, with <code class="nb">--auto</code> too, and needs no extra trust prompt. Version 1 downloads plugin runtime dependencies on the first start in a project, and subsequent starts run immediately.</p>
+        <p>The installer adds a small plugin in <code>.opencode/plugins</code>. It asks the check before each call, with <code class="nb">--auto</code> too, and there is nothing else to do. Version 1 downloads what its plugins need on the first start in a project. That took two to three minutes in our tests, and later starts are quick.</p>
       </div>
     </section>
 
@@ -387,9 +248,9 @@ npx guards-md init --hooks --all-agents</pre>
             <span>Add Gemini CLI</span>
             <button type="button" class="bar-btn" data-copy-target="#gem-cmd" aria-label="Copy: Add Gemini CLI">Copy</button>
           </div>
-          <pre id="gem-cmd" class="code-body" tabindex="0" aria-label="Add Gemini CLI">npx guards-md install-hooks --agent gemini</pre>
+          <pre role="group" id="gem-cmd" class="code-body" tabindex="0" aria-label="Add Gemini CLI">npx guards-md install-hooks <span class="nb">--agent gemini</span></pre>
         </div>
-        <p>Gemini CLI runs a project's <code>BeforeTool</code> check in a folder you trust, returning <code>ask</code> or <code>deny</code> according to <code>GUARDS.md</code>. Do not start it with <code class="nb">--skip-trust</code>, which drops the project's settings and hooks.</p>
+        <p>Gemini CLI runs a project's check only in a folder you trust, so trust the folder when it asks. Do not start it with <code class="nb">--skip-trust</code>. That flag drops the project's settings, and the check goes with them.</p>
       </div>
     </section>
 
@@ -408,9 +269,9 @@ npx guards-md init --hooks --all-agents</pre>
             <span>Add GitHub Copilot</span>
             <button type="button" class="bar-btn" data-copy-target="#cop-cmd" aria-label="Copy: Add GitHub Copilot">Copy</button>
           </div>
-          <pre id="cop-cmd" class="code-body" tabindex="0" aria-label="Add GitHub Copilot">npx guards-md install-hooks --agent copilot</pre>
+          <pre role="group" id="cop-cmd" class="code-body" tabindex="0" aria-label="Add GitHub Copilot">npx guards-md install-hooks <span class="nb">--agent copilot</span></pre>
         </div>
-        <p>Copilot runs a project's check only in a folder you trust, supporting both <code>ask</code> and <code>deny</code> decisions. If the folder is not trusted, it prints a warning and goes on without the check. We started the command line on Linux, macOS and Windows (tested on 1.0.129).</p>
+        <p>Copilot runs a project's check only in a folder you trust. If the folder is not trusted, it prints a warning and goes on without the check. We started the command line on Linux, macOS and Windows. Copilot in VS Code and in the cloud reads the same file, but we have not tried it there.</p>
       </div>
     </section>
 
@@ -422,39 +283,58 @@ npx guards-md init --hooks --all-agents</pre>
             <span>Add Antigravity</span>
             <button type="button" class="bar-btn" data-copy-target="#agy-cmd" aria-label="Copy: Add Antigravity">Copy</button>
           </div>
-          <pre id="agy-cmd" class="code-body" tabindex="0" aria-label="Add Antigravity">npx guards-md install-hooks --agent antigravity</pre>
+          <pre role="group" id="agy-cmd" class="code-body" tabindex="0" aria-label="Add Antigravity">npx guards-md install-hooks <span class="nb">--agent antigravity</span></pre>
         </div>
-        <p>We tested Antigravity's command line (1.6.6) on macOS with prompts off: shell commands and file tools targeting closed paths were both refused, and actions set to <code>ask</code> return <code>force_ask</code> on <code>PreToolUse</code>.</p>
+        <p>We tried Antigravity's command line by hand on a Mac, with its prompts off. Shell commands and its file tool were both refused. The app reads the same file once you trust the folder, but we have not started the app ourselves.</p>
+      </div>
+    </section>
+
+    <section id="others" class="doc-section" aria-labelledby="others-title">
+      <div class="wrap">
+        <h2 id="others-title">Cursor and Cline</h2>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Add every agent the installer knows</span>
+            <button type="button" class="bar-btn" data-copy-target="#all-cmd" aria-label="Copy: Add every agent the installer knows">Copy</button>
+          </div>
+          <pre role="group" id="all-cmd" class="code-body" tabindex="0" aria-label="Add every agent the installer knows">npx guards-md init <span class="nb">--hooks</span> <span class="nb">--all-agents</span></pre>
+        </div>
+        <p>This writes the check where each vendor's documentation says it belongs. We have not started these two ourselves yet, so try it before you rely on it: put a made-up value in <code>.env</code> and ask the agent to read it.</p>
+        <ul class="plain-list">
+          <li><strong>Cursor</strong> asks the check before every call, and refuses when the check cannot run.</li>
+          <li><strong>Cline</strong> runs the check only when hooks are switched on in its settings.</li>
+        </ul>
+        <p>The same command also leaves an ignore file and a note for Aider, Goose, Roo Code and Continue. That is a request the agent can overlook. For Windsurf it writes the file that older versions read, and the agent that has replaced it since does not.</p>
       </div>
     </section>
 
     <section id="prompts-off" class="doc-section" aria-labelledby="prompts-off-title">
       <div class="wrap">
         <h2 id="prompts-off-title">Permission prompts off (YOLO mode)</h2>
-        <p>If you work with an agent all day with general permission prompts turned off, <code>deny_paths</code> keeps your credentials closed and <code>actions</code> puts selective confirmation prompts back on external side effects such as sending email, posting publicly, deploying, or deleting data. We keep <a href="https://github.com/framerslab/guards.md/tree/master/examples/prompts-off">an example prompts-off policy</a> covering cloud credentials, package tokens, and Terraform state alongside <code>.env</code> and private keys.</p>
-        <p>Hooks inspect tool arguments and shell command lines, not code that an agent writes into a helper script and runs later. When nobody is watching, run the agent inside a container or virtual machine.</p>
+        <p>If you work with an agent all day, you have probably turned its permission prompts off. You can keep it that way and still have a short list of files that stay closed. We keep <a href="https://github.com/framerslab/guards.md/tree/master/examples/prompts-off">a longer list for this</a>, with cloud credentials, package tokens and Terraform state as well as <code>.env</code> and keys.</p>
+        <p>The list is about files, and it does not make the agent careful. It can still delete, push and upload. When nobody is watching, give it a container or a virtual machine to work in.</p>
       </div>
     </section>
 
     <section id="mcp" class="doc-section" aria-labelledby="mcp-title">
       <div class="wrap">
-        <h2 id="mcp-title">MCP servers</h2>
-        <p>An MCP server is a separate program that your agent talks to, and it can read files or send messages on its own. Wrap the servers in <code>.mcp.json</code> so closed paths, secret redaction, and <code>actions</code> gates apply at the JSON-RPC boundary in every MCP client:</p>
+        <h2 id="mcp-title">Guardrails for MCP servers</h2>
+        <p>An MCP server is a separate program that your agent talks to, and it can open files on its own. If your servers run on your machine, this command puts a small program in front of each one:</p>
         <div class="code-frame">
           <div class="code-head">
-            <span>Wrap MCP servers for path, secret, and action checks</span>
-            <button type="button" class="bar-btn" data-copy-target="#mcp-cmd" aria-label="Copy: Wrap MCP servers for path, secret, and action checks">Copy</button>
+            <span>Wrap the servers in .mcp.json</span>
+            <button type="button" class="bar-btn" data-copy-target="#mcp-cmd" aria-label="Copy: Wrap the servers in .mcp.json">Copy</button>
           </div>
-          <pre id="mcp-cmd" class="code-body" tabindex="0" aria-label="Wrap MCP servers for path, secret, and action checks">npx mcp-guards wrap-config .mcp.json</pre>
+          <pre role="group" id="mcp-cmd" class="code-body" tabindex="0" aria-label="Wrap the servers in .mcp.json">npx mcp-guards wrap-config .mcp.json</pre>
         </div>
-        <p><code>mcp-guards</code> blocks closed paths, scrubs secrets from tool replies, and enforces <code>actions</code> rules at the JSON-RPC boundary. Add <code class="nb">--dry-run</code> to inspect the config changes first.</p>
+        <p>It refuses a call that gives a closed file as a path, and takes secrets out of what the server sends back. Add <code class="nb">--dry-run</code> to see the changes first.</p>
       </div>
     </section>
 
     <section id="missing" class="doc-section" aria-labelledby="missing-title">
       <div class="wrap">
         <h2 id="missing-title">Your agent is missing?</h2>
-        <p><a href="https://github.com/framerslab/guards.md/issues">Open an issue</a> with its name and a link to its hook or ignore-file documentation so we can test and add it.</p>
+        <p><a href="https://github.com/framerslab/guards.md/issues">Open an issue</a> with its name and a link to its documentation about hooks. We add an agent once we have started it ourselves and seen the check refuse a file.</p>
       </div>
     </section>
   </main>
@@ -464,12 +344,12 @@ npx guards-md init --hooks --all-agents</pre>
       <nav class="footer-links" aria-label="The format and the tools">
         <a href="/">Overview</a>
         <a href="/agents/" aria-current="page">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
         <a href="/redaction/">Secrets in streamed replies</a>
-        <a href="/self-host/">Self-host</a>
+        <a href="/self-host/">Run it yourself</a>
         <a href="/GUARDS.md">Example file</a>
         <a href="/schemas/guards-md-v1.schema.json">Schema</a>
         <a href="/llms.txt">llms.txt</a>
@@ -489,6 +369,6 @@ npx guards-md init --hooks --all-agents</pre>
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231m"></script>
+  <script type="module" src="/app.js?v=20261231r"></script>
 </body>
 </html>

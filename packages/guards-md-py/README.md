@@ -35,7 +35,9 @@ guards-md verify-conformance
 ## In your program
 
 ```python
-from guards_md import guard_stream, match_deny_path, parse_guards_policy
+from guards_md import (
+    guard_stream, match_deny_path, parse_guards_policy,
+)
 
 policy = parse_guards_policy("""---
 guards_spec: "1.0"
@@ -48,7 +50,8 @@ chunks = ["sk-" + "proj-" + "9K8mN7pQ6rS5tU4v", "W3xY2zA1bC0dE9fG8hJ7kL6m"]
 print("".join(guard_stream(chunks, policy=policy)))
 
 for path in [".env", "src/index.ts"]:
-    blocked = match_deny_path(path, policy["piiRedaction"]["denyPaths"])
+    closed = policy["piiRedaction"]["denyPaths"]
+    blocked = match_deny_path(path, closed)
     print(path, "blocked" if blocked else "allowed", sep=": ")
 ```
 

@@ -10,7 +10,7 @@
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/spec/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
-  <meta name="theme-color" content="#0B100D" />
+  <meta name="theme-color" content="#090E0B" />
   <meta property="og:title" content="GUARDS.md 1.0 spec: the file format, line by line" />
   <meta property="og:description" content="The exact definition of GUARDS.md: which settings exist, what each one does, how files in subfolders combine, and what a program that reads it has to do." />
   <meta name="twitter:title" content="GUARDS.md 1.0 spec: the file format, line by line" />
@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231m" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231o" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231m" />
-  <script src="/theme-init.js?v=20261231m"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231m" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
+  <script src="/theme-init.js?v=20261231r"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231r" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -38,13 +38,13 @@
       {
         "@type": "TechArticle",
         "headline": "GUARDS.md 1.0 Specification",
-        "description": "GUARDS.md 1.0 specification for denied file paths, human-approval action gates, project and session overlays, 36 secret and PII detectors, BYOG custom rules, streaming chunk redaction, memory write checks, and cross-language portability.",
+        "description": "GUARDS.md 1.0 specification for denied file paths, 36 secret and PII detectors, BYOG custom rules, streaming chunk redaction, memory write checks, and cross-language portability.",
         "version": "1.0",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "url": "https://www.guards.md/spec/",
         "datePublished": "2026-12-27",
-        "dateModified": "2026-12-31",
-        "image": "https://www.guards.md/og-image.png?v=20261231m",
+        "dateModified": "2026-12-29",
+        "image": "https://www.guards.md/og-image.png?v=20261231o",
         "author": {
           "@type": "Organization",
           "name": "Framers Lab, Inc.",
@@ -79,7 +79,7 @@
       </a>
       <nav class="nav-links" aria-label="Main">
         <a href="/agents/">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/" aria-current="page">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -108,7 +108,7 @@
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
           <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Which ones it works in, and what each one needs</span></a>
-          <a href="/tests/"><span class="menu-name">Tests</span> <span class="menu-line">What we run, and what came out</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">What we run, and what came out</span></a>
           <a href="/spec/" aria-current="page"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
@@ -116,7 +116,7 @@
         </nav>
         <nav class="menu-more" aria-label="More pages">
           <a href="/redaction/">Secrets in streamed replies</a>
-          <a href="/self-host/">Self-host</a>
+          <a href="/self-host/">Run it yourself</a>
           <a href="/blog/">Engineering notes</a>
           <a href="/about/">About</a>
           <a href="/contact/">Contact</a>
@@ -143,7 +143,7 @@
             <span>The smallest file that does something</span>
             <button type="button" class="bar-btn" data-copy-target="#spec-short" aria-label="Copy: The smallest file that does something">Copy</button>
           </div>
-          <pre id="spec-short" class="code-body" tabindex="0" aria-label="The smallest file that does something">---
+          <pre role="group" id="spec-short" class="code-body" tabindex="0" aria-label="The smallest file that does something">---
 guards_spec: "1.0"
 mode: enforce
 pii_redaction:
@@ -160,8 +160,7 @@ pii_redaction:
         <ul class="plain-list">
           <li>GUARDS.md sits at the top of a repository. The settings stand between two lines of <code class="nb">---</code>. Everything below them is text for people and agents.</li>
           <li><code>deny_paths</code> lists the files that stay closed. It reads like a <code>.gitignore</code>: <code>*.pem</code> covers every folder, <code>/.env</code> only the one at the top, <code>secrets/</code> a folder with everything in it.</li>
-          <li><code>actions</code> names external side effects such as <code>send_email</code>, <code>post_public</code>, <code>deploy</code>, and <code>delete_data</code> that coding-agent hooks and <code>mcp-guards</code> hold for your approval (<code>ask</code>) or block outright (<code>deny</code>).</li>
-          <li>A GUARDS.md in a subfolder or a temporary session overlay in <code>.guards/sessions/</code> can close more or move an action from <code>ask</code> to <code>deny</code>. Neither can open what Project <code>GUARDS.md</code> has closed.</li>
+          <li>A GUARDS.md in a subfolder can close more. It cannot open what a file above it has closed, unless that file allows it.</li>
           <li>A setting that is unknown or misspelled is an error. A program that reads the file then refuses until somebody corrects it.</li>
           <li>With <code class="nb">mode: dry-run</code> everything goes through, and what would have been refused is reported.</li>
           <li>The other settings are for apps that use the library. They say what happens to secrets in what a user types, in what a tool sends back, in the answer, and in what is saved.</li>
@@ -172,12 +171,12 @@ pii_redaction:
     <section id="all-settings" class="doc-section" aria-labelledby="all-settings-title">
       <div class="wrap">
         <h2 id="all-settings-title">A file with every kind of setting</h2>
-        <div class="code-frame">
+        <div class="code-frame is-wide">
           <div class="code-head">
             <span>GUARDS.md</span>
             <button type="button" class="bar-btn" data-copy-target="#spec-example-code" aria-label="Copy: GUARDS.md">Copy</button>
           </div>
-          <pre id="spec-example-code" class="code-body" tabindex="0" aria-label="GUARDS.md">---
+          <pre role="group" id="spec-example-code" class="code-body" tabindex="0" aria-label="GUARDS.md">---
 guards_spec: "1.0"
 mode: enforce
 boundaries:                        # only used by apps with the library
@@ -193,9 +192,6 @@ pii_redaction:
     - "**/.env.*"
     - "**/*.pem"
     - "**/*.key"
-actions:
-  send_email: ask
-  delete_data: deny
 ---
 
 # Guardrails for this repository
@@ -216,8 +212,8 @@ Never print a value from a file that `deny_paths` matches.</pre>
           <li><a href="#host-checks">Host code runs the checks</a></li>
           <li><a href="#model-judge">What a model judge may and may not do</a></li>
           <li><a href="#schema">File format and strict parsing</a></li>
-          <li><a href="#boundaries">The five check points and action gates</a></li>
-          <li><a href="#inheritance">Subfolder files, packs, and session overlays</a></li>
+          <li><a href="#boundaries">The five check points</a></li>
+          <li><a href="#inheritance">Subfolder files can only tighten rules by default</a></li>
           <li><a href="#detectors">Built-in detectors and code artifacts left alone</a></li>
           <li><a href="#streaming">Streaming: Same result as scanning the whole response</a></li>
           <li><a href="#vault">Session vault and memory writes</a></li>
@@ -242,7 +238,7 @@ Never print a value from a file that `deny_paths` matches.</pre>
           records), provided that trusted host code owns the step order, permissions, call limits,
           timeouts, and enforcement actions.
         </p>
-        <div class="code-frame">
+        <div class="code-frame is-wide">
           <pre class="code-body">Conformant guardrail (host code owns the steps):
   event -&gt; local rules -&gt; [LLM judge (default 1 call, no tools): pass | flag | block] -&gt; fixed rule -&gt; action + receipt
 
@@ -296,11 +292,11 @@ Agent loop (model owns the steps):
         <ul class="plain-list">
           <li>Missing or unclosed <code>---</code> frontmatter delimiters.</li>
           <li>Missing or unsupported <code>guards_spec</code> version (must be <code>1.0</code>, with or without quotes).</li>
-          <li>Indentation that uses tabs or is not a multiple of 2 spaces, or mapping keys indented deeper than 4 spaces (block list items under 4-space tool keys in <code>vault_allow_tools</code> and custom <code>actions</code> matcher rules may use 6 spaces).</li>
+          <li>Indentation that uses tabs or is not a multiple of 2 spaces, or mapping keys indented deeper than 4 spaces (block list items under 4-space tool keys in <code>vault_allow_tools</code> may use 6 spaces).</li>
           <li>Duplicate keys or unknown top-level or nested keys (a typo such as <code>toolcall: block</code> <strong>MUST</strong> raise a parse error so weaker defaults cannot take effect).</li>
           <li>Prototype-pollution keys (<code>__proto__</code>, <code>prototype</code>, <code>constructor</code>) at any nesting level.</li>
           <li>Quoted boolean strings (such as <code>allow_subdir_relax: "true"</code>), out-of-range numeric values, <code>denylist</code> entries longer than <code>max_token_chars</code>, or passing a bare list directly to <code>vault_allow_tools</code> instead of a tool-name map (such as <code>vault_allow_tools: ["billing.lookup"]</code>).</li>
-          <li>Unsupported enum values for <code>mode</code>, <code>preset</code>, <code>actions</code> (only <code>"ask"</code> and <code>"deny"</code> are valid; <code>"allow"</code> is rejected), <code>pii_redaction</code> fields, <code>premise_guard.revisions</code>, or any boundary action.</li>
+          <li>Unsupported enum values for <code>mode</code>, <code>preset</code>, <code>pii_redaction</code> fields, <code>premise_guard.revisions</code>, or any boundary action.</li>
           <li>Declaring both <code>premise_guard</code> and its legacy alias <code>anti_gaslighting</code> in the same file.</li>
         </ul>
         <h3>Supported frontmatter fields (v1.0)</h3>
@@ -320,7 +316,7 @@ Agent loop (model owns the steps):
 
     <section id="boundaries" class="doc-section">
       <div class="wrap">
-        <h2>4. The five check points and action gates</h2>
+        <h2>4. The five check points</h2>
         <div class="table-scroll">
           <table class="ruled-table">
             <thead>
@@ -375,81 +371,12 @@ Agent loop (model owns the steps):
           change to an ignore file (<code>.gitignore</code>, <code>.dockerignore</code>, <code>.cursorignore</code> and the like) that
           would no longer keep out a file <code>deny_paths</code> matches.
         </p>
-
-        <h3 id="actions">Action gates and human approval (<code>actions</code>)</h3>
-        <p class="prose">
-          Where <code>boundaries</code> govern secrets and personal data across every turn, <code>actions</code> govern external side effects in coding-agent hooks and MCP tool calls. Read, list, search, and draft-creation tools (such as <code>gmail.create_draft</code>) pass without triggering an action gate.
-        </p>
-        <div class="table-scroll" role="region" aria-label="Built-in action gates">
-          <table class="ruled-table stack-table">
-            <thead>
-              <tr>
-                <th scope="col">Action key</th>
-                <th scope="col">Values</th>
-                <th scope="col">What it matches</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row"><code>send_email</code></th>
-                <td data-label="Values" class="mono-cell">ask, deny</td>
-                <td data-label="What it matches">Email-sending tools and commands (such as <code>gmail.send_email</code>, <code>resend.send</code>, <code>sendmail</code>); refuses opaque <code>send_draft</code> calls missing inline <code>to</code>, <code>subject</code>, and <code>body</code></td>
-              </tr>
-              <tr>
-                <th scope="row"><code>send_message</code></th>
-                <td data-label="Values" class="mono-cell">ask, deny</td>
-                <td data-label="What it matches">Direct and channel messaging tools (Slack, Discord, Teams, SMS, webhook message senders)</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>post_public</code></th>
-                <td data-label="Values" class="mono-cell">ask, deny</td>
-                <td data-label="What it matches">Public posts, comments, issues, pull-request creation, and public repository creation</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>deploy</code></th>
-                <td data-label="Values" class="mono-cell">ask, deny</td>
-                <td data-label="What it matches">Production and cloud deploy commands and tools (<code>wrangler deploy</code>, <code>vercel --prod</code>, <code>fly deploy</code>, <code>kubectl apply</code>, <code>terraform apply</code>)</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>publish_package</code></th>
-                <td data-label="Values" class="mono-cell">ask, deny</td>
-                <td data-label="What it matches">Registry and release publishing (<code>npm publish</code>, <code>cargo publish</code>, <code>twine upload</code>, <code>gh release create</code>)</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>spend_money</code></th>
-                <td data-label="Values" class="mono-cell">ask, deny</td>
-                <td data-label="What it matches">Billing charges, transfers, purchases, and paid cloud provisioning tools</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>delete_data</code></th>
-                <td data-label="Values" class="mono-cell">ask, deny</td>
-                <td data-label="What it matches">Destructive SQL, storage, and filesystem operations (<code>DROP TABLE</code>, <code>TRUNCATE</code>, <code>rm -rf</code>, bucket or database deletion tools)</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="prose mt-12">
-          In interactive hook harnesses (Claude Code, Antigravity <code>force_ask</code>, Cursor, GitHub Copilot, Gemini CLI, Qwen Code, Factory Droid, Sourcegraph Amp) and <code>mcp-guards</code>, <code>ask</code> pauses execution and displays the redacted tool arguments for explicit human approval, while <code>deny</code> refuses immediately. Teams can also define custom action matchers with <code>decision</code>, tool globs (<code>tools</code>), command patterns (<code>commands</code>), and required visible fields (<code>review</code>):
-        </p>
-        <div class="code-frame">
-          <div class="code-head">
-            <span>Custom action matcher in GUARDS.md</span>
-            <button type="button" class="bar-btn" data-copy-target="#spec-custom-action">Copy</button>
-          </div>
-          <pre id="spec-custom-action" class="code-body" data-lang="yaml" tabindex="0" aria-label="Custom action matcher in GUARDS.md">actions:
-  send_email: ask
-  run_migration:
-    decision: ask
-    tools: ["db.migrate*", "prisma.*"]
-    commands: ["prisma migrate deploy", "drizzle-kit push"]
-    review: ["database", "migration"]</pre>
-        </div>
       </div>
     </section>
 
     <section id="inheritance" class="doc-section">
       <div class="wrap">
-        <h2>5. Subfolder files, packs, and session overlays</h2>
+        <h2>5. Subfolder files can only tighten rules by default</h2>
         <p class="prose">
           Subdirectory files (such as <code>packages/payments/GUARDS.md</code>) merge with ancestor
           files from the repository root down to the target folder. Permission to relax a rule comes
@@ -463,7 +390,6 @@ Agent loop (model owns the steps):
         </p>
         <ul class="plain-list">
           <li><code>mode</code>: <code>dry-run &lt; enforce</code>.</li>
-          <li><code>actions</code> (per action key): <code>unset &lt; ask &lt; deny</code>. When merging custom action matchers, <code>decision</code> takes the stricter of <code>ask</code> and <code>deny</code> while <code>tools</code>, <code>commands</code>, and <code>review</code> take the set union of parent and child.</li>
           <li><code>input</code>, <code>tool_output</code>, and <code>stream_output</code>: <code>off &lt; flag &lt; redact &lt; block</code>.</li>
           <li><code>tool_call</code>: <code>off &lt; flag &lt; block_secrets &lt; redact &lt; block</code>. Combining <code>block_secrets</code> in one file with <code>redact</code> in the other <strong>MUST</strong> escalate to <code>block</code> so secrets stay blocked and PII never passes unredacted.</li>
           <li><code>memory_write</code>: <code>off &lt; flag &lt; redact &lt; verify_and_redact &lt; block</code>.</li>
@@ -476,11 +402,6 @@ Agent loop (model owns the steps):
           <li><code>premise_guard</code> (and legacy alias <code>anti_gaslighting</code> where supported, normalized before merge): <code>enabled</code> (<code>false &lt; true</code>), <code>cue_gate</code> (<code>true &lt; false</code>), <code>min_confidence</code> (minimum of parent and child), <code>revisions</code> (<code>allow &lt; deny</code>), and <code>fail_open</code> (<code>true &lt; false</code>).</li>
           <li><code>allow_subdir_relax</code>: <code>false</code>.</li>
         </ul>
-
-        <h3 id="project-and-session">Project baseline and session overlays</h3>
-        <p class="prose">
-          Repositories combine a permanent Project baseline committed in Git (<code>GUARDS.md</code> plus locked guardrail packs in <code>.guards/packs.lock.json</code>) with an optional per-session overlay stored in gitignored <code>.guards/sessions/&lt;session&gt;.json</code>. A session overlay is compiled deterministically from the user's starting prompt via <code>npx guards-md session apply --prompt "..."</code> or self-hosted <code>POST /api/v1/compile</code>. Session overlays <strong>MUST</strong> apply the same monotonic tightening lattice (<code>unset &lt; ask &lt; deny</code> on <code>actions</code>, set union on <code>deny_paths</code>) regardless of <code>allow_subdir_relax</code>: a session prompt can tighten <code>send_email: ask</code> to <code>deny</code> or close extra folders for the current task, and <strong>MUST NOT</strong> reopen any path in <code>deny_paths</code> or weaken any rule in Project <code>GUARDS.md</code>. Ending the session or running <code>guards-md session clear</code> removes the temporary overlay; <code>guards-md session promote</code> writes tightened rules into Project <code>GUARDS.md</code>.
-        </p>
       </div>
     </section>
 
@@ -620,7 +541,7 @@ Agent loop (model owns the steps):
           package installs.
         </p>
         <ul class="plain-list">
-          <li><strong>Setup time (human-reviewed):</strong> A maintainer creates <code>GUARDS.md</code>, wires native tool hooks and ignore rules across detected or all 22 supported coding-agent and IDE harnesses (<code>npx guards-md init --hooks</code> or <code>--all-agents</code>), wraps MCP servers with <code>mcp-guards</code>, applies optional task-scoped overlays (<code>npx guards-md session apply --prompt "..."</code>), converts legacy path lists (<code>npx guards-md convert-guardrails "path/to/legacy-rules.md"</code>), and selects pinned packages (<code>--save-exact --ignore-scripts</code>) from <a href="/catalog.json">catalog.json</a> or a private <code>--catalog</code> mirror.</li>
+          <li><strong>Setup time (human-reviewed):</strong> A maintainer creates <code>GUARDS.md</code>, wires native tool hooks and ignore rules across detected or all 12 supported coding-agent harnesses (<code>npx guards-md init --hooks</code>), converts legacy path lists (<code>npx guards-md convert-guardrails "path/to/legacy-rules.md"</code>), and selects pinned packages (<code>--save-exact --ignore-scripts</code>) from <a href="/catalog.json">catalog.json</a> or a private <code>--catalog</code> mirror.</li>
           <li id="byog"><strong>Your own patterns:</strong> Teams declare organization-specific linear-time <code>prefix</code> and <code>literal</code> detectors in <code>.guards/custom-detectors.json</code> (<a href="/schemas/custom-detectors-v1.schema.json">custom-detectors-v1.schema.json</a>) and register programmatic classifiers via <code>createGuardPipeline({ policy, customDetectors, customGuards })</code>.</li>
           <li><strong>Runtime (programmatic and deterministic):</strong> At application startup, host code parses and compiles <code>GUARDS.md</code> frontmatter once into a fixed check pipeline and runs all five check points on every turn outside prompts.</li>
           <li><code>npx guards-md check . --json</code> and <code>npx guards-md verify-conformance</code>: Validates strict subdirectory inheritance, BYOG detector self-tests, and all 69 conformance vectors in CI.</li>
@@ -634,7 +555,7 @@ Agent loop (model owns the steps):
         <h2>11. Known limits and v1.1 drafts</h2>
         <ul class="plain-list">
           <li>Built-in pattern detectors match 36 structured formats and do not detect free-text person names, company names, clinical diagnoses, or unlabeled custom tokens. Add <code>.guards/custom-detectors.json</code>, <code>denylist</code> entries, or a local named-entity recognition classifier (<code>customGuards</code>) where needed.</li>
-          <li>Coding-agent hooks gate file tools, shell commands that name a denied file or search a folder that holds one, and one-line programs that name one. They cannot see inside a script that an agent writes to a file and then runs, and they let a command copy or pack a whole folder; unrestricted shell execution requires an OS or container sandbox.</li>
+          <li>Coding-agent hooks gate file tools, shell commands that name a denied file or search a folder that holds one, and one-line programs that name one. They cannot see inside a script that an agent writes to a file and then runs, and they let a command copy or pack a whole folder; unrestricted shell execution still requires an OS or container sandbox.</li>
           <li>Guardrails are technical controls and do not by themselves establish HIPAA, PCI-DSS, GDPR, or SOC 2 compliance.</li>
           <li><strong>Draft v1.1 rule-pack RFCs:</strong> Proposals for declarative <code>guards.lock</code> YAML rule packs (<code>self-protect</code>, <code>destructive-ops</code>, <code>mcp-pin</code>, <code>egress-allowlist</code>, <code>taint-flow</code>, <code>done-proof</code>, <code>tenant-bind</code>, <code>loop-budget</code>) are tracked in <a href="https://github.com/framerslab/guards.md/issues">github.com/framerslab/guards.md/issues</a>; teams enforce them in middleware hooks today.</li>
         </ul>
@@ -661,12 +582,12 @@ Agent loop (model owns the steps):
       <nav class="footer-links" aria-label="The format and the tools">
         <a href="/">Overview</a>
         <a href="/agents/">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/" aria-current="page">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
         <a href="/redaction/">Secrets in streamed replies</a>
-        <a href="/self-host/">Self-host</a>
+        <a href="/self-host/">Run it yourself</a>
         <a href="/GUARDS.md">Example file</a>
         <a href="/schemas/guards-md-v1.schema.json">Schema</a>
         <a href="/llms.txt">llms.txt</a>
@@ -686,6 +607,6 @@ Agent loop (model owns the steps):
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231m"></script>
+  <script type="module" src="/app.js?v=20261231r"></script>
 </body>
 </html>

@@ -13,34 +13,15 @@ const site = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..',
 const sitemap = fs.readFileSync(path.join(site, 'sitemap.xml'), 'utf8');
 const pages = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, url]) => new URL(url));
 if (!pages.length) throw new Error('No pages found in sitemap.xml');
-const ENTITIES = { lt: '<', gt: '>', quot: '"', '#x27': "'", '#39': "'", nbsp: ' ', amp: '&' };
-const decode = (s) => s.replace(/&(lt|gt|quot|#x27|#39|nbsp|amp);/g, (_, e) => ENTITIES[e]);
-const isAsciiAlpha = (code) => (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
-const isTagBoundary = (ch) => !ch || ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n' || ch === '/' || ch === '>';
-
+const decode = (s) => s.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&#x27;', "'").replaceAll('&#39;', "'").replaceAll('&nbsp;', ' ').replaceAll('&amp;', '&');
 // Tags go until none is left, also where taking one out would leave another.
 const withoutTags = (html) => {
   let text = html;
-  while (text.includes('<')) {
-    let out = '';
-    let pos = 0;
-    while (pos < text.length) {
-      const open = text.indexOf('<', pos);
-      if (open < 0) {
-        out += text.slice(pos);
-        break;
-      }
-      out += text.slice(pos, open);
-      const close = text.indexOf('>', open + 1);
-      if (close < 0) {
-        out += text.slice(open + 1);
-        break;
-      }
-      pos = close + 1;
-    }
-    text = out;
+  for (let before = ''; before !== text;) {
+    before = text;
+    text = text.replace(/<[^>]*>/g, '');
   }
-  return text;
+  return text.replaceAll('<', '');
 };
 const inline = (html) => decode(withoutTags(html
   .replace(/<a [^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (_, href, text) => (href.startsWith('#') ? text : `[${text}](${href.startsWith('/') ? `https://www.guards.md${href}` : href})`))
@@ -48,34 +29,14 @@ const inline = (html) => decode(withoutTags(html
   .replace(/<(?:strong|b)(?: [^>]*)?>([\s\S]*?)<\/(?:strong|b)>/g, '**$1**')
   ).replace(/\s+/g, ' ')).trim();
 
-// Group each install choice with its own command, note and example before removing buttons.
-function installChoices(html) {
-  const choices = new Map();
-  for (const [, attrs, title] of html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)) {
-    const key = /data-pm="([^"]+)"/.exec(attrs)?.[1];
-    if (!key) continue;
-    const command = /data-init-cmd="([^"]+)"/.exec(attrs)?.[1];
-    choices.set(key, { title, command });
-  }
-  const rest = html.replace(/<(p|figcaption|pre)\b[^>]*>([\s\S]*?)<\/\1>/g, (block, tag, body) => {
-    if (!block.includes('data-for=')) return block;
-    if (tag === 'figcaption') {
-      for (const [, key, label] of body.matchAll(/<span data-for="([^"]+)"[^>]*>([\s\S]*?)<\/span>/g)) {
-        choices.get(key).label = label;
-      }
-    } else {
-      const key = /data-for="([^"]+)"/.exec(block)[1];
-      choices.get(key)[tag] = body;
-    }
-    return '';
-  });
-  if (!choices.size || !rest.includes('id="init-cmd-text"')) throw new Error('No install choices found');
-  const sections = [...choices.values()].map(({ title, command, p, label, pre }) => {
-    if (!title || !command || !p) throw new Error('Missing install instructions for ' + title);
-    return `<h2>${title}</h2><pre>${command}</pre><p>${p}</p>` +
-      (label ? `<p>${label}</p>` : '') + (pre ? `<pre>${pre}</pre>` : '');
-  });
-  return rest.replace(/<code id="init-cmd-text"[^>]*>[\s\S]*?<\/code>/, () => sections.join('\n'));
+// Every tab becomes a heading over what it opens.
+function openTabs(html) {
+  const names = new Map([...html.matchAll(/<button [^>]*role="tab" id="([^"]+)"[^>]*>([^<]+)<\/button>/g)].map(([, id, name]) => [id, name]));
+  if (!names.size) throw new Error('No tabs found');
+  return html
+    .replace(/(<div [^>]*role="tabpanel"[^>]*aria-labelledby="([^"]+)"[^>]*>)/g, (_, start, id) => `${start}<h3>${names.get(id)}</h3>`)
+    .replace(/<code id="(?:init-cmd-text|place-\w+)">([\s\S]*?)<\/code>/g, '<pre>$1</pre>')
+    .replace(/<p class="ways-key">[\s\S]*?<\/p>/g, '');
 }
 
 function editorSections(html) {
@@ -90,62 +51,22 @@ function editorSections(html) {
     .replace(/<div class="table-carousel" data-wb-valtable-carousel>[\s\S]*?<\/table>/g, '');
 }
 
-// Takes these elements out by tag name, until none is left.
-const without = (html, tagNames) => {
-  const blocked = new Set(tagNames.map((t) => t.toLowerCase()));
-  let text = html;
-  for (let before = ''; before !== text;) {
-    before = text;
-    const lower = text.toLowerCase();
-    let out = '';
-    let pos = 0;
-    while (pos < text.length) {
-      const open = text.indexOf('<', pos);
-      if (open < 0) {
-        out += text.slice(pos);
-        break;
-      }
-      let nameEnd = open + 1;
-      while (nameEnd < text.length && isAsciiAlpha(text.charCodeAt(nameEnd))) {
-        nameEnd += 1;
-      }
-      const tag = lower.slice(open + 1, nameEnd);
-      if (!tag || !blocked.has(tag) || !isTagBoundary(text[nameEnd])) {
-        out += text.slice(pos, open + 1);
-        pos = open + 1;
-        continue;
-      }
-      out += text.slice(pos, open);
-      const openEnd = text.indexOf('>', nameEnd);
-      if (openEnd < 0) break;
-      const needle = `</${tag}`;
-      let searchFrom = openEnd + 1;
-      let nextPos = text.length;
-      while (searchFrom < text.length) {
-        const closeStart = lower.indexOf(needle, searchFrom);
-        if (closeStart < 0) break;
-        const afterName = closeStart + needle.length;
-        const nextCh = text[afterName];
-        if (!nextCh || nextCh === '>' || nextCh === ' ' || nextCh === '\t' || nextCh === '\r' || nextCh === '\n') {
-          const closeEnd = text.indexOf('>', afterName);
-          nextPos = closeEnd < 0 ? text.length : closeEnd + 1;
-          break;
-        }
-        searchFrom = afterName;
-      }
-      pos = nextPos;
-    }
-    text = out;
+// Takes these elements out, until none is left.
+const without = (html, elements) => {
+  let left = html;
+  for (let before = ''; before !== left;) {
+    before = left;
+    left = left.replace(elements, '');
   }
-  return text;
+  return left;
 };
 
 const toText = (html, page) => {
   let body = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/)?.[1];
   if (!body || !body.includes('<h1')) throw new Error('No main heading on ' + page);
-  if (page === '/') body = installChoices(body);
+  if (page === '/' || page === '/evals/') body = openTabs(body);
   if (page === '/editor/') body = editorSections(body);
-  const main = without(body, ['script', 'style', 'svg', 'button', 'textarea'])
+  const main = without(body, /<(script|style|svg|button|textarea)\b[\s\S]*?<\/\1>/g)
     .replace(/<div class="code-head">[\s\S]*?<\/div>/g, '')
     .replace(/<div id="policy-stale-banner"[\s\S]*?<\/div>/g, '')
     .replace(/<label class="(?:wb-field|wb-check-row)"[^>]*>([\s\S]*?)<\/label>/g, (_, content) => {

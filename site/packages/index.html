@@ -4,17 +4,17 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>AI guardrails library for Python, JavaScript, Go, Rust, Java | GUARDS.md</title>
-  <meta name="description" content="Redact API keys, passwords and personal data in text and streamed LLM replies, and check file paths against GUARDS.md. For JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP." />
+  <meta name="description" content="Redact API keys, passwords and personal data in text and streamed LLM replies, and check file paths against GUARDS.md. For JavaScript, TypeScript, Python, Go, Rust, Java, C#, Ruby and PHP." />
   <link rel="canonical" href="https://www.guards.md/packages/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/packages/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/packages/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
-  <meta name="theme-color" content="#0B100D" />
+  <meta name="theme-color" content="#090E0B" />
   <meta property="og:title" content="AI guardrails library for Python, JavaScript, Go, Rust, Java | GUARDS.md" />
-  <meta property="og:description" content="Redact API keys, passwords and personal data in text and streamed LLM replies, and check file paths against GUARDS.md. For JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP." />
+  <meta property="og:description" content="Redact API keys, passwords and personal data in text and streamed LLM replies, and check file paths against GUARDS.md. For JavaScript, TypeScript, Python, Go, Rust, Java, C#, Ruby and PHP." />
   <meta name="twitter:title" content="AI guardrails library for Python, JavaScript, Go, Rust, Java | GUARDS.md" />
-  <meta name="twitter:description" content="Redact API keys, passwords and personal data in text and streamed LLM replies, and check file paths against GUARDS.md. For JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP." />
+  <meta name="twitter:description" content="Redact API keys, passwords and personal data in text and streamed LLM replies, and check file paths against GUARDS.md. For JavaScript, TypeScript, Python, Go, Rust, Java, C#, Ruby and PHP." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/packages/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231c" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231o" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231c" />
-  <script src="/theme-init.js?v=20261231m"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231m" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
+  <script src="/theme-init.js?v=20261231r"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231r" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -39,7 +39,7 @@
         "@type": "WebPage",
         "name": "AI guardrails libraries for eight languages",
         "url": "https://www.guards.md/packages/",
-        "description": "Redact API keys, passwords and personal data in text and streamed LLM replies, and check file paths against GUARDS.md. For JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP.",
+        "description": "Redact API keys, passwords and personal data in text and streamed LLM replies, and check file paths against GUARDS.md. For JavaScript, TypeScript, Python, Go, Rust, Java, C#, Ruby and PHP.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -56,8 +56,11 @@
                 "@type": "SoftwareSourceCode",
                 "name": "GUARDS.md for JavaScript and TypeScript",
                 "url": "https://www.guards.md/packages/#javascript",
-                "programmingLanguage": "JavaScript and TypeScript",
-                "runtimePlatform": "Node.js 18 or newer, Deno, Bun, Cloudflare Workers",
+                "programmingLanguage": [
+                  "JavaScript",
+                  "TypeScript"
+                ],
+                "runtimePlatform": "Node.js 18 or newer, Deno, Bun, Cloudflare Workers, browsers",
                 "codeRepository": "https://github.com/framerslab/guards.md",
                 "license": "https://www.apache.org/licenses/LICENSE-2.0"
               }
@@ -70,7 +73,7 @@
                 "name": "GUARDS.md for Python",
                 "url": "https://www.guards.md/packages/#python",
                 "programmingLanguage": "Python",
-                "runtimePlatform": "Python 3.11 to 3.13",
+                "runtimePlatform": "Python 3.9 or newer",
                 "codeRepository": "https://github.com/framerslab/guards.md",
                 "license": "https://www.apache.org/licenses/LICENSE-2.0"
               }
@@ -108,7 +111,11 @@
                 "@type": "SoftwareSourceCode",
                 "name": "GUARDS.md for Java, Kotlin and Scala",
                 "url": "https://www.guards.md/packages/#java",
-                "programmingLanguage": "Java, Kotlin and Scala",
+                "programmingLanguage": [
+                  "Java",
+                  "Kotlin",
+                  "Scala"
+                ],
                 "runtimePlatform": "Java 17 or newer, Kotlin, Scala 2.13 and 3",
                 "codeRepository": "https://github.com/framerslab/guards.md",
                 "license": "https://www.apache.org/licenses/LICENSE-2.0"
@@ -121,8 +128,10 @@
                 "@type": "SoftwareSourceCode",
                 "name": "GUARDS.md for .NET and C#",
                 "url": "https://www.guards.md/packages/#dotnet",
-                "programmingLanguage": ".NET and C#",
-                "runtimePlatform": ".NET 8",
+                "programmingLanguage": [
+                  "C#"
+                ],
+                "runtimePlatform": ".NET 8 or newer",
                 "codeRepository": "https://github.com/framerslab/guards.md",
                 "license": "https://www.apache.org/licenses/LICENSE-2.0"
               }
@@ -189,7 +198,7 @@
       </a>
       <nav class="nav-links" aria-label="Main">
         <a href="/agents/">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/" aria-current="page">Packages</a>
@@ -218,7 +227,7 @@
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
           <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Which ones it works in, and what each one needs</span></a>
-          <a href="/tests/"><span class="menu-name">Tests</span> <span class="menu-line">What we run, and what came out</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">What we run, and what came out</span></a>
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/" aria-current="page"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
@@ -226,7 +235,7 @@
         </nav>
         <nav class="menu-more" aria-label="More pages">
           <a href="/redaction/">Secrets in streamed replies</a>
-          <a href="/self-host/">Self-host</a>
+          <a href="/self-host/">Run it yourself</a>
           <a href="/blog/">Engineering notes</a>
           <a href="/about/">About</a>
           <a href="/contact/">Contact</a>
@@ -246,7 +255,7 @@
       <div class="wrap">
         <h1>AI guardrails libraries for eight languages</h1>
         <p class="prose">
-          Read a GUARDS.md file from your own program in JavaScript, Python, Go, Rust, Java, .NET, Ruby or PHP. Each library takes API keys, passwords and personal data out of text and out of streamed model replies, and says whether a file is closed to an agent.
+          Check what an AI model may read and send from your own program, in JavaScript, TypeScript, Python, Go, Rust, Java, C#, Ruby or PHP. Each library reads a GUARDS.md file, says whether a path is closed, and takes API keys, passwords and personal data out of text and out of streamed model replies.
         </p>
         <p class="prose">
           To set up a coding agent you need no library, only this command from npm:
@@ -256,7 +265,7 @@
             <span>Set up Claude Code, Codex and OpenCode</span>
             <button type="button" class="bar-btn" data-copy-target="#pk-cmd" aria-label="Copy the command that sets up coding agents">Copy</button>
           </div>
-          <pre id="pk-cmd" class="code-body" tabindex="0" role="group" aria-label="Set up Claude Code, Codex and OpenCode">npx guards-md init --hooks</pre>
+          <pre id="pk-cmd" class="code-body" tabindex="0" role="group" aria-label="Set up Claude Code, Codex and OpenCode">npx guards-md init <span class="nb">--hooks</span></pre>
         </div>
       </div>
     </section>
@@ -276,44 +285,44 @@
             <tbody role="rowgroup">
               <!-- install: scripts/site/packages.mjs writes this -->
               <tr role="row">
-                <th role="rowheader" scope="row"><a href="#javascript">JavaScript</a></th>
+                <th role="rowheader" scope="row"><a href="#javascript">JavaScript, TypeScript</a></th>
                 <td role="cell" data-label="Install"><div class="copy-row"><code id="javascript-install">npm install guards-sdk</code><button type="button" class="copy-key" data-copy-target="#javascript-install" aria-label="Copy the install command for JavaScript and TypeScript">Copy</button></div></td>
-                <td role="cell" data-label="Good to know">For Node 18 and newer, Deno, Bun, Cloudflare Workers and the browser. It needs no other package.</td>
+                <td role="cell" data-label="Good to know"><span class="cell">For Node 18 and newer, Deno, Bun, Cloudflare Workers and the browser. It needs no other package.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#python">Python</a></th>
                 <td role="cell" data-label="Install"><div class="copy-row"><code id="python-install">pip install guards-md</code><button type="button" class="copy-key" data-copy-target="#python-install" aria-label="Copy the install command for Python">Copy</button></div></td>
-                <td role="cell" data-label="Good to know">Tested with Python 3.11 to 3.13. The command <code>guards-md</code> comes with it.</td>
+                <td role="cell" data-label="Good to know"><span class="cell">For Python 3.9 and newer, tested with 3.11 to 3.13. It needs no other package. The command <code>guards-md</code> comes with it.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#go">Go</a></th>
-                <td role="cell" data-label="Install"><div class="copy-row"><code id="go-install">go get guards.md@v1.3.7</code><button type="button" class="copy-key" data-copy-target="#go-install" aria-label="Copy the install command for Go">Copy</button></div></td>
-                <td role="cell" data-label="Good to know">For Go 1.22 and newer, without dependencies. A small command line tool comes with it.</td>
+                <td role="cell" data-label="Install"><div class="copy-row"><code id="go-install">go get guards.md@v1.3.6</code><button type="button" class="copy-key" data-copy-target="#go-install" aria-label="Copy the install command for Go">Copy</button></div></td>
+                <td role="cell" data-label="Good to know"><span class="cell">For Go 1.22 and newer, without dependencies. As a command: <code>go run guards.md/cmd/guards-md@latest</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#rust">Rust</a></th>
-                <td role="cell" data-label="Install"><div class="copy-row"><code id="rust-install">cargo add <span class="nb">--git</span> https://github.com/framerslab/guards.md <span class="nb">--tag</span> v1.3.7 guards</code><button type="button" class="copy-key" data-copy-target="#rust-install" aria-label="Copy the install command for Rust">Copy</button></div></td>
-                <td role="cell" data-label="Good to know">For Rust 1.74 and newer. Not on crates.io yet, so cargo takes it from the repository.</td>
+                <td role="cell" data-label="Install"><div class="copy-row"><code id="rust-install">cargo add <span class="nb">--git</span> https://github.com/<wbr>framerslab/<wbr>guards.md <span class="nb">--tag</span> v1.3.6 guards</code><button type="button" class="copy-key" data-copy-target="#rust-install" aria-label="Copy the install command for Rust">Copy</button></div></td>
+                <td role="cell" data-label="Good to know"><span class="cell">For Rust 1.74 and newer. Its only dependency is regex-lite. Not on crates.io yet, so cargo takes it from the repository.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#java">Java, Kotlin, Scala</a></th>
-                <td role="cell" data-label="Install"><div class="copy-row"><code id="java-install">curl <span class="nb">-LO</span> https://github.com/framerslab/guards.md/releases/download/v1.3.7/guards-md-1.3.7.jar</code><button type="button" class="copy-key" data-copy-target="#java-install" aria-label="Copy the install command for Java, Kotlin and Scala">Copy</button></div></td>
-                <td role="cell" data-label="Good to know">One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries. Not on Maven Central yet.</td>
+                <td role="cell" data-label="Install"><div class="copy-row"><code id="java-install">curl <span class="nb">-LO</span> https://github.com/<wbr>framerslab/<wbr>guards.md/<wbr>releases/<wbr>download/<wbr>v1.3.6/<wbr>guards-md-1.3.6.jar</code><button type="button" class="copy-key" data-copy-target="#java-install" aria-label="Copy the install command for Java, Kotlin and Scala">Copy</button></div></td>
+                <td role="cell" data-label="Good to know"><span class="cell">One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries. Not on Maven Central yet.</span></td>
               </tr>
               <tr role="row">
-                <th role="rowheader" scope="row"><a href="#dotnet">.NET</a></th>
+                <th role="rowheader" scope="row"><a href="#dotnet">.NET, C#</a></th>
                 <td role="cell" data-label="Install"><div class="copy-row"><code id="dotnet-install">dotnet add package Guards.Md</code><button type="button" class="copy-key" data-copy-target="#dotnet-install" aria-label="Copy the install command for .NET and C#">Copy</button></div></td>
-                <td role="cell" data-label="Good to know">For .NET 8.</td>
+                <td role="cell" data-label="Good to know"><span class="cell">For .NET 8 and newer, without other packages. Tested with .NET 8.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#ruby">Ruby</a></th>
                 <td role="cell" data-label="Install"><div class="copy-row"><code id="ruby-install">gem install guards-md</code><button type="button" class="copy-key" data-copy-target="#ruby-install" aria-label="Copy the install command for Ruby">Copy</button></div></td>
-                <td role="cell" data-label="Good to know">For Ruby 3.1 and newer.</td>
+                <td role="cell" data-label="Good to know"><span class="cell">For Ruby 3.1 and newer, without other gems.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#php">PHP</a></th>
-                <td role="cell" data-label="Install"><div class="copy-row"><code id="php-install">curl <span class="nb">-fsSL</span> <span class="nb">--create-dirs</span> <span class="nb">-o</span> src/Guards.php https://raw.githubusercontent.com/framerslab/guards.md/v1.3.7/packages/guards-php/src/Guards.php</code><button type="button" class="copy-key" data-copy-target="#php-install" aria-label="Copy the install command for PHP">Copy</button></div></td>
-                <td role="cell" data-label="Good to know">One file for PHP 8.1 and newer. Not on Packagist yet, so this puts it into your project.</td>
+                <td role="cell" data-label="Install"><div class="copy-row"><code id="php-install">curl <span class="nb">-fsSL</span> <span class="nb">--create-dirs</span> <span class="nb">-o</span> src/<wbr>Guards.php https://raw.githubusercontent.com/<wbr>framerslab/<wbr>guards.md/<wbr>v1.3.6/<wbr>packages/<wbr>guards-php/<wbr>src/<wbr>Guards.php</code><button type="button" class="copy-key" data-copy-target="#php-install" aria-label="Copy the install command for PHP">Copy</button></div></td>
+                <td role="cell" data-label="Good to know"><span class="cell">One file for PHP 8.1 and newer. Not on Packagist yet, so this puts it into your project.</span></td>
               </tr>
               <!-- /install -->
             </tbody>
@@ -349,7 +358,9 @@ src/index.ts: allowed</pre>
               <span>Save as example.mjs, run node example.mjs</span>
               <button type="button" class="bar-btn" data-copy-target="#javascript-example" aria-label="Copy the example for JavaScript and TypeScript">Copy</button>
             </div>
-            <pre id="javascript-example" class="code-body" tabindex="0" role="group" aria-label="Example for JavaScript and TypeScript">import { createGuardPipeline, matchDenyPath, parseGuardsPolicy } from 'guards-sdk';
+            <pre id="javascript-example" class="code-body" tabindex="0" role="group" aria-label="Example for JavaScript and TypeScript">import {
+  createGuardPipeline, matchDenyPath, parseGuardsPolicy,
+} from 'guards-sdk';
 
 const policy = parseGuardsPolicy(`---
 guards_spec: "1.0"
@@ -358,7 +369,10 @@ pii_redaction:
     - "**/.env"
 ---`);
 const guard = createGuardPipeline({ policy });
-const chunks = ['sk-' + 'proj-' + '9K8mN7pQ6rS5tU4v', 'W3xY2zA1bC0dE9fG8hJ7kL6m'];
+const chunks = [
+  'sk-' + 'proj-' + '9K8mN7pQ6rS5tU4v',
+  'W3xY2zA1bC0dE9fG8hJ7kL6m',
+];
 let safe = '';
 for await (const piece of guard.guardStream(chunks)) safe += piece;
 console.log(safe);
@@ -372,7 +386,7 @@ for (const path of ['.env', 'src/index.ts']) {
         <article id="python" class="lang" aria-labelledby="python-title">
           <div>
             <h3 id="python-title">Python</h3>
-            <p>Tested with Python 3.11 to 3.13. The command <code>guards-md</code> comes with it.</p>
+            <p>For Python 3.9 and newer, tested with 3.11 to 3.13. It needs no other package. The command <code>guards-md</code> comes with it.</p>
             <ul class="lang-links">
               <li><a href="https://pypi.org/project/guards-md/">guards-md on PyPI</a></li>
               <li><a href="https://github.com/framerslab/guards.md/tree/master/packages/guards-md-py">Source code for Python</a></li>
@@ -383,7 +397,9 @@ for (const path of ['.env', 'src/index.ts']) {
               <span>Save as example.py, run python3 example.py</span>
               <button type="button" class="bar-btn" data-copy-target="#python-example" aria-label="Copy the example for Python">Copy</button>
             </div>
-            <pre id="python-example" class="code-body" tabindex="0" role="group" aria-label="Example for Python">from guards_md import guard_stream, match_deny_path, parse_guards_policy
+            <pre id="python-example" class="code-body" tabindex="0" role="group" aria-label="Example for Python">from guards_md import (
+    guard_stream, match_deny_path, parse_guards_policy,
+)
 
 policy = parse_guards_policy("""---
 guards_spec: "1.0"
@@ -396,14 +412,15 @@ chunks = ["sk-" + "proj-" + "9K8mN7pQ6rS5tU4v", "W3xY2zA1bC0dE9fG8hJ7kL6m"]
 print("".join(guard_stream(chunks, policy=policy)))
 
 for path in [".env", "src/index.ts"]:
-    blocked = match_deny_path(path, policy["piiRedaction"]["denyPaths"])
+    closed = policy["piiRedaction"]["denyPaths"]
+    blocked = match_deny_path(path, closed)
     print(path, "blocked" if blocked else "allowed", sep=": ")</pre>
           </div>
         </article>
         <article id="go" class="lang" aria-labelledby="go-title">
           <div>
             <h3 id="go-title">Go</h3>
-            <p>For Go 1.22 and newer, without dependencies. A small command line tool comes with it.</p>
+            <p>For Go 1.22 and newer, without dependencies. As a command: <code>go run guards.md/cmd/guards-md@latest</code></p>
             <ul class="lang-links">
               <li><a href="https://pkg.go.dev/guards.md">guards.md on pkg.go.dev</a></li>
               <li><a href="https://github.com/framerslab/guards.md/blob/master/guards.go">Source code for Go</a></li>
@@ -411,7 +428,7 @@ for path in [".env", "src/index.ts"]:
           </div>
           <div class="code-frame">
             <div class="code-head">
-              <span>Save as main.go, run go run main.go</span>
+              <span>In a Go module (go mod init example): save as main.go, run go run main.go</span>
               <button type="button" class="bar-btn" data-copy-target="#go-example" aria-label="Copy the example for Go">Copy</button>
             </div>
             <pre id="go-example" class="code-body" tabindex="0" role="group" aria-label="Example for Go">package main
@@ -452,7 +469,7 @@ pii_redaction:
         <article id="rust" class="lang" aria-labelledby="rust-title">
           <div>
             <h3 id="rust-title">Rust</h3>
-            <p>For Rust 1.74 and newer. Not on crates.io yet, so cargo takes it from the repository.</p>
+            <p>For Rust 1.74 and newer. Its only dependency is regex-lite. Not on crates.io yet, so cargo takes it from the repository.</p>
             <ul class="lang-links">
               <li><a href="https://github.com/framerslab/guards.md/tree/master/packages/guards-rs">Source code for Rust</a></li>
             </ul>
@@ -496,7 +513,7 @@ pii_redaction:
           </div>
           <div class="code-frame">
             <div class="code-head">
-              <span>Save as Example.java beside the jar, run java -cp guards-md-1.3.7.jar Example.java</span>
+              <span>Save as Example.java beside the jar, run java -cp guards-md-1.3.6.jar Example.java</span>
               <button type="button" class="bar-btn" data-copy-target="#java-example" aria-label="Copy the example for Java, Kotlin and Scala">Copy</button>
             </div>
             <pre id="java-example" class="code-body" tabindex="0" role="group" aria-label="Example for Java, Kotlin and Scala">import md.guards.Guards;
@@ -514,10 +531,13 @@ public class Example {
             """);
         var guard = new StreamRedactor(policy);
         String first = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4v";
-        System.out.println(guard.push(first) + guard.push("W3xY2zA1bC0dE9fG8hJ7kL6m") + guard.flush());
+        String second = "W3xY2zA1bC0dE9fG8hJ7kL6m";
+        String safe = guard.push(first) + guard.push(second);
+        System.out.println(safe + guard.flush());
 
         for (String path : new String[]{".env", "src/index.ts"}) {
-            boolean blocked = Guards.matchDenyPath(path, policy.piiRedaction().denyPaths());
+            var closed = policy.piiRedaction().denyPaths();
+            boolean blocked = Guards.matchDenyPath(path, closed);
             System.out.println(path + ": " + (blocked ? "blocked" : "allowed"));
         }
     }
@@ -527,7 +547,7 @@ public class Example {
         <article id="dotnet" class="lang" aria-labelledby="dotnet-title">
           <div>
             <h3 id="dotnet-title">.NET and C#</h3>
-            <p>For .NET 8.</p>
+            <p>For .NET 8 and newer, without other packages. Tested with .NET 8.</p>
             <ul class="lang-links">
               <li><a href="https://www.nuget.org/packages/Guards.Md">Guards.Md on NuGet</a></li>
               <li><a href="https://github.com/framerslab/guards.md/tree/master/packages/guards-dotnet">Source code for .NET</a></li>
@@ -549,12 +569,18 @@ var policy = GuardsEngine.ParsePolicy("""
         - "**/.env"
     ---
     """);
-var chunks = new[] { "sk-" + "proj-" + "9K8mN7pQ6rS5tU4v", "W3xY2zA1bC0dE9fG8hJ7kL6m" };
-Console.WriteLine(string.Concat(GuardsEngine.GuardStream(chunks, policy)));
+var chunks = new[]
+{
+    "sk-" + "proj-" + "9K8mN7pQ6rS5tU4v",
+    "W3xY2zA1bC0dE9fG8hJ7kL6m",
+};
+var safe = GuardsEngine.GuardStream(chunks, policy);
+Console.WriteLine(string.Concat(safe));
 
 foreach (var path in new[] { ".env", "src/index.ts" })
 {
-    bool blocked = GuardsEngine.MatchDenyPath(path, policy.PiiRedaction.DenyPaths);
+    var closed = policy.PiiRedaction.DenyPaths;
+    bool blocked = GuardsEngine.MatchDenyPath(path, closed);
     Console.WriteLine(path + ": " + (blocked ? "blocked" : "allowed"));
 }</pre>
           </div>
@@ -562,7 +588,7 @@ foreach (var path in new[] { ".env", "src/index.ts" })
         <article id="ruby" class="lang" aria-labelledby="ruby-title">
           <div>
             <h3 id="ruby-title">Ruby</h3>
-            <p>For Ruby 3.1 and newer.</p>
+            <p>For Ruby 3.1 and newer, without other gems.</p>
             <ul class="lang-links">
               <li><a href="https://rubygems.org/gems/guards-md">guards-md on RubyGems</a></li>
               <li><a href="https://github.com/framerslab/guards.md/tree/master/packages/guards-rb">Source code for Ruby</a></li>
@@ -618,11 +644,16 @@ pii_redaction:
     - "**/.env"
 ---
 POLICY);
-$chunks = ['sk-' . 'proj-' . '9K8mN7pQ6rS5tU4v', 'W3xY2zA1bC0dE9fG8hJ7kL6m'];
-echo implode('', iterator_to_array(Guards::guardStream($chunks, $policy), false)), PHP_EOL;
+$chunks = [
+    'sk-' . 'proj-' . '9K8mN7pQ6rS5tU4v',
+    'W3xY2zA1bC0dE9fG8hJ7kL6m',
+];
+$safe = Guards::guardStream($chunks, $policy);
+echo implode('', iterator_to_array($safe, false)), PHP_EOL;
 
 foreach (['.env', 'src/index.ts'] as $path) {
-    $blocked = Guards::matchDenyPath($path, $policy['piiRedaction']['denyPaths']);
+    $closed = $policy['piiRedaction']['denyPaths'];
+    $blocked = Guards::matchDenyPath($path, $closed);
     echo $path, ': ', ($blocked ? 'blocked' : 'allowed'), PHP_EOL;
 }</pre>
           </div>
@@ -652,17 +683,17 @@ foreach (['.env', 'src/index.ts'] as $path) {
               <tr role="row">
                 <th role="rowheader" scope="row">Homebrew</th>
                 <td role="cell" data-label="How"><div class="copy-row"><code id="run-homebrew">brew install framerslab/tap/guards-md</code><button type="button" class="copy-key" data-copy-target="#run-homebrew" aria-label="Copy the line for Homebrew">Copy</button></div></td>
-                <td role="cell" data-label="Good to know">A single program that writes and checks the file. It does not set up agents.</td>
+                <td role="cell" data-label="Good to know">A single program that writes and checks the file. It does not set up agents. For Macs with Apple silicon and Linux on x86-64.</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Docker</th>
-                <td role="cell" data-label="How"><div class="copy-row"><code id="run-docker">docker run --rm -v "$PWD:/w" -w /w ghcr.io/framerslab/guards-md check .</code><button type="button" class="copy-key" data-copy-target="#run-docker" aria-label="Copy the line for Docker">Copy</button></div></td>
-                <td role="cell" data-label="Good to know">The same program in a container.</td>
+                <td role="cell" data-label="How"><div class="copy-row"><code id="run-docker">docker run --rm --platform linux/amd64 -v "$PWD:/w" -w /w ghcr.io/framerslab/guards-md check .</code><button type="button" class="copy-key" data-copy-target="#run-docker" aria-label="Copy the line for Docker">Copy</button></div></td>
+                <td role="cell" data-label="Good to know">The npm command guards-md in a container, so you need no Node.</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">MCP servers</th>
                 <td role="cell" data-label="How"><div class="copy-row"><code id="run-mcp-servers">npx mcp-guards wrap-config .mcp.json</code><button type="button" class="copy-key" data-copy-target="#run-mcp-servers" aria-label="Copy the line for MCP servers">Copy</button></div></td>
-                <td role="cell" data-label="Good to know">Puts the list in front of the MCP servers on your machine. <a href="/agents/#mcp">How it works with MCP servers</a></td>
+                <td role="cell" data-label="Good to know"><span class="cell">Puts the list in front of the MCP servers on your machine. <a href="/agents/#mcp">How it works with MCP servers</a></span></td>
               </tr>
             </tbody>
           </table>
@@ -763,7 +794,7 @@ foreach (['.env', 'src/index.ts'] as $path) {
     <section id="data" class="doc-section" aria-labelledby="data-title">
       <div class="wrap">
         <h2 id="data-title">The list as data</h2>
-        <p><a href="/catalog.json">catalog.json</a> holds these packages with version, licence and download address. If your company keeps its own list, <code>npx guards-md catalog --catalog &lt;file or address&gt;</code> reads that one instead. To propose a package, <a href="https://github.com/framerslab/guards.md/blob/master/CONTRIBUTING.md">see the rules for adding one</a>.</p>
+        <p><a href="/catalog.json">catalog.json</a> holds the npm, Python, Go, Rust and Java packages, the GitHub Action and the add-ons, with version, licence and download address. If your company keeps its own list, <code>npx guards-md catalog --catalog &lt;file or address&gt;</code> reads that one instead. To propose a package, <a href="https://github.com/framerslab/guards.md/blob/master/CONTRIBUTING.md">see the rules for adding one</a>.</p>
       </div>
     </section>
   </main>
@@ -773,12 +804,12 @@ foreach (['.env', 'src/index.ts'] as $path) {
       <nav class="footer-links" aria-label="The format and the tools">
         <a href="/">Overview</a>
         <a href="/agents/">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/" aria-current="page">Packages</a>
         <a href="/redaction/">Secrets in streamed replies</a>
-        <a href="/self-host/">Self-host</a>
+        <a href="/self-host/">Run it yourself</a>
         <a href="/GUARDS.md">Example file</a>
         <a href="/schemas/guards-md-v1.schema.json">Schema</a>
         <a href="/llms.txt">llms.txt</a>
@@ -798,6 +829,6 @@ foreach (['.env', 'src/index.ts'] as $path) {
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231m"></script>
+  <script type="module" src="/app.js?v=20261231r"></script>
 </body>
 </html>

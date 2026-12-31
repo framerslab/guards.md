@@ -3852,6 +3852,15 @@ function refuseSubfolder(dir, args) {
   process.exit(1);
 }
 
+// The names people know the agents by, for the messages a person reads.
+const AGENT_NAMES = {
+  claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', cursor: 'Cursor', copilot: 'GitHub Copilot', cline: 'Cline', windsurf: 'Windsurf',
+  gemini: 'Gemini CLI', roo: 'Roo Code', continue: 'Continue', goose: 'Goose', aider: 'Aider',
+};
+// These have no hook of their own that could refuse a call; they get an ignore file and a line of instructions.
+const AGENTS_WITHOUT_HOOK = ['roo', 'continue', 'goose', 'aider'];
+const inWords = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
+
 const CODEX_APPROVAL = 'Start codex in this folder, trust the project, then open /hooks and approve this hook. Until you do, Codex skips it and says nothing, with --yolo too.';
 
 const GIT_HOOKS = [
@@ -4267,7 +4276,7 @@ function cmdInit(args) {
 
   let installedHookFiles = [];
   if (installHooks) {
-    installedHookFiles = applyHooksInstallation([...hookForwardArgs, ...(force ? ['--force'] : []), ...(dryRun ? ['--dry-run'] : []), '--dir', dir], { silent: jsonOut });
+    installedHookFiles = applyHooksInstallation([...hookForwardArgs, ...(force ? ['--force'] : []), ...(dryRun ? ['--dry-run'] : []), '--dir', dir], { silent: jsonOut, alsoWritten: [...plannedWrites] });
     plannedWrites.push(...installedHookFiles);
   }
 
@@ -4297,28 +4306,18 @@ function cmdInit(args) {
   }
 
   if (guardsExisted && !force) {
-    console.log(`GUARDS.md already exists at ${guardsPath} (pass --force to overwrite)`);
-  } else {
-    console.log(`Wrote ${guardsPath}`);
-  }
-  if (shouldTouchAgents) {
-    console.log(`Linked GUARDS.md in ${agentsPath}`);
-  }
-  if (linkLlmsTxt) {
-    console.log(`Linked GUARDS.md in ${path.join(dir, 'llms.txt')}`);
+    console.log(`${installHooks ? '\n' : ''}GUARDS.md was there already and is kept as it is (--force writes it new).`);
   }
 
   if (!installHooks) {
+    if (plannedWrites.length > 0) console.log(`Wrote ${inWords(plannedWrites.map((p) => path.relative(dir, p)))} in ${dir}`);
     if (!fromRepo && signals.suggestedDenyPaths.length > 0) {
-      console.log(`Discovered ${signals.suggestedDenyPaths.length} candidate deny_paths in repo files (re-run with --from-repo --force to merge):`);
+      console.log(`\nThis repository names ${signals.suggestedDenyPaths.length} more file${signals.suggestedDenyPaths.length > 1 ? 's' : ''} you may want on the list (--from-repo --force adds them):`);
       for (const s of signals.suggestedDenyPaths.slice(0, 8)) {
         console.log(`  - ${s.pattern} (from ${s.source})`);
       }
     }
-    console.log('Enforcement status: GUARDS.md policy written (not yet wired to coding-agent hooks).');
-    console.log('Next steps:');
-    console.log('  1. Wire coding-agent hooks: npx guards-md install-hooks');
-    console.log('  2. Verify setup and run self-tests: npx guards-md doctor');
+    console.log(`\nNothing is refused yet. This adds the check to your coding agents:\n  npx guards-md install-hooks\nThen see that it works:\n  npx guards-md doctor`);
   }
 }
 
@@ -4446,6 +4445,7 @@ function applyHooksInstallation(args, opts = {}) {
   const installed = [];
   const gitSkipped = [];
   const byHand = [];
+  const leftAlone = new Set(); // agents whose own file at our place was kept, so that they are not called set up
 
   try {
     if (shouldWriteHook && hookScriptSource !== null) {
@@ -4562,6 +4562,7 @@ export default {
 `;
       if (fs.existsSync(pluginPath) && !fs.readFileSync(pluginPath, 'utf8').includes('.guards/deny-paths-hook.mjs')) {
         byHand.push(`${pluginPath} is there already and is not the plugin this tool writes, so it is left as it is and OpenCode is not set up. Move it away and run this again.`);
+        leftAlone.add('opencode');
       } else {
         if (writeManagedFile(pluginPath, pluginSource, undefined)) touched.push(pluginPath);
         installed.push(pluginPath);
@@ -4760,16 +4761,38 @@ export default {
   }
 
   if (!silent) {
-    console.log(`${dryRun ? '[dry-run] ' : ''}Installed the GUARDS.md check for ${[...agents, ...(installGit ? ['git'] : [])].join(', ') || 'no agent'}:`);
-    for (const p of installed) console.log(`  - ${p}`);
-    console.log('Next: commit GUARDS.md, .guards and the files above. Until then git clean or git stash -u, run by anybody, takes them away.');
-    if (agentSet.has('claude')) console.log('Claude Code before 2.1.295 lets a call through when the hook itself cannot start. Later versions refuse it.');
-    if (agentSet.has('codex')) console.log(`Codex: one step is left to you. ${CODEX_APPROVAL}`);
-    console.log('Note: Native permissions and hooks enforce deny_paths and protect GUARDS.md. Run unrestricted shell tools inside an OS or container sandbox.');
-    if (agents.length > 0) {
-      console.log(`Kept from the agent${agents.length > 1 ? 's' : ''}: ${denyPaths.slice(0, 4).join(', ')}${denyPaths.length > 4 ? ` and ${denyPaths.length - 4} more` : ''} (the list is deny_paths in GUARDS.md).`);
-      console.log('Try it: npx guards-md doctor    Change the list: edit GUARDS.md, then npx guards-md sync    Remove it: npx guards-md uninstall');
+    const named = (list) => list.map((a) => AGENT_NAMES[a] || a);
+    const hooked = named(agents.filter((a) => !AGENTS_WITHOUT_HOOK.includes(a) && !leftAlone.has(a)));
+    const toldOnly = named(agents.filter((a) => AGENTS_WITHOUT_HOOK.includes(a)));
+    if (installGit && gitSkipped.length < GIT_HOOKS.length && !gitSkipped.some((r) => r.startsWith('git hooks not installed'))) hooked.push('git commits');
+    const here = (p) => {
+      const rel = path.relative(dir, p);
+      return !rel || rel.startsWith('..') || path.isAbsolute(rel) ? p : rel;
+    };
+    const say = (title, lines) => {
+      if (lines.length > 0) console.log(`\n${title}\n${lines.map((l) => `  - ${l}`).join('\n')}`);
+    };
+    const list = `${denyPaths.slice(0, 4).join(', ')}${denyPaths.length > 4 ? ` and ${denyPaths.length - 4} more` : ''}. The list is deny_paths in GUARDS.md.`;
+    const written = [...new Set([...(opts.alsoWritten || []), ...touched].map(here)
+      .map((f) => (f.split(path.sep)[0] === '.guards' ? '.guards/ (the check itself, and a note of what was installed)' : f)))];
+    if (hooked.length > 0 || toldOnly.length === 0) {
+      console.log(`${dryRun ? '[dry-run] ' : ''}GUARDS.md is set up for ${inWords(hooked) || 'no agent'}.`);
+      if (hooked.length > 0) console.log(`Closed to ${agents.length > 1 ? 'them' : 'it'}: ${list}`);
+    } else {
+      console.log(`${dryRun ? '[dry-run] ' : ''}${inWords(toldOnly)} ${toldOnly.length > 1 ? 'are' : 'is'} told to leave these files alone: ${list}`);
     }
+    if (written.length === 0) console.log('Everything was in place already, so nothing was written.');
+    say(`${dryRun ? 'Would be written' : 'Written'} in ${dir}:`, written);
+    say('Do this next:', [
+      ...(written.length > 0 ? ['Commit these files. Until then git clean or git stash -u, run by anybody, takes them away.'] : []),
+      ...(agentSet.has('codex') ? [`Codex: ${CODEX_APPROVAL[0].toLowerCase()}${CODEX_APPROVAL.slice(1)}`] : []),
+    ]);
+    say('Good to know:', [
+      'A script that an agent writes and then runs is not looked into. For an agent nobody watches, use a container or a sandbox as well.',
+      ...(agentSet.has('claude') ? ['Claude Code before 2.1.295 lets a call through when the check itself cannot start. Later versions refuse it.'] : []),
+      ...(toldOnly.length > 0 ? [`${inWords(toldOnly)} ${toldOnly.length > 1 ? 'have' : 'has'} no hook that could refuse a call. ${toldOnly.length > 1 ? 'They get' : 'It gets'} an ignore file and instructions, and shell commands are not checked.`] : []),
+    ]);
+    if (agents.length > 0) console.log('\nCheck it:         npx guards-md doctor\nChange the list:  edit GUARDS.md, then npx guards-md sync\nRemove it:        npx guards-md uninstall');
   }
   for (const note of byHand) console.error(note);
   for (const reason of gitSkipped) console.error(reason);
@@ -5368,17 +5391,18 @@ function cmdDoctor(args) {
   if (jsonOut) {
     console.log(JSON.stringify(report, null, 2));
   } else {
-    console.log(`GUARDS.md Doctor (${ok ? 'PASS' : 'FAIL'}): ${dir}`);
-    console.log(`  Policy files checked: ${tree.filesChecked} (valid=${tree.ok})`);
-    for (const e of tree.errors) console.log(`    error: ${e}`);
-    console.log(`  Universal hook script: ${hookInstalled ? 'installed' : 'not installed'}`);
-    if (selfTest.ran) {
-      console.log(`  Hook self-test: ${selfTest.passed ? 'PASS' : 'FAIL'} (.env exit=${selfTest.denyEnvExitCode}, src/index.ts exit=${selfTest.allowSrcExitCode})`);
-    }
     const wired = agents.filter((a) => a.configured).map((a) => a.agent);
-    console.log(`  Wired targets (${wired.length}): ${wired.length > 0 ? wired.join(', ') : 'none'}`);
-    for (const a of agents) if (a.note) console.log(`  ${a.agent}: ${a.note}`);
-    if (wired.length === 0) console.log('  Nothing is enforced yet: no agent has the hook. Run npx guards-md init --hooks');
+    console.log(`${ok ? 'OK' : 'NOT OK'}: ${dir}`);
+    console.log(`  Policy:   ${tree.filesChecked} GUARDS.md file${tree.filesChecked === 1 ? '' : 's'} read, ${tree.ok ? 'no mistakes' : 'with mistakes'}`);
+    for (const e of tree.errors) console.log(`            ${e}`);
+    if (selfTest.ran) {
+      console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}. Asked for .env it ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'did not refuse'}, asked for src/index.ts it ${selfTest.allowSrcExitCode === 0 ? 'allowed' : 'did not allow'}.`);
+    } else {
+      console.log(`  Check:    ${hookInstalled ? 'installed, not tried' : 'not installed'}`);
+    }
+    console.log(`  Set up:   ${wired.length > 0 ? inWords(wired.map((a) => AGENT_NAMES[a] || a)) : 'no agent'}`);
+    for (const a of agents) if (a.note) console.log(`  ${AGENT_NAMES[a.agent] || a.agent}: ${a.note}`);
+    if (wired.length === 0) console.log('  Nothing is refused yet: no agent has the check. Run npx guards-md init --hooks');
     if (gitFolderBelowTop(dir) && wired.length > 0) console.log(`  This folder is inside the repository at ${gitTopLevel(dir)}. An agent started there is not covered by what is installed here.`);
   }
   process.exit(ok ? 0 : 1);

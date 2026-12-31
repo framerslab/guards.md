@@ -34,7 +34,15 @@ const place = (name) => {
   return { home, dir, cli, put, json, has: (rel) => fs.existsSync(path.join(dir, rel)) };
 };
 
-{
+// PART=2/3 runs every third group of checks, starting with the second, so that the groups can run side by side.
+const [part, parts] = (process.env.PART || '1/1').split('/').map(Number);
+let groups = 0;
+const group = async (checksOf) => {
+  groups += 1;
+  if ((groups - 1) % parts === part - 1) await checksOf();
+};
+
+await group(async () => {
   const p = place('home');
   const own = '{\n  "model": "opus"\n}\n';
   fs.mkdirSync(path.join(p.home, '.claude'));
@@ -45,9 +53,9 @@ const place = (name) => {
   }
   is('and writes nothing there', fs.readFileSync(path.join(p.home, '.claude/settings.json'), 'utf8') === own && !fs.existsSync(path.join(p.home, '.guards')) && !fs.existsSync(path.join(p.home, 'GUARDS.md')), fs.readdirSync(p.home).join(' '));
   is('a repository inside the home folder is fine', p.cli(p.dir, 'init', '--hooks').exit === 0);
-}
+});
 
-{
+await group(async () => {
   const p = place('agents');
   const r = p.cli(p.dir, 'init', '--hooks');
   is('Codex: the hook refuses when it cannot start', p.json('.codex/hooks.json').hooks.PreToolUse[0].hooks[0].onFailure === 'block');
@@ -106,9 +114,9 @@ const place = (name) => {
   is('OpenCode: without Node on the PATH the call is refused, with the reason', /could not run.*Node 18/.test(await refused(() => one({ tool: 'read' }, { args: { filePath: 'src/index.js' } }))));
   process.env.PATH = PATH;
   process.chdir(back);
-}
+});
 
-{
+await group(async () => {
   // What 1.3.2 wrote: OpenCode 2 rules, on which OpenCode 1 does not start.
   const p = place('upgrade');
   p.cli(p.dir, 'init', '--hooks');
@@ -127,9 +135,9 @@ const place = (name) => {
   before(true, {});
   p.cli(p.dir, 'uninstall');
   is('uninstall takes it away as well', !p.has('.opencode/opencode.json') && !p.has('.opencode/plugins/guards-md-deny-paths.js'));
-}
+});
 
-{
+await group(async () => {
   // A project is the same after uninstall as before init --hooks, but for GUARDS.md and the line in AGENTS.md's place.
   const p = place('leaves-nothing');
   p.put('package.json', '{}\n');
@@ -142,16 +150,16 @@ const place = (name) => {
   const after = list().split(' ').filter((f) => !before.split(' ').includes(f));
   is('uninstall leaves GUARDS.md and nothing else of ours', after.join(' ') === './GUARDS.md', after.join(' '));
   is('and the project\'s own settings are as they were', JSON.stringify(p.json('.claude/settings.json')) === '{"model":"opus"}');
-}
+});
 
-{
+await group(async () => {
   const p = place('comments');
   const own = '{\n  // our own file, with a comment\n  "theme": "x"\n}\n';
   p.put('.opencode/opencode.json', own);
   is('a user\'s opencode.json with comments is no obstacle and stays as it was', p.cli(p.dir, 'init', '--hooks').exit === 0 && fs.readFileSync(path.join(p.dir, '.opencode/opencode.json'), 'utf8') === own);
-}
+});
 
-{
+await group(async () => {
   // What an agent runs before each tool, on a machine without Node and in a checkout without the hook file.
   const p = place('teammate');
   p.cli(p.dir, 'init', '--hooks');
@@ -171,9 +179,9 @@ const place = (name) => {
   fs.renameSync(path.join(p.dir, '.guards/deny-paths-hook.mjs'), path.join(p.dir, '.guards/away.mjs'));
   const gone = ask(line('.claude/settings.json'), { PATH: process.env.PATH });
   is('without the hook file the call is refused and the line names the file', gone.exit === 2 && /deny-paths-hook\.mjs is not in this checkout/.test(gone.said), `${gone.exit} ${gone.said}`);
-}
+});
 
-{
+await group(async () => {
   // A person folds their own hook into our group. sync and uninstall take out ours and nothing else.
   const p = place('own-hook-in-our-group');
   p.cli(p.dir, 'init', '--hooks');
@@ -189,9 +197,9 @@ const place = (name) => {
   is('and ours is there once', JSON.stringify(p.json('.claude/settings.json')).split('--agent claude --event pre').length === 2);
   p.cli(p.dir, 'uninstall');
   is('uninstall keeps it too, and the file with it', kept('.claude/settings.json') && kept('.codex/hooks.json') && !JSON.stringify(p.json('.claude/settings.json')).includes('deny-paths-hook'));
-}
+});
 
-{
+await group(async () => {
   // A second clone: the note of what is ours travels with the repository.
   const p = place('second-clone');
   p.put('.claude/settings.json', JSON.stringify({ permissions: { deny: ['Read(./drafts/**)'] } }));
@@ -205,9 +213,9 @@ const place = (name) => {
   p.cli(p.dir, 'uninstall');
   const left = p.json('.claude/settings.json').permissions?.deny || [];
   is('uninstall in a clone without the note still takes our rules out, old forms included', left.length === 1 && left[0] === 'Read(./drafts/**)', left.join(' '));
-}
+});
 
-{
+await group(async () => {
   const p = place('below-the-top');
   const git = (...a) => spawnSync('git', a, { cwd: p.dir, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(p.home, 'none') } });
   git('init', '-q');
@@ -222,26 +230,26 @@ const place = (name) => {
   is('and Codex is pointed at the hook in that folder, from the top', codex.includes('/packages/api/.guards/deny-paths-hook.mjs'), codex);
   const doctor = p.cli(api, 'doctor');
   is('doctor says that an agent started at the top is not covered', /is not covered by what is installed here/.test(doctor.out), doctor.out);
-}
+});
 
-{
+await group(async () => {
   // An install that stopped half way: the files are there, our hook is not in them.
   const p = place('not-wired');
   p.cli(p.dir, 'init');
   p.put('.claude/settings.json', '{\n  "model": "opus"\n}\n');
   const doctor = p.cli(p.dir, 'doctor');
-  is('doctor does not call an agent wired whose settings lack our hook', !/Wired targets \([1-9]/.test(doctor.out) && /Nothing is enforced yet/.test(doctor.out), doctor.out);
-}
+  is('doctor does not call an agent wired whose settings lack our hook', /Set up: +no agent/.test(doctor.out) && /Nothing is refused yet/.test(doctor.out), doctor.out);
+});
 
-{
+await group(async () => {
   const p = place('aider');
   const own = 'model: sonnet\nread:\n  - CONVENTIONS.md\nlint-cmd: "npx eslint --fix"\n';
   p.put('.aider.conf.yml', own);
   const r = p.cli(p.dir, 'init', '--hooks');
   is('an Aider file with its own read and lint-cmd is left as it is, and the note says what to add', fs.readFileSync(path.join(p.dir, '.aider.conf.yml'), 'utf8') === own && /already sets read or lint-cmd/.test(r.out), r.out.slice(-400));
-}
+});
 
-{
+await group(async () => {
   // Whose hook is it. A command of the user's that only mentions our file stays; so does their hook in a Gemini group.
   const p = place('whose-hook');
   p.put('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: './scripts/audit.sh .guards/deny-paths-hook.mjs' }] }] } }));
@@ -262,9 +270,9 @@ const place = (name) => {
   is('uninstall keeps a hook of the user in a Gemini group', q.has('.gemini/settings.json') && JSON.stringify(q.json('.gemini/settings.json')).includes('./audit.sh') && !JSON.stringify(q.json('.gemini/settings.json')).includes('deny-paths-hook'));
   p.cli(p.dir, 'uninstall');
   is('and uninstall keeps the mentioning command', p.has('.claude/settings.json') && JSON.stringify(p.json('.claude/settings.json')).includes('./scripts/audit.sh'));
-}
+});
 
-{
+await group(async () => {
   // A clone that never had the note (1.3.2 kept it out of git): uninstall says what it took for ours and leaves no empty files.
   const p = place('no-note');
   p.cli(p.dir, 'init', '--hooks');
@@ -276,9 +284,9 @@ const place = (name) => {
   const left = spawnSync('find', ['.', '-type', 'f'], { cwd: p.dir, encoding: 'utf8' }).stdout.split('\n').filter(Boolean).sort().join(' ');
   is('without the note uninstall still leaves only GUARDS.md', left === './GUARDS.md', left);
   is('and says which rules it took for ours', /holds no note of what was installed/.test(r.out) && /Read\(\*\*\/\.env\)/.test(r.out), r.out.slice(-500));
-}
+});
 
-{
+await group(async () => {
   const p = place('opencode-own');
   p.cli(p.dir, 'init', '--hooks');
   const managed = p.json('.guards/managed.json');
@@ -293,9 +301,9 @@ const place = (name) => {
   is('a file of the user at our plugin name is left as it is, and the installer says so', fs.readFileSync(path.join(q.dir, '.opencode/plugins/guards-md-deny-paths.js'), 'utf8') === own && /is not the plugin this tool writes/.test(r.out), r.out.slice(-300));
   q.cli(q.dir, 'uninstall');
   is('and uninstall does not delete it', q.has('.opencode/plugins/guards-md-deny-paths.js'));
-}
+});
 
-{
+await group(async () => {
   const p = place('scoped-template');
   p.cli(p.dir, 'init');
   const file = path.join(p.dir, 'GUARDS.md');
@@ -307,10 +315,10 @@ const place = (name) => {
   a.put('.aider.conf.yml', 'lint-cmd: "npx eslint --fix"\n');
   a.cli(a.dir, 'init', '--agent', 'aider');
   const d = a.cli(a.dir, 'doctor');
-  is('doctor does not call Aider wired when its own file was left alone', !/Wired targets \(\d+\):.*aider/.test(d.out), d.out);
-}
+  is('doctor does not call Aider wired when its own file was left alone', /Set up: +/.test(d.out) && !/Set up:.*Aider/.test(d.out), d.out);
+});
 
-{
+await group(async () => {
   const p = place('check-is-quiet');
   p.cli(p.dir, 'init', '--hooks');
   const c = p.cli(p.dir, 'sync', '--check');
@@ -318,9 +326,9 @@ const place = (name) => {
   p.cli(p.dir, 'sync');
   const again = p.cli(p.dir, 'sync', '--check');
   is('and nothing after a sync', again.exit === 0, again.out);
-}
+});
 
-{
+await group(async () => {
   const p = place('where-it-runs');
   const env = { ...process.env, GIT_CONFIG_GLOBAL: path.join(p.home, 'none') };
   spawnSync('git', ['init', '-q'], { cwd: p.dir, env });
@@ -338,7 +346,23 @@ const place = (name) => {
   spawnSync('git', ['init', '-q', '--bare', bare], { env });
   const b = p.cli(bare, 'init', '--hooks');
   is('a bare repository is refused', b.exit === 1 && /bare repository/.test(b.out) && !fs.existsSync(path.join(bare, 'GUARDS.md')), b.out);
-}
+});
+
+await group(async () => {
+  // What a person reads after the install: names, not ids; paths from the project; every file that has to be committed.
+  const p = place('what-it-says');
+  const first = p.cli(p.dir, 'init', '--hooks').out;
+  is('it names the agents and the files closed to them', /^GUARDS\.md is set up for Claude Code, Codex and OpenCode\.\nClosed to them: \*\*\/\.env,/.test(first), first);
+  const listed = ['GUARDS.md', 'AGENTS.md', '.guards/ (the check itself, and a note of what was installed)', '.claude/settings.json', '.codex/hooks.json', '.opencode/plugins/guards-md-deny-paths.js', '.opencode/package.json'];
+  const plain = first.replaceAll('\\', '/');
+  is('it lists what it wrote, by path from the project', listed.every((f) => plain.includes(`\n  - ${f}\n`)), first);
+  is('it says that Codex needs an approval', /Codex: start codex in this folder/.test(first), first);
+  const second = p.cli(p.dir, 'init', '--hooks').out;
+  is('a second run says that nothing was written', /Everything was in place already/.test(second) && !/Written in/.test(second) && !/Commit these files/.test(second), second);
+  const q = place('told-only');
+  const told = q.cli(q.dir, 'init', '--agent', 'aider').out;
+  is('an agent without a hook is not called closed', /^Aider is told to leave these files alone/.test(told) && !/Closed to/.test(told) && /shell commands are not checked/.test(told), told);
+});
 
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);

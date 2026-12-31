@@ -14,6 +14,7 @@ on:
     paths:
       - scripts/install-paths.mjs
       - .github/workflows/install-paths.yml
+      - packages/guards-cli/**
 
 permissions:
   contents: read
@@ -26,8 +27,41 @@ env:
   GUARDS_VERSION: ${{ inputs.version || 'latest' }} # not VERSION: MSBuild would take that for the project's own
 
 jobs:
+  candidate:
+    # What this branch would publish: packed, installed from the file, and walked on three systems before any release.
+    name: This branch, packed (${{ matrix.path }}, ${{ matrix.os }})
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        path: [npx-tarball, npm-dev-tarball]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pack, then install, block, configure, repeat, remove
+        shell: bash
+        run: |
+          (cd packages/guards-cli && npm pack --silent && mv guards-md-*.tgz "$RUNNER_TEMP/candidate.tgz")
+          set +e
+          node scripts/install-paths.mjs --path "${{ matrix.path }}" --tarball "$RUNNER_TEMP/candidate.tgz" | tee row.json
+          RC=${PIPESTATUS[0]}
+          { echo "### ${{ matrix.path }} on ${{ matrix.os }}: $([ "$RC" = 0 ] && echo held || echo problems)"; echo '```json'; cat row.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$RC"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-${{ matrix.path }}-${{ matrix.os }}
+          path: row.json
+          retention-days: 7
+
   path:
     name: ${{ matrix.path }} (${{ matrix.os }})
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     strategy:
@@ -79,6 +113,7 @@ jobs:
 
   documented:
     name: Commands on the home page
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

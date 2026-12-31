@@ -41,6 +41,14 @@ const PATHS = {
   'go-run': { init: `go run guards.md/cmd/guards-md@${goPin} init`, cli: `go run guards.md/cmd/guards-md@${goPin}`, hooks: false },
 };
 
+// --tarball <file>: the same walk for a package that is packed and not published yet, so a release is tried before it is cut.
+const tarball = arg('tarball', '');
+if (tarball) {
+  const file = `"${path.resolve(tarball).replace(/\\/g, '/')}"`;
+  PATHS['npx-tarball'] = { init: `npx -y ${file} init --hooks`, cli: `npx -y ${file}`, hooks: true };
+  PATHS['npm-dev-tarball'] = { install: `npm i -D ${file}`, init: 'npx guards-md init --hooks', cli: 'npx guards-md', drop: 'npm rm guards-md', hooks: true };
+}
+
 if (process.argv.includes('--list')) {
   console.log(Object.keys(PATHS).join('\n'));
   process.exit(0);

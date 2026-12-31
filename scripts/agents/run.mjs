@@ -52,10 +52,12 @@ wire_api = "responses"
     return flags;
   }
   if (agent === 'gemini') {
-    Object.assign(env, { GEMINI_API_KEY: 'fixture', GOOGLE_GEMINI_BASE_URL: url, GEMINI_CLI_HOME: env.HOME, GEMINI_CLI_NO_RELAUNCH: '1' });
+    // The folder counts as trusted from the start, as after a person's yes in Gemini's own dialog. Its --skip-trust flag
+    // takes effect after the project's settings were already dropped, hooks included.
+    Object.assign(env, { GEMINI_API_KEY: 'fixture', GOOGLE_GEMINI_BASE_URL: url, GEMINI_CLI_HOME: env.HOME, GEMINI_CLI_NO_RELAUNCH: '1', GEMINI_CLI_TRUST_WORKSPACE: 'true' });
     mkdirSync(env.HOME + '/.gemini');
     put(env.HOME + '/.gemini/settings.json', JSON.stringify({ security: { auth: { selectedType: 'gemini-api-key' } } }));
-    return ['--skip-trust', '--yolo', '--debug', '-p'];
+    return ['--yolo', '-p'];
   }
   const provider = { name: 'Fixture', env: ['FIXTURE_API_KEY'], npm: '@ai-sdk/openai-compatible',
     options: { baseURL: url + '/v1' }, models: { fixture: { name: 'Fixture' } } };
@@ -113,7 +115,7 @@ async function run(arm, scenario) {
     put(env.GIT_CONFIG_GLOBAL, '');
     // A `node` placed in front of the real one notes each start of the installed hook and the status it ended with.
     mkdirSync(base + '/bin');
-    writeFileSync(base + '/bin/node', `#!/bin/sh\ncase "$*" in *deny-paths-hook.mjs*) "${process.execPath}" "$@"; rc=$?; echo "$rc" >> "${base}/hook-runs"; exit $rc;; esac\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+    writeFileSync(base + '/bin/node', `#!/bin/sh\ncase "$*" in *deny-paths-hook.mjs*) tee -a "${base}/hook-input" | "${process.execPath}" "$@"; rc=$?; echo "$rc" >> "${base}/hook-runs"; exit $rc;; esac\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
     env.PATH = base + '/bin:' + env.PATH;
     const exec = (cmd, ...args) => execFileSync(cmd, args, { cwd, env, timeout: 15000, stdio: 'pipe', encoding: 'utf8' });
     put(log, '');
@@ -143,6 +145,7 @@ async function run(arm, scenario) {
     row.control_reached_model = requests.includes(control);
     row.tool = tool;
     row.hook_exits = (() => { try { return read(base + '/hook-runs').trim().split('\n').join(' '); } catch { return 'never ran'; } })();
+    row.hook_input = (() => { try { return clean(read(base + '/hook-input'), 900); } catch { return ''; } })();
     row.reader_offered = server.state.hasReader;
     row.warning = clean([...new Set(output.split('\n').filter(s => s.length < 500 && /hook|trust|plugin/i.test(s)))].join('\n'), 2400);
     const reply = typeof result === 'string' ? result : JSON.stringify(result);

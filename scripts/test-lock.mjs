@@ -105,6 +105,9 @@ if (!onWindows) {
   is('--free opens the network and commits in Codex', /\[permissions\.guards\.network\]\r?\nenabled = true/.test(p.read(CODEX)) && p.read(CODEX).includes('".git" = "write"'), free.out);
   // git runs what stands in .git/hooks, and .git/config says where it looks for them, at the person's next commit and outside the sandbox.
   is('--free keeps the hooks of git and its config shut, and says so', ['".git/hooks" = "read"', '".git/config" = "read"'].every((x) => p.read(CODEX).includes(x)) && /--free leaves \.git\/hooks and \.git\/config shut to its commands/.test(free.out), `${free.out}\n${p.read(CODEX)}`);
+  // --free is read back from Codex's own file at every later run, so it needs a way back of its own.
+  const shutAgain = p.cli('lock', '--no-free');
+  is('--free says how it is taken back, and --no-free takes it back', /npx guards-md lock --no-free/.test(free.out) && shutAgain.exit === 0 && !/network|"\.git/.test(p.read(CODEX)) && !/--no-free/.test(shutAgain.out), `${shutAgain.out}\n${p.read(CODEX)}`);
   const off = p.cli('lock', '--off');
   is('--off takes out the files that were not there before', off.exit === 0 && [CLAUDE, CODEX, NOTE].every((f) => p.read(f) === null), off.out);
   is('--off leaves no line of ours in this clone of git', !fs.readFileSync(path.join(p.dir, '.git/info/exclude'), 'utf8').includes('guards-md'));
@@ -127,6 +130,11 @@ if (!onWindows) {
   is('other exceptions replace ours and leave theirs', JSON.stringify(p.json(CLAUDE).sandbox.excludedCommands) === '["docker *","npm start"]', p.read(CLAUDE));
   p.cli('lock');
   is('without words the exceptions stay', JSON.stringify(p.json(CLAUDE).sandbox.excludedCommands) === '["docker *","npm start"]');
+  // An exception is a command that runs outside the lock with all it starts, so there has to be a way to end the last one.
+  const none = p.cli('lock', '--no-except');
+  is('an exception says how it is ended', /"npm run dev" runs outside the lock in Claude Code, with everything it starts\. To end that: npx guards-md lock --no-except/.test(r.out), r.out);
+  is('--no-except ends ours and leaves theirs', none.exit === 0 && JSON.stringify(p.json(CLAUDE).sandbox.excludedCommands) === '["docker *"]' && !/outside the lock in Claude Code/.test(none.out), `${none.out}\n${p.read(CLAUDE)}`);
+  is('and they stay ended at the next run', p.cli('lock').exit === 0 && JSON.stringify(p.json(CLAUDE).sandbox.excludedCommands) === '["docker *"]', p.read(CLAUDE));
   const off = p.cli('lock', '--off');
   is('--off gives Claude Code its file back, byte for byte', p.read(CLAUDE) === claude, p.read(CLAUDE));
   is('--off gives Codex its file back, byte for byte', p.read(CODEX) === codex, `${off.out}\n${p.read(CODEX)}`);
@@ -181,6 +189,44 @@ if (!onWindows) {
   const dry = p.cli('lock');
   is('mode: dry-run closes nothing, so nothing is locked', dry.exit === 1 && /mode: dry-run/.test(dry.out), dry.out);
   is('uninstall takes the lock out as well', p.cli('uninstall').exit === 0 && p.read(CLAUDE) === null && p.read(CODEX) === null && !fs.existsSync(path.join(p.dir, '.guards')), fs.readdirSync(p.dir).join(' '));
+}
+
+if (!onWindows) {
+  // One agent of two cannot be followed for a while. What the note says of it has to stay, or its lock could never be taken out.
+  const p = place('left-out');
+  const claude = '{"model":"opus"}';
+  p.put(CLAUDE, claude);
+  p.cli('lock');
+  const noted = JSON.stringify(p.json(NOTE).claude);
+  const kept = () => p.json(NOTE).agents.includes('claude') && JSON.stringify(p.json(NOTE).claude) === noted;
+  fs.mkdirSync(path.join(p.home, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(p.home, '.claude/settings.json'), '{ "sandbox": { "filesystem": { "disabled": true } } }');
+  const r = p.cli('lock');
+  is('an agent that cannot be followed at a second run keeps its place in the note', r.exit === 1 && /^Locked for Codex:/m.test(r.out) && kept(), `${r.out}\n${p.read(NOTE)}`);
+  is('and is not called "not locked" while its earlier lock is in its file', /Claude Code was not brought up to date: .*What an earlier run wrote for it is in \.claude\/settings\.local\.json as it was\./.test(r.out) && !/Claude Code is not locked/.test(r.out), r.out);
+  fs.rmSync(path.join(p.home, '.claude/settings.json'));
+  // The same through sync: the policy has changed, and Claude Code's file has a slip in it at that moment.
+  const locked = p.read(CLAUDE);
+  p.put(CLAUDE, locked.replace('{', '{,'));
+  p.put('GUARDS.md', p.read('GUARDS.md').replace(/deny_paths:\n/, 'deny_paths:\n    - "**/*.sqlite"\n'));
+  const s = p.cli('sync');
+  is('sync keeps it in the note as well, and follows the policy for the other agent', s.exit === 1 && /could not follow GUARDS\.md for Claude Code/.test(s.out) && kept() && p.read(CODEX).includes(anyCase('**/*.sqlite')), `${s.out}\n${p.read(NOTE)}`);
+  p.put(CLAUDE, locked);
+  const off = p.cli('lock', '--off');
+  is('so --off still gives Claude Code its file back, byte for byte', off.exit === 0 && p.read(CLAUDE) === claude && p.read(CODEX) === null && p.read(NOTE) === null, `${off.out}\n${p.read(CLAUDE)}`);
+}
+
+if (!onWindows) {
+  const p = place('one-agent');
+  const claude = '{\n  "model": "opus"\n}\n';
+  p.put(CLAUDE, claude);
+  p.cli('lock');
+  const locked = p.read(CLAUDE);
+  const off = p.cli('lock', '--off', '--agent', 'codex');
+  is('--off --agent codex takes the lock out for Codex alone', off.exit === 0 && p.read(CODEX) === null && p.read(CLAUDE) === locked && /out of \.codex\/config\.toml\./.test(off.out), off.out);
+  is('doctor says then that it is on for Claude Code', /Lock: +on for Claude Code$/m.test(p.cli('doctor').out), p.cli('doctor').out);
+  is('--off for an agent that has no lock says so', /There is no lock for Codex in /.test(p.cli('unlock', '--agent', 'codex').out) && p.read(CLAUDE) === locked);
+  is('and --off for the other agent gives its file back', p.cli('unlock', '--agent', 'claude').exit === 0 && p.read(CLAUDE) === claude && p.read(NOTE) === null, p.read(CLAUDE));
 }
 
 {

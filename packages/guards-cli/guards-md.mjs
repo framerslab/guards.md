@@ -10031,12 +10031,13 @@ function planLock(dir, { agents, except, free }, note) {
   const below = gitFolderBelowTop(dir) || '';
   const plan = { paths, writes: [], done: [], left: [], note: { agents: [], except, free } };
   if (paths.nothing) return plan;
+  const earlier = (agent) => (lockStands(agent, dir, note) ? { earlier: true } : {});
   for (const agent of agents) {
     const file = path.join(dir, LOCK_FILES[agent]);
     try {
       const why = lockHindrance(agent, dir, below);
       if (why) {
-        plan.left.push({ agent, reason: why });
+        plan.left.push({ agent, reason: why, ...earlier(agent) });
         continue;
       }
       refuseElsewhere(dir, file);
@@ -10054,12 +10055,26 @@ function planLock(dir, { agents, except, free }, note) {
       plan.done.push(agent);
     } catch (err) {
       if (!(err instanceof LeaveAlone)) throw err;
-      plan.left.push({ agent, reason: err.message });
+      plan.left.push({ agent, reason: err.message, ...earlier(agent) });
     }
   }
-  plan.note.agents = LOCK_AGENTS.filter((a) => plan.done.includes(a) || (note?.agents.includes(a) && !agents.includes(a)));
+  // An agent stays in the note until its lock is taken out. One that could not be followed this time keeps its record as it
+  // was: without it, what stands in its file could never again be told from the person's own settings.
+  plan.note.agents = LOCK_AGENTS.filter((a) => plan.done.includes(a) || note?.agents.includes(a));
   for (const agent of plan.note.agents) if (!plan.done.includes(agent)) plan.note[agent] = note[agent];
   return plan;
+}
+
+// Whether an agent's file holds what an earlier run wrote. For Claude Code the note says what that was.
+function lockStands(agent, dir, note) {
+  if (agent === 'codex') return codexLockIn(dir) !== '';
+  if (!note?.claude) return false;
+  try {
+    const { value } = openSettings(path.join(dir, LOCK_FILES.claude));
+    return !isDeepStrictEqual(withoutClaudeLock(value, note.claude), value);
+  } catch {
+    return true; // it cannot be read, and the note says that the lock went in
+  }
 }
 
 const LOCK_AGENTS = Object.keys(LOCK_FILES);
@@ -10163,20 +10178,22 @@ function takeLockOut(dir, dryRun = false, agents = LOCK_AGENTS) {
       put(file, own, note?.codex ? note.codex.created : true, own.trim() === '');
     },
   };
+  const out = [];
   for (const agent of agents) {
     const file = path.join(dir, LOCK_FILES[agent]);
     try {
       steps[agent](file);
+      out.push(agent);
     } catch (err) {
       if (!(err instanceof LeaveAlone) && !err.code) throw err;
       left.push({ agent, reason: err.reason ? err.message : `${file} could not be changed (${err.code || err.message})` });
     }
   }
-  if (!dryRun && left.length === 0) {
-    const rest = (note?.agents || []).filter((x) => !agents.includes(x));
-    writeLockNote(dir, rest.length > 0 ? Object.fromEntries(Object.entries({ ...note, agents: rest }).filter(([k]) => !agents.includes(k))) : null);
-  }
-  return { touched, left, was: Boolean(note) || touched.length > 0 };
+  // The note keeps every agent whose lock is still in: one that was not named, and one whose file could not be changed.
+  const rest = (note?.agents || []).filter((x) => !out.includes(x));
+  if (!dryRun && (rest.length > 0 || left.length > 0) && note) writeLockNote(dir, Object.fromEntries(Object.entries({ ...note, agents: rest }).filter(([k]) => !out.includes(k))));
+  else if (!dryRun && left.length === 0 && (note || touched.length > 0)) writeLockNote(dir, null);
+  return { touched, left, was: touched.length > 0 || left.length > 0 || agents.some((a) => note?.agents.includes(a)) };
 }
 
 // Asks Codex's own sandbox for one file that has to open, and for a file of each pattern that counts in every folder, all of
@@ -10319,6 +10336,7 @@ function cmdLock(args, off = false) {
   let json = false;
   let free;
   let agents = null;
+  let noExcept = false;
   const except = [];
   const need = (i, name) => {
     if (args[i + 1] !== undefined && !args[i + 1].startsWith('--')) return args[i + 1];
@@ -10331,6 +10349,8 @@ function cmdLock(args, off = false) {
     else if (a === '--dry-run') dryRun = true;
     else if (a === '--json') json = true;
     else if (a === '--free') free = true;
+    else if (a === '--no-free') free = false;
+    else if (a === '--no-except') noExcept = true;
     else if (a === '--dir') { dir = path.resolve(need(i, a)); i += 1; }
     else if (a === '--except') { except.push(need(i, a).trim()); i += 1; }
     else if (a === '--agent' || a === '--agents') { agents = need(i, a).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean); i += 1; }
@@ -10347,9 +10367,9 @@ function cmdLock(args, off = false) {
   const here = hereIn(dir);
 
   if (off) {
-    const { touched, left, was } = takeLockOut(dir, dryRun);
+    const { touched, left, was } = takeLockOut(dir, dryRun, agents || LOCK_AGENTS);
     if (json) console.log(JSON.stringify({ ok: left.length === 0, dryRun, files: touched, left }, null, 2));
-    else if (!was) console.log(`There is no lock in ${dir}.`);
+    else if (!was) console.log(`There is no lock${agents ? ` for ${inWords(agents.map((a) => AGENT_NAMES[a]))}` : ''} in ${dir}.`);
     else {
       console.log(`${dryRun ? '[dry-run] The lock would be taken' : 'The lock is taken'} out of ${touched.length > 0 ? inWords(touched.map(here)) : dir}. Start the agent again for that to count.`);
       for (const l of left) console.error(`${AGENT_NAMES[l.agent]}: ${l.reason}.`);
@@ -10367,7 +10387,8 @@ function cmdLock(args, off = false) {
     console.error('Nothing was locked. The check is not installed for Claude Code or Codex here, and the lock works beside it. Run this first: npx guards-md init --hooks');
     process.exit(1);
   }
-  const wish = { agents: asked, except: except.length > 0 ? [...new Set(except)] : note?.except || [], free: free ?? codexLockIn(dir) === 'free' };
+  // Exceptions that are named take the place of the earlier ones, --no-except ends them, and without either they stay.
+  const wish = { agents: asked, except: except.length > 0 ? [...new Set(except)] : noExcept ? [] : note?.except || [], free: free ?? codexLockIn(dir) === 'free' };
   let plan;
   try {
     plan = planLock(dir, wish, note);
@@ -10420,19 +10441,21 @@ function cmdLock(args, off = false) {
   if (plan.done.length > 0) say('Still open:', still);
   say('This stops working when an agent starts it. To let one through:', stops.map((s) => (s.command ? `${s.what}:  npx guards-md lock${[...wish.except, s.command].map((c) => ` --except "${c}"`).join('')}` : `${s.what}.`)));
   say('Good to know:', [
-    ...(wish.except.length > 0 && plan.done.includes('claude') ? [`${inWords(wish.except.map((c) => `"${c}"`))} run${wish.except.length > 1 ? '' : 's'} outside the lock in Claude Code, with everything ${wish.except.length > 1 ? 'they start' : 'it starts'}.`] : []),
+    ...(wish.except.length > 0 && plan.done.includes('claude') ? [`${inWords(wish.except.map((c) => `"${c}"`))} run${wish.except.length > 1 ? '' : 's'} outside the lock in Claude Code, with everything ${wish.except.length > 1 ? 'they start' : 'it starts'}. To end that: npx guards-md lock --no-except`] : []),
     ...(plan.done.includes('claude') && plan.paths.allIn && plan.paths.shown.length > 0 ? [`Claude Code: ${inWords(plan.paths.shown)} open${plan.paths.shown.length > 1 ? '' : 's'} at the top of the project only. In a folder below ${plan.paths.shown.length > 1 ? 'they stay' : 'it stays'} shut, since a listed folder is shut with everything in it.`] : []),
     ...(plan.done.includes('codex') ? [
       tried === 'shut' ? 'Codex: tried just now, and a listed file did not open.' : tried && tried !== 'open' ? `Codex: written, and not tried, because ${tried}.` : '',
       `Codex: --yolo and --sandbox switch the lock off. To work without questions and with it: codex -a never${wish.free ? '' : '. Its sandbox then keeps commits, the network and package caches back as well; npx guards-md lock --free opens those'}.`,
       wish.free ? 'Codex: --free leaves .git/hooks and .git/config shut to its commands, because git runs what stands there outside the lock. Change those two yourself.' : '',
+      wish.free ? 'Codex: --free stays until it is taken back. To keep commits, the network and package caches back again: npx guards-md lock --no-free' : '',
     ].filter(Boolean) : []),
     'MCP servers and hooks are started by the agent itself and run outside the lock. For MCP servers: npx mcp-guards wrap-config .mcp.json',
     // A sandbox has to let a command write somewhere, and no setting keeps a program it wrote from being started later.
     ...(plan.done.length > 0 ? [`Commands can write in the project${plan.done.includes('claude') || wish.free ? ' and in the package caches in your home folder' : ''}. A program they leave there runs outside the lock when it is started later, by you or by the agent itself. For an agent nobody watches, use a container as well.`] : []),
   ]);
   if (tried === 'open') console.error('\nCodex: NOT LOCKED. A listed file still opened in its sandbox. Most often Codex does not trust this folder yet: start codex here once, say yes, and run npx guards-md lock again.');
-  for (const l of plan.left) console.error(`\n${AGENT_NAMES[l.agent]} is not locked: ${l.reason}.`);
+  // An agent that was locked before and could not be followed now has its earlier lock in its file, and "not locked" would be untrue.
+  for (const l of plan.left) console.error(`\n${AGENT_NAMES[l.agent]} ${l.earlier ? `was not brought up to date: ${l.reason}. What an earlier run wrote for it is in ${LOCK_FILES[l.agent]} as it was` : `is not locked: ${l.reason}`}.`);
   if (plan.done.length > 0) console.log('\nTake it out:  npx guards-md lock --off');
   process.exitCode = ok ? 0 : 1;
 }
@@ -10488,8 +10511,8 @@ Usage:
   guards-md uninstall [--dir <path>] [--dry-run]
   guards-md check [dir] [--json]
   guards-md doctor [--dir <path>] [--json]
-  guards-md lock [dir] [--except "<command>"]... [--agent <claude,codex>] [--free] [--off] [--dry-run] [--json]
-  guards-md unlock [dir] [--dry-run] [--json]
+  guards-md lock [dir] [--except "<command>"]... [--no-except] [--agent <claude,codex>] [--free] [--no-free] [--off] [--dry-run] [--json]
+  guards-md unlock [dir] [--agent <claude,codex>] [--dry-run] [--json]
   guards-md install-hooks [dir] [--agent <csv|auto|all>] [--all-agents] [--git] [--dry-run] [--dir <path>]
   guards-md gate [--json|--jsonl] [--dir <path>]
   guards-md pipe [--dir <path>] [--only-secrets] [--block] [--keep-ansi] [--idle-flush-ms <n>]

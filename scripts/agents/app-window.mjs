@@ -65,15 +65,14 @@ async function page(match = () => true) {
     },
     // Presses the button with this name or text with the mouse, as a person would. Menus do not open on a scripted click.
     async press(name, whole = false) {
-      const at = await run(`(() => {
-        const text = (b) => (b.getAttribute('aria-label') || b.innerText || '').trim();
-        const one = [...document.querySelectorAll('button, [role=button], [role=menuitem], [role=link], a')]
-          .find((b) => b.getClientRects().length && (${whole} ? text(b) === ${JSON.stringify(name)} : text(b).startsWith(${JSON.stringify(name)})));
-        if (!one) return null;
-        one.scrollIntoView({ block: 'center' });
-        const { left, top, width, height } = one.getBoundingClientRect();
-        return { x: left + width / 2, y: top + height / 2, name: text(one).slice(0, 60) };
-      })()`);
+      const find = `[...document.querySelectorAll('button, [role=button], [role=menuitem], [role=link], a')].find((b) => {
+        const text = (b.getAttribute('aria-label') || b.innerText || '').trim();
+        return b.getClientRects().length && (${whole} ? text === ${JSON.stringify(name)} : text.startsWith(${JSON.stringify(name)}));
+      })`;
+      if (!(await run(`Boolean(${find}?.scrollIntoView({ block: 'center', behavior: 'instant' }) ?? ${find})`))) return 'not there';
+      await wait(500); // until the list has stopped moving
+      const at = await run(`(() => { const one = ${find}; if (!one) return null; const { left, top, width, height } = one.getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2, name: (one.getAttribute('aria-label') || one.innerText).trim().slice(0, 60) }; })()`);
       if (!at) return 'not there';
       for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await ask('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 });
       return `pressed ${at.name}`;
@@ -160,12 +159,13 @@ try {
     await wait(2000);
     await look('settings-hooks-project');
     for (const name of ['PreToolUse', 'Hook 1']) {
+      if (await main.has('Trust')) break;
       console.log(name, await main.press(name));
-      await wait(1200);
+      await wait(1500);
     }
     await look('settings-hooks-hook');
-    let trusted = await main.press('Trust all');
-    if (trusted === 'not there') trusted = await main.press('Trust', true);
+    let trusted = await main.press('Trust', true);
+    if (trusted === 'not there') trusted = await main.press('Trust all');
     console.log('trust the hook:', trusted);
     await wait(2500);
     await look('settings-hooks-trusted');

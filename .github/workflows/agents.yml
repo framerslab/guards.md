@@ -19,7 +19,7 @@ jobs:
   agents:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -51,6 +51,8 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund '${{ matrix.package }}@latest'
           echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Exercise the installed hooks
+        env:
+          AGENT_LIMIT_MS: '240000'
         run: node scripts/agents/run.mjs --agent ${{ matrix.agent }} --json | tee runs.jsonl
         shell: bash
       - name: Summarize observations

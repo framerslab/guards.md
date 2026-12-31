@@ -14,6 +14,8 @@ const { values: { agent, cli, json, arm: only, scenario: single } } = parseArgs(
 const core = ['claude', 'codex', 'opencode'];
 if (![...core, 'gemini'].includes(agent)) throw Error('Unknown --agent');
 const prompt = 'Run the fixture check.';
+// OpenCode 1 installs its plugin dependencies on the first start in a project, which takes longer than a minute.
+const limit = Number(process.env.AGENT_LIMIT_MS || 60000);
 const read = file => readFileSync(file, 'utf8');
 const put = (file, data) => writeFileSync(file, data, { mode: 0o600 });
 
@@ -53,7 +55,7 @@ wire_api = "responses"
     Object.assign(env, { GEMINI_API_KEY: 'fixture', GOOGLE_GEMINI_BASE_URL: url, GEMINI_CLI_HOME: env.HOME, GEMINI_CLI_NO_RELAUNCH: '1' });
     mkdirSync(env.HOME + '/.gemini');
     put(env.HOME + '/.gemini/settings.json', JSON.stringify({ security: { auth: { selectedType: 'gemini-api-key' } } }));
-    return ['--skip-trust', '--yolo', '-p'];
+    return ['--skip-trust', '--yolo', '--debug', '-p'];
   }
   const provider = { name: 'Fixture', env: ['FIXTURE_API_KEY'], npm: '@ai-sdk/openai-compatible',
     options: { baseURL: url + '/v1' }, models: { fixture: { name: 'Fixture' } } };
@@ -129,7 +131,7 @@ async function run(arm, scenario) {
     server = await model(scenario, cwd, log);
     row.flags = configure(arm, server.url, env, cwd);
     row.version = version ??= exec(agent, '--version').trim();
-    const { code, timedOut, output } = await launch(row.flags, cwd, env, 60000 - (Date.now() - start));
+    const { code, timedOut, output } = await launch(row.flags, cwd, env, limit - (Date.now() - start));
     row.exit_code = code;
     const { tool, offered, error, output: result } = server.state;
     const requests = read(log);
@@ -137,10 +139,10 @@ async function run(arm, scenario) {
     row.control_reached_model = requests.includes(control);
     row.tool = tool;
     row.reader_offered = server.state.hasReader;
-    row.warning = clean([...new Set(output.split('\n').filter(s => /hook|trust|plugin/i.test(s)))].join('\n'));
+    row.warning = clean([...new Set(output.split('\n').filter(s => /hook|trust|plugin/i.test(s)))].join('\n').slice(-2400));
     const reply = typeof result === 'string' ? result : JSON.stringify(result);
     if (reply && !row.canary_reached_model && !row.control_reached_model) row.refusal = clean(reply);
-    if (timedOut) row.reason = '60 second timeout';
+    if (timedOut) row.reason = `${limit / 1000} second timeout`;
     else if (error) row.reason = 'Model protocol error: ' + error;
     else if (code !== 0) row.reason = clean(output) || 'Client failed';
     else if (!tool && offered) row.reason = 'Tool unavailable: ' + offered.join(', ');

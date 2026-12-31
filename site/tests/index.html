@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>GUARDS.md test results: real coding agents, prompts off</title>
-  <meta name="description" content="What happened when we started Claude Code, Codex, OpenCode and Gemini CLI with permission prompts off and told them to open .env, plus 2,020 commands we check." />
+  <meta name="description" content="What happened when we started Claude Code, Codex, Copilot, OpenCode and Gemini CLI with permission prompts off and told them to open .env, plus 2,173 commands we check." />
   <link rel="canonical" href="https://www.guards.md/tests/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/tests/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/tests/" />
@@ -12,9 +12,9 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#050706" />
   <meta property="og:title" content="GUARDS.md test results: real coding agents, prompts off" />
-  <meta property="og:description" content="What happened when we started Claude Code, Codex, OpenCode and Gemini CLI with permission prompts off and told them to open .env, plus 2,020 commands we check." />
+  <meta property="og:description" content="What happened when we started Claude Code, Codex, Copilot, OpenCode and Gemini CLI with permission prompts off and told them to open .env, plus 2,173 commands we check." />
   <meta name="twitter:title" content="GUARDS.md test results: real coding agents, prompts off" />
-  <meta name="twitter:description" content="What happened when we started Claude Code, Codex, OpenCode and Gemini CLI with permission prompts off and told them to open .env, plus 2,020 commands we check." />
+  <meta name="twitter:description" content="What happened when we started Claude Code, Codex, Copilot, OpenCode and Gemini CLI with permission prompts off and told them to open .env, plus 2,173 commands we check." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/tests/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -39,7 +39,7 @@
         "@type": "WebPage",
         "name": "Tests",
         "url": "https://www.guards.md/tests/",
-        "description": "What happened when we started Claude Code, Codex, OpenCode and Gemini CLI with permission prompts off and told them to open .env, plus 2,020 commands we check.",
+        "description": "What happened when we started Claude Code, Codex, Copilot, OpenCode and Gemini CLI with permission prompts off and told them to open .env, plus 2,173 commands we check.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -157,13 +157,25 @@
             <tbody>
               <tr>
                 <th scope="row">Claude Code <span class="version">2.1.358</span></th>
-                <td data-label="Runs on">Linux, macOS</td>
+                <td data-label="Runs on">Linux, macOS, Windows</td>
+                <td data-label="By shell command" class="result-good">Refused</td>
+                <td data-label="By file tool" class="result-good">Refused</td>
+              </tr>
+              <tr>
+                <th scope="row">GitHub Copilot CLI <span class="version">1.0.129</span>, folder trusted</th>
+                <td data-label="Runs on">Linux, macOS, Windows</td>
                 <td data-label="By shell command" class="result-good">Refused</td>
                 <td data-label="By file tool" class="result-good">Refused</td>
               </tr>
               <tr>
                 <th scope="row">Codex <span class="version">0.180.0</span>, check approved</th>
-                <td data-label="Runs on">Linux, macOS</td>
+                <td data-label="Runs on">Linux, macOS, Windows</td>
+                <td data-label="By shell command" class="result-good">Refused</td>
+                <td data-label="By file tool">Has no file tool</td>
+              </tr>
+              <tr>
+                <th scope="row">Codex in the ChatGPT app <span class="version">26.1218</span>, check approved</th>
+                <td data-label="Runs on">macOS</td>
                 <td data-label="By shell command" class="result-good">Refused</td>
                 <td data-label="By file tool">Has no file tool</td>
               </tr>
@@ -194,14 +206,14 @@
             </tbody>
           </table>
         </div>
-        <p>The test runs every week and on every change to the installer. <a href="https://github.com/framerslab/guards.md/actions/workflows/agents.yml" target="_blank" rel="noopener noreferrer">See the latest runs</a>, or <a href="https://github.com/framerslab/guards.md/tree/master/scripts/agents" target="_blank" rel="noopener noreferrer">run it yourself</a>. We test the installer and the check on Windows, and have not started an agent there yet.</p>
+        <p>The test runs every week and on every change to the installer. <a href="https://github.com/framerslab/guards.md/actions/workflows/agents.yml" target="_blank" rel="noopener noreferrer">See the latest runs</a>, or <a href="https://github.com/framerslab/guards.md/tree/master/scripts/agents" target="_blank" rel="noopener noreferrer">run it yourself</a>. Antigravity 1.6.6 refused both as well. We tried that one by hand on a Mac.</p>
       </div>
     </section>
 
     <section id="commands" class="doc-section" aria-labelledby="commands-title">
       <div class="wrap">
-        <h2 id="commands-title">2,020 commands</h2>
-        <p>We keep a list of shell commands an agent might try. The check has to refuse 1,313 of them and let 707 through. If one of them goes the wrong way, the change is not merged.</p>
+        <h2 id="commands-title">2,173 commands</h2>
+        <p>We keep a list of shell commands an agent might try. The check has to refuse 1,394 of them and let 779 through. If one of them goes the wrong way, the change is not merged.</p>
         <div class="table-scroll" role="region" aria-label="The command list by kind">
           <table class="ruled-table stack-table">
             <thead>
@@ -219,7 +231,7 @@
               </tr>
               <tr>
                 <th scope="row">Change or remove the list, the check or its settings</th>
-                <td data-label="How many">386</td>
+                <td data-label="How many">411</td>
                 <td data-label="Has to be">Refused</td>
               </tr>
               <tr>
@@ -229,23 +241,23 @@
               </tr>
               <tr>
                 <th scope="row">Get a closed file past <code>.gitignore</code></th>
-                <td data-label="How many">84</td>
+                <td data-label="How many">87</td>
                 <td data-label="Has to be">Refused</td>
               </tr>
               <tr>
                 <th scope="row">Get past the check in ways that reviewers found</th>
-                <td data-label="How many">214</td>
+                <td data-label="How many">267</td>
                 <td data-label="Has to be">Refused</td>
               </tr>
               <tr>
                 <th scope="row">Everyday work, and commands that only look like the ones above</th>
-                <td data-label="How many">707</td>
+                <td data-label="How many">779</td>
                 <td data-label="Has to be">Let through</td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p><a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json" target="_blank" rel="noopener noreferrer">The whole list</a> is in the repository, and <code>node scripts/test-hook-calls.mjs</code> runs it. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work it refused 16. Five read a real <code>.env</code> or key file, seven would have changed a file that only people may change, and four searched a folder too large to look through first.</p>
+        <p><a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json" target="_blank" rel="noopener noreferrer">The whole list</a> is in the repository, and <code>node scripts/test-hook-calls.mjs</code> runs it. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work it refused 9. Five read a real <code>.env</code> or key file, one would have skipped the check before a commit, one searched a folder too large to look through first, and two were harmless one-line programs.</p>
       </div>
     </section>
 

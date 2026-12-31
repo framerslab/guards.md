@@ -198,8 +198,8 @@ group(() => {
   const r = p.cli('init', '--hooks');
   const g = p.groups(claude)[0];
   const h = g?.hooks[0];
-  const names = 'Read Edit MultiEdit Write NotebookEdit Bash PowerShell Grep Glob Monitor'.split(' ');
-  is('Claude Code asks about every listed tool', names.every((s) => g?.matcher?.includes(s) && new RegExp(g.matcher).test(s)), g?.matcher); // A5
+  const names = 'Read Edit MultiEdit Write NotebookEdit Bash PowerShell Grep Glob Monitor mcp__files__read_file'.split(' ');
+  is('Claude Code asks about every listed tool', names.every((s) => new RegExp(g?.matcher).test(s)) && !new RegExp(g.matcher).test('TodoWrite'), g?.matcher); // A5
   is('Claude Code uses the project folder and blocks on failure', h?.command === claudeLine && h.onFailure === 'block', h?.command); // A5
   const c = p.groups(codex)[0]?.hooks[0];
   is('Codex uses the repository top and blocks on failure', c?.command === codexLine() && c.onFailure === 'block', c?.command); // A6

@@ -5625,7 +5625,7 @@ const ownCommands = (agent, below) => ({
   antigravity: [ANTIGRAVITY_COMMAND],
 })[agent] || [plainCommand(agent), `node ${HOOK_FILE}`];
 
-const CLAUDE_MATCHER = '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell|Grep|Glob|Monitor)$';
+const CLAUDE_MATCHER = '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell|Grep|Glob|Monitor|mcp__.*)$';
 const CODEX_MATCHER = '^(apply_patch|read_file|write_file|edit_file|view_file|Bash|shell|exec_command)$';
 // What earlier versions wrote there. Any other matcher is the user's.
 const OLD_CLAUDE_MATCHERS = ['^(Read|Edit|MultiEdit|Write|NotebookEdit)$', '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash)$', '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell)$'];
@@ -7223,6 +7223,7 @@ function applyHooksInstallation(args, opts = {}) {
       ...(done.includes('codex') ? [`Codex: ${codexChanged ? 'the hook has changed, so it has to be approved again. ' : ''}${codexChanged ? CODEX_APPROVAL : `${CODEX_APPROVAL[0].toLowerCase()}${CODEX_APPROVAL.slice(1)}`}`] : []),
     ]);
     say('Good to know:', [
+      ...(ctx.inGit && hooked.some((a) => ['claude', 'gemini'].includes(a)) ? ['Start the agent at the top of the repository. Started in a folder below it, Claude Code and Gemini CLI do not see the check.'] : []),
       'A script that an agent writes and then runs is not looked into. For an agent nobody watches, use a container or a sandbox as well.',
       ...(hooked.includes('claude') ? ['Claude Code before 2.1.295 lets a call through when the check itself cannot start. Later versions refuse it.'] : []),
       ...(toldOnly.length > 0 ? [`${inWords(toldOnly)} ${toldOnly.length > 1 ? 'have' : 'has'} no hook that could refuse a call. ${toldOnly.length > 1 ? 'They get' : 'It gets'} an ignore file and instructions, and shell commands are not checked.`] : []),
@@ -7697,6 +7698,7 @@ function cmdDoctor(args) {
     }
     if (AGENTS_WITHOUT_HOOK.includes(agent)) configured = configured && present.length === relFiles.length;
     if (agent === 'aider' && configured) configured = fs.readFileSync(path.join(dir, relFiles[0]), 'utf8').includes('deny-paths-hook.mjs');
+    if (agent === 'claude' && configured && below === '' && gitTopLevel(dir)) note = 'start it at the top of the repository. Started in a folder below, Claude Code does not see the check.';
     if (agent === 'codex' && present.length > 0) note = `Doctor cannot see whether the hook is approved. ${CODEX_APPROVAL}`;
     return { agent, configured, files: present, ...(note ? { note } : {}) };
   });

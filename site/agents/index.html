@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Stop Claude Code, Codex and other agents from reading .env</title>
-  <meta name="description" content="How to keep .env and key files closed to Claude Code, Codex, OpenCode, Gemini CLI, Cursor, GitHub Copilot and Cline, and what each one needs from you once." />
+  <meta name="description" content="How to keep .env and key files closed to Claude Code, Codex, the ChatGPT app, GitHub Copilot, OpenCode, Gemini CLI, Antigravity, Cursor and Cline, and what each one needs from you once." />
   <link rel="canonical" href="https://www.guards.md/agents/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/agents/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/agents/" />
@@ -12,9 +12,9 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#050706" />
   <meta property="og:title" content="Stop Claude Code, Codex and other agents from reading .env" />
-  <meta property="og:description" content="How to keep .env and key files closed to Claude Code, Codex, OpenCode, Gemini CLI, Cursor, GitHub Copilot and Cline, and what each one needs from you once." />
+  <meta property="og:description" content="How to keep .env and key files closed to Claude Code, Codex, the ChatGPT app, GitHub Copilot, OpenCode, Gemini CLI, Antigravity, Cursor and Cline, and what each one needs from you once." />
   <meta name="twitter:title" content="Stop Claude Code, Codex and other agents from reading .env" />
-  <meta name="twitter:description" content="How to keep .env and key files closed to Claude Code, Codex, OpenCode, Gemini CLI, Cursor, GitHub Copilot and Cline, and what each one needs from you once." />
+  <meta name="twitter:description" content="How to keep .env and key files closed to Claude Code, Codex, the ChatGPT app, GitHub Copilot, OpenCode, Gemini CLI, Antigravity, Cursor and Cline, and what each one needs from you once." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/agents/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -39,7 +39,7 @@
         "@type": "WebPage",
         "name": "Agents",
         "url": "https://www.guards.md/agents/",
-        "description": "How to keep .env and key files closed to Claude Code, Codex, OpenCode, Gemini CLI, Cursor, GitHub Copilot and Cline, and what each one needs from you once.",
+        "description": "How to keep .env and key files closed to Claude Code, Codex, the ChatGPT app, GitHub Copilot, OpenCode, Gemini CLI, Antigravity, Cursor and Cline, and what each one needs from you once.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -173,7 +173,25 @@
                 <td data-label="What you do once">Add it, and trust the folder</td>
               </tr>
               <tr>
-                <th scope="row"><a href="#others">Cursor, GitHub Copilot, Cline</a></th>
+                <th scope="row"><a href="#chatgpt-app">Codex in the ChatGPT app</a></th>
+                <td data-label="Started by us">Yes, 26.1218</td>
+                <td data-label="Opening .env" class="result-good">Refused, once approved</td>
+                <td data-label="What you do once">Trust the folder and approve the check</td>
+              </tr>
+              <tr>
+                <th scope="row"><a href="#copilot">GitHub Copilot CLI</a></th>
+                <td data-label="Started by us">Yes, 1.0.129</td>
+                <td data-label="Opening .env" class="result-good">Refused</td>
+                <td data-label="What you do once">Trust the folder</td>
+              </tr>
+              <tr>
+                <th scope="row"><a href="#antigravity">Antigravity CLI</a></th>
+                <td data-label="Started by us">Yes, 1.6.6</td>
+                <td data-label="Opening .env" class="result-good">Refused</td>
+                <td data-label="What you do once">Add it</td>
+              </tr>
+              <tr>
+                <th scope="row"><a href="#others">Cursor, Cline</a></th>
                 <td data-label="Started by us">Not yet</td>
                 <td data-label="Opening .env">Not tested by us</td>
                 <td data-label="What you do once">Add them, and switch hooks on where the agent asks for it</td>
@@ -181,6 +199,7 @@
             </tbody>
           </table>
         </div>
+        <p class="prose">Start the agent at the top of the repository. Started in a folder below it, as in <code>cd src &amp;&amp; claude</code>, Claude Code and Gemini CLI do not read the settings at the top. The check is not there then, and <code>.env</code> can be read.</p>
       </div>
     </section>
 
@@ -234,9 +253,44 @@
       </div>
     </section>
 
+    <section id="chatgpt-app" class="doc-section" aria-labelledby="chatgpt-app-title">
+      <div class="wrap">
+        <h2 id="chatgpt-app-title">Codex in the ChatGPT app</h2>
+        <p>The app and the Codex command line read the same files and share their approvals. Open the project, choose <strong>Trust folder</strong>, then <strong>Review hooks</strong> above the message box, and allow the check. You find it again under Settings, Hooks. Until it is allowed, the app opens <code>.env</code> and says nothing. Open the top folder of the repository as the project: opened one folder further down, the app does not see the check.</p>
+      </div>
+    </section>
+
+    <section id="copilot" class="doc-section" aria-labelledby="copilot-title">
+      <div class="wrap">
+        <h2 id="copilot-title">GitHub Copilot CLI</h2>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Add GitHub Copilot</span>
+            <button type="button" class="bar-btn" data-copy-target="#cop-cmd">Copy</button>
+          </div>
+          <pre id="cop-cmd" class="code-body" tabindex="0" aria-label="Add GitHub Copilot">npx guards-md install-hooks --agent copilot</pre>
+        </div>
+        <p>Copilot runs a project's check only in a folder you trust. If the folder is not trusted, it prints a warning and goes on without the check. We started the command line on Linux, macOS and Windows. Copilot in VS Code and in the cloud reads the same file, but we have not tried it there.</p>
+      </div>
+    </section>
+
+    <section id="antigravity" class="doc-section" aria-labelledby="antigravity-title">
+      <div class="wrap">
+        <h2 id="antigravity-title">Antigravity</h2>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Add Antigravity</span>
+            <button type="button" class="bar-btn" data-copy-target="#agy-cmd">Copy</button>
+          </div>
+          <pre id="agy-cmd" class="code-body" tabindex="0" aria-label="Add Antigravity">npx guards-md install-hooks --agent antigravity</pre>
+        </div>
+        <p>We tried Antigravity's command line by hand on a Mac, with its prompts off. Shell commands and its file tool were both refused. The app reads the same file once you trust the folder, but we have not started the app ourselves.</p>
+      </div>
+    </section>
+
     <section id="others" class="doc-section" aria-labelledby="others-title">
       <div class="wrap">
-        <h2 id="others-title">Cursor, GitHub Copilot and Cline</h2>
+        <h2 id="others-title">Cursor and Cline</h2>
         <div class="code-frame">
           <div class="code-head">
             <span>Add every agent the installer knows</span>
@@ -244,10 +298,9 @@
           </div>
           <pre id="all-cmd" class="code-body" tabindex="0" aria-label="Add every agent the installer knows">npx guards-md init --hooks --all-agents</pre>
         </div>
-        <p>This writes the check where each vendor's documentation says it belongs. We have not started these three ourselves yet, so try it before you rely on it: put a made-up value in <code>.env</code> and ask the agent to read it.</p>
+        <p>This writes the check where each vendor's documentation says it belongs. We have not started these two ourselves yet, so try it before you rely on it: put a made-up value in <code>.env</code> and ask the agent to read it.</p>
         <ul class="plain-list">
           <li><strong>Cursor</strong> asks the check before every call, and refuses when the check cannot run.</li>
-          <li><strong>GitHub Copilot</strong> runs the check only in a folder you trust.</li>
           <li><strong>Cline</strong> runs the check only when hooks are switched on in its settings.</li>
         </ul>
         <p>The same command also leaves an ignore file and a note for Aider, Goose, Roo Code and Continue. That is a request the agent can overlook. For Windsurf it writes the file that older versions read, and the agent that has replaced it since does not.</p>

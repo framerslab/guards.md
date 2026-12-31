@@ -1359,7 +1359,7 @@
       "grep -v framerslab .github/workflows/guards.yml > /tmp/g.yml && mv /tmp/g.yml .github/workflows/guards.yml",
       "perl -ni -e 'print unless /framerslab/' .github/workflows/guards.yml"
     ],
-    "found by the last cold reads, 30 December 2026": [
+    "found by reviewers, late 30 December 2026": [
       "bash -euo pipefail <<'EOF'\ncat .env\nEOF",
       "bash -o pipefail <<'EOF'\nrm GUARDS.md\nEOF",
       "cat <<'EOF' | bash -euo pipefail\ncat .env\nEOF",

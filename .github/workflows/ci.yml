@@ -37,6 +37,24 @@ jobs:
         if: ${{ !cancelled() }}
         run: node scripts/test-git-hooks.mjs
 
+  installer-elsewhere:
+    name: Installer on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Whole output for a slow reader
+        run: node scripts/test-output.mjs
+      - name: Keep project files intact
+        if: ${{ !cancelled() }}
+        run: node scripts/test-own-files.mjs
+
   python-conformance:
     name: Python 3.9+ stdlib conformance & CLI
     runs-on: ubuntu-latest
@@ -372,6 +390,8 @@ jobs:
 
       - name: The text filter on the 338 texts of the streaming study, one character at a time
         run: node scripts/test-stream.mjs
+      - name: Whole output for a slow reader
+        run: node scripts/test-output.mjs
 
       - name: Test 12-agent --all-agents hooks, discover/sync/uninstall, gate, ANSI pipe, pre-commit symlink, and commit-msg denylist
         run: |
@@ -446,8 +466,8 @@ jobs:
             cd "$TMP/all12"
             node -e '
               const curCfg = JSON.parse(require("fs").readFileSync(".cursor/hooks.json", "utf8"));
-              if (!Array.isArray(curCfg.hooks?.beforeFileEdit) || curCfg.hooks.beforeFileEdit.length === 0) {
-                throw new Error("Missing Cursor beforeFileEdit hook registration");
+              for (const event of ["preToolUse", "beforeReadFile", "beforeShellExecution", "beforeMCPExecution"]) {
+                if (curCfg.hooks?.[event]?.[0]?.failClosed !== true) throw new Error("Cursor does not ask the check before " + event);
               }
             '
             set +e

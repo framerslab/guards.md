@@ -490,6 +490,13 @@ await group(async () => {
   p.put(msg, own, 0o755);
   const r = p.cli('init', '--hooks', '--git');
   is('the suggested command uses the lefthook argument', p.text(msg) === own && /git-commit-msg.*\{1\}/.test(r.out), r.out); // F11
+  is('one half is not called set up', !/set up for [^\n]*git commits/.test(r.out) && r.out.includes('only half set up'), r.out);
+  const half = p.cli('doctor');
+  is('doctor reports the missing half', half.exit === 1 && half.out.includes('only half set up'), half.out);
+  // What a person adds to lefthook.yml counts, though git's own file stays lefthook's.
+  p.put('lefthook.yml', 'commit-msg:\n  commands:\n    guards:\n      run: node .guards/deny-paths-hook.mjs --agent git-commit-msg {1}\n');
+  const [sync, whole] = [p.cli('sync'), p.cli('doctor')];
+  is('with the line in lefthook.yml both halves count', sync.exit === 0 && whole.exit === 0 && /Set up:[^\n]*git commits/.test(whole.out), `${sync.out} ${whole.out}`);
 });
 
 await group(async () => {

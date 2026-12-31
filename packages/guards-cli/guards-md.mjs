@@ -9760,6 +9760,8 @@ function lockedPaths(dir) {
   return {
     inside: [...inside], folders: [...folders], outside: [...outside], shown: shownNames(root.piiRedaction.denyPaths), list: root.piiRedaction.denyPaths,
     files, nowhere, closes: (rel) => tests.some((re) => re.test(rel)),
+    // "secrets/" and "secrets/*": everything in a folder, a template too, as the check has it.
+    allIn: folders.size > 0 || [...inside].some((p) => /(?:^|\/)\*$/.test(p)),
   };
 }
 
@@ -9872,7 +9874,9 @@ function withClaudeLock(opened, value, paths, except, dir) {
   const lists = {
     // On Linux the sandbox goes by the exact name, and on macOS capitals count as the same letter already.
     'filesystem.denyRead': [...paths.inside.flatMap((p) => (process.platform === 'linux' ? inBothCases(p) : [p])).map((p) => `./${p}`), ...paths.outside],
-    'filesystem.allowRead': paths.shown.flatMap((name) => [`./${name}`, `./**/${name}`]),
+    // Claude Code opens what stands here again inside a closed folder too. So where a folder is listed with everything in
+    // it, a template opens at the top of the project only, and one in that folder stays shut, as it does for the check.
+    'filesystem.allowRead': paths.shown.flatMap((name) => (paths.allIn ? [`./${name}`] : [`./${name}`, `./**/${name}`])),
     'filesystem.allowWrite': LOCK_CACHES,
     excludedCommands: except,
   };
@@ -10369,6 +10373,7 @@ function cmdLock(args, off = false) {
   say('Good to know:', [
     ...names.map((n) => `${n.file} has another name on this disk${n.others.length > 0 ? `, ${inWords(n.others)},` : ''} and that name stays open. Delete it or list it.`),
     ...(wish.except.length > 0 && plan.done.includes('claude') ? [`${inWords(wish.except.map((c) => `"${c}"`))} run${wish.except.length > 1 ? '' : 's'} outside the lock in Claude Code, with everything ${wish.except.length > 1 ? 'they start' : 'it starts'}.`] : []),
+    ...(plan.done.includes('claude') && plan.paths.allIn && plan.paths.shown.length > 0 ? [`Claude Code: ${inWords(plan.paths.shown)} open${plan.paths.shown.length > 1 ? '' : 's'} at the top of the project only. In a folder below ${plan.paths.shown.length > 1 ? 'they stay' : 'it stays'} shut, since a listed folder is shut with everything in it.`] : []),
     ...(plan.done.includes('codex') ? [
       tried === 'shut' ? 'Codex: tried just now, and a listed file did not open.' : tried && tried !== 'open' ? `Codex: written, and not tried, because ${tried}.` : '',
       `Codex: --yolo and --sandbox switch the lock off. To work without questions and with it: codex -a never${wish.free ? '' : '. Its sandbox then keeps commits, the network and package caches back as well; npx guards-md lock --free opens those'}.`,

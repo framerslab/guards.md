@@ -70,7 +70,7 @@ if (!onWindows) {
   is('it says for whom', /^Locked for Claude Code and Codex:/m.test(r.out), r.out);
   is('Claude Code: the sandbox is on, has to start, and lets no command out', box.enabled && box.failIfUnavailable && box.allowUnsandboxedCommands === false, JSON.stringify(box));
   is('Claude Code: .env is shut at the top and below', box.filesystem.denyRead.includes('./.env') && box.filesystem.denyRead.includes('./**/.env'));
-  is('Claude Code: the template opens', box.filesystem.allowRead.includes('./.env.example'));
+  is('Claude Code: the template opens, at the top and in every folder', ['./.env.example', './**/.env.example'].every((x) => box.filesystem.allowRead.includes(x)), box.filesystem.allowRead.join(' '));
   is('Claude Code: package caches can be written, nothing on the PATH can', box.filesystem.allowWrite.includes('~/.npm') && !box.filesystem.allowWrite.some((x) => /(?:^|\/)s?bin(?:\/|$)/.test(x) || ['~', '~/', '/', '~/.cargo', '~/go', '~/.bun'].includes(x)));
   const toml = p.read(CODEX);
   is('Codex: the profile is chosen above the first table', toml.indexOf('default_permissions = "guards"') > -1 && toml.indexOf('default_permissions') < toml.indexOf('['), toml);
@@ -145,6 +145,9 @@ if (!onWindows) {
   is('a pattern for any depth, a fixed path and a path at home all arrive', ['./**/*.sqlite', './config/keys.json', '~/.aws'].every((x) => deny.includes(x)) && !deny.includes('./**/config/keys.json'), deny.join(' '));
   is('a name tied to the top stays there, and is no path from the root of the disk', deny.includes('./top.txt') && !deny.some((x) => x === '/top.txt' || x === './**/top.txt'), deny.join(' '));
   is('a name alone is shut in every folder, and so is a folder named with a slash at its end', ['./token.txt', './**/token.txt', './vault', './**/vault'].every((x) => deny.includes(x)), deny.join(' '));
+  // Claude Code opens what allowRead names inside a closed folder too, and the check keeps vault/.env.example shut.
+  const allow = p.json(CLAUDE).sandbox.filesystem.allowRead;
+  is('with a folder on the list a template opens at the top only, so the one inside that folder stays shut', allow.includes('./.env.example') && !allow.some((x) => x.includes('**')) && /open at the top of the project only/.test(p.cli('lock').out), allow.join(' '));
   is('and in Codex', ['top.txt', anyCase('**/*.sqlite'), 'config/keys.json', '~/.aws'].every((x) => p.read(CODEX).includes(`"${x}" = "deny"`)), p.read(CODEX));
   {
     const { lines, shut } = codexRules(p.read(CODEX));

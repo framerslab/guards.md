@@ -231,6 +231,7 @@ npx guards-md lock
 The operating system then refuses those files to every command the agent runs, and to everything such a command starts. We had both agents run [85 commands that print a closed file](https://www.guards.md/tests/#ways), and with the lock on none of them did. The command prints what in your project will stop working, such as `npm run dev` in a Next.js project, and the line that lets it through in Claude Code.
 
 - In Codex, start with `codex -a never` in place of `--yolo`. It asks nothing either, and `--yolo` would switch the sandbox off.
+- It names what it can't close: a file on your list that is committed, since `git show` prints git's own copy, and, on a Mac, a file listed by its path, which opens in a copy of its folder.
 - It works on Linux and macOS. On Windows, Claude Code needs WSL2.
 - `npx guards-md lock --off` takes it out again.
 [What else to know before you turn it on](https://github.com/framerslab/guards.md#close-the-files-to-scripts-too)

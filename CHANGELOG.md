@@ -12,6 +12,9 @@ The check reads the commands an agent asks for, so a script that the agent write
 - It looks through the project first and prints what will stop working and what stays open, each with the line that changes it.
 - `--except "npm run dev"` lets one command through in Claude Code. `--free` opens commits, the network and the package caches in Codex.
 - `.env.example` and other templates stay open, and so do the public certificates that `pip` and others bring along. A second name for a listed file is shut, and so is what a listed link leads to.
+- It names what it can't close: a listed file that is committed, since `git show` prints git's own copy, and, on a Mac, a file listed by its path, since a program there can copy a whole folder with one system call. Files that are listed by name, such as `.env` and `*.pem`, stay shut in such a copy.
+- No command can delete a listed file or move a folder that holds one. Some npm packages come with a `.env` of their own, and then `npm ci` stops half way. `lock` names them.
+- If your own Codex settings choose a permission profile, the lock is built on it, so your rules go on counting.
 - `sync` keeps it in line with the list, `doctor` says whether it is on and tries it in Codex, `lock --off` and `uninstall` give the settings files back as they were.
 - Where it cannot work it writes nothing and says why: Claude Code on Windows itself, and Linux without `bubblewrap` and `socat`.
 

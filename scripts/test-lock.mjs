@@ -107,8 +107,10 @@ if (!onWindows) {
   is('Claude Code and Codex: the programs that npx fetches are shut whole, so npx ends at once', box.filesystem.denyRead.includes('~/.npm/_npx') && p.read(CODEX).includes('"~/.npm/_npx" = "deny"'), `${box.filesystem.denyRead.join(' ')}\n${p.read(CODEX)}`);
   is('it says where commands can still write, and what that means', /A command can leave a program in the project or in a package cache, and that runs outside the lock when you or the agent start it later\./.test(r.out), r.out);
   // The check refuses "cat ../other/.env" too. A sandbox closes paths, and the ones written count from the top of the project.
-  is('it says that the files are shut inside this project, and that a listed name elsewhere stays open', /^Locked for .* can't read .* in this project\.$/m.test(r.out) && /The lock holds inside this project\. A file of a listed name in another folder stays open to a script/.test(r.out) && /list it with ~\/ in front/.test(r.out), r.out);
+  is('it says that the files are shut inside this project, and that a listed name elsewhere stays open', /^Locked for .* can't read .* in this project\.$/m.test(r.out) && /Apart from those names the lock holds inside this project\. A file of a listed name in another folder stays open to a script/.test(r.out) && /list it with ~\/ in front/.test(r.out), r.out);
   is('it gives the list as a person types it, and says what stays open on purpose', /can't read \.env, \.env\.\*, \*\.pem, \*\.key and \d+ more in this project/.test(r.out) && /^Not shut: templates \(\.env\.example, \.env\.sample, \.env\.template\), and the public certificates that pip and others need \(cacert\.pem, roots\.pem\)\.$/m.test(r.out), r.out);
+  is('on a Mac it says first which names are shut on the whole disk, since another project and a test meet that', /Good to know:\n  - On a Mac \.env, \.env\.local, \.env\.development and \d+ more names are shut on the whole disk, in other projects and temporary folders too/.test(r.out), r.out);
+  is('nothing is said of what is not here: a copy, git, a package, a search that ended early, a profile', !/clonefile|is in git|in node_modules come|holds more than|permission profile|info\/exclude/.test(r.out), r.out);
   is('nothing is said of Linux or of a linked checkout where neither is so', !/On Linux|localhost|linked checkout|is not there yet/.test(r.out), r.out);
   // Claude Code takes the settings of the folder it is started in. Codex reads the profile from a folder below as well, and
   // counts its paths from there, so that "**/.env" no longer reaches the .env at the top.
@@ -220,8 +222,13 @@ if (!onWindows) {
     const box = p.json(CLAUDE).sandbox;
     const { lines, shut } = codexRules(p.read(CODEX));
     is('Claude Code: the templates that are there now open in a folder below, and none in a listed folder', box.filesystem.allowRead.includes('./apps/web/.env.example') && !box.filesystem.allowRead.includes('./vault/.env.example') && !claudeRules(box).shut('apps/web/.env.example') && claudeRules(box).shut('vault/.env.example'), box.filesystem.allowRead.join(' '));
-    is('Codex on a Mac: a listed folder and a listed file below the top have a line each, and none in a folder of builds', ['vault', 'api/vault', 'data/app.sqlite'].every((x) => lines.includes(x)) && !lines.includes('dist/app.sqlite') && ['vault/key.txt', 'api/vault/deep/key.txt'].every(shut) && /or lies in a folder of packages or builds, such as node_modules or dist\./.test(now.out), `${now.out}\n${p.read(CODEX)}`);
-    is('it names what is shut now', /^Shut now: api\/vault\/, data\/app\.sqlite, vault\/\.$/m.test(now.out), now.out);
+    is('Codex on a Mac: a listed folder and a listed file below the top have a line each', ['vault', 'api/vault', 'data/app.sqlite'].every((x) => lines.includes(x)) && ['vault/key.txt', 'api/vault/deep/key.txt'].every(shut) && /or lies in a folder of packages, such as node_modules\./.test(now.out), `${now.out}\n${p.read(CODEX)}`);
+    // The next build has to be able to clear its folder away, and a line for a path holds the folders on the way to it.
+    is('a listed file in a folder of a build is shut by its name on the whole disk, and that folder is not held', !lines.includes('dist/app.sqlite') && lines.includes('/**/app.sqlite') && shut('dist/app.sqlite') && box.filesystem.denyRead.includes('/**/app.sqlite') && !box.filesystem.denyRead.includes('./dist/app.sqlite'), `${box.filesystem.denyRead.join(' ')}\n${p.read(CODEX)}`);
+    is('it names what is shut now', /^Shut now: api\/vault\/, data\/app\.sqlite, dist\/app\.sqlite, vault\/\.$/m.test(now.out), now.out);
+    // One system call copies a whole folder on a Mac, and asks about none of the files in it. In the copy only a name still shuts.
+    is('a file that the list closes by its name is shut on the whole disk, one that it closes by its path is not', !['/**/keys.json', '/**/vault'].some((x) => lines.includes(x) || box.filesystem.denyRead.includes(x)), p.read(CODEX));
+    is('and what opens in a copy of its folder is named, with what to do', /On a Mac a program can copy a whole folder with one system call \(clonefile\), and a closed file opens in that copy\. Here that goes for api\/vault\/, vault\/\./.test(now.out), now.out);
     // A command could move a folder that holds a listed file to a package cache and read it there, where no pattern of the
     // project reaches. A fixed path keeps the folders on its way in place.
     is('Claude Code on a Mac: one listed file of each folder has a fixed entry, and the usual names are shut on the whole disk', ['./data/app.sqlite', './api/vault', '/**/.env'].every((x) => box.filesystem.denyRead.includes(x)), box.filesystem.denyRead.join(' '));
@@ -991,8 +998,120 @@ if (!onWindows) {
     is(`as on ${where}: the listed files behind a link to a folder are shut where they lie, in the project and in the home folder`, ['./data/values.txt', '~/shared/.env'].every((x) => deny.includes(x)) && codexRules(p.read(CODEX).replaceAll(HERE, '')).shut('data/values.txt') && !codexRules(p.read(CODEX).replaceAll(HERE, '')).shut('data/other.txt') && p.read(CODEX).includes(`"~/shared/.env" = "deny"${HERE}`), `${r.out}\n${p.read(CODEX)}`);
     is(`as on ${where}: a link that leads out of the project and the home folder is named, since no list can name that place`, r.out.includes(`config/.env is a link to ${path.join(outside, 'real.txt')}, which the lock cannot shut, so what it holds stays open.`) && /apart from what is named under "Still open" below/.test(r.out), r.out);
     is(`as on ${where}: a listed file in other capitals of another alphabet has a line of its own`, deny.includes('./sub/КЛЮЧ.txt') && codexRules(p.read(CODEX).replaceAll(HERE, '')).shut('sub/КЛЮЧ.txt'), p.read(CODEX));
+    // An accent is a sign of its own or part of the letter. To macOS both are one name, and a folder gives the name as it was made.
+    if (as === 'darwin') {
+      p.put('sub/cle\u0301.txt', 'K=5\n');
+      p.put('GUARDS.md', p.read('GUARDS.md').replace('deny_paths:\n', 'deny_paths:\n    - "**/cl\u00e9.txt"\n'));
+      const shut = p.cli('lock');
+      is('as on macOS: a listed name with an accent is found in either form', p.json(NOTE).here.files.includes('sub/cle\u0301.txt') && p.read(CODEX).includes('"sub/cle\u0301.txt" = "deny"') && p.json(CLAUDE).sandbox.filesystem.denyRead.includes('/**/cle\u0301.txt'), `${shut.out}\n${p.read(CODEX)}`);
+    }
     is(`as on ${where}: a second run writes nothing, and sync finds it in line`, /nothing was written/.test(p.cli('lock').out) && p.cli('sync', '--check').exit === 0, p.cli('sync', '--check').out);
   }
+}
+
+if (!onWindows) {
+  // A store with more files than are looked at one by one, in front of a folder with a listed file.
+  const p = place('store');
+  p.put('GUARDS.md', policy('data/', '**/*.pem'));
+  fs.mkdirSync(path.join(p.dir, 'data'));
+  for (let i = 0; i < 8300; i += 1) fs.writeFileSync(path.join(p.dir, 'data', `f${i}`), '');
+  p.put('web/deploy.pem', 'K=1\n');
+  fs.linkSync(path.join(p.dir, 'web/deploy.pem'), path.join(p.dir, 'web/second.txt'));
+  const r = p.cli('lock');
+  const { shut } = codexRules(p.read(CODEX).replaceAll(HERE, ''));
+  is('behind a listed folder with very many files the others are looked at all the same', shut('web/deploy.pem') && shut('web/second.txt') && /^Shut now: data\/, web\/deploy\.pem\.$/m.test(r.out) && /Shut as well: web\/second\.txt/.test(r.out), r.out);
+  is('and it says where the search in that folder ended', r.out.includes('data/ holds more than 8,192 files. All of them are shut.'), r.out);
+}
+
+if (!onWindows) {
+  for (const as of ['darwin', 'linux']) {
+    // What git has, git prints, whatever a sandbox shuts.
+    const p = place(`in-git-${as}`, { as, bin: { ...linuxSandbox, gh: '#!/bin/sh\n' } });
+    p.put('.env.production', 'K=1\n');
+    p.put('src/a.js', '1\n');
+    const git = (...args) => spawnSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.test', ...args], { cwd: p.dir, encoding: 'utf8' });
+    is(`as on ${as}: without it in git nothing is said`, !/is in git/.test(p.cli('lock').out));
+    git('add', '-f', '.env.production', 'src/a.js');
+    git('commit', '-qm', 'start');
+    git('remote', 'add', 'origin', 'https://github.com/a/b.git');
+    const r = p.cli('lock');
+    is(`as on ${as}: a listed file in git is named, since "git show" prints git's copy`, r.out.includes('.env.production is in git, and "git show" prints git\'s own copy. Take it out of git (git rm --cached .env.production) and change what is secret in it') && /apart from what is named under "Still open" below/.test(r.out), r.out);
+    is(`as on ${as}: and what git itself can no longer do`, as === 'darwin' ? /\.env\.production is closed and in git, so "git stash" stops there, and so does a switch or a merge that changes it: .*--except "git stash"/.test(r.out) : /\.env\.production is closed and in git, so "git add -A" and "git commit -a" stop there/.test(r.out), r.out);
+    is(`as on ${as}: programs in Go cannot check a certificate in Claude Code's sandbox on a Mac, and only there`, /Claude Code: calls of gh over HTTPS fail with an error about certificates\. .*--except "gh \*"/.test(r.out) === (as === 'darwin'), r.out);
+    // Packages of other people that bring a file of a listed name: no command can delete them.
+    for (const rel of ['node_modules/bottleneck/.env', 'node_modules/public-encrypt/test/test_key.pem', 'node_modules/@a/b/index.js', 'packages/x/node_modules/@c/d/.env']) p.put(rel, 'K=1\n');
+    const pkgs = p.cli('lock');
+    const all = /@c\/d, bottleneck and public-encrypt in node_modules come with a file of a listed name \(\.env, test_key\.pem\)\. No command can delete that, so "npm ci" and "rm -rf node_modules" stop half way/;
+    is(`as on ${as}: packages with a file of a listed name are named, for each agent those that its sandbox holds`, all.test(pkgs.out) && /--except "npm ci"/.test(pkgs.out) && (as === 'linux' || /Codex: @c\/d and bottleneck in node_modules come with a file of a listed name \(\.env\)/.test(pkgs.out)), pkgs.out);
+    is(`as on ${as}: and they are no files of this project`, !/Shut now: .*node_modules/.test(pkgs.out), pkgs.out);
+    is(`as on ${as}: it says that a listed file cannot be deleted or moved, nor a folder with one in it`, (p.put('apps/web/.env', 'K=1\n'), /A command can't delete or move a listed file either, or a folder with one in it \(apps\/web\)\./.test(p.cli('lock').out)), p.cli('lock').out);
+  }
+}
+
+if (!onWindows) {
+  // A name that is shut on the whole disk of a Mac is shut to every program there. cert.pem is where macOS and Homebrew keep the
+  // certificates of the web, and a list with "*token*" on it closes a source file that npm has one of as well.
+  const p = place('names-elsewhere');
+  p.put('GUARDS.md', policy('**/.env', '**/*.pem', '**/*token*', 'config.json'));
+  for (const rel of ['certs/cert.pem', 'certs/ca.pem', 'certs/deploy.pem', 'src/token.js', 'src/tokens.css', 'api-token.txt', 'web/config.json']) p.put(rel, 'K=1\n');
+  const r = p.cli('lock');
+  const deny = p.json(CLAUDE).sandbox.filesystem.denyRead;
+  const { lines, shut } = codexRules(p.read(CODEX));
+  is('names of listed files are shut on the whole disk', ['/**/deploy.pem', '/**/api-token.txt', '/**/.env'].every((x) => deny.includes(x) && lines.includes(x)), deny.join(' '));
+  is('and never one that other programs need a file of', ![...deny, ...lines].some((x) => /^\/\*\*\/(?:cert\.pem|ca\.pem|token\.js|tokens\.css|config\.json)$/.test(x)), deny.join(' '));
+  is('those are shut in the project all the same', ['certs/cert.pem', 'src/token.js', 'web/config.json'].every((f) => shut(f) && claudeRules(p.json(CLAUDE).sandbox).shut(f)), p.read(CODEX));
+  is('and named as open in a copy, without the advice to list the name, which is listed', /Here that goes for certs\/ca\.pem, certs\/cert\.pem, src\/token\.js, src\/tokens\.css and 1 more\.\n/.test(r.out), r.out);
+}
+
+if (!onWindows) {
+  // A folder in the home folder is on the list, and what lies in it are links: GNU stow keeps settings that way.
+  const p = place('stow');
+  const at = (rel) => path.join(p.home, rel);
+  for (const d of ['.aws', 'dotfiles/aws', 'shared/a']) fs.mkdirSync(at(d), { recursive: true });
+  fs.writeFileSync(at('dotfiles/aws/credentials'), 'K=1\n');
+  fs.symlinkSync('../dotfiles/aws/credentials', at('.aws/credentials'));
+  fs.symlinkSync('/nowhere', at('.aws/gone'));
+  fs.writeFileSync(at('.aws/two'), 'K=2\n');
+  fs.linkSync(at('.aws/two'), at('second'));
+  p.put('GUARDS.md', policy('~/.aws/', '**/.env'));
+  const r = p.cli('lock');
+  is('what a link in a listed folder of the home folder leads to is shut for both agents', p.json(CLAUDE).sandbox.filesystem.denyRead.includes('~/dotfiles/aws/credentials') && p.read(CODEX).includes(`"~/dotfiles/aws/credentials" = "deny"${HERE}`) && r.out.includes('Shut as well: ~/dotfiles/aws/credentials (where ~/.aws/credentials leads)'), `${r.out}\n${p.read(CODEX)}`);
+  is('and a second name of a file in there is named', r.out.includes('~/.aws/two has another name on this disk'), r.out);
+  is('sync finds that in line', p.cli('sync', '--check').exit === 0, p.cli('sync', '--check').out);
+  // A folder behind a link can be anything, so the search in it has an end, and that is said.
+  for (let i = 0; i < 8200; i += 1) fs.writeFileSync(at(`shared/a/f${i}`), '');
+  fs.mkdirSync(at('shared/b'));
+  fs.writeFileSync(at('shared/b/.env'), 'K=3\n');
+  fs.symlinkSync(at('shared'), path.join(p.dir, 'shared'));
+  is('a folder behind a link that was not looked through to its end is named', /shared, a link to ~\/shared, holds more than 8,192 names, and no more than those were looked at\. A listed file further in can open to a script/.test(p.cli('lock').out), p.cli('lock').out);
+}
+
+if (!onWindows) {
+  // A permission profile that the person's own Codex settings choose for every project goes on counting under the lock.
+  const own = (p, text) => { fs.mkdirSync(path.join(p.home, '.codex'), { recursive: true }); fs.writeFileSync(path.join(p.home, '.codex/config.toml'), text); };
+  const mine = 'default_permissions = "mine"\n\n[permissions.mine]\nextends = ":workspace"\n\n[permissions.mine.filesystem]\n"~/private" = "deny"\n';
+  const p = place('own-profile');
+  own(p, mine);
+  const r = p.cli('lock');
+  is('Codex: the lock is made out of the profile that the person chose at home', p.read(CODEX).includes('extends = "mine"') && r.out.includes('made out of your own permission profile, "mine"'), `${r.out}\n${p.read(CODEX)}`);
+  is('sync finds that in line, and follows when the person chooses none', p.cli('sync', '--check').exit === 0 && (own(p, 'model = "x"\n'), p.cli('sync', '--check').exit === 1) && p.cli('sync').exit === 0 && p.read(CODEX).includes('extends = ":workspace"'), p.read(CODEX));
+  own(p, 'default_permissions = ":danger-full-access"\n');
+  is('Codex: nothing can be built on full access at home, and the command says what counts here', p.cli('lock').out.includes('your own settings choose ":danger-full-access"') && p.read(CODEX).includes('extends = ":workspace"'), p.cli('lock').out);
+  own(p, 'default_permissions = ":read-only"\n');
+  is('Codex: read-only at home stays read-only', p.cli('lock').exit === 0 && p.read(CODEX).includes('extends = ":read-only"'), p.read(CODEX));
+  own(p, '[other]\ndefault_permissions = "mine"\n');
+  is('Codex: a line of that name in a table is another setting', p.cli('lock').exit === 0 && p.read(CODEX).includes('extends = ":workspace"'), p.read(CODEX));
+  own(p, mine.replaceAll('mine', 'guards'));
+  is('Codex: a profile of the lock\'s own name is not written over', p.cli('lock').exit === 1 && /has a permission profile called "guards"/.test(p.cli('lock').out), p.cli('lock').out);
+  // In git the file reaches people who have no such profile, and Codex does not start on one it cannot find.
+  const q = place('own-profile-in-git');
+  own(q, mine);
+  q.put(CODEX, 'model = "x"\n');
+  spawnSync('git', ['add', CODEX], { cwd: q.dir });
+  const shared = q.cli('lock');
+  is('Codex: with the file in git nothing is written for it, and it says why', shared.exit === 1 && q.read(CODEX) === 'model = "x"\n' && /Codex is not locked: your own permission profile "mine"/.test(shared.out), shared.out);
+  spawnSync('git', ['rm', '-q', '--cached', CODEX], { cwd: q.dir });
+  is('a person\'s own settings in Codex\'s file: it says that git passes the file by for now', q.cli('lock').out.includes('git passes .codex/config.toml by while the lock is on (.git/info/exclude)'), q.cli('lock').out);
 }
 
 {
@@ -1056,7 +1175,7 @@ if (!onWindows) {
   spawnSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.test', 'commit', '-qm', 'start'], { cwd: p.dir });
   p.put('sub/.env', 'K=1\n');
   const r = p.cli('lock');
-  is('Codex\'s file is in git: written for every system, and what that stops on a Mac is said', p.read(CODEX).includes(`"${anyCase('**/.env')}" = "deny"`) && !p.read(CODEX).includes('"/**/') && /Codex: \.codex\/config\.toml is in git, so the lock in it is written the way Linux needs it\. On a Mac Codex then keeps every folder of the project where it is, .*git rm --cached \.codex\/config\.toml/.test(r.out) && !/Codex on a Mac: the usual names/.test(r.out), `${r.out}\n${p.read(CODEX)}`);
+  is('Codex\'s file is in git: written for every system, and what that stops on a Mac is said', p.read(CODEX).includes(`"${anyCase('**/.env')}" = "deny"`) && !p.read(CODEX).includes('"/**/') && /Codex: \.codex\/config\.toml is in git, so the lock in it is written the way Linux needs it\. On a Mac Codex then keeps every folder of the project where it is, .*git rm --cached \.codex\/config\.toml/.test(r.out) && !/Codex on a Mac: a listed file/.test(r.out), `${r.out}\n${p.read(CODEX)}`);
   const seen = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: p.dir, encoding: 'utf8' }).stdout;
   is('and git goes on seeing its changes', seen.includes(CODEX) && !fs.readFileSync(path.join(p.dir, '.git/info/exclude'), 'utf8').includes(CODEX), seen);
   spawnSync('git', ['rm', '-q', '--cached', CODEX], { cwd: p.dir });

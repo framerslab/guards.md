@@ -108,7 +108,7 @@ function initSiteMenu() {
   });
 }
 
-/** The install command, for the package manager that was picked. */
+/** The first screen: the command and the example for the place that was picked. */
 function initCommandTabs() {
   const tabs = Array.from(document.querySelectorAll('[data-init-cmd]'));
   const target = document.getElementById('init-cmd-text');
@@ -121,10 +121,13 @@ function initCommandTabs() {
     });
     target.setAttribute('aria-labelledby', btn.id);
     target.textContent = btn.getAttribute('data-init-cmd');
+    document.querySelectorAll('[data-for]').forEach((part) => {
+      part.hidden = part.getAttribute('data-for') !== btn.getAttribute('data-pm');
+    });
     if (chosen) {
       const manager = btn.getAttribute('data-pm');
       try {
-        localStorage.setItem('guards-pm', manager);
+        localStorage.setItem('guards-place', manager);
       } catch {}
       trackGuardsSiteEvent('guards_cli_tab_selected', { manager });
     }
@@ -132,7 +135,7 @@ function initCommandTabs() {
   };
 
   try {
-    const wanted = new URLSearchParams(window.location.search).get('pm') || localStorage.getItem('guards-pm');
+    const wanted = new URLSearchParams(window.location.search).get('for') || localStorage.getItem('guards-place');
     const tab = tabs.find((b) => b.getAttribute('data-pm') === wanted);
     if (tab) activate(tab);
   } catch {}

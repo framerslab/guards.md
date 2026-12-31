@@ -1,8 +1,8 @@
 # GUARDS.md
 
-> An open file format for what a coding agent must not open. A GUARDS.md at the top of a repository lists files such as .env and private keys, and `npx guards-md init --hooks` adds a check that makes Claude Code, Codex, OpenCode and other agents keep to the list, also with permission prompts turned off.
+> A simple, open format for AI agent guardrails. One file at the top of a repository says what an AI agent may read, send and save: which files stay closed, and what happens to keys and personal data. A program checks the rules in coding agents (`npx guards-md init --hooks`), in front of MCP servers (`npx mcp-guards wrap-config .mcp.json`) and in an app (`npm install guards-sdk`).
 
-The check refuses a listed file before the agent opens it. It does not look inside a script that the agent writes and then runs, so an agent that nobody watches should also work in a container or a virtual machine. In Codex the check runs only after a person has approved it in `/hooks`.
+In a coding agent the check refuses a closed file before the agent opens it, also with permission prompts turned off. It does not look inside a script that the agent writes and then runs, so an agent that nobody watches should also work in a container or a virtual machine. In Codex the check runs only after a person has approved it in `/hooks`.
 
 ## Use it
 

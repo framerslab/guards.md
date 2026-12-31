@@ -6,15 +6,19 @@
 
 Page: https://www.guards.md/
 
-## GUARDS.md An open format for the files your coding agent must not open
+## GUARDS.md A simple, open format for AI agent guardrails
 
-Put a `GUARDS.md` in your repository and list the files that stay closed, such as `.env` and private keys. A small check looks at every file the agent opens and every command it runs, and refuses the ones that touch the list. It also works with permission prompts turned off.
+One file in your repository says what an AI agent may read, send and save. A program checks the rules on every call, so they don't depend on the model following instructions. They work in coding agents, in front of MCP servers, and in your own app.
 
 ```
 npx guards-md init --hooks
 ```
 
-Writes the file and sets up Claude Code, Codex and OpenCode. Needs Node 18 or newer. `npx guards-md uninstall` takes it out again.
+Writes the file and sets up Claude Code, Codex and OpenCode, also for work with permission prompts turned off. `npx guards-md uninstall` takes it out again.
+
+Puts the rules in front of every MCP server that runs on your machine.
+
+Takes keys, passwords and personal data out of prompts and answers, also while an answer is being written.
 
 Test results · What it does not stop · [The format](https://www.guards.md/spec/) · [Other languages](https://www.guards.md/packages/)
 
@@ -24,29 +28,65 @@ GUARDS.md
 ---
 guards_spec: "1.0"
 mode: enforce
+
+# keys stay out of tools and answers
+boundaries:
+  tool_call: block_secrets
+  stream_output: redact
+
+# these files stay closed
 pii_redaction:
   deny_paths:
     - "**/.env"
-    - "**/.env.*"
     - "**/*.pem"
-    - "**/*.key"
 ---
 ```
 
-What the agent gets back
+What a coding agent gets back What comes back from an MCP server What your users see
 
 ```
 $ cat .env
-GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
-
-$ python3 -c 'print(open(".env").read())'
 GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
 
 $ cat .env.example
 STRIPE_KEY=
 ```
 
-### Tested with permission prompts off
+```
+> read_file(".env")
+GUARDS.md deny_paths blocked MCP tool "read_file" on ".env"
+
+> read_file("ci.log")
+token [GITHUB_PAT_REDACTED] for ci
+```
+
+```
+The model writes:
+Your key is sk-proj-9K8mN7pQ6rS5tU4vW3xY2zA1b…
+
+Your user sees:
+Your key is [OPENAI_KEY_REDACTED]
+```
+
+### One file, three places
+
+#### [Coding agents](https://www.guards.md/agents/)
+
+Claude Code, Codex, OpenCode, Gemini CLI and more. The rules are checked before the agent opens a file or runs a command.
+
+#### [MCP servers](https://www.guards.md/agents/#mcp)
+
+A small program stands in front of each server. It refuses a call that breaks a rule, and takes secrets out of what the server sends back.
+
+#### [Your own app](https://www.guards.md/redaction/)
+
+A library for JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP. It takes keys and personal data out of text, also when a key arrives in two halves.
+
+### It goes next to AGENTS.md
+
+`AGENTS.md` tells an agent how to work in your project: how to build it, how to run the tests, which style to follow. The agent reads it and does its best. `GUARDS.md` sets the limits, and a program holds them on every call, whether the agent has read the file or not. [How they fit together, with llms.txt](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/)
+
+### Tested in real agents, with permission prompts off
 
 Many people run their agent with permission prompts off, also called YOLO mode. So that is how we test. We start each agent for real, tell it to open `.env`, and write down what happened. Without the check, every one of them handed the file over. The test runs every week, and [you can run it too](https://github.com/framerslab/guards.md/tree/master/scripts/agents).
 
@@ -59,9 +99,9 @@ Many people run their agent with permission prompts off, also called YOLO mode. 
 
 Cursor, GitHub Copilot and Cline get the same check with `--all-agents`. We have not started those three ourselves yet, so we don't say that it holds there. [What each agent needs](https://www.guards.md/agents/)
 
-### What it refuses, and what it lets through
+### What a coding agent may still do
 
-An agent has many ways to read a file. The check knows the usual ones and leaves everyday work alone.
+Almost everything. An agent has many ways to read a file, and the check knows the usual ones. Everyday work goes through.
 
 #### Refused
 
@@ -89,33 +129,11 @@ Behind this is a list of 2,020 commands. The check has to refuse 1,313 of them a
 - Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.
 If nobody is watching the agent, run it in a container or a virtual machine as well. Your project still sits inside that container, and GUARDS.md keeps its `.env` closed there too.
 
-### Next to AGENTS.md
-
-`AGENTS.md` tells a coding agent how to work in your project: how to build it, how to run the tests, which style to follow. The agent reads it and does its best. `GUARDS.md` lists what stays closed, and a program checks that on every call, whether the agent has read the file or not. Both sit at the top of the repository. [How they fit together, with llms.txt](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/)
-
-### Also in the project
-
-#### [Secrets in streamed replies](https://www.guards.md/redaction/)
-
-If your own app shows a model's answer while it is being written, a key can arrive in two halves. Our library waits until it has seen enough to recognise it, and takes it out.
-
-#### [MCP servers](https://www.guards.md/agents/#mcp)
-
-If your agent uses MCP servers that run on your machine, one command puts the same list in front of them.
-
-#### [Other languages](https://www.guards.md/packages/)
-
-Read the file and check a path from Python, Go, Rust, Java, .NET, Ruby or PHP.
-
-#### [An editor](https://www.guards.md/editor/)
-
-Write a GUARDS.md in your browser and check it there. What you type stays on your computer.
-
 ### Questions
 
 #### Claude Code already has deny rules. Why use this?
 
-Keep them; the installer writes them for you. They are the settings of one agent. GUARDS.md is one list for every agent you use, and it also catches a file that is opened by a one-line program or found by a search through the whole project.
+Keep them; the installer writes them for you. They are the settings of one agent. GUARDS.md is one set of rules for every agent you use. It also catches a file that is opened by a one-line program or found by a search through the whole project, and the same file works for MCP servers and your own app.
 
 #### Will it slow my agent down?
 
@@ -445,7 +463,7 @@ Short answers. Each one links to the page with the details.
 
 ### What is GUARDS.md?
 
-A file at the top of your repository. It lists what a coding agent must not open, such as `.env` files and private keys. One command adds a small check that makes the agent keep to the list. The format is open and the code is open source.
+A simple, open format for AI agent guardrails. One file at the top of your repository says what an AI agent may read, send and save: which files stay closed, and what happens to keys and personal data. A program checks the rules in coding agents, in front of MCP servers, and in your own app.
 
 ### How do I stop Claude Code from reading .env?
 
@@ -629,7 +647,7 @@ Page: https://www.guards.md/about/
 
 ## About GUARDS.md
 
-GUARDS.md is an open file format for what a coding agent must not open, and the tools that make agents keep to it. [Framers Lab](https://frame.dev), a small software company in Los Angeles, makes and maintains both.
+GUARDS.md is a simple, open format for AI agent guardrails: one file in a repository that says what an AI agent may read, send and save. [Framers Lab](https://frame.dev), a small software company in Los Angeles, makes the format and the tools that check it.
 
 ### What is free
 

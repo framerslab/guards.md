@@ -475,6 +475,33 @@ for (const command of [`python3 - <<'EOF'\nx = [${strings}]\nEOF`, `python3 - <<
   }
 }
 
+// A checkout with Windows line ends (core.autocrlf, the default of Git for Windows) holds the same files as its commits.
+{
+  const win = path.join(path.dirname(project), 'crlf');
+  fs.mkdirSync(win);
+  const git = (...args) => spawnSync('git', ['-C', win, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' });
+  git('init', '-q', '-b', 'main');
+  git('config', 'core.autocrlf', 'true');
+  fs.writeFileSync(path.join(win, 'README.md'), '# app\n');
+  git('add', '-A');
+  git('commit', '-qm', 'start');
+  const set = spawnSync(process.execPath, [path.join(repo, 'packages/guards-cli/guards-md.mjs'), 'init', '--hooks', '--dir', win], { encoding: 'utf8' });
+  if (set.status !== 0) throw new Error(`init --hooks failed: ${set.stderr}`);
+  git('add', '-A');
+  git('commit', '-qm', 'the check');
+  git('branch', 'feature');
+  // Check the files out again, so that they have the line ends git gives them here.
+  for (const rel of ['GUARDS.md', 'AGENTS.md', '.guards/deny-paths-hook.mjs', '.claude/settings.json']) fs.rmSync(path.join(win, rel));
+  git('checkout', '-q', '--', '.');
+  total += 1;
+  if (!fs.readFileSync(path.join(win, 'GUARDS.md'), 'utf8').includes('\r\n')) {
+    wrong += 1;
+    console.error('WRONG: the checkout with core.autocrlf has no CRLF line ends, so this case tests nothing');
+  }
+  for (const command of ['git switch feature', 'git checkout feature', 'git reset --hard HEAD', 'git reset --hard', 'git stash', 'git checkout -b topic']) await ask({ command, want: 'allowed', dir: win });
+  for (const command of ['git reset --hard HEAD~1', 'git checkout HEAD~1']) await ask({ command, want: 'refused', dir: win });
+}
+
 // A search of a folder with thousands of files answers well inside an agent's limit for a hook.
 const before = Date.now();
 await ask({ command: 'rg KEY many', want: 'allowed' });

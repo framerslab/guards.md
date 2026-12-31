@@ -9781,7 +9781,7 @@ function lockHindrance(agent, dir, below) {
     return '';
   }
   for (const file of [path.join(codexHome(), 'config.toml'), path.join(dir, LOCK_FILES.codex)]) {
-    const text = withoutLockBlocks(readOwnText(file) || '', file);
+    const text = withoutLockBlocks(readOwnText(file) || '', file).replace(/^\uFEFF/, '');
     if (/^[ \t]*["']?sandbox_mode["']?[ \t]*=/m.test(text)) return `"sandbox_mode" in ${file} makes Codex ignore permission profiles, which is what the lock is made of. Take that line out, and run this again`;
   }
   return '';
@@ -9826,7 +9826,10 @@ function withoutClaudeLock(value, note) {
   const next = structuredClone(value);
   if (note?.env && isPlainObject(next.env)) {
     for (const [key, set] of Object.entries(note.env.set)) if (next.env[key] === set) delete next.env[key];
-    if (note.env.made && Object.keys(next.env).length === 0) delete next.env;
+    if (Object.keys(next.env).length > 0) {
+      // something of the person's is in it
+    } else if (note.env.made) delete next.env;
+    else if (Object.hasOwn(note.env, 'stood')) next.env = note.env.stood;
   }
   if (!note || !isPlainObject(next.sandbox)) return next;
   const holderOf = (key) => {
@@ -9848,22 +9851,32 @@ function withoutClaudeLock(value, note) {
     const [holder, name] = key === '' ? [next, 'sandbox'] : holderOf(key);
     if (isPlainObject(holder) && holder[name] && Object.keys(holder[name]).length === 0) delete holder[name];
   }
+  // Where null or [] stood and the lock needed an object or a list, that value comes back once nothing else is in its place.
+  for (const [key, old] of Object.entries(note.stood || {}).reverse()) {
+    const [holder, name] = key === '' ? [next, 'sandbox'] : holderOf(key);
+    if (isPlainObject(holder) && holder[name] && typeof holder[name] === 'object' && Object.keys(holder[name]).length === 0) holder[name] = old;
+  }
   return next;
 }
 
 // The same settings with the lock in them, and what has to be remembered to take it out again.
 function withClaudeLock(opened, value, paths, except, dir) {
   const next = structuredClone(value);
-  const note = { was: {}, added: {}, made: [] };
+  const note = { was: {}, added: {}, made: [], stood: {} };
+  // `made`: nothing stood there, so it goes again when it is empty. `stood`: null or [] stood there, and comes back then.
+  const remember = (key, old, now) => {
+    if (old === undefined) note.made.unshift(key);
+    else if (old !== now) note.stood[key] = old;
+  };
   const holderOf = (key) => {
     const parts = key.split('.');
     const name = parts.pop();
     let holder = settingAt(opened, next, 'sandbox', 'object');
-    if (next.sandbox === undefined) note.made.unshift('');
+    remember('', next.sandbox, holder);
     next.sandbox = holder;
     for (const [i, part] of parts.entries()) {
       const inner = settingAt(opened, holder, part, 'object');
-      if (holder[part] === undefined) note.made.unshift(parts.slice(0, i + 1).join('.'));
+      remember(parts.slice(0, i + 1).join('.'), holder[part], inner);
       holder[part] = inner;
       holder = inner;
     }
@@ -9888,13 +9901,13 @@ function withClaudeLock(opened, value, paths, except, dir) {
     const [holder, name] = holderOf(key);
     const there = settingAt(opened, holder, name, 'list');
     note.added[key] = items.filter((x) => !there.includes(x));
-    if (holder[name] === undefined) note.made.unshift(key);
+    remember(key, holder[name], there);
     holder[name] = [...there, ...note.added[key]];
   }
   if (process.platform === 'linux') {
     const env = settingAt(opened, next, 'env', 'object');
     if (env.GIT_CONFIG_COUNT === undefined) {
-      note.env = { set: gitForAgent(dir), made: next.env === undefined };
+      note.env = { set: gitForAgent(dir), made: next.env === undefined, ...(next.env !== undefined && next.env !== env ? { stood: next.env } : {}) };
       next.env = { ...env, ...note.env.set };
     }
   }
@@ -9902,8 +9915,12 @@ function withClaudeLock(opened, value, paths, except, dir) {
 }
 
 // A config.toml without our two blocks. A mark without its partner means that somebody edited in between, so nothing is guessed.
+// The text comes back byte for byte without a note to go by: a block at the end is written one line end behind the person's
+// text. Where that text ended with a line end of its own there is a blank line before the block, and that line goes with it;
+// where it did not, the line end before the block goes. A byte order mark stays the first sign of the file.
 function withoutLockBlocks(text, file) {
-  const lines = text.split(/(?<=\n)/);
+  const first = text.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const lines = text.slice(first.length).split(/(?<=\n)/);
   const kept = [];
   let from = -1;
   let atTop = false;
@@ -9916,14 +9933,15 @@ function withoutLockBlocks(text, file) {
       from = -1;
       // The blank line between a block and the rest came with the block: behind the one at the top, before the one at the end.
       atTop = kept.length === 0;
-      if (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop();
+      if (kept.length > 0 && /^\r?\n$/.test(kept[kept.length - 1])) kept.pop();
+      else if (kept.length > 0) kept[kept.length - 1] = kept[kept.length - 1].replace(/\r?\n$/, '');
     } else if (from === -1) {
       if (!atTop || line.trim() !== '') kept.push(line);
       atTop = false;
     }
   }
   if (from !== -1) throw new LeaveAlone(file, `"${LOCK_START}" stands in it without "${LOCK_END}" after it. Put that right by hand`);
-  return kept.join('');
+  return first + kept.join('');
 }
 
 // The check takes a name whatever its capitals. A sandbox that goes by the exact name gets each letter of a pattern in both
@@ -9974,7 +9992,10 @@ const pathsForCodex = (paths) => paths.inside.filter((p) => !paths.inside.includ
 
 // Codex's settings with the lock in them: the profile's name above the first table, the profile itself at the end.
 function withCodexLock(text, file, paths, free, dir) {
-  const own = withoutLockBlocks(text, file);
+  const whole = withoutLockBlocks(text, file);
+  // Behind a byte order mark, which a file has at its very start or not at all.
+  const first = whole.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const own = whole.slice(first.length);
   const eol = own.includes('\r\n') ? '\r\n' : '\n';
   if (/"""|'''/.test(own)) throw new LeaveAlone(file, 'it holds text over several lines, which this tool does not edit');
   const deny = (p) => `${JSON.stringify(p)} = "deny"`;
@@ -10003,8 +10024,7 @@ function withCodexLock(text, file, paths, free, dir) {
     ...(free ? ['".git" = "write"', '".git/hooks" = "read"', '".git/config" = "read"'] : []),
     ...denied,
   ];
-  const middle = own && !own.endsWith('\n') ? own + eol : own;
-  return `${block('default_permissions = "guards"')}${middle ? eol + middle : ''}${eol}${block(...body)}`;
+  return `${first}${block('default_permissions = "guards"')}${own ? eol + own : ''}${eol}${block(...body)}`;
 }
 
 // The note, or null where there is none. A file that is there and cannot be read as the note is never taken for "no note":
@@ -10068,6 +10088,7 @@ function planLock(dir, { agents, except, free }, note) {
         continue;
       }
       refuseElsewhere(dir, file);
+      refuseDeadLink(file);
       if (fs.existsSync(file)) refuseUnwritable(file);
       if (agent === 'claude') {
         const opened = openSettings(file);
@@ -10075,7 +10096,10 @@ function planLock(dir, { agents, except, free }, note) {
         if (!note?.claude && claudeLockIn(opened.value)) throw lostLockNote(file, opened.value, ', then run npx guards-md lock again');
         const { value, note: remember } = withClaudeLock(opened, withoutClaudeLock(opened.value, note?.claude), paths, except, dir);
         plan.writes.push([file, settingsText(opened, value)]);
-        plan.note.claude = { ...remember, created: note?.claude ? note.claude.created : opened.text === null };
+        // What the file was before the first lock: not there, or without a setting in it, be it blank or "{ }". The second
+        // is kept as text, and comes back when nothing but the lock was added.
+        const first = note?.claude || { created: opened.text === null, ...(opened.text !== null && Object.keys(opened.value).length === 0 ? { empty: opened.text } : {}), shape: emptyShapes(opened) };
+        plan.note.claude = { ...remember, created: first.created, ...(typeof first.empty === 'string' ? { empty: first.empty } : {}), ...(Object.keys(first.shape || {}).length > 0 ? { shape: first.shape } : {}) };
       } else {
         const text = readOwnText(file);
         plan.writes.push([file, withCodexLock(text || '', file, paths, free, dir)]);
@@ -10093,6 +10117,46 @@ function planLock(dir, { agents, except, free }, note) {
   plan.note.agents = LOCK_AGENTS.filter((a) => plan.done.includes(a) || note?.agents.includes(a));
   for (const agent of plan.note.agents) if (!plan.done.includes(agent)) plan.note[agent] = note[agent];
   return plan;
+}
+
+// The objects and lists under "sandbox" that the lock fills, by their keys from there on.
+const LOCK_PLACES = ['', 'filesystem', 'network', 'filesystem.denyRead', 'filesystem.allowRead', 'filesystem.allowWrite', 'excludedCommands'];
+const lockPlaceIn = (root, key) => ['sandbox', ...(key ? key.split('.') : [])].reduce((node, k) => (node?.isObject ? node.parts.findLast((p) => p.key === k)?.node : undefined), root);
+
+// How those that stood there empty were written, where that was not {} or []: "{ }", or a bracket on each of two lines.
+function emptyShapes({ text, root }) {
+  const shapes = {};
+  for (const key of LOCK_PLACES) {
+    const node = lockPlaceIn(root, key);
+    if (node?.parts?.length === 0 && node.end - node.start > 2) shapes[key] = text.slice(node.start, node.end);
+  }
+  return shapes;
+}
+
+// The same text with each of them written that way again, where it is empty again.
+function withEmptyShapes(text, shapes) {
+  let next = text;
+  for (const [key, shape] of Object.entries(shapes || {})) {
+    let node;
+    try {
+      node = lockPlaceIn(parseJsonPlaces(next), key);
+    } catch {
+      return next; // a file that held no object
+    }
+    if (node?.parts?.length === 0 && typeof shape === 'string' && (node.isObject ? /^\{\s*\}$/ : /^\[\s*\]$/).test(shape)) next = `${next.slice(0, node.start)}${shape}${next.slice(node.end)}`;
+  }
+  return next;
+}
+
+// A link that leads to no file. The lock would make that file, and --off could not say whether it is the person's to keep.
+function refuseDeadLink(file) {
+  let isLink = false;
+  try {
+    isLink = fs.lstatSync(file).isSymbolicLink();
+  } catch {
+    return; // nothing is there
+  }
+  if (isLink && !fs.existsSync(file)) throw new LeaveAlone(file, `it is a link to ${realPlace(file)}, where no file is. Make that file, or take the link away, and run this again`);
 }
 
 // Whether an agent's file holds what an earlier run wrote. For Claude Code the note says what that was.
@@ -10156,7 +10220,7 @@ function tellGitAboutLock(dir, on) {
   const own = withoutLockBlocks(text, file);
   const top = gitFolderBelowTop(dir) || '';
   const lines = [LOCK_NOTE, LOCK_IGNORE, LOCK_FILES.claude].map((rel) => `/${top ? `${top}/` : ''}${rel}`);
-  const next = on ? `${own}${own && !own.endsWith('\n') ? '\n' : ''}${[LOCK_START, ...lines, LOCK_END].join('\n')}\n` : own;
+  const next = on ? `${own}${own ? '\n' : ''}${[LOCK_START, ...lines, LOCK_END].join('\n')}\n` : own;
   if (next === text) return;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, next);
@@ -10208,7 +10272,8 @@ function takeLockOut(dir, dryRun = false, agents = LOCK_AGENTS) {
     refuseUnwritable(file);
     touched.push(file);
     if (dryRun) return;
-    if (created && isEmpty) fs.unlinkSync(file);
+    // A file the lock made goes when nothing else is in it. A link is the person's: the file behind it is written, and it stays.
+    if (created && isEmpty && !fs.lstatSync(file).isSymbolicLink()) fs.unlinkSync(file);
     else writeWhole(file, text);
   };
   const steps = {
@@ -10221,7 +10286,8 @@ function takeLockOut(dir, dryRun = false, agents = LOCK_AGENTS) {
         return;
       }
       const value = withoutClaudeLock(opened.value, note.claude);
-      put(file, settingsText(opened, value), note.claude.created, Object.keys(value).length === 0);
+      const isEmpty = Object.keys(value).length === 0;
+      put(file, isEmpty && typeof note.claude.empty === 'string' ? note.claude.empty : withEmptyShapes(settingsText(opened, value), note.claude.shape), note.claude.created, isEmpty);
     },
     codex: (file) => {
       const text = readOwnText(file);

@@ -276,6 +276,67 @@ if (!onWindows) {
 }
 
 {
+  // --off gives each file back byte for byte, however its last line ended. Codex's file can be shared through git and the
+  // note cannot, so the file itself has to say how it ended: each text is tried with the note, and as in a clone without it.
+  const p = place('bytes');
+  for (const text of ['model = "x"', 'model = "x"\n', 'model = "x"\n\n', '# mine\r\nmodel = "gpt-6"', '# mine\r\nmodel = "gpt-6"\r\n', '\nmodel = "x"\n', 'a = 1\n  ', '\uFEFFmodel = "x"\n']) {
+    for (const clone of [false, true]) {
+      p.put(CODEX, text);
+      const on = p.cli('lock', '--agent', 'codex');
+      const mid = p.read(CODEX);
+      p.cli('lock', '--agent', 'codex');
+      const stable = p.read(CODEX) === mid;
+      if (clone) fs.rmSync(path.join(p.dir, NOTE));
+      p.cli('lock', '--off', '--agent', 'codex');
+      is(`Codex: ${JSON.stringify(text)} comes back byte for byte${clone ? ', without the note too' : ''}`, on.exit === 0 && mid.includes(text.replace('\uFEFF', '')) && mid.includes('default_permissions = "guards"') && stable && p.read(CODEX) === text, JSON.stringify(p.read(CODEX)));
+    }
+  }
+  // A byte order mark is the first sign of a file or no mark at all: in line 5 it is a sign that TOML does not know.
+  p.put(CODEX, '\uFEFFmodel = "x"\n');
+  p.cli('lock', '--agent', 'codex');
+  is('Codex: a byte order mark stays the first sign of the file, with the lock behind it', p.read(CODEX).startsWith('\uFEFF# guards-md:lock:start') && p.read(CODEX).lastIndexOf('\uFEFF') === 0, JSON.stringify(p.read(CODEX).slice(0, 80)));
+  p.cli('lock', '--off', '--agent', 'codex');
+  const exclude = path.join(p.dir, '.git/info/exclude');
+  fs.mkdirSync(path.dirname(exclude), { recursive: true });
+  for (const text of ['*.log\n\n', '*.log', '*.log\n', '*.log\r\n']) {
+    fs.writeFileSync(exclude, text);
+    p.cli('lock', '--agent', 'codex');
+    const mid = fs.readFileSync(exclude, 'utf8');
+    p.cli('lock', '--off', '--agent', 'codex');
+    is(`this clone's own list for git, ${JSON.stringify(text)}, comes back byte for byte`, mid.startsWith(text) && mid.includes('/.guards/lock.json') && fs.readFileSync(exclude, 'utf8') === text, JSON.stringify(fs.readFileSync(exclude, 'utf8')));
+  }
+}
+
+if (!onWindows) {
+  // A settings file with no setting in it, or with null or [] where the lock needs an object or a list, comes back as it was written.
+  const p = place('shapes');
+  const texts = ['', '\n', '{ }', '{\n}\n', '{"sandbox": null}', '{"sandbox":[]}', '{"sandbox": {"filesystem": {"denyRead": null}}}', '{"sandbox": {"filesystem": null}, "model": "x"}',
+    '{"sandbox":{"network":null,"excludedCommands":null}}', '{ "sandbox": { "filesystem": { } } }\n', '{"sandbox": {"filesystem": {"denyRead": [ ]}}}', '\uFEFF{"model":"opus"}'];
+  for (const text of texts) {
+    p.put(CLAUDE, text);
+    const on = p.cli('lock', '--agent', 'claude', '--except', 'npm run dev');
+    const mid = p.read(CLAUDE);
+    p.cli('lock', '--agent', 'claude');
+    const stable = p.read(CLAUDE) === mid;
+    const off = p.cli('lock', '--off');
+    is(`Claude Code: ${JSON.stringify(text)} comes back byte for byte`, on.exit === 0 && /"failIfUnavailable":\s*true/.test(mid) && mid.includes('"npm run dev"') && stable && off.exit === 0 && p.read(CLAUDE) === text && p.read(NOTE) === null, JSON.stringify(p.read(CLAUDE)));
+  }
+  // A link that leads to no file: the lock would make the file behind it, and --off could not say whose that file is.
+  const l = place('dead-link');
+  fs.mkdirSync(path.join(l.dir, 'conf'));
+  fs.symlinkSync('../conf/local.json', path.join(l.dir, CLAUDE));
+  fs.symlinkSync('../conf/codex.toml', path.join(l.dir, CODEX));
+  const r = l.cli('lock');
+  is('a settings file that is a link to no file is left alone, and no file is made behind it', r.exit === 1 && /Claude Code is not locked: .*is a link to .*local\.json, where no file is\. Make that file, or take the link away/.test(r.out) && /Codex is not locked: .*where no file is/.test(r.out) && fs.readdirSync(path.join(l.dir, 'conf')).length === 0 && l.read(NOTE) === null, r.out);
+  l.put('conf/local.json', '{"model":"opus"}');
+  l.put('conf/codex.toml', 'model = "x"');
+  const on = l.cli('lock');
+  const locked = l.read('conf/local.json').includes('failIfUnavailable') && l.read('conf/codex.toml').includes('guards-md:lock:start');
+  const off = l.cli('lock', '--off');
+  is('once the files are there the lock goes in behind the links, and --off leaves the links and gives the files back', on.exit === 0 && locked && off.exit === 0 && [CLAUDE, CODEX].every((f) => fs.lstatSync(path.join(l.dir, f)).isSymbolicLink()) && l.read('conf/local.json') === '{"model":"opus"}' && l.read('conf/codex.toml') === 'model = "x"', `${on.out}\n${off.out}`);
+}
+
+{
   const p = place('no-check', { hooks: false });
   const r = p.cli('lock');
   is('without the check it says what comes first', r.exit === 1 && /init --hooks/.test(r.out) && p.read(CLAUDE) === null && p.read(CODEX) === null, r.out);
@@ -351,6 +412,8 @@ if (process.platform !== 'win32') {
   const cases = {
     'sandbox_mode = "workspace-write"\n': /sandbox_mode/, 'default_permissions = "mine"\n': /profile of its own/, '[permissions.guards]\nextends = ":read-only"\n': /profile of its own/,
     'permissions = { a = {} }\n': /profile of its own/, 'notes = """\n[x]\n"""\n': /several lines/, '# guards-md:lock:start\nx = 1\n': /Put that right by hand/,
+    // Behind a byte order mark the first line is a line like any other.
+    '\uFEFFsandbox_mode = "workspace-write"\n': /sandbox_mode/, '\uFEFFdefault_permissions = "mine"\n': /profile of its own/,
   };
   for (const [text, why] of Object.entries(cases)) {
     p.put(CODEX, text);

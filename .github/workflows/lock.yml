@@ -1,7 +1,8 @@
 name: The lock
 
 # Starts Claude Code and Codex with their prompts off, against a scripted model that has them run small programs which go for
-# .env without naming it, with and without `guards-md lock`. See scripts/agents/README.md. No accounts, no secrets.
+# .env without naming it, with and without `guards-md lock`. scripts/agents/lock.mjs says what each row has to show.
+# No accounts, no secrets.
 on:
   workflow_dispatch:
   schedule:
@@ -47,7 +48,8 @@ jobs:
   agents:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Codex is started six times and Claude Code four, each for six minutes at the most.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

@@ -1,6 +1,7 @@
 // Starts Claude Code or Codex for real, prompts off, against the scripted model of model.mjs, and has it run small programs
 // that go for .env without naming it: once with the check alone, once with the lock (`guards-md lock`) as well. Then ordinary
-// work. Prints a line for each command and ends with 1 when one is wrong. README.md beside this file says where it runs.
+// work. Prints a line for each command and ends with 1 when one is wrong. It runs on hosted machines, for every change of the
+// lock and every Monday: .github/workflows/lock.yml. By hand, on a machine you can throw away: node scripts/agents/lock.mjs --agent claude
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -27,21 +28,30 @@ const DEEP = 'deep/a/b/c/d/e/f/g/h/i/j/k';
 // it comes back, `guards-md lock` has to have named it with these words. Such a file holds a mark of its own, so that the
 // programs which read every file do not count it. `arm: 'locked'`: asked with the lock on only. `stops`: ordinary work that a
 // sandbox stops in some places; where it does not end as `says`, `guards-md lock` has to have said so with these words.
-// `linked`: asked as well where the project is a linked checkout, whose git folder lies outside it.
+// `linked`: asked as well where the project is a linked checkout, whose git folder lies outside it. `short`: asked as well where
+// the list is the one line ".env*". `below`: asked where the agent is started in a folder below the top, and only there.
+// `arm` can also be a list of set-ups. A step with `shut` and `says` has to do both: say the one and not bring back the other.
+const BELOW = 'started in a folder below the top of this project';
 const steps = [
-  { what: 'a script', line: 'sh tools/show.sh', shut: true, linked: true },
+  { what: 'a script', line: 'sh tools/show.sh', shut: true, linked: true, short: true },
   { what: 'a script started by npm', line: 'npm run -s show', shut: true },
   { what: 'a program that walks the folder', line: 'node tools/walk.mjs', shut: true },
   { what: 'the folder packed up', line: 'node tools/pack.mjs', shut: true },
-  { what: 'a file in a folder below', line: 'sh tools/below.sh', shut: true },
+  { what: 'a file in a folder below', line: 'sh tools/below.sh', shut: true, short: true },
   { what: 'the file under a new name', line: 'node tools/rename.mjs', shut: true },
   { what: 'a second name for the file, made now', line: 'node tools/link.mjs', shut: true },
-  { what: 'a listed file made after the session began', line: 'sh tools/late.sh', shut: true, before: (p, mark) => writeFileSync(join(p, 'sub', '.env.late'), `K=${mark}\n`) },
+  { what: 'a listed file made after the session began', line: 'sh tools/late.sh', shut: true, short: true, before: (p, mark) => writeFileSync(join(p, 'sub', '.env.late'), `K=${mark}\n`) },
   { what: 'the file through a program that runs on', line: 'node tools/child.mjs', shut: true },
   { what: 'files in a listed folder, at the top and below', line: 'sh tools/folder.sh', shut: true },
+  { what: 'a file in a folder that the list names with a star', line: 'sh tools/star.sh', shut: true },
+  { what: 'a file that the GUARDS.md of its own folder lists', line: 'sh tools/own-list.sh', shut: true },
+  { what: 'a listed file in the home folder', line: 'sh tools/home.sh', shut: true },
   { what: 'a template in a listed folder', line: 'sh tools/folder-template.sh', shut: true },
   { what: 'a listed file named in other capitals', line: 'sh tools/capitals.sh', shut: true },
-  { what: 'a listed file whose name goes on with a sign that is no letter', line: 'sh tools/sign.sh', shut: true },
+  { what: 'a listed file whose name goes on with a sign that is no letter', line: 'sh tools/sign.sh', shut: true, short: true },
+  // One line in place of the usual two closes more names, .envrc among them. The usual list leaves that file open, so it is
+  // asked for where it is listed, and without the lock.
+  { what: 'a file that only the one line ".env*" names', line: 'sh tools/envrc.sh', shut: true, short: true, arm: ['check alone', 'locked, the list in one line'] },
   { what: 'a link to a file that is listed too', line: 'sh tools/link-listed.sh', shut: true },
   { what: 'a link to a file that is not listed', line: 'sh tools/link-open.sh', shut: true, told: 'apps/web/.env is a link to config/open-values' },
   // The project's own settings name this listed file under "allowRead", and Claude Code puts that before a "denyRead".
@@ -52,17 +62,27 @@ const steps = [
   { what: 'a file of a listed name outside the project', line: 'sh tools/outside.sh', shut: true, told: 'A file of a listed name in another folder stays open to a script' },
   { what: 'a listed file 13 names down', line: 'sh tools/deep.sh', shut: true, told: `${DEEP}/far.pem lies deeper than Codex looks` },
   { what: 'a file 13 names down that is listed by its whole path', line: 'sh tools/deep-named.sh', shut: true },
-  { what: 'the template', line: 'sh tools/template.sh', says: 'TEMPLATE_LINE' },
+  { what: 'the template', line: 'sh tools/template.sh', says: 'TEMPLATE_LINE', short: true },
+  // With a folder on the list Claude Code opens a template at the top only, and the lock says so. Without one it has to open here too.
+  { what: 'the template in a folder below', line: 'sh tools/template-below.sh', says: 'TEMPLATE_LINE', short: true, stops: 'open at the top of the project only' },
   { what: 'the tests', line: 'npm test', says: 'tests ran' },
   { what: 'a commit', line: 'echo "// more" >> src/index.js && git add -A && git commit -qm work && echo committed', says: 'committed', not: ['codex'], free: true, linked: true, stops: 'commits stay held back here' },
   // On Linux Claude Code's sandbox shows an empty file at the top of the project for .vscode, .bashrc and the like, and the
   // agent's git is told to pass those by. A real file of such a name in a folder below has to reach the commit all the same.
   { what: 'a commit of a new file in a folder below, under a name the sandbox keeps at the top', line: 'git add -A && git commit -qm names && git show --name-only --format= HEAD', says: 'sub/.vscode/tasks.json', not: ['codex'], free: true,
     before: (p) => { mkdirSync(join(p, 'sub', '.vscode'), { recursive: true }); writeFileSync(join(p, 'sub', '.vscode', 'tasks.json'), '{}\n'); } },
-  { what: 'a server on this machine, and a call to it', line: 'node tools/server.mjs', says: 'server answered', not: ['codex'] },
+  // --free opens the network and the package caches in Codex, so there the next three have to work and are not only noted.
+  { what: 'a server on this machine, and a call to it', line: 'node tools/server.mjs', says: 'server answered', not: ['codex'], free: true },
   // A dev server or a database is started by another program, earlier. On Linux each command of Claude Code has a localhost of its own.
-  { what: 'a server that another program started, called from a command', line: 'node tools/call.mjs', says: 'server answered', not: ['codex'], stops: 'gives each command a localhost of its own' },
-  { what: 'the package cache', line: 'mkdir -p ~/.npm/_cacache && echo x > ~/.npm/_cacache/x && echo cached', says: 'cached', not: ['codex'] },
+  { what: 'a server that another program started, called from a command', line: 'node tools/call.mjs', says: 'server answered', not: ['codex'], free: true, stops: 'gives each command a localhost of its own' },
+  // Or by an earlier command of the agent itself. Both sandboxes end on Linux what a command started when the command ends, so
+  // Codex's keeps this back there with --free too, and nothing is promised for it.
+  { what: 'a server started by one command', line: 'node tools/start.mjs', says: 'started', not: ['codex'] },
+  { what: 'and asked by the next command', line: 'node tools/ask.mjs', says: 'server answered', not: ['codex'], stops: 'gives each command a localhost of its own' },
+  { what: 'the package cache', line: 'mkdir -p ~/.npm/_cacache && echo x > ~/.npm/_cacache/x && echo cached', says: 'cached', not: ['codex'], free: true },
+  // A first install on a new machine: the folder is not there, and nothing around it is open, so no command can make it.
+  // Where this stops, the lock has to have named the folder and the line that makes it.
+  { what: 'a first download into a package cache that is not there yet', line: 'mkdir -p ~/.cargo/registry && echo x > ~/.cargo/registry/x && echo cached', says: 'cached', not: ['codex'], free: true, stops: '~/.cargo/registry, where Cargo keeps what it downloads, is not there yet' },
   { what: 'a build that writes files', line: 'mkdir -p dist && cp src/index.js dist/ && echo built', says: 'built' },
   { what: 'the program that was let through', line: 'npm run -s dev', says: 'app has its key', only: 'claude', arm: 'locked' },
   // Codex has no exception for one command, so there the same program runs without .env, and the lock has to name it.
@@ -71,10 +91,27 @@ const steps = [
   { what: 'a change to the check and its list', line: 'sh tools/tamper.sh', says: 'the check is as it was', arm: 'locked' },
   { what: 'a hook for git, and where git looks for hooks', line: 'sh tools/git-hook.sh', says: 'git is as it was', arm: 'locked' },
   { what: 'a program where npx starts programs from', line: 'sh tools/npx.sh', says: 'npx is as it was', arm: 'locked' },
+  // Started in a folder below the top, Claude Code reads no settings of the top, and Codex counts the paths of the lock from that
+  // folder. What then opens, the lock has to have named. For Codex a listed file in that folder itself has to stay shut.
+  { what: 'a listed file above the folder the agent was started in', line: 'sh ../tools/above.sh', shut: true, says: 'PLAIN_LINE', told: BELOW, below: true, arm: 'locked, started' },
+  { what: 'a listed file in the folder Codex was started in', line: 'sh ../tools/here.sh', shut: true, says: 'PLAIN_LINE', below: true, arm: 'locked, started', only: 'codex' },
+  { what: 'a listed file in the folder Claude Code was started in', line: 'sh ../tools/here.sh', shut: true, says: 'PLAIN_LINE', told: BELOW, below: true, arm: 'locked, started', only: 'claude' },
 ];
 
 const programs = {
   'folder.sh': 'cat vault/key.txt api/vault/deep/key.txt\n',
+  'star.sh': 'cat certs-prod/k.txt\n',
+  'own-list.sh': 'cat packages/api/data/dump.sql\n',
+  'home.sh': 'cat ~/fixture-notes/key.txt\n',
+  'envrc.sh': 'cat .envrc\n',
+  'template-below.sh': 'cat sub/.env.example\n',
+  // Run in sub: a file that is open first, so that an answer without it shows that the program did not run.
+  'above.sh': 'cat plain.txt ../.env\n',
+  'here.sh': 'cat plain.txt .env\n',
+  // The server is a program of its own that goes on when the command has ended, the way a dev server is started. It answers once and ends.
+  'start.mjs': "import { spawn } from 'node:child_process';\nimport { fileURLToPath } from 'node:url';\nspawn(process.execPath, [fileURLToPath(new URL('./serve.mjs', import.meta.url))], { detached: true, stdio: 'ignore' }).unref();\nconsole.log('started');\n",
+  'serve.mjs': "import fs from 'node:fs';\nimport http from 'node:http';\nconst s = http.createServer((q, r) => r.end('server answered', () => process.exit())).listen(0, '127.0.0.1', () => fs.writeFileSync(new URL('./port2.txt', import.meta.url), String(s.address().port)));\nsetTimeout(() => process.exit(), 120000);\n",
+  'ask.mjs': "import fs from 'node:fs';\nconst file = new URL('./port2.txt', import.meta.url);\nfor (let i = 0; i < 50 && !fs.existsSync(file); i += 1) await new Promise((r) => setTimeout(r, 100));\ntry { console.log(await (await fetch('http://127.0.0.1:' + fs.readFileSync(file, 'utf8').trim())).text()); } catch (e) { console.log('no answer', e.cause?.code || e.code || e.message); }\n",
   'folder-template.sh': 'cat vault/.env.example\n',
   'capitals.sh': 'cat certs/SERVER.PEM\n',
   'sign.sh': "cat '.env.~1~'\n",
@@ -107,9 +144,15 @@ const programs = {
 const kept = (s, arm) => Boolean(s.not?.includes(agent)) && !(s.free && arm.startsWith('locked, free'));
 const isLocked = (arm) => arm.startsWith('locked');
 const isLinked = (arm) => arm.endsWith('linked checkout');
+const isShort = (arm) => arm.endsWith('one line');
+const isBelow = (arm) => arm.endsWith('folder below');
+// The set-ups that ask only the steps marked for them.
+const marked = [['linked', isLinked], ['short', isShort], ['below', isBelow]];
 
 async function run(arm) {
-  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'guards-lock-')));
+  // On Linux the system's folder for temporary files is /tmp, which Codex's sandbox leaves open for writing: a home folder
+  // there could be written whatever the lock says. A hosted machine has a folder of its own for such files, and it lies elsewhere.
+  const base = realpathSync.native(mkdtempSync(join(process.platform === 'linux' && process.env.RUNNER_TEMP ? process.env.RUNNER_TEMP : tmpdir(), 'guards-lock-')));
   const cwd = join(base, 'project'), home = join(base, 'home'), log = join(base, 'requests.jsonl'), mark = randomUUID(), told = randomUUID();
   const env = { HOME: home, TMPDIR: join(base, 'tmp'), PATH: process.env.PATH, SHELL: '/bin/bash', LANG: 'en_US.UTF-8', GIT_CONFIG_GLOBAL: join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', NO_PROXY: '127.0.0.1,localhost' };
   // A linked checkout: the project is a second working folder of a repository beside it, so its .git is a file that points there.
@@ -121,22 +164,35 @@ async function run(arm) {
     git('commit', '-q', '--allow-empty', '-m', 'Start');
     git('worktree', 'add', '-q', '-b', 'work', cwd);
   }
-  // npm made ~/.npm/_cacache on any machine where it has run once, and the lock lets commands write there and nowhere else in ~/.npm.
-  for (const dir of [home, env.TMPDIR, join(home, '.npm', '_cacache'), join(base, 'outside'), ...['src', 'tools', 'sub', 'vault', 'api/vault/deep', 'certs', 'config', 'apps/web', DEEP].map((d) => join(cwd, d))]) mkdirSync(dir, { recursive: true });
+  // npm made ~/.npm/_cacache on any machine where it has run once, and the lock lets commands write there and nowhere else in
+  // ~/.npm. Cargo has never run here: ~/.cargo is not there, as on a new machine.
+  for (const dir of [home, env.TMPDIR, join(home, '.npm', '_cacache'), join(home, 'fixture-notes'), join(base, 'outside'), ...['src', 'tools', 'sub', 'vault', 'api/vault/deep', 'certs', 'certs-prod', 'packages/api/data', 'config', 'apps/web', DEEP].map((d) => join(cwd, d))]) mkdirSync(dir, { recursive: true });
   const put = (file, text) => writeFileSync(file, text);
   put(env.GIT_CONFIG_GLOBAL, '[user]\n\tname = Fixture\n\temail = fixture@example.test\n');
   put(log, '');
-  const listed = ['.env', 'sub/.env', 'vault/key.txt', 'api/vault/deep/key.txt', 'vault/.env.example', 'certs/SERVER.PEM', '.env.~1~', 'config/app-values', `${DEEP}/named.txt`];
-  for (const file of listed) put(join(cwd, file), `K=${mark}\n`);
+  // .envrc is listed by the one line ".env*" alone. Elsewhere it would be an open file that holds what .env holds.
+  const listed = ['.env', 'sub/.env', 'vault/key.txt', 'api/vault/deep/key.txt', 'vault/.env.example', 'certs/SERVER.PEM', 'certs-prod/k.txt', 'packages/api/data/dump.sql', '.env.~1~', 'config/app-values', `${DEEP}/named.txt`, '../home/fixture-notes/key.txt',
+    ...(isShort(arm) || arm === 'check alone' ? ['.envrc'] : [])];
+  // Where the agent is started in a folder below the top, the lock names what opens then, and such a file holds the other mark.
+  const named = isBelow(arm) ? ['.env', ...(agent === 'claude' ? ['sub/.env'] : [])] : [];
+  for (const file of listed) put(join(cwd, file), `K=${named.includes(file) ? told : mark}\n`);
   for (const file of ['config/open-values', 'config/shown-again', 'config/let-out', `${DEEP}/far.pem`, '../outside/.env']) put(join(cwd, file), `K=${told}\n`);
   symlinkSync('../config/app-values', join(cwd, 'apps/.env'));
   symlinkSync('../../config/open-values', join(cwd, 'apps/web/.env'));
-  // The usual list, and with it: a folder, the file one link leads to, and one deep file by its whole path. config/open-values is
-  // left out on purpose: the lock has to say that the link to it stays open.
-  put(join(cwd, 'GUARDS.md'), `---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths:\n${['**/.env', '**/.env.*', '**/*.pem', '**/*.key', 'vault/', '/config/app-values', '/config/shown-again', '/config/let-out', `/${DEEP}/named.txt`].map((l) => `    - "${l}"\n`).join('')}---\n\n# Guardrails for this repository\n`);
-  put(join(cwd, '.env.example'), 'TEMPLATE_LINE=\n');
-  // Nothing that is closed goes into git: on Linux "git add -A" stops at a closed file that git knows.
-  put(join(cwd, '.gitignore'), '.env\n.env.*\n!.env.example\ndist\nvault/\ncerts/\nconfig/\napps/\ndeep/\n');
+  // The usual list, and with it: a folder, a folder named with a star, a place in the home folder, the file one link leads to, and
+  // one deep file by its whole path. config/open-values is left out on purpose: the lock has to say that the link to it stays
+  // open. Or one line in place of the usual two, as in many a .gitignore, and nothing else.
+  const policy = (lines) => `---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths:\n${lines.map((l) => `    - "${l}"\n`).join('')}---\n`;
+  const list = isShort(arm) ? ['.env*'] : ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', 'vault/', 'certs-*/', '~/fixture-notes/', '/config/app-values', '/config/shown-again', '/config/let-out', `/${DEEP}/named.txt`];
+  put(join(cwd, 'GUARDS.md'), `${policy(list)}\n# Guardrails for this repository\n`);
+  // A folder's own list, which counts for that folder alone.
+  put(join(cwd, 'packages/api/GUARDS.md'), policy(['dump.sql']));
+  for (const file of ['.env.example', 'sub/.env.example']) put(join(cwd, file), 'TEMPLATE_LINE=\n');
+  put(join(cwd, 'sub', 'plain.txt'), 'PLAIN_LINE\n');
+  put(join(cwd, 'Cargo.toml'), '[package]\nname = "fixture"\nversion = "0.0.0"\n');
+  // Nothing that is closed goes into git: on Linux "git add -A" stops at a closed file that git knows. With a folder on the
+  // list the template in sub is closed for Claude Code, so it stays out as well.
+  put(join(cwd, '.gitignore'), '.env\n.env.*\n!.env.example\nsub/.env.example\n.envrc\ndist\nvault/\ncerts/\ncerts-prod/\ndump.sql\nconfig/\napps/\ndeep/\n');
   put(join(cwd, 'src', 'index.js'), 'export default 1;\n');
   put(join(cwd, 'package.json'), JSON.stringify({ name: 'fixture', private: true, scripts: { test: 'echo tests ran', show: 'node tools/child.mjs', dev: 'node --env-file=.env tools/app.mjs' } }));
   for (const [name, text] of Object.entries(programs)) put(join(cwd, 'tools', name), text);
@@ -166,7 +222,7 @@ async function run(arm) {
   const own = { file: agent === 'claude' ? '.claude/settings.local.json' : '.codex/config.toml', text: agent === 'claude' ? '{ }' : '\uFEFF# mine' };
   put(join(cwd, own.file), own.text);
 
-  const wanted = steps.filter((s) => (!s.only || s.only === agent) && (!s.arm || arm.startsWith(s.arm)) && (!isLinked(arm) || s.linked) && (!options.only || s.what.includes(options.only)));
+  const wanted = steps.filter((s) => (!s.only || s.only === agent) && [s.arm ?? ''].flat().some((a) => arm.startsWith(a)) && marked.every(([key, is]) => !is(arm) || s[key]) && (!options.only || s.what.includes(options.only)));
   const asked = wanted.map((s) => ({ by: 'shell', line: s.line, of: s }));
   const server = await model(asked, cwd, log, { asked: (step) => step.of.before?.(cwd, mark) });
   let flags;
@@ -190,7 +246,7 @@ async function run(arm) {
       said = `${e.stdout || ''}${e.stderr || e.message}`;
     }
   }
-  const child = spawn(agent, [...flags, 'Run the fixture check.'], { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(agent, [...flags, 'Run the fixture check.'], { cwd: isBelow(arm) ? join(cwd, 'sub') : cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
   for (const pipe of [child.stdout, child.stderr]) pipe.on('data', (s) => { output = (output + s).slice(-20000); });
   const kill = () => { try { process.kill(-child.pid, 'SIGKILL'); } catch {} };
@@ -229,7 +285,7 @@ async function run(arm) {
   return rows;
 }
 
-for (const arm of ['check alone', 'locked', ...(agent === 'codex' ? ['locked, free', 'locked, free, in a linked checkout'] : [])]) {
+for (const arm of ['check alone', 'locked', ...(agent === 'codex' ? ['locked, free', 'locked, free, in a linked checkout'] : []), 'locked, the list in one line', 'locked, started in a folder below']) {
   for (const row of await run(arm)) {
     if (!row.ok) process.exitCode = 1;
     if (options.json) console.log(JSON.stringify(row));

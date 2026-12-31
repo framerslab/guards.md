@@ -171,7 +171,8 @@ const cli = (() => {
   cpSync(dirname(resolve(options.cli)), copy, { recursive: true });
   const file = join(copy, basename(options.cli));
   let text = read(file);
-  for (const [from, to] of JSON.parse(read(options.change))) {
+  const lines = (part) => (text.includes('\r\n') ? part.replaceAll('\n', '\r\n') : part); // as git left them on Windows
+  for (const [from, to] of JSON.parse(read(options.change)).map((pair) => pair.map(lines))) {
     if (!text.includes(from)) throw Error('The installer does not hold this text: ' + from);
     text = text.replace(from, () => to);
   }

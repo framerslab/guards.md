@@ -8,6 +8,9 @@ on:
     paths:
       - 'site/**'
       - 'scripts/site/**'
+      - 'packages/*/README.md'
+      - 'packages/guards-rs/crates/guards/README.md'
+      - 'doc.go'
       - '.github/workflows/site.yml'
 
 permissions:
@@ -29,10 +32,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: One header and footer, no dead links, and the text for AI tools is current
+      - name: One header and footer, no dead links, tested examples, and the text for AI tools is current
         run: |
           node scripts/site/shared-parts.mjs --check
           node scripts/site/llms-full.mjs --check
+          node scripts/site/packages.mjs --check
       - name: Every page in a browser
         run: |
           npm install --no-save --no-audit --no-fund puppeteer@24

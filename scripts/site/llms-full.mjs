@@ -59,6 +59,36 @@ function installChoices(html) {
   return rest.replace(/<code id="init-cmd-text"[^>]*>[\s\S]*?<\/code>/, () => sections.join('\n'));
 }
 
+// The first screen's demonstration is a grid of small cells, not paragraphs. Here it becomes the file and one line for each call.
+function demonstration(html) {
+  const start = html.indexOf('<div class="trace"');
+  if (start === -1) return html;
+  const rows = [...html.slice(start).matchAll(/<div class="t-row">([\s\S]*?)<\/div><\/div>/g)];
+  if (!rows.length) throw new Error('The demonstration on the home page has no rows');
+  const last = rows[rows.length - 1];
+  const end = html.indexOf('</div>', start + last.index + last[0].length) + '</div>'.length;
+  const label = html.slice(start).match(/aria-label="([^"]+)"/)?.[1] || '';
+  const plain = (s) => decode(withoutTags(s)).replace(/\s+$/, '');
+  const file = [];
+  const calls = [];
+  let place = '';
+  for (const [, inside] of rows) {
+    const row = `${inside}</div>`; // the pattern above ends a row at its last cell's own end
+    const cell = (name) => row.match(new RegExp(`<div class="t-${name}(?: [^"]*)?"[^>]*>([\\s\\S]*?)<\\/div>`));
+    const [left, mid, right] = [cell('l'), cell('f'), cell('r')];
+    const line = mid ? plain(mid[1]) : '';
+    if (mid && !/t-name/.test(mid[0]) && line.trim()) file.push(line);
+    if (left && /t-place/.test(left[0])) place = plain(left[1]).trim();
+    const result = right ? plain(right[1]).trim() : '';
+    if (!result) continue;
+    const call = plain(left[1].match(/<span class="t-call">([\s\S]*?)<\/span>(?=<span class="t-before">|$)/)?.[1] || left[1]).trim();
+    const before = left[1].match(/<span class="t-before">([\s\S]*?)<\/span>/)?.[1];
+    const met = line.trim() ? ` meets the line <code>${line.trim()}</code> and` : ' passes the file and';
+    calls.push(`<li>${place}: <code>${call}</code>${before ? `, which returns <code>${plain(before).trim()}</code>,` : ''}${met} comes back as <code>${result}</code></li>`);
+  }
+  return `${html.slice(0, start)}<h2>${label}</h2><pre>${file.join('\n')}</pre>${calls.join('')}${html.slice(end)}`;
+}
+
 function editorSections(html) {
   const headings = new Map();
   for (const [, name, label] of html.matchAll(/<button [^>]*data-wb-tab="([^"]+)"[^>]*>([^<]+)<\/button>/g)) {
@@ -84,7 +114,7 @@ const without = (html, elements) => {
 const toText = (html, page) => {
   let body = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/)?.[1];
   if (!body || !body.includes('<h1')) throw new Error('No main heading on ' + page);
-  if (page === '/') body = installChoices(body);
+  if (page === '/') body = demonstration(installChoices(body));
   if (page === '/editor/') body = editorSections(body);
   const main = without(body, /<(script|style|svg|button|textarea)\b[\s\S]*?<\/\1>/g)
     .replace(/<div class="code-head">[\s\S]*?<\/div>/g, '')

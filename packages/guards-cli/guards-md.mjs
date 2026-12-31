@@ -10601,16 +10601,18 @@ function whatTheLockStops(dir, { on, except, list, free }) {
   }
   // A cache folder that is not there yet. On Linux an entry for it counts for nothing in Claude Code until it is there, by its
   // settings reference. For Codex --free writes a line only for a folder that is there: Codex's Linux source (bwrap.rs)
-  // resolves each folder it is to open for writing before a command starts, and one that is missing cannot be resolved.
-  // Only tools that this project shows, and whose folder is the same on every machine.
+  // resolves each folder it is to open for writing before a command starts, and whether its sandbox starts with one that
+  // is missing was not tried. Only tools that this project shows, and only where the folder is the tool's own fixed place:
+  // on Windows npm, pnpm and Yarn keep theirs under AppData, which is none of the folders the lock opens.
   const waits = [...(process.platform === 'linux' ? ['claude'] : []), ...(free ? ['codex'] : [])];
+  const unix = process.platform !== 'win32';
   const caches = [
-    [pkg !== null && runner === 'npm run', 'npm', '~/.npm/_cacache'], [has('pnpm-lock.yaml'), 'pnpm', process.platform === 'darwin' ? '~/Library/pnpm/store' : '~/.local/share/pnpm/store'],
-    [has('.yarnrc.yml'), 'Yarn', '~/.yarn/berry'], [has('bun.lock', 'bun.lockb'), 'Bun', '~/.bun/install/cache'], [has('Cargo.toml'), 'Cargo', '~/.cargo/registry'],
+    [unix && pkg !== null && runner === 'npm run', 'npm', '~/.npm/_cacache'], [unix && has('pnpm-lock.yaml'), 'pnpm', process.platform === 'darwin' ? '~/Library/pnpm/store' : '~/.local/share/pnpm/store'],
+    [unix && has('.yarnrc.yml'), 'Yarn', '~/.yarn/berry'], [has('bun.lock', 'bun.lockb'), 'Bun', '~/.bun/install/cache'], [has('Cargo.toml'), 'Cargo', '~/.cargo/registry'],
     [has('go.mod'), 'Go', '~/go/pkg'], [has('pom.xml'), 'Maven', '~/.m2/repository'], [has('build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'), 'Gradle', '~/.gradle/caches'],
   ];
   for (const [used, tool, folder] of caches) {
-    if (used && !fs.existsSync(path.join(os.homedir(), folder.slice(2)))) say(`${folder}, where ${tool} keeps what it downloads, is not there yet, and the lock opens a cache only once it is there, so an install cannot write to it`, [], waits, `Make it, then run this again:  mkdir -p ${folder}`);
+    if (used && !fs.existsSync(path.join(os.homedir(), folder.slice(2)))) say(`${folder}, where ${tool} keeps what it downloads, is not there yet, and the lock opens a cache only once it is there, so an install cannot write to it`, [], waits, unix ? `Make it, then run this again:  mkdir -p ${folder}` : 'Make that folder, then run this again');
   }
   // Codex keeps the git folder of a project read-only, and --free opens the one inside the project. A linked checkout has
   // its git folder elsewhere, where --free does not reach (tried with Codex 0.180 on macOS: git add stops at index.lock).

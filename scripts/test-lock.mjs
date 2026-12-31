@@ -748,13 +748,14 @@ if (!onWindows) {
   // The comparison still sees every other line.
   p.put('GUARDS.md', p.read('GUARDS.md').replace(/deny_paths:\r?\n/, 'deny_paths:\n    - "**/*.sqlite"\n'));
   is('a change of the policy is still seen, and sync follows it', p.cli('sync', '--check').exit === 1 && p.cli('sync').exit === 0 && p.read(CODEX).includes(anyCase('**/*.sqlite')) && p.cli('sync', '--check').exit === 0, p.cli('sync', '--check').out);
-  // A first install: the tool this project uses has no cache folder yet, and no command under the lock can make one.
-  p.put('package.json', '{"name":"app"}');
+  // A first install: the tool this project uses has no cache folder yet, and no command under the lock can make one. Cargo
+  // keeps its downloads in the same place on all three systems.
+  p.put('Cargo.toml', '[package]\nname = "app"\n');
   const first = p.cli('lock', '--agent', 'codex');
-  is('a cache that the project\'s tool has not made yet is named, with the line that makes it', first.out.includes('~/.npm/_cacache, where npm keeps what it downloads, is not there yet') && first.out.includes('Make it, then run this again:  mkdir -p ~/.npm/_cacache'), first.out);
-  fs.mkdirSync(cache('.npm/_cacache'), { recursive: true });
-  is('once it is there nothing is said of it', !/is not there yet/.test(p.cli('lock', '--agent', 'codex').out) && p.read(CODEX).includes('"~/.npm/_cacache" = "write"'));
-  is('without --free nothing is said of caches for Codex', !/is not there yet|package caches that are on this machine/.test((() => { fs.rmSync(cache('.npm'), { recursive: true }); return p.cli('lock', '--agent', 'codex', '--no-free').out; })()));
+  is('a cache that the project\'s tool has not made yet is named, with what to do', first.out.includes('~/.cargo/registry, where Cargo keeps what it downloads, is not there yet') && first.out.includes(onWindows ? 'Make that folder, then run this again.' : 'Make it, then run this again:  mkdir -p ~/.cargo/registry'), first.out);
+  fs.mkdirSync(cache('.cargo/registry'), { recursive: true });
+  is('once it is there nothing is said of it', !/is not there yet/.test(p.cli('lock', '--agent', 'codex').out) && p.read(CODEX).includes('"~/.cargo/registry" = "write"'));
+  is('without --free nothing is said of caches for Codex', !/is not there yet|package caches that are on this machine/.test((() => { fs.rmSync(cache('.cargo'), { recursive: true }); return p.cli('lock', '--agent', 'codex', '--no-free').out; })()));
 }
 
 {

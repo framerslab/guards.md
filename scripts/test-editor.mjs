@@ -34,22 +34,18 @@ class Element {
   close() { this.open = false; }
   focus() { document.activeElement = this; }
   scrollIntoView() {}
+  get textContent() { return this.words ?? this.children.map((child) => (typeof child === 'string' ? child : (child?.textContent ?? ''))).join(''); }
+  set textContent(value) { this.words = String(value ?? ''); this.children = []; }
   append(...children) {
+    if (this.words) this.children = [this.words];
+    this.words = undefined;
     for (const c of children) {
       if (c && c.tagName === '#FRAGMENT') this.children.push(...c.children);
       else this.children.push(c);
     }
   }
   appendChild(child) { this.append(child); return child; }
-  replaceChildren(...children) { this.children = []; this.append(...children); }
-  get textContent() {
-    if (this._text !== undefined) return this._text;
-    return this.children.map(c => typeof c === 'string' ? c : (c?.textContent ?? '')).join('');
-  }
-  set textContent(v) {
-    this._text = String(v ?? '');
-    this.children = [];
-  }
+  replaceChildren(...children) { this.words = undefined; this.children = []; this.append(...children); }
   querySelector() { return null; }
 }
 const page = source => [...source.matchAll(/<(\w+)\s+([^>]+)>/g)].map(([, tag, attributes]) => new Element(tag, attributes));
@@ -59,6 +55,7 @@ const all = selector => elements.filter(el => selector.includes('[') && selector
 const controls = elements.filter(el => el.id?.startsWith('cfg-') || el.getAttribute('data-cfg-preset'));
 // The stream preview is independent of these checks. Avoid running it for each keystroke.
 globalThis.document = {
+  body: new Element('body'),
   getElementById: id => id === 'val-naive-pre' ? null : byId(id),
   querySelectorAll: all,
   querySelector: () => null,

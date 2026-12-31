@@ -7,8 +7,8 @@
   var root = document.documentElement;
 
   var COLORS = {
-    dark: '#050706',
-    light: '#F8FAF7',
+    dark: '#0B100D',
+    light: '#FAFCFA',
   };
 
   function hasPrivacySignal() {

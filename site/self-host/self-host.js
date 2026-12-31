@@ -53,6 +53,7 @@ function formatEffectiveAction(projDec, sessDec, ended) {
 
 function makeCell(label, contentNodeOrText, cls = '') {
   const td = document.createElement('td');
+  td.setAttribute('role', 'cell');
   td.setAttribute('data-label', label);
   if (cls) td.className = cls;
   if (typeof contentNodeOrText === 'string') {
@@ -123,7 +124,9 @@ function initSessionMergeDemo() {
 
     // Row 1: Closed paths (deny_paths)
     const pathTr = document.createElement('tr');
+    pathTr.setAttribute('role', 'row');
     const pathTh = document.createElement('th');
+    pathTh.setAttribute('role', 'rowheader');
     pathTh.scope = 'row';
     pathTh.textContent = 'Closed paths';
     const projPaths = projectPolicy.denyPaths;
@@ -151,7 +154,9 @@ function initSessionMergeDemo() {
       const eff = formatEffectiveAction(projDec, sessDec, sessionEnded);
 
       const tr = document.createElement('tr');
+      tr.setAttribute('role', 'row');
       const th = document.createElement('th');
+      th.setAttribute('role', 'rowheader');
       th.scope = 'row';
       const code = document.createElement('code');
       code.textContent = `actions.${actKey}`;

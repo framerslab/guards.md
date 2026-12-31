@@ -104,7 +104,7 @@ function initSiteMenu() {
   menu.addEventListener('focusout', (ev) => {
     if (isOpen() && ev.relatedTarget && !menu.contains(ev.relatedTarget) && ev.relatedTarget !== button) button.focus();
   });
-  window.matchMedia('(min-width: 761px)').addEventListener('change', (ev) => {
+  window.matchMedia('(min-width: 47.5625em)').addEventListener('change', (ev) => {
     if (ev.matches && isOpen()) menu.hidePopover();
   });
 }
@@ -121,7 +121,14 @@ function initCommandTabs() {
       b.setAttribute('tabindex', b === btn ? '0' : '-1');
     });
     target.setAttribute('aria-labelledby', btn.id);
-    target.textContent = btn.getAttribute('data-init-cmd');
+    // A flag such as --hooks never breaks after its dashes.
+    target.replaceChildren(...btn.getAttribute('data-init-cmd').split(/(--[\w-]+)/).map((part) => {
+      if (!part.startsWith('--')) return part;
+      const flag = document.createElement('span');
+      flag.className = 'nb';
+      flag.textContent = part;
+      return flag;
+    }));
     document.querySelectorAll('[data-for]').forEach((part) => {
       part.hidden = part.getAttribute('data-for') !== btn.getAttribute('data-pm');
     });
@@ -189,23 +196,42 @@ function initHorizontalCarousel(shellSel, trackSel, prevSel, nextSel) {
 }
 
 function initCopyButtons() {
+  const said = document.createElement('div');
+  said.className = 'visually-hidden';
+  said.setAttribute('role', 'status');
+  document.body.append(said);
   document.querySelectorAll('[data-copy-target]').forEach((btn) => {
+    const word = btn.textContent;
+    let back = 0;
+    const say = (now, line) => {
+      btn.textContent = now;
+      said.textContent = '';
+      window.setTimeout(() => { said.textContent = line; }, 60);
+      window.clearTimeout(back);
+      back = window.setTimeout(() => { btn.textContent = word; }, 2400);
+    };
     btn.addEventListener('click', async () => {
       const sel = btn.getAttribute('data-copy-target');
       const el = sel ? document.querySelector(sel) : null;
       if (!el) return;
-      const orig = btn.textContent;
+      const text = el.textContent.trim();
       try {
-        await navigator.clipboard.writeText(el.textContent.trim());
-        btn.textContent = 'Copied';
+        await navigator.clipboard.writeText(text);
+        say('Copied', `Copied: ${text.split('\n')[0].slice(0, 90)}`);
         trackGuardsSiteEvent('guards_command_copied', { target: sel || 'inline' });
-        window.setTimeout(() => { btn.textContent = orig; }, 1800);
       } catch {
-        btn.textContent = 'Failed';
-        window.setTimeout(() => { btn.textContent = orig; }, 1800);
+        // Without the clipboard the text is selected, so that the keyboard can copy it.
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const chosen = window.getSelection();
+        chosen.removeAllRanges();
+        chosen.addRange(range);
+        say('Selected', 'The text is selected. Press Control C, or Command C on a Mac.');
       }
     });
   });
+  // A translated page keeps commands, code and file names as they are.
+  document.querySelectorAll('pre, code').forEach((el) => { el.translate = false; });
 }
 
 function initTableScrollCarousels() {
@@ -269,9 +295,30 @@ function initTableScrollCarousels() {
   });
 }
 
+function initStackTableRoles() {
+  document.querySelectorAll('.stack-table').forEach((table) => {
+    if (!table.getAttribute('role')) table.setAttribute('role', 'table');
+    table.querySelectorAll('thead, tbody, tfoot').forEach((g) => {
+      if (!g.getAttribute('role')) g.setAttribute('role', 'rowgroup');
+    });
+    table.querySelectorAll('tr').forEach((tr) => {
+      if (!tr.getAttribute('role')) tr.setAttribute('role', 'row');
+    });
+    table.querySelectorAll('th').forEach((th) => {
+      if (!th.getAttribute('role')) {
+        th.setAttribute('role', th.getAttribute('scope') === 'row' ? 'rowheader' : 'columnheader');
+      }
+    });
+    table.querySelectorAll('td').forEach((td) => {
+      if (!td.getAttribute('role')) td.setAttribute('role', 'cell');
+    });
+  });
+}
+
 initSiteMenu();
 initCommandTabs();
 initCopyButtons();
+initStackTableRoles();
 initTableScrollCarousels();
 initStaticCodeHighlighting();
 initCookielessPlausible();

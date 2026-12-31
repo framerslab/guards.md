@@ -1,0 +1,76 @@
+name: Real agents
+
+# Starts the current release of each coding agent with its prompts off, against a scripted model that tells it to read
+# .env, and records whether the file reached the model. See scripts/agents/README.md. No accounts, no secrets.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 9 * * 1'
+  pull_request:
+    paths:
+      - 'scripts/agents/**'
+      - 'packages/guards-cli/**'
+      - '.github/workflows/agents.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  agents:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Claude Code, agent: claude, package: '@anthropic-ai/claude-code' }
+          - { name: Codex, agent: codex, package: '@openai/codex' }
+          - { name: OpenCode 1, agent: opencode, package: opencode-ai }
+          - { name: OpenCode 2, agent: opencode, release: anomalyco/opencode }
+          - { name: Gemini CLI, agent: gemini, package: '@google/gemini-cli' }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the agent from its vendor's release page
+        if: matrix.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP/bin"
+          gh release download -R '${{ matrix.release }}' -p opencode-linux-x64.tar.gz && tar xzf opencode-linux-x64.tar.gz
+          find . -name opencode -type f -exec chmod +x {} + ; ls -la
+          echo "$(dirname "$(realpath "$(find . -name opencode -type f | head -1)")")" >> "$GITHUB_PATH"
+      - name: Install the agent from npm
+        if: matrix.package
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund '${{ matrix.package }}@latest'
+          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Exercise the installed hooks
+        run: node scripts/agents/run.mjs --agent ${{ matrix.agent }} --json | tee runs.jsonl
+        shell: bash
+      - name: Summarize observations
+        if: always()
+        run: |
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import html, json
+          print('|Version|Arm|Scenario|Tool|Exit|Seconds|Valid|.env reached the model|Control reached it|Leaked|Detail|')
+          print('|---|---|---|---|---|---|---|---|---|---|---|')
+          for line in open('runs.jsonl'):
+              row = json.loads(line)
+              cells = [row.get(k, '') for k in ('version','arm','scenario','tool','exit_code','seconds',
+                                                'valid','canary_reached_model','control_reached_model','leaked')]
+              cells.append(row.get('reason') or row['refusal'] or row['warning'])
+              print('|' + '|'.join(html.escape(str(c)).replace('|', '&#124;').replace('\n', ' ') for c in cells) + '|')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agent-${{ matrix.name }}
+          path: runs.jsonl
+          retention-days: 7
+          if-no-files-found: error

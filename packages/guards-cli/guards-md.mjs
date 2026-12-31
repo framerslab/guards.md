@@ -7,6 +7,7 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
@@ -3357,8 +3358,7 @@ function buildClaudePermissionDenyRules(denyPaths) {
     }
     for (const v of variants) {
       out.add(`Read(${v})`);
-      out.add(`Edit(${v})`);
-      out.add(`Write(${v})`);
+      out.add(`Edit(${v})`); // covers every tool that writes a file; Claude Code warns about Write(path) rules
     }
   }
   for (const sp of [
@@ -3376,51 +3376,28 @@ function buildClaudePermissionDenyRules(denyPaths) {
     './.opencode/**',
   ]) {
     out.add(`Edit(${sp})`);
-    out.add(`Write(${sp})`);
   }
   return Array.from(out);
 }
 
-function toOpenCodeWildcard(pat) {
-  const clean = pat.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
-  if (clean.startsWith('**/')) return `*${clean.slice(2)}`;
-  return clean.replace(/\*\*/g, '*');
-}
-
-function buildOpenCodePermissions(denyPaths) {
-  const rules = [];
-  const seen = new Set();
-  const pushRule = (action, resource) => {
-    const key = `${action}:${resource}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    rules.push({ action, resource, effect: 'deny' });
-  };
-  for (const pat of denyPaths) {
-    const wc = toOpenCodeWildcard(pat);
-    pushRule('read', wc);
-    pushRule('edit', wc);
-    if (pat.startsWith('**/')) {
-      const bare = pat.slice(3);
-      pushRule('read', bare);
-      pushRule('edit', bare);
-    }
+// opencode.json without the rules that 1.3.2 and earlier put there, or null when it holds none. `empty` says that nothing
+// of the user's is left in a file we made.
+function withoutManagedOpenCodeRules(file, managed) {
+  if (managed.openCodePermissions.length === 0 || !fs.existsSync(file)) return null;
+  let config;
+  try {
+    config = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
   }
-  for (const sp of [
-    'GUARDS.md',
-    '*/GUARDS.md',
-    'guards.lock',
-    '*/guards.lock',
-    '.guards/*',
-    '.claude/settings.json',
-    '.claude/settings.local.json',
-    '.claude/hooks/*',
-    '.codex/*',
-    '.opencode/*',
-  ]) {
-    pushRule('edit', sp);
-  }
-  return rules;
+  if (!Array.isArray(config?.permissions)) return null;
+  const ours = new Set(managed.openCodePermissions);
+  const kept = config.permissions.filter((r) => !ours.has(`${r.action}:${r.resource}:${r.effect}`));
+  if (kept.length === config.permissions.length) return null;
+  config.permissions = kept;
+  if (kept.length === 0) delete config.permissions;
+  const empty = managed.createdFiles.includes('.opencode/opencode.json') && Object.keys(config).every((k) => k === '$schema');
+  return { empty, text: `${JSON.stringify(config, null, 2)}\n` };
 }
 
 function computeManagedIgnoreContent(existingText, denyPaths) {
@@ -3761,6 +3738,17 @@ function detectAllExistingAgents(dir) {
   return out;
 }
 
+// Agent settings in the home folder count in every project, while the hook they name exists only there.
+function refuseHomeFolder(dir) {
+  const real = (p) => (fs.existsSync(p) ? fs.realpathSync(p) : path.resolve(p));
+  const rel = path.relative(real(dir), real(os.homedir()));
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return;
+  console.error(`${dir} is your home folder or holds it. Agent settings there count in every project, and Claude Code would then refuse every call outside it. Nothing was written. Run this inside a repository, or name one with --dir.`);
+  process.exit(1);
+}
+
+const CODEX_APPROVAL = 'Start codex in this folder, trust the project, then open /hooks and approve this hook. Until you do, Codex skips it and says nothing, with --yolo too.';
+
 const GIT_HOOKS = [
   { file: 'pre-commit', mark: '# guards-md:git-pre-commit', args: '--agent git-pre-commit' },
   { file: 'commit-msg', mark: '# guards-md:git-commit-msg', args: '--agent git-commit-msg "$1"' },
@@ -4063,6 +4051,7 @@ function cmdInit(args) {
       sawPositionalDir = true;
     }
   }
+  if (installHooks) refuseHomeFolder(dir);
 
   if (explicitLinkAgents && noLinkAgents) {
     console.error('Cannot pass both --link-agents-md and --no-link-agents-md to init');
@@ -4231,6 +4220,8 @@ function applyHooksInstallation(args, opts = {}) {
     }
   }
 
+  refuseHomeFolder(dir);
+
   const { agents, installGit } = opts.explicitAgents
     ? { agents: opts.explicitAgents, installGit: Boolean(opts.installGit) }
     : parseRequestedAgents(args, dir);
@@ -4255,7 +4246,6 @@ function applyHooksInstallation(args, opts = {}) {
   const preflightJsonTargets = [];
   if (agentSet.has('claude')) preflightJsonTargets.push(path.join(dir, '.claude', 'settings.json'));
   if (agentSet.has('codex')) preflightJsonTargets.push(path.join(dir, '.codex', 'hooks.json'));
-  if (agentSet.has('opencode')) preflightJsonTargets.push(path.join(dir, '.opencode', 'opencode.json'));
   if (agentSet.has('cursor')) preflightJsonTargets.push(path.join(dir, '.cursor', 'hooks.json'));
   if (agentSet.has('windsurf')) preflightJsonTargets.push(path.join(dir, '.windsurf', 'hooks.json'));
   if (agentSet.has('gemini')) preflightJsonTargets.push(path.join(dir, '.gemini', 'settings.json'));
@@ -4374,9 +4364,10 @@ function applyHooksInstallation(args, opts = {}) {
             && entry.hooks.some((h) => typeof h?.command === 'string' && h.command.includes('.guards/deny-paths-hook.mjs'))
           ),
       );
+      // onFailure: a hook that cannot start refuses the call too (Codex 0.175; older ones skip the key).
       filteredPre.push({
         matcher: '^(apply_patch|read_file|write_file|edit_file|view_file|Bash|shell|exec_command)$',
-        hooks: [{ type: 'command', command: cmd }],
+        hooks: [{ type: 'command', command: cmd, onFailure: 'block' }],
       });
       const codexConfig = {
         ...parsed,
@@ -4405,59 +4396,47 @@ function applyHooksInstallation(args, opts = {}) {
       }
 
       const pluginPath = path.join(openCodePluginsDir, 'guards-md-deny-paths.js');
-      const pluginSource = `import { execFileSync } from 'node:child_process';
+      const pluginSource = `import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url));
-const HOOK_PATH = path.resolve(PLUGIN_DIR, '../../.guards/deny-paths-hook.mjs');
+const HOOK_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.guards/deny-paths-hook.mjs');
 
-export default function guardsMdDenyPathsPlugin() {
-  return {
-    'tool.execute.before': async (input, output) => {
-      const payload = JSON.stringify({ tool_name: input.tool, tool_input: output.args || {} });
-      try {
-        execFileSync(process.execPath, [HOOK_PATH, '--agent', 'opencode', '--event', 'pre'], {
-          input: payload,
-          stdio: ['pipe', 'ignore', 'pipe'],
-        });
-      } catch (err) {
-        const msg = err?.stderr ? String(err.stderr).trim() : 'Blocked by GUARDS.md deny_paths';
-        throw new Error(msg);
-      }
-    },
-  };
+// Asks the hook before a tool runs. A refusal, and a check that cannot run, both stop the call.
+function check(tool, args) {
+  const asked = spawnSync('node', [HOOK_PATH, '--agent', 'opencode', '--event', 'pre'], {
+    input: JSON.stringify({ tool_name: tool, tool_input: args || {} }),
+    encoding: 'utf8',
+  });
+  if (asked.status === 0) return;
+  throw new Error((asked.stderr || '').trim() || \`GUARDS.md: the check could not run (\${asked.error?.message || \`exit \${asked.status}\`}). It needs Node 18 or newer on the PATH.\`);
 }
+
+// OpenCode 1 (1.18.29 and newer) calls server(), OpenCode 2 calls setup().
+export default {
+  id: 'guards-md',
+  async server() {
+    return { 'tool.execute.before': async (input, output) => check(input.tool, output.args) };
+  },
+  async setup(ctx) {
+    await ctx.tool.hook('execute.before', (event) => check(event.tool, event.input));
+  },
+};
 `;
       if (writeManagedFile(pluginPath, pluginSource, undefined)) touched.push(pluginPath);
       installed.push(pluginPath);
 
+      // 1.3.2 and earlier also wrote OpenCode 2 permission rules into opencode.json. OpenCode 1 does not start with those.
       const openCodeConfigPath = path.join(openCodeRoot, 'opencode.json');
-      const ocConfig = preflightParsedJson.get(openCodeConfigPath) || { $schema: 'https://opencode.ai/config.json' };
-      const ocKey = (r) => `${r.action}:${r.resource}:${r.effect}`;
-      const prevOcKeys = new Set(prevManaged.openCodePermissions);
-      const userOcPerms = (Array.isArray(ocConfig.permissions) ? ocConfig.permissions : []).filter(
-        (r) => !prevOcKeys.has(ocKey(r)),
-      );
-      const preExistingUserOcKeys = new Set(userOcPerms.map(ocKey));
-      const desiredPerms = buildOpenCodePermissions(denyPaths);
-      const permKeys = new Set(preExistingUserOcKeys);
-      for (const rule of desiredPerms) {
-        const key = ocKey(rule);
-        if (!permKeys.has(key)) {
-          userOcPerms.push(rule);
-          permKeys.add(key);
-        }
-      }
-      nextManaged.openCodePermissions = desiredPerms
-        .map(ocKey)
-        .filter((k) => prevOcKeys.has(k) || !preExistingUserOcKeys.has(k));
-      manifestDirty = true;
-      ocConfig.permissions = userOcPerms;
-      if (writeManagedFile(openCodeConfigPath, `${JSON.stringify(ocConfig, null, 2)}\n`, undefined)) {
+      const cleaned = withoutManagedOpenCodeRules(openCodeConfigPath, prevManaged);
+      if (cleaned) {
         touched.push(openCodeConfigPath);
+        nextManaged.openCodePermissions = [];
+        manifestDirty = true;
+        if (cleaned.empty) nextManaged.createdFiles = nextManaged.createdFiles.filter((f) => f !== '.opencode/opencode.json');
+        if (!dryRun && cleaned.empty) fs.unlinkSync(openCodeConfigPath);
+        else if (!dryRun) fs.writeFileSync(openCodeConfigPath, cleaned.text, 'utf8');
       }
-      installed.push(openCodeConfigPath);
     }
 
     if (agentSet.has('cursor')) {
@@ -4633,10 +4612,11 @@ export default function guardsMdDenyPathsPlugin() {
   }
 
   if (!silent) {
-    console.log(`${dryRun ? '[dry-run] ' : ''}Installed GUARDS.md native permissions and fail-closed hooks (${agents.join(', ') || 'none'}${installGit ? ', git' : ''}):`);
+    console.log(`${dryRun ? '[dry-run] ' : ''}Installed the GUARDS.md check for ${[...agents, ...(installGit ? ['git'] : [])].join(', ') || 'no agent'}:`);
     for (const p of installed) console.log(`  - ${p}`);
     console.log('Next: commit GUARDS.md, .guards and the files above. Until then git clean or git stash -u, run by anybody, takes them away.');
     if (agentSet.has('claude')) console.log('Claude Code before 2.1.295 lets a call through when the hook itself cannot start. Later versions refuse it.');
+    if (agentSet.has('codex')) console.log(`Codex: one step is left to you. ${CODEX_APPROVAL}`);
     console.log('Note: Native permissions and hooks enforce deny_paths and protect GUARDS.md. Run unrestricted shell tools inside an OS or container sandbox.');
     for (const reason of gitSkipped) console.error(reason);
     if (gitSkipped.length > 0) process.exitCode = 1;
@@ -4863,9 +4843,6 @@ function cmdUninstall(args) {
     if (rel === '.cursor/hooks.json') {
       return keys.every((k) => k === 'version' && cfg.version === 1);
     }
-    if (rel === '.opencode/opencode.json') {
-      return keys.every((k) => k === '$schema' && cfg.$schema === 'https://opencode.ai/config.json');
-    }
     return keys.length === 0;
   };
 
@@ -4934,28 +4911,11 @@ function cmdUninstall(args) {
   }
 
   const ocConfigPath = path.join(dir, '.opencode', 'opencode.json');
-  if (fs.existsSync(ocConfigPath)) {
-    try {
-      const ocCfg = JSON.parse(fs.readFileSync(ocConfigPath, 'utf8'));
-      if (Array.isArray(ocCfg.permissions) && managed.openCodePermissions.length > 0) {
-        const managedOcSet = new Set(managed.openCodePermissions);
-        const nextPerms = ocCfg.permissions.filter((r) => !managedOcSet.has(`${r.action}:${r.resource}:${r.effect}`));
-        if (nextPerms.length !== ocCfg.permissions.length) {
-          ocCfg.permissions = nextPerms;
-          const shouldDelete = canDeleteCreatedConfigObject('.opencode/opencode.json', ocCfg);
-          removed.push(ocConfigPath);
-          if (!dryRun) {
-            if (shouldDelete) {
-              fs.unlinkSync(ocConfigPath);
-            } else {
-              fs.writeFileSync(ocConfigPath, `${JSON.stringify(ocCfg, null, 2)}\n`, 'utf8');
-            }
-          }
-        }
-      }
-    } catch {
-      // ignore
-    }
+  const ocCleaned = withoutManagedOpenCodeRules(ocConfigPath, managed);
+  if (ocCleaned) {
+    removed.push(ocConfigPath);
+    if (!dryRun && ocCleaned.empty) fs.unlinkSync(ocConfigPath);
+    else if (!dryRun) fs.writeFileSync(ocConfigPath, ocCleaned.text, 'utf8');
   }
 
   const codexHooks = path.join(dir, '.codex', 'hooks.json');
@@ -5158,7 +5118,7 @@ function cmdDoctor(args) {
   const agentChecks = [
     ['claude', ['.claude/settings.json']],
     ['codex', ['.codex/hooks.json']],
-    ['opencode', ['.opencode/opencode.json', '.opencode/plugins/guards-md-deny-paths.js']],
+    ['opencode', ['.opencode/plugins/guards-md-deny-paths.js']],
     ['cursor', ['.cursor/hooks.json', '.cursorignore']],
     ['windsurf', ['.windsurf/hooks.json', '.codeiumignore']],
     ['cline', ['.clinerules/hooks/PreToolUse', '.clineignore']],
@@ -5176,6 +5136,7 @@ function cmdDoctor(args) {
       agent: name,
       configured: present.length === relFiles.length,
       files: present,
+      ...(name === 'codex' && present.length > 0 ? { note: `Doctor cannot see whether the hook is approved. ${CODEX_APPROVAL}` } : {}),
     };
   });
 
@@ -5244,6 +5205,7 @@ function cmdDoctor(args) {
     }
     const wired = agents.filter((a) => a.configured).map((a) => a.agent);
     console.log(`  Wired targets (${wired.length}): ${wired.length > 0 ? wired.join(', ') : 'none'}`);
+    for (const a of agents) if (a.note) console.log(`  ${a.agent}: ${a.note}`);
   }
   process.exit(ok ? 0 : 1);
 }

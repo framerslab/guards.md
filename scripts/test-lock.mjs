@@ -71,7 +71,10 @@ if (!onWindows) {
   is('Claude Code: the sandbox is on, has to start, and lets no command out', box.enabled && box.failIfUnavailable && box.allowUnsandboxedCommands === false, JSON.stringify(box));
   is('Claude Code: .env is shut at the top and below', box.filesystem.denyRead.includes('./.env') && box.filesystem.denyRead.includes('./**/.env'));
   is('Claude Code: the template opens, at the top and in every folder', ['./.env.example', './**/.env.example'].every((x) => box.filesystem.allowRead.includes(x)), box.filesystem.allowRead.join(' '));
-  is('Claude Code: package caches can be written, nothing on the PATH can', box.filesystem.allowWrite.includes('~/.npm') && !box.filesystem.allowWrite.some((x) => /(?:^|\/)s?bin(?:\/|$)/.test(x) || ['~', '~/', '/', '~/.cargo', '~/go', '~/.bun'].includes(x)));
+  is('Claude Code: package caches can be written, nothing on the PATH can', box.filesystem.allowWrite.includes('~/.npm/_cacache') && !box.filesystem.allowWrite.some((x) => /(?:^|\/)s?bin(?:\/|$)/.test(x) || ['~', '~/', '/', '~/.cargo', '~/go', '~/.bun'].includes(x)));
+  // npx starts programs from ~/.npm/_npx, and an MCP server started with npx runs outside the sandbox.
+  is('Claude Code: of ~/.npm only the downloads and the logs, not the programs that npx starts', !box.filesystem.allowWrite.some((x) => x === '~/.npm' || x.includes('_npx')) && box.filesystem.allowWrite.includes('~/.npm/_logs'), box.filesystem.allowWrite.join(' '));
+  is('it says where commands can still write, and what that means', /Commands can write in the project and in the package caches in your home folder\. A program they leave there runs outside the lock/.test(r.out), r.out);
   const toml = p.read(CODEX);
   is('Codex: the profile is chosen above the first table', toml.indexOf('default_permissions = "guards"') > -1 && toml.indexOf('default_permissions') < toml.indexOf('['), toml);
   is('Codex: .env is shut, in every folder and whatever its capitals', toml.includes(`"${anyCase('**/.env')}" = "deny"`) && toml.includes('extends = ":workspace"'), toml);
@@ -88,6 +91,8 @@ if (!onWindows) {
     is('Codex: a key in other capitals is shut', ['certs/SERVER.PEM', 'server.pem', 'a/b/Id_Rsa.old'].every(shut), toml);
   }
   is('Codex: no network and no commits by itself', !/network|"\.git"/.test(toml));
+  // Codex starts the check from .guards outside its sandbox, so a command that could write there could switch it off.
+  is('Codex: a command can read the check and the list, and change neither', toml.includes('".guards" = "read"') && toml.includes('"GUARDS.md" = "read"'), toml);
   is('Codex: it says that nothing was tried without Codex here', /Codex: written, and not tried, because Codex is not on this machine/.test(r.out), r.out);
   const seen = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: p.dir, encoding: 'utf8' }).stdout;
   is('git does not offer the personal settings file or the note', !/settings\.local|lock\.json/.test(seen) && seen.includes(CODEX), seen);
@@ -98,6 +103,8 @@ if (!onWindows) {
   is('sync --check is content', p.cli('sync', '--check').exit === 0, p.cli('sync', '--check').out);
   const free = p.cli('lock', '--free');
   is('--free opens the network and commits in Codex', /\[permissions\.guards\.network\]\r?\nenabled = true/.test(p.read(CODEX)) && p.read(CODEX).includes('".git" = "write"'), free.out);
+  // git runs what stands in .git/hooks, and .git/config says where it looks for them, at the person's next commit and outside the sandbox.
+  is('--free keeps the hooks of git and its config shut, and says so', ['".git/hooks" = "read"', '".git/config" = "read"'].every((x) => p.read(CODEX).includes(x)) && /\.git\/hooks and \.git\/config stay shut/.test(free.out), `${free.out}\n${p.read(CODEX)}`);
   const off = p.cli('lock', '--off');
   is('--off takes out the files that were not there before', off.exit === 0 && [CLAUDE, CODEX, NOTE].every((f) => p.read(f) === null), off.out);
   is('--off leaves no line of ours in this clone of git', !fs.readFileSync(path.join(p.dir, '.git/info/exclude'), 'utf8').includes('guards-md'));
@@ -167,6 +174,7 @@ if (!onWindows) {
   is('and a path that leads out of that folder is not written, as the check closes nothing for it', !nested.some((x) => /own\.json|top-of-api/.test(x)), nested.join(' '));
   is('a GUARDS.md in a folder called build counts, as it does for the check', nested.includes('./build/signing.txt') && nested.includes('./build/**/signing.txt'), nested.join(' '));
   is('"**" in a folder\'s own GUARDS.md closes that folder, and the lock goes on', nested.includes('./private') && !nested.some((x) => x === './**' || x === './*'), nested.join(' '));
+  is('Codex: a folder\'s own GUARDS.md is kept from change as well', ['"packages/api/GUARDS.md" = "read"', '"build/GUARDS.md" = "read"'].every((x) => p.read(CODEX).includes(x)), p.read(CODEX));
   p.put('GUARDS.md', p.read('GUARDS.md').replace('mode: enforce', 'mode: dry-run'));
   const dry = p.cli('lock');
   is('mode: dry-run closes nothing, so nothing is locked', dry.exit === 1 && /mode: dry-run/.test(dry.out), dry.out);

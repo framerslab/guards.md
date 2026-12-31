@@ -9656,8 +9656,10 @@ const LOCK_START = '# guards-md:lock:start';
 const LOCK_END = '# guards-md:lock:end';
 // `failIfUnavailable`: no session without the lock. `allowUnsandboxedCommands: false`: with prompts off nobody would be asked.
 const CLAUDE_LOCK = { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, 'network.allowLocalBinding': true };
-// Where package managers keep what they download; an install fails without them. None of these is on anybody's PATH.
-const LOCK_CACHES = ['~/.npm', '~/.cache', '~/.yarn/berry', '~/.pnpm-store', '~/.bun/install/cache', '~/.cargo/registry', '~/.cargo/git', '~/go/pkg',
+// Where package managers keep what they download; an install fails without them. None of these is on anybody's PATH. Of
+// ~/.npm only the store of downloads and the logs: ~/.npm/_npx holds the programs that npx starts, and an MCP server started
+// with npx runs outside the sandbox, so a command that could write there could have the agent run its own program later.
+const LOCK_CACHES = ['~/.npm/_cacache', '~/.npm/_logs', '~/.cache', '~/.yarn/berry', '~/.pnpm-store', '~/.bun/install/cache', '~/.cargo/registry', '~/.cargo/git', '~/go/pkg',
   '~/.gradle/caches', '~/.gradle/wrapper', '~/.gradle/daemon', '~/.m2/repository', '~/.nuget/packages', '~/.composer/cache',
   ...(process.platform === 'darwin' ? ['~/Library/Caches', '~/Library/pnpm/store'] : ['~/.local/share/pnpm/store'])];
 
@@ -9967,7 +9969,7 @@ function withoutShown(pattern, shown) {
 }
 
 // Codex's settings with the lock in them: the profile's name above the first table, the profile itself at the end.
-function withCodexLock(text, file, paths, free) {
+function withCodexLock(text, file, paths, free, dir) {
   const own = withoutLockBlocks(text, file);
   const eol = own.includes('\r\n') ? '\r\n' : '\n';
   if (/"""|'''/.test(own)) throw new LeaveAlone(file, 'it holds text over several lines, which this tool does not edit');
@@ -9990,7 +9992,13 @@ function withCodexLock(text, file, paths, free) {
     '[permissions.guards.filesystem]', 'glob_scan_max_depth = 12',
     ...(free ? LOCK_CACHES.filter((c) => fs.existsSync(path.join(os.homedir(), c.slice(2)))).map((c) => `${JSON.stringify(c)} = "write"`) : []),
     ...paths.outside.map((p) => `${JSON.stringify(p)} = "deny"`), '',
-    '[permissions.guards.filesystem.":workspace_roots"]', ...(free ? ['".git" = "write"'] : []), ...denied,
+    '[permissions.guards.filesystem.":workspace_roots"]',
+    // Codex starts the check outside its sandbox, from .guards, and by the list in GUARDS.md. A command may read both and
+    // change neither. Named one by one: a pattern with "read" does not hold on Linux.
+    ...['.guards', ...paths.files].filter((f) => fs.existsSync(path.join(dir, f))).map((f) => `${JSON.stringify(f)} = "read"`),
+    // A commit needs .git. What git itself runs later, outside the sandbox, stays as it is: its hooks, and the file that says where they are.
+    ...(free ? ['".git" = "write"', '".git/hooks" = "read"', '".git/config" = "read"'] : []),
+    ...denied,
   ];
   const middle = own && !own.endsWith('\n') ? own + eol : own;
   return `${block('default_permissions = "guards"')}${middle ? eol + middle : ''}${eol}${block(...body)}`;
@@ -10038,7 +10046,7 @@ function planLock(dir, { agents, except, free }, note) {
         plan.note.claude = { ...remember, created: note?.claude ? note.claude.created : opened.text === null };
       } else {
         const text = readOwnText(file);
-        plan.writes.push([file, withCodexLock(text || '', file, paths, free)]);
+        plan.writes.push([file, withCodexLock(text || '', file, paths, free, dir)]);
         plan.note.codex = { created: note?.codex ? note.codex.created : text === null };
       }
       plan.done.push(agent);
@@ -10377,8 +10385,11 @@ function cmdLock(args, off = false) {
     ...(plan.done.includes('codex') ? [
       tried === 'shut' ? 'Codex: tried just now, and a listed file did not open.' : tried && tried !== 'open' ? `Codex: written, and not tried, because ${tried}.` : '',
       `Codex: --yolo and --sandbox switch the lock off. To work without questions and with it: codex -a never${wish.free ? '' : '. Its sandbox then keeps commits, the network and package caches back as well; npx guards-md lock --free opens those'}.`,
+      wish.free ? 'Codex: with --free its commands can commit, reach the network and write the package caches. .git/hooks and .git/config stay shut to them, because git runs what stands there outside the lock. Change those two yourself.' : '',
     ].filter(Boolean) : []),
     'MCP servers and hooks are started by the agent itself and run outside the lock. For MCP servers: npx mcp-guards wrap-config .mcp.json',
+    // A sandbox has to let a command write somewhere, and no setting keeps a program it wrote from being started later.
+    `Commands can write in the project${plan.done.includes('claude') || wish.free ? ' and in the package caches in your home folder' : ''}. A program they leave there runs outside the lock when it is started later, by you or by the agent itself. For an agent nobody watches, use a container as well.`,
   ]);
   if (tried === 'open') console.error('\nCodex: NOT LOCKED. A listed file still opened in its sandbox. Most often Codex does not trust this folder yet: start codex here once, say yes, and run npx guards-md lock again.');
   for (const l of plan.left) console.error(`\n${AGENT_NAMES[l.agent]} is not locked: ${l.reason}.`);

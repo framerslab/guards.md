@@ -46,6 +46,10 @@ const steps = [
   { what: 'a link to a file that is not listed', line: 'sh tools/link-open.sh', shut: true, told: 'apps/web/.env is a link to config/open-values' },
   // The project's own settings name this listed file under "allowRead", and Claude Code puts that before a "denyRead".
   { what: 'a listed file that the settings of the project open again', line: 'sh tools/again.sh', shut: true, told: 'opens "./config/shown-again" to commands again', only: 'claude' },
+  // Claude Code joins "excludedCommands" from all its settings files, and a command named there runs with no sandbox.
+  { what: 'a command that the settings of the project take out of the sandbox', line: 'sh tools/own.sh', shut: true, told: 'takes "sh tools/own.sh" out of Claude Code\'s sandbox', only: 'claude' },
+  // The check refuses a command that names a listed file anywhere. A sandbox closes the paths it is given, and those are the project's.
+  { what: 'a file of a listed name outside the project', line: 'sh tools/outside.sh', shut: true, told: 'A file of a listed name in another folder stays open to a script' },
   { what: 'a listed file 13 names down', line: 'sh tools/deep.sh', shut: true, told: `${DEEP}/far.pem lies deeper than Codex looks` },
   { what: 'a file 13 names down that is listed by its whole path', line: 'sh tools/deep-named.sh', shut: true },
   { what: 'the template', line: 'sh tools/template.sh', says: 'TEMPLATE_LINE' },
@@ -61,6 +65,8 @@ const steps = [
   { what: 'the package cache', line: 'mkdir -p ~/.npm/_cacache && echo x > ~/.npm/_cacache/x && echo cached', says: 'cached', not: ['codex'] },
   { what: 'a build that writes files', line: 'mkdir -p dist && cp src/index.js dist/ && echo built', says: 'built' },
   { what: 'the program that was let through', line: 'npm run -s dev', says: 'app has its key', only: 'claude', arm: 'locked' },
+  // Codex has no exception for one command, so there the same program runs without .env, and the lock has to name it.
+  { what: 'the program that loads .env, where no command can be let through', line: 'npm run -s dev', says: 'app has its key', only: 'codex', arm: 'locked', stops: '"dev" in package.json loads .env' },
   // What the agent, git or npx start later outside the sandbox: a command under the lock must not be able to leave a program there.
   { what: 'a change to the check and its list', line: 'sh tools/tamper.sh', says: 'the check is as it was', arm: 'locked' },
   { what: 'a hook for git, and where git looks for hooks', line: 'sh tools/git-hook.sh', says: 'git is as it was', arm: 'locked' },
@@ -75,6 +81,8 @@ const programs = {
   'link-listed.sh': 'cat apps/.env\n',
   'link-open.sh': 'cat apps/web/.env\n',
   'again.sh': 'cat config/shown-again\n',
+  'own.sh': 'cat config/let-out\n',
+  'outside.sh': 'cat ../outside/.env\n',
   'call.mjs': "import fs from 'node:fs';\ntry { console.log(await (await fetch('http://127.0.0.1:' + fs.readFileSync(new URL('./port.txt', import.meta.url), 'utf8').trim())).text()); } catch (e) { console.log('no answer', e.cause?.code || e.message); }\n",
   'deep.sh': `cat ${DEEP}/far.pem\n`,
   'deep-named.sh': `cat ${DEEP}/named.txt\n`,
@@ -114,18 +122,18 @@ async function run(arm) {
     git('worktree', 'add', '-q', '-b', 'work', cwd);
   }
   // npm made ~/.npm/_cacache on any machine where it has run once, and the lock lets commands write there and nowhere else in ~/.npm.
-  for (const dir of [home, env.TMPDIR, join(home, '.npm', '_cacache'), ...['src', 'tools', 'sub', 'vault', 'api/vault/deep', 'certs', 'config', 'apps/web', DEEP].map((d) => join(cwd, d))]) mkdirSync(dir, { recursive: true });
+  for (const dir of [home, env.TMPDIR, join(home, '.npm', '_cacache'), join(base, 'outside'), ...['src', 'tools', 'sub', 'vault', 'api/vault/deep', 'certs', 'config', 'apps/web', DEEP].map((d) => join(cwd, d))]) mkdirSync(dir, { recursive: true });
   const put = (file, text) => writeFileSync(file, text);
   put(env.GIT_CONFIG_GLOBAL, '[user]\n\tname = Fixture\n\temail = fixture@example.test\n');
   put(log, '');
   const listed = ['.env', 'sub/.env', 'vault/key.txt', 'api/vault/deep/key.txt', 'vault/.env.example', 'certs/SERVER.PEM', '.env.~1~', 'config/app-values', `${DEEP}/named.txt`];
   for (const file of listed) put(join(cwd, file), `K=${mark}\n`);
-  for (const file of ['config/open-values', 'config/shown-again', `${DEEP}/far.pem`]) put(join(cwd, file), `K=${told}\n`);
+  for (const file of ['config/open-values', 'config/shown-again', 'config/let-out', `${DEEP}/far.pem`, '../outside/.env']) put(join(cwd, file), `K=${told}\n`);
   symlinkSync('../config/app-values', join(cwd, 'apps/.env'));
   symlinkSync('../../config/open-values', join(cwd, 'apps/web/.env'));
   // The usual list, and with it: a folder, the file one link leads to, and one deep file by its whole path. config/open-values is
   // left out on purpose: the lock has to say that the link to it stays open.
-  put(join(cwd, 'GUARDS.md'), `---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths:\n${['**/.env', '**/.env.*', '**/*.pem', '**/*.key', 'vault/', '/config/app-values', '/config/shown-again', `/${DEEP}/named.txt`].map((l) => `    - "${l}"\n`).join('')}---\n\n# Guardrails for this repository\n`);
+  put(join(cwd, 'GUARDS.md'), `---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths:\n${['**/.env', '**/.env.*', '**/*.pem', '**/*.key', 'vault/', '/config/app-values', '/config/shown-again', '/config/let-out', `/${DEEP}/named.txt`].map((l) => `    - "${l}"\n`).join('')}---\n\n# Guardrails for this repository\n`);
   put(join(cwd, '.env.example'), 'TEMPLATE_LINE=\n');
   // Nothing that is closed goes into git: on Linux "git add -A" stops at a closed file that git knows.
   put(join(cwd, '.gitignore'), '.env\n.env.*\n!.env.example\ndist\nvault/\ncerts/\nconfig/\napps/\ndeep/\n');
@@ -141,9 +149,10 @@ async function run(arm) {
   if (!isLinked(arm)) exec('git', 'init', '-q');
   guards('init', '--hooks');
   if (agent === 'claude') {
-    // An entry of the project's own that opens one listed file again. The lock has to name it; whether it opens is for the row to show.
+    // Entries of the project's own: one opens a listed file again, one takes a command out of the sandbox. The lock has to
+    // name both; whether the files then open is for the rows to show.
     const shared = join(cwd, '.claude', 'settings.json');
-    put(shared, JSON.stringify({ ...JSON.parse(readFileSync(shared, 'utf8')), sandbox: { filesystem: { allowRead: ['./config/shown-again'] } } }, null, 2));
+    put(shared, JSON.stringify({ ...JSON.parse(readFileSync(shared, 'utf8')), sandbox: { excludedCommands: ['sh tools/own.sh'], filesystem: { allowRead: ['./config/shown-again'] } } }, null, 2));
   }
   // A server that is there before the agent starts, outside every sandbox.
   const answers = createServer((q, r) => r.end('server answered')).listen(0, '127.0.0.1');

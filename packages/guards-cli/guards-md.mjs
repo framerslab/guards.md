@@ -9906,9 +9906,13 @@ function withClaudeLock(opened, value, paths, except, dir) {
   }
   if (process.platform === 'linux') {
     const env = settingAt(opened, next, 'env', 'object');
-    if (env.GIT_CONFIG_COUNT === undefined) {
-      note.env = { set: gitForAgent(dir), made: next.env === undefined, ...(next.env !== undefined && next.env !== env ? { stood: next.env } : {}) };
-      next.env = { ...env, ...note.env.set };
+    const set = gitForAgent(dir);
+    // Only where none of the three names is taken. A value of the person's under one of them would be written over, and
+    // --off, which takes out what equals ours, could not bring it back.
+    if (!Object.keys(set).some((key) => Object.hasOwn(env, key))) {
+      if (!isOwnLockIgnore(dir)) throw new LeaveAlone(path.join(dir, LOCK_IGNORE), 'it is not the list that guards-md lock writes there. Move it away, and run this again');
+      note.env = { set, made: next.env === undefined, ...(next.env !== undefined && next.env !== env ? { stood: next.env } : {}) };
+      next.env = { ...env, ...set };
     }
   }
   return { value: next, note };
@@ -10560,13 +10564,26 @@ function cmdLock(args, off = false) {
     console.error(`Nothing was locked: ${plan.paths.nothing}.`);
     process.exit(1);
   }
-  const touched = dryRun ? plan.writes.filter(([file, text]) => readOwnText(file) !== text).map(([file]) => file) : carryOutLock(dir, plan);
+  const codexFile = path.join(dir, LOCK_FILES.codex);
+  const stood = plan.done.includes('codex') && !dryRun ? readOwnText(codexFile) : null;
+  let touched = dryRun ? plan.writes.filter(([file, text]) => readOwnText(file) !== text).map(([file]) => file) : carryOutLock(dir, plan);
   let tried = plan.done.includes('codex') && !dryRun ? tryCodexLock(dir, plan.paths) : '';
   if (tried.startsWith('broken: ')) {
-    // Every command would fail, so Codex gets its settings back.
-    takeLockOut(dir, false, ['codex']);
+    // Every command would fail, so Codex's file goes back to what it was before this run: without the lock, or with the
+    // lock an earlier run put in, which the note still knows.
+    const why = `its sandbox does not start here (${tried.slice(8)})`;
+    const earlier = stood !== null && stood.includes(LOCK_START);
+    let failed = '';
+    try {
+      if (earlier) writeWhole(codexFile, stood);
+      else failed = takeLockOut(dir, false, ['codex']).left[0]?.reason || '';
+    } catch (err) {
+      if (!err.code) throw err;
+      failed = `${codexFile} could not be written (${err.code})`;
+    }
     plan.done = plan.done.filter((x) => x !== 'codex');
-    plan.left.push({ agent: 'codex', reason: `its sandbox does not start here (${tried.slice(8)}), and its settings are as they were` });
+    plan.left.push(failed ? { agent: 'codex', reason: `${why}, and its settings could not be put back as they were: ${failed}` } : earlier ? { agent: 'codex', reason: why, earlier: true } : { agent: 'codex', reason: `${why}, and its settings are as they were` });
+    if (!failed) touched = touched.filter((file) => file !== codexFile);
     tried = '';
   }
   const stops = whatTheLockStops(dir, wish.except, plan.paths.list);

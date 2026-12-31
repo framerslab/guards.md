@@ -426,6 +426,22 @@ if (process.platform !== 'win32') {
   const list = fine.read('.guards/lock.ignore');
   is('Linux: the git commands of the agent pass by the placeholders of its sandbox, and what the person ignores everywhere', fine.json(CLAUDE).env.GIT_CONFIG_VALUE_0 === path.join(fine.dir, '.guards/lock.ignore') && /^\.bash_profile$/m.test(list) && /^\.claude\/agents$/m.test(list) && /^\.claude\/commands$/m.test(list) && /^\*\.swp$/m.test(list), list);
   is('Linux: --off takes that out as well', fine.cli('lock', '--off').exit === 0 && fine.read(CLAUDE) === null && fine.read('.guards/lock.ignore') === null);
+  // The three names under "env" by which the agent's git gets its list. A value of the person's under one of them is not written over.
+  const mine = '{\n  "env": {\n    "GIT_CONFIG_KEY_0": "user.name",\n    "GIT_CONFIG_VALUE_0": "Me"\n  }\n}\n';
+  fine.put(CLAUDE, mine);
+  const own = fine.cli('lock', '--agent', 'claude');
+  is('Linux: git settings of the person\'s own under "env" stay as they are', own.exit === 0 && fine.json(CLAUDE).sandbox.enabled === true && JSON.stringify(fine.json(CLAUDE).env) === '{"GIT_CONFIG_KEY_0":"user.name","GIT_CONFIG_VALUE_0":"Me"}', fine.read(CLAUDE));
+  is('Linux: and --off gives that file back byte for byte', fine.cli('lock', '--off').exit === 0 && fine.read(CLAUDE) === mine, fine.read(CLAUDE));
+  for (const text of ['{"env": null}', '{"env": {"A": "1"}}', '']) {
+    fine.put(CLAUDE, text);
+    const on = fine.cli('lock', '--agent', 'claude');
+    const set = /"GIT_CONFIG_COUNT":\s*"1"/.test(fine.read(CLAUDE));
+    is(`Linux: ${JSON.stringify(text)} comes back byte for byte`, on.exit === 0 && set && fine.cli('lock', '--off').exit === 0 && fine.read(CLAUDE) === text, JSON.stringify(fine.read(CLAUDE)));
+  }
+  fine.put('.guards/lock.ignore', 'mine\n');
+  fine.put(CLAUDE, '{}\n');
+  const foreign = fine.cli('lock', '--agent', 'claude');
+  is('Linux: a file called .guards/lock.ignore that this tool did not write is not written over', foreign.exit === 1 && /lock\.ignore is left as it is: it is not the list that guards-md lock writes there\. Move it away/.test(foreign.out) && fine.read('.guards/lock.ignore') === 'mine\n' && fine.read(CLAUDE) === '{}\n', foreign.out);
   const answers = { shut: 'echo guards-md-plain; echo "cat: denied" >&2; exit 1', open: 'echo guards-md-plain; echo guards-md-closed', broken: 'echo "no sandbox here" >&2; exit 1' };
   for (const [name, line] of Object.entries(answers)) {
     const c = place(`codex-${name}`, { bin: { codex: `#!/bin/sh\n${line}\n` } });
@@ -435,6 +451,18 @@ if (process.platform !== 'win32') {
     if (name === 'broken') is('Codex cannot start its sandbox: said so, and its settings are taken back', t.exit === 1 && /Codex is not locked: its sandbox does not start here \(no sandbox here\)/.test(t.out) && c.read(CODEX) === null && c.read(NOTE) === null, t.out);
     is(`Codex ${name}: nothing of the trial is left`, !fs.readdirSync(path.join(c.dir, '.guards')).some((f) => f.startsWith('try-')));
   }
+  // A sandbox that stops starting after the lock went in. The second run must leave Codex's file as it was before that run:
+  // with the earlier lock in it, which the note still knows, and not without any.
+  const later = place('codex-later');
+  later.put(CODEX, 'model = "x"\n');
+  later.cli('lock', '--agent', 'codex');
+  const stood = later.read(CODEX);
+  later.put('GUARDS.md', later.read('GUARDS.md').replace(/deny_paths:\n/, 'deny_paths:\n    - "**/*.sqlite"\n'));
+  fs.writeFileSync(path.join(later.home, 'bin/codex'), `#!/bin/sh\n${answers.broken}\n`, { mode: 0o755 });
+  const b = later.cli('lock', '--agent', 'codex');
+  is('Codex stops starting its sandbox after the lock went in: its file is as it was before that run, and that is said', b.exit === 1 && /Codex was not brought up to date: its sandbox does not start here \(no sandbox here\)\. What an earlier run wrote for it is in \.codex\/config\.toml as it was\./.test(b.out) && !/Written:/.test(b.out) && stood.includes('guards-md:lock:start') && later.read(CODEX) === stood && later.json(NOTE).agents.includes('codex'), `${b.out}\n${later.read(CODEX)}`);
+  fs.rmSync(path.join(later.home, 'bin/codex'));
+  is('and --off still gives that file back', later.cli('lock', '--off').exit === 0 && later.read(CODEX) === 'model = "x"\n' && later.read(NOTE) === null, later.read(CODEX));
   // The trial has to ask for a file inside a listed folder: a file that only bears the folder's name is shut where the folder is open.
   const asks = place('codex-asked', { bin: { codex: '#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/asked.txt"\necho guards-md-plain\nexit 1\n' } });
   asks.put('GUARDS.md', asks.read('GUARDS.md').replace(/deny_paths:\n/, 'deny_paths:\n    - "vault/"\n'));

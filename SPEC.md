@@ -121,7 +121,7 @@ Parsers **MUST** fail closed on:
   - `enabled`: Boolean, default `true`.
   - `presets`: Array of `"secrets"`, `"pii"`, `"financial"`, `"clinical"` (default includes all four).
   - `categories`: Explicit subset of the 36 built-in detectors plus `"CUSTOM_DENYLIST"` (when set, overrides `presets` expansion for that file).
-  - `style`: `"placeholder"` (default), `"indexed-placeholder"`, `"mask"`, `"hash"`, or `"category-tag"`.
+  - `style`: `"placeholder"` (default), `"indexed-placeholder"`, `"mask"`, `"hash"`, or `"category-tag"`. `"mask"` keeps the first three characters and `"hash"` writes a short unkeyed hash, so that equal values stay recognisable as equal; a short value such as an SSN can be guessed back from either. Keys, tokens and passwords get neither: they become `[<CATEGORY>_REDACTED]`. Entries of your own `denylist` are hashed, so do not list a password there with that style.
   - `code_diff_immunity`: Boolean, default `true`.
   - `holdback_chars`: Integer `64..1024`, default `256`.
   - `max_token_chars`: Integer `64..16384`, default `2048`.

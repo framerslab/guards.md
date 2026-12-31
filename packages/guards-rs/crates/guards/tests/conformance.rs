@@ -60,6 +60,11 @@ fn policy_redaction_in_one_pass_and_one_character_at_a_time() {
     check("presets: [financial]", sample, sample);
     let unicode = "denylist: [\"🌍café-\"]\n  style: hash";
     check(unicode, "🌍CAFÉ-42", "[CUSTOM_DENYLIST_b4646830]");
+    check(
+        "style: hash",
+        "DB_PASSWORD=WinterOrbit9472! bob@acme.com",
+        "DB_PASSWORD=[PASSWORD_REDACTED] [EMAIL_e5078189]",
+    );
     let iban = "BE68539007547034 USD";
     check(&format!("allowlist: [\"{iban}\"]"), iban, iban);
 

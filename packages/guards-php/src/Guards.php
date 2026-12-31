@@ -25,7 +25,7 @@ final class GuardsPolicyParseException extends \RuntimeException
  */
 final class Guards
 {
-    public const VERSION = '1.3.6';
+    public const VERSION = '1.3.7';
 
     public const BUILTIN_ACTION_NAMES = [
         'send_email',
@@ -1648,7 +1648,8 @@ final class Guards
                 return "[{$cat}_{$counts[$cat]}]";
             })(),
             'mask' => $match['secret'] ? "[{$cat}_REDACTED]" : (substr($rawVal, 0, 3) . '***'),
-            'hash' => "[{$cat}_" . self::fnv1aHex($rawVal) . ']',
+            // A short hash of a password can be guessed back.
+            'hash' => $match['secret'] && $cat !== 'CUSTOM_DENYLIST' ? "[{$cat}_REDACTED]" : "[{$cat}_" . self::fnv1aHex($rawVal) . ']',
             default => $match['secret'] ? "[{$cat}_REDACTED]" : "[{$cat}]",
         };
     }

@@ -57,6 +57,7 @@ class ConformanceTest {
         checkRedaction("presets: [financial]", sample, sample);
         String unicode = "denylist: [\"🌍café-\"]\n  style: hash";
         checkRedaction(unicode, "🌍CAFÉ-42", "[CUSTOM_DENYLIST_b4646830]");
+        checkRedaction("style: hash", "DB_PASSWORD=WinterOrbit9472! bob@acme.com", "DB_PASSWORD=[PASSWORD_REDACTED] [EMAIL_e5078189]");
 
         String allowed = "my team_" + "a".repeat(130);
         String settings = "denylist: [\"my team_\"]\n  allowlist: [\"" + allowed + "\"]";
@@ -511,7 +512,7 @@ class ConformanceTest {
         CliRunResult confRes = runCli("verify-conformance");
         assertEquals(0, confRes.exitCode(), confRes.err());
         assertTrue(confRes.out().contains("CONFORMANCE PASS: 69 checks"));
-        assertEquals("1.3.6", Cli.VERSION);
+        assertEquals("1.3.7", Cli.VERSION);
 
         // Unknown flags fail closed
         assertEquals(1, runCli("verify-conformance", "--unknown").exitCode());

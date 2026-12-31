@@ -189,6 +189,7 @@ tail = "-e29b-41d4-a716-446655440000" + " " * 40
   [lists + "\n  categories: []", "acme-secret bob@acme.com", "[CUSTOM_DENYLIST_REDACTED] bob@acme.com"],
   [lists, "help.desk@acme.com", "help.desk@acme.com"],
   ["denylist: [\"🌍café-\"]\n  style: hash", "🌍CAFÉ-42", "[CUSTOM_DENYLIST_b4646830]"],
+  ["style: hash", "DB_PASSWORD=WinterOrbit9472! bob@acme.com", "DB_PASSWORD=[PASSWORD_REDACTED] [EMAIL_e5078189]"],
   ["denylist: [\"team_\"]\n  allowlist: [\"#{allowed}\"]", allowed + "B.", "[CUSTOM_DENYLIST_REDACTED]."],
   ['denylist: ["x 550e8400"]', "x 550e8400" + tail, "[CUSTOM_DENYLIST_REDACTED]" + tail]
 ].each do |settings, input, expected|

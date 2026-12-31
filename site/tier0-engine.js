@@ -845,7 +845,7 @@ function formatPlaceholder(hit, style, counts, vaultState) {
     return `[${hit.category}_${next}]`;
   }
   if (style === 'mask' && !hit.isSecret) return `${hit.value.slice(0, 3)}***`;
-  if (style === 'hash') return `[${hit.category}_${fnv1aHex(hit.value)}]`;
+  if (style === 'hash' && (!hit.isSecret || hit.category === 'CUSTOM_DENYLIST')) return `[${hit.category}_${fnv1aHex(hit.value)}]`; // a short hash of a password can be guessed back
   if (hit.isSecret) return `[${hit.category}_REDACTED]`;
   if (!vaultState) return `[${hit.category}]`;
   const key = `${hit.category}:${hit.value}`;

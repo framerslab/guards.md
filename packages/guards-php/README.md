@@ -1,6 +1,6 @@
 # GUARDS.md for PHP
 
-Reads a [GUARDS.md](https://www.guards.md/) file (v1.3.6), says whether a path is closed, parses `actions:` (`ask` or `deny`) rules, and takes keys, passwords and personal data out of text, also while a model is still writing it. For PHP 8.1 and newer, without other packages.
+Reads a [GUARDS.md](https://www.guards.md/) file (v1.3.7), says whether a path is closed, parses `actions:` (`ask` or `deny`) rules, and takes keys, passwords and personal data out of text, also while a model is still writing it. For PHP 8.1 and newer, without other packages.
 
 ## Install
 

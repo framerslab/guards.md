@@ -279,7 +279,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
             ver_buf = io.StringIO()
             with contextlib.redirect_stdout(ver_buf):
                 self.assertEqual(guards_md.main(["--version"]), 0)
-            self.assertEqual(ver_buf.getvalue().strip(), "1.3.6")
+            self.assertEqual(ver_buf.getvalue().strip(), "1.3.7")
 
             # Unknown --* flags fail closed across subcommands
             with contextlib.redirect_stderr(io.StringIO()):
@@ -935,7 +935,7 @@ class PlaceholderStyles(unittest.TestCase):
         "placeholder": "Card [CREDIT_CARD], key [OPENAI_KEY_REDACTED].",
         "indexed-placeholder": "Card [CREDIT_CARD_1], key [OPENAI_KEY_1].",
         "mask": "Card 411***, key [OPENAI_KEY_REDACTED].",
-        "hash": "Card [CREDIT_CARD_f1232a00], key [OPENAI_KEY_8f308970].",
+        "hash": "Card [CREDIT_CARD_f1232a00], key [OPENAI_KEY_REDACTED].",
         "category-tag": "Card [CREDIT_CARD], key [OPENAI_KEY].",
     }
 
@@ -983,6 +983,8 @@ class PolicyRedaction(unittest.TestCase):
     def test_policy_filters(self) -> None:
         self.check_redaction('  denylist: ["🌍café-"]\n  style: hash\n',
                              "🌍CAFÉ-42", "[CUSTOM_DENYLIST_b4646830]")
+        self.check_redaction("  style: hash\n", "DB_PASSWORD=WinterOrbit9472! bob@acme.com",
+                             "DB_PASSWORD=[PASSWORD_REDACTED] [EMAIL_e5078189]")
         self.check_redaction(self.LISTS + "  enabled: false\n", self.TEXT, self.TEXT)
         for option in ("categories: []", "presets: [financial]"):
             self.check_redaction(self.LISTS + f"  {option}\n", self.TEXT,

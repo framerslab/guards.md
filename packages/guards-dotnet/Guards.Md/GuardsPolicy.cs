@@ -186,7 +186,7 @@ public sealed class GuardsPolicy
 /// </summary>
 public static class GuardsEngine
 {
-    public const string Version = "1.3.6";
+    public const string Version = "1.3.7";
 
     public static IReadOnlyList<string> BuiltinActionNames { get; } = new[]
     {
@@ -2233,7 +2233,7 @@ public static class GuardsEngine
                 }
                 var prefix = rawValue.Length > 3 ? rawValue[..3] : rawValue;
                 return $"{prefix}***";
-            case "hash":
+            case "hash" when !span.IsSecret || span.Category == "CUSTOM_DENYLIST": // a short hash of a password can be guessed back
                 return $"[{span.Category}_{Fnv1aHex(rawValue)}]";
             default:
                 return span.IsSecret ? $"[{span.Category}_REDACTED]" : $"[{span.Category}]";

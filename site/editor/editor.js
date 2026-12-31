@@ -1,6 +1,6 @@
 import { bindTabs } from '../ui.js';
 import { bindSettings } from './settings.js';
-import { renderHighlightedPre } from '../syntax-highlight.js?v=20261231f';
+import { renderHighlightedPre } from '../syntax-highlight.js?v=20261231m';
 import {
   buildDemoPresets,
   matchDenyPath,
@@ -10,13 +10,13 @@ import {
   scanCustomDetectors,
   scanDeterministic,
   validateCustomDetectorsConfig,
-} from '../tier0-engine.js?v=20261231f';
+} from '../tier0-engine.js?v=20261231m';
 import {
   EARLY_AGENTS_MD_SAMPLE,
   STARTER_TEMPLATES,
   compilePolicyFromPrompt,
   withoutUsualSettings,
-} from '../guards-compiler.js?v=20261231f';
+} from '../guards-compiler.js?v=20261231m';
 
 function initCarousel(shellSel, trackSel, prevSel, nextSel) {
   const shell = document.querySelector(shellSel);

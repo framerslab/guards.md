@@ -6083,14 +6083,14 @@ function runHookRuntime(deps) {
     const isMutatingOther = Boolean(toolName) && !onlyLooks(toolName);
     // Nobody here knows this tool, so its arguments are judged by what stands in them: a text that is the name of a file there or a
     // file:// address, a command, a program. What it is asked to say, look for or write is only text.
-    const isTerminal = /shell|bash|terminal|process|exec|command|console|repl|stdin|pty|run/.test(plainTool(toolName));
+    const isTerminal = /shell|bash|terminal|console|repl(?!ace)|stdin|pty|with_process|to_process|command/.test(plainTool(toolName));
     const readArgs = (value, key, depth) => {
       if (value && typeof value === 'object') {
         if (depth < 6) for (const [name, one] of Object.entries(value)) readArgs(one, Array.isArray(value) ? key : name, depth + 1);
         return;
       }
       if (typeof value !== 'string' || value === '') return;
-      if (/^(?:command|commands|cmd|command_line|commandLine|shell_command|shellCommand)$/.test(key) || (isTerminal && !/apple_?script|osascript/.test(plainTool(toolName)) && /^(?:script|input|chars|text|keys|data)$/.test(key))) {
+      if (/^(?:command|commands|cmd|command_line|commandLine|shell_command|shellCommand)$/.test(key) || (isTerminal && !/apple_?script|osascript/.test(plainTool(toolName)) && /^(?:script|input|chars|text|keys)$/.test(key))) {
         checkShellCommand(repoRootRaw, repoRootReal, workFolder, rootPolicy, toolName, value.replace(/\{enter\}/gi, '\n'));
       } else if (/^(?:code|script|source_code|sourceCode)$/.test(key)) {
         const runner = /apple_?script|osascript/.test(plainTool(toolName)) ? 'osascript -e' : /=>|\b(?:const|let|var|function|await)\s|\brequire\s*\(/.test(value) ? 'node -e' : 'python3 -c';
@@ -6103,7 +6103,7 @@ function runHookRuntime(deps) {
         } catch {
           maybePaths.push(address[1].replace(/^file:\/\/[^/]*/i, ''));
         }
-      } else if (value.length < 1024 && !/[\n\r\0]/.test(value) && !/^(?:content|contents|text|body|message|title|subject|query|q|pattern|regex|search|prompt|description|instructions?|name|label|comment|glob|includes?|excludes?|(?:include|exclude|file)_?pattern|old_?(?:string|str|text)|new_?(?:string|str|text))$/i.test(key)) {
+      } else if (value.length < 1024 && !/[\n\r\0]/.test(value) && !/^(?:content|contents|text|body|message|title|subject|summary|header|caption|notes?|reason|question|answer|query|q|pattern|regex|search|prompt|description|instructions?|name|label|comment|glob|includes?|excludes?|(?:include|exclude|file)_?pattern|old_?(?:string|str|text)|new_?(?:string|str|text))$/i.test(key)) {
         for (const abs of new Set([hPath.resolve(baseCwd, value), hPath.resolve(workFolder, value)])) if (!maybePaths.includes(value) || workFolder !== baseCwd) {
           if (hFs.existsSync(abs) && !isFolder(abs)) maybePaths.push(abs);
         }

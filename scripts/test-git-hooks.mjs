@@ -135,6 +135,31 @@ const install = (p, ...more) => {
 }
 
 {
+  // The line this tool prints for a shared folder finds the hook from the repository a commit is made in, so one copy of it
+  // serves every repository. Uninstall in one of them leaves it there.
+  const p = project('a line added by hand to the shared folder', '[core]\n\thooksPath = $HOME/shared-hooks\n');
+  const r = p.cli('init', '--hooks', '--git');
+  const line = r.out.split('\n').map((l) => l.trim()).find((l) => l.endsWith('# guards-md:git-pre-commit'));
+  is('the line to add by hand is printed whole', Boolean(line) && line.includes('git rev-parse --show-toplevel'), r.out);
+  const text = `#!/usr/bin/env bash\n${line}\nexit 0\n`;
+  const shared = p.put('../shared-hooks/pre-commit', text, 0o755);
+  const u = p.cli('uninstall');
+  is('uninstall leaves a hand-added line in the shared folder', fs.readFileSync(shared, 'utf8') === text, fs.readFileSync(shared, 'utf8'));
+  is('and says that it did', /added by hand/.test(u.out), u.out);
+}
+
+{
+  const p = project('an empty hook file git would skip');
+  p.put('.git/hooks/pre-commit', '', 0o644);
+  const r = install(p);
+  is('an empty hook file that is not executable is not called installed', p.text('.git/hooks/pre-commit') === '' && /not executable/.test(r.out), r.out);
+  const q = project('sync --check after an install');
+  install(q);
+  const c = q.cli('sync', '--check');
+  is('sync --check finds nothing to change right after an install with git hooks', c.exit === 0, c.out);
+}
+
+{
   const p = project('upgrade from 1.3.2');
   p.cli('init', '--hooks');
   p.put('.git/hooks/pre-commit', `#!/usr/bin/env sh\nset -e\nnode "${p.dir}/.guards/deny-paths-hook.mjs" --agent git-pre-commit # guards-md:git-pre-commit\n`, 0o755);
@@ -197,6 +222,57 @@ for (const [name, text] of [
   p.git('add', '-A');
   p.run('git', ['commit', '-qnm', 'add GUARDS.md to shop']);
   guarded(p, shop);
+}
+
+{
+  const p = project('hook files that are not ours to edit');
+  const bytes = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x80, 0xff, 0x00, 0x01]);
+  fs.writeFileSync(path.join(p.dir, '.git/hooks/pre-commit'), bytes, { mode: 0o755 });
+  p.put('.git/hooks/commit-msg', '#!/bin/sh\necho own\n', 0o644);
+  const r = install(p);
+  is('a hook that is a program, not text, keeps its bytes', fs.readFileSync(path.join(p.dir, '.git/hooks/pre-commit')).equals(bytes) && /not a text file/.test(r.out), r.out);
+  is('a hook that is not executable is left alone, with the reason', p.text('.git/hooks/commit-msg') === '#!/bin/sh\necho own\n' && /not executable/.test(r.out), r.out);
+}
+
+{
+  const p = project('a hook that is a link');
+  const shared = path.join(p.home, 'shared-pre-commit');
+  fs.writeFileSync(shared, '#!/bin/sh\necho shared\n', { mode: 0o755 });
+  fs.symlinkSync(shared, path.join(p.dir, '.git/hooks/pre-commit'));
+  const r = install(p);
+  is('a hook file that is a link is not written through', fs.readFileSync(shared, 'utf8') === '#!/bin/sh\necho shared\n' && /a link to another file/.test(r.out), r.out);
+}
+
+{
+  const p = project('a skeleton of the user');
+  p.put('.git/hooks/pre-commit', '#!/bin/bash\nset -e\n', 0o755);
+  install(p);
+  p.cli('uninstall');
+  is('uninstall keeps a hook file that held only the user\'s first lines', p.text('.git/hooks/pre-commit') === '#!/bin/bash\nset -e\n', p.text('.git/hooks/pre-commit'));
+}
+
+{
+  const p = project('two installs in one repository');
+  install(p);
+  const api = path.join(p.dir, 'api');
+  fs.mkdirSync(api);
+  p.run(process.execPath, [CLI, 'init', '--agent', 'codex', '--subfolder'], api);
+  const before = p.text('.git/hooks/pre-commit');
+  p.run(process.execPath, [CLI, 'sync'], api);
+  is('sync in a folder below leaves the git line of the top alone', p.text('.git/hooks/pre-commit') === before, p.text('.git/hooks/pre-commit'));
+  p.run(process.execPath, [CLI, 'uninstall'], api);
+  is('and so does uninstall there', p.text('.git/hooks/pre-commit') === before, p.text('.git/hooks/pre-commit'));
+}
+
+{
+  const p = project('a line 1.3.2 left in the folder Husky writes');
+  p.put('.husky/_/h', '#!/usr/bin/env sh\n', 0o755);
+  p.put('.husky/pre-commit', 'echo lint\n');
+  p.git('config', 'core.hooksPath', '.husky/_');
+  p.cli('init', '--hooks');
+  p.put('.husky/_/pre-commit', `#!/usr/bin/env sh\n. "$(dirname "$0")/h"\nnode "${p.dir}/.guards/deny-paths-hook.mjs" --agent git-pre-commit # guards-md:git-pre-commit\n`, 0o755);
+  p.cli('sync');
+  is('sync moves the line out of the folder Husky writes and into .husky/pre-commit', !p.text('.husky/_/pre-commit').includes('guards-md:git-pre-commit') && p.text('.husky/pre-commit').includes('guards-md:git-pre-commit'), `${p.text('.husky/_/pre-commit')}\n---\n${p.text('.husky/pre-commit')}`);
 }
 
 fs.rmSync(root, { recursive: true, force: true });

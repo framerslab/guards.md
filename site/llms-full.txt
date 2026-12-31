@@ -1095,7 +1095,7 @@ A script the agent writes to a file and then runs. A program that goes through a
 
 ### Is this a sandbox?
 
-No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its `.env` with it. GUARDS.md closes that file. Claude Code and Codex have a sandbox of their own, and [npx guards-md lock](https://www.guards.md/agents/#lock) puts your list into it, so that scripts cannot open the file either. In Codex that needs codex -a never in place of --yolo.
+No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its `.env` with it. GUARDS.md closes that file. Claude Code and Codex have a sandbox of their own, and [npx guards-md lock](https://www.guards.md/agents/#lock) puts your list into it, so that scripts cannot open the file either. In Codex that needs `codex -a never` in place of `--yolo`.
 
 ### Can the agent just edit GUARDS.md?
 

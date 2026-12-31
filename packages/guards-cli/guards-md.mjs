@@ -7401,6 +7401,7 @@ function cmdUninstall(args) {
   const lock = takeLockOut(dir, dryRun);
   removed.push(...lock.touched);
   for (const l of lock.left) left.push(`The lock stays in place for ${AGENT_NAMES[l.agent]}: ${l.reason}.`);
+  if (lock.left.length > 0) process.exitCode = 1;
 
   const put = (file, text) => {
     refuseElsewhere(dir, file);
@@ -10006,13 +10007,39 @@ function withCodexLock(text, file, paths, free, dir) {
   return `${block('default_permissions = "guards"')}${middle ? eol + middle : ''}${eol}${block(...body)}`;
 }
 
+// The note, or null where there is none. A file that is there and cannot be read as the note is never taken for "no note":
+// it may be all that says what stood in Claude Code's settings before, so it stays, and nothing is changed by guesswork.
 function readLockNote(dir) {
+  const file = path.join(dir, LOCK_NOTE);
+  const text = readOwnText(file);
+  if (text === null) return null;
+  let note;
+  let why = 'it does not say which agents were locked, or what stood in their settings';
   try {
-    const note = JSON.parse(readOwnText(path.join(dir, LOCK_NOTE)) || 'null');
-    return isPlainObject(note) && Array.isArray(note.agents) ? { except: [], ...note } : null;
-  } catch {
-    return null;
+    note = JSON.parse(text);
+  } catch (err) {
+    why = err.message;
   }
+  const whole = isPlainObject(note) && Array.isArray(note.agents) && (!note.agents.includes('claude') || (isPlainObject(note.claude) && isPlainObject(note.claude.was) && isPlainObject(note.claude.added)));
+  if (!whole) throw new LeaveAlone(file, `it cannot be read as the note of the lock (${why}). That note says what stood in ${LOCK_FILES.claude} before, and without it nothing is taken out of that file. Put it right, or take the lock out by hand and delete it. ${LOCK_BY_HAND}`);
+  return { except: [], ...note };
+}
+
+const LOCK_BY_HAND = `By hand: in ${LOCK_FILES.claude} take out what is not yours under "sandbox", and in ${LOCK_FILES.codex} the lines from each "${LOCK_START}" to its "${LOCK_END}"`;
+
+// Without its note, Claude Code's file still shows that the lock is in it: the lock's own values, with package caches of ours
+// under allowWrite. Which of those values the person had before, only the note could say.
+function claudeLockIn(value) {
+  const at = (key) => key.split('.').reduce((o, p) => (isPlainObject(o) ? o[p] : undefined), value?.sandbox);
+  const caches = at('filesystem.allowWrite');
+  return Object.entries(CLAUDE_LOCK).every(([key, set]) => at(key) === set) && Array.isArray(caches) && LOCK_CACHES.filter((c) => caches.includes(c)).length > 1;
+}
+
+function lostLockNote(file, value, then) {
+  const git = isPlainObject(value.env) && String(value.env.GIT_CONFIG_VALUE_0 || '').endsWith(path.basename(LOCK_IGNORE)) ? ' and the three GIT_CONFIG values under "env"' : '';
+  const err = new LeaveAlone(file, `the lock is in it, and ${LOCK_NOTE} no longer says what stood there before. Take out by hand what is not yours under "sandbox"${git}${then}`);
+  err.lost = true;
+  return err;
 }
 
 // Codex's file can be shared through git, and the note is not. So what it says about itself counts: '' | 'on' | 'free'
@@ -10044,18 +10071,21 @@ function planLock(dir, { agents, except, free }, note) {
       if (fs.existsSync(file)) refuseUnwritable(file);
       if (agent === 'claude') {
         const opened = openSettings(file);
+        // A new note would record the lock's own values as the person's, and then nothing could take them out again.
+        if (!note?.claude && claudeLockIn(opened.value)) throw lostLockNote(file, opened.value, ', then run npx guards-md lock again');
         const { value, note: remember } = withClaudeLock(opened, withoutClaudeLock(opened.value, note?.claude), paths, except, dir);
         plan.writes.push([file, settingsText(opened, value)]);
         plan.note.claude = { ...remember, created: note?.claude ? note.claude.created : opened.text === null };
       } else {
         const text = readOwnText(file);
         plan.writes.push([file, withCodexLock(text || '', file, paths, free, dir)]);
-        plan.note.codex = { created: note?.codex ? note.codex.created : text === null };
+        // Without a note, a file that holds nothing but the lock was made by it, as --off takes it to be.
+        plan.note.codex = { created: note?.codex ? note.codex.created : text === null || (text.includes(LOCK_START) && withoutLockBlocks(text, file).trim() === '') };
       }
       plan.done.push(agent);
     } catch (err) {
       if (!(err instanceof LeaveAlone)) throw err;
-      plan.left.push({ agent, reason: err.message, ...earlier(agent) });
+      plan.left.push({ agent, reason: err.message, ...(err.lost ? { lost: true } : earlier(agent)) });
     }
   }
   // An agent stays in the note until its lock is taken out. One that could not be followed this time keeps its record as it
@@ -10132,10 +10162,21 @@ function tellGitAboutLock(dir, on) {
   fs.writeFileSync(file, next);
 }
 
+// The list is ours by its first line. A file of that name that somebody else put there is neither written over nor deleted.
+function isOwnLockIgnore(dir) {
+  try {
+    return (readOwnText(path.join(dir, LOCK_IGNORE)) ?? '# guards-md:').startsWith('# guards-md:');
+  } catch {
+    return false;
+  }
+}
+
 function writeLockNote(dir, note) {
   const file = path.join(dir, LOCK_NOTE);
   tellGitAboutLock(dir, note !== null);
-  if (note?.claude?.env) writeWhole(path.join(dir, LOCK_IGNORE), lockIgnoreText());
+  if (!isOwnLockIgnore(dir)) {
+    // not ours: it stays
+  } else if (note?.claude?.env) writeWhole(path.join(dir, LOCK_IGNORE), lockIgnoreText());
   else fs.rmSync(path.join(dir, LOCK_IGNORE), { force: true });
   if (note === null) fs.rmSync(file, { force: true });
   else writeWhole(file, `${JSON.stringify(note, null, 2)}\n`);
@@ -10151,7 +10192,14 @@ function carryOutLock(dir, plan) {
 
 // Takes the lock out again. Returns the files it changed, or would change, and what it could not do.
 function takeLockOut(dir, dryRun = false, agents = LOCK_AGENTS) {
-  const note = readLockNote(dir);
+  let note = null;
+  let unread = null;
+  try {
+    note = readLockNote(dir);
+  } catch (err) {
+    if (!(err instanceof LeaveAlone)) throw err;
+    unread = err; // Codex's lock is known by its marks; Claude Code's cannot be told from the person's settings without the note
+  }
   const touched = [];
   const left = [];
   const put = (file, text, created, isEmpty) => {
@@ -10165,9 +10213,13 @@ function takeLockOut(dir, dryRun = false, agents = LOCK_AGENTS) {
   };
   const steps = {
     claude: (file) => {
-      if (!note?.claude) return;
+      if (unread) throw unread;
       const opened = openSettings(file);
       if (opened.text === null) return;
+      if (!note?.claude) {
+        if (claudeLockIn(opened.value)) throw lostLockNote(file, opened.value, '');
+        return;
+      }
       const value = withoutClaudeLock(opened.value, note.claude);
       put(file, settingsText(opened, value), note.claude.created, Object.keys(value).length === 0);
     },
@@ -10186,11 +10238,13 @@ function takeLockOut(dir, dryRun = false, agents = LOCK_AGENTS) {
       out.push(agent);
     } catch (err) {
       if (!(err instanceof LeaveAlone) && !err.code) throw err;
-      left.push({ agent, reason: err.reason ? err.message : `${file} could not be changed (${err.code || err.message})` });
+      left.push({ agent, reason: err.reason ? err.message : `${file} could not be changed (${err.code || err.message})`, ...(err.lost ? { lost: true } : {}) });
     }
   }
   // The note keeps every agent whose lock is still in: one that was not named, and one whose file could not be changed.
+  // Where there was no lock at all, nothing is cleaned up either: a file that is not known to be ours stays.
   const rest = (note?.agents || []).filter((x) => !out.includes(x));
+  if (unread) return { touched, left, was: true };
   if (!dryRun && (rest.length > 0 || left.length > 0) && note) writeLockNote(dir, Object.fromEntries(Object.entries({ ...note, agents: rest }).filter(([k]) => !out.includes(k))));
   else if (!dryRun && left.length === 0 && (note || touched.length > 0)) writeLockNote(dir, null);
   return { touched, left, was: touched.length > 0 || left.length > 0 || agents.some((a) => note?.agents.includes(a)) };
@@ -10371,8 +10425,8 @@ function cmdLock(args, off = false) {
     if (json) console.log(JSON.stringify({ ok: left.length === 0, dryRun, files: touched, left }, null, 2));
     else if (!was) console.log(`There is no lock${agents ? ` for ${inWords(agents.map((a) => AGENT_NAMES[a]))}` : ''} in ${dir}.`);
     else {
-      console.log(`${dryRun ? '[dry-run] The lock would be taken' : 'The lock is taken'} out of ${touched.length > 0 ? inWords(touched.map(here)) : dir}. Start the agent again for that to count.`);
-      for (const l of left) console.error(`${AGENT_NAMES[l.agent]}: ${l.reason}.`);
+      if (touched.length > 0 || left.length === 0) console.log(`${dryRun ? '[dry-run] The lock would be taken' : 'The lock is taken'} out of ${touched.length > 0 ? inWords(touched.map(here)) : dir}. Start the agent again for that to count.`);
+      for (const l of left) console.error(`${touched.length > 0 ? '' : 'Nothing was taken out. '}${AGENT_NAMES[l.agent]}: ${l.reason}.`);
     }
     process.exitCode = left.length > 0 ? 1 : 0;
     return;
@@ -10380,7 +10434,16 @@ function cmdLock(args, off = false) {
 
   refuseHomeFolder(dir);
   refuseSubfolder(dir, args);
-  const note = readLockNote(dir);
+  const orStop = (work) => {
+    try {
+      return work();
+    } catch (err) {
+      if (!(err instanceof LeaveAlone)) throw err;
+      console.error(`Nothing was locked. ${err.message}.`);
+      return process.exit(1);
+    }
+  };
+  const note = orStop(() => readLockNote(dir));
   const below = gitFolderBelowTop(dir) || '';
   const asked = agents || LOCK_AGENTS.filter((a) => checkOfAgent(a, dir, below) !== '');
   if (asked.length === 0) {
@@ -10389,14 +10452,7 @@ function cmdLock(args, off = false) {
   }
   // Exceptions that are named take the place of the earlier ones, --no-except ends them, and without either they stay.
   const wish = { agents: asked, except: except.length > 0 ? [...new Set(except)] : noExcept ? [] : note?.except || [], free: free ?? codexLockIn(dir) === 'free' };
-  let plan;
-  try {
-    plan = planLock(dir, wish, note);
-  } catch (err) {
-    if (!(err instanceof LeaveAlone)) throw err;
-    console.error(`Nothing was locked. ${err.message}.`);
-    process.exit(1);
-  }
+  const plan = orStop(() => planLock(dir, wish, note));
   if (plan.paths.nothing) {
     console.error(`Nothing was locked: ${plan.paths.nothing}.`);
     process.exit(1);
@@ -10455,22 +10511,31 @@ function cmdLock(args, off = false) {
   ]);
   if (tried === 'open') console.error('\nCodex: NOT LOCKED. A listed file still opened in its sandbox. Most often Codex does not trust this folder yet: start codex here once, say yes, and run npx guards-md lock again.');
   // An agent that was locked before and could not be followed now has its earlier lock in its file, and "not locked" would be untrue.
-  for (const l of plan.left) console.error(`\n${AGENT_NAMES[l.agent]} ${l.earlier ? `was not brought up to date: ${l.reason}. What an earlier run wrote for it is in ${LOCK_FILES[l.agent]} as it was` : `is not locked: ${l.reason}`}.`);
+  for (const l of plan.left) console.error(`\n${AGENT_NAMES[l.agent]}${l.lost ? `: ${l.reason}` : l.earlier ? ` was not brought up to date: ${l.reason}. What an earlier run wrote for it is in ${LOCK_FILES[l.agent]} as it was` : ` is not locked: ${l.reason}`}.`);
   if (plan.done.length > 0) console.log('\nTake it out:  npx guards-md lock --off');
   process.exitCode = ok ? 0 : 1;
 }
 
 // For sync, doctor and uninstall: which agents have the lock, and which files would change if it followed the policy of today.
 function lockState(dir) {
-  const note = readLockNote(dir);
-  const agents = LOCK_AGENTS.filter((a) => (a === 'codex' ? codexLockIn(dir) !== '' : note?.agents.includes(a)));
-  if (agents.length === 0) return { agents, behind: [], left: [] };
+  let agents = LOCK_AGENTS.filter((a) => a === 'claude' || codexLockIn(dir) !== '');
   try {
+    const note = readLockNote(dir);
+    // Claude Code has the lock when the note says so, and also when its file shows it and the note is gone.
+    const shows = () => {
+      try {
+        return claudeLockIn(openSettings(path.join(dir, LOCK_FILES.claude)).value);
+      } catch {
+        return false;
+      }
+    };
+    agents = agents.filter((a) => a === 'codex' || note?.agents.includes(a) || shows());
+    if (agents.length === 0) return { agents, behind: [], left: [] };
     const plan = planLock(dir, { agents, except: note?.except || [], free: codexLockIn(dir) === 'free' }, note);
     return { agents, plan, behind: plan.writes.filter(([file, text]) => readOwnText(file) !== text).map(([file]) => file), left: plan.paths.nothing ? [{ agent: agents[0], reason: plan.paths.nothing }] : plan.left };
   } catch (err) {
     if (!(err instanceof LeaveAlone)) throw err;
-    return { agents, behind: [], left: [{ agent: agents[0], reason: err.message }] };
+    return { agents, behind: [], left: [{ agent: agents[0], reason: err.message, ...(err.file === path.join(dir, LOCK_NOTE) ? { lost: true } : {}) }] };
   }
 }
 
@@ -10478,6 +10543,9 @@ function tellLock(dir) {
   const { agents, behind, left } = lockState(dir);
   if (agents.length === 0) return 'off. A script that an agent starts can still read these files. To close that: npx guards-md lock';
   const names = inWords(agents.map((a) => AGENT_NAMES[a]));
+  // The note is gone or cannot be read: the lock may well be in the file, and this tool can neither follow it nor take it out.
+  const lost = left.find((l) => l.lost);
+  if (lost) return `NOT IN ORDER for ${AGENT_NAMES[lost.agent]}: ${lost.reason}.`;
   if (left.length > 0) return `NOT WORKING for ${inWords(left.map((l) => AGENT_NAMES[l.agent]))}: ${left[0].reason}.`;
   if (behind.length > 0) return `on for ${names}, and behind GUARDS.md. Run npx guards-md sync`;
   const tried = agents.includes('codex') ? tryCodexLock(dir, lockedPaths(dir)) : '';

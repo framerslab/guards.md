@@ -229,6 +229,52 @@ if (!onWindows) {
   is('and --off for the other agent gives its file back', p.cli('unlock', '--agent', 'claude').exit === 0 && p.read(CLAUDE) === claude && p.read(NOTE) === null, p.read(CLAUDE));
 }
 
+if (!onWindows) {
+  // The note is ignored by git and easily lost. Claude Code's file then still shows the lock, and nobody can say which of its
+  // values the person had before. So nothing in it is changed, and the person is told what to do by hand.
+  const p = place('no-note');
+  const claude = '{"model":"opus"}';
+  p.put(CLAUDE, claude);
+  p.cli('lock');
+  const locked = p.read(CLAUDE);
+  fs.rmSync(path.join(p.dir, NOTE));
+  const off = p.cli('lock', '--off', '--agent', 'claude');
+  is('without the note --off changes nothing in Claude Code\'s file, and says what to do by hand', off.exit === 1 && p.read(CLAUDE) === locked && /the lock is in it, and \.guards\/lock\.json no longer says what stood there before\. Take out by hand what is not yours under "sandbox"/.test(off.out) && !/There is no lock|is taken out/.test(off.out), off.out);
+  is('doctor does not say off then', /Lock: +NOT IN ORDER for Claude Code: .*the lock is in it/.test(p.cli('doctor').out), p.cli('doctor').out);
+  const again = p.cli('lock');
+  is('a new lock does not take the lock\'s own values for the person\'s', again.exit === 1 && p.read(CLAUDE) === locked && /^Locked for Codex:/m.test(again.out) && /then run npx guards-md lock again/.test(again.out) && !('claude' in p.json(NOTE)), `${again.out}\n${p.read(NOTE)}`);
+  p.put(CLAUDE, claude);
+  is('once the lock is taken out by hand, a new one goes in and comes out again', p.cli('lock').exit === 0 && p.json(CLAUDE).sandbox.enabled === true && p.cli('lock', '--off').exit === 0 && p.read(CLAUDE) === claude, p.read(CLAUDE));
+  // A note that is there and cannot be read is not "no note": it stays, and so does everything it stands for.
+  p.cli('lock');
+  const before = [CLAUDE, CODEX].map(p.read).join();
+  for (const text of ['{ "agents": ["claude", ', '{"hello": 1}\n']) {
+    p.put(NOTE, text);
+    const r = p.cli('lock');
+    const o = p.cli('lock', '--off', '--agent', 'claude');
+    is(`a note that reads ${JSON.stringify(text)} is kept, and nothing is changed by guesswork`, r.exit === 1 && /Nothing was locked\..*cannot be read as the note of the lock/.test(r.out) && o.exit === 1 && /Nothing was taken out/.test(o.out) && p.read(NOTE) === text && [CLAUDE, CODEX].map(p.read).join() === before, `${r.out}\n${o.out}`);
+  }
+  is('doctor and sync say so too', /Lock: +NOT IN ORDER for Claude Code: .*cannot be read as the note/.test(p.cli('doctor').out) && p.cli('sync').exit === 1, p.cli('doctor').out);
+  fs.rmSync(path.join(p.dir, NOTE));
+  const un = p.cli('uninstall');
+  is('uninstall leaves a lock without its note in place, says so, and ends with 1', un.exit === 1 && p.read(CLAUDE) === locked && /The lock stays in place for Claude Code/.test(un.out), un.out);
+}
+
+{
+  // What is not known to be ours is not deleted: a file of the name of our list for git, and anything at all where there is no lock.
+  const p = place('not-ours');
+  p.put('.guards/lock.ignore', 'mine\n');
+  const exclude = path.join(p.dir, '.git/info/exclude');
+  fs.mkdirSync(path.dirname(exclude), { recursive: true });
+  fs.writeFileSync(exclude, '# guards-md:lock:start\n/elsewhere/.guards/lock.json\n# guards-md:lock:end\n');
+  const none = p.cli('unlock');
+  is('--off with no lock changes no file', none.exit === 0 && /There is no lock/.test(none.out) && p.read('.guards/lock.ignore') === 'mine\n' && fs.readFileSync(exclude, 'utf8').includes('/elsewhere/'), none.out);
+  fs.rmSync(exclude);
+  p.cli('lock');
+  p.cli('unlock');
+  is('a file called .guards/lock.ignore that this tool did not write stays, through lock and --off', p.read('.guards/lock.ignore') === 'mine\n' && p.read(CODEX) === null);
+}
+
 {
   const p = place('no-check', { hooks: false });
   const r = p.cli('lock');

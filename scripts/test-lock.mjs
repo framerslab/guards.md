@@ -735,13 +735,13 @@ if (!onWindows) {
   const p = place('caches');
   const cache = (rel) => path.join(p.home, rel);
   const r = p.cli('lock', '--agent', 'codex', '--free');
-  is('--free on a machine without package caches writes no line for one, and says so', r.exit === 0 && !/^"~\//m.test(p.read(CODEX)) && /Codex: --free found no package cache on this machine to open\. For one that is made later, run npx guards-md lock again\./.test(r.out), `${r.out}\n${p.read(CODEX)}`);
+  is('--free on a machine without package caches writes no line for one, and says so', r.exit === 0 && !/^"~\//m.test(p.read(CODEX)) && /Codex: --free found no package cache on this machine to open\. Once one is there, run npx guards-md lock again\./.test(r.out), `${r.out}\n${p.read(CODEX)}`);
   const shared = p.read(CODEX);
   fs.mkdirSync(cache('.npm/_cacache'), { recursive: true });
   fs.mkdirSync(cache('go/pkg'), { recursive: true });
   is('on a machine with other cache folders the shared file is in line as it stands', p.cli('sync', '--check').exit === 0 && !/behind/.test(p.cli('doctor').out) && p.cli('sync').exit === 0 && p.read(CODEX) === shared, `${p.cli('sync', '--check').out}\n${p.cli('doctor').out}`);
   const here = p.cli('lock', '--agent', 'codex');
-  is('lock writes the caches of the machine it is run on, and names them', ['"~/.npm/_cacache" = "write"', '"~/go/pkg" = "write"'].every((x) => p.read(CODEX).includes(x)) && /Codex: --free opened the package caches that are on this machine now: ~\/\.npm\/_cacache and ~\/go\/pkg\./.test(here.out), `${here.out}\n${p.read(CODEX)}`);
+  is('lock writes the caches of the machine it is run on, and names them', ['"~/.npm/_cacache" = "write"', '"~/go/pkg" = "write"'].every((x) => p.read(CODEX).includes(x)) && /Codex: --free opened the package caches that are on this machine now: ~\/\.npm\/_cacache and ~\/go\/pkg\. That list is this machine's own\. On a machine with other folders, or once another cache is there, run npx guards-md lock again\./.test(here.out), `${here.out}\n${p.read(CODEX)}`);
   fs.rmSync(cache('go'), { recursive: true });
   fs.rmSync(cache('.npm'), { recursive: true });
   is('and where those folders are missing again the file is still in line', p.cli('sync', '--check').exit === 0 && !/behind/.test(p.cli('doctor').out), p.cli('sync', '--check').out);

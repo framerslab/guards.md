@@ -10788,7 +10788,9 @@ function cmdLock(args, off = false) {
       tried === 'shut' ? 'Codex: tried just now, and a listed file did not open.' : tried && tried !== 'open' ? `Codex: written, and not tried, because ${tried}.` : '',
       `Codex: --yolo and --sandbox switch the lock off. To work without questions and with it: codex -a never${wish.free ? '' : '. Its sandbox then keeps commits, the network and package caches back as well; npx guards-md lock --free opens those'}.`,
       wish.free ? 'Codex: --free leaves .git/hooks and .git/config shut to its commands, because git runs what stands there outside the lock. Change those two yourself.' : '',
-      wish.free ? `Codex: --free ${opened.length > 0 ? `opened the package caches that are on this machine now: ${inWords(opened.slice(0, 4))}${opened.length > 4 ? `, and ${opened.length - 4} more` : ''}` : 'found no package cache on this machine to open'}. For one that is made later, run npx guards-md lock again.` : '',
+      wish.free ? (opened.length > 0
+        ? `Codex: --free opened the package caches that are on this machine now: ${inWords(opened.slice(0, 4))}${opened.length > 4 ? `, and ${opened.length - 4} more` : ''}. That list is this machine's own. On a machine with other folders, or once another cache is there, run npx guards-md lock again.`
+        : 'Codex: --free found no package cache on this machine to open. Once one is there, run npx guards-md lock again.') : '',
       wish.free ? 'Codex: --free stays until it is taken back. To keep commits, the network and package caches back again: npx guards-md lock --no-free' : '',
     ].filter(Boolean) : []),
     // The check refuses a command that names a listed file wherever that file lies. A sandbox closes paths, and these are the project's.

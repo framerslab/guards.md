@@ -2147,6 +2147,11 @@ input[type="radio"] {
   font-weight: 600;
 }
 
+/* The result of a text or a rule that has been changed since. */
+#live-diff-view[data-old="true"] {
+  opacity: 0.45;
+}
+
 .verifier-more {
   margin-top: 10px;
   border-top: var(--border-subtle);

@@ -47,6 +47,7 @@ const guards = createGuardPipeline({
 
 export async function* streamGuardedReply(userPrompt: string) {
   const checkedPrompt = guards.guardInput(userPrompt);
+  if (!checkedPrompt.allowed) return; // with boundaries.input: block
   const stream = await client.chat.completions.create({
     model: process.env.OPENAI_MODEL!,
     stream: true,
@@ -116,6 +117,7 @@ const guards = createGuardPipeline({
 
 export async function* streamClaude(prompt: string) {
   const checkedIn = guards.guardInput(prompt);
+  if (!checkedIn.allowed) return; // with boundaries.input: block
   const stream = anthropic.messages.stream({
     model: 'claude-sonnet-5-6',
     max_tokens: 1024,
@@ -299,7 +301,7 @@ pub fn stream_guarded_chunks<'a>(
     id: 'jvm-jar',
     label: 'Java',
     file: 'GuardedStream.java',
-    deps: 'needs guards-md-1.3.5.jar',
+    deps: 'needs guards-md-1.3.6.jar',
     code: `import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -307,9 +309,9 @@ import md.guards.Guards;
 import md.guards.GuardsPolicy;
 import md.guards.StreamRedactor;
 
-// With guards-md-1.3.5.jar from the release in libs/ (not on Maven Central yet):
-// Gradle Kotlin DSL: implementation(files("libs/guards-md-1.3.5.jar"))
-// sbt (Scala 2.13 / 3): Compile / unmanagedJars += file("libs/guards-md-1.3.5.jar")
+// With guards-md-1.3.6.jar from the release in libs/ (not on Maven Central yet):
+// Gradle Kotlin DSL: implementation(files("libs/guards-md-1.3.6.jar"))
+// sbt (Scala 2.13 / 3): Compile / unmanagedJars += file("libs/guards-md-1.3.6.jar")
 public final class GuardedStream {
   private final GuardsPolicy policy;
 
@@ -447,7 +449,7 @@ function initLiveTool() {
   function renderDiff() {
     cutResult.textContent = '';
     if (hasPolicyError) {
-      liveView.hidden = true;
+      liveView.setAttribute('data-old', 'true');
       if (traceView) {
         traceView.hidden = false;
         traceView.innerHTML = `<p class="error-line">This GUARDS.md has a mistake in it, so nothing runs. Correct it below, or <button type="button" class="plain-btn" data-inline-reset-policy>Reset default policy</button>.</p>`;
@@ -467,7 +469,7 @@ function initLiveTool() {
       return;
     }
 
-    liveView.hidden = false;
+    liveView.setAttribute('data-old', 'false');
     if (traceView) traceView.hidden = true;
     if (scenarioNote) scenarioNote.hidden = true;
     if (cutBtn) cutBtn.disabled = false;
@@ -484,6 +486,7 @@ function initLiveTool() {
       codeDiffImmunity: activePolicy.codeDiffImmunity,
       denylist: activePolicy.denylist,
       allowlist: activePolicy.allowlist,
+      style: activePolicy.style,
       mode: activePolicy.mode,
       streamOutput: activePolicy.streamOutput,
       piiEnabled: activePolicy.piiEnabled,
@@ -637,7 +640,7 @@ function initLiveTool() {
     }
     if (receiptDrawer) receiptDrawer.hidden = true;
     if (receiptJson) receiptJson.textContent = '';
-    liveView.hidden = true;
+    liveView.setAttribute('data-old', 'true'); // it stays where it is, so that the page does not move under the person who is typing
     if (diffLiveSummary) diffLiveSummary.textContent = 'Press “Run it” to check the changes.';
     if (toggleLinesBtn) toggleLinesBtn.hidden = true;
     chunkBtns.forEach(button => { button.disabled = true; });

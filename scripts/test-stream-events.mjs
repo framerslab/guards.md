@@ -157,6 +157,10 @@ for (const style of ['placeholder', 'category-tag', 'indexed-placeholder', 'mask
   });
 }
 
+test('A key or a password is never hashed: a short hash can be guessed back', () => {
+  for (const redact of [redactOnePass, redactOnSite]) assert.equal(redact('DB_PASSWORD=WinterOrbit9472! bob@acme.com', { style: 'hash' }), 'DB_PASSWORD=[PASSWORD_REDACTED] [EMAIL_e5078189]');
+});
+
 test('Text in place of an object is refused or looked at, never let through', async () => {
   const guard = createGuardPipeline();
   assert.throws(() => guard.guardToolCall('read_file', { path: '.env' }), /takes an object/);

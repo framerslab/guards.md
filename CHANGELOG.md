@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.3.6, 31 December 2026
+
+**If you installed 1.3.5 or earlier:** run `npx guards-md@latest sync` and commit the change.
+
+More ways past the check, found by reviewers and by our own reading of it. Each was run for real, and each is in the list of commands we test now:
+
+- A one-line program that joins the file name from pieces or decodes it: `open("." + "env")`, `[".", "env"].join("")`, `chr(46) + "env"`, base64.
+- Escapes that JavaScript, Perl, Ruby, awk and Python read and the check did not: `".\env"`, `"\N{FULL STOP}env"`.
+- A name decoded in the shell: `cat $(echo LmVudg== | base64 -d)`.
+- git commands that print a listed file which is in the history: `git log --dd`, `--binary` and `--remerge-diff`, `git diff-tree -p`, `git format-patch`, `git fast-export`, `git reflog -p`, and `git log -p` with `--invert-grep`, `-R` or `--full-diff`.
+- `git checkout <old commit> -- .` and `git restore --source <old commit> .` could put older versions of `.claude/commands`, `.claude/agents` and other hooks back.
+- When git took too long to answer, the check let the command through. Now it refuses and says so.
+
+Refused before, and let through now:
+
+- `git switch -`, a branch name that does not exist, and switching branches while a person has an uncommitted edit in `GUARDS.md` that git would keep.
+- A database address with a one-word host that is on your `allowlist`.
+
+Also:
+
+- `style: hash` no longer writes a hash in place of a key, a token or a password. A short hash of a weak password can be guessed back. They become `[PASSWORD_REDACTED]`, as in the other styles. All languages.
+- `npx guards-md check GUARDS.md` and `doctor GUARDS.md` ended in a stack trace. The file now stands for the folder it is in.
+- The site: on the page about streamed replies, the text box disappeared as soon as somebody typed in it.
+
+A name that a program works out in any other way while it runs is still not recognised. It is in the [list of what this does not stop](./README.md#running-with-prompts-off).
+
 ## 1.3.5, 31 December 2026
 
 **If you installed 1.3.4:** run `npx guards-md@latest sync` and commit the change.

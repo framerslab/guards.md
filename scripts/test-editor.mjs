@@ -363,7 +363,10 @@ for (const [index, [hash, expected]] of [
 }
 console.log('Visible files, optional files, old links, keyboard focus and test results passed');
 
-elements = page(read('site/redaction/index.html'));
+const redaction = read('site/redaction/index.html');
+const result = redaction.slice(redaction.indexOf('<div id="live-diff-view">'), redaction.indexOf('<details class="verifier-more">'));
+assert.equal(result.split('<div').length, result.split('</div>').length, 'the editor stands beside the result, not in it');
+elements = page(redaction);
 window.location.hash = '';
 await import('../site/demo.js');
 const examples = byId('stack-bar').children;
@@ -385,11 +388,12 @@ assert.equal(byId('cut-result').textContent, '');
 await press('cut-200-btn');
 await change('policy-editor', policy);
 assert.equal(byId('cut-result').textContent, '');
-assert.ok(byId('cut-200-btn').disabled && byId('live-diff-view').hidden);
+// The old result stays in its place, marked as old: nothing disappears or moves under the person who is typing.
+assert.ok(byId('cut-200-btn').disabled && byId('live-diff-view').getAttribute('data-old') === 'true' && !byId('live-diff-view').hidden);
 await press('run-custom-btn');
-assert.ok(!byId('cut-200-btn').disabled && !byId('live-diff-view').hidden);
+assert.ok(!byId('cut-200-btn').disabled && byId('live-diff-view').getAttribute('data-old') === 'false');
 await change('input-editor', 'Updated text');
-assert.ok(byId('live-diff-view').hidden && byId('receipt-drawer').hidden);
+assert.ok(byId('live-diff-view').getAttribute('data-old') === 'true' && byId('receipt-drawer').hidden);
 console.log('Language tabs and results on the redaction page passed');
 
 elements = page(read('site/index.html'));

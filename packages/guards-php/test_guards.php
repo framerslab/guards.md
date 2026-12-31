@@ -214,6 +214,7 @@ foreach ([
     ['presets: [financial]', 'bob@acme.com 4111111111111111', 'bob@acme.com [CREDIT_CARD]'],
     ['code_diff_immunity: false', '127.0.0.1', '[IP_ADDRESS]'],
     ["denylist: [\"🌍café-\"]\n  style: hash", '🌍CAFÉ-42', '[CUSTOM_DENYLIST_b4646830]'],
+    ['style: hash', 'DB_PASSWORD=WinterOrbit9472! bob@acme.com', 'DB_PASSWORD=[PASSWORD_REDACTED] [EMAIL_e5078189]'],
     ["denylist: [\"team_\"]\n  allowlist: [\"{$allowed}\"]", $allowed . 'B.', '[CUSTOM_DENYLIST_REDACTED].'],
     ['denylist: ["x 550e8400"]', 'x 550e8400' . $tail, '[CUSTOM_DENYLIST_REDACTED]' . $tail],
 ] as [$settings, $input, $expected]) {

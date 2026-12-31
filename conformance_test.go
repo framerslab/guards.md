@@ -175,6 +175,7 @@ func TestPolicyRedaction(t *testing.T) {
 		{lists + "\n  enabled: false", sample, sample},
 		{"allowlist: [\"help.desk@acme.com\"]", "help.desk@acme.com", "help.desk@acme.com"},
 		{"denylist: [\"🌍café-\"]\n  style: hash", "🌍CAFÉ-42", "[CUSTOM_DENYLIST_b4646830]"},
+		{"style: hash", "DB_PASSWORD=WinterOrbit9472! bob@acme.com", "DB_PASSWORD=[PASSWORD_REDACTED] [EMAIL_e5078189]"},
 		{"code_diff_immunity: false", "127.0.0.1", "[IP_ADDRESS]"},
 		{"categories: [IP_ADDRESS]", "127.0.0.1 bob@acme.com", "127.0.0.1 bob@acme.com"},
 		{"presets: [financial]", "bob@acme.com 4111111111111111", "bob@acme.com [CREDIT_CARD]"},
@@ -199,8 +200,8 @@ func TestPolicyRedaction(t *testing.T) {
 }
 
 func TestRootGuardsMDParses(t *testing.T) {
-	if guards.Version != "1.3.5" {
-		t.Fatalf("expected guards.Version 1.3.5, got %q", guards.Version)
+	if guards.Version != "1.3.6" {
+		t.Fatalf("expected guards.Version 1.3.6, got %q", guards.Version)
 	}
 	raw, err := os.ReadFile("GUARDS.md")
 	if err != nil {

@@ -1041,11 +1041,10 @@ final class Detectors {
                 }
                 yield CodePoints.headCodePoints(matchedValue != null ? matchedValue : "", 3) + "***";
             }
-            case "hash" -> "["
-                    + hit.category()
-                    + "_"
-                    + fnv1aHex(matchedValue != null ? matchedValue : "")
-                    + "]";
+            // A short hash of a password can be guessed back.
+            case "hash" -> hit.isSecret() && !"CUSTOM_DENYLIST".equals(hit.category())
+                    ? "[" + hit.category() + "_REDACTED]"
+                    : "[" + hit.category() + "_" + fnv1aHex(matchedValue != null ? matchedValue : "") + "]";
             default -> hit.isSecret()
                     ? "[" + hit.category() + "_REDACTED]"
                     : "[" + hit.category() + "]";

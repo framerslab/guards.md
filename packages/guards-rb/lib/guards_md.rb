@@ -6,7 +6,7 @@ require "pathname"
 # Deterministic GUARDS.md 1.0 parser, monotonic policy merger, deny_paths glob matcher,
 # bounded-holdback streaming secret and PII redactor, CLI, and stdio MCP server.
 module GuardsMd
-  VERSION = "1.3.1"
+  VERSION = "1.3.2"
 
   CANONICAL_GUARDS_MD = <<~MARKDOWN
     ---
@@ -44,7 +44,7 @@ module GuardsMd
     ## Guardrails
 
     - Follow [GUARDS.md](./GUARDS.md). Deterministic rules are enforced by host hooks, streaming middleware, and CI.
-    - Do not edit `GUARDS.md`, `guards.lock`, or hook configurations (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.github/hooks/`, `.git/hooks/`) unless explicitly requested.
+    - Do not edit `GUARDS.md`, `guards.lock`, `.guards/`, agent hooks, managed permissions, ignore rules or Git hooks unless explicitly requested.
     - If a guardrail blocks an action, stop and report the exact reason code; select setup packages only from https://www.guards.md/catalog.json.
     <!-- guards-md:end -->
   MARKDOWN

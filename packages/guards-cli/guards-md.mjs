@@ -48,7 +48,7 @@ const SELF_FILE = (() => {
 })();
 const __dirname = path.dirname(SELF_FILE);
 
-const CLI_VERSION = '1.3.1';
+const CLI_VERSION = '1.3.2';
 
 const FENCE_START = '<!-- guards-md:start -->';
 const FENCE_END = '<!-- guards-md:end -->';
@@ -137,20 +137,109 @@ function renderCanonicalGuardsMd(denyPaths = DEFAULT_CANONICAL_DENY_PATHS) {
 // Privacy-Preserving Dogfood Receipt Logger (.guards/receipts.jsonl)
 // ---------------------------------------------------------------------------
 
+function parseJsonOrJsonc(text) {
+  const src = String(text ?? '').replace(/^\uFEFF/, '');
+  let pass1 = '';
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < src.length) {
+        if (src[j] === '\\' && j + 1 < src.length) {
+          j += 2;
+          continue;
+        }
+        if (src[j] === '"') {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      pass1 += src.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '/') {
+      let j = i + 2;
+      while (j < src.length && src[j] !== '\n') j += 1;
+      i = j;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '*') {
+      const close = src.indexOf('*/', i + 2);
+      if (close === -1) {
+        throw new SyntaxError('Unterminated block comment in JSONC');
+      }
+      for (let k = i + 2; k < close; k += 1) {
+        if (src[k] === '\n') pass1 += '\n';
+      }
+      i = close + 2;
+      continue;
+    }
+    pass1 += ch;
+    i += 1;
+  }
+
+  let clean = '';
+  i = 0;
+  while (i < pass1.length) {
+    const ch = pass1[i];
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < pass1.length) {
+        if (pass1[j] === '\\' && j + 1 < pass1.length) {
+          j += 2;
+          continue;
+        }
+        if (pass1[j] === '"') {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      clean += pass1.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (ch === ',') {
+      let k = i + 1;
+      while (k < pass1.length && (pass1[k] === ' ' || pass1[k] === '\t' || pass1[k] === '\r' || pass1[k] === '\n')) {
+        k += 1;
+      }
+      if (k < pass1.length && (pass1[k] === '}' || pass1[k] === ']')) {
+        clean += pass1.slice(i + 1, k);
+        i = k;
+        continue;
+      }
+      clean += `,${pass1.slice(i + 1, k)}`;
+      i = k;
+      continue;
+    }
+    clean += ch;
+    i += 1;
+  }
+  return JSON.parse(clean);
+}
+
 function ensureGuardsDirGitignore(guardsDir, dryRun = false) {
   if (dryRun) return;
   fs.mkdirSync(guardsDir, { recursive: true });
   const giPath = path.join(guardsDir, '.gitignore');
-  const entries = ['receipts.jsonl', 'managed.json'];
+  const entries = ['receipts.jsonl'];
   if (!fs.existsSync(giPath)) {
     fs.writeFileSync(giPath, `${entries.join('\n')}\n`, 'utf8');
   } else {
     const cur = fs.readFileSync(giPath, 'utf8');
-    const lines = cur.split(/\r?\n/);
-    const missing = entries.filter((e) => !lines.includes(e));
-    if (missing.length > 0) {
-      const sep = cur.endsWith('\n') || cur.length === 0 ? '' : '\n';
-      fs.writeFileSync(giPath, `${cur}${sep}${missing.join('\n')}\n`, 'utf8');
+    const eol = cur.includes('\r\n') ? '\r\n' : '\n';
+    const lines = cur.split(/\r?\n/).filter((l) => l.trim() !== 'managed.json');
+    while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+    for (const e of entries) {
+      if (!lines.includes(e)) lines.push(e);
+    }
+    const next = `${lines.join(eol)}${eol}`;
+    if (next !== cur) {
+      fs.writeFileSync(giPath, next, 'utf8');
     }
   }
 }
@@ -542,9 +631,9 @@ function runHookRuntime(deps) {
   const HOOK_DIR = hPath.dirname(hFileUrlToPath(importMetaUrl));
   const INSTALLED_REPO_ROOT = hPath.resolve(HOOK_DIR, '..');
 
-  const FILE_TOOL_RE = /^(Read|Edit|MultiEdit|Write|NotebookEdit|read|edit|write|read_file|write_file|edit_file|apply_patch|view_file|write_to_file|replace_in_file|apply_diff|insert_content|replace|view|create|str_replace_editor)$/;
-  const WRITE_TOOL_RE = /^(Edit|MultiEdit|Write|NotebookEdit|edit|write|write_file|edit_file|apply_patch|write_to_file|replace_in_file|apply_diff|insert_content|replace|create|str_replace_editor)$/;
-  const SHELL_TOOL_RE = /^(Bash|bash|sh|zsh|PowerShell|powershell|pwsh|Shell|shell|Execute|exec_command|run_shell_command|execute_command|run_terminal_cmd|terminal)$/;
+  const FILE_TOOL_RE = /^(Read|Edit|MultiEdit|Write|NotebookEdit|ReadFile|WriteFile|StrReplaceFile|Create|ApplyPatch|read|edit|write|read_file|read_many_files|write_file|edit_file|fs_read|fs_write|apply_patch|view_file|write_to_file|replace_in_file|apply_diff|insert_content|replace|view|create|str_replace_editor)$/;
+  const WRITE_TOOL_RE = /^(Edit|MultiEdit|Write|NotebookEdit|WriteFile|StrReplaceFile|Create|ApplyPatch|edit|write|write_file|edit_file|fs_write|apply_patch|write_to_file|replace_in_file|apply_diff|insert_content|replace|create|str_replace_editor)$/;
+  const SHELL_TOOL_RE = /^(Bash|bash|sh|zsh|PowerShell|powershell|pwsh|Shell|shell|Execute|exec_command|run_shell_command|execute_command|execute_bash|execute_pwsh|run_terminal_cmd|terminal)$/;
   const PATH_ARG_KEYS = new Set([
     'file_path', 'filePath', 'path', 'target_file', 'targetFile', 'notebook_path', 'notebookPath', 'cwd',
   ]);
@@ -728,29 +817,53 @@ function runHookRuntime(deps) {
   }
 
   function extractCandidatePaths(toolName, input) {
+    const isApplyPatch = /^apply_?patch$/i.test(toolName);
     if (typeof input === 'string') {
-      return toolName === 'apply_patch' ? extractPatchTargets(input) : [input];
+      return isApplyPatch ? extractPatchTargets(input) : [input];
     }
     if (!input || typeof input !== 'object') return [];
-    const direct = [
-      input.file_path,
-      input.filePath,
-      input.path,
-      input.target_file,
-      input.targetFile,
-      input.notebook_path,
-      input.notebookPath,
-    ].filter((v) => typeof v === 'string' && v.length > 0);
-    if (typeof input.uri === 'string' && input.uri.startsWith('file://')) {
-      try {
-        direct.push(decodeURIComponent(input.uri.slice('file://'.length)));
-      } catch {
-        direct.push(input.uri.slice('file://'.length));
+    const direct = [];
+    const collectFromObj = (obj) => {
+      if (!obj || typeof obj !== 'object') return;
+      for (const v of [
+        obj.file_path,
+        obj.filePath,
+        obj.path,
+        obj.target_file,
+        obj.targetFile,
+        obj.notebook_path,
+        obj.notebookPath,
+      ]) {
+        if (typeof v === 'string' && v.length > 0) direct.push(v);
+      }
+      if (typeof obj.uri === 'string' && obj.uri.startsWith('file://')) {
+        try {
+          direct.push(decodeURIComponent(obj.uri.slice('file://'.length)));
+        } catch {
+          direct.push(obj.uri.slice('file://'.length));
+        }
+      }
+    };
+    collectFromObj(input);
+    for (const arrKey of ['paths', 'files', 'file_paths', 'filePaths', 'targets']) {
+      if (Array.isArray(input[arrKey])) {
+        for (const item of input[arrKey]) {
+          if (typeof item === 'string' && item.length > 0) direct.push(item);
+          else if (item && typeof item === 'object') collectFromObj(item);
+        }
       }
     }
-    if (direct.length > 0) return direct;
-    if (toolName === 'apply_patch') {
-      const patchText = [input.patch, input.input, input.command, input.diff, input.content]
+    for (const opKey of ['operations', 'edits', 'changes']) {
+      if (Array.isArray(input[opKey])) {
+        for (const item of input[opKey]) {
+          if (typeof item === 'string' && item.length > 0) direct.push(item);
+          else if (item && typeof item === 'object') collectFromObj(item);
+        }
+      }
+    }
+    if (direct.length > 0) return Array.from(new Set(direct));
+    if (isApplyPatch) {
+      const patchText = [input.patch, input.diff, input.input, input.command, input.content]
         .find((v) => typeof v === 'string' && v.length > 0);
       if (patchText) return extractPatchTargets(patchText);
     }
@@ -3297,7 +3410,7 @@ function runHookRuntime(deps) {
     checkShellCommand(repoRootRaw, repoRootReal, baseCwd, rootPolicy, toolName, cmdStr);
   } else {
     const maybePaths = extractCandidatePaths(toolName, toolInput);
-    const isMutatingOther = Boolean(toolName) && !/^(?:read|get|view|list|search|stat|head|tail)(?:_|-|$)/i.test(toolName);
+    const isMutatingOther = Boolean(toolName) && !/^(?:read|get|view|list|search|stat|head|tail|fs_read)/i.test(toolName);
     for (const rawPath of maybePaths) {
       checkResolvedPath(repoRootRaw, repoRootReal, baseCwd, rawPath, toolName, isMutatingOther);
     }
@@ -3464,19 +3577,76 @@ function buildOpenCodePermissions(denyPaths) {
   return rules;
 }
 
+function isManagedHookCommand(cmd) {
+  return typeof cmd === 'string' && cmd.includes('deny-paths-hook.mjs');
+}
+
+function isManagedHookEntry(hook) {
+  return Boolean(hook && typeof hook === 'object') && (
+    isManagedHookCommand(hook.command)
+    || isManagedHookCommand(hook.bash)
+    || isManagedHookCommand(hook.powershell)
+  );
+}
+
+function stripManagedFromHookList(entries) {
+  if (!Array.isArray(entries)) return [];
+  return entries.flatMap((entry) => {
+    if (!entry || typeof entry !== 'object') return [entry];
+    if (isManagedHookEntry(entry)) return [];
+    if (Array.isArray(entry.hooks)) {
+      const keptHooks = entry.hooks.filter((h) => !isManagedHookEntry(h));
+      if (keptHooks.length === entry.hooks.length) return [entry];
+      return keptHooks.length > 0 ? [{ ...entry, hooks: keptHooks }] : [];
+    }
+    return [entry];
+  });
+}
+
 function preToolCommand(agent) {
+  if (agent === 'factory') {
+    return 'node "${FACTORY_PROJECT_DIR:-.}/.guards/deny-paths-hook.mjs" --agent factory --event pre';
+  }
   return `node .guards/deny-paths-hook.mjs --agent ${agent} --event pre`;
 }
 
 function agentArrayEntries(agent, denyPaths) {
   if (agent === 'zed') return [...new Set(denyPaths)];
   if (agent === 'amp') {
-    const paths = new Set([...denyPaths, 'GUARDS.md', '.guards/*', '**/GUARDS.md', '**/.guards/*']);
+    const readAndWritePaths = new Set(denyPaths);
     for (const pattern of denyPaths) {
-      if (pattern.startsWith('**/')) paths.add(pattern.slice(3));
+      if (pattern.startsWith('**/')) readAndWritePaths.add(pattern.slice(3));
     }
-    return ['Read', 'Edit', 'Write'].flatMap((tool) =>
-      Array.from(paths, (pattern) => ({ tool, matches: { path: pattern }, action: 'reject' })));
+    const writeOnlySelfProtected = [
+      'GUARDS.md',
+      '**/GUARDS.md',
+      'guards.lock',
+      '**/guards.lock',
+      '.guards/*',
+      '**/.guards/*',
+      '.amp/*',
+      '**/.amp/*',
+      '.claude/settings.json',
+      '.claude/settings.local.json',
+      '.claude/hooks/*',
+      '.codex/*',
+      '.opencode/*',
+    ];
+    const rules = [];
+    const seen = new Set();
+    const pushRule = (tool, pattern) => {
+      const key = `${tool}:${pattern}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      rules.push({ tool, matches: { path: pattern }, action: 'reject' });
+    };
+    for (const tool of ['Read', 'Edit', 'Write']) {
+      for (const pattern of readAndWritePaths) pushRule(tool, pattern);
+    }
+    for (const tool of ['Edit', 'Write']) {
+      for (const pattern of writeOnlySelfProtected) pushRule(tool, pattern);
+    }
+    return rules;
   }
   const action = { type: 'command', command: preToolCommand(agent) };
   if (agent === 'kiro') {
@@ -3485,16 +3655,15 @@ function agentArrayEntries(agent, denyPaths) {
   return [{ matcher: '.*', hooks: [action] }];
 }
 
-// Remove one matching entry per recorded addition, preserving duplicates and user edits.
+// Remove managed hook or permission entries while preserving user edits and sibling hooks.
 function withoutManagedEntries(agent, entries, additions) {
   if (agent === 'qwen' || agent === 'factory') {
-    // A user may have added commands to our matcher since installation.
-    return entries.flatMap((entry) => {
-      if (!Array.isArray(entry?.hooks)) return [entry];
-      const hooks = entry.hooks.filter((hook) => hook?.command !== preToolCommand(agent));
-      if (hooks.length === entry.hooks.length) return [entry];
-      return hooks.length ? [{ ...entry, hooks }] : [];
-    });
+    return stripManagedFromHookList(entries);
+  }
+  if (agent === 'kiro') {
+    return (Array.isArray(entries) ? entries : []).filter(
+      (entry) => !isManagedHookCommand(entry?.action?.command) && !isManagedHookCommand(entry?.command),
+    );
   }
   const remaining = [...entries];
   for (const added of additions) {
@@ -4315,14 +4484,17 @@ function applyHooksInstallation(args, opts = {}) {
   if (agentSet.has('cursor')) preflightJsonTargets.push(path.join(dir, '.cursor', 'hooks.json'));
   if (agentSet.has('windsurf')) preflightJsonTargets.push(path.join(dir, '.windsurf', 'hooks.json'));
   if (agentSet.has('gemini')) preflightJsonTargets.push(path.join(dir, '.gemini', 'settings.json'));
+  if (agentSet.has('copilot')) preflightJsonTargets.push(path.join(dir, '.github', 'hooks', 'guards-md.json'));
   const arrayTargets = AGENT_ARRAY_SETTINGS.filter(({ agent }) => agentSet.has(agent));
   for (const { file } of arrayTargets) preflightJsonTargets.push(path.join(dir, file));
 
+  const zedSettingsPath = path.join(dir, '.zed', 'settings.json');
   const preflightParsedJson = new Map();
   for (const jsonPath of preflightJsonTargets) {
     if (fs.existsSync(jsonPath)) {
       try {
-        const parsed = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+        const raw = fs.readFileSync(jsonPath, 'utf8');
+        const parsed = jsonPath === zedSettingsPath ? parseJsonOrJsonc(raw) : JSON.parse(raw);
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           console.error(`Invalid JSON config root (expected object) at ${jsonPath}`);
           process.exit(1);
@@ -4419,13 +4591,7 @@ function applyHooksInstallation(args, opts = {}) {
       if (!settings.hooks || typeof settings.hooks !== 'object') settings.hooks = {};
       if (!Array.isArray(settings.hooks.PreToolUse)) settings.hooks.PreToolUse = [];
       const cmd = 'node "${CLAUDE_PROJECT_DIR:-.}/.guards/deny-paths-hook.mjs" --agent claude --event pre';
-      settings.hooks.PreToolUse = settings.hooks.PreToolUse.filter(
-        (entry) =>
-          !(
-            Array.isArray(entry.hooks)
-            && entry.hooks.some((h) => typeof h.command === 'string' && h.command.includes('.guards/deny-paths-hook.mjs'))
-          ),
-      );
+      settings.hooks.PreToolUse = stripManagedFromHookList(settings.hooks.PreToolUse);
       // onFailure: a hook that cannot start or runs out of time refuses the call too (Claude Code 2.1.295; older ones skip the key).
       settings.hooks.PreToolUse.push({
         matcher: '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell)$',
@@ -4447,13 +4613,7 @@ function applyHooksInstallation(args, opts = {}) {
         if (Array.isArray(parsed.hooks.PreToolUse)) existingPre = parsed.hooks.PreToolUse;
       }
       const cmd = 'node "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.guards/deny-paths-hook.mjs" --agent codex --event pre';
-      const filteredPre = existingPre.filter(
-        (entry) =>
-          !(
-            Array.isArray(entry?.hooks)
-            && entry.hooks.some((h) => typeof h?.command === 'string' && h.command.includes('.guards/deny-paths-hook.mjs'))
-          ),
-      );
+      const filteredPre = stripManagedFromHookList(existingPre);
       filteredPre.push({
         matcher: '^(apply_patch|read_file|write_file|edit_file|view_file|Bash|shell|exec_command)$',
         hooks: [{ type: 'command', command: cmd }],
@@ -4605,20 +4765,12 @@ export default function guardsMdDenyPathsPlugin() {
       if (!gCfg.hooks || typeof gCfg.hooks !== 'object') gCfg.hooks = {};
       const preCmd = 'node .guards/deny-paths-hook.mjs --agent gemini --event pre';
       const postCmd = 'node .guards/deny-paths-hook.mjs --agent gemini --event post';
-      const cleanGeminiList = (arr) =>
-        (Array.isArray(arr) ? arr : []).filter(
-          (entry) =>
-            !(
-              Array.isArray(entry?.hooks)
-              && entry.hooks.some((h) => typeof h?.command === 'string' && h.command.includes('.guards/deny-paths-hook.mjs'))
-            ),
-        );
       gCfg.hooks.BeforeTool = [
-        ...cleanGeminiList(gCfg.hooks.BeforeTool),
+        ...stripManagedFromHookList(gCfg.hooks.BeforeTool),
         { matcher: '.*', hooks: [{ name: 'guards-md-pre', type: 'command', command: preCmd }] },
       ];
       gCfg.hooks.AfterTool = [
-        ...cleanGeminiList(gCfg.hooks.AfterTool),
+        ...stripManagedFromHookList(gCfg.hooks.AfterTool),
         { matcher: '.*', hooks: [{ name: 'guards-md-post', type: 'command', command: postCmd }] },
       ];
       if (writeManagedFile(geminiSettingsPath, `${JSON.stringify(gCfg, null, 2)}\n`, undefined)) touched.push(geminiSettingsPath);
@@ -4629,20 +4781,23 @@ export default function guardsMdDenyPathsPlugin() {
 
     if (agentSet.has('copilot')) {
       const copilotHookPath = path.join(dir, '.github', 'hooks', 'guards-md.json');
-      const cmd = 'node .guards/deny-paths-hook.mjs --agent copilot --event pre';
-      const copilotCfg = {
-        version: 1,
-        hooks: {
-          preToolUse: [
-            {
-              type: 'command',
-              bash: cmd,
-              powershell: cmd,
-              timeoutSec: 15,
-            },
-          ],
-        },
-      };
+      const cmd = preToolCommand('copilot');
+      const existingCopilot = preflightParsedJson.get(copilotHookPath);
+      const copilotCfg = existingCopilot && typeof existingCopilot === 'object'
+        ? { ...existingCopilot }
+        : { version: 1, hooks: {} };
+      if (copilotCfg.version === undefined) copilotCfg.version = 1;
+      copilotCfg.hooks = copilotCfg.hooks && typeof copilotCfg.hooks === 'object' && !Array.isArray(copilotCfg.hooks)
+        ? { ...copilotCfg.hooks }
+        : {};
+      const keptPre = stripManagedFromHookList(copilotCfg.hooks.preToolUse);
+      keptPre.push({
+        type: 'command',
+        bash: cmd,
+        powershell: cmd,
+        timeoutSec: 15,
+      });
+      copilotCfg.hooks.preToolUse = keptPre;
       if (writeManagedFile(copilotHookPath, `${JSON.stringify(copilotCfg, null, 2)}\n`, undefined)) touched.push(copilotHookPath);
       installed.push(copilotHookPath);
     }
@@ -4651,6 +4806,7 @@ export default function guardsMdDenyPathsPlugin() {
       const abs = path.join(dir, KIMI_CONFIG);
       const existing = fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : '';
       writeAgentConfig(KIMI_CONFIG, computeManagedBlock(existing, [
+        '# Start per repository: kimi --config-file .kimi-code/config.toml',
         '[[hooks]]',
         'event = "PreToolUse"',
         'matcher = ".*"',
@@ -4675,8 +4831,14 @@ export default function guardsMdDenyPathsPlugin() {
       };
       if (managed) nextManaged[managed] = additions;
       if (agent === 'kiro') cfg.version = 'v1';
-      // Amp uses the first matching permission. Reject protected paths before broader user allows.
-      parent[key] = agent === 'amp' ? [...additions, ...userEntries] : [...userEntries, ...additions];
+      if (agent === 'amp') {
+        // Amp uses the first matching permission. Keep all reject rules ahead of broader user allows.
+        const existingDesiredInOrder = userEntries.filter((u) => desired.some((d) => isDeepStrictEqual(d, u)));
+        const userWithoutDesired = userEntries.filter((u) => !desired.some((d) => isDeepStrictEqual(d, u)));
+        parent[key] = [...existingDesiredInOrder, ...additions, ...userWithoutDesired];
+      } else {
+        parent[key] = [...userEntries, ...additions];
+      }
       manifestDirty = true;
       writeAgentConfig(file, `${JSON.stringify(cfg, null, 2)}\n`);
     }
@@ -4761,6 +4923,7 @@ export default function guardsMdDenyPathsPlugin() {
     for (const p of installed) console.log(`  - ${p}`);
     console.log('Next: commit GUARDS.md, .guards and the files above. Until then git clean or git stash -u, run by anybody, takes them away.');
     if (agentSet.has('claude')) console.log('Claude Code before 2.1.295 lets a call through when the hook itself cannot start. Later versions refuse it.');
+    if (agentSet.has('kimi')) console.log('Kimi Code loads project hooks when started with "kimi --config-file .kimi-code/config.toml" (or copy [[hooks]] into ~/.kimi/config.toml).');
     console.log('Note: Native permissions and hooks enforce deny_paths and protect GUARDS.md. Run unrestricted shell tools inside an OS or container sandbox.');
   }
 
@@ -4792,23 +4955,57 @@ function detectCurrentlyInstalledManagedTargets(dir) {
     const abs = path.join(dir, marker);
     if (!fs.existsSync(abs)) continue;
     const text = fs.readFileSync(abs, 'utf8');
-    if (text.includes('deny-paths-hook.mjs') || text.includes('guards-md') || marker.includes('guards-md')) {
+    if (text.includes('deny-paths-hook.mjs') || text.includes('guards-md')) {
       agents.push(name);
     }
   }
   for (const [agent, file] of [['kimi', KIMI_CONFIG], ...Object.entries(IDE_IGNORE_FILES)]) {
     const abs = path.join(dir, file);
-    if (manifest.createdFiles.includes(file) || (fs.existsSync(abs) && MANAGED_BLOCK_RE.test(fs.readFileSync(abs, 'utf8')))) {
+    if (fs.existsSync(abs) && MANAGED_BLOCK_RE.test(fs.readFileSync(abs, 'utf8'))) {
       agents.push(agent);
     }
   }
+  let cachedDenyPaths = null;
+  const getDenyPathsForDetect = () => {
+    if (cachedDenyPaths !== null) return cachedDenyPaths;
+    try {
+      const gp = path.join(dir, 'GUARDS.md');
+      const pol = fs.existsSync(gp)
+        ? parseGuardsPolicy(fs.readFileSync(gp, 'utf8'))
+        : createDefaultGuardsPolicy();
+      cachedDenyPaths = pol.piiRedaction.denyPaths || [];
+    } catch {
+      cachedDenyPaths = [];
+    }
+    return cachedDenyPaths;
+  };
   for (const { agent, file, managed } of AGENT_ARRAY_SETTINGS) {
     const abs = path.join(dir, file);
-    // Native permissions and private_files have no in-file marker.
-    if (manifest.arraySettings[agent] || (managed && manifest[managed].length)
-      || (!managed && fs.existsSync(abs) && fs.readFileSync(abs, 'utf8').includes(preToolCommand(agent)))) {
-      agents.push(agent);
+    if (!fs.existsSync(abs)) continue;
+    let detected = Boolean(manifest.arraySettings[agent] || (managed && manifest[managed].length));
+    if (!detected) {
+      try {
+        const raw = fs.readFileSync(abs, 'utf8');
+        if (!managed) {
+          detected = raw.includes('deny-paths-hook.mjs');
+        } else if (agent === 'amp') {
+          const parsed = JSON.parse(raw);
+          const perms = Array.isArray(parsed?.['amp.permissions']) ? parsed['amp.permissions'] : [];
+          detected = perms.some(
+            (r) => r?.action === 'reject'
+              && (r?.matches?.path === '.guards/*' || r?.matches?.path === '.amp/*' || r?.matches?.path === 'GUARDS.md'),
+          );
+        } else if (agent === 'zed') {
+          const parsed = parseJsonOrJsonc(raw);
+          const priv = Array.isArray(parsed?.private_files) ? parsed.private_files : [];
+          const dp = getDenyPathsForDetect();
+          detected = dp.length > 0 && dp.every((p) => priv.includes(p));
+        }
+      } catch {
+        detected = false;
+      }
     }
+    if (detected) agents.push(agent);
   }
   let installGit = false;
   const gitHooksDir = resolveGitHooksDir(dir);
@@ -5031,8 +5228,34 @@ function cmdUninstall(args) {
   }
   removeIfManagedFile(path.join(dir, '.clinerules', 'hooks', 'PreToolUse'), true);
   removeIfManagedFile(path.join(dir, '.roo', 'rules', 'guards-md.md'), true);
-  removeIfManagedFile(path.join(dir, '.github', 'hooks', 'guards-md.json'), true);
   removeIfManagedFile(path.join(dir, '.continue', 'rules', 'guards-md.md'), true);
+
+  const copilotHooks = path.join(dir, '.github', 'hooks', 'guards-md.json');
+  if (fs.existsSync(copilotHooks)) {
+    try {
+      const raw = fs.readFileSync(copilotHooks, 'utf8');
+      if (raw.includes('deny-paths-hook.mjs')) {
+        const cfg = JSON.parse(raw);
+        if (cfg.hooks && typeof cfg.hooks === 'object' && !Array.isArray(cfg.hooks)) {
+          for (const k of Object.keys(cfg.hooks)) {
+            if (Array.isArray(cfg.hooks[k])) {
+              cfg.hooks[k] = stripManagedFromHookList(cfg.hooks[k]);
+              if (cfg.hooks[k].length === 0) delete cfg.hooks[k];
+            }
+          }
+          if (Object.keys(cfg.hooks).length === 0) delete cfg.hooks;
+        }
+        const onlySkeleton = Object.keys(cfg).every((k) => k === 'version' && cfg.version === 1);
+        removed.push(copilotHooks);
+        if (!dryRun) {
+          if (onlySkeleton) fs.unlinkSync(copilotHooks);
+          else fs.writeFileSync(copilotHooks, `${JSON.stringify(cfg, null, 2)}\n`, 'utf8');
+        }
+      }
+    } catch {
+      // ignore malformed user JSON
+    }
+  }
 
   // Clean JSON hook & managed permission entries in shared settings files
   const claudeSettings = path.join(dir, '.claude', 'settings.json');
@@ -5041,12 +5264,10 @@ function cmdUninstall(args) {
       const cfg = JSON.parse(fs.readFileSync(claudeSettings, 'utf8'));
       let changed = false;
       if (Array.isArray(cfg?.hooks?.PreToolUse)) {
-        const prevLen = cfg.hooks.PreToolUse.length;
-        cfg.hooks.PreToolUse = cfg.hooks.PreToolUse.filter(
-          (e) => !(Array.isArray(e?.hooks) && e.hooks.some((h) => String(h?.command || '').includes('deny-paths-hook.mjs'))),
-        );
-        if (cfg.hooks.PreToolUse.length !== prevLen) changed = true;
-        if (cfg.hooks.PreToolUse.length === 0) delete cfg.hooks.PreToolUse;
+        const nextPre = stripManagedFromHookList(cfg.hooks.PreToolUse);
+        if (!isDeepStrictEqual(nextPre, cfg.hooks.PreToolUse)) changed = true;
+        if (nextPre.length === 0) delete cfg.hooks.PreToolUse;
+        else cfg.hooks.PreToolUse = nextPre;
       }
       if (Array.isArray(cfg?.permissions?.deny) && managed.claudePermissionsDeny.length > 0) {
         const managedDenySet = new Set(managed.claudePermissionsDeny);
@@ -5102,12 +5323,11 @@ function cmdUninstall(args) {
     try {
       const cfg = JSON.parse(fs.readFileSync(codexHooks, 'utf8'));
       if (Array.isArray(cfg?.hooks?.PreToolUse)) {
-        const prevLen = cfg.hooks.PreToolUse.length;
-        cfg.hooks.PreToolUse = cfg.hooks.PreToolUse.filter(
-          (e) => !(Array.isArray(e?.hooks) && e.hooks.some((h) => String(h?.command || '').includes('deny-paths-hook.mjs'))),
-        );
-        if (cfg.hooks.PreToolUse.length === 0) delete cfg.hooks.PreToolUse;
-        if (prevLen !== (cfg.hooks?.PreToolUse?.length || 0)) {
+        const nextPre = stripManagedFromHookList(cfg.hooks.PreToolUse);
+        const changed = !isDeepStrictEqual(nextPre, cfg.hooks.PreToolUse);
+        if (nextPre.length === 0) delete cfg.hooks.PreToolUse;
+        else cfg.hooks.PreToolUse = nextPre;
+        if (changed) {
           const shouldDelete = canDeleteCreatedConfigObject('.codex/hooks.json', cfg);
           removed.push(codexHooks);
           if (!dryRun) {
@@ -5134,11 +5354,7 @@ function cmdUninstall(args) {
       if (cfg.hooks && typeof cfg.hooks === 'object') {
         for (const k of Object.keys(cfg.hooks)) {
           if (Array.isArray(cfg.hooks[k])) {
-            cfg.hooks[k] = cfg.hooks[k].filter((entry) => {
-              if (typeof entry?.command === 'string' && entry.command.includes('deny-paths-hook.mjs')) return false;
-              if (Array.isArray(entry?.hooks) && entry.hooks.some((h) => String(h?.command || '').includes('deny-paths-hook.mjs'))) return false;
-              return true;
-            });
+            cfg.hooks[k] = stripManagedFromHookList(cfg.hooks[k]);
             if (cfg.hooks[k].length === 0) delete cfg.hooks[k];
           }
         }
@@ -5164,7 +5380,8 @@ function cmdUninstall(args) {
     if (!fs.existsSync(abs) || (!original && !additions.length)) continue;
     let cfg;
     try {
-      cfg = JSON.parse(fs.readFileSync(abs, 'utf8'));
+      const raw = fs.readFileSync(abs, 'utf8');
+      cfg = agent === 'zed' ? parseJsonOrJsonc(raw) : JSON.parse(raw);
     } catch {
       // Leave malformed user JSON untouched.
       continue;
@@ -5355,11 +5572,12 @@ function cmdDoctor(args) {
     ['continue', ['.continue/rules/guards-md.md', '.continueignore']],
   ];
 
+  const installedTargets = new Set(detectCurrentlyInstalledManagedTargets(dir).agents);
   const agents = agentChecks.map(([name, relFiles]) => {
     const present = relFiles.filter((f) => fs.existsSync(path.join(dir, f)));
     return {
       agent: name,
-      configured: present.length === relFiles.length,
+      configured: present.length === relFiles.length && installedTargets.has(name),
       files: present,
     };
   });

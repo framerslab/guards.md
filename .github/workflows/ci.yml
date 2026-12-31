@@ -72,9 +72,12 @@ jobs:
           done
           node --input-type=module <<'SITE_MOD_TEST'
           import assert from 'node:assert/strict';
-          import { highlightToHtml } from './site/syntax-highlight.js';
+          import fs from 'node:fs';
+          import { highlightToHtml, tokenizeForHighlight } from './site/syntax-highlight.js';
           import { simulatePreToolUseHook } from './site/shell-check-browser.js';
           import { parseEditableGuardsPolicy } from './site/tier0-engine.js';
+
+          assert.equal(fs.readFileSync('./site/syntax-highlight.js', 'utf8').includes('innerHTML'), false);
 
           const decodeEntities = (html) =>
             html
@@ -99,6 +102,9 @@ jobs:
             ['ruby', 'require "guards_md"\nGuardsMd.guard_stream(chunks, holdback_chars: 256) { |c| puts c }\n'],
           ];
           for (const [lang, src] of samples) {
+            const toks = tokenizeForHighlight(src, lang);
+            assert.equal(toks.map((t) => t.text).join(''), src, `Token text drift in ${lang}`);
+            assert.ok(toks.some((t) => t.cls.startsWith('hl-')), `Expected highlight token class in ${lang}`);
             const html = highlightToHtml(src, lang);
             assert.ok(!/style=/i.test(html), `Forbidden inline style in ${lang}`);
             assert.equal(decodeEntities(html), src, `Text drift in ${lang}`);
@@ -121,14 +127,52 @@ jobs:
               assert.equal(res.verdict, '[BLOCKED]');
             }
           }
-          for (const okCmd of ['rg KEY src', 'cat .env.example']) {
+          for (const okCmd of ['rg KEY src', 'cat .env.example', 'ls .env', "jq '.env' package.json"]) {
             const res = simulatePreToolUseHook({ tool: 'Bash', agent: 'claude', input: okCmd, policyValid: true, policy: parsed.policy });
             assert.equal(res.allowed, true, `Expected ${okCmd} allowed`);
             assert.equal(res.verdict, '[ALLOWED]');
           }
+          const flagPolicy = parseEditableGuardsPolicy('---\nguards_spec: "1.0"\nmode: enforce\nboundaries:\n  tool_call: flag\npii_redaction:\n  deny_paths:\n    - "**/.env"\n---\n');
+          assert.equal(flagPolicy.ok, true);
+          const softThenBlock = simulatePreToolUseHook({
+            tool: 'Bash',
+            agent: 'claude',
+            input: 'cat .env; rm -rf .guards',
+            policyValid: true,
+            policy: flagPolicy.policy,
+          });
+          assert.equal(softThenBlock.allowed, false);
+          assert.equal(softThenBlock.verdict, '[BLOCKED]');
+
+          const cursorNotesWrite = simulatePreToolUseHook({
+            tool: 'Write',
+            agent: 'cursor',
+            input: '.cursor/hooks-notes.txt',
+            policyValid: true,
+            policy: parsed.policy,
+          });
+          assert.equal(cursorNotesWrite.allowed, true);
+          assert.equal(cursorNotesWrite.verdict, '[ALLOWED]');
+
+          const cursorIgnoreWrite = simulatePreToolUseHook({
+            tool: 'Write',
+            agent: 'cursor',
+            input: '.cursorignore',
+            policyValid: true,
+            policy: parsed.policy,
+          });
+          assert.equal(cursorIgnoreWrite.allowed, false);
+          assert.equal(cursorIgnoreWrite.verdict, '[BLOCKED]');
+
           const failClosed = simulatePreToolUseHook({ tool: 'Bash', agent: 'claude', input: 'cat .env.example', policyValid: false, policyError: 'bad key', policy: null });
           assert.equal(failClosed.allowed, false);
           assert.equal(failClosed.verdict, '[FAIL-CLOSED]');
+
+          const clineFailClosed = simulatePreToolUseHook({ tool: 'Bash', agent: 'cline', input: 'cat .env.example', policyValid: false, policyError: 'bad key', policy: null });
+          assert.equal(clineFailClosed.allowed, false);
+          assert.equal(clineFailClosed.verdict, '[FAIL-CLOSED]');
+          assert.equal(clineFailClosed.exitCode, '2');
+          assert.equal(JSON.parse(clineFailClosed.responseText).cancel, true);
           console.log('Browser syntax-highlight + shell-check-browser CI assertions PASS');
           SITE_MOD_TEST
           if grep -E "node:" packages/guards-cli/guards-core.mjs; then
@@ -434,7 +478,9 @@ jobs:
             const { spawnSync } = require("node:child_process");
             const read = file => fs.readFileSync(file, "utf8");
             const json = file => JSON.parse(read(file));
-            const command = agent => `node .guards/deny-paths-hook.mjs --agent ${agent} --event pre`;
+            const command = agent => agent === "factory"
+              ? 'node "${FACTORY_PROJECT_DIR:-.}/.guards/deny-paths-hook.mjs" --agent factory --event pre'
+              : `node .guards/deny-paths-hook.mjs --agent ${agent} --event pre`;
             const entry = agent => ({ matcher: ".*", hooks: [{ type: "command", command: command(agent) }] });
             assert.deepEqual(json(".qwen/settings.json").hooks.PreToolUse, [entry("qwen")]);
             assert.deepEqual(json(".factory/hooks.json").PreToolUse, [entry("factory")]);
@@ -443,7 +489,9 @@ jobs:
                 action: { type: "command", command: command("kiro") } }]
             });
             assert.equal(read(".kimi-code/config.toml"), [
-              "# guards-md:start", "[[hooks]]", 'event = "PreToolUse"', 'matcher = ".*"',
+              "# guards-md:start",
+              "# Start per repository: kimi --config-file .kimi-code/config.toml",
+              "[[hooks]]", 'event = "PreToolUse"', 'matcher = ".*"',
               `command = "${command("kimi")}"`, "timeout = 5", "# guards-md:end", ""
             ].join("\n"));
             for (const file of [".aiignore", ".augmentignore", ".trae/.ignore"]) {
@@ -454,11 +502,17 @@ jobs:
             assert.deepEqual(json(".zed/settings.json").private_files, managed.zedPrivateFiles);
             assert.deepEqual(json(".amp/settings.json")["amp.permissions"], managed.ampPermissions);
             for (const tool of ["Read", "Edit", "Write"]) {
-              for (const path of ["**/.env", "GUARDS.md", ".guards/*"]) {
+              assert.ok(managed.ampPermissions.some(rule =>
+                rule.tool === tool && rule.action === "reject" && rule.matches.path === "**/.env"));
+            }
+            for (const tool of ["Edit", "Write"]) {
+              for (const path of ["GUARDS.md", ".guards/*", ".amp/*"]) {
                 assert.ok(managed.ampPermissions.some(rule =>
                   rule.tool === tool && rule.action === "reject" && rule.matches.path === path));
               }
             }
+            assert.ok(!managed.ampPermissions.some(rule =>
+              rule.tool === "Read" && rule.matches.path === "GUARDS.md"));
             function hook(agent, tool_name, tool_input, reason) {
               const result = spawnSync(process.execPath, [".guards/deny-paths-hook.mjs", "--agent", agent, "--event", "pre"],
                 { input: JSON.stringify({ tool_name, tool_input }), encoding: "utf8" });
@@ -471,7 +525,16 @@ jobs:
               hook(agent, "read_file", { path: "src/index.ts" });
             }
             hook("kiro", "shell", { command: "cat .env" }, "deny_paths");
+            hook("kiro", "execute_bash", { command: "cat .env" }, "deny_paths");
+            hook("kiro", "execute_pwsh", { command: "cat .env" }, "deny_paths");
+            hook("kiro", "fs_read", { operations: [{ path: "GUARDS.md" }] });
+            hook("kiro", "fs_read", { operations: [{ path: ".env" }] }, "deny_paths");
+            hook("kimi", "ReadFile", { path: "GUARDS.md" });
+            hook("kimi", "ReadFile", { path: ".env" }, "deny_paths");
             hook("factory", "Execute", { command: "cat .env" }, "deny_paths");
+            hook("factory", "ApplyPatch", { patch: "*** Begin Patch\n*** Update File: GUARDS.md\n@@\n+x\n*** End Patch" }, "self-protection");
+            hook("factory", "ApplyPatch", { patch: "--- a/.env\n+++ b/.env\n@@ -1 +1 @@\n-A=1\n+A=2\n" }, "deny_paths");
+            hook("qwen", "read_many_files", { paths: ["src/index.ts", ".env"] }, "deny_paths");
             for (const file of [".kimi-code/config.toml", ".qwen/settings.json", ".kiro/hooks/guards-md.json",
               ".factory/hooks.json", ".amp/settings.json", ".zed/settings.json", ".aiignore", ".augmentignore", ".trae/.ignore"]) {
               hook("kimi", "Write", { path: file }, "self-protection");
@@ -589,6 +652,27 @@ jobs:
             node "$CLI" uninstall
             grep -Fxq '{"PreToolUse":[]}' .factory/hooks.json
           )
+
+          # Zed .zed/settings.json with // comments and trailing commas + doctor content check
+          mkdir -p "$TMP/zed-jsonc/.zed"
+          printf '// Zed user settings\n{\n  "tab_size": 2,\n  "private_files": [\n    "**/custom.secret",\n  ],\n}\n' > "$TMP/zed-jsonc/.zed/settings.json"
+          node "$CLI" init --dir "$TMP/zed-jsonc"
+          node "$CLI" doctor --dir "$TMP/zed-jsonc" --json | node -e '
+            const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const zed = d.agents.find((a) => a.agent === "zed");
+            if (!zed || zed.configured !== false) throw new Error("Expected unconfigured Zed before install-hooks");
+          '
+          node "$CLI" install-hooks --dir "$TMP/zed-jsonc" --agent zed
+          node "$CLI" doctor --dir "$TMP/zed-jsonc" --json | node -e '
+            const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const zed = d.agents.find((a) => a.agent === "zed");
+            if (!zed || zed.configured !== true) throw new Error("Expected configured Zed after install-hooks");
+          '
+          node "$CLI" uninstall --dir "$TMP/zed-jsonc"
+          node -e '
+            const cfg = JSON.parse(require("fs").readFileSync(process.argv[1] + "/.zed/settings.json", "utf8"));
+            require("assert").deepStrictEqual(cfg, { tab_size: 2, private_files: ["**/custom.secret"] });
+          ' "$TMP/zed-jsonc"
 
           # 2. Protocol JSON decisions and post-install user changes
           node "$CLI" init --dir "$TMP/all21" --all-agents
@@ -1402,7 +1486,7 @@ jobs:
           echo "$DOTNET_OUT"
           echo "$DOTNET_OUT" | grep -q "DOTNET GUARDS.MD PASS"
           dotnet pack packages/guards-dotnet/Guards.Md/Guards.Md.csproj -c Release -o /tmp/nuget-ci
-          test -f /tmp/nuget-ci/Guards.Md.1.3.1.nupkg
+          test -f /tmp/nuget-ci/Guards.Md.1.3.2.nupkg
       - name: Verify Ruby 3.1+ stdlib gem and CLI
         run: |
           cmp -s conformance/guards-md-v1/fixtures.json packages/guards-rb/fixtures.json
@@ -1411,7 +1495,7 @@ jobs:
           RB_OUT="$(ruby packages/guards-rb/test_guards_md.rb)"
           echo "$RB_OUT"
           echo "$RB_OUT" | grep -q "RUBY GUARDS.MD PASS"
-          (cd packages/guards-rb && gem build guards-md.gemspec && test -f guards-md-1.3.1.gem && rm -f guards-md-1.3.1.gem)
+          (cd packages/guards-rb && gem build guards-md.gemspec && test -f guards-md-1.3.2.gem && rm -f guards-md-1.3.2.gem)
       - name: Verify PHP 8.1+ / Composer package
         run: |
           composer validate --strict
@@ -1421,9 +1505,9 @@ jobs:
       - name: Verify OCI Dockerfile (guards-md, guardrails-md, mcp-guards, mcp-guardrails)
         run: |
           docker build -t guards-md-ci:test .
-          test "$(docker run --rm guards-md-ci:test --version)" = "1.3.1"
+          test "$(docker run --rm guards-md-ci:test --version)" = "1.3.2"
           docker build --build-arg ENTRY_BIN=guardrails-md -t guardrails-md-ci:test .
-          test "$(docker run --rm guardrails-md-ci:test --version)" = "1.3.1"
+          test "$(docker run --rm guardrails-md-ci:test --version)" = "1.3.2"
           docker build --build-arg ENTRY_BIN=mcp-guards -t mcp-guards-ci:test .
           DOCKER_MCP="$(printf '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}\n' | docker run --rm -i mcp-guards-ci:test)"
           echo "$DOCKER_MCP" | grep -q '"protocolVersion":"2024-11-05"'

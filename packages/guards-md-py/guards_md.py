@@ -3420,7 +3420,7 @@ def _cmd_py_mcp_server(args: Sequence[str], server_name: str = "guards-md") -> i
                     "result": {
                         "protocolVersion": req_ver or "2024-11-05",
                         "capabilities": {"tools": {"listChanged": False}},
-                        "serverInfo": {"name": server_name, "version": "1.3.1"},
+                        "serverInfo": {"name": server_name, "version": "1.3.2"},
                     },
                 }, framing)
             continue
@@ -3584,26 +3584,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if bin_base.startswith("create-"):
         if args and args[0] in ("-h", "--help"):
-            print(f"{bin_base} v1.3.1 (GUARDS.md 1.0 Python project initializer)\n\nUsage:\n  {bin_base} [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]")
+            print(f"{bin_base} v1.3.2 (GUARDS.md 1.0 Python project initializer)\n\nUsage:\n  {bin_base} [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]")
             return 0
         if args and args[0] in ("-v", "--version"):
-            print("1.3.1")
+            print("1.3.2")
             return 0
         forward = args[1:] if args and args[0] == "init" else args
         return _cmd_py_init(forward)
 
     if "mcp" in bin_base:
         if args and args[0] in ("-v", "--version"):
-            print("1.3.1")
+            print("1.3.2")
             return 0
         if (args and args[0] in ("-h", "--help")) or (not args and sys.stdin.isatty()):
-            print(f"{bin_base} v1.3.1 (GUARDS.md 1.0 Python stdio MCP server)\n\nUsage:\n  {bin_base} [--server] [--dir <path>]")
+            print(f"{bin_base} v1.3.2 (GUARDS.md 1.0 Python stdio MCP server)\n\nUsage:\n  {bin_base} [--server] [--dir <path>]")
             return 0
         return _cmd_py_mcp_server(args, server_name=bin_base)
 
     if not args or args[0] in ("-h", "--help"):
         print(
-            "guards-md v1.3.1 (Python standard-library CLI)\n\n"
+            "guards-md v1.3.2 (Python standard-library CLI)\n\n"
             "Usage:\n"
             "  guards-md init [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]\n"
             "  guards-md check [dir] [--json]\n"
@@ -3616,7 +3616,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     cmd, rest = args[0], args[1:]
     if cmd in ("-v", "--version"):
-        print("1.3.1")
+        print("1.3.2")
         return 0
     if cmd == "init":
         return _cmd_py_init(rest)

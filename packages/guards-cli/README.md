@@ -1,6 +1,6 @@
 # guards-md
 
-Zero-dependency Node 18+ CLI, repository discovery scanner, hook and ignore-file installer for 12 coding agents, stdio MCP JSON-RPC 2.0 firewall proxy and server, offline prompt compiler, and WHATWG Web Streams / `AsyncIterable` streaming secret and PII redactor (36 built-in deterministic detectors including `PASSWORD`) for `GUARDS.md` 1.0 policies (also published as `guards-cli` and optional mirror `@framers/guards-md`).
+Zero-dependency Node 18+ CLI, repository discovery scanner, hook and ignore-file installer for 21 coding agents and IDEs (13 pre-tool hooks or permission rules and 8 ignore or privacy files), local MCP tool filter and server, offline prompt compiler, and WHATWG Web Streams / `AsyncIterable` streaming secret and PII redactor (36 built-in deterministic detectors including `PASSWORD`) for `GUARDS.md` 1.0 policies (also published as `guards-cli` and optional mirror `@framers/guards-md`).
 
 - **Website:** https://www.guards.md/
 - **Approved Catalog:** https://www.guards.md/catalog.json
@@ -28,7 +28,7 @@ npx guards-md doctor --json
 npx guards-md sync
 npx guards-md sync --check
 
-# Wrap any stdio MCP server with deterministic path and secret enforcement
+# Filter any local MCP server with deterministic path and secret enforcement
 npx guards-md mcp-wrap -- npx -y @modelcontextprotocol/server-filesystem .
 
 # Pipe live command or token output through the sliding-window redactor

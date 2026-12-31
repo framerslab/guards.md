@@ -45,7 +45,7 @@ const PATHS = {
 const tarball = arg('tarball', '');
 if (tarball) {
   const file = `"${path.resolve(tarball).replace(/\\/g, '/')}"`;
-  PATHS['npx-tarball'] = { init: `npx -y ${file} init --hooks`, cli: `npx -y ${file}`, hooks: true };
+  PATHS['npx-tarball'] = { init: `npx -y --package=${file} guards-md init --hooks`, cli: `npx -y --package=${file} guards-md`, hooks: true };
   PATHS['npm-dev-tarball'] = { install: `npm i -D ${file}`, init: 'npx guards-md init --hooks', cli: 'npx guards-md', drop: 'npm rm guards-md', hooks: true };
 }
 

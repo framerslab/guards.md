@@ -172,6 +172,8 @@ if (!onWindows) {
   // The check reads a path with a slash from the top of the project, in a folder's own GUARDS.md too.
   is('there a path from the top is written once, and a star in it stands for that folder', ['./packages/api/config/keys.json', './packages/api/any.json'].every((x) => nested.includes(x)) && !nested.some((x) => x.includes('api/packages')), nested.join(' '));
   is('and a path that leads out of that folder is not written, as the check closes nothing for it', !nested.some((x) => /own\.json|top-of-api/.test(x)), nested.join(' '));
+  const said = p.cli('lock').out;
+  is('the command says that such a path closes no file, and how to write it', said.includes('packages/api/GUARDS.md lists "config/own.json"') && said.includes('write "packages/api/config/own.json"') && said.includes('write "packages/api/top-of-api.txt"'), said);
   is('a GUARDS.md in a folder called build counts, as it does for the check', nested.includes('./build/signing.txt') && nested.includes('./build/**/signing.txt'), nested.join(' '));
   is('"**" in a folder\'s own GUARDS.md closes that folder, and the lock goes on', nested.includes('./private') && !nested.some((x) => x === './**' || x === './*'), nested.join(' '));
   is('Codex: a folder\'s own GUARDS.md is kept from change as well', ['"packages/api/GUARDS.md" = "read"', '"build/GUARDS.md" = "read"'].every((x) => p.read(CODEX).includes(x)), p.read(CODEX));
@@ -296,14 +298,28 @@ if (!onWindows) {
   p.put('package.json', JSON.stringify({ scripts: { dev: 'next dev', test: 'vitest', start: 'node --env-file=.env server.js', lint: 'eslint .' } }));
   p.put('compose.yaml', 'services: {}\n');
   spawnSync('git', ['remote', 'add', 'origin', 'git@github.com:acme/app.git'], { cwd: p.dir });
+  // A link that bears a listed name and leads to a file that is not listed, and a key 13 names down, one further than Codex looks on Linux.
+  const deep = 'a/b/c/d/e/f/g/h/i/j/k/l/deep.pem';
+  p.put('config/app-values', 'K=2\n');
+  p.put('a/b/c/d/e/f/g/h/i/j/k/near.pem', 'K=3\n');
+  p.put(deep, 'K=4\n');
+  fs.mkdirSync(path.join(p.dir, 'apps/web'), { recursive: true });
+  fs.symlinkSync('../../config/app-values', path.join(p.dir, 'apps/web/.env'));
   const r = p.cli('lock');
   is('it names what will stop, with the words to let it through', ['npm run dev', 'npm run start', 'docker compose *', 'git push *'].every((c) => r.out.includes(`--except "${c}"`)), r.out);
   is('and nothing that will not', !/npm run (?:test|lint)/.test(r.out), r.out);
   is('it names a second name of a listed file', /\.env has another name on this disk, copy\.txt,/.test(r.out), r.out);
+  is('it names a link whose file is not on the list, and what to add', r.out.includes('apps/web/.env is a link to config/app-values, which is not on the list, so what it holds stays open. Add "config/app-values" to deny_paths.'), r.out);
+  is('it names a listed file that lies deeper than Codex looks on Linux and Windows, and how to list it', r.out.includes(`${deep} lies deeper than Codex looks`) && r.out.includes(`"/${deep}"`) && !r.out.includes('near.pem'), r.out);
+  is('and the first line does not say that the listed files cannot be read without pointing there', /^Locked for .*, apart from what is named under "Still open" below\.$/m.test(r.out), r.out);
   is('an exception that is there is not offered again', !p.cli('lock', '--except', 'npm run dev').out.includes('"dev" in package.json'));
   is('an https remote is no reason', (() => { spawnSync('git', ['remote', 'set-url', 'origin', 'https://github.com/acme/app.git'], { cwd: p.dir }); return !p.cli('lock').out.includes('git push'); })());
   const json = JSON.parse(p.cli('lock', '--json').out);
-  is('--json says the same', json.ok && json.locked.length === 2 && json.except[0] === 'npm run dev' && json.secondNames[0].others[0] === 'copy.txt', JSON.stringify(json));
+  is('--json says the same', json.ok && json.locked.length === 2 && json.except[0] === 'npm run dev' && json.secondNames[0].others[0] === 'copy.txt' && json.links[0].file === 'apps/web/.env' && json.links[0].to === 'config/app-values' && json.tooDeep[0] === deep, JSON.stringify(json));
+  is('Claude Code alone has no such depth, so nothing is said of it', !p.cli('lock', '--agent', 'claude').out.includes('lies deeper'));
+  p.put('GUARDS.md', p.read('GUARDS.md').replace(/deny_paths:\n/, `deny_paths:\n    - "config/app-values"\n    - "/${deep}"\n`));
+  const listed = p.cli('lock');
+  is('once both are listed the way it said, they are shut and nothing is left to say of them', !/is a link to|lies deeper/.test(listed.out) && p.read(CODEX).includes(`"${deep}" = "deny"`) && p.read(CODEX).includes('"config/app-values" = "deny"'), listed.out);
 }
 
 if (!onWindows) {

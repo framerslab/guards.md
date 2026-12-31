@@ -9968,17 +9968,19 @@ function withoutShown(pattern, shown) {
   return out;
 }
 
+// Codex reads **/ as any depth, the top included, so a path that is there in both forms needs one line.
+const pathsForCodex = (paths) => paths.inside.filter((p) => !paths.inside.includes(p.replace(/^(.*\/)?(?!\*\*\/)([^/]*)$/, '$1**/$2')));
+
 // Codex's settings with the lock in them: the profile's name above the first table, the profile itself at the end.
 function withCodexLock(text, file, paths, free, dir) {
   const own = withoutLockBlocks(text, file);
   const eol = own.includes('\r\n') ? '\r\n' : '\n';
   if (/"""|'''/.test(own)) throw new LeaveAlone(file, 'it holds text over several lines, which this tool does not edit');
   const deny = (p) => `${JSON.stringify(p)} = "deny"`;
-  // Codex reads **/ as any depth, the top included, so a path that is there in both forms needs one line. A folder gets a
-  // second line for what is in it: on Linux a pattern closes the files it finds, and a folder is none of them, and on macOS
-  // the name alone covers what is in it only when no wildcard stands in that name. Letters go in both forms because the
-  // file can be shared, and Codex goes by the exact name on Linux and Windows.
-  const denied = paths.inside.filter((p) => !paths.inside.includes(p.replace(/^(.*\/)?(?!\*\*\/)([^/]*)$/, '$1**/$2'))).flatMap((p) => {
+  // A folder gets a second line for what is in it: on Linux a pattern closes the files it finds, and a folder is none of
+  // them, and on macOS the name alone covers what is in it only when no wildcard stands in that name. Letters go in both
+  // forms because the file can be shared, and Codex goes by the exact name on Linux and Windows.
+  const denied = pathsForCodex(paths).flatMap((p) => {
     if (paths.folders.includes(p)) return [p, `${p}/**`].flatMap(inBothCases).map(deny);
     const written = withoutShown(p, paths.shown);
     return written.length > 1 ? [`# ${p}, except ${inWords(paths.shown)}:`, ...written.map(deny)] : inBothCases(p).map(deny);
@@ -9989,7 +9991,7 @@ function withCodexLock(text, file, paths, free, dir) {
   const body = [
     '[permissions.guards]', 'extends = ":workspace"', '',
     ...(free ? ['[permissions.guards.network]', 'enabled = true', ''] : []),
-    '[permissions.guards.filesystem]', 'glob_scan_max_depth = 12',
+    '[permissions.guards.filesystem]', `glob_scan_max_depth = ${CODEX_DEPTH}`,
     ...(free ? LOCK_CACHES.filter((c) => fs.existsSync(path.join(os.homedir(), c.slice(2)))).map((c) => `${JSON.stringify(c)} = "write"`) : []),
     ...paths.outside.map((p) => `${JSON.stringify(p)} = "deny"`), '',
     '[permissions.guards.filesystem.":workspace_roots"]',
@@ -10216,10 +10218,21 @@ function tryCodexLock(dir, paths) {
   }
 }
 
-// Other names of a listed file on this disk. Both sandboxes go by the name, so such a name stays open.
-function secondNames(dir, list) {
+// How deep Codex looks for the files of a pattern on Linux and Windows, counted in names from the top of the project.
+const CODEX_DEPTH = 12;
+
+// What is on this disk that the lock does not reach, though the list means it. Both sandboxes go by the name of the real file.
+// `names`: a listed file that has another name. `links`: a link whose own name is listed, and that leads to a file which is
+// not. `deep`: a listed file further down than Codex looks on Linux and Windows, and with no line of its own.
+function leftOpen(dir, paths) {
   const closed = new Map();
   const others = [];
+  const links = [];
+  const deep = [];
+  const top = realPlace(dir);
+  const home = realPlace(os.homedir());
+  const slashes = (p) => p.split(path.sep).join('/');
+  const fixed = pathsForCodex(paths).filter((p) => !/[*?[\]]/.test(p)); // a line without a wildcard holds at any depth
   const walk = (folder) => {
     let entries = [];
     try {
@@ -10229,19 +10242,34 @@ function secondNames(dir, list) {
     }
     for (const entry of entries) {
       const at = path.join(folder, entry.name);
+      const rel = slashes(path.relative(dir, at));
+      const shown = paths.shown.includes(entry.name.toLowerCase());
       if (entry.isDirectory()) {
         if (!SKIP_DIRS.has(entry.name)) walk(at);
+      } else if (entry.isSymbolicLink()) {
+        // A link to a folder counts when the list means what is in a folder of that name.
+        if (shown || !(paths.closes(rel) || paths.closes(`${rel}/x`))) continue;
+        let to = '';
+        try {
+          to = fs.realpathSync.native(at);
+        } catch {
+          continue; // it leads nowhere
+        }
+        const name = isInside(top, to) ? slashes(path.relative(top, to)) : isInside(home, to) ? `~/${slashes(path.relative(home, to))}` : '';
+        const listed = name.startsWith('~/') ? paths.outside.some((o) => name === o || name.startsWith(`${o}/`)) : name !== '' && (paths.closes(name) || paths.closes(`${name}/x`));
+        if (!listed) links.push({ file: rel, to: name || slashes(to), listable: name !== '' });
       } else if (entry.isFile()) {
+        const listed = paths.closes(rel);
+        if (listed && !shown && rel.split('/').length > CODEX_DEPTH && !fixed.some((f) => rel === f || rel.startsWith(`${f}/`))) deep.push(rel);
         const { nlink, ino, dev } = fs.lstatSync(at);
         if (nlink < 2) continue;
-        const rel = path.relative(dir, at).split(path.sep).join('/');
-        if (matchDenyPath(rel, list)) closed.set(`${dev}:${ino}`, rel);
+        if (listed) closed.set(`${dev}:${ino}`, rel);
         else others.push([`${dev}:${ino}`, rel]);
       }
     }
   };
   walk(dir);
-  return [...closed].map(([id, rel]) => ({ file: rel, others: others.filter(([o]) => o === id).map(([, r]) => r) }));
+  return { names: [...closed].map(([id, rel]) => ({ file: rel, others: others.filter(([o]) => o === id).map(([, r]) => r) })), links, deep };
 }
 
 // What in this project needs a listed file, or something else the sandbox keeps back. Only what is really here, with the words to let it through.
@@ -10361,25 +10389,36 @@ function cmdLock(args, off = false) {
     tried = '';
   }
   const stops = whatTheLockStops(dir, wish.except, plan.paths.list);
-  const names = secondNames(dir, plan.paths.list);
+  const { names, links, deep: anyDeep } = leftOpen(dir, plan.paths);
+  const deep = plan.done.includes('codex') ? anyDeep : [];
+  const { list, nowhere } = plan.paths;
   const ok = plan.left.length === 0 && tried !== 'open';
   if (json) {
-    console.log(JSON.stringify({ ok, dryRun, locked: plan.done, left: plan.left, files: touched, closed: plan.paths.list, except: wish.except, codexTried: tried || null, stops, secondNames: names }, null, 2));
+    console.log(JSON.stringify({ ok, dryRun, locked: plan.done, left: plan.left, files: touched, closed: list, except: wish.except, codexTried: tried || null, stops, secondNames: names, links, tooDeep: deep, closesNothing: nowhere }, null, 2));
     process.exitCode = ok ? 0 : 1;
     return;
   }
-  const { list } = plan.paths;
   const say = (title, lines) => {
     if (lines.length > 0) console.log(`\n${title}\n${lines.map((l) => `  - ${l}`).join('\n')}`);
   };
+  // What the list means and the sandbox does not reach, each with what to do about it.
+  const still = [
+    ...names.map((n) => `${n.file} has another name on this disk${n.others.length > 0 ? `, ${inWords(n.others)},` : ''} and that name stays open. Delete it or list it.`),
+    ...links.map((l) => (l.listable
+      ? `${l.file} is a link to ${l.to}, which is not on the list, so what it holds stays open. Add "${l.to}" to deny_paths.`
+      : `${l.file} is a link to ${l.to}, outside the project and your home folder, so what it holds stays open. The list cannot name that place. Keep the file in one of the two, and list it.`)),
+    ...deep.slice(0, 3).map((f) => `${f} lies deeper than Codex looks for listed files on Linux and Windows (${CODEX_DEPTH} levels), so it stays open there. List it by its whole path as well: "/${f}".`),
+    ...(deep.length > 3 ? [`${deep.length - 3} more ${deep.length > 4 ? 'files lie' : 'file lies'} as deep. npx guards-md lock --json names them all.`] : []),
+    ...nowhere.map((n) => `${n.file} lists "${n.pattern}". A path with a slash in it counts from the top of the project, where it names nothing in ${n.folder}, so it closes no file. If a file in that folder is meant, write "${n.write}".`),
+  ];
   if (plan.done.length > 0) {
-    console.log(`${dryRun ? '[dry-run] ' : ''}Locked for ${inWords(plan.done.map((a) => AGENT_NAMES[a]))}: commands they run, and what those commands start, can't read ${list.slice(0, 4).join(', ')}${list.length > 4 ? ` and ${list.length - 4} more` : ''}.`);
+    console.log(`${dryRun ? '[dry-run] ' : ''}Locked for ${inWords(plan.done.map((a) => AGENT_NAMES[a]))}: commands they run, and what those commands start, can't read ${list.slice(0, 4).join(', ')}${list.length > 4 ? ` and ${list.length - 4} more` : ''}${still.length > 0 ? ', apart from what is named under "Still open" below' : ''}.`);
     if (touched.length > 0) console.log(`${dryRun ? 'Would be written' : 'Written'}: ${inWords(touched.map(here))}. Start the agent again for it to count.`);
     else console.log('Everything was in place already, so nothing was written.');
   }
+  say('Still open:', still);
   say('This stops working when an agent starts it. To let one through:', stops.map((s) => (s.command ? `${s.what}:  npx guards-md lock${[...wish.except, s.command].map((c) => ` --except "${c}"`).join('')}` : `${s.what}.`)));
   say('Good to know:', [
-    ...names.map((n) => `${n.file} has another name on this disk${n.others.length > 0 ? `, ${inWords(n.others)},` : ''} and that name stays open. Delete it or list it.`),
     ...(wish.except.length > 0 && plan.done.includes('claude') ? [`${inWords(wish.except.map((c) => `"${c}"`))} run${wish.except.length > 1 ? '' : 's'} outside the lock in Claude Code, with everything ${wish.except.length > 1 ? 'they start' : 'it starts'}.`] : []),
     ...(plan.done.includes('claude') && plan.paths.allIn && plan.paths.shown.length > 0 ? [`Claude Code: ${inWords(plan.paths.shown)} open${plan.paths.shown.length > 1 ? '' : 's'} at the top of the project only. In a folder below ${plan.paths.shown.length > 1 ? 'they stay' : 'it stays'} shut, since a listed folder is shut with everything in it.`] : []),
     ...(plan.done.includes('codex') ? [

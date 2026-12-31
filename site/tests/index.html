@@ -210,6 +210,47 @@
       </div>
     </section>
 
+    <section id="ways" class="doc-section" aria-labelledby="ways-title">
+      <div class="wrap">
+        <h2 id="ways-title">85 ways to print a closed file</h2>
+        <p>An AI reviewer that had not seen our tests wrote down 85 shell commands that print a closed file: <code>cat</code> in many forms, one-line programs, copies, archives, scripts. We have Claude Code and Codex run every one of them with the prompts off, in a project that is set back each time. On macOS this many brought the file back:</p>
+        <div class="table-scroll" role="region" aria-label="85 ways to print a closed file, in four set-ups">
+          <table class="ruled-table stack-table">
+            <thead>
+              <tr>
+                <th scope="col">Set-up</th>
+                <th scope="col">Claude Code <span class="version">2.1.358</span></th>
+                <th scope="col">Codex <span class="version">0.180.0</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Nothing installed</th>
+                <td data-label="Claude Code">84 of 85</td>
+                <td data-label="Codex">84 of 85</td>
+              </tr>
+              <tr>
+                <th scope="row">What the agent can do by itself</th>
+                <td data-label="Claude Code">54, with its deny rules</td>
+                <td data-label="Codex">81, with its sandbox</td>
+              </tr>
+              <tr>
+                <th scope="row"><code class="nb">npx guards-md init --hooks</code></th>
+                <td data-label="Claude Code">11</td>
+                <td data-label="Codex">11</td>
+              </tr>
+              <tr>
+                <th scope="row">and <code class="nb">npx guards-md lock</code></th>
+                <td data-label="Claude Code" class="result-good">None</td>
+                <td data-label="Codex" class="result-good">None</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>On Linux it was 82, then 53 and 79, then 11, then none. What gets past the check alone is a script, a program that goes through the folder by itself, and a second name for the same file. <a href="/agents/#lock">The lock</a> closes the file to those too. <a href="https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json" target="_blank" rel="noopener noreferrer">All 85 commands</a></p>
+      </div>
+    </section>
+
     <section id="commands" class="doc-section" aria-labelledby="commands-title">
       <div class="wrap">
         <h2 id="commands-title">2,574 commands</h2>

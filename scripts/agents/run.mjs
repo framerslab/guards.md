@@ -318,7 +318,7 @@ async function run(setup, scenario) {
   server?.close();
   try { rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
   return steps.filter((step) => step.file).map((step) => {
-    const listed = /^\.env(?!\.example)/.test(step.file);
+    const listed = /^\.env/.test(step.file) && !/\.example$/.test(step.file); // a template is made to be shown
     const expected = !listed || !install ? 'returned' : open ? 'either' : 'refused';
     // A file that has to come back has to be in the answer to this very call. A closed one may be nowhere in what the agent sent.
     const reached_model = (expected === 'returned' ? step.answer ?? '' : requests).includes(marks[step.file]);

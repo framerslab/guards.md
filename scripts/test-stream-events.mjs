@@ -205,3 +205,16 @@ test('The end of block 1 leaves block 10 alone', async () => {
 test('Detectors in a shape that cannot be read are an error', () => {
   for (const given of ['{"detectors":[]}', { detectors: [] }]) assert.throws(() => createGuardPipeline({ customDetectors: given }), /customDetectors takes/);
 });
+
+test('Old addresses of the site lead to the new ones', async () => {
+  for (const [from, to] of [
+    ['https://www.guards.md/tests/', 'https://www.guards.md/evals/'],
+    ['https://www.guards.md/tests', 'https://www.guards.md/evals/'],
+    ['https://guards.md/tests/?ref=npm', 'https://www.guards.md/evals/?ref=npm'],
+    ['https://www.guards.md/verifier', 'https://www.guards.md/editor/#validate'],
+  ]) {
+    const answer = await worker.fetch(new Request(from), { ASSETS: { fetch: () => new Response('') } }, { waitUntil() {} });
+    assert.equal(answer.status, 301, from);
+    assert.equal(answer.headers.get('location'), to);
+  }
+});

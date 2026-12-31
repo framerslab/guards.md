@@ -29,8 +29,8 @@
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231c" />
-  <script src="/theme-init.js?v=20261230g"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261230g" />
+  <script src="/theme-init.js?v=20261231k"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231k" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -203,51 +203,51 @@
               </tbody>
             </table>
           </div>
-
-          <details class="verifier-more">
-            <summary class="verifier-summary">Try your own text, or cut it in 200 random ways</summary>
-
-            <div id="policy-stale-banner" class="error-line" role="status" hidden>
-              You changed something. Press "Run it" below to see the new result.
-            </div>
-
-            <div class="action-bar">
-              <button id="cut-200-btn" type="button" class="plain-btn is-solid">Cut it in 200 random ways</button>
-              <button id="toggle-lines-btn" type="button" class="plain-btn" aria-pressed="false">Show all lines</button>
-              <button id="toggle-editor-btn" type="button" class="plain-btn" aria-expanded="false" aria-controls="editor-drawer">Change the text or the rules</button>
-              <button id="toggle-receipt-btn" type="button" class="plain-btn" aria-expanded="false" aria-controls="receipt-drawer">Show the result as JSON</button>
-            </div>
-            <p id="cut-result" class="status-note" role="status" aria-live="polite"></p>
-
-            <div id="editor-drawer" class="editor-panel" hidden>
-              <p class="prose-muted mt-0">This runs in your browser and sends nothing. Use made-up values all the same.</p>
-              <div class="two-col">
-                <div class="col-block">
-                  <label for="input-editor"><strong>The reply</strong></label>
-                  <textarea id="input-editor" class="editor-field" rows="8" spellcheck="false" autocomplete="off"></textarea>
-                </div>
-                <div class="col-block">
-                  <label for="policy-editor"><strong>GUARDS.md</strong></label>
-                  <textarea id="policy-editor" class="editor-field" rows="8" spellcheck="false" autocomplete="off"></textarea>
-                </div>
-              </div>
-              <p id="policy-error" class="error-line" role="alert" hidden></p>
-              <div class="action-bar">
-                <button id="run-custom-btn" type="button" class="plain-btn is-solid">Run it</button>
-                <label class="plain-btn" for="load-local-guards">Open a GUARDS.md<input id="load-local-guards" class="visually-hidden" type="file" accept=".md,.txt,.yaml,.yml" /></label>
-                <button id="reset-custom-btn" type="button" class="plain-btn">Start again</button>
-              </div>
-            </div>
-
-            <div id="receipt-drawer" class="receipt-panel" hidden>
-              <div class="code-head">
-                <span>The result as JSON, without the secrets</span>
-                <button type="button" class="bar-btn" data-copy-target="#receipt-json">Copy</button>
-              </div>
-              <pre id="receipt-json" class="code-body" role="region" aria-label="The result as JSON" tabindex="0"></pre>
-            </div>
-          </details>
         </div>
+
+        <details class="verifier-more">
+          <summary class="verifier-summary">Try your own text, or cut it in 200 random ways</summary>
+
+          <div id="policy-stale-banner" class="error-line" role="status" hidden>
+            You changed something. Press "Run it" below to see the new result.
+          </div>
+
+          <div class="action-bar">
+            <button id="cut-200-btn" type="button" class="plain-btn is-solid">Cut it in 200 random ways</button>
+            <button id="toggle-lines-btn" type="button" class="plain-btn" aria-pressed="false">Show all lines</button>
+            <button id="toggle-editor-btn" type="button" class="plain-btn" aria-expanded="false" aria-controls="editor-drawer">Change the text or the rules</button>
+            <button id="toggle-receipt-btn" type="button" class="plain-btn" aria-expanded="false" aria-controls="receipt-drawer">Show the result as JSON</button>
+          </div>
+          <p id="cut-result" class="status-note" role="status" aria-live="polite"></p>
+
+          <div id="editor-drawer" class="editor-panel" hidden>
+            <p class="prose-muted mt-0">This runs in your browser and sends nothing. Use made-up values all the same.</p>
+            <div class="two-col">
+              <div class="col-block">
+                <label for="input-editor"><strong>The reply</strong></label>
+                <textarea id="input-editor" class="editor-field" rows="8" spellcheck="false" autocomplete="off"></textarea>
+              </div>
+              <div class="col-block">
+                <label for="policy-editor"><strong>GUARDS.md</strong></label>
+                <textarea id="policy-editor" class="editor-field" rows="8" spellcheck="false" autocomplete="off"></textarea>
+              </div>
+            </div>
+            <p id="policy-error" class="error-line" role="alert" hidden></p>
+            <div class="action-bar">
+              <button id="run-custom-btn" type="button" class="plain-btn is-solid">Run it</button>
+              <label class="plain-btn" for="load-local-guards">Open a GUARDS.md<input id="load-local-guards" class="visually-hidden" type="file" accept=".md,.txt,.yaml,.yml" /></label>
+              <button id="reset-custom-btn" type="button" class="plain-btn">Start again</button>
+            </div>
+          </div>
+
+          <div id="receipt-drawer" class="receipt-panel" hidden>
+            <div class="code-head">
+              <span>The result as JSON, without the secrets</span>
+              <button type="button" class="bar-btn" data-copy-target="#receipt-json">Copy</button>
+            </div>
+            <pre id="receipt-json" class="code-body" role="region" aria-label="The result as JSON" tabindex="0"></pre>
+          </div>
+        </details>
 
         <div id="recorded-trace-view" hidden></div>
       </div>
@@ -279,6 +279,7 @@ const guards = createGuardPipeline({
 
 export async function* streamGuardedReply(userPrompt: string) {
   const checkedPrompt = guards.guardInput(userPrompt);
+  if (!checkedPrompt.allowed) return; // with boundaries.input: block
   const stream = await client.chat.completions.create({
     model: process.env.OPENAI_MODEL!,
     stream: true,
@@ -353,7 +354,7 @@ export async function* streamGuardedReply(userPrompt: string) {
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261230g"></script>
-  <script type="module" src="/demo.js?v=20261230g"></script>
+  <script type="module" src="/app.js?v=20261231k"></script>
+  <script type="module" src="/demo.js?v=20261231k"></script>
 </body>
 </html>

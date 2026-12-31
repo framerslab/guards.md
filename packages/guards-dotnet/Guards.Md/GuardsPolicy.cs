@@ -157,7 +157,7 @@ public sealed class GuardsPolicy
 /// </summary>
 public static class GuardsEngine
 {
-    public const string Version = "1.3.5";
+    public const string Version = "1.3.6";
 
     private const RegexOptions NonBt = RegexOptions.NonBacktracking | RegexOptions.CultureInvariant;
     private const RegexOptions NonBtCI = RegexOptions.NonBacktracking | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
@@ -2007,7 +2007,7 @@ public static class GuardsEngine
                 }
                 var prefix = rawValue.Length > 3 ? rawValue[..3] : rawValue;
                 return $"{prefix}***";
-            case "hash":
+            case "hash" when !span.IsSecret || span.Category == "CUSTOM_DENYLIST": // a short hash of a password can be guessed back
                 return $"[{span.Category}_{Fnv1aHex(rawValue)}]";
             default:
                 return span.IsSecret ? $"[{span.Category}_REDACTED]" : $"[{span.Category}]";

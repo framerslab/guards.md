@@ -12,7 +12,7 @@ uvx guards-md init
 pipx run guards-md init
 
 # Or install it
-pip install guards-md==1.3.5
+pip install guards-md==1.3.6
 
 # Write a GUARDS.md, and a note in AGENTS.md if there is one
 guards-md init

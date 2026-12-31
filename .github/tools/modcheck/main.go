@@ -23,7 +23,7 @@ func main() {
 
 	mv := module.Version{
 		Path:    "guards.md",
-		Version: "v1.3.5",
+		Version: "v1.3.6",
 	}
 	if err := module.Check(mv.Path, mv.Version); err != nil {
 		fmt.Fprintf(os.Stderr, "modcheck: invalid module version %s@%s: %v\n", mv.Path, mv.Version, err)

@@ -1186,6 +1186,9 @@ func FormatTag(m Match, value string, style string, counts map[string]int) strin
 		}
 		return string(runes) + "***"
 	case "hash":
+		if m.IsSecret && m.Category != "CUSTOM_DENYLIST" { // a short hash of a password can be guessed back
+			return "[" + m.Category + "_REDACTED]"
+		}
 		return fmt.Sprintf("[%s_%s]", m.Category, fnv1aHex(value))
 	default:
 		if m.IsSecret {

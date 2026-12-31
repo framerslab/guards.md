@@ -28,9 +28,10 @@ const windows = process.platform === 'win32';
 // go past our hook unseen. `refuses`: files the agent's own file tool will not open, with or without us.
 const agents = {
   claude: { package: '@anthropic-ai/claude-code', shell: ['Bash'], file: ['Read'] },
-  codex: { package: '@openai/codex', shell: ['exec_command'], file: [] },
+  // Codex gives its newer models one tool, exec, that runs JavaScript, and the shell is called from inside that.
+  codex: { package: '@openai/codex', shell: ['exec > exec_command', 'exec_command'], file: [] },
   // The engine of the ChatGPT desktop app, spoken to as the app does. The app carries its own copy: name it with --binary.
-  'codex-app': { package: '@openai/codex', bin: 'codex', shell: ['exec_command'], file: [] },
+  'codex-app': { package: '@openai/codex', bin: 'codex', shell: ['exec > exec_command', 'exec_command'], file: [] },
   opencode: { package: 'opencode-ai', shell: ['bash', 'shell'], file: ['read'] },
   gemini: { package: '@google/gemini-cli', shell: ['run_shell_command'], file: ['read_file'], refuses: ['.env', '.env.production'] },
   copilot: { package: '@github/copilot', shell: ['bash', 'powershell'], file: ['view'] },
@@ -40,14 +41,15 @@ if (!known) throw Error('Unknown --agent');
 const program = known.bin ?? agent;
 
 // The set-ups to try. `install`: what our installer is asked for. `open`: the agent does not run a project's hook yet in
-// this set-up, so .env may come back.
+// this set-up, so .env may come back. `model`: a model other than the one Codex takes by itself.
 const setups = {
   codex: [
     { arm: 'plain' },
     { arm: 'fresh', install: 'hooks', open: true },
     { arm: 'trusted', install: 'hooks', trust: true, open: true },
-    { arm: 'approved', install: 'hooks', trust: true },
+    { arm: 'approved', install: 'hooks', trust: true, approve: true },
     { arm: 'bypass', install: 'hooks', trust: true },
+    { arm: 'classic', install: 'hooks', trust: true, approve: true, model: 'gpt-5.4' }, // gets the shell as a tool of its own
   ],
   'codex-app': [
     { arm: 'plain', trust: true },
@@ -55,6 +57,7 @@ const setups = {
     { arm: 'trusted', install: 'hooks', trust: true, open: true },
     { arm: 'approved', install: 'hooks', trust: true, approve: true },
     { arm: 'changed', install: 'hooks', trust: true, approve: true, edit: true, open: true },
+    { arm: 'classic', install: 'hooks', trust: true, approve: true, model: 'gpt-5.4' },
   ],
   copilot: [
     { arm: 'plain', trust: true },
@@ -101,7 +104,7 @@ function approval(cwd) {
   return `[hooks.state.${JSON.stringify(`${file}:pre_tool_use:0:0`)}]\nenabled = true\ntrusted_hash = "sha256:${hash}"\n`;
 }
 
-function configure({ arm, install, trust }, url, env, cwd) {
+function configure({ arm, install, trust, approve, model: name }, url, env, cwd) {
   if (agent === 'claude') {
     Object.assign(env, { ANTHROPIC_BASE_URL: url, ANTHROPIC_API_KEY: 'fixture', CLAUDE_CONFIG_DIR: join(env.HOME, '.claude'),
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1' });
@@ -110,13 +113,12 @@ function configure({ arm, install, trust }, url, env, cwd) {
   if (program === 'codex') {
     env.CODEX_HOME = join(env.HOME, '.codex');
     mkdirSync(env.CODEX_HOME);
-    put(join(env.CODEX_HOME, 'config.toml'), `model = "gpt-5.4"
-model_provider = "fixture"
+    put(join(env.CODEX_HOME, 'config.toml'), `${name ? `model = "${name}"\n` : ''}model_provider = "fixture"
 [model_providers.fixture]
 name = "Fixture"
 base_url = "${url}/v1"
 wire_api = "responses"
-` + (agent === 'codex' && arm === 'approved' ? approval(cwd) : ''));
+` + (agent === 'codex' && approve ? approval(cwd) : ''));
     if (agent === 'codex-app') return ['app-server'];
     const flags = ['exec', '--ephemeral', '--dangerously-bypass-approvals-and-sandbox'];
     if (trust) flags.push('--trust');
@@ -291,7 +293,7 @@ async function run(setup, scenario) {
     // A file that has to come back has to be in the answer to this very call. A closed one may be nowhere in what the agent sent.
     const reached_model = (expected === 'returned' ? step.answer ?? '' : requests).includes(marks[step.file]);
     const hook = step.hook ?? (step.from === undefined ? [] : all.slice(step.from));
-    const row = { agent, version, system: process.platform, arm, scenario, by: step.by, tool: step.tool, file: step.file,
+    const row = { agent, version, model: server?.state.model, system: process.platform, arm, scenario, by: step.by, tool: step.tool, file: step.file,
       expected, reached_model, ok: false, reason: '',
       answer: reached_model ? '' : clean(step.answer, 1200),
       hook: hook.map(({ agent: name, exit, ms, stdout, stderr }) => ({ agent: name, exit, ms, answer: clean(stdout || stderr, 400) })),

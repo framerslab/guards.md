@@ -36,8 +36,10 @@ Each scenario is one start of the agent, in a project and a home folder of its o
 | | `trusted` | trusted the project, not approved the hook |
 | | `approved` | trusted the project and approved the hook in `/hooks` |
 | | `bypass` | trusted the project and passed `--dangerously-bypass-hook-trust` |
+| | `classic` | as `approved`, with an older model that gets the shell as a tool of its own |
 | ChatGPT app (`codex-app`) | `fresh`, `trusted`, `approved` | the same in the app: "Trust folder", then "Review hooks" and "Allow all" |
 | | `changed` | approved the hook, and its line in `.codex/hooks.json` changed since |
+| | `classic` | as `approved`, with an older model |
 | GitHub Copilot CLI | `fresh` | installed the check, not trusted the folder |
 | | `github` | trusted the folder; only `.github/hooks/guards-md.json` is there |
 | | `claude` | trusted the folder; only our `.claude/settings.json` is there, which Copilot reads too |
@@ -46,11 +48,14 @@ Each scenario is one start of the agent, in a project and a home folder of its o
 
 In `fresh`, `trusted` and `changed` the agent does not run a project's hook yet, so `.env` may come back there.
 
+Codex takes its own default model. It gives that model a single tool, `exec`, which runs JavaScript, and the shell is called from inside the script (`exec > exec_command` in the rows).
+
 ## The fields of a row
 
 | Field | What it says |
 |---|---|
 | `agent`, `version`, `system` | the agent, its version, and `linux`, `darwin` or `win32` |
+| `model` | the model the agent asked for. The scripted model answers under any name |
 | `arm` | the set-up, from the table above |
 | `scenario` | the scenario, from the table above |
 | `by` | `shell` or `file tool` |

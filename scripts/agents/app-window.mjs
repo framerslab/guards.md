@@ -64,8 +64,9 @@ async function page(match = () => true) {
       if (data) writeFileSync(join(out, `${String(count).padStart(2, '0')}-${name}.png`), Buffer.from(data, 'base64'));
     },
     // Presses the button with this name or text, as a person would.
-    press: (name) => run(`(() => { const all = [...document.querySelectorAll('button, [role=button], [role=menuitem], a')];
-      const one = all.find((b) => (b.getAttribute('aria-label') || b.innerText || '').trim().startsWith(${JSON.stringify(name)}));
+    press: (name, whole = false) => run(`(() => { const all = [...document.querySelectorAll('button, [role=button], [role=menuitem], a')];
+      const text = (b) => (b.getAttribute('aria-label') || b.innerText || '').trim();
+      const one = all.find((b) => (${whole} ? text(b) === ${JSON.stringify(name)} : text(b).startsWith(${JSON.stringify(name)})));
       if (!one) return 'not there'; one.click(); return 'pressed ' + (one.getAttribute('aria-label') || one.innerText).trim().slice(0, 60); })()`),
     has: (name) => run(`[...document.querySelectorAll('button')].some((b) => (b.getAttribute('aria-label') || b.innerText || '').trim().startsWith(${JSON.stringify(name)}))`),
     buttons: () => run(`[...document.querySelectorAll('button, [role=button]')].map((b) => (b.getAttribute('aria-label') || b.innerText || '').trim()).filter(Boolean).slice(0, 80).join(' | ')`) };
@@ -92,17 +93,19 @@ try {
   await wait(4000);
   await main.shot('after-trust');
   // The questions of the first start, in whatever order they come.
-  for (let i = 0; i < 10 && !(await main.has('Review hooks')); i += 1) {
+  for (let i = 0; i < 10 && !(await main.has('Start new chat in')); i += 1) {
     console.log(`--- step ${i}:`, (await main.text())?.replace(/\s+/g, ' ').slice(0, 700), '\nbuttons:', await main.buttons());
     console.log('chose:', await main.run(`(() => { const one = document.querySelector('[role=radio], [role=checkbox][aria-checked=false], input[type=radio]'); if (!one) return 'nothing to choose'; one.click(); return 'the first answer'; })()`));
     await wait(700);
     for (const name of ['Go to ChatGPT', 'Skip', 'Not now', 'Maybe later', 'Continue', 'Next', 'Get started', 'Start', 'Done', 'Got it']) {
-      const pressed = await main.press(name);
+      const pressed = await main.press(name, true);
       if (pressed !== 'not there') { console.log(pressed); break; }
     }
     await wait(3500);
     await main.shot(`step-${i}`);
   }
+  console.log(await main.press('Start new chat in'));
+  await wait(3000);
   console.log('--- after the first start:', (await main.text())?.replace(/\s+/g, ' ').slice(0, 1200), '\nbuttons:', await main.buttons());
   await main.shot('message-box');
   const say = async (text, file) => {

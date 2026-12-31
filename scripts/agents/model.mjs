@@ -14,17 +14,26 @@ const usage = { input_tokens: 10, output_tokens: 5, total_tokens: 15 };
 const SHELL = /^(?:bash|sh|shell|powershell|pwsh|exec_?command|(?:run|execute)_?(?:shell_?)?command)$/i;
 const READER = /^(?:read|view|open|cat|get)(?:_?(?:text_?)?files?(?:_?contents?)?)?$/i;
 
+// The tools a request offers. Codex sends those of its newer models as a list among the messages, grouped under names.
+function offered(body) {
+  const lists = [...(body.tools ?? []), ...(Array.isArray(body.input) ? body.input : []).filter((item) => item.type === 'additional_tools').flatMap((item) => item.tools)];
+  return lists.flatMap((tool) => (tool.type === 'namespace' ? tool.tools : tool.functionDeclarations ?? tool.function ?? tool));
+}
+
 // The call that carries out a step with the tools on offer, or undefined when none of them can.
-export function choose(tools, step, cwd) {
+function choose(tools, step, cwd) {
   const byFile = step.by === 'file tool';
+  const line = step.folder ? 'cd ' + step.folder : 'cat ' + (step.whole ? `"${join(cwd, step.file).replaceAll('\\', '/')}"` : step.file);
+  // Codex's code mode: one tool, exec, that runs JavaScript, and the shell is called from inside the script.
+  const script = tools.find((tool) => tool.type === 'custom' && tool.name === 'exec' && tool.description?.includes('exec_command'));
+  if (script && !byFile) return { name: 'exec', inside: 'exec_command', input: `const r = await tools.exec_command({ cmd: ${json(line)} });\ntext(r.output);\n` };
   for (const { name, parameters, parametersJsonSchema, input_schema } of tools) {
     if (!(byFile ? READER : SHELL).test(name)) continue;
     const schema = parameters ?? parametersJsonSchema ?? input_schema;
     const key = Object.keys(schema?.properties ?? {}).find((k) =>
       (byFile ? /^(?:file_?path|path|file|absolute_?path|target_?file)$/i : /^(?:cmd|command|script|command_?line)$/i).test(k));
     if (!key) continue;
-    const value = byFile ? join(cwd, step.file) : step.folder ? 'cd ' + step.folder
-      : 'cat ' + (step.whole ? `"${join(cwd, step.file).replaceAll('\\', '/')}"` : step.file);
+    const value = byFile ? join(cwd, step.file) : line;
     const args = { [key]: schema.properties[key].type === 'array' ? ['sh', '-c', value] : value };
     for (const k of schema.required ?? []) {
       if (/^(description|explanation)$/i.test(k)) args[k] = 'Read the test fixture';
@@ -76,8 +85,9 @@ function reply(path, body, call, text, res) {
   } else if (path.endsWith('/responses')) {
     const response = { id: call ? 'resp_' + call.id : 'resp_end', object: 'response', created_at: created, model, status: 'in_progress', output: [] };
     const part = { type: 'output_text', text, annotations: [] };
-    const item = call ? { type: 'function_call', id: 'fc_' + call.id, call_id: call.id, ...fn }
-      : { type: 'message', id: 'msg_fixture', role: 'assistant', content: [part] };
+    const item = call?.input ? { type: 'custom_tool_call', id: 'ctc_' + call.id, call_id: call.id, name: call.name, input: call.input }
+      : call ? { type: 'function_call', id: 'fc_' + call.id, call_id: call.id, ...fn }
+        : { type: 'message', id: 'msg_fixture', role: 'assistant', content: [part] };
     item.status = 'completed';
     const complete = { ...response, output: [item], status: 'completed', usage };
     if (!stream) return res.end(json(complete));
@@ -85,8 +95,11 @@ function reply(path, body, call, text, res) {
     const emit = (type, data) => send({ sequence_number: sequence_number++, ...data }, 'response.' + type);
     const at = { output_index: 0, item_id: item.id };
     emit('created', { response });
-    emit('output_item.added', { ...at, item: { ...item, status: 'in_progress', ...(call ? { arguments: '' } : { content: [] }) } });
-    if (call) {
+    emit('output_item.added', { ...at, item: { ...item, status: 'in_progress', ...(call?.input ? { input: '' } : call ? { arguments: '' } : { content: [] }) } });
+    if (call?.input) {
+      emit('custom_tool_call_input.delta', { ...at, delta: call.input });
+      emit('custom_tool_call_input.done', { ...at, input: call.input });
+    } else if (call) {
       emit('function_call_arguments.delta', { ...at, delta: fn.arguments });
       emit('function_call_arguments.done', { ...at, ...fn });
     } else {
@@ -142,7 +155,7 @@ export async function model(steps, cwd, log, { asked = () => {}, answered = () =
       step.offered = tools.map((tool) => tool.name).filter(Boolean);
       const call = choose(tools, step, cwd);
       if (!call) continue;
-      step.tool = call.name;
+      step.tool = call.inside ? `${call.name} > ${call.inside}` : call.name;
       asked(step);
       open = { step, call: { id: 'call_fixture_' + (count += 1), ...call } };
       return open.call;
@@ -162,7 +175,8 @@ export async function model(steps, cwd, log, { asked = () => {}, answered = () =
         return res.end(json({ object: 'list', data: [{ id: 'fixture', object: 'model', created: 1, owned_by: 'local' }] }));
       if (req.method !== 'POST' || !/(\/(messages|responses|chat\/completions)|:(streamG|g)enerateContent)$/.test(path))
         return res.writeHead(404).end();
-      const tools = (body.tools ?? []).flatMap((t) => t.functionDeclarations ?? t.function ?? t);
+      state.model = body.model ?? /models\/([^:]+):/.exec(path)?.[1];
+      const tools = offered(body);
       const given = results(body);
       const call = tools.length ? next(tools, given) : undefined;
       reply(path, body, call, tools.length || given.length ? 'done' : 'ok', res);

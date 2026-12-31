@@ -380,7 +380,7 @@ if (!onWindows) {
     const torn = JSON.stringify({ ...p.json(NOTE), agents: ['codex'] });
     p.put(NOTE, torn);
     const o = p.cli('lock', '--off', '--agent', 'codex');
-    is('a note whose agents and records do not belong together is kept as well', o.exit === 1 && p.read(NOTE) === torn, `${o.out}\n${p.read(NOTE)}`);
+    is('a note whose agents and records do not belong together is kept as well', p.read(CODEX) === null && p.read(NOTE) === torn, `${o.out}\n${p.read(NOTE)}`);
   }
   is('doctor and sync say so too', /Lock: +NOT IN ORDER for Claude Code: .*cannot be read as the note/.test(p.cli('doctor').out) && p.cli('sync').exit === 1, p.cli('doctor').out);
   fs.rmSync(path.join(p.dir, NOTE));
@@ -1099,6 +1099,7 @@ if (!onWindows) {
   const r = p.cli('lock', '--agent', 'codex');
   is('more files than Codex takes on Linux: not locked, with the line that makes one of them', r.exit === 1 && p.read(CODEX) === null && r.out.includes('does not start when the listed folders hold more than 8192 files. Write "/data/store/" in GUARDS.md in place of "store/", and the folder counts as one'), r.out);
   p.put('GUARDS.md', policy('.env', '/data/store/'));
+  p.cli('sync');
   fs.writeFileSync(path.join(p.home, 'bin/codex'), '#!/bin/sh\necho guards-md-plain\nexit 1\n', { mode: 0o755 });
   const s = p.cli('lock', '--agent', 'codex');
   is('listed that way it is one line', s.exit === 0 && codexRules(p.read(CODEX)).lines.includes('data/store') && !/8192/.test(s.out), `${s.out}\n${p.read(CODEX)}`);

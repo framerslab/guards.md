@@ -95,7 +95,7 @@ function files(p, folder = '.') {
 }
 const policy = (patterns, mode = 'enforce', boundary = 'block_secrets') =>
   `---\nguards_spec: "1.0"\nmode: ${mode}\nboundaries:\n  tool_call: "${boundary}"\npii_redaction:\n  deny_paths:\n${patterns.map((s) => '    - "' + s + '"').join('\n')}\n---\n\n# Team rules\n`;
-const claudeLine = 'cd "${CLAUDE_PROJECT_DIR}"; node .guards/deny-paths-hook.mjs --agent claude --event pre';
+const claudeLine = `node -e "import(url.pathToFileURL((process.env.CLAUDE_PROJECT_DIR||'.')+'/.guards/deny-paths-hook.mjs'))"`;
 const codexLine = (below = '') => `node "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/${below}.guards/deny-paths-hook.mjs" --agent codex --event pre`;
 const oldClaude = 'node "${CLAUDE_PROJECT_DIR:-.}/.guards/deny-paths-hook.mjs" --agent claude --event pre';
 const entry = (command, matcher = '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell)$', extra = {}) =>

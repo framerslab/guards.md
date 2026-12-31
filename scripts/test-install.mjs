@@ -194,7 +194,7 @@ await group(async () => {
   p.cli(p.dir, 'sync');
   const kept = (file) => p.has(file) && JSON.stringify(p.json(file)).includes('audit-log.sh');
   is('sync keeps a hook of the user that shares our group', kept('.claude/settings.json') && kept('.codex/hooks.json'));
-  is('and ours is there once', JSON.stringify(p.json('.claude/settings.json')).split('--agent claude --event pre').length === 2);
+  is('and ours is there once', JSON.stringify(p.json('.claude/settings.json').hooks).split('deny-paths-hook.mjs').length === 2);
   p.cli(p.dir, 'uninstall');
   is('uninstall keeps it too, and the file with it', kept('.claude/settings.json') && kept('.codex/hooks.json') && !JSON.stringify(p.json('.claude/settings.json')).includes('deny-paths-hook'));
 });

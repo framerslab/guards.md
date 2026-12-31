@@ -151,6 +151,96 @@ const place = (name) => {
   is('a user\'s opencode.json with comments is no obstacle and stays as it was', p.cli(p.dir, 'init', '--hooks').exit === 0 && fs.readFileSync(path.join(p.dir, '.opencode/opencode.json'), 'utf8') === own);
 }
 
+{
+  // What an agent runs before each tool, on a machine without Node and in a checkout without the hook file.
+  const p = place('teammate');
+  p.cli(p.dir, 'init', '--hooks');
+  const line = (file) => p.json(file).hooks.PreToolUse[0].hooks[0].command;
+  const ask = (command, env, input = '{"tool_name":"Read","tool_input":{"file_path":"README.md"}}') => {
+    const r = spawnSync('/bin/sh', ['-c', command], { cwd: p.dir, env: { CLAUDE_PROJECT_DIR: p.dir, ...env }, input, encoding: 'utf8' });
+    return { exit: r.status, said: r.stderr };
+  };
+  const empty = path.join(p.home, 'no-node');
+  fs.mkdirSync(empty);
+  for (const [agent, file] of [['Claude Code', '.claude/settings.json'], ['Codex', '.codex/hooks.json']]) {
+    const here = ask(line(file), { PATH: process.env.PATH });
+    is(`${agent}: with Node and the hook file an ordinary call goes through`, here.exit === 0, here.said);
+    const noNode = ask(line(file), { PATH: empty });
+    is(`${agent}: without Node the call is refused and the line says why`, noNode.exit === 2 && /needs Node 18 or newer on the PATH/.test(noNode.said), `${noNode.exit} ${noNode.said}`);
+  }
+  fs.renameSync(path.join(p.dir, '.guards/deny-paths-hook.mjs'), path.join(p.dir, '.guards/away.mjs'));
+  const gone = ask(line('.claude/settings.json'), { PATH: process.env.PATH });
+  is('without the hook file the call is refused and the line names the file', gone.exit === 2 && /deny-paths-hook\.mjs is not in this checkout/.test(gone.said), `${gone.exit} ${gone.said}`);
+}
+
+{
+  // A person folds their own hook into our group. sync and uninstall take out ours and nothing else.
+  const p = place('own-hook-in-our-group');
+  p.cli(p.dir, 'init', '--hooks');
+  const own = { type: 'command', command: './scripts/audit-log.sh' };
+  for (const file of ['.claude/settings.json', '.codex/hooks.json']) {
+    const c = p.json(file);
+    c.hooks.PreToolUse[0].hooks.push(own);
+    p.put(file, JSON.stringify(c, null, 2));
+  }
+  p.cli(p.dir, 'sync');
+  const kept = (file) => p.has(file) && JSON.stringify(p.json(file)).includes('audit-log.sh');
+  is('sync keeps a hook of the user that shares our group', kept('.claude/settings.json') && kept('.codex/hooks.json'));
+  is('and ours is there once', JSON.stringify(p.json('.claude/settings.json')).split('--agent claude --event pre').length === 2);
+  p.cli(p.dir, 'uninstall');
+  is('uninstall keeps it too, and the file with it', kept('.claude/settings.json') && kept('.codex/hooks.json') && !JSON.stringify(p.json('.claude/settings.json')).includes('deny-paths-hook'));
+}
+
+{
+  // A second clone: the note of what is ours travels with the repository.
+  const p = place('second-clone');
+  p.put('.claude/settings.json', JSON.stringify({ permissions: { deny: ['Read(./drafts/**)'] } }));
+  p.cli(p.dir, 'init', '--hooks');
+  is('the note of what was installed is not kept out of git', !fs.readFileSync(path.join(p.dir, '.guards/.gitignore'), 'utf8').includes('managed.json') && p.has('.guards/managed.json'));
+  // 1.3.2 and earlier did keep it out, and wrote Write(path) rules and a rule for .env.*: such a clone has no note at all.
+  fs.rmSync(path.join(p.dir, '.guards/managed.json'));
+  const c = p.json('.claude/settings.json');
+  c.permissions.deny.push('Write(**/.env)', 'Read(**/.env.*)', 'Write(./.claude/commands/**)');
+  p.put('.claude/settings.json', JSON.stringify(c, null, 2));
+  p.cli(p.dir, 'uninstall');
+  const left = p.json('.claude/settings.json').permissions?.deny || [];
+  is('uninstall in a clone without the note still takes our rules out, old forms included', left.length === 1 && left[0] === 'Read(./drafts/**)', left.join(' '));
+}
+
+{
+  const p = place('below-the-top');
+  const git = (...a) => spawnSync('git', a, { cwd: p.dir, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(p.home, 'none') } });
+  git('init', '-q');
+  p.put('packages/api/.env', 'KEY=made-up\n');
+  const api = path.join(p.dir, 'packages/api');
+  const no = p.cli(api, 'init', '--hooks');
+  is('init --hooks in a folder below the top of a repository is refused, with the reason', no.exit === 1 && /inside the repository at/.test(no.out) && /--subfolder/.test(no.out), no.out);
+  is('and writes nothing there', !fs.existsSync(path.join(api, 'GUARDS.md')) && !fs.existsSync(path.join(api, '.guards')));
+  const yes = p.cli(api, 'init', '--hooks', '--subfolder');
+  is('with --subfolder it installs', yes.exit === 0 && fs.existsSync(path.join(api, '.claude/settings.json')), yes.out);
+  const codex = JSON.parse(fs.readFileSync(path.join(api, '.codex/hooks.json'), 'utf8')).hooks.PreToolUse[0].hooks[0].command;
+  is('and Codex is pointed at the hook in that folder, from the top', codex.includes('/packages/api/.guards/deny-paths-hook.mjs'), codex);
+  const doctor = p.cli(api, 'doctor');
+  is('doctor says that an agent started at the top is not covered', /is not covered by what is installed here/.test(doctor.out), doctor.out);
+}
+
+{
+  // An install that stopped half way: the files are there, our hook is not in them.
+  const p = place('not-wired');
+  p.cli(p.dir, 'init');
+  p.put('.claude/settings.json', '{\n  "model": "opus"\n}\n');
+  const doctor = p.cli(p.dir, 'doctor');
+  is('doctor does not call an agent wired whose settings lack our hook', !/Wired targets \([1-9]/.test(doctor.out) && /Nothing is enforced yet/.test(doctor.out), doctor.out);
+}
+
+{
+  const p = place('aider');
+  const own = 'model: sonnet\nread:\n  - CONVENTIONS.md\nlint-cmd: "npx eslint --fix"\n';
+  p.put('.aider.conf.yml', own);
+  const r = p.cli(p.dir, 'init', '--hooks');
+  is('an Aider file with its own read and lint-cmd is left as it is, and the note says what to add', fs.readFileSync(path.join(p.dir, '.aider.conf.yml'), 'utf8') === own && /already sets read or lint-cmd/.test(r.out), r.out.slice(-400));
+}
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);
 process.exit(wrong ? 1 : 0);

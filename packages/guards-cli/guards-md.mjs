@@ -117,23 +117,36 @@ function ensureGuardsDirGitignore(guardsDir, dryRun = false) {
   if (dryRun) return;
   fs.mkdirSync(guardsDir, { recursive: true });
   const giPath = path.join(guardsDir, '.gitignore');
-  const entries = ['receipts.jsonl', 'managed.json'];
+  // managed.json is committed: without it sync and uninstall cannot tell our rules from the user's in a second clone.
+  const entries = ['receipts.jsonl'];
   if (!fs.existsSync(giPath)) {
     fs.writeFileSync(giPath, `${entries.join('\n')}\n`, 'utf8');
   } else {
     const cur = fs.readFileSync(giPath, 'utf8');
-    const lines = cur.split(/\r?\n/);
+    const lines = cur.split(/\r?\n/).filter((l) => l !== 'managed.json');
     const missing = entries.filter((e) => !lines.includes(e));
-    if (missing.length > 0) {
-      const sep = cur.endsWith('\n') || cur.length === 0 ? '' : '\n';
-      fs.writeFileSync(giPath, `${cur}${sep}${missing.join('\n')}\n`, 'utf8');
-    }
+    const next = `${[...lines.filter((l, i) => l !== '' || i < lines.length - 1), ...missing].join('\n').replace(/\n+$/, '')}\n`;
+    if (next !== cur) fs.writeFileSync(giPath, next, 'utf8');
   }
 }
 
 function readManagedManifest(dir) {
   const mp = path.join(dir, '.guards', 'managed.json');
-  if (!fs.existsSync(mp)) return { claudePermissionsDeny: [], openCodePermissions: [], createdFiles: [] };
+  if (!fs.existsSync(mp)) {
+    // 1.3.2 and earlier kept this file out of git, so a second clone has none. There the rules the installer writes for
+    // the policy at hand count as ours, in every form an earlier version wrote them.
+    const installed = fs.existsSync(path.join(dir, '.guards', 'deny-paths-hook.mjs'));
+    let ours = [];
+    if (installed) {
+      try {
+        const listed = fs.existsSync(path.join(dir, 'GUARDS.md')) ? parseGuardsPolicy(fs.readFileSync(path.join(dir, 'GUARDS.md'), 'utf8')).piiRedaction.denyPaths : createDefaultGuardsPolicy().piiRedaction.denyPaths;
+        ours = buildClaudePermissionDenyRules(listed, true);
+      } catch {
+        ours = buildClaudePermissionDenyRules([], true);
+      }
+    }
+    return { claudePermissionsDeny: ours, openCodePermissions: [], createdFiles: [] };
+  }
   try {
     const parsed = JSON.parse(fs.readFileSync(mp, 'utf8'));
     return {
@@ -3345,13 +3358,14 @@ function buildDenyPathsHookScript() {
 // 12-Agent Native Permissions & Managed Fence Helpers
 // ---------------------------------------------------------------------------
 
-function buildClaudePermissionDenyRules(denyPaths) {
+// `everyForm` also gives the rules that earlier versions wrote, so that they can be recognised and taken out.
+function buildClaudePermissionDenyRules(denyPaths, everyForm = false) {
   const out = new Set();
   for (const pat of denyPaths) {
     const clean = pat.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
     // Claude Code applies a Read rule to cat, head and git diff too, and a rule has no exceptions. A pattern that also
     // matches a file made to be shown, .env.example for one, is left to the hook, which tells the two apart.
-    if (['.env.example', '.env.sample', '.env.template'].some((shown) => matchDenyPath(shown, [pat]))) continue;
+    if (!everyForm && ['.env.example', '.env.sample', '.env.template'].some((shown) => matchDenyPath(shown, [pat]))) continue;
     const variants = new Set([clean]);
     if (clean.startsWith('**/')) {
       variants.add(`./${clean.slice(3)}`);
@@ -3362,6 +3376,7 @@ function buildClaudePermissionDenyRules(denyPaths) {
     for (const v of variants) {
       out.add(`Read(${v})`);
       out.add(`Edit(${v})`); // covers every tool that writes a file; Claude Code warns about Write(path) rules
+      if (everyForm) out.add(`Write(${v})`);
     }
   }
   for (const sp of [
@@ -3379,6 +3394,7 @@ function buildClaudePermissionDenyRules(denyPaths) {
     './.opencode/**',
   ]) {
     out.add(`Edit(${sp})`);
+    if (everyForm) out.add(`Write(${sp})`);
   }
   return Array.from(out);
 }
@@ -3750,6 +3766,38 @@ function refuseHomeFolder(dir) {
   process.exit(1);
 }
 
+// The shell line an agent runs before a tool. When Node or the hook file is missing it says so in one plain line and
+// refuses, where a bare `node file` would only say "command not found" for every call.
+function hookShellLine(fileExpr, agent, settingsFile) {
+  return `g=${fileExpr}; command -v node >/dev/null 2>&1 || { echo "GUARDS.md: the check in this repository needs Node 18 or newer on the PATH. Until Node is there, every call is refused." >&2; exit 2; }; [ -f "$g" ] || { echo "GUARDS.md: .guards/deny-paths-hook.mjs is not in this checkout. Commit the .guards folder, or take the hook out of ${settingsFile}." >&2; exit 2; }; node "$g" --agent ${agent} --event pre`;
+}
+
+// A list of hook groups without our hook. Other people's hooks in the same group stay, and so does their group.
+function withoutOurHook(groups) {
+  return (Array.isArray(groups) ? groups : []).flatMap((entry) => {
+    if (!Array.isArray(entry?.hooks)) return [entry];
+    const kept = entry.hooks.filter((h) => !(typeof h?.command === 'string' && h.command.includes('.guards/deny-paths-hook.mjs')));
+    if (kept.length === entry.hooks.length) return [entry];
+    return kept.length > 0 ? [{ ...entry, hooks: kept }] : [];
+  });
+}
+
+function gitTopLevel(dir) {
+  try {
+    return fs.realpathSync(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
+  } catch {
+    return '';
+  }
+}
+
+// An agent started at the top of a repository reads the settings there, and never the ones in a folder below.
+function refuseSubfolder(dir, args) {
+  const top = fs.existsSync(dir) ? gitTopLevel(dir) : '';
+  if (!top || top === fs.realpathSync(dir) || args.includes('--subfolder')) return;
+  console.error(`${dir} is a folder inside the repository at ${top}. An agent started at the top of that repository would not see a check installed here, and could read the files it lists. Nothing was written. Run this at the top (a GUARDS.md in this folder can still add stricter rules for it), or pass --subfolder to install here all the same.`);
+  process.exit(1);
+}
+
 const CODEX_APPROVAL = 'Start codex in this folder, trust the project, then open /hooks and approve this hook. Until you do, Codex skips it and says nothing, with --yolo too.';
 
 const GIT_HOOKS = [
@@ -3814,6 +3862,7 @@ const KNOWN_INSTALL_FLAGS = new Set([
   '--agents',
   '--all-agents',
   '--git',
+  '--subfolder',
   '--dry-run',
   '--force',
   ...ALL_CODING_AGENTS.map((a) => `--${a}`),
@@ -3839,7 +3888,7 @@ function parseRequestedAgents(args, dir) {
         process.exit(1);
       }
       i += 1;
-    } else if (a === '--dry-run' || a === '--force') {
+    } else if (a === '--dry-run' || a === '--force' || a === '--subfolder') {
       // handled by caller
     } else if (a === '--all-agents') {
       explicit = true;
@@ -3955,6 +4004,7 @@ const KNOWN_INIT_FLAGS = new Set([
   '--all',
   '--all-agents',
   '--git',
+  '--subfolder',
   '--agent',
   '--agents',
   '--tool',
@@ -4021,6 +4071,8 @@ function cmdInit(args) {
     } else if (a === '--hooks' || a === '--all') {
       linkAgentsMd = true;
       installHooks = true;
+    } else if (a === '--subfolder') {
+      hookForwardArgs.push(a);
     } else if (a === '--all-agents' || a === '--git' || (a.startsWith('--') && ALL_CODING_AGENTS.includes(a.slice(2)))) {
       linkAgentsMd = true;
       installHooks = true;
@@ -4054,6 +4106,7 @@ function cmdInit(args) {
     }
   }
   if (installHooks) refuseHomeFolder(dir);
+  if (installHooks) refuseSubfolder(dir, args);
 
   if (explicitLinkAgents && noLinkAgents) {
     console.error('Cannot pass both --link-agents-md and --no-link-agents-md to init');
@@ -4223,6 +4276,7 @@ function applyHooksInstallation(args, opts = {}) {
   }
 
   refuseHomeFolder(dir);
+  if (!opts.explicitAgents) refuseSubfolder(dir, args);
 
   const { agents, installGit } = opts.explicitAgents
     ? { agents: opts.explicitAgents, installGit: Boolean(opts.installGit) }
@@ -4302,6 +4356,7 @@ function applyHooksInstallation(args, opts = {}) {
   const touched = [];
   const installed = [];
   const gitSkipped = [];
+  const byHand = [];
 
   try {
     if (shouldWriteHook && hookScriptSource !== null) {
@@ -4331,14 +4386,8 @@ function applyHooksInstallation(args, opts = {}) {
 
       if (!settings.hooks || typeof settings.hooks !== 'object') settings.hooks = {};
       if (!Array.isArray(settings.hooks.PreToolUse)) settings.hooks.PreToolUse = [];
-      const cmd = 'node "${CLAUDE_PROJECT_DIR:-.}/.guards/deny-paths-hook.mjs" --agent claude --event pre';
-      settings.hooks.PreToolUse = settings.hooks.PreToolUse.filter(
-        (entry) =>
-          !(
-            Array.isArray(entry.hooks)
-            && entry.hooks.some((h) => typeof h.command === 'string' && h.command.includes('.guards/deny-paths-hook.mjs'))
-          ),
-      );
+      const cmd = hookShellLine('"${CLAUDE_PROJECT_DIR:-.}/.guards/deny-paths-hook.mjs"', 'claude', '.claude/settings.json');
+      settings.hooks.PreToolUse = withoutOurHook(settings.hooks.PreToolUse);
       // onFailure: a hook that cannot start or runs out of time refuses the call too (Claude Code 2.1.295; older ones skip the key).
       settings.hooks.PreToolUse.push({
         matcher: '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell)$',
@@ -4359,14 +4408,11 @@ function applyHooksInstallation(args, opts = {}) {
         existingOtherHooks = { ...parsed.hooks };
         if (Array.isArray(parsed.hooks.PreToolUse)) existingPre = parsed.hooks.PreToolUse;
       }
-      const cmd = 'node "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.guards/deny-paths-hook.mjs" --agent codex --event pre';
-      const filteredPre = existingPre.filter(
-        (entry) =>
-          !(
-            Array.isArray(entry?.hooks)
-            && entry.hooks.some((h) => typeof h?.command === 'string' && h.command.includes('.guards/deny-paths-hook.mjs'))
-          ),
-      );
+      // Codex starts hooks from where it was started, so the file is found from the top of the repository.
+      const top = gitTopLevel(dir);
+      const below = top ? path.relative(top, fs.realpathSync(dir)).replace(/\\/g, '/').replace(/[\\"$`]/g, '\\$&') : '';
+      const cmd = hookShellLine(`"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/${below ? `${below}/` : ''}.guards/deny-paths-hook.mjs"`, 'codex', '.codex/hooks.json');
+      const filteredPre = withoutOurHook(existingPre);
       // onFailure: a hook that cannot start refuses the call too (Codex 0.175; older ones skip the key).
       filteredPre.push({
         matcher: '^(apply_patch|read_file|write_file|edit_file|view_file|Bash|shell|exec_command)$',
@@ -4507,14 +4553,7 @@ export default {
       if (!gCfg.hooks || typeof gCfg.hooks !== 'object') gCfg.hooks = {};
       const preCmd = 'node .guards/deny-paths-hook.mjs --agent gemini --event pre';
       const postCmd = 'node .guards/deny-paths-hook.mjs --agent gemini --event post';
-      const cleanGeminiList = (arr) =>
-        (Array.isArray(arr) ? arr : []).filter(
-          (entry) =>
-            !(
-              Array.isArray(entry?.hooks)
-              && entry.hooks.some((h) => typeof h?.command === 'string' && h.command.includes('.guards/deny-paths-hook.mjs'))
-            ),
-        );
+      const cleanGeminiList = withoutOurHook;
       gCfg.hooks.BeforeTool = [
         ...cleanGeminiList(gCfg.hooks.BeforeTool),
         { matcher: '.*', hooks: [{ name: 'guards-md-pre', type: 'command', command: preCmd }] },
@@ -4564,6 +4603,10 @@ export default {
         nextAider = `${existing.slice(0, sIdx)}${snippet}${existing.slice(eIdx + endTag.length).replace(/^\r?\n/, '')}`;
       } else if (existing.includes('deny-paths-hook.mjs')) {
         nextAider = existing;
+      } else if (/^(?:read|lint-cmd)\s*:/m.test(existing)) {
+        // A second `read:` or `lint-cmd:` key would replace the user's own when Aider reads the file.
+        nextAider = existing;
+        byHand.push(`${aiderConf} already sets read or lint-cmd, so it is left as it is. To add the check by hand: put GUARDS.md under read, and set lint-cmd to "node .guards/deny-paths-hook.mjs --agent aider-lint" or call that from your own lint command.`);
       } else {
         nextAider = `${existing}${existing && !existing.endsWith('\n') ? '\n' : ''}${snippet}`;
       }
@@ -4625,6 +4668,7 @@ export default {
       console.log(`Kept from the agent${agents.length > 1 ? 's' : ''}: ${denyPaths.slice(0, 4).join(', ')}${denyPaths.length > 4 ? ` and ${denyPaths.length - 4} more` : ''} (the list is deny_paths in GUARDS.md).`);
       console.log('Try it: npx guards-md doctor    Change the list: edit GUARDS.md, then npx guards-md sync    Remove it: npx guards-md uninstall');
     }
+    for (const note of byHand) console.error(note);
     for (const reason of gitSkipped) console.error(reason);
     if (gitSkipped.length > 0) process.exitCode = 1;
   }
@@ -4886,11 +4930,9 @@ function cmdUninstall(args) {
       const cfg = JSON.parse(fs.readFileSync(claudeSettings, 'utf8'));
       let changed = false;
       if (Array.isArray(cfg?.hooks?.PreToolUse)) {
-        const prevLen = cfg.hooks.PreToolUse.length;
-        cfg.hooks.PreToolUse = cfg.hooks.PreToolUse.filter(
-          (e) => !(Array.isArray(e?.hooks) && e.hooks.some((h) => String(h?.command || '').includes('deny-paths-hook.mjs'))),
-        );
-        if (cfg.hooks.PreToolUse.length !== prevLen) changed = true;
+        const before = JSON.stringify(cfg.hooks.PreToolUse);
+        cfg.hooks.PreToolUse = withoutOurHook(cfg.hooks.PreToolUse);
+        if (JSON.stringify(cfg.hooks.PreToolUse) !== before) changed = true;
         if (cfg.hooks.PreToolUse.length === 0) delete cfg.hooks.PreToolUse;
       }
       if (Array.isArray(cfg?.permissions?.deny) && managed.claudePermissionsDeny.length > 0) {
@@ -4930,12 +4972,11 @@ function cmdUninstall(args) {
     try {
       const cfg = JSON.parse(fs.readFileSync(codexHooks, 'utf8'));
       if (Array.isArray(cfg?.hooks?.PreToolUse)) {
-        const prevLen = cfg.hooks.PreToolUse.length;
-        cfg.hooks.PreToolUse = cfg.hooks.PreToolUse.filter(
-          (e) => !(Array.isArray(e?.hooks) && e.hooks.some((h) => String(h?.command || '').includes('deny-paths-hook.mjs'))),
-        );
+        const before = JSON.stringify(cfg.hooks.PreToolUse);
+        cfg.hooks.PreToolUse = withoutOurHook(cfg.hooks.PreToolUse);
+        const codexChanged = JSON.stringify(cfg.hooks.PreToolUse) !== before;
         if (cfg.hooks.PreToolUse.length === 0) delete cfg.hooks.PreToolUse;
-        if (prevLen !== (cfg.hooks?.PreToolUse?.length || 0)) {
+        if (codexChanged) {
           const shouldDelete = canDeleteCreatedConfigObject('.codex/hooks.json', cfg);
           removed.push(codexHooks);
           if (!dryRun) {
@@ -5156,9 +5197,10 @@ function cmdDoctor(args) {
 
   const agents = agentChecks.map(([name, relFiles]) => {
     const present = relFiles.filter((f) => fs.existsSync(path.join(dir, f)));
+    const ours = present.some((f) => /deny-paths-hook\.mjs|guards-md/.test(fs.readFileSync(path.join(dir, f), 'utf8')));
     return {
       agent: name,
-      configured: present.length === relFiles.length,
+      configured: present.length === relFiles.length && ours,
       files: present,
       ...(name === 'codex' && present.length > 0 ? { note: `Doctor cannot see whether the hook is approved. ${CODEX_APPROVAL}` } : {}),
     };
@@ -5230,6 +5272,9 @@ function cmdDoctor(args) {
     const wired = agents.filter((a) => a.configured).map((a) => a.agent);
     console.log(`  Wired targets (${wired.length}): ${wired.length > 0 ? wired.join(', ') : 'none'}`);
     for (const a of agents) if (a.note) console.log(`  ${a.agent}: ${a.note}`);
+    if (wired.length === 0) console.log('  Nothing is enforced yet: no agent has the hook. Run npx guards-md init --hooks');
+    const above = gitTopLevel(dir);
+    if (above && above !== fs.realpathSync(dir) && wired.length > 0) console.log(`  This folder is inside the repository at ${above}. An agent started there is not covered by what is installed here.`);
   }
   process.exit(ok ? 0 : 1);
 }

@@ -202,6 +202,7 @@
           </table>
         </div>
         <p class="prose">Start the agent at the top of the repository. Started in a folder below it, as in <code>cd src &amp;&amp; claude</code>, Claude Code and Gemini CLI do not read the settings at the top. The check is not there then, and <code>.env</code> can be read.</p>
+        <p class="prose" id="without-node">Each computer needs Node 18 or newer, on the PATH that the agent gets. An app that you start from the Dock can have another PATH than your terminal. If the agent finds no Node, the check cannot start. Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Antigravity and Cursor then refuse each call. Older versions of <a href="#claude-code">Claude Code</a> and <a href="#codex">Codex</a> go on without the check, as does a Codex hook that <code class="nb">guards-md</code> 1.3.2 or earlier wrote, and so do <a href="#copilot">Local sessions in VS Code</a>. <a href="#others">Cline</a> refuses on macOS and Linux, and has no check on Windows. For OpenCode and Antigravity we have tested this. For the others it is what their documentation or source code says.</p>
         <p class="prose">How we start each agent, and <a href="/evals/">what came out</a>, is on the evals page.</p>
       </div>
     </section>
@@ -234,6 +235,9 @@
         </ol>
         <p>On a build machine nobody can approve the check. The flag <code><span class="nb">--dangerously-</span><span class="nb">bypass-hook-trust</span></code> runs every enabled hook without an approval. OpenAI means it for <a href="https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks">one-off automation whose hooks were checked outside Codex</a>, so use it only if you have read and trust all of them. Otherwise an administrator can set up managed hooks, which Codex trusts without asking.</p>
         <p>An update of <code class="nb">guards-md</code> can change the line that starts the check, and Codex then asks for the approval again.</p>
+        <p>On a branch that is older than the check, Codex refuses each call with the words <code>PreToolUse hook failed</code>, and you switch back in a terminal.</p>
+        <p>Versions before 0.173 let a call through when the check itself cannot start, for example without Node, so update first.</p>
+        <p>Did you add the check with <code class="nb">guards-md</code> 1.3.2 or earlier? Then every version of Codex goes on when the check cannot start, and <code>sync</code> does not change that, because you have approved the hook as it is. Run <code>npx <span class="nb">guards-md@latest</span> init <span class="nb">--hooks</span> <span class="nb">--agent codex</span></code> once and approve the hook again.</p>
       </div>
     </section>
 
@@ -279,6 +283,7 @@
           <pre role="group" id="gem-cmd" class="code-body" tabindex="0" aria-label="Add Gemini CLI">npx <span class="nb">guards-md</span> <span class="nb">install-hooks</span> <span class="nb">--agent gemini</span></pre>
         </div>
         <p>Gemini CLI runs a project's check only in a folder you trust, so trust the folder when it asks. Do not start it with <code class="nb">--skip-trust</code>. That flag drops the project's settings, and the check goes with them.</p>
+        <p>Did you add it with <code class="nb">guards-md</code> 1.5.1 or earlier? Run <code>npx <span class="nb">guards-md@latest</span> sync</code> once. Before that, <a href="https://github.com/google-gemini/gemini-cli/blob/4b0312ccb8e66991d2d927894b1baf2eaf4c3268/packages/core/src/hooks/hookRunner.ts#L533-L560">Gemini CLI goes on</a> when the check ends with an error.</p>
       </div>
     </section>
 
@@ -299,7 +304,7 @@
           </div>
           <pre role="group" id="cop-cmd" class="code-body" tabindex="0" aria-label="Add GitHub Copilot">npx <span class="nb">guards-md</span> <span class="nb">install-hooks</span> <span class="nb">--agent copilot</span></pre>
         </div>
-        <p>Copilot runs a project's check only in a folder you trust. If the folder is not trusted, it prints a warning and goes on without the check. We started the command line on Linux, macOS and Windows. Copilot in VS Code and in the cloud reads the same file, but we have not tried it there. <a href="/agents/copilot/">Copilot's sandbox, its rules and content exclusion</a></p>
+        <p>Copilot runs a project's check only in a folder you trust. If the folder is not trusted, it prints a warning and goes on without the check. We started the command line on Linux, macOS and Windows. Copilot in VS Code and in the cloud reads the same file, but we have not tried it there. VS Code also has older sessions of the type Local, until February 2027. Those <a href="https://code.visualstudio.com/docs/agents/reference/hooks-reference">show a warning and go on</a> when the check cannot start. <a href="/agents/copilot/">Copilot's sandbox, its rules and content exclusion</a></p>
       </div>
     </section>
 
@@ -330,7 +335,7 @@
         <p>This writes the check where each vendor's documentation says it belongs. We have not started these two ourselves yet, so try it before you rely on it: put a made-up value in <code>.env</code> and ask the agent to read it.</p>
         <ul class="plain-list">
           <li><strong>Cursor</strong> has been called <a href="https://grok.com/news/cursor-is-now-grok-build">Grok Build since 30 November 2026</a>. The installer writes <code>.cursor/hooks.json</code>, which <a href="https://cursor.com/docs/hooks.md">its Agents Window reads</a>. The Terminal UI reads <code>.grok/hooks</code>, and the installer does not write there.</li>
-          <li><strong>Cline</strong> runs the check in its editor extension, once hooks are switched on in its settings. Its command line <a href="https://docs.cline.bot/customization/clineignore">looks for hooks in another folder</a>, and with <code class="nb">--yolo</code> it runs none.</li>
+          <li><strong>Cline</strong> runs the check in its editor extension, once hooks are switched on in its settings. Its command line <a href="https://docs.cline.bot/customization/clineignore">looks for hooks in another folder</a>, and with <code class="nb">--yolo</code> it runs none. On Windows the extension <a href="https://github.com/cline/cline/blob/9989d14323e87ca176c90916100e9437751b9129/apps/vscode/src/core/hooks/hook-factory.ts#L975-L998">only looks for a PowerShell file</a>, which the installer does not write, so there is no check there.</li>
         </ul>
         <p>The same command also leaves an ignore file and a note for Aider, Goose, Roo Code and Continue. That is a request the agent can overlook. <a href="/ignore-files/">The page on ignore files</a> has what the makers of eleven tools say about theirs. For Windsurf it writes the file that older versions read, and the agent that has replaced it since does not.</p>
       </div>

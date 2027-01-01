@@ -30,7 +30,7 @@ GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
 | `npx guards-md uninstall` | Takes everything out again and leaves `GUARDS.md` and your own settings. Names what it could not take out, and ends with 1 then. |
 | `your-command \| npx guards-md pipe` | Takes keys and passwords out of what a command prints. |
 
-Needs Node 18 or newer and no other package. `npx guards-md --help` lists every option.
+Needs Node 18 or newer and no other package. Each computer where an agent opens the repository needs Node too: without it the check cannot start, and most agents then refuse each call, but [some go on without the check](https://www.guards.md/agents/#without-node). `npx guards-md --help` lists every option.
 
 ## In your own app
 

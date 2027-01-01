@@ -227,6 +227,8 @@ GUARDS.md closes `.env` and key files to the coding agents in this table. In nin
 
 Start the agent at the top of the repository. Started in a folder below it, as in `cd src && claude`, Claude Code and Gemini CLI do not read the settings at the top. The check is not there then, and `.env` can be read.
 
+Each computer needs Node 18 or newer, on the PATH that the agent gets. An app that you start from the Dock can have another PATH than your terminal. If the agent finds no Node, the check cannot start. Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Antigravity and Cursor then refuse each call. Older versions of Claude Code and Codex go on without the check, as does a Codex hook that `guards-md` 1.3.2 or earlier wrote, and so do Local sessions in VS Code. Cline refuses on macOS and Linux, and has no check on Windows. For OpenCode and Antigravity we have tested this. For the others it is what their documentation or source code says.
+
 How we start each agent, and [what came out](https://www.guards.md/evals/), is on the evals page.
 
 ### Claude Code: stop it from reading .env
@@ -253,6 +255,12 @@ The same command sets up the check. Until you approve it, Codex skips it. In a t
 On a build machine nobody can approve the check. The flag `--dangerously-bypass-hook-trust` runs every enabled hook without an approval. OpenAI means it for [one-off automation whose hooks were checked outside Codex](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks), so use it only if you have read and trust all of them. Otherwise an administrator can set up managed hooks, which Codex trusts without asking.
 
 An update of `guards-md` can change the line that starts the check, and Codex then asks for the approval again.
+
+On a branch that is older than the check, Codex refuses each call with the words `PreToolUse hook failed`, and you switch back in a terminal.
+
+Versions before 0.173 let a call through when the check itself cannot start, for example without Node, so update first.
+
+Did you add the check with `guards-md` 1.3.2 or earlier? Then every version of Codex goes on when the check cannot start, and `sync` does not change that, because you have approved the hook as it is. Run `npx guards-md@latest init --hooks --agent codex` once and approve the hook again.
 
 ### Claude Code and Codex: close the files to scripts too
 
@@ -285,6 +293,8 @@ npx guards-md install-hooks --agent gemini
 
 Gemini CLI runs a project's check only in a folder you trust, so trust the folder when it asks. Do not start it with `--skip-trust`. That flag drops the project's settings, and the check goes with them.
 
+Did you add it with `guards-md` 1.5.1 or earlier? Run `npx guards-md@latest sync` once. Before that, [Gemini CLI goes on](https://github.com/google-gemini/gemini-cli/blob/4b0312ccb8e66991d2d927894b1baf2eaf4c3268/packages/core/src/hooks/hookRunner.ts#L533-L560) when the check ends with an error.
+
 ### Codex in the ChatGPT app
 
 The app and the Codex command line read the same files and share their approvals. Open the project, choose **Trust folder**, then **Review hooks** above the message box, and allow the check. You find it again under Settings, Hooks. Until it is allowed, the app opens `.env` and says nothing. Open the top folder of the repository as the project: opened one folder further down, the app does not see the check.
@@ -295,7 +305,7 @@ The app and the Codex command line read the same files and share their approvals
 npx guards-md install-hooks --agent copilot
 ```
 
-Copilot runs a project's check only in a folder you trust. If the folder is not trusted, it prints a warning and goes on without the check. We started the command line on Linux, macOS and Windows. Copilot in VS Code and in the cloud reads the same file, but we have not tried it there. [Copilot's sandbox, its rules and content exclusion](https://www.guards.md/agents/copilot/)
+Copilot runs a project's check only in a folder you trust. If the folder is not trusted, it prints a warning and goes on without the check. We started the command line on Linux, macOS and Windows. Copilot in VS Code and in the cloud reads the same file, but we have not tried it there. VS Code also has older sessions of the type Local, until February 2027. Those [show a warning and go on](https://code.visualstudio.com/docs/agents/reference/hooks-reference) when the check cannot start. [Copilot's sandbox, its rules and content exclusion](https://www.guards.md/agents/copilot/)
 
 ### Antigravity
 
@@ -314,7 +324,7 @@ npx guards-md init --hooks --all-agents
 This writes the check where each vendor's documentation says it belongs. We have not started these two ourselves yet, so try it before you rely on it: put a made-up value in `.env` and ask the agent to read it.
 
 - **Cursor** has been called [Grok Build since 30 November 2026](https://grok.com/news/cursor-is-now-grok-build). The installer writes `.cursor/hooks.json`, which [its Agents Window reads](https://cursor.com/docs/hooks.md). The Terminal UI reads `.grok/hooks`, and the installer does not write there.
-- **Cline** runs the check in its editor extension, once hooks are switched on in its settings. Its command line [looks for hooks in another folder](https://docs.cline.bot/customization/clineignore), and with `--yolo` it runs none.
+- **Cline** runs the check in its editor extension, once hooks are switched on in its settings. Its command line [looks for hooks in another folder](https://docs.cline.bot/customization/clineignore), and with `--yolo` it runs none. On Windows the extension [only looks for a PowerShell file](https://github.com/cline/cline/blob/9989d14323e87ca176c90916100e9437751b9129/apps/vscode/src/core/hooks/hook-factory.ts#L975-L998), which the installer does not write, so there is no check there.
 The same command also leaves an ignore file and a note for Aider, Goose, Roo Code and Continue. That is a request the agent can overlook. [The page on ignore files](https://www.guards.md/ignore-files/) has what the makers of eleven tools say about theirs. For Windsurf it writes the file that older versions read, and the agent that has replaced it since does not.
 
 ### Permission prompts off (YOLO mode)

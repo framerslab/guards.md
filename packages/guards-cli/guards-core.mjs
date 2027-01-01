@@ -5967,7 +5967,7 @@ function startedBy({ program, key, words, handed, code }) {
       return text ? [{ text, isInput: true }] : [];
     }
   }
-  const started = code().flatMap(commandsInCode).map((text) => ({ text }));
+  const started = code().flatMap(commandsInCode).map((text) => ({ text, isInput: true })); // what was handed over is the program itself
   if (started.length > 0) return started;
   if (SCRIPT_RUNTIME_RE.test(program)) {
     const at = words.findIndex((word, i) => i > 0 && word.text[0] !== '-');
@@ -6064,10 +6064,7 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
       const own = shortFlags(words);
       const texts = inlineOf({ head: program, own }).texts;
       if (texts.length > 0) return texts;
-      // python3 - <<EOF, and a file that the same line writes: cat > release.mjs <<EOF … EOF; node release.mjs
-      if (own.slice(1).every((word) => word.text[0] === '-')) return [handed()].filter(Boolean);
-      const file = own.find((word, i) => i > 0 && word.text[0] !== '-' && word.text !== 'run');
-      return [run.written?.get(writtenName(file?.text))].filter(Boolean);
+      return own.slice(1).every((word) => word.text[0] === '-') ? [handed()].filter(Boolean) : []; // python3 - <<EOF
     }),
     request: lazily(() => requestOf(it)),
   };
@@ -6106,11 +6103,16 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
     readActionCommands(`${text} ${words.slice(1).map((word) => quotedForShell(word.text)).join(' ')}`, run, { depth: depth + 1, vars: new Map(vars), given: handed, dir, via, isAway });
     run.aliases.set(words[0].text, text);
   }
+  // A file that the same line writes and runs: cat > release.sh <<EOF … EOF; sh release.sh. Of a program only the commands that it starts are read.
   const isShellRun = /^(?:(?:ba|z|da|k|a)?sh|source|\.)$/.test(program);
-  const script = run.written.size > 0 ? run.written.get(writtenName(isShellRun ? scriptOfShell(words) : words[0].text)) : undefined;
-  if (script !== undefined) {
-    if (isShellRun || !/^#!.*\b(?:node|python|perl|ruby|php|deno|bun)/.test(script)) readActionCommands(script, run, { depth: depth + 1, dir, via, isAway });
-    else for (const text of commandsInCode(script)) readActionCommands(text, run, { depth: depth + 1, dir, via, isAway });
+  const isProgramRun = SCRIPT_RUNTIME_RE.test(program) || it.key === 'python' || /^(?:perl|ruby|php)$/.test(program);
+  const file = run.written.size === 0 ? '' : writtenName(isShellRun ? scriptOfShell(words) : isProgramRun ? it.args().plain.find((text) => text !== 'run') : words[0].text);
+  const script = file ? run.written.get(file) : undefined;
+  if (script) {
+    run.written.set(file, ''); // it may run itself
+    const text = isProgramRun || (!isShellRun && /^#!.*\b(?:node|python|perl|ruby|php|deno|bun)/.test(script)) ? commandsOfProgram(script) : script;
+    readActionCommands(text, run, { depth: depth + 1, dir, via, isAway });
+    run.written.set(file, script);
   }
   const away = isAway || CONTAINER_RE.test(program) || program === 'ssh';
   for (const one of startedBy(it)) {

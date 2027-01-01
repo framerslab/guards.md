@@ -238,7 +238,7 @@ repos:
 - **338 texts, one character at a time**, for the library. [`scripts/test-stream.mjs`](./scripts/test-stream.mjs)
 - **69 shared test cases** that every language version except .NET and PHP runs. [`conformance`](./conformance)
 
-[What came out](https://www.guards.md/evals/), with the results that were not good.
+[The results](https://www.guards.md/evals/) include the failures.
 
 ---
 

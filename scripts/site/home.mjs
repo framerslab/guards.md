@@ -134,9 +134,9 @@ ${w.rows.map(([name, n]) => `    <div class="way" data-stopped="${Math.round((85
 </div>`;
 
 const parts = {
-  file: `<p class="rule-name"><span class="held" data-line="self">GUARDS.md</span> ${copy('hero-file', 'Copy this GUARDS.md')} <a class="copy-key" href="/editor/#policy=${Buffer.from(policy).toString('base64url')}" aria-label="Edit this GUARDS.md in the editor">Edit</a></p>
+  file: `<p class="rule-name"><span class="held" data-line="self">GUARDS.md</span> <a class="copy-key" href="/editor/#policy=${Buffer.from(policy).toString('base64url')}" aria-label="Edit this GUARDS.md in the editor">Edit</a> ${copy('hero-file', 'Copy this GUARDS.md')}</p>
 <pre role="group" id="hero-file" tabindex="0" aria-label="A GUARDS.md">${shown(file)}</pre>`,
-  stories: `<div class="stage-bar">\n${tabs('story', 'What an agent tries', stories)}\n<button type="button" class="play" data-play hidden>Pause</button>\n</div>\n${stories.map(storyOf).join('\n')}`,
+  stories: `<div class="stage-bar">\n${tabs('story', 'Examples', stories)}\n<button type="button" class="play" data-play hidden>Pause</button>\n</div>\n${stories.map(storyOf).join('\n')}`,
   'ways-tabs': tabs('ways', 'The agent that ran them', ways),
   ways: ways.map(wayOf).join('\n'),
 };

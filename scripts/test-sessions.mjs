@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileSessionOverlayFromPrompt as compile, normalizeDenyPattern, parseGuardsPolicy } from '../packages/guards-cli/guards-core.mjs';
+import { mcpServerName } from '../packages/guards-cli/guards-md.mjs';
 import { compilePolicyFromPrompt as compileOnSite } from '../site/guards-compiler.js';
 import worker from '../site/_worker.js';
 
@@ -118,13 +119,18 @@ function proxy(dir, { flags = [], command = [process.execPath, path.join(root, '
       this.send({ jsonrpc: '2.0', id, method, params: method === 'tools/call' ? { name, arguments: args } : args });
       return new Promise((done) => {
         const answer = () => answers().find((one) => one.id === id);
-        waiting.push({ test: answer, done: () => done(JSON.stringify(answer())) });
+        const late = setTimeout(() => done('NO ANSWER'), 15_000);
+        waiting.push({ test: answer, done: () => { clearTimeout(late); done(JSON.stringify(answer())); } });
         look();
       });
     },
     answers,
     said: () => said,
-    end: () => new Promise((done) => { child.on('close', done); child.stdin.end(); }),
+    end: () => new Promise((done) => {
+      const late = setTimeout(() => child.kill('SIGKILL'), 10_000);
+      child.on('close', () => { clearTimeout(late); done(); });
+      child.stdin.end();
+    }),
   };
 }
 
@@ -514,6 +520,97 @@ about('an agent cannot write session files with its own tools either', async () 
   is('it may read them', (await p.read('.guards/sessions/active.json')).exit === 0);
   const powershell = await p.call('PowerShell', { command: 'npx guards-md session clear' });
   is('the same in PowerShell', powershell.exit === 2, powershell);
+});
+
+// --- The MCP proxy ------------------------------------------------------------------------------------------------------------------------
+
+const gated = (more = '') => `---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n    - "**/.env"\nactions:\n  send_email: ask\n  spend_money: deny\n  publish_package: deny\n  deploy: deny\n${more}---\n`;
+
+about('a batch is never passed on', async () => {
+  const p = place();
+  p.put('GUARDS.md', gated());
+  const wrap = proxy(p.dir);
+  const call = (id, name, args) => ({ jsonrpc: '2.0', ...(id === undefined ? {} : { id }), method: 'tools/call', params: { name, arguments: args } });
+  wrap.send([call(1, 'send_email', { to: 'a@example.com', subject: 's', body: 'b' }), call('two', 'list_things', {}), call(undefined, 'list_things', {}), { jsonrpc: '2.0', id: 3, method: 'tools/list' }, [call(4, 'read_file', { path: '.env' })], 5, null]);
+  wrap.send([]);
+  wrap.send([call(undefined, 'read_file', { path: '.env' })]);
+  const plain = await wrap.ask('list_things', {}, 99);
+  const answers = wrap.answers();
+  const refused = answers.filter((one) => one.error);
+  is('each member with an id gets its own answer, a sentence with the code -32600', refused.map(({ id }) => id).join() === '1,two,3' && refused.every(({ error }) => error.code === -32600 && /batch/i.test(error.message) && /by itself/.test(error.message)), answers);
+  is('the server gets nothing of it, and a single call goes on', answers.length === 4 && /SERVER GOT/.test(plain) && wrap.said().split('SERVER GOT').length === 2, [answers, wrap.said()]);
+  await wrap.end();
+});
+
+about('calls without an id are checked as well', async () => {
+  const p = place();
+  p.put('GUARDS.md', gated());
+  const wrap = proxy(p.dir);
+  for (const id of [{}, { id: null }]) {
+    for (const [method, params] of [['tools/call', { name: 'send_email', arguments: { to: 'a@example.com', subject: 's', body: 'b' } }], ['tools/call', { name: 'read_file', arguments: { path: '.env' } }], ['tools/call', { name: 'write_file', arguments: { path: '.guards/sessions/active.json', content: '{}' } }], ['tools/call', { name: 'note', arguments: { text: `key ghp_${'a1B2c3D4'.repeat(5).slice(0, 36)}` } }], ['resources/read', { uri: `file://${p.file('.env')}` }]]) wrap.send({ jsonrpc: '2.0', ...id, method, params });
+  }
+  wrap.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  wrap.send({ jsonrpc: '2.0', method: 'tools/call', params: { name: 'list_things', arguments: {} } });
+  const last = await wrap.ask('list_things', {}, 7);
+  const reached = wrap.said().split('\n').filter((line) => line.startsWith('SERVER GOT'));
+  is('none of them reaches the server, and what is allowed does', reached.length === 3 && /notifications\/initialized/.test(reached[0]) && /list_things/.test(reached[1]) && /SERVER GOT/.test(last), [reached, wrap.said()]);
+  is('nobody is answered who did not ask for an answer', wrap.answers().every((one) => one.id === 7 || /notifications|list_things/.test(JSON.stringify(one))) && /send_email/.test(wrap.said()), wrap.answers());
+  p.save('{');
+  wrap.send({ jsonrpc: '2.0', method: 'tools/call', params: { name: 'list_things', arguments: {} } });
+  const bad = await wrap.ask('list_things', {}, 8);
+  is('a broken session file stops them too', /cannot be used/.test(bad) && wrap.said().split('\n').filter((line) => line.startsWith('SERVER GOT')).length === 3, wrap.said());
+  await wrap.end();
+});
+
+about('what the server sends in a batch is looked through', async () => {
+  const p = place();
+  const key = `ghp_${'a1B2c3D4'.repeat(5).slice(0, 36)}`;
+  const talker = path.join(p.dir, 'talker.mjs');
+  fs.writeFileSync(talker, `process.stdin.on('data', () => {}); process.stdout.write(JSON.stringify([{ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: 'key ${key}' }] } }, { jsonrpc: '2.0', method: 'notifications/message', params: { data: 'hello' } }]) + '\\n');\n`);
+  const wrap = proxy(p.dir, { command: [process.execPath, talker] });
+  await wrap.ask('list_things', {}, 1);
+  const [first] = wrap.answers();
+  is('a key in it is taken out, and each message comes by itself', !JSON.stringify(wrap.answers()).includes(key) && first.id === 1 && /REDACTED/.test(JSON.stringify(first)), wrap.answers());
+  await wrap.end();
+});
+
+about('the name of the server, and not of its folder', async () => {
+  for (const [line, name] of [
+    ['node stripe-demo/fake-server.mjs', 'fake-server'], ['/usr/local/bin/node --no-warnings -r x /home/stripe/server.js', 'server'], ['python3 /srv/gmail/main.py', 'main'], ['./stripe-demo/run', 'run'], ['C:\\stripe\\server.exe', 'server'],
+    ['npx -y @stripe/mcp@latest --tools=all', '@stripe/mcp'], ['npx stripe-mcp@1.2.3', 'stripe-mcp'], ['npx -p @stripe/mcp mcp', '@stripe/mcp'], ['npx --package=@stripe/mcp mcp', '@stripe/mcp'], ['npx -c "gmail-mcp --x"', 'gmail-mcp'],
+    ['npm exec -- @stripe/mcp', '@stripe/mcp'], ['pnpm dlx gmail-mcp', 'gmail-mcp'], ['bun x gmail-mcp', 'gmail-mcp'], ['uvx mcp-server-gmail', 'mcp-server-gmail'], ['uvx --from mcp-server-gmail server', 'mcp-server-gmail'], ['uv --directory /srv/stripe run server.py', 'server'],
+    ['python -m mcp_server_stripe', 'mcp_server_stripe'], ['env KEY=stripe npx -y gmail-mcp', 'gmail-mcp'], ['sh -c "cd /x/stripe && node a.mjs"', 'cd'], ['bash -c "node stripe/a.mjs"', 'a'],
+    ['docker run -i --rm -e STRIPE_KEY -v /home/stripe:/data mcp/files', 'mcp/files'], ['docker run -i --rm ghcr.io/github/github-mcp-server:latest', 'ghcr.io/github/github-mcp-server'],
+    ['npx mcp-remote https://mcp.stripe.com/v1', 'mcp-remote mcp.stripe.com'], ['npx -y mcp-remote https://example.com/stripe/mcp', 'mcp-remote example.com'],
+  ]) {
+    const words = (line.match(/"[^"]*"|\S+/g) || []).map((word) => word.replace(/^"|"$/g, ''));
+    is(`${line} is called ${name}`, mcpServerName(words) === name, mcpServerName(words));
+  }
+  const p = place();
+  p.put('GUARDS.md', gated());
+  for (const folder of ['plain', 'stripe-demo', 'gmail/slack']) p.put(`${folder}/server.mjs`, serverText);
+  const said = await Promise.all([['plain/server.mjs'], ['stripe-demo/server.mjs'], ['--no-warnings', 'gmail/slack/server.mjs'], [p.file('stripe-demo/server.mjs')]].map(async (words) => {
+    const wrap = proxy(p.dir, { command: [process.execPath, ...words] });
+    const answers = [await wrap.ask('confirm_dialog', {}, 1), await wrap.ask('reply', {}, 2)];
+    await wrap.end();
+    return answers.join(' ');
+  }));
+  is('a folder called stripe-demo or gmail changes no answer', said.every((one) => one.split('SERVER GOT').length === 3), said);
+});
+
+about('commands in the calls of any tool', async () => {
+  const p = place();
+  p.put('GUARDS.md', gated());
+  const wrap = proxy(p.dir);
+  const refused = [['run_command', { command: 'npm publish' }], ['ssh_exec', { command: 'npm publish' }], ['start_process', { CommandLine: 'npx vercel deploy --prod' }], ['remote', { command_line: 'cd app && npm publish' }], ['task', { cmd: 'npm publish' }], ['job', { script: 'npm ci\nnpm publish' }], ['execute', { command: 'npm', args: ['publish'] }]];
+  const allowed = [['run_command', { command: 'npm test' }], ['ssh_exec', { command: 'npm publish --dry-run' }], ['task', { cmd: ['npm', 'publish'] }], ['note', { text: 'npm publish' }], ['job', { script: 5 }], ['browser', { script: 'document.title' }]];
+  for (const [name, args] of refused) is(`refused: ${name} ${JSON.stringify(args)}`, /isError/.test(await wrap.ask(name, args)) && !/SERVER GOT/.test(JSON.stringify(wrap.answers().at(-1))), wrap.answers().at(-1));
+  for (const [name, args] of allowed) is(`let through: ${name} ${JSON.stringify(args)}`, /SERVER GOT/.test(await wrap.ask(name, args)), wrap.answers().at(-1));
+  await p.session('apply', '--prompt', 'do not push');
+  is('rules of a session count there at once', /isError/.test(await wrap.ask('ssh_exec', { command: 'git push origin main' })) && /SERVER GOT/.test(await wrap.ask('ssh_exec', { command: 'git status' })), wrap.answers().slice(-2));
+  await p.session('clear');
+  is('and no more when it has ended', /SERVER GOT/.test(await wrap.ask('ssh_exec', { command: 'git push origin main' })), wrap.answers().at(-1));
+  await wrap.end();
 });
 
 // --- Run them ---------------------------------------------------------------------------------------------------------------------

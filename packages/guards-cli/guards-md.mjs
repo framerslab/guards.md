@@ -9754,6 +9754,40 @@ function scrubEmbeddedResource(resObj, dir, denyPaths, scanOpts, stats, shouldRe
   return { resource: next, deniedUri: null };
 }
 
+// What the wrapped server is called: its package or its program, and never a folder that it lies in. `npx -y @stripe/mcp` is @stripe/mcp, and
+// `node stripe-demo/server.mjs` is server. A bridge such as mcp-remote is called by the address it leads to as well.
+export function mcpServerName(words) {
+  const nameOf = (word) => (/^@[^/]+\/[^/]+$/.test(word) ? word : path.posix.basename(word.replace(/\\/g, '/'))).replace(/(?!^)@[^@/]*$/, '').replace(/\.(?:[cm]?[jt]s|py|exe|cmd|sh|jar)$/i, '');
+  const hosts = words.filter((word) => /^https?:\/\//i.test(word)).map((word) => word.replace(/^https?:\/\/(?:[^/@]*@)?/i, '').split(/[/:?#]/, 1)[0]);
+  const starters = /^(?:npx|pnpx|bunx|uvx|pipx|node|nodejs|deno|bun|npm|pnpm|yarn|uv|python[\d.]*|java|docker|podman|env|sudo|sh|bash|zsh)$/;
+  let starter = nameOf(words[0] || '');
+  if (!starters.test(starter)) return [starter, ...hosts].join(' ');
+  for (let i = 1; i < words.length; i += 1) {
+    const word = words[i];
+    const isBox = /^(?:docker|podman)$/.test(starter);
+    if (/^(?:-c|--call)$/.test(word) && /^(?:sh|bash|zsh|npx|npm)$/.test(starter) && words[i + 1]) return mcpServerName(words[i + 1].trim().split(/\s+/));
+    if (/^(?:-m|--from|--package)$/.test(word) || (word === '-p' && !isBox)) return [nameOf(words[i + 1] || ''), ...hosts].join(' ');
+    if (word.startsWith('--package=') || word.startsWith('--from=')) return [nameOf(word.slice(word.indexOf('=') + 1)), ...hosts].join(' ');
+    if (word.startsWith('-')) {
+      // Flags with a value of their own: node -r x, docker run -e KEY --name x.
+      if (isBox ? /^(?:-[evpuwlm]|--(?:env|env-file|volume|mount|name|publish|network|user|workdir|entrypoint|label|memory|cpus|platform|pull|add-host|gpus))$/.test(word) : /^(?:-r|--require|--import|--loader|--env-file|--prefix|--registry|--python|--with|--directory|--project|-u|-C)$/.test(word)) i += 1;
+    } else if (!/^(?:run|exec|x|dlx|tool|container)$/.test(word) && !/^[A-Za-z_]\w*=/.test(word)) {
+      if (!starters.test(nameOf(word)) || isBox) return [isBox ? word.replace(/[:@][^/]*$/, '') : nameOf(word), ...hosts].join(' ');
+      starter = nameOf(word); // env npx -y @stripe/mcp
+    }
+  }
+  return [starter, ...hosts].join(' ');
+}
+
+// The command in the arguments of a tool, under the names that tools have for it, or ''.
+function commandInArgs(args) {
+  if (!args || typeof args !== 'object') return '';
+  const given = ['command', 'CommandLine', 'command_line', 'cmd', 'script'].map((key) => args[key]).filter((value) => typeof value === 'string' && value.trim() !== '');
+  const more = Array.isArray(args.args) && args.args.every((one) => typeof one === 'string') ? args.args : []; // { command: "npm", args: ["publish"] }
+  if (given.length > 0 && more.length > 0) given[0] = [given[0], ...more.map((one) => (/^[\w@%+=:,./-]+$/.test(one) ? one : `'${one.replace(/'/g, "'\\''")}'`))].join(' ');
+  return given.join('\n');
+}
+
 function cmdMcpWrap(args) {
   let dir = process.cwd();
   let jsonrpcErrors = false;
@@ -9793,9 +9827,7 @@ function cmdMcpWrap(args) {
   };
   const repoMcpDetectors = customRes.ok ? customRes.detectors : [];
   const mergeWithRepoDetectors = (pol) => [...(pol.customDetectors || []), ...repoMcpDetectors.filter((d) => !(pol.customDetectors || []).some((b) => b && d && b.id === d.id))];
-  const scanOpts = policyToScanOptions(basePolicy, {
-    customDetectors: mergeWithRepoDetectors(basePolicy),
-  });
+  const serverHint = mcpServerName(cmdArgs);
   const pendingRequests = new Map();
   let clientFraming = 'ndjson';
   let childFraming = null;
@@ -9813,28 +9845,41 @@ function cmdMcpWrap(args) {
   const sendToClient = (msg) => writeJsonRpcMessage(process.stdout, msg, clientFraming);
   const sendToChild = (msg) => writeJsonRpcMessage(child.stdin, msg, childFraming || clientFraming);
 
+  // Answers a call that is refused. Nobody waits for the answer to a call without an id: it is only not passed on, and the log says so.
+  const refuse = (msg, reason, { asError = jsonrpcErrors, data } = {}) => {
+    if (!hasJsonRpcId(msg)) process.stderr.write(`guards-md mcp-wrap did not pass on a call without an id: ${reason}\n`);
+    else if (asError) sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason, ...(data ? { data } : {}) } });
+    else sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
+  };
+
   const onClientMessage = (msg, framing) => {
     clientFraming = framing;
     if (childFraming === null) childFraming = framing;
 
     if (!msg || typeof msg !== 'object') return;
+    // Several calls in one array: a server may run them all, so none is passed on. Each that waits for an answer gets one.
+    if (Array.isArray(msg)) {
+      const reason = 'GUARDS.md: calls in a batch are not passed on. Send each call by itself.';
+      for (const one of msg) if (hasJsonRpcId(one) && !Array.isArray(one) && typeof one.method === 'string') sendToClient({ jsonrpc: '2.0', id: one.id, error: { code: -32600, message: reason } });
+      process.stderr.write(`guards-md mcp-wrap did not pass on a batch of ${msg.length}.\n`);
+      return;
+    }
     const isRequest = typeof msg.method === 'string' && hasJsonRpcId(msg);
     const { policy, bad } = inForce();
     const effScanOpts = policyToScanOptions(policy, {
       customDetectors: mergeWithRepoDetectors(policy),
     });
     // With a session file that cannot be used nobody knows what it was to refuse, so every call is.
-    if (bad && isRequest && ['tools/call', 'resources/read'].includes(msg.method)) {
+    if (bad && ['tools/call', 'resources/read'].includes(msg.method)) {
       const reason = `GUARDS.md: ${sayBadSession(bad)}`;
-      if (dryRun) process.stderr.write(`[dry-run] ${reason}\n`);
-      else {
-        if (jsonrpcErrors || msg.method === 'resources/read') sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } });
-        else sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
+      if (!dryRun) {
+        refuse(msg, reason, { asError: jsonrpcErrors || msg.method === 'resources/read' });
         return;
       }
+      process.stderr.write(`[dry-run] ${reason}\n`);
     }
 
-    if (msg.method === 'tools/call' && isRequest) {
+    if (msg.method === 'tools/call') {
       const toolName = String(msg.params?.name || '');
       const toolArgs = msg.params?.arguments ?? {};
       const isReadOnlyTool = MCP_READONLY_TOOL_RE.test(toolName);
@@ -9845,11 +9890,7 @@ function cmdMcpWrap(args) {
         if (!isReadOnlyTool && checkPaths.some((p) => isSelfProtectedPath(p, dir))) {
           const reason = `GUARDS.md self-protection blocked MCP tool "${toolName}" on "${rawCand}"`;
           if (!dryRun) {
-            if (jsonrpcErrors) {
-              sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } });
-            } else {
-              sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
-            }
+            refuse(msg, reason);
             return;
           }
           process.stderr.write(`[dry-run] ${reason}\n`);
@@ -9857,11 +9898,7 @@ function cmdMcpWrap(args) {
         if (policy.boundaries.toolCall !== 'off' && checkPaths.some((p) => matchDenyPath(p, policy.piiRedaction.denyPaths))) {
           const reason = `GUARDS.md deny_paths blocked MCP tool "${toolName}" on "${rawCand}"`;
           if (!dryRun && policy.boundaries.toolCall !== 'flag') {
-            if (jsonrpcErrors) {
-              sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } });
-            } else {
-              sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
-            }
+            refuse(msg, reason);
             return;
           }
           process.stderr.write(`[dry-run] ${reason}\n`);
@@ -9876,12 +9913,7 @@ function cmdMcpWrap(args) {
         if (stats.hitCount > 0) {
           const cats = Array.from(stats.categories).join(', ');
           if ((tcAction === 'block_secrets' || tcAction === 'block') && !dryRun) {
-            const reason = `GUARDS.md boundaries.tool_call (${tcAction}) blocked MCP tool "${toolName}" (${cats})`;
-            if (jsonrpcErrors) {
-              sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } });
-            } else {
-              sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
-            }
+            refuse(msg, `GUARDS.md boundaries.tool_call (${tcAction}) blocked MCP tool "${toolName}" (${cats})`);
             return;
           }
           if (tcAction === 'redact' && !dryRun && msg.params) {
@@ -9893,39 +9925,27 @@ function cmdMcpWrap(args) {
       const actionRes = evaluateActionGate(policy, {
         toolName,
         toolArgs,
-        serverHint: cmdArgs.join(' '),
+        command: commandInArgs(toolArgs),
+        serverHint,
         host: 'mcp-wrap',
         interactive: false,
       });
       if (actionRes.matched) {
-        if (dryRun) {
-          process.stderr.write(`[dry-run] ${actionRes.reason}\n`);
-        } else {
-          if (jsonrpcErrors) {
-            sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: actionRes.reason } });
-          } else {
-            sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: actionRes.reason }] } });
-          }
+        if (!dryRun) {
+          refuse(msg, actionRes.reason);
           return;
         }
+        process.stderr.write(`[dry-run] ${actionRes.reason}\n`);
       }
     }
 
-    if (msg.method === 'resources/read' && isRequest) {
+    if (msg.method === 'resources/read') {
       const uri = String(msg.params?.uri || '');
       const checkPaths = uriOrPathToRelCheckPaths(dir, uri);
       if (policy.boundaries.toolCall !== 'off' && checkPaths.some((p) => matchDenyPath(p, policy.piiRedaction.denyPaths))) {
         const reason = `GUARDS.md deny_paths blocked MCP resource "${uri}"`;
         if (!dryRun && policy.boundaries.toolCall !== 'flag') {
-          sendToClient({
-            jsonrpc: '2.0',
-            id: msg.id,
-            error: {
-              code: -32002,
-              message: reason,
-              data: { uri, reasonCode: 'GUARDS_DENY_PATH' },
-            },
-          });
+          refuse(msg, reason, { asError: true, data: { uri, reasonCode: 'GUARDS_DENY_PATH' } });
           return;
         }
         process.stderr.write(`[dry-run] ${reason}\n`);
@@ -9941,6 +9961,10 @@ function cmdMcpWrap(args) {
   const onChildMessage = (msg, framing) => {
     childFraming = framing;
     if (!msg || typeof msg !== 'object') return;
+    if (Array.isArray(msg)) { // each message in it is looked through and passed on by itself
+      for (const one of msg) if (!Array.isArray(one)) onChildMessage(one, framing);
+      return;
+    }
 
     const reqMeta = hasJsonRpcId(msg) ? pendingRequests.get(rpcIdKey(msg.id)) : null;
     if (hasJsonRpcId(msg)) pendingRequests.delete(rpcIdKey(msg.id));
@@ -10013,16 +10037,16 @@ function cmdMcpWrap(args) {
       }
     }
 
-    if (msg.error && typeof msg.error === 'object' && outAction !== 'off' && scanOpts.enabled) {
+    if (msg.error && typeof msg.error === 'object' && outAction !== 'off' && effOutScanOpts.enabled) {
       const shouldRedact = outAction === 'redact' && !dryRun;
       const shouldBlock = outAction === 'block' && !dryRun;
       const errStats = { hitCount: 0, categories: new Set() };
       const nextErr = { ...msg.error };
       if (typeof nextErr.message === 'string') {
-        nextErr.message = scrubMcpValue(nextErr.message, scanOpts, errStats, shouldRedact);
+        nextErr.message = scrubMcpValue(nextErr.message, effOutScanOpts, errStats, shouldRedact);
       }
       if (nextErr.data !== undefined) {
-        nextErr.data = scrubMcpValue(nextErr.data, scanOpts, errStats, shouldRedact);
+        nextErr.data = scrubMcpValue(nextErr.data, effOutScanOpts, errStats, shouldRedact);
       }
       if (shouldBlock && errStats.hitCount > 0) {
         const cats = Array.from(errStats.categories).join(', ');

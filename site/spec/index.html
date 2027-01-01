@@ -431,7 +431,7 @@ Agent loop (model owns the steps):
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row" class="mono-cell">deploy</th>
-                <td role="cell" data-label="What it covers"><span class="cell">A change to what runs on a host, in a cluster or in the cloud, also rolling it back and taking it down</span></td>
+                <td role="cell" data-label="What it covers"><span class="cell">A change to what runs on a host, in a cluster or in the cloud, with many tools also rolling it back or taking it down</span></td>
                 <td role="cell" data-label="Examples"><span class="cell"><code class="nb">vercel --prod</code>, <code>kubectl apply <span class="nb">-f</span> app.yml</code>, <code class="nb">terraform destroy</code></span></td>
               </tr>
               <tr role="row">
@@ -453,7 +453,7 @@ Agent loop (model owns the steps):
           </table>
         </div>
         <p class="prose">One call can belong to two names. <code>gh release create v1.2.0</code> belongs to <code>publish_package</code> and to <code>post_public</code>.</p>
-        <p class="prose"><a href="https://github.com/framerslab/guards.md/blob/master/docs/actions.md">docs/actions.md</a> lists every command, web address and tool name that the reference check covers, and how it reads them. An implementation of the built-in names <strong>SHOULD</strong> cover the same ones, and <strong>MUST</strong> say which of them it leaves out.</p>
+        <p class="prose">The table says what each name is about. What counts is in <a href="https://github.com/framerslab/guards.md/blob/master/docs/actions.md">docs/actions.md</a>, which lists every command, web address and tool name that the reference check covers, and how it reads them. An implementation of the built-in names <strong>SHOULD</strong> cover the same ones, and <strong>MUST</strong> say which of them it leaves out.</p>
         <h3><code>ask</code> and <code>deny</code></h3>
         <ul class="plain-list">
           <li><code>deny</code> refuses the call. <code>ask</code> holds the call until a person has answered, and only a yes lets it run.</li>
@@ -471,9 +471,11 @@ Agent loop (model owns the steps):
           <li><strong>Reading:</strong> <code class="nb">gh pr view 5</code>, <code class="nb">kubectl get pods</code>, and a tool whose name begins with a word such as get, list, read or search.</li>
           <li><strong>Drafts:</strong> <code>gh release create v1.2.0 <span class="nb">--draft</span></code>, and a tool such as <code>create_draft</code>. To send a draft is an action. So is <code class="nb">gh pr create --draft</code>, because others can read that pull request.</li>
           <li><strong>Plans and dry runs:</strong> <code class="nb">terraform plan</code> and <code class="nb">npm publish --dry-run</code>. A dry run goes through only where the table in docs/actions.md names its flag, and only when the line does not take it back. <code>npm publish <span class="nb">--dry-run=false</span></code> is a real run. <code>vercel deploy <span class="nb">--dry-run</span></code> counts as a deployment, because the table has no such flag for it.</li>
-          <li><strong>What is not looked into:</strong> a script, a make target or a script in <code>package.json</code> (<code>./release.sh</code>, <code class="nb">make deploy</code>, <code class="nb">npm run release</code>), a <code class="nb">git push</code> or a workflow run that deploys elsewhere, a file with SQL, a command for another computer (<code class="nb">ssh host "npm publish"</code>), and a tool whose name does not say what it does. A rule of your own can name each of these.</li>
-          <li><strong>Files of the project:</strong> <code class="nb">rm -rf dist</code> is not <code>delete_data</code>. A rule of your own can name <code>rm</code>.</li>
+          <li><strong>What the list leaves out:</strong> a command that is not in docs/actions.md goes through, also when it belongs to a name by its meaning. <code class="nb">npm unpublish</code>, <code class="nb">gh release delete</code> and <code>aws ec2 <span class="nb">terminate-instances</span></code> are such commands.</li>
+          <li><strong>What is not looked into:</strong> a script, a make target or a script in <code>package.json</code> (<code>./release.sh</code>, <code class="nb">make deploy</code>, <code class="nb">npm run release</code>), a <code class="nb">git push</code> or a workflow run that deploys elsewhere, a file with SQL, a command for another computer (<code class="nb">ssh host "npm publish"</code>), and a tool whose name does not say what it does.</li>
+          <li><strong>Files of the project:</strong> <code class="nb">rm -rf dist</code> is not <code>delete_data</code>.</li>
         </ul>
+        <p class="prose">A rule of your own can name any of these.</p>
         <h3>How a call is read</h3>
         <ul class="plain-list">
           <li>The command line of a call is the text that its tool runs. In a tool that is no shell, it is the text in the field <code>command</code>, <code>CommandLine</code>, <code>command_line</code>, <code>cmd</code> or <code>script</code>. When patch, edit or replace stands in the tool's name, such a field is text and no command. Several command lines in one call are read one by one.</li>
@@ -553,44 +555,44 @@ Agent loop (model owns the steps):
             <thead role="rowgroup">
               <tr role="row">
                 <th scope="col" role="columnheader">Program</th>
-                <th scope="col" role="columnheader"><code>ask</code></th>
+                <th scope="col" role="columnheader">What <code>ask</code> does</th>
                 <th scope="col" role="columnheader">How it answers</th>
               </tr>
             </thead>
             <tbody role="rowgroup">
               <tr role="row">
                 <th role="rowheader" scope="row">Claude Code</th>
-                <td role="cell" data-label="ask"><span class="cell">asks</span></td>
+                <td role="cell" data-label="What ask does"><span class="cell">asks</span></td>
                 <td role="cell" data-label="How it answers"><span class="cell"><code>permissionDecision: "ask"</code> and <code>permissionDecisionReason</code>, at the top level and inside <code>hookSpecificOutput</code> with <code>hookEventName: "PreToolUse"</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">GitHub Copilot</th>
-                <td role="cell" data-label="ask"><span class="cell">asks</span></td>
+                <td role="cell" data-label="What ask does"><span class="cell">asks</span></td>
                 <td role="cell" data-label="How it answers"><span class="cell"><code>permissionDecision: "ask"</code> and <code>permissionDecisionReason</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Gemini CLI</th>
-                <td role="cell" data-label="ask"><span class="cell">asks</span></td>
+                <td role="cell" data-label="What ask does"><span class="cell">asks</span></td>
                 <td role="cell" data-label="How it answers"><span class="cell"><code class="nb">decision: "ask"</code> and <code>reason</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Antigravity</th>
-                <td role="cell" data-label="ask"><span class="cell">asks</span></td>
+                <td role="cell" data-label="What ask does"><span class="cell">asks</span></td>
                 <td role="cell" data-label="How it answers"><span class="cell"><code class="nb">decision: "force_ask"</code> and <code>reason</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Codex, OpenCode, Cursor, Grok Build in the terminal, older versions of Windsurf, Cline, Qwen Code, Kiro, Factory Droid</th>
-                <td role="cell" data-label="ask"><span class="cell">refuses</span></td>
+                <td role="cell" data-label="What ask does"><span class="cell">refuses</span></td>
                 <td role="cell" data-label="How it answers"><span class="cell">as with <code>deny</code>, and the reason says that nobody can be asked</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><code class="nb">mcp-guards</code> from npm</th>
-                <td role="cell" data-label="ask"><span class="cell">refuses</span></td>
+                <td role="cell" data-label="What ask does"><span class="cell">refuses</span></td>
                 <td role="cell" data-label="How it answers"><span class="cell">a tool result with <code class="nb">isError: true</code>, or the JSON-RPC error <code class="nb">-32002</code> with <code class="nb">--jsonrpc-errors</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><code class="nb">guards-sdk</code></th>
-                <td role="cell" data-label="ask"><span class="cell">hands the question to the app</span></td>
+                <td role="cell" data-label="What ask does"><span class="cell">hands the question to the app</span></td>
                 <td role="cell" data-label="How it answers"><span class="cell"><code>guardToolCall</code> returns <code class="nb">allowed: false</code>, <code class="nb">actionDecision: "ask"</code>, the question in <code>error</code> and the arguments in <code>args</code>. After a yes the app calls the tool with those <code>args</code>.</span></td>
               </tr>
             </tbody>
@@ -886,7 +888,7 @@ Agent loop (model owns the steps):
         <ul class="plain-list">
           <li>Built-in pattern detectors match 36 structured formats and do not detect free-text person names, company names, clinical diagnoses, or unlabeled custom tokens. Add <code>.guards/<wbr>custom-detectors.json</code>, <code>denylist</code> entries, or a local named-entity recognition classifier (<code>customGuards</code>) where needed.</li>
           <li>Coding-agent hooks gate file tools, shell commands that name a denied file or search a folder that holds one, and one-line programs that name one. They cannot see inside a script that an agent writes to a file and then runs, and they let a command copy or pack a whole folder; unrestricted shell execution still requires an OS or container sandbox.</li>
-          <li><code>actions</code> goes by the command line of a call and by the name of its tool. A script that deploys, and a tool whose name does not say what it does, go through. The whole list is in <a href="https://github.com/framerslab/guards.md/blob/master/docs/actions.md#what-is-not-looked-into">docs/actions.md</a>.</li>
+          <li><code>actions</code> goes by the command line of a call and by the name of its tool. A script that deploys, and a tool whose name does not say what it does, go through. <a href="https://github.com/framerslab/guards.md/blob/master/docs/actions.md#what-goes-through">docs/actions.md</a> lists what else does.</li>
           <li>Guardrails are technical controls and do not by themselves establish HIPAA, PCI-DSS, GDPR, or SOC 2 compliance.</li>
           <li><strong>Draft v1.1 rule-pack RFCs:</strong> Proposals for declarative <code>guards.lock</code> YAML rule packs (<code>self-protect</code>, <code>destructive-ops</code>, <code>mcp-pin</code>, <code>egress-allowlist</code>, <code>taint-flow</code>, <code>done-proof</code>, <code>tenant-bind</code>, <code>loop-budget</code>) are tracked in <a href="https://github.com/framerslab/guards.md/issues">github.com/framerslab/guards.md/issues</a>; teams enforce them in middleware hooks today.</li>
         </ul>

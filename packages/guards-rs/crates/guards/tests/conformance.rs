@@ -203,30 +203,73 @@ fn long_sign_in_tokens_and_keys_in_pieces() {
         assert_eq!(redact(text), expected);
         for size in [1, 4, 16, 64] {
             let chunks = split_n_chars(text, size);
-            assert_eq!(stream_all(&chunks, StreamOptions::default()), expected, "{size}");
+            assert_eq!(
+                stream_all(&chunks, StreamOptions::default()),
+                expected,
+                "{size}"
+            );
         }
     }
     let mut token = String::new();
     for length in [1300, 3000, 9000] {
-        token = format!("{}Ab3_-Z.eyJ{}.{}", "eyJ", "z9P_".repeat(length / 4), "V7w_".repeat(4));
+        token = format!(
+            "{}Ab3_-Z.eyJ{}.{}",
+            "eyJ",
+            "z9P_".repeat(length / 4),
+            "V7w_".repeat(4)
+        );
         check(&format!("[{token}]."), "[[JWT_BEARER_REDACTED]].");
     }
-    check(&format!("Bearer {token}.+/==, ok"), "Bearer [JWT_BEARER_REDACTED], ok");
-    check(&format!("AUTH_TOKEN={token}=; ok"), "AUTH_TOKEN=[JWT_BEARER_REDACTED]; ok");
-    check(&format!("{}Ab3_-Z.eyJz9P_Q7.{}.", "eyJ", "a".repeat(683)), "[JWT_BEARER_REDACTED].");
-    check(&format!("Bearer {}", "Xy3_".repeat(100)), "Bearer [API_KEY_REDACTED]");
-    check(&format!("Basic {}==; ok", "Q7+/".repeat(600)), "Basic [API_KEY_REDACTED]; ok");
+    check(
+        &format!("Bearer {token}.+/==, ok"),
+        "Bearer [JWT_BEARER_REDACTED], ok",
+    );
+    check(
+        &format!("AUTH_TOKEN={token}=; ok"),
+        "AUTH_TOKEN=[JWT_BEARER_REDACTED]; ok",
+    );
+    check(
+        &format!("{}Ab3_-Z.eyJz9P_Q7.{}.", "eyJ", "a".repeat(683)),
+        "[JWT_BEARER_REDACTED].",
+    );
+    check(
+        &format!("Bearer {}", "Xy3_".repeat(100)),
+        "Bearer [API_KEY_REDACTED]",
+    );
+    check(
+        &format!("Basic {}==; ok", "Q7+/".repeat(600)),
+        "Basic [API_KEY_REDACTED]; ok",
+    );
     let key = format!("{}proj-{}", "sk-", "Ab3Z".repeat(10));
-    check(&format!("密钥是{key}は{key}é"), "密钥是[OPENAI_KEY_REDACTED]は[OPENAI_KEY_REDACTED]é");
-    check(concat!("--db-password S3cret", "Passw0rd"), "--db-password [PASSWORD_REDACTED]");
-    check(concat!("--no-password file", "name.txt"), "--no-password filename.txt");
-    check(concat!("--skip.password=file", "name.txt"), "--skip.password=filename.txt");
+    check(
+        &format!("密钥是{key}は{key}é"),
+        "密钥是[OPENAI_KEY_REDACTED]は[OPENAI_KEY_REDACTED]é",
+    );
+    check(
+        concat!("--db-password S3cret", "Passw0rd"),
+        "--db-password [PASSWORD_REDACTED]",
+    );
+    check(
+        concat!("--no-password file", "name.txt"),
+        "--no-password filename.txt",
+    );
+    check(
+        concat!("--skip.password=file", "name.txt"),
+        "--skip.password=filename.txt",
+    );
 
     let header = format!("{}{}-Z", "eyJ", "eyJ".repeat(2730));
     let body = format!(".eyJ{}", "z9P_".repeat(4096));
     let signature = format!(".{}", "V7w_".repeat(4));
-    assert_eq!(redact(&format!("{header}{body}{signature}")), "[JWT_BEARER_REDACTED]");
-    for text in [format!("-{token}"), format!("{header}x{body}{signature}"), format!("{header}{body}x{signature}")] {
+    assert_eq!(
+        redact(&format!("{header}{body}{signature}")),
+        "[JWT_BEARER_REDACTED]"
+    );
+    for text in [
+        format!("-{token}"),
+        format!("{header}x{body}{signature}"),
+        format!("{header}{body}x{signature}"),
+    ] {
         assert_eq!(redact(&text), text);
     }
     let short = &token[..token.len() - 1];

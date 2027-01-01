@@ -1502,6 +1502,8 @@ class Scanner {
   std::size_t open_jwt = none;
   Hit open_value;  // the part after Bearer, Basic or a setting name
   bool valid_value = false;
+  // Where a key of a known kind may begin that is not all here yet. Each of them has an upper limit, so none stays for ever.
+  std::vector<std::size_t> started;
   std::size_t open_word = none;
   std::size_t open_word_rule = 0;
 
@@ -1513,6 +1515,7 @@ class Scanner {
     last_ = last;
     hits.clear();
     whole.clear();
+    started.clear();
     spared_.clear();
     later_.clear();
     tried_.fill(from);
@@ -1703,6 +1706,7 @@ class Scanner {
             valid_value = holds(Check::setting, token, value, here, false);
           }
         }
+        if (rule.text->kind == Kind::secret && rule.text->group == 0 && index != jwt_) started.push_back(here);
         undecided = (std::min)(undecided, here);
         tried = none;
       } else if (!fits || !take(index, rule, here)) {
@@ -2412,6 +2416,7 @@ struct StreamRedactor::State {
       hit.match.start = (std::max)(hit.match.start, base);
     }
     for (detail::Span& span : scanner.whole) span.start = (std::max)(span.start, base);
+    for (std::size_t& start : scanner.started) start = (std::max)(start, base);
     for (std::size_t* const start : {&scanner.undecided, &scanner.open_block, &scanner.open_jwt,
                                      &scanner.open_value.start, &scanner.open_word}) {
       *start = (std::max)(*start, base);
@@ -2476,6 +2481,9 @@ struct StreamRedactor::State {
       return false;
     } else if ((scanner.valid_value || scanner.open_jwt == scanner.open_value.start) &&
                length(scanner.open_value.start) > longest) {
+      // API_KEY=sk-ant-...: a known key that begins where the value does, and is as long, gives the mark its name.
+      const std::vector<std::size_t>& started = scanner.started;
+      if (std::find(started.begin(), started.end(), scanner.open_value.start) != started.end()) return false;
       hit = scanner.open_value;
       dropping = hit.category() == "API_KEY" ? Dropping::bearer : Dropping::assignment;
       if (scanner.open_jwt == hit.start) hit.rule = detail::rule_named("JWT_BEARER");

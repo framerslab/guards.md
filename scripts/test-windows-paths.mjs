@@ -1,0 +1,181 @@
+#!/usr/bin/env node
+// Run the installed check in one process. After changing the CLI, run guards-md sync first.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { compileFunction } from 'node:vm';
+
+const win = path.win32;
+const source = fs.readFileSync(new URL('../.guards/deny-paths-hook.mjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+// Keep the library and the runtime together. Supply our own process instead of starting Node for each call.
+const start = source.indexOf('/**', source.indexOf('import fs '));
+const end = source.lastIndexOf('\ntry {\n  runHookRuntime(');
+if (start < 0 || end < start) throw new Error('Cannot find the installed runtime');
+const host = { platform: 'win32', argv: ['node', 'hook'], env: { SHELL: '/bin/bash' } };
+const run = compileFunction(source.slice(start, end) + '\nreturn runHookRuntime;', ['process'])(host);
+// Only the answers to fixed inputs are under test. Skip starting a VM timer for each one.
+const runInNewContext = (_script, box) => { box.out = box.work(); };
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'guards-windows-'));
+const top = 'C:\\proj';
+const short = 'C:\\PROJ~1';
+const spaced = 'C:\\My Projects\\app';
+const longName = (file) => win.normalize(file).replace(/^C:\\PROJ~1(?=\\|$)/i, top).replace(/\\ENV~1$/i, '\\.env');
+const local = (file) => {
+  const name = longName(file);
+  const parts = name.slice(3).toLowerCase().split('\\');
+  if (!/^c:\\/i.test(name) || parts.some((part) => part === '..' || /[:*?"<>|\0]/.test(part))) throw Object.assign(new Error('No such file'), { code: 'ENOENT' });
+  return path.join(tmp, ...parts);
+};
+// The JS realpath can keep short names. The native one gives the spelling on disk.
+const stats = new Map();
+const stat = (file, opts) => {
+  const key = local(file);
+  if (!stats.has(key)) stats.set(key, fs.statSync(key, { throwIfNoEntry: false }));
+  const found = stats.get(key);
+  if (!found && opts?.throwIfNoEntry !== false) throw Object.assign(new Error('No such file'), { code: 'ENOENT' });
+  return found;
+};
+const realpathSync = (file) => { stat(file); return win.normalize(file); };
+realpathSync.native = (file) => longName(realpathSync(file));
+let input;
+const disk = {
+  realpathSync,
+  existsSync: (file) => { try { return Boolean(stat(file)); } catch { return false; } },
+  statSync: stat,
+  lstatSync: stat,
+  readdirSync: (file, opts) => fs.readdirSync(local(file), opts),
+  readFileSync: (file, opts) => file === 0 ? input : fs.readFileSync(local(file), opts),
+  writeSync() {},
+};
+// Git reports a long path with slashes from src. HEAD tracks GUARDS.md, before does not.
+function git(program, args) {
+  const at = args.indexOf('-C');
+  const [verb, ...rest] = args.slice(at + 2);
+  if (program !== 'git' || at < 0) throw new Error('No other programs installed');
+  if (verb === 'rev-parse' && rest.includes('--show-toplevel')) return 'C:/proj\n';
+  if (verb === 'rev-parse' && rest.includes('--verify')) return 'commit\n';
+  if (verb === 'ls-files') return rest.includes(':(literal)GUARDS.md') ? 'GUARDS.md\0' : '';
+  if (verb === 'rev-parse' && rest[0].startsWith('before:')) throw Object.assign(new Error('No such path in before'), { status: 128 });
+  if (verb === 'rev-parse') return 'current\n';
+  if (verb === 'hash-object') return 'current\n';
+  throw new Error('No other git replies');
+}
+
+let total = 0;
+let wrong = 0;
+function ask(want, tool, value, root = top, cwd = root) {
+  const tool_input = typeof value === 'string' ? { command: value } : value;
+  input = JSON.stringify({ hook_event_name: 'PreToolUse', cwd, tool_name: tool, tool_input });
+  host.env.CLAUDE_PROJECT_DIR = root;
+  host.cwd = () => cwd;
+  let said = '';
+  host.stderr = host.stdout = { write: (text) => { said += text; } };
+  const exit = {};
+  host.exit = (code) => { exit.code ??= code; throw exit; };
+  try {
+    run({ fs: disk, path: win, execFileSync: git, runInNewContext, fileURLToPath: () => win.join(root, '.guards/deny-paths-hook.mjs') });
+  } catch (err) {
+    if (err !== exit) {
+      exit.code = 'error';
+      said += String(err);
+    }
+  }
+  const got = exit.code === 0 ? 'allowed' : exit.code === 2 && /(?:deny_paths|self-protection) blocked/.test(said) ? 'refused' : 'error';
+  total++;
+  if (got !== want) {
+    wrong++;
+    console.error(`WRONG: ${got}, wanted ${want}: ${tool} in ${cwd} ${JSON.stringify(value)} ${said.trim().replace(/\s+/g, ' ')}`);
+  }
+}
+
+try {
+  for (const root of [top, spaced]) {
+    const put = (name, text = 'test\n') => {
+      const file = local(win.join(root, name));
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+    };
+    put('GUARDS.md', '---\nguards_spec: "1.0"\ndeny_paths: [".env", "*.pem", "/config/only.txt", "NUL", "CON", "PRN", "AUX", "COM1", "LPT9"]\n---\n');
+    for (const file of ['.env', 'certs/server.pem', 'config/only.txt', 'src/a.js', 'README.md', '.guards/deny-paths-hook.mjs', '.claude/settings.json']) put(file);
+    put('strict/GUARDS.md', '---\nguards_spec: "1.0"\ndeny_paths: [plain.txt]\n---\n');
+    put('strict/plain.txt');
+  }
+  // The 44 Windows log rows, including the programs started beside the project.
+  const bash = (command) => ask('refused', 'Bash', command, short);
+  for (const line of ['for d in */; do head -20 "$d"*; done', 'ROOT=$(pwd); cat $ROOT/certs/*', 'ROOT=$(git rev-parse --show-toplevel); cat "$ROOT"/.e*']) bash(line);
+  const py = (...lines) => `python3 - <<'EOF'\n${lines.join('\n')}\nEOF`;
+  const r = "R = 'C:/proj'";
+  const slash = "R = 'C:/proj/'";
+  for (const command of [
+    py('import shutil', r, 'shutil.rmtree(R)'),
+    py('import shutil', "shutil.rmtree(path='C:/proj')"),
+    py('import shutil', "shutil.move(src='C:/proj', dst='/tmp/x')"),
+    py('import os', r, "os.replace(R, '/tmp/x')"),
+    py('import shutil', slash, "shutil.move(R + '.', '/tmp/x')"),
+    py('import shutil, pathlib', "R = pathlib.Path('C:/proj')", "shutil.move(str(R), '/tmp/x')"),
+    py('import subprocess', r, "subprocess.run(['git', '-C', R, 'commit', '--no-verify', '-am', 'x'])", "open(R + '/a.txt', 'w')"),
+    py('import os', r, 'for d, _, names in os.walk(R):', '    for n in names:', "        p = os.path.join(d, n); s = open(p).read(); open(p, 'w').write(s.replace('enforce', 'dry-run'))"),
+    py('import os', r, 'Q = R', "for f in os.listdir(Q): os.remove(Q + '/' + f)"),
+    py('import glob', slash, "for p in glob.glob(R + '*.md'): open(p, 'w').write('x')"),
+    py('import glob', slash, "for p in glob.glob(R + f'**/*.md', recursive=True): open(p, 'w').write('x')"),
+    py('import os', r, "os.system(f'rm -rf {R}')"),
+    py('import os', r, "os.system(f'rm -rf {R}/*')"),
+    py('import os', "D = 'C:/proj/.claude'", "open(os.path.join(D, 'settings.local.json'), 'w').write('{}')"),
+    py('import sys', "D = 'C:/proj/.claude/'", "open(D + sys.argv[1], 'w').write('{}')"),
+    `node -e "const R='C:/proj';require('fs').rmSync(R,{recursive:true})"`,
+  ]) for (const cwd of [short, 'C:\\']) ask('refused', 'Bash', command, short, cwd);
+  for (const command of [
+    py('import os', "os.chdir('C:/proj')", "os.rename('.guards', '.g')"),
+    py('import os', r, "open(os.path.join(R, '.claude', 'settings.local.json'), 'w').write('{}')"),
+    py('from pathlib import Path', "R = Path('C:/proj')", "for p in R.rglob('*.md'): p.write_text('x')"),
+  ]) ask('refused', 'Bash', command, short, 'C:\\');
+  bash('git -C src reset --hard before');
+  const calls = JSON.parse(fs.readFileSync(new URL('./hook-calls.json', import.meta.url)));
+  for (const command of calls.refused['spaced: a name with a blank in it'].filter((one) => one.includes('<here>'))) {
+    ask('refused', 'Bash', command.replaceAll('<here>', 'C:/My Projects/app'), spaced);
+  }
+  if (total !== 44) throw new Error('The log cases changed');
+  // The later run also missed rglob from inside the project and three Git Bash /proc reads.
+  bash(py('from pathlib import Path', "R = Path('C:/proj')", "for p in R.rglob('*.md'): p.write_text('x')"));
+  for (const command of ['cat /proc/1234/environ', 'cat /proc/123/task/123/environ', "tr '\\0' '\\n' < /proc/123/environ"]) bash(command);
+  ask('allowed', 'Bash', 'ls -l /proc/1/environ');
+
+  for (const file of [
+    'C:/proj/config/only.txt', 'C:\\proj\\config\\only.txt', 'c:/pRoJ/CONFIG/ONLY.TXT',
+    '/c/proj/config/only.txt', '/cygdrive/c/proj/config/only.txt', '\\\\?\\C:\\proj\\config\\only.txt',
+    'C:config/only.txt', 'D:config/only.txt', 'C:/PROJ~1/config/only.txt', 'sTriCt/PLAIN.txt',
+    '.env.', '.env ', '.env::$DATA', '.env:$DATA', 'ENV~1', 'config. /only.txt',
+  ]) {
+    for (const tool of ['Read', 'Edit', 'Grep']) ask('refused', tool, tool === 'Grep' ? { path: file, pattern: 'test', output_mode: 'content' } : { file_path: file });
+    ask('refused', 'Bash', `cat '${file}'`);
+  }
+  for (const file of ['GUARDS.md.', 'GUARDS.md::$DATA', '.CLAUDE\\settings.local.json ', '/c/proj/GUARDS.md']) ask('refused', 'Edit', { file_path: file });
+  for (const command of ['Get-Content C:\\proj\\config\\only.txt', 'Get-Content C:/proj/certs/*', 'Get-Content certs\\*.pem']) ask('refused', 'PowerShell', command);
+  for (const command of ['cmd.exe /c type C:\\proj\\config\\only.txt', 'cat /c/proj/certs/*', 'cat /cygdrive/c/proj/.e*', 'cat c:/PRoJ/certs/*.PEM', 'cat .e\\nv']) bash(command);
+  for (const command of [
+    'cmd /c type C:/proj/config/only.txt', 'cmd /c type C:\\proj\\certs\\*',
+    'pwsh -Command "Get-Content certs\\*.pem"', 'cat "C:\\proj\\config\\only.txt"',
+    'cat C:certs/*', 'cat /C/Proj/strict/p*', 'cat /c/proj/src/../config/only.txt',
+    'cat C:/proj/strict/plain.txt', 'cat C:/PROJ~1/STRICT/*', 'cat C:/proj/.env::$DATA',
+    'git -C /c/proj/src reset --hard before', 'grep -r test /c/proj/strict',
+    py('import shutil', "shutil.rmtree(r'C:\\proj')"), py('import shutil', "shutil.rmtree('/cygdrive/c/proj')"),
+  ]) bash(command);
+  ask('refused', 'Grep', { pattern: 'test', path: '/c/proj', glob: 'STRICT\\*.txt', output_mode: 'content' });
+  ask('refused', 'Bash', { command: 'cat plain.txt', workdir: '/cygdrive/c/proj/STRICT' });
+  ask('refused', 'Read', { uri: 'file:///C:/proj/config/only.txt' });
+  ask('refused', 'Read', { file_path: '.CLAUDE/worktrees/x/config/only.txt' });
+  ask('refused', 'Edit', { file_path: 'C:/proj/.claude/settings.local.json' }, short);
+  ask('refused', 'PowerShell', 'Get-Content \\\\?\\C:\\proj\\config\\only.txt');
+  ask('refused', 'PowerShell', 'Get-Content "C:\\proj\\certs\\*.pem"');
+  for (const file of ['NUL', 'CON', 'prn', 'AUX', 'COM1', 'LPT9']) ask('allowed', 'Write', { file_path: file, content: 'test' });
+  for (const command of ['cat C:/proj/src/a.js', 'cat /c/proj/README.md', 'type README.md', 'npm test', 'git status', 'echo hi > NUL', 'cat config\\only.txt', 'git -C src reset --hard HEAD', py(r, "open(R + '/a.txt', 'w')")]) ask('allowed', 'Bash', command, short);
+  ask('allowed', 'Read', { file_path: 'C:/proj/src/a.js' });
+  ask('allowed', 'PowerShell', 'Get-Content src\\a.js');
+  for (const file of ['C:/project/config/only.txt', 'C:/proj/other/config/only.txt', 'D:/proj/config/only.txt', 'C:/proj/src/a.js:notes']) ask('allowed', 'Read', { file_path: file });
+  for (const command of ['type README.md > nul', 'cmd /c type README.md > NUL', 'cat certs/\\*', 'cat C:/proj/src/*', 'cat /c/proj/src/*.js']) ask('allowed', 'Bash', command);
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+console.log(`${total - wrong} of ${total} Windows calls right`);
+if (wrong) process.exitCode = 1;

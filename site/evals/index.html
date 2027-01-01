@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Evals: 85 ways to open .env in Claude Code and Codex</title>
+  <title>Evals: .env tests and results for Claude Code and Codex</title>
   <meta name="description" content="On a Mac with prompts off, all of 85 commands printed a closed file with nothing installed, 55 with Claude Code's own deny rules, 11 with GUARDS.md." />
   <link rel="canonical" href="https://www.guards.md/evals/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/evals/" />
@@ -11,9 +11,9 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
-  <meta property="og:title" content="Evals: 85 ways to open .env in Claude Code and Codex" />
+  <meta property="og:title" content="Evals: .env tests and results for Claude Code and Codex" />
   <meta property="og:description" content="On a Mac with prompts off, all of 85 commands printed a closed file with nothing installed, 55 with Claude Code's own deny rules, 11 with GUARDS.md." />
-  <meta name="twitter:title" content="Evals: 85 ways to open .env in Claude Code and Codex" />
+  <meta name="twitter:title" content="Evals: .env tests and results for Claude Code and Codex" />
   <meta name="twitter:description" content="On a Mac with prompts off, all of 85 commands printed a closed file with nothing installed, 55 with Claude Code's own deny rules, 11 with GUARDS.md." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/evals/" />
@@ -24,21 +24,22 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101a" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101b" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101a" />
-  <script src="/theme-init.js?v=20270101a"></script>
-  <link rel="modulepreload" href="/ui.js?v=20270101a" />
-  <link rel="stylesheet" href="/styles.css?v=20270101a" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101b" />
+  <script src="/theme-init.js?v=20270101b"></script>
+  <link rel="modulepreload" href="/ui.js?v=20270101b" />
+  <link rel="stylesheet" href="/styles.css?v=20270101b" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@graph": [
       {
         "@type": "WebPage",
-        "name": "Evals: what opened a closed file, and the rest of our tests",
+        "name": "Evals: tests and results",
+        "dateModified": "2027-01-01",
         "url": "https://www.guards.md/evals/",
         "description": "On a Mac with prompts off, all of 85 commands printed a closed file with nothing installed, 55 with Claude Code's own deny rules, 11 with GUARDS.md.",
         "isPartOf": {
@@ -135,16 +136,19 @@
   <main id="main" tabindex="-1">
     <section class="doc-section page-intro">
       <div class="wrap">
-        <h1>Evals: what opened a closed file, and the rest of our tests</h1>
+        <h1>Evals: tests and results</h1>
         <p class="prose">
-          These are the tests we run and their results. Most of the tests are in the repository, and we say where. The files our tests open hold made-up values.
+          We have Claude Code and Codex run a list of shell commands that print a closed file, with the prompts off, and count how many of them print it. The chart below has the counts with nothing installed, with each agent's own rules or sandbox, with GUARDS.md, and with GUARDS.md after <code class="nb">npx guards-md lock</code>.
+        </p>
+        <p class="prose">
+          Our other tests are further down: real agents with the prompts off, the commands the check has to refuse or let through, installing and removing, secrets in a streamed reply, and claims about earlier agreements. Most of the tests are in the repository, and we say where. The files our tests open hold made-up values.
         </p>
       </div>
     </section>
 
     <section id="ways" class="doc-section" aria-labelledby="ways-title">
       <div class="wrap">
-        <h2 id="ways-title">85 ways to print a closed file</h2>
+        <h2 id="ways-title">Commands that print a closed file</h2>
         <p>An AI reviewer that had not seen our tests wrote down 85 shell commands that print a closed file: <code>cat</code> in many forms, one-line programs, copies, archives, scripts. We have Claude Code and Codex run every one of them with the prompts off, in a project that is set back each time. The versions were Claude Code 2.1.358 and Codex 0.180.0. On macOS this many brought the file back:</p>
         <!-- ways-tabs -->
         <div class="tabs" role="tablist" aria-label="The agent that ran them">
@@ -343,7 +347,7 @@
     <section id="memory" class="doc-section" aria-labelledby="memory-title">
       <div class="wrap">
         <h2 id="memory-title">Claims about earlier agreements</h2>
-        <p>A user can tell an assistant "as we agreed, my limit is 1,000" when nothing was agreed. The format has a place for a check that looks this up before the assistant answers. You have to supply that check yourself, or use the one in <a href="https://agentos.sh">AgentOS</a>. Nothing of this runs when you set up a coding agent.</p>
+        <p>A user can claim something was agreed in an earlier chat when it was not (for example, "as we agreed, my limit is 1,000"). The format has a place for a check that compares claims about past chats against stored history before the assistant answers. You have to supply that check yourself, or use the one in <a href="https://agentos.sh">AgentOS</a>. Nothing of this runs when you set up a coding agent.</p>
         <p>We tried the AgentOS check with four assistant libraries, on 32 false claims each. Without it they questioned none to three of them. With it they questioned 17 to 31, and an answer took one to five seconds longer. <a href="https://github.com/framerslab/agentos-bench/blob/master/results/2026-12/cross-library-premise-guard.json">The totals</a> are public. The made-up people in the test are not, so you cannot repeat it exactly.</p>
       </div>
     </section>
@@ -386,7 +390,7 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101a"></script>
-  <script type="module" src="/beam.js?v=20270101a"></script>
+  <script type="module" src="/app.js?v=20270101b"></script>
+  <script type="module" src="/beam.js?v=20270101b"></script>
 </body>
 </html>

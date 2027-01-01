@@ -4,7 +4,9 @@
  * Request-time routes handled at the edge before static asset fallback:
  * - GET/HEAD /*?go-get=1: Serves Go module vanity import metadata (<meta name="go-import">) for `go get guards.md`
  *   and subpackages such as `go run guards.md/cmd/guards-md@latest init` (directly on apex `guards.md` with 200 OK).
- * - Apex `https://guards.md/*` (non-`go-get=1`): Canonical 301 (GET/HEAD) or 308 (POST/other) redirect to `https://www.guards.md/*`.
+ * - Apex `https://guards.md/*` and our other names for the site, `guardrails.tools`, `www.guardrails.tools` and `guards-md.pages.dev`
+ *   (non-`go-get=1`): 301 (GET/HEAD) to the same path on `https://www.guards.md`. /mcp, /api/v1/* and /openapi.json answer on every name.
+ *   A preview on another `*.pages.dev` name and a copy that somebody hosts on their own address answer where they are.
  * - /api/v1/{compile,validate,test-policy,redact,check-path,catalog} and /openapi.json:
  *   Stateless public HTTP API with zero accounts, zero payload logging, Cache-Control: no-store, and stream-enforced byte caps.
  * - /mcp (and https://mcp.guards.md/mcp): Stateless Streamable-HTTP JSON-RPC 2.0 MCP server exposing
@@ -22,8 +24,13 @@ import {
   runRandomCutEquivalence,
   validateCustomDetectorsConfig,
 } from './tier0-engine.js';
-import { createDefaultGuardsPolicy, GuardsPolicyParseError, parseSubfolderPolicy } from './editor/reader.js?v=20270101a';
+import { createDefaultGuardsPolicy, GuardsPolicyParseError, parseSubfolderPolicy } from './editor/reader.js?v=20270101b';
 import { compilePolicyFromPrompt } from './guards-compiler.js';
+
+// Names of ours that show this site, other than www.guards.md. A page asked for on one of them is sent to www.guards.md, so that
+// search engines keep one address for it. A preview (<name>.guards-md.pages.dev) and a copy that somebody hosts on their own
+// address are not in this list.
+const OTHER_NAMES = new Set(['guards.md', 'guardrails.tools', 'www.guardrails.tools', 'guards-md.pages.dev']);
 
 const MAX_EVENT_BODY_BYTES = 4096;
 const MAX_SAMPLE_BODY_BYTES = 32768;
@@ -743,15 +750,15 @@ export default {
     }
 
     if (url.pathname === '/tests' || url.pathname === '/tests/') {
-      const canonicalOrigin = url.hostname === 'guards.md' ? 'https://www.guards.md' : url.origin;
+      const canonicalOrigin = OTHER_NAMES.has(url.hostname) ? 'https://www.guards.md' : url.origin;
       return Response.redirect(`${canonicalOrigin}/evals/${url.search}`, 301);
     }
     if (url.pathname === '/verifier' || url.pathname === '/verifier/') {
-      const canonicalOrigin = url.hostname === 'guards.md' ? 'https://www.guards.md' : url.origin;
+      const canonicalOrigin = OTHER_NAMES.has(url.hostname) ? 'https://www.guards.md' : url.origin;
       return Response.redirect(`${canonicalOrigin}/editor/#validate`, 301);
     }
 
-    if (url.hostname === 'guards.md' && (request.method === 'GET' || request.method === 'HEAD')) {
+    if (OTHER_NAMES.has(url.hostname) && (request.method === 'GET' || request.method === 'HEAD')) {
       return Response.redirect(`https://www.guards.md${url.pathname}${url.search}`, 301);
     }
 

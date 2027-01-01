@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101a" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101b" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101a" />
-  <script src="/theme-init.js?v=20270101a"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101a" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101b" />
+  <script src="/theme-init.js?v=20270101b"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101b" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -297,8 +297,9 @@
 
     <section id="ignore" class="doc-section" aria-labelledby="ignore-title">
       <div class="wrap">
-        <h2 id="ignore-title">Does Antigravity follow .gitignore?</h2>
-        <p>In the Antigravity IDE it does, in <a href="https://antigravity.google/docs/settings/">strict mode</a>, Google says. The agent then can't open files that <code>.gitignore</code> lists. The CLI has a setting <code class="nb">strict</code> too. Google says that it asks you before every action, and doesn't mention <code>.gitignore</code> there. Both ask before every command, so neither fits a session with prompts off.</p>
+        <h2 id="ignore-title">Ignore files: .antigravityignore and .gitignore</h2>
+        <p>We found no page in Google's documentation that explains an ignore file for Antigravity. Its release notes name one: version 1.1.16 of the CLI fixed <a href="https://github.com/google-antigravity/antigravity-cli/releases/tag/1.1.16">the list of files that <code>@</code> offers</a>, so that it leaves out what <code class="nb">.antigravityignore</code> lists. The notes don't say that the agent's tools keep to that file, and we have not tried it. For a secret, use <a href="#settings">the deny rule and the sandbox above</a>. <a href="/ignore-files/">Which ignore file other agents read</a></p>
+        <p>The Antigravity IDE follows <code>.gitignore</code> in <a href="https://antigravity.google/docs/settings/">strict mode</a>, Google says. The agent then can't open files that <code>.gitignore</code> lists. The CLI has a setting <code class="nb">strict</code> too. Google says that it asks you before every action, and doesn't mention <code>.gitignore</code> there. Both ask before every command, so neither fits a session with prompts off.</p>
       </div>
     </section>
 
@@ -318,7 +319,7 @@
           <li>Deleting, pushing and uploading.</li>
           <li>Files that no line names. Look for a <code>.env</code> in a folder below the top.</li>
         </ul>
-        <p>For a run that nobody watches, use a container or a virtual machine as well. We did the same test with <a href="/agents/claude-code/">Claude Code</a> and <a href="/agents/codex/">Codex</a>. <a href="/agents/">What each agent needs</a></p>
+        <p>For a run that nobody watches, use a container or a virtual machine as well. We did the same test with <a href="/agents/claude-code/">Claude Code</a> and <a href="/agents/codex/">Codex</a>. <a href="/yolo-mode/">What prompts off changes in each agent</a> · <a href="/agents/">What each agent needs</a></p>
       </div>
     </section>
     </article>
@@ -354,6 +355,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101a"></script>
+  <script type="module" src="/app.js?v=20270101b"></script>
 </body>
 </html>

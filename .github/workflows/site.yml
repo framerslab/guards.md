@@ -47,6 +47,7 @@ jobs:
           node scripts/site/spec.mjs --check
           node scripts/site/llms-full.mjs --check
           node scripts/site/packages.mjs --check
+          node scripts/site/routes.mjs
       - name: Every page in a browser
         run: |
           npm install --no-save --no-audit --no-fund puppeteer@24

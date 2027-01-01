@@ -82,9 +82,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP/bin"
-          gh release download -R '${{ matrix.release }}' -p opencode-linux-x64.tar.gz && tar xzf opencode-linux-x64.tar.gz
-          find . -name opencode -type f -exec chmod +x {} + ; ls -la
-          echo "$(dirname "$(realpath "$(find . -name opencode -type f | head -1)")")" >> "$GITHUB_PATH"
+          case "$RUNNER_OS" in Linux) file=opencode-linux-x64.tar.gz ;; macOS) file=opencode-darwin-arm64.zip ;; *) file=opencode-windows-x64.zip ;; esac
+          gh release download -R '${{ matrix.release }}' -p "$file"
+          case "$RUNNER_OS" in Linux) tar xzf "$file" ;; macOS) unzip -q "$file" ;; *) 7z x -y "$file" > /dev/null ;; esac
+          rm "$file"; program="$PWD/$(find . -type f \( -name opencode -o -name opencode.exe \) | head -1)"; chmod +x "$program"; ls -la
+          if [ "$RUNNER_OS" = Windows ]; then program="$(cygpath -m "$program")"; fi
+          echo "BINARY=$program" >> "$GITHUB_ENV"
       - name: Install the agent from npm
         if: matrix.package
         run: |

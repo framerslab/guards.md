@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>YOLO mode in coding agents: what each flag turns off</title>
+  <title>YOLO mode flags: Claude Code, Codex, Gemini CLI, Copilot</title>
   <meta name="description" content="The YOLO flag of Claude Code, Codex, Copilot, OpenCode, Gemini CLI, Antigravity and Grok Build, what still holds with it on, and how to block it." />
   <link rel="canonical" href="https://www.guards.md/yolo-mode/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/yolo-mode/" />
@@ -11,9 +11,9 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
-  <meta property="og:title" content="YOLO mode in coding agents: what each flag turns off" />
+  <meta property="og:title" content="YOLO mode flags: Claude Code, Codex, Gemini CLI, Copilot" />
   <meta property="og:description" content="The YOLO flag of Claude Code, Codex, Copilot, OpenCode, Gemini CLI, Antigravity and Grok Build, what still holds with it on, and how to block it." />
-  <meta name="twitter:title" content="YOLO mode in coding agents: what each flag turns off" />
+  <meta name="twitter:title" content="YOLO mode flags: Claude Code, Codex, Gemini CLI, Copilot" />
   <meta name="twitter:description" content="The YOLO flag of Claude Code, Codex, Copilot, OpenCode, Gemini CLI, Antigravity and Grok Build, what still holds with it on, and how to block it." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/yolo-mode/" />
@@ -24,20 +24,20 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101a" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101b" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101a" />
-  <script src="/theme-init.js?v=20270101a"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101a" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101b" />
+  <script src="/theme-init.js?v=20270101b"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101b" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@graph": [
       {
         "@type": "TechArticle",
-        "name": "YOLO mode: what goes and what still holds",
+        "name": "YOLO mode in coding agents",
         "url": "https://www.guards.md/yolo-mode/",
         "description": "The YOLO flag of Claude Code, Codex, Copilot, OpenCode, Gemini CLI, Antigravity and Grok Build, what still holds with it on, and how to block it.",
         "isPartOf": {
@@ -45,7 +45,7 @@
           "name": "GUARDS.md",
           "url": "https://www.guards.md/"
         },
-        "headline": "YOLO mode: what goes and what still holds",
+        "headline": "YOLO mode in coding agents",
         "datePublished": "2027-01-01",
         "dateModified": "2027-01-01",
         "author": {
@@ -148,7 +148,7 @@
   <main id="main" tabindex="-1">
     <section class="doc-section page-intro">
       <div class="wrap">
-        <h1>YOLO mode: what goes and what still holds</h1>
+        <h1>YOLO mode in coding agents</h1>
         <p class="prose">YOLO mode lets a coding agent run commands and change files without asking you first. In most agents your deny rules and hooks still apply. In Codex the sandbox goes together with the prompts. Google says the same about Antigravity, but in our test with CLI 1.6.7 on a Mac, a sandbox that we had switched on stayed on until the agent asked to leave it.</p>
         <p class="prose">Use it in a container or a virtual machine when nobody is watching. On your own computer, close the files that hold keys first, because the agent can open them like any other file.</p>
       </div>
@@ -233,7 +233,7 @@
     <section id="safe" class="doc-section" aria-labelledby="safe-title">
       <div class="wrap">
         <h2 id="safe-title">Is YOLO mode safe?</h2>
-        <p>In a container that holds nothing you would miss, a mistake stays small. On your own computer the agent works with your rights. It can delete files, push to a branch, upload a file and use every login that your shell has. <a href="https://code.claude.com/docs/en/permission-modes">Anthropic says</a> to use the mode only in isolated environments such as containers and virtual machines. OpenAI marks <a href="https://learn.chatgpt.com/docs/agent-approvals-security">the same flag in Codex</a> as not recommended.</p>
+        <p>On your own computer, no. The agent works with your rights there. It can delete files, push to a branch, upload a file and use every login that your shell has. In a container that holds nothing you would miss, a mistake stays small. <a href="https://code.claude.com/docs/en/permission-modes">Anthropic says</a> to use the mode only in isolated environments such as containers and virtual machines. OpenAI marks <a href="https://learn.chatgpt.com/docs/agent-approvals-security">the same flag in Codex</a> as not recommended.</p>
         <p>A text that the agent reads can also steer it. A web page or an issue can hold instructions, and with the prompts off nobody sees the command that follows from them.</p>
       </div>
     </section>
@@ -394,7 +394,7 @@ redaction:
             </tbody>
           </table>
         </div>
-        <p>If a deny rule is all you need, <a href="/ignore-files/">the page on ignore files</a> has one to paste for each agent. <a href="/guardrails/">The kinds of guardrails</a> says where rules, checks and sandboxes differ.</p>
+        <p>If a deny rule is all you need, <a href="/ignore-files/">the page on ignore files</a> has one to paste for each agent. <a href="/guardrails/">Types of guardrails</a> says where rules, checks and sandboxes differ.</p>
       </div>
     </section>
   </main>
@@ -429,6 +429,6 @@ redaction:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101a"></script>
+  <script type="module" src="/app.js?v=20270101b"></script>
 </body>
 </html>

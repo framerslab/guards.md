@@ -523,6 +523,45 @@ for (const stub of ['#!/usr/bin/env sh\nset -e\n', '#!/usr/bin/env sh\r\nset -e'
 });
 
 group(() => {
+  const p = place('a folder given through a link');
+  p.git('init', '-q');
+  const link = path.join(p.home, 'link');
+  fs.symlinkSync(p.dir, link, 'junction'); // Windows lets everybody make a junction
+  const cli = (...args) => p.run(process.execPath, [CLI, ...args], p.home);
+  const r = cli('init', link, '--hooks', '--git');
+  is('the commit check goes in', r.exit === 0 && bothHooks(p), r.out);
+  const u = cli('uninstall', link);
+  is('no git hook is left', u.exit === 0 && !p.has('.git/hooks/pre-commit') && !p.has('.git/hooks/commit-msg'), u.out);
+});
+
+group(() => {
+  const p = place('a check in a folder below the top');
+  p.git('init', '-q');
+  p.mkdir('packages/api');
+  const r = p.cli('init', 'packages/api', '--hooks', '--git', '--subfolder');
+  is('the commit check goes in', r.exit === 0 && ['pre-commit', 'commit-msg'].every((s) => p.text('.git/hooks/' + s).includes('packages/api/' + hook)), r.out);
+  const u = p.cli('uninstall', 'packages/api');
+  is('no git hook is left', u.exit === 0 && !p.has('.git/hooks/pre-commit') && !p.has('.git/hooks/commit-msg'), u.out);
+});
+
+group(() => {
+  const p = place('a second worktree');
+  p.git('init', '-q');
+  p.put('README.md', 'Our project\n');
+  const save = (what) => { p.git('add', '-A'); p.git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', what); };
+  save('start');
+  const r = p.cli('init', '--hooks', '--git');
+  save('the check');
+  p.git('worktree', 'add', '-q', '../second');
+  const there = (...args) => p.run(process.execPath, [CLI, ...args], path.join(p.home, 'second'));
+  for (const name of ['pre-commit', 'commit-msg']) fs.unlinkSync(p.file('.git/hooks/' + name));
+  const again = there('install-hooks', '--agent', 'git');
+  is('the commit check goes in from there', again.exit === 0 && bothHooks(p), again.out);
+  const status = p.run('git', ['status', '--porcelain'], path.join(p.home, 'second'));
+  is('and the note, which is committed, stays as it is', r.exit === 0 && status.stdout === '', status.out + p.text(note));
+});
+
+group(() => {
   const p = place('our last lines in shared files');
   p.git('init', '-q');
   const own = { '.aider.conf.yml': '# Team\r\nmodel: team', '.goosehints': 'Team rules' };

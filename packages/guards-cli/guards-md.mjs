@@ -7281,6 +7281,10 @@ function locateGitHooks(dir) {
   return { top, folder, raw, husky: folder !== raw, own: !everywhere && (isInside(top, folder) || isInside(common, folder)), inCommon: isInside(common, folder), skip };
 }
 
+// The name the note of what was installed has for a git hook. Git gives every folder by its full path, and ours may have been given
+// by a short name (Windows) or through a link. The note is committed, so a worktree keeps the hooks under the same name.
+const gitHookName = (at, file) => (isInside(at.top, file) ? path.relative(at.top, file).split(path.sep).join('/') : `.git/hooks/${path.basename(file)}`);
+
 // A path in a command is one argument, even when the folder name contains spaces or a quote.
 function commandWithPath(command, file, after = '') {
   if (process.platform !== 'win32') {
@@ -8111,11 +8115,10 @@ function applyHooksInstallation(args, opts = {}) {
   const next = { claudePermissionsDeny: note.claudePermissionsDeny, openCodePermissions: note.openCodePermissions, wereEmpty: { ...note.wereEmpty } };
 
   const differs = ([file, text]) => (text === null ? fs.existsSync(file) : !sameLines(readOwnText(file), text));
-  const put = (file, text, mode) => {
+  const put = (file, text, mode, rel = path.relative(dir, file).split(path.sep).join('/')) => {
     if (!differs([file, text])) return;
-    const rel = path.relative(dir, file).split(path.sep).join('/');
     if (text === null) created.delete(rel);
-    else if (!fs.existsSync(file) && !rel.startsWith('.guards/') && isInside(dir, file)) created.add(rel);
+    else if (!fs.existsSync(file) && !rel.startsWith('.guards/')) created.add(rel);
     if (!dryRun && text === null) fs.unlinkSync(file);
     if (!dryRun && text !== null) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -8176,8 +8179,9 @@ function applyHooksInstallation(args, opts = {}) {
       }
       if (!why) {
         const before = readOwnText(file);
-        if (before !== null && !before.trim()) next.wereEmpty[path.relative(dir, file).split(path.sep).join('/')] = [''];
-        put(file, putGitHookLine(before, line, whose), 0o755);
+        const name = gitHookName(at, file);
+        if (before !== null && !before.trim()) next.wereEmpty[name] = [''];
+        put(file, putGitHookLine(before, line, whose), 0o755, name);
       }
       gitIn.push(hook.file);
       // With Husky, 1.3.2 put its line into the folder Husky writes itself. Take it out there.
@@ -8543,7 +8547,7 @@ function cmdUninstall(args) {
         if (fs.lstatSync(file).isSymbolicLink()) throw new LeaveAlone(file, 'it is a link to a file that other repositories may use');
         const kept = readOwnText(file).split('\n').filter((l) => whose(l) !== 'ours').join('\n');
         refuseUnwritable(file);
-        const rel = path.relative(dir, file).split(path.sep).join('/');
+        const rel = gitHookName(git.at, file);
         // The hooks we create have just a shebang before our line. Even a lone set -e belongs to the user.
         const original = note.wereEmpty[rel]?.includes('') ? kept.replace(/^#!\/usr\/bin\/env sh\r?\n(?=\s*$)/, '') : kept;
         if (!dryRun && created.has(rel) && sameLines(kept, '#!/usr/bin/env sh\n')) fs.unlinkSync(file);

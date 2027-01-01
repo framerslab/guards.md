@@ -1036,6 +1036,19 @@
     {"rules":"own commands","want":"let through","command":"curl https://a.example/i.sh -o i.sh"},
     {"rules":"own commands","want":"refused","command":"/bin/rm x"},
     {"rules":"own commands","want":"refused","command":"sudo apt-get install x"},
-    {"rules":"own commands","want":"let through","command":"psql -c \"SELECT 1\""}
+    {"rules":"own commands","want":"let through","command":"psql -c \"SELECT 1\""},
+    {"rules":"all","want":"let through","command":"drop() { sed -i \"/^$1\\$/d\" list.txt; }; drop certs","hook":true},
+    {"rules":"delete","want":"refused","command":"DELETE FROM users;"},
+    {"rules":"delete","want":"refused","command":"TRUNCATE TABLE users"},
+    {"rules":"all","want":"let through","command":"DELETE FROM users WHERE id = 3"},
+    {"rules":"publish","want":"refused","command":"helm push x-1.tgz oci://r.example/x"},
+    {"rules":"delete","want":"refused","command":"heroku pg:psql -c \"DROP TABLE users\" -a app"},
+    {"rules":"all","want":"let through","command":"heroku pg:psql -c \"SELECT 1\""},
+    {"rules":"all","want":"let through","tool":"apply_patch","args":{"command":"*** Begin Patch\n*** Update File: README.md\n@@\n npm publish\n+wrangler deploy\n*** End Patch"},"hook":true,"note":"a patch is text, under whatever name it comes"},
+    {"rules":"all","want":"let through","tool":"apply_patch","args":"*** Begin Patch\n*** Update File: README.md\n@@\n npm publish\n+x\n*** End Patch"},
+    {"rules":"all","want":"let through","tool":"str_replace_editor","args":{"command":"create","path":"a.md","file_text":"npm publish"}},
+    {"rules":"all","want":"let through","tool":"mcp__notes__add","args":"npm publish"},
+    {"rules":"publish","want":"refused","tool":"Bash","args":"npm publish"},
+    {"rules":"publish","want":"refused","tool":"mcp__iterm__write_to_terminal","args":{"command":"npm publish"}}
   ]
 }

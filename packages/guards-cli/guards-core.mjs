@@ -5016,7 +5016,7 @@ const ACTION_PROGRAMS = {
   'netlify|ntl': { takes: '-d --dir -m --message -s --site --alias --auth --filter -f --functions --timeout --context' },
   'fly|flyctl': { takes: '-a --app -c --config -i --image -e --env -r --region -t --access-token -o --org --dockerfile --build-arg --build-secret --build-target --strategy --name' },
   railway: { takes: '-s --service -e --environment -p --project' },
-  heroku: { takes: '-a --app -r --remote' },
+  heroku: { takes: '-a --app -r --remote -c --command' },
   git: { takes: '-C -c --git-dir --work-tree --namespace -o --push-option --repo --receive-pack --exec' },
   'kubectl|oc': { takes: KUBE_TAKES },
   helm: { takes: '-n --namespace --kube-context --kubeconfig --kube-apiserver --kube-as-user --kube-as-group --kube-ca-file --kube-token --registry-config --repository-cache --repository-config -f --values --set --set-string --set-file --set-json --version --timeout --description --repo --username --password --history-max -o --output' },
@@ -5482,6 +5482,7 @@ const ACTION_COMMANDS = {
     'gradle|gradlew': ['** publish|*:publish|publishplugins|publishtomavencentral|publishandreleasetomavencentral|publishallpublicationsto* ~--dry-run|-m'],
     'docker|podman|nerdctl': ['push', 'image|manifest|compose push', 'buildx build|bake --push', 'build --push'],
     'docker-compose|podman-compose': ['push'],
+    helm: ['push'],
     gh: ['release create ~--draft|-d', 'release upload'],
   },
   spend_money: {
@@ -5659,6 +5660,7 @@ const ACTION_SQL_CLIENTS = {
   snowsql: { flags: '-q --query' },
   wrangler: { by: 'd1 execute', flags: '--command' },
   supabase: { by: 'db query', words: 0 },
+  heroku: { by: 'pg:psql', flags: '-c --command' },
   prisma: { by: 'db execute' },
 };
 const actionSqlClients = byProgram(ACTION_SQL_CLIENTS);
@@ -5744,7 +5746,7 @@ function destroysData(it) {
     return said ? handedOn(said.trim()) : '';
   }
   // DROP TABLE users as a command of its own: typed into a database client that is open.
-  return /^(?:drop|alter|delete|truncate)$/.test(program) && /^(?:drop|alter|delete|truncate table)\b/i.test(line()) && destroyingSql(line()) ? line() : '';
+  return /^(?:drop (?:table|database|schema|view|materialized|index|user|role|keyspace|collection)|alter table|delete from|truncate table) /i.test(`${program} ${line().slice(program.length + 1)}`) && destroyingSql(line()) ? line() : '';
 }
 
 // A mail that a one-line program sends, or a script that is named after it.
@@ -6055,7 +6057,7 @@ export function evaluateActionGate(policy, input = {}) {
       effectiveArgs = outer;
     }
   } else if (typeof rawArgs === 'string') {
-    effectiveArgs = safeParseJsonObject(rawArgs) ?? { command: rawArgs };
+    effectiveArgs = safeParseJsonObject(rawArgs) ?? (ACTION_SHELL_TOOL_RE.test(rawTool) ? { command: rawArgs } : { input: rawArgs });
   } else if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
     effectiveArgs = rawArgs;
   }
@@ -6068,7 +6070,7 @@ export function evaluateActionGate(policy, input = {}) {
   if (texts.length === 0) {
     const held = ['command', 'CommandLine', 'command_line', 'cmd', 'script'].map((key) => effectiveArgs[key]).find((value) => value !== undefined && value !== null);
     if (ACTION_SHELL_TOOL_RE.test(effectiveToolName)) texts = held === undefined ? commandTexts(effectiveArgs.commands, true) : commandTexts(held);
-    else if (typeof held === 'string') texts = commandTexts(held);
+    else if (typeof held === 'string' && !/patch|edit|replace/i.test(effectiveToolName)) texts = commandTexts(held); // a patch is text
   }
 
   const commands = [];

@@ -1,0 +1,27 @@
+name: Random scripts
+on:
+  push:
+    branches: ['measure/loops-6']
+permissions:
+  contents: read
+jobs:
+  loops:
+    name: ubuntu-latest, part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: sudo apt-get install -y -q zsh
+      - name: Measure, which does not fail; what it finds stands in the log
+        run: |
+          for k in 0 1 2; do timeout 600 node scripts/loops.mjs scripts/hook-151.mjs .guards/deny-paths-hook.mjs $(( ${{ matrix.part }} * 3 + k )) 18 > said$k.txt 2>&1 & done; wait
+          cat said?.txt

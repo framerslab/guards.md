@@ -10736,7 +10736,7 @@ function oneSideIgnored(ctx, agents) {
   const kept = settings.filter((f) => !ignored.includes(f));
   const out = settings.filter((f) => ignored.includes(f));
   if (ignored.includes(HOOK_FILE)) return kept.length > 0 ? [`Git ignores .guards and not ${inWords(kept)}. A clone gets those settings without the check they start, and its agents then refuse every call. Take .guards out of the ignore list.`] : [];
-  return out.length > 0 ? [`Git ignores ${inWords(out)} and not .guards. On a branch without .guards the agent then refuses every call. Commit both, or ignore both.`] : [];
+  return out.length > 0 ? [`Git ignores ${inWords(out)} and not .guards. A clone gets the check without the settings that start it, so its agents are not checked. Commit both, or ignore both.`] : [];
 }
 
 function cmdInstallHooks(args) {

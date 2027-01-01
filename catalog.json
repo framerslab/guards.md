@@ -697,7 +697,7 @@
     {
       "id": "detect-secrets-baseline",
       "name": "detect-secrets",
-      "version": "1.6.2",
+      "version": "1.5.0",
       "repository": "https://github.com/Yelp/detect-secrets",
       "license": "Apache-2.0",
       "open_source": true,
@@ -705,8 +705,8 @@
       "parses_guards_md_natively": false,
       "adjacent_layer": "Baseline-audited repository secret scanning in CI and pre-commit hooks paired with GUARDS.md stream redaction",
       "addresses_documented_limit": "repository_secret_baseline_audits",
-      "download_url": "https://files.pythonhosted.org/packages/69/67/382a863fff94eae5a0cf05542179169a1c49a4c8784a9480621e2066ca7d/detect_secrets-1.6.2.tar.gz",
-      "pairing_command": "pip install detect-secrets==1.6.2 && detect-secrets scan"
+      "download_url": "https://files.pythonhosted.org/packages/69/67/382a863fff94eae5a0cf05542179169a1c49a4c8784a9480621e2066ca7d/detect_secrets-1.5.0.tar.gz",
+      "pairing_command": "pip install detect-secrets==1.5.0 && detect-secrets scan"
     },
     {
       "id": "promptfoo-ci-eval",

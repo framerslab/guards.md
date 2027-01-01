@@ -4384,6 +4384,12 @@ td .copy-row {
   font-weight: 650;
 }
 
+/* A column is never narrower than its longest word. */
+
+.docs-shell .ruled-table :is(th, td, .cell) {
+  overflow-wrap: break-word;
+}
+
 @media (min-width: 78em) {
   .docs-shell {
     display: grid;
@@ -4421,22 +4427,64 @@ td .copy-row {
   }
 }
 
-/* The catalog: the name and the kind take what they need, the command has the rest and goes on in a second line. */
+/* The catalog: the name and the kind take what they need, the command has the rest. It keeps its line, and its box moves sideways. */
 
 .cat-table {
   table-layout: fixed;
 }
 
-.cat-table th:nth-child(1) { width: 17%; }
-.cat-table th:nth-child(2) { width: 15%; }
-.cat-table th:nth-child(3) { width: 32%; }
+.cat-table th:nth-child(1) { width: 20%; }
+.cat-table th:nth-child(2) { width: 14%; }
+.cat-table th:nth-child(3) { width: 31%; }
 
 .cat-table :is(th, td) {
-  overflow-wrap: anywhere;
   vertical-align: top;
 }
 
-.cat-table .copy-row code {
+.cat-cmd {
+  display: flex;
+  gap: 10px;
+  align-items: center;
   min-width: 0;
-  white-space: pre-wrap;
+}
+
+.cat-cmd pre {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-radius: var(--radius);
+  background: var(--surface);
+  font: var(--code-regular) var(--code-size)/1.5 var(--mono);
+  white-space: pre;
+  scrollbar-width: thin;
+  scrollbar-color: var(--control) transparent;
+}
+
+.cat-cmd .bar-btn {
+  flex: none;
+}
+
+@media (max-width: 60em) {
+  .cat-pills {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    padding-block: 2px 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .cat-pills > * {
+    flex: none;
+  }
+
+  .stack-table.cat-table tbody td:has(.cat-cmd) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cat-search-wrap {
+    flex: 1 1 100%;
+    max-width: none;
+  }
 }

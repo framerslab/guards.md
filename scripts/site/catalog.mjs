@@ -17,6 +17,15 @@ const esc = (s) => String(s ?? '')
   .replaceAll('>', '&gt;')
   .replaceAll('"', '&quot;');
 
+// A long name may go on after a slash, a colon, a dot or an underscore. Its other parts stay whole.
+const name = (s) => esc(s).split(/(?<=[\/:._])(?=\w)/).map((part) => (part.includes('-') && part.length <= 24 ? `<span class="nb">${part}</span>` : part.replace(/-(?=\w)/g, '-<wbr>'))).join('<wbr>');
+const license = (s) => `<code>${esc(s).split(/(?<=-)(?=or-)/).map((part) => `<span class="nb">${part}</span>`).join('<wbr>')}</code>`;
+// A command keeps its line, and its box moves sideways.
+const command = (id, text, label) => `<div class="cat-cmd">
+                    <pre id="${id}" tabindex="0" role="group" aria-label="${esc(label)}">${esc(text)}</pre>
+                    <button type="button" class="bar-btn" data-copy-target="#${id}" aria-label="Copy: ${esc(label)}">Copy</button>
+                  </div>`;
+
 const header = fs.readFileSync(path.join(root, 'scripts', 'site', 'header.html'), 'utf8').trimEnd();
 const footer = fs.readFileSync(path.join(root, 'scripts', 'site', 'footer.html'), 'utf8').trimEnd();
 
@@ -35,16 +44,13 @@ const pkgRows = pkgs.map((p, idx) => {
   const searchKey = `${p.package_name} ${p.id} ${p.runtime} ${p.license} ${(p.boundaries || []).join(' ')} ${p.install_command}`;
   return `              <tr role="row" data-cat-tier="${esc(p.tier)}" data-cat-search="${esc(searchKey)}">
                 <th role="rowheader" scope="row">
-                  <a href="${esc(p.repository)}">${esc(p.package_name)}</a>
+                  <a href="${esc(p.repository)}">${name(p.package_name)}</a>
                   <span class="version">${esc(p.version)}</span>
                 </th>
-                <td role="cell" data-label="Kind">${esc(tierLabel)} · <code>${esc(p.license)}</code></td>
-                <td role="cell" data-label="Runtime &amp; boundaries">${esc(p.runtime)}<br /><span class="prose-muted">Boundaries: ${boundaries}</span></td>
+                <td role="cell" data-label="Kind"><span class="cell">${esc(tierLabel)} · ${license(p.license)}</span></td>
+                <td role="cell" data-label="Runtime &amp; boundaries"><span class="cell">${esc(p.runtime)}<br /><span class="prose-muted">Boundaries: ${boundaries}</span></span></td>
                 <td role="cell" data-label="Install">
-                  <div class="copy-row">
-                    <code id="${id}" class="wraps">${esc(p.install_command)}</code>
-                    <button type="button" class="copy-key" data-copy-target="#${id}" aria-label="Copy install command for ${esc(p.package_name)}">Copy</button>
-                  </div>
+                  ${command(id, p.install_command, `Install ${p.package_name}`)}
                 </td>
               </tr>`;
 }).join('\n');
@@ -54,16 +60,13 @@ const compRows = comp.map((t, idx) => {
   const searchKey = `${t.name} ${t.id} ${t.adjacent_layer} ${t.addresses_documented_limit} ${t.license} ${t.pairing_command}`;
   return `              <tr role="row" data-cat-tier="complementary" data-cat-search="${esc(searchKey)}">
                 <th role="rowheader" scope="row">
-                  <a href="${esc(t.repository)}">${esc(t.name)}</a>
+                  <a href="${esc(t.repository)}">${name(t.name)}</a>
                   <span class="version">${esc(t.version)}</span>
                 </th>
-                <td role="cell" data-label="License"><code>${esc(t.license)}</code></td>
-                <td role="cell" data-label="Adjacent layer">${esc(t.adjacent_layer)}<br /><span class="prose-muted">Covers: <code>${esc(t.addresses_documented_limit)}</code></span></td>
+                <td role="cell" data-label="License"><span class="cell">${license(t.license)}</span></td>
+                <td role="cell" data-label="Adjacent layer"><span class="cell">${esc(t.adjacent_layer)}<br /><span class="prose-muted">Covers: <code>${name(t.addresses_documented_limit)}</code></span></span></td>
                 <td role="cell" data-label="Pair with GUARDS.md">
-                  <div class="copy-row">
-                    <code id="${id}" class="wraps">${esc(t.pairing_command)}</code>
-                    <button type="button" class="copy-key" data-copy-target="#${id}" aria-label="Copy command for ${esc(t.name)}">Copy</button>
-                  </div>
+                  ${command(id, t.pairing_command, `Use ${t.name}`)}
                 </td>
               </tr>`;
 }).join('\n');
@@ -153,12 +156,7 @@ ${header}
         <p class="prose">
           Every package and tool in <a href="/catalog.json"><code>catalog.json</code></a> (<code>npx <span class="nb">guards-md</span> catalog</code>) is open source under an OSI-approved license with a public repository, a direct artifact download URL, and zero signup walls.
         </p>
-        <div class="action-bar mt-12">
-          <a class="plain-btn is-solid" href="https://github.com/framerslab/guards.md/blob/master/docs/catalog.md">Submit via GitHub PR</a>
-          <a class="plain-btn" href="https://github.com/framerslab/guards.md/issues/new?template=catalog-submission.yml">Propose via Issue Form</a>
-          <a class="plain-btn" href="#submit">Entry template &amp; rules</a>
-          <a class="plain-btn" href="/catalog.json">catalog.json</a>
-        </div>
+        <p class="prose">To add one, <a href="#submit">read what gets in</a> and open a pull request, or <a href="https://github.com/framerslab/guards.md/issues/new?template=catalog-submission.yml">propose it in an issue</a>.</p>
         <div class="gov-callout" role="note">
           <strong>Multi-party governance threshold:</strong> Once three independent implementations in this catalog pass the shared <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json">268-case conformance suite</a>, specification decisions move to a multi-party steering group and transfer to a neutral foundation (<a href="/about/">governance plan</a>).
         </div>
@@ -172,7 +170,7 @@ ${header}
           </div>
           <div class="cat-search-wrap">
             <label class="visually-hidden" for="cat-search">Search catalog packages and tools</label>
-            <input id="cat-search" class="cat-search-input" type="search" placeholder="Filter by language, boundary, or tool (press /)…" autocomplete="off" spellcheck="false" />
+            <input id="cat-search" class="cat-search-input" type="search" placeholder="Filter the catalog" autocomplete="off" spellcheck="false" />
           </div>
         </div>
         <p id="cat-count" class="prose-muted cat-count-line" aria-live="polite">${totalCount} verified open-source entries</p>
@@ -244,14 +242,10 @@ ${compRows}
             <span>catalog.json entry template (packages[])</span>
             <button type="button" class="bar-btn" data-copy-target="#cat-tpl-json" aria-label="Copy catalog.json entry template">Copy</button>
           </div>
-          <pre id="cat-tpl-json" class="code-body" tabindex="0" role="group" aria-label="catalog.json entry template">${esc(sampleJson)}</pre>
+          <pre id="cat-tpl-json" class="code-body keeps-lines" tabindex="0" role="group" aria-label="catalog.json entry template">${esc(sampleJson)}</pre>
         </div>
 
-        <div class="action-bar mt-12">
-          <a class="plain-btn is-solid" href="https://github.com/framerslab/guards.md/blob/master/docs/catalog.md">Read docs/catalog.md &amp; open a PR</a>
-          <a class="plain-btn" href="https://github.com/framerslab/guards.md/issues/new?template=catalog-submission.yml">Open Catalog Submission Issue</a>
-          <a class="plain-btn" href="/docs/">Integration docs</a>
-        </div>
+        <p class="prose"><a href="https://github.com/framerslab/guards.md/blob/master/docs/catalog.md">docs/catalog.md</a> has every step. If you would rather not open a pull request, <a href="https://github.com/framerslab/guards.md/issues/new?template=catalog-submission.yml">propose the entry in an issue</a>.</p>
       </div>
     </section>
   </main>

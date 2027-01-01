@@ -578,9 +578,17 @@ if (compilerForm && promptInput) {
     );
     replaceFiles([withoutUsualSettings(res.markdown), agentsSource, patterns, claudeSource]);
     showFile('guards');
-    const facetSummary = res.facets.length > 0 ? res.facets.map((f) => f.label).join(', ') : 'nothing special, so this is the usual list';
-    const sugSummary = res.suggestions.length > 0 ? ` ${res.suggestions[0]}` : '';
-    compilerReceipt.textContent = `Written below. It recognised: ${facetSummary}.${sugSummary}`;
+    // The actions are named in the words of the form below.
+    const { actions } = parseEditableGuardsPolicy(guardsSource).policy;
+    const wishes = [['ask', 'Ask me first'], ['deny', 'Refuse it']].map(([decision, words]) => {
+      const names = Object.keys(ACTIONS).filter((key) => decisionOf(actions[key]) === decision).map((key) => ACTIONS[key]);
+      return names.length > 0 && `${words}: ${names.join(', ')}.`;
+    }).filter(Boolean);
+    const facets = res.facets.filter((f) => !f.id.startsWith('action_')).map((f) => f.label);
+    const found = facets.length > 0 ? `Written below. It recognised: ${facets.join(', ')}.`
+      : wishes.length > 0 ? 'Written below, with the usual list of files.'
+        : 'Written below. It recognised: nothing special, so this is the usual list.';
+    compilerReceipt.textContent = [found, ...wishes, ...res.suggestions.slice(0, 1)].join(' ');
     compilerReceipt.hidden = false;
     refreshAll(true);
     sayReplaced(''); // the line above has said the rest

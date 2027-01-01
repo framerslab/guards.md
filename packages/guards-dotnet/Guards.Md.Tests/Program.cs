@@ -44,6 +44,8 @@ static void CheckSubset(JsonElement actual, JsonElement expected, string label)
 {
     if (expected.ValueKind == JsonValueKind.Object)
     {
+        if (label.EndsWith(".actions", StringComparison.Ordinal))
+            Assert(actual.EnumerateObject().Select(p => p.Name).SequenceEqual(expected.EnumerateObject().Select(p => p.Name)), label);
         foreach (var property in expected.EnumerateObject())
         {
             CheckSubset(actual.GetProperty(property.Name), property.Value, $"{label}.{property.Name}");
@@ -133,6 +135,24 @@ static void RunConformance()
 }
 
 RunConformance();
+
+{
+    const string start = "---\nactions:\n  send_message: ask\n  deploy: deny\nguards_spec: ";
+    try
+    {
+        GuardsEngine.ParsePolicy(start + "1.0\n---");
+        throw new InvalidOperationException("Accepted actions in 1.0");
+    }
+    catch (GuardsPolicyParseException e)
+    {
+        AssertEqual("GUARDS.md line 2: actions needs guards_spec: \"1.1\"", e.Message, "actions before version");
+    }
+    var root = GuardsEngine.ParsePolicy(start + "1.1\n---");
+    var actionMerge = GuardsEngine.MergeSubfolder(root, "---\nguards_spec: 1.0\nactions: bad\n---", "pkg");
+    AssertEqual("1.1", actionMerge.GuardsSpec, "root version");
+    Assert(actionMerge.Actions.Keys.SequenceEqual(new[] { "send_message", "deploy" }), "root action order");
+    AssertEqual("deny", actionMerge.Actions["deploy"].Decision, "root decision");
+}
 
 // 1. Valid ParsePolicy
 const string canonicalMd = """
@@ -441,15 +461,16 @@ AssertEqual("head [CUSTOM_DENYLIST_REDACTED] tail", drainedPrefix, "Oversized de
         foreach (var (input, line) in new[] {
             (head + "deny_paths: []\0\n---", 3), (head + "# é\n---", 3),
             (head + "---\n# é", 4), ("ÿþ-\0-\0-\0", 1), (head + "mode: bad\nunknown: bad\n---", 3),
-            ("---\nunknown: bad\nguards_spec: 1.1\n---", 3) })
+            ("---\nunknown: bad\nguards_spec: 1.2\n---", 3),
+            ("---\n# é\nguards_spec: 1.2\n---", 3) })
         {
             File.WriteAllBytes(file, System.Text.Encoding.Latin1.GetBytes(input));
             try { GuardsEngine.LoadPolicy(file); throw new Exception("Expected parse error"); }
             catch (GuardsPolicyParseException e)
             {
                 AssertEqual(line, e.Line, "source line");
-                if (input.Contains("1.1"))
-                    AssertEqual("GUARDS.md line 3: this file is written for 1.1, and this program reads 1.0. Update the program", e.Message, "version");
+                if (input.Contains("1.2"))
+                    AssertEqual("GUARDS.md line 3: this file is written for 1.2, and this program reads 1.0 and 1.1. Update the program", e.Message, "version");
             }
         }
         File.WriteAllText(file, head + "---\n# Règles");

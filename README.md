@@ -78,7 +78,7 @@ GUARDS.md actions.publish_package refused `npm publish`. Leave it to a person, d
 
 - **Built-in action classes (9):** `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files`, `spend_money`, `post_public`, `send_email`, and `send_message`, plus custom named rules matching `commands` or `tools` patterns ([docs/actions.md](./docs/actions.md), [SPEC.md section 10](./SPEC.md#10-rules-for-actions-11)).
 - **Decisions:** `deny` refuses immediately; `ask` requires per-call confirmation (and refuses when unattended). Dry runs and read-only commands (`npm publish --dry-run`, `terraform plan`) pass through. Run `npx guards-md@latest sync` before adding `1.1` rules to older hook installs.
-- **Who applies the rules:** the check that `npx guards-md init --hooks` sets up, `mcp-guards`, and `guardToolCall` in `guards-sdk`. The libraries for the other languages follow. In 1.6.0 they read `"1.0"` only and refuse a file that says `"1.1"`.
+- **Who applies the rules:** the check that `npx guards-md init --hooks` sets up, `mcp-guards`, and `guardToolCall` in `guards-sdk`. The libraries for the other languages read the rules since 1.6.1 and hand them to your program. They don't stop a command by themselves.
 - **Who can be asked:** Claude Code, GitHub Copilot, Gemini CLI and Antigravity show the question. In Codex, OpenCode and every other agent `ask` refuses.
 - **Scripts are read:** `npm run release`, `make deploy` and `./release.sh` are refused when a command in them is covered. A script in JavaScript or Python is not opened.
 - **`delete_files`** covers what git can't bring back, such as `rm -rf ~/Documents`, or `git reset --hard` while there are changes that are not committed. Folders that `.gitignore` names count as build output and can go. If one holds your data, put it under `deny_paths`.
@@ -179,7 +179,7 @@ const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, fetch: guardedFe
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: guardedFetch });
 ```
 
-All 10 language libraries pass the same [228 conformance cases](./conformance/guards-md-v1/fixtures.json) and [45,041 cross-language agreement vectors](./conformance/agree) on Linux, macOS, and Windows:
+All 10 language libraries pass the same [268 conformance cases](./conformance/guards-md-v1/fixtures.json) and [45,041 cross-language agreement vectors](./conformance/agree) on Linux, macOS, and Windows:
 
 | Language | Install | Notes |
 | --- | --- | --- |

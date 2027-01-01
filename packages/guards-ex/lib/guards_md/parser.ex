@@ -4,14 +4,18 @@ defmodule GuardsMd.Parser do
   import ParseError, only: [fail: 2]
 
   @actions ~w(off flag redact block)
+  @builtins ~w(
+    publish_package push_code deploy delete_data delete_files
+    spend_money post_public send_email send_message
+  )
   @styles ~w(placeholder indexed-placeholder mask hash category-tag)
   @ranges %{holdback_chars: 64..1024, max_token_chars: 64..16_384, max_block_chars: 256..65_536}
   @sections [:boundaries, :redaction, :premise_guard]
 
   def parse!(markdown) do
-    {lines, eof} = header(markdown, :root)
-    limit = token_limit(lines)
-    {values, []} = mapping(lines, 0, :root, limit, %{})
+    {lines, eof, version} = header(markdown, :root)
+    settings = %{limit: token_limit(lines), version: version}
+    {values, []} = mapping(lines, 0, :root, settings, %{})
     if eof, do: fail(eof, "Unclosed YAML frontmatter delimiter '---'")
 
     {top, values} = Map.pop(values, :deny_paths)
@@ -43,7 +47,7 @@ defmodule GuardsMd.Parser do
     root = kind == :root
     opened = hd(lines) == "---"
     numbered = Enum.with_index(body, 2)
-    found = if root and opened, do: check_versions(numbered)
+    version = if root and opened, do: check_versions(numbered)
 
     unless String.valid?(text) do
       {_, prefix, _} = :unicode.characters_to_binary(text)
@@ -55,9 +59,9 @@ defmodule GuardsMd.Parser do
         fail(1, "Missing opening YAML frontmatter delimiter '---'")
 
       not opened ->
-        {[], nil}
+        {[], nil, nil}
 
-      root and not found ->
+      root and version == false ->
         fail(1, ~s(Add guards_spec: "1.0"))
 
       true ->
@@ -70,7 +74,7 @@ defmodule GuardsMd.Parser do
             {indent, value, line}
           end
 
-        {rows, if(tail == [], do: length(lines))}
+        {rows, if(tail == [], do: length(lines)), version}
     end
   end
 
@@ -99,18 +103,19 @@ defmodule GuardsMd.Parser do
             ParseError -> nil
           end
 
-        if version, do: version!(version, line)
-        true
+        if version, do: version!(version, line), else: :malformed
       else
         found
       end
     end)
   end
 
-  defp version!("1.0", _), do: "1.0"
+  defp version!(version, _) when version in ["1.0", "1.1"], do: version
 
   defp version!(version, line) do
-    reason = "this file is written for #{version}, and this program reads 1.0. Update the program"
+    reason =
+      "this file is written for #{version}, and this program reads 1.0 and 1.1. Update the program"
+
     fail(line, reason)
   end
 
@@ -140,23 +145,42 @@ defmodule GuardsMd.Parser do
     {acc, rows}
   end
 
-  defp mapping([{level, text, line} | rest], indent, section, limit, acc) do
+  defp mapping([{level, text, line} | rest], indent, section, settings, acc) do
     if level != indent, do: fail(line, "Indent each level two spaces")
     {name, raw} = Syntax.entry(text, line)
     key = field(section, name, line)
     if Map.has_key?(acc, key), do: fail(line, "Duplicate key or alias in #{section}")
 
-    {value, tail} = read_value(section, name, key, raw, rest, indent, line, limit)
+    {value, tail} = read_value(section, name, key, raw, rest, indent, line, settings)
 
-    mapping(tail, indent, section, limit, Map.put(acc, key, value))
+    acc =
+      case key do
+        :actions ->
+          {order, rules} = Map.pop(value, :action_order, [])
+          acc |> Map.put(:actions, rules) |> Map.put(:action_order, Enum.reverse(order))
+
+        _ when section == :actions ->
+          acc |> Map.put(key, value) |> Map.update(:action_order, [key], &[key | &1])
+
+        _ ->
+          Map.put(acc, key, value)
+      end
+
+    mapping(tail, indent, section, settings, acc)
   end
 
-  defp read_value(section, name, key, raw, rest, indent, line, limit) do
+  defp read_value(section, name, key, raw, rest, indent, line, settings) do
     cond do
       section == :vault_allow_tools ->
-        list(raw, rest, indent, line, :argument, limit)
+        list(raw, rest, indent, line, :argument, settings.limit)
 
-      key in @sections or key == :vault_allow_tools ->
+      key == :actions and settings.version == "1.0" ->
+        fail(line, ~s(actions needs guards_spec: "1.1"))
+
+      section == :actions ->
+        action(name, raw, rest, indent, line, settings)
+
+      key in @sections or key in [:vault_allow_tools, :actions] ->
         child = if name == "pii_redaction", do: :pii_redaction, else: key
 
         case Syntax.without_comment(raw, line) do
@@ -165,14 +189,14 @@ defmodule GuardsMd.Parser do
 
           "" ->
             require_child(rest, indent, line)
-            mapping(rest, indent + 2, child, limit, %{})
+            mapping(rest, indent + 2, child, settings, %{})
 
           _ ->
             fail(line, "Expected a map for #{name}")
         end
 
-      key in [:deny_paths, :categories, :presets, :allowlist, :denylist] ->
-        list(raw, rest, indent, line, key, limit)
+      key in [:deny_paths, :categories, :presets, :allowlist, :denylist, :commands, :tools] ->
+        list(raw, rest, indent, line, key, settings.limit)
 
       true ->
         {setting(key, raw, line), rest}
@@ -186,6 +210,29 @@ defmodule GuardsMd.Parser do
       end
   end
 
+  defp action(name, raw, rest, indent, line, settings) do
+    unless Regex.match?(~r/\A[a-z][a-z0-9_]{0,63}\z/, name) do
+      fail(line, "Use up to 64 lowercase letters, digits or _, starting with a letter")
+    end
+
+    {rule, tail} =
+      if raw == "" do
+        require_child(rest, indent, line)
+        mapping(rest, indent + 2, :action, settings, %{})
+      else
+        {%{decision: setting(:decision, raw, line)}, rest}
+      end
+
+    unless Map.has_key?(rule, :decision), do: fail(line, "Give #{name} a decision of ask or deny")
+    rule = Map.merge(%{commands: [], tools: []}, rule)
+
+    if name not in @builtins and rule.commands == [] and rule.tools == [] do
+      fail(line, "Give #{name} a pattern in commands or tools")
+    end
+
+    {rule, tail}
+  end
+
   defp require_child([{level, _, _} | _], indent, _) when level > indent, do: :ok
   defp require_child(_, _, line), do: fail(line, "Give the key a value or an indented entry")
 
@@ -196,6 +243,11 @@ defmodule GuardsMd.Parser do
 
     case {section, name} do
       {:vault_allow_tools, _} -> name
+      {:actions, _} -> name
+      {:action, "decision"} -> :decision
+      {:action, "commands"} -> :commands
+      {:action, "tools"} -> :tools
+      {:action, _} -> fail(line, "Use decision, commands or tools in an action")
       {:root, "$schema"} -> :schema
       {:root, "deny_paths"} -> :deny_paths
       {:root, "pii_redaction"} -> :redaction
@@ -208,7 +260,7 @@ defmodule GuardsMd.Parser do
   defp known_field(section, name, line) do
     defaults =
       case section do
-        :root -> Map.delete(Map.from_struct(%Policy{}), :declared_paths)
+        :root -> Map.drop(Map.from_struct(%Policy{}), [:declared_paths, :action_order])
         :pii_redaction -> %Policy{}.redaction
         _ -> Map.fetch!(%Policy{}, section)
       end
@@ -251,6 +303,12 @@ defmodule GuardsMd.Parser do
   end
 
   defp setting(:guards_spec, raw, line), do: version!(Syntax.scalar(raw, line, :version), line)
+
+  defp setting(:decision, raw, line) do
+    value = Syntax.scalar(raw, line, :decision)
+    unless value in ["ask", "deny"], do: fail(line, "Choose ask or deny for the action")
+    value
+  end
 
   defp setting(key, raw, line) do
     value = Syntax.scalar(raw, line, key)
@@ -297,6 +355,14 @@ defmodule GuardsMd.Parser do
 
   defp item(value, :deny_paths, _, line), do: Patterns.normalize(value, line)
 
+  defp item(value, key, _, line) when key in [:commands, :tools] do
+    if Regex.match?(~r/\A[ *]*\z/, value) do
+      fail(line, "Give the pattern more than stars and spaces")
+    end
+
+    value
+  end
+
   defp item(value, :denylist, limit, line) do
     if length(String.to_charlist(value)) > limit do
       fail(line, "denylist entry exceeds max_token_chars (#{limit})")
@@ -320,7 +386,7 @@ defmodule GuardsMd.Parser do
   def child!(%Policy{} = policy), do: {policy.declared_paths, false}
 
   def child!(markdown) do
-    {rows, eof} = header(markdown, :child)
+    {rows, eof, _} = header(markdown, :child)
     {lists, extra} = child_rows(rows, false, %{}, false)
     if eof, do: fail(eof, "Unclosed YAML frontmatter delimiter '---'")
     {Map.get(lists, 0, []) ++ Map.get(lists, 2, []), extra}

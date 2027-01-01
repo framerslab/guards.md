@@ -2,6 +2,8 @@
 
 A single program that writes a [GUARDS.md](https://www.guards.md/) file, looks for mistakes in it, and takes secrets out of what a command prints.
 
+Used as a library, it passes `actions` (1.1) to your program. It does not stop commands on its own.
+
 It does not set up coding agents. For that, use `npx guards-md init --hooks`.
 
 ## Install

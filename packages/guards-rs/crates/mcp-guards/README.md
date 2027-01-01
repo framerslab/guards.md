@@ -2,6 +2,8 @@
 
 Goes in front of an MCP server that runs on your machine. It refuses a call that names a file on your [GUARDS.md](https://www.guards.md/) list, and takes secrets out of what the server sends back. One program, no Node.
 
+The proxy reads `actions` (1.1) and leaves those decisions to the calling program.
+
 The directory passed to `--dir` is the root. A `GUARDS.md` below it can add paths for its own folder. Settings for text scanning such as `tool_call: off` leave file checks in place. If a file on the way to the target cannot be read, the call is refused even in dry-run mode.
 
 The proxy checks the paths and resource addresses it receives. It cannot see inside programs launched by the server.

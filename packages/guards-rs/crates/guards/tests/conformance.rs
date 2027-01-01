@@ -23,10 +23,26 @@ fn split_n_chars(text: &str, step: usize) -> Vec<String> {
 }
 
 #[test]
+fn actions_before_version() {
+    let start = "---\nactions:\n  send_message: ask\n  deploy: deny\nguards_spec: ";
+    let error = parse_policy(&format!("{start}1.0\n---")).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "GUARDS.md line 2: actions needs guards_spec: \"1.1\""
+    );
+    let root = parse_policy(&format!("{start}1.1\n---")).unwrap();
+    let child = "---\nguards_spec: 1.0\nactions: bad\n---";
+    let merged = merge_subfolder(&root, child, "pkg").unwrap();
+    assert_eq!(merged.guards_spec, "1.1");
+    assert_eq!(merged.action_order, ["send_message", "deploy"]);
+    assert_eq!(merged.actions, root.actions);
+}
+
+#[test]
 fn embedded_conformance_checks_pass() {
     let parsed: serde_json::Value =
         serde_json::from_str(EMBEDDED_FIXTURES_JSON).expect("valid embedded fixtures.json");
-    assert_eq!(parsed["specVersion"], "1.0");
+    assert_eq!(parsed["specVersion"], "1.1");
 
     let report = verify_conformance(EMBEDDED_FIXTURES_JSON);
     assert!(
@@ -722,15 +738,16 @@ fn password_detector_positive_negative_and_streaming() {
 
 #[test]
 fn reader_agreement() {
-    let version = "---\nunknown: bad\nguards_spec: 1.1\n---";
+    let version = "---\nunknown: bad\nguards_spec: 1.2\n---";
     assert_eq!(
         parse_policy(version).unwrap_err().to_string(),
-        "GUARDS.md line 3: this file is written for 1.1, and this program reads 1.0. \
+        "GUARDS.md line 3: this file is written for 1.2, and this program reads 1.0 and 1.1. \
          Update the program"
     );
     let cases: &[(&[u8], usize)] = &[
         (b"---\nguards_spec: 1.0\ndeny_paths: []\0\n---", 3),
         (b"---\nguards_spec: 1.0\n# \xff\n---", 3),
+        (b"---\n# \xff\nguards_spec: 1.2\n---", 3),
         (b"---\nguards_spec: 1.0\n---\n# \xff", 4),
         (b"\xff\xfe-\0-\0-\0", 1),
         (b"---\nguards_spec: 1.0\nmode: bad\nunknown: bad\n---", 3),

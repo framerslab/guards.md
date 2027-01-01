@@ -109,8 +109,13 @@ module GuardsMd
   FORBIDDEN_KEYS = %w[__proto__ prototype constructor].freeze
 
   VALID_TOP_KEYS = %w[
-    $schema guards_spec issuer standard license mode preset
+    $schema guards_spec actions issuer standard license mode preset
     allow_subdir_relax boundaries deny_paths redaction pii_redaction premise_guard anti_gaslighting
+  ].freeze
+
+  BUILTIN_ACTIONS = %w[
+    publish_package push_code deploy delete_data delete_files
+    spend_money post_public send_email send_message
   ].freeze
 
   VALID_BOUNDARY_KEYS = %w[input tool_call tool_output stream_output memory_write].freeze
@@ -507,6 +512,7 @@ module GuardsMd
     def default_policy
       PolicyHash.wrap(
         "guardsSpec" => "1.0",
+        "actions" => {},
         "issuer" => "Framers Lab, Inc.",
         "standard" => "GUARDS.md 1.0",
         "license" => "Apache-2.0",
@@ -559,7 +565,7 @@ module GuardsMd
       lines = policy_lines(markdown, root: true)
       raise ParseError.new("Missing opening YAML frontmatter delimiter '---'", 1) unless lines.first == "---"
 
-      close_idx, limit = header_settings(lines)
+      close_idx, limit, version = header_settings(lines)
       policy = default_policy
       seen_top = {}
       seen_nested = {}
@@ -567,6 +573,7 @@ module GuardsMd
       pending = nil
 
       current_section = nil
+      current_action = nil
       active_list_owner = nil
       active_list = nil
       in_vault_allow_tools = false
@@ -585,11 +592,23 @@ module GuardsMd
           raise ParseError.new("Give #{pending[1]} a value or an indented entry", pending[2])
         end
         pending = nil
+        if current_action && indent <= 2
+          finish_action(policy, current_action, seen_nested["actions"][current_action])
+          current_action = nil
+        end
         if item
           item_raw = trimmed.length > 1 ? trim_spaces(trimmed[1..]) : ""
           if indent == 6 && in_vault_allow_tools && !current_vault_tool.nil?
             val = parse_list_string(item_raw, line_no, nil)
             policy["piiRedaction"]["vaultAllowTools"][current_vault_tool] << val
+            next
+          end
+          if current_section == "actions"
+            unless active_list && indent == 6
+              raise ParseError.new("Indent action patterns with six spaces", line_no)
+            end
+
+            active_list << parse_list_string(item_raw, line_no, active_list_owner)
             next
           end
           if active_list && indent == (current_section.nil? ? 2 : 4)
@@ -605,7 +624,7 @@ module GuardsMd
         raise ParseError.new("Malformed YAML entry '#{trimmed}'", line_no) if colon_idx.nil? || colon_idx <= 0
 
         raw_key = trim_spaces(trimmed[0...colon_idx])
-        key = if indent == 4 && in_vault_allow_tools
+        key = if (indent == 4 && in_vault_allow_tools) || (indent == 2 && current_section == "actions")
                 parse_list_string(raw_key, line_no, nil)
               else
                 unquote_key_if_needed(raw_key, line_no)
@@ -644,7 +663,7 @@ module GuardsMd
             parse_list_string(raw_val, line_no, nil)
           when "guards_spec"
             spec = parse_yaml_string(raw_val, line_no)
-            raise ParseError.new("this file is written for #{spec}, and this program reads 1.0. Update the program", line_no) unless spec == "1.0"
+            raise ParseError.new("this file is written for #{spec}, and this program reads 1.0 and 1.1. Update the program", line_no) unless %w[1.0 1.1].include?(spec)
 
             policy["guardsSpec"] = spec
           when "issuer"
@@ -666,7 +685,10 @@ module GuardsMd
             policy["preset"] = preset
           when "allow_subdir_relax"
             policy["allowSubdirRelax"] = parse_yaml_bool(raw_val, key, line_no)
-          when "boundaries", "pii_redaction", "redaction", "premise_guard", "anti_gaslighting"
+          when "actions", "boundaries", "pii_redaction", "redaction", "premise_guard", "anti_gaslighting"
+            if key == "actions" && version == "1.0"
+              raise ParseError.new('actions needs guards_spec: "1.1"', line_no)
+            end
             raise ParseError.new("Section '#{key}' must be a mapping", line_no) if !raw_val.empty? && raw_val != "{}"
 
             current_section = key if raw_val.empty?
@@ -676,6 +698,26 @@ module GuardsMd
         end
 
         raise ParseError.new("Unexpected indented key '#{key}' outside section", line_no) if current_section.nil?
+
+        if indent == 4 && current_action
+          rule = policy["actions"][current_action]
+          raise ParseError.new("Duplicate action key '#{key}'", line_no) if rule.key?(key)
+
+          active_list = nil
+          case key
+          when "decision"
+            rule[key] = action_decision(raw_val, line_no)
+          when "commands", "tools"
+            rule[key] = raw_val.empty? ? [] : parse_inline_list(raw_val, line_no, key)
+            if raw_val.empty?
+              active_list_owner = key
+              active_list = rule[key]
+            end
+          else
+            raise ParseError.new("Use decision, commands or tools in an action", line_no)
+          end
+          next
+        end
 
         if indent == 4 && in_vault_allow_tools
           current_vault_tool = raw_val.empty? ? key : nil
@@ -700,6 +742,18 @@ module GuardsMd
         seen_nested[current_section][key] = line_no
 
         case current_section
+        when "actions"
+          unless /\A[a-z][a-z0-9_]{0,63}\z/.match?(key)
+            raise ParseError.new("Use up to 64 lowercase letters, digits or _, starting with a letter", line_no)
+          end
+
+          policy["actions"][key] = PolicyHash.new
+          if raw_val.empty?
+            current_action = key
+          else
+            policy["actions"][key]["decision"] = action_decision(raw_val, line_no)
+            finish_action(policy, key, line_no)
+          end
         when "boundaries"
           raise ParseError.new("Unknown boundaries key '#{key}'", line_no) unless VALID_BOUNDARY_KEYS.include?(key)
 
@@ -795,6 +849,8 @@ module GuardsMd
         raise ParseError.new("Give #{pending[1]} a value or an indented entry", pending[2])
       end
       raise ParseError.new("Unclosed YAML frontmatter delimiter '---'", lines.length) if close_idx == lines.length
+
+      finish_action(policy, current_action, seen_nested["actions"][current_action]) if current_action
 
       # Only explicit declarations count when the file belongs to a subfolder.
       policy.source_lines = seen_top
@@ -1673,6 +1729,7 @@ module GuardsMd
     # Find the version before judging other keys. A denylist may precede its limit.
     def header_settings(lines, require_version: true)
       close_idx = lines.length
+      spec = nil
       found = redaction = false
       limit = nil
       lines.each_with_index do |raw, i|
@@ -1697,8 +1754,8 @@ module GuardsMd
           rescue ParseError
             next # Report malformed quotes in file order.
           end
-          unless spec == "1.0"
-            raise ParseError.new("this file is written for #{spec}, and this program reads 1.0. Update the program", i + 1)
+          unless %w[1.0 1.1].include?(spec)
+            raise ParseError.new("this file is written for #{spec}, and this program reads 1.0 and 1.1. Update the program", i + 1)
           end
         elsif redaction && !limit
           match = /\A  (["']?)max_token_chars\1 *: +0*([0-9]{1,5}) *(?: #.*)?\z/.match(raw)
@@ -1707,7 +1764,24 @@ module GuardsMd
       end
       raise ParseError.new('Add guards_spec: "1.0"', 1) if require_version && !found
 
-      [close_idx, limit || 2048]
+      [close_idx, limit || 2048, spec]
+    end
+
+    def action_decision(raw, line_no)
+      value = parse_yaml_string(raw, line_no)
+      raise ParseError.new("Choose ask or deny for the action", line_no) unless %w[ask deny].include?(value)
+
+      value
+    end
+
+    def finish_action(policy, name, line_no)
+      rule = policy["actions"][name]
+      raise ParseError.new("Give #{name} a decision of ask or deny", line_no) unless rule["decision"]
+
+      %w[commands tools].each { |key| (rule[key] ||= []).uniq! }
+      if !BUILTIN_ACTIONS.include?(name) && rule["commands"].empty? && rule["tools"].empty?
+        raise ParseError.new("Give #{name} a pattern in commands or tools", line_no)
+      end
     end
 
     def validate_list_element(key, value, line_no, limit)
@@ -1950,6 +2024,9 @@ module GuardsMd
       value = parse_yaml_string(raw, line_no, allow_star: key == "deny_paths")
       raise ParseError.new("Remove the empty entry or write [] for an empty list", line_no) if value.match?(/\A *\z/)
       raise ParseError.new("Put quotes around text starting with !", line_no) if key != "deny_paths" && raw.start_with?("!")
+      if (key == "commands" || key == "tools") && value.match?(/\A[ *]*\z/)
+        raise ParseError.new("Give the pattern more than stars and spaces", line_no)
+      end
       return value unless key == "deny_paths"
 
       validate_pattern(value, line_no)
@@ -2532,7 +2609,10 @@ module GuardsMd
       def assert_subset_error(actual, expected, label)
         if expected.is_a?(Hash)
           return "#{label}: expected Hash, got #{actual.class}" unless actual.is_a?(Hash)
-          if label.end_with?(".vaultAllowTools") && actual != expected
+          if label.end_with?(".actions") && actual.keys != expected.keys
+            return "#{label}: expected names #{expected.keys.inspect}, got #{actual.keys.inspect}"
+          end
+          if label.end_with?(".vaultAllowTools", ".actions") && actual != expected
             return "#{label}: expected #{expected.inspect}, got #{actual.inspect}"
           end
 

@@ -118,6 +118,18 @@ class GuardsMdConformanceTest(unittest.TestCase):
             self.assertFalse(guards_md.match_deny_path("dir/x." + suffix, ["dir/*"]))
             self.assertTrue(guards_md.match_deny_path("dir/x." + suffix, ["*", "*." + suffix]))
 
+    def test_folder_and_name_rules(self) -> None:
+        self.assertTrue(guards_md.match_deny_path("a/keys/archive.pub", ["keys"]))
+        self.assertTrue(guards_md.match_deny_path("a/long/é/x.pub", ["a/**/?"]))
+        self.assertFalse(guards_md.match_deny_path("a/É", ["a/é"]))
+        self.assertFalse(guards_md.match_deny_path("config/dir/x", ["config/other"]))
+        header = "---\nguards_spec: 1.0\n"
+        for row in ('pii_redaction:\n  deny_paths: ["a//b"]', 'deny_paths: ["//"]', 'preset: missing'):
+            with self.assertRaises(guards_md.GuardsPolicyParseError):
+                guards_md.parse_guards_policy(header + row + "\n---")
+        policy = guards_md.parse_guards_policy(header + 'redaction:\n' + r'  denylist: ["a\nb"]' + '\n---')
+        self.assertEqual(policy["piiRedaction"]["denylist"], [r"a\nb"])
+
     def test_deny_path_fixtures(self) -> None:
         for case in self.fixtures["denyPathCases"]:
             with self.subTest(path=case["path"]):
@@ -145,6 +157,15 @@ class GuardsMdConformanceTest(unittest.TestCase):
                 self.assertIn(case["expectedBodyContains"], converted)
                 for pat in case.get("expectedDenyPathsContain", []):
                     self.assertIn(pat, parsed["piiRedaction"]["denyPaths"])
+
+    def test_long_private_block_across_footer(self) -> None:
+        body = "-----BEGIN PRIVATE KEY-----\n" + ("A" * 64 + "\n") * 300
+        footer = "-----END PRIVATE KEY-----"
+        text = body + footer + " done"
+        expected = "[PEM_PRIVATE_KEY_REDACTED] done"
+        self.assertEqual(guards_md.redact_one_pass(text), expected)
+        for pieces in ([text], [body, footer[:10], footer[10:] + " done"], [body[:3000], body[3000:] + footer + " done"]):
+            self.assertEqual("".join(guards_md.guard_stream(pieces)), expected)
 
     def test_pem_drain_preserves_footer_boundary_context(self) -> None:
         pem_begin = "-----" + "BEGIN PRIVATE KEY" + "-----"
@@ -299,7 +320,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
             with contextlib.redirect_stdout(conf_buf):
                 rc_conf = guards_md.main(["verify-conformance", "--fixtures", str(FIXTURES_PATH)])
             self.assertEqual(rc_conf, 0)
-            self.assertIn("CONFORMANCE PASS: 134 checks", conf_buf.getvalue())
+            self.assertIn("CONFORMANCE PASS: 163 checks", conf_buf.getvalue())
 
             ver_buf = io.StringIO()
             with contextlib.redirect_stdout(ver_buf):

@@ -294,7 +294,7 @@ final class Guards
                     case 'guards_spec':
                         $spec = self::parseYamlString($rawVal, $lineNo);
                         if ($spec !== '1.0') {
-                            throw new GuardsPolicyParseException("This file is written for {$spec}, and this program reads 1.0. Update it.", $lineNo);
+                            throw new GuardsPolicyParseException("This file is written for {$spec}, and this program reads 1.0. Update the program.", $lineNo);
                         }
                         $policy['guardsSpec'] = $spec;
                         $sawGuardsSpec = true;
@@ -316,7 +316,11 @@ final class Guards
                         $policy['mode'] = $mode;
                         break;
                     case 'preset':
-                        $policy['preset'] = self::parseListString($rawVal, $lineNo, '');
+                        $preset = self::parseListString($rawVal, $lineNo, '');
+                        if (!in_array($preset, ['coding-agent', 'support-vault', 'clinical-building-block', 'custom'], true)) {
+                            throw new GuardsPolicyParseException("Unknown preset '{$preset}'", $lineNo);
+                        }
+                        $policy['preset'] = $preset;
                         break;
                     case 'allow_subdir_relax':
                         $policy['allowSubdirRelax'] = self::parseYamlBool($rawVal, $key, $lineNo);
@@ -585,7 +589,8 @@ final class Guards
             return false;
         }
         $ending = '';
-        $lower = strtolower($norm);
+        $lower = self::foldAscii($norm);
+        $names = explode('/', $lower);
         foreach (['.example', '.sample', '.template', '.defaults', '.dist', '.schema', '.d.ts', '.pub'] as $suffix) {
             if (str_ends_with($lower, $suffix)) {
                 $ending = $suffix;
@@ -596,12 +601,8 @@ final class Guards
             if (!is_string($pat) || trim($pat) === '') {
                 continue;
             }
-            $pattern = self::normalizeDenyPattern($pat);
-            if ($ending !== '' && !str_ends_with($pattern, '/**') && !str_ends_with(strtolower($pattern), $ending)) {
-                continue;
-            }
-            $re = self::globToRegex($pattern);
-            if (preg_match($re, $norm) === 1) {
+            $pattern = self::foldAscii(self::normalizeDenyPattern($pat));
+            if (self::matchesPath($pattern, $names, $ending)) {
                 return true;
             }
         }
@@ -686,7 +687,8 @@ final class Guards
         $holdback = max(64, $hb);
         $maxToken = max($holdback, $configuredMaxTok);
         $maxBlockRaw = (int) ($pr['maxBlockChars'] ?? 4096);
-        $maxBlock = max($maxToken, $maxBlockRaw > 0 ? $maxBlockRaw : 4096);
+        // An open key block can be discarded as soon as it fills the holdback.
+        $maxBlock = min($holdback, $maxBlockRaw > 0 ? $maxBlockRaw : 4096);
         $leftLimit = 96;
         $style = (string) ($pr['style'] ?? 'placeholder');
         $counts = [];
@@ -786,6 +788,7 @@ final class Guards
                             break;
                         }
                         $safeCut = min($safeCut, $bStart - $base);
+                        break;
                     }
                     $pemPos = $bEnd;
                 }
@@ -990,29 +993,18 @@ final class Guards
             while (preg_match(self::PEM_BEGIN_RE, $text, $bm, PREG_OFFSET_CAPTURE, $pos) === 1) {
                 $bStart = $bm[0][1];
                 $bEnd = $bStart + strlen($bm[0][0]);
-                $matchEnd = null;
-                if (preg_match(self::PEM_END_RE, $text, $em, PREG_OFFSET_CAPTURE, $bEnd) === 1) {
-                    $eStart = $em[0][1];
-                    if ($eStart - $bEnd >= 1 && $eStart - $bEnd <= 16384) {
-                        $matchEnd = $eStart + strlen($em[0][0]);
-                    }
-                } elseif (strlen($text) - $bEnd <= 16384) {
-                    $matchEnd = strlen($text);
+                $matchEnd = preg_match(self::PEM_END_RE, $text, $em, PREG_OFFSET_CAPTURE, $bEnd) === 1
+                    ? $em[0][1] + strlen($em[0][0])
+                    : strlen($text);
+                if (!isset($allowSet[substr($text, $bStart, $matchEnd - $bStart)])) {
+                    $candidates[] = [
+                        'category' => 'PEM_PRIVATE_KEY',
+                        'secret' => true,
+                        'start' => $bStart,
+                        'end' => $matchEnd,
+                    ];
                 }
-                if ($matchEnd !== null) {
-                    $val = substr($text, $bStart, $matchEnd - $bStart);
-                    if (!isset($allowSet[$val])) {
-                        $candidates[] = [
-                            'category' => 'PEM_PRIVATE_KEY',
-                            'secret' => true,
-                            'start' => $bStart,
-                            'end' => $matchEnd,
-                        ];
-                    }
-                    $pos = $matchEnd > $pos ? $matchEnd : $bEnd;
-                } else {
-                    $pos = $bEnd;
-                }
+                $pos = $matchEnd;
             }
         }
 
@@ -1814,10 +1806,11 @@ final class Guards
     {
         $norm = str_replace('\\', '/', $pattern);
         if (str_starts_with($norm, './')) {
-            while (str_starts_with($norm, './')) {
-                $norm = substr($norm, 2);
+            $start = 2;
+            while (substr($norm, $start, 2) === './') {
+                $start += 2;
             }
-            $norm = '/' . $norm;
+            $norm = '/' . substr($norm, $start);
         }
         $folder = strlen($norm) > 1 && str_ends_with($norm, '/');
         if ($norm !== '' && !str_contains($folder ? substr($norm, 0, -1) : $norm, '/')) {
@@ -1829,32 +1822,74 @@ final class Guards
         return $folder ? ltrim($norm, '/') : $norm;
     }
 
-    private static function globToRegex(string $pattern): string
+    private static function foldAscii(string $text): string
     {
-        $norm = ltrim($pattern, '/');
-        $buf = '~^';
-        $i = 0;
-        $n = strlen($norm);
-        while ($i < $n) {
-            if ($i + 3 <= $n && substr($norm, $i, 3) === '**/') {
-                $buf .= '(?:.*/)?';
-                $i += 3;
-            } elseif ($i + 2 <= $n && substr($norm, $i, 2) === '**') {
-                $buf .= '.*';
-                $i += 2;
-            } elseif ($norm[$i] === '*') {
-                $buf .= '[^/]*';
+        return strtr($text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz');
+    }
+
+    /** @param list<string> $pattern */
+    private static function matchesName(array $pattern, string $name): bool
+    {
+        // Split UTF-8 characters so ? consumes one character even without mbstring.
+        $chars = preg_split('//u', $name, -1, PREG_SPLIT_NO_EMPTY);
+        if ($chars === false) {
+            throw new \InvalidArgumentException('Use UTF-8 in file names');
+        }
+        $i = $j = $retry = 0;
+        $star = -1;
+        while ($j < count($chars)) {
+            $ch = $pattern[$i] ?? null;
+            if ($ch === '*') {
+                $star = $i++;
+                $retry = $j;
+            } elseif ($ch === '?' || $ch === $chars[$j]) {
                 $i++;
-            } elseif ($norm[$i] === '?') {
-                $buf .= '[^/]';
-                $i++;
+                $j++;
+            } elseif ($star >= 0) {
+                // Only the most recent star needs to grow on a mismatch.
+                $i = $star + 1;
+                $j = ++$retry;
             } else {
-                $buf .= preg_quote($norm[$i], '~');
-                $i++;
+                return false;
             }
         }
-        $buf .= '\z~isu';
-        return $buf;
+        while (($pattern[$i] ?? null) === '*') {
+            $i++;
+        }
+        return $i === count($pattern);
+    }
+
+    /** @param list<string> $names */
+    private static function matchesPath(string $pattern, array $names, string $ending): bool
+    {
+        // Each row says which path prefixes match the pattern so far.
+        $parts = explode('/', ltrim($pattern, '/'));
+        $size = count($names);
+        $row = array_fill(0, $size + 1, false);
+        $row[0] = true;
+        foreach ($parts as $index => $part) {
+            if ($part === '**') {
+                if ($index === count($parts) - 1) {
+                    // A folder rule needs at least one name below the folder.
+                    return in_array(true, array_slice($row, 0, $size), true);
+                }
+                for ($j = 1; $j <= $size; $j++) {
+                    $row[$j] = $row[$j] || $row[$j - 1];
+                }
+                continue;
+            }
+            $chars = preg_split('//u', $part, -1, PREG_SPLIT_NO_EMPTY);
+            if ($chars === false) {
+                throw new \InvalidArgumentException('Use UTF-8 in patterns');
+            }
+            for ($j = $size; $j > 0; $j--) {
+                $row[$j] = $row[$j - 1] && self::matchesName($chars, $names[$j - 1]);
+            }
+            $row[0] = false;
+        }
+        // A matching ancestor closes the file regardless of its ending.
+        return in_array(true, array_slice($row, 1, -1), true)
+            || ($row[$size] && str_ends_with($pattern, $ending));
     }
 
     /**
@@ -2079,11 +2114,7 @@ final class Guards
                     $out .= match ($raw[$i]) {
                         '"' => '"',
                         '\\' => '\\',
-                        'n' => "\n",
-                        'r' => "\r",
-                        't' => "\t",
-                        '/' => '/',
-                        default => $raw[$i],
+                        default => '\\' . $raw[$i],
                     };
                 } else {
                     $out .= $c;
@@ -2128,8 +2159,11 @@ final class Guards
         if (str_contains($value, '{') || str_contains($value, '}')) {
             throw new GuardsPolicyParseException('Write separate entries instead of braces', $lineNo);
         }
-        if (str_contains($raw, '\\')) {
+        if (str_contains($value, '\\')) {
             throw new GuardsPolicyParseException('Use / between folders', $lineNo);
+        }
+        if ($value === '/' || $value === './' || str_contains($value, '//')) {
+            throw new GuardsPolicyParseException('Write a name between slashes and after a leading slash', $lineNo);
         }
         $path = str_starts_with($value, './') ? substr($value, 2) : $value;
         foreach (explode('/', $path) as $part) {

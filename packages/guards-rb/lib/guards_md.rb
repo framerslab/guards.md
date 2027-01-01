@@ -629,7 +629,7 @@ module GuardsMd
             parse_list_string(raw_val, line_no, nil)
           when "guards_spec"
             spec = parse_yaml_string(raw_val, line_no)
-            raise ParseError.new("This file is written for #{spec}, and this program reads 1.0. Update it.", line_no) unless spec == "1.0"
+            raise ParseError.new("This file is written for #{spec}, and this program reads 1.0. Update the program.", line_no) unless spec == "1.0"
 
             policy["guardsSpec"] = spec
             saw_guards_spec = true
@@ -645,7 +645,11 @@ module GuardsMd
 
             policy["mode"] = mode
           when "preset"
-            policy["preset"] = parse_list_string(raw_val, line_no, nil)
+            preset = parse_list_string(raw_val, line_no, nil)
+            unless %w[coding-agent support-vault clinical-building-block custom].include?(preset)
+              raise ParseError.new("Unknown preset '#{preset}'", line_no)
+            end
+            policy["preset"] = preset
           when "allow_subdir_relax"
             policy["allowSubdirRelax"] = parse_yaml_bool(raw_val, key, line_no)
           when "boundaries", "pii_redaction", "redaction", "premise_guard", "anti_gaslighting"
@@ -890,15 +894,15 @@ module GuardsMd
       norm = normalize_posix_path(path.to_s)
       return false if norm.empty?
 
-      lower = norm.downcase
-      ending = SHOWN_ENDINGS.find { |suffix| lower.end_with?(suffix) } unless patterns.equal?(SELF_PROTECTED_PATTERNS)
+      names = norm.tr("A-Z", "a-z").split("/")
+      unless patterns.equal?(SELF_PROTECTED_PATTERNS)
+        ending = SHOWN_ENDINGS.find { |suffix| names.last.end_with?(suffix) }
+      end
       patterns.any? do |pat|
         next false if pat.nil? || pat.to_s.strip.empty?
 
-        pattern = normalize_deny_pattern(pat.to_s)
-        next false if ending && !pattern.downcase.end_with?("/**", ending)
-
-        glob_to_regex(pattern).match?(norm)
+        pattern = normalize_deny_pattern(pat.to_s).tr("A-Z", "a-z")
+        matches_path?(pattern, names, ending)
       end
     end
     alias match_deny_path match_deny_path?
@@ -955,7 +959,8 @@ module GuardsMd
       allowed_length = (pr["allowlist"] || []).map(&:length).max || 0
       holdback = [64, hb, [allowed_length, configured_max_tok].min].max
       max_token = [holdback, configured_max_tok].max
-      max_block = [max_token, pr["maxBlockChars"].to_i.positive? ? pr["maxBlockChars"].to_i : 4096].max
+      # An open key block can be discarded as soon as it fills the holdback.
+      max_block = [holdback, pr["maxBlockChars"].to_i.positive? ? pr["maxBlockChars"].to_i : 4096].min
       left_limit = 96
       counts = pr["style"] == "indexed-placeholder" ? Hash.new(0) : nil
       pem_active = expand_categories(pr).include?("PEM_PRIVATE_KEY")
@@ -1029,6 +1034,7 @@ module GuardsMd
                 break
               end
               safe_cut = [safe_cut, b_start - base].min
+              break
             end
             pem_pos = b_end
           end
@@ -1380,19 +1386,11 @@ module GuardsMd
           b_start = bm.begin(0)
           b_end = bm.end(0)
           em = PEM_END_RE.match(text, b_end)
-          match_end =
-            if em && (em.begin(0) - b_end >= 1) && (em.begin(0) - b_end <= 16_384)
-              em.end(0)
-            elsif em.nil? && (text.length - b_end <= 16_384)
-              text.length
-            end
-          if match_end
-            val = text[b_start...match_end]
-            candidates << { category: "PEM_PRIVATE_KEY", secret: true, start: b_start, finish: match_end } unless allow_set[val]
-            pos = match_end > pos ? match_end : b_end
-          else
-            pos = b_end
+          match_end = em ? em.end(0) : text.length
+          unless allow_set[text[b_start...match_end]]
+            candidates << { category: "PEM_PRIVATE_KEY", secret: true, start: b_start, finish: match_end }
           end
+          pos = match_end
         end
       end
 
@@ -1562,31 +1560,48 @@ module GuardsMd
       folder ? norm.sub(%r{\A/+}, "") : norm
     end
 
-    def glob_to_regex(pattern)
-      norm = pattern.delete_prefix("/")
-      buf = +"\\A"
-      i = 0
-      n = norm.length
-      while i < n
-        if i + 3 <= n && norm[i, 3] == "**/"
-          buf << "(?:.*/)?"
-          i += 3
-        elsif i + 2 <= n && norm[i, 2] == "**"
-          buf << ".*"
-          i += 2
-        elsif norm[i] == "*"
-          buf << "[^/]*"
+    def matches_name?(pattern, name)
+      # Only the most recent star needs to grow on a mismatch.
+      chars = name.chars
+      i = j = resume = 0
+      star = nil
+      while j < chars.length
+        if pattern[i] == "*"
+          star = i
+          resume = j
           i += 1
-        elsif norm[i] == "?"
-          buf << "[^/]"
+        elsif pattern[i] == "?" || pattern[i] == chars[j]
           i += 1
+          j += 1
+        elsif star
+          resume += 1
+          i = star + 1
+          j = resume
         else
-          buf << Regexp.escape(norm[i])
-          i += 1
+          return false
         end
       end
-      buf << "\\z"
-      Regexp.new(buf, Regexp::IGNORECASE | Regexp::MULTILINE)
+      pattern.drop(i).all? { |ch| ch == "*" }
+    end
+
+    def matches_path?(pattern, names, ending)
+      # Each row says which path prefixes match the pattern so far.
+      parts = pattern.delete_prefix("/").split("/")
+      row = [true] + Array.new(names.length, false)
+      parts.each_with_index do |part, index|
+        if part == "**"
+          # A folder rule needs at least one name below the folder.
+          return row[0...-1].any? if index == parts.length - 1
+
+          1.upto(names.length) { |j| row[j] ||= row[j - 1] }
+        else
+          chars = part.chars
+          names.length.downto(1) { |j| row[j] = row[j - 1] && matches_name?(chars, names[j - 1]) }
+          row[0] = false
+        end
+      end
+      # A matching ancestor closes the file regardless of its ending.
+      row[1...-1].any? || (row.last && (!ending || pattern.end_with?(ending)))
     end
 
     def union_preserve(a, b)
@@ -1754,15 +1769,8 @@ module GuardsMd
 
             i += 1
             esc = raw[i]
-            out << case esc
-                   when '"' then '"'
-                   when "\\" then "\\"
-                   when "n" then "\n"
-                   when "r" then "\r"
-                   when "t" then "\t"
-                   when "/" then "/"
-                   else esc
-                   end
+            out << "\\" unless esc == '"' || esc == "\\"
+            out << esc
           else
             out << c
           end
@@ -1796,7 +1804,10 @@ module GuardsMd
 
       raise ParseError.new("Remove ! and list only files to close", line_no) if value.start_with?("!")
       raise ParseError.new("Write separate entries instead of braces", line_no) if value.match?(/[{}]/)
-      raise ParseError.new("Use / between folders", line_no) if raw.include?("\\")
+      raise ParseError.new("Use / between folders", line_no) if value.include?("\\")
+      if value == "/" || value == "./" || value.include?("//")
+        raise ParseError.new("Write a name between slashes and after a leading slash", line_no)
+      end
       value.delete_prefix("./").split("/").each do |part|
         raise ParseError.new("Remove . and .. except for an initial ./", line_no) if %w[. ..].include?(part)
         if part.include?("**") && part != "**"

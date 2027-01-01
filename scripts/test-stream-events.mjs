@@ -467,14 +467,14 @@ test('Addresses of a database with a password, and keys of OpenRouter', () => {
 test('Ordinary rows of numbers, counts of files, versions and addresses of Git stay as they are', () => {
   const git = ['git', 'github.com'].join('@');
   for (const text of [
-    'batch sizes: 256 512 1024 2048', '--sizes 256 512 1024', '800 600\n2026 1080', '256\n512\n1024', '[256, 512, 1024]',
+    'batch sizes: 256 512 1024 2048', '--sizes 256 512 1024', 'Use context sizes 256 512 1024 for each model.', 'number of tokens: 256 512 1024', 'text sizes 256 512 1024', '800 600\n2026 1080', '256\n512\n1024', '[256, 512, 1024]',
     '256 GB USB Drive', 'Found 3 files in Google Drive', '5 files saved to Drive', '7 Steps to Lead the Way', '2 files moved to Shared Drive',
     `"resolved": "git+ssh://${git}/acme/tool.git#0123456789abcdef0123456789abcdef01234567"`, `${git}:a/b.git`, `ssh://${git}:22/a/b.git`,
     'v1.2.3-beta.1+10.0.0.1', 'run 2026-12-31-20-02-02.log', ['icon', '2x.avif'].join('@'), 'https://example.com/u/johnny/', 'src/u/helpers',
   ]) sameInPieces(text, text);
   const mail = ['jane.roe', 'acme-mail.com'].join('@');
   for (const [text, expected] of [
-    ['call 415 555 2671 now', 'call [PHONE] now'], ['+1 415 555 2671', '[PHONE]'], ['(415) 555-2671', '[PHONE]'], ['415-555-2671', '[PHONE]'],
+    ['call 415 555 2671 now', 'call [PHONE] now'], ['text 415 555 2671', 'text [PHONE]'], ['my number: 415 555 2671', 'my number: [PHONE]'], ['+1 415 555 2671', '[PHONE]'], ['(415) 555-2671', '[PHONE]'], ['415-555-2671', '[PHONE]'],
     ['12 Oak Drive', '[STREET_ADDRESS]'], ['1600 Amphitheatre Way, Suite 4', '[STREET_ADDRESS]'], ['9 Elm Court', '[STREET_ADDRESS]'], ['55 main St', '[STREET_ADDRESS]'],
     [`ssh://${mail}/x`, 'ssh://[EMAIL]/x'], [`write to ${mail}`, 'write to [EMAIL]'], ['00-1A-2B-3C-4D-5E', '[MAC_ADDRESS]'],
     ['https://www.reddit.com/u/johnny_d', 'https://www.reddit.com/[SOCIAL_HANDLE]'], ['u/johnny_d said', '[SOCIAL_HANDLE] said'],
@@ -498,4 +498,16 @@ test('A whole number that JavaScript would round passes the guarded fetch as it 
   const answer = await guarded('https://example.invalid/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: `{"seed":9007199254740993,"messages":[{"role":"user","content":"I am ${mail}"}]}` });
   assert.equal(await answer.text(), '{"revision":9007199254740993,"price":1.5,"message":"write to [EMAIL]"}');
   assert.ok(sent.includes('"seed":9007199254740993') && !sent.includes(mail), sent);
+});
+
+test('Plain text that is held back goes out before the event that ends the answer, and a ping does not cut a key in two', async () => {
+  const through = async (body) => {
+    const guarded = createGuardedFetch({ fetch: async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }) });
+    return (await guarded('https://example.invalid/')).text();
+  };
+  const body = 'event: delta\ndata: hello\n\nevent: done\ndata: {"done":true}\n\n';
+  assert.equal(await through(body), body);
+  const key = `ghp_${'a1B2c3D4'.repeat(5).slice(0, 36)}`;
+  const out = await through(`event: delta\ndata: the key is ${key.slice(0, 20)}\n\nevent: ping\ndata: {"type":"ping"}\n\nevent: delta\ndata: ${key.slice(20)}\n\nevent: done\ndata: {"done":true}\n\n`);
+  assert.ok(out.includes('the key is [GITHUB_PAT_REDACTED]') && !out.includes(key.slice(4, 20)) && out.indexOf('REDACTED') < out.indexOf('"done"'), out);
 });

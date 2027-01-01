@@ -1461,7 +1461,7 @@ const STREAM_RULES = [
       return true;
     },
   },
-  { category: 'PHONE', isSecret: false, stage: 'post', re: /(?<!\d)(?:\+?1[-.\s]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})[-. \t][2-9]\d{2}[-. \t]\d{4}(?!\d)/g, validate: (m, full, start) => !/^\d{3}[ \t]\d{3}[ \t]\d{4}$/.test(m) || /(?:phone|tel|call|mobile|cell|fax|contact|sms|text|whatsapp|number)\b[^\n]{0,24}$/i.test(full.slice(Math.max(0, start - 40), start)) },
+  { category: 'PHONE', isSecret: false, stage: 'post', re: /(?<!\d)(?:\+?1[-.\s]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})[-. \t][2-9]\d{2}[-. \t]\d{4}(?!\d)/g, validate: (m, full, start) => !/^\d{3}[ \t]\d{3}[ \t]\d{4}$/.test(m) || /\b(?:(?:tele|cell)?phones?|tel|call|calling|mobile|cell|fax|contact|sms|whatsapp)\b[^\n]{0,24}$|\b(?:text|number)\b[ \t:#.]{0,3}$/i.test(full.slice(Math.max(0, start - 40), start)) },
   { category: 'IP_ADDRESS', isSecret: false, stage: 'post', re: /(?<![.\dA-Za-z])(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?![.\dA-Za-z])/g },
   { category: 'MAC_ADDRESS', isSecret: false, stage: 'post', re: /\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g, validate: (m, full, start) => !/(?<!\d)(?:19|20)\d{2}-$/.test(full.slice(Math.max(0, start - 6), start)) },
   { category: 'DATE_OF_BIRTH', isSecret: false, stage: 'post', re: /\b(?:dob|date[ \t]{1,4}of[ \t]{1,4}birth|born(?:[ \t]{1,4}on)?)[ \t]{0,4}[:=-]?[ \t]{0,8}(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4})\b/gi, valueGroup: 1 },
@@ -2347,6 +2347,14 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
       return safe ? [...ended, rawFrame(safe)] : ended;
     }
 
+    // Plain text that is still held back stands before this event, so it goes out first. A sign of life between two pieces does not end it.
+    if (!/^(?:ping|heartbeat|keep-?alive)$/i.test(String(parsed.type ?? ''))) {
+      const waiting = flushMatchingChannels('raw');
+      if (waiting.length > 0) {
+        framesProcessed -= 1; // this event is counted once
+        return [...waiting, ...processSingleFrame(frame)];
+      }
+    }
     const originalFrame = () => formatSseFrame(nonDataLines, parsed, frame);
     const prefixFrames = [];
 

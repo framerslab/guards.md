@@ -3235,7 +3235,12 @@ function commandFiles(text, found = [], depth = 0) {
         } else if (looksFor) looksFor = false;
         else if (!isLeftOut) files.push(word);
       }
-      if (isQuiet || ((name === 'perl' || name === 'ruby') && !given.some(({ word }) => /^-[a-z]*[np]/.test(word)))) continue;
+      if (isQuiet) continue;
+      if (/^(?:perl|ruby)$/.test(name)) { // perl -ne '...' file reads the file, perl file runs it
+        const start = given.findIndex(({ word }) => !word.startsWith('-'));
+        const flags = given.slice(0, Math.max(0, start)).map(({ word }) => (/^-[a-z]{1,4}$/.test(word) ? word : '')).join('');
+        if (!/[np]/.test(flags) || !flags.includes('e')) continue;
+      }
       if (/^(?:g|bsd)?tar$/.test(name) && !given.some(({ word }, i) => (i === 0 ? /^-?[a-zA-Z]*[cru]/.test(word) : /^-[a-zA-Z]*[cru]/.test(word)) || /^--(?:create|append|update)$/.test(word))) continue;
       if (COPIES_RE.test(name) && files.length > 1 && !given.some(({ word }) => /^(?:-t|--target-directory)/.test(word))) files.pop();
       for (const one of files) push(one, folder);

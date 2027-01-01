@@ -29,13 +29,14 @@ defmodule Mix.Tasks.Guards.Redact do
           end
       end
 
-    :ok = :io.setopts(:standard_io, encoding: :latin1)
+    # Standard input gives characters, not bytes, from OTP 26 on.
+    :ok = :io.setopts(:standard_io, encoding: :unicode)
 
-    IO.binstream(:stdio, 4096)
+    IO.stream(:stdio, :line)
     |> GuardsMd.stream(policy)
-    |> Enum.each(&IO.binwrite(:stdio, &1))
+    |> Enum.each(&IO.write(:stdio, &1))
   rescue
-    ArgumentError -> fail("Expected UTF-8 text", 2)
+    _ in [ArgumentError, IO.StreamError] -> fail("Expected UTF-8 text", 2)
   end
 
   defp fail(reason, code) do

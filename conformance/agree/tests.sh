@@ -9,6 +9,8 @@ try() { local name="$1"; shift; echo "::group::$name"; "$@"; local code=$?; echo
 shared() { local out; out="$("$@" 2>&1)"; echo "$out" | tail -n 25; echo "$out" | grep -q "CONFORMANCE PASS: $cases checks"; }
 rust() { (cd packages/guards-rs && "$@"); }
 java() { (cd packages/guards-md-java && "$@"); }
+# A text with letters of other scripts goes through the command as it is, apart from what is taken out.
+elixir_pipe() { [ "$(printf 'Ключ 🌿 alice@company.org\n' | elixir_package guards.redact)" = 'Ключ 🌿 [EMAIL]' ]; }
 elixir_package() { (cd packages/guards-ex && MIX_ENV=test mix "$@"); }
 case "$1" in
   javascript)
@@ -23,6 +25,7 @@ case "$1" in
     try "the formatting" elixir_package format --check-formatted
     try "compile without warnings" elixir_package compile --warnings-as-errors
     try "the package's own tests" elixir_package test
+    try "a text through the command" elixir_pipe
     try "the $cases shared cases" shared elixir_package guards.verify_conformance --fixtures ../../conformance/guards-md-v1/fixtures.json ;;
   php)
     try "the $cases shared cases and the package's own tests" shared php packages/guards-php/test_guards.php ;;

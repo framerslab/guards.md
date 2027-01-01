@@ -112,7 +112,7 @@ defmodule GuardsMd.Checks do
     trimmed = Regex.replace(~r/\A[ \t]+|[ \t]+\z/, value, "")
 
     code =
-      ~R"""
+      ~r"""
       \A(?:os\.getenv|os\.environ|process\.env|import\.meta\.env|
           system\.getenv|std::env|env\[|https?://)
       """x

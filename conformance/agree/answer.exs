@@ -1,4 +1,4 @@
-# Run from packages/guards-ex with mix run ../../conformance/agree/answer.exs.
+# Run from packages/guards-ex: mix run ../../conformance/agree/answer.exs <lines> <answers>
 defmodule Agree do
   alias GuardsMd.{JSON, ParseError, Policy}
 
@@ -39,9 +39,13 @@ defmodule Agree do
   end
 end
 
-:ok = :io.setopts(:standard_io, encoding: :latin1)
+# Files, because standard input gives characters and not bytes from OTP 26 on.
+[lines, answers] = System.argv()
 
-IO.binread(:stdio, :eof)
-|> :binary.split("\n", [:global])
-|> Enum.drop(-1)
-|> Enum.each(&IO.binwrite(:stdio, [Agree.line(&1), "\n"]))
+said =
+  File.read!(lines)
+  |> :binary.split("\n", [:global])
+  |> Enum.drop(-1)
+  |> Enum.map(&[Agree.line(&1), "\n"])
+
+File.write!(answers, said)

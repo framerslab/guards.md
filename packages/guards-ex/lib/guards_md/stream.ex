@@ -212,7 +212,7 @@ defmodule GuardsMd.Stream do
 
   defp pending(text, active, base) do
     password =
-      ~R"""
+      ~r"""
       (?:
         (?:password|passwd|passphrase|pwd)["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}
         |--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})
@@ -221,7 +221,7 @@ defmodule GuardsMd.Stream do
       """uxi
 
     uri =
-      ~R"""
+      ~r"""
       (?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^ \t\r\n'"]*\z
       """xi
 

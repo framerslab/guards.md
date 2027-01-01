@@ -23,5 +23,7 @@ case "$1" in
     ask=(java -cp "packages/guards-md-java/target/classes${part}packages/guards-md-java/target/agree" md.guards.Agree) ;;
   *) echo "No such language: $1" >&2; exit 2 ;;
 esac
-for name in parse probes merge lower match fmatch mmatch; do "${ask[@]}" < "$lines/$name.txt" > "$answers/$name.txt"; done
+for name in parse probes merge lower match fmatch mmatch; do
+  if [ "$1" = elixir ]; then "${ask[@]}" "$lines/$name.txt" "$answers/$name.txt"; else "${ask[@]}" < "$lines/$name.txt" > "$answers/$name.txt"; fi
+done
 echo "$1 answered $(cat "$answers"/*.txt | wc -l | tr -d ' ') lines"

@@ -207,25 +207,7 @@ jobs:
               if (!favRaw.includes("fill=\"#15854E\"") || !favRaw.includes("prefers-color-scheme: dark")) {
                 throw new Error("Missing direct fill or dark media rule in site/favicon.svg");
               }
-              for (const p of [
-                "site/index.html",
-                "site/404.html",
-                "site/agents/index.html",
-                "site/evals/index.html",
-                "site/packages/index.html",
-                "site/redaction/index.html",
-                "site/spec/index.html",
-                "site/editor/index.html",
-                "site/self-host/index.html",
-                "site/faq/index.html",
-                "site/about/index.html",
-                "site/contact/index.html",
-                "site/privacy/index.html",
-                "site/terms/index.html",
-                "site/blog/index.html",
-                "site/blog/guards-md-vs-agents-md-vs-llms-txt/index.html",
-                "site/blog/why-passwords-redact-one-way-session-vaults/index.html",
-              ]) {
+              for (const p of fs.readdirSync("site", { recursive: true }).map(String).filter((f) => f.endsWith(".html")).map((f) => "site/" + f.replaceAll("\\", "/"))) {
                 const html = fs.readFileSync(p, "utf8");
                 if (!html.includes("class=\"theme-glyph\"") || !/href=\"\/blog\/\"[^>]*>Engineering notes<\/a>/.test(html)) {
                   throw new Error("Missing unified theme-glyph or Engineering notes footer link in " + p);

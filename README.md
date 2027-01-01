@@ -185,13 +185,13 @@ All 10 language libraries pass the same [268 conformance cases](./conformance/gu
 | --- | --- | --- |
 | JavaScript / TypeScript | `npm install guards-sdk` | Zero dependencies; Node 18+, Deno, Bun, Workers, browsers |
 | Python | `pip install guards-md` | Standard library only ([README](./packages/guards-md-py/README.md)) |
-| Go | `go get guards.md@v1.6.0` | Standard library only ([pkg.go.dev](https://pkg.go.dev/guards.md)) |
-| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.0 guards` | `regex-lite` only ([README](./packages/guards-rs/crates/guards/README.md)) |
-| Java / Kotlin / Scala | [guards-md-1.6.0.jar](https://github.com/framerslab/guards.md/releases/download/v1.6.0/guards-md-1.6.0.jar) | Standard library only, Java 17+ ([README](./packages/guards-md-java/README.md)) |
+| Go | `go get guards.md@v1.6.1` | Standard library only ([pkg.go.dev](https://pkg.go.dev/guards.md)) |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.1 guards` | `regex-lite` only ([README](./packages/guards-rs/crates/guards/README.md)) |
+| Java / Kotlin / Scala | [guards-md-1.6.1.jar](https://github.com/framerslab/guards.md/releases/download/v1.6.1/guards-md-1.6.1.jar) | Standard library only, Java 17+ ([README](./packages/guards-md-java/README.md)) |
 | .NET / C# | `dotnet add package Guards.Md` | Standard library only, .NET 8+ ([README](./packages/guards-dotnet/Guards.Md/README.md)) |
 | Ruby | `gem install guards-md` | Standard library only, Ruby 3.1+ ([README](./packages/guards-rb/README.md)) |
 | PHP | [packages/guards-php](./packages/guards-php) | Single file, PHP 8.1+ |
-| Elixir | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.0", sparse: "packages/guards-ex"}` | Zero dependencies ([README](./packages/guards-ex/README.md)) |
+| Elixir | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.1", sparse: "packages/guards-ex"}` | Zero dependencies ([README](./packages/guards-ex/README.md)) |
 | C++ | [guards.hpp](./packages/guards-cpp/include/guards.hpp) | Single C++17 header + C ABI ([README](./packages/guards-cpp/README.md)) |
 
 ---
@@ -209,7 +209,7 @@ Validate `GUARDS.md` files in GitHub Actions and block staged secrets or closed 
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/framerslab/guards.md
-    rev: v1.6.0
+    rev: v1.6.1
     hooks:
       - id: guards-md-check
       - id: guards-md-pre-commit

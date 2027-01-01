@@ -9,7 +9,7 @@ To set up a coding agent, use `npx guards-md init --hooks`; this package is for 
 ## Install
 
 ```bash
-gem install guards-md -v 1.6.0
+gem install guards-md -v 1.6.1
 ```
 
 ## Usage

@@ -1,5 +1,5 @@
 // Shared by every page: the menu, copy buttons, wide tables, syntax highlights and the anonymous visit count.
-import { initSyntaxHighlighting } from './ui.js?v=20270101h';
+import { initSyntaxHighlighting } from './ui.js?v=20270101i';
 
 const PLAUSIBLE_IGNORE_KEY = 'plausible_ignore';
 

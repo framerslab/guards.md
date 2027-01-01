@@ -9,7 +9,7 @@ To set up a coding agent, use `npx guards-md init --hooks`; this package is for 
 ## Install
 
 ```bash
-cargo add --git https://github.com/framerslab/guards.md --tag v1.6.0 guards
+cargo add --git https://github.com/framerslab/guards.md --tag v1.6.1 guards
 ```
 
 ## Example
@@ -50,7 +50,7 @@ Parse the root file, then call `merge_subfolder(&parent, child_markdown, "apps/p
 
 ## Test it
 
-The 228 test cases that every language version shares are in the crate:
+The 268 test cases that every language version shares are in the crate:
 
 ```rust
 use guards::{verify_conformance, EMBEDDED_FIXTURES_JSON};

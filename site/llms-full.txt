@@ -209,7 +209,7 @@ Page: https://www.guards.md/agents/
 
 ## Stop AI coding agents from reading .env: agent by agent
 
-GUARDS.md closes `.env` and key files to the coding agents on this page, and a program checks each call before it runs. What differs is what you have to do once before the check counts. We say which agents we have started ourselves and which we have not.
+The installer sets up 20 coding agents to keep `.env` and key files closed. In 13 of them a program checks each call before it runs. The other seven have only an ignore list or a setting of their own. The table says what you do once in each, and which ones we have started ourselves.
 
 | Agent | Started by us | Opening `.env` | What you do once |
 | [Claude Code](https://www.guards.md/agents/claude-code/) | Yes, 2.1.358 | Refused | Trust the folder when it asks |
@@ -219,7 +219,10 @@ GUARDS.md closes `.env` and key files to the coding agents on this page, and a p
 | Codex in the ChatGPT app | Yes, 26.1218 | Refused after you approve the check | Trust the folder and approve the check |
 | [GitHub Copilot CLI](https://www.guards.md/agents/copilot/) | Yes, 1.0.129 | Refused | Trust the folder |
 | [Antigravity CLI](https://www.guards.md/agents/antigravity/) | Yes, 1.6.6 | Refused | Add it |
-| Cursor (now Grok Build), Cline | Not yet | Not tested by us | Add them, and switch hooks on where the agent asks for it |
+| Cursor (now Grok Build), Cline, Qwen Code, Kiro, Factory Droid, Windsurf | Not yet | Not tested by us | Add them, and say yes to the hooks where the agent asks for it |
+| Zed, JetBrains AI Assistant, Augment, Roo Code, Continue, Goose, Aider | No | No check, only their own ignore list or setting | Add them with `--all-agents` |
+
+`npx guards-md init --hooks` sets up Claude Code, Codex and OpenCode, and others that it finds on your computer, such as Antigravity and Cursor. It names the ones it has set up.
 
 Start the agent at the top of the repository. Started in a folder below it, as in `cd src && claude`, Claude Code and Gemini CLI do not read the settings at the top. The check is not there then, and `.env` can be read.
 
@@ -282,33 +285,132 @@ npx guards-md install-hooks --agent antigravity
 
 We tried Antigravity's command line by hand on a Mac, with its prompts off. Shell commands and its file tool were both refused. The app reads the same file once you trust the folder, but we have not started the app ourselves. [Antigravity's own deny rules, and where they stop](https://www.guards.md/agents/antigravity/)
 
-### Cursor (now Grok Build) and Cline
+### Cursor (now Grok Build), Cline, Qwen Code, Kiro and Factory Droid
+
+These agents get the same check, in the place that each vendor documents. We have not started them ourselves yet, so try it before you rely on it: put a made-up value in `.env` and ask the agent to read it.
+
+```
+npx guards-md install-hooks --agent qwen
+```
+
+- **Cursor** (`--agent cursor`) has been called [Grok Build since 30 November 2026](https://grok.com/news/cursor-is-now-grok-build). The installer writes `.cursor/hooks.json`, which [its Agents Window reads](https://cursor.com/docs/hooks.md).
+- **Grok Build in the terminal** (`--agent grok`): start `grok` in the folder once and trust its hooks with `/hooks-trust`. [Until you do, they do not run.](https://docs.grok.com/build/features/hooks)
+- **Cline** (`--agent cline`) runs the check only when hooks are switched on in its settings.
+- **Qwen Code** (`--agent qwen`): start `qwen` in the folder once without `--yolo` and approve the hooks it lists. Do that again after an update that changes them.
+- **Kiro** (`--agent kiro`): its documentation says that hooks [start by themselves with a session](https://kiro.dev/docs/hooks/).
+- **Factory Droid** (`--agent factory`): trust the folder when Droid asks. [Until you do, it runs no hooks.](https://docs.factory.com/harness/hooks)
+- **Windsurf** (`--agent windsurf`): the installer writes the file that older versions read. The agent that has replaced it since does not read that one.
+
+### Ignore lists for Zed, JetBrains, Augment, Roo Code, Continue, Goose and Aider
+
+We set up no check for these seven, so shell commands are not checked there. They get the closed files in an ignore list or a setting of their own.
 
 ```
 npx guards-md init --hooks --all-agents
 ```
 
-This writes the check where each vendor's documentation says it belongs. We have not started these two ourselves yet, so try it before you rely on it: put a made-up value in `.env` and ask the agent to read it.
-
-- **Cursor** has been called [Grok Build since 30 November 2026](https://grok.com/news/cursor-is-now-grok-build). The installer writes `.cursor/hooks.json`, which [its Agents Window reads](https://cursor.com/docs/hooks.md). The Terminal UI reads `.grok/hooks`, and the installer does not write there.
-- **Cline** runs the check only when hooks are switched on in its settings.
-The same command also leaves an ignore file and a note for Aider, Goose, Roo Code and Continue. That is a request the agent can overlook. For Windsurf it writes the file that older versions read, and the agent that has replaced it since does not.
+- **Zed:** the setting `private_files` in `.zed/settings.json`, for its read tool.
+- **JetBrains AI Assistant:** `.aiignore`. Switch on "Enable .aiignore" under Settings, Tools, AI Assistant, Project Settings. JetBrains says [not to rely on it for credentials](https://www.jetbrains.com/help/ai-assistant/disable-ai-assistant.html).
+- **Augment:** `.augmentignore`. It affects indexing only.
+- **Roo Code, Continue and Goose:** `.rooignore`, `.continueignore` or `.gooseignore`, and a note that points the agent at `GUARDS.md`. That is a request the agent can overlook.
+- **Aider:** `.aiderignore`, and `GUARDS.md` among the files it reads.
 
 ### Permission prompts off (YOLO mode)
 
 If you work with an agent all day, you have probably turned its permission prompts off. You can keep it that way and still have a short list of files that stay closed. We keep [a longer list for this](https://github.com/framerslab/guards.md/tree/master/examples/prompts-off), with cloud credentials, package tokens and Terraform state as well as `.env` and keys.
 
-The list is about files, and it does not make the agent careful. It can still delete, push and upload. When nobody is watching, give it a container or a virtual machine to work in.
+The list is about files, and it does not make the agent careful. It can still delete, push and upload. You can have it ask you before it publishes, deploys or deletes data, also with the prompts off. When nobody is watching, give it a container or a virtual machine to work in.
 
 ### Let an agent publish and deploy
 
-The check looks for closed files in a command. `npm publish`, `gh release create` and `git push` name none, so the check lets them run, and they use your login.
+The check looks for closed files in a command. `npm publish`, `gh release create` and `git push` name none, so the check lets them run, and they use your login. If you want to say yes each time, have the agent ask you first.
 
 - **With the tool's own login.** Log in once yourself, for example with `npm login` or `gh auth login`. The agent can then run `gh release create` or `git push`. At `npm publish`, npm asks for your second factor unless your token may skip it. In npm 12 the agent can run `npm stage publish`, and you release that version yourself with `npm stage approve`.
-- **With the login files closed.** npm keeps its token in `~/.npmrc`, and the list from the installer does not close that file. The editor has [a list for publishing](https://www.guards.md/editor/?template=publishing) that closes `.npmrc`, `.aws`, `.ssh` and `.config/gh`. The commands above run with it too.
+- **With the login files closed.** npm keeps its token in `~/.npmrc`, and the list from the installer does not close that file. `npx guards-md init --hooks --preset publishing` writes a list that closes `.npmrc`, `.aws`, `.ssh` and `.config/gh` as well, and asks you before the agent publishes or deploys. The tools use their logins with it too. [Open it in the editor](https://www.guards.md/editor/?template=publishing)
 - **With a token in .env.** `node --env-file=.env publish.mjs` and `docker compose --env-file .env up` run, and so does a script in `package.json` that loads the file. `npx dotenv -e .env -- npm publish` is refused on the command line, so put it into such a script. `source .env` is refused, because the rest of the line could print a value with `echo`.
-- **With every token open to the agent.** If you want the agent to read your tokens and use them itself, start from the example [True YOLO mode](https://www.guards.md/editor/?template=yolo). Its list is empty, and a key in a command goes through. What the agent reads goes to the model it runs on. The check still refuses edits of `GUARDS.md`, and `npx guards-md init --hooks --git` also refuses a commit that holds a key.
+- **With every token open to the agent.** If you want the agent to read your tokens and use them itself, run `npx guards-md init --hooks --preset yolo`, or start from the example [True YOLO mode](https://www.guards.md/editor/?template=yolo) in the editor. The list is empty, and a key in a command goes through. What the agent reads goes to the model it runs on. The check still refuses edits of `GUARDS.md`. With `--git` it also refuses a commit that holds a key.
+A preset writes a whole `GUARDS.md`. If you have one already, add `--force`, and the old file is kept as `GUARDS.md.bak`.
+
 The list does not cover a token that is already in the agent's environment, where `printenv` shows it, or one that a tool prints when asked, as `gh auth token` does. An agent that can change `publish.mjs` can also make it print the token. If a token must never get out, publish from your build server, with a person who approves each release.
+
+### Be asked before an agent publishes, deploys or deletes data
+
+GUARDS.md can also say what needs your yes, and what an agent may not do at all. Add these lines between its two `---` lines:
+
+```
+actions:
+  publish_package: ask
+  deploy: ask
+  delete_data: deny
+```
+
+`ask` shows you a question before the call runs, and `deny` refuses the call. A kind of action without a line is let through. [The editor](https://www.guards.md/editor/) has a choice for each kind of action, under Settings.
+
+**Update first.** If your check is older than version 1.5.0, run `npx guards-md@latest sync` and commit the change. An older check does not know `actions` and refuses every call.
+
+#### What each name covers
+
+| Name | What it covers |
+| `publish_package` | Packages, container images and releases: `npm publish`, `docker push`, `gh release create` |
+| `deploy` | Deployments and infrastructure: `vercel deploy`, `kubectl apply`, `terraform apply` |
+| `delete_data` | Data in a database or a bucket: `DROP TABLE` in `psql`, `aws s3 rm` |
+| `spend_money` | Payments, refunds, domains and cloud servers: `stripe refunds create`, `vercel domains buy` |
+| `post_public` | Issues, pull requests, comments and posts: `gh pr create`, or a tool that posts on X |
+| `send_message` | Messages in Slack, Discord or Telegram: a tool that sends one, or `curl` to a webhook |
+| `send_email` | Mail: a tool that sends it, or a program such as `sendmail` |
+
+Drafts, dry runs and plans go through, such as `npm publish --dry-run` and `terraform plan`.
+
+#### Which agents ask you
+
+Claude Code, Antigravity, GitHub Copilot and Gemini CLI show the question. The other agents with a check refuse the call and say why. In agents without a check, such as Aider and Zed, nothing changes.
+
+In Claude Code 2.1.358 it looks like this, a little shortened:
+
+```
+npm publish
+
+Hook PreToolUse:Bash requires confirmation for this command:
+GUARDS.md actions.publish_package asks you first: `npm publish`.
+
+Do you want to proceed?
+❯ 1. Yes
+  2. No
+```
+
+It also comes with permission prompts off. We have seen that in Claude Code with `--dangerously-skip-permissions` and in Gemini CLI 0.62.0 with `--yolo`. Antigravity and GitHub Copilot we have not tried yet. In `claude -p` nobody can answer, and the call is refused.
+
+#### What the check does not recognise
+
+- **A script.** The check reads the command, not what a script does. `npm run release`, `make deploy` and `./deploy.sh` run, even when they publish or deploy.
+- **A tool with a name that says nothing,** such as `run_task`.
+- **What none of the seven names covers,** such as `git push` or deleting files with `rm`.
+For these, take a name of your own and list the commands or the tools. This asks before every `git push`:
+
+```
+actions:
+  push:
+    decision: ask
+    commands: ["git push"]
+```
+
+Tools are listed the same way, under `tools`. Run `npx guards-md sync` after you have added some, so that Claude Code and Codex send them to the check. Codex then needs your approval of the check again.
+
+### Rules for one session
+
+This adds rules on top of `GUARDS.md` for a few hours. The file itself is not changed.
+
+```
+npx guards-md session apply --prompt "Do not deploy, and keep invoices/ closed"
+```
+
+The sentence is read by its words, in English and without a model. The command prints the rules it found and what it did not understand, so read that before you rely on it.
+
+- **Who they count for.** When you run the command in a terminal, the rules count for every agent session in this checkout. Run from inside Claude Code, they count for that one session. Agents that have only an ignore list do not read them, and git commits are not held to them.
+- **How long.** Eight hours. `--ttl-minutes` sets another time, up to thirty days. Closing the chat does not end them.
+- **How they end.** At that time, or when you run `npx guards-md session clear`. The check refuses this command to an agent.
+- **What they can do.** They only add. A file or an action that `GUARDS.md` refuses stays refused.
+`npx guards-md session status` shows what is in force. `npx guards-md session promote` prints the lines that put the rules into `GUARDS.md` for good.
 
 ### Guardrails for MCP servers
 
@@ -318,11 +420,11 @@ An MCP server is a separate program that your agent talks to, and it can open fi
 npx mcp-guards wrap-config .mcp.json
 ```
 
-It refuses a call that gives a closed file as a path, and takes secrets out of what the server sends back. Add `--dry-run` to see the changes first.
+It refuses a call that gives a closed file as a path, and takes secrets out of what the server sends back. A call that `actions` names is refused there, with `ask` too, because this program has nobody to ask. Add `--dry-run` to see the changes first.
 
 ### Your agent is missing?
 
-[Open an issue](https://github.com/framerslab/guards.md/issues) with its name and a link to its documentation about hooks. We add an agent once we have started it ourselves and seen the check refuse a file.
+[Open an issue](https://github.com/framerslab/guards.md/issues) with its name and a link to its documentation about hooks. We say that the check holds in an agent once we have started it ourselves and seen a file refused.
 
 ---
 

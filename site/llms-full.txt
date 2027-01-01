@@ -1804,7 +1804,7 @@ npx guards-md init --hooks
 | C++ | `curl -LO https://raw.githubusercontent.com/framerslab/guards.md/master/packages/guards-cpp/include/guards.hpp` | One header for C++17 and newer, without other libraries. It has a C interface too. |
 | Elixir | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.0", sparse: "packages/guards-ex"}` | A line for `deps` in mix.exs, for Elixir 1.15 and newer, without other packages. Not on Hex yet, so Mix takes it from the repository. |
 
-None of them needs an account, and all of them are under Apache-2.0. With every change they run the same [268 shared test cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on [Linux, macOS and Windows](https://github.com/framerslab/guards.md/actions/workflows/systems.yml).
+None of them needs an account, and all of them are under Apache-2.0. With every change they run the same [228 shared test cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on [Linux, macOS and Windows](https://github.com/framerslab/guards.md/actions/workflows/systems.yml).
 
 ### The same example in each language
 

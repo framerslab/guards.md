@@ -5382,7 +5382,7 @@ function readShell(src, out, run, at = 0, inside = false, scope = '', depth = 0,
       kind = { more: ch === '>' && next === '>', fd: numbered === 1 ? undefined : numbered };
       if (next === '(') {
         const made = substitution(src, i);
-        refer(made.ref, true, '');
+        refer({ ...made.ref, isFile: ch === '<' }, true, '');
         i = made.end;
       } else if (src.startsWith('<<<', i)) {
         i += 2;
@@ -5824,8 +5824,10 @@ const ACTION_STARTERS = {
   dotenvx: { by: 'run', takes: '-f --env-file -fv --env-vault-file -e --env', dashes: true },
   watchexec: { takes: '-e --exts -w --watch -i --ignore -f --filter -d --debounce -s --signal', line: true },
   lerna: { by: 'exec', takes: '--scope --ignore --concurrency', dashes: true },
+  'ssh-agent': { takes: '-a -t -E -O -P' },
   'screen|entr': { takes: '-S -t -s -c -p -h -T' },
-  tmux: { by: 'new-session|new|new-window|neww|split-window|splitw|respawn-pane', takes: '-s -t -n -c -x -y -F -e -l -p', line: true },
+  git: { by: 'submodule foreach', takes: '', line: true },
+  tmux: [{ by: 'send-keys|send', takes: '-t -N', line: true }, { by: 'new-session|new|new-window|neww|split-window|splitw|respawn-pane', takes: '-s -t -n -c -x -y -F -e -l -p', line: true }],
   hyperfine: { takes: '-r --runs -w --warmup -m --min-runs -M --max-runs -p --prepare -c --cleanup -n --command-name -S --shell -i -u --time-unit --export-json --export-markdown', line: true },
 };
 const actionStarters = byProgram(ACTION_STARTERS);
@@ -5936,6 +5938,16 @@ function startedBy({ program, key, words, handed, code }) {
     return own.length < words.length ? [{ words: own }] : [];
   }
   if (program === 'eval') return [{ text: words.slice(1).map((word) => word.text).join(' ') }];
+  if (program === 'ssh') { // ssh -p 2222 me@host "cd app && git push"
+    let i = 1;
+    for (; words[i] && /^-./.test(words[i].text); i += 1) if (/^-[46AaCfGgKkMNnqsTtVvXxYy]*[bcDEeFIiJLlmOopQRSWwB]$/.test(words[i].text)) i += 1;
+    return words.length > i + 1 ? [{ text: words.slice(i + 1).map((word) => word.text).join(' ') }] : [];
+  }
+  if (/^(?:foreach-object|foreach|%)$/.test(program) && words.some((word) => word.text === '{')) { // ls | ForEach-Object { npm publish $_ }
+    const from = words.findIndex((word) => word.text === '{') + 1;
+    const end = words.findIndex((word, i) => i > from && word.text === '}');
+    return [{ words: words.slice(from, end === -1 ? undefined : end) }];
+  }
   if (program === 'find') {
     const found = [];
     for (let i = 1; i < words.length; i += 1) {
@@ -6166,6 +6178,10 @@ function readActionCommands(text, run, { depth = 0, vars = new Map(), given = ()
     const here = folderOf(c.scope);
     if (run.folder && own.length === 2 && /^(?:cd|pushd)$/.test(own[0].text) && own[1].refs.length === 0) folders.set(c.scope, run.folder(here, own[1].text));
     followCommand(words, c.to, handed, run, { depth, vars, dir: here, via, isAway });
+    // bash <(echo "npm publish")
+    const file = c.words.flatMap((word) => word.refs).find((ref) => ref.isFile && ref.sub);
+    const made = file && /^(?:(?:ba|z|da|k|a)?sh|source|\.)$/.test(own[0]?.text) ? inside.get(file.sub)?.() : '';
+    if (made) readActionCommands(made, run, { depth: depth + 1, vars: new Map(vars), dir: here, via, isAway });
   }
 }
 
@@ -6221,7 +6237,7 @@ const ACTION_COMMANDS = {
     sam: ['deploy|sync|delete'],
     'serverless|sls': ['deploy !list', 'remove'],
     gcloud: ['run|app|functions deploy', 'run services replace|update|update-traffic', 'builds submit', 'run services|jobs delete', 'functions delete', 'app versions delete|stop|migrate', 'app services set-traffic', 'compute instances delete|stop|reset|suspend', 'container clusters delete|resize', 'deploy releases create|promote'],
-    aws: ['s3 sync|cp *dist|*dist/|*build|*build/|*out|*out/|*public|*public/|*site|*site/|*www|*www/ s3://* ~--dryrun', 'cloudformation deploy|create-stack|update-stack|delete-stack|execute-change-set', 'lambda update-function-code ~--dry-run', 'ecs update-service', 'deploy create-deployment', 'ec2 terminate-instances|stop-instances|reboot-instances ~--dry-run', 'ecs create-service|delete-service|run-task|stop-task', 'lambda delete-function|publish-version|update-alias', 'elasticbeanstalk update-environment|terminate-environment', 'amplify start-job|start-deployment', 'apigateway create-deployment'],
+    aws: ['cloudformation deploy|create-stack|update-stack|delete-stack|execute-change-set', 'lambda update-function-code ~--dry-run', 'ecs update-service', 'deploy create-deployment', 'ec2 terminate-instances|stop-instances|reboot-instances ~--dry-run', 'ecs create-service|delete-service|run-task|stop-task', 'lambda delete-function|publish-version|update-alias', 'elasticbeanstalk update-environment|terminate-environment', 'amplify start-job|start-deployment', 'apigateway create-deployment'],
     firebase: ['deploy ~--dry-run'],
     amplify: ['publish|push'],
     az: ['webapp up|deploy', 'containerapp up', 'deployment group create', 'functionapp deployment source config-zip', 'group delete', 'webapp|functionapp|containerapp|vm|aks delete|stop|restart'],
@@ -6497,13 +6513,13 @@ const ACTION_SQL_CLIENTS = {
 const actionSqlClients = byProgram(ACTION_SQL_CLIENTS);
 // Whether one statement takes data away. Its quoted text is gone, and there is one space between two words.
 const destroysBySql = (said) => {
-  if (/^DELETE ["[\w]/i.test(said)) {
+  if (/^DELETE ["[\w\uE001]/i.test(said)) {
     const at = said.search(/ WHERE\b/i);
     const keeps = at === -1 ? 'true' : said.slice(at + 6, at + 206).replace(/[() ]/g, '').toLowerCase();
     return /^(?:true|1|([\w']+)=\1)$/.test(keeps); // WHERE 1=1 holds nothing back
   }
   if (/^ALTER TABLE /i.test(said)) return /\bDROP (?!NOT NULL|DEFAULT)/i.test(said);
-  return /^(?:DROP|TRUNCATE(?: TABLE)?) ["[\w]/i.test(said);
+  return /^(?:DROP|TRUNCATE(?: TABLE)?) ["[\w\uE001]/i.test(said);
 };
 /**
  * The first statement of a SQL text that takes data away, or ''. Counted are DROP, TRUNCATE, DELETE without a WHERE that holds anything back,

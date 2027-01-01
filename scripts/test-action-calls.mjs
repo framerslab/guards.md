@@ -35,15 +35,20 @@ const callOf = (row) => (row.command === undefined ? { toolName: row.tool, toolA
 // ---- The library ----------------------------------------------------------------------------------------------------------------
 const policies = Object.fromEntries(Object.entries(rules).map(([name, actions]) => [name, parseGuardsPolicy(policyText(actions))]));
 const asks = new Set([undefined, 'claude', 'copilot', 'gemini', 'antigravity']);
+const pipelines = Object.fromEntries(Object.entries(policies).map(([name, policy]) => [name, createGuardPipeline({ policy })]));
 for (const row of calls) {
   if (row.project) continue;
   const start = performance.now();
   let answer = { got: 'let through', reason: '' };
   try {
-    const covered = coveringAction(policies[row.rules], { ...callOf(row), host: row.host });
+    const covered = coveringAction(policies[row.rules], { ...callOf(row), host: row.host, server: row.server });
     if (covered) {
       const { decision, reason } = actionAnswer(policies[row.rules], covered, { canAsk: asks.has(row.host) });
       answer = { got: decision === 'ask' ? 'asked' : 'refused', reason };
+      // Nobody is asked about a call that is refused for another reason.
+      const { toolName, toolArgs } = callOf(row);
+      const whole = decision === 'ask' ? pipelines[row.rules].guardToolCall({ toolName, args: toolArgs }) : null;
+      if (whole && !whole.allowed && whole.actionDecision !== 'ask') answer = { got: 'refused', reason: whole.error || whole.reasonCode };
     }
   } catch (err) {
     if (!err || !err.tooMuch) throw err;

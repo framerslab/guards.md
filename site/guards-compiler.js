@@ -549,8 +549,10 @@ export function serializeGuardsPolicy(policy, markdownBody) {
   if (actionEntries.length > 0) {
     lines.push('actions:');
     for (const [actName, actVal] of actionEntries) {
-      const dec = typeof actVal === 'string' ? actVal : (actVal?.decision || 'deny');
-      lines.push(`  ${actName}: ${dec === 'ask' ? 'ask' : 'deny'}`);
+      const dec = (typeof actVal === 'string' ? actVal : actVal?.decision) === 'ask' ? 'ask' : 'deny';
+      const lists = ['commands', 'tools'].filter((key) => Array.isArray(actVal?.[key]) && actVal[key].length > 0);
+      if (lists.length === 0) lines.push(`  ${actName}: ${dec}`);
+      else lines.push(`  ${actName}:`, `    decision: ${dec}`, ...lists.flatMap((key) => [`    ${key}:`, ...actVal[key].map((one) => `      - ${yamlQuote(one)}`)]));
     }
   }
   lines.push(

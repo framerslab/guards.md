@@ -2169,6 +2169,11 @@ function runHookRuntime(deps) {
   const RESERVED_RE = /^(?:[{}!]|if|then|else|elif|fi|while|until|do|done|esac|coproc|function|time)$/;
   const ASSIGNS_RE = /^([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=([\s\S]*)$/;
   const DECLARES_RE = /^(?:export|local|declare|typeset|readonly)$/;
+  // git's options whose value is a text, a pattern, a label or a date, as the next word and joined; and others that take the next word.
+  const GIT_TEXT = 'grep|author|committer|since|since-as-filter|until|before|after|grep-reflog|glob|decorate-refs|decorate-refs-exclude|subject-prefix|ignore-matching-lines|word-diff-regex|anchored|src-prefix|dst-prefix|line-prefix';
+  const GIT_TEXT_NEXT_RE = new RegExp(`^(?:-[abpRsuWwz]*[SGI]|--(?:${GIT_TEXT}))$`);
+  const GIT_TEXT_JOINED_RE = new RegExp(`^(?:-[abpRsuWwz]*[SGI].|--(?:${GIT_TEXT}|color-words|format|pretty|branches|tags|remotes)=)`);
+  const GIT_VALUE_NEXT_RE = /^(?:-[OL]|--(?:max-count|skip|output|find-object|exclude|encoding|diff-filter))$/;
   const LEFT_OUT_RE = /^--?(?:exclude|exclude-dir|exclude-from|ignore|ignores|ignore-dir|ignore-pattern|ignore-glob|omit)$/;
   const OUTPUT_RE = /^(?:-o|-O|-out|--out|--output|--output-file|--output-document|--outfile|--out-file)$/;
   const OWN_HINT_RE = /guards\.(?:md|lock)$|[\\/]\.(?:guards|claude|codex|opencode|cursor|windsurf|clinerules|roo|gemini|agents|github|git|aider|continue|pre-commit)/i;
@@ -4369,7 +4374,7 @@ function runHookRuntime(deps) {
       if (word.glob.endsWith('/')) found = found.filter(isFolder).map((dir) => `${dir}/`); // */ gives certs/, and "$d"* what is in it
       return found.length > 0 ? found : [native ? word.text.replace(/\\/g, '/') : word.text];
     };
-    // A word that names a file: as it stands, what follows = : ; , < or @ in it, and what its pattern opens to. With `there`
+    // A word that names a file: as it stands, what follows = : ; , < or @ in it (or the characters in `word.cuts`), and what its pattern opens to. With `there`
     // only files on disk count, because a program nobody here knows may mean something else by the word.
     const name = (word, cwd, changes = false, there = false, left = undefined) => {
       const raw = word.text.replace(/^file:\/\/(?:localhost)?/i, '');
@@ -4392,7 +4397,7 @@ function runHookRuntime(deps) {
         if (!/^(?:\.{1,2}\/?)?$/.test(file) && (!only || exists(cwd, file))) look(cwd, file, changes, left);
       };
       for (const file of pathsOf(word, cwd)) at(file, must);
-      const parts = /\s/.test(text) ? [] : text.split(windows ? /[=;,<@]|(?<!^[a-z]):/i : /[=:;,<@]/);
+      const parts = /\s/.test(text) ? [] : text.split(word.cuts || (windows ? /[=;,<@]|(?<!^[a-z]):/i : /[=:;,<@]/));
       for (const part of parts.length > 1 ? parts : []) at(part, there || (!changes && isOnlyWord(part)));
       if (!windows && word.raw && word.raw.includes('\\')) at(word.raw.replace(/\\/g, '/'), must);
       if (word.given && word.given.includes('\\') && /\$\{?pwd\}?/i.test(word.given)) at(word.given.replace(/\$\{?pwd\}?/gi, cwd).replace(/\\/g, '/'), true); // $PWD\.env
@@ -4891,12 +4896,87 @@ function runHookRuntime(deps) {
     // A shell or an interpreter that is given no script runs what it is handed.
     const runsInput = ({ head, own }) => (INTERPRETER_RE.test(head || '') ? !own.some((w, i) => i > 0 && /^-m/.test(w.text)) && own.slice(1).every((w) => w.text.startsWith('-'))
       : own.slice(1).every((w, i, all) => /^[-+]/.test(w.text) || (i > 0 && SHELL_RE.test(head || '') && /^(?:[-+](?!-)[A-Za-z]*[oO]|--(?:rcfile|init-file))$/.test(all[i - 1].text)))) || (SHELL_RE.test(head || '') && own.some((w, i) => i > 0 && /^-(?!-)[A-Za-z]*s[A-Za-z]*$/.test(w.text))) || own.some((w) => /^(?:-|\/dev\/(?:stdin|fd\/0))$/.test(w.text));
+    // sd FIND REPLACE file, rpl OLD NEW file: the first two words are texts. With an option nobody here knows every word counts as a file.
+    const withoutTexts = (words, head) => {
+      const flags = head === 'sd' ? /^(?:-[psFA]+|-n=?\d+|-f=?[a-z]+|--(?:preview|fixed-strings|string-mode|across)|--(?:flags|max-replacements)=.*)$/
+        : /^(?:-[iwbqvsRepfdFmE]+|-x.+|--(?:recursive|ignore-case|whole-words|backup|quiet|verbose|dry-run|escape|prompt|force|keep-times|fixed-strings|extended-regex|match-case)|--(?:encoding|glob)=.*)$/;
+      const valued = head === 'sd' ? /^(?:-[nf]|--(?:max-replacements|flags))$/ : /^(?:-x|--encoding|--glob)$/;
+      let i = 0;
+      while (i < words.length && /^-./.test(words[i].text) && words[i].text !== '--') {
+        if (!flags.test(words[i].text) && !valued.test(words[i].text)) return words;
+        i += valued.test(words[i].text) ? 2 : 1;
+      }
+      if (words[i] && words[i].text === '--') i += 1;
+      const texts = words.slice(i, i + 2);
+      const isBehindEnd = i > 0 && words[i - 1].text === '--';
+      // A variable without quotes can be no word or several, and then other words are the texts.
+      const isOpen = texts.some((w) => (w.from || w).refs.some((ref) => !ref.quoted || ref.all || /^[@*]$/.test(ref.name)) || (!isBehindEnd && /^-./.test(w.text)));
+      return texts.length < 2 || isOpen ? words : words.filter((w) => !texts.includes(w));
+    };
+    // diff -L before -L after a b, -I 'e.key', -rx .env: what a side is called in the output, which lines do not count, which names are left out.
+    // -X file and --from-file name files, and -U 3 and the like take the next word all the same.
+    const withoutLabels = (words) => {
+      const left = [];
+      for (let i = 0; i < words.length; i += 1) {
+        const { text } = words[i];
+        if (text === '--') return [...left, ...words.slice(i)];
+        const labelled = /^-[aBbcdEeilNnPpqrsTtuvwyZ]*[DFILSx]([\s\S]*)$/.exec(text) || /^--(?:label|ignore-matching-lines|show-function-line|exclude|ifdef|starting-file|(?:(?:old|new|unchanged)-)?line-format|(?:old|new|unchanged|changed)-group-format)(=[\s\S]*)?$/.exec(text);
+        if (labelled) {
+          if (!labelled[1]) i += 1;
+          continue;
+        }
+        left.push(words[i]);
+        if (/^(?:-[ACUWX]|--(?:algorithm|width|horizon-lines|tabsize|exclude-from|from-file|to-file))$/.test(text) && words[i + 1]) left.push(words[(i += 1)]);
+      }
+      return left;
+    };
+    // less +/event.key, -p event.key, -t tag; vim +/event.key, -c /event.key, -t tag: what they go to. In vim more than a pattern can stand behind
+    // the second slash, and then the word is judged as before.
+    const withoutGoals = (words, isLess) => {
+      const SEARCH_RE = /^\/(?:\\.|[^\\/|])*(?:\/[-+\d]*)?$/;
+      const left = [];
+      for (let i = 0; i < words.length; i += 1) {
+        const { text } = words[i];
+        const behind = words[i + 1] ? words[i + 1].text : '';
+        if (isLess ? /^\+\+?\/[^|]*$/.test(text) || /^(?:-[aAcCdeEfFgGiIJKLmMnNqQrRsSuUvVwWX~]*[pt].|--(?:pattern|tag)=)/.test(text) : text.startsWith('+') && SEARCH_RE.test(text.slice(1))) continue;
+        if (isLess ? /^(?:-[aAcCdeEfFgGiIJKLmMnNqQrRsSuUvVwWX~]*[pt]|--(?:pattern|tag))$/.test(text) : text === '-t' || (text === '-c' && SEARCH_RE.test(behind))) {
+          i += 1;
+          continue;
+        }
+        left.push(words[i]);
+        if (isLess && /^(?:-[bhjkoOPTxyzD]|--(?:buffers|max-back-scroll|jump-target|lesskey-file|log-file|LOG-FILE|prompt|tag-file|tabs|max-forw-scroll|window|color))$/.test(text) && behind) left.push(words[(i += 1)]);
+      }
+      return left;
+    };
+    // What jq, gojq and jaq open: the files behind the filter, what --rawfile and --slurpfile read, and with -f the file that holds the filter. The
+    // rest are texts: the filter, the names and values of --arg, and what stands behind --args and --jsonargs.
+    const jqFiles = (words) => {
+      const [flags, places, read] = [[], [], []];
+      let [strings, ended, fromFile] = [false, false, false];
+      for (let i = 0; i < words.length; i += 1) {
+        const { text } = words[i];
+        if (ended || !/^-./.test(text)) places.push({ word: words[i], isText: strings });
+        else if (text === '--') ended = true;
+        else if (/^--(?:args|jsonargs)$/.test(text)) strings = true;
+        else if (/^--(?:arg|argjson)(?:=|$)/.test(text)) i += text.includes('=') ? 1 : 2; // gojq --arg=name value
+        else if (/^--(?:slurpfile|rawfile|argfile)(?:=|$)/.test(text)) {
+          i += text.includes('=') ? 1 : 2;
+          if (words[i]) read.push(words[i]);
+        } else if (/^(?:--indent|-L|--library-path)$/.test(text)) i += 1;
+        else {
+          fromFile = fromFile || /^(?:-(?![-L])[A-Za-z]*f[A-Za-z]*|--from-file)$/.test(text);
+          flags.push(words[i]);
+        }
+      }
+      return [...flags, ...places.filter((one, i) => (i === 0 ? fromFile : !one.isText)).map((one) => one.word), ...read];
+    };
     // The programs an interpreter is given on the line, and the words that follow its own: its script and what the script is given.
     const inlineOf = ({ head, own }) => {
       if (ALWAYS_INLINE_RE.test(head)) return { texts: own.slice(1).map((w) => w.text), rest: [], prints: false, taken: new Set() };
       const texts = [];
       const taken = new Set(); // the words that are programs, no files
       let prints = false;
+      let isRun = false;
       let i = 1;
       for (; i < own.length; i += 1) {
         const { text } = own[i];
@@ -4912,13 +4992,17 @@ function runHookRuntime(deps) {
         } else if (/^--(?:eval|execute|print)=/.test(text)) {
           taken.add(own[i]);
           texts.push(text.slice(text.indexOf('=') + 1));
+        } else if (/^(?:node|nodejs|bun|tsx)$/.test(head) && /^--test-(?:name|skip)-pattern(?:=|$)/.test(text)) { // what a test is called is no file
+          if (!text.includes('=')) i += 1;
+          if (own[i]) taken.add(own[i]);
         } else if (text === '-m') {
           if (own[i + 1] && own[i + 1].text === 'timeit') for (const w of own.slice(i + 2)) if (!w.text.startsWith('-')) texts.push(w.text); // it runs what it is given
           i += 2; // python -m module: the rest is the module's
           break;
-        } else if (/^(?:-[IWX]|--require|--import|--loader|--experimental-loader|--cwd|--config)$/.test(text)) {
+        } else if (/^(?:-[IWX]|--require|--import|--loader|--experimental-loader|--cwd|--config|--conditions|--watch-path|--env-file|--env-file-if-exists|--disable-warning|--input-type|--title|--test-(?:reporter|reporter-destination|concurrency|timeout|shard|isolation|global-setup|rerun-failures|coverage-(?:include|exclude|lines|branches|functions)))$/.test(text) || (text === '-d' && /^php/.test(head)) || (text === '--filter' && head === 'bun')) {
           i += 1;
         } else if (/^(?:run|x)$/.test(text) && /^(?:bun|deno)$/.test(head)) {
+          isRun = true; // bun run test is a script of the project
           continue;
         } else if (text === 'eval' && head === 'deno') { // its options stand between eval and the program
           const at = own.findIndex((w, k) => k > i && !w.text.startsWith('-') && !/^--(?:env-file|config|ext)$/.test(own[k - 1].text));
@@ -4931,6 +5015,31 @@ function runHookRuntime(deps) {
         }
       }
       for (const w of own.slice(i)) if (/^--(?:eval|execute)=/.test(w.text)) texts.push(w.text.slice(w.text.indexOf('=') + 1)); // php artisan tinker --execute=…
+      // What a test runner is told to run by name is no file: python -m pytest -k invalid_rsa_signature, node node_modules/.bin/jest -t 'event.key'
+      const at = (k) => (own[k] ? own[k].text : '');
+      // python -m coverage run -m pytest -k name is pytest as well
+      const again = at(i - 2) === '-m' && at(i - 1) === 'coverage' ? own.findIndex((w, k) => k > i && own[k - 1].text === '-m') : -1;
+      const isModule = at(i - 2) === '-m';
+      const runner = programName(at(again !== -1 ? again : isModule ? i - 1 : i)).replace(/\.(?:[cm]?js|php)$/, '');
+      const byName = { jest: /^(?:-t|--testNamePattern|--test-name-pattern)/, mocha: /^(?:-g|--grep|-f|--fgrep)/, phpunit: /^--(?:exclude-)?filter/, playwright: /^(?:-g|--grep-invert|--grep)/ };
+      const filter = isModule ? { pytest: /^-[vqxsl]*[km]/, unittest: /^-[vqfbc]*k/ }[runner]
+        : runner === 'test' && !isRun ? { bun: /^(?:-t|--test-name-pattern)/, deno: /^--filter/ }[head]
+          : /^(?:artisan|manage\.py)$/.test(runner) ? (at(i + 1) === 'test' ? { artisan: byName.phpunit, 'manage.py': /^-k/ }[runner] : null)
+            : /^(?:test_\w+|\w+_test)\.rb$/.test(runner) ? /^(?:-n|--name)/
+              : { ...byName, vitest: byName.jest, _mocha: byName.mocha, pest: byName.phpunit, paratest: byName.phpunit }[runner];
+      for (let k = (again !== -1 ? again : isModule ? i - 1 : i) + 1; filter && k < own.length && at(k) !== '--'; k += 1) {
+        if (/^(?:-c|--config|--project|--reporter|--rootdir)$/.test(at(k))) {
+          k += 1; // its value is no option
+          continue;
+        }
+        const flag = filter.exec(at(k));
+        if (flag && flag[0] === at(k)) {
+          k += 1;
+          if (own[k]) taken.add(own[k]);
+        } else if (flag && (at(k)[flag[0].length] === '=' || /^-[a-z]+$/.test(flag[0]))) {
+          taken.add(own[k]);
+        }
+      }
       return { texts, rest: own.slice(i), prints, taken };
     };
     const isInline = (it) => ALWAYS_INLINE_RE.test(it.head) || (INTERPRETER_RE.test(it.head) && inlineOf(it).texts.length > 0);
@@ -5214,6 +5323,15 @@ function runHookRuntime(deps) {
         }
       };
 
+      // A POSIX shell opens the file of a redirect under the very name that stands there, and so do cat, touch and mv with theirs: 'icon.key@2x.png'
+      // is one file and no part of it another. Not where the line sets IFS, which cuts $F at characters of its own, nor in PowerShell, whose own
+      // commands take a,b for two names; and on Windows more than a name can stand behind a colon.
+      let plainShell; // asked once, when all the line's assignments have been read
+      const isPlainShell = () => (plainShell ??= depth === 0 && run.shell === 'sh' && !units.some((v) => Array.from(v.vars.get('IFS') || []).some(Boolean)));
+      const COLON_RE = windows ? /(?<!^[a-z]):/i : /:/; // HEAD:.env, and on Windows not the one of a drive
+      const asItStands = (w) => (isPlainShell() ? { ...w, cuts: windows ? COLON_RE : /(?!)/ } : w);
+      const asGitHasIt = (w) => (isPlainShell() ? { ...w, cuts: COLON_RE } : w);
+      const TAKES_NAMES_RE = /^(?:cat|tac|nl|head|tail|less|more|wc|touch|rm|rmdir|unlink|mkdir|tee|cp|mv|ln|install|chmod|truncate|stat|open)$/;
       // First every command in its order: the folder it runs in, and the values its variables have by then.
       const units = [];
       const ends = new Map(); // a loop, and the command that ends it: done < names.txt
@@ -5650,8 +5768,8 @@ function runHookRuntime(deps) {
           if (roots) for (const root of roots) look(root, file.replace(/^[\\/]+/, '').replace(/\\/g, '/'), false);
           else if (/^[a-z]$/i.test(drive)) look(cwd, drive + ':' + file.replace(/\\/g, '/'), false);
         }
-        if (!COUNTER_RE.test(head) && !/^(?:test|\[|\[\[)$/.test(head)) for (const w of u.from) name(w, cwd); // wc -l < .env says a number
-        for (const w of u.to) if (!/^\/dev\//.test(w.text) && !isExampleTurnedInto(u, w, cwd)) name(w, cwd, true, false, leftByRedirect(u, w, cwd));
+        if (!COUNTER_RE.test(head) && !/^(?:test|\[|\[\[)$/.test(head)) for (const w of u.from) name(asItStands(w), cwd); // wc -l < .env says a number
+        for (const w of u.to) if (!/^\/dev\//.test(w.text) && !isExampleTurnedInto(u, w, cwd)) name(asItStands(w), cwd, true, false, leftByRedirect(u, w, cwd));
         for (const w of fileWords(u.before, '', cwd)) name(w, cwd, false, true);
         if (own.length === 0) return;
         const args = own.slice(1);
@@ -6128,8 +6246,33 @@ function runHookRuntime(deps) {
             return /^(?:show|diff|grep|format-patch)$/.test(words[at] || '') ? asks || !less : asks && /^(?:log|whatchanged|diff-tree)$/.test(words[at] || '');
           };
           const PRINTERS_RE = /^(?:log|shortlog|rev-list|whatchanged|diff-tree|diff-index|diff-files|format-patch|range-diff|fast-export|request-pull|reflog|diff|show|stash)$/;
-          const isSought = (words, i) => /^-[SG]./.test(words[i].text) || (i > 0 && /^(?:-[SG]|--(?:grep|author|committer|since|until|before|after|grep-reflog))$/.test(words[i - 1].text) && !words.slice(0, i).some((w) => w.text === '--'));
-          const plain = rest.filter((one, i) => (!one.text.startsWith('-') || one.text === '-') && !(sub !== 'stash' && PRINTERS_RE.test(sub) && isSought(rest, i))).map((one) => one.text);
+          // The value of an option that takes a text, a pattern, a label or a date is no path: -S '.env', -I 'item.key', --grep=opts.key,
+          // --word-diff-regex='e.key'. They are read from the left, as git reads them: a word behind another option is that one's value.
+          const sought = new Set();
+          const endOfOptions = rest.findIndex((w) => w.text === '--');
+          const options = endOfOptions === -1 ? rest : rest.slice(0, endOfOptions); // what stands behind -- is a path
+          const looksFor = PRINTERS_RE.test(sub) && (sub !== 'stash' || /^(?:show|list)$/.test((rest.find((w) => !w.text.startsWith('-')) || { text: '' }).text));
+          for (let i = 0; i < options.length && (looksFor || /^(?:blame|annotate)$/.test(sub)); i += 1) {
+            const { text } = options[i];
+            if (!looksFor) {
+              if (text === '-L' && options[i + 1]) sought.add(options[(i += 1)]); // git blame -L '/event.key/,+5': lines
+              else if (/^(?:-S|--(?:contents|date|ignore-rev|ignore-revs-file))$/.test(text)) i += 1;
+            } else if (GIT_TEXT_NEXT_RE.test(text)) {
+              if (options[i + 1]) sought.add(options[(i += 1)]);
+            } else if (GIT_TEXT_JOINED_RE.test(text)) {
+              sought.add(options[i]);
+            } else if (GIT_VALUE_NEXT_RE.test(text)) {
+              i += 1;
+            }
+          }
+          // Branches, commits and the name of a setting are no paths: git merge fix/event.key, git rebase --onto=fix/event.key main, git diff
+          // main...fix/event.key, git config --file team.gitconfig user.key.
+          const isValueOf = (i, flags) => i > 0 && flags.test(rest[i - 1].text);
+          const settingAt = sub === 'config' ? rest.findIndex((w, i) => !w.text.startsWith('-') && !isValueOf(i, /^(?:-f|--(?:file|blob|type|default|comment|value|url))$/) && !/^(?:get|set|unset|list|edit)$/.test(w.text)) : -1;
+          const isNoPath = (w, i) => i === settingAt
+            || (/^(?:merge|merge-base|rebase)$/.test(sub) && (w.text.startsWith('-') ? /^--onto=/.test(w.text) : !isValueOf(i, /^(?:-F|--file|-x|--exec)$/)))
+            || (PRINTERS_RE.test(sub) && options.includes(w) && /^[^-:.\s][^:\s]*[^:\s./]\.\.\.?[^:\s./][^:\s]*$/.test(w.text) && !exists(dir, w.text));
+          const plain = rest.filter((one) => (!one.text.startsWith('-') || one.text === '-') && (sub === 'stash' || !sought.has(one))).map((one) => one.text);
           const stash = sub === 'stash' ? plain[0] || 'push' : '';
           const putsAway = /^(?:push|save)$/.test(stash) || (sub === 'stash' && rest[0]?.text === '--');
 
@@ -6414,7 +6557,7 @@ function runHookRuntime(deps) {
               for (const [, file] of traced) look(dir, file, false);
               return;
             }
-            const wanted = pathspecs(rest.filter((w, i) => !isSought(rest, i))).filter((t) => hasPattern(t) || isFolder(hPath.resolve(dir, t)));
+            const wanted = pathspecs(rest.filter((w) => !sought.has(w))).filter((t) => hasPattern(t) || isFolder(hPath.resolve(dir, t)));
             const prints = shows && !on(/^--no-index$/) && (sub !== 'stash' || /^(?:show|list)$/.test(stash));
             // git log -p | head -50 shows fifty commits at most.
             const next = units.find((v) => v.c.pipe === c.pipe && v.c.n > c.n && v.own.length > 0);
@@ -6533,7 +6676,7 @@ function runHookRuntime(deps) {
             return;
           }
           // What git log, diff and show look for is a text: git diff -S '.env'. (For the others -G and -S are something else.)
-          const named = [...fileWords(PRINTERS_RE.test(sub) ? rest.filter((w, i) => !isSought(rest, i)) : rest, 'git', dir), ...listed1.map((text) => ({ text, glob: '', raw: text, refs: [] }))];
+          const named = [...fileWords(rest.filter((w, i) => !sought.has(w) && !isNoPath(w, i)), 'git', dir), ...listed1.map((text) => ({ text, glob: '', raw: text, refs: [] }))];
           if (from && !from.includes(UNKNOWN) && ((sub === 'restore' && on(/^(?:-S|--staged)$/)) || isRef)) for (const w of named) staged.set(placeOf(dir, w.text), from);
           const sink = sub === 'archive' && units.find((v) => v.c.pipe === c.pipe && v.c.n > c.n && /^(?:bsd)?tar$|^unzip$/.test(v.head));
           if (sink) {
@@ -6548,13 +6691,13 @@ function runHookRuntime(deps) {
               refuseClosed(dir, w.text);
               refuseOpened(dir, w.text, hPath.resolve(dir, made));
               const texts = textsAt(dir, w.text);
-              name(w, dir, true, false, () => GONE);
+              name(asItStands(w), dir, true, false, () => GONE);
               look(dir, made, true, () => texts);
             }
           } else {
             for (const w of named) {
               if (sub === 'rm' && !indexOnly) refuseClosed(dir, w.text, true);
-              if (!indexOnly || isOwn(dir, w.text)) name(w, dir, changes, false, leftByGit(w.text));
+              if (!indexOnly || isOwn(dir, w.text)) name(asGitHasIt(w), dir, changes, false, leftByGit(w.text));
             }
           }
           if (/^(?:checkout|restore|rm)$/.test(sub) && !indexOnly) {
@@ -6776,7 +6919,9 @@ function runHookRuntime(deps) {
         } else if (/awk$/.test(head) && !has(/^(?:-f|--file)/)) {
           const first = words.findIndex((w, i) => !w.text.startsWith('-') && !(i > 0 && /^(?:-[Fvi]|--(?:field-separator|assign|include))$/.test(words[i - 1].text)));
           if (first !== -1) words.splice(first, 1);
-        } else if (/^(?:jq|yq|gojq|jaq)$/.test(head)) {
+        } else if (/^(?:jq|gojq|jaq)$/.test(head)) {
+          words = jqFiles(words);
+        } else if (head === 'yq') {
           const [left, read] = [[], []];
           for (let i = 0; i < words.length; i += 1) {
             const { text } = words[i];
@@ -6785,21 +6930,32 @@ function runHookRuntime(deps) {
             } else if (/^--(?:slurpfile|rawfile)$/.test(text)) {
               i += 2;
               if (words[i]) read.push(words[i]);
-            } else if (text === '--indent' || text === '-L' || (head === 'yq' && /^(?:-o|-p|-I|--output-format|--input-format)$/.test(text))) {
+            } else if (text === '--indent' || text === '-L' || /^(?:-o|-p|-I|--output-format|--input-format)$/.test(text)) {
               i += 1;
             } else {
               left.push(words[i]);
             }
           }
           const plain = () => left.filter((w) => !w.text.startsWith('-'));
-          if (head === 'yq' && plain()[0] && /^(?:e|eval|ea|eval-all)$/.test(plain()[0].text)) left.splice(left.indexOf(plain()[0]), 1);
+          if (plain()[0] && /^(?:e|eval|ea|eval-all)$/.test(plain()[0].text)) left.splice(left.indexOf(plain()[0]), 1);
           // yq .env: one word that is a file on disk, with nothing handed in, is the file and no filter.
-          const alone = head === 'yq' && !left.some((w) => /^(?:-(?!-)[A-Za-z]*n[A-Za-z]*|--null-input)$/.test(w.text)) && plain().length === 1 && !c.piped && u.from.length === 0 && c.stdin.length === 0 && exists(cwd, plain()[0].text) && !isFolder(hPath.resolve(cwd, plain()[0].text));
+          const alone = !left.some((w) => /^(?:-(?!-)[A-Za-z]*n[A-Za-z]*|--null-input)$/.test(w.text)) && plain().length === 1 && !c.piped && u.from.length === 0 && c.stdin.length === 0 && exists(cwd, plain()[0].text) && !isFolder(hPath.resolve(cwd, plain()[0].text));
           if (plain().length > 0 && !alone && !left.some((w) => /^(?:-f|--from-file)$/.test(w.text))) left.splice(left.indexOf(plain()[0]), 1);
           words = [...left, ...read];
+        } else if (/^(?:less|more|view|vim?|nvim)$/.test(head)) {
+          words = withoutGoals(words, /^(?:less|more)$/.test(head));
+        } else if (/^(?:sd|rpl)$/.test(head)) {
+          words = withoutTexts(words, head);
+        } else if (/^(?:g|color)?diff$/.test(head)) {
+          words = withoutLabels(words);
         } else if (INTERPRETER_RE.test(head) && !ALWAYS_INLINE_RE.test(head)) {
           const { taken } = inlineOf(u);
           words = words.filter((w) => !taken.has(w) && w.text !== '-'); // its flags, its script and what the script is given
+          // tests/test_rsa.py::test_name is the file in front of ::, and python -m unittest tests.test_rsa.RsaTest names no file at all.
+          const tests = words.findIndex((w, i) => i > 0 && /^(?:pytest|unittest)$/.test(w.text) && words[i - 1].text === '-m'); // also behind -m coverage run
+          const isUnittest = tests !== -1 && words[tests].text === 'unittest';
+          if (tests !== -1) words = words.filter((w, i) => !(isUnittest && i > tests && /^[^-./\\][^/\\]*$/.test(w.text) && !exists(cwd, w.text)))
+            .map((w, i) => (!isUnittest && i > tests && /^(?:[^-]|--deselect=).*::/.test(w.text) ? { ...w, text: w.text.slice(0, w.text.indexOf('::')), glob: '', raw: '' } : w));
         }
 
         const known = isKnown(head);
@@ -6810,7 +6966,7 @@ function runHookRuntime(deps) {
         const files = fileWords(words, head, cwd);
         if (changes && /^(?:(?:bsd)?tar|unzip)$/.test(head)) for (const dir of into.length > 0 ? into : ['x']) look(cwd, dir, true); // what is unpacked lands there
         if (head === 'dd') {
-          for (const w of args) if (/^[io]f=/.test(w.text)) name({ ...w, text: w.text.slice(3), glob: '', raw: '' }, cwd, w.text[0] === 'o');
+          for (const w of args) if (/^[io]f=/.test(w.text)) name(asItStands({ ...w, text: w.text.slice(3), glob: '', raw: '' }), cwd, w.text[0] === 'o'); // dd of=file
           return;
         }
 
@@ -6833,7 +6989,7 @@ function runHookRuntime(deps) {
             const texts = w.text.includes(UNKNOWN) ? [null] : textsAt(cwd, w.text);
             const heldBefore = new Map(w.text.includes(UNKNOWN) ? [] : pathsOf(w, cwd).map((file) => [file, textsAt(cwd, file)])); // mv takes it away
             const leaves = (file, one = null) => () => (spares && exists(cwd, file) ? undefined : links && has(/^-(?!-)[A-Za-z]*s|^--symbolic$/) && GITS_OWN_RE.test(file) ? '' : one || texts);
-            name(w, cwd, moves, false, () => (links ? undefined : GONE));
+            name(TAKES_NAMES_RE.test(head) ? asItStands(w) : w, cwd, moves, false, () => (links ? undefined : GONE));
             for (const file of away || w.text.includes(UNKNOWN) ? [] : pathsOf(w, cwd).filter(Boolean)) {
               const inside = flat || /(?:^|\/)\.$/.test(file) || (head === 'rsync' && /\/$/.test(file)); // its content, not the folder
               const made = inside || !isThere ? hPath.resolve(cwd, to || '.') : hPath.resolve(cwd, to || '.', hPath.basename(file));
@@ -6849,7 +7005,7 @@ function runHookRuntime(deps) {
             }
           }
           if (target && !remote && fresh) look(cwd, target.text, true, () => undefined, true);
-          else if (target && !remote && !(spares && exists(cwd, target.text) && !isThere)) name(target, cwd, true, false, sources.some((w) => w.text.includes(UNKNOWN)) ? () => null : isThere || sources.length === 1 ? () => undefined : undefined);
+          else if (target && !remote && !(spares && exists(cwd, target.text) && !isThere)) name(TAKES_NAMES_RE.test(head) ? asItStands(target) : target, cwd, true, false, sources.some((w) => w.text.includes(UNKNOWN)) ? () => null : isThere || sources.length === 1 ? () => undefined : undefined);
           else for (const dir of into) look(cwd, dir, true);
           if (head === 'rsync' && has(/^--del/) && target) refuseHeld([target], cwd, 'rsync --delete');
           if (moves && head !== 'ln') refuseHeld(sources, cwd, head);
@@ -6881,7 +7037,7 @@ function runHookRuntime(deps) {
           if (touchesOnly && !w.text.includes(UNKNOWN) && pathsOf(w, cwd).every((file) => !isOwn(cwd, file) && !IGNORE_FILE_RE.test(`/${file}`))) continue;
           // python3 find.py '\.env\.example' gives a script a pattern. It counts as a name where a file of that name is there.
           const isSearched = !changes && INTERPRETER_RE.test(head) && pathsOf(w, cwd).some((file) => file.includes('\\'));
-          for (const dir of [cwd, ...into.map((one) => hPath.resolve(cwd, one))]) name(w, dir, changes || w.written, !known || isSearched, leftBy(u, cwd, w));
+          for (const dir of [cwd, ...into.map((one) => hPath.resolve(cwd, one))]) name(w.written || TAKES_NAMES_RE.test(head) ? asItStands(w) : w, dir, changes || w.written, !known || isSearched, leftBy(u, cwd, w));
           const core = !known && !w.written && !looksOnly && !w.text.includes(UNKNOWN) && pathsOf(w, cwd).find((file) => exists(cwd, file) && isCore(cwd, file));
           const tool = own.find((o, i) => !o.text.startsWith('-') && (i > 0 || !WRAPPER_RE.test(programName(o.text)))) || own[0];
           if (core) refuseChange(`${toolName}: "${programName(tool.text)}" is given "${core}" and could change it ${HUMAN}. cat, head and grep can read it`);
@@ -6890,7 +7046,13 @@ function runHookRuntime(deps) {
         if (REMOVER_RE.test(head)) refuseHeld(files, cwd, head);
         if (changes && /^(?:chmod|chown|chgrp|chflags|chattr|setfacl)$/.test(head)) refuseHeld(files, cwd, head, root);
         if (changes && /^(?:(?:bsd)?tar|unzip)$/.test(head)) refuseHeld(into.map((text) => ({ text, glob: '' })), cwd, head, root);
-        if (/^(?:diff|colordiff|delta|cmp)$/.test(head) && has(/^(?:-(?!-)[a-zA-Z]*r|--recursive)/)) for (const w of files) searchFolder('a recursive diff', w.text, cwd, { leaveOut: (file) => `--exclude="${file.name}"`, reads: (file) => !args.some((x, i) => (args[i - 1] && args[i - 1].text === '-x' ? shellPattern(x.text).test(file.name) : /^--exclude=/.test(x.text) && shellPattern(x.text.slice(10)).test(file.name))) });
+        if (/^(?:diff|colordiff|delta|cmp)$/.test(head) && has(/^(?:-(?!-)[a-zA-Z]*r|--recursive)/)) {
+          const leftOut = args.flatMap((x, n) => {
+            const m = /^(?:-[aBbcdEeilNnPpqrsTtuvwyZ]*x([\s\S]*)|--exclude(?:=([\s\S]*))?)$/.exec(x.text);
+            return m ? [shellPattern(m[1] || m[2] || (args[n + 1] ? args[n + 1].text : ''))] : [];
+          });
+          for (const w of files) searchFolder('a recursive diff', w.text, cwd, { leaveOut: (file) => `--exclude="${file.name}"`, reads: (file) => !leftOut.some((re) => re.test(file.name)) });
+        }
         // prettier --write "**/*.md": it opens the pattern itself
         if (FORMATTER_RE.test(head) && changes) refuseHeld(files, cwd, head, head === 'sort' ? root : (file) => root(file) || FLOW_RE.test(heldBy(cwd, file) || '')); // prettier --write .claude
         if ((FORMATTER_RE.test(head) && changes) || (!known && has(/^(?:-w|-i|--write|--fix|--in-?place)$/))) {

@@ -7450,7 +7450,7 @@ const AGENT_NAMES = {
 const AGENTS_WITHOUT_HOOK = ['roo', 'continue', 'goose', 'aider'];
 const inWords = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
 
-const CODEX_APPROVAL = 'Start codex in this folder, trust the project, then open /hooks and approve this hook. Until you do, Codex skips it and says nothing, with --yolo too.';
+const CODEX_APPROVAL = 'Start codex in this folder, trust the project, then open /hooks and approve this hook. Until you do, Codex skips it, with --yolo too, and codex exec does not say so.';
 
 // ---------------------------------------------------------------------------
 // Git hooks

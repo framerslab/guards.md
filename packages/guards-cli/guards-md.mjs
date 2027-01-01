@@ -6755,7 +6755,7 @@ function runHookRuntime(deps) {
           if (losesAll) throwsAway(['HEAD', '--']);
           // add -p, checkout -p, reset -p and their like print every change before they ask about it.
           const asksAbout = { add: /^(?:-(?!-)[A-Za-z]*[pie][A-Za-z]*|--(?:patch|interactive|edit))$/, commit: /^(?:-[aqvso]*p[A-Za-z]*|--(?:patch|interactive))$/ }[sub === 'stage' ? 'add' : sub] || (/^(?:checkout|reset|restore|stash)$/.test(sub) ? /^(?:-(?!-)[A-Za-z]*p[A-Za-z]*|--patch)$/ : null);
-          if (asksAbout && on(asksAbout)) {
+          if (asksAbout && on(asksAbout) && (sub !== 'stash' || /^(?:push|save)$/.test(plain[0] || 'push') || exists(dir, plain[0]))) { // git stash show -p is judged above
             const source = rest.map((w, i) => (/^(?:-s|--so[urce]*)$/.test(w.text) ? rest[i + 1]?.text : /^(?:-s|--so[urce]*=)(.+)$/.exec(w.text)?.[1])).find(Boolean);
             const given = plain.slice(sub === 'stash' && /^(?:push|save)$/.test(plain[0] || '') ? 1 : 0).filter((one) => one !== source);
             const first = sub === 'stash' ? [] : given.slice(0, 1).filter((one) => !exists(dir, one) && resolveCommit(one)?.length);

@@ -8,7 +8,7 @@
 
 **A search is asked about ignored folders and about the folder above.** `rg -g secrets -g 'secrets/**' KEY .` goes into a folder that git ignores and showed the `.env` in it. Claude Code's search did the same with these two patterns, and the one in VS Code with the second alone. A search that starts above the project, with `..` as its path, showed the project's closed files. Both are refused now, and so is a search of a folder that holds too many files to be looked through: the message asks for the folders you need. What the check says was compared with what ripgrep prints for more than 2,400 searches.
 
-**What `find -exec` names itself is checked.** Only the files that `find` hands over were. `find . -maxdepth 0 -exec cat .env \;`, `-exec rm .env` and `-exec sh -c 'cat .env'` went through, and so did `fd -x cat .env`. All are refused now.
+**What `find -exec` names itself is checked.** Only the files that `find` hands over were. With a filter that leaves `.env` out, as in `find . -name a.js -exec cat .env \;`, the command went through, and so did `rm .env` and `sh -c 'cat .env'` in its place, and `fd js -x cat .env`. All are refused now.
 
 **Git commands that throw changes away.** `git reset --hard`, `git checkout -f`, `git switch -f`, `git checkout .` and `git restore .` are refused while a closed file holds a change that stands in no commit, or is staged and in no commit at all: git has no copy of it. `git stash` keeps one and goes through. `git add -p`, `git reset -p` and their like print every change, so they are asked like `git diff`.
 

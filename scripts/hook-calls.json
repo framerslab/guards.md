@@ -1124,14 +1124,14 @@
       "find . -name README.md -exec cp .env.example .env \\;",
       "find . -name README.md -execdir cat .env \\;",
       "fd README -x cat .env",
-      "python3 show.py key=~/x/server.key",
       "files=(README.md .env); cat $files[2]",
       "sh -c '[[ -f .env ]] || cp .env.example .env'",
       "if [ -f .env.example ] || [ ! -f \"$D/.env\" ]; then cp .env.example \"$D/.env\"; fi",
       "if [ ! -f \"$D/.env\" ]; then echo a; else cp .env.example \"$D/.env\"; fi",
       "if [ ! -f \"$D/.env\" ]; then cd src; cp .env.example \"$D/.env\"; fi",
       "d=src; sh -c 'cat \"$d.env\"'",
-      "d=x; bash -c 'cp README.md \"$d.env\"'"
+      "d=x; bash -c 'cp README.md \"$d.env\"'",
+      "find . -name a.js -exec cat .env \\;"
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",

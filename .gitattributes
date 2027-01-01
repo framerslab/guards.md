@@ -1,6 +1,8 @@
 # Made by programs of this repository: GitHub folds them in a pull request and leaves them out of its languages.
+*.mts linguist-language=TypeScript
+*.cts linguist-language=TypeScript
 .guards/** linguist-generated
-packages/**/*.mjs linguist-generated
+packages/*/*.mjs linguist-generated
 scripts/test-install.mjs linguist-generated
 scripts/own-git.mjs linguist-generated
 site/shell-check.js linguist-generated
@@ -8,4 +10,7 @@ site/editor/reader.js linguist-generated
 site/tier0-engine.js linguist-generated
 site/guards-compiler.js linguist-generated
 site/llms-full.txt linguist-generated
+site/*.html linguist-documentation
+site/*/*.html linguist-documentation
+site/*/*/*.html linguist-documentation
 site/**/*.html linguist-documentation

@@ -203,7 +203,7 @@
         </div>
         <div class="hero-file">
           <!-- file -->
-          <p class="rule-name"><span class="held" data-line="self">GUARDS.md</span> <a class="copy-key" href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiAgICAtICIqLmtleSIKICAgIC0gIippZF9yc2EqIgogICAgLSAiKmlkX2VkMjU1MTkqIgojIE1DUCBzZXJ2ZXJzLCB5b3VyIGFwcApib3VuZGFyaWVzOgogIHRvb2xfY2FsbDogYmxvY2tfc2VjcmV0cwogIHRvb2xfb3V0cHV0OiByZWRhY3QKICBzdHJlYW1fb3V0cHV0OiByZWRhY3QKLS0tCg" aria-label="Edit this GUARDS.md in the editor">Edit</a> <button type="button" class="copy-key" data-copy-target="#hero-file" aria-label="Copy this GUARDS.md">Copy</button></p>
+          <p class="rule-name"><span class="held" data-line="self">GUARDS.md</span> <a class="copy-key" href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiAgICAtICIqLmtleSIKICAgIC0gIi5zc2gvIgphY3Rpb25zOgogIHB1Ymxpc2hfcGFja2FnZTogYXNrCmJvdW5kYXJpZXM6CiAgdG9vbF9jYWxsOiBibG9ja19zZWNyZXRzCiAgdG9vbF9vdXRwdXQ6IHJlZGFjdAogIHN0cmVhbV9vdXRwdXQ6IHJlZGFjdAotLS0K" aria-label="Edit this GUARDS.md in the editor">Edit</a> <button type="button" class="copy-key" data-copy-target="#hero-file" aria-label="Copy this GUARDS.md">Copy</button></p>
           <pre role="group" id="hero-file" tabindex="0" aria-label="A GUARDS.md"><span class="md-mark">---</span>
 guards_spec: "1.0"
 mode: enforce
@@ -212,9 +212,9 @@ pii_redaction:
 <span class="held" data-line="env" data-lit>    - ".env*"</span>
     - "*.pem"
     - "*.key"
-    - "*id_rsa*"
-    - "*id_ed25519*"
-<span class="md-mark"># MCP servers, your app</span>
+    - ".ssh/"
+actions:
+<span class="held is-asks" data-line="asks">  publish_package: ask</span>
 boundaries:
 <span class="held" data-line="send">  tool_call: block_secrets</span>
 <span class="held is-clean" data-line="output">  tool_output: redact</span>
@@ -247,9 +247,9 @@ boundaries:
             </ol>
           </div>
           <div class="story" role="tabpanel" id="story-publish" aria-labelledby="story-tab-publish" hidden>
-            <p class="story-says">Tools use their own login, and programs can load <code>.env</code>. The two calls that print it are refused.</p>
+            <p class="story-says"><code>npm publish</code> waits for your yes. Scripts run without one and can load <code>.env</code>. The two calls that print it are refused.</p>
             <ol class="calls">
-              <li class="call is-run"><code class="ask"><span>npm publish</span></code> <span class="answer">runs</span></li>
+              <li class="call is-asks" data-by="asks"><code class="ask"><span>npm publish</span></code> <span class="answer"><strong>asks you first</strong> <span class="why">actions.publish_package</span></span></li>
               <li class="call is-run"><code class="ask"><span>node <span class="nb">--env-file</span>=.env publish.mjs</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="env"><code class="ask"><span>node <span class="nb">--env-file</span>=.env <span class="nb">-p</span> process.env</span></code> <span class="answer"><strong>refused</strong> <span class="why">would print what it loads from ".env"</span></span></li>
               <li class="call is-run"><code class="ask"><span>docker compose <span class="nb">--env-file</span> .env up</span></code> <span class="answer">runs</span></li>

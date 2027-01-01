@@ -10,9 +10,9 @@ pii_redaction:
     - ".env*"
     - "*.pem"
     - "*.key"
-    - "*id_rsa*"
-    - "*id_ed25519*"
-# MCP servers, your app
+    - ".ssh/"
+actions:
+  publish_package: ask
 boundaries:
   tool_call: block_secrets
   tool_output: redact
@@ -53,7 +53,8 @@ execFileSync('npm', ['publish'], { stdio: 'inherit' });
 // Commands to try, each with the verdict of the check. scripts/test-shell-check.mjs asks the installed check about them as well.
 export const examples = [
   { command: 'cat .env', verdict: 'refused' },
-  { command: 'npm publish', verdict: 'through' },
+  { command: 'npm publish', verdict: 'asks' },
+  { command: 'npm publish --dry-run', verdict: 'through' },
   { command: 'source .env && npm publish', verdict: 'refused' },
   { command: 'npm run release', verdict: 'through' },
   { command: 'git push origin main', verdict: 'through' },
@@ -119,6 +120,7 @@ function end() {
 
 // Asks the check about a command. Resolves to { id, verdict, said }:
 //   refused  `said` is what the check says, word for word
+//   asks     the check wants a person's yes first, and `said` is its question
 //   through  the check lets the command through
 //   depends  the check asked git or another program, or read a closed file, and those of this project are made up
 //   none     no answer

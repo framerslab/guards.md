@@ -192,11 +192,17 @@ function initOwn() {
   };
   const words = {
     refused: 'refused',
+    asks: 'asks you first',
     through: 'let through',
     depends: 'depends on your repository',
     none: 'no answer',
     long: 'too long',
     call: 'not a shell command',
+  };
+  // The check's own words, as in the examples: without the name of the file in front, and what stands above them already.
+  const ownWords = {
+    refused: (said) => said.replace(/ \((?:matched|ask a person) ?[\s\S]*$/, ''),
+    asks: (said) => said.replace(/ asks you first: `([\s\S]*)`\.$/, ': $1'),
   };
   const more = {
     through: 'Nothing to refuse. It does not look into scripts.',
@@ -209,7 +215,7 @@ function initOwn() {
   // An answer belongs to the words it was given for.
   const clear = () => {
     turn += 1;
-    own.classList.remove('is-refused');
+    own.classList.remove('is-refused', 'is-asks');
     own.removeAttribute('data-at');
     answer.replaceChildren();
   };
@@ -239,9 +245,9 @@ function initOwn() {
     const why = document.createElement('span');
     word.textContent = words[verdict];
     why.className = 'why';
-    // The check's own words, as in the examples: without the name of the file in front, and the pattern or the advice behind.
-    why.textContent = verdict === 'refused' ? said.replace(/^GUARDS\.md /, '').replace(/ \((?:matched|ask a person) ?[\s\S]*$/, '') : more[verdict];
+    why.textContent = ownWords[verdict]?.(said.replace(/^GUARDS\.md /, '')) ?? more[verdict];
     own.classList.toggle('is-refused', verdict === 'refused');
+    own.classList.toggle('is-asks', verdict === 'asks');
     answer.replaceChildren(word, ' ', why);
     own.dataset.at = 'done';
   });

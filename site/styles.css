@@ -1079,7 +1079,7 @@ html:has(.site-menu:popover-open) {
 /* The line of the file that answered. */
 
 .held {
-  transition: color 240ms ease;
+  transition: color 240ms ease, font-weight 240ms ease;
 }
 
 .held[data-lit] {
@@ -1088,6 +1088,13 @@ html:has(.site-menu:popover-open) {
 
 .held.is-clean[data-lit] {
   color: var(--accent);
+}
+
+/* A question has the colour of the text, so its line lights up by its weight. */
+
+.held.is-asks[data-lit] {
+  color: inherit;
+  font-weight: 700;
 }
 
 /* All six stories lie in one place, as tall as the longest: nothing below moves when the next one comes. */
@@ -1453,6 +1460,10 @@ html:has(.site-menu:popover-open) {
   color: var(--deny);
 }
 
+.is-asks strong {
+  color: var(--text);
+}
+
 .why {
   color: var(--text);
   font-size: 1.0625rem;
@@ -1491,6 +1502,19 @@ html:has(.site-menu:popover-open) {
     linear-gradient(to bottom, transparent, rgb(var(--stop)) 32%, var(--refused-core) 50%, rgb(var(--stop)) 68%, transparent) center / 2px 100% no-repeat,
     radial-gradient(closest-side, rgb(var(--stop) / 0.62), rgb(var(--stop) / 0.26) 24%, rgb(var(--stop) / 0.08) 58%, transparent);
   transform-origin: center;
+}
+
+/* A call that asks stands in the beam, in a white light, and its stroke goes on in dashes: it runs after a yes. */
+
+.is-asks .answer::before {
+  left: -36px;
+  width: calc(var(--after) + 24px);
+  background:
+    repeating-linear-gradient(to right, var(--line) 0 5px, transparent 5px 11px) right / calc(100% - 42px) 1px no-repeat,
+    linear-gradient(to bottom, transparent, var(--light) 30%, var(--light) 70%, transparent) 35px 50% / 2px 100% no-repeat,
+    radial-gradient(circle closest-side, var(--light), transparent) 30px 50% / 12px 12px no-repeat,
+    radial-gradient(closest-side, rgb(var(--glow) / 0.5), transparent) 0 50% / 72px 100% no-repeat;
+  transform-origin: 36px 50%;
 }
 
 /* The light where a call is being checked, and the one that goes from the file to that place. */
@@ -1996,7 +2020,7 @@ html:has(.site-menu:popover-open) {
   }
 }
 
-/* On a phone the beam lies across the screen: what was refused stays above it, what runs is below. */
+/* On a phone the beam lies across the screen: what was refused or asks first stays above it, what runs is below. */
 
 @media (max-width: 47.5em) {
   .split,
@@ -2119,13 +2143,13 @@ html:has(.site-menu:popover-open) {
     font-size: 1.0625rem;
   }
 
-  .call.is-refused {
+  .call:is(.is-refused, .is-asks) {
     order: 0;
   }
 
   /* The answer stands at the right edge in every row, and the reason under the call. */
 
-  .call:is(.is-run, .is-refused, .is-clean) {
+  .call:is(.is-run, .is-refused, .is-asks, .is-clean) {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 2px 14px;
     align-items: baseline;
@@ -2135,7 +2159,7 @@ html:has(.site-menu:popover-open) {
     padding: 0;
   }
 
-  .call:is(.is-refused, .is-clean) .answer {
+  .call:is(.is-refused, .is-asks, .is-clean) .answer {
     display: contents;
   }
 
@@ -4059,7 +4083,7 @@ td .copy-row {
 
   .leak-span,
   .redact-token,
-  .is-refused strong,
+  :is(.is-refused, .is-asks) strong,
   .result-refused {
     forced-color-adjust: auto;
     font-weight: 700;

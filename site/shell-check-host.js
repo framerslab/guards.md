@@ -227,6 +227,17 @@ const noRepository = (program) => {
 };
 const emptyRepository = () => '';
 
+// A call that a person has to be asked about is neither refused nor let through: the question stands as JSON on standard output, for
+// Claude Code to show.
+function questionIn(stdout) {
+  try {
+    const { permissionDecision, permissionDecisionReason } = JSON.parse(stdout).hookSpecificOutput;
+    return permissionDecision === 'ask' ? permissionDecisionReason : '';
+  } catch {
+    return '';
+  }
+}
+
 // Hands the check one command, as Claude Code does before it runs it. `program` answers in the place of the programs it asks.
 function ask(runHookRuntime, disk, command, program) {
   const call = { hook_event_name: 'PreToolUse', cwd: SHOP, tool_name: 'Bash', tool_input: { command } };
@@ -244,12 +255,17 @@ function ask(runHookRuntime, disk, command, program) {
   }
   const said = run.stderr.trim();
   if (run.code === 2 && said) return { verdict: 'refused', said, asked };
-  if (run.code === 0 && run.stdout === '') return { verdict: asked.length > 0 || run.looked ? 'depends' : 'through', said: '', asked };
+  const question = run.code === 0 ? questionIn(run.stdout) : '';
+  if (run.code === 0 && (question || run.stdout === '')) {
+    if (asked.length > 0 || run.looked) return { verdict: 'depends', said: '', asked };
+    return { verdict: question ? 'asks' : 'through', said: question, asked };
+  }
   return { verdict: 'none', said: '', asked, failed };
 }
 
 // What the check says of a command:
 //   refused  and `said` holds its own words
+//   asks     a person is asked first, and `said` holds the question
 //   through  it lets the command through
 //   depends  on what git or another program says of the project, or on what a closed file holds, which nobody can know here
 //   none     it failed, and `failed` is the error

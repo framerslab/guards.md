@@ -21,9 +21,9 @@ const file = [
   ['env', '    - ".env*"'],
   '    - "*.pem"',
   '    - "*.key"',
-  '    - "*id_rsa*"',
-  '    - "*id_ed25519*"',
-  '# MCP servers, your app',
+  '    - ".ssh/"',
+  'actions:',
+  ['asks', '  publish_package: ask'],
   'boundaries:',
   ['send', '  tool_call: block_secrets'],
   ['output', '  tool_output: redact'],
@@ -34,8 +34,8 @@ const plain = (line) => (Array.isArray(line) ? line[1] : line);
 const policy = file.map(plain).join('\n') + '\n';
 
 // One tab each. A call is [what the agent tries, the answer when it is refused, the line of the file that answers, the text that
-// comes back when something was taken out of it]. "self" is the file itself, which an agent may not change. A call without an
-// answer runs.
+// comes back when something was taken out of it]. "self" is the file itself, which an agent may not change. The answer of a call
+// that a person is asked about first is { asks: the words }. A call without an answer runs.
 const stories = [
   { id: 'files', name: 'Files', asks: 'agent',
     says: 'This file closes <code>.env</code> files and private keys. Opening one by name is refused, and so is a search that would read one.',
@@ -47,9 +47,9 @@ const stories = [
       ['npm test'],
     ] },
   { id: 'publish', name: 'Publishing', asks: 'agent',
-    says: 'Tools use their own login, and programs can load <code>.env</code>. The two calls that print it are refused.',
+    says: '<code>npm publish</code> waits for your yes. Scripts run without one and can load <code>.env</code>. The two calls that print it are refused.',
     calls: [
-      ['npm publish'],
+      ['npm publish', { asks: 'actions.publish_package' }, 'asks'],
       ['node --env-file=.env publish.mjs'],
       ['node --env-file=.env -p process.env', 'would print what it loads from ".env"', 'env'],
       ['docker compose --env-file .env up'],
@@ -108,16 +108,18 @@ const tabs = (kind, label, list) => `<div class="tabs" role="tablist" aria-label
   `  <button type="button" class="tab" role="tab" id="${kind}-tab-${t.id}" aria-controls="${kind}-${t.id}" aria-selected="${i === 0}" tabindex="${i ? -1 : 0}" data-tab="${t.id}">${t.name}</button>`).join('\n') + '\n</div>';
 
 const shown = (lines) => lines.map((line) => {
-  if (Array.isArray(line)) return `<span class="held${/^(output|stream)$/.test(line[0]) ? ' is-clean' : ''}" data-line="${line[0]}"${line[0] === 'env' ? ' data-lit' : ''}>${text(line[1])}</span>`;
+  if (Array.isArray(line)) return `<span class="held${/^(output|stream)$/.test(line[0]) ? ' is-clean' : line[0] === 'asks' ? ' is-asks' : ''}" data-line="${line[0]}"${line[0] === 'env' ? ' data-lit' : ''}>${text(line[1])}</span>`;
   return /^(---|# )/.test(line) ? `<span class="md-mark">${text(line)}</span>` : text(line);
 }).join('\n');
 const copy = (id, what) => `<button type="button" class="copy-key" data-copy-target="#${id}" aria-label="${what}">Copy</button>`;
 
 const callOf = ([ask, no, line, clean]) => {
   const by = line ? ` data-by="${line}"` : '';
-  const answer = no ? `<strong>refused</strong> <span class="why">${code(no)}</span>`
-    : clean ? `<strong>runs</strong> <span class="why">${text(clean)}</span>` : 'runs';
-  return `    <li class="call ${no ? 'is-refused' : clean ? 'is-clean' : 'is-run'}"${by}><code class="ask"><span>${code(ask)}</span></code> <span class="answer">${answer}</span></li>`;
+  const answer = (word, why) => `<strong>${word}</strong> <span class="why">${why}</span>`;
+  const [look, said] = no?.asks ? ['is-asks', answer('asks you first', code(no.asks))]
+    : no ? ['is-refused', answer('refused', code(no))]
+      : clean ? ['is-clean', answer('runs', text(clean))] : ['is-run', 'runs'];
+  return `    <li class="call ${look}"${by}><code class="ask"><span>${code(ask)}</span></code> <span class="answer">${said}</span></li>`;
 };
 const storyOf = (s, i) => `<div class="story" role="tabpanel" id="story-${s.id}" aria-labelledby="story-tab-${s.id}"${i ? ' hidden' : ''}>
   <p class="story-says">${s.says}</p>
@@ -203,13 +205,17 @@ try {
   if (made.status !== 0) throw new Error(made.stderr || made.stdout);
   if (fs.readFileSync(path.join(project, 'GUARDS.md'), 'utf8') !== policy) throw new Error('The installer changed the example file');
 
-  // What each program answers: { refused } with its words, { runs } with what came back, or { runs: '' }.
+  // What each program answers: { refused } or { asks } with its words, { runs } with what came back, or { runs: '' }.
   const agent = (ask) => {
     const edit = /^edit (.+)$/.exec(ask)?.[1];
     const call = edit ? { tool_name: 'Edit', tool_input: { file_path: path.join(project, edit), old_string: 'a', new_string: 'b' } } : { tool_name: 'Bash', tool_input: { command: ask } };
     const r = ran(process.execPath, ['.guards/deny-paths-hook.mjs', '--agent', 'claude', '--event', 'pre'], { input: JSON.stringify({ hook_event_name: 'PreToolUse', cwd: project, ...call }) });
-    if (r.status !== 0 && r.status !== 2) throw new Error(`The check ended with ${r.status} on: ${ask}\n${r.stderr}`);
-    return r.status === 2 ? { refused: r.stderr } : { runs: '' };
+    if (r.status === 2) return { refused: r.stderr };
+    if (r.status === 0 && r.stdout === '') return { runs: '' };
+    // Claude Code asks a person when this stands on standard output.
+    const said = r.status === 0 ? JSON.parse(r.stdout).hookSpecificOutput : undefined;
+    if (said?.permissionDecision === 'ask') return { asks: said.permissionDecisionReason };
+    throw new Error(`The check ended with ${r.status} on: ${ask}\n${r.stdout}${r.stderr}`);
   };
 
   const { createGuardPipeline, parseGuardsPolicy } = await import(pathToFileURL(path.join(root, 'packages', 'guards-cli', 'guards-core.mjs')));
@@ -265,8 +271,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   for (const story of stories) {
     for (const [ask, no, , clean] of story.calls) {
       const said = story.asks === 'mcp' ? servers.get(ask) : story.asks === 'library' ? await library(ask) : agent(ask);
-      const right = no ? said.refused?.includes(no) : said.runs === (clean ?? '');
-      if (!right) wrong.push(`${story.name}: ${ask}\n  the page: ${no ?? clean ?? 'runs'}\n  the program: ${said.refused ?? (said.runs || 'runs')}`);
+      const right = no?.asks ? said.asks?.includes(no.asks) : no ? said.refused?.includes(no) : said.runs === (clean ?? '');
+      if (!right) wrong.push(`${story.name}: ${ask}\n  the page: ${no?.asks ? `asks you first, ${no.asks}` : no ?? clean ?? 'runs'}\n  the program: ${said.asks ?? said.refused ?? (said.runs || 'runs')}`);
     }
   }
 } finally {

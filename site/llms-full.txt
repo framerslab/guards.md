@@ -16,7 +16,7 @@ npx guards-md init --hooks
 
 It writes GUARDS.md into your repository, adds a short note to your AGENTS.md, and sets up the check in Claude Code, Codex, OpenCode, and in Antigravity, Cursor and others that are on your computer. In Codex, approve the check once in `/hooks`.
 
-GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiAgICAtICIqLmtleSIKICAgIC0gIippZF9yc2EqIgogICAgLSAiKmlkX2VkMjU1MTkqIgojIE1DUCBzZXJ2ZXJzLCB5b3VyIGFwcApib3VuZGFyaWVzOgogIHRvb2xfY2FsbDogYmxvY2tfc2VjcmV0cwogIHRvb2xfb3V0cHV0OiByZWRhY3QKICBzdHJlYW1fb3V0cHV0OiByZWRhY3QKLS0tCg)
+GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiAgICAtICIqLmtleSIKICAgIC0gIi5zc2gvIgphY3Rpb25zOgogIHB1Ymxpc2hfcGFja2FnZTogYXNrCmJvdW5kYXJpZXM6CiAgdG9vbF9jYWxsOiBibG9ja19zZWNyZXRzCiAgdG9vbF9vdXRwdXQ6IHJlZGFjdAogIHN0cmVhbV9vdXRwdXQ6IHJlZGFjdAotLS0K)
 
 ```
 ---
@@ -27,9 +27,9 @@ pii_redaction:
     - ".env*"
     - "*.pem"
     - "*.key"
-    - "*id_rsa*"
-    - "*id_ed25519*"
-# MCP servers, your app
+    - ".ssh/"
+actions:
+  publish_package: ask
 boundaries:
   tool_call: block_secrets
   tool_output: redact
@@ -51,9 +51,9 @@ This file closes `.env` files and private keys. Opening one by name is refused, 
 
 #### Publishing
 
-Tools use their own login, and programs can load `.env`. The two calls that print it are refused.
+`npm publish` waits for your yes. Scripts run without one and can load `.env`. The two calls that print it are refused.
 
-- `npm publish` runs
+- `npm publish` **asks you first** actions.publish_package
 - `node --env-file=.env publish.mjs` runs
 - `node --env-file=.env -p process.env` **refused** would print what it loads from ".env"
 - `docker compose --env-file .env up` runs

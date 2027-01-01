@@ -42,7 +42,7 @@ A subfolder used to be able to tighten `mode` or `boundaries`. Now the reader ig
 
 ## 1.4.0, 31 December 2026
 
-**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change.
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. If `mcp-guards` stands in front of your MCP servers, run `npx mcp-guards@latest wrap-config .mcp.json` too. Earlier versions passed several calls in one message on to the server unread.
 
 **New: `npx guards-md lock`** closes the files on your list to scripts too, in Claude Code and Codex.
 
@@ -194,7 +194,7 @@ Also:
 - OpenCode starts again. The settings that 1.3.2 wrote stopped version 1.
 - New: Antigravity. Tested with the real programs: GitHub Copilot, the Codex in the ChatGPT app, and Claude Code, Codex and Copilot on Windows.
 - Claude Code asks the check about MCP tools too.
-- Cursor: the check runs before every call, and a check that cannot start refuses.
+- Cursor: the settings ask for the check before every call, and for a refusal when it cannot start. We have not tried it in Cursor.
 
 ### Installing and removing
 

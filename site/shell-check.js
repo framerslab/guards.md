@@ -6039,8 +6039,29 @@ const namesDraft = (args, toolName) => {
 function commandTexts(raw, isList = false) {
   if (typeof raw === 'string') return raw.trim() ? [raw] : [];
   if (!Array.isArray(raw)) return [];
-  if (!isList && raw.every((one) => typeof one === 'string')) return raw.length > 0 ? [raw.map(quotedForShell).join(' ')] : [];
-  return raw.map((one) => (typeof one === 'string' ? one : String(one?.command ?? one?.cmd ?? ''))).filter((one) => one.trim());
+  if (isList || raw.length === 1 || raw.some((one) => typeof one !== 'string')) return raw.flatMap((one) => commandTexts(typeof one === 'string' ? one : one?.command ?? one?.cmd));
+  return raw.length > 0 ? [raw.map(quotedForShell).join(' ')] : [];
+}
+
+// The fields that hold a command, in any spelling: command_line, commandLine and CommandLine are one. What is typed into a program that is
+// open stands in others, and counts for a tool whose name says that it does that.
+const COMMAND_FIELDS = 'command commandline cmd cmdstring shellcommand bashcommand clicommand script argv program executable';
+const TYPED_FIELDS = 'input chars text keys';
+const TYPES_RE = /(?:^|_)(?:shell|bash|terminal|console|repl|pty|stdin)(?:_|$)|(?:with|to)_process(?:_|$)|^(?:manage_task|send_command_input)$/;
+const EDITS_RE = /(?:^|_)(?:(?:apply)?patch(?:es)?|(?:multi)?edit(?:s|or)?|(?:str)?replace)(?:_|$)/; // what an edit holds is text
+/** The command lines in the arguments of a tool, also one level down: a text, the words of one command, a program with its args, a list of commands. */
+function commandsIn(toolName, args) {
+  const name = toolNameWords(toolName.slice(0, 400).replace(/^mcp__.+?__(?=[\s\S])/, '')).join('_'); // without its server
+  if (EDITS_RE.test(name)) return [];
+  const types = TYPES_RE.test(name);
+  const fields = Object.entries(args).flatMap(([key, value]) => (isHolder(key, value) ? Object.entries(value) : [[key, value]])).map(([key, value]) => [plainKey(key), value]);
+  const [, more] = fields.find(([key, value]) => /^arg(?:ument)?s$/.test(key) && (typeof value === 'string' || (Array.isArray(value) && value.every((one) => typeof one === 'string')))) || [];
+  const behind = more === undefined ? '' : ` ${typeof more === 'string' ? more : more.map(quotedForShell).join(' ')}`;
+  return fields.flatMap(([key, value]) => {
+    if (key === 'commands') return commandTexts(value, true);
+    if (wordSet(COMMAND_FIELDS).has(key)) return commandTexts(typeof value === 'string' && value.trim() ? value + behind : value);
+    return types && wordSet(TYPED_FIELDS).has(key) ? commandTexts(value) : [];
+  });
 }
 
 /**
@@ -6077,16 +6098,10 @@ function evaluateActionGate(policy, input = {}) {
     effectiveArgs = rawArgs;
   }
 
-  // What is run: given by the caller, or the command the tool takes. Text typed into a shell that is open counts too.
-  const typed = /^(?:manage_task|send_command_input)$/.test(effectiveToolName) ? effectiveArgs.Input ?? effectiveArgs.input : undefined;
+  // What is run: given by the caller, or what the arguments of the tool hold.
   let texts = commandTexts(input.command);
   if (texts.length === 0) texts = commandTexts(input.commands, true);
-  if (texts.length === 0) texts = commandTexts(typed);
-  if (texts.length === 0) {
-    const held = ['command', 'CommandLine', 'command_line', 'cmd', 'script'].map((key) => effectiveArgs[key]).find((value) => value !== undefined && value !== null);
-    if (ACTION_SHELL_TOOL_RE.test(effectiveToolName)) texts = held === undefined ? commandTexts(effectiveArgs.commands, true) : commandTexts(held);
-    else if (typeof held === 'string' && !/patch|edit|replace/i.test(effectiveToolName)) texts = commandTexts(held); // a patch is text
-  }
+  if (texts.length === 0) texts = commandsIn(effectiveToolName, effectiveArgs);
 
   const commands = [];
   try {

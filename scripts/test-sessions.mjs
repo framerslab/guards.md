@@ -661,8 +661,8 @@ about('commands in the calls of any tool', async () => {
   const p = place();
   p.put('GUARDS.md', gated());
   const wrap = proxy(p.dir);
-  const refused = [['run_command', { command: 'npm publish' }], ['ssh_exec', { command: 'npm publish' }], ['start_process', { CommandLine: 'npx vercel deploy --prod' }], ['remote', { command_line: 'cd app && npm publish' }], ['task', { cmd: 'npm publish' }], ['job', { script: 'npm ci\nnpm publish' }], ['execute', { command: 'npm', args: ['publish'] }]];
-  const allowed = [['run_command', { command: 'npm test' }], ['ssh_exec', { command: 'npm publish --dry-run' }], ['task', { cmd: ['npm', 'publish'] }], ['note', { text: 'npm publish' }], ['job', { script: 5 }], ['browser', { script: 'document.title' }]];
+  const refused = [['run_command', { command: 'npm publish' }], ['ssh_exec', { command: 'npm publish' }], ['start_process', { CommandLine: 'npx vercel deploy --prod' }], ['remote', { command_line: 'cd app && npm publish' }], ['task', { cmd: 'npm publish' }], ['job', { script: 'npm ci\nnpm publish' }], ['execute', { command: 'npm', args: ['publish'] }], ['task', { cmd: ['npm', 'publish'] }], ['run_process', { argv: ['npm', 'publish'] }], ['batch', { commands: ['npm test', 'npm publish'] }], ['interact_with_process', { pid: 1, input: 'npm publish\n' }]];
+  const allowed = [['run_command', { command: 'npm test' }], ['ssh_exec', { command: 'npm publish --dry-run' }], ['task', { cmd: ['npm', 'test'] }], ['task', { cmd: ['echo', 'npm publish'] }], ['note', { text: 'npm publish' }], ['job', { script: 5 }], ['browser', { script: 'document.title' }]];
   for (const [name, args] of refused) is(`refused: ${name} ${JSON.stringify(args)}`, /isError/.test(await wrap.ask(name, args)) && !/SERVER GOT/.test(JSON.stringify(wrap.answers().at(-1))), wrap.answers().at(-1));
   for (const [name, args] of allowed) is(`let through: ${name} ${JSON.stringify(args)}`, /SERVER GOT/.test(await wrap.ask(name, args)), wrap.answers().at(-1));
   await p.session('apply', '--prompt', 'do not push');

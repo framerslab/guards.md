@@ -9927,15 +9927,6 @@ export function mcpServerName(words) {
   return [starter, ...hosts].join(' ');
 }
 
-// The command in the arguments of a tool, under the names that tools have for it, or ''.
-function commandInArgs(args) {
-  if (!args || typeof args !== 'object') return '';
-  const given = ['command', 'CommandLine', 'command_line', 'cmd', 'script'].map((key) => args[key]).filter((value) => typeof value === 'string' && value.trim() !== '');
-  const more = Array.isArray(args.args) && args.args.every((one) => typeof one === 'string') ? args.args : []; // { command: "npm", args: ["publish"] }
-  if (given.length > 0 && more.length > 0) given[0] = [given[0], ...more.map((one) => (/^[\w@%+=:,./-]+$/.test(one) ? one : `'${one.replace(/'/g, "'\\''")}'`))].join(' ');
-  return given.join('\n');
-}
-
 function cmdMcpWrap(args) {
   let dir = process.cwd();
   let jsonrpcErrors = false;
@@ -10073,7 +10064,6 @@ function cmdMcpWrap(args) {
       const actionRes = evaluateActionGate(policy, {
         toolName,
         toolArgs,
-        command: commandInArgs(toolArgs),
         serverHint,
         host: 'mcp-wrap',
         interactive: false,

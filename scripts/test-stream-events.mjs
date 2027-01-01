@@ -380,3 +380,17 @@ test('guardToolCall takes the arguments as text or as an object, and finds the f
   assert.equal(decide({ command: 'cat GUARDS.md' }, 'edit').decision, 'allow');
   assert.equal(decide('{"password":"correct-horse-9xyz"}', 'log_in').decision, 'block');
 });
+
+test('A long value behind the name of a secret is taken out to its end', () => {
+  for (const [before, after, category] of [
+    ['MY_ACCESS_TOKEN=', '\nPORT=3000', 'ENV_SECRET_ASSIGNMENT'], ['API_KEY="', '", next', 'ENV_SECRET_ASSIGNMENT'], ['aws_session_token=', '\nPORT=3000', 'AWS_KEY'], ["AWS_SESSION_TOKEN: '", "'", 'AWS_KEY'],
+    ['AWS_SECRET_ACCESS_KEY=', ' end', 'AWS_KEY'], ['ACCESS_TOKEN=', '; done', 'ENV_SECRET_ASSIGNMENT'],
+  ]) {
+    for (const length of [250, 600, 3000]) {
+      const text = `${before}${'Zx9'.repeat(length / 3)}${after}`;
+      assert.equal(redactOnePass(text), `${before}[${category}_REDACTED]${after}`);
+      for (const size of [1, 16, 0]) assert.equal([...guardStreamSync(inPieces(text, size))].join(''), `${before}[${category}_REDACTED]${after}`, `${before} ${length} characters`);
+    }
+  }
+  for (const size of [1, 64, 0]) assert.equal([...guardStreamSync(inPieces(`ACCESS_TOKEN=${signInToken(3000)}.x:y, next`, size))].join(''), 'ACCESS_TOKEN=[JWT_BEARER_REDACTED], next');
+});

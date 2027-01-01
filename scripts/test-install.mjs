@@ -38,6 +38,9 @@ const place = (name) => {
   return { home, dir, cli, put, json, has: (rel) => fs.existsSync(path.join(dir, rel)) };
 };
 
+// The JSON in what a command printed, with what it wrote to its error output around it.
+const jsonIn = (out) => JSON.parse(/^\{[\s\S]*?^\}/m.exec(out)?.[0] || '{}');
+
 // PART=2/3 runs every third group of checks, starting with the second, so that the groups can run side by side.
 const [part, parts] = (process.env.PART || '1/1').split('/').map(Number);
 let groups = 0;
@@ -456,7 +459,7 @@ await group(async () => {
     for (const args of [['doctor'], ['sync', '--check']]) {
       const r = p.cli(p.dir, ...args);
       is(`${args.join(' ')} names Claude Code, the file and the reason when the settings are ${name}`, r.exit === 1 && /Claude Code/.test(r.out) && r.out.includes(settings) && why.test(r.out) && !/^OK|PASS/m.test(r.out), r.out);
-      const j = JSON.parse(/^\{[\s\S]*?^\}/m.exec(p.cli(p.dir, ...args, '--json').out)[0]); // what is on the error output stands around it
+      const j = jsonIn(p.cli(p.dir, ...args, '--json').out);
       is(`${args.join(' ')} --json says so too when the settings are ${name}`, j.ok === false && /claude/.test(JSON.stringify(args[0] === 'doctor' ? j.agents.filter((a) => a.lost) : [...(j.unchecked || []), ...j.skipped])), JSON.stringify(j));
     }
   }
@@ -527,6 +530,36 @@ await group(async () => {
   p.cli(p.dir, 'init', '--hooks');
   const r = p.cli(p.dir, 'doctor');
   is('a list in src counts when doctor looks for an open file there', r.exit === 0 && /reading README\.md was let through/.test(r.out), r.out);
+});
+
+await group(async () => {
+  // What sync prints, what it says in JSON and its exit code are one answer.
+  const p = place('sync-says-one-thing');
+  p.cli(p.dir, 'init', '--hooks');
+  const doc = path.join(p.dir, 'AGENTS.md');
+  const whole = fs.readFileSync(doc, 'utf8');
+  p.put('AGENTS.md', '# Team\n<!-- guards-md:start -->\n');
+  for (const args of [['sync', '--check'], ['sync']]) {
+    const r = p.cli(p.dir, ...args);
+    is(`${args.join(' ')} fails over a broken block in AGENTS.md without counting 0 files`, r.exit === 1 && /AGENTS\.md/.test(r.out) && !/\b0 file|PASS|in place already/.test(r.out), r.out);
+    const j = p.cli(p.dir, ...args, '--json');
+    const said = jsonIn(j.out);
+    is(`${args.join(' ')} --json says false in both places, and why`, j.exit === 1 && said.ok === false && said.inSync === false && /AGENTS\.md/.test(said.warnings.join()), j.out);
+  }
+  if (process.platform !== 'win32' && process.getuid() !== 0) {
+    fs.writeFileSync(doc, whole.replace('## Guardrails', '## Older words'), 'utf8');
+    fs.chmodSync(doc, 0o444);
+    const r = p.cli(p.dir, 'sync');
+    is('a file that could not be written is not in the list of those that were', r.exit === 1 && /AGENTS\.md is left as it is: it cannot be written/.test(r.out) && !/Synced/.test(r.out), r.out);
+    fs.chmodSync(doc, 0o644);
+  }
+  // init passes over a text that is not UTF-8 with a word on it, and so does sync.
+  const q = place('agents-md-in-utf-16');
+  q.put('AGENTS.md', Buffer.from('\uFEFF# Team\r\n', 'utf16le'));
+  const first = q.cli(q.dir, 'init', '--hooks');
+  const check = q.cli(q.dir, 'sync', '--check');
+  is('sync --check passes where init did, and names the file', first.exit === 0 && check.exit === 0 && /AGENTS\.md.*not a text file in UTF-8/.test(check.out) && /PASS/.test(check.out), check.out);
+  is('and its JSON says so', jsonIn(q.cli(q.dir, 'sync', '--check', '--json').out).ok === true);
 });
 
 fs.rmSync(root, { recursive: true, force: true });

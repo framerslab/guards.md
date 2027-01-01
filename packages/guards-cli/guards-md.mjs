@@ -7011,7 +7011,7 @@ function readOwnText(file) {
     throw new LeaveAlone(file, err.code === 'EISDIR' ? 'it is a folder' : err.code === 'ENOTDIR' ? 'the folder it belongs in is a file' : `it cannot be read (${err.code || err.message})`);
   }
   const text = bytes.toString('utf8');
-  if (bytes.includes(0) || !Buffer.from(text, 'utf8').equals(bytes)) throw new LeaveAlone(file, 'it is not a text file in UTF-8');
+  if (bytes.includes(0) || !Buffer.from(text, 'utf8').equals(bytes)) throw Object.assign(new LeaveAlone(file, 'it is not a text file in UTF-8'), { isOtherText: true });
   return text;
 }
 
@@ -9235,6 +9235,7 @@ function cmdSync(args) {
   }
 
   // Also refresh existing fenced blocks in AGENTS.md / llms.txt if present
+  let refused = false;
   const refresh = (file, change) => {
     try {
       const cur = readOwnText(file);
@@ -9242,11 +9243,17 @@ function cmdSync(args) {
       if (file.endsWith('AGENTS.md')) inspectAgentsMdTargetOrExit(dir, file);
       const next = change(cur);
       if (sameLines(cur, next)) return;
+      if (!effectiveDry) {
+        refuseUnwritable(file);
+        fs.writeFileSync(file, next, 'utf8');
+      }
       updatedFiles.push(file);
-      if (!effectiveDry) fs.writeFileSync(file, next, 'utf8');
     } catch (err) {
-      console.error(err instanceof Error ? err.message : String(err));
-      process.exitCode = 1;
+      const why = err instanceof Error ? err.message : String(err);
+      warnings.push(why);
+      if (!jsonOut) console.error(why);
+      // init never wrote into such a file, so nothing in it can be behind.
+      if (!err.isOtherText) refused = true;
     }
   };
   refresh(path.join(dir, 'AGENTS.md'), (cur) => insertOrUpdateEarlyFence(cur, AGENTS_MD_LINK_BLOCK));
@@ -9254,12 +9261,14 @@ function cmdSync(args) {
 
   // What sync would put back is a file out of sync above, and here it gets its agent and its reason.
   const unchecked = [...result.inPart, ...(checkOnly ? lost.filter((l) => l.todo === PUT_BACK && !result.skipped.some((s) => s.agent === l.agent)) : [])];
-  const inSync = updatedFiles.length === 0 && unchecked.length === 0;
   // A lock that could not follow the policy is no pass and no "ok", and its reason belongs in what is printed, JSON included.
   const lockFollows = lock.left.length === 0;
+  const isWhole = !refused && unchecked.length === 0 && result.skipped.length === 0;
+  const inSync = isWhole && updatedFiles.length === 0;
+  if (!isWhole) process.exitCode = 1;
   if (jsonOut) {
     console.log(JSON.stringify({
-      ok: (checkOnly ? inSync : unchecked.length === 0) && result.skipped.length === 0 && lockFollows,
+      ok: (checkOnly ? inSync : isWhole) && lockFollows,
       inSync: inSync && lockFollows,
       dryRun: effectiveDry,
       warnings,
@@ -9272,16 +9281,18 @@ function cmdSync(args) {
     }, null, 2));
   } else if (checkOnly) {
     for (const l of unchecked) if (l.todo === PUT_BACK) console.error(`${AGENT_NAMES[l.agent]} ${l.inPart ? 'is checked in part only' : 'has no check here'}: ${l.reason}.`);
-    if (inSync && !process.exitCode && lockFollows) {
+    if (inSync && lockFollows) {
       console.log(`GUARDS.md sync check PASS: all installed hooks and fences match ${guardsPath}`);
-    } else if (inSync && !process.exitCode) {
+    } else if (inSync) {
       console.error('GUARDS.md sync check FAIL: the lock does not follow GUARDS.md.');
+    } else if (updatedFiles.length === 0) {
+      console.error('GUARDS.md sync check FAIL. The reason stands above.');
     } else {
       console.error(`GUARDS.md sync check FAIL: ${updatedFiles.length} file(s) out of sync:`);
       for (const f of updatedFiles) console.error(`  - ${f}`);
     }
   } else {
-    console.log(inSync ? 'Everything was in place already, so nothing was written.' : `${dryRun ? '[dry-run] ' : ''}Synced ${updatedFiles.length} file${updatedFiles.length > 1 ? 's' : ''} with GUARDS.md in ${dir}:`);
+    console.log(inSync ? 'Everything was in place already, so nothing was written.' : updatedFiles.length === 0 ? 'Nothing was written.' : `${dryRun ? '[dry-run] ' : ''}Synced ${updatedFiles.length} file${updatedFiles.length > 1 ? 's' : ''} with GUARDS.md in ${dir}:`);
     for (const f of updatedFiles) console.log(`  - ${hereIn(dir)(f)}`);
     if (updatedFiles.includes(path.join(dir, AGENT_FILES.codex[0]))) console.log(`Codex: the hook has changed, so it has to be approved again. ${CODEX_APPROVAL}`);
     if (result.done.includes('claude') || lock.agents.length) console.log(SYNC_FOLDERS);

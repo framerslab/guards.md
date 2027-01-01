@@ -1177,6 +1177,41 @@ group(() => {
   }
 });
 
+group(() => {
+  // A file that nobody may read: each is named once, and nothing is said of who wrote it.
+  if (process.platform === 'win32' || process.getuid() === 0) return;
+  const p = place('uninstall with two settings files that cannot be read');
+  p.cli('init', '--hooks', '--all-agents');
+  for (const rel of [gemini, '.aider.conf.yml']) fs.chmodSync(p.file(rel), 0);
+  const r = p.cli('uninstall');
+  for (const rel of [gemini, '.aider.conf.yml']) fs.chmodSync(p.file(rel), 0o644);
+  is('Gemini CLI\'s settings, which hold hooks and servers, are named once with both', r.exit === 1 && r.out.split(`${gemini} could not be read`).length === 2 && /Look in it for deny-paths-hook\.mjs and mcp-guards yourself/.test(r.out), r.out);
+  is('and once in the reason why .guards stays', r.out.includes(`because ${gemini} and .aider.conf.yml may still start the check`), r.out);
+
+  const q = place('a check that cannot be read');
+  q.cli('init', '--hooks');
+  fs.chmodSync(q.file(hook), 0);
+  const d = q.cli('doctor');
+  const u = q.cli('uninstall');
+  fs.chmodSync(q.file(hook), 0o755);
+  is('doctor says that it cannot be read, and sends nobody to sync, which cannot read it either', d.exit === 1 && /NOT TRIED\..*cannot be read \(EACCES\)/.test(d.out) && !/is not what guards-md|written again/.test(d.out), d.out);
+  is('uninstall says so too and ends with one, since the file stays', u.exit === 1 && q.has(hook) && u.out.includes(`${hook} stays, because it cannot be read (EACCES)`) && !/not a file this tool wrote/.test(u.out), u.out);
+  const again = q.cli('uninstall');
+  is('once it may be read, uninstall takes it away', again.exit === 0 && !q.has('.guards'), again.out);
+});
+
+group(() => {
+  // A file of somebody else in the place of the check: what doctor says to do has to work.
+  const p = place('another file in the place of the check');
+  p.cli('init', '--hooks');
+  p.put(hook, 'console.log("mine");\n');
+  const d = p.cli('doctor');
+  is('doctor says to move it away before sync', d.exit === 1 && /Move it away\. To have the check written again: npx guards-md sync/.test(d.out) && p.cli('sync').exit === 1, d.out);
+  fs.renameSync(p.file(hook), p.file('mine.mjs'));
+  const s = p.cli('sync');
+  is('and then sync writes the check', s.exit === 0 && p.cli('doctor').exit === 0, s.out);
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} checks right`);
 process.exitCode = wrong ? 1 : 0;

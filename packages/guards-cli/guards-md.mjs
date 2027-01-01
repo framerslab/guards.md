@@ -7297,7 +7297,8 @@ function isOwnFile(dir, name) {
   try {
     const text = readOwnText(path.join(dir, '.guards', name));
     return text !== null && OWN_FILES[name](text);
-  } catch {
+  } catch (err) {
+    if (err.isUnread) throw err; // nobody can say whose it is
     return false;
   }
 }
@@ -9456,6 +9457,11 @@ function cmdUninstall(args) {
   };
   // An empty file may have been there before our lines went in. Only remove files we made.
   const putBack = (file, text) => put(file, text === '' && created.has(path.relative(dir, file).split(path.sep).join('/')) ? null : text);
+  // Gemini CLI keeps its hooks and its MCP servers in one file, which is gone through twice.
+  const say = (line) => {
+    if (!left.includes(line)) left.push(line);
+  };
+  const staysUnread = (file, why) => `${here(file)} stays, because ${why}. Once you may read it, run this again.`;
   const attempt = (rel, work) => {
     const file = path.join(dir, rel);
     try {
@@ -9469,15 +9475,17 @@ function cmdUninstall(args) {
         if (['EISDIR', 'ENOENT', 'ENOTDIR'].includes(why.code)) return; // a folder of that name holds nothing of ours
         // Nobody can say what stands in it. It is no reason to keep .guards unless an agent may start the check from it.
         const canStart = rel === oldPlugin || Object.entries(AGENT_FILES).some(([agent, [first]]) => first === rel && !['roo', 'continue', 'goose'].includes(agent));
-        left.push(`${here(file)} could not be read (${why.code}). Look in it for ${canStart ? 'deny-paths-hook.mjs' : MCP_FILES.includes(rel) ? 'mcp-guards' : 'guards-md'} yourself, and take those lines out.`);
-        if (canStart) unread.push(file);
+        const ours = [...(canStart ? ['deny-paths-hook.mjs'] : []), ...(MCP_FILES.includes(rel) ? ['mcp-guards'] : [])];
+        say(path.dirname(file) === path.join(dir, '.guards') ? staysUnread(file, `it cannot be read (${why.code})`)
+          : `${here(file)} could not be read (${why.code}). Look in it for ${inWords(ours) || 'guards-md'} yourself, and take those lines out.`);
+        if (canStart && !unread.includes(file)) unread.push(file);
         process.exitCode = 1;
         return;
       }
       const starts = text.includes('deny-paths-hook.mjs');
       // Claude Code's settings hold rules of ours beside the line that starts the check.
       if (!starts && !(rel === AGENT_FILES.claude[0] && text.includes('.guards/'))) return;
-      left.push(`${here(file)} could not be cleaned: ${err.reason || err.message}.`);
+      say(`${here(file)} could not be cleaned: ${err.reason || err.message}.`);
       if (starts) inUse.push(file);
     }
   };
@@ -9624,11 +9632,19 @@ function cmdUninstall(args) {
 
   // The check itself goes last, and only when nothing starts it any more: a hook without its file refuses every call.
   const guards = path.join(dir, '.guards');
-  const hadCheck = isOwnFile(dir, 'deny-paths-hook.mjs');
+  const check = path.join(dir, HOOK_FILE);
+  let hadCheck = false;
+  try {
+    hadCheck = isOwnFile(dir, 'deny-paths-hook.mjs');
+    if (!hadCheck && inUse.length + unread.length === 0 && fs.existsSync(check)) left.push(`${here(check)} is not a file this tool wrote, so it is left there.`);
+  } catch (err) {
+    if (!err.isUnread) throw err;
+    say(staysUnread(check, err.reason));
+    process.exitCode = 1;
+  }
   if (inUse.length + unread.length === 0) {
-    if (!hadCheck && fs.existsSync(path.join(dir, HOOK_FILE))) left.push(`${here(path.join(dir, HOOK_FILE))} is not a file this tool wrote, so it is left there.`);
     for (const name of Object.keys(OWN_FILES)) attempt(path.join('.guards', name), (file) => {
-      if (isOwnFile(dir, name) || (name === 'managed.json' && hadCheck)) put(file, null); // a merge can damage the note
+      if ((name === 'managed.json' && hadCheck) || isOwnFile(dir, name)) put(file, null); // a merge can damage the note
     });
     // What the check kept in the git folder for branches without it. The copy itself is shared: another working tree may live by it.
     const git = gitFolders(fs, path, dir);
@@ -9909,10 +9925,11 @@ function cmdDoctor(args) {
   const hookPath = path.join(dir, HOOK_FILE);
   const hookInstalled = fs.existsSync(hookPath);
   let hookVersion = '';
+  let hookUnread = '';
   try {
     hookVersion = hookInstalled ? versionOfHook(readOwnText(hookPath)) : '';
-  } catch {
-    // not a file of ours
+  } catch (err) {
+    if (err.isUnread) hookUnread = err.reason; // any other file is not one of ours
   }
 
   const below = gitFolderBelowTop(dir) || '';
@@ -10025,7 +10042,8 @@ function cmdDoctor(args) {
     if (selfTest.ran) {
       console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}, written by ${hookVersion}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}${selfTest.asked[1] ? `, ${selfTest.asked[1]} was ${selfTest.allowSrcExitCode === 0 ? 'let through' : 'not let through'}.` : '. The list closes every file that doctor knows to ask for, so it did not try an open one.'}`);
     } else {
-      console.log(`  Check:    ${isMissing ? `not installed, and ${inWords(starts)} would start it from ${HOOK_FILE}. ${PUT_BACK}` : !hookInstalled ? 'not installed' : hookVersion ? 'installed, not tried' : `NOT TRIED. ${here(hookPath)} is not what guards-md ${CLI_VERSION} or an earlier version writes, and doctor starts no other file. To have it written again: npx guards-md sync`}`);
+      console.log(`  Check:    ${isMissing ? `not installed, and ${inWords(starts)} would start it from ${HOOK_FILE}. ${PUT_BACK}` : !hookInstalled ? 'not installed' : hookVersion ? 'installed, not tried' : hookUnread ? `NOT TRIED. ${here(hookPath)} is left as it is: ${hookUnread}. Once you may read it, run this again.`
+        : `NOT TRIED. ${here(hookPath)} is not what guards-md ${CLI_VERSION} or an earlier version writes, and doctor starts no other file. ${isOwnFile(dir, 'deny-paths-hook.mjs') ? 'To have it written again' : 'Move it away. To have the check written again'}: npx guards-md sync`}`);
     }
     if (hookVersion && hookVersion !== CLI_VERSION) console.log(`  Version:  the check in this project is from ${hookVersion}, and this is ${CLI_VERSION}. To bring it up to date: npx guards-md sync`);
     const checked = wired.filter((a) => !AGENTS_WITHOUT_HOOK.includes(a));

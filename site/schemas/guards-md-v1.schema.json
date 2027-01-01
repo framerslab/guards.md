@@ -444,7 +444,6 @@
                 },
                 "commands": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -453,7 +452,6 @@
                 },
                 "tools": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -487,7 +485,6 @@
                 },
                 "commands": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -496,7 +493,6 @@
                 },
                 "tools": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -530,7 +526,6 @@
                 },
                 "commands": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -539,7 +534,6 @@
                 },
                 "tools": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -573,7 +567,6 @@
                 },
                 "commands": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -582,7 +575,6 @@
                 },
                 "tools": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -616,7 +608,6 @@
                 },
                 "commands": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -625,7 +616,6 @@
                 },
                 "tools": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -659,7 +649,6 @@
                 },
                 "commands": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -668,7 +657,6 @@
                 },
                 "tools": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -702,7 +690,6 @@
                 },
                 "commands": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -711,7 +698,6 @@
                 },
                 "tools": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -745,7 +731,6 @@
                 },
                 "commands": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -754,7 +739,6 @@
                 },
                 "tools": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -788,7 +772,6 @@
                 },
                 "commands": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -797,7 +780,6 @@
                 },
                 "tools": {
                   "type": "array",
-                  "uniqueItems": true,
                   "items": {
                     "type": "string",
                     "pattern": "[^* ]"
@@ -825,7 +807,6 @@
             },
             "commands": {
               "type": "array",
-              "uniqueItems": true,
               "items": {
                 "type": "string",
                 "pattern": "[^* ]"
@@ -834,7 +815,6 @@
             },
             "tools": {
               "type": "array",
-              "uniqueItems": true,
               "items": {
                 "type": "string",
                 "pattern": "[^* ]"

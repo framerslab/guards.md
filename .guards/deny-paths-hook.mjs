@@ -5909,7 +5909,7 @@ function commandsInCode(code) {
     return { text: code.slice(at + 1, end).replace(/\\([\s\S])/g, '$1'), end: end + 1 };
   };
   const found = [];
-  for (const call of code.matchAll(/\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|system|popen|Popen|run|call|check_call|check_output|getoutput)\s{0,9}\(\s{0,9}/g)) {
+  for (const call of code.matchAll(/\b(?:(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|popen|Popen|run|call|check_call|check_output|getoutput|shell_exec|passthru)\s{0,9}\(|(?:system|exec)\b\s{0,9}\(?|\$(?=`)|%x(?=["'`]))\s{0,9}/g)) {
     let at = call.index + call[0].length;
     const first = quotedAt(at);
     if (first) at = first.end;
@@ -6015,6 +6015,9 @@ function printedBy(words, handed) {
   return texts.slice(0, flags).some((flag) => flag.includes('e')) ? readEscapes(said) : said;
 }
 
+// A file by the name a line gives it: ./push.sh and push.sh are one.
+const writtenName = (text) => String(text ?? '').replace(/^(?:\.\/)+/, '');
+
 // A command and everything it starts, put into run.found: its program, its words, its plain words and flags, and the text that is handed to it
 // by echo, printf or a here-document. `via` is the command of the line that runs the script it stands in.
 function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = new Map(), dir = '', via = '', isAway = false } = {}) {
@@ -6034,13 +6037,66 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
     isAway, // in a container or on another computer
     line: lazily(() => lineOf(words)),
     args: lazily(() => argumentsOf(words, programSpec(program))),
-    code: lazily(() => (SCRIPT_RUNTIME_RE.test(program) || it.key === 'python' ? inlineOf({ head: program, own: shortFlags(words) }).texts : [])),
+    code: lazily(() => {
+      if (!SCRIPT_RUNTIME_RE.test(program) && it.key !== 'python' && !/^(?:perl|ruby|php)$/.test(program)) return [];
+      const own = shortFlags(words);
+      const texts = inlineOf({ head: program, own }).texts;
+      if (texts.length > 0) return texts;
+      // python3 - <<EOF, and a file that the same line writes: cat > release.mjs <<EOF … EOF; node release.mjs
+      if (own.slice(1).every((word) => word.text[0] === '-')) return [handed()].filter(Boolean);
+      const file = own.find((word, i) => i > 0 && word.text[0] !== '-' && word.text !== 'run');
+      return [run.written?.get(writtenName(file?.text))].filter(Boolean);
+    }),
     request: lazily(() => requestOf(it)),
   };
   run.found.push(it);
   const passes = /^(?:xargs|parallel)$/.test(program) ? () => null : handed; // these two read it themselves
+  // What the line itself writes into a file and then runs, and what it gives a name with alias.
+  run.written ??= new Map();
+  run.aliases ??= new Map();
+  const goesTo = [...to.map((word) => [word.text, word.more]), ...(program === 'tee' ? it.args().plain.map((text) => [text, false]) : [])];
+  if (goesTo.length > 0) {
+    const text = program === 'tee' ? handed() : printedBy(words, handed);
+    for (const [name, isMore] of text ? goesTo : []) run.written.set(writtenName(name), `${isMore ? run.written.get(writtenName(name)) ?? '' : ''}${text}\n`);
+  }
+  // git -c alias.p=push p, and git config alias.p push && git p
+  if (program === 'git') {
+    run.gitNames ??= new Map();
+    const { plain, flags } = it.args();
+    for (const [flag, value] of flags) {
+      const set = flag === '-c' ? /^alias\.([\w-]+)=([\s\S]+)$/.exec(value || '') : null;
+      if (set) run.gitNames.set(set[1], set[2]);
+    }
+    const named = plain[0] === 'config' ? plain.find((word) => word.startsWith('alias.')) : '';
+    if (named && plain[plain.indexOf(named) + 1]) run.gitNames.set(named.slice(6), plain[plain.indexOf(named) + 1]);
+    const text = run.gitNames.get(plain[0]);
+    if (text && level < ACTION_STARTS_MAX) {
+      const rest = words.slice(words.findIndex((word) => word.text === plain[0]) + 1).map((word) => quotedForShell(word.text)).join(' ');
+      run.gitNames.delete(plain[0]);
+      readActionCommands(text[0] === '!' ? `${text.slice(1)} ${rest}` : `git ${text} ${rest}`, run, { depth: depth + 1, vars: new Map(vars), given: handed, dir, via, isAway });
+      run.gitNames.set(plain[0], text);
+    }
+  }
+  if (program === 'alias') for (const word of words.slice(1)) { const set = /^([\w.:-]+)=([\s\S]+)$/.exec(word.text); if (set) run.aliases.set(set[1], set[2]); }
+  else if (!words[0].quoted && run.aliases.has(words[0].text)) {
+    const text = run.aliases.get(words[0].text);
+    run.aliases.delete(words[0].text); // an alias is not looked up in itself
+    readActionCommands(`${text} ${words.slice(1).map((word) => quotedForShell(word.text)).join(' ')}`, run, { depth: depth + 1, vars: new Map(vars), given: handed, dir, via, isAway });
+    run.aliases.set(words[0].text, text);
+  }
+  const isShellRun = /^(?:(?:ba|z|da|k|a)?sh|source|\.)$/.test(program);
+  const script = run.written.size > 0 ? run.written.get(writtenName(isShellRun ? it.args().plain[0] : words[0].text)) : undefined;
+  if (script !== undefined) {
+    if (isShellRun || !/^#!.*\b(?:node|python|perl|ruby|php|deno|bun)/.test(script)) readActionCommands(script, run, { depth: depth + 1, dir, via, isAway });
+    else for (const text of commandsInCode(script)) readActionCommands(text, run, { depth: depth + 1, dir, via, isAway });
+  }
   const away = isAway || CONTAINER_RE.test(program) || program === 'ssh';
   for (const one of startedBy(it)) {
+    if (program === 'xargs' && one.words) { // echo publish | xargs npm
+      const more = (handed() || '').slice(0, 20000).split(/\s+/).filter(Boolean).slice(0, 200).map(madeWord);
+      const at = one.words.findIndex((word) => word.text.includes('{}'));
+      if (more.length > 0) one.words = at === -1 ? [...one.words, ...more] : [...one.words.slice(0, at), ...more, ...one.words.slice(at + 1)];
+    }
     if (one.text === undefined) followCommand(one.words, [], passes, run, { level: level + 1, depth, vars, dir, via, isAway: away });
     else readActionCommands(one.text, run, { depth: depth + 1, vars: new Map(vars), given: one.isInput ? undefined : passes, dir, via, isAway: away });
   }
@@ -6122,11 +6178,13 @@ const ACTION_COMMANDS = {
   post_public: {
     gh: ['pr|issue create !--web|-w ~--dry-run', 'pr|issue comment', 'pr review', 'pr|issue close -c|--comment', 'release create ~--draft|-d', 'release edit --draft=false', 'discussion create|comment', 'gist create', 'repo create --public', 'repo edit --visibility=public'],
     glab: ['mr|issue create|note|comment', 'release create', 'snippet create', 'repo create --public'],
+    tea: ['pr|pull|pulls|issue|issues create|c', 'comment', 'release|releases create|c'],
   },
   push_code: {
     git: ['push|send-pack ~--dry-run|-n', 'subtree push', 'lfs push ~--dry-run|-d', 'svn dcommit ~--dry-run|-n'],
-    gh: ['pr merge !--disable-auto', 'repo sync'],
-    glab: ['mr merge|accept'],
+    gh: ['pr merge !--disable-auto', 'pr update-branch', 'repo sync', 'repo create --push'],
+    glab: ['mr merge|accept|rebase'],
+    tea: ['pr|pull|pulls merge|m'],
     jj: ['git push ~--dry-run'],
     'hg|sl': ['push'],
     svn: ['commit|ci|import'],
@@ -6323,7 +6381,11 @@ const GITHUB_POSTS = ['issues', 'issues/*/comments', 'pulls', 'pulls/*/comments'
 const ACTION_ADDRESSES = {
   send_email: ['api.resend.com/emails', 'api.resend.com/emails/batch', 'api.sendgrid.com/v3/mail/send', 'api.postmarkapp.com/email', 'api.postmarkapp.com/email/*', 'api.mailgun.net/v3/*/messages*', 'api.eu.mailgun.net/v3/*/messages*', '*.googleapis.com/gmail/v1/users/*/messages/send', '*.googleapis.com/gmail/v1/users/*/drafts/send', 'graph.microsoft.com/*/sendmail', 'email.*.amazonaws.com action=send', 'email.*.amazonaws.com/v2/email/outbound-*'],
   send_message: ['hooks.slack.com/services/*', 'hooks.slack.com/workflows/*', 'hooks.slack.com/triggers/*', '?slack.com/api/chat.postmessage', '?slack.com/api/chat.postephemeral', '?slack.com/api/chat.schedulemessage', 'slack.com/api/files.upload', 'slack.com/api/files.completeuploadexternal', 'discord.com/api/webhooks/*', 'discordapp.com/api/webhooks/*', 'discord.com/api/*channels/*/messages', '?api.telegram.org/bot*/send*', '*.webhook.office.com/webhookb2/*', 'outlook.office.com/webhook/*', 'chat.googleapis.com/v1/spaces/*/messages', 'api.twilio.com/2010-04-01/accounts/*/messages*'],
-  push_code: ['pulls/*/merge', 'merges', 'git/refs', 'git/refs/*', 'contents/*', 'merge-upstream'].map((path) => `api.github.com/repos/*/${path}`),
+  push_code: [
+    ...['pulls/*/merge', 'pulls/*/update-branch', 'merges', 'git/refs', 'git/refs/*', 'contents/*', 'merge-upstream'].map((path) => `api.github.com/repos/*/${path}`),
+    'api.github.com/graphql mergepullrequest|enablepullrequestautomerge|enqueuepullrequest|createcommitonbranch|updatepullrequestbranch|mergebranch|createref|updateref',
+    ...['merge_requests/*/merge', 'merge_requests/*/rebase', 'repository/commits', 'repository/files/*', 'repository/branches', 'repository/tags'].map((path) => `*/api/v4/projects/*/${path}`),
+  ],
   post_public: ['api.x.com/2/tweets', 'api.twitter.com/2/tweets', 'api.linkedin.com/rest/posts', 'api.linkedin.com/v2/posts', 'api.linkedin.com/v2/ugcposts', 'api.linkedin.com/v2/shares', '*/xrpc/com.atproto.repo.createrecord', '*/api/v1/statuses', ...GITHUB_POSTS, 'api.github.com/gists', 'api.github.com/user/repos', 'api.github.com/orgs/*/repos', 'api.github.com/graphql addcomment|createissue|createpullrequest|addpullrequestreview|submitpullrequestreview|creatediscussion|adddiscussioncomment|createrepository'],
   publish_package: ['registry.npmjs.org/*', 'upload.pypi.org/legacy', 'api.github.com/repos/*/releases', 'uploads.github.com/repos/*/releases/*/assets'],
   spend_money: ['charges', 'payment_intents', 'transfers', 'payouts', 'refunds', 'topups', 'payment_links', 'subscriptions', 'invoices', 'checkout/sessions'].map((path) => `api.stripe.com/v1/${path}*`),
@@ -6574,7 +6636,9 @@ const ACTION_TOOLS = {
     { at: 'code', verbs: 'push' },
     { at: 'code', verbs: 'merge', not: 'commit_status' },
     { at: 'code', verbs: 'create update delete write edit upload', nouns: 'file files', not: 'gist' },
-    { verbs: 'push', nouns: 'git commit commits branch code repository repo origin' },
+    { at: 'code', verbs: 'update merge', nouns: 'branch' },
+    { at: 'code', verbs: 'add create', nouns: 'commit commits', not: 'status comment comments' },
+    { verbs: 'push', nouns: 'git commit commits branch code repository repo origin file files' },
     { verbs: 'merge', nouns: 'pull pr mr' },
   ],
   deploy: [
@@ -14769,6 +14833,10 @@ function runHookRuntime(deps) {
       }
       return '';
     }
+    const isDisk = (text) => /^(?:\/dev\/(?:r?disk|sd[a-z]|hd[a-z]|nvme|vd[a-z]|mmcblk|mapper\/)|\\\\\.\\physicaldrive)/i.test(text);
+    if (it.program === 'dd' && it.words.some((w) => /^of=/.test(w.text) && isDisk(w.text.slice(3)))) return 'it overwrites a disk';
+    if (/^(?:mkfs(?:\.\w+)?|mke2fs|wipefs|sgdisk|shred|blkdiscard)$/.test(it.program) && it.words.some((w) => isDisk(w.text))) return 'it overwrites a disk';
+    if (it.program === 'diskutil' && /^(?:erase|partition|secureerase|zero|random)/i.test(plain[0] || '')) return 'it erases a disk';
     if (it.program === 'find') {
       const words = it.words.slice(1).map((w) => w.text);
       if (!words.some((word, i) => word === '-delete' || (/^-(?:exec|execdir|ok|okdir)$/.test(word) && /(?:^|\/)(?:rm|unlink|shred|trash)$/.test(words[i + 1] || '')))) return '';

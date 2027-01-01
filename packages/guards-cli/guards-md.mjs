@@ -462,6 +462,12 @@ const whyNoPolicy = (err, text) => {
   return `${why}. Put a line with --- above the policy, as the first line of the file`;
 };
 
+// refused: publish_package, delete_data; asks first: deploy
+const sayActions = (actions) => [['deny', 'refused'], ['ask', 'asks first']].map(([decision, words]) => {
+  const names = Object.keys(actions).filter((name) => actions[name].decision === decision);
+  return names.length > 0 ? `${words}: ${names.join(', ')}` : '';
+}).filter(Boolean).join('; ');
+
 function validatePolicyTree(targetDir) {
   const warnings = [];
   const files = discoverGuardsFiles(targetDir, warnings);
@@ -503,6 +509,7 @@ function validatePolicyTree(targetDir) {
         mode: effective.mode,
         boundaries: effective.boundaries,
         denyPathsCount: effective.piiRedaction.denyPaths.length,
+        ...(Object.keys(effective.actions || {}).length > 0 ? { actions: sayActions(effective.actions) } : {}),
         vaultEnabled: effective.piiRedaction.vaultEnabled,
       });
     } catch (err) {
@@ -8420,6 +8427,10 @@ function runHookRuntime(deps) {
       }
       return '';
     }
+    const isDisk = (text) => /^(?:\/dev\/(?:r?disk|sd[a-z]|hd[a-z]|nvme|vd[a-z]|mmcblk|mapper\/)|\\\\\.\\physicaldrive)/i.test(text);
+    if (it.program === 'dd' && it.words.some((w) => /^of=/.test(w.text) && isDisk(w.text.slice(3)))) return 'it overwrites a disk';
+    if (/^(?:mkfs(?:\.\w+)?|mke2fs|wipefs|sgdisk|shred|blkdiscard)$/.test(it.program) && it.words.some((w) => isDisk(w.text))) return 'it overwrites a disk';
+    if (it.program === 'diskutil' && /^(?:erase|partition|secureerase|zero|random)/i.test(plain[0] || '')) return 'it erases a disk';
     if (it.program === 'find') {
       const words = it.words.slice(1).map((w) => w.text);
       if (!words.some((word, i) => word === '-delete' || (/^-(?:exec|execdir|ok|okdir)$/.test(word) && /(?:^|\/)(?:rm|unlink|shred|trash)$/.test(words[i + 1] || '')))) return '';
@@ -11107,6 +11118,7 @@ const KNOWN_INIT_FLAGS = new Set([
   '--policy-url',
   '--from-repo',
   '--hooks',
+  '--actions',
   '--all',
   '--all-agents',
   '--git',
@@ -11122,6 +11134,21 @@ const KNOWN_INIT_FLAGS = new Set([
 ]);
 
 const outsideGit = 'This folder is outside a Git repository, so nothing can be committed yet.';
+
+// What `init --actions` writes: each of these waits for a person's yes, and is refused where nobody can be asked.
+const ACTIONS_ASKED = ['publish_package', 'push_code', 'deploy', 'delete_data', 'delete_files', 'spend_money'];
+/** The text of a GUARDS.md with rules for actions in it, or null when it has some already. Everything else in the file stays as it is. */
+function withActionRules(text) {
+  if (Object.keys(parseGuardsFile(text).actions).length > 0) return null;
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const lines = text.split(/\r?\n/);
+  const end = lines.indexOf('---', 1);
+  const empty = lines.findIndex((line, i) => i < end && /^(["']?)actions\1 *: *\{\}/.test(line));
+  const head = lines.slice(0, end).filter((_line, i) => i !== empty).map((line) => line.replace(/^((["']?)guards_spec\2 *: +)(["']?)1\.0\3/, '$1"1.1"'));
+  const made = [...head, 'actions:', ...ACTIONS_ASKED.map((name) => `  ${name}: ask`), ...lines.slice(end)].join(eol);
+  parseGuardsFile(made);
+  return made;
+}
 
 // The entries of a policy that the one in its place does not have. A plain name that another entry closes is not missed.
 function droppedEntries(old, fresh) {
@@ -11146,6 +11173,7 @@ function cmdInit(args) {
   let hasPolicyUrl = false;
   let fromRepo = false;
   let installHooks = false;
+  let hasActions = false;
   let force = false;
   let dryRun = false;
   let jsonOut = false;
@@ -11181,6 +11209,8 @@ function cmdInit(args) {
       linkLlmsTxt = true;
     } else if (a === '--from-repo') {
       fromRepo = true;
+    } else if (a === '--actions') {
+      hasActions = true;
     } else if (a === '--hooks' || a === '--all') {
       linkAgentsMd = true;
       installHooks = true;
@@ -11297,7 +11327,8 @@ function cmdInit(args) {
   if (!alreadyThere || replaced !== null) {
     // Enforce is already the default. Omit the root-only key so an installation above this one can read it too.
     const rendered = renderCanonicalGuardsMd(discoveredPatterns);
-    const fresh = !installHooks || args.includes('--subfolder') ? rendered.replace(/^mode: enforce\n/m, '') : rendered;
+    const plain = !installHooks || args.includes('--subfolder') ? rendered.replace(/^mode: enforce\n/m, '') : rendered;
+    const fresh = hasActions ? withActionRules(plain) : plain;
     parseGuardsFile(fresh);
     if (replaced === null) write(guardsPath, fresh);
     else if (sameLines(replaced.toString('utf8'), fresh)) policyText = fresh;
@@ -11310,6 +11341,17 @@ function cmdInit(args) {
       write(guardsPath, fresh);
       const dropped = droppedEntries(replaced.toString('utf8'), fresh);
       if (dropped.length > 0) notes.push(`GUARDS.md: these entries of the old deny_paths ${dryRun ? 'would not be' : 'are not'} in the new one, and what they closed ${dryRun ? 'would be' : 'is'} open: ${dropped.join(', ')}.${dryRun ? '' : ' Put back the ones you want to keep, then run npx guards-md sync.'}`);
+    }
+  }
+
+  else if (hasActions) {
+    const old = readOwnText(guardsPath);
+    const next = withActionRules(old);
+    if (next === null) notes.push('GUARDS.md has rules for actions already, so they stay as they are.');
+    else {
+      plannedWrites.push(guardsPath);
+      policyText = next;
+      if (!dryRun) fs.writeFileSync(guardsPath, next, 'utf8');
     }
   }
 
@@ -12303,7 +12345,7 @@ function cmdCheck(args) {
   } else if (allOk) {
     console.log(`PASS: Verified ${res.filesChecked} GUARDS.md file(s) under ${targetDir}${customRes.present ? ` (+${customRes.detectors.length} BYOG custom detector(s))` : ''}`);
     for (const p of res.policies) {
-      console.log(`  - ${p.file} (mode=${p.mode}, tool_call=${p.boundaries.toolCall}, deny_paths=${p.denyPathsCount})`);
+      console.log(`  - ${p.file} (mode=${p.mode}, tool_call=${p.boundaries.toolCall}, deny_paths=${p.denyPathsCount}${p.actions ? `, ${p.actions}` : ''})`);
     }
   } else {
     console.error(`FAIL: ${allErrors.length} error(s) in GUARDS.md files under ${targetDir}`);
@@ -12526,6 +12568,12 @@ function cmdDoctor(args) {
     console.log(`  Policy:   ${tree.filesChecked} GUARDS.md file${tree.filesChecked === 1 ? '' : 's'} read, ${tree.ok ? 'no mistakes' : 'with mistakes'}`);
     for (const e of tree.errors) console.log(`            ${e}`);
     for (const warning of tree.warnings) console.log(`            ${warning}`);
+    const rules = tree.policies.find((one) => one.actions);
+    if (rules) {
+      console.log(`  Actions:  ${rules.actions}`);
+      const silent = agents.filter((a) => a.configured && !/^(?:claude|copilot|gemini|antigravity|git-.*)$/.test(a.agent)).map((a) => AGENT_NAMES[a.agent]).filter(Boolean);
+      if (/asks first/.test(rules.actions) && silent.length > 0) console.log(`            ${inWords(silent)} cannot show a question, so there it is refused.`);
+    } else if (tree.ok) console.log(latest('  Actions:  no rules. To stop a publish, a push, a deploy or a deletion until you say yes: npx guards-md init --hooks --actions'));
     if (selfTest.ran) {
       console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}, written by ${hookVersion}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}${selfTest.asked[1] ? `, ${selfTest.asked[1]} was ${selfTest.allowSrcExitCode === 0 ? 'let through' : 'not let through'}.` : '. The list closes every file that doctor knows to ask for, so it did not try an open one.'}`);
     } else {
@@ -16886,10 +16934,10 @@ Usage:
   npm create guards [-- --hooks] [-- --from-repo] [-- --all-agents] [-- --no-link-agents-md] [-- --dir <path>] [-- --force]`);
     return;
   }
-  console.log(`guards-md v${CLI_VERSION} (GUARDS.md 1.0 CLI)
+  console.log(`guards-md v${CLI_VERSION} (GUARDS.md 1.0 and 1.1)
 
 Usage:
-  guards-md init [dir] [--dir <path>] [--from-repo] [--link-agents-md] [--no-link-agents-md] [--link-llms-txt] [--hooks] [--git] [--all-agents] [--agent <csv|auto|all>] [--dry-run] [--json] [--force] [--downgrade]
+  guards-md init [dir] [--dir <path>] [--from-repo] [--link-agents-md] [--no-link-agents-md] [--link-llms-txt] [--hooks] [--actions] [--git] [--all-agents] [--agent <csv|auto|all>] [--dry-run] [--json] [--force] [--downgrade]
   guards-md discover [--dir <path>] [--json]
   guards-md sync [--dir <path>] [--check] [--dry-run] [--json] [--downgrade]
   guards-md uninstall [--dir <path>] [--dry-run]

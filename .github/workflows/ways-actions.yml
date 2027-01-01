@@ -14,8 +14,6 @@ on:
       - 'scripts/agents/stand-in.cjs'
       - 'scripts/agents/model.mjs'
       - '.github/workflows/ways-actions.yml'
-  push:
-    branches: [act/ways]
 
 permissions:
   contents: read

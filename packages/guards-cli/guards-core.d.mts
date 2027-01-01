@@ -356,7 +356,15 @@ export declare function coveringAction(policy: GuardsPolicy, call?: {
   command?: string | string[];
   host?: string;
   server?: string;
+  found?: unknown[];
 }): { name: string; decision: 'ask' | 'deny'; seen: string; via: string; why: string; fields: string[]; commands: unknown[] } | null;
+
+/** Commands that another reader took apart already, as words, for `coveringAction` (its `found`): each is followed to what it starts. */
+export declare function readCommandWords(
+  words: (string | { text: string; quoted?: boolean })[],
+  found: unknown[],
+  options?: { to?: string[]; handed?: (...args: unknown[]) => unknown; dir?: string; isAway?: boolean; scripts?: unknown; folder?: unknown },
+): void;
 
 /** What to answer when a rule covers a call. Without `canAsk` a rule that asks refuses. */
 export declare function actionAnswer(

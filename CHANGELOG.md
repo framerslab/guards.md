@@ -31,11 +31,13 @@ We had Claude Code and Codex run 85 commands that print a closed file, with the 
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change.
 
-**The check always gives an answer, and within ten seconds.** A command made for it could keep the earlier versions busy without end: a file pattern with dozens of stars, or tens of thousands of commands in one line. Claude Code, Codex and Cursor then wait for ten minutes and refuse the call. GitHub Copilot, Antigravity and Gemini CLI wait for 15 to 60 seconds and run it, also when it reads a listed file. What the check can't judge in ten seconds is now refused, and the message says so.
+**The check always gives an answer, after ten seconds at the latest.** A command made for it could keep the earlier versions busy without end: a file pattern with dozens of stars, tens of thousands of commands in one line, or a named pipe where it reads a file. Claude Code, Codex and Cursor then wait, Claude Code and Codex for ten minutes, and refuse the call. GitHub Copilot, Antigravity and Gemini CLI wait for 15 to 60 seconds and run it, also when it reads a listed file. What the check can't judge in ten seconds is now refused, and the message says so.
+
+**Faster with many folders in one command.** For `rg hello packages/*` and `git checkout -- packages/*` the check started git once or twice for every folder. With 160 packages that took 8 to 28 seconds on a Mac, and now it takes about one.
 
 **GitHub Copilot waits for the check as long as it does by itself,** 30 seconds instead of 15. `sync` writes that.
 
-No other answer of the check has changed.
+No rule has changed.
 
 ## 1.3.7, 31 December 2026
 

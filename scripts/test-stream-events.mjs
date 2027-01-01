@@ -494,9 +494,10 @@ test('Other long text near a mention of the first line is no private key', () =>
     `"${FIRST}"\nssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC7vbqajDw4oaf3dE4kSqRSZ8fFqM2BZ3dXkL9mPqRsTuVwXyZ ann\n${rest}`,
     `"${FIRST}"\n<script integrity="sha512-v2+R0p4HqL9mX7tW3kY8nF1cZ6bJ5dE0gA4sV9uP2wQ8rK3jM7xT1yC5vN6hB4lD9fG2sA8kW1pQ3rT5uV7xYz=="></script>${rest}`,
     `Error: expected ${FIRST}\n${'    at parse (/Users/ann/Projects/MyApp2/src/features/signIn/tokens.ts:12:3)\n'.repeat(4)}${rest}`,
+    `grep -rl "${FIRST}"\n/usr/local/share/company2/certs/archive/server\n/home/ann2/projects/app/config/keys/old/deploy\n${rest}`,
     `if (!key.startsWith('${FIRST}') || !key.endsWith('${LAST}')) throw new Error('no key');\n${rest}`,
   ]) sameInPieces(text, text);
-  sameInPieces(`Sign with the key (${FIRST}) and you get ${signInToken(100)}. ${rest}`, `Sign with the key (${FIRST}) and you get [JWT_BEARER_REDACTED] ${rest}`);
+  sameInPieces(`Sign with the key (${FIRST}) and you get ${signInToken(100)}. ${rest}`, `Sign with the key (${FIRST}) and you get [JWT_BEARER_REDACTED]. ${rest}`);
 });
 
 test('Responses: every event that repeats the text is looked through, also when the answer was cut off or failed', async () => {

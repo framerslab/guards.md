@@ -178,7 +178,10 @@ module GuardsMd
   PENDING_JWT_RE = /(?<![A-Za-z0-9_-])eyJ([A-Za-z0-9_-]{0,8192})(?:\.(?:e|ey|eyJ([A-Za-z0-9_-]{0,16384})(\.[A-Za-z0-9_-]{0,15})?)?)?\z/
   DRAIN_WORD_RE = /\A[A-Za-z0-9_-]+/
   DRAIN_BEARER_RE = /\A[A-Za-z0-9._~+\/=-]+/
-  DRAIN_ASSIGNMENT_RE = /\A[A-Za-z0-9_.\/+=-]+/
+  # A value ends at white space, a quote, a comma or a semicolon. No \u and no \p in here: with them
+  # the rule raises on a string of raw bytes, such as the body that Net::HTTP returns.
+  ASSIGNMENT_CHAR = /[^[:space:]'"`,;]/
+  DRAIN_ASSIGNMENT_RE = /\A#{ASSIGNMENT_CHAR}+/
   ROUTING_CUE_RE = /(?:routing|aba|rtn|ach|wire|bank)/i
   MYSQL_CUE_RE = /(?:\A|[^A-Za-z0-9_])(?:mysql|mysqldump|mysqladmin|mariadb)(?:\z|[^A-Za-z0-9_])/i
 
@@ -320,7 +323,7 @@ module GuardsMd
       drain: DRAIN_ASSIGNMENT_RE,
       secret: true,
       post: false,
-      re: /(?<![A-Za-z0-9_])(?:[A-Z0-9_]{1,40}_)?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET)[ \t]{0,8}=[ \t]{0,8}["']?([A-Za-z0-9_.\/+=-]{12,})["']?/,
+      re: /(?<![A-Za-z0-9_])(?:[A-Z0-9_]{1,40}_)?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET)[ \t]{0,8}=[ \t]{0,8}["']?(#{ASSIGNMENT_CHAR}{12,})["']?/,
       group: 1,
       validate: ->(val, _m, _txt) { GuardsMd.valid_env_secret_value?(val) }
     },

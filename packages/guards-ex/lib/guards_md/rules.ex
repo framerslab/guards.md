@@ -21,6 +21,7 @@ defmodule GuardsMd.Rules do
       {"DIGITALOCEAN_TOKEN", digitalocean_token(), 1},
       {"TWILIO_KEY", twilio_key(), 1},
       {"API_KEY", api_key(), 1},
+      {"API_KEY", authorization(), 1},
       {"ENV_SECRET_ASSIGNMENT", env_secret_assignment(), 1},
       {"PASSWORD", password_double(), 2},
       {"PASSWORD", password_single(), 2},
@@ -99,8 +100,8 @@ defmodule GuardsMd.Rules do
 
   defp jwt_bearer do
     ~r"""
-    (?<![A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})
-    (?![A-Za-z0-9_-])
+    (?<![A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]{6,8192}\.eyJ[A-Za-z0-9_-]{6,16384}\.
+    [A-Za-z0-9_-]{16,})
     """ux
   end
 
@@ -154,38 +155,52 @@ defmodule GuardsMd.Rules do
     """ux
   end
 
+  defp authorization do
+    ~r"""
+    (?<![A-Za-z0-9_])(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})
+    (?![A-Za-z0-9._~+/=-])
+    """ux
+  end
+
   defp env_secret_assignment do
     ~r"""
     (?<![A-Za-z0-9_])(?:[A-Z0-9_]{1,40}_)?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|
-    PRIVATE_KEY|CLIENT_SECRET)[ \t]{0,8}=[ \t]{0,8}["']?([A-Za-z0-9_./+=-]{12,})["']?
+    PRIVATE_KEY|CLIENT_SECRET)[ \t]{0,8}=[ \t]{0,8}["']?([^\t-\r\p{Z}\x{FEFF}'"`,;]{12,})["']?
     """ux
   end
 
   defp password_double do
     ~r"""
-    (?<![A-Za-z0-9_?&-])["']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))
+    (?<![A-Za-z0-9_.?&-])["']?((?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31})?
+    (?:password|passwd|passphrase|pwd))
     ["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}"([^"\r\n]{6,})"
     """uxi
   end
 
   defp password_single do
     ~r"""
-    (?<![A-Za-z0-9_?&-])["']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))
+    (?<![A-Za-z0-9_.?&-])["']?((?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31})?
+    (?:password|passwd|passphrase|pwd))
     ["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}'([^'\r\n]{6,})'
     """uxi
   end
 
   defp password_plain do
     ~r"""
-    (?<![A-Za-z0-9_?&-])["']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))
+    (?<![A-Za-z0-9_.?&-])["']?((?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31})?
+    (?:password|passwd|passphrase|pwd))
     ["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}([^ \t\r\n'"`,;]{6,})
     """uxi
   end
 
   defp password_cli do
     ~r"""
-    (?:^|(?<=[ \t\r\n'"(]))(--(?:password|passwd|passphrase|pwd))(?:=|[ \t]{1,8})(?:"(
-    [^"\r\n]{6,})"|'([^'\r\n]{6,})'|([^ \t\r\n'"`;|&<>]{6,}))
+    (?:^|(?<=[ \t\r\n'"(`]))
+    (--(?!(?:no|without|skip|disable|enable|prompt|ask)[-_.])
+    (?:[A-Za-z0-9]+[-_.]){0,4}(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})
+    |-D[A-Za-z0-9_.-]{1,48}\.(?:password|passwd|passphrase|pwd)=)
+    (?:"([^"\r\n]{8,256})"|'([^'\r\n]{8,256})'|
+    ([^\t-\r '"`;|&<>-][^\t-\r '"`;|&<>]{7,255})(?![^\t-\r '"`;|&<>]))
     """uxi
   end
 

@@ -1452,7 +1452,8 @@ public static class GuardsEngine
     private static bool IsTokenChar(TokenDrain drain, char ch) =>
         IsAsciiWord(ch) || ch == '-' ||
         (drain == TokenDrain.Bearer && ".~+/=".Contains(ch)) ||
-        (drain == TokenDrain.Assignment && "./+=".Contains(ch));
+        (drain == TokenDrain.Assignment && !IsStreamSpace(ch) && !char.IsSeparator(ch) &&
+            !"\uFEFF'\"`,;".Contains(ch));
 
     private readonly record struct DetectedSpan(string Category, bool IsSecret, int Start, int End,
         bool IsPrefix = false, TokenDrain Drain = TokenDrain.None);
@@ -1646,7 +1647,7 @@ public static class GuardsEngine
                 "ENV_SECRET_ASSIGNMENT",
                 true,
                 false,
-                new Regex(@"((?:[A-Z0-9_]+_)?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET))[ \t]*=[ \t]*[""']?([A-Za-z0-9_./+=-]+)[""']?", NonBt),
+                new Regex(@"((?:[A-Z0-9_]+_)?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET))[ \t]*=[ \t]*[""']?([^\t-\r\p{Z}\uFEFF'""`,;]+)[""']?", NonBt),
                 1,
                 2,
                 IsWordBoundaryLeft,

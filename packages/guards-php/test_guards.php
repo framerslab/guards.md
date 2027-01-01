@@ -341,6 +341,33 @@ function testLongSignInTokensAndKeysInPieces(): void
 
 testLongSignInTokensAndKeysInPieces();
 
+function testLongAssignmentInPieces(): void
+{
+    $parts = ['ACCESS_TOKEN=' . str_repeat('Az7_', 600), '~Final42, done'];
+    $text = implode('', $parts);
+    $expected = 'ACCESS_TOKEN=[ENV_SECRET_ASSIGNMENT_REDACTED], done';
+    assertSameValue($expected, Guards::redactOnePass($text), 'one pass');
+    $check = static function (array $chunks, string $label) use ($expected): void {
+        $output = implode('', iterator_to_array(Guards::guardStream($chunks), false));
+        assertSameValue($expected, $output, $label);
+    };
+    $check([$text], 'one piece');
+    $check($parts, 'cut before tilde');
+    foreach ([1, 16, 64] as $size) {
+        $check(splitChunks($text, $size), "pieces of {$size}");
+    }
+    // A broken character somewhere in the text, and a space from Japanese text.
+    foreach (["Z\xFCrich " => ', ok', 'x ' => "\u{3000}next", 'y ' => "\u{00A0}next"] as $before => $after) {
+        $clean = $before . 'ACCESS_TOKEN=[ENV_SECRET_ASSIGNMENT_REDACTED]' . $after;
+        $given = $before . 'ACCESS_TOKEN=' . str_repeat('Az7_', 5) . '~x' . $after;
+        assertSameValue($clean, Guards::redactOnePass($given), 'the text around a value');
+        $output = implode('', iterator_to_array(Guards::guardStream([$given]), false));
+        assertSameValue($clean, $output, 'the text around a value, streamed');
+    }
+}
+
+testLongAssignmentInPieces();
+
 $streamed3 = '';
 foreach (Guards::guardStream(splitChunks($sample, 3), $parsed) as $piece) {
     $streamed3 .= $piece;

@@ -140,6 +140,93 @@ defmodule GuardsMdTest do
     end
   end
 
+  defp check_pieces(text, expected) do
+    assert GuardsMd.redact(text) == expected
+    assert Enum.join(GuardsMd.stream([text])) == expected
+
+    for size <- [1, 4, 16, 64] do
+      parts = text |> String.codepoints() |> Enum.chunk_every(size) |> Enum.map(&Enum.join/1)
+      assert Enum.join(GuardsMd.stream(parts)) == expected
+    end
+  end
+
+  test "long_assignment_in_pieces" do
+    parts = ["ACCESS_TOKEN=" <> String.duplicate("Az7_", 600), "~Final42, done"]
+    expected = "ACCESS_TOKEN=[ENV_SECRET_ASSIGNMENT_REDACTED], done"
+    check_pieces(Enum.join(parts), expected)
+    assert Enum.join(GuardsMd.stream(parts)) == expected
+    check_pieces("ACCESS_TOKEN=" <> String.duplicate("Az7_", 3) <> "~Final42, done", expected)
+  end
+
+  test "long_sign_in_tokens_and_keys_in_pieces" do
+    start = "eyJ" <> "Ab3_-Z.eyJ"
+    signature = "." <> String.duplicate("V7w_", 4)
+
+    for size <- [1300, 3000, 9000] do
+      token = start <> String.duplicate("z9P_", div(size, 4)) <> signature
+      check_pieces("[#{token}].", "[[JWT_BEARER_REDACTED]].")
+    end
+
+    token = start <> String.duplicate("z9P_", 2250) <> signature
+    check_pieces("Bearer #{token}.+/==, ok", "Bearer [JWT_BEARER_REDACTED], ok")
+    check_pieces("AUTH_TOKEN=#{token}=; ok", "AUTH_TOKEN=[JWT_BEARER_REDACTED]; ok")
+    signed = start <> "z9P_Q7." <> String.duplicate("a", 683)
+    check_pieces(signed <> ".", "[JWT_BEARER_REDACTED].")
+    check_pieces("Bearer " <> String.duplicate("Xy3_", 100), "Bearer [API_KEY_REDACTED]")
+    basic = "Basic " <> String.duplicate("Q7+/", 600) <> "==; ok"
+    check_pieces(basic, "Basic [API_KEY_REDACTED]; ok")
+
+    key = "sk-" <> "proj-" <> String.duplicate("Ab3Z", 10)
+    expected = "密钥是[OPENAI_KEY_REDACTED]は[OPENAI_KEY_REDACTED]é"
+    check_pieces("密钥是#{key}は#{key}é", expected)
+    check_pieces("--db-password S3cret" <> "Passw0rd", "--db-password [PASSWORD_REDACTED]")
+    check_pieces("-Ddb.password=S3cret" <> "Passw0rd", "-Ddb.password=[PASSWORD_REDACTED]")
+    check_pieces("--no-password file" <> "name.txt", "--no-password filename.txt")
+    check_pieces("--skip.password=file" <> "name.txt", "--skip.password=filename.txt")
+
+    header = "eyJ" <> String.duplicate("eyJ", 2730) <> "-Z"
+    body = ".eyJ" <> String.duplicate("z9P_", 4096)
+    assert GuardsMd.redact(header <> body <> signature) == "[JWT_BEARER_REDACTED]"
+
+    for text <- [
+          "-" <> token,
+          header <> "x" <> body <> signature,
+          header <> body <> "x" <> signature
+        ] do
+      assert GuardsMd.redact(text) == text
+    end
+
+    incomplete = binary_part(token, 0, byte_size(token) - 1)
+    check_pieces(incomplete, incomplete)
+  end
+
+  test "a long Bearer value waits for the signature and emits only one label" do
+    policy = with_settings("holdback_chars: 64\n  max_token_chars: 64")
+    start = "Bearer eyJ" <> "Ab3_-Z.eyJ" <> String.duplicate("z9P_", 59)
+    {"Bearer ", state} = Redactor.push(Redactor.new(policy), start)
+    {"[JWT_BEARER_REDACTED]", state} = Redactor.push(state, "." <> String.duplicate("V7w_", 32))
+    {out, state} = Redactor.push(state, ".+/==, done")
+    assert out <> Redactor.finish(state) == ", done"
+  end
+
+  test "a long signature ends at the right delimiter" do
+    token = "eyJ" <> "Ab3_-Z.eyJz9P_Q7." <> String.duplicate("V7w_", 600)
+    check_pieces(token <> ". ok", "[JWT_BEARER_REDACTED]. ok")
+    check_pieces("Bearer #{token}.+/==, ok", "Bearer [JWT_BEARER_REDACTED], ok")
+    check_pieces("AUTH_TOKEN=#{token}~end; ok", "AUTH_TOKEN=[JWT_BEARER_REDACTED]; ok")
+  end
+
+  test "authorization examples and code stay readable" do
+    for text <- [
+          "Bearer process.env.ACCESS_TOKEN",
+          "Basic settings.service.key",
+          "Bearer " <> String.duplicate("Ab7", 5),
+          "Basic " <> String.duplicate("Az7_", 4) <> "==="
+        ] do
+      check_pieces(text, text)
+    end
+  end
+
   test "counts code points even when the limit follows the denylist" do
     term = String.duplicate("📗", 64)
     policy = with_settings("denylist: [#{term}]\n  max_token_chars: 64")

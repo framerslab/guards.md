@@ -137,8 +137,18 @@ defmodule GuardsMd.Detectors do
   defp choose([hit], _), do: [hit]
 
   defp choose(run, text) do
+    # Keep the sign-in label even when the enclosing value has extra characters.
+    tokens = for {a, _, "JWT_BEARER"} <- run, into: %{}, do: {a, "JWT_BEARER"}
+
     run
     |> Enum.reverse()
+    |> Enum.map(fn
+      {a, b, kind} when kind in ["API_KEY", "ENV_SECRET_ASSIGNMENT"] ->
+        {a, b, Map.get(tokens, a, kind)}
+
+      hit ->
+        hit
+    end)
     |> Enum.sort_by(fn {a, b, kind} ->
       {not secret?(kind), -length(String.to_charlist(binary_part(text, a, b - a))), a}
     end)

@@ -1013,6 +1013,12 @@ group(() => {
   is('the copy is the check, and the policy lies beside it', p.same(copy, p.bytes(hook)) && p.json(last)?.['GUARDS.md'] === p.text('GUARDS.md'), p.text(last));
   if (process.platform !== 'win32') {
     is('1.3.8 starts without a copy to go on from, so its line may not leave', ask('git switch old', p.dir, lineOf138).exit === 2);
+    // Cursor and the sessions of VS Code itself (tool_name) read their hooks again when the file goes, and would go on without any. Copilot CLI
+    // (toolName) keeps them for the session.
+    const other = (agent, input) => call(input, p.dir, `${line} ${hook} --agent ${agent} --event pre`).stdout;
+    const leave = { command: 'git switch old' };
+    is('Cursor may not leave by itself', /"permission":"deny"/.test(other('cursor', { hook_event_name: 'preToolUse', tool_name: 'Shell', tool_input: leave })));
+    is('Copilot may not in VS Code, and may in its command line', /Decision":"deny"/.test(other('copilot', { tool_name: 'run_in_terminal', tool_input: leave })) && /Decision":"allow"/.test(other('copilot', { toolName: 'bash', toolArgs: JSON.stringify(leave) })));
     answers('on main', [['ls', 0], ['cat api/notes.txt', 2], ['git switch laxer', 2], ['git checkout -f old', 2], ['git checkout -B main old', 2], ['git rebase --onto old main', 2], ['rm -rf .git/guards', 2], [`echo x > ${copy}`, 2], [`cat ${copy}`, 0], ['git checkout old', 0], ['git bisect start HEAD old', 0], ['git switch old', 0]]);
     is('the policies of all folders are kept before the files go', Object.keys(p.json(last)).sort().join() === 'GUARDS.md,api/GUARDS.md,docs/GUARDS.md', p.text(last));
     fs.rmSync(p.file(last));
@@ -1074,6 +1080,31 @@ group(() => {
   is('the preview names what it will take, and takes nothing', plan.includes(copy) && plan.includes(last) && p.has(copy) && p.has(last), plan);
   p.cli('uninstall');
   is('uninstall takes the copy along and leaves what is not ours', !p.has(copy) && !p.has(last) && p.has('.git/guards/mine.txt'));
+});
+
+if (process.platform !== 'win32') group(() => {
+  // The way back from a branch without the check may bring .claude/settings.json as the team has it, where Claude Code is not set up.
+  const p = place('the way back, with settings of the team');
+  const commit = (message) => { p.git('add', '-A'); p.git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', message); };
+  p.git('init', '-q');
+  p.git('checkout', '-q', '-b', 'main');
+  p.put(claude, '{ "permissions": { "allow": ["Bash(npm test)"] } }\n');
+  commit('start');
+  p.git('branch', 'old');
+  p.cli('init', '--hooks', '--agent', 'cursor');
+  commit('the check');
+  const line = p.json(cursor).hooks.preToolUse[0].command;
+  p.git('checkout', '-q', '-b', 'bare');
+  p.put(cursor, '{ "version": 1, "hooks": {} }\n');
+  commit('no check for Cursor');
+  p.git('checkout', '-q', 'main');
+  const ask = (command) => p.run('/bin/sh', ['-c', line], p.dir, { CLAUDE_PROJECT_DIR: p.dir }, JSON.stringify({ hook_event_name: 'preToolUse', cwd: p.dir, tool_name: 'Shell', tool_input: { command } }));
+  ask('ls');
+  p.git('checkout', '-q', 'old');
+  const back = ask('git switch main');
+  is('Cursor may go back to the branch that starts its check', back.exit === 0, back.out);
+  const bare = ask('git switch bare');
+  is('and not to one whose Cursor settings do not start it', bare.exit === 2 && bare.out.includes(cursor), bare.out);
 });
 
 group(() => {

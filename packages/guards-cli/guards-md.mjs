@@ -888,9 +888,11 @@ function runHookRuntime(deps) {
       if (withinRoot(near)) collectPolicyForTarget(root, near);
     }
   }
-  // Whether the check goes on when the files of a branch hold none: the line that started it knows the copy, and the copy is there.
+  // Whether the check goes on when the files of a branch hold none: the line that started it knows the copy, the copy is there, and the agent keeps
+  // its hooks for the session. Cursor and the Local sessions of VS Code (tool_name) read them again when their file goes, and then start none.
   const goesOnFromGit = (root) => {
-    const git = globalThis.guardsCopy === 1 && gitOf(root);
+    const readsAgain = agent === 'cursor' || (agent === 'copilot' && payload.tool_name !== undefined);
+    const git = globalThis.guardsCopy === 1 && !readsAgain && gitOf(root);
     return Boolean(git) && isFile(hPath.join(git.common, 'guards', 'deny-paths-hook.mjs'));
   };
   function entryAt(file) {
@@ -6480,7 +6482,7 @@ function runHookRuntime(deps) {
           const checkReturn = (root, source) => {
             if (source.includes(UNKNOWN)) return refuseChange(`git ${sub} to a branch that is not written out could bring another policy. Write its name out`);
             const at = (file) => hPath.relative(root, hPath.join(repoRootReal, file)).replace(/\\/g, '/');
-            const files = ['GUARDS.md', '.guards/deny-paths-hook.mjs', '.claude/settings.json'].map(at);
+            const files = ['GUARDS.md', '.guards/deny-paths-hook.mjs', (AGENT_FILES[agent] || AGENT_FILES.claude)[0]].map(at);
             const there = askGit(root, ['ls-tree', '-r', '--full-tree', '--name-only', '-z', source, '--', ...files], true);
             if (!there) return uncertain();
             if (there.length === 0) return;
@@ -8132,6 +8134,7 @@ function buildDenyPathsHookScript() {
     windowsPath.toString(),
     windowsDevice.toString(),
     'const HOOK_MANAGERS = ' + JSON.stringify(HOOK_MANAGERS) + ';',
+    'const AGENT_FILES = ' + JSON.stringify(AGENT_FILES) + ';',
     '',
     runHookRuntime.toString(),
     '',
@@ -8533,19 +8536,23 @@ const codexCommand = (below) => `node "$(git rev-parse --show-toplevel 2>/dev/nu
 // The same for PowerShell, where a backtick keeps a character from its special meaning.
 const codexWindowsCommand = (below, inGit) => (inGit ? `node "$(git rev-parse --show-toplevel)/${below ? `${below.replace(/[`"$]/g, '`$&')}/` : ''}${HOOK_FILE}" --agent codex --event pre` : `node ${HOOK_FILE} --agent codex --event pre`);
 const plainCommand = (agent, event = 'pre') => `node ${HOOK_FILE} --agent ${agent} --event ${event}`;
+// A session keeps its line when the branch changes, so this one goes on from the copy in the git folder as Claude Code's does. The file's name
+// in it is only the word Node puts in front of the arguments. Cursor, Copilot and Antigravity ask a person about a folder and not about the text
+// of a hook, so sync may change their lines. scripts/test-start-lines.mjs runs the lines in each shell.
+const startCommand = (agent, event) => plainCommand(agent, event).replace('node', () => CLAUDE_COMMAND);
 // Gemini CLI goes on after exit code 1, and Windsurf after every code but 2, so what follows the command makes a 2 of every failure, also when
-// there is no Node. A session keeps its line when the branch changes, so this one goes on from the copy in the git folder as Claude Code's does.
-// The file's name in it is only the word Node puts in front of the arguments.
-// bash and PowerShell have to read the same words, and Windows PowerShell 5.1 has no ||. In sh $? is the code, $true is empty
+// there is no Node. bash and PowerShell have to read the same words, and Windows PowerShell 5.1 has no ||. In sh $? is the code, $true is empty
 // and ne is a name without a value, as long as nobody exports one. In PowerShell $? is true or false, and -ne compares. In cmd.exe the rest are words the check does not read.
-// The other agents need none of this: Claude Code and Codex have onFailure, Cursor has failClosed, and Copilot refuses after every failure.
-// scripts/test-start-lines.mjs runs the lines in each shell.
-const strictCommand = (agent, event) => `${plainCommand(agent, event).replace('node', () => CLAUDE_COMMAND)} ; exit $((2*!!($?-ne$true)))`;
+// The other agents need no such ending: Claude Code and Codex have onFailure, Cursor has failClosed, and Copilot refuses after every failure.
+const strictCommand = (agent, event) => `${startCommand(agent, event)} ; exit $((2*!!($?-ne$true)))`;
 const COULD_NOT_RUN = 'GUARDS.md: the check could not run. It needs Node 18 or newer, and the folder .guards of this repository.';
 // Antigravity starts hooks in the folder of its hooks.json. A hook that fails lets the call through there, so the line itself refuses then:
-// with printf in sh, and with echo in cmd.exe, which has no printf and leaves the quotes as they are.
+// with printf in sh, and with echo in cmd.exe, which has no printf and leaves the quotes as they are. The copy in the git folder is a part of its
+// own, because its command line before 1.5.8 lost the quotes of a hook on Windows, and the first part has none. So the check does not hear of the
+// copy, and the agent may not leave the branch itself. That is right here: where the other branch has no .agents, no hook can start at all.
 const ANTIGRAVITY_REFUSAL = `{"decision":"deny","reason":"${COULD_NOT_RUN}"}`;
-const ANTIGRAVITY_COMMAND = `node ../${HOOK_FILE} --agent antigravity --event pre || printf '${ANTIGRAVITY_REFUSAL}' || echo ${ANTIGRAVITY_REFUSAL}`;
+const antigravityCommand = (copy) => `node ../${HOOK_FILE} --agent antigravity --event pre ||${copy} printf '${ANTIGRAVITY_REFUSAL}' || echo ${ANTIGRAVITY_REFUSAL}`;
+const ANTIGRAVITY_COMMAND = antigravityCommand(` node -e "process.chdir('..');import(url.pathToFileURL(path.resolve((''+child_process.execSync('git rev-parse --git-common-dir')).trim(),'guards/deny-paths-hook.mjs')))" ${HOOK_FILE} --agent antigravity --event pre ||`);
 
 // Every line a version of this tool has written for an agent. Only an entry that is one of these, whole, is ours.
 const OLD_CLAUDE_COMMANDS = [`node -e "import(url.pathToFileURL((process.env.CLAUDE_PROJECT_DIR||'.')+'/${HOOK_FILE}'))"`, `node "\${CLAUDE_PROJECT_DIR:-.}/${HOOK_FILE}" --agent claude --event pre`];
@@ -8554,8 +8561,8 @@ const ownCommands = (agent, below) => ({
   codex: [codexCommand(below), codexCommand(''), `node ${HOOK_FILE}`],
   gemini: [strictCommand('gemini'), strictCommand('gemini', 'post'), plainCommand('gemini'), plainCommand('gemini', 'post')],
   windsurf: [strictCommand('windsurf'), plainCommand('windsurf'), `node ${HOOK_FILE}`],
-  antigravity: [ANTIGRAVITY_COMMAND],
-})[agent] || [plainCommand(agent), `node ${HOOK_FILE}`];
+  antigravity: [ANTIGRAVITY_COMMAND, antigravityCommand('')],
+})[agent] || [startCommand(agent), plainCommand(agent), `node ${HOOK_FILE}`];
 
 const CLAUDE_MATCHER = '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell|Grep|Glob|Monitor|mcp__.*)$';
 // Codex names an MCP tool mcp__server__tool. A person's approval holds for one matcher, so an entry that is there keeps its own.
@@ -9955,7 +9962,7 @@ const PLANS = {
         else delete hooks.beforeFileEdit;
       }
       // failClosed: a hook that cannot start or runs out of time refuses the call too.
-      const ours = HOOK_EVENTS.cursor.map((event) => [event, withOurEntry(at(hooks, event, 'list'), whose, { command: plainCommand('cursor'), failClosed: true })]);
+      const ours = HOOK_EVENTS.cursor.map((event) => [event, withOurEntry(at(hooks, event, 'list'), whose, { command: startCommand('cursor'), failClosed: true })]);
       return { ...settings, hooks: { ...hooks, ...Object.fromEntries(ours) } };
     }, { version: 1 });
   },
@@ -9977,7 +9984,7 @@ const PLANS = {
   copilot(ctx) {
     return planSettings(ctx, 'copilot', (settings, at, whose) => {
       const hooks = at(settings, 'hooks', 'object');
-      const command = plainCommand('copilot');
+      const command = startCommand('copilot');
       return { ...settings, hooks: { ...hooks, preToolUse: withOurEntry(at(hooks, 'preToolUse', 'list'), whose, { type: 'command', bash: command, powershell: command, timeoutSec: 30 }) } };
     }, { version: 1 });
   },

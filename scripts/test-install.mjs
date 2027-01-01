@@ -315,16 +315,22 @@ await group(async () => {
 });
 
 await group(async () => {
-  // What 1.5.1 wrote for the agents that go on when their hook fails. sync puts today's line in its place, and uninstall knows it.
+  // What 1.5.1 wrote for the agents whose line is another one now: some went on when their hook failed, and none of them knew the copy in the git
+  // folder. sync puts today's line in its place, and doctor and uninstall know both.
   const p = place('lines-of-151');
-  p.cli(p.dir, 'init', '--hooks', '--agent', 'gemini,windsurf,cline');
-  const files = ['.gemini/settings.json', '.windsurf/hooks.json', '.clinerules/hooks/PreToolUse'];
+  const agents = ['gemini', 'windsurf', 'cline', 'cursor', 'copilot', 'antigravity'];
+  p.cli(p.dir, 'init', '--hooks', '--agent', agents.join());
+  const files = ['.gemini/settings.json', '.windsurf/hooks.json', '.clinerules/hooks/PreToolUse', '.cursor/hooks.json', '.github/hooks/guards-md.json', '.agents/hooks.json'];
   const read = () => files.map((rel) => fs.readFileSync(path.join(p.dir, rel), 'utf8'));
   const today = read();
-  const earlier = [...today.slice(0, 2).map((text) => text.replace(/node -e .*?"( \.guards\/deny-paths-hook\.mjs --agent \w+ --event \w+) ; exit [^"]*/g, 'node$1')), [...today[2].split('\n').slice(0, 4), 'exec node "$ROOT/.guards/deny-paths-hook.mjs" --agent cline --event pre', ''].join('\n')];
+  const line = (agent, folder = '') => `node ${folder}.guards/deny-paths-hook.mjs --agent ${agent} --event pre`;
+  const earlier = today.map((text, i) => (agents[i] === 'cline' ? [...text.split('\n').slice(0, 4), 'exec node "$ROOT/.guards/deny-paths-hook.mjs" --agent cline --event pre', ''].join('\n')
+    : text.replace(/ node -e [^|]*\|\|(?= printf)/, '').replace(/node -e .*?"( \.guards\/deny-paths-hook\.mjs --agent \w+ --event \w+)(?: ; exit [^"]*)?/g, 'node$1')));
   const back = () => files.forEach((rel, i) => p.put(rel, earlier[i]));
-  is('Gemini CLI, Windsurf and Cline get a line that refuses when it fails', today.every((text, i) => text !== earlier[i]) && earlier[0].includes('"command": "node .guards/deny-paths-hook.mjs --agent gemini --event pre"'), earlier.join('\n'));
+  is('their lines are others than those of 1.5.1', today.every((text, i) => text !== earlier[i]) && [`"command": "${line('gemini')}"`, `"command": "${line('windsurf')}"`, 'exec node', `"command": "${line('cursor')}"`, `"powershell": "${line('copilot')}"`, `"command": "${line('antigravity', '../')} || printf '{`].every((text, i) => earlier[i].includes(text)), earlier.join('\n'));
   back();
+  const seen = jsonIn(p.cli(p.dir, 'doctor', '--json').out).agents || [];
+  is('doctor knows the lines of 1.5.1', agents.every((agent) => seen.some((a) => a.agent === agent && a.configured)), JSON.stringify(seen));
   is('sync brings the lines of 1.5.1 up to date', p.cli(p.dir, 'sync').exit === 0 && read().every((text, i) => text === today[i]), read().join('\n'));
   back();
   const r = p.cli(p.dir, 'uninstall');

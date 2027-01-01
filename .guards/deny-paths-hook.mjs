@@ -5076,6 +5076,7 @@ function windowsDevice(name) {
   return /^(?:nul|con(?:in\$|out\$)?|prn|aux|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/i.test(name);
 }
 const HOOK_MANAGERS = ["lefthook.yml","lefthook.yaml",".lefthook.yml",".lefthook.yaml",".config/lefthook.yml",".config/lefthook.yaml","lefthook-local.yml",".pre-commit-config.yaml",".pre-commit-config.yml","package.json",".simple-git-hooks.json",".huskyrc",".huskyrc.json"];
+const AGENT_FILES = {"claude":[".claude/settings.json"],"codex":[".codex/hooks.json"],"opencode":[".opencode/plugins/guards-md-deny-paths.js"],"cursor":[".cursor/hooks.json",".cursorignore"],"windsurf":[".windsurf/hooks.json",".codeiumignore"],"cline":[".clinerules/hooks/PreToolUse",".clineignore"],"roo":[".roo/rules/guards-md.md",".rooignore"],"gemini":[".gemini/settings.json",".geminiignore"],"copilot":[".github/hooks/guards-md.json"],"antigravity":[".agents/hooks.json"],"aider":[".aider.conf.yml",".aiderignore"],"goose":[".goosehints",".gooseignore"],"continue":[".continue/rules/guards-md.md",".continueignore"]};
 
 function runHookRuntime(deps) {
   const {
@@ -5355,9 +5356,11 @@ function runHookRuntime(deps) {
       if (withinRoot(near)) collectPolicyForTarget(root, near);
     }
   }
-  // Whether the check goes on when the files of a branch hold none: the line that started it knows the copy, and the copy is there.
+  // Whether the check goes on when the files of a branch hold none: the line that started it knows the copy, the copy is there, and the agent keeps
+  // its hooks for the session. Cursor and the Local sessions of VS Code (tool_name) read them again when their file goes, and then start none.
   const goesOnFromGit = (root) => {
-    const git = globalThis.guardsCopy === 1 && gitOf(root);
+    const readsAgain = agent === 'cursor' || (agent === 'copilot' && payload.tool_name !== undefined);
+    const git = globalThis.guardsCopy === 1 && !readsAgain && gitOf(root);
     return Boolean(git) && isFile(hPath.join(git.common, 'guards', 'deny-paths-hook.mjs'));
   };
   function entryAt(file) {
@@ -10947,7 +10950,7 @@ function runHookRuntime(deps) {
           const checkReturn = (root, source) => {
             if (source.includes(UNKNOWN)) return refuseChange(`git ${sub} to a branch that is not written out could bring another policy. Write its name out`);
             const at = (file) => hPath.relative(root, hPath.join(repoRootReal, file)).replace(/\\/g, '/');
-            const files = ['GUARDS.md', '.guards/deny-paths-hook.mjs', '.claude/settings.json'].map(at);
+            const files = ['GUARDS.md', '.guards/deny-paths-hook.mjs', (AGENT_FILES[agent] || AGENT_FILES.claude)[0]].map(at);
             const there = askGit(root, ['ls-tree', '-r', '--full-tree', '--name-only', '-z', source, '--', ...files], true);
             if (!there) return uncertain();
             if (there.length === 0) return;

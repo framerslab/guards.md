@@ -41,7 +41,7 @@ typedef struct guards_detection {
   size_t end;
 } guards_detection;
 
-/* The version, such as "1.5.3". */
+/* The version, such as "1.6.0". */
 const char *guards_version(void);
 
 /* Reads the text of a GUARDS.md file. On GUARDS_WRONG_FILE `error` says what is wrong and in which line; it can be NULL. */

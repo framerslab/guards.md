@@ -5818,6 +5818,15 @@ const ACTION_STARTERS = {
   bunx: { takes: '-p --package', package: true },
   corepack: { own: 'enable disable install use up pack prepare hydrate cache', package: true },
   python: { takes: '-W -X', module: '-m', file: true },
+  nix: { by: 'develop|shell', module: '-c --command' },
+  'nix-shell': { text: '--run --command' },
+  'conda|mamba|micromamba': { by: 'run', takes: '-n --name -p --prefix --cwd' },
+  dotenvx: { by: 'run', takes: '-f --env-file -fv --env-vault-file -e --env', dashes: true },
+  watchexec: { takes: '-e --exts -w --watch -i --ignore -f --filter -d --debounce -s --signal', line: true },
+  lerna: { by: 'exec', takes: '--scope --ignore --concurrency', dashes: true },
+  'screen|entr': { takes: '-S -t -s -c -p -h -T' },
+  tmux: { by: 'new-session|new|new-window|neww|split-window|splitw|respawn-pane', takes: '-s -t -n -c -x -y -F -e -l -p', line: true },
+  hyperfine: { takes: '-r --runs -w --warmup -m --min-runs -M --max-runs -p --prepare -c --cleanup -n --command-name -S --shell -i -u --time-unit --export-json --export-markdown', line: true },
 };
 const actionStarters = byProgram(ACTION_STARTERS);
 // A package whose program has another name.
@@ -5909,6 +5918,9 @@ function commandsInCode(code) {
   }
   return found;
 }
+
+/** The commands that a program of the project starts, by execSync, subprocess.run and the like, as lines of a shell. SQL that it runs is left out. */
+export const commandsOfProgram = (code) => commandsInCode(code).filter((one) => !/^\s*(?:drop|alter|delete|truncate|insert|select|update|create|with|begin|commit|pragma|vacuum)\b/i.test(one)).slice(0, 300).join('\n');
 
 // The tests of the shell reader look at a flag as a whole. No flag is longer than this.
 const shortFlags = (words) => (words.some((word) => word.text.length > 1000 && word.text[0] === '-') ? words.map((word) => (word.text[0] === '-' ? { ...word, text: word.text.slice(0, 1000) } : word)) : words);
@@ -6048,10 +6060,10 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
     }
     const named = plain[0] === 'config' ? plain.find((word) => word.startsWith('alias.')) : '';
     if (named && plain[plain.indexOf(named) + 1]) run.gitNames.set(named.slice(6), plain[plain.indexOf(named) + 1]);
-    const text = run.gitNames.get(plain[0]);
+    const text = run.gitNames.get(plain[0]) ?? run.gitAlias?.(plain[0]);
     if (text && level < ACTION_STARTS_MAX) {
       const rest = words.slice(words.findIndex((word) => word.text === plain[0]) + 1).map((word) => quotedForShell(word.text)).join(' ');
-      run.gitNames.delete(plain[0]);
+      run.gitNames.set(plain[0], ''); // an alias is not looked up in itself
       readActionCommands(text[0] === '!' ? `${text.slice(1)} ${rest}` : `git ${text} ${rest}`, run, { depth: depth + 1, vars: new Map(vars), given: handed, dir, via, isAway });
       run.gitNames.set(plain[0], text);
     }
@@ -6224,7 +6236,7 @@ const ACTION_COMMANDS = {
     'docker-compose|podman-compose': ['push'],
     helm: ['push'],
     gh: ['release create ~--draft|-d', 'release upload'],
-    mix: ['hex.publish !--dry-run', 'hex.retire'],
+    mix: ['hex.publish ~--dry-run', 'hex.retire'],
     'dart|flutter': ['pub publish|lish ~--dry-run|-n'],
     pod: ['trunk push|delete|deprecate'],
     luarocks: ['upload'],
@@ -6613,7 +6625,7 @@ const ACTION_TOOLS = {
   ],
   push_code: [
     { at: 'code', verbs: 'push' },
-    { at: 'code', verbs: 'merge', not: 'commit_status' },
+    { at: 'code', verbs: 'merge', not: 'status' },
     { at: 'code', verbs: 'create update delete write edit upload', nouns: 'file files', not: 'gist' },
     { at: 'code', verbs: 'update merge', nouns: 'branch' },
     { at: 'code', verbs: 'add create', nouns: 'commit commits', not: 'status comment comments' },
@@ -6917,9 +6929,12 @@ export function coveringAction(policy, { toolName = '', toolArgs, command, host 
 }
 
 /** Commands that another reader took apart already, as words, for coveringAction: each is followed to what it starts. */
-export function readCommandWords(words, found, { to = [], handed = () => null, dir = '', isAway = false, scripts, folder } = {}) {
-  const own = words.map((word) => (typeof word === 'string' ? madeWord(word) : { ...madeWord(word.text), quoted: Boolean(word.quoted) }));
-  followCommand(own, to.map((word) => (typeof word === 'string' ? madeWord(word) : word)), handed, { found, left: 200000, scripts, folder }, { dir, isAway });
+export function readCommandWords(words, found, { to = [], handed = () => null, dir = '', isAway = false, scripts, folder, gitAlias } = {}) {
+  // A word that is only a variable nobody knows may be no word, or several.
+  const own = words.map((word) => (typeof word === 'string' ? madeWord(word)
+    : word.text === UNKNOWN && !word.quoted ? { ...madeWord('\uE0010\uE002'), refs: [{ name: word.from?.refs?.[0]?.name ?? '' }] }
+      : { ...madeWord(word.text), quoted: Boolean(word.quoted) }));
+  followCommand(own, to.map((word) => (typeof word === 'string' ? madeWord(word) : word)), handed, { found, left: 200000, scripts, folder, gitAlias }, { dir, isAway });
 }
 
 /** Whether one of the commands writes into .git or .claude. In the mode that asks nothing Claude Code may then run the line unasked. */

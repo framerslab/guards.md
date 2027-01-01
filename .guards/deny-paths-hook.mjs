@@ -5839,6 +5839,15 @@ const ACTION_STARTERS = {
   bunx: { takes: '-p --package', package: true },
   corepack: { own: 'enable disable install use up pack prepare hydrate cache', package: true },
   python: { takes: '-W -X', module: '-m', file: true },
+  nix: { by: 'develop|shell', module: '-c --command' },
+  'nix-shell': { text: '--run --command' },
+  'conda|mamba|micromamba': { by: 'run', takes: '-n --name -p --prefix --cwd' },
+  dotenvx: { by: 'run', takes: '-f --env-file -fv --env-vault-file -e --env', dashes: true },
+  watchexec: { takes: '-e --exts -w --watch -i --ignore -f --filter -d --debounce -s --signal', line: true },
+  lerna: { by: 'exec', takes: '--scope --ignore --concurrency', dashes: true },
+  'screen|entr': { takes: '-S -t -s -c -p -h -T' },
+  tmux: { by: 'new-session|new|new-window|neww|split-window|splitw|respawn-pane', takes: '-s -t -n -c -x -y -F -e -l -p', line: true },
+  hyperfine: { takes: '-r --runs -w --warmup -m --min-runs -M --max-runs -p --prepare -c --cleanup -n --command-name -S --shell -i -u --time-unit --export-json --export-markdown', line: true },
 };
 const actionStarters = byProgram(ACTION_STARTERS);
 // A package whose program has another name.
@@ -5930,6 +5939,9 @@ function commandsInCode(code) {
   }
   return found;
 }
+
+/** The commands that a program of the project starts, by execSync, subprocess.run and the like, as lines of a shell. SQL that it runs is left out. */
+const commandsOfProgram = (code) => commandsInCode(code).filter((one) => !/^\s*(?:drop|alter|delete|truncate|insert|select|update|create|with|begin|commit|pragma|vacuum)\b/i.test(one)).slice(0, 300).join('\n');
 
 // The tests of the shell reader look at a flag as a whole. No flag is longer than this.
 const shortFlags = (words) => (words.some((word) => word.text.length > 1000 && word.text[0] === '-') ? words.map((word) => (word.text[0] === '-' ? { ...word, text: word.text.slice(0, 1000) } : word)) : words);
@@ -6069,10 +6081,10 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
     }
     const named = plain[0] === 'config' ? plain.find((word) => word.startsWith('alias.')) : '';
     if (named && plain[plain.indexOf(named) + 1]) run.gitNames.set(named.slice(6), plain[plain.indexOf(named) + 1]);
-    const text = run.gitNames.get(plain[0]);
+    const text = run.gitNames.get(plain[0]) ?? run.gitAlias?.(plain[0]);
     if (text && level < ACTION_STARTS_MAX) {
       const rest = words.slice(words.findIndex((word) => word.text === plain[0]) + 1).map((word) => quotedForShell(word.text)).join(' ');
-      run.gitNames.delete(plain[0]);
+      run.gitNames.set(plain[0], ''); // an alias is not looked up in itself
       readActionCommands(text[0] === '!' ? `${text.slice(1)} ${rest}` : `git ${text} ${rest}`, run, { depth: depth + 1, vars: new Map(vars), given: handed, dir, via, isAway });
       run.gitNames.set(plain[0], text);
     }
@@ -6245,7 +6257,7 @@ const ACTION_COMMANDS = {
     'docker-compose|podman-compose': ['push'],
     helm: ['push'],
     gh: ['release create ~--draft|-d', 'release upload'],
-    mix: ['hex.publish !--dry-run', 'hex.retire'],
+    mix: ['hex.publish ~--dry-run', 'hex.retire'],
     'dart|flutter': ['pub publish|lish ~--dry-run|-n'],
     pod: ['trunk push|delete|deprecate'],
     luarocks: ['upload'],
@@ -6634,7 +6646,7 @@ const ACTION_TOOLS = {
   ],
   push_code: [
     { at: 'code', verbs: 'push' },
-    { at: 'code', verbs: 'merge', not: 'commit_status' },
+    { at: 'code', verbs: 'merge', not: 'status' },
     { at: 'code', verbs: 'create update delete write edit upload', nouns: 'file files', not: 'gist' },
     { at: 'code', verbs: 'update merge', nouns: 'branch' },
     { at: 'code', verbs: 'add create', nouns: 'commit commits', not: 'status comment comments' },
@@ -6938,9 +6950,12 @@ function coveringAction(policy, { toolName = '', toolArgs, command, host = '', s
 }
 
 /** Commands that another reader took apart already, as words, for coveringAction: each is followed to what it starts. */
-function readCommandWords(words, found, { to = [], handed = () => null, dir = '', isAway = false, scripts, folder } = {}) {
-  const own = words.map((word) => (typeof word === 'string' ? madeWord(word) : { ...madeWord(word.text), quoted: Boolean(word.quoted) }));
-  followCommand(own, to.map((word) => (typeof word === 'string' ? madeWord(word) : word)), handed, { found, left: 200000, scripts, folder }, { dir, isAway });
+function readCommandWords(words, found, { to = [], handed = () => null, dir = '', isAway = false, scripts, folder, gitAlias } = {}) {
+  // A word that is only a variable nobody knows may be no word, or several.
+  const own = words.map((word) => (typeof word === 'string' ? madeWord(word)
+    : word.text === UNKNOWN && !word.quoted ? { ...madeWord('\uE0010\uE002'), refs: [{ name: word.from?.refs?.[0]?.name ?? '' }] }
+      : { ...madeWord(word.text), quoted: Boolean(word.quoted) }));
+  followCommand(own, to.map((word) => (typeof word === 'string' ? madeWord(word) : word)), handed, { found, left: 200000, scripts, folder, gitAlias }, { dir, isAway });
 }
 
 /** Whether one of the commands writes into .git or .claude. In the mode that asks nothing Claude Code may then run the line unasked. */
@@ -14441,7 +14456,7 @@ function runHookRuntime(deps) {
           certain: (!around1 || around1.certain) && !u.c.inCase && !kinds.some((kindOf) => /^(?:if|while|until)$/.test(kindOf)) && !(u.c.joined === '||' && line.before.get(u.c) === undefined),
         };
         if (hasActions && u.own.length > 0 && actionFound.length < 5000) {
-          readCommandWords(u.own.filter((w) => w.quoted || w.text !== UNKNOWN), actionFound, { to: u.to, handed: () => textsInto(u).join('\n') || null, dir: u.dirs[0], isAway: running.isAway, scripts: scriptsOf, folder: (dir, text) => hPath.resolve(dir, text) });
+          readCommandWords(u.own, actionFound, { to: u.to, handed: () => textsInto(u).join('\n') || null, dir: u.dirs[0], isAway: running.isAway, scripts: scriptsOf, folder: (dir, text) => hPath.resolve(dir, text), gitAlias });
         }
         if (goesByThem(u)) settle();
         // git clean takes what is there, so it is asked about every folder that the line can be in.
@@ -14739,7 +14754,7 @@ function runHookRuntime(deps) {
     const { plain, flags } = it.args();
     const values = (...names) => flags.filter(([flag, value, how]) => names.includes(flag) && value && how !== 'value').map(([, value]) => value);
     const has = (...names) => flags.some(([flag]) => names.includes(flag));
-    if (/^(?:npm|pnpm|yarn|bun)$/.test(it.program)) {
+    if (/^(?:npm|pnpm|yarn|bun)$/.test(it.program) && !(it.program === 'bun' && /\.[cm]?[jt]sx?$/.test(plain[0] === 'run' ? plain[1] : plain[0]))) {
       const isRun = /^(?:run|run-script|rum|urn)$/.test(plain[0]);
       const name = isRun ? plain[1] : it.program === 'npm' ? { t: 'test', tst: 'test', test: 'test', start: 'start', stop: 'stop', restart: 'restart' }[plain[0]] : plain[0];
       if (!name || (!isRun && it.program === 'pnpm' && /^(?:deploy|publish|add|install|i|exec|dlx)$/.test(name))) return found;
@@ -14750,6 +14765,12 @@ function runHookRuntime(deps) {
           const text = Object.prototype.hasOwnProperty.call(one.scripts, key) ? one.scripts[key] : '';
           if (typeof text === 'string') give(`${one.dir}\n${key}`, key === name && rest ? `${text} ${rest}` : text, one.dir);
         }
+      }
+    } else if (/^(?:turbo|lerna)$/.test(it.program)) { // turbo run release: the script of that name in every package
+      const name = plain[0] === 'run' ? plain[1] : it.program === 'turbo' ? plain[0] : '';
+      for (const one of name ? packagesAt(at, true, values('--filter', '-F', '--scope')) : []) {
+        const text = Object.prototype.hasOwnProperty.call(one.scripts, name) ? one.scripts[name] : '';
+        if (typeof text === 'string' && !/^\s*(?:turbo|lerna)\b/.test(text)) give(`${one.dir}\n${name}`, text, one.dir);
       }
     } else if (/^(?:g?make|just)$/.test(it.program)) {
       const isJust = it.program === 'just';
@@ -14768,17 +14789,42 @@ function runHookRuntime(deps) {
       }
     } else {
       const isShell = /^(?:(?:ba|z|da|k|a)?sh|source|\.)$/.test(it.program);
-      const name = isShell ? plain[0] : it.words[0].text;
+      const isProgram = /^(?:node|nodejs|bun|deno|tsx|ts-node|python[0-9.]*|pypy[0-9.]*|py|ruby|perl|php)$/.test(it.program);
+      const name = isShell ? plain[0] : isProgram ? plain.find((word) => word !== 'run') : it.words[0].text;
+      if (isProgram) { // node scripts/release.mjs: what it hands to execSync and the like
+        if (!name || !/\.(?:[cm]?[jt]sx?|py|rb|pl|php)$/.test(name) || /(?:^|[\\/])node_modules[\\/]/.test(name)) return found;
+        const code = smallText(hPath.resolve(at, name));
+        if (code) give(hPath.resolve(at, name), commandsOfProgram(code), at);
+        return found;
+      }
       if (!name || (!isShell && !/[\\/]/.test(name)) || name.length > 1000) return found;
       const file = hPath.resolve(at, name);
       const text = smallText(file);
-      if (text && (isShell || /^#!.*\b(?:ba|z|da|k|a)?sh\b/.test(text.slice(0, 200)) || (/\.(?:sh|bash|zsh)$/.test(name) && !text.startsWith('#!')))) give(file, text, at);
+      if (text && !isShell && /^#!.*\b(?:node|bun|deno|tsx|python[0-9.]*|ruby|perl|php)\b/.test(text.slice(0, 200))) give(file, commandsOfProgram(text), at); // ./release.mjs
+      else if (text && (isShell || /^#!.*\b(?:ba|z|da|k|a)?sh\b/.test(text.slice(0, 200)) || (/\.(?:sh|bash|zsh)$/.test(name) && !text.startsWith('#!')))) give(file, text, at);
     }
     return found;
   };
 
-  // What git can't bring back. A file in the project that is deleted by its own name goes through; a folder, a pattern and everything outside the
-  // project is looked at.
+  // git p, where the project or the person has named push so.
+  let gitAliases = null;
+  const gitAlias = (name) => {
+    if (!gitAliases) {
+      gitAliases = new Map();
+      for (const file of [hPath.join(homeFolder, '.gitconfig'), hPath.join(homeFolder, '.config', 'git', 'config'), hPath.join(repoRootReal, '.git', 'config')]) {
+        let isAlias = false;
+        for (const line of smallText(file).split(/\r?\n/)) {
+          if (/^\s*\[/.test(line)) isAlias = /^\s*\[alias\]/i.test(line);
+          const set = isAlias && /^\s*([\w-]+)\s*=\s*(.*?)\s*$/.exec(line);
+          if (set) gitAliases.set(set[1], set[2].replace(/^"(.*)"$/, '$1').replace(/\\(["\\])/g, '$1'));
+        }
+      }
+    }
+    return gitAliases.get(name);
+  };
+
+  // What git can't bring back. In the project a new file that is deleted by its own name goes through; a changed one, a folder, a pattern and
+  // everything outside the project is looked at.
   const AGAIN_RE = /(?:^|[\\/])(?:node_modules|dist|build|out|target|coverage|\.next|\.nuxt|\.output|\.svelte-kit|\.turbo|\.cache|\.parcel-cache|\.vite|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.tox|\.gradle|\.?venv|tmp|temp|\.DS_Store)(?:[\\/]|$)|\.(?:log|pyc|pyo|tsbuildinfo)$/i;
   const homeFolder = process.env.HOME || process.env.USERPROFILE || '';
   const tempFolders = [process.env.TMPDIR, process.env.TEMP, process.env.TMP, ...(windows ? [] : ['/tmp', '/private/tmp', '/var/tmp', '/private/var/tmp', '/var/folders', '/private/var/folders', '/dev/shm'])].filter(Boolean).map((dir) => hPath.resolve(dir));
@@ -14792,9 +14838,10 @@ function runHookRuntime(deps) {
   // The files of a place that git has no copy of: changed ones and untracked ones. null where there is no git.
   const unsavedIn = (rel, { isIgnored = false, isTracked = true, isNew = true } = {}) => {
     const said = gitAnswers(['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', ...(isIgnored ? ['--ignored=matching'] : []), '--', rel || '.']);
-    return said === null ? null : said.split('\0').filter((line) => line.length > 3 && !/^.D|^D /.test(line)).filter((line) => (/^(?:\?\?|!!)/.test(line) ? isNew : isTracked)).map((line) => line.slice(3)).filter((file) => !AGAIN_RE.test(file));
+    return said === null ? null : said.split('\0').filter((line) => line.length > 3 && !/^.D|^D /.test(line)).filter((line) => (line.startsWith('!!') ? isIgnored : line.startsWith('??') ? isNew : isTracked)).map((line) => line.slice(3)).filter((file) => !AGAIN_RE.test(file) && !/^\.guards\/(?:receipts\.jsonl|managed\.json|\.gitignore)$/.test(file));
   };
-  const lostFiles = (files) => (files === null ? 'there is no git here that could bring it back' : files.length > 0 ? `git has no copy of ${files[0]}${files.length > 1 ? ` and ${files.length - 1} more` : ''}` : '');
+  const lostFiles = (files, what = 'git has no copy of') => (files === null ? 'there is no git here that could bring it back' : files.length > 0 ? `${what} ${files[0]}${files.length > 1 ? ` and ${files.length - 1} more` : ''}` : '');
+  const CHANGES = 'changes are not committed in';
   const nameTest = (pattern) => new RegExp(`^${pattern.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i');
   // What is lost with one place. `names`: patterns of which a file in it has to fit one. `first`: of its first part below that place.
   const lostWith = (abs, { isWhole, names = [], first = '' }) => {
@@ -14804,7 +14851,8 @@ function runHookRuntime(deps) {
     if (!under(repoRootReal, target)) return under(target, repoRootReal) ? 'the project stands in that folder' : 'it is outside the project';
     const rel = hPath.relative(repoRootReal, target).replace(/\\/g, '/');
     if (/^\.git(?:\/|$)/.test(rel)) return 'that is where git keeps its copies';
-    if (!isWhole || AGAIN_RE.test(rel)) return '';
+    if (AGAIN_RE.test(rel)) return '';
+    if (!isWhole) return lostFiles(unsavedIn(rel, { isNew: false }) || [], CHANGES); // by its own name: a changed file counts, a new one goes
     if (rel === '' && names.length === 0 && !first) return 'that is the whole project';
     const files = unsavedIn(rel);
     const fits = (file) => (names.length === 0 || names.some((name) => name.test(file.split('/').pop()))) && (!first || nameTest(first).test(file.slice(rel ? rel.length + 1 : 0).split('/')[0]));
@@ -14852,13 +14900,13 @@ function runHookRuntime(deps) {
     const home = values(flags, '-C').reduce((at, one) => hPath.resolve(at, one), dir);
     if (!under(repoRootReal, resolveRealPathBestEffort(home))) return '';
     const rels = (list) => (list.length > 0 ? list : ['.']).filter((text) => !isOpen(text)).map((text) => hPath.relative(repoRootReal, resolveRealPathBestEffort(hPath.resolve(home, text.replace(/^:\/?/, '')))) || '.');
-    const among = (list, how) => lostFiles(rels(list).flatMap((rel) => unsavedIn(rel, how) || []));
+    const among = (list, how) => lostFiles(rels(list).flatMap((rel) => unsavedIn(rel, how) || []), how.isNew === false && how.isTracked !== false ? CHANGES : undefined);
     const behind = it.words.slice(it.words.findIndex((w) => w.text === plain[0]) + 1).map((w) => w.text);
     const dashes = behind.indexOf('--');
     const paths = dashes === -1 ? [] : behind.slice(dashes + 1);
     if (plain[0] === 'clean') {
       if (has('-n', '--dry-run') || !has('-f', '--force')) return '';
-      return among(plain.slice(1), { isTracked: false, isIgnored: has('-x', '-X') });
+      return among(plain.slice(1), { isTracked: false, isNew: !has('-X'), isIgnored: has('-x', '-X') });
     }
     if (plain[0] === 'reset') return has('--hard') ? among([], { isNew: false }) : '';
     if (plain[0] === 'switch') return has('-f', '--force', '--discard-changes') ? among([], { isNew: false }) : '';

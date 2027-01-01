@@ -1385,10 +1385,11 @@ if (!onWindows) {
   // What each agent cannot write stands in the note, for the check: it refuses a git switch that would leave an old file there.
   const p = place('held', { as: 'linux', bin: linuxSandbox });
   for (const rel of ['.vscode/tasks.json', '.vscode/words.txt', '.cursor/rules/a.mdc', '.claude/skills/s/SKILL.md']) p.put(rel, 'x\n');
-  spawnSync('git', ['add', '-f', '.vscode', '.cursor', '.claude/skills'], { cwd: p.dir });
+  p.put('apps/web/.env.local', 'K=1\n');
+  spawnSync('git', ['add', '-f', '.vscode', '.cursor', '.claude/skills', 'apps'], { cwd: p.dir });
   const r = p.cli('lock', '--free');
   const { held } = p.json(NOTE);
-  is('the note says what each agent cannot write', ['.claude', '.vscode', '.mcp.json', 'GUARDS.md'].every((x) => held.claude.includes(x)) && ['.claude/settings.json', '.vscode/tasks.json', '.codex'].every((x) => held.codex.includes(x)) && ![...held.claude, ...held.codex].some((x) => /^!|^\.cursor$|^\.vscode\/words/.test(x)), JSON.stringify(held));
+  is('the note says what each agent cannot write', ['.claude', '.vscode', '.mcp.json', 'GUARDS.md'].every((x) => held.claude.includes(x)) && ['.claude/settings.json', '.vscode/tasks.json', '.codex'].every((x) => held.codex.includes(x)) && [held.claude, held.codex].every((list) => list.includes('apps/web/.env.local')) && ![...held.claude, ...held.codex].some((x) => /^!|^\.cursor$|^\.vscode\/words/.test(x)), JSON.stringify(held));
   is('lock names the folders in git that a switch cannot change, for each agent', /Claude Code can't change \.claude and \.vscode\. Git would leave an old file there/.test(r.out) && /Codex can't change \.vscode\/tasks\.json\. Git would leave an old file there/.test(r.out), r.out);
   const lines = p.read(CODEX).split('\n').filter((l) => l.endsWith(' = "read"'));
   is('Codex: rules, skills and other words in those folders can be changed', lines.includes('".vscode/tasks.json" = "read"') && !lines.some((l) => /\.cursor|skills|words|"\.vscode"|"\.claude"/.test(l)), lines.join('\n'));

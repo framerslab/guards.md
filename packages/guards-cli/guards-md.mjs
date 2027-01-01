@@ -11967,7 +11967,7 @@ function planLock(dir, { agents, except, free }, note, keep) {
   for (const agent of plan.note.agents) if (!plan.done.includes(agent)) plan.note[agent] = note[agent];
   // Exceptions are Claude Code's alone. Where it was not locked this time, the note keeps those that stand in its file.
   if (!plan.done.includes('claude')) plan.note.except = note?.except || [];
-  plan.note.held = Object.fromEntries(plan.note.agents.map((agent) => [agent, held(agent, dir)]));
+  plan.note.held = Object.fromEntries(plan.note.agents.map((agent) => [agent, held(agent, dir, paths)]));
   return plan;
 }
 
@@ -12166,17 +12166,19 @@ function tellGitAboutLock(dir, on, agents = [], isMade = false) {
 // The paths that an agent's sandbox keeps as they are. "git switch" and "git checkout <branch>" cannot replace a file there, leave the old one and
 // end as if they had worked, and the next "git commit -a" puts the old one back (tried with git 2.50; merge, rebase, pull and reset stop
 // with an error). The note names these paths, and the check refuses such a switch.
-function held(agent, dir) {
+function held(agent, dir, paths) {
   const own = agent === 'claude' ? [...SANDBOX_NAMES, '.claude', ...keptByRules(dir).filter((at) => !at.startsWith('!'))] : ['.codex', '.agents', '.guards', ...AGENTS_OWN];
-  const names = [...new Set(own)];
+  // A listed file that is in git cannot be replaced either.
+  const names = [...new Set([...own, ...listedInGit(dir, paths)])];
   return names.filter((name) => !names.some((other) => name.startsWith(`${other}/`))).sort();
 }
-// Of those the ones that git has files in, without what the check itself stands on: it refuses a switch that changes that in any case.
-function heldInGit(agent, dir) {
-  const names = held(agent, dir);
+// Of those the ones that git has files in, without what the check itself stands on, since it refuses a switch that changes that in any case, and
+// without listed files, of which lock speaks apart.
+function heldInGit(agent, dir, paths) {
+  const names = held(agent, dir, paths);
   try {
     const files = execFileSync('git', ['ls-files', '-z', '--', ...names.map((name) => `:(top,literal)${name}`)], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }).split('\0').filter(Boolean);
-    const rest = files.filter((f) => !/(?:^|\/)(?:GUARDS\.md|guards\.lock)$|^\.guards\/|^\.(?:claude|codex|opencode|cursor|gemini|windsurf|agents)\/(?:settings(?:\.local)?|hooks|opencode|package)\.json$|guards-md/.test(f));
+    const rest = files.filter((f) => !paths.closes(f) && !/(?:^|\/)(?:GUARDS\.md|guards\.lock)$|^\.guards\/|^\.(?:claude|codex|opencode|cursor|gemini|windsurf|agents)\/(?:settings(?:\.local)?|hooks|opencode|package)\.json$|guards-md/.test(f));
     return names.filter((name) => rest.some((f) => f === name || f.startsWith(`${name}/`)));
   } catch {
     return []; // no repository
@@ -13193,7 +13195,7 @@ function cmdLock(args, off = false) {
     ...(later ? [`A new file under another name on the list${isShallow || envKinds(plan.paths).length === 0 ? '' : ', a key for example,'} opens to a script until npx guards-md sync has run. npx guards-md doctor names it.`] : []),
     ...(plan.done.length > 0 && later ? ['Files in node_modules and other folders of packages stay open, apart from .env files on a Mac: they are other people\'s, and an install has to be able to change them.'] : []),
     ...(plan.done.length > 0 ? [`A command can't ${process.platform === 'darwin' ? 'make, ' : ''}change, move or delete a listed file either, nor delete a folder with one in it${holders.length > 0 ? ` (${few(holders)})` : ''}. Moving such a folder can fail as well.${process.platform === 'darwin' && envKinds(plan.paths).length > 0 ? ' So make .env yourself: cp .env.example .env' : ''}`] : []),
-    ...plan.done.filter((agent) => agent === 'claude' || wish.free).map((agent) => [agent, heldInGit(agent, dir)]).filter(([, list]) => list.length > 0)
+    ...plan.done.filter((agent) => agent === 'claude' || wish.free).map((agent) => [agent, heldInGit(agent, dir, plan.paths)]).filter(([, list]) => list.length > 0)
       .map(([agent, list]) => `${AGENT_NAMES[agent]} can't change ${inWords(list)}. Git would leave an old file there and still say that it switched, so the check refuses a "git switch" or "git checkout" to a branch that has another one. Do that switch yourself.`),
     // What a person who had no sandbox before meets on the first day (its sandbox page, and tried with 2.1.358).
     ...(claudeOn ? ['Claude Code: with the lock, commands run in its sandbox. They write in this project, the temporary folder and the package caches alone, read nothing in ~/.ssh, ~/.aws and folders like these, and reach the network through a proxy that database drivers and SSH do not use.'] : []),

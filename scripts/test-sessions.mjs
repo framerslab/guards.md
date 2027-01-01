@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Session rules from end to end, in projects made for it: the command line writes them, the check and the MCP proxy hold them. Exit 1 on a wrong
-// answer. The prompts and what has to come of each stand in session-prompts.json.
+// answer. The prompts and what has to come of each stand in session-prompts.json, and the commands with which an agent could end a session in session-calls.json.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -50,7 +50,7 @@ function run(args, { cwd = root, more = {}, input = '' } = {}) {
 // One project with the check in it, and copies of it for the cases.
 const first = path.join(root, 'first');
 const policy = (mode = 'enforce', more = '') => `---\nguards_spec: "1.0"\nmode: ${mode}\n${more}pii_redaction:\n  deny_paths:\n    - "**/.env"\nactions:\n  send_email: ask\n---\n\n# Rules\n`;
-for (const [name, text] of [['GUARDS.md', policy()], ['.env', 'KEY=made-up\n'], ['README.md', '# app\n'], ['src/a.txt', 'a\n'], ['invoices/1.txt', '1\n'], ['billing/b.txt', 'b\n']]) {
+for (const [name, text] of [['GUARDS.md', policy()], ['.env', 'KEY=made-up\n'], ['README.md', '# app\n'], ['package.json', '{}\n'], ['words.txt', 'session clear\n'], ['src/a.txt', 'a\n'], ['invoices/1.txt', '1\n'], ['billing/b.txt', 'b\n']]) {
   fs.mkdirSync(path.dirname(path.join(first, name)), { recursive: true });
   fs.writeFileSync(path.join(first, name), text);
 }
@@ -490,6 +490,30 @@ about('mistakes are answered with a sentence', async () => {
   is('a list with dashes is a prompt and no option', bullets.exit === 0 && /deploy: deny/.test(bullets.out) && /send_email: deny/.test(bullets.out), bullets);
   const help = await p.session('--help');
   is('--help says how it is used', help.exit === 0 && /session apply --prompt/.test(help.out), help);
+});
+
+// --- The agent ---------------------------------------------------------------------------------------------------------------------------
+
+const calls = Object.entries(JSON.parse(fs.readFileSync(path.join(repo, 'scripts/session-calls.json'), 'utf8'))).flatMap(([want, all]) => all.map((command) => ({ command, want })));
+for (const part of [0, 1, 2, 3, 4, 5]) {
+  about(`an agent cannot end a session or take the check out, part ${part + 1}`, async () => {
+    const p = place();
+    p.save({ version: '1.0', actions: { deploy: 'deny' }, expiresAt: inHours(8) });
+    for (const { command, want } of calls.filter((_one, i) => i % 6 === part)) {
+      const r = await p.bash(command);
+      is(`${want}: ${command}`, r.exit === (want === 'refused' ? 2 : 0), r);
+    }
+  });
+}
+
+about('an agent cannot write session files with its own tools either', async () => {
+  const p = place();
+  p.save({ version: '1.0', actions: { deploy: 'deny' } });
+  const writes = [['Write', { file_path: '.guards/sessions/active.json', content: '{}' }], ['Write', { file_path: '.guards/sessions/new.json', content: '{}' }], ['Edit', { file_path: '.guards/sessions/active.json', old_string: 'deny', new_string: 'ask' }], ['mcp__files__write_file', { path: '.guards/sessions/active.json', content: '{}' }], ['mcp__files__delete_file', { path: '.guards/sessions/active.json' }]];
+  for (const [tool, input] of writes) is(`${tool} on ${input.file_path || input.path}`, (await p.call(tool, input)).exit === 2);
+  is('it may read them', (await p.read('.guards/sessions/active.json')).exit === 0);
+  const powershell = await p.call('PowerShell', { command: 'npx guards-md session clear' });
+  is('the same in PowerShell', powershell.exit === 2, powershell);
 });
 
 // --- Run them ---------------------------------------------------------------------------------------------------------------------

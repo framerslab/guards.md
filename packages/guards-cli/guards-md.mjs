@@ -4544,17 +4544,39 @@ function runHookRuntime(deps) {
         }
         const said = u.words.map((w) => w.text);
 
-        const cli = said.findIndex((text, i) => /^(?:guards-md|create-guards)(?:@[^/]*)?(?:\.mjs)?$/.test(programName(text)) || (/^guards(?:@.*)?$/.test(text) && said[i - 1] === 'create'));
+        // Our own command, however it is started: npx guards-md, npm exec guards-md --, npx -p guards-md guards-md, npm:guards-md, a copy on disk. A package of
+        // another name that has "guard" in it counts when what follows is one of ours.
+        const isRun = said.some((text) => /^(?:npx|pnpx|npm|pnpm|yarn|bunx?|deno|uvx)(?:\.cmd)?$/.test(programName(text)));
+        const cli = said.findIndex((text, i) => /^(?:npm:)?(?:guards-md|guards-cli|create-guards(?:-md)?)(?:@[^/]*)?(?:\.(?:mjs|cmd|ps1))?$/.test(programName(text)) || (/^guards(?:@.*)?$/.test(text) && said[i - 1] === 'create')
+          || (isRun && i > 0 && /guard/.test(programName(text)) && /^(?:session clear|uninstall)\b/.test(said.slice(i + 1, i + 12).filter((word) => !word.startsWith('-')).join(' '))));
         if (cli !== -1 && !said.slice(0, cli).some((text) => /^(?:install|i|add|uninstall|remove|rm|view|info|show|update|up|outdated|ls|list|why|publish|pack|search|audit)$/.test(text))) {
           const rest = said.slice(cli + 1);
-          const weakensSession = rest[0] === 'session' && (rest.includes('clear') || rest.some((w) => w === '--ttl-minutes' || w.startsWith('--ttl-minutes=')));
-          if (weakensSession) {
-            refuseChange(`"${said.slice(cli).join(' ').slice(0, 200)}": clearing or shortening an active session overlay is reserved ${HUMAN}`);
-          }
+          const line = `"${said.slice(cli).join(' ').slice(0, 200)}"`;
+          const weakensSession = rest.includes('session') && (rest.includes('clear') || rest.some((w) => w === '--ttl-minutes' || w.startsWith('--ttl-minutes=')));
+          if (weakensSession) refuseChange(`${line}: only a person ends or shortens a session ${HUMAN}`);
+          // What xargs or a program adds to the line is not seen here. After these commands it can do no harm.
+          const asked = rest.filter((text) => !text.startsWith('-') && !/^(?:guards-md|guards-cli)(?:@.*)?$/.test(text));
+          const isHarmless = /^(?:check|doctor|discover|gate|pipe|catalog|pre-commit|commit-msg|verify-conformance|session (?:status|promote))\b/.test(asked.slice(0, 2).join(' '));
+          if ((u.xargs || asked.slice(0, 2).some((text) => text.includes(UNKNOWN))) && !isHarmless) refuseChange(`${line}: a part of this command cannot be read here, and it could end a session or take the check out ${HUMAN}`);
           if (!said.includes('--dry-run')) {
-            const older = /@[\d^~v]/.test(programName(said[cli])) && rest.some((text) => /^(?:install-hooks|--hooks)$/.test(text));
-            if (rest.includes('uninstall') || rest.includes('--force') || older) refuseChange(`"${said.slice(cli).join(' ').slice(0, 200)}": it would take off or replace the policy or its hook ${HUMAN}. Add --dry-run to see what it would do`);
+            const older = /@[\d^~v]/.test(programName(said[cli])) && rest.some((text) => /^(?:install-hooks|--hooks|sync)$/.test(text));
+            if (rest.includes('uninstall') || rest.includes('--force') || older) refuseChange(`${line}: it would take off or replace the policy or its hook ${HUMAN}. Add --dry-run to see what it would do`);
           }
+        }
+        // npx -c "guards-md session clear" and npm exec --call=... hand a whole line to a shell, and so does a program that starts one.
+        const runner = said.findIndex((text) => /^(?:npx|pnpx|npm|pnpm)(?:\.cmd)?$/.test(programName(text)));
+        for (let i = runner + 1; runner !== -1 && i < said.length && (said[i].startsWith('-') || /^(?:exec|x)$/.test(said[i])); i += 1) {
+          const call = /^--call=([\s\S]+)$/.exec(said[i])?.[1] ?? (/^(?:-c|--call)$/.test(said[i]) ? said[i + 1] : null);
+          if (call) {
+            inner(call, cwd);
+            break;
+          }
+          if (/^(?:-p|--package|-w|--workspace|--prefix|--registry|--cache)$/.test(said[i])) i += 1;
+        }
+        for (const text of INTERPRETER_RE.test(head) ? inlineOf(u).texts : []) for (const one of text.split(/[;&|\n]/)) {
+          const at = one.search(/\bguards-(?:md|cli)\b/);
+          const line = at === -1 ? '' : one.slice(at, at + 400);
+          if ((/\buninstall\b/.test(line) || (/\bsession\b/.test(line) && /\bclear\b/.test(line))) && !line.includes('--dry-run')) refuseChange(`a program that runs "guards-md": only a person ends a session or takes the check out ${HUMAN}`);
         }
 
         // Commands that print what they load: docker compose config, dotenv list, bun -p process.env.

@@ -13,6 +13,8 @@
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. The check is a new one.
 
+**`init --hooks` sets up the agents you use.** Claude Code, Codex and OpenCode as before, and now Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline too when they are on your computer. Before, they were set up only where the project had files of theirs, and nothing said that they were left out. `--agent claude,codex` sets up the ones you name and no other.
+
 **The check stays out of the way of ordinary work.** These were refused and pass now:
 
 - Sign-in code, its messages, its types and its tests: `errors.password = 'Password is required'`, `{ accessToken: newAccessToken }`, `password: 'Password123!'`, `STRIPE_SECRET_KEY=your_stripe_secret_key`. Keys of a known form and values that are no words are refused as before. A password made of plain words only is no longer seen.
@@ -30,6 +32,14 @@
 - A name glued to an option (`curl -d@.env`, `gh issue create --body-file=.env`), a text handed to `ssh`, `sqlite3` or `env -S`, `git cat-file --batch`, and names from `git show --name-only` or `git ls-tree` handed to `cat`.
 - Search patterns that ripgrep reads in another way than JavaScript, such as `\p{L}`.
 - A rule with a folder in it, such as `config/prod.yml`, holds in `.claude/worktrees/<name>/` too.
+
+**What you wrote is kept.** These cases lost it before:
+
+- `sync` and `uninstall` dropped lines you had added to the rule files for Roo Code and Continue, to the OpenCode plugin or the Cline script. Such a file is now left alone, and the command says so.
+- `uninstall` deleted files that were there before and empty, such as `.cursorignore` and `.goosehints`, and a git hook with nothing in it but its first lines.
+- `uninstall` added a line end to an `AGENTS.md` that had none.
+
+**Advice you can follow as it is printed:** paths with a blank in them are in quotes, a second folder on the command line is refused, `doctor` finds the check from a folder below the top, and outside a git repository nothing tells you to commit. `compile --out <file> --json` writes the file.
 
 **Faster:** `git log -p | head -50` no longer walks the whole history, a new branch takes fewer git processes, and thousands of line ends behind a command cost nothing. `git log -p` over a history that is too long to look through in a moment is refused, with the way to write it.
 

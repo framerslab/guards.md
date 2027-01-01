@@ -21,7 +21,7 @@ For a coding agent, start here:
 npx guards-md init --hooks
 ```
 
-That writes `GUARDS.md` and sets up Claude Code, Codex and OpenCode. From then on, this is what an agent gets back when it tries:
+That writes `GUARDS.md` and sets up Claude Code, Codex and OpenCode, and the other agents it finds on your computer, such as Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline. From then on, this is what an agent gets back when it tries:
 
 ```text
 $ cat .env
@@ -119,10 +119,9 @@ For those, run the agent in a container or a virtual machine with only the repos
 
 | Command | What it does |
 | --- | --- |
-| `npx guards-md init --hooks` | Writes the file and sets up Claude Code, Codex and OpenCode. `--all-agents` adds all 22 supported coding agents and IDEs, `--git` adds a check before each commit. |
-| `npx guards-md doctor` | Says whether the check works, which agents have it, and which installed guardrail packs are active. |
-| `npx guards-md session <apply\|status\|clear\|promote>` | Applies, inspects, clears, or promotes tighten-only session rules from a starting prompt. |
-| `npx guards-md sync` | Run it after you change `GUARDS.md` or installed packs. With `--check` it changes nothing and fails when something is out of date, for CI. |
+| `npx guards-md init --hooks` | Writes the file and sets up Claude Code, Codex and OpenCode, and the other agents it finds in the project or on your computer. `--all-agents` adds all of them, `--agent <names>` sets up those you name, `--git` adds a check before each commit. |
+| `npx guards-md doctor` | Says whether the check works, and which agents have it. |
+| `npx guards-md sync` | Run it after you change the list. With `--check` it changes nothing and fails when something is out of date, for CI. |
 | `npx guards-md check .` | Looks for mistakes in every `GUARDS.md` of the repository. |
 | `npx guards-md discover` | Shows which files your `.gitignore`, `AGENTS.md` and `.mcp.json` already treat as secret. `init --from-repo` puts them on the list. |
 | `npx guards-md uninstall` | Takes everything out again and leaves `GUARDS.md` and your own settings. |

@@ -259,12 +259,9 @@ group(() => {
   p.put(factory, pretty({ PreToolUse: [entry('node "${FACTORY_PROJECT_DIR:-.}/.guards/deny-paths-hook.mjs" --agent factory --event pre')] }));
   p.put(qwen, pretty(config(entry('node ' + hook + ' --agent qwen --event pre'))));
   p.put(kiro, pretty({ version: 'v1', hooks: [{ action: { command: 'node ' + hook + ' --agent kiro --event pre' } }] }));
-  p.put(retired[0], '# guards-md:start\ncommand = "node ' + hook + ' --agent kimi --event pre"\n# guards-md:end\n');
-  p.put(retired[1], pretty({ 'amp.permissions': [{ tool: 'Read', matches: { path: 'local/' }, action: 'reject' }] }));
-  p.put(retired[2], '# guards-md:start\nlocal/\n# guards-md:end\n');
   const paths = files(p);
-  p.put(note, pretty({ agents: ['kimi', 'amp', 'trae', 'factory', 'kiro', 'qwen'], createdFiles: paths,
-    claudePermissionsDeny: [], openCodePermissions: [], ampPermissions: ['Read:local/:reject'] }));
+  p.put(note, pretty({ agents: ['factory', 'kiro', 'qwen'], createdFiles: paths,
+    claudePermissionsDeny: [], openCodePermissions: [] }));
   const u = p.cli('uninstall');
   is('earlier commands and marked files come out', u.exit === 0 && files(p).length === 0, files(p));
 });
@@ -646,14 +643,96 @@ for (const [name, own] of [
   ['a list under the heading', '# Guide\n- First\n- Second'],
   ['mixed line ends', '# Guide\n\nFirst\r\nSecond\n'],
   ['a heading alone', '# AGENTS.md\n'],
+  ['a heading without a line end', '# Team'],
+  ['a paragraph without a line end', '# Team\r\n\r\nKeep these two spaces  '],
+  ['only spaces', '  '],
   ['no guide yet', null],
 ]) group(() => {
   const p = place(name);
   if (own !== null) p.put('AGENTS.md', own);
   const r = own === null ? p.cli('init', '--hooks') : p.cli('init');
   is('init adds the policy to the guide', r.exit === 0 && p.text('AGENTS.md').includes('GUARDS.md'), r.out); // C1
+  if (own && !own.endsWith('\n')) {
+    const installed = p.bytes('AGENTS.md');
+    p.cli('sync');
+    is('sync keeps the last line as it is', p.same('AGENTS.md', installed) && !p.text('AGENTS.md').endsWith('\n'), p.text('AGENTS.md'));
+  }
   const u = p.cli('uninstall');
   is('the guide returns to its original state', u.exit === 0 && (own === null ? !p.has('AGENTS.md') : p.same('AGENTS.md', own)), p.text('AGENTS.md')); // C1
+});
+
+for (const stub of ['#!/usr/bin/env sh\nset -e\n', '#!/usr/bin/env sh\r\nset -e', '', ' \r\n']) group(() => {
+  const p = place('empty files and git hooks we already had');
+  p.git('init', '-q');
+  const empty = ['.aider.conf.yml', '.cursorignore', '.geminiignore', '.goosehints'];
+  const hooks = ['.git/hooks/commit-msg', '.git/hooks/pre-commit'];
+  for (const rel of empty) p.put(rel, '');
+  p.put('.rooignore', ' \r\n');
+  for (const rel of hooks) {
+    p.put(rel, stub);
+    fs.chmodSync(p.file(rel), 0o755);
+  }
+  const r = p.cli('init', '--hooks', '--all-agents', '--git');
+  is('the files get our additions', r.exit === 0 && [...empty, ...hooks].every((rel) => p.text(rel).includes('guards-md')), r.out);
+  p.cli('sync');
+  const u = p.cli('uninstall');
+  for (const rel of empty) is(rel + ' is still there and empty', p.same(rel, ''), u.out);
+  for (const rel of hooks) is(rel + ' has its original bytes', p.same(rel, stub), p.text(rel));
+  is('blank lines stay and new ignore files go', p.same('.rooignore', ' \r\n') && !p.has('.gooseignore') && !p.has('.aiderignore'), u.out);
+});
+
+group(() => {
+  const p = place('a folder given through a link');
+  p.git('init', '-q');
+  const link = path.join(p.home, 'link');
+  fs.symlinkSync(p.dir, link, 'junction'); // Windows lets everybody make a junction
+  const cli = (...args) => p.run(process.execPath, [CLI, ...args], p.home);
+  const r = cli('init', link, '--hooks', '--git');
+  is('the commit check goes in', r.exit === 0 && bothHooks(p), r.out);
+  const u = cli('uninstall', link);
+  is('no git hook is left', u.exit === 0 && !p.has('.git/hooks/pre-commit') && !p.has('.git/hooks/commit-msg'), u.out);
+});
+
+group(() => {
+  const p = place('a check in a folder below the top');
+  p.git('init', '-q');
+  p.mkdir('packages/api');
+  const r = p.cli('init', 'packages/api', '--hooks', '--git', '--subfolder');
+  is('the commit check goes in', r.exit === 0 && ['pre-commit', 'commit-msg'].every((s) => p.text('.git/hooks/' + s).includes('packages/api/' + hook)), r.out);
+  const u = p.cli('uninstall', 'packages/api');
+  is('no git hook is left', u.exit === 0 && !p.has('.git/hooks/pre-commit') && !p.has('.git/hooks/commit-msg'), u.out);
+});
+
+group(() => {
+  const p = place('a second worktree');
+  p.git('init', '-q');
+  p.put('README.md', 'Our project\n');
+  const save = (what) => { p.git('add', '-A'); p.git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', what); };
+  save('start');
+  const r = p.cli('init', '--hooks', '--git');
+  save('the check');
+  p.git('worktree', 'add', '-q', '../second');
+  const there = (...args) => p.run(process.execPath, [CLI, ...args], path.join(p.home, 'second'));
+  for (const name of ['pre-commit', 'commit-msg']) fs.unlinkSync(p.file('.git/hooks/' + name));
+  const again = there('install-hooks', '--agent', 'git');
+  is('the commit check goes in from there', again.exit === 0 && bothHooks(p), again.out);
+  const status = p.run('git', ['status', '--porcelain'], path.join(p.home, 'second'));
+  is('and the note, which is committed, stays as it is', r.exit === 0 && status.stdout === '', status.out + p.text(note));
+});
+
+group(() => {
+  const p = place('our last lines in shared files');
+  p.git('init', '-q');
+  const own = { '.aider.conf.yml': '# Team\r\nmodel: team', '.goosehints': 'Team rules' };
+  for (const [rel, text] of Object.entries(own)) p.put(rel, text);
+  p.cli('init', '--agent', 'aider,goose', '--git');
+  const pre = '.git/hooks/pre-commit';
+  p.put(pre, p.text(pre) + 'set -e\n');
+  const r = p.cli('sync');
+  for (const rel of Object.keys(own)) is('sync keeps the addition in ' + rel, p.text(rel).includes('guards-md'), r.out);
+  p.cli('uninstall');
+  for (const [rel, text] of Object.entries(own)) is('the last line of ' + rel + ' still has no line end', p.same(rel, text), p.text(rel));
+  is('a line added to a new git hook stays', p.same(pre, '#!/usr/bin/env sh\nset -e\n'), p.text(pre));
 });
 
 group(() => {
@@ -828,8 +907,69 @@ group(() => {
   const empty = p.cli('uninstall');
   is('uninstall names the empty folder', empty.out.includes('Nothing of ours in ' + plain(p.dir)), empty.out); // E3
   p.cli('init', '--hooks');
+  const d = p.run(process.execPath, [CLI, 'doctor'], p.file('src'));
+  is('doctor finds the check at the top', d.exit === 0 && d.out.includes('installed at the top of this repository') && d.out.includes(plain(p.dir)) && !/no agent has the check|init --hooks/.test(d.out), d.out);
+  const report = p.cli('doctor', '--dir', 'src', '--json');
+  is('the report names the folder it checked', report.json?.hookInstalled && plain(report.json.rootDir) === plain(p.dir), report.out);
   const u = p.run(process.execPath, [CLI, 'uninstall'], p.file('src'));
+  const quote = process.platform === 'win32' ? '"' : "'";
+  is('the command quotes the whole path', u.out.includes('npx guards-md uninstall ' + quote + plain(p.dir) + quote), u.out);
   is('uninstall points to the install at the top and leaves it in place', u.out.includes('Nothing of ours in ' + plain(p.file('src'))) && u.out.split(plain(p.file('src'))).join('').includes(plain(p.dir)) && p.has(hook), u.out); // E3
+});
+
+group(() => {
+  const p = place('two folders');
+  p.mkdir('one');
+  p.mkdir('two');
+  for (const command of ['uninstall', 'sync', 'check', 'doctor', 'init']) {
+    for (const args of [['one', 'two'], ['--dir', 'one', 'two'], ['one', '--dir', 'two'], ['--dir', 'one', '--dir', 'two']]) {
+      const r = p.cli(command, ...args);
+      is(command + ' refuses ' + args.join(' '), r.exit === 1 && /only one folder/i.test(r.err) && r.err.trim().split('\n').length === 1, r.out);
+    }
+  }
+  is('neither folder changed', files(p).length === 0, files(p));
+  const r = p.cli('init', '--agent', 'roo', '--policy-url', '/rules', '--dir', 'two');
+  is('values of options do not count as folders', r.exit === 0 && p.has('two/GUARDS.md'), r.out);
+});
+
+group(() => {
+  const p = place('advice for a Git hook that runs another program');
+  p.git('init', '-q');
+  p.put('.git/hooks/pre-commit', '#!/usr/bin/env python3\n');
+  p.mkdir('team app');
+  const r = p.cli('init', '--git', '--subfolder', 'team app');
+  is('the path in the node command is quoted', /node (['"])team app\/\.guards\/deny-paths-hook\.mjs\1 --agent git-pre-commit/.test(r.out), r.out);
+  const top = p.cli('init', '--git');
+  is('a plain path needs no quotes', top.out.includes('node .guards/deny-paths-hook.mjs --agent git-pre-commit'), top.out);
+});
+
+group(() => {
+  const p = place('compile to a file and report in JSON');
+  const args = ['compile', 'A Node app', '--out', 'GUARDS.md', '--json'];
+  const dry = p.cli(...args, '--dry-run');
+  is('a preview writes nothing', dry.json?.markdown && !p.has('GUARDS.md'), dry.out);
+  const r = p.cli(...args);
+  is('JSON names the file and gives its exact text', r.exit === 0 && r.json?.outPath === p.file('GUARDS.md') && p.same('GUARDS.md', r.json.markdown), r.out);
+  p.put('GUARDS.md', 'Our policy\n');
+  const again = p.cli(...args);
+  is('JSON still requires permission to overwrite', again.exit === 1 && p.same('GUARDS.md', 'Our policy\n') && again.err.includes('--force'), again.out);
+});
+
+group(() => {
+  const p = place('help for init');
+  const r = p.cli('--help');
+  is('the init line offers git hooks', /^  guards-md init .*\[--git\]/m.test(r.out), r.out);
+});
+
+group(() => {
+  const p = place('commit advice');
+  for (const args of [[], ['--hooks']]) {
+    const r = p.cli('init', ...args);
+    is('no commit is possible outside git', r.exit === 0 && /nothing can be committed yet/i.test(r.out) && !r.out.includes('Commit these files'), r.out);
+  }
+  p.git('init', '-q');
+  const r = p.cli('init', '--agent', 'roo');
+  is('the advice changes inside git', r.out.includes('Commit these files') && !/nothing can be committed yet/i.test(r.out), r.out);
 });
 
 group(() => {
@@ -855,6 +995,44 @@ group(() => {
   delete theirs[hook];
   const again = p.cli('install-hooks');
   is('a managed.json of another program stops it too', again.exit === 1 && again.err.includes('managed.json') && kept(), again.out);
+});
+
+group(() => {
+  const p = place('edits to whole files');
+  p.cli('init', '--hooks', '--all-agents');
+  const edits = {
+    '.roo/rules/guards-md.md': 'Team rules\n',
+    '.continue/rules/guards-md.md': 'Team rules\n',
+    [plugin]: '// our plugin\n',
+    [plugin.replace(/js$/, 'mjs')]: '// ' + hook + '\n',
+  };
+  for (const [rel, line] of Object.entries(edits)) edits[rel] = p.text(rel) + line;
+  edits[cline] = p.text(cline).replace('ROOT=', '# Team setup\nROOT=');
+  for (const [rel, text] of Object.entries(edits)) p.put(rel, text);
+  for (const command of ['sync', 'uninstall']) {
+    const r = p.cli(command);
+    for (const [rel, text] of Object.entries(edits)) is(command + ' keeps ' + rel, p.same(rel, text), r.out);
+    for (const rel of ['.roo/rules/guards-md.md', '.continue/rules/guards-md.md']) is(command + ' explains ' + rel, r.out.split('\n').some((l) => l.includes(rel) && /changed by hand.*left alone/.test(l)), r.out);
+    is('the edited plugin keeps its package and check', p.has('.opencode/package.json') && p.has(hook), r.out);
+  }
+});
+
+group(() => {
+  const p = place('whole files with Windows line ends');
+  p.cli('init', '--agent', 'roo,continue,opencode,cline');
+  const whole = ['.roo/rules/guards-md.md', '.continue/rules/guards-md.md', plugin, cline];
+  for (const rel of whole) p.put(rel, p.text(rel).replace(/\r?\n/g, '\r\n'));
+  for (const command of ['sync', 'uninstall']) {
+    const r = p.cli(command);
+    is(command + ' recognises the files with Windows line ends', whole.every((rel) => command === 'sync' ? p.text(rel).includes('\r\n') : !p.has(rel)), r.out);
+  }
+  // The check is a guard. One that was changed is written again, whoever changed it, and no person's work is in it.
+  const q = place('a changed check');
+  q.cli('init', '--hooks');
+  const good = q.text(hook);
+  q.put(hook, good.replace('try {', 'process.exit(0);\ntry {'));
+  const r = q.cli('sync');
+  is('sync writes a changed check again', r.exit === 0 && q.text(hook) === good, r.out);
 });
 
 group(() => {

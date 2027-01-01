@@ -3069,7 +3069,7 @@ function runHookRuntime(deps) {
 
   // Ask only for the names of the files whose lines a command would print. Never pass an output file or a program. An option that is not
   // known here is left out: those that change which files are printed are listed.
-  function patchNames(dir, sub, words, relative) {
+  function patchNames(dir, sub, words, relative, most = 0) {
     const dash = words.indexOf('--');
     const paths = dash < 0 ? [] : words.slice(dash);
     const flags = dash < 0 ? words : words.slice(0, dash);
@@ -3128,7 +3128,7 @@ function runHookRuntime(deps) {
     // A lone revision means "since then" to format-patch, except with a count or --root.
     if (sub === 'format-patch' && refs.length === 1 && !args[refs[0]].includes('..') && !args.some((a) => /^(?:-n?\d+|--max-count=|--root$)/.test(a))) args[refs[0]] += '..HEAD';
     // A rename can show both files. --name-only loses the old name and --no-renames changes --diff-filter.
-    const raw = askGit(dir, [...args, ...paths], args[0] === 'log' ? 1500 : true); // a history too long to walk in this time is asked for in parts
+    const raw = askGit(dir, [...args, ...paths], most || (args[0] === 'log' ? 1500 : true)); // a history too long to walk in this time is asked for in parts
     if (!raw) return null;
     const names = new Set();
     for (let i = 0; i < raw.length;) {
@@ -5662,10 +5662,14 @@ function runHookRuntime(deps) {
               const takes = handedOn(u);
               for (const file of takes.changed ? patchNames(dir, sub, words) || [] : []) if (takes.changed(file)) look(dir, file, true, leftByTakers(u, file));
             }
-            if (!shows) { // git show --name-only HEAD | xargs cat
+            if (!shows && flags.includes('--name-only')) { // git show --name-only HEAD | xargs cat
               const takes = handedOn(u);
               const from = takes.read ? top() || dir : dir;
-              for (const file of takes.read ? patchNames(dir, sub, words) || [] : []) if (takes.read(file) && exists(from, file)) look(from, file, false);
+              const [start, wasSlow] = [Date.now(), gitSlow];
+              const listed = takes.read ? patchNames(dir, sub, ['--no-renames', ...words], undefined, 700) || [] : [];
+              gitSlow = wasSlow; // the time it took is not taken from the questions that decide what git may replace
+              if (gitUntil) gitUntil += Date.now() - start;
+              for (const file of listed) if (takes.read(file) && exists(from, file)) look(from, file, false);
             }
             if (!shows && sub !== 'stash') return; // which files, not what is in them
             // git log -L 1,5:src/a.js prints those lines of that file and nothing else.
@@ -7123,6 +7127,7 @@ const OWN_FILES = {
   'receipts.jsonl': (text) => text.trim() === '' || ['boundary', 'decision', 'reasonCode'].every((k) => typeof firstJson(text.trim().split('\n', 1)[0])?.[k] === 'string'),
   '.gitignore': (text) => text.split(/\r?\n/).every((l) => ['', 'receipts.jsonl', 'managed.json', 'sessions/'].includes(l)),
 };
+const changedByHand = (file) => file + ' was changed by hand and left alone.';
 function isOwnFile(dir, name) {
   try {
     const text = readOwnText(path.join(dir, '.guards', name));
@@ -7306,7 +7311,6 @@ function hookEntries(agent, settings) {
 
 const agentComments = (agent) => agent === 'gemini' || agent === 'zed'; // Gemini CLI and Zed read their settings with comments in them
 
-const ampRuleKey = (r) => `${r?.tool}:${r?.matches?.path}:${r?.action}`;
 
 // How an agent's check stands in this folder: 'ours', 'theirs' or ''.
 function checkOfAgent(agent, dir, below) {
@@ -7439,6 +7443,17 @@ function withoutIgnoreBlock(text) {
 // The block in AGENTS.md and llms.txt
 // ---------------------------------------------------------------------------
 
+// When the block goes last, its own last line remembers whether we supplied the line end before it.
+// This also works after a plain init, which writes no installation note.
+const withoutLastEnd = (text) => text.replace(/\r?\n$/, '');
+
+const appendLines = (text, block) => text && !text.endsWith('\n') ? text + withLineEndsOf(text, '\n') + withoutLastEnd(block) : text + block;
+const withoutAddedLines = (text, at) => {
+  if (!at) return text;
+  const before = text.slice(0, at.from);
+  return at.to === text.length && !text.endsWith('\n') ? withoutLastEnd(before) : before + text.slice(at.to);
+};
+
 function computeHtmlFencedContent(existingText, block, defaultHeader = '') {
   if (!existingText) {
     return defaultHeader ? `${defaultHeader}\n\n${block}` : block;
@@ -7448,13 +7463,14 @@ function computeHtmlFencedContent(existingText, block, defaultHeader = '') {
   if (sIdx !== -1 && eIdx !== -1 && eIdx > sIdx) {
     const from = existingText.slice(0, sIdx);
     const old = existingText.slice(sIdx, eIdx + FENCE_END.length);
-    return sameLines(`${old}\n`, block) ? existingText : `${from}${block}${existingText.slice(eIdx + FENCE_END.length).replace(/^\r?\n/, '')}`;
+    if (sameLines(old + '\n', block)) return existingText;
+    const after = existingText.slice(eIdx + FENCE_END.length);
+    return from + (after ? block : withoutLastEnd(block)) + after.replace(/^\r?\n/, '');
   }
   if (existingText.includes('GUARDS.md')) {
     return existingText;
   }
-  const sep = existingText.endsWith('\n') ? '\n' : '\n\n';
-  return `${existingText}${sep}${block}`;
+  return existingText + (existingText.endsWith('\n') ? '\n' + block : '\n\n' + withoutLastEnd(block));
 }
 
 function scanAgentsFenceMarkers(lines) {
@@ -7552,6 +7568,7 @@ export function insertOrUpdateEarlyFence(existingText, block = AGENTS_MD_LINK_BL
     if (fenced === blockLines.join('\n')) return text;
     // Early versions put the block at the end of the file, where an agent may not read it.
     const atTheEnd = h2Lines.some((h) => h < s) && fenced.includes('Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md)');
+    if (e === lines.length - 1 && !text.endsWith('\n') && !atTheEnd) return lines.slice(0, s).join('') + withoutLastEnd(made);
     if (!atTheEnd) return `${lines.slice(0, s).join('')}${made}${lines.slice(e + 1).join('')}`;
     text = removeHtmlFence(text);
     ({ lines, plain } = splitLines(text));
@@ -7577,8 +7594,9 @@ export function insertOrUpdateEarlyFence(existingText, block = AGENTS_MD_LINK_BL
     }
   }
   if (idx < lines.length) return `${lines.slice(0, idx).join('')}${made}${eol}${lines.slice(idx).join('')}`;
+  if (text && !text.endsWith('\n')) return text + eol + eol + withoutLastEnd(made);
   const said = plain.some((l) => l.trim() !== '');
-  return `${text}${text === '' || text.endsWith('\n') || !said ? '' : eol}${said ? eol : ''}${made}`;
+  return text + (said ? eol : '') + made;
 }
 
 // A text without our block, or null when it holds none.
@@ -7588,6 +7606,7 @@ function removeHtmlFence(text) {
   if (starts.length !== 1 || ends.length !== 1 || ends[0] < starts[0]) return null;
   let [s] = starts;
   let e = ends[0] + 1;
+  if (e === lines.length && !text.endsWith('\n') && s > 1 && plain[s - 1] === '') return withoutLastEnd(lines.slice(0, s - 1).join(''));
   if (plain.slice(e).some((l) => l.trim() !== '')) {
     if (plain[e].trim() === '') e += 1;
   } else if (s > 0 && plain[s - 1].trim() === '' && plain.slice(0, s).some((l) => l.trim() !== '')) s -= 1;
@@ -7698,7 +7717,6 @@ function readManagedManifest(dir) {
     return {
       wereEmpty: {},
       ...note,
-      ampPermissions: Array.isArray(note.ampPermissions) ? note.ampPermissions : [],
       zedPrivateFiles: Array.isArray(note.zedPrivateFiles) ? note.zedPrivateFiles : [],
       agents: Array.isArray(note.agents) ? note.agents.filter((a) => ALL_CODING_AGENTS.includes(a)) : [],
       old: !Array.isArray(note.agents),
@@ -7708,7 +7726,6 @@ function readManagedManifest(dir) {
     agents: [],
     claudePermissionsDeny: [],
     openCodePermissions: [],
-    ampPermissions: [],
     zedPrivateFiles: [],
     createdFiles: [],
     wereEmpty: {},
@@ -7745,22 +7762,16 @@ const noteText = ({
   agents,
   claudePermissionsDeny,
   openCodePermissions,
-  ampPermissions = [],
   zedPrivateFiles = [],
   addedKiroVersion,
-  addedAiderNewline,
-  addedGooseNewline,
   createdFiles,
   wereEmpty,
 }) => `${JSON.stringify({
   agents,
   claudePermissionsDeny,
   openCodePermissions,
-  ...(ampPermissions.length > 0 ? { ampPermissions } : {}),
   ...(zedPrivateFiles.length > 0 ? { zedPrivateFiles } : {}),
   ...(addedKiroVersion ? { addedKiroVersion } : {}),
-  ...(addedAiderNewline ? { addedAiderNewline } : {}),
-  ...(addedGooseNewline ? { addedGooseNewline } : {}),
   createdFiles,
   ...(Object.keys(wereEmpty).length > 0 ? { wereEmpty } : {}),
 }, null, 2)}\n`;
@@ -7820,6 +7831,33 @@ function detectExistingOptionalAgents(dir) {
     }
   }
   return detected;
+}
+
+// The agents on this computer that have a hook of their own, told by the folder each keeps in the home folder, by its program, or by its extension for VS Code.
+// A project is set up for them as well. Somebody who works in Antigravity or Cursor would otherwise get nothing for it, and take the file for a guard there.
+function agentsOnThisComputer() {
+  const home = os.homedir();
+  if (!home) return []; // some services start with an empty HOME
+  const has = (...places) => places.some((place) => fs.existsSync(path.join(home, place)));
+  const onPath = (...programs) => (process.env.PATH || '').split(path.delimiter).some((folder) => folder && programs.some((name) => ['', ...(process.platform === 'win32' ? ['.cmd', '.exe'] : [])].some((end) => fs.existsSync(path.join(folder, `${name}${end}`)))));
+  const extensions = ['.vscode/extensions', '.vscode-server/extensions'].flatMap((place) => {
+    try {
+      return fs.readdirSync(path.join(home, place));
+    } catch {
+      return []; // VS Code is not here
+    }
+  });
+  const extension = (start) => extensions.some((name) => name.toLowerCase().startsWith(start));
+  return [
+    ['antigravity', has('.gemini/antigravity', '.gemini/antigravity-cli') || onPath('agy', 'antigravity')],
+    ['cline', has('.cline') || extension('saoudrizwan.claude-dev-')],
+    ['copilot', has('.copilot') || onPath('copilot') || extension('github.copilot-')],
+    ['cursor', has('.cursor') || onPath('cursor', 'cursor-agent')],
+    ['gemini', has('.gemini/settings.json') || onPath('gemini')],
+    ['qwen', has('.qwen') || onPath('qwen')],
+    ['kiro', has('.kiro') || onPath('kiro', 'kiro-cli')],
+    ['factory', has('.factory') || onPath('droid')],
+  ].filter(([, isHere]) => isHere).map(([name]) => name);
 }
 
 function detectAllExistingAgents(dir) {
@@ -7972,6 +8010,23 @@ function locateGitHooks(dir) {
   return { top, folder, raw, husky: folder !== raw, own: !everywhere && (isInside(top, folder) || isInside(common, folder)), inCommon: isInside(common, folder), skip };
 }
 
+// The name the note of what was installed has for a git hook. Git gives every folder by its full path, and ours may have been given
+// by a short name (Windows) or through a link. The note is committed, so a worktree keeps the hooks under the same name.
+const gitHookName = (at, file) => (isInside(at.top, file) ? path.relative(at.top, file).split(path.sep).join('/') : `.git/hooks/${path.basename(file)}`);
+
+// A path in a command is one argument, even when the folder name contains spaces or a quote.
+function commandWithPath(command, file, after = '') {
+  if (process.platform !== 'win32') {
+    const arg = /^[\w@%+=:,./-]+$/.test(file) ? file : "'" + file.replaceAll("'", "'\\''") + "'";
+    return command + ' ' + arg + after;
+  }
+  if (/^[\w.:/\\-]+$/.test(file)) return command + ' ' + file + after;
+  const quoted = command + ' "' + file + '"' + after;
+  // PowerShell expands dollars and backticks inside double quotes. cmd.exe needs the double quotes.
+  if (!/[$`]/.test(file)) return quoted;
+  return "PowerShell: " + command + " '" + file.replaceAll("'", "''") + "'" + after + "\n    cmd.exe: " + quoted;
+}
+
 const hookFromTop = (below) => `${below ? `${below}/` : ''}${HOOK_FILE}`;
 
 // One shell line that finds the hook from the repository the commit is made in, so that a worktree checks its own files, a moved
@@ -8043,7 +8098,7 @@ function whyNotEditGitHook(file, husky) {
 // The hook with our line in it. It goes first, after the lines that only set the shell up: a user's hook may end in `exit 0` or
 // `exec`, and a check behind that is printed and not obeyed. Where our line stands already it stays, so that a person can move it.
 function putGitHookLine(text, line, whose) {
-  if (!text || !text.trim()) return `#!/usr/bin/env sh\n${line}\n`;
+  if (!text || !text.trim()) return `#!/usr/bin/env sh\n${line}\n${text || ''}`;
   const all = text.split('\n');
   const standing = all.findIndex((l) => l.trimEnd() === line);
   const lines = all.filter((l, i) => i === standing || whose(l) !== 'ours');
@@ -8145,8 +8200,20 @@ const CLINE_SCRIPT = [
   'exec node "$ROOT/.guards/deny-paths-hook.mjs" --agent cline --event pre',
   '',
 ].join('\n');
-// Any of the scripts a version of this tool wrote there, whole.
-const OUR_CLINE_SCRIPT = /^#!\/usr\/bin\/env sh\n# guards-md managed Cline PreToolUse hook\n(?:#[^\n]*\n)*ROOT=[^\n]*\nexec node "[^"\n]*\.guards\/deny-paths-hook\.mjs" --agent cline --event pre\n$/;
+// The earlier Cline script named the check by its full path. An extra comment in either script belongs to the user.
+const ourClineScript = (dir, text) => sameLines(text, CLINE_SCRIPT) || sameLines(text, [
+  '#!/usr/bin/env sh',
+  '# guards-md managed Cline PreToolUse hook',
+  'ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"',
+  'exec node "' + path.join(dir, HOOK_FILE) + '" --agent cline --event pre',
+  '',
+].join('\n'));
+
+const oldPlugin = '.opencode/plugins/guards-md-deny-paths.mjs';
+const pluginFor = (dir) => openCodePlugin(path.relative(realPlace(path.join(dir, '.opencode/plugins')), realPlace(path.join(dir, HOOK_FILE))).split(path.sep).join('/'));
+// Through 1.3.2 the OpenCode plugin was the same in every repository.
+const ourPlugin = (dir, text) => sameLines(text, pluginFor(dir))
+  || createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex') === '47bfb68df49360f6e99ddce7c90a7c6a9ba0d9be0f82d702bc3deba75c402498';
 
 const AIDER_COMMAND = `node ${HOOK_FILE} --agent aider-lint`;
 const AIDER_BLOCK = `${IGNORE_START}\nread:\n  - GUARDS.md\nlint-cmd: "${AIDER_COMMAND}"\n${IGNORE_END}\n`;
@@ -8176,7 +8243,7 @@ const emptyParts = (value, before = '') => Object.entries(value).flatMap(([k, v]
 function planRuleFile(ctx, agent, text) {
   const file = path.join(ctx.dir, AGENT_FILES[agent][0]);
   const now = readOwnText(file);
-  if (now !== null && !now.includes('guards-md:managed')) throw new LeaveAlone(file, 'it is your own file under the name this tool uses. Rename it and run this again');
+  if (now !== null && !sameLines(now, text)) return { writes: [], byHand: [changedByHand(ctx.here(file))] };
   return { writes: [[file, text]] };
 }
 
@@ -8219,23 +8286,24 @@ const PLANS = {
   },
   opencode(ctx) {
     const root = path.join(ctx.dir, '.opencode');
-    const plugins = path.join(root, 'plugins');
     const plugin = path.join(ctx.dir, AGENT_FILES.opencode[0]);
     const now = readOwnText(plugin);
     if (now !== null && !now.includes(HOOK_FILE)) throw new LeaveAlone(plugin, 'it is not the plugin this tool writes. Move it away and run this again');
-    // OpenCode runs the plugin from where it really is, which is another folder when .opencode is a link.
-    const hook = path.relative(realPlace(plugins), realPlace(path.join(ctx.dir, HOOK_FILE))).split(path.sep).join('/');
-    const old = path.join(plugins, 'guards-md-deny-paths.mjs');
+    if (now !== null && !ourPlugin(ctx.dir, now)) return { writes: [], byHand: [changedByHand(ctx.here(plugin))] };
+    const old = path.join(ctx.dir, oldPlugin);
+    const previous = readOwnText(old);
+    const removeOld = previous !== null && ourPlugin(ctx.dir, previous);
     const pkg = path.join(root, 'package.json');
     // 1.3.2 and earlier also wrote OpenCode 2 permission rules into opencode.json. OpenCode 1 does not start with those.
     const cleaned = withoutManagedOpenCodeRules(path.join(root, 'opencode.json'), ctx.note);
     return {
       writes: [
         ...(fs.existsSync(pkg) ? [] : [[pkg, OPENCODE_PACKAGE]]),
-        [plugin, openCodePlugin(hook)],
-        ...((readOwnText(old) || '').includes(HOOK_FILE) ? [[old, null]] : []),
+        [plugin, pluginFor(ctx.dir)],
+        ...(removeOld ? [[old, null]] : []),
         ...(cleaned ? [[cleaned.file, cleaned.text]] : []),
       ],
+      byHand: previous !== null && !removeOld ? [changedByHand(oldPlugin)] : [],
       gone: cleaned ? cleaned.gone : [],
       note: { openCodePermissions: [] },
     };
@@ -8343,8 +8411,8 @@ const PLANS = {
   cline(ctx) {
     const file = path.join(ctx.dir, AGENT_FILES.cline[0]);
     const now = readOwnText(file);
-    if (now === null || OUR_CLINE_SCRIPT.test(now.replace(/\r\n/g, '\n'))) return { writes: [[file, CLINE_SCRIPT, 0o755]] };
-    if (now.includes(HOOK_FILE)) return { writes: [] }; // the user's own script, which starts our hook as well
+    if (now === null || ourClineScript(ctx.dir, now)) return { writes: [[file, CLINE_SCRIPT, 0o755]] };
+    if (now.includes(HOOK_FILE)) return { writes: [], byHand: [changedByHand(ctx.here(file))] }; // the user's own script, which starts our hook as well
     throw new LeaveAlone(file, `it is your own script. To have it check as well, start this from it: ${CLINE_COMMAND}`);
   },
   roo: (ctx) => planRuleFile(ctx, 'roo', ROO_RULE),
@@ -8353,24 +8421,20 @@ const PLANS = {
     const file = path.join(ctx.dir, AGENT_FILES.aider[0]);
     const text = readOwnText(file) || '';
     const at = findBlock(text, IGNORE_START, IGNORE_END);
-    const theirs = at ? `${text.slice(0, at.from)}${text.slice(at.to)}` : text;
+    const theirs = withoutAddedLines(text, at);
     if (theirs.includes('deny-paths-hook.mjs')) return { writes: at ? [[file, theirs]] : [] };
     // A second `read:` or `lint-cmd:` key would replace the user's own when Aider reads the file.
     if (/^(?:read|lint-cmd)\s*:/m.test(theirs)) {
       return { writes: at ? [[file, theirs]] : [], byHand: [`${ctx.here(file)} already sets read or lint-cmd, so it is left as it is. To add the check by hand: put GUARDS.md under read, and set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command.`] };
     }
     const block = withLineEndsOf(text, AIDER_BLOCK);
-    if (at) return { writes: [[file, `${text.slice(0, at.from)}${block}${text.slice(at.to)}`]] };
-    const addedAiderNewline = !!text && !text.endsWith('\n');
-    return { writes: [[file, text + (addedAiderNewline ? '\n' : '') + block]], note: { addedAiderNewline } };
+    const next = at && at.to < text.length ? text.slice(0, at.from) + block + text.slice(at.to) : appendLines(theirs, block);
+    return { writes: [[file, next]] };
   },
   goose(ctx) {
     const file = path.join(ctx.dir, AGENT_FILES.goose[0]);
     const text = readOwnText(file) || '';
-    if (text.includes('GUARDS.md')) return { writes: [] };
-    const addedGooseNewline = !!text && !text.endsWith('\n');
-    const line = withLineEndsOf(text, `${GOOSE_LINE}\n`);
-    return { writes: [[file, text + (addedGooseNewline ? '\n' : '') + line]], note: { addedGooseNewline } };
+    return { writes: text.includes('GUARDS.md') ? [] : [[file, appendLines(text, withLineEndsOf(text, GOOSE_LINE + '\n'))]] };
   },
 };
 const OPENCODE_PACKAGE = `${JSON.stringify({ private: true, type: 'module' }, null, 2)}\n`;
@@ -8393,7 +8457,7 @@ function planIgnoreFile(ctx, rel) {
   }
   const text = readOwnText(file);
   const next = ctx.closed.length > 0 ? withIgnoreBlock(text, ctx.closed) : withoutIgnoreBlock(text || '');
-  return { writes: text === null && next === '' ? [] : [[file, next === '' ? null : next]] };
+  return { writes: text === null && next === '' ? [] : [[file, next === '' && ctx.note.createdFiles.includes(rel) ? null : next]] };
 }
 
 const KNOWN_INSTALL_FLAGS = new Set([
@@ -8468,12 +8532,15 @@ function parseRequestedAgents(args) {
     }
   }
 
+  let fromComputer = [];
   if (!explicit) {
     for (const ag of DEFAULT_CORE_AGENTS) requested.add(ag);
     for (const ag of detectExistingOptionalAgents(dir)) requested.add(ag);
+    fromComputer = agentsOnThisComputer().filter((ag) => !requested.has(ag));
+    for (const ag of fromComputer) requested.add(ag);
   }
 
-  return { dir, agents: Array.from(requested), installGit };
+  return { dir, agents: Array.from(requested), installGit, fromComputer };
 }
 
 // ---------------------------------------------------------------------------
@@ -8566,10 +8633,10 @@ function withMoreDenyPaths(text, patterns) {
   }
 }
 
+const outsideGit = 'This folder is outside a Git repository, so nothing can be committed yet.';
+
 function cmdInit(args) {
   let dir = process.cwd();
-  let sawDirFlag = false;
-  let sawPositionalDir = false;
   let linkAgentsMd = false;
   let explicitLinkAgents = false;
   let noLinkAgents = false;
@@ -8593,15 +8660,6 @@ function cmdInit(args) {
         console.error('Missing value for --dir');
         process.exit(1);
       }
-      if (sawPositionalDir) {
-        console.error('Cannot specify both a positional target directory and --dir for init');
-        process.exit(1);
-      }
-      if (sawDirFlag) {
-        console.error('Cannot specify --dir more than once for init');
-        process.exit(1);
-      }
-      sawDirFlag = true;
       dir = path.resolve(args[i + 1]);
       i += 1;
     } else if (a === '--policy-url') {
@@ -8649,16 +8707,7 @@ function cmdInit(args) {
     } else if (a === '--json') {
       jsonOut = true;
     } else if (!a.startsWith('-')) {
-      if (sawDirFlag) {
-        console.error(`Cannot specify both --dir and positional target directory "${a}" for init`);
-        process.exit(1);
-      }
-      if (sawPositionalDir) {
-        console.error(`Unexpected extra positional argument "${a}" for init`);
-        process.exit(1);
-      }
       dir = path.resolve(a);
-      sawPositionalDir = true;
     }
   }
   if (installHooks) parseRequestedAgents(hookForwardArgs); // a misspelt agent ends it here, before anything is written
@@ -8795,6 +8844,7 @@ function cmdInit(args) {
 
   if (!installHooks) {
     if (plannedWrites.length > 0) console.log(`Wrote ${inWords(plannedWrites.map((p) => path.relative(dir, p)))} in ${dir}`);
+    if (plannedWrites.length > 0 && gitFolderBelowTop(dir) === null) console.log(outsideGit);
     if (signals.hookInstalled) console.log('\nThe check is installed already. To bring the agents up to date with the list:\n  npx guards-md sync');
     else console.log('\nNothing is refused yet. This adds the check to your coding agents:\n  npx guards-md install-hooks\nThen see that it works:\n  npx guards-md doctor');
   }
@@ -8827,7 +8877,7 @@ const hereIn = (dir) => (p) => {
 // Sets the agents up. An agent whose files cannot be edited safely is left out with the reason, and the others go on.
 function applyHooksInstallation(args, opts = {}) {
   const dryRun = args.includes('--dry-run') || Boolean(opts.dryRun);
-  const { dir, agents, installGit } = opts.explicitAgents
+  const { dir, agents, installGit, fromComputer = [] } = opts.explicitAgents
     ? { dir: opts.dir, agents: opts.explicitAgents, installGit: Boolean(opts.installGit) }
     : parseRequestedAgents(args);
 
@@ -8862,20 +8912,16 @@ function applyHooksInstallation(args, opts = {}) {
   const next = {
     claudePermissionsDeny: note.claudePermissionsDeny,
     openCodePermissions: note.openCodePermissions,
-    ampPermissions: note.ampPermissions,
     zedPrivateFiles: note.zedPrivateFiles,
     addedKiroVersion: note.addedKiroVersion,
-    addedAiderNewline: note.addedAiderNewline,
-    addedGooseNewline: note.addedGooseNewline,
     wereEmpty: { ...note.wereEmpty },
   };
 
   const differs = ([file, text]) => (text === null ? fs.existsSync(file) : !sameLines(readOwnText(file), text));
-  const put = (file, text, mode) => {
+  const put = (file, text, mode, rel = path.relative(dir, file).split(path.sep).join('/')) => {
     if (!differs([file, text])) return;
-    const rel = path.relative(dir, file).split(path.sep).join('/');
     if (text === null) created.delete(rel);
-    else if (!fs.existsSync(file) && !rel.startsWith('.guards/') && isInside(dir, file)) created.add(rel);
+    else if (!fs.existsSync(file) && !rel.startsWith('.guards/')) created.add(rel);
     if (!dryRun && text === null) fs.unlinkSync(file);
     if (!dryRun && text !== null) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -8940,12 +8986,17 @@ function applyHooksInstallation(args, opts = {}) {
       }
       if (why && !standing) {
         const add = by === 'program'
-          ? `Have it start this, and stop when that ends with anything but 0:\n    node ${hookFromTop(ctx.below)} ${hook.args.replace('"$1"', '<the file with the message>')}`
+          ? `Have it start this, and stop when that ends with anything but 0:\n    ${commandWithPath('node', hookFromTop(ctx.below), ' ' + hook.args.replace('"$1"', '<the file with the message>'))}`
           : `The line to add by hand:\n    ${by === 'lefthook' ? line.replace('"$1"', '{1}') : line}`;
         gitSkipped.push(`${hook.file} hook not installed. ${here(file)} is left as it is: ${why}. ${add}`);
         continue;
       }
-      if (!why) put(file, putGitHookLine(readOwnText(file), line, whose), 0o755);
+      if (!why) {
+        const before = readOwnText(file);
+        const name = gitHookName(at, file);
+        if (before !== null && !before.trim()) next.wereEmpty[name] = [''];
+        put(file, putGitHookLine(before, line, whose), 0o755, name);
+      }
       gitIn.push(hook.file);
       // With Husky, 1.3.2 put its line into the folder Husky writes itself. Take it out there.
       const old = at.husky ? path.join(at.raw, hook.file) : '';
@@ -8995,14 +9046,16 @@ function applyHooksInstallation(args, opts = {}) {
     say(`${dryRun ? 'Would be written' : 'Written'} in ${dir}:`, written);
     const codexChanged = touched.includes(path.join(dir, AGENT_FILES.codex[0])) && note.agents.includes('codex');
     say('Do this next:', [
-      ...(written.length > 0 ? ['Commit these files. Until then git clean or git stash -u, run by anybody, takes them away. If a settings file was there before and is only for you, look through it first.'] : []),
+      ...(written.length > 0 ? [ctx.inGit ? 'Commit these files. Until then git clean or git stash -u, run by anybody, takes them away. If a settings file was there before and is only for you, look through it first.' : outsideGit] : []),
       ...(gitIn.length > 0 && gitAt.inCommon ? [`The commit check is in this clone only (${here(gitAt.folder)}), and a clone does not bring it along. Whoever clones the repository runs this there once: npx guards-md install-hooks --agent git`] : []),
       ...oneSideIgnored(ctx, done),
       ...(fs.existsSync(path.join(dir, 'GUARDS.md')) || dryRun ? [] : ['There is no GUARDS.md here yet, so the built-in list counts. To write one: npx guards-md init']),
       ...(done.includes('qwen') ? [`Qwen Code: ${QWEN_APPROVAL}`] : []),
       ...(done.includes('codex') ? [`Codex: ${codexChanged ? 'the hook has changed, so it has to be approved again. ' : ''}${codexChanged ? CODEX_APPROVAL : `${CODEX_APPROVAL[0].toLowerCase()}${CODEX_APPROVAL.slice(1)}`}`] : []),
     ]);
+    const added = fromComputer.filter((a) => done.includes(a));
     say('Good to know:', [
+      ...(added.length > 0 ? [`${inWords(named(added))} ${added.length > 1 ? 'are' : 'is'} set up because ${added.length > 1 ? 'they are' : 'it is'} on this computer. To choose yourself: npx guards-md init --hooks --agent ${done.filter((a) => !added.includes(a)).join(',')}`] : []),
       ...(ctx.inGit && hooked.some((a) => ['claude', 'gemini'].includes(a)) ? ['Start the agent at the top of the repository. Started in a folder below it, Claude Code and Gemini CLI do not see the check.'] : []),
       'A script that an agent writes and then runs is not looked into. For an agent nobody watches, use a container or a sandbox as well.',
       ...(hooked.includes('claude') ? ['Claude Code before 2.1.295 lets a call through when the check itself cannot start. Later versions refuse it.'] : []),
@@ -9181,6 +9234,8 @@ function cmdUninstall(args) {
     if (!dryRun && text !== null) fs.writeFileSync(file, text, 'utf8');
     removed.push(file);
   };
+  // An empty file may have been there before our lines went in. Only remove files we made.
+  const putBack = (file, text) => put(file, text === '' && created.has(path.relative(dir, file).split(path.sep).join('/')) ? null : text);
   const attempt = (rel, work) => {
     const file = path.join(dir, rel);
     try {
@@ -9244,22 +9299,6 @@ function cmdUninstall(args) {
     });
   }
 
-  // Earlier builds recorded the Amp rules they added. Never guess from the user's settings.
-  if (note.ampPermissions.length > 0) attempt('.amp/settings.json', (file) => {
-    const rel = '.amp/settings.json';
-    const opened = openSettings(file);
-    const next = structuredClone(opened.value);
-    if (Array.isArray(next['amp.permissions'])) {
-      const ours = new Set(note.ampPermissions);
-      next['amp.permissions'] = next['amp.permissions'].filter((r) => !ours.has(ampRuleKey(r)));
-    }
-    pruneEmptied(next, opened.value, note.wereEmpty[rel]);
-    if (isDeepStrictEqual(next, opened.value)) return;
-    const nothingLeft = Object.keys(next).length === 0;
-    const wasEmpty = (note.wereEmpty[rel] || []).includes('');
-    put(file, !nothingLeft ? settingsText(opened, next) : created.has(rel) ? null : wasEmpty ? '' : settingsText(opened, next));
-  });
-
   attempt(AGENT_FILES.zed[0], (file) => {
     const rel = AGENT_FILES.zed[0];
     const opened = openSettings(file, true);
@@ -9275,21 +9314,22 @@ function cmdUninstall(args) {
     put(file, !nothingLeft ? settingsText(opened, next) : created.has(rel) ? null : wasEmpty ? '' : settingsText(opened, next));
   });
 
-  attempt('.kimi-code/config.toml', (file) => {
+  // A plugin or script that still calls the check needs its files even after the other agents have been taken out.
+  let keepPackage = false;
+  for (const rel of [AGENT_FILES.opencode[0], oldPlugin]) attempt(rel, (file) => {
     const text = readOwnText(file);
-    const at = findBlock(text, IGNORE_START, IGNORE_END);
-    const next = at ? `${text.slice(0, at.from)}${text.slice(at.to)}` : text;
-    if (next !== text) put(file, next.trim() ? next : null);
-    const own = next.split('\n').find((l) => l.includes('deny-paths-hook.mjs'));
-    if (own) theirs(file, own.trim());
-  });
-
-  attempt(AGENT_FILES.opencode[0], (file) => {
-    if (readOwnText(file).includes(HOOK_FILE)) put(file, null);
+    if (ourPlugin(dir, text)) put(file, null);
+    else {
+      keepPackage = true;
+      left.push(changedByHand(rel));
+      if (text.includes('deny-paths-hook.mjs')) inUse.push(file);
+    }
   });
   attempt('.opencode/package.json', (file) => {
     const others = fs.existsSync(path.join(dir, '.opencode/plugins')) ? fs.readdirSync(path.join(dir, '.opencode/plugins')).filter((f) => /\.(?:js|ts|mjs)$/.test(f) && f !== 'guards-md-deny-paths.js') : [];
-    if (created.has('.opencode/package.json') && others.length === 0 && sameLines(readOwnText(file), OPENCODE_PACKAGE)) put(file, null);
+    if (!created.has('.opencode/package.json')) return;
+    if (!sameLines(readOwnText(file), OPENCODE_PACKAGE)) left.push(changedByHand(here(file)));
+    else if (!keepPackage && others.length === 0) put(file, null);
   });
   attempt('.opencode/opencode.json', (file) => {
     const cleaned = withoutManagedOpenCodeRules(file, note);
@@ -9299,38 +9339,35 @@ function cmdUninstall(args) {
   });
   attempt(AGENT_FILES.cline[0], (file) => {
     const text = readOwnText(file);
-    if (OUR_CLINE_SCRIPT.test(text.replace(/\r\n/g, '\n'))) put(file, null);
-    else if (text.includes(HOOK_FILE)) theirs(file, text.split('\n').find((l) => l.includes(HOOK_FILE)).trim());
+    if (ourClineScript(dir, text)) put(file, null);
+    else {
+      if (created.has(AGENT_FILES.cline[0])) left.push(changedByHand(here(file)));
+      if (text.includes(HOOK_FILE)) theirs(file, text.split('\n').find((l) => l.includes(HOOK_FILE)).trim());
+    }
   });
-  for (const agent of ['roo', 'continue']) attempt(AGENT_FILES[agent][0], (file) => {
-    if (readOwnText(file).includes('guards-md:managed')) put(file, null);
+  for (const [agent, rule] of [['roo', ROO_RULE], ['continue', CONTINUE_RULE]]) attempt(AGENT_FILES[agent][0], (file) => {
+    if (sameLines(readOwnText(file), rule)) put(file, null);
+    else left.push(changedByHand(here(file)));
   });
-  // A pre-existing empty file belongs to the user. Older installs may lack a record of created files.
-  const remainingText = (rel, text) => text || (!created.has(rel) && note.agents.length > 0 && rel !== '.trae/.ignore' ? '' : null);
   attempt(AGENT_FILES.aider[0], (file) => {
     const text = readOwnText(file);
     const at = findBlock(text, IGNORE_START, IGNORE_END);
-    const from = note.addedAiderNewline && at?.to === text.length && text[at.from - 1] === '\n' ? at.from - 1 : at?.from;
-    const rest = at ? text.slice(0, from) + text.slice(at.to) : text;
-    const next = rest.split(/(?<=\n)/).filter((l) => l.trim() !== `lint-cmd: "${AIDER_COMMAND}"`).join('');
-    if (next !== text) put(file, remainingText(AGENT_FILES.aider[0], next));
+    const next = withoutAddedLines(text, at).split(/(?<=\n)/).filter((l) => l.trim() !== `lint-cmd: "${AIDER_COMMAND}"`).join('');
+    if (next !== text) putBack(file, next);
     const own = next.split('\n').find((l) => l.includes('deny-paths-hook.mjs'));
     if (own) theirs(file, own.trim());
   });
   attempt(AGENT_FILES.goose[0], (file) => {
     const text = readOwnText(file);
-    const lines = text.split(/(?<=\n)/);
-    const next = lines.filter((l) => !l.includes('guards-md:managed')).join('');
-    if (next === text) return;
-    const trim = note.addedGooseNewline && lines.at(-1).includes('guards-md:managed') && next.endsWith('\n');
-    put(file, remainingText(AGENT_FILES.goose[0], trim ? next.slice(0, -1) : next));
+    const next = withoutAddedLines(text, findBlock(text, GOOSE_LINE, GOOSE_LINE));
+    if (next !== text) putBack(file, next);
   });
-  for (const rel of [...Object.values(AGENT_FILES).flat().filter(isIgnoreFile), '.trae/.ignore']) attempt(rel, (file) => {
+  for (const rel of Object.values(AGENT_FILES).flat().filter(isIgnoreFile)) attempt(rel, (file) => {
     const text = readOwnText(file);
     const next = withoutIgnoreBlock(text);
     if (next === text) return;
     if (fs.lstatSync(file).isSymbolicLink()) left.push(`${rel} is a link to another file, which holds lines between "${IGNORE_START}" and "${IGNORE_END}". Take them out there by hand.`);
-    else put(file, remainingText(rel, next));
+    else putBack(file, next);
   });
   for (const [doc, header] of OWN_DOCS) attempt(doc, (file) => {
     const next = removeHtmlFence(readOwnText(file));
@@ -9355,9 +9392,11 @@ function cmdUninstall(args) {
         if (fs.lstatSync(file).isSymbolicLink()) throw new LeaveAlone(file, 'it is a link to a file that other repositories may use');
         const kept = readOwnText(file).split('\n').filter((l) => whose(l) !== 'ours').join('\n');
         refuseUnwritable(file);
-        // Only a file that holds nothing but the first lines we write ourselves goes; a skeleton of the user's own stays.
-        if (!dryRun && /^#!\/usr\/bin\/env sh\r?\n(?:set -e\r?\n)?\s*$/.test(kept)) fs.unlinkSync(file);
-        else if (!dryRun) fs.writeFileSync(file, kept, 'utf8');
+        const rel = gitHookName(git.at, file);
+        // The hooks we create have just a shebang before our line. Even a lone set -e belongs to the user.
+        const original = note.wereEmpty[rel]?.includes('') ? kept.replace(/^#!\/usr\/bin\/env sh\r?\n(?=\s*$)/, '') : kept;
+        if (!dryRun && created.has(rel) && sameLines(kept, '#!/usr/bin/env sh\n')) fs.unlinkSync(file);
+        else if (!dryRun) fs.writeFileSync(file, original, 'utf8');
         removed.push(file);
       } catch (err) {
         if (!(err instanceof LeaveAlone) && !err.code) throw err;
@@ -9398,7 +9437,7 @@ function cmdUninstall(args) {
 
   if (removed.length === 0 && left.length === 0) {
     const top = below ? gitTopLevel(dir) : '';
-    console.log(`Nothing of ours in ${dir}.${top && fs.existsSync(path.join(top, HOOK_FILE)) ? ` The check is installed at the top of this repository. To take it out: npx guards-md uninstall ${top}` : ''}`);
+    console.log(`Nothing of ours in ${dir}.${top && fs.existsSync(path.join(top, HOOK_FILE)) ? ` The check is installed at the top of this repository. To take it out: ${commandWithPath('npx guards-md uninstall', top)}` : ''}`);
     return;
   }
   if (removed.length > 0) console.log(`${dryRun ? '[dry-run] Would be taken' : 'Taken'} out of ${dir}:`);
@@ -9485,9 +9524,22 @@ function loadRepoCustomDetectorsResult(dir) {
 
 // guards-md check GUARDS.md, doctor --dir app/GUARDS.md: the file stands for the folder it is in.
 function folderArgs(cmd, args) {
+  let seen = false;
+  const oneFolder = ['init', 'sync', 'uninstall', 'check', 'doctor'].includes(cmd);
   return args.map((arg, i) => {
-    const named = args[i - 1] === '--dir' || (!arg.startsWith('-') && !/^--(?:agents?|tool|policy-url|idle-flush-ms)$/.test(args[i - 1] || ''));
-    if (!named || !fs.statSync(arg, { throwIfNoEntry: false })?.isFile()) return arg;
+    const previous = args[i - 1];
+    if (oneFolder && arg === '--dir' && (!args[i + 1] || args[i + 1].startsWith('--'))) {
+      console.error('Name a folder after --dir.');
+      process.exit(1);
+    }
+    const optionValue = (!oneFolder || cmd === 'init') && /^--(?:agents?|tool|policy-url|idle-flush-ms)$/.test(previous);
+    if (previous !== '--dir' && (arg.startsWith('-') || optionValue)) return arg;
+    if (oneFolder && seen) {
+      console.error(`guards-md ${cmd} takes only one folder, so put quotes around a path with spaces.`);
+      process.exit(1);
+    }
+    seen = true;
+    if (!fs.statSync(arg, { throwIfNoEntry: false })?.isFile()) return arg;
     if (path.basename(arg).toLowerCase() === 'guards.md') return path.dirname(arg);
     console.error(`${arg} is a file. guards-md ${cmd} takes the folder that holds GUARDS.md, or nothing when you are in it.`);
     return process.exit(1);
@@ -9556,6 +9608,12 @@ function cmdDoctor(args) {
     }
   }
 
+  // From a folder without an installation of its own, check the repository that init would have us start in.
+  const top = gitFolderBelowTop(dir) ? gitTopLevel(dir) : '';
+  if (top && fs.existsSync(path.join(top, HOOK_FILE)) && !fs.existsSync(path.join(dir, HOOK_FILE)) && !fs.existsSync(path.join(dir, '.guards', 'managed.json'))) {
+    if (!jsonOut) console.log('The check is installed at the top of this repository in ' + top + '.');
+    dir = top;
+  }
   const tree = validatePolicyTree(dir);
   const own = loadRepoCustomDetectorsResult(dir);
   if (!own.ok) {
@@ -11337,12 +11395,9 @@ function cmdCompile(args) {
     console.error(`Compile failed: ${compiled.error}`);
     process.exit(1);
   }
-  if (jsonOut) {
-    console.log(JSON.stringify(compiled, null, 2));
-    return;
-  }
   if (dryRun || !outPath) {
-    process.stdout.write(compiled.markdown);
+    if (jsonOut) console.log(JSON.stringify(compiled, null, 2));
+    else process.stdout.write(compiled.markdown);
     return;
   }
   const outDir = path.dirname(outPath);
@@ -11416,7 +11471,7 @@ function cmdCompile(args) {
 
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(outPath, compiled.markdown, 'utf8');
-  console.log(`Compiled GUARDS.md -> ${outPath} (compiler=${compiled.compiler}, facets=${compiled.facets.map((f) => f.id).join(',') || 'floor'})`);
+  if (!jsonOut) console.log(`Compiled GUARDS.md -> ${outPath} (compiler=${compiled.compiler}, facets=${compiled.facets.map((f) => f.id).join(',') || 'floor'})`);
 
   if (hasCustomToWrite) {
     fs.mkdirSync(guardsDir, { recursive: true });
@@ -11447,8 +11502,9 @@ function cmdCompile(args) {
       }
     }
     fs.writeFileSync(cdPath, `${JSON.stringify(compiled.customDetectors, null, 2)}\n`, 'utf8');
-    console.log(`Wrote BYOG custom detectors -> ${cdPath}`);
+    if (!jsonOut) console.log(`Wrote BYOG custom detectors -> ${cdPath}`);
   }
+  if (jsonOut) console.log(JSON.stringify({ ...compiled, outPath, ...(hasCustomToWrite ? { customDetectorsPath: cdPath } : {}) }, null, 2));
 }
 
 function cmdConvertGuardrails(args) {
@@ -11959,7 +12015,7 @@ Usage:
 ${ALL_AGENTS_HELP}
 
 Usage:
-  guards-md init [dir] [--dir <path>] [--from-repo] [--link-agents-md] [--no-link-agents-md] [--link-llms-txt] [--hooks] [--all-agents] [--agent <csv|auto|all>] [--dry-run] [--json] [--force]
+  guards-md init [dir] [--dir <path>] [--from-repo] [--link-agents-md] [--no-link-agents-md] [--link-llms-txt] [--hooks] [--git] [--all-agents] [--agent <csv|auto|all>] [--dry-run] [--json] [--force]
   guards-md discover [--dir <path>] [--json]
   guards-md sync [--dir <path>] [--check] [--dry-run] [--json]
   guards-md uninstall [--dir <path>] [--dry-run]
@@ -11989,7 +12045,7 @@ export function runGuardsCli(rawArgs = process.argv.slice(2), rawBin = process.a
       process.exit(0);
     }
     const forward = rawArgs[0] === 'init' ? rawArgs.slice(1) : rawArgs;
-    cmdInit(forward);
+    cmdInit(folderArgs('init', forward));
     return;
   }
 

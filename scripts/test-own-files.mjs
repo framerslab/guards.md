@@ -1376,6 +1376,15 @@ group(() => {
   const check = p.cli('sync', '--check');
   p.cli('sync');
   is('an address with brackets is in line, and stays', check.exit === 0 && p.text('llms.txt').includes(`](${url}): `), check.out + p.text('llms.txt'));
+  // A formatter writes another sign in front of our line, or wraps it behind the address.
+  const whole = p.text('llms.txt');
+  for (const [sign, formatted] of [['*', whole.replace('\n- [', '\n* [')], ['+', whole.replace('\n- [', '\n+   [')], ['a line end', whole.replace('): The', '):\n  The')]]) {
+    p.put('llms.txt', formatted);
+    const r = p.cli('sync');
+    is(`sync remembers the address after a formatter that writes ${sign}`, r.exit === 0 && !r.err.includes('of your own') && p.same('llms.txt', whole), r.err + p.text('llms.txt'));
+  }
+  p.cli(...llms);
+  is('and a second init without an address keeps the one that was chosen', p.same('llms.txt', whole), p.text('llms.txt'));
   p.cli('uninstall');
   for (const own of ['', '\n', '\uFEFF']) {
     p.put('llms.txt', own);

@@ -8299,7 +8299,8 @@ const EARLIER_BLOCKS = {
 };
 // A formatter may wrap a line of ours, or write another sign in front of it. The address in llms.txt is the person's choice and does not count.
 const asOneLine = (lines) => lines.join(' ').replace(/\s+/g, ' ').trim().replace(/^[*+] /, '- ');
-const lineSum = (lines) => createHash('sha256').update(asOneLine(lines).replace(/^(- \[GUARDS\.md\])\(\S+\)(?=: )/, '$1')).digest('hex').slice(0, 16);
+const LLMS_LINK = /^(- \[GUARDS\.md\])\((.+?)\)(?=: )/;
+const lineSum = (lines) => createHash('sha256').update(asOneLine(lines).replace(LLMS_LINK, '$1')).digest('hex').slice(0, 16);
 
 // The parts of a block that start with a line of this version, and how many of their lines it takes up. Each line of ours counts once: of two with
 // the same words the one in front of our next line, or else the first, since a person mostly adds at the end.
@@ -8316,12 +8317,12 @@ function linesOfVersion(sums, version) {
   return found;
 }
 
-// A block of ours is written anew as a whole. What a person put between its marks goes below the end mark first, and `moved` is that. Ours are the
-// lines of one version of this document's block, the one it has the most of. Words that we use in another one are the person's here.
-function moveOwnLinesOut(text, doc, block = '') {
+// The block between our marks in parts, and `ours`: how many lines at the start of a part are ours. These are the lines of one version of this
+// document's block, the one it has the most of. Words that we use in another one are the person's here. Null where the marks are no pair.
+function readFence(text, doc, block = '') {
   const { lines, plain } = splitLines(text);
   const { starts, ends } = scanAgentsFenceMarkers(plain);
-  if (starts.length !== 1 || ends.length !== 1 || ends[0] < starts[0]) return { text, moved: [] };
+  if (starts.length !== 1 || ends.length !== 1 || ends[0] < starts[0]) return null;
   const parts = []; // a heading, an entry or a paragraph, with the lines it goes on over
   for (let i = starts[0] + 1; i < ends[0]; i += 1) {
     const isNew = parts.length === 0 || plain[i].trim() === '' || plain[i - 1].trim() === '' || isStructuralMarkdownLine(plain[i]);
@@ -8332,27 +8333,35 @@ function moveOwnLinesOut(text, doc, block = '') {
   const now = [block, doc === 'llms.txt' ? buildLlmsTxtLinkBlock() : AGENTS_MD_LINK_BLOCK]
     .map((b) => b.split(/\r?\n/).filter((l) => l.trim() !== '' && l !== FENCE_START && l !== FENCE_END).map((l) => lineSum([l])));
   const ours = [...now, ...EARLIER_BLOCKS[doc]].map((version) => linesOfVersion(sums, version)).reduce((most, one) => (one.size > most.size ? one : most));
+  return { lines, plain, start: starts[0], end: ends[0], parts, ours };
+}
+
+// A block of ours is written anew as a whole. What a person put between its marks goes below the end mark first, and `moved` is that.
+function moveOwnLinesOut(text, doc, block = '') {
+  const found = readFence(text, doc, block);
+  if (!found) return { text, moved: [] };
+  const { lines, plain, start, end, parts, ours } = found;
   const own = parts.flatMap((part, i) => part.slice(ours.get(i) || 0));
   while (own.length > 0 && plain[own[0]].trim() === '') own.shift();
   while (own.length > 0 && plain[own[own.length - 1]].trim() === '') own.pop();
   if (own.length === 0) return { text, moved: [] };
-  const eol = lines[starts[0]].endsWith('\r\n') ? '\r\n' : '\n';
-  const rest = lines.slice(ends[0] + 1);
+  const eol = lines[start].endsWith('\r\n') ? '\r\n' : '\n';
+  const rest = lines.slice(end + 1);
   return {
     text: [
-      ...lines.slice(0, ends[0]).filter((_, i) => !own.includes(i)), plain[ends[0]], eol, eol, ...own.map((i) => lines[i]),
-      ...(rest.length > 0 && plain[ends[0] + 1].trim() !== '' ? [eol] : []), ...rest,
+      ...lines.slice(0, end).filter((_, i) => !own.includes(i)), plain[end], eol, eol, ...own.map((i) => lines[i]),
+      ...(rest.length > 0 && plain[end + 1].trim() !== '' ? [eol] : []), ...rest,
     ].join(''),
     moved: own.map((i) => plain[i]).filter((l) => l.trim() !== ''),
   };
 }
 const tellMoved = (name, moved, dryRun = false) => `${name}: ${moved.length === 1 ? 'a line' : `${moved.length} lines`} of your own stood inside the block that guards-md writes, and ${dryRun ? 'would go' : moved.length === 1 ? 'stands' : 'stand'} below it${dryRun ? '' : ' now'}: ${moved[0].trim()}${moved.length > 1 ? ' ...' : ''}`;
 
-// The address that the link in our block of llms.txt has.
+// The address that the link in our block of llms.txt has: that of our own line, or else of a line that a person made of it.
 function linkedPolicyUrl(text) {
-  const { plain } = splitLines(text);
-  const { starts, ends } = scanAgentsFenceMarkers(plain);
-  return plain.slice(starts[0], ends[0]).map((l) => /^- \[GUARDS\.md\]\((\S+)\): /.exec(l)?.[1]).find(Boolean) || '/GUARDS.md';
+  const { plain, parts, ours } = readFence(text, 'llms.txt') || { parts: [] };
+  const links = parts.map((part, i) => ({ isOurs: ours.has(i), url: LLMS_LINK.exec(asOneLine(part.map((l) => plain[l])))?.[2] })).filter((l) => l.url);
+  return (links.find((l) => l.isOurs) || links.find((l) => !/\s/.test(l.url)))?.url || '/GUARDS.md';
 }
 
 function computeHtmlFencedContent(existingText, block, defaultHeader = '') {
@@ -9518,6 +9527,7 @@ function cmdInit(args) {
   let noLinkAgents = false;
   let linkLlmsTxt = false;
   let policyUrl = '/GUARDS.md';
+  let hasPolicyUrl = false;
   let fromRepo = false;
   let installHooks = false;
   let force = false;
@@ -9544,6 +9554,7 @@ function cmdInit(args) {
         process.exit(1);
       }
       policyUrl = args[i + 1];
+      hasPolicyUrl = true;
       i += 1;
     } else if (a === '--link-agents-md') {
       explicitLinkAgents = true;
@@ -9694,7 +9705,8 @@ function cmdInit(args) {
       refuseElsewhere(dir, llmsPath);
       refuseDeadLink(llmsPath);
       const existing = readOwnText(llmsPath);
-      const nextLlms = computeHtmlFencedContent(existing ?? '', buildLlmsTxtLinkBlock(policyUrl), existing === null ? '# Project Documentation' : '');
+      const block = buildLlmsTxtLinkBlock(hasPolicyUrl ? policyUrl : linkedPolicyUrl(existing ?? '')); // an address that was chosen once stays
+      const nextLlms = computeHtmlFencedContent(existing ?? '', block, existing === null ? '# Project Documentation' : '');
       if (nextLlms !== existing) {
         refuseUnwritable(llmsPath);
         const { moved } = moveOwnLinesOut(existing ?? '', 'llms.txt');

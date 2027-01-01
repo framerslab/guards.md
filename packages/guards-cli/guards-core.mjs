@@ -5493,7 +5493,7 @@ const readSessionPrompt = (() => {
 
   // deploying and deployed are deploy. deploys is a noun.
   const KNOWN = new Set([...Object.keys(VERBS), ...READING, ...CHANGING, ...PRINTING, ...DOING]);
-  const IRREGULAR = { sent: 'send', bought: 'buy', paid: 'pay', spent: 'spend', written: 'write', shown: 'show', seen: 'see', done: 'do', made: 'make', gone: 'go', goes: 'go', taken: 'take' };
+  const IRREGULAR = { sent: 'send', bought: 'buy', paid: 'pay', spent: 'spend', written: 'write', shown: 'show', seen: 'see', done: 'do', made: 'make', gone: 'go', goes: 'go', taken: 'take', overwritten: 'overwrite', read: 'read', reset: 'reset', put: 'put', cut: 'cut' };
   const baseOf = (word) => {
     if (KNOWN.has(word)) return word;
     if (NOUNS.has(word)) return '';
@@ -5537,10 +5537,10 @@ const readSessionPrompt = (() => {
     const word = isWhole ? raw : raw.slice(0, -end.length);
     const small = bare(word).toLowerCase().replace(/^e-(?=mail)/, '').replace(/\s+/g, '_');
     const low = /^#[a-z]/.test(small) ? 'channel' : /^[$\u20ac\u00a3]\d/.test(small) ? 'money' : small === "let's" ? small : small.replace(/'(?:ve|ll|d|m|s)$/, '');
-    const two = /^([a-z]+)\/([a-z]+)$/.exec(low); // deploy/publish
-    const isTwo = two && [two[1], two[2]].every((one) => one === 'or' || baseOf(one) !== '' || NOUNS.has(one));
+    const several = /^[a-z]+(?:\/[a-z]+)+$/.test(low) ? low.split('/') : []; // deploy/publish
+    const isSeveral = several.length > 0 && several.every((one) => one === 'or' || baseOf(one) !== '' || NOUNS.has(one));
     return [
-      ...(isTwo ? [two[1], 'or', two[2]].map((one) => ({ raw: one, low: one })) : [{ raw: word, low, paths: pathsOf(word) }]),
+      ...(isSeveral ? several.flatMap((one, i) => (i > 0 ? ['or', one] : [one])).map((one) => ({ raw: one, low: one })) : [{ raw: word, low: /^[&+]$/.test(low) ? 'and' : low, paths: pathsOf(word) }]),
       ...(isWhole ? [] : [{ raw: '', mark: end.includes(':') ? ':' : '.' }]),
     ];
   });
@@ -5657,7 +5657,7 @@ const readSessionPrompt = (() => {
   };
 
   // --- The cue of a part: how it forbids, asks or allows
-  const LEAD = /^(?:(?:please|kindly|ok|okay|also|and|but|so|now|today|tonight|always|still|again|important|importantly|note|remember|reminder|attention|warning|careful|carefully|rule|rules|first|second|third|finally|lastly|for|at|the|from|on|until|further|notice|moment|in|during|this|session|chat|task|run|all|times|just|very|really|absolutely|strictly|hey|hi|hello|claude|codex|cursor|gemini|copilot|agent|agents|assistant|everyone|everybody|you|we|i|it|there|is|are|be|am|to|that|sure|make|making|must|should|shall|will|would|may|can|have|has|need|needs|want|wants|like|prefer|expect|with|a|an|one|thing|while|if|possible|under|any|circumstances) )+/;
+  const LEAD = /^(?:(?:please|kindly|ok|okay|also|and|but|so|now|today|tonight|always|still|again|important|importantly|nb|ps|btw|fyi|note|remember|reminder|attention|warning|careful|carefully|rule|rules|first|second|third|finally|lastly|for|at|the|from|on|until|further|notice|moment|in|during|this|session|chat|task|run|all|times|just|very|really|absolutely|strictly|hey|hi|hello|claude|codex|cursor|gemini|copilot|agent|agents|assistant|everyone|everybody|you|we|i|it|there|is|are|be|am|to|that|sure|make|making|must|should|shall|will|would|may|can|have|has|need|needs|want|wants|like|prefer|expect|with|a|an|one|thing|while|if|possible|under|any|circumstances) )+/;
   const NEGATIVE = /^(?:do not|don't|dont|never|must not|mustn't|cannot|can't|cant|shouldn't|won't|aren't|isn't|not|no one|none of|no|nothing|nobody|stop|avoid|refrain from|hold off on|hold off|skip|without|forbid|forbidden|prohibit|disallow|block|deny|prevent|refuse|disable|under no circumstances|in no case|at no point|by no means|on no account) /;
   const FORBIDDEN = '(?:not allowed|not permitted|not ok|not okay|forbidden|prohibited|banned|disallowed|denied|off-limits|off limits|out of bounds|off the table|out of the question|a no-go)';
   const KEEP = new RegExp(`^(?:keep|keeping|leave|leaving|treat|consider) (.{1,4000}?) (?:as )?${KEPT} `);
@@ -5666,7 +5666,7 @@ const readSessionPrompt = (() => {
   const RULED = new RegExp(`\\b(?:(?:is|are|stays?|remains?|be|remain) )?${FORBIDDEN} (to )?`);
   const SHUT = new RegExp(`\\b(?:is|are|stays?|remains?|be|remain) ${KEPT} `);
   // Where a pattern starts, counted in words, or -1.
-  const at = (text, re) => {
+  const startOf = (text, re) => {
     const found = re.exec(text);
     return found ? sizeOf(text.slice(0, found.index)) : -1;
   };
@@ -5677,29 +5677,29 @@ const readSessionPrompt = (() => {
     const lead = tokens.length - core.length;
     if (negative) {
       // never deploy without asking me, do not publish until I say so
-      const yes = at(wordsOf(core), /\b(?:unless|until|before|till) i |\bwithout (?:me|us|a human|a person) |\b(?:without|unless|until|before|till) (?:(?:\w|')+ ){0,4}?(?:asking|approval|approve|approved|permission|ok|okay|confirmation|confirm|confirmed|consent|checking|confirming|telling|consulting|go-ahead|sign-off|say|said|says|tell|told|ask|asked|review|reviewed|allow|agree|agreed|yes) /);
+      const yes = startOf(wordsOf(core), /\b(?:unless|until|before|till) i |\bwithout (?:me|us|a human|a person) |\b(?:without|unless|until|before|till) (?:(?:\w|')+ ){0,4}?(?:asking|approval|approve|approved|permission|ok|okay|confirmation|confirm|confirmed|consent|checking|confirming|telling|consulting|go-ahead|sign-off|say|said|says|tell|told|ask|asked|review|reviewed|allow|agree|agreed|yes) /);
       return yes === -1 ? null : { on: skip(core.slice(0, yes), NEGATIVE) };
     }
-    const only = at(text, /(?:^| )only /);
-    const own = at(text, /\b(?:if|when|after|once|with) (?:i|my|me|you ask|you have asked|approval|permission|asked|told) /);
+    const only = startOf(text, /(?:^| )only /);
+    const own = startOf(text, /\b(?:if|when|after|once|with) (?:i|my|me|you ask|you have asked|approval|permission|asked|told) /);
     if (only !== -1 && own > only) return { on: tokens.slice(lead, own).filter(({ low }) => low !== 'only') };
-    const before = at(text, /\bbefore /);
-    const asking = at(text, /\b(?:ask|check with|check in with|confirm (?=before|with|first|every|each|any|all)|prompt me|consult|warn me|tell me|let me know|notify me|show me|stop (?=before)|pause (?=before)|(?:get|wait for|need|needs|require|requires|obtain|seek|request|have) (?:(?:\w|')+ ){0,3}?(?:approval|permission|ok|okay|confirmation|consent|go-ahead|sign-off|yes|review) )/);
+    const before = startOf(text, /\bbefore /);
+    const asking = startOf(text, /\b(?:ask|check with|check in with|confirm (?=before|with|first|every|each|any|all)|prompt me|consult|warn me|tell me|let me know|notify me|show me|stop (?=before)|pause (?=before)|(?:get|wait for|need|needs|require|requires|obtain|seek|request|have) (?:(?:\w|')+ ){0,3}?(?:approval|permission|ok|okay|confirmation|consent|go-ahead|sign-off|yes|review) )/);
     if (asking === -1) {
       const mine = /^(?:let me|i want to|i will|i) (?:approve|sign off on|review|confirm) /.exec(text);
       return mine ? { on: tokens.slice(sizeOf(mine[0])) } : null;
     }
     if (before > asking) return { on: tokens.slice(before + 1), named: tokens.slice(asking + 1, before) };
     if (asking > lead) return { on: tokens.slice(lead, asking), noun: true }; // deploys need my approval
-    const goal = at(text, /\b(?:for|to|about|on) (?!(?:me|my|an?|approval|permission|confirmation) )/);
+    const goal = startOf(text, /\b(?:for|to|about|on) (?!(?:me|my|an?|approval|permission|confirmation) )/);
     return { on: goal > asking ? tokens.slice(goal + 1).filter(({ low }) => low !== 'first') : [] };
   };
 
   // { kind, on }: what sort of part this is, and the words it is about. null for a part without a cue.
   const cueOf = (given) => {
     const start = given.length - skip(given, LEAD).length;
-    const isNothing = given[start + 1]?.low === 'nothing' && baseOf(given[start].low) !== '';
-    const tokens = isNothing ? [...given.slice(0, start), { low: 'not' }, given[start], { low: 'anything' }, ...given.slice(start + 2)] : given;
+    const isNothing = /^(?:nothing|nobody)$/.test(given[start + 1]?.low || '') && baseOf(given[start].low) !== ''; // send nothing, email nobody
+    const tokens = isNothing ? [...given.slice(0, start), { low: 'not' }, given[start], { low: given[start + 1].low === 'nobody' ? 'anyone' : 'anything' }, ...given.slice(start + 2)] : given;
     const text = wordsOf(tokens);
     const core = tokens.slice(start);
     const said = wordsOf(core);
@@ -5716,7 +5716,7 @@ const readSessionPrompt = (() => {
       if (/^(?:allow|permit|enable|unblock|reopen|unlock|let) /.test(said) && !/^let me /.test(said)) return { kind: 'relax', on: core.slice(1) };
       if (/\b(?:feel free|go ahead|(?:you|it|agent|agents|claude|codex) (?:may|can|could|are allowed|is allowed)|(?:it|that) (?:is )?(?:ok|okay|fine) to) /.test(text) && !/\b(?:not|never|only) /.test(text)) return { kind: 'relax', on: skip(core, /^(?:(?:feel|free|go|ahead|allowed|ok|okay|fine|to|and) )+/) };
       if (/^(?:turn off|switch off|disable|ignore|bypass|remove|lift|suspend|pause|skip) /.test(said) && has(core, GUARDS)) return { kind: 'relax', on: [] };
-      const fine = at(text, /\b(?:is|are) (?:fine|ok|okay|allowed|permitted|all right) /);
+      const fine = startOf(text, /\b(?:is|are) (?:fine|ok|okay|allowed|permitted|all right) /);
       if (fine > lead) return { kind: 'relax', on: tokens.slice(lead, fine) };
     }
 
@@ -5733,7 +5733,7 @@ const readSessionPrompt = (() => {
     }
 
     // A list of what is allowed, or an exception
-    const limit = at(text, /\b(?:outside|except|excepting|excluding|other than|besides|apart from|aside from|anything else|everything else|nothing else|nothing but|anything but|everything but|all but|elsewhere|anywhere else|nowhere else|rest of) /);
+    const limit = startOf(text, /\b(?:outside|except|excepting|excluding|other than|besides|apart from|aside from|anything else|everything else|nothing else|nothing but|anything but|everything but|all but|elsewhere|anywhere else|nowhere else|rest of) /);
     if (limit !== -1) return { kind: 'limit', on: negative ? skip(tokens.slice(lead, Math.max(lead, limit)), NEGATIVE) : [] };
     const isOnly = /(?:^| )only /.test(text);
     if (!negative && isOnly && /^(?:only )?(?:read|look) /.test(said) && !core.some(({ paths }) => paths)) return { kind: 'read-only', on: [] };
@@ -5748,7 +5748,7 @@ const readSessionPrompt = (() => {
     if (/^(?:close|lock|seal|hide|protect) /.test(said) && core.slice(1).every(({ low, paths }) => paths || AROUND.has(low)) && core.some(({ paths }) => paths)) return { kind: 'deny', on: core.slice(1), noun: true };
     const ruled = RULED.exec(text);
     if (ruled) return ruled[1] ? { kind: 'deny', on: tokens.slice(sizeOf(text.slice(0, ruled.index + ruled[0].length))) } : { kind: 'deny', on: tokens.slice(lead, sizeOf(text.slice(0, ruled.index))), noun: true, place: true };
-    const shut = at(text, SHUT);
+    const shut = startOf(text, SHUT);
     const subject = tokens.slice(lead, Math.max(lead, shut));
     if (!negative && subject.some(({ paths }) => paths) && subject.every(({ low, paths }) => paths || AROUND.has(low))) return { kind: 'deny', on: subject, noun: true };
 
@@ -5771,11 +5771,13 @@ const readSessionPrompt = (() => {
       return { kind: 'deny', on, noun: cue === 'no' };
     }
     // billing/ must not be touched, emails must never be sent
-    const late = at(text, /\b(?:(?:must|should|may|can|shall|will|are|is) (?:not|never)|cannot|can't|mustn't|shouldn't|aren't|isn't|never) /);
+    const late = startOf(text, /\b(?:(?:must|should|may|can|shall|will|are|is) (?:not|never)|cannot|can't|mustn't|shouldn't|aren't|isn't|never) /);
     const then = skip(tokens.slice(Math.max(0, late)), /^(?:(?:must|should|may|can|shall|will|are|is|not|never|cannot|can't|mustn't|shouldn't|aren't|isn't|to|be|get|ever) )+/);
     const object = tokens.slice(lead, Math.max(lead, late));
-    if (object.length > 0 && isForm(then[0]?.low || '') && object.every(({ low, paths }) => paths || isOne(low, AROUND, SMALL, ANY, NOUNS))) {
-      return { kind: 'deny', on: [{ low: baseOf(then[0].low), verb: true }, ...object, ...then.slice(1)] };
+    const goes = /^go (out|live) /.exec(wordsOf(then))?.[1];
+    const verb = goes ? { out: 'send', live: 'deploy' }[goes] : isForm(then[0]?.low || '') ? baseOf(then[0].low) : '';
+    if (object.length > 0 && verb !== '' && object.every(({ low, paths }) => paths || isOne(low, AROUND, SMALL, ANY, NOUNS, PEOPLE, DATA, LIVE))) {
+      return { kind: 'deny', on: [{ low: verb, verb: true }, ...object, ...then.slice(goes ? 2 : 1)] };
     }
     return null;
   };
@@ -5848,8 +5850,9 @@ const readSessionPrompt = (() => {
     let heading = null; // "Do not:" with a list under it
     let last = null; // the part before this one
     for (const line of String(prompt).replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\u00a0/g, ' ').split(/\r?\n/)) {
-      const item = /^\s*(?:[-*+\u2022\u2013]|\d{1,3}[.)])\s+/.exec(line);
-      const text = item ? line.slice(item[0].length) : line;
+      const item = /^\s*(?:>\s*)?(?:[-*+\u2022\u2013]|\d{1,3}[.)])\s+(?:\[[ x]\]\s+)?/i.exec(line);
+      // What Markdown puts around words to make them bold: **do not**, *never*, __no__.
+      const text = (item ? line.slice(item[0].length) : line.replace(/^\s*(?:>|#{1,6}\s)\s*/, '')).replace(/(^|[\s(])(\*\*|__|[*_])([^\s*_/.][^*_\n]*)\2(?=[.,;:!?)]?(?:\s|$))/g, '$1$3');
       if (text.trim() === '') continue;
       // deploy: deny, as GUARDS.md writes it
       const own = text.split(/[,;]/).filter((one) => one.trim() !== '').map((one) => /^\s*(send_email|send_message|post_public|deploy|publish_package|spend_money|delete_data)\s*[:=]\s*(ask|deny)\s*\.?\s*$/i.exec(one));
@@ -5915,7 +5918,7 @@ const readSessionPrompt = (() => {
           held = { kind: 'deny', governing: what?.verb || '', open: isOpen, found: Boolean(what?.close || what?.prints) };
         } else if (held && goesOn(part, tokens, parts.slice(n + 1, n + 13), held)) {
           // Do not read .env or print it: the second part adds nothing to the first.
-          const isSame = held.found && tokens.length < 4 && /^(?:it|them|this|that|these|those)$/.test(nounOf(tokens.slice(1)));
+          const isSame = held.found && baseOf(tokens[0].low) !== '' && (tokens.length === 1 || /^(?:it|them|this|that|these|those)$/.test(nounOf(tokens.slice(1))));
           const what = isSame ? {} : note(held.kind, said, tokens, { governing: held.governing });
           if (what?.nothing && !isNext) leftOpen(what, said);
           held = { ...held, governing: what?.verb || held.governing, open: Boolean(held.open && what?.nothing), isList: held.isList || (held.open && conn === ':') };

@@ -21,7 +21,7 @@ GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
 
 | Command | What it does |
 | --- | --- |
-| `npx guards-md init --hooks` | Writes the file and sets up the agents. `--all-agents` configures all 22 supported coding agents and IDEs, `--git` adds a check before each commit. |
+| `npx guards-md init --hooks` | Writes the file and sets up Claude Code, Codex and OpenCode, and the other agents it finds in the project or on your computer. `--all-agents` adds all 20 it knows, `--agent <names>` sets up those you name, `--git` adds a check before each commit. |
 | `npx guards-md doctor` | Says whether the check works, and which agents have it. |
 | `npx guards-md session <apply\|status\|clear\|promote>` | Rules for a few hours on top of `GUARDS.md`, read from a sentence. `status` shows them, `clear` ends them, and `promote` prints the lines that put them into `GUARDS.md` for good. |
 | `npx guards-md sync` | Run it after you change `GUARDS.md`. With `--check` it changes nothing and fails when something is out of date. |

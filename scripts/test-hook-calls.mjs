@@ -92,6 +92,11 @@ for (const [want, groups] of Object.entries(calls)) for (const [group, list] of 
     else shell(command, want);
   }
 }
+// For scripts/test-shell-check.mjs: where this project is, and the calls it is asked about. Nothing is asked here.
+if (process.argv[2] === '--list') {
+  fs.writeFileSync(process.argv[3], JSON.stringify({ project, cases }));
+  process.exit(0);
+}
 // rg itself says which files a type holds; without rg on the machine such a search is refused.
 if (spawnSync('rg', ['--version']).status === 0) shell('rg -uu -t js KEY deep', 'allowed');
 

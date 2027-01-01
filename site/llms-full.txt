@@ -2252,7 +2252,7 @@ Page: https://www.guards.md/self-host/
 
 ## Run it yourself
 
-The check runs on your own computer from the start and needs nothing from us. This page is about the other parts: this site with its editor, the web API, the MCP server and your own list of packages.
+The check runs on your own computer from the start and needs nothing from us. This page is about the other parts: this site with its editor, the web API, the MCP server, your own list of packages, and the checks in your own app.
 
 ### The site and the editor
 
@@ -2325,6 +2325,35 @@ export const guards = createGuardPipeline({
 });
 ```
 
+### Ask a person in your own app
+
+GUARDS.md can name [actions that need a person's yes](https://www.guards.md/agents/#ask-first). The JavaScript library checks the tool calls of your model against them, and it asks nobody itself. For such a call it returns `allowed: false` and `actionDecision: "ask"`, and your app does the asking:
+
+```
+import { readFileSync } from 'node:fs';
+import {
+  createGuardPipeline, parseGuardsPolicy,
+} from 'guards-sdk';
+
+const guard = createGuardPipeline({
+  policy: parseGuardsPolicy(readFileSync('./GUARDS.md', 'utf8')),
+});
+
+export async function callTool(name, args, tools, askPerson) {
+  const check = guard.guardToolCall({ toolName: name, args });
+  let yes = check.allowed;
+  if (!yes && check.actionDecision === 'ask') {
+    yes = await askPerson(check.error, check.args);
+  }
+  return yes ? tools[name](check.args) : 'refused';
+}
+```
+
+- `tools` holds your functions by name. `askPerson` shows a question to somebody and returns true or false. `check.error` holds the question for it, with the name of the tool and the fields of the call.
+- After a yes, call the tool with `check.args`. If a check of your own took something out, it is gone there.
+- With `deny`, a closed file or a secret in the call, nobody is asked and the call is refused.
+The libraries for other languages read `actions` and hand them to your program as data. They do not stop a call.
+
 ### Check it without a network
 
 Both commands work offline once the package is on the machine.
@@ -2333,7 +2362,7 @@ Both commands work offline once the package is on the machine.
 # every GUARDS.md here
 npx guards-md check .
 
-# the 69 shared test cases
+# the 82 shared test cases
 npx guards-md verify-conformance
 ```
 

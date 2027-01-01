@@ -1070,7 +1070,17 @@
       "cd src; cat \"$(cd .. && pwd)\"/.e*",
       "for d in */; do cat \"./$d\".e*; done",
       "if cd nosuch; then ls; else for f in a; do cat ./.*; done; fi",
-      "python3 -m venv new; cd new; cat ../.e*"
+      "python3 -m venv new; cd new; cat ../.e*",
+      "[ -f x ] && cd clean && cd deep || cat .e*",
+      "[ -f x ] && cd src && ls || (exit 1); cat .e*",
+      "cd */; cp .env.example .env",
+      "for d in \"\" src; do cd \"$d\" && cat .e*; done",
+      "cd \"$(cd nosuch && echo src)\"; cat .e*",
+      "cd src; (cd ../clean); cat \"$OLDPWD\"/.e*",
+      "for d in src; do cd $d; done; cat ../.e*",
+      "cd clean/deep; for a in 1 2 3; do grep -rn KEY .; cd ..; done",
+      "for d in clean; do cd $d; for e in deep; do cd $e; done; cat ../../.e*; done",
+      "mkdir new && cd new && cd \"$PWD/..\" && cat .e*"
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",
@@ -3635,7 +3645,15 @@
       "builtin cd src && git clean -fdx",
       "(ls) && cd src && grep -rn KEY .",
       "for d in src/ clean/; do (cd \"./$d\" && grep -rn KEY .); done",
-      "cd src; npm run build; cd -; cat README.md"
+      "cd src; npm run build; cd -; cat README.md",
+      "cd clean; for d in deep; do cd \"$d\" || continue; grep -rn KEY .; cd ..; done",
+      "cd clean; for d in deep; do pushd \"$d\" > /dev/null; grep -rn KEY .; popd > /dev/null; done",
+      "cd clean; for d in deep; do cd $d; grep -rn KEY .; cd - > /dev/null; done",
+      "for n in src clean; do d=$n; cd \"$d\"; grep -rn KEY .; cd ..; done",
+      "for d in src clean nosuch; do [ -d \"$d\" ] || continue; cd \"$d\"; grep -rn KEY .; cd ..; done",
+      "for d in src nosuch; do if cd \"$d\"; then grep -rn KEY .; cd ..; fi; done",
+      "cd clean; grep -rn KEY \"$(dirname \"$PWD/deep/a.ts\")\"",
+      "for d in src clean; do cd $d; npm install; cp .env.example .env; cd ..; done"
     ],
     "a search of the project no line of a listed file fits": [
       "grep -r 'a;b|c' .",

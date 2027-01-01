@@ -5555,6 +5555,12 @@ function runHookRuntime(deps) {
         let it = moves.find((one) => one.map === map && one.scope === c.scope && one.end === end);
         const isFirst = !it;
         if (isFirst) moves.push(it = { map, scope: c.scope, end, was: [], worked: [], atOr: [] });
+        // if cd app; then: that cd is all that is asked. So behind the then it has worked, and the line has not moved for an else and what follows the fi.
+        if (/^(?:if|elif|while)$/.test(c.front[c.front.length - 1]) && /^[;\n]$/.test(c.then) && !isElsewhere) {
+          for (const one of branches) if (one.map === map && one.scope === c.scope && one.id === c.loops[c.loops.length - 1]) Object.assign(one, { was: join(one.was, here), isAskedByCd: true });
+          put(map, c.scope, there);
+          return;
+        }
         if (isElsewhere || (isFirst && c.joined === '||')) it.worked = join(it.worked, here);
         if (canFail || isElsewhere) it.was = join(it.was, here);
         it.atOr = join(it.atOr, atOr);
@@ -5564,8 +5570,6 @@ function runHookRuntime(deps) {
         const isOnlyThen = c.then === '&&' && c.joined !== '||' && !c.piped && !c.front.includes('!') && !/^(?:command|!)$/.test(c.words[c.front.length]?.text);
         if (c.then === '||') it.worked = join(it.worked, there, c.front.includes('!') ? here : []);
         put(map, c.scope, isOnlyThen || !(canFail || isElsewhere) ? there : join(there, here));
-        // if cd app; then: that cd is all that is asked, so behind the then it has worked, and otherwise the line has not moved.
-        if (/^(?:if|elif|while)$/.test(c.front[c.front.length - 1]) && /^[;\n]$/.test(c.then) && !isElsewhere) for (const one of branches) if (one.map === map && one.scope === c.scope && one.id === c.loops[c.loops.length - 1]) one.isAskedByCd = true;
       };
       // for n in a b; do d=$n; cd "$d": in the loop n is a or b, and d has a value behind d=, where both can be empty elsewhere.
       const loopNames = new Map(); // each loop over a list, and its variable
@@ -5744,8 +5748,8 @@ function runHookRuntime(deps) {
         const given = v.xargs ? textsInto(v, true).join(' ').split(/\s+/).filter(Boolean) : [];
         const names = [...v.own.slice(1).filter((w) => !/^-/.test(w.text)), ...given.map((text) => ({ text, glob: text }))];
         made.any = !NAMES_FOLDER_RE.test(v.head) || (v.xargs && given.length === 0) || names.some((w) => w.text.includes(UNKNOWN) || hasPattern(w.glob || '') || (!isMkdir && /(?:^|\/)\.?\/?$/.test(w.text)));
-        for (const { text } of made.any ? [] : names) {
-          if (!isMkdir) made.names.push(text.toLowerCase());
+        for (const [i, { text }] of made.any ? [] : names.entries()) {
+          if (!isMkdir) made.names.push((i < names.length - 1 && !v.own.some((w) => /^(?:-t|--target-directory)/.test(w.text)) ? hPath.basename(text) : text).toLowerCase()); // mv app/a new makes new, or new/a
           for (const from of isMkdir ? v.dirs : []) {
             for (let dir = hPath.resolve(from, text); dir !== hPath.dirname(dir) && dir !== from && !made.paths.has(dir.toLowerCase()); dir = hPath.dirname(dir)) made.paths.add(dir.toLowerCase());
           }

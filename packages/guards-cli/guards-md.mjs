@@ -6035,7 +6035,8 @@ function runHookRuntime(deps) {
 
 function buildDenyPathsHookScript() {
   const coreSource = fs.readFileSync(path.join(__dirname, 'guards-core.mjs'), 'utf8');
-  const strippedCore = coreSource.replace(/^export\s+/gm, '');
+  // The check never reads a prompt, so what does that stays out of it.
+  const strippedCore = coreSource.replace(/^\/\/ <session-prompt>[\s\S]*?^\/\/ <\/session-prompt>$/m, '').replace(/^export\s+/gm, '');
   const header = [
     '#!/usr/bin/env node',
     '/**',
@@ -10909,7 +10910,7 @@ function untilWhen(expiresAt) {
 function ruleLines({ actions, denyPaths, denylist }, indent = '  ') {
   return [
     ['actions', Object.entries(actions).map(([name, rule]) => `${name}: ${rule.decision || rule}`).sort()],
-    ['deny_paths', denyPaths],
+    ['deny_paths', denyPaths.filter((one) => !denyPaths.includes(`${one}/**`))], // a closed folder stands there once
     ['denylist', denylist],
   ].filter(([, list]) => list.length > 0).map(([key, list]) => `${indent}${`${key}:`.padEnd(12)}${list.join(', ')}`);
 }
@@ -10927,10 +10928,12 @@ function sessionFilesIn(dir) {
   return names.sort((a, b) => (b === 'active') - (a === 'active') || (a < b ? -1 : 1)).map((name) => readSessionFile({ fs, path }, dir, name)).filter(Boolean);
 }
 
-// The lines that would put what a session adds into GUARDS.md.
-function renderSessionPromoteYaml(rules, basePolicy) {
+// The lines that would put what a session adds into GUARDS.md. A GUARDS.md without deny_paths closes the files of the built-in list, and a list that is
+// added to it takes the place of that one, so the built-in files are in the lines then.
+function renderSessionPromoteYaml(rules, basePolicy, hasOwnList) {
   const { denyPaths, denylist } = basePolicy.piiRedaction;
-  const addedDenyPaths = rules.denyPaths.filter((one) => !denyPaths.includes(one));
+  const added = rules.denyPaths.filter((one) => !denyPaths.includes(one));
+  const addedDenyPaths = added.length > 0 && !hasOwnList ? [...denyPaths, ...added] : added;
   const addedDenylist = rules.denylist.filter((one) => !denylist.includes(one));
   const merged = mergeActionMaps(basePolicy.actions, rules.actions);
   const tightenedActions = Object.fromEntries(Object.entries(merged).filter(([name, rule]) => !isDeepStrictEqual(basePolicy.actions?.[name], rule)).sort(([a], [b]) => (a < b ? -1 : 1)));
@@ -11068,7 +11071,8 @@ function sessionPromote({ dir, name, ids, tell, stop }) {
   const { rules, bad } = sessionInForce({ fs, path }, dir, ids);
   if (bad) return stop(sayBadSession(bad));
   if (!rules) return stop(`There are no session rules for ${whoIsMeant(name)} in ${dir}.`);
-  const promoted = renderSessionPromoteYaml(rules, readEffectiveRootPolicyOrExit(dir));
+  const policy = readEffectiveRootPolicyOrExit(dir);
+  const promoted = renderSessionPromoteYaml(rules, policy, /^\s*deny_paths\s*:/m.test(readOwnText(path.join(dir, 'GUARDS.md')) || ''));
   return tell({ ok: true, rootDir: dir, sessionId: name, ...promoted }, promoted.yamlSnippet === '' ? ['# GUARDS.md has all of this already.'] : [
     '# To keep these rules for good, put these lines between the --- lines of GUARDS.md, then run npx guards-md sync.',
     '# Where a line such as actions: is there already, add only what stands below it. This command changes nothing.',

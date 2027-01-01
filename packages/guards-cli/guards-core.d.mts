@@ -254,15 +254,32 @@ export interface GuardsActionGateResult {
   reason: string | null;
 }
 
+/** What stands in .guards/sessions/<name>.json. */
 export interface GuardsSessionOverlay {
-  session_overlay_spec?: '1.0';
+  version?: '1.0';
   sessionId?: string;
-  prompt?: string;
   createdAt?: string;
   expiresAt?: string;
-  actions?: Record<string, GuardsActionRule>;
   denyPaths?: string[];
   denylist?: string[];
+  actions?: Record<string, GuardsActionRule>;
+}
+
+export interface GuardsSessionRules {
+  denyPaths: string[];
+  denylist: string[];
+  actions: Record<string, GuardsActionRule>;
+}
+
+/** A session file as it was read. "over" is one whose time has passed, and "bad" one that cannot be used, with the reason in `why`. */
+export interface GuardsSessionFile {
+  name: string;
+  file: string;
+  state: 'live' | 'over' | 'bad';
+  why?: string;
+  createdAt?: string;
+  expiresAt?: string;
+  rules?: GuardsSessionRules;
 }
 
 export interface GuardPipeline {
@@ -319,15 +336,27 @@ export declare function evaluateActionGate(
     interactive?: boolean;
   },
 ): GuardsActionGateResult;
+/** Reads a prompt in English into session rules. What it did not understand stands in `warnings`. */
 export declare function compileSessionOverlayFromPrompt(rawPrompt: string): {
   ok: boolean;
   error?: string;
-  session_overlay_spec?: '1.0';
-  actions?: Record<string, GuardsActionDecision>;
+  actions?: Record<string, GuardsActionRule>;
   denyPaths?: string[];
   denylist?: string[];
   warnings?: Array<{ code: string; message: string }>;
 };
+export declare function sessionName(id: string): string;
+export declare function sessionIdsOf(env: Record<string, string | undefined>): string[];
+export declare function readSessionText(text: string, now?: number): Omit<GuardsSessionFile, 'name' | 'file'>;
+/** `node` is { fs, path } of Node, handed in because this module also runs in browsers. */
+export declare function readSessionFile(node: { fs: unknown; path: unknown }, dir: string, name: string, now?: number): GuardsSessionFile | null;
+export declare function sessionInForce(
+  node: { fs: unknown; path: unknown },
+  dir: string,
+  ids?: Array<string | undefined>,
+  now?: number,
+): { files: GuardsSessionFile[]; rules: GuardsSessionRules | null; bad: GuardsSessionFile | null };
+export declare function sayBadSession(file: Pick<GuardsSessionFile, 'name' | 'file' | 'why'>): string;
 export declare function unionStrings(a: readonly string[], b: readonly string[]): string[];
 export declare function expandCategories(piiPolicy: GuardsPiiRedactionPolicy): string[];
 export declare function policyToScanOptions(policy?: GuardsPolicy, overrides?: Partial<GuardsScanOptions>): GuardsScanOptions;

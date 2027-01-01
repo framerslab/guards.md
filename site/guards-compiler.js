@@ -4,11 +4,13 @@
  */
 
 import {
+  normalizeDenyPattern,
   parseEditableGuardsPolicy,
   redactOnePass,
   scanDeterministic,
   validateCustomDetectorsConfig,
 } from './tier0-engine.js';
+import { readSessionPrompt } from './session-prompt.js';
 import { COMPILER_MODEL_VERSION, scoreFacetsInt8 } from './guards-compiler-weights.js';
 
 /** Canonical fenced GUARDS.md link block inserted near the top of existing AGENTS.md files. */
@@ -577,10 +579,8 @@ export function serializeGuardsPolicy(policy, markdownBody) {
       }
     }
   }
-  const denyPaths = Array.isArray(policy.denyPaths) && policy.denyPaths.length > 0
-    ? policy.denyPaths
-    : BASE_DENY_PATHS;
-  lines.push('  deny_paths:');
+  const denyPaths = Array.isArray(policy.denyPaths) ? policy.denyPaths : BASE_DENY_PATHS;
+  lines.push(denyPaths.length > 0 ? '  deny_paths:' : '  deny_paths: []');
   for (const dp of denyPaths) {
     lines.push(`    - ${yamlQuote(dp)}`);
   }
@@ -678,6 +678,62 @@ function sanitizeExtractedGlob(raw) {
   return norm.startsWith('**/') ? norm : `**/${norm}`;
 }
 
+const union = (a = [], b = []) => [...new Set([...a, ...b])];
+
+// One rule of `actions` on top of another: the stricter answer, and the patterns of both.
+function joinActionRules(base, more) {
+  if (!base || base === 'unset') return more;
+  const [a, b] = [base, more].map((rule) => (typeof rule === 'string' ? { decision: rule } : rule));
+  const lists = Object.fromEntries(['tools', 'commands', 'review'].map((key) => [key, union(a[key], b[key])]));
+  const decision = pickStricterAction(a.decision, b.decision);
+  return Object.values(lists).some((list) => list.length > 0) ? { decision, ...lists } : decision;
+}
+
+/**
+ * Rules for one session: the text of .guards/sessions/active.json as `guards-md session apply` writes it, and the project's GUARDS.md with these rules
+ * added and everything else as it was. The prompt is read by the function the command line uses.
+ */
+function compileSession(prompt, base) {
+  const secrets = { presets: ['secrets'] };
+  const hasSecret = scanDeterministic(prompt, secrets).length > 0;
+  const { actions, denyPaths: named, denylist, warnings } = readSessionPrompt(hasSecret ? redactOnePass(prompt, secrets) : prompt);
+  const denyPaths = union(named.map(normalizeDenyPattern));
+  if (hasSecret) warnings.unshift({ code: 'SCRUBBED_LIVE_CREDENTIAL_IN_PROMPT', message: 'The prompt held what looks like a key or a password. It was taken out before the prompt was read.' });
+  if (Object.keys(actions).length + denyPaths.length + denylist.length === 0) warnings.unshift({ code: 'NO_RULE_FOUND', message: 'No rule was found in this prompt. Two that work: "Do not deploy, and never send an email" and "Keep invoices/ closed, and ask me before you publish".' });
+  const markdown = withoutUsualSettings(serializeGuardsPolicy({
+    ...base,
+    denyPaths: union(base.denyPaths, denyPaths),
+    denylist: union(base.denylist, denylist),
+    actions: { ...base.actions, ...Object.fromEntries(Object.entries(actions).map(([name, rule]) => [name, joinActionRules(base.actions[name], rule)])) },
+  }, base.markdownBody));
+  const verified = parseEditableGuardsPolicy(markdown);
+  if (!verified.ok) return { ok: false, error: `Compiler self-verification failed: ${verified.error}` };
+  const now = Date.now();
+  return {
+    ok: true,
+    spec: '1.0',
+    scope: 'session',
+    compiler: COMPILER_MODEL_VERSION,
+    facets: Object.entries(actions).map(([name, rule]) => ({ id: `action_${name}_${rule.decision || rule}`, label: `actions.${name}: ${rule.decision || rule}`, score: 100 })),
+    extractedPrefixes: denylist,
+    sessionOverlay: {
+      version: '1.0',
+      sessionId: 'active',
+      createdAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + 8 * 3_600_000).toISOString(),
+      denyPaths,
+      denylist,
+      actions,
+    },
+    effectiveGuardsMd: markdown,
+    markdown,
+    agentsMdFence: CANONICAL_AGENTS_FENCE,
+    customDetectors: { $schema: 'https://www.guards.md/schemas/custom-detectors-v1.schema.json', custom_detectors_spec: '1.0', detectors: [] },
+    warnings,
+    suggestions: [],
+  };
+}
+
 /** Compile a plain-English stack and risk description offline into a verified GUARDS.md 1.0 policy under a monotonic tightening lattice. */
 export function compilePolicyFromPrompt(rawPrompt, options = {}) {
   if (typeof rawPrompt !== 'string') {
@@ -719,6 +775,9 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
   if (options && options.scope !== undefined && options.scope !== 'project' && options.scope !== 'session') {
     return { ok: false, error: 'scope must be "project" or "session".' };
   }
+  if (options?.projectGuardsMd !== undefined && typeof options.projectGuardsMd !== 'string') {
+    return { ok: false, error: 'projectGuardsMd must be a string: the text of GUARDS.md.' };
+  }
   const hasProjectGuards = typeof options?.projectGuardsMd === 'string' && options.projectGuardsMd.trim().length > 0;
   const scope = options?.scope || (hasProjectGuards ? 'session' : 'project');
 
@@ -744,6 +803,8 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
       }
     }
   }
+
+  if (scope === 'session') return compileSession(boundedPrompt, tplPolicy || parseEditableGuardsPolicy('---\nguards_spec: "1.0"\n---').policy);
 
   // Step 1: Deterministic structural extraction (M1) on scrubbed text.
   const floorPaths = projectPolicy
@@ -809,14 +870,12 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
     });
   }
   const mergedActions = {};
-  const sessionOverlayActions = {};
   const actionFacets = [];
   for (const key of BUILTIN_ACTION_KEYS) {
     const baseRule = tplPolicy?.actions?.[key];
     const baseDec = typeof baseRule === 'string' ? baseRule : (baseRule?.decision || 'unset');
     const promptDec = promptActions[key] || 'unset';
     if (promptDec !== 'unset') {
-      sessionOverlayActions[key] = promptDec;
       actionFacets.push({ id: `action_${key}_${promptDec}`, label: `actions.${key}: ${promptDec}`, score: 100 });
     }
     const nextDec = pickStricterAction(baseDec, promptDec);
@@ -1017,18 +1076,6 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
     return { ok: false, error: `Compiled custom detectors invalid: ${customCheck.error}` };
   }
 
-  // The text of .guards/sessions/active.json, as `guards-md session apply` writes it.
-  const now = Date.now();
-  const sessionOverlay = {
-    version: '1.0',
-    sessionId: 'active',
-    createdAt: new Date(now).toISOString(),
-    expiresAt: new Date(now + 8 * 3_600_000).toISOString(),
-    denyPaths: promptGlobs,
-    denylist: extractedPrefixes,
-    actions: sessionOverlayActions,
-  };
-
   return {
     ok: true,
     spec: '1.0',
@@ -1039,7 +1086,6 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
       ...actionFacets,
     ],
     extractedPrefixes,
-    sessionOverlay,
     effectiveGuardsMd: markdown,
     markdown,
     agentsMdFence: CANONICAL_AGENTS_FENCE,

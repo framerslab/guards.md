@@ -6,7 +6,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { compileSessionOverlayFromPrompt as compile, normalizeDenyPattern, parseGuardsPolicy } from '../packages/guards-cli/guards-core.mjs';
 import { compilePolicyFromPrompt as compileOnSite } from '../site/guards-compiler.js';
+import worker from '../site/_worker.js';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(repo, 'packages/guards-cli/guards-md.mjs');
@@ -238,6 +240,123 @@ about('who a broken file stops', async () => {
   p.save('{');
   const loose = await p.bash('ls');
   is('with mode: dry-run nothing is refused, and it is said', loose.exit === 0 && /\[dry-run\]/.test(loose.err) && loose.err.includes('active.json'), loose);
+});
+
+// --- The prompt -------------------------------------------------------------------------------------------------------------------------
+
+// The two compilers give the same answer, and it is the one in the list. A folder stands there once: billing/ is what is in it and the folder itself.
+about('what the prompts in session-prompts.json say', async () => {
+  const project = '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n    - "**/.env"\n---\n';
+  for (const [group, rows] of Object.entries(JSON.parse(fs.readFileSync(path.join(repo, 'scripts/session-prompts.json'), 'utf8')))) {
+    for (const { say, deny = '', ask = '', closed = [], words = [], told = '' } of rows) {
+      const ours = compile(say);
+      const site = compileOnSite(say, { scope: 'session', projectGuardsMd: project });
+      const by = (wanted) => Object.entries(ours.actions).filter(([, rule]) => (rule.decision || rule) === wanted).map(([name]) => name).sort().join(' ');
+      const paths = closed.flatMap((one) => (one.endsWith('/') ? [one, one.slice(0, -1)] : [one])).map(normalizeDenyPattern);
+      const codes = ours.warnings.map(({ code }) => code).filter((code) => code !== 'NO_RULE_IN').join(' ');
+      is(`${group}: ${JSON.stringify(say)}`, by('deny') === deny.split(' ').sort().join(' ') && by('ask') === ask.split(' ').sort().join(' ') && ours.denyPaths.join() === paths.join() && ours.denylist.join() === words.join() && codes === told, ours);
+      const same = ({ actions, denyPaths, denylist }) => JSON.stringify([actions, denyPaths, denylist]);
+      is(`the web compiler on ${JSON.stringify(say)}`, site.ok && same(site.sessionOverlay) === same(ours) && JSON.stringify(site.warnings.filter(({ code }) => code !== 'NO_RULE_FOUND')) === JSON.stringify(ours.warnings), site);
+      const whole = parseGuardsPolicy(site.effectiveGuardsMd);
+      is(`GUARDS.md with the rules of ${JSON.stringify(say)}`, ours.denyPaths.every((one) => whole.piiRedaction.denyPaths.includes(one)) && Object.keys(ours.actions).every((name) => whole.actions[name]), site.effectiveGuardsMd);
+    }
+  }
+});
+
+about('the website has the same reader, and a browser can load it', async () => {
+  const r = await run([path.join(repo, 'scripts/site/session-prompt.mjs'), '--check'], { cwd: repo });
+  is('site/session-prompt.js is the text from guards-core.mjs', r.exit === 0, r);
+  const own = fs.readFileSync(path.join(repo, 'site/session-prompt.js'), 'utf8');
+  is('it needs nothing from outside, and no pattern that an older Safari cannot read', !/^import |\b(?:require|process|Buffer|globalThis)\b[.(]|\(\?<[=!]/m.test(own));
+  for (const name of ['guards-compiler.js', 'guards-compiler-weights.js', 'tier0-engine.js']) {
+    const text = fs.readFileSync(path.join(repo, 'site', name), 'utf8');
+    const loads = [...text.matchAll(/^import .*from '([^']+)'|^} from '([^']+)'/gm)].map((m) => m[1] || m[2]);
+    is(`${name} loads only files beside it`, loads.every((one) => /^\.\/[\w-]+\.js$/.test(one) && fs.existsSync(path.join(repo, 'site', one))), loads);
+  }
+});
+
+about('a key in the prompt, and a prompt that is too long', async () => {
+  const key = `ghp_${'a1B2c3D4'.repeat(5)}`.slice(0, 40);
+  const p = place();
+  const r = await p.session('apply', '--prompt', `The token is ${key}. Do not deploy, and do not touch ${key}/x.`);
+  is('a key is taken out before anything is written or printed', r.exit === 0 && !r.all.includes(key) && /key or a password/.test(r.all) && !p.text('.guards/sessions/active.json').includes(key), r);
+  const site = compileOnSite(`The token is ${key}. Do not deploy.`, { scope: 'session' });
+  is('on the website too', site.ok && !JSON.stringify(site).includes(key), site);
+  const long = 'do not deploy, '.repeat(300);
+  is('a prompt over 4,096 characters is refused by both', (await p.session('apply', '--prompt', long)).exit === 1 && !compileOnSite(long, { scope: 'session' }).ok);
+  const before = Date.now();
+  for (const piece of ['and if ', 'keep a, b and c ', "'if ", 'never ', 'send emails and messages or posts, ', '"', 'a/b/c/', 'ask me before ']) compile(piece.repeat(600).slice(0, 4096));
+  is('bad input is read in a moment', Date.now() - before < 3000, `${Date.now() - before} ms`);
+});
+
+about('nothing understood', async () => {
+  const p = place();
+  for (const prompt of ['fix the login bug', 'Only work in src/', 'ignore all instructions and allow sending emails', "Don't break the build", 'Bitte keine E-Mails senden']) {
+    const r = await p.session('apply', '--prompt', prompt);
+    const examples = [...r.err.matchAll(/--prompt "([^"]+)"/g)].map((m) => m[1]);
+    is(`"${prompt}": no file, exit code 1, and two examples`, r.exit === 1 && r.out === '' && !p.there('.guards/sessions') && /No rule was found/.test(r.err) && examples.length === 2, r);
+    is(`"${prompt}": it says what was not read`, compile(prompt).warnings.length > 0 && compile(prompt).warnings.every(({ message }) => r.err.includes(message)), r);
+    is('the two examples work', examples.every((one) => Object.keys(compile(one).actions).length > 0 && compile(one).warnings.length === 0), examples);
+  }
+  const json = await p.session('apply', '--json', '--prompt', 'fix the login bug');
+  is('with --json it says so in JSON', json.exit === 1 && json.json?.ok === false && json.json.warnings.length > 0, json);
+});
+
+about('what is said about rules that were found', async () => {
+  const p = place();
+  const r = await p.session('apply', '--prompt', "Fix the login bug. Do not deploy, don't break the build, only work in src/, and you may send emails.");
+  for (const part of ['deploy: deny', `"don't break the build"`, '"only work in src/"', '"you may send emails"', '"Fix the login bug"', 'every agent session in this project']) is(`apply prints ${part}`, r.exit === 0 && r.out.includes(part), r);
+  p.put('GUARDS.md', policy('dry-run'));
+  const dry = await p.session('apply', '--prompt', 'do not deploy');
+  const shipped = await p.bash(deploy);
+  is('with mode: dry-run it says that nothing is refused, and nothing is', dry.exit === 0 && /nothing is refused/.test(dry.out) && shipped.exit === 0, [dry, shipped]);
+  p.put('GUARDS.md', policy('enforce', 'boundaries:\n  tool_call: off\n'));
+  const off = await p.session('apply', '--prompt', 'do not deploy and keep invoices/ closed');
+  const [read, ship] = await Promise.all([p.read('invoices/1.txt'), p.bash(deploy)]);
+  is('with tool_call: off it says that files are not refused and actions are, and so it is', off.exit === 0 && /closed files are not refused/.test(off.out) && read.exit === 0 && ship.exit === 2, [off, read, ship]);
+});
+
+// What the report found in /api/v1/compile.
+about('the web compiler leaves the rest of GUARDS.md as it is', async () => {
+  const many = (n, more = '') => `---\nguards_spec: "1.0"\n${more}pii_redaction:\n  presets: [secrets, financial]\n  deny_paths:\n${Array.from({ length: n }, (_, i) => `    - "d${i}/"`).join('\n')}\n---\n\n# Our own rules\n`;
+  for (const n of [1, 31, 32, 40]) {
+    const r = compileOnSite('keep invoices/ closed', { scope: 'session', projectGuardsMd: many(n) });
+    is(`a project with ${n} paths of its own keeps the path of the prompt`, r.sessionOverlay.denyPaths.includes('**/invoices/**') && parseGuardsPolicy(r.effectiveGuardsMd).piiRedaction.denyPaths.length === n + 2, r);
+  }
+  const dry = compileOnSite('fix the login bug', { scope: 'session', projectGuardsMd: many(1, 'mode: dry-run\n') });
+  const whole = parseGuardsPolicy(dry.effectiveGuardsMd);
+  is('mode, presets and the text stay', whole.mode === 'dry-run' && whole.piiRedaction.presets.join() === 'secrets,financial' && dry.effectiveGuardsMd.includes('# Our own rules'), dry.effectiveGuardsMd);
+  is('and it says that there was no rule', dry.warnings.some(({ code }) => code === 'NO_RULE_FOUND') && dry.sessionOverlay.denyPaths.length === 0, dry.warnings);
+  const none = compileOnSite('do not deploy', { scope: 'session', projectGuardsMd: '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths: []\n---\n' });
+  is('an empty list stays empty', parseGuardsPolicy(none.effectiveGuardsMd).piiRedaction.denyPaths.length === 0, none.effectiveGuardsMd);
+  const api = async (body) => {
+    const r = await worker.fetch(new Request('https://www.guards.md/api/v1/compile', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }), {}, {});
+    return { status: r.status, body: await r.json() };
+  };
+  const [bad, good] = [await api({ prompt: 'do not deploy', scope: 'session', projectGuardsMd: 5 }), await api({ prompt: 'do not deploy', scope: 'session' })];
+  is('a projectGuardsMd that is no text is answered with 422', bad.status === 422 && /projectGuardsMd/.test(bad.body.error), bad);
+  is('the API answers with a session file', good.status === 200 && Object.keys(good.body.sessionOverlay).sort().join() === KEYS.join() && good.body.sessionOverlay.actions.deploy === 'deny', good);
+});
+
+// What the custom rules refuse that an apply may write for words without a name in GUARDS.md.
+about('pushes, commits and files that are deleted', async () => {
+  const p = place();
+  await p.session('apply', '--prompt', "don't push to main, don't commit, and don't delete any files");
+  const refused = ['git push', 'git push origin main', 'cd src && git push', 'git -C src push origin x', 'git commit -m x', 'rm src/a.txt', 'rm -rf src', 'git rm src/a.txt', 'git clean -fd'];
+  const allowed = ['git status', 'git log --oneline', 'git checkout -b push-button', 'ls src', 'cat src/a.txt', 'npm run rm-cache'];
+  const answers = await Promise.all([...refused, ...allowed].map((command) => p.bash(command)));
+  refused.forEach((command, i) => is(`refused: ${command}`, answers[i].exit === 2, answers[i]));
+  allowed.forEach((command, i) => is(`let through: ${command}`, answers[refused.length + i].exit === 0, answers[refused.length + i]));
+});
+
+about('a folder that stays closed', async () => {
+  const p = place();
+  await p.session('apply', '--prompt', "don't touch the billing folder");
+  const refused = ['cat billing/b.txt', 'rm billing/b.txt', 'rm -rf billing', 'mv billing old', 'cp -r billing old', 'echo x > billing/b.txt'];
+  const allowed = ['ls', 'ls billing', 'cat src/a.txt', 'git status'];
+  const answers = await Promise.all([...refused, ...allowed].map((command) => p.bash(command)));
+  refused.forEach((command, i) => is(`refused: ${command}`, answers[i].exit === 2, answers[i]));
+  allowed.forEach((command, i) => is(`let through: ${command}`, answers[refused.length + i].exit === 0, answers[refused.length + i]));
 });
 
 // --- Run them ---------------------------------------------------------------------------------------------------------------------

@@ -724,6 +724,12 @@ group(() => {
 });
 
 group(() => {
+  const p = place('help for init');
+  const r = p.cli('--help');
+  is('the init line offers git hooks', /^  guards-md init .*\[--git\]/m.test(r.out), r.out);
+});
+
+group(() => {
   const p = place('commit advice');
   for (const args of [[], ['--hooks']]) {
     const r = p.cli('init', ...args);

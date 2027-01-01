@@ -954,6 +954,29 @@ if (process.platform !== 'win32') {
     const r = p.cli('lock', '--agent', 'codex');
     is(`Codex: ${JSON.stringify(text)} is left alone with the reason`, r.exit === 1 && why.test(r.out) && p.read(CODEX) === text, r.out);
   }
+  // The lines for a profile of the person's own are all printed, each under the table it belongs in.
+  for (const as of onWindows ? ['win32'] : ['darwin', 'linux']) {
+    const own = place(`codex-own-profile-${as}`, { as });
+    own.put('.env', 'K=1\n');
+    own.cli('init', '--hooks');
+    own.put(CODEX, 'default_permissions = "mine"\n\n[permissions.mine]\nextends = ":workspace"\n');
+    const r = own.cli('lock', '--agent', 'codex');
+    const printed = r.out.slice(r.out.indexOf('add these lines'));
+    is(`as on ${as}: the lines to add to a profile of the person's own are there, by table`, r.exit === 1 && /^Under \[permissions\.mine\.filesystem\]:\n    glob_scan_max_depth = \d+$/m.test(printed) && codexRules(printed.replace(/^ {4}/gm, '')).shut('.env') && !/profile: \./.test(r.out), r.out);
+  }
+  // A file that is no TOML: the lock would be in it, and Codex could not read it.
+  const broken = { 'model = "unfinished\n': 1, 'model = "x"\nmodel = \n': 2, 'a = [1,\n  2\n[[[\n': 1, 'model = "x"\n<<<<<<< HEAD\n': 2, 'model: x\n': 1 };
+  for (const [text, line] of Object.entries(broken)) {
+    p.put(CODEX, text);
+    const r = p.cli('lock', '--agent', 'codex');
+    is(`Codex: ${JSON.stringify(text)} is no TOML, so it is left alone and its line is named`, r.exit === 1 && r.out.includes(`it is not valid TOML (line ${line})`) && !/Locked for/.test(r.out) && p.read(CODEX) === text, r.out);
+  }
+  const right = '# mine\nmodel = "x" # a comment\n"a b".c = \'C:\\x\'\nwhen = 1979-05-27 07:32:00.5-07:00\nlist = [ "a", # one\n  \'b\',\n]\nmany = { a = 1, b = [true, -0.5e3], "c" = {} }\n[mcp_servers."docs.x"]\nargs = ["-y"]\n[[skills.config]]\nenabled = false\n';
+  p.put(CODEX, right);
+  {
+    const r = p.cli('lock', '--agent', 'codex');
+    is('Codex: every form that TOML has is taken, and comes back byte for byte', r.exit === 0 && p.cli('lock', '--off').exit === 0 && p.read(CODEX) === right, r.out);
+  }
   p.put(CODEX, '[permissions.other]\nextends = ":read-only"');
   {
     const r = p.cli('lock', '--agent', 'codex');

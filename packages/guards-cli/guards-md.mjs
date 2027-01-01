@@ -12527,6 +12527,47 @@ const asPatternThere = (p) => `${asItIs(p.slice(0, p.lastIndexOf('/') + 1))}${as
 // Several names as one pattern: {a,b}. A comma in a name means itself.
 const inBraces = (names) => (names.length === 1 ? names[0] : `{${names.join(',')}}`);
 const asName = (name) => asItIs(name).replace(/,/g, '[,]');
+// The first line of a text that is no TOML, or 0. Node has no reader for it, and a lock written into a file that Codex cannot read would close
+// nothing. Dates and numbers are looked at loosely, and a key that stands there twice is not noticed: a right file must never be refused.
+function badTomlLine(text) {
+  let i = 0;
+  const take = (pattern) => {
+    pattern.lastIndex = i;
+    const [found] = pattern.exec(text) || [null];
+    if (found !== null) i += found.length;
+    return found !== null;
+  };
+  const key = () => {
+    do {
+      take(/[ \t]*/y);
+      if (!take(/[A-Za-z0-9_-]+/y) && !take(/"(?:[^"\\\n\r]|\\.)*"/y) && !take(/'[^'\n\r]*'/y)) return false;
+      take(/[ \t]*/y);
+    } while (take(/\./y));
+    return true;
+  };
+  const gap = () => take(/(?:[ \t\r\n]|#[^\n]*)*/y);
+  const value = () => {
+    const end = take(/\[/y) ? /\]/y : take(/\{/y) ? /\}/y : null;
+    if (!end) return take(/"(?:[^"\\\n\r]|\\(?:[btnfre"\\]|x[\da-f]{2}|u[\da-f]{4}|U[\da-f]{8}))*"/iy) || take(/'[^'\n\r]*'/y) || take(/(?:true|false|[+-]?(?:inf|nan))(?![\w.-])/y) || take(/[+-]?\d[\w.:+-]*(?: \d\d:\d\d[\d:.+-]*Z?)?/y);
+    for (gap(); !take(end); gap()) {
+      if (end.source === '\\}' && !(key() && take(/=[ \t]*/y))) return false;
+      if (!value()) return false;
+      gap();
+      if (!take(/,/y)) return take(end);
+    }
+    return true;
+  };
+  while (i < text.length) {
+    const start = i;
+    if (!take(/[ \t]*(?=#|\r?\n|$)/y)) {
+      const isRight = take(/[ \t]*\[\[/y) ? key() && take(/\]\]/y) : take(/[ \t]*\[/y) ? key() && take(/\]/y) : key() && take(/=[ \t]*/y) && value();
+      if (!isRight) return text.slice(0, start).split('\n').length;
+    }
+    if (!take(/[ \t]*(?:#[^\n]*)?(?:\r?\n|$)/y)) return text.slice(0, start).split('\n').length;
+  }
+  return 0;
+}
+
 // The same in as many patterns as it takes to keep each short enough: macOS takes no rule of much more than 900 signs.
 function inGroups(names, max = 600) {
   const groups = [[]];
@@ -12772,6 +12813,8 @@ function withCodexLock(text, file, paths, free, dir, here, keep, isClaudeLocked)
   const theirs = whole.slice(first.length);
   const eol = theirs.includes('\r\n') ? '\r\n' : '\n';
   if (/"""|'''/.test(theirs)) throw new LeaveAlone(file, 'it holds text over several lines, which this tool does not edit');
+  const bad = badTomlLine(theirs);
+  if (bad > 0) throw new LeaveAlone(file, `it is not valid TOML (line ${bad}${blocks.length > 0 ? ' without the lines of the lock' : ''}). Put that right and run this again`);
   const deny = (p) => (p.startsWith('# ') ? p : `${JSON.stringify(p)} = "deny"`);
   // The file can be shared, and a folder can be there on one machine and not on the next. So doctor and sync take the form that
   // stands in the file already, and the lines for folders that are not here, and only a run of lock itself goes by this disk.
@@ -12786,7 +12829,13 @@ function withCodexLock(text, file, paths, free, dir, here, keep, isClaudeLocked)
   const leadsTo = (atHome) => here.also.filter((a) => a.name.startsWith('~/') === atHome)
     .flatMap((a) => (atHome || (own && onMac) ? asFolder(a.name) : own ? (a.isFolder ? asFolder(a.name) : [asPatternThere(a.name)]) : [a.isFolder ? `${inAnyCase(a.name)}/**` : asPattern(a.name)])).map((p) => `${deny(p)}${ON_THIS_DISK}`);
   const clash = /^[ \t]*(?:\[+[ \t]*["']?permissions["']?[ \t]*\.[ \t]*["']?guards["']?[ \t]*[.\]]|["']?(?:default_permissions|permissions)["']?[ \t]*[.=]).*$/m.exec(theirs);
-  if (clash) throw new LeaveAlone(file, `it has a permission profile of its own ("${clash[0].trim()}"). Add these lines to that profile: ${denied.filter((l) => !l.startsWith('#')).join(', ')}`);
+  if (clash) {
+    const [, named] = /^[ \t]*["']?default_permissions["']?[ \t]*=[ \t]*["']([^"']+)["']/m.exec(theirs) || [];
+    const table = `permissions.${/^[\w-]+$/.test(named || 'guards') ? named || 'guards' : JSON.stringify(named)}.filesystem`;
+    const under = (name, lines) => (lines.length > 0 ? `\nUnder [${name}]:\n${lines.map((l) => `    ${l}`).join('\n')}` : '');
+    const rules = (lines) => oneRuleEach(lines.filter((l) => !l.startsWith('#')));
+    throw new LeaveAlone(file, `it has a permission profile of its own ("${clash[0].trim()}"). To close the files there as well, add these lines to it by hand.${under(table, [`glob_scan_max_depth = ${denies.depth}`, ...rules([...denies.everywhere.map(deny), ...leadsTo(true)])])}${under(`${table}.":workspace_roots"`, rules([...denied, ...leadsTo(false)]))}\nA table that is in the file already gets them as further lines`);
+  }
   const block = (...lines) => [...lockBlock(lines), ''].join(eol);
   const body = [
     '[permissions.guards]', `extends = ${JSON.stringify(codexBase())}`, '',

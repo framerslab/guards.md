@@ -25,8 +25,8 @@ for (const page of pages) {
   const file = path.join(site, page);
   const text = fs.readFileSync(file, 'utf8');
   const address = `/${page.split(path.sep).join('/').replace(/index\.html$/, '')}`;
-  // The page a reader is on is marked in the menus. An article belongs to its list.
-  const current = address.startsWith('/blog/') ? '/blog/' : address;
+  // The page a reader is on is marked in the menus. An article belongs to its list, and a page of the documentation to Docs.
+  const current = /^\/(?:blog|docs)\//.exec(address)?.[0] ?? address;
   const mark = (html) => html.replaceAll(`<a href="${current}"`, `<a href="${current}" aria-current="page"`)
     .replaceAll(`class="wordmark" href="${current}"`, `class="wordmark" href="${current}" aria-current="page"`);
   const parts = [[/^ *<header class="site-header">[\s\S]*?<\/header>/m, header], [/^ *<footer class="site-footer">[\s\S]*?<\/footer>/m, footer]];

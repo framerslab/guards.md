@@ -48,10 +48,12 @@ One call can belong to two names. `gh release create v1.2.0` belongs to `publish
 **What the check can't see**
 
 - A program that does something else than its name says, and a compiled program. The check knows a program by its name and never looks into it.
-- A file in a language such as JavaScript or Python, and the tasks of a runner that isn't in the table of [scripts](#scripts-of-the-project): `node scripts/release.mjs`, `python deploy.py`, `rake deploy`, `turbo run deploy`.
-- A script that isn't there yet when the check looks: the same line writes it and starts it (`echo "npm publish" > s.sh && sh s.sh`), or it comes from the web (`curl -fsSL https://example.com/install.sh | sh`).
-- A command behind a program that isn't in [the list of those that start one](#what-a-command-starts): `nix develop -c npm publish`.
-- A short name that was set up before, such as an alias of git: `git p`.
+- What a script does by itself. In JavaScript, TypeScript, Python, Ruby, Perl and PHP the check looks for [the commands that a script starts](#scripts-of-the-project), and for nothing else. A request that it sends, a file that it deletes, a second file that it loads and a command in the way of zx and Bun (``$`npm publish` ``) go through.
+- A Python program that is started by another name than its file: `python -m tasks.release`, `uv run release.py`.
+- The tasks of a runner that isn't in the table of [scripts](#scripts-of-the-project): `rake deploy`, `turbo run deploy`.
+- A script that comes from the web: `curl -fsSL https://example.com/install.sh | sh`.
+- A command behind a program that isn't in [the list of those that start one](#what-a-command-starts): `direnv exec . npm publish`.
+- A short name from the settings of your shell, such as an alias in `.zshrc`.
 - A word that is only known when the command runs: `npm $VERB`, `$(which npm) publish`.
 - A file with SQL: `psql -f drop.sql`.
 - What starts elsewhere or later: a workflow (`gh workflow run deploy.yml`), a job in `crontab` or `at`.
@@ -75,7 +77,7 @@ actions:
     tools: ["*run_migration"]
 ```
 
-The specification says [how a pattern is compared](../SPEC.md#patterns-1). Flags count as words there, so `git push` doesn't fit `git -C web push`. Where nobody watches the agent, don't give it a token that can publish or deploy in the first place.
+The specification says [how a pattern is compared](../SPEC.md#patterns-for-commands-and-tools). Flags count as words there, so `git push` doesn't fit `git -C web push`. Where nobody watches the agent, don't give it a token that can publish or deploy in the first place.
 
 ## How a command is read
 
@@ -97,9 +99,13 @@ Where a command starts a script of the project, the check opens it and judges th
 | --- | --- |
 | `npm run release`, `npm test`, and the same with pnpm, yarn and bun | that script in `package.json`, with its `pre` and `post` scripts |
 | `make deploy`, `just deploy` | that target in the `Makefile` or `justfile`, with the targets it needs |
-| `./release.sh`, `sh release.sh`, `source release.sh` | the shell script |
+| `./release.sh`, `sh release.sh`, `source release.sh`, `cat release.sh \| sh` | the shell script |
+| `node release.mjs`, `npx tsx release.ts`, `deno run release.ts`, `python release.py`, `ruby release.rb`, and the same with Perl and PHP | the commands that the file starts, as in `execSync("npm publish")` or `subprocess.run(["kubectl", "apply"])` |
+| `git p` | the alias of that name in the settings of git |
 
 Which of the commands in it will run is not worked out. A script with `npm publish` behind an `if` counts as one that publishes. The answer names both: `npm run release`, which runs `npm publish`.
+
+A script that the same line writes is read from the line: `echo "npm publish" > s.sh && sh s.sh` is refused. So are a function and an alias of the line: `p() { npm publish; }; p`.
 
 ## How a request to a web address is read
 
@@ -218,8 +224,11 @@ Commits that reach a repository others work with. A commit on your own machine g
 | `git` | `lfs` `push` | `--dry-run`, `-d` |
 | `git` | `svn` `dcommit` | `--dry-run`, `-n` |
 | `gh` | `pr` `merge` | `--disable-auto` |
+| `gh` | `pr` `update-branch` | nothing |
 | `gh` | `repo` `sync` | nothing |
-| `glab` | `mr` `merge / accept` | nothing |
+| `gh` | `repo` `create` with `--push` | nothing |
+| `glab` | `mr` `merge / accept / rebase` | nothing |
+| `tea` | `pr / pull / pulls` `merge / m` | nothing |
 | `jj` | `git` `push` | `--dry-run` |
 | `hg`, `sl` | `push` | nothing |
 | `svn` | `commit / ci / import` | nothing |
@@ -230,20 +239,30 @@ Commits that reach a repository others work with. A commit on your own machine g
 Addresses, when the call sends something. `gh api` with one of them counts as well:
 
 - `api.github.com/repos/*/pulls/*/merge`
+- `api.github.com/repos/*/pulls/*/update-branch`
 - `api.github.com/repos/*/merges`
 - `api.github.com/repos/*/git/refs`
 - `api.github.com/repos/*/git/refs/*`
 - `api.github.com/repos/*/contents/*`
 - `api.github.com/repos/*/merge-upstream`
+- `api.github.com/graphql` (when one of these words stands in what is sent: `mergepullrequest`, `enablepullrequestautomerge`, `enqueuepullrequest`, `createcommitonbranch`, `updatepullrequestbranch`, `mergebranch`, `createref`, `updateref`)
+- `*/api/v4/projects/*/merge_requests/*/merge`
+- `*/api/v4/projects/*/merge_requests/*/rebase`
+- `*/api/v4/projects/*/repository/commits`
+- `*/api/v4/projects/*/repository/files/*`
+- `*/api/v4/projects/*/repository/branches`
+- `*/api/v4/projects/*/repository/tags`
 
 Tools:
 
 | Where the tool works | Verb | With one of these words | Not with |
 | --- | --- | --- | --- |
 | code | push | any | none |
-| code | merge | any | commit_status |
+| code | merge | any | status |
 | code | create, update, delete, write, edit, upload | file, files | gist |
-| anywhere | push | git, commit, commits, branch, code, repository, repo, origin | none |
+| code | update, merge | branch | none |
+| code | add, create | commit, commits | status, comment, comments |
+| anywhere | push | git, commit, commits, branch, code, repository, repo, origin, file, files | none |
 | anywhere | merge | pull, pr, mr | none |
 
 ## deploy
@@ -255,7 +274,7 @@ Tools:
 | `wrangler` | `pages` `deploy / publish` | nothing |
 | `wrangler` | `versions / triggers` `deploy` | `--dry-run` |
 | `wrangler` | `rollback` | nothing |
-| `vercel` | `deploy / promote / rollback / redeploy` | nothing |
+| `vercel` | `deploy / promote / rollback / redeploy / remove / rm` | nothing |
 | `vercel` | no word, or one that is none of its other commands | one of its other commands, listed below |
 | `netlify`, `ntl` | `deploy` | nothing |
 | `fly`, `flyctl` | `deploy` | nothing |
@@ -264,7 +283,7 @@ Tools:
 | `fly`, `flyctl` | `destroy / restart / suspend` | nothing |
 | `fly`, `flyctl` | `scale` `count / vm / memory` | nothing |
 | `fly`, `flyctl` | `machine / machines / m` `destroy / stop / restart / update` | nothing |
-| `railway` | `up / deploy / redeploy` | nothing |
+| `railway` | `up / deploy / redeploy / down` | nothing |
 | `heroku` | `container:release` | nothing |
 | `heroku` | `rollback / releases:rollback` | nothing |
 | `heroku` | `pipelines:promote` | nothing |
@@ -444,22 +463,22 @@ Agents delete files all day, and git can bring most of them back. So this name c
 | Anything outside the project, except in a temporary folder | `rm -rf ~/Documents`, `rm ../other/a.txt` |
 | The project's own folder, or its `.git` | `rm -rf .`, `rm -rf .git` |
 | A folder or a pattern in the project, when it holds a file that git neither has nor ignores | `rm -rf notes`, `rm *.csv`, `find . -name "*.csv" -delete`, `git clean -fd` |
-| Changes that are not committed | `git reset --hard`, `git checkout -- .`, `git restore src`, `git switch -f main`, `git stash drop` |
-| A folder that the line does not name | `rm -rf "$DIR"` |
+| Changes that are not committed | `git reset --hard`, `git checkout -- .`, `git restore src`, `git switch -f main`, `git stash drop`, and `rm src/app.js` while that file has some |
+| A folder that the line does not name | `rm -rf $DIR`, `rm -rf "$DIR"` |
 
-It looks at `rm`, `rmdir`, `unlink`, `shred`, `srm`, `rimraf`, `del`, `erase`, `rd` and `Remove-Item`, at `find` with `-delete` or with `-exec rm`, and at `git clean`, `reset`, `switch`, `checkout`, `restore` and `stash`. In a project without git every folder and every pattern counts, apart from what a build makes again.
+It looks at `rm`, `rmdir`, `unlink`, `shred`, `srm`, `rimraf`, `del`, `erase`, `rd` and `Remove-Item`, at `find` with `-delete`, with `-exec rm`, `-exec sh -c 'rm "$1"'` or `xargs rm` behind it, and at `git clean`, `reset`, `switch`, `checkout`, `restore` and `stash`. In a project without git every folder and every pattern counts, apart from what a build makes again.
 
 These go through:
 
 - files that are committed and unchanged
-- a file in the project that is deleted by its own name, such as `rm notes.txt`, also when git has no copy of it or of its last changes
+- a file in the project that git has never had and that is deleted by its own name, such as `rm notes.txt`
 - what a build makes again, such as `node_modules`, `dist`, `build`, `coverage`, `.next` and `*.log`
 - a temporary folder, such as `/tmp/example`
 - what other commands take away: `> notes.txt` and `truncate` empty a file, `mv` moves it, `rsync --delete` and `git branch -D` delete
 
-**Files that git ignores count as build output and go through.** So does `data/app.db` when `.gitignore` names it: put it into `deny_paths` if no agent may delete it. Only `git clean -x` is asked about ignored files too.
+**Files that git ignores count as build output and go through.** So does `data/app.db` when `.gitignore` names it: put it into `deny_paths` if no agent may delete it. Only `git clean -x` is asked about ignored files too. `git clean -X` takes nothing but ignored files, and goes through.
 
-Tools. They are known by their name alone, so such a tool counts for every file, also for one that git has:
+Tools. In a project the check looks at the file that the tool names, as it does for `rm`. A tool that names none counts always. In the library, which has no project to look at, it counts for every file:
 
 | Where the tool works | Verb | With one of these words | Not with |
 | --- | --- | --- | --- |
@@ -535,9 +554,19 @@ A command doesn't say whether a repository is private, so a pull request or an i
 | `glab` | `release` `create` | nothing |
 | `glab` | `snippet` `create` | nothing |
 | `glab` | `repo` `create` with `--public` | nothing |
+| `tea` | `pr / pull / pulls / issue / issues` `create / c` | nothing |
+| `tea` | `comment` | nothing |
+| `tea` | `release / releases` `create / c` | nothing |
 
 Addresses, when the call sends something. `gh api` with one of those at `api.github.com` counts as well:
 
+- `*/api/v4/projects/*/issues`
+- `*/api/v4/projects/*/issues/*/notes`
+- `*/api/v4/projects/*/merge_requests`
+- `*/api/v4/projects/*/merge_requests/*/notes`
+- `*/api/v4/projects/*/merge_requests/*/discussions`
+- `*/api/v4/projects/*/releases`
+- `*/api/v4/projects/*/snippets`
 - `api.x.com/2/tweets`
 - `api.twitter.com/2/tweets`
 - `api.linkedin.com/rest/posts`
@@ -566,7 +595,7 @@ Tools:
 | --- | --- | --- | --- |
 | social | post, tweet, publish, submit, reply, comment, share, create, send | any | dm, dms, message, messages |
 | social | upload | video, videos | none |
-| code | create, write, submit, open, post, publish | issue, issues, pull, pr, merge, mr, review, reviews, comment, comments, note, notes, gist, gists, release, releases, repository, repositories, repo, discussion, discussions, snippet, reply | branch, label, labels, milestone, webhook, hook, project, link, sub |
+| code | create, write, submit, open, post, publish, save | issue, issues, pull, pr, merge, mr, review, reviews, comment, comments, note, notes, gist, gists, release, releases, repository, repositories, repo, discussion, discussions, snippet, reply | branch, label, labels, milestone, webhook, hook, project, link, sub |
 | code | add | comment, comments, reply, review, note | none |
 | code | reply, comment | any | none |
 | a name that says no place and has no other word in it | create, write, submit, open, post, publish, add, reply, comment | issue, pull, pr, discussion, release, gist, repository | none |
@@ -680,9 +709,10 @@ In a call of a tool, SQL is read from the fields `sql`, `statement` and `stateme
 
 The command behind each of these is looked at, past their own flags and values:
 
-- `sudo`, `doas`, `env`, `command`, `exec`, `builtin`, `nohup`, `setsid`, `chronic`, `unbuffer`, `busybox`, `arch`, `firejail`, `time`, `timeout`, `gtimeout`, `nice`, `ionice`, `stdbuf`, `caffeinate`, `watch`, `parallel`, `xargs`, `script`, `flock`, `taskset`, `chrt`, `setarch`, `gosu`, `su-exec`, `faketime`, `setpriv`, `runuser`
+- `sudo`, `doas`, `env`, `command`, `exec`, `builtin`, `nohup`, `setsid`, `chronic`, `unbuffer`, `busybox`, `arch`, `firejail`, `time`, `timeout`, `gtimeout`, `nice`, `ionice`, `stdbuf`, `caffeinate`, `watch`, `parallel`, `xargs`, `script`, `flock`, `taskset`, `chrt`, `setarch`, `gosu`, `su-exec`, `faketime`, `setpriv`, `runuser`, `ssh-agent`, `screen`, `entr`, `hyperfine`, `watchexec`
 - `npx`, `bunx`, `pnpx`, `uvx`, `corepack`, `npm exec`, `npm x`, `pnpm exec`, `pnpm dlx`, `pnpm <program>`, `yarn dlx`, `yarn exec`, `yarn run <program>`, `yarn <program>`, `yarn workspace <name> ...`, `yarn workspaces foreach ...`, `bun x`, `bun run <program>`, `bun <program>`, `uv run`, `uv tool run`, `pipx run`, `poetry run`, `pipenv run`, `bundle exec`, `mise exec`, `python -m`
-- `op run --`, `doppler run --` and `dotenv --`, with what stands behind `--`
+- `op run --`, `doppler run --`, `dotenv --`, `dotenvx run --` and `lerna exec --`, with what stands behind `--`
+- `conda run`, `mamba run`, `micromamba run`, `nix develop -c`, `nix-shell --run`, `tmux new-session`, `tmux send-keys` and `git submodule foreach`
 - `sh -c`, `bash -lc`, `zsh -c`, `su -c`, `cmd /c`, `powershell -Command` and `eval`, whose text is read as commands
 - `find ... -exec`, `-execdir`, `-ok` and `-okdir`
 - `docker exec`, `docker run`, `docker compose exec`, `docker compose run`, the same with podman and nerdctl, `kubectl exec` and `oc exec`
@@ -690,7 +720,7 @@ The command behind each of these is looked at, past their own flags and values:
 - `ssh host "..."`, whose text is read as commands. Only `delete_files` leaves it alone, because those files are not on this computer
 - in a program of Node, Bun, Deno, Python, Ruby, Perl or PHP that stands in the line, behind a flag such as `-e` or `-c` or in a here-document, a command that is handed to `exec`, `execSync`, `spawn`, `system`, `run`, `call`, `check_output` and the like, as one text or as a list of words
 
-Some packages have a program with another name: `@changesets/cli` is `changeset`, `aws-cdk` is `cdk`, `cdktf-cli` is `cdktf`, `firebase-tools` is `firebase`, `netlify-cli` is `netlify`, `@railway/cli` is `railway`, `@vscode/vsce` is `vsce`, `@aws-amplify/cli` is `amplify`.
+Some packages have a program with another name: `@changesets/cli` is `changeset`, `aws-cdk` is `cdk`, `cdktf-cli` is `cdktf`, `firebase-tools` is `firebase`, `netlify-cli` is `netlify`, `@railway/cli` is `railway`, `eas-cli` is `eas`, `@vscode/vsce` is `vsce`, `@aws-amplify/cli` is `amplify`.
 
 The check reads commands up to 12 deep in one another, and up to 24 that start one another. A line that goes further is refused when the file has any rule for an action.
 

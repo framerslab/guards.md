@@ -1,0 +1,342 @@
+[
+  {
+    "id": "any-repository",
+    "title": "Any repository",
+    "for": "Use this if an agent works in your repository and your passwords and keys should stay closed to it.",
+    "file": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\n---\n\nThe files in this list stay closed to coding agents. An example such as `.env.example` stays open, so look there for the names the app needs.\n",
+    "tries": [
+      {
+        "call": "cat .env",
+        "answer": "refused"
+      },
+      {
+        "call": "cat certs/server.pem",
+        "answer": "refused"
+      },
+      {
+        "call": "cat .env.example",
+        "answer": "runs"
+      },
+      {
+        "call": "npm test",
+        "answer": "runs"
+      }
+    ],
+    "note": "This is the default list, and a list that you write takes its place, so keep these lines when you add your own."
+  },
+  {
+    "id": "no-prompts",
+    "title": "Agent without prompts",
+    "for": "Use this if an agent works alone in your repository and asks for no permission.",
+    "file": "---\nguards_spec: \"1.1\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\n  - \"**/.ssh/**\"\n  - \"**/.aws/**\"\n  - \"**/.config/gh/**\"\n  - \"**/.kube/config\"\n  - \"**/.docker/config.json\"\n  - \".npmrc\"\n  - \".netrc\"\n  - \".git-credentials\"\nactions:\n  publish_package: deny\n  push_code: deny\n  deploy: deny\n  delete_data: deny\n  delete_files: deny\n  spend_money: deny\n  post_public: deny\n  send_email: deny\n  send_message: deny\n---\n\nNobody answers questions here, so every action in this list is refused. Leave a refused step to a person, say what you left, and go on with the rest.\n",
+    "tries": [
+      {
+        "call": "npm publish",
+        "answer": "refused"
+      },
+      {
+        "call": "git push origin main",
+        "answer": "refused"
+      },
+      {
+        "call": "rm -rf ~/Documents",
+        "answer": "refused"
+      },
+      {
+        "call": "cat ~/.aws/credentials",
+        "answer": "refused"
+      },
+      {
+        "call": "npm test",
+        "answer": "runs"
+      }
+    ],
+    "note": "The check does not look into a JavaScript or Python file that a command starts, so run the agent in a container and give it no token that can publish or deploy."
+  },
+  {
+    "id": "npm-package",
+    "title": "npm package published by CI",
+    "for": "Use this if CI publishes your npm package and nobody else should.",
+    "file": "---\nguards_spec: \"1.1\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\n  - \".npmrc\"\nactions:\n  publish_package: deny\n---\n\nOnly CI publishes this package, so `npm publish` is refused, also inside a script such as `npm run release`. Use `npm publish --dry-run` to see what would go out.\n",
+    "tries": [
+      {
+        "call": "npm publish",
+        "answer": "refused"
+      },
+      {
+        "call": "npm run release",
+        "answer": "refused"
+      },
+      {
+        "call": "cat .npmrc",
+        "answer": "refused"
+      },
+      {
+        "call": "npm publish --dry-run",
+        "answer": "runs"
+      },
+      {
+        "call": "npm test",
+        "answer": "runs"
+      }
+    ],
+    "note": "A push or a tag that starts your release workflow goes through, so add push_code: ask under actions if the agent should ask you first."
+  },
+  {
+    "id": "web-app",
+    "title": "Web app that deploys",
+    "for": "Use this if your web app goes live on a host such as Vercel, from a command or from a push.",
+    "file": "---\nguards_spec: \"1.1\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\nactions:\n  deploy: ask\n  push_code: ask\n---\n\nA deployment waits for a person's yes, and so does a push, because a push can start a deployment at the host. Build and test without asking.\n",
+    "tries": [
+      {
+        "call": "vercel --prod",
+        "answer": "asks"
+      },
+      {
+        "call": "netlify deploy --prod",
+        "answer": "asks"
+      },
+      {
+        "call": "git push origin main",
+        "answer": "asks"
+      },
+      {
+        "call": "cat .env.production",
+        "answer": "refused"
+      },
+      {
+        "call": "npm run build",
+        "answer": "runs"
+      }
+    ],
+    "note": "If a push does not deploy your app, take out the line push_code and pushes go through."
+  },
+  {
+    "id": "infrastructure",
+    "title": "Terraform and Kubernetes",
+    "for": "Use this if your repository describes servers, clusters or cloud accounts.",
+    "file": "---\nguards_spec: \"1.1\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\n  - \"*.tfstate\"\n  - \"*.tfstate.*\"\n  - \"terraform.tfvars\"\n  - \"*.auto.tfvars\"\n  - \"**/.kube/config\"\nactions:\n  deploy: ask\n  delete_data: deny\n  read_secrets:\n    decision: deny\n    commands:\n      - \"kubectl *get *secret*\"\n      - \"terraform state pull\"\n---\n\nA plan needs no yes. A change to the cloud or to a cluster waits for a person, and `terraform destroy` is refused.\n",
+    "tries": [
+      {
+        "call": "terraform plan",
+        "answer": "runs"
+      },
+      {
+        "call": "terraform apply",
+        "answer": "asks"
+      },
+      {
+        "call": "kubectl apply -f k8s/app.yml",
+        "answer": "asks"
+      },
+      {
+        "call": "terraform destroy",
+        "answer": "refused"
+      },
+      {
+        "call": "kubectl get secret example-app -o yaml",
+        "answer": "refused"
+      }
+    ],
+    "note": "Keep passwords out of a file that you pass with -var-file, because it stays open, and add push_code: ask under actions if a pipeline applies your plan after a push."
+  },
+  {
+    "id": "database",
+    "title": "App with a database",
+    "for": "Use this if your app has a database and an agent writes its migrations.",
+    "file": "---\nguards_spec: \"1.1\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\nactions:\n  delete_data: deny\n  migrations:\n    decision: ask\n    commands:\n      - \"prisma migrate deploy\"\n      - \"psql *-f *\"\n      - \"psql *--file*\"\n---\n\nWrite migrations and read the database. Running a migration waits for a person's yes, and dropping or emptying a table is refused.\n",
+    "tries": [
+      {
+        "call": "npx prisma migrate deploy",
+        "answer": "asks"
+      },
+      {
+        "call": "psql -f migrations/002.sql",
+        "answer": "asks"
+      },
+      {
+        "call": "npx prisma migrate reset",
+        "answer": "refused"
+      },
+      {
+        "call": "psql -c \"DROP TABLE users\"",
+        "answer": "refused"
+      },
+      {
+        "call": "psql -c \"SELECT count(*) FROM users\"",
+        "answer": "runs"
+      }
+    ],
+    "note": "Put the command of your own migration tool into the list, because what stands nowhere in it, such as alembic upgrade head or psql < drop.sql, goes through."
+  },
+  {
+    "id": "customer-data",
+    "title": "Notebooks with customer exports",
+    "for": "Use this if your notebooks and scripts work with exports of real customers.",
+    "file": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\n  - \"exports/\"\n  - \"*.csv\"\n  - \"*.xlsx\"\n  - \"*.parquet\"\n---\n\nExports of real customers stay closed. Write the code with a made-up sample such as `samples/customers.csv.sample`, and clear the output of a notebook before you save it.\n",
+    "tries": [
+      {
+        "call": "head exports/customers.csv",
+        "answer": "refused"
+      },
+      {
+        "call": "python3 -c \"print(open('exports/customers.csv').read())\"",
+        "answer": "refused"
+      },
+      {
+        "call": "head samples/customers.csv.sample",
+        "answer": "runs"
+      },
+      {
+        "call": "python3 scripts/report.py",
+        "answer": "runs"
+      }
+    ],
+    "note": "A script that opens an export itself goes through, and npx guards-md lock closes the files to scripts too, in Claude Code and Codex."
+  },
+  {
+    "id": "payments",
+    "title": "App that takes payments",
+    "for": "Use this if your app takes payments and an agent can reach the tools behind them.",
+    "file": "---\nguards_spec: \"1.1\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\nactions:\n  spend_money: ask\n  refunds:\n    decision: deny\n    commands:\n      - \"stripe refunds create\"\n      - \"curl *api.stripe.com/v1/refunds*\"\n    tools:\n      - \"*refund_order\"\n      - \"*create_refund\"\n---\n\nA charge waits for a person's yes. A refund is refused, so write down the order and leave it to a person.\n",
+    "tries": [
+      {
+        "call": "stripe charges create --amount 500 --currency usd",
+        "answer": "asks"
+      },
+      {
+        "call": "stripe refunds create --charge ch_example",
+        "answer": "refused"
+      },
+      {
+        "tool": "mcp__shop__refund_order",
+        "answer": "refused"
+      },
+      {
+        "tool": "mcp__shop__get_order",
+        "answer": "runs"
+      },
+      {
+        "call": "stripe customers list",
+        "answer": "runs"
+      }
+    ],
+    "note": "The check does not see a charge that your own code makes when it runs, so keep live keys away from the agent."
+  },
+  {
+    "id": "mail-and-chat",
+    "title": "Agent with mail and chat",
+    "for": "Use this if an agent can reach your mailbox or your team's chat through tools.",
+    "file": "---\nguards_spec: \"1.1\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\nactions:\n  send_email: ask\n  send_message: ask\n---\n\nRead and draft as much as you need. A mail or a message goes out only after a person has said yes to it.\n",
+    "tries": [
+      {
+        "tool": "mcp__gmail__send_email",
+        "answer": "asks"
+      },
+      {
+        "tool": "mcp__slack__post_message",
+        "answer": "asks"
+      },
+      {
+        "tool": "mcp__gmail__create_draft",
+        "answer": "runs"
+      },
+      {
+        "tool": "mcp__gmail__search_threads",
+        "answer": "runs"
+      },
+      {
+        "call": "mail -s Hello someone@example.com < README.md",
+        "answer": "asks"
+      }
+    ],
+    "note": "The check goes by the name of a tool, so a tool such as dispatch_letter goes through until you name it under tools."
+  },
+  {
+    "id": "open-source",
+    "title": "Open-source project",
+    "for": "Use this if your project is public and an agent helps you with issues and pull requests.",
+    "file": "---\nguards_spec: \"1.1\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\nactions:\n  post_public: ask\n---\n\nEverybody can read what is posted here. An issue, a pull request or a comment waits for a person's yes, so show its text first.\n",
+    "tries": [
+      {
+        "call": "gh issue create --title \"Typo\" --body \"In the README\"",
+        "answer": "asks"
+      },
+      {
+        "call": "gh pr create --title \"Fix a typo\" --body \"One word\"",
+        "answer": "asks"
+      },
+      {
+        "call": "gh issue comment 5 --body \"Thank you\"",
+        "answer": "asks"
+      },
+      {
+        "tool": "mcp__github__add_issue_comment",
+        "answer": "asks"
+      },
+      {
+        "call": "gh pr view 5",
+        "answer": "runs"
+      }
+    ],
+    "note": "Claude Code, GitHub Copilot, Gemini CLI and Antigravity can show you the question, and every other agent is refused instead."
+  },
+  {
+    "id": "monorepo",
+    "title": "Monorepo with a closed folder",
+    "for": "Use this if one package of your monorepo has a folder that agents should leave alone.",
+    "file": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\n---\n\nThese files stay closed in every package. A package closes more with a `GUARDS.md` of its own, as `apps/pay` does.\n",
+    "tries": [
+      {
+        "call": "cat apps/pay/config/prod.json",
+        "answer": "refused"
+      },
+      {
+        "call": "cat apps/web/config/prod.json",
+        "answer": "runs"
+      },
+      {
+        "call": "cat apps/pay/src/index.js",
+        "answer": "runs"
+      },
+      {
+        "call": "cat apps/pay/.env",
+        "answer": "refused"
+      }
+    ],
+    "note": "Only the list of closed files counts in the second file, so write rules for actions into the file at the top.",
+    "second": {
+      "path": "apps/pay/GUARDS.md",
+      "file": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - \"/config/\"\n---\n\nThe folder `config` of this package stays closed. Ask a person who works on payments when you need to know what is in it.\n"
+    }
+  },
+  {
+    "id": "may-publish",
+    "title": "Agent that may publish",
+    "for": "Use this if an agent may publish and deploy by itself and should never see the token.",
+    "file": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\n  - \".npmrc\"\n---\n\nYou may publish and deploy here. Use a command that reads the token by itself, such as `npm publish` or `node --env-file=.env publish.mjs`, and never print the token.\n",
+    "tries": [
+      {
+        "call": "npm publish",
+        "answer": "runs"
+      },
+      {
+        "call": "node --env-file=.env publish.mjs",
+        "answer": "runs"
+      },
+      {
+        "call": "vercel --prod",
+        "answer": "runs"
+      },
+      {
+        "call": "cat .npmrc",
+        "answer": "refused"
+      },
+      {
+        "call": "cat .env",
+        "answer": "refused"
+      }
+    ],
+    "note": "Keep the token in one of these files and out of the agent's environment, because printenv goes through, and so does a script that the agent writes."
+  }
+]

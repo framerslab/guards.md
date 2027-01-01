@@ -11,7 +11,7 @@ The proxy checks the paths and resource addresses it receives. It cannot see ins
 ## Install
 
 ```bash
-cargo install --git https://github.com/framerslab/guards.md --tag v1.6.1 mcp-guards
+cargo install --git https://github.com/framerslab/guards.md --tag v1.6.2 mcp-guards
 ```
 
 ## Usage

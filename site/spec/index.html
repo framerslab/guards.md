@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101j" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101m" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101j" />
-  <script src="/theme-init.js?v=20270101j"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101j" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101m" />
+  <script src="/theme-init.js?v=20270101m"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101m" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -44,7 +44,7 @@
         "url": "https://www.guards.md/spec/",
         "datePublished": "2026-12-27",
         "dateModified": "2027-01-01",
-        "image": "https://www.guards.md/og-image.png?v=20270101j",
+        "image": "https://www.guards.md/og-image.png?v=20270101m",
         "author": {
           "@type": "Organization",
           "name": "Framers Lab, Inc.",
@@ -135,6 +135,71 @@
     </div>
   </header>
 
+  <div class="docs-shell">
+  <!-- docs-side: scripts/site/docs.mjs writes this -->
+  <aside class="docs-side" aria-label="Documentation">
+    <div class="docs-tools">
+      <form class="docs-search" role="search" action="/docs/">
+        <label class="visually-hidden" for="docs-query">Search the documentation</label>
+        <input id="docs-query" name="q" type="search" placeholder="Search the docs" autocomplete="off" autocapitalize="off" spellcheck="false" aria-controls="docs-results" aria-describedby="docs-said" />
+      </form>
+      <button type="button" class="plain-btn docs-menu-key" data-docs-menu aria-expanded="false" aria-controls="docs-nav">All pages</button>
+    </div>
+    <p id="docs-said" class="docs-said" role="status"></p>
+    <ul id="docs-results" class="docs-results" hidden></ul>
+    <nav id="docs-nav" class="docs-nav" aria-label="Pages of the documentation">
+      <p id="docs-group-1" class="docs-group">Get started</p>
+      <ul aria-labelledby="docs-group-1">
+        <li><a href="/docs/">Set up GUARDS.md</a></li>
+        <li><a href="/docs/examples/">Examples to copy</a></li>
+        <li><a href="/docs/actions/">Rules for actions</a></li>
+        <li><a href="/yolo-mode/">Agents without prompts</a></li>
+        <li><a href="/ignore-files/">Ignore files of each agent</a></li>
+      </ul>
+      <p id="docs-group-2" class="docs-group">Coding agents</p>
+      <ul aria-labelledby="docs-group-2">
+        <li><a href="/agents/">All agents</a></li>
+        <li><a href="/agents/claude-code/">Claude Code</a></li>
+        <li><a href="/agents/codex/">Codex</a></li>
+        <li><a href="/agents/copilot/">GitHub Copilot</a></li>
+        <li><a href="/agents/opencode/">OpenCode</a></li>
+        <li><a href="/agents/antigravity/">Antigravity</a></li>
+      </ul>
+      <p id="docs-group-3" class="docs-group">Your own app</p>
+      <ul aria-labelledby="docs-group-3">
+        <li><a href="/packages/">Libraries for ten languages</a></li>
+        <li><a href="/redaction/">Secrets in streamed replies</a></li>
+        <li><a href="/guardrails/">What guardrails are</a></li>
+        <li><a href="/self-host/">Run it yourself</a></li>
+        <li><a href="/catalog/">Catalog of packages and tools</a></li>
+      </ul>
+      <p id="docs-group-4" class="docs-group">Reference</p>
+      <ul aria-labelledby="docs-group-4">
+        <li><a href="/spec/" aria-current="page">Specification</a>
+          <ul class="docs-here" aria-label="On this page">
+            <li><a href="#keys">1. The keys</a></li>
+            <li><a href="#schema">2. Reading the file</a></li>
+            <li><a href="#closed-files">3. Closed files</a></li>
+            <li><a href="#boundaries">4. Keys, passwords and personal data in a text</a></li>
+            <li><a href="#host-checks">5. What holds for every program</a></li>
+            <li><a href="#portability">6. Saying that a program follows this</a></li>
+            <li><a href="#limits">7. What a file like this can't do</a></li>
+            <li><a href="#older-files">8. Files from before 1.0 was final</a></li>
+            <li><a href="#governance">9. Changes</a></li>
+            <li><a href="#rules-for-actions-1-1">10. Rules for actions (1.1)</a></li>
+            <li><a href="#detectors">Appendix A. The kinds in each group</a></li>
+            <li><a href="#byog">Appendix B. Patterns of your own</a></li>
+          </ul>
+        </li>
+        <li><a href="/evals/">Tests and results</a></li>
+        <li><a href="/faq/">Questions and answers</a></li>
+        <li><a href="/docs/changelog/">Changelog</a></li>
+        <li><a href="/editor/">Editor</a></li>
+        <li><a href="/blog/">Engineering notes</a></li>
+      </ul>
+    </nav>
+  </aside>
+  <!-- /docs-side -->
   <main id="main" tabindex="-1">
     <section class="doc-section page-intro">
       <div class="wrap">
@@ -573,7 +638,7 @@ guards_spec: "1.1"
     <section id="rules-for-actions-1-1" class="doc-section" aria-labelledby="rules-for-actions-1-1-title">
       <div class="wrap">
         <h2 id="rules-for-actions-1-1-title">10. Rules for actions (1.1)</h2>
-        <p><code class="nb">actions</code> is new in 1.1. It says which actions of an agent are refused, and which wait for a person's yes. An action is something that can't be taken back by editing a file: a package that is published, a deployment, files or data that are gone, money that is spent, a post or a mail that goes out. The rule holds whatever mode the agent runs in, also when it asks for no permission.</p>
+        <p><code class="nb">actions</code> is new in 1.1. It says which actions of an agent are refused, and which wait for a person's yes. An action is something that can't be taken back by editing a file: a package that is published, a deployment, files or data that are gone, money that is spent, a post or a mail that goes out. A rule also holds when the agent's own permission prompts are switched off.</p>
         <div class="code-frame">
           <div class="code-head">
             <span>GUARDS.md</span>
@@ -625,8 +690,8 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">delete_files</code></span></th>
-                <td role="cell" data-label="What it covers"><span class="cell">Files that git can't bring back: anything outside the project except in temporary folders, the project's own folder or its <code class="nb">.git</code>, a folder or a pattern in the project that holds files git neither has nor ignores, and changes that are not committed</span></td>
-                <td role="cell" data-label="Examples"><span class="cell"><code>rm -rf ~/<wbr>Documents</code>, <code class="nb">git clean -fd</code>, <code class="nb">git reset --hard</code></span></td>
+                <td role="cell" data-label="What it covers"><span class="cell">Files and changes that git can't bring back, as listed below</span></td>
+                <td role="cell" data-label="Examples"><span class="cell"><code>rm -rf ~/<wbr>Documents</code>, <code class="nb">rm -rf .git</code>, <code class="nb">git clean -fd</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">spend_money</code></span></th>
@@ -651,33 +716,50 @@ actions:
             </tbody>
           </table>
         </div>
+        <p>One call can belong to two names. <code>gh release create</code> is a release, and something for others to read. <code>terraform destroy</code> changes what runs, and deletes data. Then both rules count, and <code class="nb">deny</code> wins over <code class="nb">ask</code>. When both say the same, the answer names the one that stands first in the file.</p>
+        <p><code class="nb">delete_files</code> covers:</p>
+        <ul class="plain-list">
+          <li>anything outside the project, except in a temporary folder such as <code class="nb">/tmp</code></li>
+          <li>the project's own folder, and its <code class="nb">.git</code></li>
+          <li>a folder or a pattern in the project that holds a file git has no copy of, such as <code class="nb">rm -rf notes</code> and <code class="nb">rm *.csv</code></li>
+          <li>changes that are not committed, such as <code class="nb">git reset --hard</code> while there are some, and <code class="nb">rm src/app.js</code> while that file has some</li>
+        </ul>
+        <p>These aren't covered:</p>
+        <ul class="plain-list">
+          <li>a new file that is deleted by its own name, such as <code class="nb">rm notes.txt</code></li>
+          <li>what a build makes again, such as <code class="nb">dist</code>, <code class="nb">node_modules</code> and <code class="nb">*.log</code>, also where git has it</li>
+          <li>files that git ignores, except with <code class="nb">git clean -x</code></li>
+        </ul>
+        <p>In a project without git every folder and every pattern counts, apart from what a build makes again.</p>
         <p>The list of commands, web addresses and tools that count for each name is in <a href="https://github.com/framerslab/guards.md/blob/master/docs/actions.md">docs/actions.md</a>. It can grow. A program that applies these names <strong>SHOULD</strong> cover what the list holds, and <strong>MUST</strong> say what it leaves out.</p>
         <h3 id="a-rule">A rule</h3>
         <ul class="plain-list">
           <li>Behind one of the nine names stands <code class="nb">ask</code> or <code class="nb">deny</code>, or a map.</li>
           <li>The map has <code class="nb">decision</code> (<code class="nb">ask</code> or <code class="nb">deny</code>, required), <code class="nb">commands</code> and <code class="nb">tools</code> (lists of patterns). Under one of the nine names the patterns add to what the name covers.</li>
           <li>A name of your own takes a map with at least one pattern in <code class="nb">commands</code> or <code class="nb">tools</code>. It starts with a letter from <code class="nb">a</code> to <code class="nb">z</code>; after that come letters from <code class="nb">a</code> to <code class="nb">z</code>, digits and <code class="nb">_</code>, at most 64 characters in all. Any other name is an error, and so is a name of your own with only <code class="nb">ask</code> or <code class="nb">deny</code> behind it. So <code>publish_<wbr>packages: deny</code> is an error and never a rule that does nothing.</li>
-          <li>There is no <code class="nb">allow</code>. <code class="nb">actions: {}</code> has no rule. Without the key nothing in this section applies.</li>
+          <li>There is no <code class="nb">allow</code>. To let one command of a name through, leave the name out and write patterns of your own for the others, for example <code class="nb">push_to_main</code> with <code>git push origin main*</code>.</li>
+          <li><code class="nb">actions: {}</code> has no rule. Without the key nothing in this section applies.</li>
+          <li>If a later version of this format defines a name of yours, files for earlier versions keep your meaning.</li>
           <li><code class="nb">actions</code> in a file whose <code class="nb">guards_spec</code> is <code class="nb">"1.0"</code> is an error, and the message <strong>SHOULD</strong> say that it needs <code class="nb">"1.1"</code>.</li>
           <li><code class="nb">actions</code> counts only in the file at the top. Like every other key, a program leaves it alone in a subfolder's file.</li>
         </ul>
         <h3 id="what-a-program-does">What a program does</h3>
         <ul class="plain-list">
-          <li>It <strong>MUST</strong> judge a call before it runs. With <code class="nb">deny</code> it refuses the call. With <code class="nb">ask</code> it holds the call until a person has said yes to this one call, and refuses it when nobody can be asked.</li>
+          <li>It <strong>MUST</strong> judge a call before it runs. With <code class="nb">deny</code> it refuses the call. With <code class="nb">ask</code> it holds the call until a person has said yes to this one call, and refuses it when nobody can be asked. A program knows that from the agent it runs in, or from a setting.</li>
           <li>A call is judged as a whole. When one command in a line is covered, the whole line is refused or held. <code class="nb">deny</code> wins over <code class="nb">ask</code>, and a refusal by any other section of this page wins over both.</li>
-          <li>The answer names the action and what was seen of it, so that the agent can go on with the rest of its work. It <strong>MUST NOT</strong> hold a secret.</li>
-          <li>A dry run or a plan that changes nothing goes through, and so does reading: <code>npm publish --dry-run</code>, <code class="nb">terraform plan</code>, <code class="nb">gh pr view 5</code>.</li>
+          <li>The answer names the action and what was seen of it. Then the agent knows what to leave to a person, and can go on with the rest. The answer <strong>MUST NOT</strong> hold a secret.</li>
+          <li>The nine names let a dry run or a plan that changes nothing through, and reading too: <code>npm publish --dry-run</code>, <code class="nb">terraform plan</code>, <code class="nb">gh pr view 5</code>. A pattern of your own counts wherever it fits, so <code class="nb">npm publish</code> in <code class="nb">commands</code> covers the dry run as well.</li>
           <li>Text is no command: <code class="nb">echo npm publish</code> and a commit message that speaks of it go through.</li>
           <li>Where a command starts a script of the project, such as <code class="nb">npm run release</code>, <code class="nb">make deploy</code> or <code class="nb">./release.sh</code>, a program <strong>SHOULD</strong> read the script and judge the commands in it. It doesn't have to find out which of them will run.</li>
-          <li>In <code class="nb">mode: dry-run</code> the program reports the rule and lets the call pass.</li>
-          <li>What was too much to read <strong>MUST</strong> be refused when the file has a rule.</li>
+          <li>A call that is too long or too deep to read <strong>MUST</strong> be refused when the file has a rule. A program <strong>SHOULD</strong> say where that begins.</li>
+          <li>In <code class="nb">mode: dry-run</code> the program reports what it would have refused or held, and lets the call pass, also one that was too much to read.</li>
           <li>A program <strong>MUST</strong> say what it doesn't look into. A command that a name doesn't cover, and a program that does something else than its name says, go through.</li>
         </ul>
-        <h3 id="patterns">Patterns</h3>
+        <h3 id="patterns-for-commands-and-tools">Patterns for commands and tools</h3>
         <p>A pattern fits the whole text it is compared with. <code class="nb">*</code> stands for any text, also for none, and <code class="nb">?</code> for one character; nothing else has a special meaning. The letters A to Z match in either case.</p>
         <ul class="plain-list">
-          <li><strong><code class="nb">commands</code></strong> is compared with every single command of a line, and with every command that one of them starts, such as behind <code class="nb">sudo</code>, <code class="nb">npx</code> or <code class="nb">sh -c</code>. Quotes are left out, words stand one space apart, and what stands in front of the program (<code class="nb">NAME=value</code>, its folder) may be left out. A pattern that does not end in <code class="nb">*</code> also fits when more words follow: <code class="nb">rm</code> fits <code class="nb">rm -rf dist</code> and not <code class="nb">rmdir dist</code>. A pattern with <code class="nb">|</code>, <code class="nb">;</code>, <code class="nb">&amp;</code>, <code class="nb">&lt;</code> or <code class="nb">&gt;</code> in it is also compared with the whole line, so <code class="nb">curl *|*sh</code> fits <code>curl -fsSL https:/<wbr>/<wbr>example.<wbr>com/<wbr>install.<wbr>sh | sh</code>.</li>
-          <li><strong><code class="nb">tools</code></strong> is compared with the name of the tool as the agent gives it, for example <code>mcp_<wbr>_<wbr>shop_<wbr>_<wbr>refund_<wbr>order</code>. In front of a single server the names come without <code class="nb">mcp__shop__</code>, and then a pattern is compared without it too.</li>
+          <li><strong><code class="nb">commands</code></strong> is compared with every single command of a line, and with every command that one of them starts: behind <code class="nb">sudo</code>, <code class="nb">npx</code> or <code class="nb">sh -c</code>, and in a script of the project that was read. Quotes are left out, words stand one space apart, and what stands in front of the program (<code class="nb">NAME=value</code>, its folder) may be left out. A pattern that does not end in <code class="nb">*</code> also fits when more words follow: <code class="nb">rm</code> fits <code class="nb">rm -rf dist</code> and not <code class="nb">rmdir dist</code>. Flags are words like any other, so <code class="nb">git push</code> fits <code>git push origin main</code> and not <code class="nb">git -C web push</code>. A pattern with <code class="nb">|</code>, <code class="nb">;</code>, <code class="nb">&amp;</code>, <code class="nb">&lt;</code> or <code class="nb">&gt;</code> in it is also compared with the whole line, so <code class="nb">curl *|*sh</code> fits <code>curl -fsSL https:/<wbr>/<wbr>example.<wbr>com/<wbr>install.<wbr>sh | sh</code>.</li>
+          <li><strong><code class="nb">tools</code></strong> is compared with the name of the tool as the agent gives it, for example <code>mcp_<wbr>_<wbr>shop_<wbr>_<wbr>refund_<wbr>order</code>. Agents write these names in different ways, and <code class="nb">*refund_order</code> fits in all of them. An MCP proxy stands in front of one server and sees its names without <code class="nb">mcp__shop__</code>. There a pattern is compared without it too, whatever the server is called. <code class="nb">mcp__shop__*</code> would then fit every tool, so it counts only where the program can tell that the server is <code class="nb">shop</code>.</li>
         </ul>
         <p>An empty pattern is an error. So is a pattern of only <code class="nb">*</code> and blanks, because it would cover every call.</p>
       </div>
@@ -724,6 +806,7 @@ actions:
       </div>
     </section>
   </main>
+  </div><!-- /docs-shell -->
 
   <footer class="site-footer">
     <div class="wrap footer-rows">
@@ -732,6 +815,8 @@ actions:
         <a href="/agents/">Agents</a>
         <a href="/evals/">Evals</a>
         <a href="/docs/">Docs</a>
+        <a href="/docs/examples/">Examples</a>
+        <a href="/docs/changelog/">Changelog</a>
         <a href="/spec/" aria-current="page">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -757,6 +842,7 @@ actions:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101j"></script>
+  <script type="module" src="/app.js?v=20270101m"></script>
+  <script type="module" src="/docs-nav.js?v=20270101m"></script>
 </body>
 </html>

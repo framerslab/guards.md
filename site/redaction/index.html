@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101j" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101m" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101j" />
-  <script src="/theme-init.js?v=20270101j"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101j" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101m" />
+  <script src="/theme-init.js?v=20270101m"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101m" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -135,6 +135,63 @@
     </div>
   </header>
 
+  <div class="docs-shell">
+  <!-- docs-side: scripts/site/docs.mjs writes this -->
+  <aside class="docs-side" aria-label="Documentation">
+    <div class="docs-tools">
+      <form class="docs-search" role="search" action="/docs/">
+        <label class="visually-hidden" for="docs-query">Search the documentation</label>
+        <input id="docs-query" name="q" type="search" placeholder="Search the docs" autocomplete="off" autocapitalize="off" spellcheck="false" aria-controls="docs-results" aria-describedby="docs-said" />
+      </form>
+      <button type="button" class="plain-btn docs-menu-key" data-docs-menu aria-expanded="false" aria-controls="docs-nav">All pages</button>
+    </div>
+    <p id="docs-said" class="docs-said" role="status"></p>
+    <ul id="docs-results" class="docs-results" hidden></ul>
+    <nav id="docs-nav" class="docs-nav" aria-label="Pages of the documentation">
+      <p id="docs-group-1" class="docs-group">Get started</p>
+      <ul aria-labelledby="docs-group-1">
+        <li><a href="/docs/">Set up GUARDS.md</a></li>
+        <li><a href="/docs/examples/">Examples to copy</a></li>
+        <li><a href="/docs/actions/">Rules for actions</a></li>
+        <li><a href="/yolo-mode/">Agents without prompts</a></li>
+        <li><a href="/ignore-files/">Ignore files of each agent</a></li>
+      </ul>
+      <p id="docs-group-2" class="docs-group">Coding agents</p>
+      <ul aria-labelledby="docs-group-2">
+        <li><a href="/agents/">All agents</a></li>
+        <li><a href="/agents/claude-code/">Claude Code</a></li>
+        <li><a href="/agents/codex/">Codex</a></li>
+        <li><a href="/agents/copilot/">GitHub Copilot</a></li>
+        <li><a href="/agents/opencode/">OpenCode</a></li>
+        <li><a href="/agents/antigravity/">Antigravity</a></li>
+      </ul>
+      <p id="docs-group-3" class="docs-group">Your own app</p>
+      <ul aria-labelledby="docs-group-3">
+        <li><a href="/packages/">Libraries for ten languages</a></li>
+        <li><a href="/redaction/" aria-current="page">Secrets in streamed replies</a>
+          <ul class="docs-here" aria-label="On this page">
+            <li><a href="#live-diff">See it work</a></li>
+            <li><a href="#stacks">Use it in your app</a></li>
+            <li><a href="#formats">What it recognises</a></li>
+            <li><a href="#limits">What it does not do</a></li>
+          </ul>
+        </li>
+        <li><a href="/guardrails/">What guardrails are</a></li>
+        <li><a href="/self-host/">Run it yourself</a></li>
+        <li><a href="/catalog/">Catalog of packages and tools</a></li>
+      </ul>
+      <p id="docs-group-4" class="docs-group">Reference</p>
+      <ul aria-labelledby="docs-group-4">
+        <li><a href="/spec/">Specification</a></li>
+        <li><a href="/evals/">Tests and results</a></li>
+        <li><a href="/faq/">Questions and answers</a></li>
+        <li><a href="/docs/changelog/">Changelog</a></li>
+        <li><a href="/editor/">Editor</a></li>
+        <li><a href="/blog/">Engineering notes</a></li>
+      </ul>
+    </nav>
+  </aside>
+  <!-- /docs-side -->
   <main id="main" tabindex="-1">
     <section class="doc-section page-intro">
       <div class="wrap">
@@ -328,6 +385,7 @@ export async function* streamGuardedReply(userPrompt: string) {
       </div>
     </section>
   </main>
+  </div><!-- /docs-shell -->
 
   <footer class="site-footer">
     <div class="wrap footer-rows">
@@ -336,6 +394,8 @@ export async function* streamGuardedReply(userPrompt: string) {
         <a href="/agents/">Agents</a>
         <a href="/evals/">Evals</a>
         <a href="/docs/">Docs</a>
+        <a href="/docs/examples/">Examples</a>
+        <a href="/docs/changelog/">Changelog</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -361,7 +421,8 @@ export async function* streamGuardedReply(userPrompt: string) {
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101j"></script>
-  <script type="module" src="/demo.js?v=20270101j"></script>
+  <script type="module" src="/app.js?v=20270101m"></script>
+  <script type="module" src="/docs-nav.js?v=20270101m"></script>
+  <script type="module" src="/demo.js?v=20270101m"></script>
 </body>
 </html>

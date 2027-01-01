@@ -8,9 +8,9 @@ import {
   redactOnePass,
   scanDeterministic,
   validateCustomDetectorsConfig,
-} from './tier0-engine.js?v=20270101j';
-import { createDefaultGuardsPolicy, parseGuardsPolicy, renderDenyPaths } from './editor/reader.js?v=20270101j';
-import { COMPILER_MODEL_VERSION, scoreFacetsInt8 } from './guards-compiler-weights.js?v=20270101j';
+} from './tier0-engine.js?v=20270101m';
+import { createDefaultGuardsPolicy, parseGuardsPolicy, renderDenyPaths } from './editor/reader.js?v=20270101m';
+import { COMPILER_MODEL_VERSION, scoreFacetsInt8 } from './guards-compiler-weights.js?v=20270101m';
 
 /** Canonical fenced GUARDS.md link block inserted near the top of existing AGENTS.md files. */
 export const CANONICAL_AGENTS_FENCE = `<!-- guards-md:start -->
@@ -549,8 +549,10 @@ export function serializeGuardsPolicy(policy, markdownBody) {
   if (actionEntries.length > 0) {
     lines.push('actions:');
     for (const [actName, actVal] of actionEntries) {
-      const dec = typeof actVal === 'string' ? actVal : (actVal?.decision || 'deny');
-      lines.push(`  ${actName}: ${dec === 'ask' ? 'ask' : 'deny'}`);
+      const dec = (typeof actVal === 'string' ? actVal : actVal?.decision) === 'ask' ? 'ask' : 'deny';
+      const lists = ['commands', 'tools'].filter((key) => Array.isArray(actVal?.[key]) && actVal[key].length > 0);
+      if (lists.length === 0) lines.push(`  ${actName}: ${dec}`);
+      else lines.push(`  ${actName}:`, `    decision: ${dec}`, ...lists.flatMap((key) => [`    ${key}:`, ...actVal[key].map((one) => `      - ${yamlQuote(one)}`)]));
     }
   }
   lines.push(

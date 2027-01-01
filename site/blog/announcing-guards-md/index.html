@@ -24,14 +24,14 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101j" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101m" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101j" />
-  <script src="/theme-init.js?v=20270101j"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101j" />
-  <link rel="stylesheet" href="/blog/announcing-guards-md/announcing.css?v=20270101j" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101m" />
+  <script src="/theme-init.js?v=20270101m"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101m" />
+  <link rel="stylesheet" href="/blog/announcing-guards-md/announcing.css?v=20270101m" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -162,7 +162,7 @@
       <div class="wrap">
         <p class="breadcrumb"><a href="/blog/">Engineering notes</a> · <time datetime="2027-01-01">1 January 2027</time></p>
         <h1>Announcing GUARDS.md</h1>
-        <p class="prose">We are releasing version 1.6.1 of our tools and libraries for the <code>GUARDS.md</code> file format (Apache-2.0, first published 27 December 2026). One file at the top of a repository lists paths that coding agents and wrapped local Model Context Protocol (<code>MCP</code>) servers must keep closed (such as private keys, cloud credentials, TLS certificates, customer exports, and <code>.env</code> files), alongside secret and personal-data formats that applications redact from inputs, tool outputs, and streamed replies.</p>
+        <p class="prose">We are releasing version 1.6.2 of our tools and libraries for the <code>GUARDS.md</code> file format (Apache-2.0, first published 27 December 2026). One file at the top of a repository lists paths that coding agents and wrapped local Model Context Protocol (<code>MCP</code>) servers must keep closed (such as private keys, cloud credentials, TLS certificates, customer exports, and <code>.env</code> files), alongside secret and personal-data formats that applications redact from inputs, tool outputs, and streamed replies.</p>
         <p class="prose">Each boundary is configured explicitly outside the model. Our coding-agent hook checks tool requests before execution, a separate lock command writes native sandbox profiles for Claude Code and Codex, a stdio proxy filters wrapped local MCP servers, and libraries in ten languages redact supported patterns in applications. All ten (JavaScript and TypeScript, Python, Go, Rust, Java, .NET, Ruby, PHP, C++, and Elixir) run the same <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json">268 shared conformance cases</a> on every change, on Linux, macOS, and Windows, and give the same answers to <a href="https://github.com/framerslab/guards.md/tree/master/conformance/agree">45,041 generated lines</a>. Rust depends only on <code class="nb">regex-lite</code>; the others use the standard library alone.</p>
         <div class="code-frame">
           <div class="code-head">
@@ -261,7 +261,7 @@ npx guards-md@latest lock            # adds deny_paths to Claude Code and Codex 
     <section id="evals" class="doc-section" aria-labelledby="evals-title">
       <div class="wrap">
         <h2 id="evals-title">Evaluation results</h2>
-        <p>Every pull request in <code>framerslab/<wbr>guards.md</code> runs against <a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">3,929 shell, file, and Git test calls</a> in CI (2,223 evasions refused and 1,706 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.6.1 refused 11 calls (five <code>.env</code> reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). On Linux, macOS, and Windows CI runners, the pre-tool hook adds 40 to 150 ms per call (typically under 1 s on a busy laptop, with a 10 s fail-closed ceiling and zero network calls), while the OS sandbox lock adds 4 to 27 ms per command in a 100,000-file repository (<a href="/evals/#latency">full latency comparison table</a>). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off (<a href="/yolo-mode/">YOLO mode details</a>).</p>
+        <p>Every pull request in <code>framerslab/<wbr>guards.md</code> runs against <a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">3,929 shell, file, and Git test calls</a> in CI (2,223 evasions refused and 1,706 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.6.2 refused 11 calls (five <code>.env</code> reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). On Linux, macOS, and Windows CI runners, the pre-tool hook adds 40 to 150 ms per call (typically under 1 s on a busy laptop, with a 10 s fail-closed ceiling and zero network calls), while the OS sandbox lock adds 4 to 27 ms per command in a 100,000-file repository (<a href="/evals/#latency">full latency comparison table</a>). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off (<a href="/yolo-mode/">YOLO mode details</a>).</p>
         <p>The tabs below cover file-access regression tests, split-chunk streaming redaction, and a separate AgentOS memory study (some multi-session transcripts in the memory study remain private):</p>
 
         <figure class="an-figure" data-an-bench-fig aria-labelledby="an-fig2-title">
@@ -461,7 +461,7 @@ brew install framerslab/tap/guards-md   # install guards-md and mcp-guards via H
         </div>
 
         <p>For application redaction and policy checks, each runtime's current install command or artifact is listed below, with one-click copy buttons and runnable examples on <a href="/packages/"><code>/packages/</code></a>:</p>
-        <div class="table-scroll" role="region" aria-label="Language libraries for GUARDS.md 1.6.1">
+        <div class="table-scroll" role="region" aria-label="Language libraries for GUARDS.md 1.6.2">
           <table role="table" class="ruled-table stack-table an-stack-safe">
             <thead role="rowgroup">
               <tr role="row">
@@ -483,17 +483,17 @@ brew install framerslab/tap/guards-md   # install guards-md and mcp-guards via H
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="/packages/#go">Go (Golang)</a></th>
-                <td role="cell" data-label="Install or artifact"><span><code class="nb">go get guards.md@v1.6.1</code></span></td>
+                <td role="cell" data-label="Install or artifact"><span><code class="nb">go get guards.md@v1.6.2</code></span></td>
                 <td role="cell" data-label="Notes"><span>Go 1.22+; standard library only; 268 shared cases.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="/packages/#rust">Rust</a></th>
-                <td role="cell" data-label="Install or artifact"><span><code>cargo add <span class="nb">--git</span> https://github.com/<wbr>framerslab/<wbr>guards.md <span class="nb">--tag</span> v1.6.1 guards</code></span></td>
+                <td role="cell" data-label="Install or artifact"><span><code>cargo add <span class="nb">--git</span> https://github.com/<wbr>framerslab/<wbr>guards.md <span class="nb">--tag</span> v1.6.2 guards</code></span></td>
                 <td role="cell" data-label="Notes"><span>Rust 1.74+; depends only on <code class="nb">regex-lite</code>; git tag until crates.io publish; 268 shared cases.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="/packages/#java">Java, Kotlin, Scala</a></th>
-                <td role="cell" data-label="Install or artifact"><span>Release artifact <code class="nb">guards-md-1.6.1.jar</code> (<code>md.guards:<wbr><span class="nb">guards-md</span></code>)</span></td>
+                <td role="cell" data-label="Install or artifact"><span>Release artifact <code class="nb">guards-md-1.6.2.jar</code> (<code>md.guards:<wbr><span class="nb">guards-md</span></code>)</span></td>
                 <td role="cell" data-label="Notes"><span>Java 17+, Kotlin, and Scala 2.13 / 3; standard library only; GitHub release jar until Maven Central; 268 shared cases.</span></td>
               </tr>
               <tr role="row">
@@ -508,7 +508,7 @@ brew install framerslab/tap/guards-md   # install guards-md and mcp-guards via H
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="/packages/#php">PHP</a></th>
-                <td role="cell" data-label="Install or artifact"><span>Single file <code>packages/<wbr><span class="nb">guards-php</span>/<wbr>src/<wbr>Guards.php</code> at <code>v1.6.1</code></span></td>
+                <td role="cell" data-label="Install or artifact"><span>Single file <code>packages/<wbr><span class="nb">guards-php</span>/<wbr>src/<wbr>Guards.php</code> at <code>v1.6.2</code></span></td>
                 <td role="cell" data-label="Notes"><span>PHP 8.1+; standard library only; direct file download until Packagist; dedicated PHP test suite; 268 shared cases.</span></td>
               </tr>
               <tr role="row">
@@ -518,7 +518,7 @@ brew install framerslab/tap/guards-md   # install guards-md and mcp-guards via H
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="/packages/#elixir">Elixir</a></th>
-                <td role="cell" data-label="Install or artifact"><span><code>{:guards_md, github: "framerslab/<wbr>guards.md", tag: "v1.6.1", sparse: "packages/<wbr><span class="nb">guards-ex</span>"}</code></span></td>
+                <td role="cell" data-label="Install or artifact"><span><code>{:guards_md, github: "framerslab/<wbr>guards.md", tag: "v1.6.2", sparse: "packages/<wbr><span class="nb">guards-ex</span>"}</code></span></td>
                 <td role="cell" data-label="Notes"><span>Elixir 1.15+ on OTP 26+; no dependencies; from the repository until Hex; 268 shared cases.</span></td>
               </tr>
             </tbody>
@@ -557,6 +557,8 @@ brew install framerslab/tap/guards-md   # install guards-md and mcp-guards via H
         <a href="/agents/">Agents</a>
         <a href="/evals/">Evals</a>
         <a href="/docs/">Docs</a>
+        <a href="/docs/examples/">Examples</a>
+        <a href="/docs/changelog/">Changelog</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -582,7 +584,7 @@ brew install framerslab/tap/guards-md   # install guards-md and mcp-guards via H
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101j"></script>
-  <script type="module" src="/blog/announcing-guards-md/announcing.js?v=20270101j"></script>
+  <script type="module" src="/app.js?v=20270101m"></script>
+  <script type="module" src="/blog/announcing-guards-md/announcing.js?v=20270101m"></script>
 </body>
 </html>

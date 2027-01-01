@@ -1073,7 +1073,7 @@ fn set_scalar(
 
 fn check_entry(owner: &str, item: &str, limit: usize, line: usize) -> Result<(), ParseError> {
     let message = match owner {
-        "commands" | "tools" if item.trim_matches(['*', ' ']).is_empty() => {
+        "commands" | "tools" if item.trim_matches(|c| c == '*' || c == ' ').is_empty() => {
             "Add a character other than a star or space to the pattern"
         }
         "presets" if !VALID_PRESETS.contains(&item) => "Unknown PII preset",

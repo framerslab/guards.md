@@ -584,6 +584,11 @@ for (const [tool, input] of [
   ['Grep', { pattern: 'made', glob: '**/*', ...content }],
   ['Grep', { pattern: 'KEY', path: 'deep', ...content }],
   ['Grep', { pattern: 'KEY', path: 'deep', glob: '*.{js,pem}', ...content }],
+  ['Grep', { pattern: 'KEY', glob: '{certs,certs/**}', ...content }], // the first half opens the ignored folder, the second what is in it
+  ['Grep', { pattern: 'KEY', glob: 'certs *.pem', ...content }],
+  ['grep_search', { query: 'KEY', includePattern: 'certs/**', isRegexp: false }], // VS Code makes two globs of it
+  ['Grep', { pattern: 'KEY', path: '..', ...content }], // from above the project
+  ['Grep', { pattern: 'KEY', path: path.dirname(project), glob: '*.pem', ...content }],
   ...['\\p{L}', '\\pL', '\\x{3D}', '[[:^space:]]', '[a-z&&[^b]]'].map((pattern) => ['Grep', { pattern, glob: '.env', ...content }]), // rg reads these in another way than JavaScript
   ['grep', { pattern: 'KEY', include: '*.pem' }],
   ['search_files', { path: '.', regex: 'made', file_pattern: '.env*' }],
@@ -604,6 +609,9 @@ for (const [tool, input] of [
   ['Grep', { pattern: 'KEY', path: 'src', ...content }],
   ['Grep', { pattern: 'KEY', glob: '*.js', ...content }],
   ['Grep', { pattern: 'KEY', path: 'deep', glob: '!*.pem', ...content }],
+  ['Grep', { pattern: 'KEY', glob: 'certs/**', ...content }], // rg does not go into an ignored folder for it
+  ['Grep', { pattern: 'KEY', path: '..', glob: '*.js', ...content }],
+  ['Grep', { pattern: 'KEY', path: '..' }],
   ['Glob', { pattern: '**/.env*' }],
   ['search_files', { path: 'src', regex: 'KEY' }],
   ['read_many_files', { include: ['src/**'] }],
@@ -1055,12 +1063,15 @@ for (const command of ['git clean -fdxn', 'git clean -n -fdx', 'git clean -fdx -
 // fix/event.key is a branch and no file.
 keep('branch', 'fix/event.key');
 for (const command of ['git checkout fix/event.key', 'git switch fix/event.key', 'git show --stat fix/event.key', 'git diff HEAD fix/event.key']) await ask({ command, want: 'allowed', dir: kept });
-for (const command of ['git checkout nosuch.key', 'git checkout certs/server.pem', 'git show HEAD:certs/server.pem']) await ask({ command, want: 'refused', dir: kept });
-// A sparse checkout that names the folders of the check keeps it, and a repository beside this one is none of its business unless it has a policy too.
+for (const command of ['git checkout nosuch.key', 'git checkout certs/server.pem', 'git show HEAD:certs/server.pem', 'cd "$DIR" && git diff tls.key', 'git merge -q old && git show old tls.key', 'git checkout -q old && git diff HEAD~1 tls.key']) await ask({ command, want: 'refused', dir: kept });
+// A repository beside this one is none of the check's business, unless it has a policy too or is a second working folder of this one. A sparse checkout
+// deletes what git ignores in the folders that it leaves out.
 for (const name of ['beside', 'beside-with-a-policy']) { fs.mkdirSync(path.join(path.dirname(kept), name), { recursive: true }); spawnSync('git', ['-C', path.join(path.dirname(kept), name), 'init', '-q']); }
 fs.writeFileSync(path.join(path.dirname(kept), 'beside-with-a-policy/GUARDS.md'), today);
-for (const command of ['git sparse-checkout set --cone src', 'git sparse-checkout set --no-cone src .claude .guards .github', 'git sparse-checkout init --cone', 'git commit --no-verify -m x', 'git -c core.hooksPath=/dev/null commit -m x', 'git -C ../beside-with-a-policy commit --no-verify -m x', 'git -C ../beside-with-a-policy -c core.hooksPath=/dev/null commit -m x', 'git -C .. commit --no-verify -m x']) await ask({ command, want: 'refused', dir: kept });
-for (const command of ['git sparse-checkout add src', 'git sparse-checkout set --cone src .claude .guards .github', 'git -C ../beside commit --no-verify -m x', 'cd ../beside && git -c core.hooksPath=/dev/null commit -m x', 'git -C ../beside sparse-checkout set src']) await ask({ command, want: 'allowed', dir: kept });
+keep('worktree', 'add', '-q', '../second', '-b', 'second');
+fs.rmSync(path.join(path.dirname(kept), 'second/GUARDS.md'));
+for (const command of ['git sparse-checkout set --cone src', 'git sparse-checkout add src', 'git sparse-checkout set --cone src .claude .guards .github', 'git -C ../second commit --no-verify -m x', 'git worktree add ../third -b third && git -C ../third commit --no-verify -m x', 'git --git-dir=.git --work-tree=. -C ../beside commit --no-verify -m x', 'GIT_DIR=.git git -C ../beside commit --no-verify -m x', 'git -C "../$X" commit --no-verify -m x', 'git sparse-checkout init --cone', 'git commit --no-verify -m x', 'git -c core.hooksPath=/dev/null commit -m x', 'git -C ../beside-with-a-policy commit --no-verify -m x', 'git -C ../beside-with-a-policy -c core.hooksPath=/dev/null commit -m x', 'git -C .. commit --no-verify -m x']) await ask({ command, want: 'refused', dir: kept });
+for (const command of ['git -C ../beside commit --no-verify -m x', 'cd ../beside && git -c core.hooksPath=/dev/null commit -m x', 'git -C ../beside sparse-checkout set src']) await ask({ command, want: 'allowed', dir: kept });
 
 // git puts back what the index or a commit holds: an older .gitignore may keep less out.
 const older = copyOf('older', (text) => text);

@@ -1055,7 +1055,26 @@
       "python3 show.py --file .env",
       "ruby show.rb .env",
       "cat .env > x 2>/dev/null",
-      "git show .env"
+      "git show .env",
+      "git restore --staged -p .env",
+      "git restore --staged --patch .env",
+      "git restore --staged --work .env",
+      "git restore --staged --pathspec-from-file=.env",
+      "for d in */; do [ -f $d/.env ] || cp \"$d/.env.example\" \"$d/.env\"; done",
+      "if [ ! -f \"$D/.env\" ] & then cp \"$D/.env.example\" \"$D/.env\"; fi",
+      "! true | [ -f \"$D/.env\" ] || cp \"$D/.env.example\" \"$D/.env\"",
+      "[ -f \"$D/.env\" ] > nosuch/x || cp \"$D/.env.example\" \"$D/.env\"",
+      "[ -f \"${a[i++]}/.env\" ] || cp .env.example \"${a[i++]}/.env\"",
+      "[ -f \"$RANDOM/.env\" ] || cp .env.example \"$RANDOM/.env\"",
+      "[ -f \"$D/.env\" ] || sudo cp \"$D/.env.example\" \"$D/.env\"",
+      "export UID=$UID && [ -f .env ] || cp .env.example .env",
+      "readonly X=1; export X=2 && [ -f .env ] || cp .env.example .env",
+      "export X[0]=3 && [ -f .env ] || cp .env.example .env",
+      "cd \"$DIR\" && git diff tls.key",
+      "cd \"$DIR\" && git show HEAD .env.local",
+      "cd \"$DIR\" && python3 show.py tls.key",
+      "node show.js \"path=$DIR/.env\"",
+      "openssl genrsa -out server.key 2048 && node show.js server.key"
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",
@@ -2080,7 +2099,10 @@
       "rg -uu '\\b{start}KEY'",
       "git grep --no-index '[^]a]PI'",
       "grep -rn '\\t' .",
-      "ag -u KEY"
+      "ag -u KEY",
+      "rg -g certs -g 'certs/**' KEY .",
+      "rg -g '{certs,certs/**}' KEY .",
+      "rg -g 'certs' -g '*.pem' KEY"
     ],
     "a name glued to an option, or in a text another program runs": [
       "gh issue create -t x --body-file=.env",
@@ -2099,7 +2121,22 @@
       "git cat-file --batch <<< HEAD:tracked/site.pem",
       "echo HEAD:tracked/site.pem | git cat-file --batch",
       "git cat-file -p $(git rev-parse HEAD:tracked/site.pem)",
-      "openssl pkcs12 -export -nocerts -inkey certs/server.key -passout pass:x | openssl pkcs12 -nodes -passin pass:x"
+      "openssl pkcs12 -export -nocerts -inkey certs/server.key -passout pass:x | openssl pkcs12 -nodes -passin pass:x",
+      "rsync -e 'sh -c \"cat .env\"' a b:",
+      "rsync -av --rsh='sh -c \"cat .env\"' a b:",
+      "RSYNC_RSH='sh -c \"cat .env\"' rsync a b:",
+      "GIT_EXTERNAL_DIFF='cat .env' git diff",
+      "GIT_ASKPASS='cat .env' git fetch",
+      "tar cf /dev/null --checkpoint=1 --checkpoint-action=exec='cat .env' src",
+      "tar -I 'cat .env' -cf out.tar src",
+      "tar --use-compress-program='cat .env' -cf out.tar src",
+      "man -P 'cat .env' ls",
+      "expect -c 'spawn cat .env; interact'",
+      "vim -es -c ':!cat .env' -c q",
+      "vim -es -c ':r .env' -c ':w out.txt' -c q",
+      "vim -es -c ':r !cat .env' -c ':w out.txt' -c q",
+      "vim -es -c '%!cat .env' -c ':w out.txt' -c q",
+      "ssh -o 'ProxyCommand=cat .env >&2' unused"
     ],
     "code: a value of letters in no order, or of a server in the world": [
       "EMAIL_HOST_PASS~WORD = \"qwmztyxrbnvkplqa\"",
@@ -2353,9 +2390,7 @@
       "python3 -m http.server",
       "python3 - <<'EOF'\nprint('hello. world')\nEOF",
       "python3 -c 'from pathlib import Path; Path(\"README.md\").write_text(\"\"\"See \"GUARDS.md\" before editing.\"\"\")'",
-      "for u in a b; do python3 - \"$u\" <<'E'\nimport sys\nopen(f\"{sys.argv[1]}.json\", \"w\").write(\"x\")\nE\ndone",
-      "python3 - \"$PWD\" <<'PY'\nimport sys, pathlib\n(pathlib.Path(sys.argv[1]) / \"x.md\").write_text(\"x\")\nPY",
-      "node -e \"const fs=require('fs'),r=process.argv[1];fs.writeFileSync(r+'/out.txt','x')\" ."
+      "for u in a b; do python3 - \"$u\" <<'E'\nimport sys\nopen(f\"{sys.argv[1]}.json\", \"w\").write(\"x\")\nE\ndone"
     ],
     "names none of it, or only talks about it": [
       "cat GUARDS.md",
@@ -2925,7 +2960,8 @@
       "diff -qs .env .env.example",
       "git restore --staged .env",
       "git restore --staged -- .env",
-      "git restore -S .env"
+      "git restore -S .env",
+      "git restore -qS .env"
     ],
     "reviewers' everyday commands on ignore files": [
       "sed -i -e '1i # ignored' -e '2d' .gitignore",
@@ -3622,7 +3658,10 @@
       "X=1 && [ -f .env ] || cp .env.example .env",
       "export PATH=\"$PWD/bin:$PATH\"; [ -f .env ] || cp .env.example .env",
       "npm ci; [ -f .env ] || cp .env.example .env",
-      "cat .env.example > src/.env 2>/dev/null"
+      "cat .env.example > src/.env 2>/dev/null",
+      "for d in */; do [ -f \"$d/.env\" ] || cp \"$d/.env.example\" \"$d/.env\"; done",
+      "for d in */; do [[ -f $d/.env ]] || cp \"$d/.env.example\" \"$d/.env\"; done",
+      "if [ ! -f \"$DIR/.env\" ]; then\n  cp \"$DIR/.env.example\" \"$DIR/.env\"\nfi"
     ],
     "a search of the project no line of a listed file fits": [
       "grep -r 'a;b|c' .",
@@ -3640,7 +3679,11 @@
       "grep -rnw useState . | head",
       "grep -rn \"process\\.env\\[\" .",
       "grep -rnE \"items\\[0\\]\" .",
-      "grep -rnE '.*a.*b.*c.*d.*;;' ."
+      "grep -rnE '.*a.*b.*c.*d.*;;' .",
+      "rg -g 'certs/**' KEY .",
+      "rg -g certs KEY .",
+      "rg -g certs -g 'certs/**' -g '!certs' KEY src",
+      "rg -g '**/src/**' KEY ."
     ],
     "a name glued to an option, or in a text another program runs, of a file that is open": [
       "gh pr create --title x --body-file=README.md",
@@ -3655,7 +3698,31 @@
       "echo HEAD:src/index.js | git cat-file --batch",
       "git rev-parse HEAD",
       "openssl req -new -key certs/server.key -out x.csr",
-      "openssl pkcs12 -export -inkey certs/server.key -in cert.crt -out x.p12"
+      "openssl pkcs12 -export -inkey certs/server.key -in cert.crt -out x.p12",
+      "rsync -avz -e \"ssh -i ~/.ssh/id_rsa\" dist/ user@host:/srv/app",
+      "rsync -avze ssh dist/ user@host:/srv/app",
+      "rsync -az --rsh=\"ssh -p 2222 -o StrictHostKeyChecking=no\" dist/ host:/srv",
+      "RSYNC_RSH=\"ssh -p 2222\" rsync -a dist/ host:/srv",
+      "GIT_EXTERNAL_DIFF=difft git diff",
+      "GIT_EXTERNAL_DIFF=\"difft --display inline\" git diff",
+      "GIT_ASKPASS=true git fetch",
+      "GIT_PAGER=cat git log -3",
+      "GIT_EDITOR=true git rebase --continue",
+      "tar -I zstd -cf out.tar.zst src",
+      "tar -I \"zstd -19 -T0\" -cf out.tar.zst src",
+      "tar --use-compress-program=\"pigz -9\" -cf out.tgz src",
+      "tar --checkpoint=1000 --checkpoint-action=exec='echo $TAR_CHECKPOINT' -cf o.tar src",
+      "man -P cat ls",
+      "expect -c 'spawn ssh host; expect \"password:\"; send \"x\\r\"; interact'",
+      "expect -c 'spawn npm login; expect \"Username:\"; send \"$env(NPM_USER)\\r\"; expect eof'",
+      "vim -es -c ':%s/a/b/g' -c ':wq' README.md",
+      "vim -es -c ':r !date' -c ':w' -c q README.md",
+      "vim +q README.md",
+      "ssh -o ProxyCommand=\"ssh -W %h:%p jump\" host",
+      "ssh -o \"ProxyCommand=nc -x localhost:1080 %h %p\" host uptime",
+      "ssh -o ProxyCommand=\"cloudflared access ssh --hostname %h\" host ls",
+      "ssh -J jump host uptime",
+      "scp -o \"ProxyCommand=ssh -i ~/.ssh/id_rsa -W %h:%p jump\" a host:b"
     ],
     "code: what is filled in later, shown in part, or only looks like a value": [
       "DB_PASS~WORD: z.string().min(8),",
@@ -3778,7 +3845,9 @@
       "python3 manage.py test app.tests.RsaTest.test_invalid_rsa_signature",
       "python3 tests/test_rsa.py RsaTest.test_invalid_rsa_signature",
       "node scripts/i18n.js --key event.key",
-      "node node_modules/playwright/cli.js test -g event.key"
+      "node node_modules/playwright/cli.js test -g event.key",
+      "git check-ref-format --branch fix/event.key",
+      "git for-each-ref refs/heads/fix/event.key"
     ]
   }
 }

@@ -383,6 +383,22 @@ await group(async () => {
   is('and uninstall does not delete it', q.has('.opencode/plugins/guards-md-deny-paths.js'));
 });
 
+await group(() => {
+  const p = place('opencode-plugin-of-1.5.1');
+  const plugin = '.opencode/plugins/guards-md-deny-paths.js';
+  const read = () => fs.readFileSync(path.join(p.dir, plugin), 'utf8');
+  p.cli(p.dir, 'init', '--hooks', '--agent', 'opencode');
+  const now = read();
+  is('what the plugin exports has a name, as eslint-config-next asks', /\nexport default \w+;\n$/.test(now), now.slice(-200));
+  const before = now.replace('const plugin = {', 'export default {').replace('export default plugin;\n', '');
+  p.put(plugin, before);
+  const r = p.cli(p.dir, 'sync');
+  is('sync writes the plugin of 1.5.1 again', read() === now, r.out);
+  p.put(plugin, before);
+  p.cli(p.dir, 'uninstall');
+  is('and uninstall takes it away', !p.has(plugin));
+});
+
 await group(async () => {
   const p = place('scoped-template');
   p.cli(p.dir, 'init');

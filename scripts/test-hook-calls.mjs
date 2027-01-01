@@ -112,6 +112,20 @@ const askAll = (list) => Promise.all(Array.from({ length: 8 }, async () => {
 await askAll(cases);
 await askAll(code);
 
+// An agent that gets no answer runs the call, or waits. What is made to keep this check busy is refused in time.
+{
+  const long = `${'a'.repeat(40)}b`;
+  put(long, 'x\n');
+  await askAll([
+    `cat ${'*'.repeat(60)}v; cat .env`,
+    `cat ${'*a'.repeat(12)}c; cat .env`,
+    `x=${long}; echo \${x//${'*a'.repeat(20)}c/y}; cat .env`,
+    `${'echo a; '.repeat(60_000)}cat .env`,
+  ].map((command) => ({ command, want: 'refused' })));
+  await ask({ command: `ls ${'*'.repeat(60)}v src/***.js`, want: 'allowed' });
+  fs.rmSync(path.join(project, long));
+}
+
 // What an edit takes out, or a patch only shows, stands on the disk already.
 {
   const live = ['sk', 'live', '4f9Tq2LmZx81KdPw7RbN'].join('_');

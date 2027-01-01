@@ -9924,6 +9924,7 @@ function runHookRuntime(deps) {
         const now = inScope(places, scope);
         return now && more ? Array.from(new Set([...now, ...more])) : null;
       };
+      const ever = new Set(); // every folder the line has been in
       let prior;
       // The texts a command is handed on its standard input, as far as they are written here. With `files`, also what
       // stands in a file it is handed: a list of names.
@@ -10051,12 +10052,18 @@ function runHookRuntime(deps) {
           if (c.then === '&') next = []; // it moves a shell of its own
           if (next.length > 0) vars.set('OLDPWD', new Set(here));
           const goals = others.filter((w) => !/^(?:--|-[LP])$/.test(w.text));
-          const isPlain = goals.length === 1 && /^cd$/.test(c.words[c.front.length]?.text) && !c.front.includes('!') && !/^[-~]/.test(goals[0].text) && !goals[0].text.includes(UNKNOWN);
-          const there = near && isPlain ? near.flatMap((dir) => pathsOf(goals[0], dir).map((file) => hPath.resolve(dir, file))) : null;
+          const written = c.words.slice(c.front.length + 1).filter((w) => !/^(?:--|-[LP])$/.test(w.text)); // cd $d is one word, whatever d can be
+          const isPlain = written.length === 1 && goals.length > 0 && /^(?:cd|pushd)$/.test(c.words[c.front.length].text) && !c.front.includes('!') && !goals.some((w) => /^[-+]/.test(w.text) || w.text.includes(UNKNOWN));
+          for (const dir of near || []) ever.add(dir);
+          const from = (list) => Array.from(new Set(list.flatMap((dir) => goals.flatMap((w) => pathsOf(w, dir)).filter(Boolean).map((file) => hPath.resolve(dir, file)))));
+          let there = near && isPlain ? from(near) : /^popd$/i.test(first) || (goals.length === 1 && goals[0].text === '-') ? Array.from(ever) : null; // back to one of them
+          if (there && isPlain && c.loops.length > 0) there = Array.from(new Set([...there, ...from(there)])); // the next round starts where this one ends
+          if (there && (there.length === 0 || there.length > 200)) there = null;
+          const isChained = Boolean(there) && isPlain && c.then === '&&' && c.joined !== '||'; // a || cd new && b: b can run without the cd
           const isSure = Boolean(there) && c.sure && c.front.length === 0 && !c.piped && c.then !== '|' && c.from.length + c.to.length === 0 && !run.isBackgrounded && there.every(isFolder)
             && units.every((v) => /^(?:|cd|echo|printf|true|false|:|test|\[\[?|pwd|ls|cat|export|set|mkdir|touch|cp)$/.test(v.head));
-          if (!isSure && there && c.then === '&&') before.set(c.scope, before.has(c.scope) ? placesWith(c.scope, before.get(c.scope)) : near);
-          places.set(c.scope, isSure || (there && c.then === '&&') ? there : placesWith(c.scope, there));
+          if (!isSure && isChained) before.set(c.scope, before.has(c.scope) ? placesWith(c.scope, before.get(c.scope)) : near);
+          places.set(c.scope, isSure || isChained ? there : placesWith(c.scope, there));
           if (next.length > 0) dirs.set(c.scope, c.sure && !c.piped && c.then !== '|' ? next : Array.from(new Set([...next, ...here])).slice(0, 20)); // a folder that is not there leaves the shell where it was
           else if (made.length > 0) dirs.set(c.scope, made);
           else if (madeHere.length > 0 && c.then !== '&') dirs.set(c.scope, Array.from(new Set([...madeHere, ...here])).slice(0, 20));
@@ -11765,13 +11772,11 @@ function runHookRuntime(deps) {
       };
       // npm install && cp .env.example .env: a file that was not there when the line began, made from one that is meant to be shown. Nobody's settings are
       // lost by it. Not where a link was made, and not behind git stash, which can bring back the one copy there is. And not when a folder that the line can
-      // be in has such a file, or when a loop changes the folder.
-      const isNowhereYet = (text, c) => {
-        const { near } = (running && running.c === c ? running : unitsOf.get(c)) || {}; // in a loop one command stands for several
-        return Boolean(near) && near.every((dir) => !exists(dir, text)) && !units.some((v) => /^(?:cd|chdir|pushd|popd|set-location)$/i.test(v.head) && v.c.loops.some((id) => c.loops.includes(id)));
-      };
+      // be in has such a file.
+      const nearBy = new Map(units.map((v) => [v.c, v.near]));
+      const isNowhereYet = (text, c) => Boolean(nearBy.get(c)) && nearBy.get(c).every((dir) => !exists(dir, text));
       const isMadeFromExample = (target, sources, cwd, c) => sources.length > 0 && sources.every((w) => isShownFile(w.text, '') && !deniedByName(w.text) && !w.text.includes(UNKNOWN) && !hasPattern(w.glob || w.text))
-        && !target.text.includes(UNKNOWN) && !hasPattern(target.glob || target.text) && !exists(cwd, target.text) && isNowhereYet(target.text, c) && linked.size === 0
+        && !target.text.includes(UNKNOWN) && !hasPattern(target.glob || target.text) && isNowhereYet(target.text, c) && linked.size === 0
         && !units.some((v) => v.c.n < c.n && v.head === 'git' && v.own.some((w) => w.text === 'stash'));
       // cat .env.example > .env and sed 's/KEY=/KEY=x/' .env.example > .env do the same.
       const isExampleTurnedInto = (u, target, cwd) => {
@@ -11802,6 +11807,7 @@ function runHookRuntime(deps) {
         if (name1 === 'printf') return words.length > 0 && words[0].refs.length === 0 && !words[0].text.replace(/%[%s]/g, '').includes('%') && !words[0].text.startsWith('-') ? true : undefined;
         if (name1 === 'false') return false;
         if (!areAsNow) return undefined;
+        if (name1 === 'cd' && c.words[c.front.length].text === 'command') return undefined; // zsh takes command cd for a program, and mostly there is none
         if (name1 === 'cd') return folderOf(c) && !(windows && /[^.\\/][\\/]+\.\./.test(folderOf(c).slice(u.dirs[0].length))) && isFolder(folderOf(c)) ? true : undefined;
         if (!/^(?:test|\[\[?)$/.test(name1) || u.dirs.length !== 1 || u.near?.length !== 1 || u.near[0] !== u.dirs[0] || !isFolder(u.dirs[0]) || u.own.length !== words.length + 1) return undefined;
         const args = u.own.slice(1);
@@ -11842,7 +11848,8 @@ function runHookRuntime(deps) {
           certain: (!around1 || around1.certain) && !u.c.inCase && !kinds.some((kindOf) => /^(?:if|while|until)$/.test(kindOf)) && !(u.c.joined === '||' && line.before.get(u.c) === undefined),
         };
         if (goesByThem(u)) settle();
-        for (const dir of u.dirs) {
+        // git clean takes what is there, so it is asked about every folder that the line can be in.
+        for (const dir of u.near && u.head === 'git' && u.own.some((w) => w.text === 'clean') ? new Set([...u.dirs, ...u.near.slice(0, 20)]) : u.dirs) {
           vars = new Map(u.vars);
           check(u, dir);
         }

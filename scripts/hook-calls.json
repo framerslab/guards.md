@@ -3527,7 +3527,6 @@
       "[ -f .env ] || cat .env.example | tee .env",
       "time [ -f .env ] || cp .env.example .env",
       "builtin test -f .env || cp .env.example .env",
-      "[ -f .env ] && exit 0; cp .env.example .env",
       "npm install && cp clean/.env.example clean/.env",
       "npm ci; cp clean/.env.example clean/.env && npm start",
       "cp clean/.env.example clean/.env && cp clean/.env.example src/.env",

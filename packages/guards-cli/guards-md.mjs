@@ -2887,6 +2887,7 @@ function runHookRuntime(deps) {
    * Which commands of a line never run, as far as that can be told before it runs. The line is read as the shell reads it: lists with &&, ||, ; and
    * &, pipes, { }, ( ), if … elif … else … fi and loops. At the first thing that is not one of these (a case, a function, a keyword out of place) the
    * reading ends, and nothing is said of what stands from there on.
+   * What stands behind exit or return counts as run: a pipe, a bracket, a function or a redirect that fails can each make the shell go on.
    * `isQuiet` says of a command that it changes no file, `succeeds` how it ends: true, false, or undefined where nobody can tell. Files are only asked
    * about while nothing has run that could have changed them, and not beside another command, in a loop or in a pipe.
    * Gives the commands that never run, and for the first command behind && or || how the list in front of it ended.
@@ -2993,7 +2994,6 @@ function runHookRuntime(deps) {
     const places = new Map(commands.map((c, i) => [c, i]));
     const lastLoud = commands.reduce((last, c, i) => (isQuiet(c) ? last : i), -1);
     let stirred = false; // a file may have changed
-    let gone = false; // exit
     let seen = 0;
     const listsOf = (node) => [node.body, node.other, ...(node.parts || []), ...(node.branches || []).flatMap((one) => [one.asks, one.then])].filter(Boolean);
     const leaves = (node) => [...(node.c ? [node.c] : []), ...listsOf(node).flat().flatMap((list) => list.items).flatMap((item) => item.pipe).flatMap(leaves), ...(node.redirect ? [node.redirect] : [])];
@@ -3018,13 +3018,9 @@ function runHookRuntime(deps) {
         pass(node.c, false);
         const value = succeeds(node.c, calm && !stirred);
         if (!isQuiet(node.c)) stirred = true;
-        // exit and exit 1. With more behind it, or a redirect, a shell may say what is wrong and go on, as it does at a return outside a function.
-        const [word, status, more] = node.c.words.slice(node.c.front.length);
-        if (runs && calm && isMark(word, 'exit') && !more && (!status || /^\d+$/.test(status.text)) && node.c.from.length + node.c.to.length === 0 && !node.c.copied) gone = true;
         return value;
       }
       let value;
-      const wasGone = gone;
       if (node.is === 'loop') {
         if (node.c) pass(node.c, false);
         for (const part of node.parts) runLists(part, undefined, false);
@@ -3041,7 +3037,6 @@ function runHookRuntime(deps) {
       } else {
         value = runLists(node.body, runs, calm);
       }
-      if (node.is === '(' || node.redirect) gone = wasGone; // ( exit ) leaves the brackets, no more, and { exit; } > nosuch/x does not even start
       if (node.redirect) {
         pass(node.redirect, false);
         if (!isQuiet(node.redirect)) stirred = true;
@@ -3052,10 +3047,9 @@ function runHookRuntime(deps) {
     const runList = ({ items, mark }, runs, calm) => {
       const end = leaves(items[items.length - 1].pipe.slice(-1)[0]).pop();
       const isCalm = calm && (mark !== '&' || lastLoud <= places.get(end)); // beside what follows, which can change what it asks
-      const wasGone = gone;
       let value;
       for (const { op, turned, pipe } of items) {
-        const goes = gone ? false : op === '' ? runs : both(runs, op === '&&' ? value : opposite(value));
+        const goes = op === '' ? runs : both(runs, op === '&&' ? value : opposite(value));
         if (op !== '') before.set(leaves(pipe[0])[0], value);
         if (goes === false) {
           pipe.forEach(leave);
@@ -3063,11 +3057,9 @@ function runHookRuntime(deps) {
         }
         // In a pipe files are asked about only beside commands that change none.
         const ends = pipe.map((node) => run1(node, goes, isCalm && pipe.every((one) => one === node || leaves(one).every(isQuiet))));
-        if (pipe.length > 1) gone = wasGone; // exit | cat leaves a shell of its own
         const own = pipe.length > 1 ? undefined : turned ? opposite(ends[0]) : ends[0]; // a pipe ends as its last command does, or as pipefail says
         value = op === '' || value === (op === '&&') ? own : own === (op === '||') ? own : undefined;
       }
-      if (mark === '&') gone = wasGone; // exit & leaves one as well
       return mark === '&' ? true : value; // if this & then: to have been started counts as a success
     };
     const runLists = (lists, runs, calm) => lists.reduce((_value, list) => runList(list, runs, calm), undefined);

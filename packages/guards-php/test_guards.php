@@ -80,42 +80,26 @@ assertThrowsParse("---\nguards_spec: \"2.0\"\n---\n", 'unsupported spec');
 assertThrowsParse("---\nguards_spec: \"1.0\"\nmode: invalid\n---\n", 'invalid mode');
 assertThrowsParse("---\nguards_spec: \"1.0\"\npii_redaction:\n  holdback_chars: 16\n---\n", 'holdback below 64');
 
-// Monotonic merge
-$childMd = <<<'MD'
----
-guards_spec: "1.0"
-mode: dry-run
-allow_subdir_relax: true
-boundaries:
-  input: off
-  tool_call: redact
-pii_redaction:
-  enabled: false
-  holdback_chars: 320
-  deny_paths: ["**/*.p12"]
-  allowlist: ["shared-allow", "child-only"]
-  denylist: ["SUBDIR_TOKEN"]
----
-MD;
-
-$merged = Guards::mergePolicies($parsed, Guards::parsePolicy($childMd));
-assertSameValue('enforce', $merged['mode'], 'merged mode');
-assertSameValue(false, $merged['allowSubdirRelax'], 'merged allowSubdirRelax');
-assertSameValue('redact', $merged['boundaries']['input'], 'merged input');
-assertSameValue('block', $merged['boundaries']['toolCall'], 'merged toolCall');
-assertSameValue(true, $merged['piiRedaction']['enabled'], 'merged enabled');
-assertSameValue(320, $merged['piiRedaction']['holdbackChars'], 'merged holdbackChars');
-assertTrue(
-    in_array('**/.env', $merged['piiRedaction']['denyPaths'], true)
-    && in_array('**/*.p12', $merged['piiRedaction']['denyPaths'], true),
-    'merged denyPaths union'
-);
-assertTrue(
-    in_array('ACME-SECRET-', $merged['piiRedaction']['denylist'], true)
-    && in_array('SUBDIR_TOKEN', $merged['piiRedaction']['denylist'], true),
-    'merged denylist union'
-);
-assertSameValue(['shared-allow'], $merged['piiRedaction']['allowlist'], 'merged allowlist intersection');
+// Only explicit patterns from a child can change the parent.
+$header = "---\nguards_spec: 1.0\n";
+$parent = Guards::parsePolicy($header . "allow_subdir_relax: true\ndeny_paths: []\n---");
+$child = Guards::parsePolicy($header . "\$schema: schema.json\ndeny_paths: [ledger, /local]\n---");
+$merged = Guards::mergePolicies($parent, $child, 'apps/pay');
+assertSameValue(['apps/pay/**/ledger', 'apps/pay/local'], $merged['piiRedaction']['denyPaths'], 'scoped paths');
+assertSameValue([], $parent['piiRedaction']['denyPaths'], 'parent left intact');
+foreach (["mode: enforce", "redaction: {}", "pii_redaction:\n  enabled: true"] as $key) {
+    try {
+        Guards::mergePolicies($parent, Guards::parsePolicy($header . $key . "\n---"), 'apps');
+        throw new RuntimeException('Expected a child policy error');
+    } catch (GuardsPolicyParseException $e) {
+        assertTrue(str_contains($e->getMessage(), 'top') && $e->policyLine >= 3, 'child diagnostic');
+    }
+}
+assertThrowsParse($header . "redaction:\n  deny_paths: []\n---", 'misplaced deny_paths');
+assertThrowsParse($header . "deny_paths: [a,]\n---", 'empty trailing item');
+assertThrowsParse($header . "boundaries:\n---", 'empty map');
+assertTrue(Guards::matchDenyPath('dir/x.d.ts', ['dir/']), 'closed folder includes samples');
+assertTrue(!Guards::matchDenyPath('dir/x.d.ts', ['dir/*']), 'name wildcard leaves samples open');
 
 $folderPolicy = Guards::parsePolicy("---\nguards_spec: 1.0\npii_redaction:\n  deny_paths: [secrets/, config/private/, /keys/, ./local/, /.env, \"123\"]\n---\n");
 $folders = $folderPolicy['piiRedaction']['denyPaths'];
@@ -267,4 +251,61 @@ foreach (Guards::guardStream(splitChunks('head ACME-' . str_repeat('A', 12000) .
 }
 assertSameValue('head [CUSTOM_DENYLIST_REDACTED] tail', $hugePrefixOut, 'Oversized denylist prefix drains cleanly');
 
+// Compare only the fields named by a fixture. Lists must also match in order.
+function assertPolicyFields(array $expected, array $actual, string $label): void
+{
+    foreach ($expected as $key => $value) {
+        assertTrue(array_key_exists($key, $actual), "{$label}.{$key}");
+        if (is_array($value) && !array_is_list($value)) {
+            assertPolicyFields($value, $actual[$key], "{$label}.{$key}");
+        } else {
+            assertTrue($value === $actual[$key], "{$label}.{$key}");
+        }
+    }
+}
+
+$fixtures = json_decode(file_get_contents(__DIR__ . '/../../conformance/guards-md-v1/fixtures.json'), true, 512, JSON_THROW_ON_ERROR);
+$checks = 0;
+foreach ($fixtures['parseValid'] as $case) {
+    assertPolicyFields($case['expected'], Guards::parsePolicy($case['markdown']), $case['id']);
+    $checks++;
+}
+foreach ($fixtures['parseInvalid'] as $case) {
+    assertThrowsParse($case['markdown'], $case['id']);
+    $checks++;
+}
+foreach ($fixtures['mergeMonotonic'] as $case) {
+    $parent = Guards::parsePolicy($case['parentMarkdown']);
+    $child = Guards::parsePolicy($case['childMarkdown']);
+    try {
+        $merged = Guards::mergePolicies($parent, $child, $case['childFolder']);
+        assertTrue(empty($case['expectedError']), $case['id']);
+        assertPolicyFields($case['expected'], $merged, $case['id']);
+    } catch (GuardsPolicyParseException $error) {
+        assertTrue(!empty($case['expectedError']), $case['id']);
+    }
+    $checks++;
+}
+foreach ($fixtures['streamingVectors'] as $case) {
+    $parts = $case['payloadParts'];
+    assertTrue(Guards::redactOnePass(implode('', $parts)) === $case['expected'], $case['id']);
+    assertTrue(implode('', iterator_to_array(Guards::guardStream($parts), false)) === $case['expected'], $case['id']);
+    $checks++;
+}
+foreach ($fixtures['convertGuardrailsCases'] as $case) {
+    $converted = Guards::convertGuardrails($case['sourceMarkdown']);
+    $policy = Guards::parsePolicy($converted);
+    assertSameValue($case['expectedMode'], $policy['mode'], $case['id']);
+    assertTrue(str_contains($converted, $case['expectedBodyContains']), $case['id']);
+    foreach ($case['expectedDenyPathsContain'] ?? [] as $pattern) {
+        assertTrue(in_array($pattern, $policy['piiRedaction']['denyPaths'], true), $case['id']);
+    }
+    $checks++;
+}
+foreach ($fixtures['denyPathCases'] as $case) {
+    assertSameValue($case['denied'], Guards::matchDenyPath($case['path'], $case['patterns']), $case['path']);
+    $checks++;
+}
+assertSameValue(134, $checks, 'shared cases');
+echo "CONFORMANCE PASS: {$checks} checks\n";
 echo "PHP GUARDS.MD PASS\n";

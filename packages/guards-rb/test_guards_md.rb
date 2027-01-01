@@ -72,7 +72,7 @@ assert_raises_parse("---\nguards_spec: \"2.0\"\n---\n", "unsupported version")
 assert_raises_parse("---\nguards_spec: \"1.0\"\nmode: invalid\n---\n", "unknown mode")
 assert_raises_parse("---\nguards_spec: \"1.0\"\npii_redaction:\n  holdback_chars: 16\n---\n", "holdback below 64")
 
-# Monotonic merge_policies
+# An optional MCP request policy can still tighten redaction.
 child_md = <<~MD
   ---
   guards_spec: "1.0"
@@ -90,7 +90,24 @@ child_md = <<~MD
   ---
 MD
 
-merged = GuardsMd.merge_policies(parsed, GuardsMd.parse_policy(child_md))
+begin
+  GuardsMd.merge_policies(parsed, GuardsMd.parse_policy(child_md), "apps/pay")
+  raise "child mode must be rejected"
+rescue GuardsMd::ParseError => e
+  assert_true(e.message.match?(/line 3.*mode.*top/), "child diagnostic")
+end
+header = "---\nguards_spec: 1.0\n"
+assert_raises_parse(header + "redaction:\n  deny_paths: []\n---", "paths need the old section or top level")
+assert_raises_parse(header + "deny_paths: [a,]\n---", "empty trailing item")
+assert_raises_parse(header + "boundaries:\n---", "empty map")
+parent = GuardsMd.parse_policy(header + "allow_subdir_relax: true\ndeny_paths: []\n---")
+child = GuardsMd.parse_policy(header + "$schema: schema.json\ndeny_paths: [ledger, /local]\n---")
+scoped = GuardsMd.merge_policies(parent, child, "apps/pay")
+assert_equal(["apps/pay/**/ledger", "apps/pay/local"], scoped["piiRedaction"]["denyPaths"], "scoped paths")
+assert_equal([], parent["piiRedaction"]["denyPaths"], "parent left intact")
+assert_true(GuardsMd.match_deny_path?("dir/x.d.ts", ["dir/"]), "closed folder includes samples")
+assert_true(!GuardsMd.match_deny_path?("dir/x.d.ts", ["dir/*"]), "name wildcard leaves samples open")
+merged = GuardsMd.merge_request_policy(parsed, GuardsMd.parse_policy(child_md))
 assert_equal("enforce", merged["mode"], "merged mode")
 assert_equal(false, merged["allowSubdirRelax"], "merged allowSubdirRelax")
 assert_equal("redact", merged["boundaries"]["input"], "merged input boundary")
@@ -255,11 +272,27 @@ Dir.mktmpdir("guards-rb-test") do |tmp|
   Dir.mkdir(sub_dir)
   File.symlink(tmp, File.join(sub_dir, "cycle_link"))
 
+  File.write(File.join(sub_dir, "GUARDS.md"), header + "deny_paths: [ledger]\n---")
   out_check = StringIO.new
   err_check = StringIO.new
   rc_check = GuardsMd::CLI.run(["check", tmp], stdout: out_check, stderr: err_check)
   assert_equal(0, rc_check, "CLI check exit code with symlink cycle")
   assert_true(out_check.string.include?("PASS:"), "CLI check PASS output")
+
+  paths = ["packages/sub/deep/ledger", "packages/other/ledger", File.join(sub_dir, "ledger")]
+  requests = paths.each_with_index.map do |path, index|
+    JSON.generate("jsonrpc" => "2.0", "id" => index, "method" => "tools/call",
+                  "params" => { "name" => "guards_check_path", "arguments" => { "path" => path } })
+  end
+  replies = StringIO.new
+  GuardsMd::CLI.run(["mcp-server", "--dir", tmp], stdin: StringIO.new(requests.join("\n")), stdout: replies)
+  denied = replies.string.lines.map { |line| JSON.parse(line).dig("result", "structuredContent", "denied") }
+  assert_equal([true, false, true], denied, "nested and absolute paths stay scoped to the child")
+
+  File.write(File.join(sub_dir, "GUARDS.md"), header + "mode: enforce\n---")
+  rc_check = GuardsMd::CLI.run(["check", tmp], stdout: out_check, stderr: err_check)
+  assert_equal(1, rc_check, "CLI rejects a child mode even when it equals the default")
+  assert_true(err_check.string.match?(/line 3.*mode.*top/), "CLI points to the child setting")
 
   empty_fix = File.join(tmp, "empty.json")
   File.write(empty_fix, "{}\n")
@@ -273,6 +306,6 @@ out_vc = StringIO.new
 err_vc = StringIO.new
 rc_vc = GuardsMd::CLI.run(["verify-conformance"], stdout: out_vc, stderr: err_vc)
 assert_equal(0, rc_vc, "CLI verify-conformance exit code (#{err_vc.string})")
-assert_true(out_vc.string.include?("CONFORMANCE PASS: 69 checks"), "CLI verify-conformance 69 checks output")
+assert_true(out_vc.string.include?("CONFORMANCE PASS: 134 checks"), "CLI verify-conformance 134 checks output")
 
 puts "RUBY GUARDS.MD PASS"

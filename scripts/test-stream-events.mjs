@@ -261,3 +261,40 @@ test('A preview, a copy on another address and the MCP server answer where they 
   assert.equal(answer.status, 200);
   assert.equal((await answer.json()).denied, true);
 });
+
+// Made-up sign-in tokens, as long as real ones get: many groups in the payload, or a signature of a 4096-bit key.
+const inPieces = (text, size) => {
+  const pieces = [];
+  let seed = 7;
+  for (let i = 0; i < text.length;) {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    const width = size || 1 + (seed % 90);
+    pieces.push(text.slice(i, i + width));
+    i += width;
+  }
+  return pieces;
+};
+const signInToken = (payload, signature = 43) => `eyJ${'hbGciOiJSUzI1NiJ9'}.eyJ${'Zm9vYmFy_-'.repeat(payload / 10)}.${'s1G-n_'.repeat(1 + signature / 6).slice(0, signature)}`;
+test('A long sign-in token is taken out, whole and in pieces', () => {
+  const long = [signInToken(1000), signInToken(3000), signInToken(9000), signInToken(40, 683), signInToken(40, 9000)];
+  for (const token of long) {
+    for (const [before, after] of [['the token is ', ' and more'], ['Authorization: Bearer ', '\nAccept: */*'], ['("', '")'], ['Use Bearer ', '. Then go on.'], ['', '']]) {
+      const text = `${before}${token}${after}`;
+      const whole = redactOnePass(text);
+      assert.ok(whole.startsWith(`${before}[JWT_BEARER_REDACTED]`) && whole.length < before.length + after.length + 22, `${token.length}: ${whole.slice(0, 90)}`);
+      for (const size of after === ' and more' ? [1, 4, 16, 64, 0] : [16, 0]) assert.equal([...guardStreamSync(inPieces(text, size))].join(''), whole, `${token.length} characters in pieces of ${size || 'many sizes'}`);
+    }
+  }
+  const two = `first ${long[1]} then ${long[3]}, done`;
+  for (const size of [1, 4, 16, 64, 0]) assert.equal([...guardStreamSync(inPieces(two, size))].join(''), 'first [JWT_BEARER_REDACTED] then [JWT_BEARER_REDACTED], done');
+});
+
+test('A long value after Bearer is taken out to its end, and what only looks like a token stays', () => {
+  const text = `curl -H "Authorization: Bearer ${'aB3dE6gH9j'.repeat(300)}" https://example.com`;
+  const half = `cursor eyJ${'Zm9vYmFy_-'.repeat(2000)} and eyJ${'Zm9v'.repeat(900)}.pdf ${'words '.repeat(80)}`;
+  for (const size of [0, 1, 16, 64]) {
+    assert.equal([...guardStreamSync(inPieces(text, size))].join(''), 'curl -H "Authorization: Bearer [API_KEY_REDACTED]" https://example.com');
+    assert.equal([...guardStreamSync(inPieces(half, size))].join(''), half);
+  }
+  assert.equal(redactOnePass(half), half);
+});

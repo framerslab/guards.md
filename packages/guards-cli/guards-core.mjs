@@ -1345,9 +1345,9 @@ const STREAM_RULES = [
   { category: 'DIGITALOCEAN_TOKEN', isSecret: true, stage: 'pre', re: /\bdop_v1_[0-9a-f]{64}\b/g },
   { category: 'TWILIO_KEY', isSecret: true, stage: 'pre', re: /\bSK[0-9a-f]{32}\b/g, validate: (_m, full, start) => /\btwilio\b/i.test(full.slice(Math.max(0, start - 48), start + 48)) },
   { category: 'DATABASE_URI', isSecret: true, stage: 'pre', re: /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|https?):\/\/[^\s:'"/@]{1,64}:[^\s'"/@]{8,128}@[^\s"'`<>]{3,200}/gi },
-  { category: 'JWT_BEARER', isSecret: true, stage: 'pre', re: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,512}\.eyJ[A-Za-z0-9_-]{6,1024}\.[A-Za-z0-9_-]{16,512}(?![A-Za-z0-9_-])/g },
+  { category: 'JWT_BEARER', isSecret: true, stage: 'pre', re: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,8192}\.eyJ[A-Za-z0-9_-]{6,16384}\.[A-Za-z0-9_-]{16,}/g },
   { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120})\b/g },
-  { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,256}={0,2})(?![A-Za-z0-9._~+/=-])/g, valueGroup: 1, validate: isValidEnvSecretValue },
+  { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?![A-Za-z0-9._~+/=-])/g, valueGroup: 1, validate: isValidEnvSecretValue },
   {
     category: 'ENV_SECRET_ASSIGNMENT', isSecret: true, stage: 'pre',
     re: /["']?\b[A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)\b["']?[ \t]{0,16}[:=][ \t]{0,16}["']?([^\s'"`,;]{12,256})["']?/g,
@@ -1569,6 +1569,15 @@ export function scanDeterministic(text, opts = {}) {
     }
   }
 
+  // `Bearer` and NAME= see a sign-in token as well, often with a sign behind it. It is called a sign-in token, and the longer end counts.
+  const tokens = new Map(hits.filter((h) => h.category === 'JWT_BEARER').map((h) => [h.start, h]));
+  if (tokens.size > 0) {
+    for (const h of hits) {
+      const token = tokens.get(h.start);
+      if (token && (h.category === 'API_KEY' || h.category === 'ENV_SECRET_ASSIGNMENT')) token.end = Math.max(token.end, h.end);
+    }
+  }
+
   hits.sort((a, b) => Number(b.isSecret) - Number(a.isSecret) || b.end - b.start - (a.end - a.start) || a.start - b.start);
   const kept = [];
   for (let i = 0; i < hits.length; i += 1) {
@@ -1635,7 +1644,7 @@ const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g;
 const PEM_END_RE = /-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----/;
 // A sign-in token cannot be recognised until its third part has 16 characters.
 // Hold its possible prefix across cuts, up to the detector's own limits.
-const PARTIAL_JWT = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{0,512}(?:\.[A-Za-z0-9_-]{0,1027}(?:\.[A-Za-z0-9_-]{0,15})?)?$/;
+const PARTIAL_JWT = /(?<![A-Za-z0-9_-])eyJ([A-Za-z0-9_-]{0,8192})(?:\.(?:e|ey|eyJ([A-Za-z0-9_-]{0,16384})(\.[A-Za-z0-9_-]{0,15})?)?)?$/;
 
 // Once a block starts, another header inside it is just part of the block.
 function findOpenPemIndex(text, from) {
@@ -1655,6 +1664,8 @@ const UNCLOSED_QUOTED_PASSWORD_P2B_RE =
   /(?<=[ \t])-p(?:"[^"\r\n]{0,128}|'[^'\r\n]{0,128})$/;
 const DRAIN_CUSTOM_IDENT_RE = /^[A-Za-z0-9_-]+/;
 const DRAIN_JWT_TOKEN_RE = /^[A-Za-z0-9_-]+/;
+const DRAIN_BEARER_RE = /^[A-Za-z0-9._~+/=-]+/;
+const AFTER_BEARER_RE = /(?:Bearer|Basic)[ \t]{1,8}$/;
 const DRAIN_URI_RE = /^[^\s"'`<>]+/;
 const DRAIN_ENV_VAL_RE = /^[^\s'"`,;]+/;
 const DRAIN_CLI_FLAG_VAL_RE = /^[^\s'"`;|&<>]+/;
@@ -1665,7 +1676,11 @@ const DRAIN_GENERIC_TOKEN_RE = /^[^\s"'`<>()[\]{},;]+/;
 
 function getOversizedTokenDrainRe(hit, winText) {
   if (hit.category === 'CUSTOM_DENYLIST') return DRAIN_CUSTOM_IDENT_RE;
-  if (hit.category === 'JWT_BEARER') return DRAIN_JWT_TOKEN_RE;
+  if (hit.category === 'JWT_BEARER' || hit.category === 'API_KEY') {
+    const left = winText.slice(Math.max(0, hit.start - 72), hit.start);
+    if (AFTER_BEARER_RE.test(left)) return DRAIN_BEARER_RE;
+    if (hit.category === 'JWT_BEARER') return DRAIN_JWT_TOKEN_RE;
+  }
   if (hit.category === 'DATABASE_URI') return DRAIN_URI_RE;
   if (hit.category === 'ENV_SECRET_ASSIGNMENT' || hit.category === 'PASSWORD') {
     const prevCh = winText && hit.start > 0 ? winText[hit.start - 1] : '';
@@ -1734,6 +1749,7 @@ export function createStreamProcessor(options = {}) {
   let pemTail = '';
   let drainingTokenRe = null;
   let drainingObserveOnly = false;
+  let tokenRoom = 0; // so many characters more of a sign-in token that is held back cannot decide what it is
 
   const flushTo = (targetPendingLen, isFinal) => {
     if (targetPendingLen <= 0 && !isFinal) return '';
@@ -1831,6 +1847,12 @@ export function createStreamProcessor(options = {}) {
         drainingObserveOnly = false;
       }
       pending += incoming;
+      // A long token that arrives character by character would be read from its start each time.
+      if (incoming.length < tokenRoom && /^[A-Za-z0-9_-]+$/.test(incoming)) {
+        tokenRoom -= incoming.length;
+        return emitted;
+      }
+      tokenRoom = 0;
       const win = leftContext + pending;
       const base = leftContext.length;
       const openPem = pemActive ? findOpenPemIndex(win, base) : -1;
@@ -1857,9 +1879,17 @@ export function createStreamProcessor(options = {}) {
       }
       let safeCut = holdbackCut(pending, holdbackChars);
       if (openPem >= base && !options.observeOnly) safeCut = Math.min(safeCut, openPem - base);
-      if (jwtActive && safeCut > 0) {
-        const start = PARTIAL_JWT.exec(win)?.index;
-        if (start >= base) safeCut = Math.min(safeCut, start - base);
+      let tokenStart = -1;
+      if (jwtActive) {
+        const token = PARTIAL_JWT.exec(win);
+        if (token && token.index >= base) {
+          tokenStart = token.index;
+          if (safeCut >= tokenStart - base && token[3] === undefined) {
+            if (token[2] !== undefined) tokenRoom = 16384 - token[2].length;
+            else if (!token[0].includes('.')) tokenRoom = 8192 - token[1].length;
+          }
+          safeCut = Math.min(safeCut, tokenStart - base);
+        }
       }
       if (passwordActive) {
         const uq = UNCLOSED_QUOTED_PASSWORD_P1_P2A_RE.exec(win) || UNCLOSED_QUOTED_PASSWORD_P2B_RE.exec(win);
@@ -1872,6 +1902,7 @@ export function createStreamProcessor(options = {}) {
         if (h.start >= base && h.end === win.length) {
           const canGrowFurther = h.category !== 'PEM_PRIVATE_KEY' && (h.category !== 'CUSTOM_DENYLIST' || Boolean(h.isPrefix)) && !h.isLiteral;
           if (!canGrowFurther) continue;
+          if (tokenStart >= 0 && h.start >= tokenStart) continue; // it may turn out to be a sign-in token, and is held until then
           if (!reachesLimit(win, h.start, win.length, maxTokenChars)) {
             safeCut = Math.min(safeCut, h.start - base);
           } else {

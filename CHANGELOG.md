@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.5.0, 1 January 2027
+
+**GUARDS.md 1.0 is final.** The format got its last changes before anybody depends on it. Files written for earlier versions keep working as they are, and nothing has to be done to them.
+
+**`deny_paths` stands at the top of the file.** It stood under `pii_redaction`, as if a `.env` were personal data. `init` writes the new form, with short patterns:
+
+```yaml
+---
+guards_spec: "1.0"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+---
+```
+
+**`pii_redaction` is called `redaction`,** since it is about keys and passwords as much as about personal data. The old name is still read.
+
+**A `GUARDS.md` in a subfolder only adds closed files, for its own folder.** `/config/x` in `apps/pay/GUARDS.md` closes `apps/pay/config/x`. Before, a file there that held nothing but the version line changed `mode: dry-run` to `enforce` for its folder and added the seven default patterns. A subfolder file with `mode`, `boundaries` or `redaction` in it is now an error that names the key: those stand in the file at the top.
+
+**A closed file is closed whatever `boundaries` say.** With `tool_call: off` or `flag` the library let a call to a closed file through. Only `mode: dry-run` does that now.
+
+**Patterns that would close nothing are errors.** `!keep.env`, `{a,b}.txt`, a backslash and `a**b` looked like rules and matched no file. The message says what to write instead. A key with nothing behind it and an empty entry are errors too.
+
+**Smaller.** `issuer`, `standard`, `license`, `preset`, `allow_subdir_relax` and `premise_guard` are no part of the format any more. Files that hold them are still read. The default of `memory_write` is `redact`.
+
+**The specification is a third as long,** and the page on the site is made from [`SPEC.md`](./SPEC.md). It says how the format grows: a new key needs a new version number, and a program that meets a newer file says so and stops. All eight languages read the new form, and the shared test cases went from 69 to 134.
+
 ## 1.4.0, 31 December 2026
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change.

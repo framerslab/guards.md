@@ -4364,6 +4364,7 @@ function runHookRuntime(deps) {
     };
 
     let standsIn = []; // the folders that the command which is read now can run in
+    let staysSet = false; // whether that command surely runs, and in this shell: then what it sets is set behind it
     // Every value a reference may stand for; UNKNOWN where this text does not say.
     const valuesOf = (ref, cwd) => {
       const folders = standsIn.includes(cwd) ? standsIn : [cwd];
@@ -4381,7 +4382,7 @@ function runHookRuntime(deps) {
       const arg = () => textIn(ref.arg, cwd);
       // ${x:-a} and ${x:+a} ask each value by itself: with the colon an empty one counts as not set.
       const isSet = (value) => value !== '' || ref.op[0] !== ':';
-      if (/^:?=$/.test(ref.op) && !values.some((value) => isSet(value))) vars.set(ref.name, new Set([arg()]));
+      if (/^:?=$/.test(ref.op) && !values.some((value) => isSet(value))) vars.set(ref.name, new Set([arg(), ...(staysSet ? [] : values.length > 0 ? values : [''])]));
       if (/^:?[-=]$/.test(ref.op)) return values.length === 0 ? [arg()] : values.flatMap((value) => (value.includes(UNKNOWN) ? [value, arg()] : [isSet(value) ? value : arg()]));
       if (/^:?\+$/.test(ref.op)) return values.length === 0 ? [''] : values.map((value) => (isSet(value) ? arg() : ''));
       if (values.length === 0) return [UNKNOWN];
@@ -5564,7 +5565,9 @@ function runHookRuntime(deps) {
         const cwd = here[0];
         const sets = [];
         // A value replaces the ones before it only where it surely does: not in ( ), not for one command (f=a cat $f).
-        const alone = c.scope === '' && c.words.every((w) => RESERVED_RE.test(w.text) || ASSIGNS_RE.test(w.text) || DECLARES_RE.test(c.words[0].text));
+        const isInThisShell = c.scope === '' && !c.piped && c.then !== '|' && !isLeftRunning(c);
+        const alone = isInThisShell && c.words.every((w) => RESERVED_RE.test(w.text) || ASSIGNS_RE.test(w.text) || DECLARES_RE.test(c.words[0].text));
+        staysSet = c.sure && isInThisShell;
         const keep = (variable, values, replaces = c.sure && alone) => {
           sets.push(variable);
           vars.set(variable, new Set([...(replaces ? [] : vars.get(variable) || ['']), ...values].slice(0, VALUES_MAX)));
@@ -5590,7 +5593,7 @@ function runHookRuntime(deps) {
           continue;
         }
         let at = 0;
-        while (at < c.words.length && ((!c.words[at].quoted && RESERVED_RE.test(c.words[at].text)) || assign(c.words[at]))) at += 1;
+        while (at < c.words.length && ((!c.words[at].quoted && RESERVED_RE.test(c.words[at].text)) || (/^[A-Za-z_]\w*(?:\[|\+?=)/.test(c.words[at].lead ?? c.words[at].text) && assign(c.words[at])))) at += 1;
         if (at > 0 && c.words[at - 1].text === 'time' && c.words[at] && c.words[at].text === '-p') at += 1;
         const rest = c.words.slice(at);
         while (rest[1] && rest[0].refs.length === 0 && /^(?:builtin|command)$/.test(rest[0].text) && /^(?:cd|chdir|pushd|popd|set|read|export|eval)$/.test(rest[1].text)) rest.shift();
@@ -5706,6 +5709,7 @@ function runHookRuntime(deps) {
       }
 
       standsIn = stoodIn;
+      staysSet = false;
 
       // Then who takes the names a command prints: xargs behind it, the command around its $( ), and whoever uses the variable
       // they are read into. Each with the greps they pass on the way.

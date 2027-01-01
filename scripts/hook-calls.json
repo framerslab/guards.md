@@ -1098,7 +1098,16 @@
       "! (true) && [ -f .env ] || cp .env.example .env",
       "[() { false; }; [ -f .env ] || cp .env.example .env",
       "alias test=false; test -f .env || cp .env.example .env",
-      "IFS=-; for d in . ; do [ -f $d/.env ] || cp \"$d/.env.example\" \"$d/.env\"; done"
+      "IFS=-; for d in . ; do [ -f $d/.env ] || cp \"$d/.env.example\" \"$d/.env\"; done",
+      "false && echo \"${d:=sub}\"; cat \"$d.env\"",
+      "(echo \"${d:=README}\"); cat \"$d.env\"",
+      "f=.env; f\\=README.md; cat \"$f\"",
+      "f=.env; 'f=README.md'; cat \"$f\"",
+      "f=.env; f=README.md & cat \"$f\"",
+      "f=.env; f=README.md && true & cat \"$f\"",
+      "f=.env; f=README.md | cat; cat \"$f\"",
+      "echo \"${d:=sub}\" & cat \"$d.env\"",
+      "if [ -n \"$CI\" ]; then : \"${d:=sub}\"; fi; cat \"$d.env\""
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",
@@ -3701,7 +3710,8 @@
       "for d in many/*/; do if [ ! -f \"$d/.env\" ]; then cp \"$d/.env.example\" \"$d/.env\"; fi; done",
       "X=\"a b\" && [ -f .env ] || cp .env.example .env",
       "export CI=1 NODE_ENV='test' && [ -f .env ] || cp .env.example .env",
-      "(cd src); [ -f .env ] || cp .env.example .env"
+      "(cd src); [ -f .env ] || cp .env.example .env",
+      ": \"${DIR:=src}\"; cp .env.example \"$DIR/.env\""
     ],
     "a search of the project no line of a listed file fits": [
       "grep -r 'a;b|c' .",

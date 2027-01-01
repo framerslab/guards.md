@@ -447,6 +447,7 @@ These go through:
 - files that are committed and unchanged
 - one file in the project that is deleted by its own name, such as `rm notes.txt`
 - what a build makes again, such as `node_modules`, `dist`, `build`, `coverage`, `.next` and `*.log`
+- files that git ignores, unless it is `git clean` with `-x` that deletes them
 - a temporary folder, such as `/tmp/example`
 
 Tools:

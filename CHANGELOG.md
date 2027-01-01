@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.2, January 2027
+
+**A search behind a `cd` that fails is judged where it runs.** `cd frontend && npm test`, and `grep -rn KEY .` on the next line: when there is no `frontend`, the search runs in the folder where the line began, and a `.env` there was shown. The same held for `cat .e*`, `find . -exec cat` and `rm -rf ./.e*`. The check goes back with the shell now. Behind `git clone ... && cd app` it stays in `app`, since the line itself makes that folder. A `cd` with an `&` in the line, with a redirect or behind `command` may have moved another shell, so both folders count.
+
+**Small shell scripts made at random are a test of the repository.** The check is asked about each one, and what it lets through is really run in bash and zsh in a folder of its own. Then `.env` has to be as it was, and what stands in it may not be shown or stand in another file. In the night before 1.5.1 more than two million of them found what our written lists had not. It runs for 45 seconds on Linux, macOS and Windows.
+
 ## 1.5.1, 1 January 2027
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. If `mcp-guards` stands in front of your MCP servers, run `npx mcp-guards@latest wrap-config .mcp.json` too. Where an agent was left out then, such as Claude Code because of a comment or a comma too many in `.claude/settings.json`, take that out and run `npx guards-md@latest init --hooks` once more, with the same `--agent` if you gave one: earlier versions kept no note of it for `sync` to go by. `doctor` names such a file.

@@ -118,7 +118,7 @@ function proxy(dir, { flags = [], command = [process.execPath, path.join(root, '
     ask(name, args, id = 1 + answers().length, method = 'tools/call') {
       this.send({ jsonrpc: '2.0', id, method, params: method === 'tools/call' ? { name, arguments: args } : args });
       return new Promise((done) => {
-        const answer = () => answers().find((one) => one.id === id);
+        const answer = () => answers().flat().find((one) => one.id === id);
         const late = setTimeout(() => done('NO ANSWER'), 15_000);
         waiting.push({ test: answer, done: () => { clearTimeout(late); done(JSON.stringify(answer())); } });
         look();
@@ -585,20 +585,31 @@ about('an agent cannot write session files with its own tools either', async () 
 
 const gated = (more = '') => `---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n    - "**/.env"\nactions:\n  send_email: ask\n  spend_money: deny\n  publish_package: deny\n  deploy: deny\n${more}---\n`;
 
-about('a batch is never passed on', async () => {
+about('a batch of calls is checked one message at a time', async () => {
   const p = place();
-  p.put('GUARDS.md', gated());
   const wrap = proxy(p.dir);
   const call = (id, name, args) => ({ jsonrpc: '2.0', ...(id === undefined ? {} : { id }), method: 'tools/call', params: { name, arguments: args } });
-  wrap.send([call(1, 'send_email', { to: 'a@example.com', subject: 's', body: 'b' }), call('two', 'list_things', {}), call(undefined, 'list_things', {}), { jsonrpc: '2.0', id: 3, method: 'tools/list' }, [call(4, 'read_file', { path: '.env' })], 5, null]);
-  wrap.send([]);
+  const plain = [{ jsonrpc: '2.0', id: 1, method: 'ping' }, { jsonrpc: '2.0', id: 2, method: 'tools/list' }];
+  const kept = plain.map((msg) => ({ ...msg, id: String(msg.id) }));
+  const read = call(3, 'read_file', { path: '.env' });
+  const denied = await wrap.ask('read_file', { path: '.env' }, 3);
+  wrap.send(plain);
+  wrap.send([kept[0], read, call(undefined, 'read_file', { path: '.env' }), kept[1]]);
+  wrap.send([call(4, 'send_email', {}), { jsonrpc: '2.0', id: 5, method: 'resources/read', params: { uri: '.env' } }]);
   wrap.send([call(undefined, 'read_file', { path: '.env' })]);
-  const plain = await wrap.ask('list_things', {}, 99);
-  const answers = wrap.answers();
-  const refused = answers.filter((one) => one.error);
-  is('each member with an id gets its own answer, a sentence with the code -32600', refused.map(({ id }) => id).join() === '1,two,3' && refused.every(({ error }) => error.code === -32600 && /batch/i.test(error.message) && /by itself/.test(error.message)), answers);
-  is('the server gets nothing of it, and a single call goes on', answers.length === 4 && /SERVER GOT/.test(plain) && wrap.said().split('SERVER GOT').length === 2, [answers, wrap.said()]);
+  wrap.send([]);
+  wrap.send([[read], null, 5]);
+  await wrap.ask('list_things', {}, 99);
   await wrap.end();
+  const got = wrap.said().split('\n').filter((line) => line.startsWith('SERVER GOT ')).map((line) => JSON.parse(line.slice(11)));
+  const answers = wrap.answers();
+  const batches = answers.filter(Array.isArray);
+  is('only allowed calls reach the server, in order and in their original batch', got.length === 3 && JSON.stringify(got.slice(0, 2)) === JSON.stringify([plain, kept]) && got[2].id === 99, got);
+  is('the harmless batch comes back together', batches.some((b) => b.length === 2 && b[0].id === 1 && b[1].id === 2), answers);
+  is('the mixed batch includes the same refusal as a single call', batches.some((b) => b.length === 3 && b[0].id === '1' && JSON.stringify(b[1]) === denied && b[2].id === '2'), answers);
+  is('actions and resources keep their own error format', batches.some(([a,b]) => a?.id === 4 && a.result?.isError && b?.id === 5 && b.error?.code === -32002), answers);
+  is('an empty batch gets one invalid request error', answers.filter((m) => m.id === null && m.error?.code === -32600).length === 1, answers);
+  is('invalid members get errors and refused notifications get no answer', batches.length === 4 && batches.some((b) => b.length === 3 && b.every((m) => m.id === null && m.error?.code === -32600)), answers);
 });
 
 about('calls without an id are checked as well', async () => {
@@ -628,8 +639,8 @@ about('what the server sends in a batch is looked through', async () => {
   fs.writeFileSync(talker, `process.stdin.on('data', () => {}); process.stdout.write(JSON.stringify([{ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: 'key ${key}' }] } }, { jsonrpc: '2.0', method: 'notifications/message', params: { data: 'hello' } }]) + '\\n');\n`);
   const wrap = proxy(p.dir, { command: [process.execPath, talker] });
   await wrap.ask('list_things', {}, 1);
-  const [first] = wrap.answers();
-  is('a key in it is taken out, and each message comes by itself', !JSON.stringify(wrap.answers()).includes(key) && first.id === 1 && /REDACTED/.test(JSON.stringify(first)), wrap.answers());
+  const [batch] = wrap.answers();
+  is('the messages stay together and in order after redaction', !JSON.stringify(wrap.answers()).includes(key) && batch[0]?.id === 1 && /REDACTED/.test(JSON.stringify(batch[0])) && batch[1]?.method === 'notifications/message', wrap.answers());
   await wrap.end();
 });
 

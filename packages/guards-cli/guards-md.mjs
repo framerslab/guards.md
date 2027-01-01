@@ -10028,26 +10028,17 @@ function cmdMcpWrap(args) {
   const sendToClient = (msg) => writeJsonRpcMessage(process.stdout, msg, clientFraming);
   const sendToChild = (msg) => writeJsonRpcMessage(child.stdin, msg, childFraming || clientFraming);
 
-  // Answers a call that is refused. Nobody waits for the answer to a call without an id: it is only not passed on, and the log says so.
-  const refuse = (msg, reason, { asError = jsonrpcErrors, data } = {}) => {
-    if (!hasJsonRpcId(msg)) process.stderr.write(`guards-md mcp-wrap did not pass on a call without an id: ${reason}\n`);
-    else if (asError) sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason, ...(data ? { data } : {}) } });
-    else sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
-  };
+  const invalid = () => ({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } });
+  const isMessage = (msg) => msg && typeof msg === 'object' && !Array.isArray(msg)
+    && (typeof msg.method === 'string' || Object.hasOwn(msg, 'result') || Object.hasOwn(msg, 'error'));
 
-  const onClientMessage = (msg, framing) => {
-    clientFraming = framing;
-    if (childFraming === null) childFraming = framing;
-
-    if (!msg || typeof msg !== 'object') return;
-    // Several calls in one array: a server may run them all, so none is passed on. Each that waits for an answer gets one.
-    if (Array.isArray(msg)) {
-      const reason = 'GUARDS.md: calls in a batch are not passed on. Send each call by itself.';
-      for (const one of msg) if (hasJsonRpcId(one) && !Array.isArray(one) && typeof one.method === 'string') sendToClient({ jsonrpc: '2.0', id: one.id, error: { code: -32600, message: reason } });
-      process.stderr.write(`guards-md mcp-wrap did not pass on a batch of ${msg.length}.\n`);
-      return;
-    }
-    const isRequest = typeof msg.method === 'string' && hasJsonRpcId(msg);
+  // The same checks and answers for a single call and for each member of a batch.
+  const checkClient = (msg, reply) => {
+    const refuse = (request, reason, { asError = jsonrpcErrors, data } = {}) => {
+      if (!hasJsonRpcId(request)) process.stderr.write(`guards-md mcp-wrap did not pass on a call without an id: ${reason}\n`);
+      else if (asError) reply({ jsonrpc: '2.0', id: request.id, error: { code: -32002, message: reason, ...(data ? { data } : {}) } });
+      else reply({ jsonrpc: '2.0', id: request.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
+    };
     const { policy, bad } = inForce();
     const effScanOpts = policyToScanOptions(policy, {
       customDetectors: mergeWithRepoDetectors(policy),
@@ -10134,22 +10125,40 @@ function cmdMcpWrap(args) {
       }
     }
 
-    if (isRequest) {
-      pendingRequests.set(rpcIdKey(msg.id), { method: msg.method });
-    }
-    sendToChild(msg);
+    return true;
   };
 
-  const onChildMessage = (msg, framing) => {
-    childFraming = framing;
-    if (!msg || typeof msg !== 'object') return;
-    if (Array.isArray(msg)) { // each message in it is looked through and passed on by itself
-      for (const one of msg) if (!Array.isArray(one)) onChildMessage(one, framing);
-      return;
+  const onClientMessage = (msg, framing) => {
+    clientFraming = framing;
+    if (childFraming === null) childFraming = framing;
+    const batch = Array.isArray(msg);
+    if (batch && !msg.length) return sendToClient(invalid());
+    const forward = [];
+    const replies = [];
+    const pending = [];
+    for (const one of batch ? msg : [msg]) {
+      if (batch ? !isMessage(one) : !one || typeof one !== 'object') {
+        if (batch) replies.push(invalid());
+        continue;
+      }
+      if (!checkClient(one, (answer) => replies.push(answer))) continue;
+      forward.push(one);
+      if (typeof one.method === 'string' && hasJsonRpcId(one)) {
+        const request = { method: one.method, index: replies.length };
+        pendingRequests.set(rpcIdKey(one.id), request);
+        pending.push(request);
+        replies.push(null);
+      }
     }
+    if (replies.length > pending.length && pending.length) {
+      // A mixed batch gets one response array. Only requests with an id need a reply from the server.
+      const group = { replies, left: pending.length };
+      for (const request of pending) request.group = group;
+    } else if (replies.length && !pending.length) sendToClient(batch ? replies : replies[0]);
+    if (forward.length) sendToChild(batch ? forward : forward[0]);
+  };
 
-    const reqMeta = hasJsonRpcId(msg) ? pendingRequests.get(rpcIdKey(msg.id)) : null;
-    if (hasJsonRpcId(msg)) pendingRequests.delete(rpcIdKey(msg.id));
+  const checkChild = (msg, reqMeta) => {
     const { policy } = inForce();
     const effOutScanOpts = policyToScanOptions(policy, {
       customDetectors: mergeWithRepoDetectors(policy),
@@ -10200,22 +10209,18 @@ function cmdMcpWrap(args) {
       if (deniedEmbeddedUri && !dryRun) {
         const reason = `GUARDS.md deny_paths blocked embedded MCP resource "${deniedEmbeddedUri}"`;
         if (reqMeta?.method === 'resources/read' || jsonrpcErrors) {
-          sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } });
-        } else {
-          sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
+          return { jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } };
         }
-        return;
+        return { jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } };
       }
 
       if (shouldBlock && stats.hitCount > 0) {
         const cats = Array.from(stats.categories).join(', ');
         const reason = `GUARDS.md boundaries.tool_output blocked MCP response (${cats})`;
         if (reqMeta?.method === 'resources/read' || jsonrpcErrors) {
-          sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } });
-        } else {
-          sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
+          return { jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } };
         }
-        return;
+        return { jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } };
       }
     }
 
@@ -10241,7 +10246,33 @@ function cmdMcpWrap(args) {
       }
     }
 
-    sendToClient(msg);
+    return msg;
+  };
+
+  const onChildMessage = (msg, framing) => {
+    childFraming = framing;
+    const batch = Array.isArray(msg);
+    if (batch && !msg.length) return sendToChild(invalid());
+    const forward = [];
+    const errors = [];
+    for (const one of batch ? msg : [msg]) {
+      if (batch ? !isMessage(one) : !one || typeof one !== 'object') {
+        if (batch) errors.push(invalid());
+        continue;
+      }
+      const key = hasJsonRpcId(one) && typeof one.method !== 'string' ? rpcIdKey(one.id) : null;
+      const request = key && pendingRequests.get(key);
+      if (request) pendingRequests.delete(key);
+      const answer = checkChild(one, request);
+      if (request?.group) {
+        const { group } = request;
+        group.replies[request.index] = answer;
+        group.left -= 1;
+        if (!group.left) sendToClient(group.replies);
+      } else forward.push(answer);
+    }
+    if (errors.length) sendToChild(errors);
+    if (forward.length) sendToClient(batch ? forward : forward[0]);
   };
 
   const feedClient = createJsonRpcReader(onClientMessage, (err) => {

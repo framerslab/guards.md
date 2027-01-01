@@ -4,6 +4,8 @@
  * plus declarative linear-time BYOG custom detectors (.guards/custom-detectors.json).
  */
 
+import { codePointLen, holdbackCut, reachesLimit } from './editor/reader.js?v=20270101a';
+
 /** Built-in Tier-0 deterministic detector specifications across secrets, financial, clinical, and PII groups. */
 export const TIER0_CATEGORIES = [
   // Stage 1: 19 Coding-Agent & Cloud Secrets (Pre-Immunity, Non-Vaultable)
@@ -719,10 +721,7 @@ function scanDenylistLiterals(text, denylist) {
 function scanTextInternal(text, opts = {}) {
   if (!text) return [];
   let allowedCategories = null;
-  if (Array.isArray(opts.categories) && opts.categories.length > 0) {
-    allowedCategories = new Set(opts.categories);
-    if (allowedCategories.has('ENV_SECRET_ASSIGNMENT')) allowedCategories.add('PASSWORD');
-  } else if (opts.categories instanceof Set && opts.categories.size > 0) {
+  if (Array.isArray(opts.categories) || opts.categories instanceof Set) {
     allowedCategories = new Set(opts.categories);
     if (allowedCategories.has('ENV_SECRET_ASSIGNMENT')) allowedCategories.add('PASSWORD');
   }
@@ -1010,7 +1009,8 @@ function computeSafeCutIndex(
   maxTokenChars = STREAM_MAX_TOKEN_CHARS,
   maxBlockChars = STREAM_MAX_BLOCK_CHARS,
 ) {
-  const defaultSafe = Math.max(0, pendingLen - holdbackChars);
+  const pending = windowText.slice(leftLen);
+  const defaultSafe = holdbackCut(pending, holdbackChars);
   if (defaultSafe === 0) return 0;
   let safeCut = defaultSafe;
   for (let i = 0; i < MULTI_PART_ANCHORS.length; i += 1) {
@@ -1019,16 +1019,15 @@ function computeSafeCutIndex(
     const m = anchor.exec(windowText);
     if (m && typeof m.index === 'number') {
       const pendingAnchorStart = Math.max(0, m.index - leftLen);
-      if (pendingAnchorStart < safeCut && pendingLen - pendingAnchorStart <= anchorCap) {
+      if (pendingAnchorStart < safeCut && !reachesLimit(pending, pendingAnchorStart, pendingLen, anchorCap + 1)) {
         safeCut = pendingAnchorStart;
       }
     }
   }
-  const pending = windowText.slice(leftLen);
   if (safeCut > 0 && safeCut < pendingLen && !/\s/.test(pending[safeCut - 1]) && !/\s/.test(pending[safeCut])) {
     let probe = safeCut;
-    while (probe > 0 && !/\s/.test(pending[probe - 1]) && safeCut - probe < maxTokenChars) probe -= 1;
-    if (safeCut - probe < maxTokenChars) safeCut = probe;
+    while (probe > 0 && !/\s/.test(pending[probe - 1]) && safeCut - probe < 2 * maxTokenChars) probe -= 1;
+    if (!reachesLimit(pending, probe, safeCut, maxTokenChars)) safeCut = probe;
   }
   if (safeCut > 0 && safeCut < pendingLen) {
     const code = pending.charCodeAt(safeCut - 1);
@@ -1056,7 +1055,11 @@ function evaluateDemoToolCalls(text, hasVaultedEntries, allowToolKeys = DEFAULT_
 
 /** Run bounded-lookahead streaming redaction alongside single-pass and naive per-chunk baselines over the same chunk partition. */
 export function runAgentosGuardStream(rawText, splitMode, options = {}) {
-  const holdbackChars = Math.max(64, options.holdbackChars ?? STREAM_HOLDBACK_CHARS);
+  // A literal may include spaces, so the token lookbehind alone cannot protect it.
+  let holdbackChars = Math.max(64, options.holdbackChars ?? STREAM_HOLDBACK_CHARS);
+  for (const term of options.denylist ?? []) {
+    if (term.length > holdbackChars) holdbackChars = Math.max(holdbackChars, codePointLen(term));
+  }
   const maxTokenChars = Math.max(holdbackChars, options.maxTokenChars ?? STREAM_MAX_TOKEN_CHARS);
   const maxBlockChars = Math.max(maxTokenChars, options.maxBlockChars ?? STREAM_MAX_BLOCK_CHARS);
   const scanOpts = {
@@ -1071,10 +1074,14 @@ export function runAgentosGuardStream(rawText, splitMode, options = {}) {
   const policyMode = options.mode ?? 'enforce';
   const streamOutput = options.streamOutput ?? 'redact';
   const piiEnabled = options.piiEnabled !== false;
-  const categories = new Set(options.categories || []);
-  const pemAllowed = piiEnabled && (categories.size ? categories.has('PEM_PRIVATE_KEY') : !options.presets || options.presets.includes('secrets'));
+  const categories = options.categories == null ? null : new Set(options.categories);
+  const pemAllowed = piiEnabled && (categories ? categories.has('PEM_PRIVATE_KEY') : !options.presets || options.presets.includes('secrets'));
   const shouldRedact = policyMode === 'enforce' && piiEnabled && (streamOutput === 'redact' || streamOutput === 'block');
-  const chunks = partitionText(rawText, splitMode, options.seed);
+  const chunks = Array.isArray(rawText) ? rawText : partitionText(rawText, splitMode, options.seed);
+  if (Array.isArray(rawText)) {
+    rawText = chunks.join('');
+    splitMode = 'provided';
+  }
   const naiveOutput = !shouldRedact ? rawText : runNaivePerChunkRegex(chunks, scanOpts);
   const singlePassOutput = !shouldRedact ? rawText : redactOnePass(rawText, scanOpts);
   const naiveFirstEmitChar = chunks.length > 0 ? chunks[0].length : 0;
@@ -1172,13 +1179,16 @@ export function runAgentosGuardStream(rawText, splitMode, options = {}) {
       drainingTokenRe = null;
     }
     pending += incoming;
-    if (pending.length > maxHoldbackChars) maxHoldbackChars = pending.length;
+    if (pending.length > maxHoldbackChars) {
+      const length = /[\uD800-\uDBFF]/.test(pending) ? codePointLen(pending) : pending.length;
+      maxHoldbackChars = Math.max(maxHoldbackChars, length);
+    }
     const windowText = leftContext + pending;
     const leftLen = leftContext.length;
     const openPemWinIdx = findOpenPemIndex(windowText, leftLen);
     if (pemAllowed && openPemWinIdx >= leftLen) {
       const relPemStart = openPemWinIdx - leftLen;
-      if (pending.length - relPemStart >= maxBlockChars) {
+      if (reachesLimit(pending, relPemStart, pending.length, maxBlockChars)) {
         if (relPemStart > 0) emitSegment(relPemStart, false);
         const placeholder = placeholderFor({ category: 'PEM_PRIVATE_KEY', isSecret: true, value: 'PEM_PRIVATE_KEY' });
         const pemOut = shouldRedact ? placeholder : pending;
@@ -1201,7 +1211,7 @@ export function runAgentosGuardStream(rawText, splitMode, options = {}) {
         (th.category !== 'CUSTOM_DENYLIST' || Boolean(th.isPrefix)) &&
         !th.isLiteral;
       if (!canGrowFurther) continue;
-      if (th.start >= leftLen && th.end === windowText.length && windowText.length - th.start >= maxTokenChars) {
+      if (th.start >= leftLen && th.end === windowText.length && reachesLimit(windowText, th.start, windowText.length, maxTokenChars)) {
         if (th.start > leftLen) emitSegment(th.start - leftLen, false);
         const placeholder = placeholderFor(th);
         const tokOut = shouldRedact ? placeholder : pending;
@@ -1234,7 +1244,9 @@ export function runAgentosGuardStream(rawText, splitMode, options = {}) {
   }
   const priorClaimCueMatched = priorClaimCuePhrase !== null;
   const premiseCheckRequired = Boolean(options.enablePremiseGateDemo && priorClaimCueMatched);
-  const allowMemoryWrite = !premiseCheckRequired;
+  const wouldBlockMemoryWrite = premiseCheckRequired ||
+    (piiEnabled && options.boundaries?.memory_write === 'block' && detections.length > 0);
+  const allowMemoryWrite = policyMode === 'dry-run' || !wouldBlockMemoryWrite;
   const secretSubs = options.expectedSecretSubstrings ?? [];
   const diffSubs = options.preservedDiffSubstrings ?? [];
   const effectiveCheckList = secretSubs.length > 0 ? secretSubs : scanTextInternal(rawText, scanOpts).map((h) => h.value);
@@ -1266,6 +1278,7 @@ export function runAgentosGuardStream(rawText, splitMode, options = {}) {
     priorClaimCueMatched,
     priorClaimCuePhrase,
     premiseCheckRequired,
+    wouldBlockMemoryWrite,
     allowMemoryWrite,
     sessionNonce,
     vaultDecisions,
@@ -1280,7 +1293,7 @@ export function runAgentosGuardStream(rawText, splitMode, options = {}) {
       firstEmitChar: guardedFirstEmitChar ?? rawText.length,
       holdbackChars,
       leftContextChars: STREAM_LEFT_CONTEXT_CHARS,
-      maxBlockChars: STREAM_MAX_BLOCK_CHARS,
+      maxBlockChars,
       overflowDrains,
       processingMs: elapsedMs,
       detectionsTotal: detections.length,
@@ -1311,6 +1324,8 @@ export function runRandomCutEquivalence(text, trials = 200, policyOpts = {}) {
   for (let i = 0; i < trials; i += 1) {
     const res = runAgentosGuardStream(text, 'random', {
       holdbackChars: policyOpts.holdbackChars ?? STREAM_HOLDBACK_CHARS,
+      maxTokenChars: policyOpts.maxTokenChars,
+      maxBlockChars: policyOpts.maxBlockChars,
       style: policyOpts.style,
       presets: policyOpts.presets,
       categories: policyOpts.categories,

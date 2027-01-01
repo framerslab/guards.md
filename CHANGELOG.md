@@ -2,7 +2,7 @@
 
 ## 1.5.0, 1 January 2027
 
-**GUARDS.md 1.0 is final.** The format got its last changes before anybody depends on it. Files written for earlier versions keep working as they are, and nothing has to be done to them.
+**GUARDS.md 1.0 is final.** If you have a file from December, check its patterns and move any settings you rely on in subfolders to the file at the top. [Section 8](./SPEC.md#8-files-from-before-10-was-final) lists the changes.
 
 **`deny_paths` stands at the top of the file.** It stood under `pii_redaction`, as if a `.env` were personal data. `init` writes the new form, with short patterns:
 
@@ -16,21 +16,23 @@ deny_paths:
 ---
 ```
 
-**`pii_redaction` is called `redaction`,** since it is about keys and passwords as much as about personal data. The old name is still read.
+**`pii_redaction` is called `redaction`,** since it is about keys and passwords as much as about personal data. The reader still accepts the old name. If both places contain `deny_paths`, it reads the list at the top first and adds any new entries from `pii_redaction`. Use only one of `redaction` and `pii_redaction` in a file.
 
-**A `GUARDS.md` in a subfolder only adds closed files, for its own folder.** `/config/x` in `apps/pay/GUARDS.md` closes `apps/pay/config/x`. Before, a file there that held nothing but the version line changed `mode: dry-run` to `enforce` for its folder and added the seven default patterns. A subfolder file with `mode`, `boundaries` or `redaction` in it is now an error that names the key: those stand in the file at the top.
+**A subfolder can only add closed files.** Only its `deny_paths` counts, including the list under `pii_redaction`. For example, `/config/x` in `apps/pay/GUARDS.md` closes `apps/pay/config/x`. A file with just the version adds nothing. It used to add the seven defaults and set `mode: enforce`.
+
+A subfolder used to be able to tighten `mode` or `boundaries`. Now the reader ignores every other setting there, even in a dependency with its own complete file. The top file sets `mode`, `boundaries` and `redaction`, and `allow_subdir_relax: true` opens nothing. If the reader cannot read a subfolder's list, it closes only that folder.
 
 **A closed file is closed whatever `boundaries` say.** With `tool_call: off` or `flag` the library let a call to a closed file through. Only `mode: dry-run` does that now.
 
-**A pattern that fits a folder closes everything in it, as in `.gitignore`.** `secrets` and `.ssh` closed only a file of that name, and nothing in a folder called so. `secrets/` works as before.
+**A pattern that fits a folder closes everything in it, as in `.gitignore`.** `secrets` and `.ssh` closed only a file of that name, and nothing in a folder called so. `secrets/` still matches folders only. A pattern such as `.env.*` now leaves `.env.example` open. To close it too, name it or add `*.example`.
 
 **A long private key in a streamed answer is taken out whole** in every language. In some of them a part of a key of more than 2,048 characters came through.
 
-**Patterns that would close nothing are errors.** `!keep.env`, `{a,b}.txt`, a backslash, `a//b` and `a**b` looked like rules and matched no file. The message says what to write instead. A key with nothing behind it and an empty entry are errors too.
+**Patterns that would close nothing are errors.** `!keep.env`, `{a,b}.txt`, a backslash, `a//b` and `a**b` looked like rules and matched no file. The message says what to write instead. The reader also refuses files it used to read loosely, including `mode:dry-run` without a space, a key with no value and an empty list entry.
 
-**Smaller.** `issuer`, `standard`, `license`, `preset`, `allow_subdir_relax` and `premise_guard` are no part of the format any more. Files that hold them are still read. The default of `memory_write` is `redact`.
+**Saving text.** The default for `memory_write` changed from `verify_and_redact` to `redact`. Both spellings now mean `redact`. The check that `premise_guard` used to request when saving text is now a library setting. Readers still accept that key and its alias `anti_gaslighting`, along with `issuer`, `standard`, `license` and `preset`. New files leave them out.
 
-**The specification is a third as long,** and the page on the site is made from [`SPEC.md`](./SPEC.md). It says how the format grows: a new key needs a new version number, and a program that meets a newer file says so and stops. All eight languages read the new form, and the shared test cases went from 69 to 162.
+**The specification is a third as long,** and the page on the site is made from [`SPEC.md`](./SPEC.md). It says how the format grows: a new key needs a new version number, and a program that meets a newer file says so and stops. All eight languages read the new form, and the shared test cases went from 69 to 162. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text run the cases for running answers. The two converter cases test the tool alone. Programs test the calls they cover separately.
 
 ## 1.4.0, 31 December 2026
 

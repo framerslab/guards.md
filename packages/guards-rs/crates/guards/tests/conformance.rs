@@ -1,5 +1,5 @@
 use guards::{
-    is_self_protected_path, match_deny_path, merge_policies, parse_policy, redact,
+    is_self_protected_path, match_deny_path, merge_policies, merge_subfolder, parse_policy, redact,
     redact_with_options, unescape_git_diff_path, verify_conformance, ScanOptions, StreamOptions,
     StreamRedactor, CANONICAL_GUARDS_MD, EMBEDDED_FIXTURES_JSON,
 };
@@ -34,8 +34,15 @@ fn embedded_conformance_checks_pass() {
         "conformance failures: {:?}",
         report.failures
     );
-    assert_eq!(report.passed, 163);
-    assert_eq!(report.total, 163);
+    let count: usize = parsed
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(|section| section.as_array())
+        .map(Vec::len)
+        .sum();
+    assert_eq!(report.passed, count);
+    assert_eq!(report.total, count);
 }
 
 #[test]
@@ -84,13 +91,24 @@ fn policy_redaction_in_one_pass_and_one_character_at_a_time() {
 #[test]
 fn child_paths_keep_their_scope_and_errors_keep_their_lines() {
     let parent = parse_policy("---\nguards_spec: 1.0\ndeny_paths: []\n---").unwrap();
+    let empty = merge_subfolder(&parent, "# No settings", "apps/pay").unwrap();
+    assert_eq!(empty, parent);
+    let nested = concat!(
+        "---\nactions:\n  deny_paths: bad\npii_redaction:\n",
+        "  other:\n    deny_paths: [!ignored]\n  deny_paths: [x]\n---",
+    );
+    let scoped = merge_subfolder(&parent, nested, "apps/pay").unwrap();
+    assert_eq!(scoped.pii_redaction.deny_paths, ["apps/pay/**/x"]);
+    let duplicate = "---\ndeny_paths: []\ndeny_paths: []\n---";
+    let error = merge_subfolder(&parent, duplicate, "apps/pay").unwrap_err();
+    assert_eq!(error.line, Some(3));
     let child = parse_policy(concat!(
         "---\nguards_spec: 1.0\n",
         "pii_redaction:\n  deny_paths: [second, first]\n",
         "deny_paths: [first]\n---",
     ))
     .unwrap();
-    let result = merge_policies(&parent, &child, "apps/pay").unwrap();
+    let result = guards::merge_policies_in_folder(&parent, &child, "apps/pay").unwrap();
     assert_eq!(
         result.pii_redaction.deny_paths,
         ["apps/pay/**/first", "apps/pay/**/second"]
@@ -396,8 +414,8 @@ fn widened_secret_formats_and_styles_and_strict_parser() {
             .expect("valid parent");
     let child = parse_policy("---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: redact\n---\n")
         .expect("valid child");
-    let error = merge_policies(&parent, &child, "apps/pay").unwrap_err();
-    assert!(error.to_string().contains("boundaries"));
+    let merged = guards::merge_policies_in_folder(&parent, &child, "apps/pay").unwrap();
+    assert_eq!(merged, parent);
 
     let oversized_dl = format!(
         concat!(
@@ -612,6 +630,8 @@ fn password_detector_positive_negative_and_streaming() {
         "  categories: [\"ENV_SECRET_ASSIGNMENT\"]\n---\n"
     );
     let legacy_pol = parse_policy(legacy_doc).expect("valid legacy policy");
+    let categories = legacy_pol.pii_redaction.categories.as_ref().unwrap();
+    assert_eq!(categories, &["ENV_SECRET_ASSIGNMENT"]);
     let legacy_scan = ScanOptions::from_policy(&legacy_pol);
     let got_legacy = redact_with_options("DB_PASSWORD=prod.db.secret.2024", &legacy_scan);
     assert_eq!(got_legacy, "DB_PASSWORD=[PASSWORD_REDACTED]");
@@ -619,4 +639,88 @@ fn password_detector_positive_negative_and_streaming() {
     let legacy_stream = StreamOptions::from_policy(&legacy_pol);
     let got_legacy_stream = stream_all(&legacy_chunks, legacy_stream);
     assert_eq!(got_legacy_stream, "DB_PASSWORD=[PASSWORD_REDACTED]");
+}
+
+#[test]
+fn reader_agreement() {
+    let version = "---\nunknown: bad\nguards_spec: 1.1\n---";
+    assert_eq!(
+        parse_policy(version).unwrap_err().to_string(),
+        "GUARDS.md line 3: this file is written for 1.1, and this program reads 1.0. \
+         Update the program"
+    );
+    let cases: &[(&[u8], usize)] = &[
+        (b"---\nguards_spec: 1.0\ndeny_paths: []\0\n---", 3),
+        (b"---\nguards_spec: 1.0\n# \xff\n---", 3),
+        (b"---\nguards_spec: 1.0\n---\n# \xff", 4),
+        (b"\xff\xfe-\0-\0-\0", 1),
+        (b"---\nguards_spec: 1.0\nmode: bad\nunknown: bad\n---", 3),
+    ];
+    for &(bytes, line) in cases {
+        let err = guards::parse_policy_bytes(bytes).unwrap_err();
+        assert_eq!(err.line, Some(line));
+    }
+    assert!(guards::match_deny_path_bytes(b"caf\xe9/.env", &["**/.env"]));
+    assert!(!guards::match_deny_path_bytes(b"caf\xe9", &["caf�"]));
+    let err = std::panic::catch_unwind(|| match_deny_path("x", &["x", "/"])).unwrap_err();
+    assert!(err.is::<guards::ParseError>());
+}
+
+#[test]
+fn public_policy_and_root_join_keep_their_original_signatures() {
+    let policy = guards::Policy {
+        mode: "enforce".into(),
+        ..Default::default()
+    };
+    let header = "---\nguards_spec: 1.0\n";
+    let read = |text: &str| parse_policy(&format!("{header}{text}\n---")).unwrap();
+    let parent = read("deny_paths: [Docs/x]\nboundaries:\n  memory_write: verify_and_redact");
+    let canonical = read("boundaries:\n  memory_write: redact");
+    assert_eq!(parent.boundaries, canonical.boundaries);
+    assert_eq!(merge_policies(&parent, &policy), parent);
+    let child = read("mode: dry-run\ndeny_paths: [*.csv, /docs/X]");
+    let merged: guards::Policy = merge_policies(&parent, &child.clone());
+    assert_eq!(merged.mode, "enforce");
+    assert_eq!(merged.pii_redaction.deny_paths, ["Docs/x", "**/*.csv"]);
+    let tools = read(concat!(
+        "redaction:\n  vault_allow_tools:\n",
+        "    O'Brien: [x, x]\n    '1':\n      - y\n      - y"
+    ));
+    assert_eq!(tools.pii_redaction.vault_allow_tools["O'Brien"], ["x"]);
+    assert_eq!(tools.pii_redaction.vault_allow_tools["1"], ["y"]);
+    for key in ["true", "1", "' '", "0x10"] {
+        let text = format!("{header}redaction:\n  vault_allow_tools:\n    {key}: [x]\n---");
+        assert!(parse_policy(&text).is_err());
+    }
+    let issuer = read("issuer: \"  Example Lab  \"");
+    assert_eq!(issuer.issuer, "  Example Lab  ");
+    for section in ["redaction", "pii_redaction"] {
+        let text = format!("{header}{section}:\n  enabled: wrong\n---");
+        let error = parse_policy(&text).unwrap_err();
+        assert!(error.message.contains(&format!("{section}.enabled")));
+        if section == "redaction" {
+            assert!(!error.message.contains("pii_redaction"));
+        }
+    }
+    for mode in ["dry-run", "enforce"] {
+        let parsed = read(&format!("mode: {mode}\nboundaries:\n  memory_write: block"));
+        assert_eq!(parsed.boundaries.memory_write, "block");
+    }
+}
+
+#[test]
+fn astral_denylist_at_every_cut() {
+    let word = "📗".repeat(33);
+    let text = format!(
+        "---\nguards_spec: 1.0\nredaction:\n  holdback_chars: 64\n  \
+         max_token_chars: 64\n  denylist: [{word}]\n---"
+    );
+    let policy = parse_policy(&text).unwrap();
+    let pad = " ".repeat(80);
+    for cut in (0..=word.len()).step_by(4) {
+        let (a, b) = word.split_at(cut);
+        let chunks = [format!("{pad}{a}"), format!("{b}{pad}")];
+        let out = stream_all(&chunks, StreamOptions::from_policy(&policy));
+        assert_eq!(out, format!("{pad}[CUSTOM_DENYLIST_REDACTED]{pad}"));
+    }
 }

@@ -97,6 +97,11 @@ func cmdCheck(args []string) int {
 	}
 
 	res := core.ValidatePolicyTree(targetDir)
+	if !jsonOut {
+		for _, notice := range res.Notices {
+			fmt.Println(notice)
+		}
+	}
 	if jsonOut {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
@@ -488,12 +493,11 @@ func cmdVerifyConformance(args []string) int {
 
 	for _, c := range fixtures.MergeMonotonic {
 		parent, pErr := guards.ParsePolicy(c.ParentMarkdown)
-		child, cErr := guards.ParsePolicy(c.ChildMarkdown)
-		if pErr != nil || cErr != nil {
-			failures = append(failures, fmt.Sprintf("%s: parse failed: parent=%v child=%v", c.ID, pErr, cErr))
+		if pErr != nil {
+			failures = append(failures, fmt.Sprintf("%s: parse parent: %v", c.ID, pErr))
 			continue
 		}
-		merged, err := guards.MergePolicies(parent, child, c.ChildFolder)
+		merged, err := guards.MergeSubfolder(parent, c.ChildMarkdown, c.ChildFolder)
 		if (err != nil) != c.ExpectedError {
 			failures = append(failures, fmt.Sprintf("%s: expected merge error %t, got %v", c.ID, c.ExpectedError, err))
 			continue

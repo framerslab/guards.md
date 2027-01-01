@@ -138,6 +138,91 @@
       "id": "valid-comments-and-blank-lines",
       "markdown": "---\nguards_spec: \"1.0\"\n\n# who may open what\ndeny_paths: # two of them\n\n  - .env # the keys\n  # and this\n  - \"a#b\"\n---\n",
       "expected": {"piiRedaction": {"denyPaths": ["**/.env", "**/a#b"]}}
+    },
+    {
+      "id": "valid-tool-name-with-a-colon-in-quotes",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: []\nredaction:\n  vault_allow_tools:\n    \"billing:lookup\": [email]\n---\n",
+      "expected": {"piiRedaction": {"vaultAllowTools": {"billing:lookup": ["email"]}, "denyPaths": []}}
+    },
+    {
+      "id": "valid-tool-name-with-a-colon-and-a-space-in-quotes",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: []\nredaction:\n  vault_allow_tools:\n    \"a: b\": [email]\n---\n",
+      "expected": {"piiRedaction": {"vaultAllowTools": {"a: b": ["email"]}, "denyPaths": []}}
+    },
+    {
+      "id": "valid-tool-name-with-a-colon-without-quotes",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: []\nredaction:\n  vault_allow_tools:\n    mcp:lookup: [email]\n---\n",
+      "expected": {"piiRedaction": {"vaultAllowTools": {"mcp:lookup": ["email"]}, "denyPaths": []}}
+    },
+    {
+      "id": "valid-minus-zero",
+      "markdown": "---\nguards_spec: \"1.0\"\npremise_guard:\n  min_confidence: -0\n---\n",
+      "expected": {"mode": "enforce", "piiRedaction": {"denyPaths": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]}}
+    },
+    {
+      "id": "valid-pattern-with-a-dotless-i",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - .ınf\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["**/.ınf"]}}
+    },
+    {
+      "id": "valid-word-that-only-looks-like-false",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [falſe]\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["**/falſe"]}}
+    },
+    {
+      "id": "valid-letters-outside-ascii-below-the-header",
+      "markdown": "---\nguards_spec: \"1.0\"\nmode: dry-run\n---\n\n# Règles\n\nNe lis pas les clés.\n",
+      "expected": {"mode": "dry-run", "piiRedaction": {"denyPaths": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]}}
+    },
+    {
+      "id": "valid-apostrophe-inside-a-word",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: []\nredaction:\n  denylist: [O'Brien]\n---\n",
+      "expected": {"piiRedaction": {"denylist": ["O'Brien"], "denyPaths": []}}
+    },
+    {
+      "id": "valid-apostrophe-before-a-comment",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: []\nredaction:\n  denylist:\n    - O'Brien # editor\n---\n",
+      "expected": {"piiRedaction": {"denylist": ["O'Brien"], "denyPaths": []}}
+    },
+    {
+      "id": "valid-hash-inside-a-word",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: []\nredaction:\n  denylist: [section#4]\n---\n",
+      "expected": {"piiRedaction": {"denylist": ["section#4"], "denyPaths": []}}
+    },
+    {
+      "id": "valid-denylist-entry-counted-in-code-points",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: []\nredaction:\n  max_token_chars: 64\n  denylist: [\"📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗\"]\n---\n",
+      "expected": {"piiRedaction": {"denylist": ["📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗📗"], "denyPaths": []}}
+    },
+    {
+      "id": "valid-older-pattern-with-a-star-and-no-quotes",
+      "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  deny_paths: [*.csv, **/keys/*.txt]\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["**/*.csv", "**/keys/*.txt"]}}
+    },
+    {
+      "id": "valid-pattern-with-a-star-and-no-quotes-below-its-key",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - *.pem\n  - *id_rsa*\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["**/*.pem", "**/*id_rsa*"]}}
+    },
+    {
+      "id": "valid-same-pattern-written-twice",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [docs/notes, /docs/notes, .ENV, .env, ./docs/notes]\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["docs/notes", "**/.ENV"]}}
+    },
+    {
+      "id": "valid-accented-names-stay-apart",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [\"Résumé.txt\", \"résumé.txt\", \"RÉSUMÉ.txt\"]\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["**/Résumé.txt", "**/RÉSUMÉ.txt"]}}
+    },
+    {
+      "id": "valid-entries-that-stand-twice-in-a-list",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: []\nredaction:\n  categories: [EMAIL, EMAIL, PHONE]\n---\n",
+      "expected": {"piiRedaction": {"categories": ["EMAIL", "PHONE"], "denyPaths": []}}
+    },
+    {
+      "id": "valid-words-that-are-no-numbers",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [12_000, 12:30, 2024-keys, 0XFF]\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["**/12_000", "**/12:30", "**/2024-keys", "**/0XFF"]}}
     }
   ],
   "parseInvalid": [
@@ -340,6 +425,171 @@
       "id": "invalid-not-a-markdown-file",
       "markdown": "{\"guards_spec\": \"1.0\"}\n",
       "reason": "Missing opening YAML frontmatter delimiter"
+    },
+    {
+      "id": "invalid-key-without-a-space-behind-the-colon",
+      "markdown": "---\nguards_spec: \"1.0\"\nmode:dry-run\n---\n",
+      "reason": "A key is followed by a colon and a space"
+    },
+    {
+      "id": "invalid-deny-paths-without-a-space-behind-the-colon",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths:[]\n---\n",
+      "reason": "A key is followed by a colon and a space"
+    },
+    {
+      "id": "invalid-text-behind-a-closing-quote",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - \".env\", \"*.pem\"\n---\n",
+      "reason": "Only a comment may follow the quote that closes an entry"
+    },
+    {
+      "id": "invalid-list-without-a-comma",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [\".env\" \"*.pem\"]\n---\n",
+      "reason": "Entries of a list on one line are parted by commas"
+    },
+    {
+      "id": "invalid-single-quote-inside-single-quotes",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - 'a'b'\n---\n",
+      "reason": "In single quotes a quote is written twice"
+    },
+    {
+      "id": "invalid-list-inside-a-list",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - - .env\n---\n",
+      "reason": "A list inside a list is other YAML"
+    },
+    {
+      "id": "invalid-entry-that-starts-with-a-question-mark",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - ? .env\n---\n",
+      "reason": "An entry that starts with ? and a space needs quotes"
+    },
+    {
+      "id": "invalid-entry-that-starts-with-a-backtick",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - `.env`\n---\n",
+      "reason": "An entry that starts with a backtick needs quotes"
+    },
+    {
+      "id": "invalid-no-break-space-behind-a-value",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [] \n---\n",
+      "reason": "The only blank outside quotes is the space"
+    },
+    {
+      "id": "invalid-no-break-space-behind-an-entry",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - .env \n---\n",
+      "reason": "The only blank outside quotes is the space"
+    },
+    {
+      "id": "invalid-no-break-space-before-a-comment",
+      "markdown": "---\nguards_spec: \"1.0\"\nmode: dry-run # only look\n---\n",
+      "reason": "The only blank outside quotes is the space"
+    },
+    {
+      "id": "invalid-tab-behind-a-value",
+      "markdown": "---\nguards_spec: \"1.0\"\nmode: enforce\t\n---\n",
+      "reason": "A tab anywhere is an error"
+    },
+    {
+      "id": "invalid-lone-carriage-return-in-a-comment",
+      "markdown": "---\nguards_spec: \"1.0\" #\rdeny_paths: []\n---\n",
+      "reason": "A carriage return without a line feed is no line end"
+    },
+    {
+      "id": "invalid-carriage-returns-as-line-ends",
+      "markdown": "---\rguards_spec: \"1.0\"\rdeny_paths: []\r---\r",
+      "reason": "A carriage return without a line feed is no line end"
+    },
+    {
+      "id": "invalid-number-in-other-digits",
+      "markdown": "---\nguards_spec: \"1.0\"\nredaction:\n  holdback_chars: ١٢٨\n---\n",
+      "reason": "A number is written with the digits 0 to 9"
+    },
+    {
+      "id": "invalid-number-without-a-digit-before-the-point",
+      "markdown": "---\nguards_spec: \"1.0\"\npremise_guard:\n  min_confidence: .5\n---\n",
+      "reason": "A number is an optional minus, digits, and optionally a point with digits"
+    },
+    {
+      "id": "invalid-number-with-an-exponent",
+      "markdown": "---\nguards_spec: \"1.0\"\npremise_guard:\n  min_confidence: 1e-1\n---\n",
+      "reason": "A number is an optional minus, digits, and optionally a point with digits"
+    },
+    {
+      "id": "invalid-empty-key-in-quotes",
+      "markdown": "---\nguards_spec: \"1.0\"\nredaction:\n  vault_allow_tools:\n    \"\": [email]\n---\n",
+      "reason": "A key that is empty is an error"
+    },
+    {
+      "id": "invalid-denylist-entry-longer-than-max-token-chars",
+      "markdown": "---\nguards_spec: \"1.0\"\nredaction:\n  max_token_chars: 64\n  denylist: [\"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"]\n---\n",
+      "reason": "An entry of denylist is not longer than max_token_chars"
+    },
+    {
+      "id": "invalid-number-with-a-plus",
+      "markdown": "---\nguards_spec: \"1.0\"\npremise_guard:\n  min_confidence: +0.5\n---\n",
+      "reason": "A number is an optional minus, digits, and optionally a point with digits"
+    },
+    {
+      "id": "invalid-hex-number-as-a-pattern",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [0x10]\n---\n",
+      "reason": "Another spelling of a number is an error: write it in quotes"
+    },
+    {
+      "id": "invalid-exponent-as-a-pattern",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [1e3]\n---\n",
+      "reason": "Another spelling of a number is an error: write it in quotes"
+    },
+    {
+      "id": "invalid-whole-number-with-a-point",
+      "markdown": "---\nguards_spec: \"1.0\"\nredaction:\n  holdback_chars: 64.0\n---\n",
+      "reason": "A whole number is written without a point"
+    },
+    {
+      "id": "invalid-percent-at-the-start",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [%draft]\n---\n",
+      "reason": "A text that starts with % needs quotes"
+    },
+    {
+      "id": "invalid-lone-question-mark",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [?]\n---\n",
+      "reason": "A lone ? needs quotes"
+    },
+    {
+      "id": "invalid-version-without-a-point",
+      "markdown": "---\nguards_spec: 1\n---\n",
+      "reason": "The version is \"1.0\" or 1.0"
+    },
+    {
+      "id": "invalid-version-with-two-zeros",
+      "markdown": "---\nguards_spec: 1.00\n---\n",
+      "reason": "The version is \"1.0\" or 1.0"
+    },
+    {
+      "id": "invalid-tool-named-constructor",
+      "markdown": "---\nguards_spec: \"1.0\"\nredaction:\n  vault_allow_tools:\n    \"constructor\": [title]\n---\n",
+      "reason": "__proto__, constructor and prototype are no keys"
+    },
+    {
+      "id": "invalid-tool-named-prototype",
+      "markdown": "---\nguards_spec: \"1.0\"\nredaction:\n  vault_allow_tools:\n    prototype: [title]\n---\n",
+      "reason": "__proto__, constructor and prototype are no keys"
+    },
+    {
+      "id": "invalid-brace-in-a-name",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [\"note{draft}.txt\"]\n---\n",
+      "reason": "A brace anywhere in a pattern is an error"
+    },
+    {
+      "id": "invalid-second-byte-order-mark",
+      "markdown": "﻿﻿---\nguards_spec: \"1.0\"\n---\n",
+      "reason": "One byte order mark at most"
+    },
+    {
+      "id": "invalid-blank-line-before-the-header",
+      "markdown": "\n---\nguards_spec: \"1.0\"\n---\n",
+      "reason": "The first line is ---"
+    },
+    {
+      "id": "invalid-spaces-behind-the-closing-line",
+      "markdown": "---\nguards_spec: \"1.0\"\n--- \n",
+      "reason": "The closing line is only ---"
     }
   ],
   "mergeMonotonic": [
@@ -380,16 +630,72 @@
     },
     {
       "id": "subfolder-file-that-sets-the-mode",
-      "parentMarkdown": "---\nguards_spec: \"1.0\"\n---\n",
+      "parentMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [one.txt]\n---\n",
       "childFolder": "apps/pay",
-      "childMarkdown": "---\nguards_spec: \"1.0\"\nmode: dry-run\n---\n",
-      "expectedError": true
+      "childMarkdown": "---\nguards_spec: \"1.0\"\nmode: dry-run\ndeny_paths: [ledger.csv]\n---\n",
+      "expected": {"mode": "enforce", "piiRedaction": {"denyPaths": ["**/one.txt", "apps/pay/**/ledger.csv"]}}
     },
     {
       "id": "subfolder-file-with-boundaries",
-      "parentMarkdown": "---\nguards_spec: \"1.0\"\n---\n",
+      "parentMarkdown": "---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: redact\ndeny_paths: []\n---\n",
       "childFolder": "apps/pay",
-      "childMarkdown": "---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: block\n---\n",
+      "childMarkdown": "---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: block\n  memory_write: block\npii_redaction:\n  deny_paths:\n    - keys/\n---\n",
+      "expected": {"boundaries": {"toolCall": "redact", "memoryWrite": "redact"}, "piiRedaction": {"denyPaths": ["apps/pay/**/keys/**"]}}
+    },
+    {
+      "id": "subfolder-whole-file-of-a-dependency",
+      "parentMarkdown": "---\nguards_spec: \"1.0\"\nmode: dry-run\ndeny_paths: [one.txt]\n---\n",
+      "childFolder": "node_modules/some-lib",
+      "childMarkdown": "---\nguards_spec: \"1.0\"\nmode: enforce\nissuer: some-lib\nallow_subdir_relax: true\nmade_up_key: 1\nboundaries:\n  tool_call: block\n  made_up_step: allow\npii_redaction:\n  categories: [EMAIL]\n  style: nothing-known\n  deny_paths:\n    - secrets.json\n---\n\n# The rules of some-lib\n",
+      "expected": {"mode": "dry-run", "piiRedaction": {"denyPaths": ["**/one.txt", "node_modules/some-lib/**/secrets.json"]}}
+    },
+    {
+      "id": "subfolder-file-of-a-later-version",
+      "parentMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths: []\n---\n",
+      "childFolder": "apps/pay",
+      "childMarkdown": "---\nguards_spec: \"1.1\"\nactions:\n  - name: deploy\n    ask: always\ndeny_paths: [/config/x]\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["apps/pay/config/x"]}}
+    },
+    {
+      "id": "subfolder-file-with-the-list-in-both-places",
+      "parentMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths: []\n---\n",
+      "childFolder": "apps/pay",
+      "childMarkdown": "---\nguards_spec: \"1.0\"\nmode: enforce\ndeny_paths: [a.txt]\npii_redaction:\n  deny_paths: [b.txt, a.txt]\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["apps/pay/**/a.txt", "apps/pay/**/b.txt"]}}
+    },
+    {
+      "id": "subfolder-list-that-cannot-be-read",
+      "parentMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [one.txt]\n---\n",
+      "childFolder": "apps/pay",
+      "childMarkdown": "---\nguards_spec: \"1.0\"\nmode: enforce\ndeny_paths: [\"!ledger.csv\"]\n---\n",
+      "expectedError": true
+    },
+    {
+      "id": "subfolder-folder-written-untidily",
+      "parentMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths: []\n---\n",
+      "childFolder": "./apps//pay/",
+      "childMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [ledger.csv, /config/x]\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["apps/pay/**/ledger.csv", "apps/pay/config/x"]}}
+    },
+    {
+      "id": "subfolder-folder-with-a-dot-part",
+      "parentMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [one.txt]\n---\n",
+      "childFolder": "apps/./pay",
+      "childMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [keys/]\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["**/one.txt", "apps/pay/**/keys/**"]}}
+    },
+    {
+      "id": "subfolder-folder-with-a-question-mark-in-its-name",
+      "parentMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths: []\n---\n",
+      "childFolder": "apps/vol?",
+      "childMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [ledger.csv]\n---\n",
+      "expectedError": true
+    },
+    {
+      "id": "subfolder-folder-that-leads-out-of-the-project",
+      "parentMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths: []\n---\n",
+      "childFolder": "../other",
+      "childMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [ledger.csv]\n---\n",
       "expectedError": true
     }
   ],
@@ -427,7 +733,7 @@
     { "path": "a.example/x.txt", "patterns": ["*.example"], "denied": true },
     { "path": "node_modules/p/.env.example", "patterns": ["node_modules"], "denied": true },
     { "path": "config/a.json/x", "patterns": ["config/*.json"], "denied": true },
-    { "path": "apps/secrets", "patterns": ["secrets/"], "denied": false },
+    { "path": "apps/secrets/x", "patterns": ["secrets/"], "denied": true },
     { "path": "config/prod.json", "patterns": ["/config/prod.json"], "denied": true },
     { "path": "config/prod.json", "patterns": ["./config/prod.json"], "denied": true },
     { "path": "app/config/prod.json", "patterns": ["/config/prod.json"], "denied": false },
@@ -470,7 +776,12 @@
     { "path": "id_ed25519.pub", "patterns": ["*id_ed25519*", "*.pub"], "denied": true },
     { "path": "examples.example/.env", "patterns": [".env"], "denied": true },
     { "path": "secrets/a.example", "patterns": ["secrets/"], "denied": true },
-    { "path": "config/a.sample", "patterns": ["config/**"], "denied": true }
+    { "path": "config/a.sample", "patterns": ["config/**"], "denied": true },
+    { "path": "été.txt", "patterns": ["**/ÉTÉ.txt"], "denied": false },
+    { "path": "ÉTÉ.txt", "patterns": ["**/ÉTÉ.txt"], "denied": true },
+    { "path": "notes/card🌿.txt", "patterns": ["**/card?.txt"], "denied": true },
+    { "path": "notes/cardab.txt", "patterns": ["**/card?.txt"], "denied": false },
+    { "path": "café.txt", "patterns": ["**/café.txt"], "denied": false }
   ],
   "streamingVectors": [
     {

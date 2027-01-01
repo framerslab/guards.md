@@ -186,9 +186,14 @@ await group(async () => {
   // What an agent runs before each tool, on a machine without Node and in a checkout without the hook file.
   const p = place('teammate');
   p.cli(p.dir, 'init', '--hooks');
-  const line = (file) => p.json(file).hooks.PreToolUse[0].hooks[0].command;
-  const ask = (command, env, input = '{"tool_name":"Read","tool_input":{"file_path":"README.md"}}') => {
-    const r = spawnSync('/bin/sh', ['-c', command], { cwd: p.dir, env: { CLAUDE_PROJECT_DIR: p.dir, ...env }, input, encoding: 'utf8' });
+  const windows = process.platform === 'win32';
+  const line = (file) => p.json(file).hooks.PreToolUse[0].hooks[0];
+  // On Windows Claude Code starts a hook in Git's bash, and Codex starts the line that is written for Windows.
+  const bash = windows ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : '/bin/sh';
+  const system = windows ? { SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, PATHEXT: process.env.PATHEXT } : {};
+  const ask = (hook, env, input = '{"tool_name":"Read","tool_input":{"file_path":"README.md"}}') => {
+    const own = windows && hook.commandWindows;
+    const r = spawnSync(own ? process.env.ComSpec : bash, own ? ['/d', '/s', '/c', `"${own}"`] : ['-c', hook.command], { cwd: p.dir, env: { ...system, CLAUDE_PROJECT_DIR: p.dir, ...env }, input, encoding: 'utf8', windowsVerbatimArguments: Boolean(own) });
     return { exit: r.status, said: r.stderr };
   };
   const empty = path.join(p.home, 'no-node');
@@ -197,7 +202,7 @@ await group(async () => {
     const here = ask(line(file), { PATH: process.env.PATH });
     is(`${agent}: with Node and the hook file an ordinary call goes through`, here.exit === 0, here.said);
     const noNode = ask(line(file), { PATH: empty });
-    is(`${agent}: without Node the hook fails, which refuses the call, and says that node is missing`, noNode.exit !== 0 && /node.*not found/.test(noNode.said) && p.json(file).hooks.PreToolUse[0].hooks[0].onFailure === 'block', `${noNode.exit} ${noNode.said}`);
+    is(`${agent}: without Node the hook fails, which refuses the call, and says that node is missing`, noNode.exit !== 0 && /node.*(?:not found|not recognized)/.test(noNode.said) && p.json(file).hooks.PreToolUse[0].hooks[0].onFailure === 'block', `${noNode.exit} ${noNode.said}`);
   }
   fs.renameSync(path.join(p.dir, '.guards/deny-paths-hook.mjs'), path.join(p.dir, '.guards/away.mjs'));
   const gone = ask(line('.claude/settings.json'), { PATH: process.env.PATH });

@@ -1,6 +1,6 @@
 use crate::json::{parse_json, JsonValue};
 use crate::policy::{
-    convert_guardrails, match_deny_path, merge_policies, parse_policy, parse_policy_safe,
+    convert_guardrails, match_deny_path, merge_subfolder, parse_policy, parse_policy_safe,
 };
 use crate::redact::{redact, StreamOptions, StreamRedactor};
 
@@ -167,8 +167,8 @@ pub fn verify_conformance(fixtures_json: &str) -> ConformanceReport {
                 failures.push(format!("{id}: missing childMarkdown"));
                 continue;
             };
-            let (Ok(parent), Ok(child)) = (parse_policy(parent_md), parse_policy(child_md)) else {
-                failures.push(format!("{id}: failed to parse parent or child markdown"));
+            let Ok(parent) = parse_policy(parent_md) else {
+                failures.push(format!("{id}: failed to parse parent markdown"));
                 continue;
             };
             let Some(folder) = case.get("childFolder").and_then(JsonValue::as_str) else {
@@ -177,7 +177,7 @@ pub fn verify_conformance(fixtures_json: &str) -> ConformanceReport {
             };
             let error_flag = case.get("expectedError").and_then(JsonValue::as_bool);
             let expect_error = error_flag == Some(true);
-            let merged = match merge_policies(&parent, &child, folder) {
+            let merged = match merge_subfolder(&parent, child_md, folder) {
                 Err(_) if expect_error => {
                     passed += 1;
                     continue;

@@ -1,6 +1,8 @@
 package md.guards;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -166,7 +168,6 @@ public final class Guards {
      * @return Validated immutable {@link GuardsPolicy}
      * @throws GuardsParseException When frontmatter is invalid or unsupported
      */
-    @SuppressWarnings("unchecked")
     public static GuardsPolicy parsePolicy(String markdown) throws GuardsParseException {
         if (markdown == null) {
             throw new GuardsParseException("Expected GUARDS.md string content", 1);
@@ -185,75 +186,81 @@ public final class Guards {
                 break;
             }
         }
-        if (endIdx == -1) {
-            throw new GuardsParseException("End the settings with --- on its own line", lines.length);
-        }
-
-        Map<String, Object> root = new LinkedHashMap<>();
+        boolean unclosed = endIdx < 0;
+        if (unclosed) endIdx = lines.length;
+        int tokenLimit = headerSettings(lines, endIdx);
         Map<String, Integer> at = new LinkedHashMap<>();
-        int listIndent = 0;
-        int pendingIndent = 0;
-        int pendingLine = 0;
-        String pendingKey = null;
-        boolean redaction = false;
-        boolean antiGaslighting = false;
-        String currentSection = null;
-        String currentSubMap = null;
-        List<Object> currentListTarget = null;
-        boolean inDenyPaths = false;
+        boolean redaction = false, antiGaslighting = false;
+        String section = null, pendingKey = null, owner = "";
+        int pendingIndent = 0, pendingLine = 0, listIndent = 0;
+        boolean inTools = false;
+        String listLabel = "";
+        List<String> active = null, top = null, legacy = null;
+        GuardsPolicy defaults = GuardsPolicy.defaultPolicy();
+        String issuer = defaults.issuer();
+        String standard = defaults.standard();
+        String license = defaults.license();
+        String mode = defaults.mode();
+        String preset = defaults.preset();
+        boolean allowSubdirRelax = defaults.allowSubdirRelax();
+        GuardsPolicy.Boundaries bDef = defaults.boundaries();
+        String bInput = bDef.input();
+        String bToolCall = bDef.toolCall();
+        String bToolOutput = bDef.toolOutput();
+        String bStreamOutput = bDef.streamOutput();
+        String bMemoryWrite = bDef.memoryWrite();
+        GuardsPolicy.PiiRedaction pDef = defaults.piiRedaction();
+        boolean pEnabled = pDef.enabled();
+        List<String> pPresets = pDef.presets();
+        List<String> pCategories = pDef.categories();
+        String pStyle = pDef.style();
+        boolean pCodeDiffImmunity = pDef.codeDiffImmunity();
+        int pHoldback = pDef.holdbackChars();
+        int pMaxToken = pDef.maxTokenChars();
+        int pMaxBlock = pDef.maxBlockChars();
+        boolean pVaultEnabled = pDef.vaultEnabled();
+        Map<String, List<String>> pVaultAllow = new LinkedHashMap<>();
+        List<String> pAllowlist = pDef.allowlist();
+        List<String> pDenylist = pDef.denylist();
+        List<String> pDenyPaths = pDef.denyPaths();
+        GuardsPolicy.PremiseGuard pgDef = defaults.premiseGuard();
+        boolean pgEnabled = pgDef.enabled();
+        boolean pgCueGate = pgDef.cueGate();
+        double pgMinConfidence = pgDef.minConfidence();
+        String pgRevisions = pgDef.revisions();
+        boolean pgFailOpen = pgDef.failOpen();
 
         for (int i = 1; i < endIdx; i++) {
-            int lineNum = i + 1;
-            String rawLine = lines[i];
-            if (rawLine.indexOf('\t') >= 0) {
-                throw new GuardsParseException("Use spaces instead of tabs", lineNum);
-            }
-            String trimmed = stripInlineComment(rawLine);
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
-                continue;
-            }
-
-            int indent = countLeadingSpaces(rawLine);
-            if (indent % 2 != 0) {
-                throw new GuardsParseException(
-                        "Indentation must use multiples of 2 spaces", lineNum);
-            }
-
-            if (trimmed.startsWith("- ") || trimmed.equals("-")) {
-                if (currentListTarget == null || indent != listIndent) {
-                    throw new GuardsParseException(
-                            "Indent each list entry two spaces below its key", lineNum);
-                }
+            int line = i + 1;
+            Setting setting = scanLine(lines[i], line);
+            String text = setting.text();
+            if (text.isEmpty()) continue;
+            int indent = countLeadingSpaces(lines[i]);
+            if (indent % 2 != 0)
+                throw new GuardsParseException("Indent each level by two spaces", line);
+            if (text.startsWith("- ") || text.equals("-")) {
+                if (active == null || indent != listIndent)
+                    throw new GuardsParseException("Indent entries two spaces below the key", line);
+                String item = parseText(spaces(text.substring(1)), line, owner.equals("deny_paths"));
+                checkEntry(owner, listLabel, item, tokenLimit, line);
+                active.add(item);
                 pendingKey = null;
-                currentListTarget.add(parseText(trimmed.substring(1).trim(), lineNum, inDenyPaths));
                 continue;
             }
-
-            if (pendingKey != null && indent <= pendingIndent) {
+            if (pendingKey != null && indent <= pendingIndent)
                 throw missingValue(pendingKey, pendingLine);
-            }
             pendingKey = null;
-            currentListTarget = null;
-            inDenyPaths = false;
-            int colonIdx = trimmed.indexOf(':');
-            if (colonIdx <= 0) {
-                throw new GuardsParseException(
-                        "Write a key followed by a colon and a value", lineNum);
-            }
-
-            String key = unquoteString(trimmed.substring(0, colonIdx).trim(), lineNum);
-            if (FORBIDDEN_KEYS.contains(key)) {
-                throw new GuardsParseException("Forbidden key \"" + key + "\"", lineNum);
-            }
-            String rest = stripInlineComment(trimmed.substring(colonIdx + 1));
-
-            if (rest.isEmpty()) {
-                pendingKey = key;
-                pendingLine = lineNum;
-                pendingIndent = indent;
-                listIndent = indent + 2;
-            }
+            active = null;
+            int colon = setting.colon();
+            if (colon <= 0)
+                throw new GuardsParseException("Write a key followed by a colon and a space", line);
+            String rawKey = spaces(text.substring(0, colon));
+            String key = indent == 4 ? parseText(rawKey, line, false) : unquoteString(rawKey, line);
+            if (key.isEmpty() || FORBIDDEN_KEYS.contains(key))
+                throw new GuardsParseException("Forbidden key " + key, line);
+            String rest = spaces(text.substring(colon + 1));
             if (indent == 0) {
+                section = null;
                 if (key.equals("redaction")) {
                     redaction = true;
                     key = "pii_redaction";
@@ -261,94 +268,167 @@ public final class Guards {
                     antiGaslighting = true;
                     key = "premise_guard";
                 }
-                currentSection = null;
-                currentSubMap = null;
-                if (at.putIfAbsent(key, lineNum) != null) {
-                    throw new GuardsParseException("Write " + key + " only once, under one name", lineNum);
-                }
-                if (key.equals("deny_paths") && rest.isEmpty()) {
-                    inDenyPaths = true;
-                    currentListTarget = new ArrayList<>();
-                    root.put(key, currentListTarget);
-                } else if ("{}".equals(rest)) {
-                    root.put(key, new LinkedHashMap<String, Object>());
-                } else if (rest.isEmpty()) {
-                    root.put(key, new LinkedHashMap<String, Object>());
-                    currentSection = key;
-                } else {
-                    Object value = switch (key) {
-                        case "guards_spec" -> unquoteString(rest, lineNum);
-                        case "$schema", "issuer", "standard", "license" ->
-                                parseText(rest, lineNum, false);
-                        default -> parseScalar(rest, lineNum, key.equals("deny_paths"));
-                    };
-                    root.put(key, value);
-                }
-            } else if (indent == 2) {
-                if (currentSection == null
-                        || !(root.get(currentSection) instanceof Map<?, ?>)) {
-                    throw new GuardsParseException(
-                            "Indented key \"" + key + "\" has no parent section", lineNum);
-                }
-                currentSubMap = null;
-                Map<String, Object> parentObj = (Map<String, Object>) root.get(currentSection);
-                String pathKey = currentSection + "." + key;
-                if (redaction && pathKey.equals("pii_redaction.deny_paths")) {
-                    throw new GuardsParseException("Move deny_paths to the top of the file", lineNum);
-                }
-                if (at.putIfAbsent(pathKey, lineNum) != null) {
-                    throw new GuardsParseException("Duplicate key \"" + pathKey + "\"", lineNum);
-                }
+            }
+            if (indent <= 2) inTools = false;
+            if (indent > 4 || (indent == 4 && !inTools) || (indent == 2 && section == null))
+                throw new GuardsParseException("Unexpected indentation", line);
+            Set<String> allowed = indent == 0 ? VALID_TOP_KEYS : switch (section) {
+                case "boundaries" -> VALID_BOUNDARY_KEYS;
+                case "pii_redaction" -> VALID_PII_KEYS;
+                default -> VALID_PREMISE_KEYS;
+            };
+            String field = indent == 0 ? key : section + (indent == 4 ? ".vault_allow_tools." : ".") + key;
+            String label = redaction && field.startsWith("pii_redaction") ? field.substring(4) : field;
+            if (indent < 4 && !allowed.contains(key))
+                throw new GuardsParseException("Unknown key " + label, line);
+            if (at.putIfAbsent(field, line) != null)
+                throw new GuardsParseException("Write " + label + " only once, under one name", line);
+            if (redaction && field.equals("pii_redaction.deny_paths"))
+                throw new GuardsParseException("Move redaction.deny_paths to the top of the file", line);
+            if (rest.isEmpty()) {
+                pendingKey = label;
+                pendingLine = line;
+                pendingIndent = indent;
+            }
+            if (Set.of("boundaries", "pii_redaction", "premise_guard",
+                    "pii_redaction.vault_allow_tools").contains(field)) {
                 if (rest.isEmpty()) {
-                    if ("vault_allow_tools".equals(key)) {
-                        parentObj.put(key, new LinkedHashMap<String, Object>());
-                        currentSubMap = key;
-                    } else {
-                        List<Object> arr = new ArrayList<>();
-                        parentObj.put(key, arr);
-                        currentListTarget = arr;
-                        inDenyPaths = "deny_paths".equals(key);
-                    }
-                } else if ("{}".equals(rest)) {
-                    parentObj.put(key, new LinkedHashMap<String, Object>());
-                } else {
-                    parentObj.put(key, parseScalar(rest, lineNum, "deny_paths".equals(key)));
+                    if (indent == 0) section = key;
+                    else inTools = true;
+                } else if (!rest.equals("{}")) {
+                    throw new GuardsParseException("Expected a mapping for " + label, line);
                 }
-            } else if (indent == 4) {
-                if (currentSection == null || currentSubMap == null) {
-                    throw new GuardsParseException(
-                            "Deeply indented key \"" + key + "\" has no nested map parent",
-                            lineNum);
-                }
-                Map<String, Object> sectionObj = (Map<String, Object>) root.get(currentSection);
-                Map<String, Object> subObj = (Map<String, Object>) sectionObj.get(currentSubMap);
-                String toolKey = unquoteString(key, lineNum);
-                if (FORBIDDEN_KEYS.contains(toolKey)) {
-                    throw new GuardsParseException(
-                            "Forbidden tool key \"" + toolKey + "\"", lineNum);
-                }
-                String pathKey = currentSection + "." + currentSubMap + "." + toolKey;
-                if (at.putIfAbsent(pathKey, lineNum) != null) {
-                    throw new GuardsParseException("Duplicate key \"" + pathKey + "\"", lineNum);
-                }
+                continue;
+            }
+            if (indent == 4 || Set.of("deny_paths", "presets", "categories", "allowlist", "denylist").contains(key)) {
+                owner = indent == 4 ? "" : key;
+                listLabel = label;
+                List<String> items;
                 if (rest.isEmpty()) {
-                    List<Object> arr = new ArrayList<>();
-                    subObj.put(toolKey, arr);
-                    currentListTarget = arr;
+                    items = new ArrayList<>();
+                    active = items;
+                    listIndent = indent + 2;
                 } else {
-                    subObj.put(toolKey, parseScalar(rest, lineNum));
+                    items = expectStrList(parseScalar(rest, line, owner.equals("deny_paths")), label, line);
+                    for (String item : items) checkEntry(owner, listLabel, item, tokenLimit, line);
                 }
-            } else {
-                throw new GuardsParseException(
-                        "Maximum nesting depth (4 spaces) exceeded", lineNum);
+                if (indent == 4) pVaultAllow.put(key, items);
+                else switch (field) {
+                    case "deny_paths" -> top = items;
+                    case "pii_redaction.deny_paths" -> legacy = items;
+                    case "pii_redaction.presets" -> pPresets = items;
+                    case "pii_redaction.categories" -> pCategories = items;
+                    case "pii_redaction.allowlist" -> pAllowlist = items;
+                    case "pii_redaction.denylist" -> pDenylist = items;
+                    default -> throw new GuardsParseException("Unknown list " + field, line);
+                }
+                continue;
+            }
+            if (rest.isEmpty()) throw missingValue(key, line);
+            if (field.equals("guards_spec")) {
+                if (!unquoteString(rest, line).equals("1.0"))
+                    throw new GuardsParseException("Expected guards_spec 1.0", line);
+                continue;
+            }
+            if (Set.of("$schema", "issuer", "standard", "license").contains(field)) {
+                String value = parseText(rest, line, false);
+                switch (field) {
+                    case "issuer" -> issuer = value;
+                    case "standard" -> standard = value;
+                    case "license" -> license = value;
+                }
+                continue;
+            }
+            Object value = parseScalar(rest, line);
+            switch (field) {
+                case "mode" -> {
+                    if (!(value instanceof String m) || !Set.of("enforce", "dry-run").contains(m))
+                        throw new GuardsParseException("Invalid mode", line);
+                    mode = m;
+                }
+                case "preset" -> {
+                    if (!(value instanceof String name) || !Set.of("coding-agent", "support-vault",
+                            "clinical-building-block", "custom").contains(name))
+                        throw new GuardsParseException("Invalid preset", line);
+                    preset = name;
+                }
+                case "allow_subdir_relax" -> allowSubdirRelax = expectBool(value, label, line);
+                case "boundaries.input" -> bInput = expectRankAction(value, TEXT_BOUNDARY_RANK, key, line);
+                case "boundaries.tool_call" -> bToolCall = expectRankAction(value, TOOL_CALL_BOUNDARY_RANK, key, line);
+                case "boundaries.tool_output" -> bToolOutput = expectRankAction(value, TEXT_BOUNDARY_RANK, key, line);
+                case "boundaries.stream_output" -> bStreamOutput = expectRankAction(value, TEXT_BOUNDARY_RANK, key, line);
+                case "boundaries.memory_write" -> {
+                    bMemoryWrite = expectRankAction(value, MEMORY_WRITE_BOUNDARY_RANK, key, line);
+                    if (bMemoryWrite.equals("verify_and_redact")) bMemoryWrite = "redact";
+                }
+                case "pii_redaction.enabled" -> pEnabled = expectBool(value, label, line);
+                case "pii_redaction.style" -> {
+                    if (!(value instanceof String style) || !VALID_STYLES.contains(style))
+                        throw new GuardsParseException("Invalid " + label, line);
+                    pStyle = style;
+                }
+                case "pii_redaction.code_diff_immunity" -> pCodeDiffImmunity = expectBool(value, label, line);
+                case "pii_redaction.holdback_chars" -> pHoldback = boundedInt(value, label, line, 64, 1024);
+                case "pii_redaction.max_token_chars" -> pMaxToken = boundedInt(value, label, line, 64, 16384);
+                case "pii_redaction.max_block_chars" -> pMaxBlock = boundedInt(value, label, line, 256, 65536);
+                case "pii_redaction.vault_enabled" -> pVaultEnabled = expectBool(value, label, line);
+                case "premise_guard.enabled" -> pgEnabled = expectBool(value, label, line);
+                case "premise_guard.cue_gate" -> pgCueGate = expectBool(value, label, line);
+                case "premise_guard.fail_open" -> pgFailOpen = expectBool(value, label, line);
+                case "premise_guard.min_confidence" -> {
+                    if (!(value instanceof Number n) || !(n.doubleValue() >= 0 && n.doubleValue() <= 1))
+                        throw new GuardsParseException("min_confidence must be in [0, 1]", line);
+                    pgMinConfidence = n.doubleValue();
+                }
+                case "premise_guard.revisions" -> {
+                    if (!(value instanceof String rev) || !Set.of("allow", "deny").contains(rev))
+                        throw new GuardsParseException("Invalid revisions", line);
+                    pgRevisions = rev;
+                }
+                default -> throw new GuardsParseException("Unknown field " + field, line);
             }
         }
-
         if (pendingKey != null) throw missingValue(pendingKey, pendingLine);
-        if (!at.containsKey("guards_spec")) {
-            throw new GuardsParseException("Add guards_spec: \"1.0\"", endIdx + 1);
+        if (unclosed) throw new GuardsParseException("End the settings with --- on its own line", lines.length);
+        if (top != null || legacy != null) {
+            List<String> paths = new ArrayList<>();
+            if (top != null) paths.addAll(top);
+            if (legacy != null) paths.addAll(legacy);
+            pDenyPaths = uniquePaths(paths.stream().map(Guards::normalizeDenyPattern).toList());
         }
-        return validateRoot(root, at, redaction, antiGaslighting);
+        Map<String, Integer> declarations = new LinkedHashMap<>();
+        for (var entry : at.entrySet()) {
+            String key = entry.getKey();
+            if (key.equals("pii_redaction") && redaction) key = "redaction";
+            if (key.equals("premise_guard") && antiGaslighting) key = "anti_gaslighting";
+            declarations.put(key, entry.getValue());
+        }
+        return new GuardsPolicy(
+                "1.0",
+                issuer,
+                standard,
+                license,
+                mode,
+                preset,
+                allowSubdirRelax,
+                new GuardsPolicy.Boundaries(
+                        bInput, bToolCall, bToolOutput, bStreamOutput, bMemoryWrite),
+                new GuardsPolicy.PiiRedaction(
+                        pEnabled,
+                        pPresets,
+                        pCategories,
+                        pStyle,
+                        pCodeDiffImmunity,
+                        pHoldback,
+                        pMaxToken,
+                        pMaxBlock,
+                        pVaultEnabled,
+                        pVaultAllow,
+                        pDenyPaths,
+                        pAllowlist,
+                        pDenylist),
+                new GuardsPolicy.PremiseGuard(
+                        pgEnabled, pgCueGate, pgMinConfidence, pgRevisions, pgFailOpen), declarations);
     }
 
     private static GuardsParseException missingValue(String key, int line) {
@@ -366,7 +446,18 @@ public final class Guards {
      */
     public static GuardsPolicy parsePolicy(Path path) throws IOException, GuardsParseException {
         Objects.requireNonNull(path, "path");
-        return parsePolicy(Files.readString(path, StandardCharsets.UTF_8));
+        return parsePolicy(readPolicyText(path));
+    }
+
+    static String readPolicyText(Path path) throws IOException {
+        ByteBuffer bytes = ByteBuffer.wrap(Files.readAllBytes(path));
+        try {
+            return StandardCharsets.UTF_8.newDecoder().decode(bytes).toString();
+        } catch (CharacterCodingException e) {
+            int line = 1;
+            for (int i = 0; i < bytes.position(); i++) if (bytes.get(i) == '\n') line++;
+            throw new GuardsParseException("Save the file as UTF-8", line);
+        }
     }
 
     /**
@@ -398,41 +489,147 @@ public final class Guards {
     }
 
     /**
+     * Adds the explicit child paths at the parent root.
+     * @param parent Effective parent policy
+     * @param child Parsed child policy
+     * @return Parent settings with the child's paths appended
+     */
+    public static GuardsPolicy mergePolicies(GuardsPolicy parent, GuardsPolicy child) {
+        return mergePolicies(parent, child, "");
+    }
+
+    /**
      * Adds only the paths written in a subfolder file.
      *
      * @param parent Effective parent policy
      * @param child Parsed subfolder policy
      * @param childFolder Path of the child folder relative to the configured root
      * @return Parent settings with the child's paths appended
-     * @throws GuardsParseException If the child specifies a root setting
      */
     public static GuardsPolicy mergePolicies(
             GuardsPolicy parent, GuardsPolicy child, String childFolder) {
         Map<String, Integer> keys = child.declaredLines();
-        boolean legacyPaths = keys.containsKey("pii_redaction.deny_paths");
-        for (var entry : keys.entrySet()) {
-            String key = entry.getKey();
-            if (key.equals("guards_spec") || key.equals("$schema") || key.equals("deny_paths")
-                    || key.equals("pii_redaction.deny_paths")
-                    || (key.equals("pii_redaction") && legacyPaths)) {
+        if (!keys.containsKey("deny_paths") && !keys.containsKey("pii_redaction.deny_paths")) {
+            return addPaths(parent, List.of(), childFolder);
+        }
+        return addPaths(parent, child.piiRedaction().denyPaths(), childFolder);
+    }
+
+    /**
+     * Reads only explicit path lists from a subfolder file, keeping the root settings.
+     *
+     * @param parent Effective parent policy
+     * @param markdown Original subfolder GUARDS.md text
+     * @param childFolder Subfolder relative to the configured root
+     * @return Parent policy with the additional paths
+     * @throws GuardsParseException If a path list cannot be read
+     */
+    public static GuardsPolicy mergeSubfolder(
+            GuardsPolicy parent, String markdown, String childFolder) {
+        return addPaths(parent, readSubfolder(markdown).paths(), childFolder);
+    }
+
+    record Subfolder(List<String> paths, boolean extra) {}
+
+    // Skip unknown sections by indentation before interpreting any of their values.
+    static Subfolder readSubfolder(String markdown) {
+        if (markdown.startsWith("\uFEFF")) markdown = markdown.substring(1);
+        String[] lines = markdown.replace("\r\n", "\n").split("\n", -1);
+        if (!lines[0].equals("---")) return new Subfolder(List.of(), false);
+
+        List<String> top = null, legacy = null, active = null;
+        boolean inPii = false, extra = false;
+        int listIndent = -1, pending = 0;
+        for (int i = 1; i < lines.length; i++) {
+            String raw = lines[i];
+            if (raw.indexOf('\r') >= 0)
+                throw new GuardsParseException("Use LF or CR LF line endings", i + 1);
+            String text = spaces(raw);
+            if (text.isEmpty() || text.startsWith("#")) continue;
+            int line = i + 1;
+            int indent = countLeadingSpaces(raw);
+            boolean item = text.equals("-") || text.startsWith("- ");
+            if (listIndent >= 0 && (indent > listIndent || item)) {
+                if (active == null || !item || indent != listIndent + 2) {
+                    throw new GuardsParseException("Indent entries two spaces below deny_paths", line);
+                }
+                active.add(parseText(spaces(scanLine(raw, line).text().substring(1)), line, true));
+                pending = 0;
                 continue;
             }
-            throw new GuardsParseException(
-                    "Put " + key + " in the GUARDS.md at the top of the repository", entry.getValue());
+            if (pending != 0) throw missingValue("deny_paths", pending);
+            listIndent = -1;
+            active = null;
+            if (raw.equals("---")) {
+                List<String> paths = new ArrayList<>();
+                if (top != null) paths.addAll(top);
+                if (legacy != null) paths.addAll(legacy);
+                return new Subfolder(paths.stream().map(Guards::normalizeDenyPattern).toList(), extra);
+            }
+            if (indent != 0 && !(inPii && indent == 2)) continue;
+            int colon = text.indexOf(':');
+            String key = colon < 0 ? "" : stripWrappingQuotes(candidateKey(text.substring(0, colon)));
+            if (key.equals("deny_paths") && scanLine(text, 0).colon() > colon) key = "";
+            if (indent == 0) {
+                inPii = key.equals("pii_redaction")
+                        && stripInlineComment(text.substring(colon + 1)).isEmpty();
+                if (inPii || key.equals("guards_spec") || key.equals("$schema")) continue;
+            }
+            if (!key.equals("deny_paths")) {
+                extra = true;
+                continue;
+            }
+            if (scanLine(raw, line).colon() != colon) {
+                throw new GuardsParseException("Write a space after the colon", line);
+            }
+            if ((indent == 0 ? top : legacy) != null) {
+                throw new GuardsParseException("Write deny_paths only once at this level", line);
+            }
+            listIndent = indent;
+            String value = stripInlineComment(text.substring(colon + 1));
+            List<String> paths;
+            if (value.isEmpty()) {
+                paths = new ArrayList<>();
+                active = paths;
+                pending = line;
+            } else {
+                paths = expectStrList(parseScalar(value, line, true), key, line);
+            }
+            if (indent == 0) top = paths;
+            else legacy = paths;
         }
-        if (!legacyPaths && !keys.containsKey("deny_paths")) return parent;
+        throw new GuardsParseException("End the settings with --- on its own line", lines.length);
+    }
 
+    private static List<String> uniquePaths(List<String> paths) {
+        Map<String, String> first = new LinkedHashMap<>();
+        for (String path : paths) {
+            String key = path.startsWith("/") ? path.substring(1) : path;
+            first.putIfAbsent(foldAscii(key), path);
+        }
+        return List.copyOf(first.values());
+    }
+
+    static GuardsPolicy addPaths(GuardsPolicy parent, List<String> additions, String childFolder) {
+        if (List.of(childFolder.replace('\\', '/').split("/")).contains("..")) {
+            throw new GuardsParseException("Remove .. from the folder");
+        }
         String folder = normalizePosixPath(childFolder);
+        if (folder.startsWith("!") || folder.contains("*") || folder.contains("?")
+                || folder.contains("{") || folder.contains("}")) {
+            throw new GuardsParseException("Folder starts with ! or contains a wildcard or brace");
+        }
+        if (additions.isEmpty()) return parent;
         GuardsPolicy.PiiRedaction p = parent.piiRedaction();
-        Set<String> paths = new LinkedHashSet<>(p.denyPaths());
-        for (String pattern : child.piiRedaction().denyPaths()) {
+        List<String> paths = new ArrayList<>(p.denyPaths());
+        for (String pattern : additions) {
             String relative = pattern.startsWith("/") ? pattern.substring(1) : pattern;
             paths.add(folder.isEmpty() ? pattern : folder + "/" + relative);
         }
         GuardsPolicy.PiiRedaction merged = new GuardsPolicy.PiiRedaction(
                 p.enabled(), p.presets(), p.categories(), p.style(), p.codeDiffImmunity(),
                 p.holdbackChars(), p.maxTokenChars(), p.maxBlockChars(), p.vaultEnabled(),
-                p.vaultAllowTools(), List.copyOf(paths), p.allowlist(), p.denylist());
+                p.vaultAllowTools(), uniquePaths(paths), p.allowlist(), p.denylist());
         return new GuardsPolicy(
                 parent.guardsSpec(), parent.issuer(), parent.standard(), parent.license(),
                 parent.mode(), parent.preset(), parent.allowSubdirRelax(), parent.boundaries(),
@@ -451,6 +648,7 @@ public final class Guards {
         if (filePath == null || patterns == null || patterns.isEmpty()) {
             return false;
         }
+        for (String pattern : patterns) validatePattern(pattern, null);
         String lower = foldAscii(normalizePosixPath(filePath));
         if (lower.isEmpty()) return false;
         String[] names = lower.split("/");
@@ -467,11 +665,27 @@ public final class Guards {
             }
         }
         for (String pat : patterns) {
-            if (pat == null) continue;
             String pattern = foldAscii(normalizeDenyPattern(pat));
             if (matchesPath(pattern, path, suffix)) return true;
         }
         return false;
+    }
+
+    /**
+     * Matches a raw file name, using one character per byte if UTF-8 decoding fails.
+     * @param path File name bytes
+     * @param patterns Patterns from deny_paths
+     * @return Whether the path is closed
+     */
+    public static boolean matchDenyPathBytes(byte[] path, List<String> patterns) {
+        try {
+            String name = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(path)).toString();
+            return matchDenyPath(name, patterns);
+        } catch (CharacterCodingException e) {
+            return matchDenyPath(new String(path, StandardCharsets.ISO_8859_1),
+                    patterns.stream().map(p -> new String(p.getBytes(StandardCharsets.UTF_8),
+                            StandardCharsets.ISO_8859_1)).toList());
+        }
     }
 
     /**
@@ -730,358 +944,19 @@ public final class Guards {
         return converted;
     }
 
-    @SuppressWarnings("unchecked")
-    private static GuardsPolicy validateRoot(
-            Map<String, Object> root, Map<String, Integer> at, boolean redaction,
-            boolean antiGaslighting) {
-        for (String topKey : root.keySet()) {
-            if (FORBIDDEN_KEYS.contains(topKey)) {
-                throw new GuardsParseException("Forbidden key \"" + topKey + "\"", at.get(topKey));
-            }
-            if (!VALID_TOP_KEYS.contains(topKey)) {
-                throw new GuardsParseException("Unknown top-level key \"" + topKey + "\"", at.get(topKey));
-            }
-        }
+    private static int boundedInt(Object value, String key, int line, int low, int high) {
+        int n = expectPosInt(value, key, line);
+        if (n < low || n > high) throw new GuardsParseException(key + " out of range", line);
+        return n;
+    }
 
-        if (root.containsKey("$schema")) {
-            Object schemaObj = root.get("$schema");
-            if (!(schemaObj instanceof String s) || s.trim().isEmpty()) {
-                throw new GuardsParseException("Expected non-empty string for $schema", at.get("$schema"));
-            }
-        }
-
-        Object version = root.get("guards_spec");
-        if (!"1.0".equals(version)) {
-            throw new GuardsParseException(
-                    "This file is written for " + version + " and this program reads 1.0. Update it",
-                    at.get("guards_spec"));
-        }
-        for (String key : List.of("issuer", "standard", "license")) {
-            if (root.containsKey(key) && !(root.get(key) instanceof String)) {
-                throw new GuardsParseException("Write " + key + " as text", at.get(key));
-            }
-        }
-
-        GuardsPolicy defaults = GuardsPolicy.defaultPolicy();
-        String issuer = defaults.issuer();
-        if (root.get("issuer") instanceof String s && !s.trim().isEmpty()) {
-            issuer = s.trim();
-        }
-        String standard = defaults.standard();
-        if (root.get("standard") instanceof String s && !s.trim().isEmpty()) {
-            standard = s.trim();
-        }
-        String license = defaults.license();
-        if (root.get("license") instanceof String s && !s.trim().isEmpty()) {
-            license = s.trim();
-        }
-
-        String mode = defaults.mode();
-        if (root.containsKey("mode")) {
-            Object mObj = root.get("mode");
-            if (!(mObj instanceof String ms)
-                    || (!"enforce".equals(ms) && !"dry-run".equals(ms))) {
-                throw new GuardsParseException("Invalid mode \"" + mObj + "\"", at.get("mode"));
-            }
-            mode = ms;
-        }
-
-        String preset = defaults.preset();
-        if (root.containsKey("preset")) {
-            Object pObj = root.get("preset");
-            if (!(pObj instanceof String ps)
-                    || !Set.of(
-                                    "coding-agent",
-                                    "support-vault",
-                                    "clinical-building-block",
-                                    "custom")
-                            .contains(ps)) {
-                throw new GuardsParseException("Invalid preset \"" + pObj + "\"", at.get("preset"));
-            }
-            preset = ps;
-        }
-
-        boolean allowSubdirRelax = defaults.allowSubdirRelax();
-        if (root.containsKey("allow_subdir_relax")) {
-            allowSubdirRelax =
-                    expectBool(root.get("allow_subdir_relax"), "allow_subdir_relax", at.get("allow_subdir_relax"));
-        }
-
-        GuardsPolicy.Boundaries bDef = defaults.boundaries();
-        String bInput = bDef.input();
-        String bToolCall = bDef.toolCall();
-        String bToolOutput = bDef.toolOutput();
-        String bStreamOutput = bDef.streamOutput();
-        String bMemoryWrite = bDef.memoryWrite();
-
-        if (root.containsKey("boundaries")) {
-            Object bRaw = root.get("boundaries");
-            if (!(bRaw instanceof Map<?, ?>)) {
-                throw new GuardsParseException("boundaries must be a mapping", at.get("boundaries"));
-            }
-            Map<String, Object> bMap = (Map<String, Object>) bRaw;
-            for (String bKey : bMap.keySet()) {
-                if (!VALID_BOUNDARY_KEYS.contains(bKey)) {
-                    throw new GuardsParseException("Unknown boundaries key \"" + bKey + "\"", at.get("boundaries." + bKey));
-                }
-            }
-            if (bMap.containsKey("input")) {
-                bInput = expectRankAction(bMap.get("input"), TEXT_BOUNDARY_RANK, "input", at.get("boundaries.input"));
-            }
-            if (bMap.containsKey("tool_call")) {
-                bToolCall =
-                        expectRankAction(
-                                bMap.get("tool_call"), TOOL_CALL_BOUNDARY_RANK, "tool_call", at.get("boundaries.tool_call"));
-            }
-            if (bMap.containsKey("tool_output")) {
-                bToolOutput =
-                        expectRankAction(
-                                bMap.get("tool_output"), TEXT_BOUNDARY_RANK, "tool_output", at.get("boundaries.tool_output"));
-            }
-            if (bMap.containsKey("stream_output")) {
-                bStreamOutput =
-                        expectRankAction(
-                                bMap.get("stream_output"), TEXT_BOUNDARY_RANK, "stream_output", at.get("boundaries.stream_output"));
-            }
-            if (bMap.containsKey("memory_write")) {
-                bMemoryWrite =
-                        expectRankAction(
-                                bMap.get("memory_write"),
-                                MEMORY_WRITE_BOUNDARY_RANK,
-                                "memory_write", at.get("boundaries.memory_write"));
-            }
-        }
-
-        GuardsPolicy.PiiRedaction pDef = defaults.piiRedaction();
-        boolean pEnabled = pDef.enabled();
-        List<String> pPresets = pDef.presets();
-        List<String> pCategories = pDef.categories();
-        String pStyle = pDef.style();
-        boolean pCodeDiffImmunity = pDef.codeDiffImmunity();
-        int pHoldback = pDef.holdbackChars();
-        int pMaxToken = pDef.maxTokenChars();
-        int pMaxBlock = pDef.maxBlockChars();
-        boolean pVaultEnabled = pDef.vaultEnabled();
-        Map<String, List<String>> pVaultAllow = pDef.vaultAllowTools();
-        List<String> paths = new ArrayList<>();
-        if (root.containsKey("deny_paths")) {
-            paths.addAll(expectStrList(root.get("deny_paths"), "deny_paths", at.get("deny_paths")));
-        }
-        List<String> pAllowlist = pDef.allowlist();
-        List<String> pDenylist = pDef.denylist();
-
-        if (root.containsKey("pii_redaction")) {
-            Object pRaw = root.get("pii_redaction");
-            if (!(pRaw instanceof Map<?, ?>)) {
-                throw new GuardsParseException("pii_redaction must be a mapping", at.get("pii_redaction"));
-            }
-            Map<String, Object> pii = (Map<String, Object>) pRaw;
-            for (String pKey : pii.keySet()) {
-                if (!VALID_PII_KEYS.contains(pKey)) {
-                    throw new GuardsParseException("Unknown pii_redaction key \"" + pKey + "\"", at.get("pii_redaction." + pKey));
-                }
-            }
-            if (pii.containsKey("enabled")) {
-                pEnabled = expectBool(pii.get("enabled"), "pii_redaction.enabled", at.get("pii_redaction.enabled"));
-            }
-            if (pii.containsKey("presets")) {
-                List<String> items =
-                        expectStrList(pii.get("presets"), "pii_redaction.presets", at.get("pii_redaction.presets"));
-                for (String item : items) {
-                    if (!VALID_PRESETS.contains(item)) {
-                        throw new GuardsParseException("Unknown PII preset \"" + item + "\"", at.get("pii_redaction.presets"));
-                    }
-                }
-                pPresets = items;
-            }
-            if (pii.containsKey("categories")) {
-                List<String> items =
-                        expectStrList(pii.get("categories"), "pii_redaction.categories", at.get("pii_redaction.categories"));
-                for (String item : items) {
-                    if (!ALL_CATEGORIES.contains(item)) {
-                        throw new GuardsParseException("Unknown PII category \"" + item + "\"", at.get("pii_redaction.categories"));
-                    }
-                }
-                pCategories = items;
-            }
-            if (pii.containsKey("style")) {
-                Object stObj = pii.get("style");
-                if (!(stObj instanceof String st) || !VALID_STYLES.contains(st)) {
-                    throw new GuardsParseException("Unknown redaction style \"" + stObj + "\"", at.get("pii_redaction.style"));
-                }
-                pStyle = st;
-            }
-            if (pii.containsKey("code_diff_immunity")) {
-                pCodeDiffImmunity =
-                        expectBool(
-                                pii.get("code_diff_immunity"),
-                                "pii_redaction.code_diff_immunity", at.get("pii_redaction.code_diff_immunity"));
-            }
-            if (pii.containsKey("holdback_chars")) {
-                int hb = expectPosInt(pii.get("holdback_chars"), "pii_redaction.holdback_chars", at.get("pii_redaction.holdback_chars"));
-                if (hb < 64 || hb > 1024) {
-                    throw new GuardsParseException(
-                            "pii_redaction.holdback_chars must be in [64, 1024]", at.get("pii_redaction.holdback_chars"));
-                }
-                pHoldback = hb;
-            }
-            if (pii.containsKey("max_token_chars")) {
-                int mt =
-                        expectPosInt(
-                                pii.get("max_token_chars"), "pii_redaction.max_token_chars", at.get("pii_redaction.max_token_chars"));
-                if (mt < 64 || mt > 16384) {
-                    throw new GuardsParseException(
-                            "pii_redaction.max_token_chars must be in [64, 16384]", at.get("pii_redaction.max_token_chars"));
-                }
-                pMaxToken = mt;
-            }
-            if (pii.containsKey("max_block_chars")) {
-                int mb =
-                        expectPosInt(
-                                pii.get("max_block_chars"), "pii_redaction.max_block_chars", at.get("pii_redaction.max_block_chars"));
-                if (mb < 256 || mb > 65536) {
-                    throw new GuardsParseException(
-                            "pii_redaction.max_block_chars must be in [256, 65536]", at.get("pii_redaction.max_block_chars"));
-                }
-                pMaxBlock = mb;
-            }
-            if (pii.containsKey("vault_enabled")) {
-                pVaultEnabled =
-                        expectBool(pii.get("vault_enabled"), "pii_redaction.vault_enabled", at.get("pii_redaction.vault_enabled"));
-            }
-            if (pii.containsKey("vault_allow_tools")) {
-                Object vat = pii.get("vault_allow_tools");
-                if (vat instanceof Map<?, ?> vatMap) {
-                    Map<String, List<String>> allowMap = new LinkedHashMap<>();
-                    for (Map.Entry<?, ?> entry : vatMap.entrySet()) {
-                        String toolName = String.valueOf(entry.getKey());
-                        if (FORBIDDEN_KEYS.contains(toolName)) {
-                            throw new GuardsParseException(
-                                    "Forbidden tool key \"" + toolName + "\"", at.get("pii_redaction.vault_allow_tools." + toolName));
-                        }
-                        allowMap.put(
-                                toolName,
-                                expectStrList(
-                                        entry.getValue(),
-                                        "pii_redaction.vault_allow_tools." + toolName, at.get("pii_redaction.vault_allow_tools." + toolName)));
-                    }
-                    pVaultAllow = allowMap;
-                } else {
-                    throw new GuardsParseException("Invalid pii_redaction.vault_allow_tools map", at.get("pii_redaction.vault_allow_tools"));
-                }
-            }
-            if (pii.containsKey("deny_paths")) {
-                paths.addAll(expectStrList(pii.get("deny_paths"),
-                        "pii_redaction.deny_paths", at.get("pii_redaction.deny_paths")));
-            }
-            if (pii.containsKey("allowlist")) {
-                pAllowlist = expectStrList(pii.get("allowlist"), "pii_redaction.allowlist", at.get("pii_redaction.allowlist"));
-            }
-            if (pii.containsKey("denylist")) {
-                List<String> dl = expectStrList(pii.get("denylist"), "pii_redaction.denylist", at.get("pii_redaction.denylist"));
-                for (String term : dl) {
-                    int termCp = CodePoints.count(term);
-                    if (termCp > pMaxToken) {
-                        throw new GuardsParseException(
-                                "pii_redaction.denylist literal length ("
-                                        + termCp
-                                        + ") exceeds max_token_chars ("
-                                        + pMaxToken
-                                        + ")", at.get("pii_redaction.denylist"));
-                    }
-                }
-                pDenylist = dl;
-            }
-        }
-
-        List<String> pDenyPaths = pDef.denyPaths();
-        if (at.containsKey("deny_paths") || at.containsKey("pii_redaction.deny_paths")) {
-            pDenyPaths = paths.stream().map(Guards::normalizeDenyPattern).distinct().toList();
-        }
-        GuardsPolicy.PremiseGuard pgDef = defaults.premiseGuard();
-        boolean pgEnabled = pgDef.enabled();
-        boolean pgCueGate = pgDef.cueGate();
-        double pgMinConfidence = pgDef.minConfidence();
-        String pgRevisions = pgDef.revisions();
-        boolean pgFailOpen = pgDef.failOpen();
-
-        if (root.containsKey("premise_guard")) {
-            Object pgRaw = root.get("premise_guard");
-            if (!(pgRaw instanceof Map<?, ?>)) {
-                throw new GuardsParseException("premise_guard must be a mapping", at.get("premise_guard"));
-            }
-            Map<String, Object> pg = (Map<String, Object>) pgRaw;
-            for (String pgKey : pg.keySet()) {
-                if (!VALID_PREMISE_KEYS.contains(pgKey)) {
-                    throw new GuardsParseException("Unknown premise_guard key \"" + pgKey + "\"", at.get("premise_guard." + pgKey));
-                }
-            }
-            if (pg.containsKey("enabled")) {
-                pgEnabled = expectBool(pg.get("enabled"), "premise_guard.enabled", at.get("premise_guard.enabled"));
-            }
-            if (pg.containsKey("cue_gate")) {
-                pgCueGate = expectBool(pg.get("cue_gate"), "premise_guard.cue_gate", at.get("premise_guard.cue_gate"));
-            }
-            if (pg.containsKey("min_confidence")) {
-                Object mcObj = pg.get("min_confidence");
-                if (!(mcObj instanceof Number num)) {
-                    throw new GuardsParseException(
-                            "premise_guard.min_confidence must be in [0, 1]", at.get("premise_guard.min_confidence"));
-                }
-                double mc = num.doubleValue();
-                if (Double.isNaN(mc) || mc < 0.0 || mc > 1.0) {
-                    throw new GuardsParseException(
-                            "premise_guard.min_confidence must be in [0, 1]", at.get("premise_guard.min_confidence"));
-                }
-                pgMinConfidence = mc;
-            }
-            if (pg.containsKey("revisions")) {
-                Object revObj = pg.get("revisions");
-                if (!(revObj instanceof String rev)
-                        || (!"allow".equals(rev) && !"deny".equals(rev))) {
-                    throw new GuardsParseException(
-                            "Invalid premise_guard.revisions \"" + revObj + "\"", at.get("premise_guard.revisions"));
-                }
-                pgRevisions = rev;
-            }
-            if (pg.containsKey("fail_open")) {
-                pgFailOpen = expectBool(pg.get("fail_open"), "premise_guard.fail_open", at.get("premise_guard.fail_open"));
-            }
-        }
-
-        Map<String, Integer> declarations = new LinkedHashMap<>();
-        for (var entry : at.entrySet()) {
-            String key = entry.getKey();
-            if (key.equals("pii_redaction") && redaction) key = "redaction";
-            if (key.equals("premise_guard") && antiGaslighting) key = "anti_gaslighting";
-            declarations.put(key, entry.getValue());
-        }
-        return new GuardsPolicy(
-                "1.0",
-                issuer,
-                standard,
-                license,
-                mode,
-                preset,
-                allowSubdirRelax,
-                new GuardsPolicy.Boundaries(
-                        bInput, bToolCall, bToolOutput, bStreamOutput, bMemoryWrite),
-                new GuardsPolicy.PiiRedaction(
-                        pEnabled,
-                        pPresets,
-                        pCategories,
-                        pStyle,
-                        pCodeDiffImmunity,
-                        pHoldback,
-                        pMaxToken,
-                        pMaxBlock,
-                        pVaultEnabled,
-                        pVaultAllow,
-                        pDenyPaths,
-                        pAllowlist,
-                        pDenylist),
-                new GuardsPolicy.PremiseGuard(
-                        pgEnabled, pgCueGate, pgMinConfidence, pgRevisions, pgFailOpen), declarations);
+    private static void checkEntry(String owner, String label, String item, int limit, int line) {
+        if (owner.equals("presets") && !VALID_PRESETS.contains(item))
+            throw new GuardsParseException("Unknown preset in " + label, line);
+        if (owner.equals("categories") && !ALL_CATEGORIES.contains(item))
+            throw new GuardsParseException("Unknown category in " + label, line);
+        if (owner.equals("denylist") && CodePoints.count(item) > limit)
+            throw new GuardsParseException("Shorten the entry in " + label + " or increase max_token_chars", line);
     }
 
     private static String expectRankAction(
@@ -1120,27 +995,108 @@ public final class Guards {
         return out;
     }
 
-    private static String stripInlineComment(String raw) {
-        boolean inSingle = false;
-        boolean inDouble = false;
-        for (int i = 0; i < raw.length(); i++) {
-            char ch = raw.charAt(i);
-            if (inDouble && ch == '\\' && i + 1 < raw.length()) {
-                i++;
-                continue;
+    // Recognize malformed path keys so scanLine can reject the original line.
+    private static String candidateKey(String text) {
+        int start = 0, end = text.length();
+        while (start < end && isBlankOrControl(text.charAt(start))) start++;
+        while (end > start && isBlankOrControl(text.charAt(end - 1))) end--;
+        return text.substring(start, end);
+    }
+
+    private static boolean isBlankOrControl(char c) {
+        return Character.isISOControl(c) || Character.isSpaceChar(c);
+    }
+
+    private static String spaces(String text) {
+        int start = 0, end = text.length();
+        while (start < end && text.charAt(start) == ' ') start++;
+        while (end > start && text.charAt(end - 1) == ' ') end--;
+        return text.substring(start, end);
+    }
+
+    private record Setting(String text, int colon) {}
+
+    // A zero line number is for lookahead and legacy conversion only.
+    private static Setting scanLine(String raw, int line) {
+        int end = raw.length(), colon = -1;
+        char quote = 0;
+        boolean escaped = false, start = true, list = false;
+        int indent = countLeadingSpaces(raw);
+        for (int i = indent; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (line != 0 && (c == '\r' || (quote == 0 && c != ' '
+                    && isBlankOrControl(c)))) {
+                throw new GuardsParseException("Use spaces and LF or CR LF line endings", line);
             }
-            if (ch == '\'' && !inDouble) {
-                inSingle = !inSingle;
-            } else if (ch == '"' && !inSingle) {
-                inDouble = !inDouble;
-            } else if (ch == '#'
-                    && !inSingle
-                    && !inDouble
-                    && (i == 0 || Character.isWhitespace(raw.charAt(i - 1)))) {
-                return raw.substring(0, i).trim();
+            if (i >= end) continue;
+            if (escaped) escaped = false;
+            else if (quote != 0) {
+                if (quote == '"' && c == '\\') escaped = true;
+                else if (quote == '\'' && c == quote && i + 1 < end && raw.charAt(i + 1) == quote)
+                    escaped = true;
+                else if (c == quote) quote = 0;
+            } else if (c != ' ') {
+                if (start && (c == '"' || c == '\'')) quote = c;
+                else if (c == '#' && (i == 0 || raw.charAt(i - 1) == ' ')) end = i;
+                else if (c == ':' && colon < 0 && (i + 1 == end || raw.charAt(i + 1) == ' ')) {
+                    colon = i;
+                    start = true;
+                    continue;
+                } else if (start && c == '[') {
+                    list = true;
+                    continue;
+                }
+                start = (list && c == ',') || (i == indent && raw.startsWith("- ", i));
             }
         }
-        return raw.trim();
+        return new Setting(spaces(raw.substring(0, end)), colon < 0 ? -1 : colon - indent);
+    }
+
+    private static String stripInlineComment(String raw) {
+        return scanLine(raw, 0).text();
+    }
+
+    // A denylist may precede its limit. Only unsupported versions take priority here.
+    private static int headerSettings(String[] lines, int end) {
+        boolean found = false, redaction = false;
+        int limit = 0;
+        for (int i = 1; i < end; i++) {
+            Setting setting = scanLine(lines[i], 0);
+            if (setting.text().isEmpty()) continue;
+            int indent = countLeadingSpaces(lines[i]);
+            if (indent == 0) redaction = false;
+            int colon = setting.colon();
+            if (colon < 0) continue;
+            String key = stripWrappingQuotes(spaces(setting.text().substring(0, colon)));
+            String raw = spaces(setting.text().substring(colon + 1));
+            if (indent == 0) {
+                redaction = (key.equals("pii_redaction") || key.equals("redaction")) && raw.isEmpty();
+                if (!key.equals("guards_spec")) continue;
+                found = true;
+                if (raw.isEmpty() || "[{*&|>@`".indexOf(raw.charAt(0)) >= 0) continue;
+                String version;
+                try {
+                    scanLine(raw, i + 1);
+                    version = unquoteString(raw, i + 1);
+                } catch (GuardsParseException e) {
+                    continue;
+                }
+                if (!version.equals("1.0")) {
+                    throw new GuardsParseException("this file is written for " + version
+                            + ", and this program reads 1.0. Update the program", i + 1);
+                }
+            } else if (indent == 2 && redaction && limit == 0 && key.equals("max_token_chars")
+                    && isPlainAsciiNumber(raw)) {
+                try {
+                    int n = Integer.parseInt(raw);
+                    if (n >= 64 && n <= 16384) limit = n;
+                } catch (NumberFormatException ignored) {
+                    // Report the bad value in file order.
+                }
+            }
+        }
+        if (!found) throw new GuardsParseException("Add guards_spec: \"1.0\"", 1);
+        return limit == 0 ? 2048 : limit;
     }
 
     private static String escapeDoubleQuotedYaml(String s) {
@@ -1168,6 +1124,7 @@ public final class Guards {
             StringBuilder sb = new StringBuilder(inner.length());
             for (int i = 0; i < inner.length(); i++) {
                 char ch = inner.charAt(i);
+                if (ch == '"') throw new GuardsParseException("Unexpected text after closing quote", lineNum);
                 if (ch == '\\') {
                     if (i + 1 >= inner.length()) {
                         throw new GuardsParseException(
@@ -1186,6 +1143,11 @@ public final class Guards {
             if (!val.endsWith("'") || val.length() < 2) {
                 throw new GuardsParseException("Unterminated single-quoted string", lineNum);
             }
+            for (int i = 1; i < val.length() - 1; i++) {
+                if (val.charAt(i) == '\'' && (++i >= val.length() - 1 || val.charAt(i) != '\'')) {
+                    throw new GuardsParseException("Unexpected text after closing quote", lineNum);
+                }
+            }
             return val.substring(1, val.length() - 1).replace("''", "'");
         }
         return val;
@@ -1200,8 +1162,12 @@ public final class Guards {
         return val;
     }
 
+    private static final Pattern YAML_NUMBER = Pattern.compile(
+            "[-+]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][-+]?[0-9]+)?"
+                    + "|0x[0-9a-fA-F]+|0o[0-7]+|[-+]?\\.(?:inf|Inf|INF)|\\.(?:nan|NaN|NAN)");
+
     private static final Pattern NON_STRING_PATTERN = Pattern.compile(
-            "^(?:true|false|null|~|[-+]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\\.inf|\\.nan)$|^[\\[{]|^[^\"'].*:(?:[ \\t]|$)",
+            "^(?:true|false|null|~|-|\\?)$|^[\\[{]|^[^\"'].*:(?: |$)",
             Pattern.CASE_INSENSITIVE);
 
     private static String parseText(String raw, int lineNum, boolean denyPaths) {
@@ -1209,24 +1175,29 @@ public final class Guards {
             throw new GuardsParseException("Use / between folders", lineNum);
         }
         String item = unquoteString(raw, lineNum);
-        if (item.isBlank()) {
+        if (spaces(item).isEmpty()) {
             throw new GuardsParseException("Write an entry or use [] for an empty list", lineNum);
         }
         if (denyPaths) validatePattern(item, lineNum);
-        if (NON_STRING_PATTERN.matcher(raw).find() || "*&!|>@".indexOf(raw.charAt(0)) >= 0) {
+        if (NON_STRING_PATTERN.matcher(raw).find() || YAML_NUMBER.matcher(raw).matches()
+                || (!denyPaths && raw.startsWith("*")) || "%&!|>@`".indexOf(raw.charAt(0)) >= 0
+                || raw.startsWith("- ") || raw.startsWith("? ")) {
             throw new GuardsParseException("Put quotes around this text", lineNum);
         }
         return item;
     }
 
-    private static void validatePattern(String item, int line) {
+    private static void validatePattern(String item, Integer line) {
+        if (item == null || spaces(item).isEmpty()) {
+            throw new GuardsParseException("Write a non-empty pattern", line);
+        }
         if (item.startsWith("!")) {
             throw new GuardsParseException("Remove !. Patterns cannot make exceptions", line);
         }
         if (item.contains("{") || item.contains("}")) {
             throw new GuardsParseException("Write separate entries instead of using braces", line);
         }
-        if (item.contains("\\") || item.contains("\n") || item.contains("\r") || item.contains("\t")) {
+        if (item.contains("\\") || item.contains("\n") || item.contains("\r")) {
             throw new GuardsParseException("Use / between folders", line);
         }
         if (item.equals("/") || item.equals("./") || item.contains("//")) {
@@ -1254,7 +1225,7 @@ public final class Guards {
             throw new GuardsParseException("Use plain text or put it in quotes", lineNum);
         }
         if (cleaned.startsWith("[") && cleaned.endsWith("]")) {
-            String inner = cleaned.substring(1, cleaned.length() - 1).trim();
+            String inner = spaces(cleaned.substring(1, cleaned.length() - 1));
             if (inner.isEmpty()) {
                 return new ArrayList<String>();
             }
@@ -1270,14 +1241,20 @@ public final class Guards {
                     i++;
                     continue;
                 }
-                if (ch == '\'' && !inDouble) {
+                if (current.isEmpty() && ch == ' ') continue;
+                if (ch == '\'' && !inDouble && (inSingle || current.isEmpty())) {
+                    if (inSingle && i + 1 < inner.length() && inner.charAt(i + 1) == '\'') {
+                        current.append("''");
+                        i++;
+                        continue;
+                    }
                     inSingle = !inSingle;
                     current.append(ch);
-                } else if (ch == '"' && !inSingle) {
+                } else if (ch == '"' && !inSingle && (inDouble || current.isEmpty())) {
                     inDouble = !inDouble;
                     current.append(ch);
                 } else if (ch == ',' && !inSingle && !inDouble) {
-                    items.add(parseText(current.toString().trim(), lineNum, denyPaths));
+                    items.add(parseText(spaces(current.toString()), lineNum, denyPaths));
                     current.setLength(0);
                 } else {
                     current.append(ch);
@@ -1286,13 +1263,14 @@ public final class Guards {
             if (inSingle || inDouble) {
                 throw new GuardsParseException("Unterminated quote inside inline array", lineNum);
             }
-            items.add(parseText(current.toString().trim(), lineNum, denyPaths));
+            items.add(parseText(spaces(current.toString()), lineNum, denyPaths));
             return items;
         }
-        if ("true".equals(cleaned)) {
+        String word = foldAscii(cleaned);
+        if ("true".equals(word)) {
             return Boolean.TRUE;
         }
-        if ("false".equals(cleaned)) {
+        if ("false".equals(word)) {
             return Boolean.FALSE;
         }
         if (isPlainAsciiNumber(cleaned)) {

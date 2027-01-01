@@ -278,7 +278,7 @@ async function run(arm) {
   const list = isShort(arm) ? (process.platform === 'darwin' ? ['**/.env', '**/.env.*', '.envrc'] : ['.env*']) : isKept(arm) ? ['**/.env', '/vault', 'api/*'] : ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', 'vault/', 'linked-keys/', '/app/[team]/', 'certs-*/', '~/fixture-notes/', 'config/*/values.txt', '/config/app-values', '/config/shown-again', '/config/let-out', '/whole/named.txt', `/${DEEP}/named.txt`, '/config/not-there.json', '/not-there/'];
   put(join(cwd, 'GUARDS.md'), `${policy(list)}\n# Guardrails for this repository\n`);
   // A folder's own list, which counts for that folder alone.
-  put(join(cwd, 'packages/api/GUARDS.md'), policy(['dump.sql']));
+  put(join(cwd, 'packages/api/GUARDS.md'), '---\nguards_spec: "1.0"\ndeny_paths: [dump.sql]\n---\n');
   for (const file of ['.env.example', 'sub/.env.example']) put(join(cwd, file), 'TEMPLATE_LINE=\n');
   put(join(cwd, 'sub', 'plain.txt'), 'PLAIN_LINE\n');
   put(join(cwd, 'Cargo.toml'), '[package]\nname = "fixture"\nversion = "0.0.0"\n');

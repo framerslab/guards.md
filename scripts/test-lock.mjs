@@ -112,6 +112,7 @@ const filesOf = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: t
 // place alone: a second name of a file, what a link leads to, a listed folder.
 const stillOpen = (out) => (/^Still open:\n((?:  - .*\n)+)/m.exec(out)?.[1] || '').split('\n').filter((l) => l && !l.includes('one system call (clonefile)'));
 // A GUARDS.md that lists these lines and nothing else.
+const below = (...lines) => `---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n${lines.map((l) => `    - "${l}"\n`).join('')}---\n`;
 const policy = (...lines) => `---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths:\n${lines.map((l) => `    - ${JSON.stringify(l)}\n`).join('')}---\n`;
 // Stand-ins for the two programs Claude Code's sandbox is made of on Linux, for the cases that pretend to run there.
 const linuxSandbox = { bwrap: '#!/bin/sh\nexit 0\n', socat: '#!/bin/sh\n' };
@@ -291,7 +292,6 @@ if (!onWindows) {
     fs.rmSync(path.join(p.dir, 'data/late.sqlite'));
     is('one that has gone since is no reason to call the lock behind', p.cli('sync', '--check').exit === 0, p.cli('sync', '--check').out);
   }
-  const below = (...lines) => `---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n${lines.map((l) => `    - "${l}"\n`).join('')}---\n`;
   for (const rel of ['packages/api/db/dump.sql', 'other/dump.sql', 'build/x/signing.txt']) p.put(rel, 'K=1\n');
   p.put('packages/api/GUARDS.md', below('dump.sql', '/config/keys.json', 'config/own.json', '/top-of-api.txt'));
   p.put('build/GUARDS.md', below('signing.txt'));
@@ -626,15 +626,15 @@ if (!onWindows) {
   // its whole report with the mistake in it. Never the trace of an error.
   const p = place('mistake');
   const noTrace = (out) => !/\bat .*guards-md\.mjs|Error:/.test(out);
-  const bad = '---\nguards_spec: "1.0"\nmode: maybe\n---\n';
+  const bad = '---\nguards_spec: "1.0"\ndeny_paths: [a**b]\n---\n';
   p.put('packages/api/GUARDS.md', bad);
   const r = p.cli('lock', '--agent', 'codex');
-  is('a mistake in a folder\'s own GUARDS.md: nothing is locked, and one line names the file', r.exit === 1 && r.out.trim() === 'Nothing was locked: packages/api/GUARDS.md line 3: For mode use one of enforce, dry-run.' && p.read(CODEX) === null, r.out);
+  is('a mistake in a folder\'s own GUARDS.md: nothing is locked, and one line names the file', r.exit === 1 && r.out.trim() === 'Nothing was locked: packages/api/GUARDS.md line 3: deny_paths: use * inside a name or ** as a whole folder, as in **/keys.' && p.read(CODEX) === null, r.out);
   fs.rmSync(path.join(p.dir, 'packages/api/GUARDS.md'));
   p.cli('lock', '--agent', 'codex');
   p.put('packages/api/GUARDS.md', bad);
   const d = p.cli('doctor');
-  is('with the lock on, doctor gives its whole report, and its Lock line names the file', /Policy: .*with mistakes/.test(d.out) && /Set up:/.test(d.out) && /Lock: +in place for Codex as it was last written, and it does not follow GUARDS\.md now: packages\/api\/GUARDS\.md line 3: For mode use one of enforce, dry-run\./.test(d.out) && noTrace(d.out), d.out);
+  is('with the lock on, doctor gives its whole report, and its Lock line names the file', /Policy: .*with mistakes/.test(d.out) && /Set up:/.test(d.out) && /Lock: +in place for Codex as it was last written, and it does not follow GUARDS\.md now: packages\/api\/GUARDS\.md line 3: deny_paths: use \* inside a name or \*\* as a whole folder, as in \*\*\/keys\./.test(d.out) && noTrace(d.out), d.out);
   const dj = p.cli('doctor', '--json');
   const report = (() => {
     try {
@@ -643,9 +643,9 @@ if (!onWindows) {
       return {};
     }
   })();
-  is('doctor --json says the same', report.lock?.on.includes('codex') && report.lock.left[0].reason === 'packages/api/GUARDS.md line 3: For mode use one of enforce, dry-run', dj.out);
+  is('doctor --json says the same', report.lock?.on.includes('codex') && report.lock.left[0].reason === 'packages/api/GUARDS.md line 3: deny_paths: use * inside a name or ** as a whole folder, as in **/keys', dj.out);
   const s = p.cli('sync');
-  is('and sync says in one line why the lock could not follow', s.exit === 1 && /The lock could not follow GUARDS\.md for Codex: packages\/api\/GUARDS\.md line 3: For mode use one of enforce, dry-run\./.test(s.out) && noTrace(s.out), s.out);
+  is('and sync says in one line why the lock could not follow', s.exit === 1 && /The lock could not follow GUARDS\.md for Codex: packages\/api\/GUARDS\.md line 3: deny_paths: use \* inside a name or \*\* as a whole folder, as in \*\*\/keys\./.test(s.out) && noTrace(s.out), s.out);
   fs.rmSync(path.join(p.dir, 'packages/api/GUARDS.md'));
   const policy = p.read('GUARDS.md');
   p.put('GUARDS.md', policy.replace('mode: enforce', 'mode: nonsense'));
@@ -1097,7 +1097,7 @@ if (!onWindows) {
     is(`as on ${where}: only the ASCII extension matches in either case`, selected.includes('exact/ключ.TXT') && !selected.includes('sub/КЛЮЧ.txt'), selected);
     if (as === 'darwin') {
       p.put('sub/cle\u0301.txt', 'K=5\n');
-      p.put('GUARDS.md', p.read('GUARDS.md').replace('deny_paths:\n', 'deny_paths:\n  - "**/cl\u00e9.txt"\n'));
+      p.put('GUARDS.md', p.read('GUARDS.md').replace('deny_paths:\n', 'deny_paths:\n    - "**/cl\u00e9.txt"\n'));
       p.cli('sync');
       const shut = p.cli('lock');
       is('a combining accent is a separate character even on macOS', !p.json(NOTE).here.files.includes('sub/cle\u0301.txt'), shut.out);
@@ -1930,7 +1930,7 @@ if (!onWindows) {
     const codex = '# mine\r\nmodel = "gpt-6"';
     p.put(CLAUDE, claude);
     p.put(CODEX, codex);
-    p.put('packages/api/GUARDS.md', policy('dump.sql', '/packages/api/config/keys.json'));
+    p.put('packages/api/GUARDS.md', below('dump.sql', '/config/keys.json'));
     for (const cache of ['.npm/_cacache', 'go/pkg']) fs.mkdirSync(path.join(p.home, cache), { recursive: true });
     const all = () => [CLAUDE, CODEX, NOTE, '.guards/lock.ignore'].map(p.read).join('\n');
     const first = p.cli('lock', '--free', '--except', 'npm run dev');

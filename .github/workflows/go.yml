@@ -67,7 +67,7 @@ jobs:
         shell: bash
         run: go test ./... -race -count=1
 
-      - name: Verify 163 cross-language conformance checks and CLI commands
+      - name: Verify the shared cases and the CLI commands
         shell: bash
         run: |
           VER="$(go run ./cmd/guards-md version | tr -d '\r')"
@@ -86,7 +86,7 @@ jobs:
 
           OUT="$(go run ./cmd/guards-md verify-conformance)"
           echo "$OUT"
-          echo "$OUT" | grep -q "CONFORMANCE PASS: 163 checks verified against"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: $(node conformance/count.mjs) checks verified against"
 
           go run ./cmd/guards-md check . --json
 
@@ -109,8 +109,12 @@ jobs:
           mkdir -p "$TMP_DIR/child"
           printf -- '---\nguards_spec: "1.0"\npii_redaction:\n  enabled: true\n---\n' > "$TMP_DIR/GUARDS.md"
           printf -- '---\nguards_spec: "1.0"\npii_redaction:\n  enabled: false\n---\n' > "$TMP_DIR/child/GUARDS.md"
+          # A file below the top may be the whole GUARDS.md of a project of its own: its list counts, and nothing else of it.
+          SAID="$(go run ./cmd/guards-md check "$TMP_DIR" 2>&1)" || { echo "$SAID"; exit 1; }
+          echo "$SAID" | grep -q "only its deny_paths are read"
+          printf -- '---\nguards_spec: "1.0"\ndeny_paths: ["!ledger.csv"]\n---\n' > "$TMP_DIR/child/GUARDS.md"
           if go run ./cmd/guards-md check "$TMP_DIR"; then
-            echo "Expected child redaction settings to be refused"
+            echo "Expected a list that cannot be read to be refused"
             exit 1
           fi
           printf -- '---\nguards_spec: "1.0"\ndeny_paths: [ledger.csv]\n---\n' > "$TMP_DIR/child/GUARDS.md"
@@ -145,7 +149,7 @@ jobs:
         with:
           go-version: 'stable'
           cache: false
-      - name: Verify zero-dependency go.mod, 163 conformance checks, and module zip
+      - name: Verify zero-dependency go.mod, the shared cases, and module zip
         run: |
           if grep -E '^[[:space:]]*require' go.mod; then
             echo "FAIL: root go.mod must have zero external dependencies"
@@ -153,6 +157,6 @@ jobs:
           fi
           OUT="$(go run ./cmd/guards-md verify-conformance)"
           echo "$OUT"
-          echo "$OUT" | grep -q "CONFORMANCE PASS: 163 checks verified against"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: $(node conformance/count.mjs) checks verified against"
           cd .github/tools/modcheck && go run . ../../..
           echo "Go module guards.md@v1.5.0 verified on master (coordinator pushes tag v1.5.0 and warms proxy.golang.org)."

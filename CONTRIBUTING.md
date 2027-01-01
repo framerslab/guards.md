@@ -4,7 +4,13 @@
 
 ## 1. Conforming Implementations
 
-Any language implementation (TypeScript, Python, Go, Rust, Java, C#) can claim `GUARDS.md 1.0` conformance by passing every fixture in [`conformance/guards-md-v1/fixtures.json`](./conformance/guards-md-v1/fixtures.json) and following the host-enforced check rules and cross-language portability requirements in [`SPEC.md`](./SPEC.md). Open a pull request to list your runtime on `https://www.guards.md/`.
+Say which parts of [GUARDS.md 1.0](./SPEC.md#6-saying-that-a-program-follows-this) your program implements and which calls it covers. Run the [shared cases](./conformance/guards-md-v1/fixtures.json) for each part you claim.
+
+- Readers must pass the cases for reading and refusing files, matching paths and joining subfolder lists.
+- Programs that close files must test the calls they cover against section 3.
+- Programs that check text must name the steps they cover, follow section 4 and pass the cases for running answers.
+
+The two converter cases belong to the conversion tool. Include your own tests of how your program handles calls under sections 3 and 5. Open a pull request to list your runtime on [the site](https://www.guards.md/).
 
 ## 2. Proposing a Guardrail Pack (v1.1 Draft)
 

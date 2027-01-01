@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Cross-language conformance runner verifying all 163 GUARDS.md 1.0 vectors
+ * Cross-language conformance runner verifying all 195 GUARDS.md 1.0 vectors
  * ({@code parseValid}, {@code parseInvalid}, {@code mergeMonotonic}, {@code denyPathCases},
  * {@code streamingVectors}, and {@code convertGuardrailsCases}).
  */
@@ -112,11 +112,11 @@ public final class Conformance {
             String id = String.valueOf(c.get("id"));
             try {
                 GuardsPolicy parent = Guards.parsePolicy(String.valueOf(c.get("parentMarkdown")));
-                GuardsPolicy child = Guards.parsePolicy(String.valueOf(c.get("childMarkdown")));
                 boolean expectError = Boolean.TRUE.equals(c.get("expectedError"));
                 GuardsPolicy merged;
                 try {
-                    merged = Guards.mergePolicies(parent, child, (String) c.get("childFolder"));
+                    merged = Guards.mergeSubfolder(parent, (String) c.get("childMarkdown"),
+                            (String) c.get("childFolder"));
                 } catch (GuardsParseException e) {
                     if (!expectError) throw e;
                     passed++;
@@ -222,6 +222,11 @@ public final class Conformance {
             }
         }
 
+        int expectedCount = fixtures.values().stream()
+                .mapToInt(value -> value instanceof List<?> list ? list.size() : 0).sum();
+        if (passed != expectedCount && failures.isEmpty()) {
+            failures.add("Checked " + passed + " of " + expectedCount + " cases");
+        }
         if (passed == 0 && failures.isEmpty()) {
             failures.add("Fixtures suite contained zero checks");
         }

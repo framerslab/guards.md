@@ -29,10 +29,10 @@ const IDS = {
 const escape = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const idOf = (title) => IDS[title] || title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
-// A long name may break after a slash, a dot or an underscore, a short one and a flag stay whole.
+// A long name may break after a slash, a dot or an underscore. Short names, hyphenated words and flags stay whole.
 function code(text) {
   const shown = escape(text);
-  if (text.length <= 16 || /^-/.test(text)) return `<code class="nb">${shown}</code>`;
+  if (text.length <= 16 || /^-/.test(text) || /^[a-z]+(?:-[a-z]+)+$/.test(text)) return `<code class="nb">${shown}</code>`;
   return `<code>${shown.replace(/([/_]|\.(?=[a-z])|, )(?=[^<]{2})/g, '$1<wbr>')}</code>`;
 }
 

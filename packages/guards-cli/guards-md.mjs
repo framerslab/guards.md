@@ -19,6 +19,7 @@ export * from './guards-core.mjs';
 
 import {
   CANONICAL_GUARDS_MD,
+  GuardsPolicyParseError,
   SELF_PROTECTED_PATTERNS,
   combineRootPolicies,
   compilePolicyFromPrompt,
@@ -32,7 +33,8 @@ import {
   isShownFile,
   matchDenyPath,
   mergeGuardsPolicies,
-  parseGuardsPolicy,
+  parseGuardsFile,
+  parseSubfolderPolicy,
   policyToScanOptions,
   redactOnePass,
   renderDenyPaths,
@@ -81,7 +83,7 @@ const SKIP_DIRS = new Set([
   '.git', 'node_modules', 'dist', 'build', '.next', 'coverage', '.turbo', '.cache', '__pycache__', '.venv', 'venv',
 ]);
 // A generated folder can still have a policy that the hook will read.
-const SKIP_POLICY_DIRS = new Set(['.git', 'node_modules']);
+const SKIP_POLICY_DIRS = new Set(['.git']);
 
 const ALL_CODING_AGENTS = [
   'claude',
@@ -383,7 +385,24 @@ function discoverGuardsFiles(rootDir) {
 function policyTextAt(fsx, file) {
   const bytes = fsx.readFileSync(file);
   if (typeof bytes === 'string') return bytes; // The browser's project already holds text.
-  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  try {
+    return utf8.decode(bytes);
+  } catch {
+    // TextDecoder gives no byte offset. Only an invalid file needs this pass.
+    let line = 1, start = 0;
+    for (let i = 0; i <= bytes.length; i++) {
+      if (i !== bytes.length && bytes[i] !== 10) continue;
+      try {
+        utf8.decode(bytes.subarray(start, i));
+      } catch {
+        break;
+      }
+      line++;
+      start = i + 1;
+    }
+    throw new GuardsPolicyParseError('Save the file as UTF-8', line);
+  }
 }
 
 function validatePolicyTree(targetDir) {
@@ -408,10 +427,12 @@ function validatePolicyTree(targetDir) {
     const rel = path.relative(targetDir, file).replace(/\\/g, '/');
     try {
       const warn = (why) => warnings.push(`${rel}: ${why}`);
-      const parsed = parseGuardsPolicy(policyTextAt(fs, file), { onWarning: warn });
+      const text = policyTextAt(fs, file);
       const dir = path.dirname(file);
-      let effective = parsed;
-      if (dir !== targetDir) {
+      let effective;
+      if (dir === targetDir) effective = parseGuardsFile(text, { onWarning: warn });
+      else {
+        const parsed = parseSubfolderPolicy(text, { onWarning: warn });
         let parentDir = path.dirname(dir);
         while (parentDir !== targetDir && !parsedByDir.has(parentDir)) parentDir = path.dirname(parentDir);
         const parent = parsedByDir.get(parentDir) ?? createDefaultGuardsPolicy();
@@ -455,8 +476,13 @@ function collectEffectivePolicyForRelPath(repoRoot, targetRel) {
     }
     const file = path.join(dir, 'GUARDS.md');
     if (!fs.lstatSync(file, { throwIfNoEntry: false })) continue;
-    const parsed = parseGuardsPolicy(policyTextAt(fs, file));
-    eff = i ? mergeGuardsPolicies(eff, parsed, segments.slice(0, i).join('/')) : parsed;
+    try {
+      const text = policyTextAt(fs, file);
+      eff = i ? mergeGuardsPolicies(eff, text, segments.slice(0, i).join('/')) : parseGuardsFile(text);
+    } catch (err) {
+      console.error(`GUARDS.md pre-commit: cannot use ${file} (${err.message})`);
+      process.exit(2);
+    }
   }
   return { ...eff, customDetectors: ownDetectorsOrExit(repoRoot) };
 }
@@ -469,12 +495,12 @@ function ownDetectorsOrExit(dir) {
   process.exit(2);
 }
 
-function readEffectiveRootPolicyOrExit(dir) {
+function readEffectiveRootPolicyOrExit(dir, { creating = false } = {}) {
   const guardsPath = path.join(dir, 'GUARDS.md');
   try {
     const present = fs.lstatSync(guardsPath, { throwIfNoEntry: false });
-    if (!present) console.error('There is no GUARDS.md at the top. Using the defaults.');
-    const policy = present ? parseGuardsPolicy(policyTextAt(fs, guardsPath)) : createDefaultGuardsPolicy();
+    if (!present && !creating) console.error('There is no GUARDS.md at the top. Using the defaults.');
+    const policy = present ? parseGuardsFile(policyTextAt(fs, guardsPath)) : createDefaultGuardsPolicy();
     return { ...policy, customDetectors: ownDetectorsOrExit(dir) };
   } catch (err) {
     console.error(`Malformed GUARDS.md at ${guardsPath} (failing closed): ${err instanceof Error ? err.message : String(err)}`);
@@ -781,7 +807,8 @@ function runHookRuntime(deps) {
     try {
       return hFs.lstatSync(file);
     } catch (err) {
-      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return undefined;
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR' ||
+          (err.code === 'ERR_INVALID_ARG_VALUE' && file.includes('\0'))) return undefined;
       throw err;
     }
   }
@@ -828,7 +855,7 @@ function runHookRuntime(deps) {
         try {
           let parsed = parsedPolicies.get(candidate);
           const source = parsed ? null : text();
-          if (!parsed) parsed = parseGuardsPolicy(source);
+          if (!parsed) parsed = i ? parseSubfolderPolicy(source) : parseGuardsFile(source);
           // A saved root and a live root are both at depth zero.
           if (i) eff = mergeGuardsPolicies(eff || createDefaultGuardsPolicy(), parsed, parts.slice(0, i).join('/'));
           else eff = eff ? combineRootPolicies(eff, parsed) : parsed;
@@ -3242,7 +3269,7 @@ function runHookRuntime(deps) {
       }
       const past = pastRegex(i, found[found.length - 1]);
       if (past) {
-        apart.push({ from: i, to: past });
+        apart.push({ from: i, to: past, regex: true });
         found.push({ kind: 'regex', from: i, to: past });
         i = past;
         continue;
@@ -4336,6 +4363,9 @@ function runHookRuntime(deps) {
         const sql = /^(?:sqlite3|duckdb)$/.test(lang); // there a name is a value, unless a file is read or written by it
         for (const m of text.matchAll(python ? /(?<=["'])[^\s"'`]+(?=["'])/g : /(?<=["'`])[^\s"'`]+(?=["'`])/g)) {
           if (!isMade(m.index, m.index + m[0].length)) continue;
+          // A closing quote and the next opening quote can surround code such as ).replace(/\.env/g,
+          // Only skip a span containing a regex token. In a real path string the slashes are part of the string.
+          if (apart.some(({ from, to, regex }) => regex && m.index <= from && to <= m.index + m[0].length)) continue;
           if (isWord(m.index) || isData(m.index, m.index + m[0].length) || (sql && !/(?:\b(?:from|to|attach(?:\s+database)?|readfile\s*\(|read_\w+\s*\(|glob\s*\()|^\s*\.\w+[^\n;]*)\s*["']$/im.test(text.slice(Math.max(0, m.index - 80), m.index)))) {
             noted = noted || IGNORE_FILE_RE.test(`/${m[0]}`);
             continue;
@@ -6329,8 +6359,16 @@ function runHookRuntime(deps) {
     }
     // Named from the top of the repository, and from the project's own folder where that is another.
     const below = hPath.relative(resolveRealPathBestEffort(gitTop), repoRootReal).replace(/\\/g, '/');
-    const isDenied = (file, pol) => [file, ...(below && file.startsWith(`${below}/`) ? [file.slice(below.length + 1)] : [])]
-      .some((one) => pol.piiRedaction.denyPaths.some((pat) => matchDenyPath(one, [pat])));
+    // Git reports paths from its own top. Only look for policy files under the installed project.
+    const localPath = (file) => !below ? file : file.startsWith(`${below}/`) ? file.slice(below.length + 1) : null;
+    const stagedPolicy = (file) => {
+      const local = localPath(file);
+      return local === null ? rootPolicy : collectPolicyForTarget(repoRootReal, local);
+    };
+    const isDenied = (file, pol) => {
+      const local = below && localPath(file);
+      return matchDenyPath(file, pol.piiRedaction.denyPaths) || (local && matchDenyPath(local, pol.piiRedaction.denyPaths));
+    };
     // A command line has an end: a long list of files is asked about in parts.
     const inParts = [[]];
     let size = 0;
@@ -6343,7 +6381,7 @@ function runHookRuntime(deps) {
       inParts[inParts.length - 1].push(sp);
     }
     for (const sp of stagedPaths) {
-      const filePol = collectPolicyForTarget(gitTop, sp);
+      const filePol = stagedPolicy(sp);
       if (isDenied(sp, filePol)) {
         if (filePol.mode === 'dry-run') {
           process.stderr.write(`[dry-run] GUARDS.md pre-commit flagged staged path "${sp}"\n`);
@@ -6361,11 +6399,11 @@ function runHookRuntime(deps) {
         const meta = entry.slice(0, tabIdx).trim().split(/\s+/);
         const relFile = entry.slice(tabIdx + 1);
         if (meta[0] === '120000' && meta[1]) {
-          const filePol = collectPolicyForTarget(gitTop, relFile);
+          const filePol = stagedPolicy(relFile);
           const target = git('cat-file', '-p', meta[1]);
           const resolvedRel = hPath.posix.normalize(hPath.posix.join(hPath.posix.dirname(relFile), target));
           const targetInside = resolvedRel !== '..' && !resolvedRel.startsWith('../');
-          const targetPol = targetInside ? collectPolicyForTarget(gitTop, resolvedRel) : filePol;
+          const targetPol = targetInside ? stagedPolicy(resolvedRel) : filePol;
           const matchedOwn = isDenied(target, filePol) || isDenied(resolvedRel, filePol);
           const matchedTarget = targetInside && isDenied(resolvedRel, targetPol);
           if (matchedOwn || matchedTarget) {
@@ -6424,7 +6462,7 @@ function runHookRuntime(deps) {
         }
       };
       for (const [sp, addedLines] of linesAdded()) {
-        const filePol = collectPolicyForTarget(gitTop, sp);
+        const filePol = stagedPolicy(sp);
         if (/(?:^|\/)\.guards\/deny-paths-hook\.mjs$/.test(sp)) continue; // our own hook holds the patterns it looks for, and no agent may write it
         const isGuardsPolicyFile = sp === 'GUARDS.md' || sp.endsWith('/GUARDS.md');
         if (addedLines.length === 0 || addedLines.some((line) => line.includes('\0'))) continue;
@@ -7237,16 +7275,33 @@ const CLAUDE_KEPT = ['./GUARDS.md', '**/GUARDS.md', './guards.lock', '**/guards.
 
 const SYNC_FOLDERS = 'After making a folder that matches a pattern, run npx guards-md sync to update the agent settings.';
 
+// An explicit pattern such as vault/ already covers the folder at every depth.
+const recursiveFolder = (p) => p.startsWith('**/') && p.endsWith('/**');
+
 // A wildcard for each possible folder slows every command in Claude Code.
 // Give it just the outermost folders present now, including those closed by a child.
-function claudeFolders(dir, patterns) {
-  const found = [];
+function closedFolders(dir, patterns, previous, warn = console.error) {
+  const found = new Set();
   const tests = (list) => list.map((pattern) => {
     // The parsed pattern for a folder ends in /**. Keep the leading anchor
     // when testing the folder itself, even for a single name at the top.
     const name = pattern.endsWith('/**') ? '/' + pattern.slice(0, -3).replace(/^\//, '') : pattern;
     return compilePathGlob(name);
   });
+  const root = tests(patterns);
+  // An explicit folder pattern already has a native rule after the exceptions. Add a literal rule
+  // only for a different spelling (case matters to Claude), a child policy or a file pattern.
+  const covered = patterns.filter(recursiveFolder).map((p) => compilePathGlob(p.slice(0, -3), { caseSensitive: true }));
+  const add = (rel) => {
+    if (!covered.some((test) => test.test(rel))) found.add(rel);
+  };
+  // As with the lock, losing a listed folder doesn't make the settings stale. Drop its rule
+  // when the policy no longer covers it. Only carry forward literal rules that we wrote.
+  const lastProtected = previous.lastIndexOf(`Edit(${CLAUDE_KEPT.at(-1)})`);
+  for (const rule of previous.slice(lastProtected + 1)) {
+    const rel = /^Edit\(\.\/([^*?]+)\/\*\*\)$/.exec(rule)?.[1]?.replace(/\[([[{}])\]/g, '$1');
+    if (rel && root.some((test) => test.test(rel))) add(rel);
+  }
   const walk = (folder, active) => {
     let entries;
     try {
@@ -7254,25 +7309,29 @@ function claudeFolders(dir, patterns) {
     } catch {
       return;
     }
-    if (folder !== dir && entries.some((entry) => entry.name === 'GUARDS.md' && entry.isFile())) {
-      const file = path.join(folder, 'GUARDS.md');
+    if (folder !== dir && entries.some((entry) => entry.name === 'GUARDS.md' && !entry.isDirectory())) {
+      const rel = path.relative(dir, folder).split(path.sep).join('/');
       try {
-        const child = parseGuardsPolicy(policyTextAt(fs, file));
-        active = active.concat(tests(subfolderDenyPaths(child, path.relative(dir, folder).split(path.sep).join('/'))));
+        const child = parseSubfolderPolicy(policyTextAt(fs, path.join(folder, 'GUARDS.md')), {
+          onWarning: (reason) => warn(`${rel}/GUARDS.md: ${reason}`),
+        });
+        active = active.concat(tests(subfolderDenyPaths(child, rel)));
       } catch (err) {
-        throw new LeaveAlone(file, err.message);
+        warn(`${rel}/GUARDS.md: ${err.message}. This folder stays closed until the file is corrected.`);
+        found.add(rel);
+        return;
       }
     }
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.name === '.git') continue;
       const at = path.join(folder, entry.name);
       const rel = path.relative(dir, at).split(path.sep).join('/');
-      if (active.some((test) => test.test(rel))) found.push(rel);
+      if (active.some((test) => test.test(rel))) add(rel);
       else if (!SKIP_POLICY_DIRS.has(entry.name)) walk(at, active);
     }
   };
-  walk(dir, tests(patterns));
-  return found.sort();
+  walk(dir, root);
+  return [...found].sort();
 }
 
 // Claude Code's own deny rules for the listed files. It applies an Edit rule to every tool that writes; about Write(path) rules it
@@ -7288,7 +7347,10 @@ function buildClaudePermissionDenyRules(denyPaths, was = '', folders = []) {
     if (clean.startsWith('**/')) return [clean, `./${clean.slice(3)}`];
     return clean.startsWith('/') ? [clean] : [clean, `./${clean}`];
   });
-  const folderRules = new Set(folders.map((folder) => `Edit(./${asItIs(folder)}/**)`));
+  const folderRules = new Set([
+    ...(!was ? paths.filter(recursiveFolder).map((p) => `Edit(${p})`) : []),
+    ...folders.map((folder) => `Edit(./${asItIs(folder)}/**)`),
+  ]);
   const rules = new Set([
     ...(!was && matchDenyPath('.env', denyPaths) ? ['Read(./.env)'] : []),
     ...paths.flatMap((p) => kinds.map((kind) => `${kind}(${p})`)),
@@ -7632,7 +7694,7 @@ function readManagedManifest(dir) {
   if (!installed) return empty;
   let listed = [];
   try {
-    listed = parseGuardsPolicy(readOwnText(path.join(dir, 'GUARDS.md')) ?? CANONICAL_GUARDS_MD).piiRedaction.denyPaths;
+    listed = parseGuardsFile(readOwnText(path.join(dir, 'GUARDS.md')) ?? CANONICAL_GUARDS_MD).piiRedaction.denyPaths;
   } catch {
     // a policy that does not parse: only the fixed rules can be recognised
   }
@@ -8128,8 +8190,7 @@ const PLANS = {
       const deny = at(permissions, 'deny', 'list');
       const before = new Set(ctx.note.claudePermissionsDeny);
       const theirs = deny.filter((r) => !before.has(r));
-      const folders = ctx.enforce ? claudeFolders(ctx.dir, ctx.closed) : [];
-      rules = buildClaudePermissionDenyRules(ctx.closed, '', folders).filter((r) => before.has(r) || !theirs.includes(r));
+      rules = buildClaudePermissionDenyRules(ctx.closed, '', ctx.folders).filter((r) => before.has(r) || !theirs.includes(r));
       gone = deny.filter((r) => before.has(r) && !rules.includes(r));
       const hooks = at(settings, 'hooks', 'object');
       return {
@@ -8505,7 +8566,7 @@ function cmdInit(args) {
     process.exit(1);
   }
 
-  readEffectiveRootPolicyOrExit(dir); // a policy with a mistake in it ends it here, before anything is written
+  readEffectiveRootPolicyOrExit(dir, { creating: true }); // a policy with a mistake in it ends it here, before anything is written
   const notes = [];
   const agentsPath = path.join(dir, 'AGENTS.md');
   let agentsText = null; // what is there
@@ -8548,8 +8609,10 @@ function cmdInit(args) {
 
   const alreadyThere = fs.lstatSync(guardsPath, { throwIfNoEntry: false });
   if (!alreadyThere) {
-    const fresh = renderCanonicalGuardsMd(discoveredPatterns);
-    parseGuardsPolicy(fresh);
+    // Enforce is already the default. Omit the root-only key so an installation above this one can read it too.
+    const rendered = renderCanonicalGuardsMd(discoveredPatterns);
+    const fresh = !installHooks || args.includes('--subfolder') ? rendered.replace(/^mode: enforce\n/m, '') : rendered;
+    parseGuardsFile(fresh);
     write(guardsPath, fresh);
   }
 
@@ -8568,13 +8631,16 @@ function cmdInit(args) {
   if (installHooks) {
     result = applyHooksInstallation([...hookForwardArgs, ...(dryRun ? ['--dry-run'] : []), '--dir', dir], {
       silent: jsonOut,
+      warnings: notes,
       alsoWritten: [...plannedWrites],
-      ...(policyText === null ? {} : { policy: parseGuardsPolicy(policyText) }),
+      ...(policyText === null ? {} : { policy: parseGuardsFile(policyText) }),
       made: [...(agentsText === null && nextAgentsText !== null ? ['AGENTS.md'] : []), ...(madeLlms ? ['llms.txt'] : [])],
     });
     plannedWrites.push(...result.touched);
+  } else {
+    closedFolders(dir, [], [], (line) => notes.push(line));
   }
-  for (const line of notes) console.error(line);
+  if (!jsonOut) for (const line of notes) console.error(line);
 
   if (jsonOut) {
     console.log(JSON.stringify({
@@ -8582,6 +8648,7 @@ function cmdInit(args) {
       dryRun,
       rootDir: dir,
       guardsPath,
+      warnings: notes,
       fromRepo,
       enforcedHooksInstalled: result && !dryRun ? result.hooked.length > 0 || result.gitDone : signals.hookInstalled,
       ...(result ? { skipped: result.skipped } : {}),
@@ -8605,7 +8672,7 @@ function cmdInit(args) {
   if (alreadyThere) {
     console.log(`${installHooks ? '\n' : ''}GUARDS.md was there already and is kept as it is.`);
   }
-  const listed = policyText === null ? readEffectiveRootDenyPaths(dir) : parseGuardsPolicy(policyText).piiRedaction.denyPaths;
+  const listed = policyText === null ? readEffectiveRootDenyPaths(dir) : parseGuardsFile(policyText).piiRedaction.denyPaths;
   const more = signals.suggestedDenyPaths.filter((x) => !listed.includes(x.pattern));
   if (more.length > 0) {
     console.log(`\nThis repository names ${more.length} more file${more.length > 1 ? 's' : ''} you may want on the list. Add the ones you want to deny_paths in GUARDS.md.`);
@@ -8667,7 +8734,12 @@ function applyHooksInstallation(args, opts = {}) {
     // Native deny rules cannot report without blocking. Leave them out in dry-run.
     enforce: policy.mode !== 'dry-run',
     closed: policy.mode === 'dry-run' ? [] : denyPaths,
+    folders: [],
   };
+  // Diagnose bad children at installation even when this agent uses the hook alone.
+  const warn = opts.warnings ? (line) => opts.warnings.push(line) : console.error;
+  const folders = closedFolders(dir, denyPaths, note.claudePermissionsDeny, warn);
+  if (ctx.enforce) ctx.folders = folders;
 
   const touched = [];
   const done = [];
@@ -8876,7 +8948,9 @@ function cmdSync(args) {
   const agents = ALL_CODING_AGENTS.filter((a) => standing(a) || (note.agents.includes(a) && !(checkOnly && gitIgnored(dir, [AGENT_FILES[a][0]]).length > 0)));
   const installGit = Boolean(git.at?.own) && (git.files.length > 0 || git.dead.length > 0);
 
-  const result = applyHooksInstallation([], { dir, dryRun: effectiveDry, silent: true, explicitAgents: agents, installGit, refresh: true });
+  const warnings = [];
+  const result = applyHooksInstallation([], { dir, dryRun: effectiveDry, silent: true, explicitAgents: agents, installGit, refresh: true, warnings });
+  if (!jsonOut) for (const warning of warnings) console.error(warning);
   const updatedFiles = result.touched;
   const lock = lockState(dir);
   // Only what is behind is written: Codex's file is not rewritten for the cache lines of this machine alone.
@@ -8915,6 +8989,7 @@ function cmdSync(args) {
       ok: (checkOnly ? inSync : true) && result.skipped.length === 0 && lockFollows,
       inSync: inSync && lockFollows,
       dryRun: effectiveDry,
+      warnings,
       syncedAgents: result.done,
       skipped: result.skipped,
       gitHooksSynced: result.gitDone,
@@ -9470,6 +9545,7 @@ function cmdDoctor(args) {
     policyValid: tree.ok,
     filesChecked: tree.filesChecked,
     errors: tree.errors,
+    warnings: tree.warnings,
     hookInstalled,
     ...(hookInstalled ? { hookVersion: hookVersion || 'unknown', programVersion: CLI_VERSION } : {}),
     selfTest,
@@ -9485,6 +9561,7 @@ function cmdDoctor(args) {
     console.log(`${ok ? 'OK' : 'NOT OK'}: ${os.homedir() && isInside(os.homedir(), dir) ? path.join('~', path.relative(os.homedir(), dir)) : dir}`);
     console.log(`  Policy:   ${tree.filesChecked} GUARDS.md file${tree.filesChecked === 1 ? '' : 's'} read, ${tree.ok ? 'no mistakes' : 'with mistakes'}`);
     for (const e of tree.errors) console.log(`            ${e}`);
+    for (const warning of tree.warnings) console.log(`            ${warning}`);
     if (selfTest.ran) {
       console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}, written by ${hookVersion}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}, ${selfTest.asked[1]} was ${selfTest.allowSrcExitCode === 0 ? 'let through' : 'not let through'}.`);
     } else {
@@ -9583,13 +9660,13 @@ function evaluateSingleGatePayload(pipeline, payload) {
     const hits = scanDeterministic(rawText, scanOpts);
     const action = pipeline.policy.boundaries.memoryWrite;
     const dryRun = pipeline.policy.mode === 'dry-run';
-    if (action === 'block' && !dryRun) {
-      return { ok: false, decision: 'block', boundary: 'memory_write', reasonCode: 'GUARDS_MEMORY_WRITE_BLOCKED', categories: hits.map((h) => h.category), text: '' };
-    }
     if (hits.length === 0 || action === 'off') {
       return { ok: true, decision: 'allow', boundary: 'memory_write', reasonCode: null, categories: [], text: rawText };
     }
     const cats = Array.from(new Set(hits.map((h) => h.category)));
+    if (action === 'block') {
+      return { ok: dryRun, decision: dryRun ? 'flag' : 'block', boundary: 'memory_write', reasonCode: 'GUARDS_MEMORY_WRITE_BLOCKED', categories: cats, text: dryRun ? rawText : '' };
+    }
     if (action === 'flag' || dryRun) {
       return { ok: true, decision: 'flag', boundary: 'memory_write', reasonCode: 'GUARDS_MEMORY_FLAGGED', categories: cats, text: rawText };
     }
@@ -9827,13 +9904,8 @@ function cmdPreCommit(args) {
     }
   }
 
-  const tree = validatePolicyTree(dir);
-  if (tree.filesChecked && !tree.ok) {
-    console.error('GUARDS.md pre-commit failed policy validation:');
-    for (const e of tree.errors) console.error(`  - ${e}`);
-    process.exit(2);
-  }
-
+  // Each file below is checked with its own ancestors. An unrelated folder
+  // with an unreadable list must not prevent this commit.
   const rootPolicy = readEffectiveRootPolicyOrExit(dir);
   let rootReal = dir;
   try {
@@ -10612,7 +10684,7 @@ function cmdMcpServer(args) {
         type: 'object',
         properties: {
           text: { type: 'string', description: 'Input text to scan and redact.' },
-          markdown: { type: 'string', description: 'Optional child GUARDS.md policy markdown merged monotonically on top of the repository GUARDS.md.' },
+          markdown: { type: 'string', description: 'Optional GUARDS.md text. Only its deny_paths are added to the project list.' },
           onlySecrets: { type: 'boolean', description: 'When true, redact only secret credentials.' },
           chunkSize: { type: 'string', enum: ['4-char', '16-char', '64-char', 'full'] },
         },
@@ -10627,7 +10699,7 @@ function cmdMcpServer(args) {
         type: 'object',
         properties: {
           path: { type: 'string', description: 'Repository-relative or absolute path to check.' },
-          markdown: { type: 'string', description: 'Optional child GUARDS.md policy markdown merged monotonically on top of the repository GUARDS.md.' },
+          markdown: { type: 'string', description: 'Optional GUARDS.md text. Only its deny_paths are added to the project list.' },
           write: { type: 'boolean', description: 'Whether the intended operation mutates the file.' },
         },
         required: ['path'],
@@ -10733,7 +10805,7 @@ function cmdMcpServer(args) {
           }
           if (typeof tArgs.markdown === 'string') {
             try {
-              const policy = parseGuardsPolicy(tArgs.markdown);
+              const policy = parseGuardsFile(tArgs.markdown);
               const out = { ok: true, valid: true, customDetectorsCount: customCount, policy };
               reply({
                 jsonrpc: '2.0',
@@ -10775,11 +10847,11 @@ function cmdMcpServer(args) {
           const text = String(tArgs.text ?? '');
           const guardsPath = path.join(dir, 'GUARDS.md');
           const repoPolicy = fs.lstatSync(guardsPath, { throwIfNoEntry: false })
-            ? parseGuardsPolicy(policyTextAt(fs, guardsPath))
+            ? parseGuardsFile(policyTextAt(fs, guardsPath))
             : createDefaultGuardsPolicy();
           const basePolicy = { ...repoPolicy, allowSubdirRelax: false };
           const policy = typeof tArgs.markdown === 'string' && tArgs.markdown.trim()
-            ? combineRootPolicies(basePolicy, parseGuardsPolicy(tArgs.markdown))
+            ? mergeGuardsPolicies(basePolicy, tArgs.markdown)
             : basePolicy;
           const customRes = loadRepoCustomDetectorsResult(dir);
           if (!customRes.ok) {
@@ -10827,11 +10899,11 @@ function cmdMcpServer(args) {
           const isWrite = Boolean(tArgs.write);
           const guardsPath = path.join(dir, 'GUARDS.md');
           const repoPolicy = fs.lstatSync(guardsPath, { throwIfNoEntry: false })
-            ? parseGuardsPolicy(policyTextAt(fs, guardsPath))
+            ? parseGuardsFile(policyTextAt(fs, guardsPath))
             : createDefaultGuardsPolicy();
           const basePolicy = { ...repoPolicy, allowSubdirRelax: false };
           const policy = typeof tArgs.markdown === 'string' && tArgs.markdown.trim()
-            ? combineRootPolicies(basePolicy, parseGuardsPolicy(tArgs.markdown))
+            ? mergeGuardsPolicies(basePolicy, tArgs.markdown)
             : basePolicy;
           const checkPaths = uriOrPathToRelCheckPaths(dir, rawPath);
           const selfBlocked = isWrite && checkPaths.some((p) => isSelfProtectedPath(p));
@@ -11258,9 +11330,12 @@ function cmdConvertGuardrails(args) {
     process.exit(1);
   }
   const srcPath = path.resolve(source);
-  const converted = convertGuardrailsMd(policyTextAt(fs, srcPath));
-  const parsed = parseGuardsPolicy(converted);
   const dest = outPath ?? path.join(path.dirname(srcPath), 'GUARDS.md');
+  const folder = path.dirname(dest);
+  const below = gitFolderBelowTop(folder) ?? (folder !== process.cwd() && isInside(process.cwd(), folder));
+  const rendered = convertGuardrailsMd(policyTextAt(fs, srcPath));
+  const converted = below ? rendered.replace(/^mode: (?:enforce|dry-run)\n/m, '') : rendered;
+  const parsed = parseGuardsFile(converted);
 
   if (dryRun) {
     process.stdout.write(converted);
@@ -11335,14 +11410,14 @@ function cmdVerifyConformance(args) {
   let passed = 0;
 
   for (const c of fixtures.parseValid) {
-    const parsed = parseGuardsPolicy(c.markdown);
+    const parsed = parseGuardsFile(c.markdown);
     assertSubset(parsed, c.expected, c.id);
     passed += 1;
   }
   for (const c of fixtures.parseInvalid) {
     let threw = false;
     try {
-      parseGuardsPolicy(c.markdown);
+      parseGuardsFile(c.markdown);
     } catch (err) {
       if (err.name !== 'GuardsPolicyParseError' || !err.line) throw err;
       threw = true;
@@ -11351,11 +11426,10 @@ function cmdVerifyConformance(args) {
     passed += 1;
   }
   for (const c of fixtures.mergeMonotonic) {
-    const parent = parseGuardsPolicy(c.parentMarkdown);
-    const child = parseGuardsPolicy(c.childMarkdown);
+    const parent = parseGuardsFile(c.parentMarkdown);
     let merged;
     try {
-      merged = mergeGuardsPolicies(parent, child, c.childFolder);
+      merged = mergeGuardsPolicies(parent, c.childMarkdown, c.childFolder);
     } catch (err) {
       if (!c.expectedError || err.name !== 'GuardsPolicyParseError') throw err;
     }
@@ -11392,7 +11466,7 @@ function cmdVerifyConformance(args) {
   }
   for (const c of fixtures.convertGuardrailsCases) {
     const converted = convertGuardrailsMd(c.sourceMarkdown);
-    const parsed = parseGuardsPolicy(converted);
+    const parsed = parseGuardsFile(converted);
     if (parsed.mode !== c.expectedMode) throw new Error(`${c.id}: mode mismatch`);
     if (!converted.includes(c.expectedBodyContains)) throw new Error(`${c.id}: body missing`);
     for (const pat of c.expectedDenyPathsContain ?? []) {
@@ -11506,10 +11580,11 @@ function lockedPaths(dir) {
   };
   // A GUARDS.md with a mistake in it is a reason like any other: doctor and sync go on with the rest of what they say.
   const mistake = (file, err) => err.line ? err.message.replace(/^GUARDS\.md/, () => file) : `${file}: ${err.message}`;
-  const text = readOwnText(path.join(dir, 'GUARDS.md'));
-  let root;
+  let root, text;
   try {
-    root = text === null ? createDefaultGuardsPolicy() : parseGuardsPolicy(text);
+    const file = path.join(dir, 'GUARDS.md');
+    text = fs.lstatSync(file, { throwIfNoEntry: false }) ? policyTextAt(fs, file) : null;
+    root = text === null ? createDefaultGuardsPolicy() : parseGuardsFile(text);
   } catch (err) {
     return { nothing: mistake('GUARDS.md', err) };
   }
@@ -11520,7 +11595,7 @@ function lockedPaths(dir) {
   for (const folder of policyFilesBelow(dir)) {
     const file = `${folder}/GUARDS.md`;
     try {
-      const child = parseGuardsPolicy(policyTextAt(fs, path.join(dir, file)));
+      const child = parseSubfolderPolicy(policyTextAt(fs, path.join(dir, file)));
       for (const pattern of subfolderDenyPaths(child, folder)) add(folder, pattern);
       files.push(file);
     } catch (err) {

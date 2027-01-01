@@ -1,3 +1,5 @@
+import { stripInlineComment } from './reader.js?v=20270101a';
+
 // Each row names the control, the setting in the file and the value the reader returns.
 const fields = [
   ['cfg-mode', 'mode', 'mode'],
@@ -30,6 +32,7 @@ export function mark(field, note, wrong) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const quote = item => item.includes('"') || item.includes('\\') ? `'${item}'` : JSON.stringify(item);
+const valueOnLine = text => stripInlineComment(text.replace(/\r?\n$/, ''));
 const lineKey = line => /^ *(\w+)\s*:/.exec(line)?.[1];
 const readSetting = (policy, property) => property.split('.').reduce((obj, key) => obj[key], policy);
 
@@ -44,7 +47,7 @@ function withSetting(policy, property, value) {
 }
 
 // The file has already been read. Only look for a key at its own depth, above the closing line.
-function changeSetting(text, name, value) {
+export function changeSetting(text, name, value) {
   const lines = text.split(/(?<=\n)/);
   const newline = text.includes('\r\n') ? '\r\n' : '\n';
   const start = lines.findIndex(line => line.trim() === '---') + 1;
@@ -90,7 +93,7 @@ function changeSetting(text, name, value) {
     const line = lines[row];
     const colon = line.indexOf(':') + 1;
     const rest = line.slice(colon);
-    const old = rest.replace(/(^|\s)#.*/, '').trim();
+    const old = valueOnLine(rest);
     const offset = old ? rest.indexOf(old) : 0;
     const mark = !list && /^['"]/.test(old) ? old[0] : '';
     const next = old ? mark + replacement + mark : replacement ? ' ' + replacement : '';
@@ -105,7 +108,7 @@ function changeSetting(text, name, value) {
       const line = lines[i];
       if (/^\s*(?:#|$)/.test(line)) { i++; continue; }
       if (!line.startsWith(prefix)) break;
-      const item = line.slice(prefix.length).replace(/\s+#.*/, '').trim();
+      const item = valueOnLine(line.slice(prefix.length));
       const keep = block && index < value.length;
       if (keep) {
         const next = value[index++];
@@ -114,8 +117,8 @@ function changeSetting(text, name, value) {
         }
         i++;
       } else {
-        const comment = line.match(/\s+#.*/);
-        if (comment) lines[i++] = prefix.slice(0, -2) + line.slice(comment.index).trimStart();
+        const comment = line.slice(line.indexOf(item, prefix.length) + item.length).trimStart();
+        if (comment) lines[i++] = prefix.slice(0, -2) + comment;
         else lines.splice(i, 1);
       }
     }

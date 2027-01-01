@@ -112,6 +112,11 @@ const askAll = (list) => Promise.all(Array.from({ length: 8 }, async () => {
 await askAll(cases);
 await askAll(code);
 
+// The same characters can be a regular expression between strings, or part of a path inside one.
+for (const [file, want] of [['README.md', 'allowed'], ['lib/.env/g', 'refused']]) {
+  await ask({ command: `node -e 'console.log(require("fs").readFileSync("${file}","utf8").replace(/\\.env/g,"config"))'`, want });
+}
+
 // An agent that gets no answer runs the call, or waits. What is made to keep this check busy gets its answer in time, and it is no.
 {
   const long = `${'a'.repeat(40)}b`;
@@ -785,7 +790,7 @@ for (const file of ['apps/api/sub/config/x', 'apps/ledger.csv', 'keys/x']) {
   await ask({ tool: 'Read', input: { file_path: file }, want: 'allowed', dir: nested });
 }
 fs.writeFileSync(path.join(nested, 'apps/api/GUARDS.md'), '---\nguards_spec: 1.0\nmode: enforce\n---\n');
-await ask({ tool: 'Read', input: { file_path: 'apps/api/plain.txt' }, want: 'refused', dir: nested });
+await ask({ tool: 'Read', input: { file_path: 'apps/api/plain.txt' }, want: 'allowed', dir: nested });
 fs.writeFileSync(path.join(dry, 'GUARDS.md'), '---\nguards_spec: 1.0\nmode: dry-run\ndeny_paths:\n---\n');
 await ask({ tool: 'Read', input: { file_path: 'README.md' }, want: 'refused', dir: dry });
 

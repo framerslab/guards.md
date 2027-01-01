@@ -42,6 +42,67 @@ function splitChunks(string $text, int $step): array
     return str_split($text, $step);
 }
 
+$header = "---\nguards_spec: 1.0\n";
+foreach ([
+    [$header . "mode: enforce\0\n---", 3],
+    [$header . "#\rdeny_paths: []\n---", 3],
+    [$header . "# \xff\n---", 3],
+    [$header . "---\n# \xff", 4],
+    ["\xff\xfe" . implode("\0", str_split($header . "---")) . "\0", 1],
+    ["---\nguards_spec: 1.1\n---\n\xff", 2],
+    ["---\nunknown: 1\n---", 1],
+    [$header . "mode: bad\nunknown: 1\n", 3],
+    [$header . "redaction:\n  denylist:\n    - " . str_repeat('é', 65) . "\n  max_token_chars: 64\n---", 5],
+    [$header . "redaction:\n  denylist:\n    - " . str_repeat('x', 2049) . "\n---", 5],
+] as [$bytes, $line]) {
+    try {
+        Guards::parsePolicy($bytes);
+        throw new RuntimeException("Expected a parse error on line {$line}");
+    } catch (GuardsPolicyParseException $e) {
+        assertSameValue($line, $e->policyLine, 'first error');
+    }
+}
+try {
+    Guards::parsePolicy("---\nunknown: 1\n\"guards_spec\": 1.1\n---");
+    throw new RuntimeException('Expected a version error');
+} catch (GuardsPolicyParseException $e) {
+    assertSameValue('GUARDS.md line 3: this file is written for 1.1, and this program reads 1.0. Update the program',
+        $e->getMessage(), 'version first');
+}
+foreach (['/', './', '././a', '!x', ' '] as $pat) {
+    try {
+        Guards::matchDenyPath('a', ['a', $pat]);
+        throw new RuntimeException('Expected a pattern error');
+    } catch (GuardsPolicyParseException) {
+        // Expected even if an earlier pattern matched.
+    }
+}
+assertTrue(Guards::matchDenyPath("caf\xe9/.env", ['**/.env']), 'binary path');
+assertTrue(!Guards::matchDenyPath("caf\xe9/notes.txt", ['**/.env']), 'other binary path');
+assertTrue(Guards::matchDenyPath("caf\xe9/.env", ['caf?/.env']), 'one raw byte');
+$locale = setlocale(LC_CTYPE, '0');
+try {
+    setlocale(LC_CTYPE, 'C');
+    $parent = Guards::parsePolicy($header . "issuer: \"è\tb\0\"\ndeny_paths: []\nredaction:\n  enabled: FaLsE\n---");
+    assertSameValue("è\tb\0", $parent['issuer'], 'UTF-8 and quoted controls');
+    assertSameValue(false, $parent['piiRedaction']['enabled'], 'ASCII boolean');
+} finally {
+    if ($locale !== false) {
+        setlocale(LC_CTYPE, $locale);
+    }
+}
+$child = "---\ndeny_paths:other: ignored\ndeny_paths: [x]\n---";
+assertSameValue(['**/x'], Guards::mergePolicies($parent, $child, './')['piiRedaction']['denyPaths'], 'child keys');
+foreach (["deny_paths:[]", "deny_paths: [x]\0", "deny_paths:\n  - x\u{2003}",
+    "\tdeny_paths: [x]", "deny_paths\u{00a0}: [x]", "deny_paths:\n  - don't\u{2003}"] as $bad) {
+    try {
+        Guards::mergePolicies($parent, "---\n{$bad}\n---", 'sub');
+        throw new RuntimeException('Expected a child parse error');
+    } catch (GuardsPolicyParseException $e) {
+        assertTrue(str_starts_with($e->getMessage(), 'sub/GUARDS.md line '), 'child error location');
+    }
+}
+
 $canonicalMd = <<<'MD'
 ---
 guards_spec: "1.0"
@@ -73,6 +134,58 @@ assertSameValue('enforce', $parsed['mode'], 'mode');
 assertSameValue('block_secrets', $parsed['boundaries']['toolCall'], 'boundaries.toolCall');
 assertSameValue(256, $parsed['piiRedaction']['holdbackChars'], 'holdbackChars');
 
+assertSameValue('redact', $parsed['boundaries']['memoryWrite'], 'legacy memory action');
+$header = "---\nguards_spec: 1.0\n";
+foreach (['+1', '+0.5', '.5', '1.', '1e3', '1E-1', '0x10', '0o7', '.inf', '-.Inf', '.NaN', '-', '?', '%x', '*x'] as $word) {
+    assertThrowsParse($header . "issuer: {$word}\n---", $word);
+}
+foreach (['redaction', 'pii_redaction'] as $section) {
+    foreach (['style: bad', 'categories: [BAD]', 'enabled: no', 'holdback_chars: 64.0'] as $bad) {
+        try {
+            Guards::parsePolicy($header . "{$section}:\n  {$bad}\n---");
+            throw new RuntimeException("Expected error for {$bad}");
+        } catch (GuardsPolicyParseException $e) {
+            assertTrue(preg_match("/\b{$section}\b/", $e->getMessage()) === 1, $e->getMessage());
+        }
+    }
+}
+$term = str_repeat('📗', 33);
+$md = $header . "issuer: \"  Example Lab  \"\nredaction:\n  holdback_chars: 64\n  max_token_chars: 64\n";
+$policy = Guards::parsePolicy($md . "  denylist: [{$term}]\n  categories: [ENV_SECRET_ASSIGNMENT]\n---");
+assertSameValue('  Example Lab  ', $policy['issuer'], 'issuer spaces');
+assertSameValue(['ENV_SECRET_ASSIGNMENT'], $policy['piiRedaction']['categories'], 'declared categories');
+assertSameValue('DB_PASSWORD=[PASSWORD_REDACTED]', Guards::redactOnePass('DB_PASSWORD=prod.db.secret.2024', $policy), 'password');
+assertThrowsParse($md . '  denylist: [' . str_repeat('📗', 65) . "]\n---", 'code point limit');
+$pad = str_repeat('x ', 40);
+for ($i = 0; $i <= strlen($term); $i++) {
+    $pieces = [$pad . substr($term, 0, $i), substr($term, $i) . $pad];
+    $actual = implode('', iterator_to_array(Guards::guardStream($pieces, $policy), false));
+    assertSameValue($pad . '[CUSTOM_DENYLIST_REDACTED]' . $pad, $actual, "cut {$i}");
+}
+$policy = Guards::parsePolicy($header . "redaction:\n  denylist: [O'Brien, 'a, b', O'Brien, a\"b, 'it''s #1']\n  vault_allow_tools:\n    O'Brien:\n      - email\n      - email\n---");
+assertSameValue(["O'Brien", 'a, b', 'a"b', "it's #1"], $policy['piiRedaction']['denylist'], 'plain quotes');
+assertSameValue(["O'Brien" => ['email']], $policy['piiRedaction']['vaultAllowTools'], 'tool list');
+$base = Guards::parsePolicy($header . "deny_paths: [Docs/a]\n---");
+$copy = array_merge([], Guards::parsePolicy($header . "deny_paths: [/docs/a, x]\n---"));
+assertSameValue(['Docs/a', '**/x'], Guards::mergePolicies($base, $copy)['piiRedaction']['denyPaths'], 'two arguments');
+assertSameValue($base, Guards::mergePolicies($base, array_merge([], $policy)), 'no defaults from copy');
+foreach (['!x', './!x', 'a*b', 'a?b', '{a', 'a}', 'a/../b', 'a\\..\\b'] as $folder) {
+    try {
+        Guards::mergePolicies($base, $copy, $folder);
+        throw new RuntimeException("Expected folder error for {$folder}");
+    } catch (GuardsPolicyParseException) {
+    }
+}
+$joined = Guards::mergePolicies($base, $copy, 'app/[id]/(shop)');
+assertTrue(in_array('app/[id]/(shop)/**/x', $joined['piiRedaction']['denyPaths'], true), 'literal folder');
+$windows = Guards::mergePolicies($base, $copy, 'apps\\pay');
+assertTrue(in_array('apps/pay/**/x', $windows['piiRedaction']['denyPaths'], true), 'a folder as Windows writes it');
+
+foreach (["deny_paths: [*.csv]", "deny_paths:\n  - *.csv # report"] as $source) {
+    $converted = Guards::convertGuardrails("---\n{$source}\n---\n");
+    assertTrue(in_array('**/*.csv', Guards::parsePolicy($converted)['piiRedaction']['denyPaths'], true), 'converted wildcard');
+}
+
 // Invalid frontmatter tests
 assertThrowsParse("guards_spec: \"1.0\"\n---\n", 'missing opening delimiter');
 assertThrowsParse("---\nguards_spec: \"1.0\"\nmode: enforce\n", 'unclosed frontmatter');
@@ -88,11 +201,19 @@ $merged = Guards::mergePolicies($parent, $child, 'apps/pay');
 assertSameValue(['apps/pay/**/ledger', 'apps/pay/local'], $merged['piiRedaction']['denyPaths'], 'scoped paths');
 assertSameValue([], $parent['piiRedaction']['denyPaths'], 'parent left intact');
 foreach (["mode: enforce", "redaction: {}", "pii_redaction:\n  enabled: true"] as $key) {
+    $child = Guards::parsePolicy($header . $key . "\n---");
+    assertSameValue($parent, Guards::mergePolicies($parent, $child, 'apps'), 'ignore other settings');
+}
+foreach (["# No header", "---\nactions:\n  deny_paths: false\npii_redaction:\n  style: [\n---"] as $child) {
+    assertSameValue($parent, Guards::mergePolicies($parent, $child, 'apps'), 'no child defaults');
+}
+foreach (["---\ndeny_paths: []\ndeny_paths: []\n---", "---\npii_redaction:\n  deny_paths: false\n---",
+          "---\ndeny_paths:\n  - a//b\n---", "---\nmode: unknown\n"] as $child) {
     try {
-        Guards::mergePolicies($parent, Guards::parsePolicy($header . $key . "\n---"), 'apps');
+        Guards::mergePolicies($parent, $child, 'apps');
         throw new RuntimeException('Expected a child policy error');
     } catch (GuardsPolicyParseException $e) {
-        assertTrue(str_contains($e->getMessage(), 'top') && $e->policyLine >= 3, 'child diagnostic');
+        assertSameValue(3, $e->policyLine, 'child diagnostic');
     }
 }
 assertThrowsParse($header . "redaction:\n  deny_paths: []\n---", 'misplaced deny_paths');
@@ -293,9 +414,8 @@ foreach ($fixtures['parseInvalid'] as $case) {
 }
 foreach ($fixtures['mergeMonotonic'] as $case) {
     $parent = Guards::parsePolicy($case['parentMarkdown']);
-    $child = Guards::parsePolicy($case['childMarkdown']);
     try {
-        $merged = Guards::mergePolicies($parent, $child, $case['childFolder']);
+        $merged = Guards::mergePolicies($parent, $case['childMarkdown'], $case['childFolder']);
         assertTrue(empty($case['expectedError']), $case['id']);
         assertPolicyFields($case['expected'], $merged, $case['id']);
     } catch (GuardsPolicyParseException $error) {
@@ -303,6 +423,18 @@ foreach ($fixtures['mergeMonotonic'] as $case) {
     }
     $checks++;
 }
+// A quoted MySQL option may cross the holdback before the closing quote arrives.
+$shortWindow = Guards::parsePolicy("---\nguards_spec: 1.0\nredaction:\n  holdback_chars: 64\n---\n");
+foreach (['"', "'"] as $quote) {
+    $input = 'mysqldump -p' . $quote . str_repeat('test ', 18) . 'end' . $quote . ' db';
+    $expected = 'mysqldump -p' . $quote . '[PASSWORD_REDACTED]' . $quote . ' db';
+    assertTrue(Guards::redactOnePass($input) === $expected, 'quoted MySQL option');
+    $pieces = Guards::guardStream(splitChunks($input, 1), $shortWindow);
+    assertTrue(implode('', iterator_to_array($pieces, false)) === $expected, 'split quoted MySQL option');
+}
+$otherCommand = 'mkdir -ppublic_assets';
+assertTrue(Guards::redactOnePass($otherCommand) === $otherCommand, 'unrelated short option');
+
 foreach ($fixtures['streamingVectors'] as $case) {
     $parts = $case['payloadParts'];
     assertTrue(Guards::redactOnePass(implode('', $parts)) === $case['expected'], $case['id']);
@@ -323,6 +455,7 @@ foreach ($fixtures['denyPathCases'] as $case) {
     assertSameValue($case['denied'], Guards::matchDenyPath($case['path'], $case['patterns']), $case['path']);
     $checks++;
 }
-assertSameValue(163, $checks, 'shared cases');
+$count = array_sum(array_map('count', array_filter($fixtures, 'is_array')));
+assertSameValue($count, $checks, 'shared cases');
 echo "CONFORMANCE PASS: {$checks} checks\n";
 echo "PHP GUARDS.MD PASS\n";

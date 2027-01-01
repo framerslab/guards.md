@@ -209,6 +209,7 @@ public final class Cli {
         }
 
         List<String> errors = new ArrayList<>();
+        List<String> notices = new ArrayList<>();
         List<Path> files = discoverGuardsFiles(targetDir, errors);
         List<Map<String, Object>> policies = new ArrayList<>();
 
@@ -220,9 +221,8 @@ public final class Cli {
             for (Path fpath : files) {
                 String rel = targetDir.relativize(fpath).toString().replace('\\', '/');
                 try {
-                    GuardsPolicy parsed = Guards.parsePolicy(fpath);
                     Path curDir = fpath.getParent();
-                    GuardsPolicy effective = parsed;
+                    GuardsPolicy effective;
                     if (curDir != null && !curDir.equals(targetDir)) {
                         Path ancestor = curDir.getParent();
                         while (ancestor != null && ancestor.startsWith(targetDir)
@@ -230,8 +230,15 @@ public final class Cli {
                             ancestor = ancestor.getParent();
                         }
                         GuardsPolicy parent = parsedByDir.getOrDefault(ancestor, Guards.defaultPolicy());
-                        effective = Guards.mergePolicies(
-                                parent, parsed, targetDir.relativize(curDir).toString());
+                        var child = Guards.readSubfolder(Guards.readPolicyText(fpath));
+                        if (child.extra()) {
+                            notices.add(rel + ": only its deny_paths are read (a GUARDS.md below the top "
+                                    + "adds closed files and sets nothing else)");
+                        }
+                        effective = Guards.addPaths(
+                                parent, child.paths(), targetDir.relativize(curDir).toString());
+                    } else {
+                        effective = Guards.parsePolicy(fpath);
                     }
                     if (curDir != null) {
                         parsedByDir.put(curDir, effective);
@@ -250,12 +257,14 @@ public final class Cli {
         }
 
         boolean ok = errors.isEmpty();
+        if (!jsonOut) notices.forEach(out::println);
         if (jsonOut) {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("ok", ok);
             payload.put("rootDir", targetDir.toString());
             payload.put("filesChecked", files.size());
             payload.put("errors", errors);
+            if (!notices.isEmpty()) payload.put("notices", notices);
             payload.put("policies", policies);
             out.println(Json.stringify(payload, true));
         } else if (ok) {

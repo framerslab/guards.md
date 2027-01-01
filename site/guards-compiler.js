@@ -497,11 +497,16 @@ export function withoutUsualSettings(markdown) {
 export function serializeGuardsPolicy(policy, markdownBody) {
   const b = policy.boundaries || {};
   const paths = Array.isArray(policy.denyPaths) ? policy.denyPaths : BASE_DENY_PATHS;
+  // The editor already has the author's spellings. Shortening **/!draft would
+  // turn a valid name into an exception, and JSON escapes would change tabs.
+  const pathBlock = policy.guardsSpec && paths.length
+    ? ['deny_paths:', ...paths.map(path => `  - ${yamlQuote(path)}`)].join('\n')
+    : renderDenyPaths(paths);
   const lines = [
     '---',
     'guards_spec: "1.0"',
     `mode: ${policy.mode === 'dry-run' ? 'dry-run' : 'enforce'}`,
-    renderDenyPaths(paths),
+    pathBlock,
     'boundaries:',
     `  input: ${b.input || 'redact'}`,
     `  tool_call: ${b.tool_call || 'block_secrets'}`,
@@ -762,6 +767,9 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
   const verified = parseEditableGuardsPolicy(markdown);
   if (!verified.ok) {
     return { ok: false, error: `Compiler self-verification failed: ${verified.error}` };
+  }
+  if (verified.warnings.length) {
+    return { ok: false, error: `Compiler self-verification failed: ${verified.warnings[0]}` };
   }
 
   let tplDetectors = [];

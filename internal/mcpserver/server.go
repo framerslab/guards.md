@@ -421,11 +421,7 @@ func loadMergedRepoPolicy(dir string, childMarkdown *string) (*guards.Policy, er
 	basePolicy.AllowSubdirRelax = false
 
 	if childMarkdown != nil {
-		childPolicy, err := guards.ParsePolicy(*childMarkdown)
-		if err != nil {
-			return nil, err
-		}
-		return guards.MergePolicies(basePolicy, childPolicy, "")
+		return guards.MergeSubfolder(basePolicy, *childMarkdown, "")
 	}
 	return basePolicy, nil
 }
@@ -460,13 +456,9 @@ func mergeSubdirectoryPolicies(base *guards.Policy, rootDir, targetFile string, 
 		if err != nil {
 			return nil, err
 		}
-		subPolicy, parseErr := guards.ParsePolicy(string(rawBytes))
-		if parseErr != nil {
-			return nil, parseErr
-		}
-		base, err = guards.MergePolicies(base, subPolicy, folder)
+		base, err = guards.MergeSubfolder(base, string(rawBytes), folder)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", candGuards, err)
 		}
 	}
 	return base, nil
@@ -491,11 +483,7 @@ func loadPolicyForCheckedPath(dir string, target resolvedTarget, childMarkdown *
 
 	policy.AllowSubdirRelax = false
 	if childMarkdown != nil {
-		childPolicy, parseErr := guards.ParsePolicy(*childMarkdown)
-		if parseErr != nil {
-			return nil, parseErr
-		}
-		return guards.MergePolicies(policy, childPolicy, "")
+		return guards.MergeSubfolder(policy, *childMarkdown, "")
 	}
 	return policy, nil
 }
@@ -666,6 +654,9 @@ func handleToolCall(dir string, req rpcRequest) {
 			"filesChecked": tree.FilesChecked,
 			"errors":       tree.Errors,
 			"policies":     tree.Policies,
+		}
+		if len(tree.Notices) != 0 {
+			out["notices"] = tree.Notices
 		}
 		writeJSONLine(rpcSuccessResponse{
 			JSONRPC: "2.0",

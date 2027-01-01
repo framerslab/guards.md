@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -383,24 +384,59 @@ func isASCIIWhitespace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
 }
 
-func stripInlineComment(raw string) string {
-	inSingle := false
-	inDouble := false
-	for i := 0; i < len(raw); i++ {
-		ch := raw[i]
-		if inDouble && ch == '\\' && i+1 < len(raw) {
-			i++
+// scanLine returns the content and the first key separator outside quotes.
+// A zero line number is for lookahead and legacy conversion only.
+func scanLine(raw string, line int) (string, int, error) {
+	raw = strings.TrimLeft(raw, " ")
+	end, colon := len(raw), -1
+	var quote rune
+	escaped, start, list := false, true, false
+	for i, ch := range raw {
+		if line != 0 && (ch == '\r' || (quote == 0 && ch != ' ' && (unicode.IsSpace(ch) || unicode.IsControl(ch)))) {
+			return "", -1, &ParseError{"Use only spaces outside quotes and LF or CR LF line endings", line}
+		}
+		if i >= end {
 			continue
 		}
-		if ch == '\'' && !inDouble {
-			inSingle = !inSingle
-		} else if ch == '"' && !inSingle {
-			inDouble = !inDouble
-		} else if ch == '#' && !inSingle && !inDouble && (i == 0 || isASCIIWhitespace(raw[i-1])) {
-			return strings.TrimSpace(raw[:i])
+		if escaped {
+			escaped = false
+			continue
 		}
+		if quote != 0 {
+			if quote == '"' && ch == '\\' || quote == '\'' && ch == quote && i+1 < len(raw) && raw[i+1] == '\'' {
+				escaped = true
+			} else if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == ' ' {
+			continue
+		}
+		switch {
+		case start && (ch == '"' || ch == '\''):
+			quote = ch
+		case ch == '#' && (i == 0 || raw[i-1] == ' '):
+			end = i
+		case ch == ':' && colon < 0 && (i+1 == len(raw) || raw[i+1] == ' '):
+			colon = i
+			start = true
+			continue
+		case start && ch == '[':
+			list = true
+			continue
+		case list && ch == ',' || i == 0 && ch == '-' && strings.HasPrefix(raw, "- "):
+			start = true
+			continue
+		}
+		start = false
 	}
-	return strings.TrimSpace(raw)
+	return strings.TrimRight(raw[:end], " "), colon, nil
+}
+
+func stripInlineComment(raw string) string {
+	text, _, _ := scanLine(raw, 0)
+	return text
 }
 
 func unquoteString(val string, lineNum int) (string, error) {
@@ -412,6 +448,9 @@ func unquoteString(val string, lineNum int) (string, error) {
 		var b strings.Builder
 		b.Grow(len(inner))
 		for i := 0; i < len(inner); i++ {
+			if inner[i] == '"' {
+				return "", &ParseError{"Unexpected text after closing quote", lineNum}
+			}
 			if inner[i] == '\\' {
 				if i+1 >= len(inner) {
 					return "", &ParseError{Message: "Unterminated escape in double-quoted string", Line: lineNum}
@@ -432,6 +471,14 @@ func unquoteString(val string, lineNum int) (string, error) {
 			return "", &ParseError{Message: "Unterminated single-quoted string", Line: lineNum}
 		}
 		inner := val[1 : len(val)-1]
+		for i := 0; i < len(inner); i++ {
+			if inner[i] == '\'' {
+				i++
+				if i == len(inner) || inner[i] != '\'' {
+					return "", &ParseError{"Unexpected text after closing quote", lineNum}
+				}
+			}
+		}
 		return strings.ReplaceAll(inner, "''", "'"), nil
 	}
 	return val, nil
@@ -474,10 +521,10 @@ func isSimpleNumericLiteral(s string) (isNum bool, isFloat bool) {
 	return true, true
 }
 
-var nonStringPattern = regexp.MustCompile(`(?i)^(?:true|false|null|~|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.inf|\.nan)$|^[\[{]|^[^"'].*:(?:[ \t]|$)`)
-
 func patternError(pattern string) string {
 	switch {
+	case strings.Trim(pattern, " ") == "":
+		return "Write a non-empty pattern"
 	case pattern == "/" || pattern == "./" || strings.Contains(pattern, "//"):
 		return "Write a name between slashes"
 	case strings.HasPrefix(pattern, "!"):
@@ -498,12 +545,15 @@ func patternError(pattern string) string {
 	return ""
 }
 
+// YAML numeric spellings must be quoted when used as text.
+var yamlNumber = regexp.MustCompile(`^(?:[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?|0x[0-9a-fA-F]+|0o[0-7]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$`)
+
 func parseText(raw string, lineNum int, key string) (string, error) {
 	item, err := unquoteString(raw, lineNum)
 	if err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(item) == "" {
+	if strings.Trim(item, " ") == "" {
 		return "", &ParseError{"Write an entry or use [] for an empty list", lineNum}
 	}
 	if key == "deny_paths" {
@@ -511,8 +561,21 @@ func parseText(raw string, lineNum int, key string) (string, error) {
 			return "", &ParseError{msg, lineNum}
 		}
 	}
-	if nonStringPattern.MatchString(raw) || strings.ContainsAny(raw[:1], "*&!|>@`") {
-		return "", &ParseError{"Put quotes around this text", lineNum}
+	if raw[0] != '"' && raw[0] != '\'' {
+		number := strings.ContainsAny(raw[:1], "+-.0123456789") && yamlNumber.MatchString(raw)
+		word := foldASCII(raw)
+		if number || word == "true" || word == "false" || word == "null" || word == "~" ||
+			raw == "-" || raw == "?" || raw[0] == '*' && key != "deny_paths" ||
+			strings.ContainsAny(raw[:1], "[{%&!|>@`") || strings.HasPrefix(raw, "- ") ||
+			strings.HasPrefix(raw, "? ") || strings.Contains(raw[1:], ": ") || strings.HasSuffix(raw[1:], ":") {
+			return "", &ParseError{"Put quotes around this text", lineNum}
+		}
+	}
+	if key == "presets" && !validPresets[item] {
+		return "", &ParseError{"Unknown PII preset", lineNum}
+	}
+	if key == "categories" && !allCategoriesSet[item] {
+		return "", &ParseError{"Unknown PII category", lineNum}
 	}
 	return item, nil
 }
@@ -532,7 +595,7 @@ func parseScalar(raw string, lineNum int, key string) (any, error) {
 		return unquoteString(cleaned, lineNum)
 	}
 	if strings.HasPrefix(cleaned, "[") && strings.HasSuffix(cleaned, "]") {
-		inner := strings.TrimSpace(cleaned[1 : len(cleaned)-1])
+		inner := strings.Trim(cleaned[1:len(cleaned)-1], " ")
 		if inner == "" {
 			return []string{}, nil
 		}
@@ -548,14 +611,22 @@ func parseScalar(raw string, lineNum int, key string) (any, error) {
 				i++
 				continue
 			}
-			if ch == '\'' && !inDouble {
+			if current.Len() == 0 && ch == ' ' {
+				continue
+			}
+			if ch == '\'' && !inDouble && (inSingle || current.Len() == 0) {
+				if inSingle && i+1 < len(inner) && inner[i+1] == '\'' {
+					current.WriteString("''")
+					i++
+					continue
+				}
 				inSingle = !inSingle
 				current.WriteByte(ch)
-			} else if ch == '"' && !inSingle {
+			} else if ch == '"' && !inSingle && (inDouble || current.Len() == 0) {
 				inDouble = !inDouble
 				current.WriteByte(ch)
 			} else if ch == ',' && !inSingle && !inDouble {
-				piece := strings.TrimSpace(current.String())
+				piece := strings.Trim(current.String(), " ")
 				uq, err := parseText(piece, lineNum, key)
 				if err != nil {
 					return nil, err
@@ -569,7 +640,7 @@ func parseScalar(raw string, lineNum int, key string) (any, error) {
 		if inSingle || inDouble {
 			return nil, &ParseError{Message: "Unterminated quote inside inline array", Line: lineNum}
 		}
-		tail := strings.TrimSpace(current.String())
+		tail := strings.Trim(current.String(), " ")
 		if tail == "" {
 			return nil, &ParseError{"Remove the last comma or write another entry", lineNum}
 		}
@@ -579,10 +650,11 @@ func parseScalar(raw string, lineNum int, key string) (any, error) {
 		}
 		return append(items, uq), nil
 	}
-	if cleaned == "true" {
+	word := foldASCII(cleaned)
+	if word == "true" {
 		return true, nil
 	}
-	if cleaned == "false" {
+	if word == "false" {
 		return false, nil
 	}
 	if isNum, isFloat := isSimpleNumericLiteral(cleaned); isNum {
@@ -602,20 +674,11 @@ func parseScalar(raw string, lineNum int, key string) (any, error) {
 	return unquoteString(cleaned, lineNum)
 }
 
-func expectBool(val any, key string, lineNum int) (bool, error) {
-	b, ok := val.(bool)
-	if !ok {
-		return false, &ParseError{Message: fmt.Sprintf("Expected boolean for %s", key), Line: lineNum}
+func fieldError(label string, err error) error {
+	if pe, ok := err.(*ParseError); ok && strings.Contains(label, ".") {
+		return &ParseError{"In " + label + ", " + pe.Message, pe.Line}
 	}
-	return b, nil
-}
-
-func expectPosInt(val any, key string, lineNum int) (int, error) {
-	n, ok := val.(int)
-	if !ok || n < 1 {
-		return 0, &ParseError{Message: fmt.Sprintf("Expected positive integer for %s", key), Line: lineNum}
-	}
-	return n, nil
+	return err
 }
 
 func expectStrList(val any, key string, lineNum int) ([]string, error) {
@@ -629,469 +692,417 @@ func expectStrList(val any, key string, lineNum int) ([]string, error) {
 // PolicySource distinguishes omitted defaults from settings written in a child.
 type PolicySource struct {
 	hasPaths bool
-	rootKey  string
-	rootLine int
 }
 
-// ParsePolicy reads only the lines between the two markers.
-func ParsePolicy(markdown string) (*Policy, error) {
-	normalized := strings.ReplaceAll(strings.TrimPrefix(markdown, "\uFEFF"), "\r\n", "\n")
-	lines := strings.Split(normalized, "\n")
-	if lines[0] != "---" {
-		return nil, &ParseError{"Start the file with --- on its own line", 1}
+func checkUTF8(text string) error {
+	if !utf8.ValidString(text) {
+		for i := 0; i < len(text); {
+			r, n := utf8.DecodeRuneInString(text[i:])
+			if r == utf8.RuneError && n == 1 {
+				return &ParseError{"Save the file as UTF-8", 1 + strings.Count(text[:i], "\n")}
+			}
+			i += n
+		}
 	}
-	root := map[string]any{}
-	positions := map[string]int{}
-	var source PolicySource
-	var parents [3]map[string]any
-	parents[0] = root
-	var names [3]string
-	var list map[string]any
-	var listKey string
-	var listIndent int
-	var pending *ParseError
-	var previousIndent int
-	end := 0
-	for i := 1; i < len(lines); i++ {
-		line, raw := i+1, lines[i]
+	return nil
+}
+
+// Look ahead for the version and token limit. All remaining checks run in source order.
+func headerSettings(lines []string) (int, error) {
+	found, inPII := false, false
+	limit := 0
+	for i, raw := range lines[1:] {
 		if raw == "---" {
-			end = line
 			break
 		}
-		if !utf8.ValidString(raw) {
-			return nil, &ParseError{"Save the file as UTF-8", line}
+		if strings.HasPrefix(raw, " ") && !inPII {
+			continue
 		}
-		if strings.Contains(raw, "\t") {
-			return nil, &ParseError{"Use spaces instead of tabs", line}
-		}
-		text := stripInlineComment(raw)
+		text, colon, _ := scanLine(raw, 0)
 		if text == "" {
 			continue
 		}
 		indent := len(raw) - len(strings.TrimLeft(raw, " "))
-		if text == "-" || strings.HasPrefix(text, "- ") {
-			if list == nil || indent != listIndent {
-				return nil, &ParseError{"Indent each list entry two spaces below its key", line}
-			}
-			key := listKey
-			if listIndent == 6 {
-				key = ""
-			}
-			item, err := parseText(strings.TrimSpace(text[1:]), line, key)
-			if err != nil {
-				return nil, err
-			}
-			list[listKey] = append(list[listKey].([]string), item)
-			pending = nil
+		if indent == 0 {
+			inPII = false
+		}
+		if colon < 0 {
 			continue
 		}
-		if pending != nil && indent <= previousIndent {
+		key, _ := unquoteString(strings.TrimRight(text[:colon], " "), i+2)
+		val := strings.TrimLeft(text[colon+1:], " ")
+		if indent == 0 {
+			inPII = (key == "redaction" || key == "pii_redaction") && val == ""
+			if key == "guards_spec" {
+				found = true
+				version, err := unquoteString(val, i+2)
+				_, _, invalid := scanLine(val, i+2)
+				if err == nil && invalid == nil && val != "" && !strings.ContainsAny(val[:1], "[{*&|>@`") && version != "1.0" {
+					return 0, &ParseError{fmt.Sprintf("this file is written for %s, and this program reads 1.0. Update the program", version), i + 2}
+				}
+			}
+		} else if indent == 2 && inPII && key == "max_token_chars" && limit == 0 {
+			if n, err := strconv.Atoi(val); err == nil && n >= 64 && n <= 16384 && !strings.HasPrefix(val, "+") {
+				limit = n
+			}
+		}
+	}
+	if !found {
+		return 0, &ParseError{"Add guards_spec: \"1.0\"", 1}
+	}
+	if limit == 0 {
+		limit = 2048
+	}
+	return limit, nil
+}
+
+func setScalar(p *Policy, field, label, raw string, line int) error {
+	_, key, _ := strings.Cut(field, ".")
+	if key == "" {
+		key = field
+	}
+	v, err := parseScalar(raw, line, key)
+	if err != nil {
+		return fieldError(label, err)
+	}
+	text, _ := v.(string)
+	b, boolean := v.(bool)
+	n, _ := v.(int)
+	pr, pg, bd := &p.PIIRedaction, &p.PremiseGuard, &p.Boundaries
+	invalid := &ParseError{"Invalid value for " + label, line}
+	switch field {
+	case "$schema":
+		if text == "" {
+			return invalid
+		}
+	case "guards_spec":
+		if text != "1.0" {
+			return invalid
+		}
+	case "issuer", "standard", "license":
+		if text == "" {
+			return invalid
+		}
+		switch field {
+		case "issuer":
+			p.Issuer = text
+		case "standard":
+			p.Standard = text
+		case "license":
+			p.License = text
+		}
+	case "mode":
+		if text != "enforce" && text != "dry-run" {
+			return invalid
+		}
+		p.Mode = text
+	case "preset":
+		if text != "coding-agent" && text != "support-vault" && text != "clinical-building-block" && text != "custom" {
+			return invalid
+		}
+		p.Preset = text
+	case "boundaries.input", "boundaries.tool_call", "boundaries.tool_output", "boundaries.stream_output", "boundaries.memory_write":
+		ranks := textBoundaryRank
+		dst := &bd.Input
+		switch key {
+		case "tool_call":
+			dst, ranks = &bd.ToolCall, toolCallBoundaryRank
+		case "tool_output":
+			dst = &bd.ToolOutput
+		case "stream_output":
+			dst = &bd.StreamOutput
+		case "memory_write":
+			dst, ranks = &bd.MemoryWrite, memoryWriteBoundaryRank
+		}
+		if _, ok := ranks[text]; !ok {
+			return invalid
+		}
+		if key == "memory_write" && text == "verify_and_redact" {
+			text = "redact"
+		}
+		*dst = text
+	case "pii_redaction.style":
+		if !validStyles[text] {
+			return invalid
+		}
+		pr.Style = text
+	case "pii_redaction.holdback_chars":
+		if n < 64 || n > 1024 {
+			return invalid
+		}
+		pr.HoldbackChars = n
+	case "pii_redaction.max_token_chars":
+		if n < 64 || n > 16384 {
+			return invalid
+		}
+		pr.MaxTokenChars = n
+	case "pii_redaction.max_block_chars":
+		if n < 256 || n > 65536 {
+			return invalid
+		}
+		pr.MaxBlockChars = n
+	case "premise_guard.min_confidence":
+		switch x := v.(type) {
+		case float64:
+			pg.MinConfidence = x
+		case int:
+			pg.MinConfidence = float64(x)
+		default:
+			return invalid
+		}
+		if pg.MinConfidence < 0 || pg.MinConfidence > 1 {
+			return invalid
+		}
+	case "premise_guard.revisions":
+		if text != "allow" && text != "deny" {
+			return invalid
+		}
+		pg.Revisions = text
+	default:
+		if !boolean {
+			return invalid
+		}
+		switch field {
+		case "allow_subdir_relax":
+			p.AllowSubdirRelax = b
+		case "pii_redaction.enabled":
+			pr.Enabled = b
+		case "pii_redaction.code_diff_immunity":
+			pr.CodeDiffImmunity = b
+		case "pii_redaction.vault_enabled":
+			pr.VaultEnabled = b
+		case "premise_guard.enabled":
+			pg.Enabled = b
+		case "premise_guard.cue_gate":
+			pg.CueGate = b
+		case "premise_guard.fail_open":
+			pg.FailOpen = b
+		default:
+			return invalid
+		}
+	}
+	return nil
+}
+
+// ParsePolicy validates each setting where it occurs, including block-list entries.
+func ParsePolicy(markdown string) (*Policy, error) {
+	if err := checkUTF8(markdown); err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.ReplaceAll(strings.TrimPrefix(markdown, "\uFEFF"), "\r\n", "\n"), "\n")
+	if lines[0] != "---" {
+		return nil, &ParseError{"Start the file with --- on its own line", 1}
+	}
+	limit, err := headerSettings(lines)
+	if err != nil {
+		return nil, err
+	}
+	policy := DefaultPolicy()
+	pr := &policy.PIIRedaction
+	sections := map[string]map[string]bool{"boundaries": validBoundaryKeys, "pii_redaction": validPIIKeys, "premise_guard": validPremiseKeys}
+	seen := map[string]bool{}
+	var top, legacy []string
+	var redaction bool
+	displayName := func(field string) string {
+		if redaction && (field == "pii_redaction" || strings.HasPrefix(field, "pii_redaction.")) {
+			return strings.TrimPrefix(field, "pii_")
+		}
+		return field
+	}
+	type level struct {
+		prefix  string
+		items   *[]string
+		owner   string
+		label   string
+		entries map[string]bool
+	}
+	stack := []level{{}}
+	var pending *ParseError
+	for i, raw := range lines[1:] {
+		line := i + 2
+		if raw == "---" {
+			if pending != nil {
+				return nil, pending
+			}
+			if top != nil || legacy != nil {
+				policy.Source.hasPaths = true
+				paths := append(top, legacy...)
+				if paths == nil {
+					paths = []string{}
+				}
+				for i, pattern := range paths {
+					paths[i] = normalizeDenyPattern(pattern)
+				}
+				pr.DenyPaths = uniquePaths(paths)
+			}
+			return policy, nil
+		}
+		text, colon, err := scanLine(raw, line)
+		if err != nil {
+			return nil, err
+		}
+		if text == "" {
+			continue
+		}
+		indent := len(raw) - len(strings.TrimLeft(raw, " "))
+		depth := indent / 2
+		item := text == "-" || strings.HasPrefix(text, "- ")
+		if pending != nil && indent <= 2*(len(stack)-2) && !item {
 			return nil, pending
 		}
 		pending = nil
-		list = nil
-		depth := indent / 2
-		if indent%2 != 0 || depth > 2 || parents[depth] == nil {
-			return nil, &ParseError{"Indent keys two spaces below their parent", line}
+		if indent%2 != 0 || depth >= len(stack) {
+			return nil, &ParseError{"Indent each level by two spaces", line}
 		}
-		rawKey, rest, ok := strings.Cut(text, ":")
-		if !ok {
-			return nil, &ParseError{"Write a key followed by a colon and a value", line}
+		stack = stack[:depth+1]
+		parent := stack[depth]
+		if item {
+			if parent.items == nil {
+				return nil, &ParseError{"Indent each list entry two spaces below its key", line}
+			}
+			value, err := parseText(strings.TrimLeft(text[1:], " "), line, parent.owner)
+			if err != nil {
+				return nil, fieldError(parent.label, err)
+			}
+			if parent.owner == "denylist" && utf8.RuneCountInString(value) > limit {
+				return nil, &ParseError{parent.label + " entry exceeds max_token_chars", line}
+			}
+			if !parent.entries[value] {
+				parent.entries[value] = true
+				*parent.items = append(*parent.items, value)
+			}
+			if depth == 3 {
+				pr.VaultAllowTools[parent.prefix] = *parent.items
+			}
+			continue
 		}
-		key, err := unquoteString(strings.TrimSpace(rawKey), line)
+		if parent.items != nil || colon < 0 {
+			return nil, &ParseError{"Write a key followed by a colon and a space", line}
+		}
+		rawKey := strings.TrimRight(text[:colon], " ")
+		var key string
+		if depth == 2 {
+			key, err = parseText(rawKey, line, "")
+		} else {
+			key, err = unquoteString(rawKey, line)
+		}
 		if err != nil {
 			return nil, err
 		}
 		if key == "" || forbiddenKeys[key] {
 			return nil, &ParseError{"Use a valid key", line}
 		}
-		rest = strings.TrimSpace(rest)
-		parent := parents[depth]
 		if depth == 0 {
-			name := key
-			switch name {
+			switch key {
 			case "redaction":
 				key = "pii_redaction"
+				redaction = true
 			case "anti_gaslighting":
 				key = "premise_guard"
 			}
-			if !validTopKeys[key] {
-				return nil, &ParseError{fmt.Sprintf("Unknown key %q", name), line}
+		}
+		field := key
+		if depth > 0 {
+			field = parent.prefix + "." + key
+		}
+		label := displayName(field)
+		if depth == 0 && !validTopKeys[key] || depth == 1 && !sections[parent.prefix][key] {
+			return nil, &ParseError{fmt.Sprintf("Unknown key %q", label), line}
+		}
+		if seen[field] {
+			return nil, &ParseError{"Write " + label + " only once", line}
+		}
+		seen[field] = true
+		if redaction && field == "pii_redaction.deny_paths" {
+			return nil, &ParseError{"Move redaction.deny_paths to the top of the file", line}
+		}
+		rest := strings.TrimLeft(text[colon+1:], " ")
+		if rest == "" {
+			pending = &ParseError{"Give " + label + " a value", line}
+		}
+		if (depth == 0 && sections[key] != nil) || field == "pii_redaction.vault_allow_tools" {
+			if rest == "" {
+				stack = append(stack, level{prefix: field})
+			} else if rest != "{}" {
+				return nil, &ParseError{"Expected a mapping for " + label, line}
 			}
-			if _, exists := parent[key]; exists {
-				return nil, &ParseError{fmt.Sprintf("Use %s only once, under one name", name), line}
-			}
-			if name == "redaction" {
-				positions["redaction"] = line
-			}
-			if name != "guards_spec" && name != "$schema" && name != "deny_paths" && name != "pii_redaction" && source.rootKey == "" {
-				source.rootKey, source.rootLine = name, line
-			}
-		} else if depth == 1 && names[0] == "pii_redaction" {
-			if key == "deny_paths" && positions["redaction"] != 0 {
-				return nil, &ParseError{"Move deny_paths to the top of the file", line}
-			}
-			if key != "deny_paths" && source.rootKey == "" {
-				source.rootKey, source.rootLine = "pii_redaction."+key, line
+			continue
+		}
+		var dst *[]string
+		owner := key
+		if depth == 2 {
+			owner = ""
+			dst = new([]string)
+		} else {
+			switch field {
+			case "deny_paths":
+				dst = &top
+			case "pii_redaction.deny_paths":
+				dst = &legacy
+			case "pii_redaction.presets":
+				dst = &pr.Presets
+			case "pii_redaction.categories":
+				dst = &pr.Categories
+			case "pii_redaction.allowlist":
+				dst = &pr.Allowlist
+			case "pii_redaction.denylist":
+				dst = &pr.Denylist
 			}
 		}
-		if _, exists := parent[key]; exists {
-			return nil, &ParseError{fmt.Sprintf("Write %s only once", key), line}
-		}
-		names[depth] = key
-		positions[strings.Join(names[:depth+1], ".")] = line
-		for d := depth + 1; d < len(parents); d++ {
-			parents[d] = nil
+		if dst == nil {
+			if pending != nil {
+				return nil, pending
+			}
+			if err := setScalar(policy, field, label, rest, line); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		if rest == "" {
-			pending = &ParseError{fmt.Sprintf("Give %s a value. For an empty list write []", key), line}
-			previousIndent = indent
-			if (depth == 0 && key != "deny_paths") || (depth == 1 && key == "vault_allow_tools") {
-				parents[depth+1] = map[string]any{}
-				parent[key] = parents[depth+1]
-			} else {
-				parent[key] = []string{}
-				list, listKey, listIndent = parent, key, indent+2
-			}
+			*dst = []string{}
+			stack = append(stack, level{prefix: key, items: dst, owner: owner, label: label, entries: map[string]bool{}})
 		} else {
-			kind := key
-			if depth == 2 {
-				kind = ""
+			v, err := parseScalar(rest, line, owner)
+			if err != nil {
+				return nil, fieldError(label, err)
 			}
-			val, err := parseScalar(rest, line, kind)
+			*dst, err = expectStrList(v, label, line)
 			if err != nil {
 				return nil, err
 			}
-			parent[key] = val
+			if owner != "deny_paths" && len(*dst) > 1 {
+				*dst = unionPreserve(*dst, nil)
+			}
+			if owner == "denylist" {
+				for _, term := range *dst {
+					if utf8.RuneCountInString(term) > limit {
+						return nil, &ParseError{label + " entry exceeds max_token_chars", line}
+					}
+				}
+			}
 		}
-	}
-	if end == 0 {
-		return nil, &ParseError{"End the settings with --- on its own line", len(lines)}
+		if depth == 2 {
+			pr.VaultAllowTools[key] = *dst
+		}
 	}
 	if pending != nil {
 		return nil, pending
 	}
-	if _, ok := root["guards_spec"]; !ok {
-		return nil, &ParseError{"Add guards_spec: \"1.0\"", end}
-	}
-	if _, ok := root["pii_redaction"]; ok && positions["pii_redaction.deny_paths"] == 0 && source.rootKey == "" {
-		source.rootKey, source.rootLine = "pii_redaction", positions["pii_redaction"]
-	}
-	source.hasPaths = positions["deny_paths"] != 0 || positions["pii_redaction.deny_paths"] != 0
-	policy, err := validateParsedRoot(root, positions)
-	if err != nil {
-		return nil, err
-	}
-	policy.Source = source
-	return policy, nil
+	return nil, &ParseError{"End the settings with --- on its own line", len(lines)}
 }
 
-func validateParsedRoot(root map[string]any, line map[string]int) (*Policy, error) {
-	if rawSchema, ok := root["$schema"]; ok {
-		s, isStr := rawSchema.(string)
-		if !isStr || strings.TrimSpace(s) == "" {
-			return nil, &ParseError{Line: line["$schema"], Message: "Expected non-empty string for $schema"}
+// Long forms retain the leading slash for anchored single names.
+func uniquePaths(paths []string) []string {
+	seen := make(map[string]bool, len(paths))
+	out := paths[:0]
+	for _, pattern := range paths {
+		key := foldASCII(strings.TrimPrefix(pattern, "/"))
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, pattern)
 		}
 	}
-
-	policy := DefaultPolicy()
-
-	rawSpec := root["guards_spec"]
-	if rawSpec != "1.0" {
-		return nil, &ParseError{Message: fmt.Sprintf("This file is written for %v and this program reads 1.0. Update it", rawSpec), Line: line["guards_spec"]}
-	}
-
-	for _, metaField := range []struct {
-		key string
-		dst *string
-	}{
-		{key: "issuer", dst: &policy.Issuer},
-		{key: "standard", dst: &policy.Standard},
-		{key: "license", dst: &policy.License},
-	} {
-		if rawVal, ok := root[metaField.key]; ok {
-			s, isStr := rawVal.(string)
-			if !isStr {
-				return nil, &ParseError{Line: line[metaField.key], Message: fmt.Sprintf("Expected string for %s", metaField.key)}
-			}
-			if strings.TrimSpace(s) != "" {
-				*metaField.dst = strings.TrimSpace(s)
-			}
-		}
-	}
-
-	if rawMode, ok := root["mode"]; ok {
-		modeStr, isStr := rawMode.(string)
-		if !isStr || (modeStr != "enforce" && modeStr != "dry-run") {
-			return nil, &ParseError{Line: line["mode"], Message: fmt.Sprintf("Invalid mode %q", fmt.Sprint(rawMode))}
-		}
-		policy.Mode = modeStr
-	}
-
-	if rawPreset, ok := root["preset"]; ok {
-		presetStr, isStr := rawPreset.(string)
-		if !isStr || (presetStr != "coding-agent" && presetStr != "support-vault" && presetStr != "clinical-building-block" && presetStr != "custom") {
-			return nil, &ParseError{Line: line["preset"], Message: fmt.Sprintf("Invalid preset %q", fmt.Sprint(rawPreset))}
-		}
-		policy.Preset = presetStr
-	}
-
-	if rawRelax, ok := root["allow_subdir_relax"]; ok {
-		b, err := expectBool(rawRelax, "allow_subdir_relax", line["allow_subdir_relax"])
-		if err != nil {
-			return nil, err
-		}
-		policy.AllowSubdirRelax = b
-	}
-
-	if rawBoundaries, ok := root["boundaries"]; ok {
-		bMap, isMap := rawBoundaries.(map[string]any)
-		if !isMap {
-			return nil, &ParseError{Line: line["boundaries"], Message: "boundaries must be a mapping"}
-		}
-		for bKey := range bMap {
-			if !validBoundaryKeys[bKey] {
-				return nil, &ParseError{Line: line["boundaries."+bKey], Message: fmt.Sprintf("Unknown boundaries key %q", bKey)}
-			}
-		}
-		for _, spec := range []struct {
-			field string
-			dst   *string
-			ranks map[string]int
-		}{
-			{field: "input", dst: &policy.Boundaries.Input, ranks: textBoundaryRank},
-			{field: "tool_call", dst: &policy.Boundaries.ToolCall, ranks: toolCallBoundaryRank},
-			{field: "tool_output", dst: &policy.Boundaries.ToolOutput, ranks: textBoundaryRank},
-			{field: "stream_output", dst: &policy.Boundaries.StreamOutput, ranks: textBoundaryRank},
-			{field: "memory_write", dst: &policy.Boundaries.MemoryWrite, ranks: memoryWriteBoundaryRank},
-		} {
-			if rawVal, exists := bMap[spec.field]; exists {
-				s, isStr := rawVal.(string)
-				if !isStr {
-					return nil, &ParseError{Line: line["boundaries."+spec.field], Message: fmt.Sprintf("Invalid boundaries.%s action %q", spec.field, fmt.Sprint(rawVal))}
-				}
-				if _, ok := spec.ranks[s]; !ok {
-					return nil, &ParseError{Line: line["boundaries."+spec.field], Message: fmt.Sprintf("Invalid boundaries.%s action %q", spec.field, s)}
-				}
-				*spec.dst = s
-			}
-		}
-	}
-
-	var paths []string
-	if raw, ok := root["deny_paths"]; ok {
-		items, err := expectStrList(raw, "deny_paths", line["deny_paths"])
-		if err != nil {
-			return nil, err
-		}
-		paths = items
-	}
-	if rawPII, ok := root["pii_redaction"]; ok {
-		pMap, isMap := rawPII.(map[string]any)
-		if !isMap {
-			return nil, &ParseError{Line: line["pii_redaction"], Message: "pii_redaction must be a mapping"}
-		}
-		for pKey := range pMap {
-			if !validPIIKeys[pKey] {
-				return nil, &ParseError{Line: line["pii_redaction."+pKey], Message: fmt.Sprintf("Unknown pii_redaction key %q", pKey)}
-			}
-		}
-		pr := &policy.PIIRedaction
-		if v, exists := pMap["enabled"]; exists {
-			b, err := expectBool(v, "pii_redaction.enabled", line["pii_redaction.enabled"])
-			if err != nil {
-				return nil, err
-			}
-			pr.Enabled = b
-		}
-		if v, exists := pMap["presets"]; exists {
-			items, err := expectStrList(v, "pii_redaction.presets", line["pii_redaction.presets"])
-			if err != nil {
-				return nil, err
-			}
-			for _, item := range items {
-				if !validPresets[item] {
-					return nil, &ParseError{Line: line["pii_redaction.presets"], Message: fmt.Sprintf("Unknown PII preset %q", item)}
-				}
-			}
-			pr.Presets = items
-		}
-		if v, exists := pMap["categories"]; exists {
-			items, err := expectStrList(v, "pii_redaction.categories", line["pii_redaction.categories"])
-			if err != nil {
-				return nil, err
-			}
-			for _, item := range items {
-				if !allCategoriesSet[item] {
-					return nil, &ParseError{Line: line["pii_redaction.categories"], Message: fmt.Sprintf("Unknown PII category %q", item)}
-				}
-			}
-			pr.Categories = items
-		}
-		if v, exists := pMap["style"]; exists {
-			s, isStr := v.(string)
-			if !isStr || !validStyles[s] {
-				return nil, &ParseError{Line: line["pii_redaction.style"], Message: fmt.Sprintf("Unknown redaction style %q", fmt.Sprint(v))}
-			}
-			pr.Style = s
-		}
-		if v, exists := pMap["code_diff_immunity"]; exists {
-			b, err := expectBool(v, "pii_redaction.code_diff_immunity", line["pii_redaction.code_diff_immunity"])
-			if err != nil {
-				return nil, err
-			}
-			pr.CodeDiffImmunity = b
-		}
-		if v, exists := pMap["holdback_chars"]; exists {
-			hb, err := expectPosInt(v, "pii_redaction.holdback_chars", line["pii_redaction.holdback_chars"])
-			if err != nil {
-				return nil, err
-			}
-			if hb < 64 || hb > 1024 {
-				return nil, &ParseError{Line: line["pii_redaction.holdback_chars"], Message: "pii_redaction.holdback_chars must be in [64, 1024]"}
-			}
-			pr.HoldbackChars = hb
-		}
-		if v, exists := pMap["max_token_chars"]; exists {
-			mt, err := expectPosInt(v, "pii_redaction.max_token_chars", line["pii_redaction.max_token_chars"])
-			if err != nil {
-				return nil, err
-			}
-			if mt < 64 || mt > 16384 {
-				return nil, &ParseError{Line: line["pii_redaction.max_token_chars"], Message: "pii_redaction.max_token_chars must be in [64, 16384]"}
-			}
-			pr.MaxTokenChars = mt
-		}
-		if v, exists := pMap["max_block_chars"]; exists {
-			mb, err := expectPosInt(v, "pii_redaction.max_block_chars", line["pii_redaction.max_block_chars"])
-			if err != nil {
-				return nil, err
-			}
-			if mb < 256 || mb > 65536 {
-				return nil, &ParseError{Line: line["pii_redaction.max_block_chars"], Message: "pii_redaction.max_block_chars must be in [256, 65536]"}
-			}
-			pr.MaxBlockChars = mb
-		}
-		if v, exists := pMap["vault_enabled"]; exists {
-			b, err := expectBool(v, "pii_redaction.vault_enabled", line["pii_redaction.vault_enabled"])
-			if err != nil {
-				return nil, err
-			}
-			pr.VaultEnabled = b
-		}
-		if v, exists := pMap["vault_allow_tools"]; exists {
-			switch vat := v.(type) {
-			case map[string]any:
-				allowMap := make(map[string][]string, len(vat))
-				for toolName, keysVal := range vat {
-					if forbiddenKeys[toolName] {
-						return nil, &ParseError{Line: line["pii_redaction.vault_allow_tools."+toolName], Message: fmt.Sprintf("Forbidden tool key %q", toolName)}
-					}
-					keys, err := expectStrList(keysVal, "pii_redaction.vault_allow_tools."+toolName, line["pii_redaction.vault_allow_tools."+toolName])
-					if err != nil {
-						return nil, err
-					}
-					allowMap[toolName] = keys
-				}
-				pr.VaultAllowTools = allowMap
-			default:
-				return nil, &ParseError{Line: line["pii_redaction.vault_allow_tools"], Message: "Invalid pii_redaction.vault_allow_tools map"}
-			}
-		}
-		if v, exists := pMap["deny_paths"]; exists {
-			items, err := expectStrList(v, "pii_redaction.deny_paths", line["pii_redaction.deny_paths"])
-			if err != nil {
-				return nil, err
-			}
-			paths = unionPreserve(paths, items)
-		}
-		if v, exists := pMap["allowlist"]; exists {
-			items, err := expectStrList(v, "pii_redaction.allowlist", line["pii_redaction.allowlist"])
-			if err != nil {
-				return nil, err
-			}
-			pr.Allowlist = items
-		}
-		if v, exists := pMap["denylist"]; exists {
-			dl, err := expectStrList(v, "pii_redaction.denylist", line["pii_redaction.denylist"])
-			if err != nil {
-				return nil, err
-			}
-			for _, term := range dl {
-				termLen := utf8.RuneCountInString(term)
-				if termLen > pr.MaxTokenChars {
-					return nil, &ParseError{
-						Line: line["pii_redaction.denylist"], Message: fmt.Sprintf("pii_redaction.denylist literal length (%d) exceeds max_token_chars (%d)", termLen, pr.MaxTokenChars),
-					}
-				}
-			}
-			pr.Denylist = dl
-		}
-	}
-
-	if paths != nil {
-		for i, pattern := range paths {
-			paths[i] = normalizeDenyPattern(pattern)
-		}
-		policy.PIIRedaction.DenyPaths = unionPreserve(nil, paths)
-	}
-	if rawPG, ok := root["premise_guard"]; ok {
-		pgMap, isMap := rawPG.(map[string]any)
-		if !isMap {
-			return nil, &ParseError{Line: line["premise_guard"], Message: "premise_guard must be a mapping"}
-		}
-		for pgKey := range pgMap {
-			if !validPremiseKeys[pgKey] {
-				return nil, &ParseError{Line: line["premise_guard."+pgKey], Message: fmt.Sprintf("Unknown premise_guard key %q", pgKey)}
-			}
-		}
-		pg := &policy.PremiseGuard
-		if v, exists := pgMap["enabled"]; exists {
-			b, err := expectBool(v, "premise_guard.enabled", line["premise_guard.enabled"])
-			if err != nil {
-				return nil, err
-			}
-			pg.Enabled = b
-		}
-		if v, exists := pgMap["cue_gate"]; exists {
-			b, err := expectBool(v, "premise_guard.cue_gate", line["premise_guard.cue_gate"])
-			if err != nil {
-				return nil, err
-			}
-			pg.CueGate = b
-		}
-		if v, exists := pgMap["min_confidence"]; exists {
-			var mc float64
-			switch num := v.(type) {
-			case float64:
-				mc = num
-			case int:
-				mc = float64(num)
-			default:
-				return nil, &ParseError{Line: line["premise_guard.min_confidence"], Message: "premise_guard.min_confidence must be in [0, 1]"}
-			}
-			if mc < 0 || mc > 1 {
-				return nil, &ParseError{Line: line["premise_guard.min_confidence"], Message: "premise_guard.min_confidence must be in [0, 1]"}
-			}
-			pg.MinConfidence = mc
-		}
-		if v, exists := pgMap["revisions"]; exists {
-			s, isStr := v.(string)
-			if !isStr || (s != "allow" && s != "deny") {
-				return nil, &ParseError{Line: line["premise_guard.revisions"], Message: fmt.Sprintf("Invalid premise_guard.revisions %q", fmt.Sprint(v))}
-			}
-			pg.Revisions = s
-		}
-		if v, exists := pgMap["fail_open"]; exists {
-			b, err := expectBool(v, "premise_guard.fail_open", line["premise_guard.fail_open"])
-			if err != nil {
-				return nil, err
-			}
-			pg.FailOpen = b
-		}
-	}
-
-	return policy, nil
+	return out
 }
 
 func unionPreserve(a, b []string) []string {
@@ -1143,27 +1154,146 @@ func ExpandCategories(pr PIIRedaction) []string {
 	return out
 }
 
+// readSubfolder skips unrelated settings before parsing values. A dependency
+// may use a newer format, including syntax the root reader cannot interpret.
+func readSubfolder(markdown string) (*Policy, bool, error) {
+	lines := strings.Split(strings.ReplaceAll(strings.TrimPrefix(markdown, "\uFEFF"), "\r\n", "\n"), "\n")
+	if err := checkUTF8(markdown); err != nil {
+		return nil, false, err
+	}
+	child := &Policy{}
+	if lines[0] != "---" {
+		return child, false, nil
+	}
+	var top, legacy []string
+	var active *[]string
+	listIndent, pending := -1, 0
+	var inPII, extra bool
+	for i := 1; i < len(lines); i++ {
+		raw, line := lines[i], i+1
+		if strings.Contains(raw, "\r") {
+			return nil, false, &ParseError{"Use LF or CR LF line endings", line}
+		}
+		text := strings.Trim(raw, " ")
+		if text == "" || strings.HasPrefix(text, "#") {
+			continue
+		}
+		indent := len(raw) - len(strings.TrimLeft(raw, " "))
+		isItem := text == "-" || strings.HasPrefix(text, "- ")
+		if listIndent >= 0 && (indent > listIndent || isItem) {
+			if active == nil || !isItem || indent != listIndent+2 {
+				return nil, false, &ParseError{"Write a list entry two spaces below deny_paths", line}
+			}
+			clean, _, err := scanLine(raw, line)
+			if err != nil {
+				return nil, false, err
+			}
+			item, err := parseText(strings.Trim(clean[1:], " "), line, "deny_paths")
+			if err != nil {
+				return nil, false, err
+			}
+			*active = append(*active, item)
+			pending = 0
+			continue
+		}
+		if pending != 0 {
+			return nil, false, &ParseError{"Give deny_paths a value. For an empty list write []", pending}
+		}
+		active, listIndent = nil, -1
+		if raw == "---" {
+			child.Source.hasPaths = top != nil || legacy != nil
+			for _, pattern := range append(top, legacy...) {
+				child.PIIRedaction.DenyPaths = append(child.PIIRedaction.DenyPaths, normalizeDenyPattern(pattern))
+			}
+			return child, extra, nil
+		}
+		if indent != 0 && !(inPII && indent == 2) {
+			continue
+		}
+		name, rest, found := strings.Cut(text, ":")
+		// Recognize stray blanks around a path key so scanLine can report them.
+		candidate := strings.TrimFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
+		key, _ := unquoteString(candidate, line)
+		if found && key == "deny_paths" && rest != "" && rest[0] != ' ' {
+			if _, colon, _ := scanLine(text, 0); colon > len(name) {
+				key = ""
+			}
+		}
+		if indent == 0 {
+			inPII = found && key == "pii_redaction" && stripInlineComment(rest) == ""
+			if inPII || key == "guards_spec" || key == "$schema" {
+				continue
+			}
+		}
+		if !found || key != "deny_paths" {
+			extra = true
+			continue
+		}
+		clean, colon, err := scanLine(raw, line)
+		if err != nil {
+			return nil, false, err
+		}
+		if colon < 0 {
+			return nil, false, &ParseError{"Write a space after the colon", line}
+		}
+		rest = clean[colon+1:]
+		target := &top
+		if indent == 2 {
+			target = &legacy
+		}
+		if *target != nil {
+			return nil, false, &ParseError{"Write deny_paths only once at this level", line}
+		}
+		listIndent = indent
+		if rest = stripInlineComment(rest); rest == "" {
+			*target = []string{}
+			active, pending = target, line
+			continue
+		}
+		value, err := parseScalar(rest, line, "deny_paths")
+		if err != nil {
+			return nil, false, err
+		}
+		*target, err = expectStrList(value, "deny_paths", line)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	return nil, false, &ParseError{"End the settings with --- on its own line", len(lines)}
+}
+
+// MergeSubfolder reads only the two possible deny_paths lists below the root.
+func MergeSubfolder(parent *Policy, markdown, folder string) (*Policy, error) {
+	child, _, err := readSubfolder(markdown)
+	if err != nil {
+		return nil, err
+	}
+	return MergePolicies(parent, child, folder)
+}
+
 // MergePolicies keeps the parent settings and adds only paths the child wrote.
 func MergePolicies(parent, child *Policy, childFolder string) (*Policy, error) {
+	folder := strings.ReplaceAll(childFolder, "\\", "/")
+	if slices.Contains(strings.Split(folder, "/"), "..") {
+		return nil, &ParseError{"Remove .. from the folder", 0}
+	}
+	folder = normalizePosixPath(folder)
+	if strings.HasPrefix(folder, "!") || strings.ContainsAny(folder, "*?{}") {
+		return nil, &ParseError{"Folder starts with ! or contains a wildcard or brace", 0}
+	}
 	result := ClonePolicy(parent)
-	if child == nil {
+	if child == nil || !child.Source.hasPaths {
 		return result, nil
 	}
-	if key := child.Source.rootKey; key != "" {
-		return nil, &ParseError{fmt.Sprintf("Put %s in the GUARDS.md at the top of the repository", key), child.Source.rootLine}
-	}
-	if !child.Source.hasPaths {
-		return result, nil
-	}
-	folder := strings.Trim(filepath.ToSlash(childFolder), "/")
+
 	additions := make([]string, 0, len(child.PIIRedaction.DenyPaths))
 	for _, pattern := range child.PIIRedaction.DenyPaths {
-		if folder != "" && folder != "." {
+		if folder != "" {
 			pattern = folder + "/" + strings.TrimLeft(pattern, "/")
 		}
 		additions = append(additions, pattern)
 	}
-	result.PIIRedaction.DenyPaths = unionPreserve(result.PIIRedaction.DenyPaths, additions)
+	result.PIIRedaction.DenyPaths = uniquePaths(append(result.PIIRedaction.DenyPaths, additions...))
 	return result, nil
 }
 
@@ -1205,12 +1335,29 @@ func normalizePosixPath(filePath string) string {
 }
 
 func foldASCII(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' {
-			return r + ('a' - 'A')
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			b := []byte(s)
+			for j := i; j < len(b); j++ {
+				if b[j] >= 'A' && b[j] <= 'Z' {
+					b[j] += 'a' - 'A'
+				}
+			}
+			return string(b)
 		}
-		return r
-	}, s)
+	}
+	return s
+}
+
+func matchUnits(s string, byByte bool) []rune {
+	if !byByte {
+		return []rune(s)
+	}
+	result := make([]rune, len(s))
+	for i := range result {
+		result[i] = rune(s[i])
+	}
+	return result
 }
 
 // Only the most recent star can absorb more characters on a mismatch.
@@ -1237,7 +1384,7 @@ func matchName(pattern, name []rune) bool {
 	return p == len(pattern)
 }
 
-func matchesPath(pattern string, names [][]rune, suffix string) bool {
+func matchesPath(pattern string, names [][]rune, suffix string, byByte bool) bool {
 	// reachable[j] means the pattern so far fits the first j names.
 	n := len(names)
 	reachable := make([]bool, n+1)
@@ -1253,7 +1400,7 @@ func matchesPath(pattern string, names [][]rune, suffix string) bool {
 				reachable[j] = reachable[j] || reachable[j-1]
 			}
 		} else {
-			glob := []rune(part)
+			glob := matchUnits(part, byByte)
 			for j := n; j > 0; j-- {
 				reachable[j] = reachable[j-1] && matchName(glob, names[j-1])
 			}
@@ -1266,6 +1413,12 @@ func matchesPath(pattern string, names [][]rune, suffix string) bool {
 
 // MatchDenyPath checks a path and its leading folders, ignoring ASCII letter case.
 func MatchDenyPath(filePath string, patterns []string) bool {
+	for _, pat := range patterns {
+		if msg := patternError(pat); msg != "" {
+			panic(&ParseError{Message: msg})
+		}
+	}
+	byByte := !utf8.ValidString(filePath)
 	norm := foldASCII(normalizePosixPath(filePath))
 	if norm == "" {
 		return false
@@ -1279,10 +1432,10 @@ func MatchDenyPath(filePath string, patterns []string) bool {
 	}
 	var names [][]rune
 	for _, name := range strings.Split(norm, "/") {
-		names = append(names, []rune(name))
+		names = append(names, matchUnits(name, byByte))
 	}
 	for _, pat := range patterns {
-		if matchesPath(foldASCII(normalizeDenyPattern(pat)), names, suffix) {
+		if matchesPath(foldASCII(normalizeDenyPattern(pat)), names, suffix, byByte) {
 			return true
 		}
 	}
@@ -1403,6 +1556,8 @@ type CheckResult struct {
 	FilesChecked int `json:"filesChecked"`
 	// Errors lists per-file validation failures.
 	Errors []string `json:"errors"`
+	// Notices identify subfolder files with settings that only apply at the root.
+	Notices []string `json:"notices,omitempty"`
 	// Policies lists effective merged policy summaries for each valid file.
 	Policies []PolicySummary `json:"policies"`
 }
@@ -1467,6 +1622,7 @@ func ValidatePolicyTree(targetDir string) CheckResult {
 
 	parsedByDir := make(map[string]*Policy, len(files))
 	errs := []string{}
+	var notices []string
 	summaries := []PolicySummary{}
 
 	for _, fpath := range files {
@@ -1480,7 +1636,18 @@ func ValidatePolicyTree(targetDir string) CheckResult {
 			errs = append(errs, fmt.Sprintf("%s: %v", relSlash, readErr))
 			continue
 		}
-		parsed, parseErr := ParsePolicy(string(rawBytes))
+		curDir := filepath.Dir(fpath)
+		var parsed *Policy
+		var parseErr error
+		if curDir == absRoot {
+			parsed, parseErr = ParsePolicy(string(rawBytes))
+		} else {
+			var extra bool
+			parsed, extra, parseErr = readSubfolder(string(rawBytes))
+			if extra {
+				notices = append(notices, relSlash+": only its deny_paths are read (a GUARDS.md below the top adds closed files and sets nothing else)")
+			}
+		}
 		if parseErr != nil {
 			var pe *ParseError
 			if errors.As(parseErr, &pe) {
@@ -1490,7 +1657,6 @@ func ValidatePolicyTree(targetDir string) CheckResult {
 			}
 			continue
 		}
-		curDir := filepath.Dir(fpath)
 		effective := parsed
 		parent := DefaultPolicy()
 		parentDir := filepath.Dir(curDir)
@@ -1527,6 +1693,7 @@ func ValidatePolicyTree(targetDir string) CheckResult {
 		RootDir:      absRoot,
 		FilesChecked: len(files),
 		Errors:       errs,
+		Notices:      notices,
 		Policies:     summaries,
 	}
 }

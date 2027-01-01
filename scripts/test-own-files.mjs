@@ -1105,7 +1105,21 @@ group(() => {
   is('check names the old key and accepts a folder by name', warn.exit === 0 && warn.out.includes('pii_redaction') && !warn.out.includes('vault/'), warn.out);
   p.put('app/GUARDS.md', '---\nguards_spec: 1.0\nmode: enforce\n---\n');
   const child = p.cli('check');
-  is('a child cannot repeat the root mode', child.exit === 1 && /line 3.*mode.*top/.test(child.out), child.out);
+  is('a child with a mode adds only its list', child.exit === 0 && /app\/GUARDS\.md: only its deny_paths are read/.test(child.out), child.out);
+});
+
+group(() => {
+  const p = place('a mistake in one child policy');
+  p.put('bad/GUARDS.md', '---\nguards_spec: 1.0\ndeny_paths: ["!bad"]\n---\n');
+  p.put('good/GUARDS.md', '---\nguards_spec: 1.0\ndeny_paths: [private.txt]\n---\n');
+  const r = p.cli('init', '--hooks');
+  is('init names the mistake and still sets up both agents', r.exit === 0 && /bad\/GUARDS\.md.*line 3.*deny_paths/.test(r.err) &&
+    p.commands(claude).length && p.commands(codex).length && p.rules().includes('Edit(./bad/**)'), r.out);
+  const read = (file_path) => p.run(process.execPath, [hook], p.dir, {}, JSON.stringify({ tool_name: 'Read', tool_input: { file_path } })).exit;
+  is('the bad folder stays closed, and the root and sibling still apply', read('bad/a.example') === 2 &&
+    read('good/open.txt') === 0 && read('good/private.txt') === 2 && read('good/.env') === 2);
+  p.put('GUARDS.md', policy(['.env'], 'dry-run'));
+  is('a bad file still closes its folder in dry-run', read('bad/a.txt') === 2 && read('good/private.txt') === 0);
 });
 
 group(() => {

@@ -37,9 +37,26 @@ end
 src/index.ts: allowed
 ```
 
+An invalid pattern raises `GuardsMd::ParseError` even when you call
+`match_deny_path?` directly. The matcher compares each name that cannot be
+decoded as UTF-8 byte by byte.
+
+Run the 195 shared cases with `guards-md verify-conformance`.
+
 ## Subfolders
 
-Pass the two parsed files and the child folder relative to the repository root to
-`GuardsMd.merge_policies(parent, child, 'apps/pay')`. A child rule for `ledger.csv` then covers only
-`apps/pay` and its subfolders. The parent keeps its settings. A child with no
-`deny_paths` adds nothing. Put settings such as `mode` and `redaction` in the root file.
+Parse the root file and pass the child file's Markdown directly to
+`GuardsMd.merge_policies(parent, child_markdown, 'apps/pay')`.
+The folder is relative to the project root. A child rule for `ledger.csv` covers
+only `apps/pay` and its subfolders. Omit the folder to add the child's
+patterns at the project root. You can also pass a parsed child or `child.dup`.
+
+The merge reads `deny_paths` first, then adds any new patterns from
+`pii_redaction.deny_paths`. It ignores all other child settings, including the
+version. Only the root supplies defaults. A child with no front matter or no list
+adds nothing. An unreadable list closes that folder until the file is fixed.
+The merge rejects a folder with `*`, `?`, braces, a backslash, a leading `!`
+or a `..` path component. Brackets and parentheses are literal.
+
+For MCP calls to `guards_check_path` and `guards_redact`, request Markdown
+adds only closed paths for that call. The project controls text redaction.

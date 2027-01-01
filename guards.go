@@ -2,7 +2,6 @@ package guards
 
 import (
 	"errors"
-	"fmt"
 	"io"
 
 	"guards.md/internal/core"
@@ -24,7 +23,7 @@ type Boundaries struct {
 	ToolOutput string `json:"toolOutput"`
 	// StreamOutput controls token stream handling ("off", "flag", "redact", "block").
 	StreamOutput string `json:"streamOutput"`
-	// MemoryWrite controls persistent memory writes ("off", "flag", "redact", "verify_and_redact", "block").
+	// MemoryWrite is "off", "flag", "redact" or "block". The reader maps "verify_and_redact" to "redact".
 	MemoryWrite string `json:"memoryWrite"`
 }
 
@@ -98,20 +97,7 @@ type Policy struct {
 }
 
 // ParseError reports a syntax, schema, or constraint failure in GUARDS.md frontmatter.
-type ParseError struct {
-	// Message describes the validation error.
-	Message string
-	// Line is the 1-based line number in GUARDS.md, or 0 when document-wide.
-	Line int
-}
-
-// Error formats the parse error with GUARDS.md line context when available.
-func (e *ParseError) Error() string {
-	if e.Line > 0 {
-		return fmt.Sprintf("GUARDS.md line %d: %s", e.Line, e.Message)
-	}
-	return fmt.Sprintf("GUARDS.md: %s", e.Message)
-}
+type ParseError = core.ParseError
 
 // StreamOptions configures bounded-lookahead streaming redaction.
 type StreamOptions struct {
@@ -160,9 +146,25 @@ func ParsePolicy(markdown string) (*Policy, error) {
 	return fromCorePolicy(cp), nil
 }
 
-// MergePolicies adds a parsed child's explicit paths relative to childFolder,
+// MergeSubfolder adds only the paths declared in a subfolder GUARDS.md.
+// Supply its original Markdown so settings for other readers are skipped.
+func MergeSubfolder(parent *Policy, markdown, childFolder string) (*Policy, error) {
+	merged, err := core.MergeSubfolder(toCorePolicy(parent), markdown, childFolder)
+	if err != nil {
+		return nil, wrapCoreError(err)
+	}
+	return fromCorePolicy(merged), nil
+}
+
+// MergePolicies adds the explicit child paths at the parent root.
+func MergePolicies(parent, child *Policy) *Policy {
+	merged, _ := MergePoliciesInFolder(parent, child, "")
+	return merged
+}
+
+// MergePoliciesInFolder adds a parsed child's explicit paths relative to childFolder,
 // measured from the configured root. Only the root can set other policy options.
-func MergePolicies(parent, child *Policy, childFolder string) (*Policy, error) {
+func MergePoliciesInFolder(parent, child *Policy, childFolder string) (*Policy, error) {
 	merged, err := core.MergePolicies(toCorePolicy(parent), toCorePolicy(child), childFolder)
 	if err != nil {
 		return nil, wrapCoreError(err)
@@ -180,6 +182,7 @@ func LoadPolicy(dir string) (*Policy, error) {
 }
 
 // MatchDenyPath checks the path and its leading folders, ignoring ASCII letter case.
+// It panics with *ParseError if any pattern is invalid.
 func MatchDenyPath(path string, patterns []string) bool {
 	return core.MatchDenyPath(path, patterns)
 }

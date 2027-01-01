@@ -8,6 +8,10 @@ on:
     paths:
       - 'site/**'
       - 'scripts/site/**'
+      - 'schemas/**'
+      - 'conformance/guards-md-v1/fixtures.json'
+      - 'packages/guards-cli/guards-core.mjs'
+      - '.guards/deny-paths-hook.mjs'
       - 'SPEC.md'
       - 'packages/*/README.md'
       - 'packages/guards-rs/crates/guards/README.md'
@@ -33,6 +37,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Check the generated reader and exercise the local worker without a network
+        run: |
+          node scripts/site/shell-check.mjs --check
+          node scripts/site/test-policy.mjs
       - name: One header and footer, no dead links, tested examples, and the text for AI tools is current
         run: |
           node scripts/site/shared-parts.mjs --check

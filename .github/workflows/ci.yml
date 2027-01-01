@@ -145,7 +145,7 @@ jobs:
           fi
           OUT="$(node packages/guards-cli/guards-md.mjs verify-conformance)"
           echo "$OUT"
-          echo "$OUT" | grep -q "CONFORMANCE PASS: 163 checks"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: $(node conformance/count.mjs) checks"
           node packages/guards-cli/guards-md.mjs check . --json
           node packages/guards-cli/guards-md.mjs catalog --json | node -e '
             const cat = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -945,10 +945,8 @@ jobs:
             }
             const parentPol = parseGuardsPolicy("---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: block_secrets\n---\n");
             const childPol = parseGuardsPolicy("---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: redact\n---\n");
-            let childError;
-            try { mergeGuardsPolicies(parentPol, childPol, "app"); } catch (e) { childError = e; }
-            if (!(childError instanceof GuardsPolicyParseError) || childError.line !== 3 || !/boundaries.*top/.test(childError.message)) {
-              throw new Error("A subfolder must point boundaries back to the top file");
+            if (mergeGuardsPolicies(parentPol, childPol, "app").boundaries.toolCall !== "block_secrets") {
+              throw new Error("A file in a subfolder must not change boundaries");
             }
             let threwOversized = false;
             try {
@@ -1356,7 +1354,7 @@ jobs:
         run: |
           cmp -s conformance/guards-md-v1/fixtures.json packages/guards-rb/fixtures.json
           chmod +x packages/guards-rb/exe/guards-md
-          ./packages/guards-rb/exe/guards-md verify-conformance | grep -q "CONFORMANCE PASS: 163 checks"
+          ./packages/guards-rb/exe/guards-md verify-conformance | grep -q "CONFORMANCE PASS: $(node conformance/count.mjs) checks"
           RB_OUT="$(ruby packages/guards-rb/test_guards_md.rb)"
           echo "$RB_OUT"
           echo "$RB_OUT" | grep -q "RUBY GUARDS.MD PASS"
@@ -1366,7 +1364,7 @@ jobs:
           composer validate --strict
           PHP_OUT="$(php packages/guards-php/test_guards.php)"
           echo "$PHP_OUT"
-          echo "$PHP_OUT" | grep -q "CONFORMANCE PASS: 163 checks"
+          echo "$PHP_OUT" | grep -q "CONFORMANCE PASS: $(node conformance/count.mjs) checks"
           echo "$PHP_OUT" | grep -q "PHP GUARDS.MD PASS"
       - name: Build and run the container images
         run: |

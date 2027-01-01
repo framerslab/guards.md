@@ -44,11 +44,13 @@ module GuardsMd
   MARKDOWN
 
   class ParseError < StandardError
-    attr_reader :line
+    attr_reader :line, :reason
 
-    def initialize(message, line = 0)
+    def initialize(message, line = 0, folder = nil)
       @line = line.to_i
+      @reason = message
       prefix = @line.positive? ? "GUARDS.md line #{@line}: " : "GUARDS.md: "
+      prefix = "#{folder}/#{prefix}" if folder
       super("#{prefix}#{message}")
     end
   end
@@ -122,7 +124,7 @@ module GuardsMd
 
   TEXT_RANK = { "off" => 0, "flag" => 1, "redact" => 2, "block" => 3 }.freeze
   TOOL_CALL_RANK = { "off" => 0, "flag" => 1, "block_secrets" => 2, "redact" => 3, "block" => 4 }.freeze
-  MEMORY_WRITE_RANK = { "off" => 0, "flag" => 1, "redact" => 2, "verify_and_redact" => 3, "block" => 4 }.freeze
+  MEMORY_WRITE_RANK = { "off" => 0, "flag" => 1, "redact" => 2, "verify_and_redact" => 2, "block" => 4 }.freeze
 
   SHOWN_ENDINGS = %w[.example .sample .template .defaults .dist .schema .d.ts .pub].freeze
 
@@ -533,21 +535,11 @@ module GuardsMd
     def parse_policy(markdown)
       raise ParseError.new("Markdown input must be a String", 1) unless markdown.is_a?(String)
 
-      norm = markdown.sub(/\A\uFEFF/, "").gsub("\r\n", "\n").tr("\r", "\n")
-      lines = norm.split("\n", -1)
-      raise ParseError.new("Missing opening YAML frontmatter delimiter '---'", 1) if lines.empty? || lines[0] != "---"
+      lines = policy_lines(markdown, root: true)
+      raise ParseError.new("Missing opening YAML frontmatter delimiter '---'", 1) unless lines.first == "---"
 
-      close_idx = nil
-      (1...lines.length).each do |idx|
-        if lines[idx] == "---"
-          close_idx = idx
-          break
-        end
-      end
-      raise ParseError.new("Unclosed YAML frontmatter delimiter '---'", lines.length) if close_idx.nil?
-
+      close_idx, limit = header_settings(lines)
       policy = default_policy
-      saw_guards_spec = false
       seen_top = {}
       seen_nested = {}
       top_paths = nil
@@ -562,12 +554,10 @@ module GuardsMd
       (1...close_idx).each do |idx|
         line_no = idx + 1
         raw_line = lines[idx]
-        raise ParseError.new("Use spaces instead of tabs", line_no) if raw_line.include?("\t")
-        stripped_comment = strip_inline_comment(raw_line)
-        next if stripped_comment.strip.empty?
+        trimmed = strip_inline_comment(raw_line, line_no)
+        next if trimmed.empty?
 
         indent = count_leading_spaces(raw_line, line_no)
-        trimmed = stripped_comment.strip
 
         item = trimmed == "-" || trimmed.start_with?("- ")
         if pending && indent <= pending[0] && !item
@@ -575,7 +565,7 @@ module GuardsMd
         end
         pending = nil
         if item
-          item_raw = trimmed.length > 1 ? trimmed[1..].strip : ""
+          item_raw = trimmed.length > 1 ? trim_spaces(trimmed[1..]) : ""
           if indent == 6 && in_vault_allow_tools && !current_vault_tool.nil?
             val = parse_list_string(item_raw, line_no, nil)
             policy["piiRedaction"]["vaultAllowTools"][current_vault_tool] << val
@@ -583,7 +573,7 @@ module GuardsMd
           end
           if active_list && indent == (current_section.nil? ? 2 : 4)
             val = parse_list_string(item_raw, line_no, active_list_owner)
-            validate_list_element(active_list_owner, val, line_no)
+            validate_list_element(active_list_owner, val, line_no, limit)
             active_list << val
             next
           end
@@ -593,9 +583,13 @@ module GuardsMd
         colon_idx = find_key_colon(trimmed)
         raise ParseError.new("Malformed YAML entry '#{trimmed}'", line_no) if colon_idx.nil? || colon_idx <= 0
 
-        raw_key = trimmed[0...colon_idx].strip
-        key = unquote_key_if_needed(raw_key, line_no)
-        raw_val = trimmed[(colon_idx + 1)..].strip
+        raw_key = trim_spaces(trimmed[0...colon_idx])
+        key = if indent == 4 && in_vault_allow_tools
+                parse_list_string(raw_key, line_no, nil)
+              else
+                unquote_key_if_needed(raw_key, line_no)
+              end
+        raw_val = trim_spaces(trimmed[(colon_idx + 1)..])
         pending = [indent, key, line_no] if raw_val.empty?
 
         raise ParseError.new("Forbidden key '#{key}'", line_no) if key.empty? || FORBIDDEN_KEYS.include?(key)
@@ -629,10 +623,9 @@ module GuardsMd
             parse_list_string(raw_val, line_no, nil)
           when "guards_spec"
             spec = parse_yaml_string(raw_val, line_no)
-            raise ParseError.new("This file is written for #{spec}, and this program reads 1.0. Update the program.", line_no) unless spec == "1.0"
+            raise ParseError.new("this file is written for #{spec}, and this program reads 1.0. Update the program", line_no) unless spec == "1.0"
 
             policy["guardsSpec"] = spec
-            saw_guards_spec = true
           when "issuer"
             policy["issuer"] = parse_list_string(raw_val, line_no, nil)
           when "standard"
@@ -705,22 +698,22 @@ module GuardsMd
             pr["codeDiffImmunity"] = parse_yaml_bool(raw_val, key, line_no)
           when "style"
             style = parse_yaml_string(raw_val, line_no)
-            raise ParseError.new("Invalid pii_redaction.style '#{style}'", line_no) unless VALID_STYLES.include?(style)
+            raise ParseError.new("Invalid #{current_section}.style '#{style}'", line_no) unless VALID_STYLES.include?(style)
 
             pr["style"] = style
           when "holdback_chars"
-            hb = parse_yaml_int(raw_val, key, line_no)
-            raise ParseError.new("holdback_chars #{hb} out of range [64, 1024]", line_no) if hb < 64 || hb > 1024
+            hb = parse_yaml_int(raw_val, "#{current_section}.#{key}", line_no)
+            raise ParseError.new("#{current_section}.holdback_chars #{hb} out of range [64, 1024]", line_no) if hb < 64 || hb > 1024
 
             pr["holdbackChars"] = hb
           when "max_token_chars"
-            mt = parse_yaml_int(raw_val, key, line_no)
-            raise ParseError.new("max_token_chars #{mt} out of range [64, 16384]", line_no) if mt < 64 || mt > 16_384
+            mt = parse_yaml_int(raw_val, "#{current_section}.#{key}", line_no)
+            raise ParseError.new("#{current_section}.max_token_chars #{mt} out of range [64, 16384]", line_no) if mt < 64 || mt > 16_384
 
             pr["maxTokenChars"] = mt
           when "max_block_chars"
-            mb = parse_yaml_int(raw_val, key, line_no)
-            raise ParseError.new("max_block_chars #{mb} out of range [256, 65536]", line_no) if mb < 256 || mb > 65_536
+            mb = parse_yaml_int(raw_val, "#{current_section}.#{key}", line_no)
+            raise ParseError.new("#{current_section}.max_block_chars #{mb} out of range [256, 65536]", line_no) if mb < 256 || mb > 65_536
 
             pr["maxBlockChars"] = mb
           when "vault_enabled"
@@ -746,7 +739,7 @@ module GuardsMd
               active_list_owner = key
             else
               parsed_list = parse_inline_list(raw_val, line_no, key)
-              parsed_list.each { |item| validate_list_element(key, item, line_no) }
+              parsed_list.each { |item| validate_list_element(key, item, line_no, limit) }
               pr[target_field] = parsed_list
             end
           end
@@ -760,7 +753,7 @@ module GuardsMd
           when "cue_gate"
             pg["cueGate"] = parse_yaml_bool(raw_val, key, line_no)
           when "min_confidence"
-            raise ParseError.new("Invalid premise_guard.min_confidence '#{raw_val}'", line_no) unless /\A[0-9]+(?:\.[0-9]+)?\z/.match?(raw_val)
+            raise ParseError.new("Invalid premise_guard.min_confidence '#{raw_val}'", line_no) unless /\A-?[0-9]+(?:\.[0-9]+)?\z/.match?(raw_val)
 
             mc = raw_val.to_f
             raise ParseError.new("premise_guard.min_confidence #{mc} out of range [0, 1]", line_no) if mc < 0.0 || mc > 1.0
@@ -780,127 +773,89 @@ module GuardsMd
       if pending
         raise ParseError.new("Give #{pending[1]} a value or an indented entry", pending[2])
       end
-      raise ParseError.new("Missing required 'guards_spec: \"1.0\"' field in frontmatter", 1) unless saw_guards_spec
+      raise ParseError.new("Unclosed YAML frontmatter delimiter '---'", lines.length) if close_idx == lines.length
 
       # Only explicit declarations count when the file belongs to a subfolder.
       policy.source_lines = seen_top
       seen_nested.fetch("pii_redaction", {}).each do |key, line|
         policy.source_lines["pii_redaction.#{key}"] = line
       end
+      pr = policy["piiRedaction"]
+      %w[categories presets denylist allowlist].each { |key| pr[key]&.uniq! }
+      pr["vaultAllowTools"].each_value(&:uniq!)
       legacy = policy.source_lines.key?("pii_redaction.deny_paths")
       if top_paths || legacy
         nested_paths = legacy ? policy["piiRedaction"]["denyPaths"] : []
-        policy["piiRedaction"]["denyPaths"] = (Array(top_paths) + nested_paths).uniq
+        pr["denyPaths"] = unique_paths(Array(top_paths) + nested_paths)
       end
       policy
+    rescue ParseError => e
+      if %w[redaction pii_redaction].include?(current_section) && lines[e.line - 1]&.start_with?(" ") &&
+         !e.reason.match?(/\b#{current_section}\b/)
+        raise ParseError.new("#{current_section}: #{e.reason}", e.line)
+      end
+      raise
     end
 
-    def merge_policies(parent, child, child_folder)
-      unless child.is_a?(PolicyHash) && child.source_lines
-        raise ParseError.new("Parse the child GUARDS.md before merging it")
+    def merge_policies(parent, child, child_folder = "")
+      if child_folder.tr("\\", "/").split("/").include?("..")
+        raise ParseError.new("Use a child folder without ..", 0, child_folder)
       end
-
-      source = child.source_lines
-      source.each do |name, line|
-        next if name == "pii_redaction" && source.keys.any? { |k| k.start_with?("pii_redaction.") }
-        next if %w[guards_spec $schema deny_paths pii_redaction.deny_paths].include?(name)
-
-        raise ParseError.new("Put #{name} in the GUARDS.md at the top", line)
+      if child_folder.match?(/[*?{}]/)
+        raise ParseError.new("Use a literal folder without * ? { }", 0, child_folder)
+      end
+      folder = normalize_posix_path(child_folder)
+      raise ParseError.new("Remove the leading ! from the folder", 0, folder) if folder.start_with?("!")
+      if child.is_a?(String)
+        begin
+          paths, extra = subfolder_paths(child)
+        rescue ParseError => e
+          raise ParseError.new(e.reason, e.line, folder)
+        end
+        if extra && block_given?
+          yield "#{folder}/GUARDS.md: only its deny_paths are read " \
+                "(a GUARDS.md below the top adds closed files and sets nothing else)"
+        end
+      elsif child.is_a?(Hash) && child.respond_to?(:source_lines) && child.source_lines
+        source = child.source_lines
+        declared = source.key?("deny_paths") || source.key?("pii_redaction.deny_paths")
+        paths = declared ? child["piiRedaction"]["denyPaths"] : []
+      else
+        raise ParseError.new("Pass the child GUARDS.md text or a parsed policy")
       end
       result = PolicyHash.wrap(parent)
-      if source.key?("deny_paths") || source.key?("pii_redaction.deny_paths")
-        folder = normalize_posix_path(child_folder)
-        scoped = child["piiRedaction"]["denyPaths"].map { |pat| "#{folder}/#{pat.delete_prefix('/')}" }
-        result["piiRedaction"]["denyPaths"] |= scoped
+      unless paths.empty?
+        scoped = folder.empty? ? paths : paths.map { |pat| "#{folder}/#{pat.delete_prefix('/')}" }
+        result["piiRedaction"]["denyPaths"] = unique_paths(result["piiRedaction"]["denyPaths"] + scoped)
       end
       result
     end
 
-    # An MCP caller may request extra checks for this call only.
     def merge_request_policy(parent, child)
-      p = PolicyHash.wrap(parent || default_policy)
-      c = PolicyHash.wrap(child || default_policy)
-      p_pr = p["piiRedaction"]
-      c_pr = c["piiRedaction"]
-
-      parent_allow = p_pr["allowlist"].each_with_object({}) { |item, h| h[item] = true }
-      merged_allow = []
-      c_pr["allowlist"].each do |item|
-        merged_allow << item if parent_allow[item] && !merged_allow.include?(item)
-      end
-
-      merged_vault = PolicyHash.new
-      (p_pr["vaultAllowTools"] || {}).each do |tool, p_fields|
-        c_fields = (c_pr["vaultAllowTools"] || {})[tool]
-        next unless c_fields
-
-        inter = p_fields.select { |f| c_fields.include?(f) }
-        merged_vault[tool] = inter unless inter.empty?
-      end
-
-      merged_categories =
-        if !p_pr["categories"].nil? || !c_pr["categories"].nil?
-          union_preserve(expand_categories(p_pr), expand_categories(c_pr))
-        end
-
-      p_b = p["boundaries"]
-      c_b = c["boundaries"]
-      p_pg = p["premiseGuard"]
-      c_pg = c["premiseGuard"]
-
-      PolicyHash.wrap(
-        "guardsSpec" => "1.0",
-        "issuer" => p["issuer"],
-        "standard" => p["standard"],
-        "license" => p["license"],
-        "mode" => (p["mode"] == "enforce" || c["mode"] == "enforce" ? "enforce" : "dry-run"),
-        "preset" => (c["preset"] == "custom" ? "custom" : p["preset"]),
-        "allowSubdirRelax" => false,
-        "boundaries" => {
-          "input" => stricter_action(p_b["input"], c_b["input"], TEXT_RANK),
-          "toolCall" => stricter_tool_call(p_b["toolCall"], c_b["toolCall"]),
-          "toolOutput" => stricter_action(p_b["toolOutput"], c_b["toolOutput"], TEXT_RANK),
-          "streamOutput" => stricter_action(p_b["streamOutput"], c_b["streamOutput"], TEXT_RANK),
-          "memoryWrite" => stricter_action(p_b["memoryWrite"], c_b["memoryWrite"], MEMORY_WRITE_RANK)
-        },
-        "piiRedaction" => {
-          "enabled" => (p_pr["enabled"] || c_pr["enabled"]),
-          "presets" => union_preserve(p_pr["presets"], c_pr["presets"]),
-          "categories" => merged_categories,
-          "style" => p_pr["style"],
-          "codeDiffImmunity" => (p_pr["codeDiffImmunity"] && c_pr["codeDiffImmunity"]),
-          "holdbackChars" => [p_pr["holdbackChars"].to_i, c_pr["holdbackChars"].to_i].max,
-          "maxTokenChars" => [p_pr["maxTokenChars"].to_i, c_pr["maxTokenChars"].to_i].max,
-          "maxBlockChars" => [p_pr["maxBlockChars"].to_i, c_pr["maxBlockChars"].to_i].max,
-          "vaultEnabled" => (p_pr["vaultEnabled"] && c_pr["vaultEnabled"]),
-          "vaultAllowTools" => merged_vault,
-          "denyPaths" => union_preserve(p_pr["denyPaths"], c_pr["denyPaths"]),
-          "allowlist" => merged_allow,
-          "denylist" => union_preserve(p_pr["denylist"], c_pr["denylist"])
-        },
-        "premiseGuard" => {
-          "enabled" => (p_pg["enabled"] || c_pg["enabled"]),
-          "cueGate" => (p_pg["cueGate"] && c_pg["cueGate"]),
-          "minConfidence" => [p_pg["minConfidence"].to_f, c_pg["minConfidence"].to_f].min,
-          "revisions" => (p_pg["revisions"] == "deny" || c_pg["revisions"] == "deny" ? "deny" : "allow"),
-          "failOpen" => (p_pg["failOpen"] && c_pg["failOpen"])
-        }
-      )
+      merge_policies(parent, child)
     end
 
     def match_deny_path?(path, patterns)
-      return false if path.nil? || path.empty? || patterns.nil?
+      return false if patterns.nil?
 
-      norm = normalize_posix_path(path.to_s)
+      patterns.each { |pat| validate_pattern(pat, 0) }
+      return false if path.nil? || path.empty?
+
+      text = path.to_s.dup.force_encoding(Encoding::UTF_8)
+      norm = normalize_posix_path(text.valid_encoding? ? text : text.b)
       return false if norm.empty?
 
       names = norm.tr("A-Z", "a-z").split("/")
+      if norm.encoding == Encoding::BINARY
+        names.each do |name|
+          name.force_encoding(Encoding::UTF_8)
+          name.force_encoding(Encoding::BINARY) unless name.valid_encoding?
+        end
+      end
       unless patterns.equal?(SELF_PROTECTED_PATTERNS)
         ending = SHOWN_ENDINGS.find { |suffix| names.last.end_with?(suffix) }
       end
       patterns.any? do |pat|
-        next false if pat.nil? || pat.to_s.strip.empty?
-
         pattern = normalize_deny_pattern(pat.to_s).tr("A-Z", "a-z")
         matches_path?(pattern, names, ending)
       end
@@ -1238,12 +1193,12 @@ module GuardsMd
               if rest.empty?
                 in_deny = true
               else
-                extra_deny.concat(parse_inline_list(rest, line_no))
+                extra_deny.concat(parse_inline_list(rest, line_no, "deny_paths"))
                 in_deny = false
               end
             elsif in_deny && (cleaned == "-" || cleaned.start_with?("- "))
               item_raw = cleaned.length > 1 ? cleaned[1..].strip : ""
-              extra_deny << parse_yaml_string(item_raw, line_no)
+              extra_deny << parse_list_string(item_raw, line_no, "deny_paths")
             else
               in_deny = false
             end
@@ -1560,6 +1515,11 @@ module GuardsMd
       folder ? norm.sub(%r{\A/+}, "") : norm
     end
 
+    def unique_paths(patterns)
+      # Bare names already have **/ in the normalized list.
+      patterns.uniq { |pat| pat.delete_prefix("/").tr("A-Z", "a-z") }
+    end
+
     def matches_name?(pattern, name)
       # Only the most recent star needs to grow on a mismatch.
       chars = name.chars
@@ -1596,7 +1556,12 @@ module GuardsMd
           1.upto(names.length) { |j| row[j] ||= row[j - 1] }
         else
           chars = part.chars
-          names.length.downto(1) { |j| row[j] = row[j - 1] && matches_name?(chars, names[j - 1]) }
+          bytes = nil
+          names.length.downto(1) do |j|
+            name = names[j - 1]
+            units = name.encoding == Encoding::BINARY ? (bytes ||= part.b.chars) : chars
+            row[j] = row[j - 1] && matches_name?(units, name)
+          end
           row[0] = false
         end
       end
@@ -1608,16 +1573,6 @@ module GuardsMd
       out = []
       (Array(a) + Array(b)).each { |x| out << x unless out.include?(x) }
       out
-    end
-
-    def stricter_action(a, b, rank)
-      (rank[a] || 0) >= (rank[b] || 0) ? a : b
-    end
-
-    def stricter_tool_call(a, b)
-      return "block" if (a == "block_secrets" && b == "redact") || (a == "redact" && b == "block_secrets")
-
-      stricter_action(a, b, TOOL_CALL_RANK)
     end
 
     def apply_boundary_action(boundaries, key, action, line_no)
@@ -1641,13 +1596,135 @@ module GuardsMd
       when "memory_write"
         raise ParseError.new("Invalid boundaries.memory_write action '#{action}'", line_no) unless MEMORY_WRITE_RANK.key?(action)
 
-        boundaries["memoryWrite"] = action
+        boundaries["memoryWrite"] = action == "verify_and_redact" ? "redact" : action
       end
     end
 
-    def validate_list_element(key, value, line_no)
-      raise ParseError.new("Unknown pii_redaction preset '#{value}'", line_no) if key == "presets" && !VALID_PRESETS.include?(value)
-      raise ParseError.new("Unknown pii_redaction category '#{value}'", line_no) if key == "categories" && !ALL_CATEGORIES.include?(value)
+    def policy_lines(markdown, root: false)
+      text = markdown.dup.force_encoding(Encoding::UTF_8)
+      unless text.valid_encoding?
+        if root
+          lines = text.scrub("\0").delete_prefix("\uFEFF").gsub("\r\n", "\n").split("\n", -1)
+          header_settings(lines, require_version: false) if lines.first == "---"
+        end
+        text.each_line.with_index(1) do |line, number|
+          raise ParseError.new("Save the file as UTF-8", number) unless line.valid_encoding?
+        end
+      end
+      text.delete_prefix("\uFEFF").gsub("\r\n", "\n").split("\n", -1)
+    end
+
+    # Find the version before judging other keys. A denylist may precede its limit.
+    def header_settings(lines, require_version: true)
+      close_idx = lines.length
+      found = redaction = false
+      limit = nil
+      lines.each_with_index do |raw, i|
+        next if i.zero?
+        if raw == "---"
+          close_idx = i
+          break
+        end
+        next if raw.match?(/\A *(?:#|\z)/)
+
+        if !raw.start_with?(" ")
+          redaction = raw.match?(/\A(["']?)(?:pii_)?redaction\1 *: *(?: #.*)?\z/)
+          match = /\A(["']?)guards_spec\1 *:(?= |\z)/.match(raw)
+          next unless match
+
+          found = true
+          value = strip_inline_comment(match.post_match)
+          next if value.empty? || value.match?(/[\p{Cc}\p{Z}&&[^ ]]/)
+
+          begin
+            spec = parse_yaml_string(value, i + 1)
+          rescue ParseError
+            next # Report malformed quotes in file order.
+          end
+          unless spec == "1.0"
+            raise ParseError.new("this file is written for #{spec}, and this program reads 1.0. Update the program", i + 1)
+          end
+        elsif redaction && !limit
+          match = /\A  (["']?)max_token_chars\1 *: +0*([0-9]{1,5}) *(?: #.*)?\z/.match(raw)
+          limit = match[2].to_i if match && match[2].to_i.between?(64, 16_384)
+        end
+      end
+      raise ParseError.new('Add guards_spec: "1.0"', 1) if require_version && !found
+
+      [close_idx, limit || 2048]
+    end
+
+    def validate_list_element(key, value, line_no, limit)
+      if key == "denylist" && value.length > limit
+        raise ParseError.new("denylist entry exceeds max_token_chars (#{limit})", line_no)
+      end
+      raise ParseError.new("Unknown preset '#{value}'", line_no) if key == "presets" && !VALID_PRESETS.include?(value)
+      raise ParseError.new("Unknown category '#{value}'", line_no) if key == "categories" && !ALL_CATEGORIES.include?(value)
+    end
+
+    # Only the two lists use the root file's syntax. Skip other sections by indentation.
+    def subfolder_paths(markdown)
+      lines = policy_lines(markdown)
+      return [[], false] unless lines.first == "---"
+
+      lists = {}
+      legacy = extra = false
+      active = nil
+      lines.each_with_index do |raw, index|
+        next if index.zero?
+
+        line = index + 1
+        raise ParseError.new("Use LF or CR LF for line endings", line) if raw.include?("\r")
+        text = raw.sub(/\A +/, "")
+        next if text.empty? || text.start_with?("#")
+
+        indent = raw.length - text.length
+        if active
+          level, start, block = active
+          if indent > level || text == "-" || text.start_with?("- ")
+            item = strip_inline_comment(text, line)
+            unless block && indent == level + 2 && item.start_with?("- ")
+              raise ParseError.new("Indent each deny_paths entry two spaces and use -", line)
+            end
+            lists[level] << parse_list_string(trim_spaces(item[2..]), line, "deny_paths")
+            next
+          end
+          raise ParseError.new("Give deny_paths a list or []", start) if block && lists[level].empty?
+
+          active = nil
+        end
+        return [lists.fetch(0, []) + lists.fetch(2, []), extra] if raw == "---"
+
+        legacy = false if indent.zero?
+        next unless indent.zero? || (legacy && indent == 2)
+
+        match = /\A(["']?)(deny_paths|pii_redaction|guards_spec|\$schema)\1 *:/.match(text)
+        if !match && text.match?(/\A[\p{Cc}\p{Z}]*(["']?)deny_paths\1[\p{Cc}\p{Z}]*:/)
+          raise ParseError.new("Use only spaces around deny_paths", line)
+        end
+        key = match && match[2]
+        if indent.zero? && key == "pii_redaction"
+          legacy = strip_inline_comment(match.post_match).empty?
+          extra ||= !legacy
+        elsif key == "deny_paths"
+          if !match.post_match.empty? && !match.post_match.start_with?(" ")
+            if find_key_colon(text)
+              extra = true
+              next
+            end
+            raise ParseError.new("Use a space after deny_paths:", line)
+          end
+          if lists.key?(indent)
+            raise ParseError.new("Write deny_paths once at this level using spaces", line)
+          end
+          value = strip_inline_comment(match.post_match, line)
+          lists[indent] = value.empty? ? [] : parse_inline_list(value, line, key)
+          active = [indent, line, value.empty?]
+        elsif !indent.zero? || !%w[guards_spec $schema].include?(key)
+          extra = true
+        end
+      end
+      raise ParseError.new("Unclosed YAML frontmatter delimiter '---'", lines.length)
     end
 
     def count_leading_spaces(line, line_no)
@@ -1664,36 +1741,52 @@ module GuardsMd
       count
     end
 
-    def strip_inline_comment(raw)
-      in_single = false
-      in_double = false
-      i = 0
-      while i < raw.length
-        c = raw[i]
-        if in_single
-          if c == "'"
-            if i + 1 < raw.length && raw[i + 1] == "'"
-              i += 1
+    def trim_spaces(text)
+      first = text.index(/[^ ]/)
+      first ? text[first..text.rindex(/[^ ]/)] : ""
+    end
+
+    def strip_inline_comment(raw, line = nil)
+      quote = nil
+      escaped = false
+      previous = nil
+      finish = nil
+      start = true
+      flow = after_colon = false
+      raw.each_char.with_index do |ch, i|
+        if line && (ch == "\r" || (!quote && ch != " " && ch.match?(/[\p{Cc}\p{Z}]/)))
+          raise ParseError.new("Use only spaces outside quotes and LF or CR LF for line endings", line)
+        end
+        next if finish
+
+        if escaped
+          escaped = false
+        elsif quote
+          escaped = true if quote == '"' && ch == "\\"
+          if ch == quote
+            if ch == "'" && raw[i + 1] == "'"
+              escaped = true
             else
-              in_single = false
+              quote = nil
             end
           end
-        elsif in_double
-          if c == "\\"
-            i += 1
-          elsif c == '"'
-            in_double = false
-          end
-        elsif c == "'"
-          in_single = true
-        elsif c == '"'
-          in_double = true
-        elsif c == "#" && (i.zero? || raw[i - 1] == " " || raw[i - 1] == "\t")
-          return raw[0...i].rstrip
+        elsif start && (ch == "'" || ch == '"')
+          quote = ch
+          start = false
+        elsif ch == "#" && (i.zero? || previous == " ")
+          finish = i
+        elsif start && ch == "["
+          flow = true
+        elsif flow && ch == ","
+          start = true
+        elsif !flow && !after_colon && ch == ":" && raw[i + 1] == " "
+          after_colon = start = true
+        elsif ch != " "
+          start = start && ch == "-" && raw[i + 1] == " "
         end
-        i += 1
+        previous = ch
       end
-      raw.rstrip
+      trim_spaces(finish ? raw[0...finish] : raw)
     end
 
     def find_key_colon(line)
@@ -1716,11 +1809,11 @@ module GuardsMd
           elsif c == '"'
             in_double = false
           end
-        elsif c == "'"
+        elsif i.zero? && c == "'"
           in_single = true
-        elsif c == '"'
+        elsif i.zero? && c == '"'
           in_double = true
-        elsif c == ":" && (i + 1 == line.length || line[i + 1] == " " || line[i + 1] == "\t")
+        elsif c == ":" && (i + 1 == line.length || line[i + 1] == " ")
           return i
         end
         i += 1
@@ -1729,14 +1822,11 @@ module GuardsMd
     end
 
     def unquote_key_if_needed(raw_key, line_no)
-      if raw_key.length >= 2 && ((raw_key.start_with?('"') && raw_key.end_with?('"')) || (raw_key.start_with?("'") && raw_key.end_with?("'")))
-        return parse_yaml_string(raw_key, line_no)
-      end
-
-      raw_key
+      raw_key.start_with?('"', "'") ? parse_yaml_string(raw_key, line_no) : raw_key
     end
 
     def parse_yaml_bool(raw, key, line_no)
+      raw = raw.tr("A-Z", "a-z")
       return true if raw == "true"
       return false if raw == "false"
 
@@ -1749,9 +1839,9 @@ module GuardsMd
       raw.to_i
     end
 
-    def parse_yaml_string(raw, line_no)
+    def parse_yaml_string(raw, line_no, allow_star: false)
       raise ParseError.new("Write a text value after the key", line_no) if raw.empty?
-      if raw.start_with?("[", "{", "*", "&", "|", ">", "@", "`")
+      if raw.start_with?("[", "{", "&", "|", ">", "@", "%", "`") || (!allow_star && raw.start_with?("*"))
         raise ParseError.new("Put quotes around this text", line_no)
       end
 
@@ -1790,18 +1880,30 @@ module GuardsMd
     end
 
     def parse_list_string(raw, line_no, key)
-      if raw.empty? || raw.start_with?("*", "&", "|", ">", "@", "`", "- ", "? ")
+      if !raw.start_with?("'", '"') && raw.match?(/[\p{Cc}\p{Z}&&[^ ]]/)
+        raise ParseError.new("Use only spaces outside quotes", line_no)
+      end
+      if raw.empty? || raw == "-" || raw == "?" || raw.start_with?("- ", "? ")
         raise ParseError.new("Remove empty entries and put quotes around special text", line_no)
       end
 
-      if /\A(?:true|false|null|~|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.inf|\.nan)\z|\A[\[{]|\A[^"'].*:(?:[ \t]|\z)/i.match?(raw)
+      if /\A(?:true|false|null|~|[+-]?(?:(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[+-]?[0-9]+)?|\.inf)|\.nan)\z|\A[^"'].*:(?: |\z)/.match?(raw.tr("A-Z", "a-z")) ||
+         /\A(?:0x[0-9a-fA-F]+|0o[0-7]+)\z/.match?(raw)
         raise ParseError.new("Put quotes around each text entry", line_no)
       end
-      value = parse_yaml_string(raw, line_no)
-      raise ParseError.new("Remove the empty entry or write [] for an empty list", line_no) if value.strip.empty?
+      value = parse_yaml_string(raw, line_no, allow_star: key == "deny_paths")
+      raise ParseError.new("Remove the empty entry or write [] for an empty list", line_no) if value.match?(/\A *\z/)
       raise ParseError.new("Put quotes around text starting with !", line_no) if key != "deny_paths" && raw.start_with?("!")
       return value unless key == "deny_paths"
 
+      validate_pattern(value, line_no)
+      normalize_deny_pattern(value)
+    end
+
+    def validate_pattern(value, line_no)
+      if !value.is_a?(String) || value.match?(/\A *\z/)
+        raise ParseError.new("Write a non-empty pattern", line_no)
+      end
       raise ParseError.new("Remove ! and list only files to close", line_no) if value.start_with?("!")
       raise ParseError.new("Write separate entries instead of braces", line_no) if value.match?(/[{}]/)
       raise ParseError.new("Use / between folders", line_no) if value.include?("\\")
@@ -1814,13 +1916,12 @@ module GuardsMd
           raise ParseError.new("Use * within a name and ** as a whole path part", line_no)
         end
       end
-      normalize_deny_pattern(value)
     end
 
     def parse_inline_list(raw, line_no, key = nil)
       raise ParseError.new("Expected YAML inline list '[...]', got '#{raw}'", line_no) if raw.length < 2 || !raw.start_with?("[") || !raw.end_with?("]")
 
-      inner = raw[1...-1].strip
+      inner = trim_spaces(raw[1...-1])
       return [] if inner.empty?
 
       result = []
@@ -1832,7 +1933,7 @@ module GuardsMd
         if i == inner.length
           raise ParseError.new("Unterminated quote inside inline list", line_no) if in_single || in_double
 
-          part = inner[token_start...i].strip
+          part = trim_spaces(inner[token_start...i])
           result << parse_list_string(part, line_no, key)
           break
         end
@@ -1852,12 +1953,14 @@ module GuardsMd
           elsif c == '"'
             in_double = false
           end
-        elsif c == "'"
+        elsif i == token_start && c == " "
+          token_start += 1
+        elsif i == token_start && c == "'"
           in_single = true
-        elsif c == '"'
+        elsif i == token_start && c == '"'
           in_double = true
         elsif c == ","
-          part = inner[token_start...i].strip
+          part = trim_spaces(inner[token_start...i])
           raise ParseError.new("Empty element in inline list", line_no) if part.empty?
 
           result << parse_list_string(part, line_no, key)
@@ -1992,27 +2095,29 @@ module GuardsMd
             "rootDir" => root,
             "filesChecked" => 0,
             "errors" => ["No GUARDS.md found"],
+            "notices" => [],
             "policies" => []
           }
         end
 
         parsed_by_dir = { root => GuardsMd.default_policy }
         errors = []
+        notices = []
         summaries = []
 
         files.each do |fpath|
-          rel = Pathname.new(fpath).relative_path_from(Pathname.new(root)).to_s.tr("\\", "/")
+          rel = Pathname.new(fpath).relative_path_from(Pathname.new(root)).to_s
           begin
-            parsed = GuardsMd.parse_policy(File.read(fpath))
+            markdown = File.binread(fpath)
             cur_dir = File.dirname(fpath)
-            effective = parsed
-            parent_dir = File.dirname(cur_dir)
-            while cur_dir != root && parent_dir.start_with?(root)
-              if parsed_by_dir.key?(parent_dir)
-                effective = GuardsMd.merge_policies(parsed_by_dir[parent_dir], parsed, File.dirname(rel))
-                break
+            if cur_dir == root
+              effective = GuardsMd.parse_policy(markdown)
+            else
+              parent_dir = File.dirname(cur_dir)
+              parent_dir = File.dirname(parent_dir) until parsed_by_dir.key?(parent_dir)
+              effective = GuardsMd.merge_policies(parsed_by_dir[parent_dir], markdown, File.dirname(rel)) do |notice|
+                notices << notice
               end
-              parent_dir = File.dirname(parent_dir)
             end
             parsed_by_dir[cur_dir] = effective
             summaries << {
@@ -2022,6 +2127,8 @@ module GuardsMd
               "denyPathsCount" => effective["piiRedaction"]["denyPaths"].length,
               "vaultEnabled" => effective["piiRedaction"]["vaultEnabled"]
             }
+          rescue GuardsMd::ParseError => e
+            errors << e.message
           rescue StandardError => e
             errors << "#{rel}: #{e.message}"
           end
@@ -2032,6 +2139,7 @@ module GuardsMd
           "rootDir" => root,
           "filesChecked" => files.length,
           "errors" => errors,
+          "notices" => notices,
           "policies" => summaries
         }
       end
@@ -2079,6 +2187,7 @@ module GuardsMd
         end
 
         res = validate_tree(target_dir)
+        stdout.puts(res["notices"]) unless json_out
         if json_out
           stdout.puts(JSON.pretty_generate(res))
         elsif res["ok"]
@@ -2094,7 +2203,7 @@ module GuardsMd
         root = File.expand_path(dir)
         file = File.join(root, "GUARDS.md")
         policy = if File.exist?(file) || File.symlink?(file)
-                   GuardsMd.parse_policy(File.read(file))
+                   GuardsMd.parse_policy(File.binread(file))
                  else
                    GuardsMd.default_policy
                  end
@@ -2111,8 +2220,7 @@ module GuardsMd
           file = File.join(root, folder.to_s, "GUARDS.md")
           next unless File.exist?(file) || File.symlink?(file)
 
-          child = GuardsMd.parse_policy(File.read(file))
-          policy = GuardsMd.merge_policies(policy, child, folder.to_s)
+          policy = GuardsMd.merge_policies(policy, File.binread(file), folder.to_s)
         end
         policy
       end
@@ -2187,7 +2295,7 @@ module GuardsMd
               "type" => "object",
               "properties" => {
                 "text" => { "type" => "string" },
-                "markdown" => { "type" => "string" }
+                "markdown" => { "type" => "string", "description" => "Only deny_paths is read. Text settings come from the project." }
               },
               "required" => ["text"],
               "additionalProperties" => false
@@ -2200,7 +2308,7 @@ module GuardsMd
               "type" => "object",
               "properties" => {
                 "path" => { "type" => "string" },
-                "markdown" => { "type" => "string" },
+                "markdown" => { "type" => "string", "description" => "Adds only deny_paths for this call." },
                 "write" => { "type" => "boolean" }
               },
               "required" => ["path"],
@@ -2279,7 +2387,7 @@ module GuardsMd
           begin
             pol = load_repo_policy(dir)
             if targs["markdown"].is_a?(String) && !targs["markdown"].empty?
-              pol = GuardsMd.merge_request_policy(pol, GuardsMd.parse_policy(targs["markdown"]))
+              pol = GuardsMd.merge_request_policy(pol, targs["markdown"])
             end
             redacted = GuardsMd.redact_one_pass(targs["text"].to_s, policy: pol)
             reply_tool(stdout, id, { "redactedText" => redacted }, false)
@@ -2297,7 +2405,7 @@ module GuardsMd
             relative = Pathname.new(absolute).relative_path_from(Pathname.new(File.expand_path(dir))).to_s
             pol = load_repo_policy(dir, absolute)
             if targs["markdown"].is_a?(String) && !targs["markdown"].empty?
-              pol = GuardsMd.merge_request_policy(pol, GuardsMd.parse_policy(targs["markdown"]))
+              pol = GuardsMd.merge_request_policy(pol, targs["markdown"])
             end
             candidates = [raw_path, relative].uniq
             self_blocked = targs["write"] == true && candidates.any? do |path|
@@ -2494,9 +2602,8 @@ module GuardsMd
           id = c["id"].to_s
           begin
             parent = GuardsMd.parse_policy(c["parentMarkdown"])
-            child = GuardsMd.parse_policy(c["childMarkdown"])
             begin
-              merged = GuardsMd.merge_policies(parent, child, c.fetch("childFolder"))
+              merged = GuardsMd.merge_policies(parent, c.fetch("childMarkdown"), c.fetch("childFolder"))
             rescue GuardsMd::ParseError
               raise unless c["expectedError"]
 

@@ -258,16 +258,14 @@ pub struct Policy {
     pub boundaries: Boundaries,
     pub pii_redaction: PiiRedaction,
     pub premise_guard: PremiseGuard,
-    // Keep explicit settings separate from defaults for subfolder checks.
-    has_paths: bool,
-    root_only: Option<ParseError>,
+    /// True when the file explicitly declared deny_paths, even if empty.
+    pub has_paths: bool,
 }
 
 impl Default for Policy {
     fn default() -> Self {
         Self {
             has_paths: false,
-            root_only: None,
             guards_spec: "1.0".to_string(),
             issuer: "Framers Lab, Inc.".to_string(),
             standard: "GUARDS.md 1.0".to_string(),
@@ -515,7 +513,6 @@ enum YamlVal {
     Float(f64),
     Str(String),
     List(Vec<String>),
-    Map(BTreeMap<String, YamlVal>),
 }
 
 fn is_valid_category(cat: &str) -> bool {
@@ -558,30 +555,60 @@ fn memory_write_boundary_rank(action: &str) -> Option<u8> {
     }
 }
 
-fn strip_inline_comment(raw: &str) -> &str {
-    let mut in_single = false;
-    let mut in_double = false;
-    let chars: Vec<(usize, char)> = raw.char_indices().collect();
-    let mut idx = 0;
-    while idx < chars.len() {
-        let (byte_pos, ch) = chars[idx];
-        if in_double && ch == '\\' && idx + 1 < chars.len() {
-            idx += 2;
+// Scan once for both the key separator and comment. Lookahead defers syntax errors.
+fn scan_line(raw: &str, line: Option<usize>) -> Result<(&str, Option<usize>), ParseError> {
+    let raw = raw.trim_start_matches(' ');
+    let mut end = raw.len();
+    let mut colon = None;
+    let mut quote = None;
+    let mut escaped = false;
+    let mut start = true;
+    let mut list = false;
+    for (i, ch) in raw.char_indices() {
+        if line.is_some() && (ch == '\r' || (quote.is_none() && bad_blank(ch))) {
+            return Err(ParseError::new("Use spaces and LF or CR LF endings", line));
+        }
+        if i >= end {
             continue;
         }
-        if ch == '\'' && !in_double {
-            in_single = !in_single;
-        } else if ch == '"' && !in_single {
-            in_double = !in_double;
-        } else if ch == '#' && !in_single && !in_double {
-            let preceded_by_ws = idx == 0 || chars[idx - 1].1.is_whitespace();
-            if preceded_by_ws {
-                return raw[..byte_pos].trim();
+        if escaped {
+            escaped = false;
+        } else if let Some(q) = quote {
+            let doubled = q == '\'' && ch == q && raw.as_bytes().get(i + 1) == Some(&b'\'');
+            if (q == '"' && ch == '\\') || doubled {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
             }
+        } else if ch != ' ' {
+            if start && matches!(ch, '"' | '\'') {
+                quote = Some(ch);
+            } else if ch == '#' && (i == 0 || raw.as_bytes()[i - 1] == b' ') {
+                end = i;
+            } else if ch == ':' && colon.is_none() && is_separator(raw, i) {
+                colon = Some(i);
+                start = true;
+                continue;
+            } else if start && ch == '[' {
+                list = true;
+                continue;
+            }
+            start = (list && ch == ',') || (i == 0 && raw.starts_with("- "));
         }
-        idx += 1;
     }
-    raw.trim()
+    Ok((raw[..end].trim_end_matches(' '), colon))
+}
+
+fn is_separator(text: &str, colon: usize) -> bool {
+    colon + 1 == text.len() || text.as_bytes()[colon + 1] == b' '
+}
+
+fn bad_blank(ch: char) -> bool {
+    ch != ' ' && (ch.is_whitespace() || ch.is_control())
+}
+
+fn strip_inline_comment(raw: &str) -> &str {
+    scan_line(raw, None).expect("unchecked scan").0
 }
 
 fn unquote_string(val: &str, line_num: usize) -> Result<String, ParseError> {
@@ -611,6 +638,8 @@ fn unquote_string(val: &str, line_num: usize) -> Result<String, ParseError> {
                         ));
                     }
                 }
+            } else if ch == '"' {
+                return Err(ParseError::new("Text after closing quote", Some(line_num)));
             } else {
                 out.push(ch);
             }
@@ -625,6 +654,12 @@ fn unquote_string(val: &str, line_num: usize) -> Result<String, ParseError> {
             ));
         }
         let inner = &val[1..val.len() - 1];
+        let mut chars = inner.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\'' && chars.next() != Some('\'') {
+                return Err(ParseError::new("Text after closing quote", Some(line_num)));
+            }
+        }
         return Ok(inner.replace("''", "'"));
     }
     Ok(val.to_string())
@@ -646,6 +681,9 @@ fn is_numeric_literal(s: &str) -> bool {
 }
 
 fn pattern_error(pattern: &str) -> Option<&'static str> {
+    if pattern.trim_matches(' ').is_empty() {
+        return Some("Write a non-empty pattern");
+    }
     if matches!(pattern, "/" | "./") || pattern.contains("//") {
         return Some("Write a name between slashes");
     }
@@ -669,9 +707,25 @@ fn pattern_error(pattern: &str) -> Option<&'static str> {
     None
 }
 
+fn yaml_number(raw: &str) -> bool {
+    static NUMBER: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    if !matches!(raw.as_bytes()[0], b'+' | b'-' | b'.' | b'0'..=b'9') {
+        return false;
+    }
+    NUMBER
+        .get_or_init(|| {
+            Regex::new(concat!(
+                r"^(?:[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?",
+                r"|0x[0-9a-fA-F]+|0o[0-7]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$"
+            ))
+            .unwrap()
+        })
+        .is_match(raw)
+}
+
 fn parse_text(raw: &str, line_num: usize, deny_paths: bool) -> Result<String, ParseError> {
     let item = unquote_string(raw, line_num)?;
-    if item.trim().is_empty() {
+    if item.trim_matches(' ').is_empty() {
         return Err(ParseError::new(
             "Write a list entry or use [] for an empty list",
             Some(line_num),
@@ -687,24 +741,20 @@ fn parse_text(raw: &str, line_num: usize, deny_paths: bool) -> Result<String, Pa
     }
     if !raw.starts_with(['"', '\'']) {
         let lower = raw.to_ascii_lowercase();
-        let number = lower.trim_start_matches(['+', '-']);
-        if raw.is_empty()
-            || raw.starts_with(['[', '{', '*', '&', '!', '|', '>', '@'])
+        if raw.starts_with(['[', '{', '%', '&', '!', '|', '>', '@', '`'])
+            || (!deny_paths && raw.starts_with('*'))
+            || matches!(raw, "-" | "?")
+            || raw.starts_with("- ")
+            || raw.starts_with("? ")
             || raw.contains(": ")
-            || raw.contains(":\t")
-            || raw.ends_with(':')
-            || matches!(lower.as_str(), "true" | "false" | "null" | "~" | ".nan")
-            || number == ".inf"
-            || (number.starts_with(|c: char| c.is_ascii_digit() || c == '.')
-                && raw.parse::<f64>().is_ok())
-            || lower
-                .strip_prefix("0x")
-                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit()))
-            || lower
-                .strip_prefix("0o")
-                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| matches!(b, b'0'..=b'7')))
+            || (raw.len() > 1 && raw.ends_with(':'))
+            || matches!(lower.as_str(), "true" | "false" | "null" | "~")
+            || yaml_number(raw)
         {
-            return Err(ParseError::new("Put quotes around this text", Some(line_num)));
+            return Err(ParseError::new(
+                "Put quotes around this text",
+                Some(line_num),
+            ));
         }
     }
     Ok(item)
@@ -716,7 +766,7 @@ fn parse_scalar(raw: &str, line_num: usize, deny_paths: bool) -> Result<YamlVal,
         return Err(ParseError::new("Quote this text", Some(line_num)));
     }
     if cleaned.starts_with('[') && cleaned.ends_with(']') {
-        let inner = cleaned[1..cleaned.len() - 1].trim();
+        let inner = cleaned[1..cleaned.len() - 1].trim_matches(' ');
         if inner.is_empty() {
             return Ok(YamlVal::List(Vec::new()));
         }
@@ -733,14 +783,22 @@ fn parse_scalar(raw: &str, line_num: usize, deny_paths: bool) -> Result<YamlVal,
                 }
                 continue;
             }
-            if ch == '\'' && !in_double {
+            if current.is_empty() && ch == ' ' {
+                continue;
+            }
+            if ch == '\'' && !in_double && (in_single || current.is_empty()) {
+                if in_single && chars.peek() == Some(&'\'') {
+                    current.push_str("''");
+                    chars.next();
+                    continue;
+                }
                 in_single = !in_single;
                 current.push(ch);
-            } else if ch == '"' && !in_single {
+            } else if ch == '"' && !in_single && (in_double || current.is_empty()) {
                 in_double = !in_double;
                 current.push(ch);
             } else if ch == ',' && !in_single && !in_double {
-                items.push(parse_text(current.trim(), line_num, deny_paths)?);
+                items.push(parse_text(current.trim_matches(' '), line_num, deny_paths)?);
                 current.clear();
             } else {
                 current.push(ch);
@@ -752,13 +810,13 @@ fn parse_scalar(raw: &str, line_num: usize, deny_paths: bool) -> Result<YamlVal,
                 Some(line_num),
             ));
         }
-        items.push(parse_text(current.trim(), line_num, deny_paths)?);
+        items.push(parse_text(current.trim_matches(' '), line_num, deny_paths)?);
         return Ok(YamlVal::List(items));
     }
-    if cleaned == "true" {
+    if cleaned.eq_ignore_ascii_case("true") {
         return Ok(YamlVal::Bool(true));
     }
-    if cleaned == "false" {
+    if cleaned.eq_ignore_ascii_case("false") {
         return Ok(YamlVal::Bool(false));
     }
     if is_numeric_literal(cleaned) {
@@ -784,7 +842,10 @@ fn expect_pos_usize(val: &YamlVal, key: &str, line: Option<usize>) -> Result<usi
     match val {
         YamlVal::Int(n) if *n >= 1 => usize::try_from(*n)
             .map_err(|_| ParseError::new(format!("Integer out of range for {key}"), line)),
-        _ => Err(ParseError::new(format!("Use a positive number for {key}"), line)),
+        _ => Err(ParseError::new(
+            format!("Use a positive number for {key}"),
+            line,
+        )),
     }
 }
 
@@ -802,13 +863,6 @@ fn expect_str_list(
     }
 }
 
-#[derive(Clone, Debug)]
-enum ListTarget {
-    Paths,
-    Section(String, String, usize),
-    Submap(String, String, String, usize),
-}
-
 fn missing_value(key: &str, line: usize) -> ParseError {
     ParseError::new(
         format!("Give {key} a value. For an empty list write []"),
@@ -816,673 +870,389 @@ fn missing_value(key: &str, line: usize) -> ParseError {
     )
 }
 
-fn root_setting(key: &str, line: usize) -> ParseError {
-    ParseError::new(
-        format!("Put {key} in the GUARDS.md at the top of the repository"),
-        Some(line),
-    )
+/// Decode the entire file, including the prose below the settings.
+pub fn decode_policy(bytes: &[u8]) -> Result<&str, ParseError> {
+    std::str::from_utf8(bytes).map_err(|err| {
+        let prefix = &bytes[..err.valid_up_to()];
+        let line = prefix.iter().filter(|&&b| b == b'\n').count() + 1;
+        ParseError::new("Save the file as UTF-8", Some(line))
+    })
+}
+
+pub fn parse_policy_bytes(bytes: &[u8]) -> Result<Policy, ParseError> {
+    parse_policy(decode_policy(bytes)?)
+}
+
+// A denylist can precede its limit. Only versions take precedence over earlier errors.
+fn header_settings(lines: &[&str]) -> Result<usize, ParseError> {
+    let mut found = false;
+    let mut redaction = false;
+    let mut limit = None;
+    for (i, raw) in lines.iter().enumerate().skip(1) {
+        if *raw == "---" {
+            break;
+        }
+        let (text, colon) = scan_line(raw, None)?;
+        if text.is_empty() {
+            continue;
+        }
+        let indent = raw.len() - raw.trim_start_matches(' ').len();
+        if indent == 0 {
+            redaction = false;
+        }
+        let Some(colon) = colon else {
+            continue;
+        };
+        let name = text[..colon].trim_end_matches(' ');
+        let key = unquote_string(name, i + 1).unwrap_or_default();
+        let value = text[colon + 1..].trim_start_matches(' ');
+        if indent == 0 {
+            let pii = matches!(key.as_str(), "redaction" | "pii_redaction");
+            redaction = pii && value.is_empty();
+            if key != "guards_spec" {
+                continue;
+            }
+            found = true;
+            if value.is_empty() || value.starts_with(['[', '{', '*', '&', '|', '>', '@', '`']) {
+                continue;
+            }
+            let Ok(version) = unquote_string(value, i + 1) else {
+                continue;
+            };
+            if version != "1.0" && scan_line(value, Some(i + 1)).is_ok() {
+                return Err(ParseError::new(
+                    format!(
+                        "this file is written for {version}, and this program reads 1.0. \
+                         Update the program"
+                    ),
+                    Some(i + 1),
+                ));
+            }
+        } else if redaction && indent == 2 && key == "max_token_chars" && limit.is_none() {
+            let parsed = value.parse::<usize>().ok();
+            limit = parsed.filter(|n| !value.starts_with('+') && (64..=16384).contains(n));
+        }
+    }
+    if !found {
+        return Err(ParseError::new("Add guards_spec: \"1.0\"", Some(1)));
+    }
+    Ok(limit.unwrap_or(2048))
+}
+
+fn set_scalar(
+    p: &mut Policy,
+    key: &str,
+    label: &str,
+    raw: &str,
+    line: usize,
+) -> Result<(), ParseError> {
+    let at = Some(line);
+    let invalid = || ParseError::new(format!("Invalid value for {label}"), at);
+    if key == "guards_spec" {
+        return match unquote_string(raw, line)?.as_str() {
+            "1.0" => Ok(()),
+            _ => Err(invalid()),
+        };
+    }
+    if matches!(key, "$schema" | "issuer" | "standard" | "license") {
+        let text = parse_text(raw, line, false)?;
+        match key {
+            "issuer" => p.issuer = text,
+            "standard" => p.standard = text,
+            "license" => p.license = text,
+            _ => {}
+        }
+        return Ok(());
+    }
+    let value = parse_scalar(raw, line, false)?;
+    let boolean = || expect_bool(&value, label, at);
+    let number = |low: usize, high: usize| {
+        let n = expect_pos_usize(&value, label, at)?;
+        if (low..=high).contains(&n) {
+            Ok(n)
+        } else {
+            Err(invalid())
+        }
+    };
+    let text = match &value {
+        YamlVal::Str(s) => s.as_str(),
+        _ => "",
+    };
+    let pr = &mut p.pii_redaction;
+    let pg = &mut p.premise_guard;
+    let b = &mut p.boundaries;
+    match key {
+        "mode" if matches!(text, "enforce" | "dry-run") => p.mode = text.into(),
+        "preset" => match text {
+            "coding-agent" | "support-vault" | "clinical-building-block" | "custom" => {
+                p.preset = text.into();
+            }
+            _ => return Err(invalid()),
+        },
+        "allow_subdir_relax" => p.allow_subdir_relax = boolean()?,
+        "boundaries.input" if text_boundary_rank(text).is_some() => b.input = text.into(),
+        "boundaries.tool_call" if tool_call_boundary_rank(text).is_some() => {
+            b.tool_call = text.into();
+        }
+        "boundaries.tool_output" if text_boundary_rank(text).is_some() => {
+            b.tool_output = text.into();
+        }
+        "boundaries.stream_output" if text_boundary_rank(text).is_some() => {
+            b.stream_output = text.into();
+        }
+        "boundaries.memory_write" if memory_write_boundary_rank(text).is_some() => {
+            b.memory_write = match text {
+                "verify_and_redact" => "redact".into(),
+                _ => text.into(),
+            };
+        }
+        "pii_redaction.enabled" => pr.enabled = boolean()?,
+        "pii_redaction.style" if VALID_STYLES.contains(&text) => pr.style = text.into(),
+        "pii_redaction.code_diff_immunity" => pr.code_diff_immunity = boolean()?,
+        "pii_redaction.holdback_chars" => pr.holdback_chars = number(64, 1024)?,
+        "pii_redaction.max_token_chars" => pr.max_token_chars = number(64, 16384)?,
+        "pii_redaction.max_block_chars" => pr.max_block_chars = number(256, 65536)?,
+        "pii_redaction.vault_enabled" => pr.vault_enabled = boolean()?,
+        "premise_guard.enabled" => pg.enabled = boolean()?,
+        "premise_guard.cue_gate" => pg.cue_gate = boolean()?,
+        "premise_guard.fail_open" => pg.fail_open = boolean()?,
+        "premise_guard.revisions" if matches!(text, "allow" | "deny") => {
+            pg.revisions = text.into();
+        }
+        "premise_guard.min_confidence" => {
+            let n = match value {
+                YamlVal::Float(f) => f,
+                YamlVal::Int(i) => i as f64,
+                _ => return Err(invalid()),
+            };
+            if !(0.0..=1.0).contains(&n) {
+                return Err(invalid());
+            }
+            pg.min_confidence = n;
+        }
+        _ => return Err(invalid()),
+    }
+    Ok(())
+}
+
+fn check_entry(owner: &str, item: &str, limit: usize, line: usize) -> Result<(), ParseError> {
+    let message = match owner {
+        "presets" if !VALID_PRESETS.contains(&item) => "Unknown PII preset",
+        "categories" if !is_valid_category(item) => "Unknown PII category",
+        "denylist" if item.chars().count() > limit => "Entry exceeds max_token_chars",
+        _ => return Ok(()),
+    };
+    Err(ParseError::new(message, Some(line)))
+}
+
+fn read_list(
+    lines: &[&str],
+    index: &mut usize,
+    indent: usize,
+    owner: &str,
+    value: &str,
+    limit: usize,
+) -> Result<Vec<String>, ParseError> {
+    let line = *index;
+    let paths = owner == "deny_paths";
+    if !value.is_empty() {
+        let parsed = parse_scalar(value, line, paths)?;
+        let items = expect_str_list(&parsed, owner, Some(line))?;
+        for item in &items {
+            check_entry(owner, item, limit, line)?;
+        }
+        return Ok(if paths { items } else { unique_items(items) });
+    }
+    let mut items = Vec::new();
+    while let Some(&raw) = lines.get(*index) {
+        let number = *index + 1;
+        let (text, _) = scan_line(raw, Some(number))?;
+        if !text.is_empty() {
+            if text != "-" && !text.starts_with("- ") {
+                break;
+            }
+            if raw.len() - raw.trim_start_matches(' ').len() != indent + 2 {
+                return Err(ParseError::new(
+                    "Indent each entry two spaces",
+                    Some(number),
+                ));
+            }
+            let item = parse_text(text[1..].trim_matches(' '), number, paths)?;
+            check_entry(owner, &item, limit, number)?;
+            items.push(item);
+        }
+        *index += 1;
+    }
+    if items.is_empty() {
+        return Err(missing_value(owner, line));
+    }
+    Ok(if paths { items } else { unique_items(items) })
+}
+
+fn unique_items(mut items: Vec<String>) -> Vec<String> {
+    if items.len() > 1 {
+        let mut seen = HashSet::new();
+        items.retain(|item| seen.insert(item.clone()));
+    }
+    items
+}
+
+fn unique_paths(mut paths: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    paths.retain(|path| seen.insert(path.trim_start_matches('/').to_ascii_lowercase()));
+    paths
 }
 
 pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
     let markdown = markdown.strip_prefix('\u{feff}').unwrap_or(markdown);
     let normalized = markdown.replace("\r\n", "\n");
     let lines: Vec<&str> = normalized.split('\n').collect();
-    if lines.is_empty() || lines[0] != "---" {
+    if lines[0] != "---" {
         return Err(ParseError::new("Start the file with ---", Some(1)));
     }
-
-    let mut end_idx = None;
-    for (idx, line) in lines.iter().enumerate().skip(1) {
-        if *line == "---" {
-            end_idx = Some(idx);
-            break;
-        }
-    }
-    let Some(end_idx) = end_idx else {
-        return Err(ParseError::new(
-            "End the settings with --- on its own line",
-            Some(lines.len()),
-        ));
-    };
-
-    let mut pending: Option<(usize, usize, String)> = None;
-    let mut root_only = None;
+    let limit = header_settings(&lines)?;
+    let mut policy = Policy::default();
+    let mut seen = HashSet::new();
+    let mut section = String::new();
+    let mut tools = false;
     let mut redaction = false;
-    let mut positions = HashMap::new();
-    let mut root: BTreeMap<String, YamlVal> = BTreeMap::new();
-    let mut current_section: Option<String> = None;
-    let mut current_submap: Option<String> = None;
-    let mut current_list_target: Option<ListTarget> = None;
-
-    for (i, raw_line) in lines.iter().enumerate().take(end_idx).skip(1) {
-        let line_num = i + 1;
-        if raw_line.contains('\t') {
-            return Err(ParseError::new("Use spaces instead of tabs", Some(line_num)));
-        }
-        let trimmed = strip_inline_comment(raw_line);
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+    let mut pending: Option<(usize, usize, String)> = None;
+    let mut top: Vec<String> = Vec::new();
+    let mut legacy: Vec<String> = Vec::new();
+    let mut index = 1;
+    while index < lines.len() {
+        let raw = lines[index];
+        index += 1;
+        let line = index;
+        let at = Some(line);
+        let (text, colon) = scan_line(raw, at)?;
+        if text.is_empty() {
             continue;
         }
-
-        let leading_spaces = raw_line.len() - raw_line.trim_start_matches(' ').len();
-        if leading_spaces % 2 != 0 {
-            return Err(ParseError::new(
-                "Indentation must use multiples of 2 spaces",
-                Some(line_num),
-            ));
-        }
-
-        if trimmed == "-" {
-            return Err(ParseError::new("Write an entry or use []", Some(line_num)));
-        }
-        if let Some(item_raw) = trimmed.strip_prefix("- ") {
-            pending = None;
-            let Some(target) = &current_list_target else {
-                return Err(ParseError::new(
-                    "Unexpected list item without a parent key",
-                    Some(line_num),
-                ));
-            };
-            let parent_indent = match target {
-                ListTarget::Paths => 0,
-                ListTarget::Section(_, _, indent) | ListTarget::Submap(_, _, _, indent) => *indent,
-            };
-            if leading_spaces != parent_indent + 2 {
-                return Err(ParseError::new(
-                    "Indent each list entry two spaces below its key",
-                    Some(line_num),
-                ));
-            }
-            let paths = matches!(target, ListTarget::Paths)
-                || matches!(target, ListTarget::Section(_, key, _) if key == "deny_paths");
-            let item_str = parse_text(item_raw.trim(), line_num, paths)?;
-            match target {
-                ListTarget::Paths => {
-                    let Some(YamlVal::List(items)) = root.get_mut("deny_paths") else {
-                        return Err(ParseError::new("Write deny_paths as a list", Some(line_num)));
-                    };
-                    items.push(item_str);
-                }
-                ListTarget::Section(sec, key, _) => {
-                    let Some(YamlVal::Map(sec_map)) = root.get_mut(sec) else {
-                        return Err(ParseError::new("Invalid section map", Some(line_num)));
-                    };
-                    let Some(YamlVal::List(arr)) = sec_map.get_mut(key) else {
-                        return Err(ParseError::new(
-                            format!("Cannot append list item to non-array \"{key}\""),
-                            Some(line_num),
-                        ));
-                    };
-                    arr.push(item_str);
-                }
-                ListTarget::Submap(sec, sub, tool, _) => {
-                    let Some(YamlVal::Map(sec_map)) = root.get_mut(sec) else {
-                        return Err(ParseError::new("Invalid section map", Some(line_num)));
-                    };
-                    let Some(YamlVal::Map(sub_map)) = sec_map.get_mut(sub) else {
-                        return Err(ParseError::new("Invalid nested submap", Some(line_num)));
-                    };
-                    let Some(YamlVal::List(arr)) = sub_map.get_mut(tool) else {
-                        return Err(ParseError::new(
-                            format!("Cannot append list item to non-array \"{tool}\""),
-                            Some(line_num),
-                        ));
-                    };
-                    arr.push(item_str);
-                }
-            }
-            continue;
-        }
-
-        if let Some((indent, line, key)) = pending.take() {
-            if leading_spaces <= indent {
-                return Err(missing_value(&key, line));
+        let indent = raw.len() - raw.trim_start_matches(' ').len();
+        if let Some((level, start, key)) = pending.take() {
+            if indent <= level && !text.starts_with("- ") {
+                return Err(missing_value(&key, start));
             }
         }
-        current_list_target = None;
-        let Some(colon_idx) = trimmed.find(':') else {
-            return Err(ParseError::new(
-                "Write a key followed by a colon and a value",
-                Some(line_num),
-            ));
+        if raw == "---" {
+            if policy.has_paths {
+                let paths = top.iter().chain(&legacy).map(|p| normalize_deny_pattern(p));
+                policy.pii_redaction.deny_paths = unique_paths(paths.collect());
+            }
+            return Ok(policy);
+        }
+        let Some(colon) = colon else {
+            return Err(ParseError::new("Write a key followed by a colon", at));
         };
-        if colon_idx == 0 {
-            return Err(ParseError::new(
-                "Write a key followed by a colon and a value",
-                Some(line_num),
-            ));
-        }
-
-        let key = unquote_string(trimmed[..colon_idx].trim(), line_num)?;
-        if FORBIDDEN_KEYS.contains(&key.as_str()) {
-            return Err(ParseError::new(
-                format!("Forbidden key \"{key}\""),
-                Some(line_num),
-            ));
-        }
-        let rest = strip_inline_comment(&trimmed[colon_idx + 1..]);
-
-        if rest.is_empty() {
-            pending = Some((leading_spaces, line_num, key.clone()));
-        }
-        if leading_spaces == 0 {
-            let child_keys = ["guards_spec", "$schema", "deny_paths", "pii_redaction"];
-            if !child_keys.contains(&key.as_str()) {
-                root_only.get_or_insert_with(|| root_setting(&key, line_num));
-            }
-            let key = match key.as_str() {
-                "redaction" => {
-                    redaction = true;
-                    "pii_redaction".to_string()
-                }
-                "anti_gaslighting" => "premise_guard".to_string(),
-                _ => key,
-            };
-            current_section = None;
-            current_submap = None;
-            if positions.insert(key.clone(), line_num).is_some() {
-                return Err(ParseError::new(
-                    format!("Write {key} only once, under one name"),
-                    Some(line_num),
-                ));
-            }
-            if key == "deny_paths" && rest.is_empty() {
-                root.insert(key, YamlVal::List(Vec::new()));
-                current_list_target = Some(ListTarget::Paths);
-            } else if rest == "{}" {
-                root.insert(key, YamlVal::Map(BTreeMap::new()));
-            } else if rest.is_empty() {
-                root.insert(key.clone(), YamlVal::Map(BTreeMap::new()));
-                current_section = Some(key);
-            } else {
-                let value = if key == "guards_spec" {
-                    YamlVal::Str(unquote_string(rest, line_num)?)
-                } else if matches!(key.as_str(), "$schema" | "issuer" | "standard" | "license") {
-                    YamlVal::Str(parse_text(rest, line_num, false)?)
-                } else {
-                    parse_scalar(rest, line_num, key == "deny_paths")?
-                };
-                root.insert(key, value);
-            }
-        } else if leading_spaces == 2 {
-            let Some(sec) = current_section.clone() else {
-                return Err(ParseError::new(
-                    format!("Indented key \"{key}\" has no parent section"),
-                    Some(line_num),
-                ));
-            };
-            current_submap = None;
-            let path_key = format!("{sec}.{key}");
-            if sec == "pii_redaction" {
-                if redaction && key == "deny_paths" {
-                    return Err(ParseError::new(
-                        "Move deny_paths to the top of the file",
-                        Some(line_num),
-                    ));
-                }
-                if key != "deny_paths" {
-                    root_only.get_or_insert_with(|| root_setting(&path_key, line_num));
-                }
-            }
-            if positions.insert(path_key.clone(), line_num).is_some() {
-                return Err(ParseError::new(
-                    format!("Duplicate key \"{path_key}\""),
-                    Some(line_num),
-                ));
-            }
-            let Some(YamlVal::Map(parent_obj)) = root.get_mut(&sec) else {
-                return Err(ParseError::new(
-                    format!("Section \"{sec}\" must be a mapping"),
-                    Some(line_num),
-                ));
-            };
-            if rest.is_empty() {
-                if key == "vault_allow_tools" {
-                    parent_obj.insert(key.clone(), YamlVal::Map(BTreeMap::new()));
-                    current_submap = Some(key);
-                } else {
-                    parent_obj.insert(key.clone(), YamlVal::List(Vec::new()));
-                    current_list_target = Some(ListTarget::Section(sec, key, 2));
-                }
-            } else if rest == "{}" {
-                parent_obj.insert(key, YamlVal::Map(BTreeMap::new()));
-            } else {
-                let value = parse_scalar(rest, line_num, key == "deny_paths")?;
-                parent_obj.insert(key, value);
-            }
-        } else if leading_spaces == 4 {
-            let (Some(sec), Some(sub)) = (current_section.clone(), current_submap.clone()) else {
-                return Err(ParseError::new(
-                    format!("Deeply indented key \"{key}\" has no nested map parent"),
-                    Some(line_num),
-                ));
-            };
-            let tool_key = unquote_string(&key, line_num)?;
-            if FORBIDDEN_KEYS.contains(&tool_key.as_str()) {
-                return Err(ParseError::new(
-                    format!("Forbidden tool key \"{tool_key}\""),
-                    Some(line_num),
-                ));
-            }
-            let path_key = format!("{sec}.{sub}.{tool_key}");
-            if positions.insert(path_key.clone(), line_num).is_some() {
-                return Err(ParseError::new(
-                    format!("Duplicate key \"{path_key}\""),
-                    Some(line_num),
-                ));
-            }
-            let Some(YamlVal::Map(sec_map)) = root.get_mut(&sec) else {
-                return Err(ParseError::new("Invalid section map", Some(line_num)));
-            };
-            let Some(YamlVal::Map(sub_obj)) = sec_map.get_mut(&sub) else {
-                return Err(ParseError::new("Invalid nested submap", Some(line_num)));
-            };
-            if rest.is_empty() {
-                sub_obj.insert(tool_key.clone(), YamlVal::List(Vec::new()));
-                current_list_target = Some(ListTarget::Submap(sec, sub, tool_key, 4));
-            } else {
-                sub_obj.insert(tool_key, parse_scalar(rest, line_num, false)?);
-            }
+        let raw_key = text[..colon].trim_end_matches(' ');
+        let mut key = if indent == 4 {
+            parse_text(raw_key, line, false)?
         } else {
-            return Err(ParseError::new(
-                "Maximum nesting depth (4 spaces) exceeded",
-                Some(line_num),
-            ));
-        }
-    }
-
-    if let Some((_, line, key)) = pending {
-        return Err(missing_value(&key, line));
-    }
-    let at = |key: &str| positions.get(key).copied();
-    let boolean = |v: &YamlVal, key: &str| expect_bool(v, key, at(key));
-    let number = |v: &YamlVal, key: &str| expect_pos_usize(v, key, at(key));
-    let list = |v: &YamlVal, key: &str| expect_str_list(v, key, at(key));
-    if let Some(line) = at("pii_redaction") {
-        if at("pii_redaction.deny_paths").is_none() {
-            root_only.get_or_insert_with(|| root_setting("pii_redaction", line));
-        }
-    }
-    let mut policy = Policy {
-        root_only,
-        has_paths: at("deny_paths").is_some() || at("pii_redaction.deny_paths").is_some(),
-        ..Policy::default()
-    };
-    let mut paths = Vec::new();
-    if let Some(value) = root.get("deny_paths") {
-        paths = list(value, "deny_paths")?;
-    }
-
-    for top_key in root.keys() {
-        if !VALID_TOP_KEYS.contains(&top_key.as_str()) {
-            return Err(ParseError::new(
-                format!("Unknown top-level key \"{top_key}\""),
-                at(top_key),
-            ));
-        }
-    }
-
-    if let Some(schema_val) = root.get("$schema") {
-        match schema_val {
-            YamlVal::Str(s) if !s.trim().is_empty() => {}
-            _ => {
-                return Err(ParseError::new(
-                    "Expected non-empty string for $schema",
-                    at("$schema"),
-                ))
-            }
-        }
-    }
-
-    let Some(YamlVal::Str(version)) = root.get("guards_spec") else {
-        return Err(ParseError::new(
-            "Add guards_spec: \"1.0\"",
-            at("guards_spec").or(Some(end_idx + 1)),
-        ));
-    };
-    if version != "1.0" {
-        return Err(ParseError::new(
-            format!("This file is written for {version} and this program reads 1.0. Update it"),
-            at("guards_spec"),
-        ));
-    }
-
-    for key in ["issuer", "standard", "license"] {
-        if root.get(key).is_some_and(|v| !matches!(v, YamlVal::Str(_))) {
-            return Err(ParseError::new(format!("Write {key} as text"), at(key)));
-        }
-    }
-    if let Some(YamlVal::Str(s)) = root.get("issuer") {
-        if !s.trim().is_empty() {
-            policy.issuer = s.trim().to_string();
-        }
-    }
-    if let Some(YamlVal::Str(s)) = root.get("standard") {
-        if !s.trim().is_empty() {
-            policy.standard = s.trim().to_string();
-        }
-    }
-    if let Some(YamlVal::Str(s)) = root.get("license") {
-        if !s.trim().is_empty() {
-            policy.license = s.trim().to_string();
-        }
-    }
-
-    if let Some(mode_val) = root.get("mode") {
-        match mode_val {
-            YamlVal::Str(m) if m == "enforce" || m == "dry-run" => {
-                policy.mode = m.clone();
-            }
-            _ => return Err(ParseError::new("Invalid mode", at("mode"))),
-        }
-    }
-
-    if let Some(preset_val) = root.get("preset") {
-        match preset_val {
-            YamlVal::Str(p)
-                if matches!(
-                    p.as_str(),
-                    "coding-agent" | "support-vault" | "clinical-building-block" | "custom"
-                ) =>
-            {
-                policy.preset = p.clone();
-            }
-            _ => return Err(ParseError::new("Invalid preset", at("preset"))),
-        }
-    }
-
-    if let Some(relax_val) = root.get("allow_subdir_relax") {
-        policy.allow_subdir_relax = boolean(relax_val, "allow_subdir_relax")?;
-    }
-
-    if let Some(b_val) = root.get("boundaries") {
-        let YamlVal::Map(boundaries) = b_val else {
-            return Err(ParseError::new("boundaries must be a mapping", at("boundaries")));
+            unquote_string(raw_key, line)?
         };
-        for b_key in boundaries.keys() {
-            if !VALID_BOUNDARY_KEYS.contains(&b_key.as_str()) {
-                return Err(ParseError::new(
-                    format!("Unknown boundaries key \"{b_key}\""),
-                    at(&format!("boundaries.{b_key}")),
-                ));
-            }
+        if key.is_empty() || FORBIDDEN_KEYS.contains(&key.as_str()) {
+            return Err(ParseError::new("Use a valid key", at));
         }
-        if let Some(v) = boundaries.get("input") {
-            let YamlVal::Str(s) = v else {
-                return Err(ParseError::new(
-                    "Invalid boundaries.input action",
-                    at("boundaries.input"),
-                ));
-            };
-            if text_boundary_rank(s).is_none() {
-                return Err(ParseError::new(
-                    format!("Invalid boundaries.input action \"{s}\""),
-                    at("boundaries.input"),
-                ));
-            }
-            policy.boundaries.input = s.clone();
+        let value = text[colon + 1..].trim_start_matches(' ');
+        if indent <= 2 {
+            tools = false;
         }
-        if let Some(v) = boundaries.get("tool_call") {
-            let YamlVal::Str(s) = v else {
-                return Err(ParseError::new(
-                    "Invalid boundaries.tool_call action",
-                    at("boundaries.tool_call"),
-                ));
-            };
-            if tool_call_boundary_rank(s).is_none() {
-                return Err(ParseError::new(
-                    format!("Invalid boundaries.tool_call action \"{s}\""),
-                    at("boundaries.tool_call"),
-                ));
-            }
-            policy.boundaries.tool_call = s.clone();
-        }
-        if let Some(v) = boundaries.get("tool_output") {
-            let YamlVal::Str(s) = v else {
-                return Err(ParseError::new(
-                    "Invalid boundaries.tool_output action",
-                    at("boundaries.tool_output"),
-                ));
-            };
-            if text_boundary_rank(s).is_none() {
-                return Err(ParseError::new(
-                    format!("Invalid boundaries.tool_output action \"{s}\""),
-                    at("boundaries.tool_output"),
-                ));
-            }
-            policy.boundaries.tool_output = s.clone();
-        }
-        if let Some(v) = boundaries.get("stream_output") {
-            let YamlVal::Str(s) = v else {
-                return Err(ParseError::new(
-                    "Invalid boundaries.stream_output action",
-                    at("boundaries.stream_output"),
-                ));
-            };
-            if text_boundary_rank(s).is_none() {
-                return Err(ParseError::new(
-                    format!("Invalid boundaries.stream_output action \"{s}\""),
-                    at("boundaries.stream_output"),
-                ));
-            }
-            policy.boundaries.stream_output = s.clone();
-        }
-        if let Some(v) = boundaries.get("memory_write") {
-            let YamlVal::Str(s) = v else {
-                return Err(ParseError::new(
-                    "Invalid boundaries.memory_write action",
-                    at("boundaries.memory_write"),
-                ));
-            };
-            if memory_write_boundary_rank(s).is_none() {
-                return Err(ParseError::new(
-                    format!("Invalid boundaries.memory_write action \"{s}\""),
-                    at("boundaries.memory_write"),
-                ));
-            }
-            policy.boundaries.memory_write = s.clone();
-        }
-    }
-
-    if let Some(pii_val) = root.get("pii_redaction") {
-        let YamlVal::Map(pii) = pii_val else {
-            return Err(ParseError::new("Use a map for redaction", at("pii_redaction")));
-        };
-        for p_key in pii.keys() {
-            if !VALID_PII_KEYS.contains(&p_key.as_str()) {
-                return Err(ParseError::new(
-                    format!("Unknown pii_redaction key \"{p_key}\""),
-                    at(&format!("pii_redaction.{p_key}")),
-                ));
-            }
-        }
-        let pr = &mut policy.pii_redaction;
-        if let Some(v) = pii.get("enabled") {
-            pr.enabled = boolean(v, "pii_redaction.enabled")?;
-        }
-        if let Some(v) = pii.get("presets") {
-            let items = list(v, "pii_redaction.presets")?;
-            for item in &items {
-                if !VALID_PRESETS.contains(&item.as_str()) {
-                    return Err(ParseError::new(
-                        format!("Unknown PII preset \"{item}\""),
-                        at("pii_redaction.presets"),
-                    ));
-                }
-            }
-            pr.presets = items;
-        }
-        if let Some(v) = pii.get("categories") {
-            let items = list(v, "pii_redaction.categories")?;
-            for item in &items {
-                if !is_valid_category(item) {
-                    return Err(ParseError::new(
-                        format!("Unknown PII category \"{item}\""),
-                        at("pii_redaction.categories"),
-                    ));
-                }
-            }
-            pr.categories = Some(items);
-        }
-        if let Some(v) = pii.get("style") {
-            match v {
-                YamlVal::Str(s) if VALID_STYLES.contains(&s.as_str()) => {
-                    pr.style = s.clone();
-                }
-                _ => {
-                    return Err(ParseError::new(
-                        "Choose a supported redaction style",
-                        at("pii_redaction.style"),
-                    ))
-                }
-            }
-        }
-        if let Some(v) = pii.get("code_diff_immunity") {
-            pr.code_diff_immunity = boolean(v, "pii_redaction.code_diff_immunity")?;
-        }
-        if let Some(v) = pii.get("holdback_chars") {
-            let hb = number(v, "pii_redaction.holdback_chars")?;
-            if !(64..=1024).contains(&hb) {
-                return Err(ParseError::new(
-                    "pii_redaction.holdback_chars must be in [64, 1024]",
-                    at("pii_redaction.holdback_chars"),
-                ));
-            }
-            pr.holdback_chars = hb;
-        }
-        if let Some(v) = pii.get("max_token_chars") {
-            let mt = number(v, "pii_redaction.max_token_chars")?;
-            if !(64..=16384).contains(&mt) {
-                return Err(ParseError::new(
-                    "pii_redaction.max_token_chars must be in [64, 16384]",
-                    at("pii_redaction.max_token_chars"),
-                ));
-            }
-            pr.max_token_chars = mt;
-        }
-        if let Some(v) = pii.get("max_block_chars") {
-            let mb = number(v, "pii_redaction.max_block_chars")?;
-            if !(256..=65536).contains(&mb) {
-                return Err(ParseError::new(
-                    "pii_redaction.max_block_chars must be in [256, 65536]",
-                    at("pii_redaction.max_block_chars"),
-                ));
-            }
-            pr.max_block_chars = mb;
-        }
-        if let Some(v) = pii.get("vault_enabled") {
-            pr.vault_enabled = boolean(v, "pii_redaction.vault_enabled")?;
-        }
-        if let Some(v) = pii.get("vault_allow_tools") {
-            match v {
-                YamlVal::List(_) => {
-                    return Err(ParseError::new(
-                        "List argument names under each tool in vault_allow_tools",
-                        at("pii_redaction.vault_allow_tools"),
-                    ));
-                }
-                YamlVal::Map(map) => {
-                    let mut allow_map = BTreeMap::new();
-                    for (tool_name, keys_val) in map {
-                        let key_label = format!("pii_redaction.vault_allow_tools.{tool_name}");
-                        let keys = list(keys_val, &key_label)?;
-                        allow_map.insert(tool_name.clone(), keys);
+        let allowed: &[&str] = match indent {
+            0 => {
+                section.clear();
+                match key.as_str() {
+                    "redaction" => {
+                        redaction = true;
+                        key = "pii_redaction".into();
                     }
-                    pr.vault_allow_tools = allow_map;
+                    "anti_gaslighting" => key = "premise_guard".into(),
+                    _ => {}
                 }
-                _ => {
-                    return Err(ParseError::new(
-                        "Invalid pii_redaction.vault_allow_tools map",
-                        at("pii_redaction.vault_allow_tools"),
-                    ));
-                }
+                VALID_TOP_KEYS
             }
-        }
-        if let Some(v) = pii.get("deny_paths") {
-            paths.extend(list(v, "pii_redaction.deny_paths")?);
-        }
-        if let Some(v) = pii.get("allowlist") {
-            pr.allowlist = list(v, "pii_redaction.allowlist")?;
-        }
-        if let Some(v) = pii.get("denylist") {
-            let dl = list(v, "pii_redaction.denylist")?;
-            for term in &dl {
-                let char_len = term.chars().count();
-                if char_len > pr.max_token_chars {
-                    return Err(ParseError::new(
-                        format!(
-                            "pii_redaction.denylist literal length ({char_len}) exceeds max_token_chars ({})",
-                            pr.max_token_chars
-                        ),
-                        at("pii_redaction.denylist"),
-                    ));
-                }
-            }
-            pr.denylist = dl;
-        }
-    }
-
-    if let Some(pg_val) = root.get("premise_guard") {
-        let YamlVal::Map(pg) = pg_val else {
-            return Err(ParseError::new("Use a map for premise_guard", at("premise_guard")));
+            2 => match section.as_str() {
+                "boundaries" => VALID_BOUNDARY_KEYS,
+                "pii_redaction" => VALID_PII_KEYS,
+                "premise_guard" => VALID_PREMISE_KEYS,
+                _ => return Err(ParseError::new("Missing parent section", at)),
+            },
+            4 if tools => &[],
+            _ => return Err(ParseError::new("Unexpected indentation", at)),
         };
-        for pg_key in pg.keys() {
-            if !VALID_PREMISE_KEYS.contains(&pg_key.as_str()) {
-                return Err(ParseError::new(
-                    format!("Unknown premise_guard key \"{pg_key}\""),
-                    at(&format!("premise_guard.{pg_key}")),
-                ));
-            }
+        let field = match indent {
+            0 => key.clone(),
+            2 => format!("{section}.{key}"),
+            _ => format!("pii_redaction.vault_allow_tools.{key}"),
+        };
+        let label = if redaction {
+            field.strip_prefix("pii_").unwrap_or(&field)
+        } else {
+            field.as_str()
+        };
+        if indent != 4 && !allowed.contains(&key.as_str()) {
+            return Err(ParseError::new(format!("Unknown key {label}"), at));
         }
-        let pout = &mut policy.premise_guard;
-        if let Some(v) = pg.get("enabled") {
-            pout.enabled = boolean(v, "premise_guard.enabled")?;
+        let mut read = |owner: &str| {
+            read_list(&lines, &mut index, indent, owner, value, limit).map_err(|mut error| {
+                error.message = format!("In {label}, {}", error.message);
+                error
+            })
+        };
+        if !seen.insert(field.clone()) {
+            return Err(ParseError::new(format!("Use {label} only once"), at));
         }
-        if let Some(v) = pg.get("cue_gate") {
-            pout.cue_gate = boolean(v, "premise_guard.cue_gate")?;
+        if redaction && field == "pii_redaction.deny_paths" {
+            return Err(ParseError::new("Move redaction.deny_paths to the top", at));
         }
-        if let Some(v) = pg.get("min_confidence") {
-            let mc = match v {
-                YamlVal::Float(f) => *f,
-                YamlVal::Int(n) => *n as f64,
-                _ => {
-                    return Err(ParseError::new(
-                        "premise_guard.min_confidence must be in [0, 1]",
-                        at("premise_guard.min_confidence"),
-                    ))
+        let name = key.as_str();
+        let section_key = matches!(name, "boundaries" | "pii_redaction" | "premise_guard");
+        let mapping = (indent == 0 && section_key) || field == "pii_redaction.vault_allow_tools";
+        let list = matches!(
+            key.as_str(),
+            "deny_paths" | "presets" | "categories" | "allowlist" | "denylist"
+        );
+        match field.as_str() {
+            _ if mapping => {
+                if value.is_empty() {
+                    pending = Some((indent, line, label.to_string()));
+                    if indent == 0 {
+                        section = key;
+                    } else {
+                        tools = true;
+                    }
+                } else if value != "{}" {
+                    let message = format!("Expected a mapping for {label}");
+                    return Err(ParseError::new(message, at));
                 }
-            };
-            if !(0.0..=1.0).contains(&mc) {
-                return Err(ParseError::new(
-                    "premise_guard.min_confidence must be in [0, 1]",
-                    at("premise_guard.min_confidence"),
-                ));
             }
-            pout.min_confidence = mc;
-        }
-        if let Some(v) = pg.get("revisions") {
-            match v {
-                YamlVal::Str(r) if r == "allow" || r == "deny" => {
-                    pout.revisions = r.clone();
-                }
-                _ => {
-                    return Err(ParseError::new(
-                        "Set revisions to allow or deny",
-                        at("premise_guard.revisions"),
-                    ))
-                }
+            _ if indent == 4 => {
+                let items = read("")?;
+                policy.pii_redaction.vault_allow_tools.insert(key, items);
             }
-        }
-        if let Some(v) = pg.get("fail_open") {
-            pout.fail_open = boolean(v, "premise_guard.fail_open")?;
+            _ if list => {
+                let items = read(&key)?;
+                let pr = &mut policy.pii_redaction;
+                match field.as_str() {
+                    "deny_paths" => top = items,
+                    "pii_redaction.deny_paths" => legacy = items,
+                    "pii_redaction.presets" => pr.presets = items,
+                    "pii_redaction.categories" => pr.categories = Some(items),
+                    "pii_redaction.allowlist" => pr.allowlist = items,
+                    "pii_redaction.denylist" => pr.denylist = items,
+                    _ => return Err(ParseError::new("Unknown list", at)),
+                }
+                policy.has_paths |= key == "deny_paths";
+            }
+            _ if value.is_empty() => return Err(missing_value(label, line)),
+            _ => set_scalar(&mut policy, &field, label, value, line)?,
         }
     }
-
-    if policy.has_paths {
-        let normalized: Vec<_> = paths.iter().map(|p| normalize_deny_pattern(p)).collect();
-        policy.pii_redaction.deny_paths = union_preserve(&normalized, &[]);
+    if let Some((_, start, key)) = pending {
+        return Err(missing_value(&key, start));
     }
-    Ok(policy)
+    let last = Some(lines.len());
+    Err(ParseError::new("End the settings with ---", last))
 }
 
 fn union_preserve(a: &[String], b: &[String]) -> Vec<String> {
@@ -1525,33 +1295,157 @@ fn expand_categories(pii: &PiiRedaction) -> Vec<String> {
     out
 }
 
+/// Add the explicit child paths at the parent root.
+pub fn merge_policies(parent: &Policy, child: &Policy) -> Policy {
+    merge_policies_in_folder(parent, child, "").expect("the root is a valid folder")
+}
+
 /// Add only the paths written in the child, relative to the configured root.
-pub fn merge_policies(
+pub fn merge_policies_in_folder(
     parent: &Policy,
     child: &Policy,
     child_folder: &str,
 ) -> Result<Policy, ParseError> {
-    if let Some(error) = &child.root_only {
-        return Err(error.clone());
+    if child.has_paths {
+        add_paths(parent, &child.pii_redaction.deny_paths, child_folder)
+    } else {
+        add_paths(parent, &[], child_folder)
+    }
+}
+
+/// Read a subfolder file without interpreting settings from another project.
+pub fn merge_subfolder(
+    parent: &Policy,
+    markdown: &str,
+    child_folder: &str,
+) -> Result<Policy, ParseError> {
+    let (paths, _) = read_subfolder(markdown)?;
+    add_paths(parent, &paths, child_folder)
+}
+
+fn read_subfolder(markdown: &str) -> Result<(Vec<String>, bool), ParseError> {
+    let markdown = markdown.strip_prefix('\u{feff}').unwrap_or(markdown);
+    let normalized = markdown.replace("\r\n", "\n");
+    let mut lines = normalized.split('\n');
+    if lines.next() != Some("---") {
+        return Ok((Vec::new(), false));
+    }
+
+    // Keep the two lists separate so top-level paths always come first.
+    let mut lists = [Vec::new(), Vec::new()];
+    let mut seen = [false; 2];
+    let mut active: Option<(usize, bool)> = None;
+    let mut pending = None;
+    let mut in_pii = false;
+    let mut extra = false;
+    let mut last_line = 1;
+    for (index, raw) in lines.enumerate() {
+        let line = index + 2;
+        last_line = line;
+        if raw.contains('\r') {
+            return Err(ParseError::new("Use LF or CR LF line endings", Some(line)));
+        }
+        let text = raw.trim_matches(' ');
+        if text.is_empty() || text.starts_with('#') {
+            continue;
+        }
+        let indent = raw.len() - raw.trim_start_matches(' ').len();
+        if let Some((level, block)) = active {
+            let item = text == "-" || text.starts_with("- ");
+            if indent > level * 2 || item {
+                if !block || !item || indent != level * 2 + 2 {
+                    return Err(ParseError::new(
+                        "Indent entries two spaces below deny_paths",
+                        Some(line),
+                    ));
+                }
+                let (clean, _) = scan_line(text, Some(line))?;
+                let value = clean[1..].trim_matches(' ');
+                lists[level].push(parse_text(value, line, true)?);
+                pending = None;
+                continue;
+            }
+        }
+        if let Some(start) = pending {
+            return Err(missing_value("deny_paths", start));
+        }
+        active = None;
+        if raw == "---" {
+            let paths = lists
+                .iter()
+                .flatten()
+                .map(|path| normalize_deny_pattern(path))
+                .collect();
+            return Ok((paths, extra));
+        }
+        if indent != 0 && !(in_pii && indent == 2) {
+            continue;
+        }
+        let (name, rest) = text.split_once(':').unwrap_or(("", ""));
+        // Recognize a malformed path key before validating its original spelling.
+        let candidate = name.trim_matches(|c| c == ' ' || bad_blank(c));
+        let key = unquote_string(candidate, line).unwrap_or_default();
+        if indent == 0 {
+            in_pii = key == "pii_redaction" && strip_inline_comment(rest).is_empty();
+            if in_pii || key == "guards_spec" || key == "$schema" {
+                continue;
+            }
+        }
+        let (_, separator) = scan_line(text, None)?;
+        if key != "deny_paths" || separator.is_some_and(|i| i > name.len()) {
+            extra = true;
+            continue;
+        }
+        let (_, colon) = scan_line(text, Some(line))?;
+        if colon != Some(name.len()) {
+            return Err(ParseError::new("Write a space after the colon", Some(line)));
+        }
+        let level = indent / 2;
+        if seen[level] {
+            return Err(ParseError::new(
+                "Write deny_paths only once at this level",
+                Some(line),
+            ));
+        }
+        seen[level] = true;
+        let value = strip_inline_comment(rest);
+        active = Some((level, value.is_empty()));
+        if value.is_empty() {
+            pending = Some(line);
+        } else {
+            let parsed = parse_scalar(value, line, true)?;
+            lists[level] = expect_str_list(&parsed, "deny_paths", Some(line))?;
+        }
+    }
+    Err(ParseError::new(
+        "End the settings with --- on its own line",
+        Some(last_line),
+    ))
+}
+
+fn add_paths(parent: &Policy, paths: &[String], child_folder: &str) -> Result<Policy, ParseError> {
+    if child_folder.split(['/', '\\']).any(|part| part == "..") {
+        return Err(ParseError::new("Remove .. from the folder", None));
+    }
+    let folder = normalize_posix_path(child_folder);
+    if folder.starts_with('!') || folder.contains(['*', '?', '{', '}']) {
+        return Err(ParseError::new(
+            "Folder starts with ! or contains a wildcard or brace",
+            None,
+        ));
     }
     let mut merged = parent.clone();
-    if child.has_paths {
-        let folder = child_folder.replace('\\', "/");
-        let folder = folder.trim_matches('/');
-        let additions: Vec<_> = child
-            .pii_redaction
-            .deny_paths
-            .iter()
-            .map(|pattern| {
-                if folder.is_empty() || folder == "." {
-                    pattern.clone()
-                } else {
-                    format!("{folder}/{}", pattern.trim_start_matches('/'))
-                }
-            })
-            .collect();
-        merged.pii_redaction.deny_paths =
-            union_preserve(&parent.pii_redaction.deny_paths, &additions);
+    if !paths.is_empty() {
+        let additions = paths.iter().map(|pattern| {
+            if folder.is_empty() {
+                pattern.clone()
+            } else {
+                format!("{folder}/{}", pattern.trim_start_matches('/'))
+            }
+        });
+        let mut combined = merged.pii_redaction.deny_paths;
+        combined.extend(additions);
+        merged.pii_redaction.deny_paths = unique_paths(combined);
     }
     Ok(merged)
 }
@@ -1653,13 +1547,40 @@ fn matches_path(pattern: &str, names: &[Vec<char>], suffix: &str) -> bool {
     reachable[1..n].contains(&true) || (reachable[n] && pattern.ends_with(suffix))
 }
 
+/// Compare arbitrary path bytes, preserving Unicode wildcards on valid UTF-8.
+pub fn match_deny_path_bytes<S: AsRef<str>>(path: &[u8], patterns: &[S]) -> bool {
+    if let Ok(text) = std::str::from_utf8(path) {
+        return match_deny_path(text, patterns);
+    }
+    // Map each byte to one character, keeping separators and wildcards intact.
+    let name: String = path.iter().copied().map(char::from).collect();
+    let raw: Vec<String> = patterns
+        .iter()
+        .map(|p| p.as_ref().bytes().map(char::from).collect())
+        .collect();
+    match_deny_path(&name, &raw)
+}
+
+/// Panics with a ParseError if any pattern is invalid.
 pub fn match_deny_path<S: AsRef<str>>(file_path: &str, patterns: &[S]) -> bool {
+    for pat in patterns {
+        if let Some(message) = pattern_error(pat.as_ref()) {
+            std::panic::panic_any(ParseError::new(message, None));
+        }
+    }
     let norm = normalize_posix_path(file_path).to_ascii_lowercase();
     if norm.is_empty() {
         return false;
     }
     let suffix = [
-        ".example", ".sample", ".template", ".defaults", ".dist", ".schema", ".d.ts", ".pub",
+        ".example",
+        ".sample",
+        ".template",
+        ".defaults",
+        ".dist",
+        ".schema",
+        ".d.ts",
+        ".pub",
     ]
     .into_iter()
     .find(|s| norm.ends_with(*s))
@@ -1874,6 +1795,7 @@ pub struct PolicyTreeReport {
     pub root_dir: String,
     pub files_checked: usize,
     pub errors: Vec<String>,
+    pub notices: Vec<String>,
     pub policies: Vec<PolicySummary>,
     pub root_policy: Policy,
 }
@@ -1891,6 +1813,10 @@ impl PolicyTreeReport {
             "errors".to_string(),
             JsonValue::Array(self.errors.iter().cloned().map(JsonValue::Str).collect()),
         );
+        if !self.notices.is_empty() {
+            let notices = self.notices.iter().cloned().map(JsonValue::Str).collect();
+            root.insert("notices".to_string(), JsonValue::Array(notices));
+        }
         let pol_arr = self
             .policies
             .iter()
@@ -1985,6 +1911,7 @@ pub fn validate_policy_tree(target_dir: &Path) -> PolicyTreeReport {
             root_dir: root_str,
             files_checked: 0,
             errors: vec!["No GUARDS.md found".to_string()],
+            notices: Vec::new(),
             policies: Vec::new(),
             root_policy: Policy::default(),
         };
@@ -1992,6 +1919,7 @@ pub fn validate_policy_tree(target_dir: &Path) -> PolicyTreeReport {
 
     let mut parsed_by_dir: HashMap<PathBuf, Policy> = HashMap::new();
     let mut errors = Vec::new();
+    let mut notices = Vec::new();
     let mut policies = Vec::new();
 
     for fpath in &files {
@@ -2000,38 +1928,50 @@ pub fn validate_policy_tree(target_dir: &Path) -> PolicyTreeReport {
             .unwrap_or(fpath)
             .to_string_lossy()
             .replace('\\', "/");
-        match fs::read_to_string(fpath) {
-            Ok(raw) => match parse_policy(&raw) {
-                Ok(parsed) => {
-                    let cur_dir = fpath.parent().unwrap_or(target_dir).to_path_buf();
-                    let effective = if cur_dir == target_dir {
-                        parsed
-                    } else {
-                        let parent = cur_dir
-                            .ancestors()
-                            .skip(1)
-                            .find_map(|dir| parsed_by_dir.get(dir));
-                        let folder = rel.rsplit_once('/').map_or("", |(dir, _)| dir);
-                        let defaults = Policy::default();
-                        match merge_policies(parent.unwrap_or(&defaults), &parsed, folder) {
-                            Ok(policy) => policy,
-                            Err(e) => {
-                                errors.push(format!("{rel}: {e}"));
-                                continue;
-                            }
-                        }
-                    };
-                    policies.push(PolicySummary {
-                        file: rel,
-                        mode: effective.mode.clone(),
-                        boundaries: effective.boundaries.clone(),
-                        deny_paths_count: effective.pii_redaction.deny_paths.len(),
-                        vault_enabled: effective.pii_redaction.vault_enabled,
-                    });
-                    parsed_by_dir.insert(cur_dir, effective);
+        let bytes = match fs::read(fpath) {
+            Ok(text) => text,
+            Err(err) => {
+                errors.push(format!("{rel}: {err}"));
+                continue;
+            }
+        };
+        let raw = match decode_policy(&bytes) {
+            Ok(text) => text,
+            Err(err) => {
+                errors.push(format!("{rel}: {err}"));
+                continue;
+            }
+        };
+        let cur_dir = fpath.parent().unwrap_or(target_dir);
+        let result = if cur_dir == target_dir {
+            parse_policy(raw)
+        } else {
+            read_subfolder(raw).and_then(|(paths, extra)| {
+                if extra {
+                    notices.push(format!(
+                        "{rel}: only its deny_paths are read (a GUARDS.md below the top \
+                         adds closed files and sets nothing else)"
+                    ));
                 }
-                Err(err) => errors.push(format!("{rel}: {err}")),
-            },
+                let parent = cur_dir
+                    .ancestors()
+                    .skip(1)
+                    .find_map(|dir| parsed_by_dir.get(dir));
+                let folder = rel.rsplit_once('/').map_or("", |(dir, _)| dir);
+                add_paths(parent.unwrap_or(&Policy::default()), &paths, folder)
+            })
+        };
+        match result {
+            Ok(effective) => {
+                policies.push(PolicySummary {
+                    file: rel,
+                    mode: effective.mode.clone(),
+                    boundaries: effective.boundaries.clone(),
+                    deny_paths_count: effective.pii_redaction.deny_paths.len(),
+                    vault_enabled: effective.pii_redaction.vault_enabled,
+                });
+                parsed_by_dir.insert(cur_dir.to_path_buf(), effective);
+            }
             Err(err) => errors.push(format!("{rel}: {err}")),
         }
     }
@@ -2043,6 +1983,7 @@ pub fn validate_policy_tree(target_dir: &Path) -> PolicyTreeReport {
         root_dir: root_str,
         files_checked: files.len(),
         errors,
+        notices,
         policies,
         root_policy,
     }

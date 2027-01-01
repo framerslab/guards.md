@@ -254,12 +254,48 @@ func TestPolicyTreeUsesOnlyTheConfiguredRoot(t *testing.T) {
 	}
 	write(sub, "mode: enforce")
 	report = core.ValidatePolicyTree(root)
-	if report.OK || len(report.Errors) != 1 || !strings.Contains(report.Errors[0], "line 3") || !strings.Contains(report.Errors[0], "mode") {
-		t.Fatalf("expected a child mode error, got %v", report.Errors)
+	if !report.OK || len(report.Notices) != 1 || report.Policies[1].Mode != "dry-run" || report.Policies[1].DenyPathsCount != 0 {
+		t.Fatalf("expected only a notice for the child mode, got %+v", report)
 	}
+	write(sub, "mode: enforce\ndeny_paths:\n  - a//b")
+	report = core.ValidatePolicyTree(root)
+	if report.OK || len(report.Errors) != 1 || !strings.Contains(report.Errors[0], "apps/pay/GUARDS.md: GUARDS.md line 5") {
+		t.Fatalf("expected a child list error, got %v", report.Errors)
+	}
+	write(sub, "mode: enforce")
 	write(root, "unsupported: true")
 	if _, err := guards.LoadPolicy(sub); err != nil {
 		t.Fatalf("read above the configured folder: %v", err)
+	}
+}
+
+func TestMergeSubfolderReadsOnlyPathLists(t *testing.T) {
+	parent, err := guards.ParsePolicy("---\nguards_spec: 1.0\ndeny_paths: []\n---")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, child := range []string{"# No settings", "---\nmode: invalid\n---"} {
+		merged, err := guards.MergeSubfolder(parent, child, "app")
+		if err != nil || len(merged.PIIRedaction.DenyPaths) != 0 {
+			t.Fatalf("unexpected additions: %+v, %v", merged, err)
+		}
+	}
+	child := "---\nactions:\n  deny_paths: [!ignored]\npii_redaction:\n  other:\n    deny_paths: bad\n  deny_paths: [second, first]\ndeny_paths: [first]\n---"
+	merged, err := guards.MergeSubfolder(parent, child, "app")
+	if err != nil || strings.Join(merged.PIIRedaction.DenyPaths, ",") != "app/**/first,app/**/second" {
+		t.Fatalf("unexpected paths: %+v, %v", merged, err)
+	}
+	for settings, line := range map[string]int{
+		"deny_paths: []\ndeny_paths: []\n---":                     3,
+		"pii_redaction:\n  deny_paths: wrong\n---":                3,
+		"pii_redaction:\n  deny_paths: []\n  deny_paths: []\n---": 4,
+		"deny_paths: []":        2,
+		"deny_paths:\n  -\n---": 3,
+	} {
+		var pe *guards.ParseError
+		if _, err := guards.MergeSubfolder(parent, "---\n"+settings, "app"); !errors.As(err, &pe) || pe.Line != line {
+			t.Fatalf("expected line %d, got %v", line, err)
+		}
 	}
 }
 
@@ -273,7 +309,7 @@ func TestPathSyntaxAndScope(t *testing.T) {
 		"pii_redaction:\n  allowlist:\n# comment": 4,
 		"pii_redaction:\n  deny_paths: [a//b]":    4,
 		"deny_paths: [a,]":                        3,
-		"deny_paths: [*.csv]":                     3,
+		"redaction:\n  denylist: [*.csv]":         4,
 	} {
 		var pe *guards.ParseError
 		if _, err := guards.ParsePolicy(header + settings + "\n---"); !errors.As(err, &pe) || pe.Line != want {
@@ -330,11 +366,7 @@ func TestConformanceFixtures(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse parent: %v", err)
 			}
-			child, err := guards.ParsePolicy(c.ChildMarkdown)
-			if err != nil {
-				t.Fatalf("parse child: %v", err)
-			}
-			merged, err := guards.MergePolicies(parent, child, c.ChildFolder)
+			merged, err := guards.MergeSubfolder(parent, c.ChildMarkdown, c.ChildFolder)
 			if (err != nil) != c.ExpectedError {
 				t.Fatalf("expected merge error %t, got %v", c.ExpectedError, err)
 			}
@@ -428,8 +460,10 @@ func TestConformanceFixtures(t *testing.T) {
 		checked++
 	}
 
-	if checked != 163 {
-		t.Fatalf("expected 163 conformance checks, ran %d", checked)
+	want := len(suite.ParseValid) + len(suite.ParseInvalid) + len(suite.MergeMonotonic) +
+		len(suite.DenyPathCases) + len(suite.StreamingVectors) + len(suite.ConvertGuardrailsCases)
+	if checked != want {
+		t.Fatalf("expected %d conformance checks, ran %d", want, checked)
 	}
 }
 
@@ -639,8 +673,8 @@ func TestStreamingDrainOversizedAndStyles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := guards.MergePolicies(parent, child, "apps/pay"); err == nil || !strings.Contains(err.Error(), "boundaries") {
-		t.Fatalf("expected a root-only boundaries error, got %v", err)
+	if merged, err := guards.MergePoliciesInFolder(parent, child, "apps/pay"); err != nil || merged.Boundaries != parent.Boundaries {
+		t.Fatalf("expected parent boundaries, got %+v, %v", merged, err)
 	}
 	if _, err := guards.ParsePolicy("---\nguards_spec: \"1.0\"\npii_redaction:\n  max_token_chars: 64\n  denylist: [\"" + strings.Repeat("Z", 80) + "\"]\n---\n"); err == nil {
 		t.Fatal("expected ParseError on oversized denylist literal")
@@ -1163,5 +1197,168 @@ func TestInsertOrUpdateEarlyFenceAndInitCLI(t *testing.T) {
 	}
 	if !strings.Contains(string(claudeUpdated), "<!-- guards-md:start -->") {
 		t.Fatalf("expected CLAUDE.md updated through symlink, got:\n%s", string(claudeUpdated))
+	}
+}
+
+func TestReaderAgreement(t *testing.T) {
+	const header = "---\nguards_spec: 1.0\n"
+	dir := t.TempDir()
+	for _, c := range []struct {
+		text string
+		line int
+	}{
+		{header + "deny_paths: []\x00\n---", 3},
+		{header + "# \xff\n---", 3},
+		{header + "---\n# \xe9", 4},
+		{"\xff\xfe-\x00-\x00-\x00", 1},
+		{header + "boundaries:\n  aaa: off\n  bbb: off\n---", 4},
+		{header + "mode: wrong\nunknown: true\n---", 3},
+		{header + "redaction:\n  presets:\n    - pii\n    - unknown\n---", 6},
+		{header + "redaction:\n  denylist:\n    - " + strings.Repeat("é", 65) + "\n  max_token_chars: 64\n---", 5},
+		{"---\nunknown: bad\nguards_spec: 1.1\n---", 3},
+		{"---\nunknown: bad\n---", 1},
+		{header + "issuer: \"a\tb\"\n---\n# Règles", 0},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "GUARDS.md"), []byte(c.text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := guards.LoadPolicy(dir)
+		var pe *guards.ParseError
+		if c.line == 0 {
+			if err != nil {
+				t.Error(err)
+			}
+		} else if !errors.As(err, &pe) || pe.Line != c.line {
+			t.Errorf("%q: expected line %d, got %v", c.text, c.line, err)
+		} else if strings.Contains(c.text, "1.1") && pe.Error() != "GUARDS.md line 3: this file is written for 1.1, and this program reads 1.0. Update the program" {
+			t.Error(pe)
+		}
+	}
+	if !guards.MatchDenyPath("caf\xe9/.env", []string{"**/.env"}) || guards.MatchDenyPath("caf\xe9", []string{"caf�"}) {
+		t.Error("invalid bytes must remain distinct")
+	}
+	for _, pat := range []string{"/", "./", "././a", "!x", "  "} {
+		func() {
+			defer func() {
+				if _, ok := recover().(*guards.ParseError); !ok {
+					t.Errorf("expected pattern error for %q", pat)
+				}
+			}()
+			guards.MatchDenyPath("x", []string{"x", pat})
+		}()
+	}
+	if _, err := guards.MergeSubfolder(guards.DefaultPolicy(), header+"deny_paths: [x]\n---", "apps/../pay"); err == nil {
+		t.Error("accepted ..")
+	}
+}
+
+func TestChildReaderAgreement(t *testing.T) {
+	parent, err := guards.ParsePolicy("---\nguards_spec: 1.0\ndeny_paths: []\n---")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"deny_paths:[]", "deny_paths: []\x00", "\u00a0deny_paths: []", "deny_paths: [x]\n#\rhidden", "deny_paths:\n  - a\u00a0", "deny_paths: []\n---\n\xff"} {
+		if _, err := guards.MergeSubfolder(parent, "---\n"+bad+"\n---", "apps"); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	child := "---\ndeny_paths:future: invalid\nmode:dry-run\ndeny_paths: [x, /y]\n---"
+	for folder, want := range map[string]string{"././": "**/x,/y", "apps\\.\\pay//": "apps/pay/**/x,apps/pay/y"} {
+		p, err := guards.MergeSubfolder(parent, child, folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(p.PIIRedaction.DenyPaths, ","); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+func TestQuotedTextAndASCIITokens(t *testing.T) {
+	p, err := guards.ParsePolicy("---\nguards_spec: 1.0\nissuer: ' a''b\u00a0 '\nredaction:\n  enabled: FaLsE\n  vault_allow_tools:\n    \"a: b\":\n      - \"x\\\"y\"\n      - 'x\tz'\n---")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Issuer != " a'b\u00a0 " || p.PIIRedaction.Enabled || !reflect.DeepEqual(p.PIIRedaction.VaultAllowTools["a: b"], []string{"x\"y", "x\tz"}) {
+		t.Fatal("quoted text or mixed-case boolean lost")
+	}
+}
+
+func TestPolicyCompatibility(t *testing.T) {
+	const header = "---\nguards_spec: 1.0\n"
+	read := func(body string) *guards.Policy {
+		t.Helper()
+		p, err := guards.ParsePolicy(header + body + "\n---")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	parent := read("deny_paths: [Docs/x]\nboundaries:\n  memory_write: verify_and_redact")
+	if parent.Boundaries != read("boundaries:\n  memory_write: redact").Boundaries {
+		t.Fatal("memory_write alias")
+	}
+	for _, mode := range []string{"dry-run", "enforce"} {
+		if read("mode: "+mode+"\nboundaries:\n  memory_write: block").Boundaries.MemoryWrite != "block" {
+			t.Fatal(mode)
+		}
+	}
+	child := *read("mode: dry-run\npii_redaction:\n  deny_paths: [*.csv, /docs/X]\n  categories: [ENV_SECRET_ASSIGNMENT]")
+	merged := guards.MergePolicies(parent, &child)
+	if merged.Mode != parent.Mode || !reflect.DeepEqual(merged.PIIRedaction.DenyPaths, []string{"Docs/x", "**/*.csv"}) ||
+		!reflect.DeepEqual(child.PIIRedaction.Categories, []string{"ENV_SECRET_ASSIGNMENT"}) {
+		t.Fatal("copied policy join")
+	}
+	if !reflect.DeepEqual(guards.MergePolicies(parent, guards.DefaultPolicy()), parent) {
+		t.Fatal("child added defaults")
+	}
+	for _, name := range []string{"redaction", "pii_redaction"} {
+		_, err := guards.ParsePolicy(header + name + ":\n  enabled: wrong\n---")
+		if err == nil || !strings.Contains(err.Error(), name+".enabled") || name == "redaction" && strings.Contains(err.Error(), "pii_redaction") {
+			t.Fatal(err)
+		}
+	}
+	if read("issuer: \"  Example Lab  \"").Issuer != "  Example Lab  " {
+		t.Fatal("lost quoted spaces")
+	}
+	tools := read("redaction:\n  vault_allow_tools:\n    O'Brien: [x, x]\n    '1':\n      - y\n      - y").PIIRedaction.VaultAllowTools
+	if !reflect.DeepEqual(tools, map[string][]string{"O'Brien": {"x"}, "1": {"y"}}) {
+		t.Fatal("tool field duplicates")
+	}
+	for _, key := range []string{"true", "1", "' '", "0x10"} {
+		if _, err := guards.ParsePolicy(header + "redaction:\n  vault_allow_tools:\n    " + key + ": [x]\n---"); err == nil {
+			t.Errorf("accepted tool name %q", key)
+		}
+	}
+	for _, raw := range []string{"+1", "+0.5", ".5", "1.", "1e3", "1E-1", "0x10", "0o7", ".inf", "-.inf", ".nan", "-", "?", "*x"} {
+		if _, err := guards.ParsePolicy(header + "redaction:\n  denylist: [" + raw + "]\n---"); err == nil {
+			t.Errorf("read %q as text", raw)
+		}
+	}
+	extra := "---\ndeny_paths: [*.csv]\npii_redaction:\n  deny_paths: [*.CSV]\n---"
+	for _, folder := range []string{"./!app", "a*", "a?", "a{", "a}"} {
+		if _, err := guards.MergeSubfolder(parent, extra, folder); err == nil {
+			t.Fatal(folder)
+		}
+	}
+	p, err := guards.MergeSubfolder(parent, extra, "app\\[id]\\(shop)")
+	if err != nil || !reflect.DeepEqual(p.PIIRedaction.DenyPaths, []string{"Docs/x", "app/[id]/(shop)/**/*.csv"}) {
+		t.Fatal("scope", err)
+	}
+}
+
+func TestAstralDenylistAtEveryCut(t *testing.T) {
+	word := strings.Repeat("📗", 33)
+	p, err := guards.ParsePolicy("---\nguards_spec: 1.0\nredaction:\n  holdback_chars: 64\n  max_token_chars: 64\n  denylist: [" + word + "]\n---")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := guards.StreamOptionsFromPolicy(p)
+	pad := strings.Repeat(" ", 80)
+	for i := 0; i <= 33; i++ {
+		parts := []string{pad + word[:4*i], word[4*i:] + pad}
+		if got := runStreamChunks(parts, opts); got != pad+"[CUSTOM_DENYLIST_REDACTED]"+pad {
+			t.Fatalf("cut %d", i)
+		}
 	}
 }

@@ -69,7 +69,7 @@ For reactive `java.util.concurrent.Flow` pipelines, call `redactor.asFlowProcess
 
 ## Subfolders
 
-Parse both files, then call `Guards.mergePolicies(parent, child, "apps/pay")`. The third argument is the child folder relative to the repository root. A child can add paths only within that folder. A setting reserved for the root throws a GuardsParseException.
+Parse the root file, then call `Guards.mergeSubfolder(parent, childMarkdown, "apps/pay")`. Pass the original text of the subfolder file and its folder relative to the root. Only its explicit path lists count. An unreadable list throws a GuardsParseException.
 
 ## Details for people who port it
 
@@ -81,7 +81,7 @@ Parse both files, then call `Guards.mergePolicies(parent, child, "apps/pay")`. T
 The jar is also a small program:
 
 ```bash
-# Run the 163 test cases that every language version shares
+# Run the 195 test cases that every language version shares
 java -jar guards-md-1.5.0.jar verify-conformance
 
 # Look for mistakes in every GUARDS.md of the repository

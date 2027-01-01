@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -84,10 +85,12 @@ class GuardsMdConformanceTest(unittest.TestCase):
         for case in self.fixtures["mergeMonotonic"]:
             with self.subTest(case=case["id"]):
                 parent = guards_md.parse_guards_policy(case["parentMarkdown"])
-                child = guards_md.parse_guards_policy(case["childMarkdown"])
+                child = case["childMarkdown"]
                 if case.get("expectedError"):
-                    with self.assertRaisesRegex(guards_md.GuardsPolicyParseError, "top"):
+                    with self.assertRaises(guards_md.GuardsPolicyParseError) as error:
                         guards_md.merge_guards_policies(parent, child, case["childFolder"])
+                    if case["id"] == "subfolder-list-that-cannot-be-read":
+                        self.assertEqual(error.exception.line, 4)
                     continue
                 merged = guards_md.merge_guards_policies(parent, child, case["childFolder"])
                 if "expected" in case:
@@ -106,8 +109,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
         self.assertEqual(parent["piiRedaction"]["denyPaths"], [])
         for key in ("mode: enforce", "redaction: {}", "pii_redaction:\n  enabled: true"):
             child = guards_md.parse_guards_policy(header + key + "\n---")
-            with self.assertRaisesRegex(guards_md.GuardsPolicyParseError, "top"):
-                guards_md.merge_guards_policies(parent, child, "apps")
+            self.assertEqual(guards_md.merge_guards_policies(parent, child, "apps"), parent)
         for lines, line in (("redaction:\n  deny_paths: []", 4), ("deny_paths:\n  - a\n  - a**b", 5),
                             ("deny_paths: [a,]", 3), ("deny_paths:\n- a", 4), ("boundaries:", 3)):
             with self.assertRaisesRegex(guards_md.GuardsPolicyParseError, f"line {line}"):
@@ -157,6 +159,11 @@ class GuardsMdConformanceTest(unittest.TestCase):
                 self.assertIn(case["expectedBodyContains"], converted)
                 for pat in case.get("expectedDenyPathsContain", []):
                     self.assertIn(pat, parsed["piiRedaction"]["denyPaths"])
+
+    def test_convert_plain_star_patterns(self) -> None:
+        for source in ("deny_paths: [*.csv]", "deny_paths:\n  - *.csv # report"):
+            converted = guards_md.convert_guardrails_md(f"---\n{source}\n---\n")
+            self.assertIn("**/*.csv", guards_md.parse_guards_policy(converted)["piiRedaction"]["denyPaths"])
 
     def test_long_private_block_across_footer(self) -> None:
         body = "-----BEGIN PRIVATE KEY-----\n" + ("A" * 64 + "\n") * 300
@@ -266,6 +273,30 @@ class GuardsMdConformanceTest(unittest.TestCase):
         with self.assertRaises(guards_md.GuardsPolicyParseError):
             guards_md.parse_guards_policy(bad_schema)
 
+    def test_subfolder_check_and_pre_commit_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "GUARDS.md").write_text("---\nguards_spec: 1.0\ndeny_paths: []\n---")
+            (root / "public").mkdir()
+            child = root / "public" / "GUARDS.md"
+            child.write_text("---\nmode: unknown\nactions:\n  deny_paths: false\n"
+                             "pii_redaction:\n  style: [\n  deny_paths: [ledger]\n---")
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(guards_md.main(["check", tmp]), 0)
+            self.assertIn("public/GUARDS.md: only its deny_paths are read", output.getvalue())
+            self.assertEqual(guards_md.load_policy_for_dir(child.parent, root=root)["piiRedaction"]["denyPaths"],
+                             ["public/**/ledger"])
+            child.write_text("---\ndeny_paths: []\ndeny_paths: [ledger]\n---")
+            (root / "clean").write_text("clean\n")
+            (child.parent / "clean").write_text("clean\n")
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors):
+                self.assertEqual(guards_md.main(["check", tmp]), 1)
+                self.assertEqual(guards_md.main(["pre-commit", "--dir", tmp, "--files", "clean"]), 0)
+                self.assertEqual(guards_md.main(["pre-commit", "--dir", tmp, "--files", "public/clean"]), 2)
+            self.assertIn("public/GUARDS.md line 3", errors.getvalue())
+
     def test_cli_main_subcommands(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -320,7 +351,8 @@ class GuardsMdConformanceTest(unittest.TestCase):
             with contextlib.redirect_stdout(conf_buf):
                 rc_conf = guards_md.main(["verify-conformance", "--fixtures", str(FIXTURES_PATH)])
             self.assertEqual(rc_conf, 0)
-            self.assertIn("CONFORMANCE PASS: 163 checks", conf_buf.getvalue())
+            count = sum(len(v) for v in self.fixtures.values() if isinstance(v, list))
+            self.assertIn(f"CONFORMANCE PASS: {count} checks", conf_buf.getvalue())
 
             ver_buf = io.StringIO()
             with contextlib.redirect_stdout(ver_buf):
@@ -340,10 +372,9 @@ class GuardsMdConformanceTest(unittest.TestCase):
         child = guards_md.parse_guards_policy(
             '---\nguards_spec: "1.0"\nboundaries:\n  tool_call: redact\n---\n'
         )
-        with self.assertRaisesRegex(guards_md.GuardsPolicyParseError, "line 3.*boundaries.*top"):
-            guards_md.merge_guards_policies(parent, child, "apps")
+        self.assertEqual(guards_md.merge_guards_policies(parent, child, "apps"), parent)
         merged = guards_md._merge_request_policy(parent, child)
-        self.assertEqual(merged["boundaries"]["toolCall"], "block")
+        self.assertEqual(merged, parent)
 
         oversized = "X" * 90
         with self.assertRaises(guards_md.GuardsPolicyParseError):
@@ -602,6 +633,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
         legacy_cat_pol = guards_md.parse_guards_policy(
             '---\nguards_spec: "1.0"\npii_redaction:\n  categories: ["ENV_SECRET_ASSIGNMENT"]\n---\n'
         )
+        self.assertEqual(legacy_cat_pol["piiRedaction"]["categories"], ["ENV_SECRET_ASSIGNMENT"])
         self.assertEqual(
             guards_md.redact_one_pass("DB_PASSWORD=prod.db.secret.2024", policy=legacy_cat_pol),
             "DB_PASSWORD=[PASSWORD_REDACTED]",
@@ -1118,6 +1150,138 @@ class BundledCases(unittest.TestCase):
         source = Path(__file__).resolve().parents[2] / "conformance" / "guards-md-v1" / "fixtures.json"
         self.assertEqual(guards_md_fixtures.TEXT, source.read_text(encoding="utf-8"))
 
+
+
+class ReaderAgreement(unittest.TestCase):
+    def test_load_bytes(self) -> None:
+        header = b"---\nguards_spec: 1.0\n"
+        with tempfile.TemporaryDirectory() as d:
+            file = Path(d) / "GUARDS.md"
+            file.write_bytes(header + "issuer: Règles\n---\n".encode())
+            self.assertEqual(guards_md.load_policy_for_dir(d)["issuer"], "Règles")
+            for data, line in (
+                (header + b"mode: enforce\0\n---", 3),
+                (header + b"#\rdeny_paths: []\n---", 3),
+                (header + b"# \xff\n---", 3),
+                (header + b"---\n# \xff", 4),
+                ((header + b"---").decode().encode("utf-16"), 1),
+                (b"---\nguards_spec: 1.1\n---\n\xff", 2),
+            ):
+                file.write_bytes(data)
+                with self.assertRaises(guards_md.GuardsPolicyParseError) as error:
+                    guards_md.load_policy_for_dir(d)
+                self.assertEqual(error.exception.line, line)
+
+    def test_error_order(self) -> None:
+        with self.assertRaises(guards_md.GuardsPolicyParseError) as error:
+            guards_md.parse_guards_policy('---\nunknown: 1\n"guards_spec": 1.1\n---')
+        self.assertEqual(str(error.exception), "GUARDS.md line 3: this file is written for 1.1, "
+                         "and this program reads 1.0. Update the program")
+        for body, line in (
+            ("unknown: 1", 1),
+            ("guards_spec: 1.0\nmode: bad\nunknown: 1", 3),
+            ("guards_spec: 1.0\nredaction:\n  denylist:\n    - " + "é"*65 + "\n  max_token_chars: 64", 5),
+            ("guards_spec: 1.0\nredaction:\n  denylist:\n    - " + "x"*2049, 5),
+        ):
+            with self.assertRaises(guards_md.GuardsPolicyParseError) as error:
+                guards_md.parse_guards_policy("---\n" + body + "\n---")
+            self.assertEqual(error.exception.line, line)
+
+    def test_direct_match(self) -> None:
+        for pat in ("/", "./", "././a", "!x", " "):
+            with self.assertRaises(guards_md.GuardsPolicyParseError):
+                guards_md.match_deny_path("a", ["a", pat])
+        self.assertTrue(guards_md.match_deny_path(b"caf\xe9/.env", ["**/.env"]))
+        self.assertFalse(guards_md.match_deny_path(b"caf\xe9/notes.txt", ["**/.env"]))
+        self.assertTrue(guards_md.match_deny_path(b"caf\xe9/.env", ["caf?/.env"]))
+
+    def test_quoted_controls_and_child_keys(self) -> None:
+        parent = guards_md.parse_guards_policy(
+            '---\nguards_spec: 1.0\nissuer: "a\tb\0"\ndeny_paths: []\nredaction:\n  enabled: FaLsE\n---'
+        )
+        self.assertEqual(parent["issuer"], "a\tb\0")
+        self.assertFalse(parent["piiRedaction"]["enabled"])
+        child = "---\ndeny_paths:other: ignored\ndeny_paths: [x]\n---"
+        merged = guards_md.merge_guards_policies(parent, child, "./")
+        self.assertEqual(merged["piiRedaction"]["denyPaths"], ["**/x"])
+        for bad in ("deny_paths:[]", "deny_paths: [x]\0", "deny_paths:\n  - x\u2003",
+                    "\tdeny_paths: [x]", "deny_paths\u00a0: [x]", "deny_paths:\n  - don't\u2003"):
+            with self.assertRaises(guards_md.GuardsPolicyParseError):
+                guards_md.merge_guards_policies(parent, "---\n" + bad + "\n---", "sub")
+
+    def test_plain_values_and_lists(self) -> None:
+        header = "---\nguards_spec: 1.0\n"
+        for word in ("+1", "+0.5", ".5", "1.", "1e3", "1E-1", "0x10", "0o7", ".inf", "-.Inf", ".NaN", "-", "?", "%x", "*x"):
+            with self.assertRaises(guards_md.GuardsPolicyParseError, msg=word):
+                guards_md.parse_guards_policy(header + f"issuer: {word}\n---")
+        policy = guards_md.parse_guards_policy(header + """issuer: "  Example Lab  "
+redaction:
+  denylist: [O'Brien, 'a, b', O'Brien, a"b, 'it''s #1']
+  vault_allow_tools:
+    O'Brien:
+      - email
+      - email
+---""")
+        self.assertEqual(policy["issuer"], "  Example Lab  ")
+        self.assertEqual(policy["piiRedaction"]["denylist"], ["O'Brien", "a, b", 'a"b', "it's #1"])
+        self.assertEqual(policy["piiRedaction"]["vaultAllowTools"], {"O'Brien": ["email"]})
+        for section in ("redaction", "pii_redaction"):
+            for bad in ("style: bad", "categories: [BAD]", "enabled: no", "holdback_chars: 64.0"):
+                with self.assertRaises(guards_md.GuardsPolicyParseError) as error:
+                    guards_md.parse_guards_policy(header + f"{section}:\n  {bad}\n---")
+                self.assertIn(section, str(error.exception))
+                if section == "redaction":
+                    self.assertNotIn("pii_redaction", str(error.exception))
+
+    def test_unicode_denylist_splits(self) -> None:
+        term = "📗" * 33
+        md = "---\nguards_spec: 1.0\nredaction:\n  holdback_chars: 64\n  max_token_chars: 64\n"
+        policy = guards_md.parse_guards_policy(md + f"  denylist: [{term}]\n---")
+        pad = "x " * 40
+        for i in range(len(term) + 1):
+            pieces = [pad + term[:i], term[i:] + pad]
+            self.assertEqual("".join(guards_md.guard_stream(pieces, policy=policy)),
+                             pad + "[CUSTOM_DENYLIST_REDACTED]" + pad)
+        with self.assertRaises(guards_md.GuardsPolicyParseError):
+            guards_md.parse_guards_policy(md + "  denylist: [" + "📗" * 65 + "]\n---")
+
+    def test_join_copies_and_alias(self) -> None:
+        header = "---\nguards_spec: 1.0\n"
+        parent = guards_md.parse_guards_policy(header + "deny_paths: [Docs/a]\n---")
+        md = header + "boundaries:\n  memory_write: verify_and_redact\ndeny_paths: [/docs/a, x]\n---"
+        child = guards_md.parse_guards_policy(md)
+        self.assertEqual(child, guards_md.parse_guards_policy(md.replace("verify_and_redact", "redact")))
+        spec = importlib.util.spec_from_file_location("other_guards", guards_md.__file__)
+        assert spec and spec.loader
+        other = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(other)
+        for copy in (child.copy(), other.parse_guards_policy(md)):
+            merged = guards_md.merge_guards_policies(parent, copy)
+            self.assertEqual(merged["piiRedaction"]["denyPaths"], ["Docs/a", "**/x"])
+        empty = guards_md.parse_guards_policy(header + "---").copy()
+        self.assertEqual(guards_md.merge_guards_policies(parent, empty), parent)
+        for folder in ("!x", "./!x", "a*b", "a?b", "{a", "a}", "a/../b", "a\\..\\b"):
+            with self.assertRaises(guards_md.GuardsPolicyParseError):
+                guards_md.merge_guards_policies(parent, child, folder)
+        joined = guards_md.merge_guards_policies(parent, child, "app/[id]/(shop)")
+        self.assertIn("app/[id]/(shop)/**/x", joined["piiRedaction"]["denyPaths"])
+        windows = guards_md.merge_guards_policies(parent, child, "apps\\pay")
+        self.assertIn("apps/pay/**/x", windows["piiRedaction"]["denyPaths"])
+
+    def test_mcp_only_adds_paths(self) -> None:
+        md = "---\nguards_spec: 2.0\nmode: unknown\ndeny_paths: [ledger]\nredaction:\n  denylist: [hello]\n---"
+        requests = "".join(json.dumps({
+            "jsonrpc": "2.0", "id": index, "method": "tools/call",
+            "params": {"name": name, "arguments": {"markdown": md, **args}},
+        }) + "\n" for index, (name, args) in enumerate((
+            ("guards_check_path", {"path": "a/ledger"}), ("guards_redact", {"text": "hello"}),
+        )))
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as root, mock.patch("sys.stdin", io.StringIO(requests)), contextlib.redirect_stdout(out):
+            self.assertEqual(guards_md.main(["mcp-server", "--dir", root]), 0)
+        results = [json.loads(line)["result"]["structuredContent"] for line in out.getvalue().splitlines()]
+        self.assertTrue(results[0]["denied"])
+        self.assertEqual(results[1]["redactedText"], "hello")
 
 
 class PathsWithLineBreaks(unittest.TestCase):

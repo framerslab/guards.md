@@ -82,12 +82,12 @@ static void RunConformance()
     foreach (var c in fixtures.GetProperty("mergeMonotonic").EnumerateArray())
     {
         var parent = GuardsEngine.ParsePolicy(c.GetProperty("parentMarkdown").GetString()!);
-        var child = GuardsEngine.ParsePolicy(c.GetProperty("childMarkdown").GetString()!);
+        var childMarkdown = c.GetProperty("childMarkdown").GetString()!;
         var expectError = c.TryGetProperty("expectedError", out var flag) && flag.GetBoolean();
         var id = c.GetProperty("id").GetString()!;
         try
         {
-            var merged = GuardsEngine.MergePolicies(parent, child, c.GetProperty("childFolder").GetString()!);
+            var merged = GuardsEngine.MergeSubfolder(parent, childMarkdown, c.GetProperty("childFolder").GetString()!);
             Assert(!expectError, id);
             CheckSubset(JsonSerializer.SerializeToElement(merged, options), c.GetProperty("expected"), id);
         }
@@ -126,7 +126,9 @@ static void RunConformance()
         }
         passed++;
     }
-    AssertEqual(163, passed, "conformance count");
+    var count = fixtures.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.Array)
+        .Sum(p => p.Value.GetArrayLength());
+    AssertEqual(count, passed, "conformance count");
     Console.WriteLine($"CONFORMANCE PASS: {passed} checks");
 }
 
@@ -191,14 +193,23 @@ pii_redaction:
 """;
 
 var child = GuardsEngine.ParsePolicy(childMd);
+var inherited = GuardsEngine.MergePolicies(parsed, child, "apps/pay");
+AssertEqual(parsed.Mode, inherited.Mode, "Root mode");
+AssertEqual(parsed.PiiRedaction.Enabled, inherited.PiiRedaction.Enabled, "Root redaction");
+AssertEqual("apps/pay/**/*.p12", inherited.PiiRedaction.DenyPaths.Last(), "Legacy child pattern");
+var noHeader = GuardsEngine.MergeSubfolder(parsed, "# No settings", "apps/pay");
+Assert(noHeader.PiiRedaction.DenyPaths.SequenceEqual(parsed.PiiRedaction.DenyPaths), "No defaults");
+var nested = "---\nactions:\n  deny_paths: bad\npii_redaction:\n  other:\n    deny_paths: [!ignored]\n  deny_paths: [x]\n---";
+var scoped = GuardsEngine.MergeSubfolder(parsed, nested, "apps/pay");
+Assert(scoped.PiiRedaction.DenyPaths.Skip(4).SequenceEqual(new[] { "apps/pay/**/x" }), "Ignore other keys");
 try
 {
-    GuardsEngine.MergePolicies(parsed, child, "apps/pay");
-    throw new InvalidOperationException("Child settings must be refused");
+    GuardsEngine.MergeSubfolder(parsed, "---\ndeny_paths: []\ndeny_paths: []\n---", "apps/pay");
+    throw new InvalidOperationException("Expected a duplicate list error");
 }
 catch (GuardsPolicyParseException e)
 {
-    Assert(e.Message.Contains("mode") && e.Line == 3, "child mode error");
+    AssertEqual(3, e.Line, "Duplicate list line");
 }
 var additions = GuardsEngine.ParsePolicy("---\nguards_spec: 1.0\ndeny_paths: [ledger.csv, /config/x, keys/]\n---\n");
 var merged = GuardsEngine.MergePolicies(parsed, additions, "apps/pay");
@@ -355,6 +366,88 @@ AssertEqual("before [CUSTOM_DENYLIST_REDACTED] after", longStreamed, "3000-char 
 var hugePrefixStream = "head ACME-" + new string('A', 12000) + " tail";
 var drainedPrefix = string.Concat(GuardsEngine.GuardStream(SplitFixed(hugePrefixStream, 128), longDenylistPolicy));
 AssertEqual("head [CUSTOM_DENYLIST_REDACTED] tail", drainedPrefix, "Oversized denylist prefix drains in bounded memory");
+
+
+{
+    const string head = "---\nguards_spec: 1.0\n";
+    var file = Path.GetTempFileName();
+    try
+    {
+        foreach (var (input, line) in new[] {
+            (head + "deny_paths: []\0\n---", 3), (head + "# é\n---", 3),
+            (head + "---\n# é", 4), ("ÿþ-\0-\0-\0", 1), (head + "mode: bad\nunknown: bad\n---", 3),
+            ("---\nunknown: bad\nguards_spec: 1.1\n---", 3) })
+        {
+            File.WriteAllBytes(file, System.Text.Encoding.Latin1.GetBytes(input));
+            try { GuardsEngine.LoadPolicy(file); throw new Exception("Expected parse error"); }
+            catch (GuardsPolicyParseException e)
+            {
+                AssertEqual(line, e.Line, "source line");
+                if (input.Contains("1.1"))
+                    AssertEqual("GUARDS.md line 3: this file is written for 1.1, and this program reads 1.0. Update the program", e.Message, "version");
+            }
+        }
+        File.WriteAllText(file, head + "---\n# Règles");
+        GuardsEngine.LoadPolicy(file);
+    }
+    finally { File.Delete(file); }
+    try { GuardsEngine.MatchDenyPath("x", new[] { "x", "/" }); throw new Exception("Expected pattern error"); }
+    catch (GuardsPolicyParseException) { }
+    var bytes = System.Text.Encoding.Latin1.GetBytes("café/.env");
+    Assert(GuardsEngine.MatchDenyPathBytes(bytes, new[] { "**/.env" }), "invalid UTF-8 path");
+    Assert(!GuardsEngine.MatchDenyPathBytes(bytes, new[] { "caf�/.env" }), "distinct bytes");
+}
+
+{
+    var parent = GuardsEngine.ParsePolicy(header + "deny_paths: [Docs/x]\nissuer: \"  Example Lab  \"\n---");
+    AssertEqual("  Example Lab  ", parent.Issuer, "quoted blanks");
+    AssertEqual("redact", parsed.Boundaries.MemoryWrite, "legacy memory action");
+    AssertEqual(parsed.Boundaries.MemoryWrite, parent.Boundaries.MemoryWrite, "default memory action");
+    var copied = GuardsEngine.ParsePolicy(header + "mode: dry-run\ndeny_paths: [*.csv, /docs/X]\n---").Clone();
+    var combined = GuardsEngine.MergePolicies(parent, copied);
+    AssertEqual(parent.Mode, combined.Mode, "root mode");
+    Assert(combined.PiiRedaction.DenyPaths.SequenceEqual(new[] { "Docs/x", "**/*.csv" }), "root join");
+    var tools = GuardsEngine.ParsePolicy(header + "redaction:\n  vault_allow_tools:\n"
+        + "    O'Brien: [x, x]\n    '1':\n      - y\n      - y\n---").PiiRedaction.VaultAllowTools;
+    AssertEqual("x", tools["O'Brien"].Single(), "inline tool fields");
+    AssertEqual("y", tools["1"].Single(), "block tool fields");
+    foreach (var toolName in new[] { "true", "1", "' '", "0x10" })
+        AssertThrowsParse(header + "redaction:\n  vault_allow_tools:\n    " + toolName + ": [x]\n---", "tool name");
+    foreach (var section in new[] { "redaction", "pii_redaction" })
+    {
+        try
+        {
+            GuardsEngine.ParsePolicy(header + section + ":\n  enabled: wrong\n---");
+            throw new Exception("Expected invalid boolean");
+        }
+        catch (GuardsPolicyParseException e)
+        {
+            Assert(e.Message.Contains(section + ".enabled"), "section name");
+            if (section == "redaction") Assert(!e.Message.Contains("pii_redaction"), "new name");
+        }
+    }
+    foreach (var modeName in new[] { "dry-run", "enforce" })
+    {
+        var memory = GuardsEngine.ParsePolicy(header + "mode: " + modeName + "\nboundaries:\n  memory_write: block\n---");
+        AssertEqual("block", memory.Boundaries.MemoryWrite, "block setting");
+    }
+    var envOnly = GuardsEngine.ParsePolicy(header + "redaction:\n  categories: [ENV_SECRET_ASSIGNMENT]\n---");
+    AssertEqual("ENV_SECRET_ASSIGNMENT", envOnly.PiiRedaction.Categories!.Single(), "written categories");
+    var assignment = "DB_PASSWORD=" + new string('z', 16);
+    AssertEqual("DB_PASSWORD=[PASSWORD_REDACTED]", GuardsEngine.RedactOnePass(assignment, envOnly), "PASSWORD");
+    AssertEqual("DB_PASSWORD=[PASSWORD_REDACTED]",
+        string.Concat(GuardsEngine.GuardStream(SplitFixed(assignment, 1), envOnly)), "streamed PASSWORD");
+
+    var word = string.Concat(Enumerable.Repeat("📗", 33));
+    var pad = new string(' ', 80);
+    var astral = GuardsEngine.ParsePolicy(header + "redaction:\n  holdback_chars: 64\n  max_token_chars: 64\n  denylist: [" + word + "]\n---");
+    for (int cut = 0; cut <= word.Length; cut++)
+    {
+        var pieces = new[] { pad + word[..cut], word[cut..] + pad };
+        AssertEqual(pad + "[CUSTOM_DENYLIST_REDACTED]" + pad,
+            string.Concat(GuardsEngine.GuardStream(pieces, astral)), $"cut {cut}");
+    }
+}
 
 Console.WriteLine("DOTNET GUARDS.MD PASS");
 return 0;

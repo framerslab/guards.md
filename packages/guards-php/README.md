@@ -37,11 +37,26 @@ foreach (['.env', 'src/index.ts'] as $path) {
 src/index.ts: allowed
 ```
 
+An invalid pattern raises `GuardsMd\GuardsPolicyParseException` even when you
+call `Guards::matchDenyPath` directly. The matcher compares each name that
+cannot be decoded as UTF-8 byte by byte.
+
+From this package directory in the repository, run `php test_guards.php` for
+the package tests and all 195 shared cases.
+
 ## Subfolders
 
-Pass the two parsed files and the child folder relative to the repository root to
-`Guards::mergePolicies($parent, $child, 'apps/pay')`. A child rule for `ledger.csv` then covers only
-`apps/pay` and its subfolders. The parent keeps its settings. A child with no
-`deny_paths` adds nothing. Put settings such as `mode` and `redaction` in the root file.
+Parse the root file and pass the child file's Markdown directly to
+`Guards::mergePolicies($parent, $childMarkdown, 'apps/pay')`.
+The folder is relative to the project root. A child rule for `ledger.csv` covers
+only `apps/pay` and its subfolders. Omit the folder to add the child's
+patterns at the project root.
 
-The parsed array includes `_sourceLines` so the merger can tell which keys the child supplied.
+The merge reads `deny_paths` first, then adds any new patterns from
+`pii_redaction.deny_paths`. It ignores all other child settings, including the
+version. Only the root supplies defaults. A child with no front matter or no list
+adds nothing. An unreadable list closes that folder until the file is fixed.
+The merge rejects a folder with `*`, `?`, braces, a backslash, a leading `!`
+or a `..` path component. Brackets and parentheses are literal.
+
+If you already parsed the child, the merge also accepts its array with `_sourceLines`.

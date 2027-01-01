@@ -279,6 +279,7 @@ await group(async () => {
   p.put('packages/shop/package.json', '{}\n');
   const shop = path.join(p.dir, 'packages/shop');
   cliAt(p, shop, 'init', '--hooks', '--git', '--subfolder');
+  p.put('GUARDS.md', '---\nguards_spec: 1.0\nmode: wrong\n---\n'); // outside the installed project
   commitInstall(p);
   guarded(p, shop);
 });

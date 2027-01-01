@@ -52,11 +52,11 @@
 //	.env: blocked
 //	src/index.ts: allowed
 //
-// To add paths from apps/pay/GUARDS.md, parse both files and call
-// MergePolicies(parent, child, "apps/pay"). The folder is relative to the
+// To add paths from apps/pay/GUARDS.md, parse the root and call
+// MergeSubfolder(parent, childMarkdown, "apps/pay"). The folder is relative to the
 // configured root. Refuse the call if parsing or merging returns an error.
 //
-// Run the 163 cross-language conformance checks from a checkout of the repository:
+// Run the 195 cross-language conformance checks from a checkout of the repository:
 //
 //	go run ./cmd/guards-md verify-conformance
 package guards

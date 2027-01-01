@@ -1,4 +1,4 @@
-import { matchDenyPath, parseEditableGuardsPolicy } from './policy.js?v=20270101a';
+import { decodeFile, matchDenyPath, parseEditableGuardsPolicy } from './policy.js?v=20270101a';
 import { bindTabs } from '../ui.js?v=20270101a';
 import { PAUSE, bindSettings, mark, write } from './settings.js?v=20270101a';
 import {
@@ -127,16 +127,13 @@ function encodeBase64Url(str) {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-// Preserve an opening byte order mark when an existing file is edited and saved.
-const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-
 function decodeBase64Url(b64) {
   const norm = String(b64 || '').replace(/-/g, '+').replace(/_/g, '/');
   const pad = norm.length % 4 === 0 ? '' : '='.repeat(4 - (norm.length % 4));
   const bin = atob(norm + pad);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-  return utf8.decode(bytes);
+  return decodeFile(bytes);
 }
 
 const defaultTpl = STARTER_TEMPLATES[0];
@@ -653,10 +650,10 @@ if (loadInput) {
     if (!file) return;
     let text;
     try {
-      text = utf8.decode(await file.arrayBuffer());
-    } catch {
+      text = decodeFile(new Uint8Array(await file.arrayBuffer()));
+    } catch (error) {
       loadInput.value = '';
-      say('Could not open this file. Save it as UTF-8 text and try again.');
+      say(error.line ? `Line ${error.line}. Save the file as UTF-8 and try again.` : 'Could not open this file.');
       return;
     }
     const name = file.name.toLowerCase();

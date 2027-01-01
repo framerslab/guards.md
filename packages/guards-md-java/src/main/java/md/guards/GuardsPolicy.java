@@ -93,7 +93,7 @@ public record GuardsPolicy(
      * @param toolCall Action on outbound tool arguments ({@code off}, {@code flag}, {@code block_secrets}, {@code redact}, {@code block})
      * @param toolOutput Action on tool outputs ({@code off}, {@code flag}, {@code redact}, {@code block})
      * @param streamOutput Action on streamed assistant tokens ({@code off}, {@code flag}, {@code redact}, {@code block})
-     * @param memoryWrite Action on persistent memory writes ({@code off}, {@code flag}, {@code redact}, {@code verify_and_redact}, {@code block})
+     * @param memoryWrite Action on persistent memory writes ({@code off}, {@code flag}, {@code redact}, {@code block}). The reader maps {@code verify_and_redact} to {@code redact}.
      */
     public record Boundaries(
             String input,
@@ -167,6 +167,10 @@ public record GuardsPolicy(
             List<String> allowlist,
             List<String> denylist) {
 
+        private static List<String> unique(List<String> values) {
+            return values.size() < 2 ? List.copyOf(values) : List.copyOf(new LinkedHashSet<>(values));
+        }
+
         /**
          * Defensively copies all collection and map fields to ensure deep immutability.
          *
@@ -185,20 +189,20 @@ public record GuardsPolicy(
          * @param denylist Custom sensitive literals or prefixes added to redaction
          */
         public PiiRedaction {
-            presets = List.copyOf(Objects.requireNonNull(presets, "presets"));
-            categories = categories != null ? List.copyOf(categories) : null;
+            presets = unique(Objects.requireNonNull(presets, "presets"));
+            categories = categories != null ? unique(categories) : null;
             Objects.requireNonNull(style, "style");
             Objects.requireNonNull(vaultAllowTools, "vaultAllowTools");
             Map<String, List<String>> copiedVault = new LinkedHashMap<>();
             for (Map.Entry<String, List<String>> entry : vaultAllowTools.entrySet()) {
                 copiedVault.put(
                         Objects.requireNonNull(entry.getKey(), "vaultAllowTools key"),
-                        List.copyOf(Objects.requireNonNull(entry.getValue(), "vaultAllowTools value")));
+                        unique(Objects.requireNonNull(entry.getValue(), "vaultAllowTools value")));
             }
             vaultAllowTools = Collections.unmodifiableMap(copiedVault);
             denyPaths = List.copyOf(Objects.requireNonNull(denyPaths, "denyPaths"));
-            allowlist = List.copyOf(Objects.requireNonNull(allowlist, "allowlist"));
-            denylist = List.copyOf(Objects.requireNonNull(denylist, "denylist"));
+            allowlist = unique(Objects.requireNonNull(allowlist, "allowlist"));
+            denylist = unique(Objects.requireNonNull(denylist, "denylist"));
         }
 
         /**
@@ -211,6 +215,7 @@ public record GuardsPolicy(
             Set<String> expanded = new LinkedHashSet<>();
             if (categories != null) {
                 expanded.addAll(categories);
+                if (expanded.contains("ENV_SECRET_ASSIGNMENT")) expanded.add("PASSWORD");
             } else {
                 for (String presetName : presets) {
                     switch (presetName) {

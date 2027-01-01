@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseGuardsFile, stripInlineComment } from '../site/editor/reader.js';
 import { parseEditableGuardsPolicy } from '../site/editor/policy.js';
 import { STARTER_TEMPLATES, compilePolicyFromPrompt, serializeGuardsPolicy, withoutUsualSettings } from '../site/guards-compiler.js';
 
@@ -207,7 +208,8 @@ function exceptSetting(text, name, original) {
   const lines = text.split(/(?<=\n)/).filter(line => {
     if (inBody) return true;
     if (line.trim() === '---') { inBody = started; started = true; return true; }
-    const comment = line.match(/(?:^|\s)(#.*)/)?.[1];
+    const content = stripInlineComment(line.replace(/\r?\n$/, ''));
+    const comment = line.slice(line.indexOf(content) + content.length).trim();
     if (comment) comments.push(comment);
     if (/^\s*(#|$)/.test(line)) return !inList;
     if (name === 'deny_paths' && /^  deny_paths:/.test(line)) {
@@ -227,6 +229,11 @@ function exceptSetting(text, name, original) {
     }
     return true;
   });
+  // Adding a first child expands the empty map on the parent's line.
+  if (child) {
+    const index = lines.findIndex(line => line.startsWith(section + ':'));
+    if (index >= 0) lines[index] = lines[index].replace(/: *\{\}/, ':');
+  }
   return [lines.join(''), comments];
 }
 
@@ -243,7 +250,9 @@ for (const [name, source] of policies) {
   if (!before.ok) {
     assert.match(banner.textContent, /Edit .* under “The file itself”/, name);
     assert.ok(!banner.hidden, name);
-    assert.ok(/^(invalid-|convert-)/.test(name) || /vault_allow_tools/.test(before.error), name + ' ' + before.error);
+    // The file picker opens the document on its own, without a parent.
+    if (name.endsWith('/childMarkdown')) assert.throws(() => parseGuardsFile(source), { name: 'GuardsPolicyParseError' });
+    else assert.ok(/^(invalid-|convert-)/.test(name) || /vault_allow_tools/.test(before.error), name + ' ' + before.error);
     assert.ok(controls.every(el => el.disabled), name);
     await byId('cfg-mode').fire('change');
     assert.equal(preview(), source, name);

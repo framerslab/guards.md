@@ -70,10 +70,12 @@ const reader = [
   '// Copied from packages/guards-cli/guards-core.mjs by scripts/site/shell-check.mjs.\n',
   section('export const SECRET_CATEGORIES', 'export const SELF_PROTECTED_PATTERNS'),
   section('export class GuardsPolicyParseError', 'export class GuardsBlockedError'),
-  section('export function createDefaultGuardsPolicy', '// Return only the extra patterns.'),
-  section('export function unionStrings', 'export function expandCategories'),
+  section('export function createDefaultGuardsPolicy', 'export function expandCategories'),
   section('function normalizeDenyPattern', 'export function globToRegex'),
   section('export function normalizePosixPath', '// ---------------------------------------------------------------------------'),
+  section('function sliceLeftCodePoints', 'function isValidPasswordKey'),
+  section('function reachesLimit', 'export function createStreamProcessor'),
+  'export { codePointLen, holdbackCut, reachesLimit, stripInlineComment };\n\n',
   section('export function renderDenyPaths', '/** Convert a legacy'),
   `// Show the spelling the author chose. Only a missing list gets the defaults.
 export function writtenPatterns(policy) {

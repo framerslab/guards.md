@@ -10,8 +10,8 @@ use std::thread;
 use std::time::Duration;
 
 use guards::{
-    is_self_protected_path, match_deny_path, merge_policies, normalize_posix_path, parse_policy,
-    redact_with_options, scan, Policy, ScanOptions,
+    is_self_protected_path, match_deny_path, merge_subfolder, normalize_posix_path,
+    parse_policy_bytes, redact_with_options, scan, Policy, ScanOptions,
 };
 use serde_json::{json, Map, Value};
 
@@ -151,9 +151,9 @@ fn load_effective_root_policy(dir: &Path) -> Result<Policy, String> {
         eprintln!("No GUARDS.md found. Using defaults.");
         return Ok(Policy::default());
     }
-    let raw = fs::read_to_string(&guards_path)
+    let raw = fs::read(&guards_path)
         .map_err(|e| format!("Failed to read {}: {e}", guards_path.display()))?;
-    parse_policy(&raw).map_err(|e| e.to_string())
+    parse_policy_bytes(&raw).map_err(|e| e.to_string())
 }
 
 fn percent_decode(input: &str) -> String {
@@ -274,10 +274,13 @@ fn paths_denied(dir: &Path, root: &Policy, paths: &[String]) -> Result<bool, Str
             if matches!(fs::symlink_metadata(&file), Err(e) if e.kind() == ErrorKind::NotFound) {
                 continue;
             }
-            let text = fs::read_to_string(file).map_err(|e| e.to_string())?;
-            let child = parse_policy(&text).map_err(|e| e.to_string())?;
+            let bytes =
+                fs::read(&file).map_err(|e| format!("Failed to read {}: {e}", file.display()))?;
+            let text =
+                guards::decode_policy(&bytes).map_err(|e| format!("{}: {e}", file.display()))?;
             let scope = folder.to_string_lossy();
-            policy = merge_policies(&policy, &child, &scope).map_err(|e| e.to_string())?;
+            policy = merge_subfolder(&policy, text, &scope)
+                .map_err(|e| format!("{}: {e}", file.display()))?;
         }
         denied |= match_deny_path(&relative, &policy.pii_redaction.deny_paths);
     }
@@ -832,8 +835,12 @@ fn process_child_object(
                 }
             }
         } else if let Some(res_scalar) = msg.get("result").cloned() {
-            let scrubbed =
-                scrub_mcp_value(&res_scalar, &cfg.output_scan_opts, &mut stats, should_redact);
+            let scrubbed = scrub_mcp_value(
+                &res_scalar,
+                &cfg.output_scan_opts,
+                &mut stats,
+                should_redact,
+            );
             if let Some(top) = msg.as_object_mut() {
                 top.insert("result".to_string(), scrubbed);
             }
@@ -1409,7 +1416,7 @@ mod tests {
         let file = dir.join("public.example");
         let paths = uri_or_path_to_rel_check_paths(&dir, &file.to_string_lossy());
         let text = "---\nguards_spec: 1.0\ndeny_paths: ['*']\n---";
-        let policy = parse_policy(text).unwrap();
+        let policy = guards::parse_policy(text).unwrap();
         assert!(!paths_denied(&dir, &policy, &paths).unwrap());
     }
 }

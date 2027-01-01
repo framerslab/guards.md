@@ -81,7 +81,7 @@ fn main() {
     fs::create_dir_all(tmp_dir.join("apps/pay")).expect("create subfolder");
     fs::write(
         tmp_dir.join("apps/pay/GUARDS.md"),
-        "---\nguards_spec: 1.0\ndeny_paths: [ledger.csv]\n---\n",
+        "---\nguards_spec: 2.0\nmode: dry-run\ndeny_paths: [ledger.csv]\n---\n",
     )
     .expect("write child policy");
 

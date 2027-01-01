@@ -49,9 +49,9 @@ src/index.ts: allowed
 
 ## Subfolders
 
-Parse both files, then call `GuardsEngine.MergePolicies(parent, child, "apps/pay")`. The third argument is the child folder relative to the repository root. A child can add paths only within that folder. A setting reserved for the root throws a GuardsPolicyParseException.
+Parse the root file, then call `GuardsEngine.MergeSubfolder(parent, childMarkdown, "apps/pay")`. Pass the original text of the subfolder file and its folder relative to the root. Only its explicit path lists count. An unreadable list throws a GuardsPolicyParseException.
 
 ## Shared checks
 
-From the repository root, run the 163 shared cases and the .NET regression tests with
+From the repository root, run the 195 shared cases and the .NET regression tests with
 `dotnet run --project packages/guards-dotnet/Guards.Md.Tests`.

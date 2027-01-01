@@ -18,11 +18,11 @@ import {
   buildDemoPresets,
   matchDenyPath,
   parseEditableGuardsPolicy,
-  redactOnePass,
   runAgentosGuardStream,
   runRandomCutEquivalence,
   validateCustomDetectorsConfig,
 } from './tier0-engine.js';
+import { createDefaultGuardsPolicy, GuardsPolicyParseError, parseSubfolderPolicy } from './editor/reader.js?v=20270101a';
 import { compilePolicyFromPrompt } from './guards-compiler.js';
 
 const MAX_EVENT_BODY_BYTES = 4096;
@@ -113,7 +113,7 @@ const REMOTE_MCP_TOOLS = [
       type: 'object',
       properties: {
         text: { type: 'string', description: 'Synthetic test string to scan across split chunks.' },
-        markdown: { type: 'string', description: 'Optional GUARDS.md policy markdown.' },
+        markdown: { type: 'string', description: 'Optional GUARDS.md. Only deny_paths adds to the server defaults. Other settings are ignored.' },
         chunkSize: { type: 'string', enum: ['4-char', '16-char', '64-char', 'full'] },
       },
       required: ['text'],
@@ -127,7 +127,7 @@ const REMOTE_MCP_TOOLS = [
       type: 'object',
       properties: {
         path: { type: 'string', description: 'Candidate relative file path to check.' },
-        markdown: { type: 'string', description: 'Optional GUARDS.md policy markdown.' },
+        markdown: { type: 'string', description: 'Optional GUARDS.md. Only deny_paths adds to the server defaults. Other settings are ignored.' },
       },
       required: ['path'],
       additionalProperties: false,
@@ -211,7 +211,7 @@ async function readBoundedBodyText(request, maxBytes) {
     offset += chunks[i].byteLength;
   }
   try {
-    const raw = new TextDecoder('utf-8').decode(merged);
+    const raw = new TextDecoder('utf-8', { fatal: true }).decode(merged);
     if (!raw.trim()) {
       return { ok: false, status: 400, error: 'Empty JSON body.' };
     }
@@ -279,6 +279,7 @@ function executeValidateOp(markdown, rawCustomDetectors) {
     spec: '1.0',
     customDetectorsCount: customCount,
     policy: parsed.policy,
+    warnings: parsed.warnings,
   };
 }
 
@@ -307,15 +308,11 @@ function executeRedactSampleOp(text, markdown, rawCustomDetectors, chunkSize = '
     ...policyOpts,
     customDetectors: compiledCustom,
   });
-  const singlePass = redactOnePass(text, {
-    ...policyOpts,
-    customDetectors: compiledCustom,
-  });
   return {
     ok: true,
     notice: 'Synthetic test samples only. For live production credentials, run npx guards-md pipe or guards-sdk locally.',
     redactedText: streamRes.guardedOutput,
-    singlePassEquivalent: streamRes.guardedOutput === singlePass,
+    singlePassEquivalent: streamRes.guardedOutput === streamRes.singlePassOutput,
     chunkMode: mode,
     chunkCount: streamRes.chunkCount,
     detectionsTotal: streamRes.detections.length,
@@ -425,7 +422,13 @@ async function handleApiV1(request, env, url) {
     if (boundsErr) {
       return jsonResponse({ ok: false, error: boundsErr }, 422);
     }
-    const denied = matchDenyPath(candidate, denyPaths);
+    let denied;
+    try {
+      denied = matchDenyPath(candidate, denyPaths);
+    } catch (error) {
+      if (!(error instanceof GuardsPolicyParseError)) throw error;
+      return jsonResponse({ ok: false, error: error.message }, 422);
+    }
     return jsonResponse({
       ok: true,
       path: candidate,
@@ -498,34 +501,32 @@ async function handleMcpJsonRpcItem(msg, env, origin) {
       const res = executeValidateOp(String(args.markdown ?? ''), args.customDetectors);
       return wrapTool(res, !res.ok || !res.valid);
     }
-    if (name === 'guards_redact_sample' || name === 'guards_redact') {
-      const res = executeRedactSampleOp(String(args.text ?? ''), args.markdown, args.customDetectors, args.chunkSize);
-      return wrapTool(res, !res.ok);
-    }
-    if (name === 'guards_check_path') {
-      const p = typeof args.path === 'string' ? args.path : '';
-      let denyPaths = args.denyPaths;
-      if (typeof args.markdown === 'string' && args.markdown.trim()) {
-        const parsed = parseEditableGuardsPolicy(args.markdown);
-        if (!parsed.ok) return wrapTool({ ok: false, error: parsed.error }, true);
-        denyPaths = parsed.policy.denyPaths;
+    const redact = name === 'guards_redact_sample' || name === 'guards_redact';
+    if (redact || name === 'guards_check_path') {
+      // Validation above reads a whole document. A request cannot replace the
+      // server policy, even when it supplies an empty list or a different mode.
+      try {
+        const extra = args.markdown === undefined ? args.denyPaths
+          : parseSubfolderPolicy(args.markdown).piiRedaction.denyPaths;
+        if (redact) {
+          const res = executeRedactSampleOp(String(args.text ?? ''), undefined, args.customDetectors, args.chunkSize);
+          return wrapTool(res, !res.ok);
+        }
+        const boundsErr = validateCheckPathBounds(args.path, extra);
+        if (boundsErr) return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: boundsErr } };
+        const paths = createDefaultGuardsPolicy().piiRedaction.denyPaths;
+        const denied = matchDenyPath(args.path, paths.concat(extra ?? []));
+        return wrapTool({
+          allowed: !denied,
+          denied,
+          path: args.path,
+          reason: denied ? 'GUARDS_DENY_PATH' : null,
+          filesystemVerified: false,
+        });
+      } catch (error) {
+        if (!(error instanceof GuardsPolicyParseError)) throw error;
+        return wrapTool({ ok: false, error: error.message }, true);
       }
-      const boundsErr = validateCheckPathBounds(p, denyPaths);
-      if (boundsErr) {
-        return {
-          jsonrpc: '2.0',
-          id: msg.id,
-          error: { code: -32602, message: boundsErr },
-        };
-      }
-      const denied = matchDenyPath(p, denyPaths);
-      return wrapTool({
-        allowed: !denied,
-        denied,
-        path: p,
-        reason: denied ? 'GUARDS_DENY_PATH' : null,
-        filesystemVerified: false,
-      }, false);
     }
     if (name === 'guards_list_catalog' || name === 'guards_catalog') {
       const catalog = await loadStaticCatalog(env, origin);

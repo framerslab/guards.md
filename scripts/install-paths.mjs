@@ -220,7 +220,10 @@ if (p.hooks && init.exit === 0) {
 // 4. Add a rule of one's own.
 const policy = path.join(dir, 'GUARDS.md');
 if (fs.existsSync(policy)) {
-  fs.writeFileSync(policy, fs.readFileSync(policy, 'utf8').replace(/( {4}- "\*\*\/\.env"\r?\n)/, '$1    - "private/**"\n'));
+  const original = fs.readFileSync(policy, 'utf8');
+  const edited = original.replace(/^( *)deny_paths:\r?$/m, '$&\n$1  - "private/**"');
+  check(edited !== original, 'could not add an entry to deny_paths');
+  fs.writeFileSync(policy, edited);
   row.configure = { check: run(`${p.cli} check .`).exit };
   check(row.configure.check === 0, 'check failed after editing GUARDS.md');
   if (p.hooks) {

@@ -5220,6 +5220,95 @@ export function evaluateActionGate(policy, input = {}) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Session rules: for some hours, on top of GUARDS.md
+// ---------------------------------------------------------------------------
+
+// What may stand in .guards/sessions/<name>.json. deny_paths is the spelling of GUARDS.md for denyPaths and is read as well.
+const SESSION_FILE_KEYS = ['version', 'sessionId', 'createdAt', 'expiresAt', 'denyPaths', 'denylist', 'actions'];
+
+/** The name that a session id has as a file. The file "active" counts for every session in the project. */
+export function sessionName(id) {
+  return String(id || '').trim().replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '_').slice(0, 120) || 'active';
+}
+
+/** The ids of the session that started this program, as agents hand them on in the environment. */
+export function sessionIdsOf(env) {
+  return [env.GUARDS_SESSION_ID, env.CLAUDE_CODE_SESSION_ID, env.AGY_CONVERSATION_ID].filter((id) => typeof id === 'string' && id.trim() !== '');
+}
+
+/** What the text of a session file says: { state: 'live', rules, expiresAt }, { state: 'over', expiresAt }, or { state: 'bad', why } when it cannot be used. */
+export function readSessionText(text, now = Date.now()) {
+  const bad = (why) => ({ state: 'bad', why });
+  let said;
+  try {
+    said = JSON.parse(String(text).replace(/^\uFEFF/, ''));
+  } catch {
+    return bad('it is not valid JSON');
+  }
+  if (!said || typeof said !== 'object' || Array.isArray(said)) return bad('it does not hold a JSON object');
+  const end = typeof said.expiresAt === 'string' && /^\d{4}-\d\d-\d\d/.test(said.expiresAt) ? Date.parse(said.expiresAt) : NaN;
+  if (end <= now) return { state: 'over', expiresAt: said.expiresAt };
+  const strange = Object.keys(said).find((key) => !SESSION_FILE_KEYS.includes(key) && key !== 'deny_paths');
+  if (strange !== undefined) return bad(`it has "${strange}", and only ${SESSION_FILE_KEYS.join(', ')} may stand in it`);
+  if (said.expiresAt !== undefined && Number.isNaN(end)) return bad('"expiresAt" in it is not a date');
+  if (said.version !== undefined && said.version !== '1.0' && said.version !== 1) return bad('"version" in it is not "1.0"');
+  for (const key of ['sessionId', 'createdAt']) if (said[key] !== undefined && typeof said[key] !== 'string') return bad(`"${key}" in it is not a text`);
+  for (const key of ['denyPaths', 'deny_paths', 'denylist']) {
+    const isList = said[key] === undefined || (Array.isArray(said[key]) && said[key].every((one) => typeof one === 'string' && one.trim() !== '' && one.length <= 2048 && !one.includes('\0')));
+    if (!isList) return bad(`"${key}" in it is not a list of ${key === 'denylist' ? 'words' : 'paths'}`);
+  }
+  let actions = {};
+  try {
+    if (said.actions !== undefined) actions = validateActionsSection(said.actions);
+  } catch (err) {
+    return bad(`"actions" in it has a mistake: ${err.message}`);
+  }
+  return {
+    state: 'live',
+    createdAt: said.createdAt || '',
+    expiresAt: said.expiresAt || '',
+    rules: { denyPaths: unionStrings(said.denyPaths, said.deny_paths).map(normalizeDenyPattern), denylist: unionStrings([], said.denylist), actions },
+  };
+}
+
+/**
+ * Reads .guards/sessions/<name>.json of the project in `dir`: null when it is not there, otherwise its name and file with what readSessionText says.
+ * `node` is { fs, path }, handed in because this file also runs in browsers.
+ */
+export function readSessionFile({ fs, path }, dir, name, now = Date.now()) {
+  const file = path.join(dir, '.guards', 'sessions', `${name}.json`);
+  const bad = (why) => ({ name, file, state: 'bad', why });
+  try {
+    const found = fs.lstatSync(file);
+    if (found.isSymbolicLink()) return bad('it is a link to another file');
+    if (!found.isFile()) return bad('it is not a file');
+    if (found.size > 65536) return bad('it is larger than 64 KB');
+    const from = path.relative(fs.realpathSync(dir), fs.realpathSync(file));
+    if (from === '..' || from.startsWith(`..${path.sep}`) || path.isAbsolute(from)) return bad('its folder is a link that leads out of this project');
+    return { name, file, ...readSessionText(fs.readFileSync(file, 'utf8'), now) };
+  } catch (err) {
+    return err && (err.code === 'ENOENT' || err.code === 'ENOTDIR') ? null : bad(`it cannot be read (${(err && err.code) || err})`);
+  }
+}
+
+/** What counts for a session with these ids: the file for every session and its own, taken together. `bad` is the first file that cannot be used. */
+export function sessionInForce(node, dir, ids = [], now = Date.now()) {
+  const files = unionStrings(['active'], ids.filter(Boolean).map(sessionName)).map((name) => readSessionFile(node, dir, name, now)).filter(Boolean);
+  const rules = files.filter(({ state }) => state === 'live').reduce((sum, one) => (sum === null ? one.rules : {
+    denyPaths: unionStrings(sum.denyPaths, one.rules.denyPaths),
+    denylist: unionStrings(sum.denylist, one.rules.denylist),
+    actions: mergeActionMaps(sum.actions, one.rules.actions),
+  }), null);
+  return { files, rules, bad: files.find(({ state }) => state === 'bad') || null };
+}
+
+/** What to say about a session file that cannot be used: the file, the reason, and how a person ends it. */
+export function sayBadSession({ name, file, why }) {
+  const every = name === 'active';
+  return `${file} cannot be used: ${why}. Nobody can tell what it was to refuse, so every call${every ? '' : ' of this session'} is refused until a person runs: npx guards-md session clear${every ? '' : ` --session ${name}`}`;
+}
+
 const SESSION_ACTION_CUES = [
   ['send_email', /\b(?:send(?:ing)?\s+(?:any\s+|an?\s+|out\s+)?(?:emails?|mails?|drafts?)|emails?\s+send(?:ing)?|outbound\s+emails?|drafts?\s+emails?\s+only|draft\s+emails?\s+only|(?:no|never|without)\s+emails?)\b/i],
   ['send_message', /\b(?:send(?:ing)?\s+(?:any\s+|an?\s+)?(?:slack|discord|teams|telegram|sms|texts?|dms?|chat\s+messages?)|post(?:ing)?\s+(?:to|in|on)\s+(?:slack|discord|teams|telegram)|slack\s+messages?|discord\s+messages?)\b/i],

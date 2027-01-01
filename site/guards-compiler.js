@@ -1017,12 +1017,16 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
     return { ok: false, error: `Compiled custom detectors invalid: ${customCheck.error}` };
   }
 
+  // The text of .guards/sessions/active.json, as `guards-md session apply` writes it.
+  const now = Date.now();
   const sessionOverlay = {
-    guards_session_spec: '1.0',
-    scope: 'session',
-    deny_paths: promptGlobs,
+    version: '1.0',
+    sessionId: 'active',
+    createdAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + 8 * 3_600_000).toISOString(),
+    denyPaths: promptGlobs,
+    denylist: extractedPrefixes,
     actions: sessionOverlayActions,
-    ...(extractedPrefixes.length > 0 ? { denylist: extractedPrefixes } : {}),
   };
 
   return {

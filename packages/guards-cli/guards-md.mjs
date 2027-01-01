@@ -38,12 +38,16 @@ import {
   normalizeDenyPattern,
   parseGuardsPolicy,
   policyToScanOptions,
+  readSessionFile,
   redactOnePass,
+  sayBadSession,
   scanDeterministic,
+  sessionIdsOf,
+  sessionInForce,
+  sessionName,
   stripAnsiSgr,
   unescapeGitDiffPath,
   unionStrings,
-  validateActionsSection,
   validateCustomDetectorsConfig,
 } from './guards-core.mjs';
 
@@ -461,107 +465,12 @@ function validatePolicyTree(targetDir) {
   };
 }
 
-function sortJsonKeysDeep(val) {
-  if (Array.isArray(val)) return val.map(sortJsonKeysDeep);
-  if (val && typeof val === 'object') {
-    const out = {};
-    for (const k of Object.keys(val).sort()) {
-      out[k] = sortJsonKeysDeep(val[k]);
-    }
-    return out;
-  }
-  return val;
-}
-
-function sessionRulesOf(rawObj) {
-  const rawDeny = Array.isArray(rawObj.denyPaths)
-    ? rawObj.denyPaths
-    : (Array.isArray(rawObj.deny_paths) ? rawObj.deny_paths : []);
-  const denyPaths = unionStrings(
-    [],
-    rawDeny.filter((p) => typeof p === 'string' && p.trim() && !p.includes('\0')).map(normalizeDenyPattern),
-  );
-  const denylist = unionStrings(
-    [],
-    (Array.isArray(rawObj.denylist) ? rawObj.denylist : []).filter(
-      (s) => typeof s === 'string' && s.length > 0 && s.length <= 2048,
-    ),
-  );
-  const actions = rawObj.actions && typeof rawObj.actions === 'object' && !Array.isArray(rawObj.actions)
-    ? validateActionsSection(rawObj.actions)
-    : {};
-  return { denyPaths, denylist, actions };
-}
-
-function sanitizeSessionId(raw) {
-  const cleaned = String(raw || 'active')
-    .trim()
-    .replace(/[^A-Za-z0-9._-]/g, '_')
-    .replace(/^\.+/, '_')
-    .slice(0, 120);
-  return cleaned || 'active';
-}
-
-function defaultSessionIdFromEnv() {
-  return sanitizeSessionId(
-    process.env.GUARDS_SESSION_ID
-      || process.env.CLAUDE_SESSION_ID
-      || process.env.AGY_CONVERSATION_ID
-      || 'active',
-  );
-}
-
-function readSingleSessionOverlay(dir, rawSessionId) {
-  const sessionId = sanitizeSessionId(rawSessionId);
-  const file = path.join(dir, '.guards', 'sessions', `${sessionId}.json`);
-  if (!fs.existsSync(file)) return null;
-  try {
-    if (!isInside(realPlace(dir), realPlace(file))) return null;
-    const st = fs.statSync(file);
-    if (!st.isFile() || st.size > 65536) return null;
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    if (parsed.expiresAt !== undefined) {
-      const exp = Date.parse(String(parsed.expiresAt));
-      if (!Number.isFinite(exp) || exp <= Date.now()) return null;
-    }
-    const rules = sessionRulesOf(parsed);
-    return {
-      version: String(parsed.version || '1.0'),
-      sessionId,
-      createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : '',
-      expiresAt: typeof parsed.expiresAt === 'string' ? parsed.expiresAt : '',
-      ttlMinutes: typeof parsed.ttlMinutes === 'number' ? parsed.ttlMinutes : 480,
-      prompt: typeof parsed.prompt === 'string' ? parsed.prompt : '',
-      actions: rules.actions,
-      denyPaths: rules.denyPaths,
-      denylist: rules.denylist,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function loadActiveSessionOverlayForDir(dir, explicitSessionId = '') {
-  const keys = ['active'];
-  const target = sanitizeSessionId(explicitSessionId || defaultSessionIdFromEnv());
-  if (!keys.includes(target)) keys.push(target);
-  let found = null;
-  for (const k of keys) {
-    const one = readSingleSessionOverlay(dir, k);
-    if (!one) continue;
-    if (!found) {
-      found = { ...one };
-    } else {
-      found = {
-        ...one,
-        actions: mergeActionMaps(found.actions, one.actions),
-        denyPaths: unionStrings(found.denyPaths, one.denyPaths),
-        denylist: unionStrings(found.denylist, one.denylist),
-      };
-    }
-  }
-  return found;
+// What counts for that session here. Ends the program when a file of it cannot be used.
+function sessionRulesOrExit(dir, policy) {
+  const { rules, bad } = sessionInForce({ fs, path }, dir, sessionIdsOf(process.env));
+  if (bad) console.error(`${policy.mode === 'dry-run' ? '[dry-run] ' : ''}${sayBadSession(bad)}`);
+  if (bad && policy.mode !== 'dry-run') process.exit(2);
+  return rules;
 }
 
 function collectEffectivePolicyForRelPath(repoRoot, targetRel) {
@@ -607,8 +516,8 @@ function readEffectiveRootPolicyOrExit(dir, opts = {}) {
   }
   const ownDetectors = ownDetectorsOrExit(dir);
   if (opts.includeSession) {
-    const sess = loadActiveSessionOverlayForDir(dir, opts.sessionId || '');
-    if (sess) policy = mergeSessionOverlay(policy, sess);
+    const rules = sessionRulesOrExit(dir, policy);
+    if (rules) policy = mergeSessionOverlay(policy, rules);
   }
   return { ...policy, customDetectors: ownDetectors };
 }
@@ -811,82 +720,12 @@ function runHookRuntime(deps) {
   const parsedPolicies = new Map();
   let hookSessionOverlay = null;
 
-  function sanitizeHookSessionId(raw) {
-    const cleaned = String(raw || 'active')
-      .trim()
-      .replace(/[^A-Za-z0-9._-]/g, '_')
-      .replace(/^\.+/, '_')
-      .slice(0, 120);
-    return cleaned || 'active';
-  }
-
-  function isInsideRepoRoot(repoRoot, candidateReal) {
-    const rel = hPath.relative(repoRoot, candidateReal);
-    return rel !== '..' && !rel.startsWith(`..${hPath.sep}`) && !hPath.isAbsolute(rel);
-  }
-
-  function loadHookSessionOverlay(repoRoot, extraKey = '') {
-    const sessionsDir = hPath.join(repoRoot, '.guards', 'sessions');
-    if (!hFs.existsSync(sessionsDir)) return null;
-    const keys = ['active'];
-    const envKey = process.env.GUARDS_SESSION_ID || process.env.CLAUDE_SESSION_ID || process.env.AGY_CONVERSATION_ID || '';
-    if (envKey) {
-      const sk = sanitizeHookSessionId(envKey);
-      if (!keys.includes(sk)) keys.push(sk);
-    }
-    if (extraKey) {
-      const xk = sanitizeHookSessionId(extraKey);
-      if (!keys.includes(xk)) keys.push(xk);
-    }
-    let merged = null;
-    for (const k of keys) {
-      const file = hPath.join(sessionsDir, `${k}.json`);
-      if (!hFs.existsSync(file)) continue;
-      try {
-        const fileReal = resolveRealPathBestEffort(file);
-        if (!isInsideRepoRoot(repoRoot, fileReal)) {
-          throw new Error(`session overlay escapes repository root (${file})`);
-        }
-        const st = hFs.statSync(fileReal);
-        if (!st.isFile() || st.size > 65536) {
-          throw new Error('session overlay must be a regular file <= 64 KB');
-        }
-        const parsed = JSON.parse(hFs.readFileSync(fileReal, 'utf8'));
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          throw new Error('session overlay must hold a JSON object');
-        }
-        if (parsed.expiresAt !== undefined && parsed.expiresAt !== null) {
-          const exp = Date.parse(String(parsed.expiresAt));
-          if (!Number.isFinite(exp)) {
-            throw new Error('session overlay has invalid expiresAt timestamp');
-          }
-          if (exp <= Date.now()) continue;
-        }
-        const denyPaths = Array.isArray(parsed.denyPaths)
-          ? parsed.denyPaths.filter((p) => typeof p === 'string' && p.trim() && !p.includes('\0')).map(normalizeDenyPattern)
-          : [];
-        const denylist = Array.isArray(parsed.denylist)
-          ? parsed.denylist.filter((s) => typeof s === 'string' && s.length > 0 && s.length <= 2048)
-          : [];
-        const actions = parsed.actions && typeof parsed.actions === 'object' && !Array.isArray(parsed.actions)
-          ? validateActionsSection(parsed.actions)
-          : {};
-        merged = merged
-          ? {
-            denyPaths: unionStrings(merged.denyPaths, denyPaths),
-            denylist: unionStrings(merged.denylist, denylist),
-            actions: mergeActionMaps(merged.actions, actions),
-          }
-          : { denyPaths, denylist, actions };
-      } catch (err) {
-        emitProtocolDeny(
-          `GUARDS.md hook: malformed session overlay at ${file} (${err && err.message ? err.message : String(err)}); failing closed`,
-          true,
-        );
-        return null;
-      }
-    }
-    return merged;
+  // What a session adds to GUARDS.md, or null. With a session file that cannot be used nobody knows what it was to refuse, so every call is.
+  function loadHookSessionOverlay(repoRoot, ids) {
+    const { rules, bad } = sessionInForce({ fs: hFs, path: hPath }, repoRoot, [...sessionIdsOf(process.env), ...ids]);
+    if (bad && rootPolicy.mode !== 'dry-run') emitProtocolDeny(`GUARDS.md hook: ${sayBadSession(bad)}`, true);
+    if (bad) process.stderr.write(`[dry-run] GUARDS.md hook: ${sayBadSession(bad)}\n`);
+    return rules;
   }
 
   // The team's own patterns, .guards/custom-detectors.json. One with a mistake in it stops every call, as a GUARDS.md with one does.
@@ -5732,8 +5571,15 @@ function runHookRuntime(deps) {
     process.env.GUARDS_REPO_ROOT || (/^git-/.test(agent) ? '' : process.env.CLAUDE_PROJECT_DIR) || INSTALLED_REPO_ROOT,
   );
   const repoRootReal = resolveRealPathBestEffort(repoRootRaw);
-  hookSessionOverlay = loadHookSessionOverlay(repoRootReal);
   let rootPolicy = collectPolicyForTarget(repoRootReal, '');
+  const useSession = (...ids) => {
+    hookSessionOverlay = loadHookSessionOverlay(repoRootReal, ids);
+    if (!hookSessionOverlay) return;
+    folderPolicies.clear();
+    rootPolicy = collectPolicyForTarget(repoRootReal, '');
+  };
+  // Session rules are for agents. A commit may be a person's, so they do not count there.
+  if (event === 'stream-redact' || agent === 'aider-lint') useSession();
 
   // Mode 1: UNIX streaming redaction (--event stream-redact)
   if (event === 'stream-redact') {
@@ -5976,14 +5822,7 @@ function runHookRuntime(deps) {
     emitProtocolDeny('GUARDS.md hook: malformed JSON payload (failing closed)', true);
   }
 
-  const payloadSessionKey = String(
-    payload?.conversationId || payload?.session_id || payload?.sessionId || payload?.conversation_id || '',
-  ).trim();
-  if (payloadSessionKey) {
-    hookSessionOverlay = loadHookSessionOverlay(repoRootReal, payloadSessionKey);
-    folderPolicies.clear();
-    rootPolicy = collectPolicyForTarget(repoRootReal, '');
-  }
+  useSession(payload?.conversationId, payload?.session_id, payload?.sessionId, payload?.conversation_id);
 
   let toolName = '';
   let toolInput = {};
@@ -8810,13 +8649,7 @@ function cmdUninstall(args) {
     if (!hadCheck && fs.existsSync(path.join(dir, HOOK_FILE))) left.push(`${here(path.join(dir, HOOK_FILE))} is not a file this tool wrote, so it is left there.`);
     const sessionsDir = path.join(guards, 'sessions');
     if (fs.existsSync(sessionsDir) && fs.lstatSync(sessionsDir).isDirectory()) {
-      for (const entry of fs.readdirSync(sessionsDir)) {
-        if (!entry.endsWith('.json')) continue;
-        attempt(path.join('.guards', 'sessions', entry), (file) => {
-          const parsed = firstJson(readOwnText(file) || '');
-          if (parsed && typeof parsed.sessionId === 'string') put(file, null);
-        });
-      }
+      for (const { name } of sessionFilesIn(dir)) attempt(path.join('.guards', 'sessions', `${name}.json`), (file) => put(file, null));
     }
     for (const name of Object.keys(OWN_FILES)) attempt(path.join('.guards', name), (file) => {
       if (isOwnFile(dir, name) || (name === 'managed.json' && hadCheck)) put(file, null); // a merge can damage the note
@@ -9020,6 +8853,11 @@ function cmdDoctor(args) {
     ...(git.missing.length > 0 ? { note: `only half set up: ${inWords(git.missing.map(here))} does not hold the check.` } : {}),
   });
 
+  // Session rules count in the calls doctor makes as well. A session file that cannot be used stops every call.
+  const session = sessionInForce({ fs, path }, dir, sessionIdsOf(process.env));
+  const badSessions = sessionFilesIn(dir).filter(({ state }) => state === 'bad');
+  const inForce = session.rules && tree.rootPolicy ? mergeSessionOverlay(tree.rootPolicy, session.rules) : tree.rootPolicy;
+
   const selfTest = {
     ran: false,
     denyEnvExitCode: null,
@@ -9027,9 +8865,9 @@ function cmdDoctor(args) {
     passed: false,
   };
 
-  if (hookVersion && tree.ok) {
+  if (hookVersion && tree.ok && !session.bad) {
     selfTest.ran = true;
-    const rootDenyList = tree.rootPolicy?.piiRedaction?.denyPaths || [];
+    const rootDenyList = inForce?.piiRedaction?.denyPaths || [];
     const hasDenyRule = rootDenyList.length > 0 && tree.rootPolicy?.boundaries?.toolCall !== 'off';
     const probeDenyPath = hasDenyRule
       ? (matchDenyPath('.env', rootDenyList) ? '.env' : synthesizePathFromGlob(rootDenyList[0]))
@@ -9056,7 +8894,7 @@ function cmdDoctor(args) {
   }
 
   const gitHalf = git.files.length > 0 && git.missing.length > 0;
-  const ok = tree.ok && (!hookInstalled || selfTest.passed) && !gitHalf;
+  const ok = tree.ok && (!hookInstalled || selfTest.passed) && !gitHalf && badSessions.length === 0;
   const report = {
     ok,
     rootDir: dir,
@@ -9067,6 +8905,7 @@ function cmdDoctor(args) {
     ...(hookInstalled ? { hookVersion: hookVersion || 'unknown', programVersion: CLI_VERSION } : {}),
     selfTest,
     agents,
+    sessions: sessionFilesIn(dir).filter(({ state }) => state !== 'over').map(({ name, file, state, why, expiresAt }) => ({ sessionId: name, file, state, ...(why ? { why } : { expiresAt: expiresAt || null }) })),
   };
 
   if (jsonOut) {
@@ -9079,10 +8918,14 @@ function cmdDoctor(args) {
     for (const e of tree.errors) console.log(`            ${e}`);
     if (selfTest.ran) {
       console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}, written by ${hookVersion}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}, ${selfTest.asked[1]} was ${selfTest.allowSrcExitCode === 0 ? 'let through' : 'not let through'}.`);
+    } else if (session.bad) {
+      console.log(`  Check:    ${hookInstalled ? 'refuses every call because of a session file, see below' : 'not installed'}`);
     } else {
       console.log(`  Check:    ${!hookInstalled ? 'not installed' : hookVersion ? 'installed, not tried' : `NOT TRIED. ${here(hookPath)} is not what guards-md ${CLI_VERSION} or an earlier version writes, and doctor starts no other file. To have it written again: npx guards-md sync`}`);
     }
     if (hookVersion && hookVersion !== CLI_VERSION) console.log(`  Version:  the check in this project is from ${hookVersion}, and this is ${CLI_VERSION}. To bring it up to date: npx guards-md sync`);
+    for (const one of badSessions) console.log(`  Session:  ${sayBadSession(one)}`);
+    for (const { name, expiresAt, rules } of session.files.filter(({ state }) => state === 'live')) console.log(`  Session:  rules for ${whoIsMeant(name)} ${untilWhen(expiresAt)}: ${ruleLines(rules, '').map((line) => line.replace(/ +/g, ' ')).join('; ')}`);
     const checked = wired.filter((a) => !AGENTS_WITHOUT_HOOK.includes(a));
     const told = wired.filter((a) => AGENTS_WITHOUT_HOOK.includes(a));
     console.log(`  Set up:   ${checked.length > 0 ? inWords(checked.map((a) => AGENT_NAMES[a] || 'git commits')) : 'no agent'}`);
@@ -9920,9 +9763,10 @@ function cmdMcpWrap(args) {
   const basePolicy = readEffectiveRootPolicyOrExit(dir);
   const customRes = loadRepoCustomDetectorsResult(dir);
   const dryRun = basePolicy.mode === 'dry-run';
-  const getActiveMcpPolicy = () => {
-    const sess = loadActiveSessionOverlayForDir(dir);
-    return sess ? mergeSessionOverlay(basePolicy, sess) : basePolicy;
+  // What counts at this moment: a session can start or end while the server runs.
+  const inForce = () => {
+    const { rules, bad } = sessionInForce({ fs, path }, dir, sessionIdsOf(process.env));
+    return { policy: rules ? mergeSessionOverlay(basePolicy, rules) : basePolicy, bad };
   };
   const repoMcpDetectors = customRes.ok ? customRes.detectors : [];
   const mergeWithRepoDetectors = (pol) => [...(pol.customDetectors || []), ...repoMcpDetectors.filter((d) => !(pol.customDetectors || []).some((b) => b && d && b.id === d.id))];
@@ -9952,10 +9796,20 @@ function cmdMcpWrap(args) {
 
     if (!msg || typeof msg !== 'object') return;
     const isRequest = typeof msg.method === 'string' && hasJsonRpcId(msg);
-    const policy = getActiveMcpPolicy();
+    const { policy, bad } = inForce();
     const effScanOpts = policyToScanOptions(policy, {
       customDetectors: mergeWithRepoDetectors(policy),
     });
+    // With a session file that cannot be used nobody knows what it was to refuse, so every call is.
+    if (bad && isRequest && ['tools/call', 'resources/read'].includes(msg.method)) {
+      const reason = `GUARDS.md: ${sayBadSession(bad)}`;
+      if (dryRun) process.stderr.write(`[dry-run] ${reason}\n`);
+      else {
+        if (jsonrpcErrors || msg.method === 'resources/read') sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } });
+        else sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
+        return;
+      }
+    }
 
     if (msg.method === 'tools/call' && isRequest) {
       const toolName = String(msg.params?.name || '');
@@ -10067,7 +9921,7 @@ function cmdMcpWrap(args) {
 
     const reqMeta = hasJsonRpcId(msg) ? pendingRequests.get(rpcIdKey(msg.id)) : null;
     if (hasJsonRpcId(msg)) pendingRequests.delete(rpcIdKey(msg.id));
-    const policy = getActiveMcpPolicy();
+    const { policy } = inForce();
     const effOutScanOpts = policyToScanOptions(policy, {
       customDetectors: mergeWithRepoDetectors(policy),
     });
@@ -11011,327 +10865,277 @@ function cmdVerifyConformance(args) {
   console.log(`CONFORMANCE PASS: ${passed} checks verified against ${fixturesPath}`);
 }
 
-function formatActionRuleSummary(actionsObj) {
-  const entries = Object.entries(actionsObj || {});
-  if (entries.length === 0) return 'none';
-  return entries
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, v]) => `${k}=${typeof v === 'string' ? v : v.decision}`)
-    .join(', ');
+// ---------------------------------------------------------------------------
+// guards-md session: rules for some hours, read from a sentence
+// ---------------------------------------------------------------------------
+
+const SESSION_EXAMPLES = [
+  'npx guards-md session apply --prompt "Do not deploy, and never send an email"',
+  'npx guards-md session apply --prompt "Keep invoices/ closed, and ask me before you publish"',
+];
+const SESSION_HELP = `Rules for some hours on top of GUARDS.md. They can only add to it.
+
+Usage:
+  guards-md session apply --prompt "<what the agent must not do>" [--ttl-minutes <n>]
+  guards-md session status
+  guards-md session clear [--all]
+  guards-md session promote
+  Each takes [--session <id>] [--dir <path>] [--json]
+
+Examples:
+  ${SESSION_EXAMPLES.join('\n  ')}`;
+
+// The project a folder belongs to: the nearest one above it, inside the same repository, that has the check. The check looks for session files there.
+function projectAbove(dir) {
+  for (let at = dir; ; at = path.dirname(at)) {
+    if (fs.existsSync(path.join(at, HOOK_FILE))) return at;
+    if (fs.existsSync(path.join(at, '.git')) || path.dirname(at) === at) return dir;
+  }
 }
 
-function renderSessionPromoteYaml(overlay, basePolicy) {
-  const baseDeny = new Set(basePolicy?.piiRedaction?.denyPaths || []);
-  const baseDenylist = new Set(basePolicy?.piiRedaction?.denylist || []);
-  const baseActions = basePolicy?.actions || {};
-  const addedDenyPaths = (overlay.denyPaths || []).filter((p) => !baseDeny.has(p));
-  const addedDenylist = (overlay.denylist || []).filter((s) => !baseDenylist.has(s));
-  const mergedActions = mergeActionMaps(baseActions, overlay.actions || {});
-  const tightenedActions = {};
-  for (const [k, v] of Object.entries(mergedActions)) {
-    if (!isDeepStrictEqual(baseActions[k], v)) {
-      tightenedActions[k] = v;
-    }
+const whoIsMeant = (name) => (name === 'active' ? 'every agent session in this project' : `the session "${name}"`);
+
+// An end as a person reads it, in the time of this machine: until 2026-12-31 23:52 (7 h 58 min from now).
+function untilWhen(expiresAt) {
+  if (!expiresAt) return 'until a person clears it';
+  const at = new Date(expiresAt);
+  const two = (n) => String(n).padStart(2, '0');
+  const left = Math.max(1, Math.round((at - Date.now()) / 60_000));
+  const span = [left >= 60 ? `${Math.floor(left / 60)} h` : '', left % 60 ? `${left % 60} min` : ''].filter(Boolean).join(' ');
+  return `until ${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())} (${span} from now)`;
+}
+
+// Rules as lines, in the words of GUARDS.md.
+function ruleLines({ actions, denyPaths, denylist }, indent = '  ') {
+  return [
+    ['actions', Object.entries(actions).map(([name, rule]) => `${name}: ${rule.decision || rule}`).sort()],
+    ['deny_paths', denyPaths],
+    ['denylist', denylist],
+  ].filter(([, list]) => list.length > 0).map(([key, list]) => `${indent}${`${key}:`.padEnd(12)}${list.join(', ')}`);
+}
+
+// Every session file of a project, the one for every session first.
+function sessionFilesIn(dir) {
+  const folder = path.join(dir, '.guards', 'sessions');
+  let names;
+  try {
+    names = fs.readdirSync(folder).filter((file) => file.endsWith('.json')).map((file) => file.slice(0, -'.json'.length));
+  } catch (err) {
+    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return [];
+    throw err;
+  }
+  return names.sort((a, b) => (b === 'active') - (a === 'active') || (a < b ? -1 : 1)).map((name) => readSessionFile({ fs, path }, dir, name)).filter(Boolean);
+}
+
+// The lines that would put what a session adds into GUARDS.md.
+function renderSessionPromoteYaml(rules, basePolicy) {
+  const { denyPaths, denylist } = basePolicy.piiRedaction;
+  const addedDenyPaths = rules.denyPaths.filter((one) => !denyPaths.includes(one));
+  const addedDenylist = rules.denylist.filter((one) => !denylist.includes(one));
+  const merged = mergeActionMaps(basePolicy.actions, rules.actions);
+  const tightenedActions = Object.fromEntries(Object.entries(merged).filter(([name, rule]) => !isDeepStrictEqual(basePolicy.actions?.[name], rule)).sort(([a], [b]) => (a < b ? -1 : 1)));
+  const listed = (key, list) => (list.length > 0 ? [`  ${key}:`, ...list.map((one) => `    - ${JSON.stringify(one)}`)] : []);
+  const lines = [...listed('deny_paths', addedDenyPaths), ...listed('denylist', addedDenylist)];
+  if (lines.length > 0) lines.unshift('pii_redaction:');
+  if (Object.keys(tightenedActions).length > 0) lines.push('actions:');
+  for (const [name, rule] of Object.entries(tightenedActions)) {
+    if (typeof rule === 'string') lines.push(`  ${name}: ${rule}`);
+    else lines.push(`  ${name}:`, `    decision: ${rule.decision}`, ...['tools', 'commands', 'review'].filter((key) => rule[key].length > 0).map((key) => `    ${key}: [${rule[key].map((one) => JSON.stringify(one)).join(', ')}]`));
+  }
+  return { addedDenyPaths, addedDenylist, tightenedActions, yamlSnippet: lines.map((line) => `${line}\n`).join('') };
+}
+
+function sessionApply({ dir, name, prompt, minutes, tell, stop }) {
+  if (!prompt) return stop(`What must the agent not do? For example:\n  ${SESSION_EXAMPLES.join('\n  ')}`);
+  const read = compileSessionOverlayFromPrompt(prompt);
+  if (!read.ok) return stop(`The prompt was not read: ${read.error}`);
+  const { actions, denyPaths, denylist, warnings } = read;
+  const notes = warnings.map(({ message }) => message);
+  if (Object.keys(actions).length + denyPaths.length + denylist.length === 0) {
+    return stop(['No rule was found in this prompt, so nothing was written.', ...notes, `Two that work:\n  ${SESSION_EXAMPLES.join('\n  ')}`].join('\n'), { warnings });
   }
 
-  const lines = [];
-  if (addedDenyPaths.length > 0 || addedDenylist.length > 0) {
-    lines.push('pii_redaction:');
-    if (addedDenyPaths.length > 0) {
-      lines.push('  deny_paths:');
-      for (const p of addedDenyPaths) {
-        lines.push(`    - "${p.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
-      }
-    }
-    if (addedDenylist.length > 0) {
-      lines.push('  denylist:');
-      for (const s of addedDenylist) {
-        lines.push(`    - "${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
-      }
-    }
+  const policy = readEffectiveRootPolicyOrExit(dir);
+  const hook = readOwnText(path.join(dir, HOOK_FILE));
+  if (hook !== null && !hook.includes('sessionInForce')) return stop('The check in this project is older and does not read session rules, so nothing was written. Bring it up to date first: npx guards-md sync');
+  const folder = path.join(dir, '.guards', 'sessions');
+  const file = path.join(folder, `${name}.json`);
+  const before = readSessionFile({ fs, path }, dir, name);
+  if (before?.state === 'bad') return stop(`Nothing was written. ${sayBadSession(before)}`);
+  const held = before?.state === 'live' ? before : null;
+
+  // Applying again adds to what is there, and never brings its end nearer.
+  const now = Date.now();
+  const asked = new Date(now + Math.round(minutes * 60_000)).toISOString();
+  const expiresAt = !held ? asked : held.expiresAt && Date.parse(held.expiresAt) < Date.parse(asked) ? asked : held.expiresAt;
+  const rules = held
+    ? { denyPaths: unionStrings(held.rules.denyPaths, denyPaths), denylist: unionStrings(held.rules.denylist, denylist), actions: mergeActionMaps(held.rules.actions, actions) }
+    : { denyPaths, denylist, actions };
+  const record = { version: '1.0', sessionId: name, createdAt: held?.createdAt || new Date(now).toISOString(), ...(expiresAt ? { expiresAt } : {}), ...rules };
+
+  refuseHomeFolder(dir);
+  refuseElsewhere(dir, file);
+  fs.mkdirSync(folder, { recursive: true });
+  ensureGuardsDirGitignore(path.dirname(folder), false, true);
+  const half = `${file}.${process.pid}.new`; // a check that runs at this moment finds the old file or the new one, never half of one
+  try {
+    fs.writeFileSync(half, `${JSON.stringify(record, null, 2)}\n`, 'utf8');
+    fs.renameSync(half, file);
+  } finally {
+    fs.rmSync(half, { force: true });
   }
-  if (Object.keys(tightenedActions).length > 0) {
-    lines.push('actions:');
-    for (const [name, rule] of Object.entries(tightenedActions).sort(([a], [b]) => a.localeCompare(b))) {
-      if (typeof rule === 'string') {
-        lines.push(`  ${name}: ${rule}`);
-      } else {
-        lines.push(`  ${name}:`);
-        lines.push(`    decision: ${rule.decision}`);
-        if (Array.isArray(rule.tools) && rule.tools.length > 0) {
-          lines.push(`    tools: ${JSON.stringify(rule.tools)}`);
-        }
-        if (Array.isArray(rule.commands) && rule.commands.length > 0) {
-          lines.push(`    commands: ${JSON.stringify(rule.commands)}`);
-        }
-        if (Array.isArray(rule.review) && rule.review.length > 0) {
-          lines.push(`    review: ${JSON.stringify(rule.review)}`);
-        }
-      }
-    }
+
+  const force = mergeSessionOverlay(policy, rules);
+  const dry = policy.mode === 'dry-run';
+  const loose = !dry && denyPaths.length > 0 && ['off', 'flag'].includes(policy.boundaries.toolCall);
+  return tell({
+    ok: true,
+    sessionId: name,
+    countsFor: whoIsMeant(name),
+    sessionFile: file,
+    expiresAt: expiresAt || null,
+    minutesLeft: expiresAt ? Math.round((Date.parse(expiresAt) - now) / 60_000) : null,
+    ttlMinutes: minutes,
+    refusesCalls: !dry,
+    overlay: rules,
+    warnings,
+    effectivePolicy: { mode: force.mode, actions: force.actions, denyPaths: force.piiRedaction.denyPaths, denylist: force.piiRedaction.denylist },
+  }, [
+    `These rules count for ${whoIsMeant(name)} ${untilWhen(expiresAt)}:`,
+    ...ruleLines(rules),
+    ...notes,
+    ...(dry ? ['GUARDS.md sets mode: dry-run, so nothing is refused. The check only says what it would have refused.'] : []),
+    ...(loose ? [`GUARDS.md sets tool_call: ${policy.boundaries.toolCall}, so the closed files are not refused. The actions are.`] : []),
+    ...(hook === null ? [`No agent has the check in ${dir}, so only MCP servers behind mcp-guards are held to these rules. To set up the check: npx guards-md init --hooks`] : []),
+    'Look at them: npx guards-md session status',
+    `End them:     npx guards-md session clear${name === 'active' ? '' : ` --session ${name}`}`,
+  ]);
+}
+
+function sessionStatus({ dir, name, ids, tell }) {
+  const policy = readEffectiveRootPolicyOrExit(dir);
+  const all = sessionFilesIn(dir).filter(({ state }) => state !== 'over');
+  const { rules, bad } = sessionInForce({ fs, path }, dir, ids);
+  const force = rules ? mergeSessionOverlay(policy, rules) : policy;
+  const parts = ({ mode, actions, piiRedaction }) => ({ mode, actions, denyPaths: piiRedaction.denyPaths, denylist: piiRedaction.denylist });
+  const broken = all.filter(({ state }) => state === 'bad');
+  const live = all.filter(({ state }) => state === 'live');
+  if (broken.length > 0) process.exitCode = 1;
+  return tell({
+    ok: broken.length === 0,
+    rootDir: dir,
+    sessionId: name,
+    active: Boolean(rules),
+    session: rules,
+    everyCallRefused: Boolean(bad) && policy.mode !== 'dry-run',
+    sessions: all.map(({ name: sessionId, file, state, why, expiresAt, rules: own }) => ({ sessionId, countsFor: whoIsMeant(sessionId), file, state, ...(state === 'bad' ? { why } : { expiresAt: expiresAt || null, ...own }) })),
+    projectPolicy: parts(policy),
+    effectivePolicy: parts(force),
+  }, [
+    live.length === 0 ? `No session rules in ${dir}.` : `Session rules in ${dir}:`,
+    ...live.flatMap((one) => [`  For ${whoIsMeant(one.name)}, ${untilWhen(one.expiresAt)}:`, ...ruleLines(one.rules, '    ')]),
+    ...broken.map(sayBadSession),
+    bad && policy.mode !== 'dry-run' ? `In force for ${whoIsMeant(name)}: every call is refused.` : `In force for ${whoIsMeant(name)}, together with GUARDS.md:`,
+    ...(bad && policy.mode !== 'dry-run' ? [] : ruleLines({ actions: force.actions, denyPaths: force.piiRedaction.denyPaths, denylist: force.piiRedaction.denylist })),
+    ...(policy.mode === 'dry-run' ? ['GUARDS.md sets mode: dry-run, so nothing is refused. The check only says what it would have refused.'] : []),
+  ]);
+}
+
+// Ends sessions: the one that is named, every one with --all, and without a name the rules that count where this is run.
+function sessionClear({ dir, names, all, tell, stop }) {
+  const folder = path.join(dir, '.guards', 'sessions');
+  if (!isInside(realPlace(dir), realPlace(folder))) return stop(`${folder} leads to ${realPlace(folder)}, outside this project, so nothing was deleted there. Take the link away by hand.`);
+  const there = sessionFilesIn(dir);
+  const cleared = [];
+  for (const { name, file } of there.filter((one) => all || names.includes(one.name))) {
+    if (fs.lstatSync(file).isDirectory()) return stop(`${file} is a folder, which this command does not delete. Take it away by hand.`);
+    fs.unlinkSync(file); // a link goes, and what it leads to stays
+    cleared.push(name);
   }
-  return {
-    addedDenyPaths,
-    addedDenylist,
-    tightenedActions,
-    yamlSnippet: lines.length > 0 ? `${lines.join('\n')}\n` : '# Active session adds no rules beyond GUARDS.md\n',
-  };
+  try {
+    fs.rmdirSync(folder);
+  } catch {
+    // another session is in it, or there is none
+  }
+  const left = there.filter(({ name, state }) => !cleared.includes(name) && state !== 'over').map(({ name }) => name);
+  return tell({ ok: true, rootDir: dir, cleared, left }, [
+    cleared.length > 0 ? `Ended: the rules for ${inWords(cleared.map(whoIsMeant))} in ${dir}.` : `There were no rules for ${all ? 'any session' : inWords(names.map(whoIsMeant))} in ${dir}.`,
+    ...(left.length > 0 ? [`There are others: for ${inWords(left.map(whoIsMeant))}. To end them all: npx guards-md session clear --all`] : []),
+  ]);
+}
+
+function sessionPromote({ dir, name, ids, tell, stop }) {
+  const { rules, bad } = sessionInForce({ fs, path }, dir, ids);
+  if (bad) return stop(sayBadSession(bad));
+  if (!rules) return stop(`There are no session rules for ${whoIsMeant(name)} in ${dir}.`);
+  const promoted = renderSessionPromoteYaml(rules, readEffectiveRootPolicyOrExit(dir));
+  return tell({ ok: true, rootDir: dir, sessionId: name, ...promoted }, promoted.yamlSnippet === '' ? ['# GUARDS.md has all of this already.'] : [
+    '# To keep these rules for good, put these lines between the --- lines of GUARDS.md, then run npx guards-md sync.',
+    '# Where a line such as actions: is there already, add only what stands below it. This command changes nothing.',
+    promoted.yamlSnippet.trimEnd(),
+  ]);
 }
 
 function cmdSession(args) {
-  const sub = args[0] && !args[0].startsWith('-') ? args[0] : '';
-  const rest = sub ? args.slice(1) : args;
+  const json = args.includes('--json');
+  const stop = (why, more = {}) => {
+    if (json) console.log(JSON.stringify({ ok: false, error: why, ...more }, null, 2));
+    else console.error(why);
+    process.exitCode = 1;
+  };
+  const tell = (value, lines) => console.log(json ? JSON.stringify(value, null, 2) : lines.join('\n'));
+  const [sub, ...rest] = args;
+  if (sub === undefined || args.includes('--help') || args.includes('-h')) {
+    console.log(SESSION_HELP);
+    if (sub === undefined) process.exitCode = 1;
+    return;
+  }
   if (!['apply', 'status', 'clear', 'promote'].includes(sub)) {
-    console.error('Usage: guards-md session <apply|status|clear|promote> [options]');
-    process.exit(1);
+    stop(`session ${sub} is not a command. There are apply, status, clear and promote.`);
+    return;
   }
 
-  let dir = process.cwd();
-  let explicitSession = '';
+  let dir = '';
+  let named = '';
   let prompt = '';
-  const promptParts = [];
-  let ttlMinutes = 480;
-  let clearAll = false;
-  let jsonOut = false;
-
+  const words = [];
+  let minutes = 480;
+  let all = false;
   for (let i = 0; i < rest.length; i += 1) {
-    const a = rest[i];
-    if (a === '--dir') {
-      if (!rest[i + 1] || rest[i + 1].startsWith('-')) {
-        console.error('Missing value for --dir');
-        process.exit(1);
+    const arg = rest[i];
+    if (['--dir', '--session', '--prompt', '--ttl-minutes'].includes(arg)) {
+      const value = rest[i + 1];
+      if (value === undefined || value.trim() === '' || /^--?[a-z][\w-]*$/i.test(value)) {
+        stop(`${arg} needs a value.`);
+        return;
       }
-      dir = path.resolve(rest[i + 1]);
+      if (arg === '--dir') dir = path.resolve(value);
+      else if (arg === '--session') named = value;
+      else if (arg === '--prompt') prompt = value;
+      else minutes = Number(value);
       i += 1;
-    } else if (a === '--session') {
-      if (!rest[i + 1] || rest[i + 1].startsWith('-')) {
-        console.error('Missing value for --session');
-        process.exit(1);
-      }
-      explicitSession = rest[i + 1];
-      i += 1;
-    } else if (a === '--prompt') {
-      if (!rest[i + 1] || rest[i + 1].startsWith('-')) {
-        console.error('Missing value for --prompt');
-        process.exit(1);
-      }
-      prompt = rest[i + 1];
-      i += 1;
-    } else if (a === '--ttl-minutes') {
-      if (!rest[i + 1] || rest[i + 1].startsWith('-')) {
-        console.error('Missing value for --ttl-minutes');
-        process.exit(1);
-      }
-      ttlMinutes = Number(rest[i + 1]);
-      if (!Number.isFinite(ttlMinutes) || ttlMinutes < 1 || ttlMinutes > 43200) {
-        console.error('Invalid --ttl-minutes (expected a number from 1 to 43200)');
-        process.exit(1);
-      }
-      i += 1;
-    } else if (a === '--all' && sub === 'clear') {
-      clearAll = true;
-    } else if (a === '--json') {
-      jsonOut = true;
-    } else if (a.startsWith('-')) {
-      console.error(`Unknown option "${a}" for session ${sub}`);
-      process.exit(1);
-    } else if (sub === 'apply') {
-      promptParts.push(a);
-    } else {
-      dir = path.resolve(a);
-    }
-  }
-
-  const sessionId = sanitizeSessionId(explicitSession || defaultSessionIdFromEnv());
-  const guardsDir = path.join(dir, '.guards');
-  const sessionsDir = path.join(guardsDir, 'sessions');
-
-  if (sub === 'apply') {
-    const fullPrompt = (prompt || promptParts.join(' ')).trim();
-    if (!fullPrompt) {
-      console.error('Usage: guards-md session apply --prompt "<starting prompt>" [--session <id>] [--ttl-minutes <n>] [--dir <path>] [--json]');
-      process.exit(1);
-    }
-    const compiled = compileSessionOverlayFromPrompt(fullPrompt);
-    if (!compiled.ok) {
-      console.error(`Session compile failed: ${compiled.error}`);
-      process.exit(1);
-    }
-    const projectPolicy = readEffectiveRootPolicyOrExit(dir);
-    const existing = readSingleSessionOverlay(dir, sessionId);
-    const mergedActions = existing ? mergeActionMaps(existing.actions, compiled.actions) : compiled.actions;
-    const mergedDenyPaths = existing ? unionStrings(existing.denyPaths, compiled.denyPaths) : compiled.denyPaths;
-    const mergedDenylist = existing ? unionStrings(existing.denylist, compiled.denylist) : compiled.denylist;
-    const scrubbedPrompt = redactOnePass(
-      fullPrompt,
-      policyToScanOptions(createDefaultGuardsPolicy(), { onlySecrets: true }),
-    );
-
-    const now = new Date();
-    let expiresAtMs = now.getTime() + Math.round(ttlMinutes * 60_000);
-    if (existing?.expiresAt) {
-      const prevMs = Date.parse(String(existing.expiresAt));
-      if (Number.isFinite(prevMs) && prevMs > expiresAtMs) {
-        expiresAtMs = prevMs;
-      }
-    }
-    const expiresAt = new Date(expiresAtMs).toISOString();
-    const record = {
-      version: '1.0',
-      sessionId,
-      createdAt: existing?.createdAt || now.toISOString(),
-      expiresAt,
-      ttlMinutes,
-      prompt: scrubbedPrompt,
-      actions: mergedActions,
-      denyPaths: mergedDenyPaths,
-      denylist: mergedDenylist,
-    };
-
-    refuseHomeFolder(dir);
-    fs.mkdirSync(sessionsDir, { recursive: true });
-    refuseElsewhere(dir, sessionsDir);
-    ensureGuardsDirGitignore(guardsDir, false, true);
-    const sessionFile = path.join(sessionsDir, `${sessionId}.json`);
-    refuseElsewhere(dir, sessionFile);
-    fs.writeFileSync(sessionFile, `${JSON.stringify(sortJsonKeysDeep(record), null, 2)}\n`, 'utf8');
-
-    const effectivePolicy = mergeSessionOverlay(projectPolicy, record);
-    if (jsonOut) {
-      console.log(JSON.stringify({
-        ok: true,
-        sessionId,
-        sessionFile,
-        expiresAt,
-        ttlMinutes,
-        overlay: {
-          actions: record.actions,
-          denyPaths: record.denyPaths,
-          denylist: record.denylist,
-        },
-        warnings: compiled.warnings,
-        effectivePolicy: {
-          mode: effectivePolicy.mode,
-          actions: effectivePolicy.actions,
-          denyPaths: effectivePolicy.piiRedaction.denyPaths,
-          denylist: effectivePolicy.piiRedaction.denylist,
-        },
-      }, null, 2));
+    } else if (arg === '--all' && sub === 'clear') all = true;
+    else if (arg.startsWith('-') && arg !== '--json') {
+      stop(`session ${sub} has no option ${arg}.`);
       return;
-    }
-    console.log(`Applied tighten-only session overlay "${sessionId}" in ${dir}`);
-    console.log(`  Expires:      ${expiresAt} (${ttlMinutes} min)`);
-    console.log(`  Actions:      ${formatActionRuleSummary(record.actions)}`);
-    console.log(`  Deny paths:   ${record.denyPaths.length > 0 ? record.denyPaths.join(', ') : 'none added'}`);
-    if (record.denylist.length > 0) {
-      console.log(`  Denylist:     ${record.denylist.length} literal token(s) added`);
-    }
-    console.log(`  Effective:    actions=[${formatActionRuleSummary(effectivePolicy.actions)}], deny_paths=${effectivePolicy.piiRedaction.denyPaths.length}`);
+    } else if (arg !== '--json' && sub === 'apply') words.push(arg);
+    else if (arg !== '--json') dir = path.resolve(arg);
+  }
+  if (!(minutes >= 1 && minutes <= 43200)) {
+    stop('--ttl-minutes takes a number from 1 to 43200, which is thirty days.');
     return;
   }
 
-  if (sub === 'status') {
-    const projectPolicy = readEffectiveRootPolicyOrExit(dir);
-    const overlay = explicitSession
-      ? readSingleSessionOverlay(dir, sessionId)
-      : loadActiveSessionOverlayForDir(dir, sessionId);
-    const effectivePolicy = overlay ? mergeSessionOverlay(projectPolicy, overlay) : projectPolicy;
-    const out = {
-      ok: true,
-      rootDir: dir,
-      sessionId,
-      active: Boolean(overlay),
-      session: overlay,
-      projectPolicy: {
-        mode: projectPolicy.mode,
-        actions: projectPolicy.actions,
-        denyPaths: projectPolicy.piiRedaction.denyPaths,
-        denylist: projectPolicy.piiRedaction.denylist,
-      },
-      effectivePolicy: {
-        mode: effectivePolicy.mode,
-        actions: effectivePolicy.actions,
-        denyPaths: effectivePolicy.piiRedaction.denyPaths,
-        denylist: effectivePolicy.piiRedaction.denylist,
-      },
-    };
-    if (jsonOut) {
-      console.log(JSON.stringify(out, null, 2));
+  try {
+    if (dir && !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+      stop(`There is no folder ${dir}.`);
       return;
     }
-    console.log(`GUARDS.md Session Status (${dir})`);
-    console.log(`  Project policy:    mode=${projectPolicy.mode}, actions=[${formatActionRuleSummary(projectPolicy.actions)}], deny_paths=${projectPolicy.piiRedaction.denyPaths.length}`);
-    if (overlay) {
-      console.log(`  Session overlay:   ${overlay.sessionId} (expires ${overlay.expiresAt})`);
-      console.log(`                     actions=[${formatActionRuleSummary(overlay.actions)}], deny_paths=[${overlay.denyPaths.join(', ') || 'none'}]`);
-    } else {
-      console.log(`  Session overlay:   none active for "${sessionId}"`);
-    }
-    console.log(`  Effective policy:  mode=${effectivePolicy.mode}, actions=[${formatActionRuleSummary(effectivePolicy.actions)}], deny_paths=${effectivePolicy.piiRedaction.denyPaths.length}`);
-    return;
-  }
-
-  if (sub === 'clear') {
-    const cleared = [];
-    if (fs.existsSync(sessionsDir) && fs.lstatSync(sessionsDir).isDirectory()) {
-      refuseElsewhere(dir, sessionsDir);
-      const targets = clearAll
-        ? fs.readdirSync(sessionsDir).filter((f) => f.endsWith('.json'))
-        : [`${sessionId}.json`];
-      for (const fname of targets) {
-        const fp = path.join(sessionsDir, fname);
-        if (fs.existsSync(fp) && fs.lstatSync(fp).isFile()) {
-          refuseElsewhere(dir, fp);
-          if (clearAll) {
-            try {
-              const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
-              if (!parsed || parsed.version !== '1.0' || typeof parsed.sessionId !== 'string') continue;
-            } catch {
-              continue;
-            }
-          }
-          fs.unlinkSync(fp);
-          cleared.push(fname.replace(/\.json$/, ''));
-        }
-      }
-      try {
-        if (fs.readdirSync(sessionsDir).length === 0) fs.rmdirSync(sessionsDir);
-      } catch {
-        // ignore non-empty sessions directory
-      }
-    }
-    if (jsonOut) {
-      console.log(JSON.stringify({ ok: true, rootDir: dir, cleared }, null, 2));
-      return;
-    }
-    console.log(
-      cleared.length > 0
-        ? `Cleared session overlay (${cleared.join(', ')}) in ${dir}`
-        : `No active session overlay "${sessionId}" in ${dir}`,
-    );
-    return;
-  }
-
-  if (sub === 'promote') {
-    const overlay = explicitSession
-      ? readSingleSessionOverlay(dir, sessionId)
-      : loadActiveSessionOverlayForDir(dir, sessionId);
-    if (!overlay) {
-      console.error(`No active session overlay found for "${sessionId}" in ${dir}`);
-      process.exit(1);
-    }
-    const basePolicy = readEffectiveRootPolicyOrExit(dir);
-    const promoted = renderSessionPromoteYaml(overlay, basePolicy);
-    if (jsonOut) {
-      console.log(JSON.stringify({
-        ok: true,
-        rootDir: dir,
-        sessionId: overlay.sessionId,
-        ...promoted,
-      }, null, 2));
-      return;
-    }
-    process.stdout.write(promoted.yamlSnippet);
+    const ids = named ? [named] : sessionIdsOf(process.env);
+    const about = { dir: dir || projectAbove(process.cwd()), name: sessionName(ids[0]), ids, names: named ? [sessionName(named)] : ['active', ...ids.map(sessionName)], all, prompt: (prompt || words.join(' ')).trim(), minutes, tell, stop };
+    ({ apply: sessionApply, status: sessionStatus, clear: sessionClear, promote: sessionPromote })[sub](about);
+  } catch (err) {
+    stop(`session ${sub} stopped: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 

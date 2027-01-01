@@ -6028,10 +6028,16 @@ const namesDraft = (args, toolName) => {
 };
 
 // The command lines a call holds, each to be read by itself: one text, the words of one command, or a list of commands.
-function commandTexts(raw, isList = false) {
-  if (typeof raw === 'string') return raw.trim() ? [raw] : [];
+const commandArgs = (value) => typeof value === 'string' || (Array.isArray(value) && value.every((one) => typeof one === 'string'));
+function commandTexts(raw, isList = false, more) {
+  if (typeof raw === 'string') {
+    if (!raw.trim()) return [];
+    const behind = commandArgs(more) ? (typeof more === 'string' ? more : more.map(quotedForShell).join(' ')) : '';
+    return [behind ? `${raw} ${behind}` : raw];
+  }
   if (!Array.isArray(raw)) return [];
-  if (isList || raw.length === 1 || raw.some((one) => typeof one !== 'string')) return raw.flatMap((one) => commandTexts(typeof one === 'string' ? one : one?.command ?? one?.cmd));
+  if (isList || raw.length === 1 || raw.some((one) => typeof one !== 'string')) return raw.flatMap((one) => typeof one === 'string'
+    ? commandTexts(one) : commandTexts(one?.command ?? one?.cmd ?? one?.program ?? one?.argv, false, one?.args ?? one?.arguments));
   return raw.length > 0 ? [raw.map(quotedForShell).join(' ')] : [];
 }
 
@@ -6047,11 +6053,10 @@ function commandsIn(toolName, args) {
   if (EDITS_RE.test(name)) return [];
   const types = TYPES_RE.test(name);
   const fields = Object.entries(args).flatMap(([key, value]) => (isHolder(key, value) ? Object.entries(value) : [[key, value]])).map(([key, value]) => [plainKey(key), value]);
-  const [, more] = fields.find(([key, value]) => /^arg(?:ument)?s$/.test(key) && (typeof value === 'string' || (Array.isArray(value) && value.every((one) => typeof one === 'string')))) || [];
-  const behind = more === undefined ? '' : ` ${typeof more === 'string' ? more : more.map(quotedForShell).join(' ')}`;
+  const [, more] = fields.find(([key, value]) => /^arg(?:ument)?s$/.test(key) && commandArgs(value)) || [];
   return fields.flatMap(([key, value]) => {
     if (key === 'commands') return commandTexts(value, true);
-    if (wordSet(COMMAND_FIELDS).has(key)) return commandTexts(typeof value === 'string' && value.trim() ? value + behind : value);
+    if (wordSet(COMMAND_FIELDS).has(key)) return commandTexts(value, false, more);
     return types && wordSet(TYPED_FIELDS).has(key) ? commandTexts(value) : [];
   });
 }

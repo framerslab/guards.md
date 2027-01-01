@@ -268,6 +268,7 @@ export declare function isShownFile(filePath: string, pattern: string): boolean;
 export declare function unionStrings(a: readonly string[], b: readonly string[]): string[];
 export declare function expandCategories(piiPolicy: GuardsPiiRedactionPolicy): string[];
 export declare function policyToScanOptions(policy?: GuardsPolicy, overrides?: Partial<GuardsScanOptions>): GuardsScanOptions;
+export declare function compilePathGlob(pattern: string, options?: { caseSensitive?: boolean; deny?: boolean }): { test(file: string): boolean };
 export declare function globToRegex(pattern: string): RegExp;
 export declare function unescapeGitDiffPath(rawHeader: string, opts?: { stripBPrefix?: boolean }): string;
 export declare function normalizePosixPath(filePath: string): string;

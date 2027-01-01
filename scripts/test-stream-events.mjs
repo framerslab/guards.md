@@ -1,8 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createGuardPipeline, createSseGuardTransformStream, redactOnePass } from '../packages/guards-cli/guards-core.mjs';
+import { createGuardPipeline, createSseGuardTransformStream, guardStreamSync, redactOnePass } from '../packages/guards-cli/guards-core.mjs';
 import worker from '../site/_worker.js';
 import { redactOnePass as redactOnSite, runAgentosGuardStream } from '../site/tier0-engine.js';
+
+test('long blocks preserve the text on either side, including when the end is split', () => {
+  const block = '-----BEGIN PRIVATE KEY-----\n' + 'x'.repeat(20000) + '\n-----END PRIVATE KEY-----';
+  const text = 'before ' + block + ' after';
+  const expected = 'before [PEM_PRIVATE_KEY_REDACTED] after';
+  assert.equal(redactOnePass(text), expected);
+  for (const width of [31, 4096, text.length]) {
+    const pieces = [];
+    for (let i = 0; i < text.length; i += width) pieces.push(text.slice(i, i + width));
+    assert.equal([...guardStreamSync(pieces, { maxBlockChars: 512, maxTokenChars: 256 })].join(''), expected);
+  }
+  for (const split of ['full', '16-byte']) assert.equal(runAgentosGuardStream(text, split).guardedOutput, expected);
+});
 
 async function readEvents(events, ending = '\n\n') {
   const input = new ReadableStream({

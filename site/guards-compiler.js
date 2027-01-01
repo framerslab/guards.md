@@ -9,7 +9,7 @@ import {
   scanDeterministic,
   validateCustomDetectorsConfig,
 } from './tier0-engine.js';
-import { createDefaultGuardsPolicy, renderDenyPaths } from './editor/reader.js?v=20261231z';
+import { createDefaultGuardsPolicy, parseGuardsPolicy, renderDenyPaths } from './editor/reader.js?v=20261231z';
 import { COMPILER_MODEL_VERSION, scoreFacetsInt8 } from './guards-compiler-weights.js';
 
 /** Canonical fenced GUARDS.md link block inserted near the top of existing AGENTS.md files. */
@@ -568,8 +568,12 @@ function sanitizeExtractedGlob(raw) {
   if (/^(?:node\.js|next\.js|vue\.js|nuxt\.js|guards\.md|agents\.md|llms\.txt|v\d+\.\d+)/i.test(clean)) {
     return null;
   }
-  const norm = clean.replace(/^\/+/, '');
-  return norm.startsWith('**/') ? norm : `**/${norm}`;
+  // Use the reader's rules for the slash at either end and for empty parts.
+  try {
+    return parseGuardsPolicy(`---\nguards_spec: 1.0\ndeny_paths: [${yamlQuote(clean)}]\n---`).piiRedaction.denyPaths[0];
+  } catch {
+    return null;
+  }
 }
 
 /** Compile a plain-English stack and risk description offline into a verified GUARDS.md 1.0 policy under a monotonic tightening lattice. */
@@ -630,7 +634,7 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
     // Compare the short names in starters with the full patterns in the path packs.
     ...(tplPolicy?.denyPaths || []).map((p) => p.includes('/') ? p : '**/' + p),
   ]);
-  const globMatches = scrubbedPrompt.match(/(?:^|[\s'"`(])((?:\*\*\/|\*\.|\.[a-z0-9]{2,16}|[a-z0-9_-]+\/[a-z0-9_*.-]+)[a-z0-9_*./-]*)/gi) || [];
+  const globMatches = scrubbedPrompt.match(/(?:^|[\s'"`(])((?:\*\*\/|\*\.|\.[a-z0-9]{2,16}|\/?[a-z0-9_-]+\/)[a-z0-9_*./?-]*)/gi) || [];
   for (const gm of globMatches) {
     const g = sanitizeExtractedGlob(gm);
     if (g && extraGlobs.size < 32) extraGlobs.add(g);

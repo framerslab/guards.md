@@ -1102,10 +1102,28 @@ group(() => {
   p.put('app/vault/file.txt', 'x');
   p.put('GUARDS.md', '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths: [vault]\n---\n');
   const warn = p.cli('check');
-  is('check names the old key and the folder spelling', warn.exit === 0 && warn.out.includes('pii_redaction') && warn.out.includes('vault/'), warn.out);
+  is('check names the old key and accepts a folder by name', warn.exit === 0 && warn.out.includes('pii_redaction') && !warn.out.includes('vault/'), warn.out);
   p.put('app/GUARDS.md', '---\nguards_spec: 1.0\nmode: enforce\n---\n');
   const child = p.cli('check');
   is('a child cannot repeat the root mode', child.exit === 1 && /line 3.*mode.*top/.test(child.out), child.out);
+});
+
+group(() => {
+  const p = place('Claude Code rules for matching folders');
+  p.put('GUARDS.md', policy(['secrets', '*.example', 'config/*.json', '.env.*']));
+  p.put('app/Secrets/a.txt', 'sample');
+  p.put('config/a.json/sample.txt', 'sample');
+  p.put('only.example', 'sample');
+  p.put('app/GUARDS.md', '---\nguards_spec: 1.0\ndeny_paths: [local]\n---\n');
+  p.put('app/local/sample.txt', 'sample');
+  p.cli('init', '--hooks');
+  const rules = p.rules();
+  is('only existing folders get extra rules', ['app/Secrets', 'config/a.json', 'app/local'].every((f) => rules.includes(`Edit(./${f}/**)`)) &&
+    !rules.includes('Edit(./only.example/**)') && !rules.includes('Edit(**/secrets/**)'), rules);
+  p.put('later.example/sample.txt', 'sample');
+  const sync = p.cli('sync');
+  is('sync adds a new matching folder and gives the reminder', sync.exit === 0 && /folder.*sync/i.test(sync.out) &&
+    p.rules().includes('Edit(./later.example/**)') && p.cli('sync', '--check').exit === 0, sync.out);
 });
 
 fs.rmSync(root, { recursive: true, force: true });

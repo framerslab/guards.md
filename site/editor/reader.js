@@ -149,7 +149,7 @@ function checkPattern(pattern, line) {
   if (/[{}]/.test(pattern)) fail('write a separate entry for each choice instead of using braces');
   if (pattern.includes('\\')) fail('use / between folder names');
   const path = pattern.replace(/^\.\//, '');
-  if (!path || /^\/*$/.test(path) || path.includes('//')) fail('write a file name or a folder name followed by /');
+  if (!path || path === '/' || pattern.includes('//')) fail('write a name between slashes, as in config/keys');
   for (const part of path.split('/')) {
     if (part.includes('**') && part !== '**') fail('use * inside a name or ** as a whole folder, as in **/keys');
     if (part === '.' || part === '..') fail('write the path from this folder without . or .. inside it');
@@ -361,7 +361,7 @@ export function parseGuardsPolicy(markdown, { onWarning } = {}) {
     pr.denyPaths = [];
     for (const pattern of source.patterns) {
       const normalized = normalizeDenyPattern(pattern);
-      const key = normalized.replace(/^\//, '').toLowerCase();
+      const key = foldPath(normalized.replace(/^\//, ''));
       if (!seen.has(key)) pr.denyPaths.push(normalized);
       seen.add(key);
     }
@@ -391,6 +391,7 @@ function normalizeDenyPattern(pattern) {
   return path === '**' || path.includes('/') ? path : `/${path}`;
 }
 
+// Kept for callers that need a RegExp. Policy checks use compilePathGlob.
 export function normalizePosixPath(filePath) {
   const raw = String(filePath).replace(/\\/g, '/');
   const isAbs = raw.startsWith('/');
@@ -412,24 +413,30 @@ export function normalizePosixPath(filePath) {
   return stack.join('/');
 }
 
+// Only the 26 ASCII letters have a second spelling in a path.
+function foldPath(text) {
+  return text.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+}
+
 // A whole folder stays closed. A name pattern has to spell out the ending.
 const SHOWN_ENDINGS = ['.example', '.sample', '.template', '.defaults', '.dist', '.schema', '.d.ts', '.pub'];
 export function isShownFile(filePath, pattern) {
-  if (pattern.endsWith('/') || pattern.endsWith('/**')) return false;
-  const name = filePath.toLowerCase();
+  if (pattern === '**' || pattern.endsWith('/') || pattern.endsWith('/**')) return false;
+  const name = foldPath(filePath);
   const ending = SHOWN_ENDINGS.find((suffix) => name.endsWith(suffix));
-  return Boolean(ending && !pattern.toLowerCase().endsWith(ending));
+  return Boolean(ending && !foldPath(pattern).endsWith(ending));
 }
 
-// At a star, keep just the last place to try again. This bounds the work even
-// for a long pattern with many stars. The same walk works for names and folders.
-function matchesParts(parts, target, star, same) {
+// Within one name, only the most recent star needs to be tried again.
+function matchesName(pattern, name) {
+  if (!/[*?]/.test(pattern)) return pattern === name;
+  const parts = [...pattern], target = [...name];
   let i = 0, j = 0, retry = -1, start = 0;
   while (j < target.length) {
-    if (parts[i] === star) {
+    if (parts[i] === '*') {
       retry = ++i;
       start = j;
-    } else if (i < parts.length && same(parts[i], target[j])) {
+    } else if (parts[i] === '?' || parts[i] === target[j]) {
       i++;
       j++;
     } else if (retry >= 0) {
@@ -437,27 +444,58 @@ function matchesParts(parts, target, star, same) {
       j = ++start;
     } else return false;
   }
-  while (parts[i] === star) i++;
+  while (parts[i] === '*') i++;
   return i === parts.length;
 }
 
-function matchesName(pattern, name) {
-  if (!/[*?]/.test(pattern)) return pattern === name;
-  return matchesParts([...pattern], [...name], '*', (a, b) => a === '?' || a === b);
-}
-
-function denyPathTest(pattern) {
-  const normalized = normalizeDenyPattern(pattern).toLowerCase();
+// The sandbox also needs to ask whether the pattern fits a name exactly, before
+// it knows whether that name is a file or a folder.
+export function compilePathGlob(pattern, { caseSensitive = false, deny = false } = {}) {
+  const fold = caseSensitive ? (s) => s : foldPath;
+  const normalized = fold(normalizeDenyPattern(pattern));
   const parts = normalized.replace(/^\//, '').split('/');
-  // A trailing /** closes what is in the folder, not a file with its name.
+  // A trailing /** needs at least one name below the folder.
   if (parts.at(-1) === '**') parts.push('*');
-  return (file) => !isShownFile(file, normalized) && matchesParts(parts, file.toLowerCase().split('/'), '**', matchesName);
+  function test(file) {
+    const names = fold(file).split('/');
+    // Most policies are just names to check in any folder. Avoid a table
+    // for these and for a single name anchored at the top.
+    if (parts.length === 1 || (parts.length === 2 && parts[0] === '**')) {
+      const last = names.length - 1;
+      const start = deny ? 0 : last;
+      const end = parts.length === 1 ? 0 : last;
+      for (let i = start; i <= end; i++) {
+        if (matchesName(parts.at(-1), names[i])) return i < last || !deny || !isShownFile(file, normalized);
+      }
+      return false;
+    }
+    // matched[j] says whether the first j parts fit through this name. A **
+    // either consumes the name or takes no names at all. Keep only one row.
+    const matched = new Uint8Array(parts.length + 1);
+    matched[0] = 1;
+    for (let j = 0; parts[j] === '**'; j++) matched[j + 1] = 1;
+    for (let i = 0; i < names.length; i++) {
+      let previous = matched[0];
+      matched[0] = 0;
+      for (let j = 0; j < parts.length; j++) {
+        const old = matched[j + 1];
+        matched[j + 1] = parts[j] === '**' ? old || matched[j] : previous && matchesName(parts[j], names[i]);
+        previous = old;
+      }
+      if (matched[parts.length]) {
+        if (i === names.length - 1) return !deny || !isShownFile(file, normalized);
+        if (deny) return true; // A matching folder closes everything below it.
+      }
+    }
+    return false;
+  }
+  return { test };
 }
 
 /** Return true if a repository-relative or absolute path matches a deny_paths entry. */
 export function matchDenyPath(filePath, patterns) {
   const norm = normalizePosixPath(filePath);
-  return Boolean(norm) && (patterns || []).some((pat) => denyPathTest(pat)(norm));
+  return Boolean(norm) && (patterns || []).some((pat) => compilePathGlob(pat, { deny: true }).test(norm));
 }
 
 export function renderDenyPaths(paths) {

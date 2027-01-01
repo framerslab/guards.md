@@ -690,9 +690,10 @@ for (const [name, value] of [['silent', 'off'], ['flagged', 'flag']]) {
 }
 
 // A folder in deny_paths may be written as .gitignore has it.
-const folders = copyOf('folders', (text) => text.replace('deny_paths:\n', 'deny_paths:\n  - "vault/"\n  - "/top/"\n'));
-for (const file of ['vault/a.example', 'deep/vault/notes.sample', 'top/.env.example']) {
+const folders = copyOf('folders', (text) => text.replace('deny_paths:\n', 'deny_paths:\n  - "vault/"\n  - "/top/"\n  - "secrets"\n  - "config/*.json"\n  - "*.sample"\n'));
+for (const file of ['vault/a.example', 'deep/vault/notes.sample', 'top/.env.example', 'app/Secrets/a.example', 'config/a.json/sub/x.pub', 'a.sample/x.txt', 'a.sample']) {
   await ask({ tool: 'Read', input: { file_path: file }, want: 'refused', dir: folders });
+  await ask({ command: `cat ${file}`, want: 'refused', dir: folders });
 }
 await ask({ tool: 'Read', input: { file_path: 'deep/top/.env.example' }, want: 'allowed', dir: folders });
 for (const name of ['vault/a.txt', 'deep/vault/b/a.txt', 'top/a.txt', 'deep/top/a.txt', 'src/a.txt']) {

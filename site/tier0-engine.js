@@ -321,7 +321,7 @@ const IMMUNE_PATTERNS = [
 ];
 
 const RULES = [
-  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----(?:[\s\S]{1,16384}?-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|[\s\S]{0,16384}$)/g },
+  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|$)/g },
   { category: 'ANTHROPIC_KEY', isSecret: true, stage: 'pre', re: /\bsk-ant-(?:api\d{2}|admin\d{2}|oat\d{2}|sid\d{2})-[A-Za-z0-9_-]{24,160}\b/g },
   { category: 'OPENAI_KEY', isSecret: true, stage: 'pre', re: /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{24,200}\b|\bsk-[A-Za-z0-9]{40,64}\b/g, validate: (m) => !SYNTHETIC_PLACEHOLDER_RE.test(m) },
   { category: 'GITHUB_PAT', isSecret: true, stage: 'pre', re: /\b(?:gh[pousr]_[A-Za-z0-9]{30,80}|github_pat_[A-Za-z0-9_]{30,120})\b/g },
@@ -337,7 +337,7 @@ const RULES = [
   { category: 'DIGITALOCEAN_TOKEN', isSecret: true, stage: 'pre', re: /\bdop_v1_[0-9a-f]{64}\b/g },
   { category: 'TWILIO_KEY', isSecret: true, stage: 'pre', re: /\bSK[0-9a-f]{32}\b/g, validate: (_m, full, start) => /\btwilio\b/i.test(full.slice(Math.max(0, start - 48), start + 48)) },
   { category: 'DATABASE_URI', isSecret: true, stage: 'pre', re: /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|https?):\/\/[^\s:'"/@]{1,64}:[^\s'"/@]{8,128}@[^\s"'`<>]{3,200}/gi },
-  { category: 'JWT_BEARER', isSecret: true, stage: 'pre', re: /\beyJ[A-Za-z0-9_-]{10,512}\.eyJ[A-Za-z0-9_-]{10,1024}\.[A-Za-z0-9_-]{16,512}\b/g },
+  { category: 'JWT_BEARER', isSecret: true, stage: 'pre', re: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,512}\.eyJ[A-Za-z0-9_-]{6,1024}\.[A-Za-z0-9_-]{16,512}(?![A-Za-z0-9_-])/g },
   { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120})\b/g },
   { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,256}={0,2})(?![A-Za-z0-9._~+/=-])/g, valueGroup: 1, validate: isValidEnvSecretValue },
   {
@@ -977,23 +977,29 @@ function getOversizedTokenDrainRe(hit, winText) {
   return DRAIN_GENERIC_TOKEN_RE;
 }
 
+// A sign-in token cannot be recognised until its third part has 16 characters.
+// Hold its possible prefix across cuts, up to the detector's own limits.
+const PARTIAL_JWT = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{0,512}(?:\.[A-Za-z0-9_-]{0,1027}(?:\.[A-Za-z0-9_-]{0,15})?)?$/;
+
 const MULTI_PART_ANCHORS = [
   /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----[\s\S]*$/,
-  /\beyJ[A-Za-z0-9_-]{4,1024}(?:\.[A-Za-z0-9_-]{0,1024}){0,2}$/,
+  PARTIAL_JWT,
   /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^\s"'`<>]{0,256}$/i,
   /\b(?:sk-proj-|sk-ant-|github_pat_|gh[pousr]_|AKIA|ASIA|AIza|sk_live_|rk_live_|whsec_|xox[abprs]-|npm_|SG\.|hf_|dckr_pat_|dop_v1_)[A-Za-z0-9._-]{0,256}$/,
   /(?:(?<![A-Za-z0-9_.?&-])["']?(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(?:password|passwd|passphrase|pwd)|(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}|(?:^|(?<=[ \t\r\n'"(`]))(?:--(?!no[-_.]|without[-_.]|skip[-_.]|disable[-_.]|enable[-_.]|prompt[-_.]|ask[-_.])(?:[A-Za-z0-9]+[-_.]){0,4}(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})|-D[A-Za-z0-9_.-]{1,48}\.(?:password|passwd|passphrase|pwd)=))(?:"[^"\r\n]{0,256}|'[^'\r\n]{0,256})$/i,
   /(?<=[ \t])-p(?:"[^"\r\n]{0,128}|'[^'\r\n]{0,128})$/,
 ];
 
-function findOpenPemIndex(text) {
-  PEM_BEGIN_RE.lastIndex = 0;
-  let lastOpen = -1;
-  let m;
-  while ((m = PEM_BEGIN_RE.exec(text)) !== null) {
-    if (!PEM_END_RE.test(text.slice(m.index + m[0].length))) lastOpen = m.index;
+// Once a block starts, another header inside it is just part of the block.
+function findOpenPemIndex(text, from) {
+  PEM_BEGIN_RE.lastIndex = from;
+  let begin;
+  while ((begin = PEM_BEGIN_RE.exec(text))) {
+    const end = PEM_END_RE.exec(text.slice(PEM_BEGIN_RE.lastIndex));
+    if (!end) return begin.index;
+    PEM_BEGIN_RE.lastIndex += end.index + end[0].length;
   }
-  return lastOpen;
+  return -1;
 }
 
 function computeSafeCutIndex(
@@ -1009,7 +1015,7 @@ function computeSafeCutIndex(
   let safeCut = defaultSafe;
   for (let i = 0; i < MULTI_PART_ANCHORS.length; i += 1) {
     const anchor = MULTI_PART_ANCHORS[i];
-    const anchorCap = i === 0 ? maxBlockChars : i >= 4 ? Math.max(maxTokenChars, 336) : maxTokenChars;
+    const anchorCap = i === 0 ? maxBlockChars : i === 1 ? Infinity : i >= 4 ? Math.max(maxTokenChars, 336) : maxTokenChars;
     const m = anchor.exec(windowText);
     if (m && typeof m.index === 'number') {
       const pendingAnchorStart = Math.max(0, m.index - leftLen);
@@ -1065,6 +1071,8 @@ export function runAgentosGuardStream(rawText, splitMode, options = {}) {
   const policyMode = options.mode ?? 'enforce';
   const streamOutput = options.streamOutput ?? 'redact';
   const piiEnabled = options.piiEnabled !== false;
+  const categories = new Set(options.categories || []);
+  const pemAllowed = piiEnabled && (categories.size ? categories.has('PEM_PRIVATE_KEY') : !options.presets || options.presets.includes('secrets'));
   const shouldRedact = policyMode === 'enforce' && piiEnabled && (streamOutput === 'redact' || streamOutput === 'block');
   const chunks = partitionText(rawText, splitMode, options.seed);
   const naiveOutput = !shouldRedact ? rawText : runNaivePerChunkRegex(chunks, scanOpts);
@@ -1167,8 +1175,7 @@ export function runAgentosGuardStream(rawText, splitMode, options = {}) {
     if (pending.length > maxHoldbackChars) maxHoldbackChars = pending.length;
     const windowText = leftContext + pending;
     const leftLen = leftContext.length;
-    const openPemWinIdx = findOpenPemIndex(windowText);
-    const pemAllowed = piiEnabled && (!options.presets || options.presets.includes('secrets'));
+    const openPemWinIdx = findOpenPemIndex(windowText, leftLen);
     if (pemAllowed && openPemWinIdx >= leftLen) {
       const relPemStart = openPemWinIdx - leftLen;
       if (pending.length - relPemStart >= maxBlockChars) {

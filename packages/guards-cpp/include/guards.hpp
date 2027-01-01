@@ -29,7 +29,7 @@
 namespace guards {
 
 // The version of this library. CMakeLists.txt reads it from this line.
-inline constexpr std::string_view version = "1.3.8";
+inline constexpr std::string_view version = "1.4.0";
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The policy: what a GUARDS.md file says

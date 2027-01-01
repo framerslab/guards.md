@@ -23,7 +23,11 @@
 
 **C++.** One header file, with an interface for C: [`packages/guards-cpp`](./packages/guards-cpp).
 
-**Also:** when the installer adds a setting to a file with comments, a comment behind the last setting stays on its line.
+**Also:**
+
+- When the installer adds a setting to a file with comments, a comment behind the last setting stays on its line.
+- The installer stops when a file of its own in `.guards` is a link out of the project, and names it. It wrote through the link before.
+- `guards-sdk` with `tool_call: flag`: a call that names a closed file is checked to the end. Your own guards are asked about it, and a patch that changes `GUARDS.md` as well is refused.
 
 ## 1.3.7, 31 December 2026
 

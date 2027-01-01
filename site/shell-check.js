@@ -5275,6 +5275,10 @@ function commandsInCode(code) {
 // The tests of the shell reader look at a flag as a whole. No flag is longer than this.
 const shortFlags = (words) => (words.some((word) => word.text.length > 1000 && word.text[0] === '-') ? words.map((word) => (word.text[0] === '-' ? { ...word, text: word.text.slice(0, 1000) } : word)) : words);
 
+// PowerShell ends a line that goes on with a backtick. In any other shell that starts a command.
+const POWERSHELL_RE = /powershell|pwsh/i;
+const joinedLines = (text) => text.replace(/`\r?\n/g, ' ');
+
 // What a command starts itself, each as the words of a command or as a text for a shell.
 function startedBy({ program, key, words, handed, code }) {
   if (CONTAINER_RE.test(program)) {
@@ -5295,7 +5299,7 @@ function startedBy({ program, key, words, handed, code }) {
   if (SHELL_RE.test(program)) {
     const own = shortFlags(words);
     const said = shellText(own);
-    if (said) return [{ text: said.text }];
+    if (said) return [{ text: POWERSHELL_RE.test(program) ? joinedLines(said.text) : said.text }];
     if (!/^(?:su|script)$/.test(program)) {
       const text = runsInput({ head: program, own }) ? handed() : null;
       return text ? [{ text, isInput: true }] : [];
@@ -6102,6 +6106,7 @@ function evaluateActionGate(policy, input = {}) {
   let texts = commandTexts(input.command);
   if (texts.length === 0) texts = commandTexts(input.commands, true);
   if (texts.length === 0) texts = commandsIn(effectiveToolName, effectiveArgs);
+  if (POWERSHELL_RE.test(effectiveToolName)) texts = texts.map(joinedLines);
 
   const commands = [];
   try {

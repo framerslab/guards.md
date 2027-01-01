@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Run the installed commands in projects with their own settings and their own home folders.
+import './own-git.mjs';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

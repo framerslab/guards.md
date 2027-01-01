@@ -2,6 +2,7 @@
 // test-start-lines.mjs: the line that starts the check, in every shell that may read it. The lines come out of the settings the installer writes.
 // A stand-in takes the place of the check and ends with the code it is told. Then the same line runs where there is no Node. An agent that only
 // takes exit code 2 for a refusal has to get a 2 both times. Last come the real check, and a branch that has none.
+import './own-git.mjs';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

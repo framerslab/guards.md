@@ -7,6 +7,7 @@
 //   node scripts/install-paths.mjs --list
 //
 // The project has a space in its name, its own AGENTS.md and its own .claude/settings.json, because real ones do.
+import './own-git.mjs';
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';

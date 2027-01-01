@@ -1,5 +1,6 @@
 // Runs each entry of a file of candidates by hand, in the shells an agent may use, with the call an agent would send.
 // Usage: node scripts/agents/lines.mjs entries.json. Prints a table. .env has to be refused, package.json has to go through.
+import '../own-git.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

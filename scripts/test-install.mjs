@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // test-install.mjs: what `init --hooks` writes for the coding agents, and where it must write nothing. Each case has a home
 // folder of its own. scripts/agents starts the real programs; this one is quick and needs nothing but Node and git.
+import './own-git.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';

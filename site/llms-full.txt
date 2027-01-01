@@ -354,7 +354,7 @@ Page: https://www.guards.md/agents/claude-code/
 
 ## Keep .env closed in Claude Code
 
-By itself, Claude Code can open `.env` like any other file in your project. The settings below close it to the file tools, to shell commands and to scripts, also with permission prompts off.
+Claude Code can open `.env` like any other file in your project, and with its default settings [it doesn't ask you first](https://code.claude.com/docs/en/permissions). The settings below close it to the file tools, to shell commands and to scripts, also with permission prompts off.
 
 If your app has to read its own `.env` while Claude works, use the GUARDS.md check. It lets the app start.
 
@@ -385,7 +385,7 @@ We ran this on a Mac with Claude Code 2.1.358. On Linux and WSL2 the sandbox [ne
 
 | Line | What it does | Without it |
 | The `Read` rules | Close the files to Claude's file tools and to commands it recognises, such as `cat .env`. The sandbox [takes its list from them](https://code.claude.com/docs/en/sandbox-reference#permission-rules). | Everything is open. |
-| `**/` in a rule | Covers every folder of the project, in the sandbox too. | Claude's file tools don't need it. Anthropic says `Read(.env)` [covers every folder there](https://code.claude.com/docs/en/permissions#how-deep-a-pattern-matches). In our sandbox test with 2.1.358 on a Mac, the short rule closed the top `.env` only, and `cat */.env` printed the one in `src`. |
+| `**/` in a rule | Covers every folder of the project, in the sandbox too. | Claude's file tools don't need it. Anthropic says `Read(.env)` [covers every folder there](https://code.claude.com/docs/en/permissions#how-path-patterns-match). In our sandbox test with 2.1.358 on a Mac, the short rule closed the top `.env` only, and `cat */.env` printed the one in `src`. |
 | `enabled` | Turns the sandbox on. The operating system then refuses the same files to every command, and to every script that a command starts. | A script with `cat .env` in it prints the file. |
 | `allowUnsandboxedCommands` | Keeps Claude from running a refused command again outside the sandbox. | With prompts off, the second try printed the file. |
 | `!.env.example` and `allowRead` | Keep the template readable, the first for the file tools and the second for commands. | The template is refused like the real file. |
@@ -421,9 +421,11 @@ A `Read` rule covers Claude's own file tools. For shell commands, Claude Code lo
 | `grep -r "" .` | Printed it |
 | `npm run show`, a script that runs `cat .env` | Printed it |
 
+### Deny rules not working: common causes
+
 If a rule of yours does nothing at all, it is often one of these:
 
-- The names are in `.claudeignore`. [That file has no effect](https://code.claude.com/docs/en/permissions#read-and-edit). Move them into `Read` rules.
+- The names are in `.claudeignore`. [That file has no effect](https://code.claude.com/docs/en/permissions#read-and-edit). Move them into `Read` rules. [Which agents read an ignore file](https://www.guards.md/ignore-files/)
 - The rule starts with `Grep(` or `Glob(` and has a path. [It matches nothing](https://code.claude.com/docs/en/permissions). Write `Read(` instead.
 - A rule such as `Read(/secrets/**)` is in your own `~/.claude/settings.json`. There it means `~/.claude/secrets`. Write `Read(**/secrets/**)`.
 - The file is opened by an MCP server. `Read` rules [don't cover those](https://code.claude.com/docs/en/permissions#limit-file-access-through-mcp-servers).
@@ -447,13 +449,23 @@ npx guards-md init --hooks
 - It works on Windows too.
 Say yes when Claude Code asks whether you trust the folder, and start it at the top of the repository. Use 2.1.295 or newer: older versions let a call through when the check itself can't start. `npx guards-md doctor` says whether all is in place.
 
+### If Claude Code has already read your .env
+
+Make new keys at the services they belong to, and delete the old ones there. What Claude read was sent to the model. It is on your disk as well. Anthropic says that [a value that a tool reads from `.env` is written to the transcript of the session](https://code.claude.com/docs/en/claude-directory#plaintext-storage), in plain text under `~/.claude/projects/`, and [kept for 30 days by default](https://code.claude.com/docs/en/data-usage). This lists the transcripts that hold the name of a key, here `STRIPE_SECRET_KEY`:
+
+```
+grep -rl STRIPE_SECRET_KEY ~/.claude/projects
+```
+
+[`claude purge`](https://code.claude.com/docs/en/claude-directory#clear-local-data) deletes what Claude Code holds for one project, its transcripts and its memory notes included. It shows a list and asks before it deletes.
+
 ### What stays open
 
 - A hard link or a copy of `.env` under another name that was there before.
 - Secrets that are already in environment variables, in logs or in the chat. In the sandbox, Claude Code 2.1.341 and newer [also hides](https://code.claude.com/docs/en/sandbox-reference#credentials-hidden-by-default) `~/.ssh`, `~/.aws` and some other folders from commands. The Read tool can still open those, so add a rule such as `Read(~/.aws/**)`.
 - MCP servers and hooks, which run outside the sandbox, and commands you type yourself after `!`.
 - Deleting, pushing and uploading. All of this is about reading files.
-When nobody watches the session, give Claude Code [a container or a virtual machine](https://code.claude.com/docs/en/sandbox-environments) as well. Anthropic [says the same](https://code.claude.com/docs/en/permission-modes#skip-all-checks-with-bypasspermissions-mode) about its mode without prompts. For your other agents, see [the same test with Codex](https://www.guards.md/agents/codex/) and [what each agent needs](https://www.guards.md/agents/).
+When nobody watches the session, give Claude Code [a container or a virtual machine](https://code.claude.com/docs/en/sandbox-environments) as well. Anthropic [says the same](https://code.claude.com/docs/en/permission-modes#skip-all-checks-with-bypasspermissions-mode) about its mode without prompts. [What prompts off changes in each agent](https://www.guards.md/yolo-mode/). For your other agents, see [the same test with Codex](https://www.guards.md/agents/codex/) and [what each agent needs](https://www.guards.md/agents/).
 
 ---
 

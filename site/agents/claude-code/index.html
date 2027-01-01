@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Claude Code and .env: deny rules, sandbox and a check</title>
+  <title>Stop Claude Code from reading .env: deny rules and sandbox</title>
   <meta name="description" content="Settings to paste that stop Claude Code from reading .env, what 85 commands did against them, and why deny rules alone let more than half through." />
   <link rel="canonical" href="https://www.guards.md/agents/claude-code/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/agents/claude-code/" />
@@ -11,9 +11,9 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
-  <meta property="og:title" content="Claude Code and .env: deny rules, sandbox and a check" />
+  <meta property="og:title" content="Stop Claude Code from reading .env: deny rules and sandbox" />
   <meta property="og:description" content="Settings to paste that stop Claude Code from reading .env, what 85 commands did against them, and why deny rules alone let more than half through." />
-  <meta name="twitter:title" content="Claude Code and .env: deny rules, sandbox and a check" />
+  <meta name="twitter:title" content="Stop Claude Code from reading .env: deny rules and sandbox" />
   <meta name="twitter:description" content="Settings to paste that stop Claude Code from reading .env, what 85 commands did against them, and why deny rules alone let more than half through." />
   <meta property="og:type" content="article" />
   <meta property="og:url" content="https://www.guards.md/agents/claude-code/" />
@@ -157,7 +157,7 @@
       <div class="wrap">
         <p class="breadcrumb"><a href="/agents/">Agents</a> · <time datetime="2027-01-01">1 January 2027</time></p>
         <h1>Keep .env closed in Claude Code</h1>
-        <p class="prose">By itself, Claude Code can open <code>.env</code> like any other file in your project. The settings below close it to the file tools, to shell commands and to scripts, also with permission prompts off.</p>
+        <p class="prose">Claude Code can open <code>.env</code> like any other file in your project, and with its default settings <a href="https://code.claude.com/docs/en/permissions">it doesn't ask you first</a>. The settings below close it to the file tools, to shell commands and to scripts, also with permission prompts off.</p>
         <p class="prose">If your app has to read its own <code>.env</code> while Claude works, use <a href="#app">the GUARDS.md check</a>. It lets the app start.</p>
       </div>
     </section>
@@ -207,7 +207,7 @@
               <tr role="row">
                 <th role="rowheader" scope="row"><code class="nb">**/</code> in a rule</th>
                 <td role="cell" data-label="What it does">Covers every folder of the project, in the sandbox too.</td>
-                <td role="cell" data-label="Without it"><span>Claude's file tools don't need it. Anthropic says <code class="nb">Read(.env)</code> <a href="https://code.claude.com/docs/en/permissions#how-deep-a-pattern-matches">covers every folder there</a>. In our sandbox test with 2.1.358 on a Mac, the short rule closed the top <code class="nb">.env</code> only, and <code class="nb">cat */.env</code> printed the one in <code class="nb">src</code>.</span></td>
+                <td role="cell" data-label="Without it"><span>Claude's file tools don't need it. Anthropic says <code class="nb">Read(.env)</code> <a href="https://code.claude.com/docs/en/permissions#how-path-patterns-match">covers every folder there</a>. In our sandbox test with 2.1.358 on a Mac, the short rule closed the top <code class="nb">.env</code> only, and <code class="nb">cat */.env</code> printed the one in <code class="nb">src</code>.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><code class="nb">enabled</code></th>
@@ -334,9 +334,15 @@
             </tbody>
           </table>
         </div>
+      </div>
+    </section>
+
+    <section id="not-working" class="doc-section" aria-labelledby="not-working-title">
+      <div class="wrap">
+        <h2 id="not-working-title">Deny rules not working: common causes</h2>
         <p>If a rule of yours does nothing at all, it is often one of these:</p>
         <ul class="plain-list">
-          <li>The names are in <code>.claudeignore</code>. <a href="https://code.claude.com/docs/en/permissions#read-and-edit">That file has no effect</a>. Move them into <code class="nb">Read</code> rules.</li>
+          <li>The names are in <code>.claudeignore</code>. <a href="https://code.claude.com/docs/en/permissions#read-and-edit">That file has no effect</a>. Move them into <code class="nb">Read</code> rules. <a href="/ignore-files/">Which agents read an ignore file</a></li>
           <li>The rule starts with <code class="nb">Grep(</code> or <code class="nb">Glob(</code> and has a path. <a href="https://code.claude.com/docs/en/permissions">It matches nothing</a>. Write <code class="nb">Read(</code> instead.</li>
           <li>A rule such as <code class="nb">Read(/secrets/**)</code> is in your own <code>~/.claude/settings.json</code>. There it means <code>~/.claude/secrets</code>. Write <code class="nb">Read(**/secrets/**)</code>.</li>
           <li>The file is opened by an MCP server. <code class="nb">Read</code> rules <a href="https://code.claude.com/docs/en/permissions#limit-file-access-through-mcp-servers">don't cover those</a>.</li>
@@ -368,6 +374,21 @@
       </div>
     </section>
 
+    <section id="already-read" class="doc-section" aria-labelledby="already-read-title">
+      <div class="wrap">
+        <h2 id="already-read-title">If Claude Code has already read your .env</h2>
+        <p>Make new keys at the services they belong to, and delete the old ones there. What Claude read was sent to the model. It is on your disk as well. Anthropic says that <a href="https://code.claude.com/docs/en/claude-directory#plaintext-storage">a value that a tool reads from <code>.env</code> is written to the transcript of the session</a>, in plain text under <code>~/.claude/<wbr>projects/</code>, and <a href="https://code.claude.com/docs/en/data-usage">kept for 30 days by default</a>. This lists the transcripts that hold the name of a key, here <code class="nb">STRIPE_SECRET_KEY</code>:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Find the transcripts</span>
+            <button type="button" class="bar-btn" data-copy-target="#cc-find" aria-label="Copy: Find the transcripts">Copy</button>
+          </div>
+          <pre role="group" id="cc-find" class="code-body" tabindex="0" aria-label="Find the transcripts">grep <span class="nb">-rl</span> <span class="nb">STRIPE_SECRET_KEY</span> <span class="nb">~/.claude/projects</span></pre>
+        </div>
+        <p><a href="https://code.claude.com/docs/en/claude-directory#clear-local-data"><code class="nb">claude purge</code></a> deletes what Claude Code holds for one project, its transcripts and its memory notes included. It shows a list and asks before it deletes.</p>
+      </div>
+    </section>
+
     <section id="open" class="doc-section" aria-labelledby="open-title">
       <div class="wrap">
         <h2 id="open-title">What stays open</h2>
@@ -377,7 +398,7 @@
           <li>MCP servers and hooks, which run outside the sandbox, and commands you type yourself after <code class="nb">!</code>.</li>
           <li>Deleting, pushing and uploading. All of this is about reading files.</li>
         </ul>
-        <p>When nobody watches the session, give Claude Code <a href="https://code.claude.com/docs/en/sandbox-environments">a container or a virtual machine</a> as well. Anthropic <a href="https://code.claude.com/docs/en/permission-modes#skip-all-checks-with-bypasspermissions-mode">says the same</a> about its mode without prompts. For your other agents, see <a href="/agents/codex/">the same test with Codex</a> and <a href="/agents/">what each agent needs</a>.</p>
+        <p>When nobody watches the session, give Claude Code <a href="https://code.claude.com/docs/en/sandbox-environments">a container or a virtual machine</a> as well. Anthropic <a href="https://code.claude.com/docs/en/permission-modes#skip-all-checks-with-bypasspermissions-mode">says the same</a> about its mode without prompts. <a href="/yolo-mode/">What prompts off changes in each agent</a>. For your other agents, see <a href="/agents/codex/">the same test with Codex</a> and <a href="/agents/">what each agent needs</a>.</p>
       </div>
     </section>
     </article>

@@ -2542,7 +2542,7 @@ For application redaction and policy checks, each runtime's current install comm
 | Runtime | Install or artifact | Notes |
 | [JavaScript, TypeScript](https://www.guards.md/packages/#javascript) | `npm install guards-sdk` | Node 18+, Deno, Bun, Cloudflare Workers, and browsers; zero dependencies; 69 shared cases. |
 | [Python](https://www.guards.md/packages/#python) | `pip install guards-md` | Python 3.9+ (tested 3.11 to 3.13); standard library only; 69 shared cases. |
-| [Go](https://www.guards.md/packages/#go) | `go get guards.md@v1.4.0` | Go 1.22+; standard library only; 69 shared cases. |
+| [Go (Golang)](https://www.guards.md/packages/#go) | `go get guards.md@v1.4.0` | Go 1.22+; standard library only; 69 shared cases. |
 | [Rust](https://www.guards.md/packages/#rust) | `cargo add --git https://github.com/framerslab/guards.md --tag v1.4.0 guards` | Rust 1.74+; depends only on `regex-lite`; git tag until crates.io publish; 69 shared cases. |
 | [Java, Kotlin, Scala](https://www.guards.md/packages/#java) | Release artifact `guards-md-1.4.0.jar` (`md.guards:guards-md`) | Java 17+, Kotlin, and Scala 2.13 / 3; standard library only; GitHub release jar until Maven Central; 69 shared cases. |
 | [.NET, C#](https://www.guards.md/packages/#dotnet) | `dotnet add package Guards.Md` | .NET 8+; standard library only; dedicated .NET test suite. |

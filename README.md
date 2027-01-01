@@ -61,6 +61,8 @@ Of [85 ways to print a closed file](#close-the-files-to-scripts-too), 83 to 85 w
 
 Commit them, so that everybody who works in the repository gets the same check. It is plain JavaScript in `.guards/` and changes only when you run `sync`, so you can read it and review each change. The check refuses an agent that tries to edit `GUARDS.md`, the check itself or the settings that start it. You edit them as you edit any file. Every machine that opens the repository with an agent then needs Node 18 or newer on the PATH: without it the check refuses each call and says why. Run the command at the top of the repository, where the agent is started; in a folder below it the installer stops, unless you pass `--subfolder`.
 
+A branch that is older than the check does not have these files. In Claude Code the check stays on there all the same: it keeps a copy of itself and of your policies in the git folder (`.git/guards/`).
+
 - **Try it:** `npx guards-md doctor`
 - **Change the list:** edit `deny_paths` in `GUARDS.md`, then `npx guards-md sync`. It reads like a `.gitignore`: `.env` counts in every folder, `/.env` only at the top, `secrets/` is a folder with everything in it
 - **Look without refusing:** set `mode: dry-run` in `GUARDS.md`. Every call goes through, and the check only prints what it would have refused.

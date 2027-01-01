@@ -1002,7 +1002,7 @@ group(() => {
   const ask = (command, { dir = p.dir, start = line } = {}) => p.run('/bin/sh', ['-c', start], dir, { CLAUDE_PROJECT_DIR: dir }, JSON.stringify({ hook_event_name: 'PreToolUse', cwd: dir, tool_name: 'Bash', tool_input: { command } }));
   const answers = (what, list, where) => { for (const [command, exit] of list) { const r = ask(command, where); is(`${what}: ${command} ends with ${exit}`, r.exit === exit, `${r.exit} ${r.out}`); } };
   if (process.platform !== 'win32') {
-    is('1.3.8 starts without a copy to go on from, so its line may not leave', ask('git switch old', { start: lineOf138 }).exit === 2);
+    is('1.4.0 starts without a copy to go on from, so its line may not leave', ask('git switch old', { start: lineOf138 }).exit === 2);
     answers('on main', [['ls', 0], ['cat api/notes.txt', 2], ['git switch old', 0], ['git checkout old', 0], ['git bisect start HEAD old', 0], ['git switch laxer', 2], ['git checkout -f old', 2], ['rm -rf .git/guards', 2], [`echo x > ${kept}`, 2], [`cat ${kept}`, 0]]);
     is('the copy is the check', p.same(kept, p.bytes(hook)));
     p.git('checkout', '-q', 'old');

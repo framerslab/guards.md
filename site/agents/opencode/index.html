@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231x" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231z" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231x" />
-  <script src="/theme-init.js?v=20261231x"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231x" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231z" />
+  <script src="/theme-init.js?v=20261231z"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231z" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -180,7 +180,7 @@
   ]
 }</pre>
         </div>
-        <p>Version 1 <a href="https://opencode.ai/docs/permissions/">uses other names</a> for the same thing:</p>
+        <p>Version 1 <a href="https://opencode.ai/docs/migrate-v1/">uses other names</a> for the same thing:</p>
         <div class="code-frame">
           <div class="code-head">
             <span>opencode.json, version 1</span>
@@ -277,7 +277,7 @@
           <pre role="group" id="oc-init" class="code-body" tabindex="0" aria-label="Set up the check">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
         </div>
         <p>This writes a list of closed files, <code>GUARDS.md</code>, and a small plugin in <a href="https://opencode.ai/docs/plugins/"><code>.opencode/plugins</code></a>. The plugin asks a program before each call. It reads what a command would do: <code class="nb">grep -r</code> over a folder is refused when it would show a line of <code>.env</code>, and <code>node <span class="nb">--env-file=.env</span> server.js</code> runs.</p>
-        <p>There is nothing to approve. It works with versions 1 and 2, with <code class="nb">--auto</code> too. Version 1 downloads what its plugins need on the first start in a project, and that took two to three minutes in our tests. The same list also counts in <a href="/agents/claude-code/">Claude Code</a> and, once you have approved it, in <a href="/agents/codex/">Codex</a>.</p>
+        <p>There is nothing to approve. It works with version 2, and with version 1 from 1.18.29 on, with <code class="nb">--auto</code> too. Version 1 downloads what its plugins need on the first start in a project, and that took two to three minutes in our tests. The same list also counts in <a href="/agents/claude-code/">Claude Code</a> and, once you have approved it, in <a href="/agents/codex/">Codex</a>.</p>
       </div>
     </section>
 
@@ -325,6 +325,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231x"></script>
+  <script type="module" src="/app.js?v=20261231z"></script>
 </body>
 </html>

@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231x" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231z" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231x" />
-  <script src="/theme-init.js?v=20261231x"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231x" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231z" />
+  <script src="/theme-init.js?v=20261231z"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231z" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -360,7 +360,7 @@
         </div>
         <ul class="plain-list">
           <li>It writes a hook that runs before every command and every file tool, and a few deny rules. They close the top <code class="nb">.env</code> to reading, and the files on the list to changes.</li>
-          <li><code class="nb">npm start</code> and <code>node <span class="nb">--env-file=.env</span> server.js</code> run. <code class="nb">cat .env</code>, a <code class="nb">grep -r</code> that would show a line of it, and a one-line program that opens it are refused.</li>
+          <li><code class="nb">npm start</code> and <code>node <span class="nb">--env-file=.env</span> server.js</code> run, as long as the sandbox above is off. <code class="nb">cat .env</code>, a <code class="nb">grep -r</code> that would show a line of it, and a one-line program that opens it are refused.</li>
           <li>A script that Claude writes and then runs is not looked into. <code class="nb">npx guards-md lock</code> puts the list into the sandbox, which stops that too, so you don't have to write the settings above by hand. <a href="/agents/#lock">What the lock changes</a></li>
           <li>It works on Windows too.</li>
         </ul>
@@ -413,6 +413,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231x"></script>
+  <script type="module" src="/app.js?v=20261231z"></script>
 </body>
 </html>

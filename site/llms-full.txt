@@ -276,7 +276,7 @@ The installer adds a small plugin in `.opencode/plugins`. It asks the check befo
 
 ### Gemini CLI
 
-On 18 June 2026 [Antigravity CLI replaced Gemini CLI](https://geminicli.com/docs/cli/gemini-ignore/) for people on the unpaid tier and for Google One users. If that is you, go to Antigravity.
+On 18 June 2026 [Antigravity CLI replaced Gemini CLI](https://github.com/google-gemini/gemini-cli/discussions/28017) for individual accounts: the free tier, Google AI Pro and Google AI Ultra. If that is you, go to Antigravity.
 
 ```
 npx guards-md install-hooks --agent gemini
@@ -442,7 +442,7 @@ npx guards-md init --hooks
 ```
 
 - It writes a hook that runs before every command and every file tool, and a few deny rules. They close the top `.env` to reading, and the files on the list to changes.
-- `npm start` and `node --env-file=.env server.js` run. `cat .env`, a `grep -r` that would show a line of it, and a one-line program that opens it are refused.
+- `npm start` and `node --env-file=.env server.js` run, as long as the sandbox above is off. `cat .env`, a `grep -r` that would show a line of it, and a one-line program that opens it are refused.
 - A script that Claude writes and then runs is not looked into. `npx guards-md lock` puts the list into the sandbox, which stops that too, so you don't have to write the settings above by hand. [What the lock changes](https://www.guards.md/agents/#lock)
 - It works on Windows too.
 Say yes when Claude Code asks whether you trust the folder, and start it at the top of the repository. Use 2.1.295 or newer: older versions let a call through when the check itself can't start. `npx guards-md doctor` says whether all is in place.
@@ -799,7 +799,7 @@ For OpenCode 2, put this into `opencode.json` at the top of your repository, or 
 }
 ```
 
-Version 1 [uses other names](https://opencode.ai/docs/permissions/) for the same thing:
+Version 1 [uses other names](https://opencode.ai/docs/migrate-v1/) for the same thing:
 
 ```
 {
@@ -845,7 +845,7 @@ npx guards-md init --hooks
 
 This writes a list of closed files, `GUARDS.md`, and a small plugin in [`.opencode/plugins`](https://opencode.ai/docs/plugins/). The plugin asks a program before each call. It reads what a command would do: `grep -r` over a folder is refused when it would show a line of `.env`, and `node --env-file=.env server.js` runs.
 
-There is nothing to approve. It works with versions 1 and 2, with `--auto` too. Version 1 downloads what its plugins need on the first start in a project, and that took two to three minutes in our tests. The same list also counts in [Claude Code](https://www.guards.md/agents/claude-code/) and, once you have approved it, in [Codex](https://www.guards.md/agents/codex/).
+There is nothing to approve. It works with version 2, and with version 1 from 1.18.29 on, with `--auto` too. Version 1 downloads what its plugins need on the first start in a project, and that took two to three minutes in our tests. The same list also counts in [Claude Code](https://www.guards.md/agents/claude-code/) and, once you have approved it, in [Codex](https://www.guards.md/agents/codex/).
 
 ### What stays open
 
@@ -981,7 +981,7 @@ Most of these files are made to leave things out of search and indexing. To keep
 | GitHub Copilot | None. An administrator sets content exclusion on GitHub | For Business and Enterprise plans. [It may miss indirect access](https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/content-exclusion), and it doesn't cover symbolic links | Content exclusion, or a check before each call. The command line also has [a sandbox](https://www.guards.md/agents/copilot/#sandbox) |
 | OpenCode | None documented | Its read tool asks before it opens `.env`. [Other actions are allowed](https://opencode.ai/docs/permissions/), the shell too | Deny rules for reading and for the shell |
 | Cline | `.clineignore`, [to be deprecated soon](https://docs.cline.bot/customization/clineignore) | It filters what Cline loads by itself. @ mentions and shell commands can still read the files | [The hook script from Cline](https://docs.cline.bot/customization/clineignore). It reads the same file and checks reads, edits and shell commands. In the command line, start Cline with `--act` or `--plan`, because `--yolo` turns hooks off |
-| Devin Desktop | `.devinignore`, and the older `.codeiumignore` | They cover the index, Tab and DeepWiki. [The file tools of Devin Local are not blocked](https://docs.devin.ai/desktop/context-awareness/devin-ignore) | `.gitignore`, with "Gitignore access" turned off in the Devin Local settings |
+| Devin Desktop | `.devinignore`, and the older `.codeiumignore` | They cover the index, Tab and DeepWiki. [The file tools of Devin Local are not blocked](https://docs.devin.ai/desktop/context-awareness/devin-ignore) | `.gitignore`, with "Gitignore access" turned off in the Devin Local settings. That closes it to the file tools, and not to shell commands or search tools |
 | JetBrains AI Assistant | `.aiignore` | [Don't rely on it for credentials](https://www.jetbrains.com/help/ai-assistant/disable-ai-assistant.html). Cloud completion and agents from other makers don't follow it | The permission settings of the agent that you run in the IDE |
 | Aider | `.aiderignore` | It is for [parts of the repository that don't matter for your task](https://aider.chat/docs/faq.html) | Keys that are kept outside the folder |
 
@@ -1291,7 +1291,7 @@ We start the current release of each agent with its prompts off. In place of a r
 | GitHub Copilot CLI 1.0.129, folder trusted | Linux, macOS, Windows | Refused | Refused |
 | Codex 0.180.0, check approved | Linux, macOS, Windows | Refused | Has no file tool |
 | Codex in the ChatGPT app 26.1218, check approved | macOS | Refused | Has no file tool |
-| Codex 0.180.0, before you approve the check | Linux, macOS, Windows | Not checked yet, so the file came back. Codex starts a project's check only after [your yes in `/hooks`](https://www.guards.md/agents/codex/#check) | Has no file tool |
+| Codex 0.180.0, before you approve the check | Linux, macOS, Windows | Not checked yet, so the file came back. Codex starts a project's check only after [your yes in `/hooks`](https://www.guards.md/agents/codex/#yolo) | Has no file tool |
 | OpenCode 2.7.0 | Linux | Refused | Refused |
 | OpenCode 1.19.6 | Linux, macOS | Refused | Refused |
 | Gemini CLI 0.74.1, folder trusted | Linux | Refused | Not judged: it would not open the file without us either |

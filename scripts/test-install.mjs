@@ -275,6 +275,21 @@ await group(async () => {
 });
 
 await group(async () => {
+  // Without a word about agents a project is set up for the three usual ones, for those it has files of, and for those on this computer.
+  const p = place('on-this-computer');
+  const bare = p.cli(p.dir, 'init', '--hooks');
+  is('on a computer without other agents the three usual ones are set up', !['.cursor', '.agents', '.clinerules'].some(p.has) && !/Cursor|Antigravity|Cline/.test(bare.out), bare.out);
+  const q = place('with-others');
+  for (const at of ['.gemini/antigravity', '.cursor', '.vscode/extensions/saoudrizwan.claude-dev-3.40.0']) fs.mkdirSync(path.join(q.home, at), { recursive: true });
+  const r = q.cli(q.dir, 'init', '--hooks');
+  is('Antigravity, Cline and Cursor are set up where they are on this computer, and that is said', q.has('.agents/hooks.json') && q.has('.cursor/hooks.json') && /Antigravity, Cline and Cursor are set up because they are on this computer\. To choose yourself: npx guards-md init --hooks --agent claude,codex,opencode/.test(r.out), r.out);
+  const chosen = place('chosen');
+  fs.mkdirSync(path.join(chosen.home, '.cursor'), { recursive: true });
+  const c = chosen.cli(chosen.dir, 'init', '--hooks', '--agent', 'claude');
+  is('agents that are named are the only ones', chosen.has('.claude/settings.json') && !chosen.has('.cursor') && !chosen.has('.codex') && !/on this computer/.test(c.out), c.out);
+});
+
+await group(async () => {
   // A clone that never had the note (1.3.2 kept it out of git): uninstall says what it took for ours and leaves no empty files.
   const p = place('no-note');
   p.cli(p.dir, 'init', '--hooks');

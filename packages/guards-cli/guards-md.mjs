@@ -7118,6 +7118,30 @@ function detectExistingOptionalAgents(dir) {
   return detected;
 }
 
+// The agents on this computer that have a hook of their own, told by the folder each keeps in the home folder, by its program, or by its extension for VS Code.
+// A project is set up for them as well. Somebody who works in Antigravity or Cursor would otherwise get nothing for it, and take the file for a guard there.
+function agentsOnThisComputer() {
+  const home = os.homedir();
+  if (!home) return []; // some services start with an empty HOME
+  const has = (...places) => places.some((place) => fs.existsSync(path.join(home, place)));
+  const onPath = (...programs) => (process.env.PATH || '').split(path.delimiter).some((folder) => folder && programs.some((name) => ['', ...(process.platform === 'win32' ? ['.cmd', '.exe'] : [])].some((end) => fs.existsSync(path.join(folder, `${name}${end}`)))));
+  const extensions = ['.vscode/extensions', '.vscode-server/extensions'].flatMap((place) => {
+    try {
+      return fs.readdirSync(path.join(home, place));
+    } catch {
+      return []; // VS Code is not here
+    }
+  });
+  const extension = (start) => extensions.some((name) => name.toLowerCase().startsWith(start));
+  return [
+    ['antigravity', has('.gemini/antigravity', '.gemini/antigravity-cli') || onPath('agy', 'antigravity')],
+    ['cline', has('.cline') || extension('saoudrizwan.claude-dev-')],
+    ['copilot', has('.copilot') || onPath('copilot') || extension('github.copilot-')],
+    ['cursor', has('.cursor') || onPath('cursor', 'cursor-agent')],
+    ['gemini', has('.gemini/settings.json') || onPath('gemini')],
+  ].filter(([, isHere]) => isHere).map(([name]) => name);
+}
+
 function detectAllExistingAgents(dir) {
   const coreChecks = [
     ['claude', ['.claude', 'CLAUDE.md']],
@@ -7669,12 +7693,15 @@ function parseRequestedAgents(args) {
     }
   }
 
+  let fromComputer = [];
   if (!explicit) {
     for (const ag of DEFAULT_CORE_AGENTS) requested.add(ag);
     for (const ag of detectExistingOptionalAgents(dir)) requested.add(ag);
+    fromComputer = agentsOnThisComputer().filter((ag) => !requested.has(ag));
+    for (const ag of fromComputer) requested.add(ag);
   }
 
-  return { dir, agents: Array.from(requested), installGit };
+  return { dir, agents: Array.from(requested), installGit, fromComputer };
 }
 
 // ---------------------------------------------------------------------------
@@ -8023,7 +8050,7 @@ const hereIn = (dir) => (p) => {
 // Sets the agents up. An agent whose files cannot be edited safely is left out with the reason, and the others go on.
 function applyHooksInstallation(args, opts = {}) {
   const dryRun = args.includes('--dry-run') || Boolean(opts.dryRun);
-  const { dir, agents, installGit } = opts.explicitAgents
+  const { dir, agents, installGit, fromComputer = [] } = opts.explicitAgents
     ? { dir: opts.dir, agents: opts.explicitAgents, installGit: Boolean(opts.installGit) }
     : parseRequestedAgents(args);
 
@@ -8173,7 +8200,9 @@ function applyHooksInstallation(args, opts = {}) {
       ...(fs.existsSync(path.join(dir, 'GUARDS.md')) || dryRun ? [] : ['There is no GUARDS.md here yet, so the built-in list counts. To write one: npx guards-md init']),
       ...(done.includes('codex') ? [`Codex: ${codexChanged ? 'the hook has changed, so it has to be approved again. ' : ''}${codexChanged ? CODEX_APPROVAL : `${CODEX_APPROVAL[0].toLowerCase()}${CODEX_APPROVAL.slice(1)}`}`] : []),
     ]);
+    const added = fromComputer.filter((a) => done.includes(a));
     say('Good to know:', [
+      ...(added.length > 0 ? [`${inWords(named(added))} ${added.length > 1 ? 'are' : 'is'} set up because ${added.length > 1 ? 'they are' : 'it is'} on this computer. To choose yourself: npx guards-md init --hooks --agent ${done.filter((a) => !added.includes(a)).join(',')}`] : []),
       ...(ctx.inGit && hooked.some((a) => ['claude', 'gemini'].includes(a)) ? ['Start the agent at the top of the repository. Started in a folder below it, Claude Code and Gemini CLI do not see the check.'] : []),
       'A script that an agent writes and then runs is not looked into. For an agent nobody watches, use a container or a sandbox as well.',
       ...(hooked.includes('claude') ? ['Claude Code before 2.1.295 lets a call through when the check itself cannot start. Later versions refuse it.'] : []),

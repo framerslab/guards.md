@@ -4,6 +4,8 @@
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. The check is a new one.
 
+**`init --hooks` sets up the agents you use.** Claude Code, Codex and OpenCode as before, and now Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline too when they are on your computer. Before, they were set up only where the project had files of theirs, and nothing said that they were left out. `--agent claude,codex` sets up the ones you name and no other.
+
 **The check stays out of the way of ordinary work.** These were refused and pass now:
 
 - Sign-in code, its messages, its types and its tests: `errors.password = 'Password is required'`, `{ accessToken: newAccessToken }`, `password: 'Password123!'`, `STRIPE_SECRET_KEY=your_stripe_secret_key`. Keys of a known form and values that are no words are refused as before. A password made of plain words only is no longer seen.

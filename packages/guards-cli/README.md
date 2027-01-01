@@ -6,7 +6,7 @@
 npx guards-md init --hooks
 ```
 
-That writes `GUARDS.md` and sets up Claude Code, Codex and OpenCode. From then on a small check looks at every file the agent opens and every command it runs, and refuses the ones that touch the list. It also works with permission prompts turned off.
+That writes `GUARDS.md` and sets up Claude Code, Codex and OpenCode, and the other agents it finds on your computer, such as Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline. From then on a small check looks at every file the agent opens and every command it runs, and refuses the ones that touch the list. It also works with permission prompts turned off.
 
 ```text
 $ cat .env

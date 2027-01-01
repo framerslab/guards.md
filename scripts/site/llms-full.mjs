@@ -36,7 +36,7 @@ function openTabs(html) {
   return html
     .replace(/(<div [^>]*role="tabpanel"[^>]*aria-labelledby="([^"]+)"[^>]*>)/g, (_, start, id) => `${start}<h3>${names.get(id)}</h3>`)
     .replace(/<code id="(?:init-cmd-text|place-\w+)">([\s\S]*?)<\/code>/g, '<pre>$1</pre>')
-    .replace(/<p class="ways-key">[\s\S]*?<\/p>/g, '');
+    .replace(/<p class="(?:ways-key|own-note)"[\s\S]*?<\/p>/g, '');
 }
 
 function editorSections(html) {

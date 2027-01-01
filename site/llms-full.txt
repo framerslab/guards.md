@@ -16,7 +16,7 @@ npx guards-md init --hooks
 
 It writes GUARDS.md into your repository, adds a short note to your AGENTS.md, and sets up the check in Claude Code, Codex, OpenCode, and in Antigravity, Cursor and others that are on your computer. In Codex, approve the check once in `/hooks`.
 
-GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiMgTUNQIHNlcnZlcnMsIHlvdXIgYXBwCmJvdW5kYXJpZXM6CiAgdG9vbF9jYWxsOiBibG9ja19zZWNyZXRzCiAgdG9vbF9vdXRwdXQ6IHJlZGFjdAogIHN0cmVhbV9vdXRwdXQ6IHJlZGFjdAotLS0K)
+GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiAgICAtICIqLmtleSIKICAgIC0gIippZF9yc2EqIgogICAgLSAiKmlkX2VkMjU1MTkqIgojIE1DUCBzZXJ2ZXJzLCB5b3VyIGFwcApib3VuZGFyaWVzOgogIHRvb2xfY2FsbDogYmxvY2tfc2VjcmV0cwogIHRvb2xfb3V0cHV0OiByZWRhY3QKICBzdHJlYW1fb3V0cHV0OiByZWRhY3QKLS0tCg)
 
 ```
 ---
@@ -26,6 +26,9 @@ pii_redaction:
   deny_paths:
     - ".env*"
     - "*.pem"
+    - "*.key"
+    - "*id_rsa*"
+    - "*id_ed25519*"
 # MCP servers, your app
 boundaries:
   tool_call: block_secrets
@@ -38,7 +41,7 @@ boundaries:
 
 #### Files
 
-This file closes `.env` and `.env.local`. Opening them by name is refused, and so is a search that would read them.
+This file closes `.env` files and private keys. Opening one by name is refused, and so is a search that would read one.
 
 - `cat src/config.ts` runs
 - `cat .env` **refused** deny_paths blocked Bash on ".env"
@@ -95,7 +98,6 @@ In your own code, the JavaScript library checks each tool call of your model, an
 - `send_mail("password: …")` **refused** GUARDS_TOOL_CALL_SECRET_BLOCKED
 - `post("The build is green")` runs
 - `reply("Your key is sk-proj-9K8m…")` **runs** Your key is [OPENAI_KEY_REDACTED]
-The same check answers here, in your browser. Nothing is run, and what you type is not sent.
 
 ### How often `.env` was printed
 
@@ -294,10 +296,11 @@ The list is about files, and it does not make the agent careful. It can still de
 
 ### Let an agent publish and deploy
 
-The list closes the files that hold a token. The tools that need the token still read them, so an agent can publish with your account without opening those files.
+The check looks for closed files in a command. `npm publish`, `gh release create` and `git push` name none, so the check lets them run, and they use your login.
 
-- **With the tool's own login.** Log in once yourself, for example with `npm login` or `gh auth login`. The agent can then run `npm publish`, `gh release create` or `git push`. The [longer list](https://github.com/framerslab/guards.md/tree/master/examples/prompts-off) also closes files where tools keep their logins, such as `.npmrc` and `.aws`, and all of these still run.
-- **With a token in .env.** `node --env-file=.env publish.mjs` and `docker compose --env-file .env up` run, and so does a script in `package.json` that loads the file. `source .env` is refused, because a later command in that shell could print the values.
+- **With the tool's own login.** Log in once yourself, for example with `npm login` or `gh auth login`. The agent can then run `gh release create` or `git push`. At `npm publish`, npm asks for your second factor unless your token may skip it. In npm 12 the agent can run `npm stage publish`, and you release that version yourself with `npm stage approve`.
+- **With the login files closed.** npm keeps its token in `~/.npmrc`, and the list from the installer does not close that file. The editor has [a list for publishing](https://www.guards.md/editor/?template=publishing) that closes `.npmrc`, `.aws`, `.ssh` and `.config/gh`. The commands above run with it too.
+- **With a token in .env.** `node --env-file=.env publish.mjs` and `docker compose --env-file .env up` run, and so does a script in `package.json` that loads the file. `npx dotenv -e .env -- npm publish` is refused on the command line, so put it into such a script. `source .env` is refused, because the rest of the line could print a value with `echo`.
 - **With every token open to the agent.** If you want the agent to read your tokens and use them itself, start from the example [True YOLO mode](https://www.guards.md/editor/?template=yolo). Its list is empty, and a key in a command goes through. What the agent reads goes to the model it runs on. The check still refuses edits of `GUARDS.md`, and `npx guards-md init --hooks --git` also refuses a commit that holds a key.
 The list does not cover a token that is already in the agent's environment, where `printenv` shows it, or one that a tool prints when asked, as `gh auth token` does. An agent that can change `publish.mjs` can also make it print the token. If a token must never get out, publish from your build server, with a person who approves each release.
 
@@ -1092,9 +1095,9 @@ The same command sets up Codex and OpenCode. Codex needs you to approve the chec
 
 Yes, in the agents we have tested. Turning permission prompts off does not turn the check off. In Codex it works once you have approved it. [Test results](https://www.guards.md/evals/#agents)
 
-### Can my agent still publish and deploy?
+### Can my agent publish and deploy?
 
-Yes. `npm publish`, `git push` and cloud tools use their own login and run as before. A program may also start with `.env`, as in `node --env-file=.env publish.mjs`. Commands that would print the file, such as `cat .env`, are refused. A script that is given a token can still print it. [How to set it up](https://www.guards.md/agents/#publish)
+Yes. `npm publish`, `git push` and cloud tools use their own login, and the check lets them run. A program may load `.env`, as in `node --env-file=.env publish.mjs`. `cat .env` and `node --env-file=.env -p process.env` are refused. A script that is given a token can still print it. [How to set it up](https://www.guards.md/agents/#publish)
 
 ### Can I let the agent use my tokens directly?
 
@@ -1549,7 +1552,7 @@ When the check refuses a commit, it adds a line to `.guards/receipts.jsonl` in y
 
 ### What you type on this site
 
-The editor and the example with the streamed reply run in your browser. The text you put in is not sent anywhere.
+The editor, the field for a command on the home page and the example with the streamed reply run in your browser. The text you put in is not sent anywhere.
 
 When you copy a link in the editor, the link itself contains the text of the file on screen and any other files you tick. Anyone with the link can read that text. It comes after the `#`, so your browser leaves it out when asking the site for the page.
 

@@ -147,8 +147,9 @@ function folderAt(top, names) {
 }
 
 // The part of Node's fs the check uses, over the files of a project: { 'src/config.ts': 'text', … }, or { link } for a link.
-export function diskOf(files) {
+export function diskOf(files, closed = []) {
   const top = { names: new Map() };
+  const sealed = new Set(closed.map((file) => path.resolve(SHOP, file)));
   for (const [file, held] of Object.entries(files)) {
     const names = namesIn(path.resolve(SHOP, file));
     const name = names.pop();
@@ -202,6 +203,7 @@ export function diskOf(files) {
       if (file === 0) return run.input;
       const { text } = find(file).at;
       if (text === undefined) throw failure('EISDIR', file);
+      if (sealed.has(path.resolve(file))) run.looked = true; // what a closed file holds here is made up
       return text;
     },
     writeSync: (stream, text) => process[stream === 2 ? 'stderr' : 'stdout'].write(text),
@@ -234,7 +236,7 @@ function ask(runHookRuntime, disk, command, program) {
     return program(name);
   };
   let failed = null;
-  run = { input: JSON.stringify(call), stdout: '', stderr: '', code: undefined };
+  run = { input: JSON.stringify(call), stdout: '', stderr: '', code: undefined, looked: false };
   try {
     runHookRuntime({ fs: disk, path, execFileSync, runInNewContext, fileURLToPath, importMetaUrl: `file://${CHECK}` });
   } catch (err) {
@@ -242,14 +244,14 @@ function ask(runHookRuntime, disk, command, program) {
   }
   const said = run.stderr.trim();
   if (run.code === 2 && said) return { verdict: 'refused', said, asked };
-  if (run.code === 0 && run.stdout === '') return { verdict: asked.length > 0 ? 'depends' : 'through', said: '', asked };
+  if (run.code === 0 && run.stdout === '') return { verdict: asked.length > 0 || run.looked ? 'depends' : 'through', said: '', asked };
   return { verdict: 'none', said: '', asked, failed };
 }
 
 // What the check says of a command:
 //   refused  and `said` holds its own words
 //   through  it lets the command through
-//   depends  on what git or another program says of the project, which nobody can know here
+//   depends  on what git or another program says of the project, or on what a closed file holds, which nobody can know here
 //   none     it failed, and `failed` is the error
 export function judge(runHookRuntime, disk, command) {
   const answer = ask(runHookRuntime, disk, command, noRepository);

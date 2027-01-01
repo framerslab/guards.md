@@ -4,6 +4,8 @@ Read a [GUARDS.md](https://www.guards.md/) file, check a path, or remove keys,
 passwords and personal data from a reply as it arrives. The library runs on
 Elixir 1.15 and newer with OTP 26 or newer. It has no runtime dependencies.
 
+[Set it up step by step](https://www.guards.md/docs/)
+
 The library passes `actions` (1.1) to your program. It does not stop commands itself.
 
 ## Install

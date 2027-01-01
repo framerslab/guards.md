@@ -2,6 +2,8 @@
 
 Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is writing it. One header for C++17 and newer, without other libraries. It is for programs that run a model themselves or call one: local inference, desktop apps, games, devices.
 
+[Set it up step by step](https://www.guards.md/docs/)
+
 It reads GUARDS.md 1.0. `mode` and `boundaries` are read and handed to your program as data: the library does not stop a call.
 
 The library passes `actions` (1.1) to your program. It does not stop commands on its own.

@@ -2,6 +2,8 @@
 
 The core of [GUARDS.md](https://www.guards.md/), a simple, open format for AI agent guardrails. It reads the file, checks a path against its list and takes secrets out of text. It uses nothing from Node, so it also runs in a browser, on Cloudflare Workers, in Deno and in Bun.
 
+[Set it up step by step](https://www.guards.md/docs/)
+
 If you build an app, install [`guards-sdk`](https://www.npmjs.com/package/guards-sdk), which contains this. To set up a coding agent, run `npx guards-md init --hooks`.
 
 ```bash

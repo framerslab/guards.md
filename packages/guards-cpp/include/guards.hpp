@@ -179,7 +179,7 @@ struct StreamOptions {
   std::size_t holdback_chars = 256;      // so many characters at the end wait for the next piece. At least 64
   std::size_t left_context_chars = 96;   // so many characters that are out already are kept to look back at. At least 64
   std::size_t max_token_chars = 2048;    // a word of your denylist or a JWT that is longer is cut out as it comes
-  std::size_t max_block_chars = 4096;    // the same for a private key whose end does not come
+  std::size_t max_block_chars = 4096;    // the same for a private key whose end does not come. At least 100
   ScanOptions scan_options;
 
   static StreamOptions from_policy(const Policy& policy);
@@ -199,7 +199,8 @@ class StreamRedactor {
   // Takes the next piece and gives back what can go out now, which is often nothing.
   std::string push(std::string_view piece);
 
-  // The text is over: gives back the rest. The next push starts a new text.
+  // The text is over: gives back the rest. The next push starts a new text. Call it in a statement of its own: in
+  // "push(a) + flush()" C++ leaves open which of the two runs first.
   std::string flush();
 
   // Starts again and drops what was held back.
@@ -1479,7 +1480,8 @@ class Scanner {
   std::size_t open_word = none;
   std::size_t open_word_rule = 0;
 
-  void scan(const Plan& plan, std::string_view text, std::size_t from, bool last) {
+  // Looks at `text` from `from` on, and for a JWT from `first_jwt` on.
+  void scan(const Plan& plan, std::string_view text, std::size_t from, bool last, std::size_t first_jwt = 0) {
     plan_ = &plan;
     text_ = text;
     from_ = from;
@@ -1489,6 +1491,7 @@ class Scanner {
     spared_.clear();
     later_.clear();
     tried_.fill(from);
+    tried_[jwt_] = (std::max)(from, first_jwt);
     no_card_ = 0;
     undecided = open_block = open_jwt = open_word = none;
     if (!plan.enabled || from >= text.size()) return;
@@ -1733,22 +1736,41 @@ class Scanner {
   // Text in pieces: a JWT can be longer than what may be held back. One that is longer than the limit is cut out as it comes.
   void long_jwt(std::size_t at) {
     if (text_.substr(at, 3) != "eyJ" || (at > 0 && (is_word(byte_at(text_, at - 1)) || text_[at - 1] == '-'))) return;
-    const std::size_t dot = name_end(text_, at, false);
+    // The first two parts as the pattern wants them. While the second is shorter, the pattern holds the text back.
+    const std::size_t dot = name_end(text_, at);
     if (dot - at < 9 || dot - at > 515 || text_.substr(dot, 4) != ".eyJ") return;
-    const std::size_t end = name_end(text_, dot, true);
-    if (end - at <= plan_->longest) return;
-    if (end == text_.size() && !last_) {
+    if (name_end(text_, dot + 1) - dot < 10) return;
+    const JwtEnd end = jwt_end(text_, dot + 1, false);
+    if (end.at - at <= plan_->longest) return;
+    if (end.open && !last_) {
       open_jwt = (std::min)(open_jwt, at);
     } else {
-      hits.push_back({at, end, jwt_, weigh(text_.substr(at, end - at)), {at, end}});
+      hits.push_back({at, end.at, jwt_, weigh(text_.substr(at, end.at - at)), {at, end.at}});
+      tried_[jwt_] = end.at;
     }
   }
 
  public:
-  // Where a name or a JWT ends in which `at` stands.
-  static std::size_t name_end(std::string_view text, std::size_t at, bool dots) noexcept {
-    while (at < text.size() && (is_word(byte_at(text, at)) || text[at] == '-' || (dots && text[at] == '.'))) ++at;
+  // Where the name ends in which `at` stands.
+  static std::size_t name_end(std::string_view text, std::size_t at) noexcept {
+    while (at < text.size() && (is_word(byte_at(text, at)) || text[at] == '-')) ++at;
     return at;
+  }
+
+  struct JwtEnd {
+    std::size_t at;
+    bool third;  // it is the end of the third part
+    bool open;   // more text could move it
+  };
+
+  // Where a JWT ends when `at` stands in its second part, or in its third: behind the third part, or behind the second when
+  // there is no third. Any other dot belongs to the text around it, such as the full stop of a sentence.
+  static JwtEnd jwt_end(std::string_view text, std::size_t at, bool third) noexcept {
+    at = name_end(text, at);
+    if (third || at == text.size() || text[at] != '.') return {at, third, at == text.size()};
+    const std::size_t end = name_end(text, at + 1);
+    if (end == at + 1) return {at, false, end == text.size()};
+    return {end, true, end == text.size()};
   }
 
  private:
@@ -1764,7 +1786,7 @@ class Scanner {
       held = 0;
       const std::size_t start = steps_left(text_, at, word.letters.size());
       if (word.open_ended) {
-        at = name_end(text_, at, false);
+        at = name_end(text_, at);
         if (at == text_.size() && !last_) {
           undecided = (std::min)(undecided, start);
           if (start < open_word) {
@@ -2231,6 +2253,7 @@ inline std::string redact_all(std::string_view text, const Plan& plan) {
 // So it does not matter where the pieces were cut. Three things have no end of their own, and are cut out as they come when
 // they get too long: a private key without a last line, a JWT, and a word of the denylist that takes a name with it.
 struct StreamRedactor::State {
+  // A JWT is dropped as `jwt` up to the end of its second part, and from there on as `word`: a third part has no dot in it.
   enum class Dropping { nothing, block, jwt, word };
 
   StreamOptions options;
@@ -2256,7 +2279,7 @@ struct StreamRedactor::State {
     for (const detail::OwnWord& word : plan.words) holdback = (std::max)(holdback, word.letters.size());
     for (const std::string& allowed : plan.allowed) longest = (std::max)(longest, detail::count_chars(allowed) + 1);
     longest = (std::max)(longest, holdback);
-    longest_block = (std::max)(options.max_block_chars, longest);
+    longest_block = (std::max)({options.max_block_chars, longest, std::size_t{100}});  // an empty block is no longer than that
     left = (std::max)(options.left_context_chars, std::size_t{64});
     plan.longest = longest;
   }
@@ -2294,12 +2317,12 @@ struct StreamRedactor::State {
   std::string take(std::string_view next, bool last) {
     text += next;
     held += detail::count_chars(next);
-    if (dropping != Dropping::nothing && !end_of_drop()) return {};
+    if (dropping != Dropping::nothing && !end_of_drop(last)) return {};
     if (!last && held <= holdback) return {};
     // While the text in front of the last `holdback` characters ends in the first word, nothing can go out.
     if (!last && held <= longest && word_start(far_enough()) == base) return {};
     std::string out;
-    scanner.scan(plan, text, from, last);
+    scanner.scan(plan, text, from, last, base);  // no JWT begins in what was dropped
     if (from < base) leave_out_what_was_dropped();
     if (!last && drop_what_is_too_long(out)) return out;
     write(out, last ? text.size() : cut());
@@ -2409,7 +2432,10 @@ struct StreamRedactor::State {
     } else if (length(scanner.open_jwt) > longest) {
       hit.start = scanner.open_jwt;
       hit.rule = detail::rule_named("JWT_BEARER");
-      dropping = Dropping::jwt;
+      const std::size_t dot = detail::Scanner::name_end(text, hit.start);
+      const detail::Scanner::JwtEnd jwt = detail::Scanner::jwt_end(text, dot + 1, false);
+      hit.end = jwt.at;
+      dropping = jwt.third ? Dropping::word : Dropping::jwt;
     } else if (length(scanner.open_word) > longest) {
       hit.start = scanner.open_word;
       hit.rule = scanner.open_word_rule;
@@ -2430,13 +2456,14 @@ struct StreamRedactor::State {
     }
     hits.pop_back();
     write(out, hit.start);
-    mark(out, hit, std::string_view(text).substr(base));
-    move_to(text.size());
+    const std::size_t size = hit.end - hit.start;
+    mark(out, hit, std::string_view(text).substr(base, size));
+    move_to(base + size);
     return true;
   }
 
   // Looks for the end of what is being dropped.
-  bool end_of_drop() {
+  bool end_of_drop(bool last) {
     const std::string_view all = text;
     std::size_t end = all.size();
     bool over = false;
@@ -2449,8 +2476,10 @@ struct StreamRedactor::State {
         if (over) end = matcher.end;
       }
     } else {
-      end = detail::Scanner::name_end(all, base, dropping == Dropping::jwt);
-      over = end < all.size();
+      const detail::Scanner::JwtEnd name = detail::Scanner::jwt_end(all, base, dropping == Dropping::word);
+      if (name.third) dropping = Dropping::word;
+      end = name.at;
+      over = end < all.size() && (last || !name.open);
     }
     if (over) dropping = Dropping::nothing;
     move_to(end);

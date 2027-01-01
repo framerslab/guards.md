@@ -121,7 +121,7 @@ int main() {
 Use [OPENAI_KEY_REDACTED] and write to [EMAIL].
 ```
 
-The pieces can be cut anywhere, also in the middle of a character. The last 256 characters are held back until it is sure that no secret starts in them, and a key that has begun waits for its end. `flush` gives back the rest and starts a new text, `reset` drops it.
+The pieces can be cut anywhere, also in the middle of a character. The last 256 characters are held back until it is sure that no secret starts in them, and a key that has begun waits for its end. `flush` gives back the rest and starts a new text, `reset` drops it. Call `flush` in a statement of its own, as here: in `redactor.push(text) + redactor.flush()` C++ leaves open which of the two runs first.
 
 For a text that is there as a whole: `guards::redact(text)` or `guards::redact(text, policy)`. `guards::scan(text)` only says what it found, and where.
 

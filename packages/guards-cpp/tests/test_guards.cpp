@@ -58,6 +58,13 @@ std::string in_pieces(const std::string& text, std::size_t size, const guards::S
   return guards_md::stream_in_pieces(text, [size] { return size; }, options);
 }
 
+// A whole text through a redactor. In "redactor.push(text) + redactor.flush()" the compiler chooses which of the two runs first.
+std::string through(guards::StreamRedactor& redactor, const std::string& text) {
+  std::string out = redactor.push(text);
+  out += redactor.flush();
+  return out;
+}
+
 guards::StreamOptions small(std::size_t holdback, std::size_t token) {
   guards::StreamOptions options;
   options.holdback_chars = holdback;
@@ -314,7 +321,8 @@ void test_options() {
 
 // ---- A text in pieces
 
-// Everything there is in one text, with ordinary words between it, in an order that changes with `seed`.
+// Everything there is in one text, with ordinary words between it, in an order that changes with `seed`. The order is the same
+// on every system: std::shuffle gives another one with each standard library, and a mistake then shows on one of them only.
 std::string mixture(unsigned seed) {
   Texts parts = innocent();
   for (const auto& example : examples()) parts.push_back(example.first);
@@ -323,7 +331,7 @@ std::string mixture(unsigned seed) {
   parts.push_back("\xF0\x9F\x99\x82\xF0\x9F\x94\x91 caf\xC3\xA9\xC2\xA0" "ok");
   parts.push_back(times(300, "x") + " " + times(200, "ab1_-."));
   std::mt19937 random(seed);
-  std::shuffle(parts.begin(), parts.end(), random);
+  for (std::size_t n = parts.size(); n > 1; --n) std::swap(parts[n - 1], parts[random() % n]);
   std::string out;
   const Texts gaps = {" ", "\n", ", and then some words that say nothing at all, and ", ". ", "\n\n", "\t"};
   for (const std::string& part : parts) out += part + gaps[random() % gaps.size()];
@@ -331,7 +339,7 @@ std::string mixture(unsigned seed) {
 }
 
 void test_pieces() {
-  for (unsigned seed = 1; seed <= 6; ++seed) {
+  for (unsigned seed = 1; seed <= 18; ++seed) {
     const std::string text = mixture(seed);
     guards::StreamOptions options;
     if (seed % 2 == 0) options.holdback_chars = 64;
@@ -367,6 +375,46 @@ void test_pieces() {
     out += piece;
   }
   same(out + one_by_one.flush(), guards::redact(letters), "characters in pieces");
+}
+
+// With the smallest limits a JWT of 80 characters is already too long, and is cut out as it comes. What stands behind it, and
+// behind everything else, has to stay as it does in one pass.
+void test_small_limits() {
+  const Texts ends = {"", ".", ". And", "..", ".x.y", ", and", " and", "\n", ")", "\"", "'", "@x.com", "/x", "-", "_.", ":80", "=x"};
+  Texts lines = innocent();
+  for (const auto& example : examples()) lines.push_back(example.first);
+  for (const auto& password : passwords()) lines.push_back(password.first);
+  for (const std::string& line : lines) {
+    for (const std::string& end : ends) {
+      const std::string text = "jwt " + line + end;
+      const std::string want = guards::redact(text);
+      for (const std::size_t size : {1U, 5U, 10000U}) same(in_pieces(text, size, small(64, 64)), want, "small limits");
+    }
+  }
+
+  // A block with nothing in it stays, also when its two lines are longer than the limit.
+  const std::string label = "ABCDEFGHIJKLMNOPQRSTUVW PRIVATE KEY-----";
+  const std::string empty_block = "x -----BEGIN " + label + "-----END " + label + " y";
+  guards::StreamOptions least = small(0, 0);
+  least.max_block_chars = 0;
+  for (const std::size_t size : {1U, 7U, 64U, 10000U}) same(in_pieces(empty_block, size, least), empty_block, "an empty block");
+
+  // This is where the texts that Linux and Windows made of std::shuffle showed a mistake: the full stop went with the JWT.
+  const std::string jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0." + times(3, "AbCdEf12_-");
+  const std::string two_parts = "eyJhbGciOiJub25lIn0.eyJ" + times(20, "aB3_");
+  for (const std::size_t size : {1U, 2U, 7U, 64U, 10000U}) {
+    const auto pieces = [&](const std::string& text) { return in_pieces(text, size, small(64, 64)); };
+    same(pieces("jwt " + jwt + ". eth wallet"), "jwt [JWT_BEARER_REDACTED]. eth wallet", "the full stop behind a JWT");
+    same(pieces("jwt " + jwt + ".abc.def, next"), "jwt [JWT_BEARER_REDACTED].abc.def, next", "more dots behind a JWT");
+    same(pieces("jwt " + jwt + "." + jwt + "."), "jwt [JWT_BEARER_REDACTED].[JWT_BEARER_REDACTED].", "a JWT behind a JWT");
+    same(pieces("jwt eyJhbGciOiJIUzI1NiJ9." + jwt + "."), guards::redact("jwt eyJhbGciOiJIUzI1NiJ9." + jwt + "."),
+         "a JWT in front of whose third part another one seems to begin");
+    const std::string no_jwt = "jwt eyJhbGciOiJIUzI1NiJ9.eyJ3w7w." + times(30, "aB3_") + ".- and eyJ" + times(30, "aB3_") + ".eyJ3w7w. So";
+    same(pieces(no_jwt), no_jwt, "a second part that is too short");
+    // One pass leaves this alone, because it has no third part. In pieces nobody can know that before it is too long.
+    same(pieces("jwt " + two_parts + ". Next"), "jwt [JWT_BEARER_REDACTED]. Next", "two parts that are too long");
+    same(pieces("jwt " + two_parts + "."), "jwt [JWT_BEARER_REDACTED].", "two parts and a dot at the end");
+  }
 }
 
 // What is longer than the limits is cut out as it comes, and nothing of it gets through.
@@ -431,22 +479,22 @@ void test_start_again() {
   const std::string half = key.substr(0, 20);
   check(redactor.push("one " + half).empty(), "a short text waits");
   redactor.reset();
-  same(redactor.push("two") + redactor.flush(), "two", "reset drops what was held back");
+  same(through(redactor, "two"), "two", "reset drops what was held back");
   // "Hello" and the key are two texts. As one text they would be a single word, and the key would not be seen.
-  same(redactor.push("Hello") + redactor.flush(), "Hello", "the first text");
-  same(redactor.push(key) + redactor.flush(), "[OPENAI_KEY_REDACTED]", "the next text starts anew");
+  same(through(redactor, "Hello"), "Hello", "the first text");
+  same(through(redactor, key), "[OPENAI_KEY_REDACTED]", "the next text starts anew");
   same(redactor.flush(), "", "nothing is left");
 
   guards::StreamOptions options;
   options.scan_options.style = "indexed-placeholder";
   guards::StreamRedactor numbered(options);
   for (int n = 0; n < 2; ++n) {
-    same(numbered.push("a@b.co c@d.co") + numbered.flush(), "[EMAIL_1] [EMAIL_2]", "numbers start again with each text");
+    same(through(numbered, "a@b.co c@d.co"), "[EMAIL_1] [EMAIL_2]", "numbers start again with each text");
   }
   guards::StreamRedactor moved = std::move(numbered);
-  same(moved.push("a@b.co") + moved.flush(), "[EMAIL_1]", "a redactor can be moved");
+  same(through(moved, "a@b.co"), "[EMAIL_1]", "a redactor can be moved");
   numbered = guards::StreamRedactor();
-  same(numbered.push("a@b.co") + numbered.flush(), "[EMAIL]", "and given a new value");
+  same(through(numbered, "a@b.co"), "[EMAIL]", "and given a new value");
 
   options = guards::StreamOptions();
   options.scan_options.strip_ansi = true;
@@ -464,11 +512,11 @@ void test_odd_texts() {
   same(guards::redact(""), "", "an empty text");
   check(guards::scan("").empty(), "nothing in an empty text");
   guards::StreamRedactor redactor;
-  same(redactor.push("") + redactor.flush(), "", "an empty piece");
+  same(through(redactor, ""), "", "an empty piece");
   for (int b = 0; b < 256; ++b) {
     const std::string one(1, static_cast<char>(b));
     same(guards::redact(one), one, "one byte");
-    same(redactor.push(one) + redactor.flush(), one, "one byte as a piece");
+    same(through(redactor, one), one, "one byte as a piece");
   }
   // Bytes that are not UTF-8 go through as they are, and hide nothing.
   const Texts broken = {"\xFF",         "\xC3",         "\xC3(",         "\xE6\xBC",         "\xF0\x9F\x99",  "\x80\x80\x80",
@@ -915,6 +963,7 @@ int main(int argc, char** argv) {
       {"more than the reference", test_more_than_the_reference},
       {"options", test_options},
       {"pieces", test_pieces},
+      {"small limits", test_small_limits},
       {"long secrets", test_long_secrets},
       {"start again", test_start_again},
       {"odd texts", test_odd_texts},

@@ -1045,9 +1045,13 @@ for (const text of ['# one\n', '# two\n', today]) { // two older policies stand 
   keep('add', text === today ? '-A' : 'GUARDS.md');
   keep('commit', '-q', '-m', 'x');
 }
-for (const command of ['git clean -fd', 'git clean -fdx', 'git stash -u']) await ask({ command, want: 'allowed', dir: kept });
+for (const command of ['git clean -fd', 'git clean -fdx -e .env', 'git stash -u']) await ask({ command, want: 'allowed', dir: kept });
 for (const command of ['git rm -r .', "git rm 'G*'", 'git checkout HEAD -- .guards', 'git restore .claude', 'git checkout HEAD~1 -- .', 'git restore --source=HEAD~2 .']) await ask({ command, want: 'refused', dir: kept });
 for (const command of ['git checkout -- .', 'git restore .', 'git stash', 'git reset --hard', 'git add -A && git stash']) await ask({ command, want: 'allowed', dir: kept });
+// git clean -fdx takes .env along, and git has no copy of it. git says what would go: -e with -x keeps a file, with -X it names one more.
+for (const file of ['.env', 'my notes/.env.local', 'dist/b.js', 'node_modules/a/key.pem', 'src/new.js']) { fs.mkdirSync(path.dirname(path.join(kept, file)), { recursive: true }); fs.writeFileSync(path.join(kept, file), 'x\n'); }
+for (const command of ['git clean -fdx', 'git clean -xdf', 'git clean -fd', 'git clean -fx', 'git clean -fX', 'git clean -f -d -x', 'git clean -fdx -e .env', 'git clean -fdX -e .env', "git clean -fdxe '*.log'", "git clean -fd 'my notes'", 'git clean -fx .env', "git clean -fdx -- ':!.env'", 'cd src && git clean -fdx ..']) await ask({ command, want: 'refused', dir: kept });
+for (const command of ['git clean -fdxn', 'git clean -n -fdx', 'git clean -fdx --dry-run', 'git clean -f', "git clean -fdx -e .env -e '.env.*'", "git clean -fdxe '.env*'", "git clean -fdx --exclude='.env*'", "git clean -fdX -e '!.env'", 'git clean -fdx dist node_modules', 'git clean -fx src', "git clean -fdx -- ':!*.env*'", 'cd src && git clean -fdx']) await ask({ command, want: 'allowed', dir: kept });
 
 // git puts back what the index or a commit holds: an older .gitignore may keep less out.
 const older = copyOf('older', (text) => text);
@@ -1085,6 +1089,9 @@ for (const command of ['ls secrets', 'ls -la secrets && du -sh secrets', 'mv dee
 const made = copyOf('made-again', (text) => text.replace(/deny_paths:[\s\S]*?\n---/, 'deny_paths: [.env, dist/, node_modules/, secrets/]\n---'));
 for (const file of ['dist/a.js', 'dist/maps/a.map', 'dist/js/b.js', 'node_modules/x/index.js', 'secrets/a.txt']) { fs.mkdirSync(path.dirname(path.join(made, file)), { recursive: true }); fs.writeFileSync(path.join(made, file), 'x\n'); }
 for (const command of ['rm -rf dist', 'rm -rf node_modules && npm ci', 'rm -rf dist/ && npm run build', 'rm -rf node_modules/.cache node_modules/x', 'rm -rf ./dist/maps && npm run build', 'rm -rf dist/{maps,js}', 'rm -rf dist/* && npm run build', 'rm dist/a.js', 'npx rimraf dist/maps', 'npx rimraf dist', `python3 -c "import shutil; shutil.rmtree('dist/maps')"`, `node -e "require('fs').rmSync('dist/maps', { recursive: true })"`, "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"", 'npm run build', 'ls node_modules']) await ask({ command, want: 'allowed', dir: made });
+// dist/secrets is closed twice, and no build makes what is in it.
+for (const file of ['dist/secrets/c.txt', 'secrets/dist/a.txt', 'secrets/node_modules/b.js']) { fs.mkdirSync(path.dirname(path.join(made, file)), { recursive: true }); fs.writeFileSync(path.join(made, file), 'x\n'); }
+for (const command of ['rm -rf dist/secrets', 'rm dist/secrets/c.txt', 'rm secrets/node_modules/b.js', 'rm -rf secrets/dist/a.txt']) await ask({ command, want: 'refused', dir: made });
 for (const command of ['rm -rf secrets', 'rm -rf dist secrets', 'mv dist old', 'cp -r dist public', 'aws s3 sync dist s3://bucket', 'cat dist/a.js', "node -e \"require('fs').rmSync('secrets', { recursive: true })\""]) await ask({ command, want: 'refused', dir: made });
 // A text too long to be a name, and a folder that nobody may look into, as the volume of a database in Docker leaves it: neither ends the check.
 await ask({ command: `python3 - <<'EOF'

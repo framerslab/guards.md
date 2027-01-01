@@ -1105,12 +1105,12 @@ function runHookRuntime(deps) {
   const askedName = (root, file) => (under(root, file) ? toCheckablePath(root, file) : toCheckablePath(root, file).replace(SYSTEM_RE, ''));
   // secrets/ on the list closes what is in the folder, and its own name does not say so. Moved, copied, packed or removed, the folder
   // takes all of it along. Gives the pattern that closes it.
-  function closesFolder(repoRootRaw, repoRootReal, abs) {
+  function closesFolder(repoRootRaw, repoRootReal, abs, counts = () => true) {
     if (!isFolder(abs)) return null;
     for (const [root, file] of [[repoRootRaw, abs], [repoRootReal, resolveRealPathBestEffort(abs)]]) {
       const rel = askedName(root, file).replace(/\/+$/, '');
       if (rel === '') continue;
-      const found = policyInFolder(repoRootReal, under(root, file) ? rel : '').tests.find(({ re }) => fits(re, `${rel}/-`));
+      const found = policyInFolder(repoRootReal, under(root, file) ? rel : '').tests.find(({ pat, re }) => counts(pat) && fits(re, `${rel}/-`));
       if (found) return found.pat;
     }
     return null;
@@ -2173,6 +2173,7 @@ function runHookRuntime(deps) {
   const GIT_TEXT = 'grep|author|committer|since|since-as-filter|until|before|after|grep-reflog|glob|decorate-refs|decorate-refs-exclude|subject-prefix|ignore-matching-lines|word-diff-regex|anchored|src-prefix|dst-prefix|line-prefix';
   const GIT_TEXT_NEXT_RE = new RegExp(`^(?:-[abpRsuWwz]*[SGI]|--(?:${GIT_TEXT}))$`);
   const GIT_TEXT_JOINED_RE = new RegExp(`^(?:-[abpRsuWwz]*[SGI].|--(?:${GIT_TEXT}|color-words|format|pretty|branches|tags|remotes)=)`);
+  const PATCH_LOOKS_RE = /^(?:-[abpRsuWwz]*I|--(?:ignore-matching-lines|word-diff-regex|anchored|src-prefix|dst-prefix|line-prefix|subject-prefix|decorate-refs|decorate-refs-exclude)(?:=|$)|--(?:color-words|format|pretty)=)/;
   const GIT_VALUE_NEXT_RE = /^(?:-[OL]|--(?:max-count|skip|output|find-object|exclude|encoding|diff-filter))$/;
   const LEFT_OUT_RE = /^--?(?:exclude|exclude-dir|exclude-from|ignore|ignores|ignore-dir|ignore-pattern|ignore-glob|omit)$/;
   const OUTPUT_RE = /^(?:-o|-O|-out|--out|--output|--output-file|--output-document|--outfile|--out-file)$/;
@@ -3232,13 +3233,18 @@ function runHookRuntime(deps) {
         continue;
       }
       if (word.startsWith('-') && word.includes(UNKNOWN)) continue; // a filter whose value is not written out: asked without it
+      // How the patch looks, not which files are in it: -wI 'item.key', --word-diff-regex='e.key', --src-prefix=a/
+      if (PATCH_LOOKS_RE.test(word)) {
+        i += word.startsWith('--') ? (word.includes('=') ? 0 : 1) : word.endsWith('I') ? 1 : 0;
+        continue;
+      }
       if (!word.startsWith('-')) {
         if (sub === 'show' && isBlob(word)) blobs += 1;
         else {
           refs.push(args.length);
           args.push(word);
         }
-      } else if (/^(?:-n|-S|-G|--max-count|--skip|--since|--until|--before|--after|--author|--committer|--grep|--grep-reflog|--diff-filter|--find-object)$/.test(word) && i + 1 < flags.length) {
+      } else if (!(word === '-n' && sub === 'format-patch') && /^(?:-n|-S|-G|--max-count|--skip|--since|--until|--before|--after|--author|--committer|--grep|--grep-reflog|--diff-filter|--find-object)$/.test(word) && i + 1 < flags.length) {
         const value = flags[++i];
         if (!value.includes(UNKNOWN)) args.push(word.startsWith('--') ? word + '=' + value : word + value);
       } else if ((word === '-u' && stash) || /^-(?:n?\d+|[SG].+|[mwbicgEFPRr]|[MC][0-9%]*)$/.test(word)
@@ -4547,7 +4553,7 @@ function runHookRuntime(deps) {
       if (head === 'uniq' && files.length > 1) files[1].written = true; // uniq in out
       return files;
     };
-    const deniedAt = (file) => {
+    const deniedAt = (file, counts = () => true) => {
       const paths = new Set([toCheckablePath(repoRootRaw, file.abs)]);
       const resolved = file.real && toCheckablePath(repoRootReal, file.real);
       if (file.real) paths.add(resolved);
@@ -4555,7 +4561,7 @@ function runHookRuntime(deps) {
       for (const rel of paths) {
         const local = inside || (windows && rel === resolved && under(repoRootReal, file.real));
         const { eff, tests } = policyInFolder(repoRootReal, local && rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
-        const hit = tests.find((t) => fits(t.re, rel));
+        const hit = tests.find((t) => counts(t.pat) && fits(t.re, rel));
         if (hit) return { path: rel, pat: hit.pat, eff };
       }
       return null;
@@ -4748,8 +4754,10 @@ function runHookRuntime(deps) {
     // rm -rf node_modules/.cache: what stands in such a folder may go as well, when the folder's own pattern is what closes it.
     const isInMadeAgain = (cwd, file) => {
       const abs = hPath.resolve(cwd, file);
-      const hit = deniedAt({ abs, real: resolveRealPathBestEffort(abs) });
-      return Boolean(hit) && MADE_AGAIN_RE.test(hit.pat.replace(/\/\*\*$/, '')) && !isOwn(cwd, file);
+      const at = { abs, real: resolveRealPathBestEffort(abs) };
+      // Every pattern that closes it has to be such a folder's: build/secrets is closed by secrets/ as well.
+      const isOther = (pat) => !MADE_AGAIN_RE.test(pat.replace(/\/\*\*$/, ''));
+      return Boolean(deniedAt(at)) && !deniedAt(at, isOther) && !closesFolder(repoRootRaw, repoRootReal, abs, isOther) && !isOwn(cwd, file);
     };
     const isMadeAgain = (cwd, file) => MADE_AGAIN_RE.test(file) || isInMadeAgain(cwd, file);
     const refuseClosed = (cwd, file, goes = false) => {
@@ -6471,16 +6479,57 @@ function runHookRuntime(deps) {
             }
           }
           if (sub === 'update-index' && on(/^--add$/)) for (const w of fileWords(rest, 'git', dir)) name(w, dir); // the same as git add -f
-          if (sub === 'clean' || (putsAway && on(/^(?:-(?!-)[a-z]*[ua][a-z]*|--include-untracked|--all)$/))) {
-            // Untracked files go. The policy and the hook may be among them until somebody commits them.
-            const dry = sub === 'clean' && on(/^(?:-(?!-)[a-zA-Z]*n[a-zA-Z]*|--dry-run)$/);
-            const ignored = sub === 'clean' ? (on(/^-(?!-)[a-z]*X/) ? 'only' : on(/^-(?!-)[a-zA-Z]*x/) ? 'too' : '') : on(/^(?:-(?!-)[a-z]*a[a-z]*|--all)$/) ? 'too' : '';
-            const folders = sub === 'stash' || on(/^-(?!-)[a-zA-Z]*d/);
-            const kept = rest.flatMap((w, i) => (/^(?:-e|--exclude)$/.test(w.text) && rest[i + 1] ? [rest[i + 1].text] : /^(?:-e.|--exclude=)/.test(w.text) ? [w.text.replace(/^(?:-e|--exclude=)/, '')] : []));
-            const only = pathspecs(rest.filter((w, i) => !/^(?:push|save)$/.test(w.text) && !(i > 0 && /^(?:-e|--exclude)$/.test(rest[i - 1].text))));
-            const listed = dry ? [] : listedByGit(dir, ['--others', ...(ignored === 'only' ? ['--ignored', '--exclude-standard'] : ignored ? [] : ['--exclude-standard'])]) || [];
-            const gone = listed.find((rel) => !/(?:^|\/)\.guards\/(?:receipts\.jsonl|managed\.json)$/.test(rel) && isOwn(dir, rel) && (folders || !rel.includes('/')) && (only.length === 0 || only.some(takesIn(rel))) && !kept.some((k) => rgGlob(k, rel, true)));
-            if (gone) refuseChange(`git ${sub}: "${gone}" is not committed yet and would be ${sub === 'clean' ? 'deleted' : 'put away'}. Commit GUARDS.md, .guards and the agent settings first`);
+          // What git clean would delete, as git itself lists it. Without -d and without a path it leaves the folders alone in which it
+          // keeps nothing, and a repository inside this one unless -f stands there twice. null for a dry run.
+          const wouldClean = () => {
+            let letters = '';
+            const patterns = [];
+            const paths = [];
+            for (let i = 0; i < asGiven.length; i++) {
+              const text = asGiven[i].text;
+              const bundle = /^-(?!-)([a-zA-Z]*?)e(.*)$/s.exec(text);
+              if (text === '--') {
+                paths.push(...asGiven.slice(i + 1).map((w) => w.text));
+                break;
+              } else if (bundle) {
+                letters += bundle[1];
+                patterns.push(bundle[2] || asGiven[++i]?.text || '');
+              } else if (/^--exclude(?:=|$)/.test(text)) patterns.push(text.includes('=') ? text.slice(10) : asGiven[++i]?.text || '');
+              else if (/^--(?:dry-run|force)$/.test(text)) letters += text === '--force' ? 'f' : 'n';
+              else if (/^-(?!-)./.test(text)) letters += text.slice(1);
+              else if (!text.startsWith('-')) paths.push(text);
+            }
+            if (letters.includes('n')) return null;
+            const only = letters.includes('X');
+            const whole = letters.includes('d') || paths.length > 0;
+            const written = patterns.filter((pattern) => pattern !== '' && !pattern.includes(UNKNOWN));
+            const asked = ['ls-files', '-z', '--others', ...(whole ? [] : ['--directory']), ...(only ? ['--ignored'] : []), ...(only || !letters.includes('x') ? ['--exclude-standard'] : []), ...written.map((pattern) => `--exclude=${pattern}`), '--', ...paths];
+            const inner = /f.*f/.test(letters) && whole;
+            const files = (paths.some((path) => path.includes(UNKNOWN)) ? [] : askGit(dir, asked) || [])
+              .flatMap((rel) => (!rel.endsWith('/') ? [rel] : inner ? (listedByGit(hPath.join(dir, rel), ['--cached', '--others']) || []).map((file) => rel + file) : []));
+            return { files, only };
+          };
+          if (sub === 'clean') {
+            const { files, only } = wouldClean() || { files: [] };
+            const gone = files.find((rel) => !/(?:^|\/)\.guards\/(?:receipts\.jsonl|managed\.json)$/.test(rel) && isOwn(dir, rel));
+            if (gone) refuseChange(`git clean: "${gone}" is not committed yet and would be deleted. Commit GUARDS.md, .guards and the agent settings first`);
+            // git clean -fdx takes .env along, and git has no copy of it. What stands in a folder that a build makes again may go.
+            const hits = [];
+            for (const rel of files.slice(0, 50000)) {
+              if (rel.split('/').slice(0, -1).some((part) => MADE_AGAIN_RE.test(part))) continue;
+              const hit = deniedAt({ abs: hPath.resolve(dir, rel) });
+              if (hit && !hits.some((one) => one.pat === hit.pat)) hits.push(hit);
+            }
+            const mark = run.shell === 'cmd' ? '"' : "'";
+            if (hits.length > 0) refuseRead(`${toolName}: git clean would delete "${hits[0].path}" (matched "${hits[0].pat}"), and git has no copy of it. Leave it out with ${hits.slice(0, 8).map((hit) => `-e ${mark}${only ? '!' : ''}${hit.pat.replace(/^\*\*\/(?=[^/]+\/?$)/, '')}${mark}`).join(' ')}, or name the folders that may go`, hits[0].eff);
+            return;
+          }
+          if (putsAway && on(/^(?:-(?!-)[a-z]*[ua][a-z]*|--include-untracked|--all)$/)) {
+            // Untracked files go into the stash. The policy and the hook may be among them until somebody commits them.
+            const only = pathspecs(rest.filter((w) => !/^(?:push|save)$/.test(w.text)));
+            const listed = listedByGit(dir, ['--others', ...(on(/^(?:-(?!-)[a-z]*a[a-z]*|--all)$/) ? [] : ['--exclude-standard'])]) || [];
+            const gone = listed.find((rel) => !/(?:^|\/)\.guards\/(?:receipts\.jsonl|managed\.json)$/.test(rel) && isOwn(dir, rel) && (only.length === 0 || only.some(takesIn(rel))));
+            if (gone) refuseChange(`git stash: "${gone}" is not committed yet and would be put away. Commit GUARDS.md, .guards and the agent settings first`);
             return;
           }
           if (/^(?:check-ignore|check-attr|status|reset|branch|tag|fetch|pull|push|remote|rev-parse|worktree|lfs)$/.test(sub)) {

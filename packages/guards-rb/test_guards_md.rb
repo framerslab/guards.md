@@ -381,6 +381,36 @@ assert_equal(
   assert_true(GuardsMd.match_deny_path?(prot, GuardsMd::SELF_PROTECTED_PATTERNS), "#{prot} self-protected")
 end
 
+# init --force keeps the old file byte for byte. Neither of these is UTF-8, and the second one finds the first name taken.
+Dir.mktmpdir("guards-rb-force") do |tmp|
+  base = File.join(tmp, "app")
+  Dir.mkdir(base)
+  policy = File.join(base, "GUARDS.md")
+  force = lambda do
+    out = StringIO.new
+    [GuardsMd::CLI.run(["init", "--dir", base, "--force"], stdout: out, stderr: out), out.string]
+  end
+  { "GUARDS.md.bak" => "# Caf\xE9\r\n".b, "GUARDS.md.bak-2" => "\xFF\xFE#\x00".b }.each do |name, old|
+    File.binwrite(policy, old)
+    rc, out = force.call
+    assert_equal(0, rc, "init --force exit code")
+    assert_equal(old, File.binread(File.join(base, name)), "old policy kept as #{name}")
+    assert_equal(GuardsMd::CANONICAL_GUARDS_MD, File.read(policy, encoding: "UTF-8"), "new policy written")
+    assert_true(out.include?(name), "output names #{name}")
+  end
+  assert_equal(0, force.call[0], "init --force over the same policy")
+  assert_equal("# Caf\xE9\r\n".b, File.binread(File.join(base, "GUARDS.md.bak")), "first copy untouched")
+  assert_true(!File.exist?(File.join(base, "GUARDS.md.bak-3")), "no copy of a policy that says the same")
+  unless Gem.win_platform?
+    outside = File.join(tmp, "team.md")
+    File.write(outside, "# Team\n")
+    File.delete(policy)
+    File.symlink(outside, policy)
+    assert_equal(1, force.call[0], "init --force refuses a link out of the folder")
+    assert_equal("# Team\n", File.read(outside), "file outside untouched")
+  end
+end
+
 # CLI init + check + symlink loop protection + ancestor policy merge in Dir.mktmpdir
 Dir.mktmpdir("guards-rb-test") do |tmp|
   Dir.mkdir(File.join(tmp, ".git"))

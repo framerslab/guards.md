@@ -2024,6 +2024,23 @@ module GuardsMd
         out.puts("  guards-md --version")
       end
 
+      # Writes a new GUARDS.md. The bytes of the old one are kept beside it, and the name of that copy is returned.
+      def replace_policy(guards_path, text)
+        old = File.binread(guards_path)
+        return nil if old == text.b
+
+        n = 1
+        begin
+          copy = guards_path + (n == 1 ? ".bak" : ".bak-#{n}")
+          File.open(copy, File::WRONLY | File::CREAT | File::EXCL | File::BINARY) { |f| f.write(old) }
+        rescue Errno::EEXIST
+          n += 1
+          retry
+        end
+        File.write(guards_path, text)
+        copy
+      end
+
       def cmd_init(args, stdout, stderr)
         target_dir = Dir.pwd
         force = false
@@ -2057,8 +2074,17 @@ module GuardsMd
         end
 
         guards_path = File.join(target_dir, "GUARDS.md")
-        if File.exist?(guards_path) && !force
-          stderr.puts("GUARDS.md already exists at #{guards_path} (pass --force to overwrite)")
+        there = File.exist?(guards_path) || File.symlink?(guards_path)
+        if there && !force
+          stderr.puts("GUARDS.md already exists at #{guards_path} (--force writes it new, and keeps the old one beside it)")
+          return 1
+        end
+        if there && !File.file?(guards_path)
+          stderr.puts("#{guards_path} is not a file. Move it away and run this again")
+          return 1
+        end
+        if there && !File.realpath(guards_path).start_with?(File.join(File.realpath(target_dir), ""))
+          stderr.puts("#{guards_path} is a link that leads out of this folder, so it is left as it is")
           return 1
         end
 
@@ -2068,7 +2094,11 @@ module GuardsMd
         end
 
         Dir.mkdir(target_dir) unless Dir.exist?(target_dir)
-        File.write(guards_path, GuardsMd::CANONICAL_GUARDS_MD)
+        if there
+          copy = replace_policy(guards_path, GuardsMd::CANONICAL_GUARDS_MD)
+        else
+          File.write(guards_path, GuardsMd::CANONICAL_GUARDS_MD)
+        end
 
         agents_path = File.join(target_dir, "AGENTS.md")
         if !no_link_agents && (link_agents || File.exist?(agents_path))
@@ -2083,6 +2113,7 @@ module GuardsMd
         end
 
         stdout.puts("Initialized #{guards_path}")
+        stdout.puts("The old GUARDS.md is kept as #{copy}") if copy
         0
       end
 

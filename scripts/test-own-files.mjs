@@ -647,7 +647,7 @@ group(() => {
   p.put('.gitignore', '*.tfvars\nsecrets/\n');
   const r = p.cli('init', '--from-repo');
   is('discovery suggests both patterns and leaves the policy alone', r.exit === 0 && p.same('GUARDS.md', own) && r.out.includes('tfvars') && r.out.includes('secrets'), r.out);
-  for (const args of [['init', '--force'], ['init', '--hooks'], ['sync']]) {
+  for (const args of [['init'], ['init', '--hooks'], ['sync']]) {
     const done = p.cli(...args);
     is(args.join(' ') + ' leaves the policy intact', done.exit === 0 && p.same('GUARDS.md', own), done.out);
   }
@@ -1287,6 +1287,35 @@ group(() => {
   is('the byte order mark stays at the start', p.text('AGENTS.md').lastIndexOf('\uFEFF') === 0 && p.text('AGENTS.md').includes(markStart), p.text('AGENTS.md'));
   p.cli('uninstall');
   is('and the file comes back byte for byte', p.same('AGENTS.md', own));
+});
+
+group(() => {
+  const p = place('a new policy in place of an old one');
+  p.cli('init');
+  const fresh = p.text('GUARDS.md');
+  const same = p.cli('init', '--force');
+  is('a policy that says the same gets no copy', same.exit === 0 && !p.has('GUARDS.md.bak') && p.same('GUARDS.md', fresh), same.out);
+  const olds = [Buffer.from('# Caf\xe9\n', 'latin1'), Buffer.from('\ufeff# Team rules\r\n', 'utf16le'), Buffer.from(policy(['customers/**']))];
+  const copies = ['GUARDS.md.bak', 'GUARDS.md.bak-2', 'GUARDS.md.bak-3'];
+  olds.forEach((old, i) => {
+    p.put('GUARDS.md', old);
+    const plain = p.cli('init');
+    is('without --force the old one stays', p.same('GUARDS.md', old) && plain.exit === (i < 2 ? 2 : 0), plain.out);
+    const dry = p.cli('init', '--force', '--dry-run');
+    is('a preview names the copy and writes nothing', dry.exit === 0 && dry.out.includes(copies[i]) && p.same('GUARDS.md', old) && !p.has(copies[i]), dry.out);
+    const r = p.cli('init', '--force');
+    is('the old file is kept byte for byte, and its name is given', r.exit === 0 && p.same(copies[i], old) && p.same('GUARDS.md', fresh) && r.out.includes(`as ${copies[i]}.`), r.out);
+  });
+  is('the first copy is the same after the others', p.same(copies[0], olds[0]));
+  p.put('GUARDS.md', olds[0]);
+  const hooks = p.cli('init', '--hooks', '--force');
+  is('with --hooks as well, and the agents go by the new one', hooks.exit === 0 && p.same('GUARDS.md.bak-4', olds[0]) && p.cli('sync', '--check').exit === 0, hooks.out);
+  if (process.platform === 'win32') return; // making a link takes a right of its own there
+  fs.rmSync(p.file('GUARDS.md'));
+  p.put('../team.md', '# Team\n');
+  p.link('../team.md', 'GUARDS.md');
+  const out = p.cli('init', '--force');
+  is('a file outside the project is not replaced', out.exit === 1 && /outside this project\. Nothing was written/.test(out.err) && p.same('../team.md', '# Team\n') && !p.has('GUARDS.md.bak-5'), out.out);
 });
 
 fs.rmSync(root, { recursive: true, force: true });

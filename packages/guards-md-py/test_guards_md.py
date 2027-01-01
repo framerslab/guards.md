@@ -681,6 +681,35 @@ class GuardsMdConformanceTest(unittest.TestCase):
             joined_neg,
         )
 
+    def test_init_force_keeps_the_old_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "app"
+            base.mkdir()
+            policy = base / "GUARDS.md"
+            out = io.StringIO()
+            # Neither is UTF-8, and the second one finds the first name taken.
+            for name, old in (("GUARDS.md.bak", b"# Caf\xe9\r\n"), ("GUARDS.md.bak-2", b"\xff\xfe#\x00")):
+                policy.write_bytes(old)
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(guards_md.main(["init", str(base)]), 0)
+                    self.assertEqual(policy.read_bytes(), old)
+                    self.assertEqual(guards_md.main(["init", str(base), "--force"]), 0)
+                self.assertEqual((base / name).read_bytes(), old)
+                self.assertEqual(policy.read_text(encoding="utf-8"), guards_md.CANONICAL_GUARDS_MD)
+                self.assertIn(name, out.getvalue())
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(guards_md.main(["init", str(base), "--force"]), 0)
+            self.assertEqual((base / "GUARDS.md.bak").read_bytes(), b"# Caf\xe9\r\n")
+            self.assertFalse((base / "GUARDS.md.bak-3").exists())
+            if os.name != "nt":
+                outside = Path(tmp) / "team.md"
+                outside.write_text("# Team\n", encoding="utf-8")
+                policy.unlink()
+                policy.symlink_to(outside)
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(guards_md.main(["init", str(base), "--force"]), 1)
+                self.assertEqual(outside.read_text(encoding="utf-8"), "# Team\n")
+
     def test_init_early_agents_md_fenced_editing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

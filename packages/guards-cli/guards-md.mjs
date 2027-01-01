@@ -8821,7 +8821,23 @@ function cmdInit(args) {
     process.exit(1);
   }
 
-  readEffectiveRootPolicyOrExit(dir, { creating: true }); // a policy with a mistake in it ends it here, before anything is written
+  const guardsPath = path.join(dir, 'GUARDS.md');
+  const alreadyThere = fs.lstatSync(guardsPath, { throwIfNoEntry: false });
+  let replaced = null; // the bytes of the GUARDS.md that --force replaces
+  if (force && alreadyThere) {
+    ownDetectorsOrExit(dir);
+    try {
+      refuseElsewhere(dir, guardsPath);
+      refuseDeadLink(guardsPath);
+      if (!fs.statSync(guardsPath).isFile()) throw new LeaveAlone(guardsPath, 'it is not a file');
+      replaced = fs.readFileSync(guardsPath);
+      refuseUnwritable(guardsPath);
+    } catch (err) {
+      if (!(err instanceof LeaveAlone) && !err.code) throw err;
+      console.error(`${err instanceof LeaveAlone ? err.message : `${guardsPath} cannot be read (${err.code})`}. Nothing was written.`);
+      process.exit(1);
+    }
+  } else readEffectiveRootPolicyOrExit(dir, { creating: true }); // a policy with a mistake in it ends it here, before anything is written
   const notes = [];
   const agentsPath = path.join(dir, 'AGENTS.md');
   let agentsText = null; // what is there
@@ -8853,24 +8869,32 @@ function cmdInit(args) {
   }
 
   const discoveredPatterns = fromRepo ? signals.suggestedDenyPaths.map((x) => x.pattern) : [];
-  const guardsPath = path.join(dir, 'GUARDS.md');
   const plannedWrites = [];
   let policyText = null;
   const write = (file, text) => {
     plannedWrites.push(file);
     if (file === guardsPath) policyText = text;
-    if (!dryRun) fs.writeFileSync(file, text, { encoding: 'utf8', flag: file === guardsPath ? 'wx' : 'w' });
+    if (!dryRun) fs.writeFileSync(file, text, { encoding: 'utf8', flag: file === guardsPath && replaced === null ? 'wx' : 'w' });
   };
 
   if (!dryRun) fs.mkdirSync(dir, { recursive: true });
 
-  const alreadyThere = fs.lstatSync(guardsPath, { throwIfNoEntry: false });
-  if (!alreadyThere) {
+  let copy = '';
+  if (!alreadyThere || replaced !== null) {
     // Enforce is already the default. Omit the root-only key so an installation above this one can read it too.
     const rendered = renderCanonicalGuardsMd(discoveredPatterns);
     const fresh = !installHooks || args.includes('--subfolder') ? rendered.replace(/^mode: enforce\n/m, '') : rendered;
     parseGuardsFile(fresh);
-    write(guardsPath, fresh);
+    if (replaced === null) write(guardsPath, fresh);
+    else if (replaced.equals(Buffer.from(fresh))) policyText = fresh;
+    else {
+      // The old file is copied, not written from what was read as text: it may be in any encoding.
+      copy = `${guardsPath}.bak`;
+      for (let n = 2; fs.lstatSync(copy, { throwIfNoEntry: false }); n += 1) copy = `${guardsPath}.bak-${n}`;
+      plannedWrites.push(copy);
+      if (!dryRun) fs.copyFileSync(guardsPath, copy, fs.constants.COPYFILE_EXCL);
+      write(guardsPath, fresh);
+    }
   }
 
   if (nextAgentsText !== null && nextAgentsText !== agentsText) write(agentsPath, nextAgentsText);
@@ -8939,9 +8963,9 @@ function cmdInit(args) {
     return;
   }
 
-  if (alreadyThere) {
-    console.log(`${installHooks ? '\n' : ''}GUARDS.md was there already and is kept as it is.`);
-  }
+  if (copy) console.log(`${installHooks ? '\n' : ''}GUARDS.md is new. The old one is kept beside it, as ${path.basename(copy)}.`);
+  else if (replaced !== null) console.log(`${installHooks ? '\n' : ''}GUARDS.md was there already and says what a new one would say.`);
+  else if (alreadyThere) console.log(`${installHooks ? '\n' : ''}GUARDS.md was there already and is kept as it is (--force writes it new, and keeps the old one beside it).`);
   const listed = policyText === null ? readEffectiveRootDenyPaths(dir) : parseGuardsFile(policyText).piiRedaction.denyPaths;
   const more = signals.suggestedDenyPaths.filter((x) => !listed.includes(x.pattern));
   if (more.length > 0) {

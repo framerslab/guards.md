@@ -2608,6 +2608,24 @@ def _write_text_atomic(dest_path: Path, content: str, existing_mode: Optional[in
         raise
 
 
+def _replace_policy(guards_path: Path, text: str) -> Optional[Path]:
+    """Write a new GUARDS.md. The bytes of the old one are kept beside it, and the name of that copy is returned."""
+    old = guards_path.read_bytes()
+    if old == text.encode("utf-8"):
+        return None
+    n = 1
+    while True:
+        copy = guards_path.with_name(guards_path.name + (".bak" if n == 1 else f".bak-{n}"))
+        try:
+            with open(copy, "xb") as fh:
+                fh.write(old)
+            break
+        except FileExistsError:
+            n += 1
+    guards_path.write_text(text, encoding="utf-8")
+    return copy
+
+
 def _cmd_py_init(args: Sequence[str]) -> int:
     target_dir = Path.cwd()
     link_agents_md = False
@@ -2716,10 +2734,20 @@ def _cmd_py_init(args: Sequence[str]) -> int:
         target_dir.mkdir(parents=True, exist_ok=True)
 
     guards_path = target_dir / "GUARDS.md"
-    if guards_path.exists() and not force:
-        print(f"GUARDS.md already exists at {guards_path} (pass --force to overwrite)")
+    there = os.path.lexists(str(guards_path))
+    if there and not force:
+        print(f"GUARDS.md already exists at {guards_path} (--force writes it new, and keeps the old one beside it)")
+    elif there and not guards_path.is_file():
+        sys.stderr.write(f"{guards_path} is not a file. Move it away and run this again\n")
+        return 1
+    elif there and Path(os.path.realpath(str(target_dir))) not in Path(os.path.realpath(str(guards_path))).parents:
+        sys.stderr.write(f"{guards_path} is a link that leads out of this folder, so it is left as it is\n")
+        return 1
     elif dry_run:
-        print(f"[dry-run] Would write {guards_path}")
+        print(f"[dry-run] Would write {guards_path}" + (" and keep the old one beside it" if there else ""))
+    elif there:
+        copy = _replace_policy(guards_path, CANONICAL_GUARDS_MD)
+        print(f"Wrote {guards_path}. The old one is kept as {copy}" if copy else f"{guards_path} says what a new one would say")
     else:
         guards_path.write_text(CANONICAL_GUARDS_MD, encoding="utf-8")
         print(f"Wrote {guards_path}")

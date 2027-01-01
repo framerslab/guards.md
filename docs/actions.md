@@ -2,7 +2,7 @@
 
 This page lists the commands, web addresses and tools that the seven built-in names under `actions` in a `GUARDS.md` cover. What happens to a call that one of them covers is in [the specification, section 4.1](../SPEC.md#41-rules-for-actions).
 
-The lists are those of the JavaScript check, which `npx guards-md init --hooks` sets up. `guards-sdk` and `mcp-guards` from npm use the same ones.
+The lists are those of the JavaScript check, which `npx guards-md init --hooks` sets up. `guards-sdk` and `mcp-guards` from npm use the same ones. What is not in them goes through.
 
 - [How a command is read](#how-a-command-is-read)
 - [How a request to a web address is read](#how-a-request-to-a-web-address-is-read)
@@ -10,7 +10,7 @@ The lists are those of the JavaScript check, which `npx guards-md init --hooks` 
 - The names: [`send_email`](#send_email), [`send_message`](#send_message), [`post_public`](#post_public), [`deploy`](#deploy), [`publish_package`](#publish_package), [`spend_money`](#spend_money), [`delete_data`](#delete_data)
 - [SQL](#sql)
 - [What a command starts](#what-a-command-starts)
-- [What is not looked into](#what-is-not-looked-into)
+- [What goes through](#what-goes-through)
 - [What the answers say](#what-the-answers-say), with [the questions about a mail](#questions-about-a-mail)
 - [What we have checked in the programs themselves](#what-we-have-checked-in-the-programs-themselves)
 
@@ -450,17 +450,18 @@ Some packages have a program with another name: `@changesets/cli` is `changeset`
 
 The check reads commands up to 12 deep in one another, and up to 24 that start one another. A line that goes further is refused when the file has any action.
 
-## What is not looked into
+## What goes through
 
+- Commands that are not in the tables, also when they belong to a name by their meaning. `npm unpublish`, `gh release delete`, `aws ec2 terminate-instances` and `gcloud projects delete` go through.
 - Scripts (`./deploy.sh`, `bash release.sh`, `node scripts/release.mjs`), make targets, scripts in `package.json` (`npm run deploy`), and tasks of a Rakefile except `rake release` and the `db:` tasks above.
 - Workflow runs (`gh workflow run deploy.yml`), `git push` to a repository, and `gh pr merge`.
 - A file with SQL in it (`psql -f drop.sql`, `mysql app < drop.sql`), and SQL inside a one-line program (`node -e "db.query('DROP TABLE users')"`).
 - What a program in `$( )` prints, as in `$(which npm) publish`, and a variable that the line does not set. An address that stands only in the environment is not recognised: `curl -d '{"text":"hi"}' "$SLACK_WEBHOOK_URL"`.
 - `ssh host "..."`, `ansible-playbook`, and copies to a bucket (`aws s3 cp`, `aws s3 sync dist s3://site`).
 - A here-document that goes to anything but a shell or a database program. It is text, also when it is a Python or a Node program.
-- Tools whose name does not say what they do. Name them under `tools`.
+- Tools whose name does not say what they do.
 
-For those commands and tools, write a rule of your own, such as `commands: ["npm run deploy"]`. The specification says [how its patterns are compared](../SPEC.md#41-rules-for-actions).
+Write a rule of your own for these, such as `commands: ["npm run deploy"]` or `tools: ["*ship_it"]`. The specification says [how its patterns are compared](../SPEC.md#41-rules-for-actions).
 
 ## What the answers say
 

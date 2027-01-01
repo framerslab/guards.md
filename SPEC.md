@@ -190,14 +190,14 @@ With these lines `npm publish` waits for a yes, `psql -c "DROP TABLE users"` is 
 | `send_email` | A mail that goes out, also a reply, a forwarded mail and a draft that is sent | `mail -s Hello a@example.com`, a POST to `https://api.resend.com/emails`, the tool `mcp__gmail__send_email` |
 | `send_message` | A message in a chat, or an SMS | a POST to `https://hooks.slack.com/services/...`, the tool `mcp__slack__post_message` |
 | `post_public` | Something for others to read: a post in a social network, and on GitHub or GitLab an issue, a pull request, a comment, a release, a gist or a public repository | `gh pr create`, `gh issue comment 5 --body "Fixed"`, the tool `mcp__linkedin__create_post` |
-| `deploy` | A change to what runs on a host, in a cluster or in the cloud, also rolling it back and taking it down | `vercel --prod`, `kubectl apply -f app.yml`, `terraform destroy` |
+| `deploy` | A change to what runs on a host, in a cluster or in the cloud, with many tools also rolling it back or taking it down | `vercel --prod`, `kubectl apply -f app.yml`, `terraform destroy` |
 | `publish_package` | A new version in a package registry or an image registry, or a release on GitHub | `npm publish`, `docker push example/app`, `gh release create v1.2.0` |
 | `spend_money` | A charge, a refund, a payout, a subscription, a domain, a rented server | `stripe charges create --amount=500`, `vercel domains buy example.com`, the tool `create_refund` |
 | `delete_data` | Databases, tables, rows, buckets, volumes and repositories that are deleted or emptied | `psql -c "DROP TABLE users"`, `aws s3 rm s3://backups --recursive`, `docker volume rm data` |
 
 One call can belong to two names. `gh release create v1.2.0` belongs to `publish_package` and to `post_public`.
 
-[docs/actions.md](./docs/actions.md) lists every command, web address and tool name that the reference check covers, and how it reads them. An implementation of the built-in names **SHOULD** cover the same ones, and **MUST** say which of them it leaves out.
+The table says what each name is about. What counts is in [docs/actions.md](./docs/actions.md), which lists every command, web address and tool name that the reference check covers, and how it reads them. An implementation of the built-in names **SHOULD** cover the same ones, and **MUST** say which of them it leaves out.
 
 ### `ask` and `deny`
 
@@ -216,8 +216,11 @@ One call can belong to two names. `gh release create v1.2.0` belongs to `publish
 - **Reading:** `gh pr view 5`, `kubectl get pods`, and a tool whose name begins with a word such as get, list, read or search.
 - **Drafts:** `gh release create v1.2.0 --draft`, and a tool such as `create_draft`. To send a draft is an action. So is `gh pr create --draft`, because others can read that pull request.
 - **Plans and dry runs:** `terraform plan` and `npm publish --dry-run`. A dry run goes through only where the table in docs/actions.md names its flag, and only when the line does not take it back. `npm publish --dry-run=false` is a real run. `vercel deploy --dry-run` counts as a deployment, because the table has no such flag for it.
-- **What is not looked into:** a script, a make target or a script in `package.json` (`./release.sh`, `make deploy`, `npm run release`), a `git push` or a workflow run that deploys elsewhere, a file with SQL, a command for another computer (`ssh host "npm publish"`), and a tool whose name does not say what it does. A rule of your own can name each of these.
-- **Files of the project:** `rm -rf dist` is not `delete_data`. A rule of your own can name `rm`.
+- **What the list leaves out:** a command that is not in docs/actions.md goes through, also when it belongs to a name by its meaning. `npm unpublish`, `gh release delete` and `aws ec2 terminate-instances` are such commands.
+- **What is not looked into:** a script, a make target or a script in `package.json` (`./release.sh`, `make deploy`, `npm run release`), a `git push` or a workflow run that deploys elsewhere, a file with SQL, a command for another computer (`ssh host "npm publish"`), and a tool whose name does not say what it does.
+- **Files of the project:** `rm -rf dist` is not `delete_data`.
+
+A rule of your own can name any of these.
 
 ### How a call is read
 
@@ -281,7 +284,7 @@ The reference check and `mcp-guards` use the `actions` in the `GUARDS.md` at the
 
 ### What each program does with `ask`
 
-| Program | `ask` | How it answers |
+| Program | What `ask` does | How it answers |
 | --- | --- | --- |
 | Claude Code | asks | `permissionDecision: "ask"` and `permissionDecisionReason`, at the top level and inside `hookSpecificOutput` with `hookEventName: "PreToolUse"` |
 | GitHub Copilot | asks | `permissionDecision: "ask"` and `permissionDecisionReason` |
@@ -464,7 +467,7 @@ New `GUARDS.md` 1.0 ports (such as Go, Rust, Java, C#, or Python) **MUST** follo
 
 - Built-in pattern detectors match 36 structured formats and do not detect free-text person names, company names, clinical diagnoses, or unlabeled custom tokens. Add `.guards/custom-detectors.json`, `denylist` entries, or a local named-entity recognition classifier (`customGuards`) where needed.
 - Coding-agent hooks gate file tools, shell commands that name a denied file, search a folder that holds one or hand its name to another command, and one-line programs that name one. They cannot see inside a script that an agent writes to a file and then runs. They do not follow a program that walks a folder by itself (`prettier --write .`, Python's `os.walk`), and they let a command copy or pack a whole folder. A change to an ignore file is judged by what the call shows: a branch switch, a merge or a program that writes the file from a script is not looked into. An agent may edit the files in `.github/workflows` as long as the step that runs this check, its job's `if` and the events that start the workflow stay as they are. Unrestricted shell execution still requires an OS or container sandbox.
-- `actions` goes by the command line of a call and by the name of its tool. A script that deploys, and a tool whose name does not say what it does, go through. The whole list is in [docs/actions.md](./docs/actions.md#what-is-not-looked-into).
+- `actions` goes by the command line of a call and by the name of its tool. A script that deploys, and a tool whose name does not say what it does, go through. [docs/actions.md](./docs/actions.md#what-goes-through) lists what else does.
 - In a shell command, the hooks let a file made to be shown be read (`.env.example`, `.env.sample`, `id_ed25519.pub`) unless a `deny_paths` pattern names that ending.
 - Guardrails are technical controls and do not by themselves establish HIPAA, PCI-DSS, GDPR, or SOC 2 compliance.
 - Declarative `guards.lock` rule packs (`self-protect`, `destructive-ops`, `mcp-pin`, `egress-allowlist`, `taint-flow`, `done-proof`, `tenant-bind`, `loop-budget`) are tracked as **v1.1 draft proposals** in `github.com/framerslab/guards.md/issues`; teams enforce them in middleware hooks today.

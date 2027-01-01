@@ -133,7 +133,7 @@ actions:
 - **Update first.** Run `npx guards-md@latest sync` and commit it, then add `actions`. A check from before 1.5.0 doesn't know the word and refuses every call until it is renewed.
 - **Put them into the `GUARDS.md` at the top of the repository.** In a `GUARDS.md` further down, `actions` has no effect. After you add `tools` to a rule, run `npx guards-md sync`, so that Claude Code and Codex start the check for every tool.
 - Claude Code, GitHub Copilot, Gemini CLI and Antigravity show you the question. The other agents with a check refuse instead and say why. In agents without one, such as Aider and Zed, nothing changes.
-- The check reads the command and the tool call, not what a script does: `npm run release` runs, even when that script publishes.
+- The check reads the command and the tool call, not what a script does: `npm run release` runs, even when that script publishes. A command that [docs/actions.md](./docs/actions.md) does not list runs too.
 
 ## Rules for one session
 

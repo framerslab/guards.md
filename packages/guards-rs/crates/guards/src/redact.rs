@@ -2024,8 +2024,17 @@ impl DrainMode {
     }
 }
 
+fn is_jwt_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')
+}
+
 fn find_pending_jwt_start(win: &str) -> Option<usize> {
-    let idx = win.rfind("eyJ")?;
+    // The second part can also start with eyJ. Keep the whole dotted token.
+    let token = win.rsplit(|c: char| !is_jwt_char(c)).next()?;
+    if !token.starts_with("eyJ") {
+        return None;
+    }
+    let idx = win.len() - token.len();
     let prev_ok = match prev_char(win, idx) {
         None => true,
         Some(c) => c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '(' | '=' | ',' | ':'),
@@ -2033,19 +2042,7 @@ fn find_pending_jwt_start(win: &str) -> Option<usize> {
     if !prev_ok {
         return None;
     }
-    let tail = &win[idx + 3..];
-    let mut dots = 0usize;
-    for ch in tail.chars() {
-        if ch == '.' {
-            dots += 1;
-            if dots > 2 {
-                return None;
-            }
-        } else if !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-') {
-            return None;
-        }
-    }
-    Some(idx)
+    (token.bytes().filter(|&b| b == b'.').count() <= 2).then_some(idx)
 }
 
 fn find_pending_uri_start(win: &str) -> Option<usize> {
@@ -2278,7 +2275,12 @@ impl StreamRedactor {
         let pwd_active = cat_check("PASSWORD") || cat_check("ENV_SECRET_ASSIGNMENT");
 
         Self {
-            eff_holdback,
+            // Retain a split header even with the longest allowed key type.
+            eff_holdback: if cat_check("PEM_PRIVATE_KEY") {
+                eff_holdback.max(51)
+            } else {
+                eff_holdback
+            },
             eff_left,
             eff_max_token,
             eff_max_block,
@@ -2412,9 +2414,6 @@ impl StreamRedactor {
         let win = format!("{}{}", self.left_context, self.buf);
         let base = self.left_context.len();
 
-        let (all_hits, immune) = scan_internal(&win, &self.scan_options);
-        let buf_hits: Vec<InternalHit> = all_hits.into_iter().filter(|h| h.start >= base).collect();
-
         let buf_chars = char_count(&self.buf);
         let safe_cut_chars = buf_chars.saturating_sub(self.eff_holdback);
         let mut safe_cut = byte_index_of_char(&self.buf, safe_cut_chars);
@@ -2429,10 +2428,18 @@ impl StreamRedactor {
                 if pm.start() >= base && !eng.pem_end.is_match(&win[pm.end()..]) {
                     open_pem_start = Some(pm.start());
                     safe_cut = safe_cut.min(pm.start() - base);
+                    break;
                 }
                 pos = pm.end().max(next_char_boundary(&win, pm.start()));
             }
         }
+
+        // Token detectors cannot release anything inside an unfinished block.
+        if open_pem_start.is_some() && buf_chars <= self.eff_max_block {
+            return String::new();
+        }
+        let (all_hits, immune) = scan_internal(&win, &self.scan_options);
+        let buf_hits: Vec<InternalHit> = all_hits.into_iter().filter(|h| h.start >= base).collect();
 
         if let Some(pem_s) = open_pem_start {
             if char_count(&win[pem_s..]) > self.eff_max_block {
@@ -2452,7 +2459,8 @@ impl StreamRedactor {
         }
 
         for h in &buf_hits {
-            if h.end == win.len() {
+            // Only the block limit above may start a PEM drain.
+            if h.end == win.len() && h.category != "PEM_PRIVATE_KEY" {
                 let can_grow = h.category != "CUSTOM_DENYLIST" || h.is_prefix;
                 if !can_grow {
                     continue;

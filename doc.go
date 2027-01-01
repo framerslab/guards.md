@@ -56,7 +56,7 @@
 // MergePolicies(parent, child, "apps/pay"). The folder is relative to the
 // configured root. Refuse the call if parsing or merging returns an error.
 //
-// Run the 134 cross-language conformance checks from a checkout of the repository:
+// Run the 163 cross-language conformance checks from a checkout of the repository:
 //
 //	go run ./cmd/guards-md verify-conformance
 package guards

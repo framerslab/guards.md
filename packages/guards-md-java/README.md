@@ -81,7 +81,7 @@ Parse both files, then call `Guards.mergePolicies(parent, child, "apps/pay")`. T
 The jar is also a small program:
 
 ```bash
-# Run the 134 test cases that every language version shares
+# Run the 163 test cases that every language version shares
 java -jar guards-md-1.4.0.jar verify-conformance
 
 # Look for mistakes in every GUARDS.md of the repository

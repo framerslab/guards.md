@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -241,7 +242,7 @@ type PIIRedaction struct {
 	VaultEnabled bool `json:"vaultEnabled"`
 	// VaultAllowTools maps tool names to allowlisted argument field paths.
 	VaultAllowTools map[string][]string `json:"vaultAllowTools"`
-	// DenyPaths lists case-insensitive repository glob patterns blocked from agent file access.
+	// DenyPaths lists file and folder patterns. Only ASCII letters ignore case.
 	DenyPaths []string `json:"denyPaths"`
 	// Allowlist lists exact literal strings exempted from redaction.
 	Allowlist []string `json:"allowlist"`
@@ -477,6 +478,8 @@ var nonStringPattern = regexp.MustCompile(`(?i)^(?:true|false|null|~|[-+]?(?:[0-
 
 func patternError(pattern string) string {
 	switch {
+	case pattern == "/" || pattern == "./" || strings.Contains(pattern, "//"):
+		return "Write a name between slashes"
 	case strings.HasPrefix(pattern, "!"):
 		return "Remove !. Patterns cannot make exceptions"
 	case strings.ContainsAny(pattern, "{}"):
@@ -495,7 +498,7 @@ func patternError(pattern string) string {
 	return ""
 }
 
-func parseListString(raw string, lineNum int, key string) (string, error) {
+func parseText(raw string, lineNum int, key string) (string, error) {
 	item, err := unquoteString(raw, lineNum)
 	if err != nil {
 		return "", err
@@ -509,7 +512,7 @@ func parseListString(raw string, lineNum int, key string) (string, error) {
 		}
 	}
 	if nonStringPattern.MatchString(raw) || strings.ContainsAny(raw[:1], "*&!|>@`") {
-		return "", &ParseError{"Put quotes around this list entry", lineNum}
+		return "", &ParseError{"Put quotes around this text", lineNum}
 	}
 	return item, nil
 }
@@ -522,7 +525,10 @@ func parseScalar(raw string, lineNum int, key string) (any, error) {
 	if cleaned != "" && strings.ContainsAny(cleaned[:1], "&*!|>") {
 		return nil, &ParseError{"Use plain text or put it in quotes", lineNum}
 	}
-	if key == "guards_spec" {
+	switch key {
+	case "$schema", "issuer", "standard", "license":
+		return parseText(cleaned, lineNum, key)
+	case "guards_spec":
 		return unquoteString(cleaned, lineNum)
 	}
 	if strings.HasPrefix(cleaned, "[") && strings.HasSuffix(cleaned, "]") {
@@ -550,7 +556,7 @@ func parseScalar(raw string, lineNum int, key string) (any, error) {
 				current.WriteByte(ch)
 			} else if ch == ',' && !inSingle && !inDouble {
 				piece := strings.TrimSpace(current.String())
-				uq, err := parseListString(piece, lineNum, key)
+				uq, err := parseText(piece, lineNum, key)
 				if err != nil {
 					return nil, err
 				}
@@ -567,7 +573,7 @@ func parseScalar(raw string, lineNum int, key string) (any, error) {
 		if tail == "" {
 			return nil, &ParseError{"Remove the last comma or write another entry", lineNum}
 		}
-		uq, err := parseListString(tail, lineNum, key)
+		uq, err := parseText(tail, lineNum, key)
 		if err != nil {
 			return nil, err
 		}
@@ -671,7 +677,7 @@ func ParsePolicy(markdown string) (*Policy, error) {
 			if listIndent == 6 {
 				key = ""
 			}
-			item, err := parseListString(strings.TrimSpace(text[1:]), line, key)
+			item, err := parseText(strings.TrimSpace(text[1:]), line, key)
 			if err != nil {
 				return nil, err
 			}
@@ -1198,55 +1204,85 @@ func normalizePosixPath(filePath string) string {
 	return strings.Join(stack, "/")
 }
 
-func globToRegex(pattern string) (*regexp.Regexp, error) {
-	norm := strings.TrimPrefix(pattern, "/")
-	var b strings.Builder
-	b.WriteString("(?is)^")
-	i := 0
-	n := len(norm)
-	for i < n {
-		if i+3 <= n && norm[i:i+3] == "**/" {
-			b.WriteString("(?:.*/)?")
-			i += 3
-		} else if i+2 <= n && norm[i:i+2] == "**" {
-			b.WriteString(".*")
-			i += 2
-		} else if norm[i] == '*' {
-			b.WriteString("[^/]*")
-			i++
-		} else if norm[i] == '?' {
-			b.WriteString("[^/]")
-			i++
-		} else {
-			b.WriteString(regexp.QuoteMeta(norm[i : i+1]))
-			i++
+func foldASCII(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
 		}
-	}
-	b.WriteString("$")
-	return regexp.Compile(b.String())
+		return r
+	}, s)
 }
 
-// MatchDenyPath reports whether a repository-relative or absolute path matches any deny_paths glob (case-insensitive).
+// Only the most recent star can absorb more characters on a mismatch.
+func matchName(pattern, name []rune) bool {
+	p, i, star, retry := 0, 0, -1, 0
+	for i < len(name) {
+		switch {
+		case p < len(pattern) && pattern[p] == '*':
+			star, retry = p, i
+			p++
+		case p < len(pattern) && (pattern[p] == '?' || pattern[p] == name[i]):
+			p++
+			i++
+		case star >= 0:
+			retry++
+			p, i = star+1, retry
+		default:
+			return false
+		}
+	}
+	for p < len(pattern) && pattern[p] == '*' {
+		p++
+	}
+	return p == len(pattern)
+}
+
+func matchesPath(pattern string, names [][]rune, suffix string) bool {
+	// reachable[j] means the pattern so far fits the first j names.
+	n := len(names)
+	reachable := make([]bool, n+1)
+	reachable[0] = true
+	parts := strings.Split(strings.TrimPrefix(pattern, "/"), "/")
+	for k, part := range parts {
+		if part == "**" {
+			// A trailing ** needs a descendant, so dir/ leaves a file called dir open.
+			if k == len(parts)-1 {
+				return slices.Contains(reachable[:n], true)
+			}
+			for j := 1; j <= n; j++ {
+				reachable[j] = reachable[j] || reachable[j-1]
+			}
+		} else {
+			glob := []rune(part)
+			for j := n; j > 0; j-- {
+				reachable[j] = reachable[j-1] && matchName(glob, names[j-1])
+			}
+			reachable[0] = false
+		}
+	}
+	// A closed folder also closes examples under it.
+	return slices.Contains(reachable[1:n], true) || (reachable[n] && strings.HasSuffix(pattern, suffix))
+}
+
+// MatchDenyPath checks a path and its leading folders, ignoring ASCII letter case.
 func MatchDenyPath(filePath string, patterns []string) bool {
-	norm := normalizePosixPath(filePath)
+	norm := foldASCII(normalizePosixPath(filePath))
+	if norm == "" {
+		return false
+	}
 	suffix := ""
-	lower := strings.ToLower(norm)
 	for _, ending := range []string{".example", ".sample", ".template", ".defaults", ".dist", ".schema", ".d.ts", ".pub"} {
-		if strings.HasSuffix(lower, ending) {
+		if strings.HasSuffix(norm, ending) {
 			suffix = ending
 			break
 		}
 	}
+	var names [][]rune
+	for _, name := range strings.Split(norm, "/") {
+		names = append(names, []rune(name))
+	}
 	for _, pat := range patterns {
-		normalized := normalizeDenyPattern(pat)
-		if suffix != "" && !strings.HasSuffix(normalized, "/**") && !strings.HasSuffix(strings.ToLower(normalized), suffix) {
-			continue
-		}
-		re, err := globToRegex(normalized)
-		if err != nil {
-			return true
-		}
-		if re.MatchString(norm) {
+		if matchesPath(foldASCII(normalizeDenyPattern(pat)), names, suffix) {
 			return true
 		}
 	}

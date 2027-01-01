@@ -799,26 +799,21 @@ public static class GuardsEngine
         {
             return false;
         }
-        var norm = NormalizePosixPath(filePath);
+        var norm = FoldAscii(NormalizePosixPath(filePath));
         if (norm.Length == 0)
         {
             return false;
         }
-        var suffix = Array.Find(ExampleEndings, s => norm.EndsWith(s, StringComparison.OrdinalIgnoreCase));
+        var suffix = Array.Find(ExampleEndings, s => norm.EndsWith(s, StringComparison.Ordinal)) ?? "";
+        var names = norm.Split('/').Select(name => name.EnumerateRunes().ToArray()).ToArray();
         foreach (var rawPat in patterns)
         {
             if (string.IsNullOrWhiteSpace(rawPat))
             {
                 continue;
             }
-            var pattern = NormalizeDenyPattern(rawPat);
-            if (suffix is not null && !pattern.EndsWith("/**", StringComparison.Ordinal)
-                && !pattern.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
-            var regex = GlobToRegex(pattern);
-            if (regex.IsMatch(norm))
-            {
-                return true;
-            }
+            var pattern = FoldAscii(NormalizeDenyPattern(rawPat));
+            if (MatchesPath(pattern, names, suffix)) return true;
         }
         return false;
     }
@@ -1003,7 +998,7 @@ public static class GuardsEngine
                 var endMatch = FindValidPemEnd(combined, 0);
                 if (!endMatch.Success)
                 {
-                    _pemDrainTail = combined.Length > 48 ? combined[^48..] : combined;
+                    _pemDrainTail = combined.Length > 64 ? combined[^64..] : combined;
                     return string.Empty;
                 }
                 _drainingPem = false;
@@ -1027,20 +1022,11 @@ public static class GuardsEngine
             var bufStr = _buf.ToString();
             var window = _leftContext + bufStr;
             var baseOffset = _leftContext.Length;
-            var (allMatches, immuneSpans) = ScanSpans(window, _policy);
-
-            var bufMatches = new List<DetectedSpan>();
-            foreach (var m in allMatches)
-            {
-                if (m.Start >= baseOffset)
-                {
-                    bufMatches.Add(m);
-                }
-            }
-
             var safeCut = Math.Max(0, bufStr.Length - _holdback);
 
-            // Hold open PEM private key block until END footer, or fail closed into drain mode past maxBlockChars.
+            // Skip token detectors while the unfinished block fits in the buffer.
+            var openPemStart = -1;
+            var openPemBody = -1;
             if (_pemActive)
             {
                 var pemSearchPos = 0;
@@ -1055,27 +1041,39 @@ public static class GuardsEngine
                     var bEnd = pm.Index + pm.Length;
                     if (bStart >= baseOffset && !FindValidPemEnd(window, bEnd).Success)
                     {
-                        if (window.Length - bStart > _maxBlock)
-                        {
-                            var prefixLen = bStart - baseOffset;
-                            var outSb = new StringBuilder();
-                            if (prefixLen > 0)
-                            {
-                                outSb.Append(RenderPrefix(bufStr, prefixLen, bufMatches, baseOffset));
-                                var combinedLeft = _leftContext + bufStr[..prefixLen];
-                                _leftContext = combinedLeft.Length > _leftLimit ? combinedLeft[^_leftLimit..] : combinedLeft;
-                            }
-                            outSb.Append(FormatTag(new DetectedSpan("PEM_PRIVATE_KEY", true, bStart, window.Length), "PEM_PRIVATE_KEY", _policy.PiiRedaction.Style, _counts));
-                            var afterBegin = window[bEnd..];
-                            _pemDrainTail = afterBegin.Length > 48 ? afterBegin[^48..] : afterBegin;
-                            _drainingPem = true;
-                            _buf.Clear();
-                            return outSb.ToString();
-                        }
+                        if (bufStr.Length <= _maxBlock) return string.Empty;
+                        openPemStart = bStart;
+                        openPemBody = bEnd;
                         safeCut = Math.Min(safeCut, bStart - baseOffset);
+                        break;
                     }
                     pemSearchPos = bEnd;
                 }
+            }
+
+            var (allMatches, immuneSpans) = ScanSpans(window, _policy);
+
+            var bufMatches = new List<DetectedSpan>();
+            foreach (var m in allMatches)
+            {
+                if (m.Start >= baseOffset)
+                {
+                    bufMatches.Add(m);
+                }
+            }
+
+            if (openPemStart >= baseOffset && window.Length - openPemStart > _maxBlock)
+            {
+                var prefixLen = openPemStart - baseOffset;
+                var prefix = RenderPrefix(bufStr, prefixLen, bufMatches, baseOffset);
+                var combinedLeft = _leftContext + bufStr[..prefixLen];
+                _leftContext = combinedLeft.Length > _leftLimit ? combinedLeft[^_leftLimit..] : combinedLeft;
+                var afterBegin = window[openPemBody..];
+                _pemDrainTail = afterBegin.Length > 64 ? afterBegin[^64..] : afterBegin;
+                _drainingPem = true;
+                _buf.Clear();
+                var hit = new DetectedSpan("PEM_PRIVATE_KEY", true, openPemStart, window.Length);
+                return prefix + FormatTag(hit, "PEM_PRIVATE_KEY", _policy.PiiRedaction.Style, _counts);
             }
 
             // Fail closed on oversized denylist prefix tokens reaching _maxToken, or hold matches touching end of buffer.
@@ -1824,20 +1822,8 @@ public static class GuardsEngine
                 var bStart = bm.Index;
                 var bEnd = bm.Index + bm.Length;
                 var em = FindValidPemEnd(text, bEnd);
-                int matchEnd;
-                if (em.Success && em.Index - bEnd >= 1 && em.Index - bEnd <= 16384)
-                {
-                    matchEnd = em.Index + em.Length;
-                }
-                else if (!em.Success && text.Length - bEnd <= 16384)
-                {
-                    matchEnd = text.Length;
-                }
-                else
-                {
-                    pos = bEnd;
-                    continue;
-                }
+                // Even a complete block can arrive in one chunk larger than the buffer.
+                var matchEnd = em.Success ? em.Index + em.Length : text.Length;
                 var val = text.Substring(bStart, matchEnd - bStart);
                 if (allowSet is null || !allowSet.Contains(val))
                 {
@@ -2493,42 +2479,69 @@ public static class GuardsEngine
         return folder ? norm.TrimStart('/') + "**" : norm;
     }
 
-    private static Regex GlobToRegex(string pattern)
+    private static string FoldAscii(string value)
     {
-        var norm = pattern.TrimStart('/');
-        var sb = new StringBuilder("^");
-        var i = 0;
-        var n = norm.Length;
-        while (i < n)
+        var chars = value.ToCharArray();
+        for (var i = 0; i < chars.Length; i++)
         {
-            if (i + 3 <= n && norm.AsSpan(i, 3).SequenceEqual("**/"))
+            if (chars[i] is >= 'A' and <= 'Z') chars[i] = (char)(chars[i] + ('a' - 'A'));
+        }
+        return new string(chars);
+    }
+
+    // On a mismatch only the latest star needs to absorb another character.
+    private static bool MatchName(Rune[] pattern, Rune[] name)
+    {
+        int p = 0, i = 0, star = -1, retry = 0;
+        while (i < name.Length)
+        {
+            if (p < pattern.Length && pattern[p].Value == '*')
             {
-                sb.Append("(?:.*/)?");
-                i += 3;
+                star = p++;
+                retry = i;
             }
-            else if (i + 2 <= n && norm.AsSpan(i, 2).SequenceEqual("**"))
+            else if (p < pattern.Length && (pattern[p].Value == '?' || pattern[p] == name[i]))
             {
-                sb.Append(".*");
-                i += 2;
-            }
-            else if (norm[i] == '*')
-            {
-                sb.Append("[^/]*");
+                p++;
                 i++;
             }
-            else if (norm[i] == '?')
+            else if (star >= 0)
             {
-                sb.Append(@"(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[^/\uD800-\uDFFF])");
-                i++;
+                p = star + 1;
+                i = ++retry;
+            }
+            else return false;
+        }
+        while (p < pattern.Length && pattern[p].Value == '*') p++;
+        return p == pattern.Length;
+    }
+
+    private static bool MatchesPath(string pattern, Rune[][] names, string suffix)
+    {
+        // reachable[j] means the pattern so far fits the first j names.
+        var n = names.Length;
+        var reachable = new bool[n + 1];
+        reachable[0] = true;
+        var parts = pattern.TrimStart('/').Split('/');
+        for (var k = 0; k < parts.Length; k++)
+        {
+            if (parts[k] == "**")
+            {
+                // A final ** needs a descendant, including for the short form dir/.
+                if (k == parts.Length - 1) return Array.IndexOf(reachable, true, 0, n) >= 0;
+                for (var j = 1; j <= n; j++) reachable[j] |= reachable[j - 1];
             }
             else
             {
-                sb.Append(Regex.Escape(norm[i].ToString()));
-                i++;
+                var glob = parts[k].EnumerateRunes().ToArray();
+                for (var j = n; j > 0; j--)
+                    reachable[j] = reachable[j - 1] && MatchName(glob, names[j - 1]);
+                reachable[0] = false;
             }
         }
-        sb.Append('$');
-        return new Regex(sb.ToString(), NonBtCI | RegexOptions.Singleline);
+        // A closed folder also closes examples under it.
+        return Array.IndexOf(reachable, true, 1, n - 1) >= 0
+            || (reachable[n] && pattern.EndsWith(suffix, StringComparison.Ordinal));
     }
 
     private static List<string> UnionPreserve(IEnumerable<string> first, IEnumerable<string> second)
@@ -2771,16 +2784,8 @@ public static class GuardsEngine
                         throw new GuardsPolicyParseException("Invalid trailing backslash in string", lineNo);
                     }
                     i++;
-                    sb.Append(raw[i] switch
-                    {
-                        '"' => '"',
-                        '\\' => '\\',
-                        'n' => '\n',
-                        'r' => '\r',
-                        't' => '\t',
-                        '/' => '/',
-                        _ => raw[i],
-                    });
+                    if (raw[i] != '"' && raw[i] != '\\') sb.Append('\\');
+                    sb.Append(raw[i]);
                 }
                 else
                 {
@@ -2828,6 +2833,8 @@ public static class GuardsEngine
             throw new GuardsPolicyParseException("Remove !. Patterns cannot make exceptions", lineNo);
         if (value.Contains('\\'))
             throw new GuardsPolicyParseException("Use / between folders", lineNo);
+        if (value is "/" or "./" || value.Contains("//", StringComparison.Ordinal))
+            throw new GuardsPolicyParseException("Write a name between slashes", lineNo);
         var path = value.StartsWith("./", StringComparison.Ordinal) ? value[2..] : value;
         foreach (var part in path.Split('/'))
         {

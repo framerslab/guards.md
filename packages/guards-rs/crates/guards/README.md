@@ -48,14 +48,14 @@ Parse both files, then call `merge_policies(&parent, &child, "apps/pay")`. The t
 
 ## Test it
 
-The 134 test cases that every language version shares are in the crate:
+The 163 test cases that every language version shares are in the crate:
 
 ```rust
 use guards::{verify_conformance, EMBEDDED_FIXTURES_JSON};
 
 let report = verify_conformance(EMBEDDED_FIXTURES_JSON);
 assert!(report.is_ok());
-assert_eq!(report.passed, 134);
+assert_eq!(report.passed, 163);
 ```
 
 ```bash

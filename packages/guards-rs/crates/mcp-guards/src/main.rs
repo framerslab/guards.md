@@ -224,11 +224,10 @@ fn uri_or_path_to_rel_check_paths(dir: &Path, raw_candidate: &str) -> Vec<String
         }
     };
 
-    let raw_norm = cleaned
-        .replace('\\', "/")
-        .trim_start_matches("./")
-        .to_string();
-    push_unique(raw_norm);
+    // Absolute checkout folders are outside the policy's scope.
+    if !cand_path.is_absolute() {
+        push_unique(cleaned.replace('\\', "/"));
+    }
 
     let dir_norm = normalize_posix_path(strip_win_verbatim(&dir.to_string_lossy()));
     let dir_prefix = format!("{}/", dir_norm.to_ascii_lowercase());
@@ -1398,4 +1397,19 @@ fn main() -> ExitCode {
     }
 
     ExitCode::from(run_proxy(dir, jsonrpc_errors, cmd_args))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn absolute_path_is_checked_from_the_policy_folder() {
+        let dir = resolve_dir(Path::new("."));
+        let file = dir.join("public.example");
+        let paths = uri_or_path_to_rel_check_paths(&dir, &file.to_string_lossy());
+        let text = "---\nguards_spec: 1.0\ndeny_paths: ['*']\n---";
+        let policy = parse_policy(text).unwrap();
+        assert!(!paths_denied(&dir, &policy, &paths).unwrap());
+    }
 }

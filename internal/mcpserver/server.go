@@ -574,22 +574,21 @@ func resolveCandidatePaths(dir, rawPath string) resolvedTarget {
 	var candidates []string
 	escapedRepo := false
 
-	// Preserve lexical repo-relative path before symlink resolution.
+	// Match folders only below the policy root, for both names of a link.
 	if relLex, insideLex := relativeInsideDir(cleanDir, absLexical); insideLex {
 		candidates = appendUniqueCandidate(candidates, relLex)
-	} else if wasRelative {
-		escapedRepo = true
+	} else {
+		escapedRepo = wasRelative
+		candidates = appendUniqueCandidate(candidates, slashed)
+		candidates = appendUniqueCandidate(candidates, filepath.ToSlash(absLexical))
 	}
-	candidates = appendUniqueCandidate(candidates, slashed)
-	candidates = appendUniqueCandidate(candidates, filepath.ToSlash(absLexical))
 
 	realCand := evalSymlinksExistingPrefix(absLexical)
-	candidates = appendUniqueCandidate(candidates, filepath.ToSlash(realCand))
-
 	if relReal, insideReal := relativeInsideDir(realDir, realCand); insideReal {
 		candidates = appendUniqueCandidate(candidates, relReal)
-	} else if wasRelative {
-		escapedRepo = true
+	} else {
+		escapedRepo = wasRelative
+		candidates = appendUniqueCandidate(candidates, filepath.ToSlash(realCand))
 	}
 
 	return resolvedTarget{

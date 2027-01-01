@@ -126,7 +126,7 @@ static void RunConformance()
         }
         passed++;
     }
-    AssertEqual(134, passed, "conformance count");
+    AssertEqual(163, passed, "conformance count");
     Console.WriteLine($"CONFORMANCE PASS: {passed} checks");
 }
 
@@ -215,6 +215,11 @@ AssertThrowsParse(header + "redaction:\n  deny_paths: [x]\n---", "deny_paths und
 AssertThrowsParse(header + "deny_paths:\n  - ok\n  - a/./b\n---", "dot segment");
 AssertThrowsParse(header + "deny_paths: [x,]\n---", "trailing empty entry");
 
+AssertThrowsParse(header + "pii_redaction:\n  deny_paths: [a//b]\n---", "empty part");
+Assert(GuardsEngine.MatchDenyPath("apps/pay/first/x.pub", new[] { "apps/pay/**/first" }), "closed folder");
+AssertThrowsParse(header + "issuer: @name\n---", "unquoted leading at sign");
+var quoted = GuardsEngine.ParsePolicy(header + "redaction:\n  denylist: [\"a\\nb\"]\n---");
+AssertEqual(@"a\nb", quoted.PiiRedaction.Denylist.Single(), "Literal backslash in a quoted entry");
 var folderPolicy = GuardsEngine.ParsePolicy("---\nguards_spec: 1.0\npii_redaction:\n  deny_paths: [secrets/, config/private/, /keys/, ./local/, /.env, \"123\"]\n---\n");
 var folders = folderPolicy.PiiRedaction.DenyPaths;
 Assert(folders.SequenceEqual(new[] { "**/secrets/**", "config/private/**", "keys/**", "local/**", "/.env", "**/123" }), "folder patterns");
@@ -321,6 +326,9 @@ foreach (var (settings, input, expected) in new[]
 
 // 6. Fail-closed oversized (>5000 char) unterminated PEM stream
 var oversizedPem = "lead-in -----BEGIN PRIVATE KEY-----\n" + new string('M', 5500);
+var hugeBlock = oversizedPem + new string('M', 15000) + "\n-----END PRIVATE KEY----- after";
+AssertEqual("lead-in [PEM_PRIVATE_KEY_REDACTED] after",
+    string.Concat(GuardsEngine.GuardStream(new[] { hugeBlock }, parsed)), "Large complete block");
 var drainedPem = string.Concat(GuardsEngine.GuardStream(SplitFixed(oversizedPem, 64), parsed));
 AssertEqual("lead-in [PEM_PRIVATE_KEY_REDACTED]", drainedPem, "Oversized unterminated PEM fails closed without leaking body");
 Assert(!drainedPem.Contains("MMMM", StringComparison.Ordinal), "Zero PEM key body leaked");

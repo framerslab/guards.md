@@ -37,12 +37,12 @@ class ConformanceTest {
     void bundledAndCanonicalFixturesPassAll65Checks() throws IOException {
         Conformance.Result bundled = Conformance.verifyBundled();
         assertTrue(bundled.ok(), () -> "Bundled failures: " + bundled.failures());
-        assertEquals(134, bundled.checksPassed());
+        assertEquals(163, bundled.checksPassed());
 
         try (InputStream fis = Files.newInputStream(CANONICAL_FIXTURES)) {
             Conformance.Result external = Conformance.verify(fis);
             assertTrue(external.ok(), () -> "Canonical failures: " + external.failures());
-            assertEquals(134, external.checksPassed());
+            assertEquals(163, external.checksPassed());
         }
     }
 
@@ -55,6 +55,10 @@ class ConformanceTest {
         var result = Guards.mergePolicies(parent, child, "apps/pay");
         assertEquals(List.of("apps/pay/**/first", "apps/pay/**/second"),
                 result.piiRedaction().denyPaths());
+        assertThrows(GuardsParseException.class, () -> Guards.parsePolicy(
+                "---\nguards_spec: 1.0\npii_redaction:\n  deny_paths: [a//b]\n---"));
+        assertTrue(Guards.matchDenyPath("apps/pay/first/x.pub", List.of("apps/pay/**/first")));
+        assertThrows(GuardsParseException.class, () -> Guards.parsePolicy(header + "issuer: @name\n---"));
         var bad = assertThrows(GuardsParseException.class,
                 () -> Guards.parsePolicy(header + "redaction:\n  deny_paths: [x]\n---"));
         assertEquals(4, bad.lineNumber().orElseThrow());
@@ -528,7 +532,7 @@ class ConformanceTest {
         // verify-conformance
         CliRunResult confRes = runCli("verify-conformance");
         assertEquals(0, confRes.exitCode(), confRes.err());
-        assertTrue(confRes.out().contains("CONFORMANCE PASS: 134 checks"));
+        assertTrue(confRes.out().contains("CONFORMANCE PASS: 163 checks"));
         assertEquals("1.4.0", Cli.VERSION);
 
         // Unknown flags fail closed
@@ -577,6 +581,10 @@ class ConformanceTest {
                         + "M".repeat(20000)
                         + "\n-----END PRIVATE KEY-----";
         assertEquals("pre [PEM_PRIVATE_KEY_REDACTED] post", Guards.redact("pre " + largePem + " post"));
+        StreamRedactor partial = new StreamRedactor();
+        assertEquals("[PEM_PRIVATE_KEY_REDACTED] after",
+                partial.push(largePem.substring(0, 2500))
+                        + partial.push(largePem.substring(2500)) + partial.push(" after") + partial.flush());
         StreamRedactor pemSr = new StreamRedactor();
         assertEquals(
                 "pre [PEM_PRIVATE_KEY_REDACTED] post",
@@ -598,16 +606,13 @@ class ConformanceTest {
                 "\u0130[CUSTOM_DENYLIST_REDACTED]",
                 Guards.redact("\u0130secret", unicodeDenyPol));
 
-        // 4. YAML double-quoted Unicode escapes and fail-closed unknown escapes
-        GuardsPolicy escapedYamlPol =
-                Guards.parsePolicy(
-                        "---\nguards_spec: \"1.0\"\npii_redaction:\n  denylist: [\"S\\u0045CRET\"]\n---\n");
-        assertEquals("[CUSTOM_DENYLIST_REDACTED]", Guards.redact("SECRET", escapedYamlPol));
-        assertThrows(
-                GuardsParseException.class,
-                () ->
-                        Guards.parsePolicy(
-                                "---\nguards_spec: \"1.0\"\npii_redaction:\n  denylist: [\"bad\\qescape\"]\n---\n"));
+        // 4. Only a quote and a backslash are escaped in a double-quoted string.
+        GuardsPolicy escapedYamlPol = Guards.parsePolicy(
+                "---\nguards_spec: \"1.0\"\nredaction:\n"
+                        + "  denylist: [\"S\\u0045CRET\", \"bad\\qescape\", \"a\\nb\"]\n---\n");
+        assertEquals(List.of("S\\u0045CRET", "bad\\qescape", "a\\nb"),
+                escapedYamlPol.piiRedaction().denylist());
+        assertEquals("[CUSTOM_DENYLIST_REDACTED]", Guards.redact("S\\u0045CRET", escapedYamlPol));
 
         // 5. Split 19-char true-color ANSI SGR sequence across chunk boundary
         StreamRedactor ansiSr = new StreamRedactor(Guards.defaultPolicy(), true);
@@ -694,6 +699,7 @@ class ConformanceTest {
                         "clone ssh://git@github.com/framerslab/guards.md.git and git@github.com:framerslab/guards.md.git"));
 
         // 13. Filesystem Path overload of matchDenyPath resolves symlinks to denied targets
+        assertFalse(Guards.matchDenyPath(tempDir.resolve("public.example"), tempDir, List.of("*")));
         Path secretEnv = tempDir.resolve(".env.production");
         Files.writeString(secretEnv, "SECRET=1\n", StandardCharsets.UTF_8);
         Path publicLink = tempDir.resolve("innocent.txt");

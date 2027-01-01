@@ -67,7 +67,7 @@ jobs:
         shell: bash
         run: go test ./... -race -count=1
 
-      - name: Verify 134 cross-language conformance checks and CLI commands
+      - name: Verify 163 cross-language conformance checks and CLI commands
         shell: bash
         run: |
           VER="$(go run ./cmd/guards-md version | tr -d '\r')"
@@ -86,7 +86,7 @@ jobs:
 
           OUT="$(go run ./cmd/guards-md verify-conformance)"
           echo "$OUT"
-          echo "$OUT" | grep -q "CONFORMANCE PASS: 134 checks verified against"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: 163 checks verified against"
 
           go run ./cmd/guards-md check . --json
 
@@ -116,6 +116,12 @@ jobs:
           printf -- '---\nguards_spec: "1.0"\ndeny_paths: [ledger.csv]\n---\n' > "$TMP_DIR/child/GUARDS.md"
           go run ./cmd/guards-md check "$TMP_DIR"
 
+          # The absolute checkout prefix must not count as a closed folder.
+          printf -- '---\nguards_spec: "1.0"\ndeny_paths: ["*"]\n---\n' > "$TMP_DIR/GUARDS.md"
+          REQUEST='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"guards_check_path","arguments":{"path":"public.example"}}}'
+          GO_MCP_OUT="$(printf '%s\n' "$REQUEST" | go run ./cmd/mcp-guards --dir "$TMP_DIR")"
+          echo "$GO_MCP_OUT" | grep -q '"denied":false'
+
           printf '{}\n' > "$TMP_DIR/empty.json"
           set +e
           go run ./cmd/guards-md verify-conformance --fixtures "$TMP_DIR/empty.json" >/dev/null 2>&1
@@ -139,7 +145,7 @@ jobs:
         with:
           go-version: 'stable'
           cache: false
-      - name: Verify zero-dependency go.mod, 134 conformance checks, and module zip
+      - name: Verify zero-dependency go.mod, 163 conformance checks, and module zip
         run: |
           if grep -E '^[[:space:]]*require' go.mod; then
             echo "FAIL: root go.mod must have zero external dependencies"
@@ -147,6 +153,6 @@ jobs:
           fi
           OUT="$(go run ./cmd/guards-md verify-conformance)"
           echo "$OUT"
-          echo "$OUT" | grep -q "CONFORMANCE PASS: 134 checks verified against"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: 163 checks verified against"
           cd .github/tools/modcheck && go run . ../../..
           echo "Go module guards.md@v1.4.0 verified on master (coordinator pushes tag v1.4.0 and warms proxy.golang.org)."

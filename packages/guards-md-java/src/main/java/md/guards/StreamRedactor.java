@@ -131,7 +131,8 @@ public final class StreamRedactor {
         for (String term : scanOptions.allowlist()) {
             holdbackChars = Math.max(holdbackChars, Math.min(maxTokenChars, CodePoints.count(term)));
         }
-        this.effHoldback = Math.max(32, Math.max(holdbackChars, longestDenylistCp));
+        // Keep a split header even with the longest allowed key type.
+        this.effHoldback = Math.max(51, Math.max(holdbackChars, longestDenylistCp));
         this.effLeft = Math.max(48, leftContextChars);
         this.effMaxToken = Math.max(this.effHoldback, maxTokenChars);
         this.effMaxBlock = Math.max(this.effMaxToken, maxBlockChars);
@@ -310,14 +311,6 @@ public final class StreamRedactor {
         buf = buf + incoming;
         String win = leftContext + buf;
         int base = leftContext.length();
-        Detectors.ScanResult scan = Detectors.scanDeterministic(win, scanOptions);
-        List<Detectors.Hit> bufMatches = new ArrayList<>();
-        for (Detectors.Hit h : scan.hits()) {
-            if (h.start() >= base) {
-                bufMatches.add(h);
-            }
-        }
-
         int bufCp = CodePoints.count(buf);
         int safeCut = bufCp > effHoldback ? CodePoints.offsetFromStart(buf, bufCp - effHoldback) : 0;
 
@@ -329,9 +322,13 @@ public final class StreamRedactor {
                         && !Detectors.PEM_END_RE.matcher(win.substring(pm.end())).find()) {
                     openPemStart = pm.start();
                     safeCut = Math.min(safeCut, pm.start() - base);
+                    break;
                 }
             }
         }
+
+        // Token detectors cannot release anything inside an unfinished block.
+        if (openPemStart >= base && bufCp <= effMaxBlock) return "";
 
         if (openPemStart >= base && CodePoints.count(win, openPemStart, win.length()) > effMaxBlock) {
             StringBuilder emitted = new StringBuilder();
@@ -349,8 +346,17 @@ public final class StreamRedactor {
             return emitted.toString();
         }
 
+        Detectors.ScanResult scan = Detectors.scanDeterministic(win, scanOptions);
+        List<Detectors.Hit> bufMatches = new ArrayList<>();
+        for (Detectors.Hit h : scan.hits()) {
+            if (h.start() >= base) {
+                bufMatches.add(h);
+            }
+        }
+
         for (Detectors.Hit m : bufMatches) {
-            if (m.end() == win.length()) {
+            // Only the block limit above may start a PEM drain.
+            if (m.end() == win.length() && !"PEM_PRIVATE_KEY".equals(m.category())) {
                 boolean canGrow = !"CUSTOM_DENYLIST".equals(m.category()) || m.isPrefix();
                 if (!canGrow) {
                     continue;

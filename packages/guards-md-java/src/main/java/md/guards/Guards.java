@@ -8,7 +8,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -226,7 +225,7 @@ public final class Guards {
                             "Indent each list entry two spaces below its key", lineNum);
                 }
                 pendingKey = null;
-                currentListTarget.add(parseListString(trimmed.substring(1).trim(), lineNum, inDenyPaths));
+                currentListTarget.add(parseText(trimmed.substring(1).trim(), lineNum, inDenyPaths));
                 continue;
             }
 
@@ -277,9 +276,13 @@ public final class Guards {
                     root.put(key, new LinkedHashMap<String, Object>());
                     currentSection = key;
                 } else {
-                    root.put(key, "guards_spec".equals(key)
-                            ? unquoteString(rest, lineNum)
-                            : parseScalar(rest, lineNum, key.equals("deny_paths")));
+                    Object value = switch (key) {
+                        case "guards_spec" -> unquoteString(rest, lineNum);
+                        case "$schema", "issuer", "standard", "license" ->
+                                parseText(rest, lineNum, false);
+                        default -> parseScalar(rest, lineNum, key.equals("deny_paths"));
+                    };
+                    root.put(key, value);
                 }
             } else if (indent == 2) {
                 if (currentSection == null
@@ -438,7 +441,7 @@ public final class Guards {
 
     /**
      * Checks whether a repository-relative or absolute file path matches any {@code deny_paths}
-     * glob pattern (case-insensitive, with POSIX and Windows path normalization).
+     * glob pattern on the path or a leading folder. Only ASCII letters ignore case.
      *
      * @param filePath File path to test
      * @param patterns Glob patterns from {@code deny_paths}
@@ -448,8 +451,13 @@ public final class Guards {
         if (filePath == null || patterns == null || patterns.isEmpty()) {
             return false;
         }
-        String norm = normalizePosixPath(filePath);
-        String lower = norm.toLowerCase(Locale.ROOT);
+        String lower = foldAscii(normalizePosixPath(filePath));
+        if (lower.isEmpty()) return false;
+        String[] names = lower.split("/");
+        int[][] path = new int[names.length][];
+        for (int i = 0; i < names.length; i++) {
+            path[i] = names[i].codePoints().toArray();
+        }
         String suffix = "";
         for (String ending : List.of(".example", ".sample", ".template", ".defaults",
                 ".dist", ".schema", ".d.ts", ".pub")) {
@@ -460,11 +468,8 @@ public final class Guards {
         }
         for (String pat : patterns) {
             if (pat == null) continue;
-            String pattern = normalizeDenyPattern(pat);
-            if (!pattern.endsWith("/**") && !pattern.toLowerCase(Locale.ROOT).endsWith(suffix)) {
-                continue;
-            }
-            if (globToRegex(pattern).matcher(norm).matches()) return true;
+            String pattern = foldAscii(normalizeDenyPattern(pat));
+            if (matchesPath(pattern, path, suffix)) return true;
         }
         return false;
     }
@@ -503,16 +508,14 @@ public final class Guards {
                 absFile.startsWith(absRoot)
                         ? absRoot.relativize(absFile).toString()
                         : filePath.toString();
-        if (matchDenyPath(lexRel, patterns) || matchDenyPath(filePath.toString(), patterns)) {
+        // Only folders under the policy root can close the requested file.
+        if (matchDenyPath(lexRel, patterns)) {
             return true;
         }
 
         if (Files.isSymbolicLink(absFile)) {
             try {
                 Path rawTarget = Files.readSymbolicLink(absFile);
-                if (matchDenyPath(rawTarget.toString(), patterns)) {
-                    return true;
-                }
                 Path resolvedLex =
                         absFile.getParent() != null
                                 ? absFile.getParent().resolve(rawTarget).normalize()
@@ -1171,45 +1174,8 @@ public final class Guards {
                                 "Trailing backslash in double-quoted string", lineNum);
                     }
                     char next = inner.charAt(++i);
-                    switch (next) {
-                        case '"' -> sb.append('"');
-                        case '\\' -> sb.append('\\');
-                        case '/' -> sb.append('/');
-                        case '0' -> sb.append('\0');
-                        case 'a' -> sb.append('\u0007');
-                        case 'b' -> sb.append('\b');
-                        case 't' -> sb.append('\t');
-                        case 'n' -> sb.append('\n');
-                        case 'v' -> sb.append('\u000B');
-                        case 'f' -> sb.append('\f');
-                        case 'r' -> sb.append('\r');
-                        case 'e' -> sb.append('\u001B');
-                        case ' ' -> sb.append(' ');
-                        case 'x' -> {
-                            int cp = parseHexEscape(inner, i + 1, 2, lineNum);
-                            sb.append((char) cp);
-                            i += 2;
-                        }
-                        case 'u' -> {
-                            int cp = parseHexEscape(inner, i + 1, 4, lineNum);
-                            sb.append((char) cp);
-                            i += 4;
-                        }
-                        case 'U' -> {
-                            int cp = parseHexEscape(inner, i + 1, 8, lineNum);
-                            if (!Character.isValidCodePoint(cp)) {
-                                throw new GuardsParseException(
-                                        "Invalid Unicode code point in \\U escape", lineNum);
-                            }
-                            sb.append(Character.toChars(cp));
-                            i += 8;
-                        }
-                        default -> throw new GuardsParseException(
-                                "Unsupported escape sequence '\\"
-                                        + next
-                                        + "' in double-quoted string",
-                                lineNum);
-                    }
+                    if (next != '"' && next != '\\') sb.append('\\');
+                    sb.append(next);
                     continue;
                 }
                 sb.append(ch);
@@ -1225,24 +1191,6 @@ public final class Guards {
         return val;
     }
 
-    private static int parseHexEscape(String inner, int start, int digits, int lineNum) {
-        if (start + digits > inner.length()) {
-            throw new GuardsParseException(
-                    "Incomplete hexadecimal escape in double-quoted string", lineNum);
-        }
-        String hex = inner.substring(start, start + digits);
-        for (int k = 0; k < hex.length(); k++) {
-            char c = hex.charAt(k);
-            boolean ok =
-                    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-            if (!ok) {
-                throw new GuardsParseException(
-                        "Invalid hexadecimal escape in double-quoted string", lineNum);
-            }
-        }
-        return Integer.parseUnsignedInt(hex, 16);
-    }
-
     private static String stripWrappingQuotes(String val) {
         if (val.length() >= 2
                 && ((val.startsWith("\"") && val.endsWith("\""))
@@ -1256,7 +1204,7 @@ public final class Guards {
             "^(?:true|false|null|~|[-+]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\\.inf|\\.nan)$|^[\\[{]|^[^\"'].*:(?:[ \\t]|$)",
             Pattern.CASE_INSENSITIVE);
 
-    private static String parseListString(String raw, int lineNum, boolean denyPaths) {
+    private static String parseText(String raw, int lineNum, boolean denyPaths) {
         if (denyPaths && raw.replace("\\\"", "").contains("\\")) {
             throw new GuardsParseException("Use / between folders", lineNum);
         }
@@ -1266,7 +1214,7 @@ public final class Guards {
         }
         if (denyPaths) validatePattern(item, lineNum);
         if (NON_STRING_PATTERN.matcher(raw).find() || "*&!|>@".indexOf(raw.charAt(0)) >= 0) {
-            throw new GuardsParseException("Put quotes around this list entry", lineNum);
+            throw new GuardsParseException("Put quotes around this text", lineNum);
         }
         return item;
     }
@@ -1280,6 +1228,9 @@ public final class Guards {
         }
         if (item.contains("\\") || item.contains("\n") || item.contains("\r") || item.contains("\t")) {
             throw new GuardsParseException("Use / between folders", line);
+        }
+        if (item.equals("/") || item.equals("./") || item.contains("//")) {
+            throw new GuardsParseException("Write a name between slashes", line);
         }
         String path = item.startsWith("./") ? item.substring(2) : item;
         for (String part : path.split("/")) {
@@ -1326,7 +1277,7 @@ public final class Guards {
                     inDouble = !inDouble;
                     current.append(ch);
                 } else if (ch == ',' && !inSingle && !inDouble) {
-                    items.add(parseListString(current.toString().trim(), lineNum, denyPaths));
+                    items.add(parseText(current.toString().trim(), lineNum, denyPaths));
                     current.setLength(0);
                 } else {
                     current.append(ch);
@@ -1335,7 +1286,7 @@ public final class Guards {
             if (inSingle || inDouble) {
                 throw new GuardsParseException("Unterminated quote inside inline array", lineNum);
             }
-            items.add(parseListString(current.toString().trim(), lineNum, denyPaths));
+            items.add(parseText(current.toString().trim(), lineNum, denyPaths));
             return items;
         }
         if ("true".equals(cleaned)) {
@@ -1449,37 +1400,64 @@ public final class Guards {
         return norm;
     }
 
-    private static Pattern globToRegex(String norm) {
-        if (norm.startsWith("/")) {
-            norm = norm.substring(1);
+    private static String foldAscii(String value) {
+        char[] chars = value.toCharArray();
+        for (int i = 0; i < chars.length; i++) {
+            if (chars[i] >= 'A' && chars[i] <= 'Z') chars[i] += 'a' - 'A';
         }
-        StringBuilder out = new StringBuilder("^");
-        int i = 0;
-        int n = norm.length();
-        while (i < n) {
-            if (norm.startsWith("**/", i)) {
-                out.append("(?:[\\s\\S]*/)?");
-                i += 3;
-            } else if (norm.startsWith("**", i)) {
-                out.append("[\\s\\S]*");
-                i += 2;
-            } else if (norm.charAt(i) == '*') {
-                out.append("[^/]*");
+        return new String(chars);
+    }
+
+    // On a mismatch only the most recent star needs to absorb another character.
+    private static boolean matchName(int[] pattern, int[] name) {
+        int p = 0, i = 0, star = -1, retry = 0;
+        while (i < name.length) {
+            if (p < pattern.length && pattern[p] == '*') {
+                star = p++;
+                retry = i;
+            } else if (p < pattern.length && (pattern[p] == '?' || pattern[p] == name[i])) {
+                p++;
                 i++;
-            } else if (norm.charAt(i) == '?') {
-                out.append("[^/]");
-                i++;
+            } else if (star >= 0) {
+                p = star + 1;
+                i = ++retry;
             } else {
-                char ch = norm.charAt(i);
-                if ("\\.+^${}()|[]".indexOf(ch) >= 0) {
-                    out.append('\\');
-                }
-                out.append(ch);
-                i++;
+                return false;
             }
         }
-        out.append('$');
-        return Pattern.compile(out.toString(), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+        while (p < pattern.length && pattern[p] == '*') p++;
+        return p == pattern.length;
+    }
+
+    private static boolean matchesPath(String pattern, int[][] names, String suffix) {
+        // reachable[j] means the pattern so far fits the first j names.
+        int n = names.length;
+        boolean[] reachable = new boolean[n + 1];
+        reachable[0] = true;
+        String[] parts = (pattern.startsWith("/") ? pattern.substring(1) : pattern).split("/");
+        for (int k = 0; k < parts.length; k++) {
+            if (parts[k].equals("**")) {
+                // A final ** needs a descendant, including for the short form dir/.
+                if (k == parts.length - 1) {
+                    for (int j = 0; j < n; j++) {
+                        if (reachable[j]) return true;
+                    }
+                    return false;
+                }
+                for (int j = 1; j <= n; j++) reachable[j] |= reachable[j - 1];
+            } else {
+                int[] glob = parts[k].codePoints().toArray();
+                for (int j = n; j > 0; j--) {
+                    reachable[j] = reachable[j - 1] && matchName(glob, names[j - 1]);
+                }
+                reachable[0] = false;
+            }
+        }
+        // A closed folder also closes examples under it.
+        for (int j = 1; j < n; j++) {
+            if (reachable[j]) return true;
+        }
+        return reachable[n] && pattern.endsWith(suffix);
     }
 
     private static Set<String> buildAllCategories() {

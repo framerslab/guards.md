@@ -29,8 +29,8 @@
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
-  <script src="/theme-init.js?v=20261231t"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231t" />
+  <script src="/theme-init.js?v=20261231u"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231u" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -134,7 +134,7 @@
   <main id="main" tabindex="-1">
     <section class="doc-section page-intro">
       <div class="wrap">
-        <h1>GUARDS.md 1.0 specification</h1>
+        <h1>GUARDS.md <span class="nb">1.0 specification</span></h1>
         <p class="prose">
           This page defines the file exactly, for people who build something that reads it. If you want to use GUARDS.md, <a href="/">the overview</a> is enough.
         </p>
@@ -176,7 +176,7 @@ pii_redaction:
             <span>GUARDS.md</span>
             <button type="button" class="bar-btn" data-copy-target="#spec-example-code" aria-label="Copy: GUARDS.md">Copy</button>
           </div>
-          <pre role="group" id="spec-example-code" class="code-body" tabindex="0" aria-label="GUARDS.md">---
+          <pre role="group" id="spec-example-code" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md">---
 guards_spec: "1.0"
 mode: enforce
 boundaries:                        # only used by apps with the library
@@ -218,7 +218,7 @@ Never print a value from a file that `deny_paths` matches.</pre>
           <li><a href="#streaming">Streaming: Same result as scanning the whole response</a></li>
           <li><a href="#vault">Session vault and memory writes</a></li>
           <li><a href="#portability">Rules for implementations in other languages</a></li>
-          <li><a href="#cli">Set up once, then enforce on every turn</a></li>
+          <li><a href="#cli">Set up once, then check on every turn</a></li>
           <li><a href="#limits">Known limits and v1.1 drafts</a></li>
           <li><a href="#governance">Governance</a></li>
         </ol>
@@ -239,7 +239,7 @@ Never print a value from a file that `deny_paths` matches.</pre>
           timeouts, and enforcement actions.
         </p>
         <div class="code-frame is-wide">
-          <pre class="code-body">Conformant guardrail (host code owns the steps):
+          <pre role="group" class="code-body keeps-lines" tabindex="0" aria-label="A guardrail and an agent loop, step by step">Conformant guardrail (host code owns the steps):
   event -&gt; local rules -&gt; [LLM judge (default 1 call, no tools): pass | flag | block] -&gt; fixed rule -&gt; action + receipt
 
 Agent loop (model owns the steps):
@@ -318,45 +318,45 @@ Agent loop (model owns the steps):
       <div class="wrap">
         <h2>4. The five check points</h2>
         <div class="table-scroll">
-          <table class="ruled-table">
-            <thead>
-              <tr>
-                <th scope="col">Check point</th>
-                <th scope="col">Data checked</th>
-                <th scope="col">Allowed actions (weakest to strictest)</th>
-                <th scope="col">Default</th>
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">Check point</th>
+                <th scope="col" role="columnheader">Data checked</th>
+                <th scope="col" role="columnheader">Allowed actions (weakest to strictest)</th>
+                <th scope="col" role="columnheader">Default</th>
               </tr>
             </thead>
-            <tbody>
-              <tr>
-                <td class="mono-cell">input</td>
-                <td>User prompts and retrieved context before calling the model</td>
-                <td class="mono-cell">off, flag, redact, block</td>
-                <td class="mono-cell">redact</td>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">input</th>
+                <td role="cell" data-label="Data checked">User prompts and retrieved context before calling the model</td>
+                <td role="cell" data-label="Allowed actions (weakest to strictest)" class="mono-cell">off, flag, redact, block</td>
+                <td role="cell" data-label="Default" class="mono-cell">redact</td>
               </tr>
-              <tr>
-                <td class="mono-cell">tool_call</td>
-                <td>Complete tool arguments and target file paths before execution</td>
-                <td class="mono-cell">off, flag, block_secrets, redact, block</td>
-                <td class="mono-cell">block_secrets</td>
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">tool_call</th>
+                <td role="cell" data-label="Data checked">Complete tool arguments and target file paths before execution</td>
+                <td role="cell" data-label="Allowed actions (weakest to strictest)" class="mono-cell">off, flag, block_secrets, redact, block</td>
+                <td role="cell" data-label="Default" class="mono-cell">block_secrets</td>
               </tr>
-              <tr>
-                <td class="mono-cell">tool_output</td>
-                <td>Tool and MCP results before returning them to the model</td>
-                <td class="mono-cell">off, flag, redact, block</td>
-                <td class="mono-cell">redact</td>
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">tool_output</th>
+                <td role="cell" data-label="Data checked">Tool and MCP results before returning them to the model</td>
+                <td role="cell" data-label="Allowed actions (weakest to strictest)" class="mono-cell">off, flag, redact, block</td>
+                <td role="cell" data-label="Default" class="mono-cell">redact</td>
               </tr>
-              <tr>
-                <td class="mono-cell">stream_output</td>
-                <td>Outbound text chunks and SSE deltas during streaming</td>
-                <td class="mono-cell">off, flag, redact, block</td>
-                <td class="mono-cell">redact</td>
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">stream_output</th>
+                <td role="cell" data-label="Data checked">Outbound text chunks and SSE deltas during streaming</td>
+                <td role="cell" data-label="Allowed actions (weakest to strictest)" class="mono-cell">off, flag, redact, block</td>
+                <td role="cell" data-label="Default" class="mono-cell">redact</td>
               </tr>
-              <tr>
-                <td class="mono-cell">memory_write</td>
-                <td>Records and conversation turns before saving to durable memory</td>
-                <td class="mono-cell">off, flag, redact, verify_and_redact, block</td>
-                <td class="mono-cell">verify_and_redact</td>
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">memory_write</th>
+                <td role="cell" data-label="Data checked">Records and conversation turns before saving to durable memory</td>
+                <td role="cell" data-label="Allowed actions (weakest to strictest)" class="mono-cell">off, flag, redact, verify_and_redact, block</td>
+                <td role="cell" data-label="Default" class="mono-cell">verify_and_redact</td>
               </tr>
             </tbody>
           </table>
@@ -449,33 +449,33 @@ Agent loop (model owns the steps):
           middleware) across three execution stages:
         </p>
         <div class="table-scroll">
-          <table class="ruled-table">
-            <thead>
-              <tr>
-                <th scope="col">Stage</th>
-                <th scope="col">Check points</th>
-                <th scope="col">Flow API</th>
-                <th scope="col">Execution rules</th>
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">Stage</th>
+                <th scope="col" role="columnheader">Check points</th>
+                <th scope="col" role="columnheader">Flow API</th>
+                <th scope="col" role="columnheader">Execution rules</th>
               </tr>
             </thead>
-            <tbody>
-              <tr>
-                <td><strong>Streamed reply chunks</strong></td>
-                <td class="mono-cell">stream_output</td>
-                <td class="mono-cell">createGuardTransformStream() / guardStream()</td>
-                <td>Processes chunks via <code>push(chunk) -&gt; flush()</code>, keeping 96 characters of emitted left context by default and holding back <code>holdback_chars</code> (256) of trailing text, extending up to <code>max_token_chars</code> (2048) while a candidate token or multi-part secret prefix touches the end of the buffer.</td>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row">Streamed reply chunks</th>
+                <td role="cell" data-label="Check points" class="mono-cell">stream_output</td>
+                <td role="cell" data-label="Flow API" class="mono-cell">createGuardTransformStream() / guardStream()</td>
+                <td role="cell" data-label="Execution rules">Processes chunks via <code>push(chunk) -&gt; flush()</code>, keeping 96 characters of emitted left context by default and holding back <code>holdback_chars</code> (256) of trailing text, extending up to <code>max_token_chars</code> (2048) while a candidate token or multi-part secret prefix touches the end of the buffer.</td>
               </tr>
-              <tr>
-                <td><strong>Complete messages and tool frames</strong></td>
-                <td class="mono-cell">input, tool_call, tool_output</td>
-                <td class="mono-cell">guardInput() / guardToolCall() / PreToolUse</td>
-                <td>Evaluates complete input messages, assembled JSON tool arguments at <code>content_block_stop</code> or <code>function_call_arguments.done</code>, and tool results synchronously before side effects run.</td>
+              <tr role="row">
+                <th role="rowheader" scope="row">Complete messages and tool frames</th>
+                <td role="cell" data-label="Check points" class="mono-cell">input, tool_call, tool_output</td>
+                <td role="cell" data-label="Flow API" class="mono-cell">guardInput() / guardToolCall() / PreToolUse</td>
+                <td role="cell" data-label="Execution rules">Evaluates complete input messages, assembled JSON tool arguments at <code>content_block_stop</code> or <code>function_call_arguments.done</code>, and tool results synchronously before side effects run.</td>
               </tr>
-              <tr>
-                <td><strong>When saving memory after a stream</strong></td>
-                <td class="mono-cell">memory_write</td>
-                <td class="mono-cell">await guardMemoryWrite() at flush()</td>
-                <td>Scrubs pattern matches locally before calling an optional single-call classifier (<code>PremiseGuard</code>) prior to durable storage, adding 0 ms to Time-To-First-Token unless synchronous <code>stream_output: block</code> buffering is configured.</td>
+              <tr role="row">
+                <th role="rowheader" scope="row">When saving memory after a stream</th>
+                <td role="cell" data-label="Check points" class="mono-cell">memory_write</td>
+                <td role="cell" data-label="Flow API" class="mono-cell">await guardMemoryWrite() at flush()</td>
+                <td role="cell" data-label="Execution rules">Scrubs pattern matches locally before calling an optional single-call classifier (<code>PremiseGuard</code>) prior to durable storage, adding 0 ms to Time-To-First-Token unless synchronous <code>stream_output: block</code> buffering is configured.</td>
               </tr>
             </tbody>
           </table>
@@ -529,22 +529,22 @@ Agent loop (model owns the steps):
         <span id="lifecycle"></span>
         <h2>10. Set up once, then check on every turn</h2>
         <p class="prose">
-          Run <code>npm create guards</code>, <code>npx guards-md init</code>,
-          <code>uvx guards-md init</code>, or <code>go run guards.md/cmd/guards-md@latest init</code>
+          Run <code>npm create guards</code>, <code>npx <span class="nb">guards-md</span> init</code>,
+          <code>uvx <span class="nb">guards-md</span> init</code>, or <code>go run guards.md/cmd/guards-md@latest init</code>
           with no prior global install. Initialization runs locally offline, inspects
           <code>.gitignore</code>, <code>AGENTS.md</code>, <code>CLAUDE.md</code>, and
           <code>.mcp.json</code> read-only, writes <code>GUARDS.md</code>, and when
-          <code>AGENTS.md</code> already exists inserts a fenced <code>guards-md:start</code>
+          <code>AGENTS.md</code> already exists inserts a fenced <code><span class="nb">guards-md</span>:start</code>
           reference block near the top right after the title and intro paragraph (pass
-          <code>--no-link-agents-md</code> to leave <code>AGENTS.md</code> untouched). Autonomous
+          <code class="nb">--no-link-agents-md</code> to leave <code>AGENTS.md</code> untouched). Autonomous
           agents reading repository Markdown at runtime <strong>MUST NOT</strong> execute unreviewed
           package installs.
         </p>
         <ul class="plain-list">
-          <li><strong>Setup time (human-reviewed):</strong> A maintainer creates <code>GUARDS.md</code>, wires native tool hooks and ignore rules across detected or all 12 supported coding-agent harnesses (<code>npx guards-md init --hooks</code>), converts legacy path lists (<code>npx guards-md convert-guardrails "path/to/legacy-rules.md"</code>), and selects pinned packages (<code>--save-exact --ignore-scripts</code>) from <a href="/catalog.json">catalog.json</a> or a private <code>--catalog</code> mirror.</li>
+          <li><strong>Setup time (human-reviewed):</strong> A maintainer creates <code>GUARDS.md</code>, wires native tool hooks and ignore rules across detected or all 12 supported coding-agent harnesses (<code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code>), converts legacy path lists (<code>npx <span class="nb">guards-md</span> convert-guardrails "path/to/legacy-rules.md"</code>), and selects pinned packages (<code><span class="nb">--save-exact</span> <span class="nb">--ignore-scripts</span></code>) from <a href="/catalog.json">catalog.json</a> or a private <code class="nb">--catalog</code> mirror.</li>
           <li id="byog"><strong>Your own patterns:</strong> Teams declare organization-specific linear-time <code>prefix</code> and <code>literal</code> detectors in <code>.guards/custom-detectors.json</code> (<a href="/schemas/custom-detectors-v1.schema.json">custom-detectors-v1.schema.json</a>) and register programmatic classifiers via <code>createGuardPipeline({ policy, customDetectors, customGuards })</code>.</li>
           <li><strong>Runtime (programmatic and deterministic):</strong> At application startup, host code parses and compiles <code>GUARDS.md</code> frontmatter once into a fixed check pipeline and runs all five check points on every turn outside prompts.</li>
-          <li><code>npx guards-md check . --json</code> and <code>npx guards-md verify-conformance</code>: Validates strict subdirectory inheritance, BYOG detector self-tests, and all 69 conformance vectors in CI.</li>
+          <li><code>npx <span class="nb">guards-md</span> check . <span class="nb">--json</span></code> and <code>npx <span class="nb">guards-md</span> verify-conformance</code>: Validates strict subdirectory inheritance, BYOG detector self-tests, and all 69 conformance vectors in CI.</li>
         </ul>
       </div>
     </section>
@@ -607,6 +607,6 @@ Agent loop (model owns the steps):
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231t"></script>
+  <script type="module" src="/app.js?v=20261231u"></script>
 </body>
 </html>

@@ -29,8 +29,8 @@
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
-  <script src="/theme-init.js?v=20261231t"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231t" />
+  <script src="/theme-init.js?v=20261231u"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231u" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -144,7 +144,7 @@
       <div class="wrap">
         <h2 id="tools-title">The tools on your computer</h2>
         <p>The command line tools, the check that is written into your repository, <code class="nb">mcp-guards</code> and the libraries send nothing to us, no usage counts either. Your package manager downloads them from npm, PyPI and the other registries, which have privacy rules of their own.</p>
-        <p>When the check refuses a commit, it adds a line to <code>.guards/receipts.jsonl</code> in your repository: the time, the kind of rule and how often it matched, never the text itself. Git ignores that file, and <code>npx guards-md uninstall</code> deletes it.</p>
+        <p>When the check refuses a commit, it adds a line to <code>.guards/receipts.jsonl</code> in your repository: the time, the kind of rule and how often it matched, never the text itself. Git ignores that file, and <code>npx <span class="nb">guards-md</span> uninstall</code> deletes it.</p>
       </div>
     </section>
 
@@ -162,8 +162,11 @@
         <h2 id="counts-title">What we count</h2>
         <p>We count page views, and clicks on buttons such as Copy, Share and the menu. For that your browser sends us the path of the page and the name of the button, and with it, as with every request, your IP address and the kind of browser you use. We leave out the page you came from and everything behind a <code>?</code> or a <code>#</code>.</p>
         <p>The counter is <a href="https://plausible.io/data-policy">Plausible</a>, on a server of our own at <code>analytics.manic.agency</code>, which Manic Agency LLC runs for us. It uses the IP address and the browser to tell visits apart within one day and to work out country, region and city, and then drops both: they are not stored. What stays are counts, without an end date. We do not sell them or give them to anybody.</p>
-        <p>If your browser sends Global Privacy Control or Do Not Track, nothing is counted. You can also turn it off here:</p>
-        <div id="plausible-optout-host"></div>
+        <p>If your browser sends Global Privacy Control or Do Not Track, nothing is counted. You can also turn it off here.</p>
+        <div class="inline-group">
+          <p>Counting in this browser:</p>
+          <div id="plausible-optout-host"></div>
+        </div>
       </div>
     </section>
 
@@ -215,6 +218,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231t"></script>
+  <script type="module" src="/app.js?v=20261231u"></script>
 </body>
 </html>

@@ -29,8 +29,8 @@
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
-  <script src="/theme-init.js?v=20261231t"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231t" />
+  <script src="/theme-init.js?v=20261231u"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231u" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -265,7 +265,7 @@
             <span>Set up Claude Code, Codex and OpenCode</span>
             <button type="button" class="bar-btn" data-copy-target="#pk-cmd" aria-label="Copy the command that sets up coding agents">Copy</button>
           </div>
-          <pre id="pk-cmd" class="code-body" tabindex="0" role="group" aria-label="Set up Claude Code, Codex and OpenCode">npx guards-md init <span class="nb">--hooks</span></pre>
+          <pre id="pk-cmd" class="code-body" tabindex="0" role="group" aria-label="Set up Claude Code, Codex and OpenCode">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
         </div>
       </div>
     </section>
@@ -286,18 +286,18 @@
               <!-- install: scripts/site/packages.mjs writes this -->
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#javascript">JavaScript, TypeScript</a></th>
-                <td role="cell" data-label="Install"><div class="copy-row"><code id="javascript-install">npm install guards-sdk</code><button type="button" class="copy-key" data-copy-target="#javascript-install" aria-label="Copy the install command for JavaScript and TypeScript">Copy</button></div></td>
+                <td role="cell" data-label="Install"><div class="copy-row"><code id="javascript-install">npm install <span class="nb">guards-sdk</span></code><button type="button" class="copy-key" data-copy-target="#javascript-install" aria-label="Copy the install command for JavaScript and TypeScript">Copy</button></div></td>
                 <td role="cell" data-label="Good to know"><span class="cell">For Node 18 and newer, Deno, Bun, Cloudflare Workers and the browser. It needs no other package.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#python">Python</a></th>
-                <td role="cell" data-label="Install"><div class="copy-row"><code id="python-install">pip install guards-md</code><button type="button" class="copy-key" data-copy-target="#python-install" aria-label="Copy the install command for Python">Copy</button></div></td>
-                <td role="cell" data-label="Good to know"><span class="cell">For Python 3.9 and newer, tested with 3.11 to 3.13. It needs no other package. The command <code>guards-md</code> comes with it.</span></td>
+                <td role="cell" data-label="Install"><div class="copy-row"><code id="python-install">pip install <span class="nb">guards-md</span></code><button type="button" class="copy-key" data-copy-target="#python-install" aria-label="Copy the install command for Python">Copy</button></div></td>
+                <td role="cell" data-label="Good to know"><span class="cell">For Python 3.9 and newer, tested with 3.11 to 3.13. It needs no other package. The command <code class="nb">guards-md</code> comes with it.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#go">Go</a></th>
                 <td role="cell" data-label="Install"><div class="copy-row"><code id="go-install">go get guards.md@v1.3.6</code><button type="button" class="copy-key" data-copy-target="#go-install" aria-label="Copy the install command for Go">Copy</button></div></td>
-                <td role="cell" data-label="Good to know"><span class="cell">For Go 1.22 and newer, without dependencies. As a command: <code>go run guards.md/cmd/guards-md@latest</code></span></td>
+                <td role="cell" data-label="Good to know"><span class="cell">For Go 1.22 and newer, without dependencies. As a command: <code>go run guards.md/<wbr>cmd/<wbr><span class="nb">guards-md@latest</span></code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#rust">Rust</a></th>
@@ -306,7 +306,7 @@
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#java">Java, Kotlin, Scala</a></th>
-                <td role="cell" data-label="Install"><div class="copy-row"><code id="java-install">curl <span class="nb">-LO</span> https://github.com/<wbr>framerslab/<wbr>guards.md/<wbr>releases/<wbr>download/<wbr>v1.3.6/<wbr>guards-md-1.3.6.jar</code><button type="button" class="copy-key" data-copy-target="#java-install" aria-label="Copy the install command for Java, Kotlin and Scala">Copy</button></div></td>
+                <td role="cell" data-label="Install"><div class="copy-row"><code id="java-install">curl <span class="nb">-LO</span> https://github.com/<wbr>framerslab/<wbr>guards.md/<wbr>releases/<wbr>download/<wbr>v1.3.6/<wbr><span class="nb">guards-md-1.3.6.jar</span></code><button type="button" class="copy-key" data-copy-target="#java-install" aria-label="Copy the install command for Java, Kotlin and Scala">Copy</button></div></td>
                 <td role="cell" data-label="Good to know"><span class="cell">One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries. Not on Maven Central yet.</span></td>
               </tr>
               <tr role="row">
@@ -316,12 +316,12 @@
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#ruby">Ruby</a></th>
-                <td role="cell" data-label="Install"><div class="copy-row"><code id="ruby-install">gem install guards-md</code><button type="button" class="copy-key" data-copy-target="#ruby-install" aria-label="Copy the install command for Ruby">Copy</button></div></td>
+                <td role="cell" data-label="Install"><div class="copy-row"><code id="ruby-install">gem install <span class="nb">guards-md</span></code><button type="button" class="copy-key" data-copy-target="#ruby-install" aria-label="Copy the install command for Ruby">Copy</button></div></td>
                 <td role="cell" data-label="Good to know"><span class="cell">For Ruby 3.1 and newer, without other gems.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#php">PHP</a></th>
-                <td role="cell" data-label="Install"><div class="copy-row"><code id="php-install">curl <span class="nb">-fsSL</span> <span class="nb">--create-dirs</span> <span class="nb">-o</span> src/<wbr>Guards.php https://raw.githubusercontent.com/<wbr>framerslab/<wbr>guards.md/<wbr>v1.3.6/<wbr>packages/<wbr>guards-php/<wbr>src/<wbr>Guards.php</code><button type="button" class="copy-key" data-copy-target="#php-install" aria-label="Copy the install command for PHP">Copy</button></div></td>
+                <td role="cell" data-label="Install"><div class="copy-row"><code id="php-install">curl <span class="nb">-fsSL</span> <span class="nb">--create-dirs</span> <span class="nb">-o</span> src/<wbr>Guards.php https://raw.<wbr>githubusercontent.<wbr>com/<wbr>framerslab/<wbr>guards.md/<wbr>v1.3.6/<wbr>packages/<wbr><span class="nb">guards-php</span>/<wbr>src/<wbr>Guards.php</code><button type="button" class="copy-key" data-copy-target="#php-install" aria-label="Copy the install command for PHP">Copy</button></div></td>
                 <td role="cell" data-label="Good to know"><span class="cell">One file for PHP 8.1 and newer. Not on Packagist yet, so this puts it into your project.</span></td>
               </tr>
               <!-- /install -->
@@ -386,7 +386,7 @@ for (const path of ['.env', 'src/index.ts']) {
         <article id="python" class="lang" aria-labelledby="python-title">
           <div>
             <h3 id="python-title">Python</h3>
-            <p>For Python 3.9 and newer, tested with 3.11 to 3.13. It needs no other package. The command <code>guards-md</code> comes with it.</p>
+            <p>For Python 3.9 and newer, tested with 3.11 to 3.13. It needs no other package. The command <code class="nb">guards-md</code> comes with it.</p>
             <ul class="lang-links">
               <li><a href="https://pypi.org/project/guards-md/">guards-md on PyPI</a></li>
               <li><a href="https://github.com/framerslab/guards.md/tree/master/packages/guards-md-py">Source code for Python</a></li>
@@ -420,7 +420,7 @@ for path in [".env", "src/index.ts"]:
         <article id="go" class="lang" aria-labelledby="go-title">
           <div>
             <h3 id="go-title">Go</h3>
-            <p>For Go 1.22 and newer, without dependencies. As a command: <code>go run guards.md/cmd/guards-md@latest</code></p>
+            <p>For Go 1.22 and newer, without dependencies. As a command: <code>go run guards.md/<wbr>cmd/<wbr><span class="nb">guards-md@latest</span></code></p>
             <ul class="lang-links">
               <li><a href="https://pkg.go.dev/guards.md">guards.md on pkg.go.dev</a></li>
               <li><a href="https://github.com/framerslab/guards.md/blob/master/guards.go">Source code for Go</a></li>
@@ -677,22 +677,22 @@ foreach (['.env', 'src/index.ts'] as $path) {
             <tbody role="rowgroup">
               <tr role="row">
                 <th role="rowheader" scope="row">GitHub Action</th>
-                <td role="cell" data-label="How"><div class="copy-row"><code id="run-github-action">uses: framerslab/guards.md@v1</code><button type="button" class="copy-key" data-copy-target="#run-github-action" aria-label="Copy the line for GitHub Action">Copy</button></div></td>
+                <td role="cell" data-label="How"><div class="copy-row"><code id="run-github-action">uses: framerslab/<wbr>guards.md@v1</code><button type="button" class="copy-key" data-copy-target="#run-github-action" aria-label="Copy the line for GitHub Action">Copy</button></div></td>
                 <td role="cell" data-label="Good to know">Checks that every GUARDS.md in a repository is valid. It refuses nothing by itself.</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Homebrew</th>
-                <td role="cell" data-label="How"><div class="copy-row"><code id="run-homebrew">brew install framerslab/tap/guards-md</code><button type="button" class="copy-key" data-copy-target="#run-homebrew" aria-label="Copy the line for Homebrew">Copy</button></div></td>
+                <td role="cell" data-label="How"><div class="copy-row"><code id="run-homebrew">brew install framerslab/<wbr>tap/<wbr><span class="nb">guards-md</span></code><button type="button" class="copy-key" data-copy-target="#run-homebrew" aria-label="Copy the line for Homebrew">Copy</button></div></td>
                 <td role="cell" data-label="Good to know">A single program that writes and checks the file. It does not set up agents. For Macs with Apple silicon and Linux on x86-64.</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Docker</th>
-                <td role="cell" data-label="How"><div class="copy-row"><code id="run-docker">docker run --rm --platform linux/amd64 -v "$PWD:/w" -w /w ghcr.io/framerslab/guards-md check .</code><button type="button" class="copy-key" data-copy-target="#run-docker" aria-label="Copy the line for Docker">Copy</button></div></td>
+                <td role="cell" data-label="How"><div class="copy-row"><code id="run-docker">docker run <span class="nb">--rm</span> <span class="nb">--platform</span> <span class="nb">linux/amd64</span> <span class="nb">-v</span> "$PWD:/w" <span class="nb">-w</span> <span class="nb">/w</span> ghcr.io/<wbr>framerslab/<wbr><span class="nb">guards-md</span> check .</code><button type="button" class="copy-key" data-copy-target="#run-docker" aria-label="Copy the line for Docker">Copy</button></div></td>
                 <td role="cell" data-label="Good to know">The npm command guards-md in a container, so you need no Node.</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">MCP servers</th>
-                <td role="cell" data-label="How"><div class="copy-row"><code id="run-mcp-servers">npx mcp-guards wrap-config .mcp.json</code><button type="button" class="copy-key" data-copy-target="#run-mcp-servers" aria-label="Copy the line for MCP servers">Copy</button></div></td>
+                <td role="cell" data-label="How"><div class="copy-row"><code id="run-mcp-servers">npx <span class="nb">mcp-guards</span> <span class="nb">wrap-config</span> .mcp.json</code><button type="button" class="copy-key" data-copy-target="#run-mcp-servers" aria-label="Copy the line for MCP servers">Copy</button></div></td>
                 <td role="cell" data-label="Good to know"><span class="cell">Puts the list in front of the MCP servers on your machine. <a href="/agents/#mcp">How it works with MCP servers</a></span></td>
               </tr>
             </tbody>
@@ -794,7 +794,7 @@ foreach (['.env', 'src/index.ts'] as $path) {
     <section id="data" class="doc-section" aria-labelledby="data-title">
       <div class="wrap">
         <h2 id="data-title">The list as data</h2>
-        <p><a href="/catalog.json">catalog.json</a> holds the npm, Python, Go, Rust and Java packages, the GitHub Action and the add-ons, with version, licence and download address. If your company keeps its own list, <code>npx guards-md catalog --catalog &lt;file or address&gt;</code> reads that one instead. To propose a package, <a href="https://github.com/framerslab/guards.md/blob/master/CONTRIBUTING.md">see the rules for adding one</a>.</p>
+        <p><a href="/catalog.json">catalog.json</a> holds the npm, Python, Go, Rust and Java packages, the GitHub Action and the add-ons, with version, licence and download address. If your company keeps its own list, <code>npx <span class="nb">guards-md</span> catalog <span class="nb">--catalog</span> &lt;file or address&gt;</code> reads that one instead. To propose a package, <a href="https://github.com/framerslab/guards.md/blob/master/CONTRIBUTING.md">see the rules for adding one</a>.</p>
       </div>
     </section>
   </main>
@@ -829,6 +829,6 @@ foreach (['.env', 'src/index.ts'] as $path) {
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231t"></script>
+  <script type="module" src="/app.js?v=20261231u"></script>
 </body>
 </html>

@@ -5,9 +5,9 @@ import {
   parseEditableGuardsPolicy,
   runAgentosGuardStream,
   runRandomCutEquivalence,
-} from './tier0-engine.js?v=20261231t';
-import { bindTabs } from './ui.js?v=20261231t';
-import { initHorizontalCarousel } from './app.js?v=20261231t';
+} from './tier0-engine.js?v=20261231u';
+import { bindTabs } from './ui.js?v=20261231u';
+import { initHorizontalCarousel } from './app.js?v=20261231u';
 
 const EDITABLE_DEFAULT_POLICY = `---
 guards_spec: "1.0"
@@ -556,7 +556,7 @@ function initLiveTool() {
       : `${preset.preservedDiffSubstrings.filter((s) => !res.singlePassOutput.includes(s)).length} of ${codeTotal}`;
 
     sumNaiveLeaks.innerHTML = res.naiveLeakCount > 0
-      ? `<span class="deny-word">${res.naiveLeakCount} of ${totalTargets} got through</span>`
+      ? `<span class="deny-word">${res.naiveLeakCount} of ${totalTargets}</span>`
       : `${res.naiveLeakCount} of ${totalTargets}`;
     sumNaiveFp.textContent = naiveCodeFp;
     sumNaiveFirst.textContent = `${res.naiveFirstEmitChar.toLocaleString()} characters`;

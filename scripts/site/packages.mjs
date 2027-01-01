@@ -20,11 +20,11 @@ const languages = [
     save: 'Save as example.mjs, run node example.mjs', runtime: 'Node.js 18 or newer, Deno, Bun, Cloudflare Workers, browsers',
     links: [['https://www.npmjs.com/package/guards-sdk', 'guards-sdk on npm'], ['/redaction/#stacks', 'JavaScript examples for OpenAI, Anthropic and the Vercel AI SDK']] },
   { id: 'python', name: 'Python', from: ['packages/guards-md-py/README.md', 'python'], install: 'pip install guards-md',
-    get: 'For Python 3.9 and newer, tested with 3.11 to 3.13. It needs no other package. The command <code>guards-md</code> comes with it.',
+    get: 'For Python 3.9 and newer, tested with 3.11 to 3.13. It needs no other package. The command <code class="nb">guards-md</code> comes with it.',
     save: 'Save as example.py, run python3 example.py', runtime: 'Python 3.9 or newer',
     links: [['https://pypi.org/project/guards-md/', 'guards-md on PyPI'], [`${code}/tree/master/packages/guards-md-py`, 'Source code for Python']] },
   { id: 'go', name: 'Go', from: ['doc.go', 'go'], install: `go get guards.md@v${version}`,
-    get: 'For Go 1.22 and newer, without dependencies. As a command: <code>go run guards.md/cmd/guards-md@latest</code>',
+    get: 'For Go 1.22 and newer, without dependencies. As a command: <code>go run guards.md/<wbr>cmd/<wbr><span class="nb">guards-md@latest</span></code>',
     save: 'In a Go module (go mod init example): save as main.go, run go run main.go', runtime: 'Go 1.22 or newer',
     links: [['https://pkg.go.dev/guards.md', 'guards.md on pkg.go.dev'], [`${code}/blob/master/guards.go`, 'Source code for Go']] },
   { id: 'rust', name: 'Rust', from: ['packages/guards-rs/crates/guards/README.md', 'rust'], install: `cargo add --git ${code} --tag v${version} guards`,
@@ -50,8 +50,9 @@ const languages = [
 ];
 
 const escape = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-// A flag such as --tag never breaks after its dashes.
-const command = (s) => escape(s).replace(/(^|\s)(--?[a-z][\w-]*)/gi, '$1<span class="nb">$2</span>').replace(/([\w.])\/(?=[\w.])/g, '$1/<wbr>');
+// A flag such as --tag never breaks after its dashes, and a package's name never breaks inside. An address goes on after a slash or between the parts of its host.
+const whole = (s) => s.replace(/(^|\s)(--?[a-z][\w-]*)/gi, '$1<span class="nb">$2</span>').replace(/\bguards-[\w.-]+/g, '<span class="nb">$&</span>');
+const command = (s) => whole(escape(s)).replace('raw.githubusercontent.', 'raw.<wbr>githubusercontent.<wbr>').replace(/([\w.>])\/(?=[\w.<])/g, '$1/<wbr>');
 function example([file, lang]) {
   const text = read(file);
   if (lang === 'go') {

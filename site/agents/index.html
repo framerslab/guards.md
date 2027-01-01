@@ -29,8 +29,8 @@
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
-  <script src="/theme-init.js?v=20261231t"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231t" />
+  <script src="/theme-init.js?v=20261231u"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231u" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -213,9 +213,9 @@
             <span>Claude Code, Codex and OpenCode</span>
             <button type="button" class="bar-btn" data-copy-target="#cc-cmd" aria-label="Copy: Claude Code, Codex and OpenCode">Copy</button>
           </div>
-          <pre role="group" id="cc-cmd" class="code-body" tabindex="0" aria-label="Claude Code, Codex and OpenCode">npx guards-md init <span class="nb">--hooks</span></pre>
+          <pre role="group" id="cc-cmd" class="code-body" tabindex="0" aria-label="Claude Code, Codex and OpenCode">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
         </div>
-        <p>For Claude Code it writes two things into <code>.claude/settings.json</code>. The first is the check, which runs before every file it opens and every command it runs. The second is a set of deny rules for the same files. Both keep working with <code>--dangerously-skip-permissions</code>. <a href="https://code.claude.com/docs/en/permission-modes">Anthropic's documentation</a> says so, and it is how we test.</p>
+        <p>For Claude Code it writes two things into <code>.claude/settings.json</code>. The first is the check, which runs before every file it opens and every command it runs. The second is a set of deny rules for the same files. Both keep working with <code><span class="nb">--dangerously-</span>skip-permissions</code>. <a href="https://code.claude.com/docs/en/permission-modes">Anthropic's documentation</a> says so, and it is how we test.</p>
         <p>The first time you open a repository, Claude Code asks whether you trust the folder. It runs no check from that repository until you say yes. Versions before 2.1.295 let a call through when the check itself cannot start, so update first.</p>
       </div>
     </section>
@@ -229,7 +229,7 @@
           <li>Type <code>/hooks</code> and approve the check.</li>
           <li>From now on you can start it with <code class="nb">--yolo</code>.</li>
         </ol>
-        <p>On a build machine, where nobody can approve anything, start Codex with <code>--dangerously-bypass-hook-trust</code>. An update of <code class="nb">guards-md</code> can change the line that starts the check, and Codex then asks for the approval again.</p>
+        <p>On a build machine, where nobody can approve anything, start Codex with <code><span class="nb">--dangerously-</span>bypass-hook-trust</code>. An update of <code class="nb">guards-md</code> can change the line that starts the check, and Codex then asks for the approval again.</p>
       </div>
     </section>
 
@@ -248,7 +248,7 @@
             <span>Add Gemini CLI</span>
             <button type="button" class="bar-btn" data-copy-target="#gem-cmd" aria-label="Copy: Add Gemini CLI">Copy</button>
           </div>
-          <pre role="group" id="gem-cmd" class="code-body" tabindex="0" aria-label="Add Gemini CLI">npx guards-md install-hooks <span class="nb">--agent gemini</span></pre>
+          <pre role="group" id="gem-cmd" class="code-body" tabindex="0" aria-label="Add Gemini CLI">npx <span class="nb">guards-md</span> <span class="nb">install-hooks</span> <span class="nb">--agent gemini</span></pre>
         </div>
         <p>Gemini CLI runs a project's check only in a folder you trust, so trust the folder when it asks. Do not start it with <code class="nb">--skip-trust</code>. That flag drops the project's settings, and the check goes with them.</p>
       </div>
@@ -269,7 +269,7 @@
             <span>Add GitHub Copilot</span>
             <button type="button" class="bar-btn" data-copy-target="#cop-cmd" aria-label="Copy: Add GitHub Copilot">Copy</button>
           </div>
-          <pre role="group" id="cop-cmd" class="code-body" tabindex="0" aria-label="Add GitHub Copilot">npx guards-md install-hooks <span class="nb">--agent copilot</span></pre>
+          <pre role="group" id="cop-cmd" class="code-body" tabindex="0" aria-label="Add GitHub Copilot">npx <span class="nb">guards-md</span> <span class="nb">install-hooks</span> <span class="nb">--agent copilot</span></pre>
         </div>
         <p>Copilot runs a project's check only in a folder you trust. If the folder is not trusted, it prints a warning and goes on without the check. We started the command line on Linux, macOS and Windows. Copilot in VS Code and in the cloud reads the same file, but we have not tried it there.</p>
       </div>
@@ -283,7 +283,7 @@
             <span>Add Antigravity</span>
             <button type="button" class="bar-btn" data-copy-target="#agy-cmd" aria-label="Copy: Add Antigravity">Copy</button>
           </div>
-          <pre role="group" id="agy-cmd" class="code-body" tabindex="0" aria-label="Add Antigravity">npx guards-md install-hooks <span class="nb">--agent antigravity</span></pre>
+          <pre role="group" id="agy-cmd" class="code-body" tabindex="0" aria-label="Add Antigravity">npx <span class="nb">guards-md</span> <span class="nb">install-hooks</span> <span class="nb">--agent antigravity</span></pre>
         </div>
         <p>We tried Antigravity's command line by hand on a Mac, with its prompts off. Shell commands and its file tool were both refused. The app reads the same file once you trust the folder, but we have not started the app ourselves.</p>
       </div>
@@ -297,7 +297,7 @@
             <span>Add every agent the installer knows</span>
             <button type="button" class="bar-btn" data-copy-target="#all-cmd" aria-label="Copy: Add every agent the installer knows">Copy</button>
           </div>
-          <pre role="group" id="all-cmd" class="code-body" tabindex="0" aria-label="Add every agent the installer knows">npx guards-md init <span class="nb">--hooks</span> <span class="nb">--all-agents</span></pre>
+          <pre role="group" id="all-cmd" class="code-body" tabindex="0" aria-label="Add every agent the installer knows">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span> <span class="nb">--all-agents</span></pre>
         </div>
         <p>This writes the check where each vendor's documentation says it belongs. We have not started these two ourselves yet, so try it before you rely on it: put a made-up value in <code>.env</code> and ask the agent to read it.</p>
         <ul class="plain-list">
@@ -325,7 +325,7 @@
             <span>Wrap the servers in .mcp.json</span>
             <button type="button" class="bar-btn" data-copy-target="#mcp-cmd" aria-label="Copy: Wrap the servers in .mcp.json">Copy</button>
           </div>
-          <pre role="group" id="mcp-cmd" class="code-body" tabindex="0" aria-label="Wrap the servers in .mcp.json">npx mcp-guards wrap-config .mcp.json</pre>
+          <pre role="group" id="mcp-cmd" class="code-body" tabindex="0" aria-label="Wrap the servers in .mcp.json">npx <span class="nb">mcp-guards</span> <span class="nb">wrap-config</span> .mcp.json</pre>
         </div>
         <p>It refuses a call that gives a closed file as a path, and takes secrets out of what the server sends back. Add <code class="nb">--dry-run</code> to see the changes first.</p>
       </div>
@@ -369,6 +369,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231t"></script>
+  <script type="module" src="/app.js?v=20261231u"></script>
 </body>
 </html>

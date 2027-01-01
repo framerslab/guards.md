@@ -29,8 +29,8 @@
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
-  <script src="/theme-init.js?v=20261231t"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231t" />
+  <script src="/theme-init.js?v=20261231u"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231u" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -136,7 +136,7 @@
         <div class="wb-top-row">
           <div>
             <h1 class="wb-title">Write a GUARDS.md</h1>
-            <p class="prose-muted">Say which files stay closed, download the file, and put it at the top of your repository. Then run <code>npx guards-md init --hooks</code> there. What you type here stays on your computer unless you share a link to it.</p>
+            <p class="prose-muted">Say which files stay closed, download the file, and put it at the top of your repository. Then run <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code> there. What you type here stays on your computer unless you share a link to it.</p>
           </div>
           <div class="wb-actions">
             <label class="plain-btn" for="wb-load-file">Open a file<input id="wb-load-file" class="visually-hidden" type="file" accept=".md,.json,.yaml,.yml,.txt" /></label>
@@ -166,9 +166,9 @@
             maxlength="4096"
             spellcheck="false"
             autocomplete="off"
-            placeholder="Or describe your project: a Next.js shop with Stripe, keys in .env and certs/"
+            placeholder="Describe your project"
           />
-          <button id="wb-compile-btn" type="submit" class="plain-btn">Write it for me</button>
+          <button id="wb-compile-btn" type="submit" class="plain-btn">Write it</button>
         </form>
         <div role="status" aria-live="polite">
           <p id="wb-compiler-receipt" class="wb-receipt-line" hidden></p>
@@ -527,6 +527,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/editor/editor.js?v=20261231t"></script>
+  <script type="module" src="/editor/editor.js?v=20261231u"></script>
 </body>
 </html>

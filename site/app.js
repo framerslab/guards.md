@@ -71,9 +71,7 @@ function initCookielessPlausible() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'plain-btn';
-    btn.textContent = ignored
-      ? 'Re-enable cookieless visit counts on this browser'
-      : 'Exclude this browser from cookieless visit counts';
+    btn.textContent = ignored ? 'Turn counting on' : 'Turn counting off';
     btn.addEventListener('click', () => {
       try {
         if (ignored) localStorage.removeItem(PLAUSIBLE_IGNORE_KEY);
@@ -118,11 +116,13 @@ function initHorizontalCarousel(shellSel, trackSel, prevSel, nextSel) {
 
   const update = () => {
     const maxScroll = Math.max(0, track.scrollWidth - track.clientWidth);
-    const overflow = maxScroll > 2;
+    // Against the whole row: the two keys take room themselves, and would keep themselves in place.
+    const overflow = track.scrollWidth > shell.clientWidth + 2;
     const canPrev = overflow && track.scrollLeft > 2;
     const canNext = overflow && maxScroll - track.scrollLeft > 2;
     prev.classList.toggle('visible', canPrev);
     next.classList.toggle('visible', canNext);
+    shell.classList.toggle('goes-on', canNext);
     prev.disabled = !canPrev;
     next.disabled = !canNext;
   };
@@ -209,18 +209,21 @@ function initCopyButtons() {
   document.querySelectorAll('pre, code').forEach((el) => { el.translate = false; });
 }
 
-// A code box is a stop for the keyboard only while there is something in it to scroll.
+// A code box is a stop for the keyboard only while there is something in it to scroll. Its right edge fades while it goes on there.
 function initCodeStops() {
   // Without a way to notice a change, every box stays a stop.
   if (typeof ResizeObserver !== 'function' || typeof MutationObserver !== 'function') return;
+  const edge = (box) => box.toggleAttribute('data-goes-on', box.scrollWidth - box.clientWidth - box.scrollLeft > 2);
   const update = (box) => {
     const more = box.scrollWidth > box.clientWidth + 1 || box.scrollHeight > box.clientHeight + 1;
     box.setAttribute('tabindex', more ? '0' : '-1');
+    edge(box);
   };
   const sizes = new ResizeObserver((list) => list.forEach((entry) => update(entry.target)));
   document.querySelectorAll('pre[tabindex="0"]').forEach((box) => {
     update(box);
     sizes.observe(box);
+    box.addEventListener('scroll', () => edge(box), { passive: true });
     new MutationObserver(() => update(box)).observe(box, { childList: true, characterData: true, subtree: true });
   });
 }

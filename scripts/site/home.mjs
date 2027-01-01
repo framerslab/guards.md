@@ -20,7 +20,7 @@ const file = [
   '  deny_paths:',
   ['env', '    - ".env*"'],
   '    - "*.pem"',
-  '# for MCP servers and your app',
+  '# MCP servers, your app',
   'boundaries:',
   ['send', '  tool_call: block_secrets'],
   ['output', '  tool_output: redact'],
@@ -128,7 +128,7 @@ const block = (n, side) => `<svg class="${side === 'left' ? 'stopped' : 'passed'
 const wayOf = (w, i) => `<div class="ways" role="tabpanel" id="ways-${w.id}" aria-labelledby="ways-tab-${w.id}"${i ? ' hidden' : ''}>
   <p class="ways-key"><span>did not print it</span> <span>printed the file</span></p>
   <dl class="on-line">
-${w.rows.map(([name, n]) => `    <div class="way" data-stopped="${Math.round((85 - n) / 85 * 4)}"><dt>${name}</dt><dd>${block(85 - n, 'left')}${block(n, 'right')}<span class="count">${n} <small>of 85</small></span> <span class="visually-hidden">commands printed the file</span></dd></div>`).join('\n')}
+${w.rows.map(([name, n]) => `    <div class="way" data-stopped="${Math.round((85 - n) / 85 * 4)}"><dt>${name}</dt><dd>${block(85 - n, 'left')}${block(n, 'right')}<span class="count">${n} <small>of 85 <span class="visually-hidden">commands</span> printed</small></span> <span class="visually-hidden">the file</span></dd></div>`).join('\n')}
   </dl>
   <p class="ways-note">${w.note}</p>
 </div>`;

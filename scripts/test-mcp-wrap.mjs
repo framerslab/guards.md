@@ -25,6 +25,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const m = JSON.parse(line);
   if (m.method === 'talk') process.stdout.write(JSON.stringify([{ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'the key is ${KEY}' }] } }, { jsonrpc: '2.0', method: 'notifications/progress', params: {} }]) + '\\n');
   else if (m.params?.hold) for (const one of JSON.parse(Buffer.from(m.params.hold, 'base64'))) process.stdout.write(JSON.stringify(one) + '\\n'); // what the test wants to hear
+  else if (m.method === 'raw') process.stdout.write(Buffer.from(m.params.line, 'base64') + '\\n'); // a line that is passed on as it stands
   else if (Array.isArray(m)) process.stdout.write(JSON.stringify(m.filter((x) => x.id !== undefined).map(answer)) + '\\n');
   else if (m.id !== undefined) process.stdout.write(JSON.stringify(answer(m)) + '\\n');
 });
@@ -43,7 +44,7 @@ async function talk(mode, messages) {
   wrap.stderr.on('data', (d) => { log += d; });
   // The last message has an id of its own: once its answer is there, everything before it has been dealt with.
   const all = [...messages, { jsonrpc: '2.0', id: 'last', method: 'ping' }];
-  for (const message of all) wrap.stdin.write(`${JSON.stringify(message).replaceAll('DIR', dir.replaceAll('\\', '/'))}\n`);
+  for (const message of all) wrap.stdin.write(`${(typeof message === 'string' ? message : JSON.stringify(message)).replaceAll('DIR', dir.replaceAll('\\', '/'))}\n`);
   const until = Date.now() + 30000;
   while (!out.includes('"id":"last"') && Date.now() < until) await new Promise((done) => setTimeout(done, 50));
   const closed = new Promise((done) => wrap.on('close', done));
@@ -52,7 +53,7 @@ async function talk(mode, messages) {
   await closed;
   const got = fs.existsSync(path.join(dir, 'got.txt')) ? fs.readFileSync(path.join(dir, 'got.txt'), 'utf8') : '';
   fs.rmSync(dir, { recursive: true, force: true });
-  return { got, log, answers: out.split('\n').filter(Boolean).map((line) => JSON.parse(line)) };
+  return { got, log, raw: out, answers: out.split('\n').filter(Boolean).map((line) => JSON.parse(line)) };
 }
 
 // The proxy reads what goes to the server as well, so the answer travels in base64.
@@ -243,6 +244,19 @@ const PASSED = [
   const ask = (id, method, params) => ({ jsonrpc: '2.0', id, method, params });
   const r = await talk('enforce', [ask(1, 'prompts/get', { name: 'x', arguments: { note: KEY } }), ask(2, 'prompts/get', { name: 'x', arguments: { note: 'ann@acme.io' } }), { jsonrpc: '2.0', id: 77, result: { role: 'assistant', content: { type: 'text', text: KEY } } }]);
   is('a key does not reach the server in a value for a prompt or in an answer', Boolean(find(r, 1)?.error) && find(r, 2)?.result && !r.got.includes(KEY) && r.got.includes('[GITHUB_PAT_REDACTED]') && r.got.includes('ann@acme.io'), JSON.stringify(r));
+}
+
+if (typeof JSON.rawJSON === 'function') { // Node 18 and 20 cannot keep such a number
+  const long = '1189230423432345601';
+  const answer = `{"jsonrpc":"2.0","id":9223372036854775807,"result":{"content":[],"structuredContent":{"id":${long},"price":1.5}}}`;
+  const r = await talk('enforce', [
+    `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_message","arguments":{"id":${long},"more":[${long},7]}}}`,
+    `{"jsonrpc":"2.0","id":9223372036854775807,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"README.md","path":".env"}}}`,
+  ]);
+  is('a long whole number reaches the server as it was written', r.got.includes(`"id":${long},"more":[${long},7]`), r.got);
+  is('a call with a long id is judged like any other, by the last of two equal keys', !r.got.includes('.env') && r.raw.includes('"id":9223372036854775807,"result":{"isError":true'), r.raw);
+  const back = await talk('enforce', [`{"jsonrpc":"2.0","id":2,"method":"raw","params":{"line":"${Buffer.from(answer).toString('base64')}"}}`]);
+  is('a long whole number comes back as the server wrote it', back.raw.includes(answer), back.raw);
 }
 
 console.log(wrong ? `${wrong} wrong` : 'mcp-wrap: single calls, batches and calls without an id are all right');

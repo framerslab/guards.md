@@ -290,6 +290,8 @@ export declare function scanDeterministic(text: string, opts?: GuardsScanOptions
 export declare function redactOnePass(text: string, opts?: GuardsScanOptions): string;
 export declare function scanNamedText(name: string, text: string, opts?: GuardsScanOptions): GuardsScanHit[];
 export declare function redactHits(text: string, hits: GuardsScanHit[], opts?: GuardsScanOptions): string;
+export declare function parseJsonExact(text: string): unknown;
+export declare function keepsAsIs(value: unknown): boolean;
 export declare function createStreamProcessor(options?: GuardsScanOptions): {
   push(chunk: string): string;
   flush(): string;

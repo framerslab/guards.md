@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createGuardPipeline, createSseGuardTransformStream, guardStreamSync, redactOnePass } from '../packages/guards-cli/guards-core.mjs';
+import { createGuardedFetch, createGuardPipeline, createSseGuardTransformStream, guardStreamSync, redactOnePass } from '../packages/guards-cli/guards-core.mjs';
 import worker from '../site/_worker.js';
 import { redactOnePass as redactOnSite, runAgentosGuardStream } from '../site/tier0-engine.js';
 
@@ -462,4 +462,40 @@ test('Addresses of a database with a password, and keys of OpenRouter', () => {
   }
   sameInPieces(`key sk-${'or-v1-'}${'0123456789abcdef'.repeat(4)} next`, 'key [API_KEY_REDACTED] next');
   for (const text of ['redis://cache:6379/0', 'postgres://localhost/app', 'http://localhost:3000/@scope/pkg', 'https://example.com:8443/a@b', 'redis://:@cache']) sameInPieces(text, text);
+});
+
+test('Ordinary rows of numbers, counts of files, versions and addresses of Git stay as they are', () => {
+  const git = ['git', 'github.com'].join('@');
+  for (const text of [
+    'batch sizes: 256 512 1024 2048', '--sizes 256 512 1024', '800 600\n2026 1080', '256\n512\n1024', '[256, 512, 1024]',
+    '256 GB USB Drive', 'Found 3 files in Google Drive', '5 files saved to Drive', '7 Steps to Lead the Way', '2 files moved to Shared Drive',
+    `"resolved": "git+ssh://${git}/acme/tool.git#0123456789abcdef0123456789abcdef01234567"`, `${git}:a/b.git`, `ssh://${git}:22/a/b.git`,
+    'v1.2.3-beta.1+10.0.0.1', 'run 2026-12-31-20-02-02.log', ['icon', '2x.avif'].join('@'), 'https://example.com/u/johnny/', 'src/u/helpers',
+  ]) sameInPieces(text, text);
+  const mail = ['jane.roe', 'acme-mail.com'].join('@');
+  for (const [text, expected] of [
+    ['call 415 555 2671 now', 'call [PHONE] now'], ['+1 415 555 2671', '[PHONE]'], ['(415) 555-2671', '[PHONE]'], ['415-555-2671', '[PHONE]'],
+    ['12 Oak Drive', '[STREET_ADDRESS]'], ['1600 Amphitheatre Way, Suite 4', '[STREET_ADDRESS]'], ['9 Elm Court', '[STREET_ADDRESS]'], ['55 main St', '[STREET_ADDRESS]'],
+    [`ssh://${mail}/x`, 'ssh://[EMAIL]/x'], [`write to ${mail}`, 'write to [EMAIL]'], ['00-1A-2B-3C-4D-5E', '[MAC_ADDRESS]'],
+    ['https://www.reddit.com/u/johnny_d', 'https://www.reddit.com/[SOCIAL_HANDLE]'], ['u/johnny_d said', '[SOCIAL_HANDLE] said'],
+  ]) sameInPieces(text, expected);
+});
+
+test('A refusal or a thought that comes with the end of an answer keeps its own order', async () => {
+  const text = `I cannot help with that request. ${'It asks me to do something that I am not able to do for anybody, whoever they are. '.repeat(5)}You can ask me for something else.`;
+  for (const field of ['refusal', 'reasoning', 'reasoning_content', 'content']) {
+    for (const cut of [[text], text.match(/.{1,10}/gs)]) {
+      const out = await readEvents([...cut.map((piece, i) => ({ id: 'x', choices: [{ index: 0, delta: { [field]: piece }, finish_reason: i === cut.length - 1 ? 'stop' : null }] }))]);
+      assert.equal(out.map((e) => e.choices?.[0]?.delta?.[field] ?? '').join(''), text, `${field} in ${cut.length} events`);
+    }
+  }
+});
+
+test('A whole number that JavaScript would round passes the guarded fetch as it was written', { skip: typeof JSON.rawJSON !== 'function' }, async () => {
+  const mail = ['jane.roe', 'acme-mail.com'].join('@');
+  let sent = '';
+  const guarded = createGuardedFetch({ fetch: async (_, init) => { sent = init.body; return new Response(`{"revision":9007199254740993,"price":1.5,"message":"write to ${mail}"}`, { headers: { 'content-type': 'application/json' } }); } });
+  const answer = await guarded('https://example.invalid/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: `{"seed":9007199254740993,"messages":[{"role":"user","content":"I am ${mail}"}]}` });
+  assert.equal(await answer.text(), '{"revision":9007199254740993,"price":1.5,"message":"write to [EMAIL]"}');
+  assert.ok(sent.includes('"seed":9007199254740993') && !sent.includes(mail), sent);
 });

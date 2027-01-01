@@ -50,6 +50,8 @@ import {
   unescapeGitDiffPath,
   unionStrings,
   validateCustomDetectorsConfig,
+  parseJsonExact,
+  keepsAsIs,
 } from './guards-core.mjs';
 
 const SELF_FILE = (() => {
@@ -10528,7 +10530,7 @@ function createJsonRpcReader(onMessage, onParseError) {
         const bodyStr = buf.subarray(sepIdx + sepLen, totalNeeded).toString('utf8');
         buf = buf.subarray(totalNeeded);
         try {
-          onMessage(JSON.parse(bodyStr), 'content-length');
+          onMessage(parseJsonExact(bodyStr), 'content-length');
         } catch (err) {
           if (onParseError) onParseError(err);
         }
@@ -10539,7 +10541,7 @@ function createJsonRpcReader(onMessage, onParseError) {
         buf = buf.subarray(nlIdx + 1);
         if (!lineStr) continue;
         try {
-          onMessage(JSON.parse(lineStr), 'ndjson');
+          onMessage(parseJsonExact(lineStr), 'ndjson');
         } catch (err) {
           if (onParseError) onParseError(err);
         }
@@ -10563,7 +10565,7 @@ function hasJsonRpcId(msg) {
 }
 
 function rpcIdKey(id) {
-  return `${typeof id}:${String(id)}`;
+  return JSON.stringify(id);
 }
 
 // A path or an address, as the paths it has in this project: as it is written, and where a link leads.
@@ -10619,7 +10621,7 @@ const MCP_PLAIN_KEYS = new Set(['id', 'jsonrpc', 'method', 'type', 'role', 'leve
 
 /** One part of a message with the secrets and personal data taken out. `message` is set for a whole result, params or error, where some fields have a fixed meaning. */
 function scrubMcpValue(val, scanOpts, stats, shouldRedact, name = '', message = null) {
-  if (val === null || val === undefined) return val;
+  if (val === null || val === undefined || keepsAsIs(val)) return val;
   const found = (hits) => {
     for (const h of hits) stats.categories.add(h.category);
     stats.hitCount += hits.length;
@@ -11343,7 +11345,8 @@ function unwrapMcpConfigObject(rawConfig) {
     if (!servers || typeof servers !== 'object' || Array.isArray(servers)) continue;
     for (const [name, entry] of Object.entries(servers)) {
       const args = Array.isArray(entry?.args) ? entry.args.map(String) : [];
-      if (args.includes('--server') || !args.some((a) => /^mcp-guards(?:@[\w.-]+)?$/.test(a))) continue;
+      const own = args.includes('--') ? args.slice(0, args.indexOf('--')) : args;
+      if (own.includes('--server') || !args.some((a) => /^mcp-guards(?:@[\w.-]+)?$/.test(a))) continue;
       if (entry.command !== 'npx' || args[0] !== '-y' || !/^mcp-guards(?:@[\w.-]+)?$/.test(args[1]) || args[2] !== '--' || args.length < 4) {
         other.push(name);
         continue;

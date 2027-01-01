@@ -56,22 +56,22 @@ No other key is allowed at the top, apart from those in section 8.
 
 ## 2. Reading the file
 
-The file is UTF-8, with or without a byte order mark, and with either kind of line end. Its first line is `---`. The next line that is only `---` ends the part that the program reads. Everything below is for people and the agent, and a reader **MUST NOT** take a rule from it.
+The file is UTF-8, with or without a byte order mark, and with either kind of line end. Its first line is `---`, with nothing behind it. The next line that is only `---` ends the part that the program reads. Everything below is for people and the agent, and a reader **MUST NOT** take a rule from it.
 
 The first part is a small piece of YAML:
 
-- Keys at the top start at the beginning of a line. What belongs to a key is indented by two spaces, or by four below a key that is itself indented. Tabs are errors.
-- A list stands below its key with one `- ` for each entry, or on one line in `[ ]` with commas. An empty list is `[]`.
-- A text may stand in single or double quotes. A pattern that starts with `*`, `[` or another sign that YAML reads in its own way has to. Quotes change nothing else.
-- `#` starts a comment at the beginning of a line or after a space.
+- Keys at the top start at the beginning of a line. Each level below is indented two spaces more than the one above. A tab anywhere is an error.
+- A list stands below its key with one `- ` for each entry, or on one line in `[ ]` with commas. An empty list is `[]`, and an empty map is `{}`.
+- A text may stand in single or double quotes. A text that starts with `*`, `[`, `{`, `!`, `&`, `|`, `>` or `@` must. In double quotes only `\"` and `\\` are changed, and in single quotes `''` stands for one. Without quotes, `true`, `false`, `null`, `~` and numbers are not texts; every other word is, `off`, `yes` and `no` too.
+- `#` starts a comment at the beginning of a line or after a space, outside quotes.
 
 A reader **MUST** refuse the file, and say the line, for: a missing or unclosed `---`, a key it doesn't know at any level, a key that stands there twice, a value of the wrong type or outside its list, a key with nothing behind it, an empty entry, wrong indentation, and any other YAML such as anchors, tags and texts over several lines. A misspelt key is an error and never a weaker file.
 
 ### Versions
 
-`guards_spec` **MUST** be there and **MUST** be `"1.0"`; `1.0` without quotes counts as the same. A reader **MUST** refuse a version it doesn't know and say which one it needs, for example: `GUARDS.md line 2: this file is written for 1.1, and this program reads 1.0. Update it`.
+`guards_spec` **MUST** be there and **MUST** be `"1.0"`; `1.0` without quotes counts as the same. A reader **MUST** refuse a version it doesn't know and say which one it needs, for example: `GUARDS.md line 2: this file is written for 1.1, and this program reads 1.0. Update the program`.
 
-A later 1.x version can add keys. It keeps the meaning of every 1.0 file, and a new key does nothing where it isn't used. So a file needs the higher number only when it uses something from that version, and a program that doesn't know a rule never skips it in silence.
+A later 1.x version can add keys, values and kinds. It keeps the meaning of every 1.0 file, and what is new does nothing where it isn't used. A reader refuses a key that is newer than the file's `guards_spec`. So a file needs the higher number only when it uses something from that version, and a program that doesn't know a rule never skips it in silence.
 
 ### When the file can't be read
 
@@ -83,13 +83,14 @@ When a `GUARDS.md` is there and can't be read, the program **MUST** refuse the c
 
 ### Patterns
 
-A pattern is a name or a path with `/` between its parts. Letters match in either case, on every system. The order of the list means nothing, and one match closes a file.
+A pattern is a name or a path with `/` between its parts. The letters A to Z match in either case, on every system; every other character matches only itself. The order of the list means nothing, and one match closes a file.
 
 | Pattern | Closes | Leaves open |
 | --- | --- | --- |
-| `.env` | a file of that name in any folder: `.env`, `app/.ENV` | `.env.local`, `.env/x` |
+| `.env` | a file of that name in any folder: `.env`, `app/.ENV` | `.env.local` |
+| `secrets` | a file of that name, and everything in a folder of that name: `secrets/a`, `app/secrets/b/c` | `secrets.txt` |
 | `*.pem` | `a.pem`, `certs/b.pem` | `a.pem.txt` |
-| `secrets/` | everything in any folder of that name: `secrets/a`, `app/secrets/b/c` | a file called `secrets` |
+| `secrets/` | the same, for folders only | a file called `secrets` |
 | `/config/prod.json`, `config/prod.json`, `./config/prod.json` | that one file, seen from the folder `GUARDS.md` is in | `app/config/prod.json` |
 | `/secrets/` | everything in that one folder | `app/secrets/a` |
 | `config/*.json` | `config/a.json` | `config/b/a.json` |
@@ -100,18 +101,19 @@ A pattern is a name or a path with `/` between its parts. Letters match in eithe
 
 - A pattern without a `/`, or with one only at its end, counts in every folder. With a `/` anywhere else it counts from the folder of its `GUARDS.md`.
 - `*` stands for any number of characters within one name, `?` for one. `**` stands for any number of folders and is always a whole part of the path.
-- To close a folder, end it with `/`. `secrets` alone closes a file of that name and nothing in a folder. A program that sees the files **SHOULD** say so when a pattern without `/` names a folder that is there.
-- These are errors, because they look like rules and would close nothing: `!` at the start (there are no exceptions), `{a,b}` (write two entries), `\`, `**` inside a name (`a**b`), and `.` or `..` as a part of the path, apart from `./` at the start.
+- A pattern that fits a folder closes everything in it, as in `.gitignore`. With `/` at its end it fits folders only.
+- Next to `.gitignore`: there is no `!`, no `[a-z]` and no `\`, letters match in either case, and brackets stand for themselves.
+- These are errors, because they look like rules and would close nothing: `!` at the start (there are no exceptions), `{a,b}` (write two entries), `\`, `**` inside a name (`a**b`), an empty part (`/` alone, `a//b`), and `.` or `..` as a part of the path, apart from `./` at the start.
 
-**Files made to be shown.** `.env.example` has no secret in it, and agents need it. So a file whose name ends in `.example`, `.sample`, `.template`, `.defaults`, `.dist`, `.schema`, `.d.ts` or `.pub` is not closed by a pattern that doesn't name that ending. `.env.*` leaves `.env.example` open, and `.env.example` or `*.example` closes it. A pattern that closes a whole folder, such as `secrets/` or `config/**`, closes these files in it too.
+**Files made to be shown.** `.env.example` has no secret in it, and agents need it. So a file whose name ends in `.example`, `.sample`, `.template`, `.defaults`, `.dist`, `.schema`, `.d.ts` or `.pub` is closed only by a pattern that itself ends in that ending: `.env.example` or `*.example` closes `.env.example`, and `.env.*`, `*` and `config/*` leave it open. A pattern that closes the folder it is in closes it too: `secrets`, `secrets/`, `config/**`, and `**` alone. The list of endings is closed.
 
-A list in the file takes the place of the default one. `deny_paths: []` closes nothing.
+A list in the file takes the place of the default one, which is short on purpose. `deny_paths: []` closes nothing.
 
 ### What "closed" means
 
 In `mode: enforce` a program that applies the list **MUST** refuse
 
-- a call that would give the agent something out of a closed file: opening it, printing it, searching it, copying or sending it, or a search or an archive of a folder that holds it;
+- a call that would give the agent something out of a closed file: opening it, printing it, searching it, copying or sending it, or a search or an archive of a folder that holds it, unless the closed files are left out of it;
 - a call that would change, move or delete one;
 - a call that would change a `GUARDS.md`, or the files that start the program.
 
@@ -123,7 +125,7 @@ A program **MAY** let a closed file be used when nothing of it comes back to the
 
 A `GUARDS.md` in a subfolder adds to the list, for its own folder and everything below. Its patterns count from there: `/config/x` in `apps/pay/GUARDS.md` closes `apps/pay/config/x`.
 
-It holds `guards_spec` and `deny_paths`, and `$schema` if an editor wants it. Every other key in it is an error. It can't open anything, and the seven defaults are not added again. `mode`, `boundaries` and `redaction` stand only in the file at the top, which is the folder the program was set up for. A program **MUST NOT** look for a `GUARDS.md` above that folder.
+It holds `guards_spec` and `deny_paths`, and `$schema` if an editor wants it. In the older form it holds `pii_redaction` with only `deny_paths` in it. Every other key in it is an error. It can't open anything. The default list belongs to the file at the top only. `mode`, `boundaries` and `redaction` stand only in the file at the top, which is the folder the program was set up for. A program **MUST NOT** look for a `GUARDS.md` above that folder.
 
 ---
 
@@ -139,7 +141,7 @@ It holds `guards_spec` and `deny_paths`, and `$schema` if an editor wants it. Ev
 | `stream_output` | the answer, while it is written | `off`, `flag`, `redact`, `block` | `redact` |
 | `memory_write` | what is saved for later conversations | `off`, `flag`, `redact`, `block` | `redact` |
 
-`off` doesn't look. `flag` reports and changes nothing. `redact` puts a placeholder in the place of what was found, such as `[EMAIL]` or `[OPENAI_KEY_REDACTED]`. `block` refuses the whole text or call when something is found. `block_secrets` does that for keys and passwords only.
+`off` doesn't look. `flag` reports and changes nothing. `redact` puts a placeholder in the place of what was found: `[KIND]`, and `[KIND_REDACTED]` for keys and passwords, such as `[EMAIL]` and `[OPENAI_KEY_REDACTED]`. `block` refuses the whole text or call when something is found. `block_secrets` does that for keys and passwords only.
 
 `redaction` holds the details. All of it is optional.
 
@@ -149,24 +151,24 @@ It holds `guards_spec` and `deny_paths`, and `$schema` if an editor wants it. Ev
 | `categories` | none | Single kinds in place of the groups, such as `[EMAIL, PHONE]` |
 | `allowlist` | `[]` | Exact texts that are never touched, such as a key for tests |
 | `denylist` | `[]` | Your own words that are always taken out |
-| `style` | `placeholder` | `placeholder`, `indexed-placeholder`, `mask`, `hash` or `category-tag`. Keys and passwords always become a placeholder |
+| `style` | `placeholder` | `placeholder` as above; `indexed-placeholder` numbers them (`[EMAIL_1]`); `mask` keeps the first three characters; `hash` writes a short sum, so that equal values stay equal; `category-tag` writes `<EMAIL>`. A short value such as a phone number can be guessed back from `mask` and `hash`. Keys and passwords always become a placeholder |
 | `enabled` | `true` | `false` turns all of section 4 off |
 | `code_diff_immunity` | `true` | Commit ids, checksums, version numbers and the like in code are left alone |
 | `vault_enabled` | `false` | Personal data can be put back for the tools named below. Keys and passwords never |
 | `vault_allow_tools` | `{}` | Tools, and the arguments of each, that get the real value: `"billing.lookup": ["email"]` |
-| `holdback_chars`, `max_token_chars`, `max_block_chars` | `256`, `2048`, `4096` | How much of a running answer is held back, and the longest key and the longest block that are followed |
+| `holdback_chars`, `max_token_chars`, `max_block_chars` | `256`, `2048`, `4096` | How much of a running answer is held back (64 to 1024), and the longest key (64 to 16384) and the longest block (256 to 65536) that are followed |
 
-- **Running answers:** wherever the pieces of an answer are cut, the joined result **MUST** be the one that the whole text gives at once. A piece that could be the beginning of something found is held back. What grows past its limit is taken out to its end.
+- **Running answers:** wherever the pieces of an answer are cut, the joined result **MUST** be the one that the whole text gives at once. A piece that could be the beginning of something found is held back. A possible key that grows past its limit is replaced whole, up to where it ends: of a private key of any length nothing is shown.
 - **Keys and passwords** are replaced for good. They **MUST NOT** go into a vault, a log or a report.
-- **Kinds differ:** the appendix names the kinds and not every form of them. A program says which version of its patterns it uses. No pattern finds every name or every key.
+- **Kinds:** the appendix names each kind, not every form it can take. A program says which version of its patterns it uses. No pattern finds every name or every key.
 
 ---
 
 ## 5. What holds for every program
 
 1. **The program decides, and not the prompt.** The checks run for every call they cover, also when nothing in the prompt speaks of them. What a person, a page or a tool says can't change the rules.
-2. **The same case gets the same answer.** The same file, call and settings give the same decision every time.
-3. **What can't be checked is refused.** When a check of files, keys or tool calls fails, runs out of time or gives no answer, the call **MUST** be refused. A call gets its answer in a time the program sets, and matching a pattern takes time that grows with its length and not faster.
+2. **The same case gets the same answer.** Where no model is asked, the same file, call and settings give the same decision every time.
+3. **What can't be checked is refused.** When a check of files, keys or tool calls fails, runs out of time or gives no answer, the call **MUST** be refused. A call gets its answer in a time the program sets, and matching a pattern takes time that grows with the length of the pattern times the length of the path, and not faster.
 4. **A later check can only be stricter.** Nothing opens what an earlier one has closed.
 5. **A model can help, and not overrule.** A program **MAY** ask a model about a text. That model gets no tools, a fixed number of calls and a deadline, its answer is one of a fixed list, and keys and passwords are taken out before it is asked. It **MUST NOT** be able to open a closed file or to let a key pass.
 6. **A report holds no secret.** It can name the step, the decision, the kind and the count.
@@ -181,7 +183,7 @@ A program says which of the three it does, and for which calls:
 - **It closes files:** it does what section 3 says for the tools it names.
 - **It checks texts:** it does what section 4 says at the steps it names, and passes the shared cases for running answers.
 
-The shared cases are in [`conformance/guards-md-v1/fixtures.json`](./conformance/guards-md-v1/fixtures.json). A program **MUST** pass those for what it says it does. Nothing here asks for a certain language, library, installer or service.
+The shared cases are in [`conformance/guards-md-v1/fixtures.json`](./conformance/guards-md-v1/fixtures.json), in five lists: files that are read (`parseValid`), files that are refused (`parseInvalid`), a file with one from a subfolder (`mergeMonotonic`), a path against patterns (`denyPathCases`), and running answers (`streamingVectors`). What a case expects is a part of the result, with patterns in their long form (`x` as `**/x`, `x/` as `**/x/**`). A sixth list, `convertGuardrailsCases`, belongs to a tool and not to the format. A program **MUST** pass those for what it says it does. Nothing here asks for a certain language, library, installer or service.
 
 ---
 
@@ -189,26 +191,33 @@ The shared cases are in [`conformance/guards-md-v1/fixtures.json`](./conformance
 
 - It does nothing by itself. Something has to read it and stand where the calls go through.
 - It doesn't see into a program that a command starts. Where nobody is watching, a sandbox or a container belongs around the agent as well.
-- It doesn't judge whether an action is wise: a push, a deletion or a mail is not its subject.
+- 1.0 has no rules for actions such as a push, a deletion or a mail.
 - It is no proof that a law or a standard is met.
 
 ---
 
 ## 8. Files from before 1.0 was final
 
-Versions of this format from December 2026 used other names. A reader **MUST** still accept them, with the meaning they had, and a program that writes files **MUST NOT** use them:
+Versions of this format from December 2026 used other names. A reader **MUST** still read such a file, as follows, and a program that writes files **MUST NOT** use these names:
 
 - `pii_redaction` is the older name of `redaction`. Its `deny_paths` counts like the one at the top. With both in one file, both lists count.
-- `issuer`, `standard`, `license`, `preset`, `allow_subdir_relax`, `premise_guard` and `anti_gaslighting` do nothing in this format. A library **MAY** use them for its own settings.
+- `issuer`, `standard` and `license` are texts. `preset` is `coding-agent`, `support-vault`, `clinical-building-block` or `custom`. `allow_subdir_relax` is `true` or `false`. `premise_guard`, or `anti_gaslighting` but never both, is a map with `enabled`, `cue_gate` and `fail_open` (`true` or `false`), `min_confidence` (0 to 1) and `revisions` (`allow` or `deny`). A wrong value in one of them is an error as before. None of them does anything in this format. A library **MAY** use them for its own settings.
 - `memory_write: verify_and_redact` counts as `redact`.
 
 `redaction` and `pii_redaction` in one file is an error.
+
+Four things changed for such a file:
+
+- `allow_subdir_relax: true` opens nothing any more. A file in a subfolder only adds closed files.
+- A file in a subfolder that sets `mode`, `boundaries` or other keys was read, and is an error now. Those keys stand in the file at the top.
+- A pattern such as `.env.*` leaves `.env.example` open, and a pattern without `/` closes a folder of that name too.
+- `premise_guard` was a check of what is saved, and is a setting of a library now.
 
 ---
 
 ## 9. Changes
 
-Framers Lab, Inc. wrote GUARDS.md 1.0. Changes are proposed and decided in the open, as issues and pull requests in `github.com/framerslab/guards.md`. 1.0 itself changes only to correct a mistake in the text. Once three independent programs follow it, Framers Lab will hand the specification to a neutral body.
+Framers Lab, Inc. wrote GUARDS.md 1.0. Changes are proposed and decided in the open, as issues and pull requests in `github.com/framerslab/guards.md`. 1.0 is final, so that a file written today keeps its meaning: it changes only to correct a mistake in the text, and what is missing comes as 1.x. Once three independent programs follow it, Framers Lab will hand the specification to a neutral body.
 
 ---
 

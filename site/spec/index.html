@@ -247,18 +247,18 @@ guards_spec: "1.0"
     <section id="schema" class="doc-section" aria-labelledby="schema-title">
       <div class="wrap">
         <h2 id="schema-title">2. Reading the file</h2>
-        <p>The file is UTF-8, with or without a byte order mark, and with either kind of line end. Its first line is <code class="nb">---</code>. The next line that is only <code class="nb">---</code> ends the part that the program reads. Everything below is for people and the agent, and a reader <strong>MUST NOT</strong> take a rule from it.</p>
+        <p>The file is UTF-8, with or without a byte order mark, and with either kind of line end. Its first line is <code class="nb">---</code>, with nothing behind it. The next line that is only <code class="nb">---</code> ends the part that the program reads. Everything below is for people and the agent, and a reader <strong>MUST NOT</strong> take a rule from it.</p>
         <p>The first part is a small piece of YAML:</p>
         <ul class="plain-list">
-          <li>Keys at the top start at the beginning of a line. What belongs to a key is indented by two spaces, or by four below a key that is itself indented. Tabs are errors.</li>
-          <li>A list stands below its key with one <code class="nb">- </code> for each entry, or on one line in <code class="nb">[ ]</code> with commas. An empty list is <code class="nb">[]</code>.</li>
-          <li>A text may stand in single or double quotes. A pattern that starts with <code class="nb">*</code>, <code class="nb">[</code> or another sign that YAML reads in its own way has to. Quotes change nothing else.</li>
-          <li><code class="nb">#</code> starts a comment at the beginning of a line or after a space.</li>
+          <li>Keys at the top start at the beginning of a line. Each level below is indented two spaces more than the one above. A tab anywhere is an error.</li>
+          <li>A list stands below its key with one <code class="nb">- </code> for each entry, or on one line in <code class="nb">[ ]</code> with commas. An empty list is <code class="nb">[]</code>, and an empty map is <code class="nb">{}</code>.</li>
+          <li>A text may stand in single or double quotes. A text that starts with <code class="nb">*</code>, <code class="nb">[</code>, <code class="nb">{</code>, <code class="nb">!</code>, <code class="nb">&amp;</code>, <code class="nb">|</code>, <code class="nb">&gt;</code> or <code class="nb">@</code> must. In double quotes only <code class="nb">\"</code> and <code class="nb">\\</code> are changed, and in single quotes <code class="nb">''</code> stands for one. Without quotes, <code class="nb">true</code>, <code class="nb">false</code>, <code class="nb">null</code>, <code class="nb">~</code> and numbers are not texts; every other word is, <code class="nb">off</code>, <code class="nb">yes</code> and <code class="nb">no</code> too.</li>
+          <li><code class="nb">#</code> starts a comment at the beginning of a line or after a space, outside quotes.</li>
         </ul>
         <p>A reader <strong>MUST</strong> refuse the file, and say the line, for: a missing or unclosed <code class="nb">---</code>, a key it doesn't know at any level, a key that stands there twice, a value of the wrong type or outside its list, a key with nothing behind it, an empty entry, wrong indentation, and any other YAML such as anchors, tags and texts over several lines. A misspelt key is an error and never a weaker file.</p>
         <h3 id="versions">Versions</h3>
-        <p><code class="nb">guards_spec</code> <strong>MUST</strong> be there and <strong>MUST</strong> be <code class="nb">"1.0"</code>; <code class="nb">1.0</code> without quotes counts as the same. A reader <strong>MUST</strong> refuse a version it doesn't know and say which one it needs, for example: <code>GUARDS.<wbr>md line 2: this file is written for 1.1, <wbr>and this program reads 1.0. Update it</code>.</p>
-        <p>A later 1.x version can add keys. It keeps the meaning of every 1.0 file, and a new key does nothing where it isn't used. So a file needs the higher number only when it uses something from that version, and a program that doesn't know a rule never skips it in silence.</p>
+        <p><code class="nb">guards_spec</code> <strong>MUST</strong> be there and <strong>MUST</strong> be <code class="nb">"1.0"</code>; <code class="nb">1.0</code> without quotes counts as the same. A reader <strong>MUST</strong> refuse a version it doesn't know and say which one it needs, for example: <code>GUARDS.<wbr>md line 2: this file is written for 1.1, <wbr>and this program reads 1.0. Update the program</code>.</p>
+        <p>A later 1.x version can add keys, values and kinds. It keeps the meaning of every 1.0 file, and what is new does nothing where it isn't used. A reader refuses a key that is newer than the file's <code class="nb">guards_spec</code>. So a file needs the higher number only when it uses something from that version, and a program that doesn't know a rule never skips it in silence.</p>
         <h3 id="when-the-file-can-t-be-read">When the file can't be read</h3>
         <p>When a <code class="nb">GUARDS.md</code> is there and can't be read, the program <strong>MUST</strong> refuse the calls it covers until a person has corrected the file, in <code class="nb">dry-run</code> too. It <strong>MUST NOT</strong> go on with the defaults or with half of the file. Where there is no <code class="nb">GUARDS.md</code>, a program <strong>MAY</strong> use the defaults, and then says so.</p>
       </div>
@@ -268,7 +268,7 @@ guards_spec: "1.0"
       <div class="wrap">
         <h2 id="closed-files-title">3. Closed files</h2>
         <h3 id="patterns">Patterns</h3>
-        <p>A pattern is a name or a path with <code class="nb">/</code> between its parts. Letters match in either case, on every system. The order of the list means nothing, and one match closes a file.</p>
+        <p>A pattern is a name or a path with <code class="nb">/</code> between its parts. The letters A to Z match in either case, on every system; every other character matches only itself. The order of the list means nothing, and one match closes a file.</p>
         <div class="table-scroll">
           <table role="table" class="ruled-table stack-table labels-above">
             <thead role="rowgroup">
@@ -282,7 +282,12 @@ guards_spec: "1.0"
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">.env</code></span></th>
                 <td role="cell" data-label="Closes"><span class="cell">a file of that name in any folder: <code class="nb">.env</code>, <code class="nb">app/.ENV</code></span></td>
-                <td role="cell" data-label="Leaves open"><span class="cell"><code class="nb">.env.local</code>, <code class="nb">.env/x</code></span></td>
+                <td role="cell" data-label="Leaves open"><span class="cell"><code class="nb">.env.local</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">secrets</code></span></th>
+                <td role="cell" data-label="Closes"><span class="cell">a file of that name, and everything in a folder of that name: <code class="nb">secrets/a</code>, <code class="nb">app/secrets/b/c</code></span></td>
+                <td role="cell" data-label="Leaves open"><span class="cell"><code class="nb">secrets.txt</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">*.pem</code></span></th>
@@ -291,7 +296,7 @@ guards_spec: "1.0"
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">secrets/</code></span></th>
-                <td role="cell" data-label="Closes"><span class="cell">everything in any folder of that name: <code class="nb">secrets/a</code>, <code class="nb">app/secrets/b/c</code></span></td>
+                <td role="cell" data-label="Closes"><span class="cell">the same, for folders only</span></td>
                 <td role="cell" data-label="Leaves open"><span class="cell">a file called <code class="nb">secrets</code></span></td>
               </tr>
               <tr role="row">
@@ -335,15 +340,16 @@ guards_spec: "1.0"
         <ul class="plain-list">
           <li>A pattern without a <code class="nb">/</code>, or with one only at its end, counts in every folder. With a <code class="nb">/</code> anywhere else it counts from the folder of its <code class="nb">GUARDS.md</code>.</li>
           <li><code class="nb">*</code> stands for any number of characters within one name, <code class="nb">?</code> for one. <code class="nb">**</code> stands for any number of folders and is always a whole part of the path.</li>
-          <li>To close a folder, end it with <code class="nb">/</code>. <code class="nb">secrets</code> alone closes a file of that name and nothing in a folder. A program that sees the files <strong>SHOULD</strong> say so when a pattern without <code class="nb">/</code> names a folder that is there.</li>
-          <li>These are errors, because they look like rules and would close nothing: <code class="nb">!</code> at the start (there are no exceptions), <code class="nb">{a,b}</code> (write two entries), <code class="nb">\</code>, <code class="nb">**</code> inside a name (<code class="nb">a**b</code>), and <code class="nb">.</code> or <code class="nb">..</code> as a part of the path, apart from <code class="nb">./</code> at the start.</li>
+          <li>A pattern that fits a folder closes everything in it, as in <code class="nb">.gitignore</code>. With <code class="nb">/</code> at its end it fits folders only.</li>
+          <li>Next to <code class="nb">.gitignore</code>: there is no <code class="nb">!</code>, no <code class="nb">[a-z]</code> and no <code class="nb">\</code>, letters match in either case, and brackets stand for themselves.</li>
+          <li>These are errors, because they look like rules and would close nothing: <code class="nb">!</code> at the start (there are no exceptions), <code class="nb">{a,b}</code> (write two entries), <code class="nb">\</code>, <code class="nb">**</code> inside a name (<code class="nb">a**b</code>), an empty part (<code class="nb">/</code> alone, <code class="nb">a//b</code>), and <code class="nb">.</code> or <code class="nb">..</code> as a part of the path, apart from <code class="nb">./</code> at the start.</li>
         </ul>
-        <p><strong>Files made to be shown.</strong> <code class="nb">.env.example</code> has no secret in it, and agents need it. So a file whose name ends in <code class="nb">.example</code>, <code class="nb">.sample</code>, <code class="nb">.template</code>, <code class="nb">.defaults</code>, <code class="nb">.dist</code>, <code class="nb">.schema</code>, <code class="nb">.d.ts</code> or <code class="nb">.pub</code> is not closed by a pattern that doesn't name that ending. <code class="nb">.env.*</code> leaves <code class="nb">.env.example</code> open, and <code class="nb">.env.example</code> or <code class="nb">*.example</code> closes it. A pattern that closes a whole folder, such as <code class="nb">secrets/</code> or <code class="nb">config/**</code>, closes these files in it too.</p>
-        <p>A list in the file takes the place of the default one. <code class="nb">deny_paths: []</code> closes nothing.</p>
+        <p><strong>Files made to be shown.</strong> <code class="nb">.env.example</code> has no secret in it, and agents need it. So a file whose name ends in <code class="nb">.example</code>, <code class="nb">.sample</code>, <code class="nb">.template</code>, <code class="nb">.defaults</code>, <code class="nb">.dist</code>, <code class="nb">.schema</code>, <code class="nb">.d.ts</code> or <code class="nb">.pub</code> is closed only by a pattern that itself ends in that ending: <code class="nb">.env.example</code> or <code class="nb">*.example</code> closes <code class="nb">.env.example</code>, and <code class="nb">.env.*</code>, <code class="nb">*</code> and <code class="nb">config/*</code> leave it open. A pattern that closes the folder it is in closes it too: <code class="nb">secrets</code>, <code class="nb">secrets/</code>, <code class="nb">config/**</code>, and <code class="nb">**</code> alone. The list of endings is closed.</p>
+        <p>A list in the file takes the place of the default one, which is short on purpose. <code class="nb">deny_paths: []</code> closes nothing.</p>
         <h3 id="what-closed-means">What "closed" means</h3>
         <p>In <code class="nb">mode: enforce</code> a program that applies the list <strong>MUST</strong> refuse</p>
         <ul class="plain-list">
-          <li>a call that would give the agent something out of a closed file: opening it, printing it, searching it, copying or sending it, or a search or an archive of a folder that holds it;</li>
+          <li>a call that would give the agent something out of a closed file: opening it, printing it, searching it, copying or sending it, or a search or an archive of a folder that holds it, unless the closed files are left out of it;</li>
           <li>a call that would change, move or delete one;</li>
           <li>a call that would change a <code class="nb">GUARDS.md</code>, or the files that start the program.</li>
         </ul>
@@ -351,7 +357,7 @@ guards_spec: "1.0"
         <p>A program <strong>MAY</strong> let a closed file be used when nothing of it comes back to the agent, such as an app that loads its own <code class="nb">.env</code>. It <strong>MAY</strong> let an agent make a closed file that isn't there yet from an example. And it can only judge what it sees: a program <strong>MUST</strong> say what it doesn't look into, for example the inside of a script that a command starts.</p>
         <h3 id="inheritance">Subfolders</h3>
         <p>A <code class="nb">GUARDS.md</code> in a subfolder adds to the list, for its own folder and everything below. Its patterns count from there: <code class="nb">/config/x</code> in <code>apps/<wbr>pay/<wbr>GUARDS.<wbr>md</code> closes <code>apps/<wbr>pay/<wbr>config/x</code>.</p>
-        <p>It holds <code class="nb">guards_spec</code> and <code class="nb">deny_paths</code>, and <code class="nb">$schema</code> if an editor wants it. Every other key in it is an error. It can't open anything, and the seven defaults are not added again. <code class="nb">mode</code>, <code class="nb">boundaries</code> and <code class="nb">redaction</code> stand only in the file at the top, which is the folder the program was set up for. A program <strong>MUST NOT</strong> look for a <code class="nb">GUARDS.md</code> above that folder.</p>
+        <p>It holds <code class="nb">guards_spec</code> and <code class="nb">deny_paths</code>, and <code class="nb">$schema</code> if an editor wants it. In the older form it holds <code class="nb">pii_redaction</code> with only <code class="nb">deny_paths</code> in it. Every other key in it is an error. It can't open anything. The default list belongs to the file at the top only. <code class="nb">mode</code>, <code class="nb">boundaries</code> and <code class="nb">redaction</code> stand only in the file at the top, which is the folder the program was set up for. A program <strong>MUST NOT</strong> look for a <code class="nb">GUARDS.md</code> above that folder.</p>
       </div>
     </section>
 
@@ -403,7 +409,7 @@ guards_spec: "1.0"
             </tbody>
           </table>
         </div>
-        <p><code class="nb">off</code> doesn't look. <code class="nb">flag</code> reports and changes nothing. <code class="nb">redact</code> puts a placeholder in the place of what was found, such as <code class="nb">[EMAIL]</code> or <code>[OPENAI_<wbr>KEY_<wbr>REDACTED]</code>. <code class="nb">block</code> refuses the whole text or call when something is found. <code class="nb">block_secrets</code> does that for keys and passwords only.</p>
+        <p><code class="nb">off</code> doesn't look. <code class="nb">flag</code> reports and changes nothing. <code class="nb">redact</code> puts a placeholder in the place of what was found: <code class="nb">[KIND]</code>, and <code class="nb">[KIND_REDACTED]</code> for keys and passwords, such as <code class="nb">[EMAIL]</code> and <code>[OPENAI_<wbr>KEY_<wbr>REDACTED]</code>. <code class="nb">block</code> refuses the whole text or call when something is found. <code class="nb">block_secrets</code> does that for keys and passwords only.</p>
         <p><code class="nb">redaction</code> holds the details. All of it is optional.</p>
         <div class="table-scroll">
           <table role="table" class="ruled-table stack-table labels-above">
@@ -438,7 +444,7 @@ guards_spec: "1.0"
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">style</code></span></th>
                 <td role="cell" data-label="Default"><span class="cell"><code class="nb">placeholder</code></span></td>
-                <td role="cell" data-label="Meaning"><span class="cell"><code class="nb">placeholder</code>, <code>indexed-placeholder</code>, <code class="nb">mask</code>, <code class="nb">hash</code> or <code class="nb">category-tag</code>. Keys and passwords always become a placeholder</span></td>
+                <td role="cell" data-label="Meaning"><span class="cell"><code class="nb">placeholder</code> as above; <code>indexed-placeholder</code> numbers them (<code class="nb">[EMAIL_1]</code>); <code class="nb">mask</code> keeps the first three characters; <code class="nb">hash</code> writes a short sum, so that equal values stay equal; <code class="nb">category-tag</code> writes <code class="nb">&lt;EMAIL&gt;</code>. A short value such as a phone number can be guessed back from <code class="nb">mask</code> and <code class="nb">hash</code>. Keys and passwords always become a placeholder</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">enabled</code></span></th>
@@ -463,15 +469,15 @@ guards_spec: "1.0"
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">holdback_chars</code>, <code class="nb">max_token_chars</code>, <code class="nb">max_block_chars</code></span></th>
                 <td role="cell" data-label="Default"><span class="cell"><code class="nb">256</code>, <code class="nb">2048</code>, <code class="nb">4096</code></span></td>
-                <td role="cell" data-label="Meaning"><span class="cell">How much of a running answer is held back, and the longest key and the longest block that are followed</span></td>
+                <td role="cell" data-label="Meaning"><span class="cell">How much of a running answer is held back (64 to 1024), and the longest key (64 to 16384) and the longest block (256 to 65536) that are followed</span></td>
               </tr>
             </tbody>
           </table>
         </div>
         <ul class="plain-list">
-          <li><strong>Running answers:</strong> wherever the pieces of an answer are cut, the joined result <strong>MUST</strong> be the one that the whole text gives at once. A piece that could be the beginning of something found is held back. What grows past its limit is taken out to its end.</li>
+          <li><strong>Running answers:</strong> wherever the pieces of an answer are cut, the joined result <strong>MUST</strong> be the one that the whole text gives at once. A piece that could be the beginning of something found is held back. A possible key that grows past its limit is replaced whole, up to where it ends: of a private key of any length nothing is shown.</li>
           <li><strong>Keys and passwords</strong> are replaced for good. They <strong>MUST NOT</strong> go into a vault, a log or a report.</li>
-          <li><strong>Kinds differ:</strong> the appendix names the kinds and not every form of them. A program says which version of its patterns it uses. No pattern finds every name or every key.</li>
+          <li><strong>Kinds:</strong> the appendix names each kind, not every form it can take. A program says which version of its patterns it uses. No pattern finds every name or every key.</li>
         </ul>
       </div>
     </section>
@@ -481,8 +487,8 @@ guards_spec: "1.0"
         <h2 id="host-checks-title">5. What holds for every program</h2>
         <ol class="plain-list">
           <li><strong>The program decides, and not the prompt.</strong> The checks run for every call they cover, also when nothing in the prompt speaks of them. What a person, a page or a tool says can't change the rules.</li>
-          <li><strong>The same case gets the same answer.</strong> The same file, call and settings give the same decision every time.</li>
-          <li><strong>What can't be checked is refused.</strong> When a check of files, keys or tool calls fails, runs out of time or gives no answer, the call <strong>MUST</strong> be refused. A call gets its answer in a time the program sets, and matching a pattern takes time that grows with its length and not faster.</li>
+          <li><strong>The same case gets the same answer.</strong> Where no model is asked, the same file, call and settings give the same decision every time.</li>
+          <li><strong>What can't be checked is refused.</strong> When a check of files, keys or tool calls fails, runs out of time or gives no answer, the call <strong>MUST</strong> be refused. A call gets its answer in a time the program sets, and matching a pattern takes time that grows with the length of the pattern times the length of the path, and not faster.</li>
           <li><strong>A later check can only be stricter.</strong> Nothing opens what an earlier one has closed.</li>
           <li><strong>A model can help, and not overrule.</strong> A program <strong>MAY</strong> ask a model about a text. That model gets no tools, a fixed number of calls and a deadline, its answer is one of a fixed list, and keys and passwords are taken out before it is asked. It <strong>MUST NOT</strong> be able to open a closed file or to let a key pass.</li>
           <li><strong>A report holds no secret.</strong> It can name the step, the decision, the kind and the count.</li>
@@ -499,7 +505,7 @@ guards_spec: "1.0"
           <li><strong>It closes files:</strong> it does what section 3 says for the tools it names.</li>
           <li><strong>It checks texts:</strong> it does what section 4 says at the steps it names, and passes the shared cases for running answers.</li>
         </ul>
-        <p>The shared cases are in <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json"><code>conformance/<wbr>guards-md-v1/<wbr>fixtures.<wbr>json</code></a>. A program <strong>MUST</strong> pass those for what it says it does. Nothing here asks for a certain language, library, installer or service.</p>
+        <p>The shared cases are in <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json"><code>conformance/<wbr>guards-md-v1/<wbr>fixtures.<wbr>json</code></a>, in five lists: files that are read (<code class="nb">parseValid</code>), files that are refused (<code class="nb">parseInvalid</code>), a file with one from a subfolder (<code class="nb">mergeMonotonic</code>), a path against patterns (<code class="nb">denyPathCases</code>), and running answers (<code class="nb">streamingVectors</code>). What a case expects is a part of the result, with patterns in their long form (<code class="nb">x</code> as <code class="nb">**/x</code>, <code class="nb">x/</code> as <code class="nb">**/x/**</code>). A sixth list, <code>convertGuardrailsCases</code>, belongs to a tool and not to the format. A program <strong>MUST</strong> pass those for what it says it does. Nothing here asks for a certain language, library, installer or service.</p>
       </div>
     </section>
 
@@ -509,7 +515,7 @@ guards_spec: "1.0"
         <ul class="plain-list">
           <li>It does nothing by itself. Something has to read it and stand where the calls go through.</li>
           <li>It doesn't see into a program that a command starts. Where nobody is watching, a sandbox or a container belongs around the agent as well.</li>
-          <li>It doesn't judge whether an action is wise: a push, a deletion or a mail is not its subject.</li>
+          <li>1.0 has no rules for actions such as a push, a deletion or a mail.</li>
           <li>It is no proof that a law or a standard is met.</li>
         </ul>
       </div>
@@ -518,20 +524,27 @@ guards_spec: "1.0"
     <section id="older-files" class="doc-section" aria-labelledby="older-files-title">
       <div class="wrap">
         <h2 id="older-files-title">8. Files from before 1.0 was final</h2>
-        <p>Versions of this format from December 2026 used other names. A reader <strong>MUST</strong> still accept them, with the meaning they had, and a program that writes files <strong>MUST NOT</strong> use them:</p>
+        <p>Versions of this format from December 2026 used other names. A reader <strong>MUST</strong> still read such a file, as follows, and a program that writes files <strong>MUST NOT</strong> use these names:</p>
         <ul class="plain-list">
           <li><code class="nb">pii_redaction</code> is the older name of <code class="nb">redaction</code>. Its <code class="nb">deny_paths</code> counts like the one at the top. With both in one file, both lists count.</li>
-          <li><code class="nb">issuer</code>, <code class="nb">standard</code>, <code class="nb">license</code>, <code class="nb">preset</code>, <code>allow_<wbr>subdir_<wbr>relax</code>, <code class="nb">premise_guard</code> and <code class="nb">anti_gaslighting</code> do nothing in this format. A library <strong>MAY</strong> use them for its own settings.</li>
+          <li><code class="nb">issuer</code>, <code class="nb">standard</code> and <code class="nb">license</code> are texts. <code class="nb">preset</code> is <code class="nb">coding-agent</code>, <code class="nb">support-vault</code>, <code>clinical-building-block</code> or <code class="nb">custom</code>. <code>allow_<wbr>subdir_<wbr>relax</code> is <code class="nb">true</code> or <code class="nb">false</code>. <code class="nb">premise_guard</code>, or <code class="nb">anti_gaslighting</code> but never both, is a map with <code class="nb">enabled</code>, <code class="nb">cue_gate</code> and <code class="nb">fail_open</code> (<code class="nb">true</code> or <code class="nb">false</code>), <code class="nb">min_confidence</code> (0 to 1) and <code class="nb">revisions</code> (<code class="nb">allow</code> or <code class="nb">deny</code>). A wrong value in one of them is an error as before. None of them does anything in this format. A library <strong>MAY</strong> use them for its own settings.</li>
           <li><code>memory_<wbr>write: verify_<wbr>and_<wbr>redact</code> counts as <code class="nb">redact</code>.</li>
         </ul>
         <p><code class="nb">redaction</code> and <code class="nb">pii_redaction</code> in one file is an error.</p>
+        <p>Four things changed for such a file:</p>
+        <ul class="plain-list">
+          <li><code>allow_<wbr>subdir_<wbr>relax: true</code> opens nothing any more. A file in a subfolder only adds closed files.</li>
+          <li>A file in a subfolder that sets <code class="nb">mode</code>, <code class="nb">boundaries</code> or other keys was read, and is an error now. Those keys stand in the file at the top.</li>
+          <li>A pattern such as <code class="nb">.env.*</code> leaves <code class="nb">.env.example</code> open, and a pattern without <code class="nb">/</code> closes a folder of that name too.</li>
+          <li><code class="nb">premise_guard</code> was a check of what is saved, and is a setting of a library now.</li>
+        </ul>
       </div>
     </section>
 
     <section id="governance" class="doc-section" aria-labelledby="governance-title">
       <div class="wrap">
         <h2 id="governance-title">9. Changes</h2>
-        <p>Framers Lab, Inc. wrote GUARDS.md 1.0. Changes are proposed and decided in the open, as issues and pull requests in <code>github.<wbr>com/<wbr>framerslab/<wbr>guards.<wbr>md</code>. 1.0 itself changes only to correct a mistake in the text. Once three independent programs follow it, Framers Lab will hand the specification to a neutral body.</p>
+        <p>Framers Lab, Inc. wrote GUARDS.md 1.0. Changes are proposed and decided in the open, as issues and pull requests in <code>github.<wbr>com/<wbr>framerslab/<wbr>guards.<wbr>md</code>. 1.0 is final, so that a file written today keeps its meaning: it changes only to correct a mistake in the text, and what is missing comes as 1.x. Once three independent programs follow it, Framers Lab will hand the specification to a neutral body.</p>
       </div>
     </section>
 

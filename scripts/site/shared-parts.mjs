@@ -17,6 +17,17 @@ const [header, footer] = [read('header.html'), read('footer.html')];
 const fonts = ['next', 'mono'].map(family =>
   `  <link rel="preload" href="/fonts/atkinson-hyperlegible-${family}.woff2" as="font" type="font/woff2" crossorigin />`
 ).join('\n');
+const icons = [
+  '  <link rel="shortcut icon" href="/favicon.ico" />',
+  '  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" type="image/x-icon" />',
+  '  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />',
+  '  <link rel="icon" type="image/png" sizes="96x96" href="/icon-serp-96.png" />',
+  '  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />',
+  '  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />',
+  '  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />',
+  '  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />',
+  '  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />',
+].join('\n');
 const check = process.argv.includes('--check');
 
 const pages = fs.readdirSync(site, { recursive: true }).map(String).filter((f) => f.endsWith('.html')).sort();
@@ -32,7 +43,7 @@ for (const page of pages) {
   const parts = [[/^ *<header class="site-header">[\s\S]*?<\/header>/m, header], [/^ *<footer class="site-footer">[\s\S]*?<\/footer>/m, footer]];
   let next = text.replace(/<head>[\s\S]*?<\/head>/, head => {
     const clean = head.replace(/^ *<link rel="preload" href="\/fonts\/[^"]+\.woff2"[^>]*>\r?\n/gm, '');
-    const withIcon = clean.replace('href="/favicon-96x96.png"', 'href="/icon-serp-96.png"').replace('href="/favicon.ico" sizes="48x48"', 'href="/favicon.ico" sizes="48x48 96x96"');
+    const withIcon = clean.replace(/(?:^ *<link rel="(?:shortcut )?icon"[^>]*>\r?\n|^ *<link rel="apple-touch-icon"[^>]*>\r?\n)+/m, icons + '\n');
     return withIcon.replace(/^ *<meta name="theme-color"/m, line => fonts + '\n' + line);
   });
   if (!next.includes(fonts)) throw new Error(`${page} has no place for the font links`);

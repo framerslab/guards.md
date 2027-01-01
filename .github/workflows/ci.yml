@@ -194,10 +194,24 @@ jobs:
               if (!favRaw.includes("fill=\"#15854E\"") || !favRaw.includes("prefers-color-scheme: dark")) {
                 throw new Error("Missing direct fill or dark media rule in site/favicon.svg");
               }
+              const icoBuf = fs.readFileSync("site/favicon.ico");
+              if (icoBuf.length !== 15086 || icoBuf.readUInt16LE(2) !== 1 || icoBuf.readUInt16LE(4) !== 3) {
+                throw new Error("Expected 15086-byte 3-entry BMP/DIB site/favicon.ico, got " + icoBuf.length + " bytes");
+              }
+              for (const [idx, expectedW] of [[0, 16], [1, 32], [2, 48]]) {
+                const w = icoBuf.readUInt8(6 + idx * 16);
+                const off = icoBuf.readUInt32LE(6 + idx * 16 + 12);
+                if (w !== expectedW || icoBuf.readUInt32LE(off) !== 40) {
+                  throw new Error("Expected 40-byte BITMAPINFOHEADER BMP/DIB entry for " + expectedW + "x" + expectedW + " in site/favicon.ico");
+                }
+              }
               for (const p of fs.readdirSync("site", { recursive: true }).map(String).filter((f) => f.endsWith(".html")).map((f) => "site/" + f.replaceAll("\\", "/"))) {
                 const html = fs.readFileSync(p, "utf8");
                 if (!html.includes("class=\"theme-glyph\"") || !/href=\"\/blog\/\"[^>]*>Engineering notes<\/a>/.test(html)) {
                   throw new Error("Missing unified theme-glyph or Engineering notes footer link in " + p);
+                }
+                if (!html.includes("<link rel=\"shortcut icon\" href=\"/favicon.ico\" />") || !html.includes("href=\"/favicon-48x48.png\"") || !html.includes("href=\"/icon-serp-96.png\"")) {
+                  throw new Error("Missing canonical SERP favicon link tags in " + p);
                 }
                 if (/\sstyle="/.test(html)) {
                   throw new Error("Forbidden inline style attribute under CSP style-src self in " + p);

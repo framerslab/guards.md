@@ -7506,6 +7506,33 @@ const AGENT_NAMES = {
 const AGENTS_WITHOUT_HOOK = ['roo', 'continue', 'goose', 'aider'];
 const inWords = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
 
+// What Codex has on record for our check on this computer: 'approved', 'changed' since a person approved it, 'off', or 'waiting'. A hook of
+// a project runs there only after that approval. Codex 0.180 keeps it in its own settings, under the place of the file and the order in it,
+// with a sum of the hook as it reads it.
+function codexApproval(dir, below) {
+  const file = path.join(dir, AGENT_FILES.codex[0]);
+  const answers = [];
+  try {
+    const lines = (fs.readFileSync(path.join(codexHome(), 'config.toml'), 'utf8')).split(/\r?\n/).map((line) => line.trim());
+    const places = [...new Set([file, realPlace(file)])];
+    (openSettings(file, agentComments('codex')).value.hooks?.PreToolUse || []).forEach((group, g) => (group?.hooks || []).forEach((hook, h) => {
+      if (whoseHook(hook, 'codex', dir, below) !== 'ours') return;
+      const heads = places.flatMap((at) => [`[hooks.state.${JSON.stringify(`${at}:pre_tool_use:${g}:${h}`)}]`, `[hooks.state.'${at}:pre_tool_use:${g}:${h}']`]);
+      const from = lines.findIndex((line) => heads.includes(line));
+      if (from === -1) return;
+      const to = lines.findIndex((line, i) => i > from && line.startsWith('['));
+      const held = lines.slice(from + 1, to === -1 ? undefined : to);
+      const command = (process.platform === 'win32' && hook.commandWindows) || hook.command;
+      const read = { async: false, command, ...(hook.onFailure ? { onFailure: hook.onFailure } : {}), timeout: hook.timeout ?? 600, type: 'command' };
+      const sum = createHash('sha256').update(JSON.stringify({ event_name: 'pre_tool_use', hooks: [read], matcher: group.matcher })).digest('hex');
+      answers.push(held.some((line) => /^enabled\s*=\s*false\b/.test(line)) ? 'off' : held.some((line) => line.includes(`sha256:${sum}`)) ? 'approved' : 'changed');
+    }));
+  } catch {
+    // no settings of Codex here, or none of ours in the project
+  }
+  return answers[0] || 'waiting';
+}
+
 const CODEX_APPROVAL = 'Start codex in this folder, trust the project, then open /hooks and approve this hook. Until you do, Codex skips it, with --yolo too, and codex exec does not say so.';
 
 // ---------------------------------------------------------------------------
@@ -8501,7 +8528,7 @@ function applyHooksInstallation(args, opts = {}) {
       ...(gitIn.length > 0 && gitAt.inCommon ? [`The commit check is in this clone only (${here(gitAt.folder)}), and a clone does not bring it along. Whoever clones the repository runs this there once: npx guards-md install-hooks --agent git`] : []),
       ...oneSideIgnored(ctx, done),
       ...(fs.existsSync(path.join(dir, 'GUARDS.md')) || dryRun ? [] : ['There is no GUARDS.md here yet, so the built-in list counts. To write one: npx guards-md init']),
-      ...(done.includes('codex') ? [`Codex: ${codexChanged ? 'the hook has changed, so it has to be approved again. ' : ''}${codexChanged ? CODEX_APPROVAL : `${CODEX_APPROVAL[0].toLowerCase()}${CODEX_APPROVAL.slice(1)}`}`] : []),
+      ...(done.includes('codex') && codexApproval(dir, gitFolderBelowTop(dir) || '') !== 'approved' ? [`Codex: ${codexChanged ? 'the hook has changed, so it has to be approved again. ' : ''}${codexChanged ? CODEX_APPROVAL : `${CODEX_APPROVAL[0].toLowerCase()}${CODEX_APPROVAL.slice(1)}`}`] : []),
     ]);
     const added = fromComputer.filter((a) => done.includes(a));
     say('Good to know:', [
@@ -9081,8 +9108,14 @@ function cmdDoctor(args) {
     if (AGENTS_WITHOUT_HOOK.includes(agent)) configured = configured && present.length === relFiles.length;
     if (agent === 'aider' && configured) configured = fs.readFileSync(path.join(dir, relFiles[0]), 'utf8').includes('deny-paths-hook.mjs');
     if (agent === 'claude' && configured && below === '' && gitTopLevel(dir)) note = 'start it at the top of the repository. Started in a folder below, Claude Code does not see the check.';
-    if (agent === 'codex' && present.length > 0) note = `Doctor cannot see whether the hook is approved. ${CODEX_APPROVAL}`;
-    return { agent, configured, files: present, ...(note ? { note } : {}) };
+    const approval = agent === 'codex' && configured ? codexApproval(dir, below) : '';
+    if (approval) {
+      note = approval === 'approved' ? 'approved in Codex on this computer.'
+        : approval === 'off' ? 'SWITCHED OFF in Codex on this computer, so nothing is checked there. Open /hooks in codex and switch it on.'
+          : approval === 'changed' ? 'NOT APPROVED any more on this computer: the hook has changed since, and Codex skips it. Open /hooks in codex and approve it again.'
+            : `NOT APPROVED yet on this computer, so nothing is checked in Codex. ${CODEX_APPROVAL}`;
+    }
+    return { agent, configured, files: present, ...(approval ? { approval } : {}), ...(note ? { note } : {}) };
   });
 
   const git = gitCheckOf(dir, below);

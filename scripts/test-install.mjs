@@ -2,6 +2,7 @@
 // test-install.mjs: what `init --hooks` writes for the coding agents, and where it must write nothing. Each case has a home
 // folder of its own. scripts/agents starts the real programs; this one is quick and needs nothing but Node and git.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -64,7 +65,25 @@ await group(async () => {
   is('Codex: the hook refuses when it cannot start', p.json('.codex/hooks.json').hooks.PreToolUse[0].hooks[0].onFailure === 'block');
   is('Codex: the installer says that the hook has to be approved', /\/hooks/.test(r.out) && /--yolo/.test(r.out), r.out);
   const doctor = p.cli(p.dir, 'doctor');
-  is('Codex: doctor says so too', doctor.exit === 0 && /cannot see whether the hook is approved/.test(doctor.out), doctor.out);
+  is('Codex: doctor says that nobody has approved it', doctor.exit === 0 && /NOT APPROVED yet on this computer/.test(doctor.out), doctor.out);
+  {
+    // As Codex 0.180 writes it when a person approves the hook in /hooks.
+    const file = path.join(p.dir, '.codex/hooks.json');
+    const [{ matcher, hooks: [hook] }] = p.json('.codex/hooks.json').hooks.PreToolUse;
+    const command = (process.platform === 'win32' && hook.commandWindows) || hook.command;
+    const sum = (one) => createHash('sha256').update(JSON.stringify({ event_name: 'pre_tool_use', hooks: [{ async: false, command: one, onFailure: 'block', timeout: 600, type: 'command' }], matcher })).digest('hex');
+    const write = (more) => fs.writeFileSync(path.join(p.home, '.codex/config.toml'), `model = "x"\n\n[hooks.state.${JSON.stringify(`${file}:pre_tool_use:0:0`)}]\n${more}\n\n[projects."/x"]\ntrust_level = "trusted"\n`);
+    fs.mkdirSync(path.join(p.home, '.codex'), { recursive: true });
+    const said = () => JSON.parse(p.cli(p.dir, 'doctor', '--json').out).agents.find((a) => a.agent === 'codex').approval;
+    write(`enabled = true\ntrusted_hash = "sha256:${sum(command)}"`);
+    is('Codex: doctor sees the approval', said() === 'approved' && /approved in Codex on this computer/.test(p.cli(p.dir, 'doctor').out), said());
+    is('Codex: the installer does not ask for it again', !/open \/hooks/.test(p.cli(p.dir, 'init', '--hooks').out));
+    write(`enabled = true\ntrusted_hash = "sha256:${sum('node old.mjs')}"`);
+    is('Codex: doctor sees that the hook has changed since', said() === 'changed', said());
+    write(`enabled = false\ntrusted_hash = "sha256:${sum(command)}"`);
+    is('Codex: doctor sees that it is switched off', said() === 'off', said());
+    fs.rmSync(path.join(p.home, '.codex'), { recursive: true });
+  }
   is('Claude Code: no Write(path) rules, which it warns about at every start', p.json('.claude/settings.json').permissions.deny.every((x) => !x.startsWith('Write(')));
   is('OpenCode: no settings file, which OpenCode 1 and 2 read differently', !p.has('.opencode/opencode.json'));
   const deny = p.json('.claude/settings.json').permissions.deny;

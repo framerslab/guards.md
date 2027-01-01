@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PackageId>Guards.Md</PackageId>
-    <Version>1.4.0</Version>
+    <Version>1.5.0</Version>
     <Authors>Framers Lab, Inc.</Authors>
     <Description>AI agent guardrails from a GUARDS.md file: says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is writing it. For .NET 8.</Description>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>

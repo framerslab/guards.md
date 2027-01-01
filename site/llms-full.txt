@@ -1668,14 +1668,14 @@ npx guards-md init --hooks
 | Language | Install | Good to know |
 | JavaScript, TypeScript | `npm install guards-sdk` | For Node 18 and newer, Deno, Bun, Cloudflare Workers and the browser. It needs no other package. |
 | Python | `pip install guards-md` | For Python 3.9 and newer, tested with 3.11 to 3.13. It needs no other package. The command `guards-md` comes with it. |
-| Go | `go get guards.md@v1.4.0` | For Go 1.22 and newer, without dependencies. As a command: `go run guards.md/cmd/guards-md@latest` |
-| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.4.0 guards` | For Rust 1.74 and newer. Its only dependency is regex-lite. Not on crates.io yet, so cargo takes it from the repository. |
-| Java, Kotlin, Scala | `curl -LO https://github.com/framerslab/guards.md/releases/download/v1.4.0/guards-md-1.4.0.jar` | One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries. Not on Maven Central yet. |
+| Go | `go get guards.md@v1.5.0` | For Go 1.22 and newer, without dependencies. As a command: `go run guards.md/cmd/guards-md@latest` |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.5.0 guards` | For Rust 1.74 and newer. Its only dependency is regex-lite. Not on crates.io yet, so cargo takes it from the repository. |
+| Java, Kotlin, Scala | `curl -LO https://github.com/framerslab/guards.md/releases/download/v1.5.0/guards-md-1.5.0.jar` | One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries. Not on Maven Central yet. |
 | .NET, C# | `dotnet add package Guards.Md` | For .NET 8 and newer, without other packages. Tested with .NET 8. |
 | Ruby | `gem install guards-md` | For Ruby 3.1 and newer, without other gems. |
-| PHP | `curl -fsSL --create-dirs -o src/Guards.php https://raw.githubusercontent.com/framerslab/guards.md/v1.4.0/packages/guards-php/src/Guards.php` | One file for PHP 8.1 and newer. Not on Packagist yet, so this puts it into your project. |
+| PHP | `curl -fsSL --create-dirs -o src/Guards.php https://raw.githubusercontent.com/framerslab/guards.md/v1.5.0/packages/guards-php/src/Guards.php` | One file for PHP 8.1 and newer. Not on Packagist yet, so this puts it into your project. |
 
-None of them needs an account, and all of them are under Apache-2.0. The JavaScript, Python, Go, Rust, Java and Ruby versions run the same [69 shared test cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on every change. The .NET and PHP versions have tests of their own.
+None of them needs an account, and all of them are under Apache-2.0. All eight run the same [163 shared test cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on every change.
 
 ### The same example in each language
 
@@ -1700,9 +1700,8 @@ import {
 
 const policy = parseGuardsPolicy(`---
 guards_spec: "1.0"
-pii_redaction:
-  deny_paths:
-    - "**/.env"
+deny_paths:
+  - ".env"
 ---`);
 const guard = createGuardPipeline({ policy });
 const chunks = [
@@ -1732,9 +1731,8 @@ from guards_md import (
 
 policy = parse_guards_policy("""---
 guards_spec: "1.0"
-pii_redaction:
-  deny_paths:
-    - "**/.env"
+deny_paths:
+  - ".env"
 ---
 """)
 chunks = ["sk-" + "proj-" + "9K8mN7pQ6rS5tU4v", "W3xY2zA1bC0dE9fG8hJ7kL6m"]
@@ -1765,9 +1763,8 @@ import (
 func main() {
     policy, err := guards.ParsePolicy(`---
 guards_spec: "1.0"
-pii_redaction:
-  deny_paths:
-    - "**/.env"
+deny_paths:
+  - ".env"
 ---
 `)
     if err != nil {
@@ -1799,9 +1796,8 @@ use guards::{match_deny_path, parse_policy, StreamOptions, StreamRedactor};
 fn main() {
     let policy = parse_policy(r#"---
 guards_spec: "1.0"
-pii_redaction:
-  deny_paths:
-    - "**/.env"
+deny_paths:
+  - ".env"
 ---
 "#).unwrap();
     let mut guard = StreamRedactor::new(StreamOptions::from_policy(&policy));
@@ -1832,9 +1828,8 @@ public class Example {
         var policy = Guards.parsePolicy("""
             ---
             guards_spec: "1.0"
-            pii_redaction:
-              deny_paths:
-                - "**/.env"
+            deny_paths:
+              - ".env"
             ---
             """);
         var guard = new StreamRedactor(policy);
@@ -1865,9 +1860,8 @@ using Guards.Md;
 var policy = GuardsEngine.ParsePolicy("""
     ---
     guards_spec: "1.0"
-    pii_redaction:
-      deny_paths:
-        - "**/.env"
+    deny_paths:
+      - ".env"
     ---
     """);
 var chunks = new[]
@@ -1898,9 +1892,8 @@ require "guards_md"
 policy = GuardsMd.parse_policy(<<~POLICY)
   ---
   guards_spec: "1.0"
-  pii_redaction:
-    deny_paths:
-      - "**/.env"
+  deny_paths:
+    - ".env"
   ---
 POLICY
 chunks = ["sk-" + "proj-" + "9K8mN7pQ6rS5tU4v", "W3xY2zA1bC0dE9fG8hJ7kL6m"]
@@ -1927,9 +1920,8 @@ use GuardsMd\Guards;
 $policy = Guards::parsePolicy(<<<'POLICY'
 ---
 guards_spec: "1.0"
-pii_redaction:
-  deny_paths:
-    - "**/.env"
+deny_paths:
+  - ".env"
 ---
 POLICY);
 $chunks = [
@@ -2257,7 +2249,7 @@ Both commands work offline once the package is on the machine.
 # every GUARDS.md here
 npx guards-md check .
 
-# the 69 shared test cases
+# the 163 shared test cases
 npx guards-md verify-conformance
 ```
 
@@ -2368,7 +2360,7 @@ The difference shows when nothing matches. With GUARDS.md, a call that opens no 
 
 ### Side by side
 
-| Question | GUARDS.md 1.4.0 | GUARDRAILS.md 1.1.0 |
+| Question | GUARDS.md 1.5.0 | GUARDRAILS.md 1.1.0 |
 | Made by | Framers Lab | Nico Lumma, NMA.vc |
 | Licence | Apache-2.0 | Apache-2.0 |
 | What you write | Closed files, and what happens to secrets in texts | Rules for actions: reading, writing, the shell, MCP calls, starting other agents |

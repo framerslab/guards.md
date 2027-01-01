@@ -1,6 +1,6 @@
 {
   "name": "mcp-guards",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "mcpName": "io.github.framerslab/mcp-guards",
   "description": "AI agent guardrails for MCP servers: refuses calls that break a rule in your GUARDS.md and takes secrets out of what comes back.",
   "license": "Apache-2.0",

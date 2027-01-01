@@ -1,12 +1,12 @@
 {
   "name": "guards-md",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "AI agent guardrails in one file: set up a GUARDS.md in a repository, check it, and keep the agent to it.",
   "contextFileName": "GUARDS.md",
   "mcpServers": {
     "guards-md": {
       "command": "npx",
-      "args": ["-y", "guards-md@1.4.0", "mcp-server"]
+      "args": ["-y", "guards-md@1.5.0", "mcp-server"]
     }
   }
 }

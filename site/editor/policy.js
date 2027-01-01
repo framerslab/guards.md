@@ -1,4 +1,4 @@
-import { createDefaultGuardsPolicy, matchDenyPath as matches, parseGuardsPolicy, writtenPatterns } from './reader.js?v=20261231z';
+import { createDefaultGuardsPolicy, matchDenyPath as matches, parseGuardsPolicy, writtenPatterns } from './reader.js?v=20270101a';
 
 export function matchDenyPath(file, patterns = createDefaultGuardsPolicy().piiRedaction.denyPaths) {
   return matches(file, patterns);

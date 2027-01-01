@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compileSessionOverlayFromPrompt as compile, normalizeDenyPattern, parseGuardsPolicy } from '../packages/guards-cli/guards-core.mjs';
+import { compileSessionOverlayFromPrompt as compile, mergeSessionOverlay, normalizeDenyPattern, parseGuardsPolicy } from '../packages/guards-cli/guards-core.mjs';
 import { mcpServerName } from '../packages/guards-cli/guards-md.mjs';
 import { compilePolicyFromPrompt as compileOnSite } from '../site/guards-compiler.js';
 import worker from '../site/_worker.js';
@@ -212,6 +212,27 @@ for (const part of [0, 1, 2]) {
     await wrap.end();
   });
 }
+
+// An app may hand the rules to the library itself. What is no rule stops it there too, and is not taken for an empty list.
+about('rules of a wrong type in the library', async () => {
+  const project = parseGuardsPolicy(policy());
+  const merge = (rules) => {
+    try {
+      return mergeSessionOverlay(project, rules);
+    } catch (err) {
+      return err;
+    }
+  };
+  for (const rules of [{ actions: ['deploy'] }, { actions: 'deny' }, { actions: null }, { actions: { deploy: 'allow' } }, { denyPaths: 'billing/' }, { denyPaths: ['billing/', 5] }, { deny_paths: [''] }, { denylist: 'acme' }, { denylist: {} }, '{"actions":{"deploy":"deny"}}', [{ actions: { deploy: 'deny' } }]]) {
+    const got = merge(rules);
+    is(`${JSON.stringify(rules)} is refused`, got instanceof Error && got.name === 'GuardsPolicyParseError', got);
+  }
+  for (const rules of [{ denyPaths: ['billing/'], denylist: ['acme'], actions: { deploy: 'deny' } }, { deny_paths: ['billing/'], denylist: ['acme'], actions: { deploy: 'deny' } }, { ...compile('do not deploy, keep billing/ closed and never show the word acme'), denylist: ['acme'] }]) {
+    const got = merge(rules);
+    is(`${JSON.stringify(rules)} counts`, got.actions?.deploy === 'deny' && got.actions.send_email === 'ask' && got.piiRedaction.denyPaths.includes('**/billing/**') && got.piiRedaction.denyPaths.includes('**/.env') && got.piiRedaction.denylist.join() === 'acme', got);
+  }
+  is('no rules change nothing', [null, undefined, {}].every((rules) => JSON.stringify(merge(rules)) === JSON.stringify(project)));
+});
 
 about('links and folders in place of the file', async () => {
   const p = place();

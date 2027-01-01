@@ -897,21 +897,24 @@ export function mergeGuardsPolicies(parent, child) {
   };
 }
 
+// What denyPaths and denylist of a session may be: texts with something in them, each of at most 2,048 characters.
+const isSessionList = (list) => Array.isArray(list) && list.every((one) => typeof one === 'string' && one.trim() !== '' && one.length <= 2048 && !one.includes('\0'));
+
+/**
+ * The policy with the rules of a session on top, which can only add limits. Rules of a wrong type throw a GuardsPolicyParseError, as a mistake in
+ * GUARDS.md does: nobody can tell what they were to refuse.
+ */
 export function mergeSessionOverlay(basePolicy, overlay) {
   const base = clonePlain(basePolicy || createDefaultGuardsPolicy());
-  if (!overlay || typeof overlay !== 'object') return base;
-  const extraDenyPaths = Array.isArray(overlay.denyPaths)
-    ? overlay.denyPaths.filter((p) => typeof p === 'string' && p.trim()).map(normalizeDenyPattern)
-    : [];
-  const extraDenylist = Array.isArray(overlay.denylist)
-    ? overlay.denylist.filter((s) => typeof s === 'string' && s.length > 0 && s.length <= base.piiRedaction.maxTokenChars)
-    : [];
-  const extraActions = overlay.actions && typeof overlay.actions === 'object' && !Array.isArray(overlay.actions)
-    ? validateActionsSection(overlay.actions)
-    : {};
-  base.piiRedaction.denyPaths = unionStrings(base.piiRedaction.denyPaths, extraDenyPaths);
+  if (overlay === null || overlay === undefined) return base;
+  if (typeof overlay !== 'object' || Array.isArray(overlay)) throw new GuardsPolicyParseError('the rules of a session must be an object with denyPaths, denylist and actions');
+  for (const key of ['denyPaths', 'deny_paths', 'denylist']) {
+    if (overlay[key] !== undefined && !isSessionList(overlay[key])) throw new GuardsPolicyParseError(`${key} in the rules of a session must be a list of texts, none of them empty or over 2,048 characters`);
+  }
+  const extraDenylist = (overlay.denylist || []).filter((text) => text.length <= base.piiRedaction.maxTokenChars);
+  base.piiRedaction.denyPaths = unionStrings(base.piiRedaction.denyPaths, unionStrings(overlay.denyPaths, overlay.deny_paths).map(normalizeDenyPattern));
   base.piiRedaction.denylist = unionStrings(base.piiRedaction.denylist, extraDenylist);
-  base.actions = mergeActionMaps(base.actions || {}, extraActions);
+  base.actions = mergeActionMaps(base.actions || {}, overlay.actions === undefined ? {} : validateActionsSection(overlay.actions));
   return base;
 }
 
@@ -6259,8 +6262,7 @@ export function readSessionText(text, now = Date.now()) {
   if (said.version !== undefined && said.version !== '1.0' && said.version !== 1) return bad('"version" in it is not "1.0"');
   for (const key of ['sessionId', 'createdAt']) if (said[key] !== undefined && typeof said[key] !== 'string') return bad(`"${key}" in it is not a text`);
   for (const key of ['denyPaths', 'deny_paths', 'denylist']) {
-    const isList = said[key] === undefined || (Array.isArray(said[key]) && said[key].every((one) => typeof one === 'string' && one.trim() !== '' && one.length <= 2048 && !one.includes('\0')));
-    if (!isList) return bad(`"${key}" in it is not a list of ${key === 'denylist' ? 'words' : 'paths'}`);
+    if (said[key] !== undefined && !isSessionList(said[key])) return bad(`"${key}" in it is not a list of ${key === 'denylist' ? 'words' : 'paths'}`);
   }
   let actions = {};
   try {

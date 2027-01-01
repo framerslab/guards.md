@@ -263,6 +263,8 @@ export interface GuardsSessionOverlay {
   createdAt?: string;
   expiresAt?: string;
   denyPaths?: string[];
+  /** The spelling of GUARDS.md for denyPaths. */
+  deny_paths?: string[];
   denylist?: string[];
   actions?: Record<string, GuardsActionRule>;
 }
@@ -327,6 +329,7 @@ export declare function mergeActionMaps(
   childActions?: Record<string, GuardsActionRule>,
 ): Record<string, GuardsActionRule>;
 export declare function mergeGuardsPolicies(parent: GuardsPolicy, child: GuardsPolicy): GuardsPolicy;
+/** Adds the rules of a session to a policy. They can only add limits. Rules of a wrong type throw a GuardsPolicyParseError. */
 export declare function mergeSessionOverlay(basePolicy: GuardsPolicy, overlay: GuardsSessionOverlay | null | undefined): GuardsPolicy;
 export declare function evaluateActionGate(
   policy: GuardsPolicy,

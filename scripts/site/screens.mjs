@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Opens every page of site/ in a real browser at many widths, in dark and light, and measures what a reader would notice:
-// sideways scrolling, text under 16 px, contrast under 10 to 1, targets that are hard to hit, and a menu that does not work.
+// sideways scrolling, text under 16 px, contrast under 10 to 1, targets that are hard to hit, a key alone on a row, a command, an
+// example or a table that breaks inside a name, and a menu that does not work.
 //
 //   node scripts/site/screens.mjs [--pages /,/spec/] [--widths 320,390,768,1440] [--themes dark,light] [--shots <folder>] [--full]
 //   node scripts/site/screens.mjs --card      draws site/og-image.png from scripts/site/og-image.html
@@ -80,7 +81,68 @@ const measure = () => {
       found.push('cut off: ' + el.textContent.trim().slice(0, 40));
     }
   }
-  for (const t of document.querySelectorAll('.table-scroll:has(.stack-table)')) if (window.innerWidth <= 760 && t.scrollWidth > t.clientWidth + 1) found.push(`a table that should stack is cut off by ${t.scrollWidth - t.clientWidth} px`);
+  for (const t of document.querySelectorAll('.table-scroll')) if (t.checkVisibility() && t.scrollWidth > t.clientWidth + 1) found.push(`a table is cut off by ${t.scrollWidth - t.clientWidth} px, and its keys stand alone on a row`);
+  // A key that fell to a row of its own, although its group has more in it.
+  const shown = (e) => e.checkVisibility({ checkVisibilityCSS: true }) && e.getBoundingClientRect().width > 1 && !e.matches('.visually-hidden');
+  for (const key of document.querySelectorAll('main :is(button, .plain-btn, .copy-key)')) {
+    const others = [...key.parentElement.children].filter((e) => e !== key && shown(e));
+    if (!shown(key) || !others.length) continue;
+    const a = key.getBoundingClientRect();
+    if (!others.some((e) => { const b = e.getBoundingClientRect(); return b.top < a.bottom - 2 && b.bottom > a.top + 2; })) found.push(`a key stands alone on a row: "${key.textContent.trim().slice(0, 30)}"`);
+  }
+  // Where the lines of a text end: what stands before the end, what comes after it, and whether the page put the end there
+  // (with a <wbr> or a new element) or the browser did.
+  const ends = (el) => {
+    const list = [];
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let before = '';
+    let y = null;
+    while (walk.nextNode()) {
+      const node = walk.currentNode;
+      if (node.parentElement.closest('button, .visually-hidden')) continue;
+      for (let i = 0; i < node.data.length; i += 1) {
+        if (/\s/.test(node.data[i])) { before += node.data[i]; continue; }
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        const r = range.getClientRects()[0];
+        if (!r) continue;
+        if (y !== null && r.top > y + r.height / 2) list.push({ before: before.slice(-60), after: node.data.slice(i, i + 12), placed: i === 0 });
+        y = r.top;
+        before += node.data[i];
+      }
+    }
+    return list;
+  };
+  const torn = new Map();
+  const tear = (kind, { before, after }) => torn.set(kind, [...(torn.get(kind) || []), `"${before.trimEnd().slice(-16)} / ${after.trim()}"`]);
+  // Dashes at the start of a flag, and a line that ends inside a name. An address may go on after a slash.
+  const flag = (e) => /(^|[\s("'])--?$/.test(e.before);
+  const name = (e) => !e.placed && /[^\s/]$/.test(e.before);
+  for (const el of document.querySelectorAll('main :is(code, pre, th, td)')) {
+    if (!el.checkVisibility() || el.closest('.visually-hidden') || el.parentElement.closest('code, pre')) continue;
+    const box = el.matches('pre');
+    const cell = el.matches('th, td');
+    const strict = box || el.matches('.mono-cell') || (!cell && el.closest('.cmd-box, .copy-row, th, td'));
+    // A box that holds a file, an example or a picture of a folder keeps its lines: what wraps would read as another setting.
+    const keeps = box && !el.matches('.file-pre, .diff-pre') && /\n[ \t]+\S/.test(el.textContent);
+    for (const e of ends(el)) {
+      if (flag(e)) tear('a flag breaks after its dashes', e);
+      else if (strict && name(e)) tear('a command or an example breaks inside a name', e);
+      else if (cell && !e.placed && /\w$/.test(e.before) && /^\w/.test(e.after)) tear('a cell of a table breaks inside a word', e);
+      else if (keeps && !/\n\s*$/.test(e.before)) tear('a line of a file wraps', e);
+    }
+    if (box && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).maskImage === 'none') found.push(`a box is cut off at its right edge without a sign: "${el.textContent.trim().slice(0, 24)}"`);
+  }
+  for (const [kind, list] of torn) found.push(`${kind}, ${list.length} times: ${[...new Set(list)].slice(0, 3).join(', ')}`);
+  // A label of the chart that runs into its number.
+  for (const way of document.querySelectorAll('.way')) {
+    if (!way.checkVisibility()) continue;
+    const label = document.createRange();
+    label.selectNodeContents(way.querySelector('dt'));
+    const n = way.querySelector('.count').getBoundingClientRect();
+    if ([...label.getClientRects()].some((r) => r.right > n.left && r.left < n.right && r.bottom > n.top && r.top < n.bottom)) found.push(`a label of the chart runs into its number, cut off: "${way.querySelector('dt').textContent}"`);
+  }
   const rgb = (c) => (c.match(/[\d.]+/g) || []).map(Number);
   const light = ([r, g, b]) => [r, g, b].map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
   const behind = (e) => {

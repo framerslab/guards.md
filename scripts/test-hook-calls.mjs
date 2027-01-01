@@ -712,7 +712,7 @@ await ask({ command: makeKey, want: 'refused' });
 fs.unlinkSync(path.join(project, 'new.pem'));
 for (const command of [
   'mkdir -p certs && openssl req -x509 -newkey rsa:2048 -nodes -keyout certs/dev.key -out certs/dev.crt -subj /CN=localhost 2>/dev/null && ls certs',
-  'openssl genrsa -out new.key 2048', 'openssl genpkey -algorithm ed25519 -out new.key', 'openssl ecparam -name prime256v1 -genkey -noout -out new.key',
+  'openssl genrsa -out new.key 2048', 'umask 077; openssl genrsa -out new.key 2048', 'set -eu; openssl genpkey -algorithm ed25519 -out new.pem', 'openssl genpkey -algorithm ed25519 -out new.key', 'openssl ecparam -name prime256v1 -genkey -noout -out new.key',
 ]) await ask({ command, want: 'allowed' });
 for (const command of [
   'openssl genrsa -out certs/server.pem 2048', 'cp certs/server.pem new.pem && ' + makeKey, 'openssl pkey -in certs/server.pem -out new.pem',
@@ -1083,8 +1083,8 @@ for (const command of ['ls secrets', 'ls -la secrets && du -sh secrets', 'mv dee
   ...(process.platform === 'win32' ? [] : ['cat /etc/hosts', 'ls /tmp', 'cat /tmp/notes-of-nobody.txt'])]) await ask({ command, want: 'allowed', dir: wholes });
 // What a build makes again may be deleted, also when the list closes it. It may not be copied, moved or sent.
 const made = copyOf('made-again', (text) => text.replace(/deny_paths:[\s\S]*?\n---/, 'deny_paths: [.env, dist/, node_modules/, secrets/]\n---'));
-for (const file of ['dist/a.js', 'node_modules/x/index.js', 'secrets/a.txt']) { fs.mkdirSync(path.dirname(path.join(made, file)), { recursive: true }); fs.writeFileSync(path.join(made, file), 'x\n'); }
-for (const command of ['rm -rf dist', 'rm -rf node_modules && npm ci', 'rm -rf dist/ && npm run build', 'rm -rf node_modules/.cache node_modules/x', 'npx rimraf dist', "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"", 'npm run build', 'ls node_modules']) await ask({ command, want: 'allowed', dir: made });
+for (const file of ['dist/a.js', 'dist/maps/a.map', 'dist/js/b.js', 'node_modules/x/index.js', 'secrets/a.txt']) { fs.mkdirSync(path.dirname(path.join(made, file)), { recursive: true }); fs.writeFileSync(path.join(made, file), 'x\n'); }
+for (const command of ['rm -rf dist', 'rm -rf node_modules && npm ci', 'rm -rf dist/ && npm run build', 'rm -rf node_modules/.cache node_modules/x', 'rm -rf ./dist/maps && npm run build', 'rm -rf dist/{maps,js}', 'rm -rf dist/* && npm run build', 'rm dist/a.js', 'npx rimraf dist/maps', 'npx rimraf dist', `python3 -c "import shutil; shutil.rmtree('dist/maps')"`, `node -e "require('fs').rmSync('dist/maps', { recursive: true })"`, "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"", 'npm run build', 'ls node_modules']) await ask({ command, want: 'allowed', dir: made });
 for (const command of ['rm -rf secrets', 'rm -rf dist secrets', 'mv dist old', 'cp -r dist public', 'aws s3 sync dist s3://bucket', 'cat dist/a.js', "node -e \"require('fs').rmSync('secrets', { recursive: true })\""]) await ask({ command, want: 'refused', dir: made });
 // A text too long to be a name, and a folder that nobody may look into, as the volume of a database in Docker leaves it: neither ends the check.
 await ask({ command: `python3 - <<'EOF'

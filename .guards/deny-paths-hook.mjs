@@ -7599,22 +7599,40 @@ function runHookRuntime(deps) {
   const PS_LEAVES_OUT_RE = /^-[ic]?(?:ne|not(?:like|match|contains|in))$/i;
   const PS_SAYS_RE = /^(?:write-(?:host|output|verbose|warning|error|information|debug)|read-host|throw)$/i;
   const PS_SWITCH_RE = /^-(?:simplematch|casesensitive|quiet|list|allmatches|notmatch|raw|noemphasis|force|nonewline|passthru|recurse|whatif|confirm|append|noclobber)$/i;
-  const PS_PICKS_RE = /(?:^|[\s)}\]'"])-[ic]?(?:eq|like|match|contains|in)\s+@?\(?\s*(?:(["'])[^"'\n]*\1\s*,\s*)*$/i;
+  const PS_PICKS_RE = /(?:^|[\s)}\]'"])-[ic]?(?:eq|like|match|in)\s+@?\(?\s*(?:(["'])[^"'\n]*\1\s*,\s*)*$/i;
   // In front of a quote and behind it. `held`: the text may still go into a command around it, Get-Content ('x' -replace 'x','.env').
   const PS_TEXTS = [
-    { front: /(?:^|[\s)}\]'"])-[ic]?(?:ne|not(?:like|match|contains|in)|split)\s+@?\(?\s*(?:(["'])[^"'\n]*\1\s*,\s*)*$/i },
+    { front: /(?:^|[\s)}\]'"])-[ic]?(?:ne|not(?:like|match|contains|in)|contains|split)\s+@?\(?\s*(?:(["'])[^"'\n]*\1\s*,\s*)*$/i },
     // Where-Object { $_.Name -eq '.env' } picks the file: a text only as long as no command behind it takes what was picked.
     { front: PS_PICKS_RE, back: /^(?![\s\S]*(?:\b(?:get-(?:content|item)|gc|cat|type|gi|select-string|sls|(?:copy|move|remove|rename|invoke)-item|cpi|cp|copy|mi|mv|move|ri|rm|del|erase|rni|ii|(?:set|add|clear)-content|sc|ac|clc|import-\w+|compress-archive|foreach-object|start-process|readall\w+|openread|opentext|streamreader|node|python\d?|git|tar|curl)\b|%\s*\{|&\s*\$))/i, held: true },
+    { front: /(?:^|[;{}(\n])\s*(?:get-content|gc|cat|type)\s[^|;\n]*\|\s*(?:where-object|where|\?)\s*\{[^|;\n{}]*\s-[ic]?(?:eq|like|match|in)\s+(?:(["'])[^"'\n]*\1\s*,\s*)*$/i, back: /^(?![\s\S]*\b(?:get-(?:content|item)|gc|cat|type|gi|select-string|sls|(?:copy|move|remove|rename|invoke)-item|cpi|cp|copy|mi|mv|move|ri|rm|del|erase|rni|ii|import-\w+|compress-archive|start-process|readall\w+|openread|opentext|streamreader|node|python\d?|git|tar|curl)\b)/i, held: true },
     { front: /-[ic]?replace\s+(?:(["'])[^"'\n]*\1\s*,\s*)?$/i, held: true },
     { front: /\.(?:Replace|Contains|StartsWith|EndsWith|IndexOf|LastIndexOf|Split|Trim|TrimStart|TrimEnd|Equals)\s*\(\s*(?:(["'])[^"'\n]*\1\s*,\s*)?$/i, held: true },
     { front: /\b(?:select-string|sls)\s+(?:-(?:simplematch|casesensitive|quiet|list|allmatches|notmatch|raw|noemphasis)\s+)*$/i, back: /^(?![^|;\n]*\s-pattern\b)/i },
     { front: /(?:^|[|;&{}(\n])\s*(?:git|grep|rg|findstr|gh|npm|pnpm|yarn|dotnet|cargo|go|jq)\s[^|;&\n(){}]*$/i }, // its words are judged as the command's
     { front: /\s-pattern\s+(?:(["'])[^"'\n]*\1\s*,\s*)*$/i },
     { front: /(?:^|[|;{}(\n])\s*(?:write-(?:host|verbose|warning|error|information|debug)|read-host|throw)\b[^|;\n(){}]*$/i },
-    { front: /(?:^|[|;{}(\n])\s*(?:(?:set|add)-content|sc|ac)\b[^|;\n(){}]*\s-value\s+(?:(["'])[^"'\n]*\1\s*,\s*)*$/i },
-    { front: /(?:^|[|;{}(\n])\s*(?:(?:set|add)-content|sc|ac)\s+(?:-(?:literal)?path\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s"'|;(){}-][^\s"'|;(){}]*)\s+(?:(["'])[^"'\n]*\1\s*,\s*)*$/i },
+    { front: /(?:^|[|;{}(\n])\s*(?:(?:set|add)-content|sc|ac)\b[^|;\n(){}]*\s-value\s+@?\(?\s*(?:(["'])[^"'\n]*\1\s*,\s*)*$/i },
+    { front: /(?:^|[|;{}(\n])\s*(?:(?:set|add)-content|sc|ac)\s+(?:-(?:literal)?path\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s"'|;(){}-][^\s"'|;(){}]*)\s+(?:-(?:nonewline|force|passthru)\s+|-encoding\s+[\w-]+\s+)*(?:(["'])[^"'\n]*\1\s*,\s*)*$/i },
     { front: /(?:^|[;{}(\n])\s*(?:(?:write-output|echo)\s+)?(?:(["'])[^"'\n]*\1\s*,\s*)*$/i, back: /^(?:\s*,\s*(["'])[^"'\n]*\1)*\s*\|\s*(?:out-file|(?:set|add)-content|sc|ac|tee-object|out-null|out-host|write-host|clip|set-clipboard)\b/i },
   ];
+  // A here-string without its text. With `code` what stands in $( ) stays.
+  const blankAround = (text, code) => {
+    let out = '';
+    let open = 0;
+    for (let i = 0; i < text.length; i += 1) {
+      if (code && open === 0 && text[i] === '$' && text[i + 1] === '(') {
+        open = 1;
+        out += '$(';
+        i += 1;
+      } else {
+        if (open > 0 && text[i] === '(') open += 1;
+        else if (open > 0 && text[i] === ')') open -= 1;
+        out += open > 0 || text[i] === '\n' ? text[i] : ' ';
+      }
+    }
+    return out;
+  };
   // Whether one of the brackets that are still open here belongs to a command or to a call that opens a file.
   const isHeld = (before) => {
     let open = 0;
@@ -8775,8 +8793,15 @@ function runHookRuntime(deps) {
     // A folder that is closed as a whole, given to a command that takes it along or away.
     // rm -rf node_modules && npm ci: what a build makes again may go, also when the list closes it.
     const MADE_AGAIN_RE = /(?:^|[\\/])(?:node_modules|dist|build|out|target|coverage|\.next|\.nuxt|\.svelte-kit|\.turbo|\.cache|\.parcel-cache|__pycache__|\.pytest_cache|\.mypy_cache|\.?venv)[\\/]*$/i;
+    // rm -rf node_modules/.cache: what stands in such a folder may go as well, when the folder's own pattern is what closes it.
+    const isInMadeAgain = (cwd, file) => {
+      const abs = hPath.resolve(cwd, file);
+      const hit = deniedAt({ abs, real: resolveRealPathBestEffort(abs) });
+      return Boolean(hit) && MADE_AGAIN_RE.test(hit.pat.replace(/\/\*\*$/, '')) && !isOwn(cwd, file);
+    };
+    const isMadeAgain = (cwd, file) => MADE_AGAIN_RE.test(file) || isInMadeAgain(cwd, file);
     const refuseClosed = (cwd, file, goes = false) => {
-      if (!file || file.includes(UNKNOWN) || file.includes('\0') || file.length > STRING_MAX || (goes && MADE_AGAIN_RE.test(file))) return;
+      if (!file || file.includes(UNKNOWN) || file.includes('\0') || file.length > STRING_MAX || (goes && isMadeAgain(cwd, file))) return;
       const pat = closesFolder(repoRootRaw, repoRootReal, hPath.resolve(cwd, file));
       if (pat) refuseRead(`${toolName} on "${file}": the folder is closed with all that is in it (matched "${pat}")`);
     };
@@ -9045,7 +9070,7 @@ function runHookRuntime(deps) {
         const python = /^(?:i?python|pypy)/.test(lang);
         const near = powerShell && !lang ? 600 : 80; // how much in front of a text says what it is for
         const cmdlets = powerShell && !lang; // PowerShell itself: ` is no quote there, and a here-string is one text whatever stands in it
-        if (cmdlets) given = given.replace(/@(["'])[ \t]*\r?\n([\s\S]*?)\r?\n\1@/g, (all, q, body) => (/^\s*[\w.\\/:~$-]+\s*$/.test(body) || (q === '"' && body.includes('$(')) ? all : all.replace(/[^\n]/g, ' ')));
+        if (cmdlets) given = given.replace(/@(["'])[ \t]*\r?\n([\s\S]*?)\r?\n\1@/g, (all, q, body) => (/^\s*[\w.\\/:~$-]+\s*$/.test(body) ? all : blankAround(all, q === '"')));
         const isMade = (from, to) => !marks || marks.some(([a, b]) => a < to && from < b);
         const text = marks ? given : (lang === 'tclsh' ? given.replace(/\b(open|source|exec\s+\w+)\s+(?!["-])([^\s\]"]+)/g, '$1 "$2"') : /^(?:js|python|ruby|awk)$/.test(familyOf(lang)) ? given.replace(/\\\r?\n/g, '') : given).replace(/(?:\bqq?|%[qQ])([([{<|!/])([^)\]}>|!/\n]*)[)\]}>|!/]/g, '"$2"').replace(/\bqw\s*[([{<]([^)\]}>]*)[)\]}>]/g, (_m, body) => body.trim().split(/\s+/).map((word) => `"${word}"`).join(', ')); // Perl's q(.env) and qw(.env), Ruby's %q(.env)
         const inQuotes = (from) => Array.from(from.matchAll(cmdlets ? /(["'])((?:(?!\1)[^\n]){1,4096})\1/g : python ? /(["'])((?:(?!\1)[^\\\n]|\\.){1,4096})\1/g : /(["'`])((?:(?!\1)[^\\\n]|\\.){1,4096})\1/g));
@@ -9161,6 +9186,7 @@ function runHookRuntime(deps) {
             noted = true;
           }
           const there = exists(cwd, file);
+          if (/(?:\bshutil\s*\.\s*rmtree|\brm(?:dir)?(?:Sync)?|\brimraf(?:Sync)?)\s*\(\s*$/.test(before) && there && isMadeAgain(cwd, file)) continue;
           if (justData(before, after) || (!there && !OWN_HINT_RE.test(file) && (!deniedByName(file) || isOnlyWord(file))) || isQuoted(m.index, m.index + m[0].length)) continue;
           if (!opens && !writes && !(cmdlets && PS_PICKS_RE.test(before))) continue; // it prints, compares or counts: nothing in it opens a file
           const flows1 = there ? heldIn(cwd, file) : [];
@@ -10891,7 +10917,7 @@ function runHookRuntime(deps) {
         const creates = head === 'openssl' && ((args[0]?.text === 'req' && has(/^-newkey$/) && has(/^-keyout$/) && has(/^-out$/))
             || (/^(?:genrsa|genpkey)$/.test(args[0]?.text) && has(/^-out$/)) || (args[0]?.text === 'ecparam' && has(/^-genkey$/) && has(/^-out$/)))
           && !has(/^-(?:in|key|text|pubkey|paramfile|config)$/) && !depth && !c.sub && !c.from.length
-          && units.every((v) => v.c.n >= c.n || v.own.length === 0 || /^(?:cd|pushd|set-location|mkdir|md|new-item|ni|echo|printf|write-host|out-null|test|\[|test-path)$/i.test(v.head));
+          && units.every((v) => v.c.n >= c.n || v.own.length === 0 || /^(?:cd|pushd|set-location|mkdir|md|new-item|ni|echo|printf|write-host|out-null|test|\[|test-path|umask|set|export|true|:|ls|date)$/i.test(v.head));
         for (const w of files) {
           if (creates && w.generated && !w.text.includes(UNKNOWN) && !hasPattern(w.glob)) {
             const [file] = pathsOf(w, cwd);
@@ -10900,14 +10926,9 @@ function runHookRuntime(deps) {
               continue;
             }
           }
-          if (takesAll && !into.includes(w.text)) for (const file of pathsOf(w, cwd)) refuseClosed(cwd, file, REMOVER_RE.test(head) && !/^(?:mv|move|mi|move-item)$/i.test(head));
-          // rm -rf node_modules/.cache: what stands in such a folder may go as the folder itself, when the folder's own pattern is what closes it.
-          const goes = (file) => {
-            const abs = hPath.resolve(cwd, file);
-            const hit = deniedAt({ abs, real: resolveRealPathBestEffort(abs) });
-            return Boolean(hit) && MADE_AGAIN_RE.test(hit.pat.replace(/\/\*\*$/, '')) && !isOwn(cwd, file);
-          };
-          if (REMOVER_RE.test(head) && !/^(?:mv|move|mi|move-item)$/i.test(head) && !w.text.includes(UNKNOWN) && pathsOf(w, cwd).every(goes)) continue;
+          const goes = REMOVER_RE.test(head) && !/^(?:mv|move|mi|move-item)$/i.test(head);
+          if (goes && !w.text.includes(UNKNOWN) && pathsOf(w, cwd).every((file) => isInMadeAgain(cwd, file))) continue;
+          if (takesAll && !into.includes(w.text)) for (const file of pathsOf(w, cwd)) refuseClosed(cwd, file, goes);
           if (touchesOnly && !w.text.includes(UNKNOWN) && pathsOf(w, cwd).every((file) => !isOwn(cwd, file) && !IGNORE_FILE_RE.test(`/${file}`))) continue;
           // python3 find.py '\.env\.example' gives a script a pattern. It counts as a name where a file of that name is there.
           const isSearched = !changes && INTERPRETER_RE.test(head) && pathsOf(w, cwd).some((file) => file.includes('\\'));

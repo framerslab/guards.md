@@ -677,6 +677,17 @@ await group(async () => {
   is('without its note nothing is installed, since uninstall would not know it', r.exit === 1 && /managed\.json is left as it is: it cannot be written/.test(r.out) && !p.has('.claude'), r.out);
   for (const rel of ['.guards/deny-paths-hook.mjs', '.codex/hooks.json']) mode(p, rel, 0o444);
   is('sync --check writes nothing, so it passes in a read-only copy', p.cli(p.dir, 'sync', '--check').exit === 0);
+  // Without what the note says nobody knows what is installed, or what was there before. So each command stops at it, in one line.
+  const u = place('unreadable-note');
+  u.cli(u.dir, 'init', '--agent', 'codex');
+  mode(u, '.guards/managed.json', 0o200);
+  for (const args of [['init', '--agent', 'claude'], ['init', '--agent', 'claude', '--json'], ['sync'], ['sync', '--check'], ['uninstall'], ['doctor']]) {
+    const said = u.cli(u.dir, ...args);
+    is(`${args.join(' ')} says that the note cannot be read, and ends with 1`, said.exit === 1 && /managed\.json.* cannot be read \(EACCES\)/.test(said.out) && !/node:|^ +at /m.test(said.out) && (args[0] === 'doctor' || said.out.trim().split('\n').length === 1), said.out);
+  }
+  mode(u, '.guards/managed.json', 0o644);
+  is('and none of them wrote anything or took anything out', !u.has('.claude') && u.has('.codex/hooks.json') && u.json('.guards/managed.json').agents.join() === 'codex');
+  is('once it may be read, uninstall does its work', u.cli(u.dir, 'uninstall').exit === 0 && !u.has('.guards') && !u.has('.codex'));
   const q = place('read-only-folder');
   mode(q, '.', 0o555);
   const plain = q.cli(q.dir, 'init');

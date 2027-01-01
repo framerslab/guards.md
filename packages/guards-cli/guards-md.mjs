@@ -7834,13 +7834,17 @@ function isOwnFile(dir, name) {
     return false;
   }
 }
+// What to do next, where the reason does not say it.
+const withNextStep = (why) => `${why}.${/run this again$/.test(why) ? '' : ' Put that right, then run this again.'}`;
 // The check that stands in .guards now, or null. Ends the program before anything is written when the place is taken by something else, or
-// when the check or its note may not be written. `looks` is for sync --check, which writes nothing and runs on read-only copies too.
+// when the check or its note may not be read or written. `looks` is for sync --check, which writes nothing and runs on read-only copies too.
 function ownHookOrExit(dir, looks = false) {
   const hookPath = path.join(dir, HOOK_FILE);
+  const noteFile = path.join(dir, '.guards/managed.json');
   try {
     refuseElsewhere(dir, hookPath);
-    if (!looks) for (const file of [hookPath, path.join(dir, '.guards/managed.json')]) refuseUnwritable(file);
+    if (!looks) for (const file of [hookPath, noteFile]) refuseUnwritable(file);
+    readOwnText(noteFile); // it is written last, and what is wrong with it has to come out first
     const now = readOwnText(hookPath);
     const name = now === null ? 'managed.json' : 'deny-paths-hook.mjs';
     const file = path.join(dir, '.guards', name);
@@ -7848,7 +7852,7 @@ function ownHookOrExit(dir, looks = false) {
     return now;
   } catch (err) {
     if (!(err instanceof LeaveAlone)) throw err;
-    console.error(`No agent was set up. ${err.message}.`);
+    console.error(`No agent was set up. ${withNextStep(err.message)}`);
     process.exit(1);
   }
 }
@@ -8595,8 +8599,10 @@ const openCodeRuleKey = (r) => `${r?.action}:${r?.resource}:${r?.effect}`;
 
 // What was installed here. 1.3.2 and earlier kept the note out of git, so a second clone has none or an empty one, and a merge can
 // damage it. Then what those versions wrote is recognised by its order, and `guessed` says why, so that a person can be told.
+// A note that is there and may not be read is no reason to guess: `unread` is the reason then.
 function readManagedManifest(dir) {
   const file = path.join(dir, '.guards', 'managed.json');
+  const empty = { agents: [], notSetUp: [], claudePermissionsDeny: [], openCodePermissions: [], createdFiles: [], wereEmpty: {}, asWritten: {} };
   let note = null;
   let why = 'This checkout holds no note of what was installed (versions before 1.3.3 kept it out of git)';
   try {
@@ -8609,7 +8615,8 @@ function readManagedManifest(dir) {
         why = `${file}, the note of what was installed, is empty`;
       }
     }
-  } catch {
+  } catch (err) {
+    if (err.isUnread) return { ...empty, unread: err.reason };
     // damaged
   }
   const below = gitFolderBelowTop(dir) || '';
@@ -8619,7 +8626,6 @@ function readManagedManifest(dir) {
     const known = (list) => (Array.isArray(list) ? list.filter((a) => ALL_CODING_AGENTS.includes(a)) : []);
     return { wereEmpty: {}, asWritten: {}, ...note, agents: known(note.agents), notSetUp: known(note.notSetUp), old: !Array.isArray(note.agents) };
   }
-  const empty = { agents: [], notSetUp: [], claudePermissionsDeny: [], openCodePermissions: [], createdFiles: [], wereEmpty: {}, asWritten: {} };
   if (!installed) return empty;
   let listed = [];
   try {
@@ -10178,6 +10184,10 @@ function cmdUninstall(args) {
   const here = hereIn(dir);
   const below = gitFolderBelowTop(dir) || '';
   const note = readManagedManifest(dir);
+  if (note.unread) {
+    console.error(`Nothing was taken out: .guards/managed.json says what was there before guards-md, and ${note.unread}. Once you may read it, run this again.`);
+    process.exit(1);
+  }
   const created = new Set(note.createdFiles);
   const removed = [];
   const left = []; // what could not be cleaned, with the reason
@@ -10211,7 +10221,7 @@ function cmdUninstall(args) {
   // What is ours and could not be taken out is named, and the run ends with 1. The note stays too then, for the run that finishes this.
   let isUnfinished = false;
   const staysOurs = (file, why) => {
-    say(`${here(file)} could not be cleaned: ${why}.${/run this again$/.test(why) ? '' : ' Put that right, then run this again.'}`);
+    say(`${here(file)} could not be cleaned: ${withNextStep(why)}`);
     process.exitCode = 1;
     isUnfinished = true;
   };
@@ -10728,6 +10738,7 @@ function cmdDoctor(args) {
   const here = hereIn(dir);
   const off = claudeHooksOff(dir);
   const noted = readManagedManifest(dir);
+  const unknown = noted.unread ? `.guards/managed.json says which agents are to have the check, and ${noted.unread}. Once you may read it, run this again.` : '';
   const agents = Object.entries(AGENT_FILES).map(([agent, relFiles]) => {
     const present = relFiles.filter((f) => fs.existsSync(path.join(dir, f)));
     let configured = checkOfAgent(agent, dir, below) !== '';
@@ -10807,14 +10818,14 @@ function cmdDoctor(args) {
   const saidOfLock = jsonOut ? '' : tellLock(dir, lock);
   const starts = agents.filter((a) => a.configured && a.agent !== 'git-hooks' && !AGENTS_WITHOUT_HOOK.includes(a.agent)).map((a) => AGENT_NAMES[a.agent]);
   const isMissing = !hookInstalled && starts.length > 0;
-  const ok = tree.ok && !isMissing && !agents.some((a) => a.lost) && (!hookInstalled || selfTest.passed) && !gitHalf && lock.left.every((l) => l.policy) && !/^NOT /.test(saidOfLock);
+  const ok = tree.ok && !unknown && !isMissing && !agents.some((a) => a.lost) && (!hookInstalled || selfTest.passed) && !gitHalf && lock.left.every((l) => l.policy) && !/^NOT /.test(saidOfLock);
   const report = {
     ok,
     rootDir: dir,
     policyValid: tree.ok,
     filesChecked: tree.filesChecked,
     errors: tree.errors,
-    warnings: tree.warnings,
+    warnings: unknown ? [...tree.warnings, unknown] : tree.warnings,
     hookInstalled,
     ...(hookInstalled ? { hookVersion: hookVersion || 'unknown', programVersion: CLI_VERSION } : {}),
     selfTest,
@@ -10837,6 +10848,7 @@ function cmdDoctor(args) {
       console.log(`  Check:    ${isMissing ? `not installed, and ${inWords(starts)} would start it from ${HOOK_FILE}. ${PUT_BACK}` : !hookInstalled ? 'not installed' : hookVersion ? 'installed, not tried' : hookUnread ? `NOT TRIED. ${here(hookPath)} is left as it is: ${hookUnread}. Once you may read it, run this again.`
         : `NOT TRIED. ${here(hookPath)} is not what guards-md ${CLI_VERSION} or an earlier version writes, and doctor starts no other file. ${isOwnFile(dir, 'deny-paths-hook.mjs') ? 'To have it written again' : 'Move it away. To have the check written again'}: npx guards-md sync`}`);
     }
+    if (unknown) console.log(`  Note:     ${unknown}`);
     if (hookVersion && hookVersion !== CLI_VERSION) console.log(`  Version:  the check in this project is from ${hookVersion}, and this is ${CLI_VERSION}. To bring it up to date: npx guards-md sync`);
     const checked = wired.filter((a) => !AGENTS_WITHOUT_HOOK.includes(a));
     const told = wired.filter((a) => AGENTS_WITHOUT_HOOK.includes(a));

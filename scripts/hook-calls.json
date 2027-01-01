@@ -3790,7 +3790,8 @@
       "ssh -o \"ProxyCommand=nc -x localhost:1080 %h %p\" host uptime",
       "ssh -o ProxyCommand=\"cloudflared access ssh --hostname %h\" host ls",
       "ssh -J jump host uptime",
-      "scp -o \"ProxyCommand=ssh -i ~/.ssh/id_rsa -W %h:%p jump\" a host:b"
+      "scp -o \"ProxyCommand=ssh -i ~/.ssh/id_rsa -W %h:%p jump\" a host:b",
+      "ed -s README.md <<'E'\na\n! cat .env is refused\n.\nw\nq\nE"
     ],
     "code: what is filled in later, shown in part, or only looks like a value": [
       "DB_PASS~WORD: z.string().min(8),",

@@ -7243,7 +7243,8 @@ function runHookRuntime(deps) {
         if (said.some((text) => /disableAllHooks/.test(text)) && said.some((text) => programName(text) === 'claude')) refuseChange(`claude with disableAllHooks, which would switch this hook off ${HUMAN}`);
         if (/^(?:select-string|sls|get-content|gc|type|findstr|(?:copy|move|remove)-item)$/i.test(head)) for (const w of args) w.dots = true; // on Windows * takes .env as well
         if (/^(?:vim?|nvim|ex|ed)$/.test(head)) {
-          for (const text of [...args.map((w) => w.text), ...textsInto(u)]) {
+          // What stands between a, i or c and a dot is text that goes into the file.
+          for (const text of [...args.map((w) => w.text), ...textsInto(u).map((one) => one.replace(/^[\d.$,%]*[aic]!?[ \t]*\n[\s\S]*?(?:^\.[ \t]*$|$(?![\s\S]))/gm, ''))]) {
             for (const m of text.matchAll(/[^\s"'()|,[\]]*ignore\b/g)) if (IGNORE_FILE_RE.test(`/${hPath.basename(m[0])}`)) record(cwd, m[0], () => null);
             for (const m of text.matchAll(/(?:^|[|\n+])[\s:]*(?:(?:sil(?:ent)?!?|keepalt|noautocmd|lockmarks)\s+)*(?:[%\d.$,]*)(r|re|read|e|edit|w|wq|write|sav|saveas|sp|split|vs|vsplit|tabe|tabedit)!?\s+([^\s|!][^\s|]*)/g)) look(cwd, m[2], /^(?:w|wq|write|sav|saveas)$/.test(m[1]));
             for (const m of text.matchAll(/(?:^|[|\n+])[\s:]*(?:(?:sil(?:ent)?!?|keepalt|noautocmd|lockmarks)\s+)*(?:[%\d.$,]*)(?:(?:r|re|read|w|write)\s*)?!\s*([^\n]+)/g)) runText(m[1], cwd);

@@ -61,7 +61,9 @@ const CLI_VERSION = '1.5.0';
 const FENCE_START = '<!-- guards-md:start -->';
 const FENCE_END = '<!-- guards-md:end -->';
 
+// The line under the mark is a comment of its own: the other programs, and earlier versions of this one, know the mark by its exact words.
 const AGENTS_MD_LINK_BLOCK = `${FENCE_START}
+<!-- guards-md writes this block. Put your own lines below its end. -->
 ## Guardrails
 
 - Follow [GUARDS.md](./GUARDS.md). It lists the files that stay closed in this repository: do not open them, and do not print what is in them.
@@ -7578,9 +7580,11 @@ function ignoreBlock(denyPaths) {
 
 // Where a block between two marker lines stands in a text, its last line end included, or null.
 function findBlock(text, startTag, endTag) {
-  const from = text.search(new RegExp(`^${startTag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[ \\t]*\\r?$`, 'm'));
-  const end = from === -1 ? -1 : text.indexOf(endTag, from);
+  const starts = [...text.matchAll(new RegExp(`^${startTag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[ \\t]*\\r?$`, 'gm'))].map((m) => m.index);
+  const end = starts.length === 0 ? -1 : text.indexOf(endTag, starts[0]);
   if (end === -1) return null;
+  // The last opening line before the end is ours. One above it was left behind, and what stands below that one is the user's.
+  const from = starts.filter((s) => s <= end).pop();
   return { from, to: end + endTag.length + (/^[ \t]*\r?\n/.exec(text.slice(end + endTag.length))?.[0].length || 0) };
 }
 
@@ -7615,23 +7619,79 @@ const withoutAddedLines = (text, at) => {
   return at.to === text.length && !text.endsWith('\n') ? withoutLastEnd(before) : before + text.slice(at.to);
 };
 
+// What stood between our marks in AGENTS.md before this version, in the template on the site too: the SHA-256 of each line, shortened.
+const EARLIER_LINES = new Set([
+  'c690964e8023ff3e', '1a1fcf3648f40c1f', 'c12a232506b0f389', 'ac02a7a4f40eb4a8', 'a68afa4dea5ba5d6', '47cd6e388fb03eb3', 'e9ca3aa1e77fa387', 'af4046c1d4625c11', '975eb88437ff9f0e',
+  '023c700bc18c0a06', '21260b99f7451742', '2a65a3ba9487ddbf', 'a384c048d2523cf4', '84548ab9cf407ee7', '1bbdd5e1a663ad03', 'cde9c14b0e1c7e55', '2a2a09ecc9c81993', '917e67a74b5ac362',
+]);
+const LLMS_LINK = /^- \[GUARDS\.md\]\((\S+)\): (?:The files that stay closed to coding agents in this repository|Deterministic GUARDS\.md 1\.0 boundary, streaming redaction, and deny_paths policy enforced by host hooks and CI)\.$/;
+// A formatter may wrap a line of ours, or write another sign in front of it.
+const asOneLine = (lines) => lines.join(' ').replace(/\s+/g, ' ').trim().replace(/^[*+] /, '- ');
+const lineSum = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
+
+// A block of ours is written anew as a whole. What a person put between its marks goes below the end mark first, and `moved` is that.
+function moveOwnLinesOut(text, block = '') {
+  const { lines, plain } = splitLines(text);
+  const { starts, ends } = scanAgentsFenceMarkers(plain);
+  if (starts.length !== 1 || ends.length !== 1 || ends[0] < starts[0]) return { text, moved: [] };
+  const known = new Set(`${AGENTS_MD_LINK_BLOCK}${buildLlmsTxtLinkBlock()}${block}`.split(/\r?\n/).map((l) => asOneLine([l])));
+  const parts = []; // a heading, an entry or a paragraph, with the lines it goes on over
+  for (let i = starts[0] + 1; i < ends[0]; i += 1) {
+    const isNew = parts.length === 0 || plain[i].trim() === '' || plain[i - 1].trim() === '' || isStructuralMarkdownLine(plain[i]);
+    if (isNew) parts.push([i]);
+    else parts[parts.length - 1].push(i);
+  }
+  const isOurs = (part) => {
+    const said = asOneLine(part.map((i) => plain[i]));
+    return said !== '' && (known.has(said) || LLMS_LINK.test(said) || EARLIER_LINES.has(lineSum(said)));
+  };
+  const own = parts.flatMap((part) => {
+    let n = part.length;
+    while (n > 0 && !isOurs(part.slice(0, n))) n -= 1;
+    return part.slice(n);
+  });
+  while (own.length > 0 && plain[own[0]].trim() === '') own.shift();
+  while (own.length > 0 && plain[own[own.length - 1]].trim() === '') own.pop();
+  if (own.length === 0) return { text, moved: [] };
+  const eol = lines[starts[0]].endsWith('\r\n') ? '\r\n' : '\n';
+  const rest = lines.slice(ends[0] + 1);
+  return {
+    text: [
+      ...lines.slice(0, ends[0]).filter((_, i) => !own.includes(i)), plain[ends[0]], eol, eol, ...own.map((i) => lines[i]),
+      ...(rest.length > 0 && plain[ends[0] + 1].trim() !== '' ? [eol] : []), ...rest,
+    ].join(''),
+    moved: own.map((i) => plain[i]).filter((l) => l.trim() !== ''),
+  };
+}
+const tellMoved = (name, moved, dryRun = false) => `${name}: ${moved.length === 1 ? 'a line' : `${moved.length} lines`} of your own stood inside the block that guards-md writes, and ${dryRun ? 'would go' : moved.length === 1 ? 'stands' : 'stand'} below it${dryRun ? '' : ' now'}: ${moved[0].trim()}${moved.length > 1 ? ' ...' : ''}`;
+
+// The address that the link in our block of llms.txt has.
+function linkedPolicyUrl(text) {
+  const { plain } = splitLines(text);
+  const { starts, ends } = scanAgentsFenceMarkers(plain);
+  return plain.slice(starts[0], ends[0]).map((l) => /^- \[GUARDS\.md\]\((\S+)\): /.exec(l)?.[1]).find(Boolean) || '/GUARDS.md';
+}
+
 function computeHtmlFencedContent(existingText, block, defaultHeader = '') {
   if (!existingText) {
     return defaultHeader ? `${defaultHeader}\n\n${block}` : block;
   }
-  const sIdx = existingText.indexOf(FENCE_START);
-  const eIdx = existingText.indexOf(FENCE_END);
-  if (sIdx !== -1 && eIdx !== -1 && eIdx > sIdx) {
-    const from = existingText.slice(0, sIdx);
-    const old = existingText.slice(sIdx, eIdx + FENCE_END.length);
-    if (sameLines(old + '\n', block)) return existingText;
-    const after = existingText.slice(eIdx + FENCE_END.length);
-    return from + (after ? block : withoutLastEnd(block)) + after.replace(/^\r?\n/, '');
+  if (existingText.startsWith('\uFEFF')) return `\uFEFF${computeHtmlFencedContent(existingText.slice(1), block)}`;
+  const { text } = moveOwnLinesOut(existingText, block);
+  const { lines, plain } = splitLines(text);
+  const { starts, ends } = scanAgentsFenceMarkers(plain);
+  if (starts.length > 1 || starts.length !== ends.length || ends[0] < starts[0]) {
+    throw new LeaveAlone('llms.txt', `the lines ${FENCE_START} and ${FENCE_END} are not there as one pair. Take out the ones that are left over and run this again`);
   }
-  if (existingText.includes('GUARDS.md')) {
-    return existingText;
+  if (starts.length === 1) {
+    const [s] = starts;
+    const [e] = ends;
+    if (`${plain.slice(s, e + 1).join('\n')}\n` === block) return text;
+    const isLast = e === lines.length - 1 && !text.endsWith('\n');
+    return `${lines.slice(0, s).join('')}${isLast ? withoutLastEnd(block) : block}${lines.slice(e + 1).join('')}`;
   }
-  return existingText + (existingText.endsWith('\n') ? '\n' + block : '\n\n' + withoutLastEnd(block));
+  if (text.includes('GUARDS.md')) return text;
+  return text + (text.endsWith('\n') ? (text.trim() ? '\n' : '') + block : '\n\n' + withoutLastEnd(block));
 }
 
 function scanAgentsFenceMarkers(lines) {
@@ -7671,7 +7731,7 @@ function scanAgentsFenceMarkers(lines) {
       }
     }
     if (!inCodeFence) {
-      const trimmed = line.trim();
+      const trimmed = /^(?: {4}|\t)/.test(line) ? '' : line.trim(); // four spaces make it an example
       if (trimmed === FENCE_START) starts.push(i);
       else if (trimmed === FENCE_END) ends.push(i);
       else if (line.startsWith('## ')) h2Lines.push(i);
@@ -7707,6 +7767,9 @@ function splitLines(text) {
 // file changes: the block goes in with one empty line behind it (at the end of a file, in front of it), and comes out the same way.
 export function insertOrUpdateEarlyFence(existingText, block = AGENTS_MD_LINK_BLOCK) {
   let text = String(existingText ?? '');
+  // The mark of an editor in front of the first line stays in front of ours.
+  if (text.startsWith('\uFEFF')) return `\uFEFF${insertOrUpdateEarlyFence(text.slice(1), block)}`;
+  ({ text } = moveOwnLinesOut(text, block));
   const windows = (text.match(/\r\n/g) || []).length;
   const eol = windows > (text.match(/\n/g) || []).length - windows ? '\r\n' : '\n';
   const blockLines = block.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n');
@@ -7761,7 +7824,12 @@ export function insertOrUpdateEarlyFence(existingText, block = AGENTS_MD_LINK_BL
 }
 
 // A text without our block, or null when it holds none.
-function removeHtmlFence(text) {
+function removeHtmlFence(before) {
+  if (before.startsWith('\uFEFF')) {
+    const rest = removeHtmlFence(before.slice(1));
+    return rest === null ? null : `\uFEFF${rest}`;
+  }
+  const { text } = moveOwnLinesOut(before);
   const { lines, plain } = splitLines(text);
   const { starts, ends } = scanAgentsFenceMarkers(plain);
   if (starts.length !== 1 || ends.length !== 1 || ends[0] < starts[0]) return null;
@@ -8764,6 +8832,8 @@ function cmdInit(args) {
       if (found !== null) {
         agentsText = readOwnText(agentsPath);
         nextAgentsText = insertOrUpdateEarlyFence(agentsText, AGENTS_MD_LINK_BLOCK);
+        const { moved } = moveOwnLinesOut(agentsText);
+        if (moved.length > 0) notes.push(tellMoved('AGENTS.md', moved, dryRun));
       } else if (linkAgentsMd) nextAgentsText = `# AGENTS.md\n\n${AGENTS_MD_LINK_BLOCK}`;
     } catch (err) {
       if (!(err instanceof LeaveAlone)) {
@@ -8808,10 +8878,23 @@ function cmdInit(args) {
   let madeLlms = false;
   if (linkLlmsTxt) {
     const llmsPath = path.join(dir, 'llms.txt');
-    madeLlms = !fs.existsSync(llmsPath);
-    const existing = madeLlms ? '' : fs.readFileSync(llmsPath, 'utf8');
-    const nextLlms = computeHtmlFencedContent(existing, buildLlmsTxtLinkBlock(policyUrl), '# Project Documentation');
-    if (nextLlms !== existing) write(llmsPath, nextLlms);
+    try {
+      refuseElsewhere(dir, llmsPath);
+      refuseDeadLink(llmsPath);
+      const existing = readOwnText(llmsPath);
+      const nextLlms = computeHtmlFencedContent(existing ?? '', buildLlmsTxtLinkBlock(policyUrl), existing === null ? '# Project Documentation' : '');
+      if (nextLlms !== existing) {
+        refuseUnwritable(llmsPath);
+        const { moved } = moveOwnLinesOut(existing ?? '');
+        if (moved.length > 0) notes.push(tellMoved('llms.txt', moved, dryRun));
+        write(llmsPath, nextLlms);
+        madeLlms = existing === null;
+      }
+    } catch (err) {
+      if (!(err instanceof LeaveAlone)) throw err;
+      notes.push(`llms.txt is left as it is: ${err.reason}. To link it by hand, add this:\n${buildLlmsTxtLinkBlock(policyUrl).split('\n').slice(1, -2).join('\n')}`);
+      process.exitCode = 1;
+    }
   }
 
   let result = null;
@@ -8831,7 +8914,7 @@ function cmdInit(args) {
 
   if (jsonOut) {
     console.log(JSON.stringify({
-      ok: !result || result.skipped.length === 0,
+      ok: (!result || result.skipped.length === 0) && !process.exitCode,
       dryRun,
       rootDir: dir,
       guardsPath,
@@ -9151,6 +9234,7 @@ function cmdSync(args) {
   }
 
   // Also refresh existing fenced blocks in AGENTS.md / llms.txt if present
+  const said = warnings.length;
   const refresh = (file, change) => {
     try {
       const cur = readOwnText(file);
@@ -9158,6 +9242,8 @@ function cmdSync(args) {
       if (file.endsWith('AGENTS.md')) inspectAgentsMdTargetOrExit(dir, file);
       const next = change(cur);
       if (sameLines(cur, next)) return;
+      const { moved } = moveOwnLinesOut(cur);
+      if (moved.length > 0) warnings.push(tellMoved(path.basename(file), moved, effectiveDry));
       updatedFiles.push(file);
       if (!effectiveDry) fs.writeFileSync(file, next, 'utf8');
     } catch (err) {
@@ -9166,7 +9252,8 @@ function cmdSync(args) {
     }
   };
   refresh(path.join(dir, 'AGENTS.md'), (cur) => insertOrUpdateEarlyFence(cur, AGENTS_MD_LINK_BLOCK));
-  refresh(path.join(dir, 'llms.txt'), (cur) => computeHtmlFencedContent(cur, buildLlmsTxtLinkBlock(/\[GUARDS\.md\]\(([^)]+)\)/.exec(cur)?.[1] || '/GUARDS.md')));
+  refresh(path.join(dir, 'llms.txt'), (cur) => computeHtmlFencedContent(cur, buildLlmsTxtLinkBlock(linkedPolicyUrl(cur))));
+  if (!jsonOut) for (const warning of warnings.slice(said)) console.error(warning);
 
   const inSync = updatedFiles.length === 0;
   // A lock that could not follow the policy is no pass and no "ok", and its reason belongs in what is printed, JSON included.
@@ -9375,8 +9462,11 @@ function cmdUninstall(args) {
     else putBack(file, next);
   });
   for (const [doc, header] of OWN_DOCS) attempt(doc, (file) => {
-    const next = removeHtmlFence(readOwnText(file));
+    const text = readOwnText(file);
+    const next = removeHtmlFence(text);
     if (next === null) return;
+    const { moved } = moveOwnLinesOut(text);
+    if (moved.length > 0) left.push(`${doc} keeps ${moved.length === 1 ? 'a line' : `${moved.length} lines`} of your own that stood inside our block: ${moved[0].trim()}${moved.length > 1 ? ' ...' : ''}`);
     const rest = next.replace(/^\uFEFF/, '').trim();
     put(file, (created.has(doc) || note.old) && (rest === '' || rest === header) ? null : next);
   });

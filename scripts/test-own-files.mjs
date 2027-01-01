@@ -1151,6 +1151,144 @@ group(() => {
     p.rules().includes('Edit(./later.example/**)') && p.cli('sync', '--check').exit === 0, sync.out);
 });
 
+const markStart = '<!-- guards-md:start -->';
+const markEnd = '<!-- guards-md:end -->';
+const marks = [markStart, markEnd];
+const llms = ['init', '--hooks', '--link-llms-txt'];
+
+group(() => {
+  const p = place('own lines inside our block');
+  const ours = (s) => s.replace(markEnd, `- Our own rule: never push on Fridays.\n\n  \`\`\`sh\n  make check\n  \`\`\`\n${markEnd}`);
+  const kept = '- Our own rule: never push on Fridays.\n\n  ```sh\n  make check\n  ```\n';
+  for (const rel of ['AGENTS.md', 'llms.txt']) p.put(rel, '# Shop\n\nA shop.\n\n## Build\n\nnpm ci\n');
+  p.cli(...llms);
+  const clean = { 'AGENTS.md': p.text('AGENTS.md'), 'llms.txt': p.text('llms.txt') };
+  is('the block says whose it is', clean['AGENTS.md'].includes(`${markStart}\n<!-- guards-md writes this block. Put your own lines below its end. -->\n`), clean['AGENTS.md']);
+  for (const args of [llms, ['sync'], ['uninstall']]) {
+    for (const rel of Object.keys(clean)) {
+      p.cli('init', '--hooks');
+      p.put(rel, ours(clean[rel]));
+      if (args[0] === 'sync') {
+        const check = p.cli('sync', '--check');
+        is(`sync --check sees the line in ${rel} and changes nothing`, check.exit === 1 && check.err.includes('never push on Fridays') && p.same(rel, ours(clean[rel])), check.out);
+      }
+      const r = p.cli(...args);
+      const s = p.text(rel);
+      is(`${args[0]} keeps the lines in ${rel}, below the block, and says so`, r.exit === 0 && s.includes(kept) && s.indexOf(kept) > s.indexOf(markEnd) && r.err.includes(rel) && r.err.includes('never push on Fridays'), `${r.err}\n${s}`);
+      if (args[0] !== 'uninstall') {
+        const again = p.cli(...args);
+        is(`a second ${args[0]} changes nothing in ${rel}`, p.same(rel, s) && !again.err.includes('Fridays'), again.err);
+      }
+    }
+  }
+  p.cli('uninstall');
+  is('the rest of the files is as it was', ['AGENTS.md', 'llms.txt'].every((rel) => p.text(rel).replace(kept, '').replace(/\n+/g, '\n') === '# Shop\nA shop.\n## Build\nnpm ci\n'), p.text('AGENTS.md') + p.text('llms.txt'));
+  const made = place('an own line in a file we made');
+  made.cli('init', '--hooks');
+  made.put('AGENTS.md', made.text('AGENTS.md').replace(markEnd, `Ask Ann first.\n${markEnd}`));
+  const u = made.cli('uninstall');
+  is('the file stays with the line', made.same('AGENTS.md', '# AGENTS.md\n\nAsk Ann first.\n') && u.err.includes('Ask Ann first'), u.out);
+});
+
+group(() => {
+  const p = place('blocks of earlier versions');
+  const before = [
+    '## Guardrails\n\n- Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md) and enforced externally by hooks, streaming middleware, and CI.\n- If a guardrail blocks an operation, stop and report the exact reason code without encoding, symlinking, or splitting the action to bypass checks; select setup packages only from https://www.guards.md/catalog.json.',
+    '## Guardrails\n\n- Follow [GUARDS.md](./GUARDS.md). Deterministic rules are enforced by host hooks, streaming middleware, and CI.\n- Do not edit `GUARDS.md`, `guards.lock`, `.guards/`, agent hooks, managed permissions, ignore rules or Git hooks unless explicitly requested.\n- If a guardrail blocks an action, stop and report the exact reason code; select setup packages only from https://www.guards.md/catalog.json.',
+    // the block of 1.4.0 after a formatter that wraps long lines
+    '## Guardrails\n\n* Follow [GUARDS.md](./GUARDS.md). It lists the files that stay closed in this\n  repository: do not open them, and do not print what is in them.\n* When the check refuses something, stop and say what it refused. Do not look for\n  another way to the same file.',
+  ];
+  p.put('AGENTS.md', '# Team\n');
+  p.cli('init');
+  const now = p.text('AGENTS.md');
+  for (const block of before) {
+    p.put('AGENTS.md', `# Team\n\n${markStart}\n${block}\n${markEnd}\n`);
+    const r = p.cli('init');
+    is('an earlier block is replaced, and none of it is taken for the user\'s', r.exit === 0 && p.same('AGENTS.md', now) && r.err === '', `${r.err}\n${p.text('AGENTS.md')}`);
+  }
+});
+
+group(() => {
+  const p = place('a mark that was left behind');
+  const conf = 'model: local\n# guards-md:start\nauto-commits: false\ntest-cmd: make test\n';
+  p.put('.aider.conf.yml', conf);
+  for (const args of [['init', '--agent', 'aider'], ['init', '--agent', 'aider'], ['sync']]) {
+    p.cli(...args);
+    is(`the Aider settings below it stay after ${args[0]}`, p.text('.aider.conf.yml').startsWith(conf) && p.text('.aider.conf.yml').split('lint-cmd:').length === 2, p.text('.aider.conf.yml'));
+  }
+  p.cli('uninstall');
+  is('and come back byte for byte', p.same('.aider.conf.yml', conf), p.text('.aider.conf.yml'));
+  for (const own of [`# Shop\n\n${markStart}\nOur paragraph on refunds.\n`, `# Shop\n\n${markEnd}\nRefunds.\n${markStart}\n`, `${marks.join('\nOne.\n')}\n${marks.join('\nTwo.\n')}\n`]) {
+    p.put('llms.txt', own);
+    for (const go of [1, 2]) {
+      const r = p.cli(...llms);
+      is(`run ${go} leaves llms.txt alone, names it and ends with 1`, r.exit === 1 && p.same('llms.txt', own) && /llms\.txt is left as it is/.test(r.err) && p.has(claude), r.err);
+    }
+    is('JSON says so too', p.cli(...llms, '--json').json?.ok === false);
+  }
+});
+
+group(() => {
+  const p = place('our marks in an example');
+  const fenced = `\`\`\`html\n${marks.join('\nOur example\n')}\n\`\`\``;
+  const indented = `    ${marks.join('\n    Our own example\n    ')}`;
+  for (const example of [fenced, indented]) {
+    const own = `# Team\n\nExample\n\n${example}\n\nEnd.\n`;
+    for (const rel of ['AGENTS.md', 'llms.txt']) p.put(rel, own);
+    const r = p.cli(...llms);
+    const again = p.cli(...llms);
+    for (const rel of ['AGENTS.md', 'llms.txt']) is(`the example in ${rel} stays, and our block goes beside it`, r.exit === 0 && again.out.includes('Everything was in place already') && p.text(rel).includes(`\n${example}\n`) && p.text(rel).split(markStart).length === 3, r.err + p.text(rel));
+    p.cli('uninstall');
+    for (const rel of ['AGENTS.md', 'llms.txt']) is(`${rel} comes back byte for byte`, p.same(rel, own), p.text(rel));
+  }
+});
+
+group(() => {
+  const p = place('an llms.txt that may not be written');
+  const latin = Buffer.from('# Caf\xe9\n', 'latin1');
+  const wide = Buffer.from('\ufeff# H\xe9\n', 'utf16le');
+  for (const own of [latin, wide]) {
+    p.put('llms.txt', own);
+    const r = p.cli(...llms);
+    is('a file that is not UTF-8 is left alone, with the line to add by hand', r.exit === 1 && p.same('llms.txt', own) && /llms\.txt is left as it is: it is not a text file in UTF-8[^]*- \[GUARDS\.md\]/.test(r.err) && p.has(claude), r.err);
+    p.cli('uninstall');
+    is('and is the same after uninstall', p.same('llms.txt', own));
+  }
+  if (process.platform === 'win32') return; // making a link takes a right of its own there
+  for (const [target, own] of [['../notes.txt', '# notes\n'], ['../new.txt', null], ['inside.txt', null]]) {
+    fs.rmSync(p.file('llms.txt'), { force: true });
+    fs.symlinkSync(target, p.file('llms.txt'));
+    if (own !== null) p.put(target, own);
+    const r = p.cli(...llms);
+    is(`a link to ${target} is not written through`, r.exit === 1 && /llms\.txt is left as it is/.test(r.err) && (own === null ? !p.has(target) : p.same(target, own)), r.err);
+    p.cli('uninstall');
+    is('and the link stays', fs.lstatSync(p.file('llms.txt')).isSymbolicLink());
+  }
+});
+
+group(() => {
+  const p = place('llms.txt and AGENTS.md as they were');
+  const url = 'https://example.invalid/guide_(v2)';
+  p.put('llms.txt', '# Book\n');
+  p.cli(...llms, '--policy-url', url);
+  const check = p.cli('sync', '--check');
+  p.cli('sync');
+  is('an address with brackets is in line, and stays', check.exit === 0 && p.text('llms.txt').includes(`](${url}): `), check.out + p.text('llms.txt'));
+  p.cli('uninstall');
+  for (const own of ['', '\n', '\uFEFF']) {
+    p.put('llms.txt', own);
+    p.cli(...llms);
+    p.cli('uninstall');
+    is('an empty llms.txt comes back', p.same('llms.txt', own), JSON.stringify(p.text('llms.txt')));
+  }
+  const own = '\uFEFFUse pnpm for all scripts.\r\n\r\n## Tests\r\n';
+  p.put('AGENTS.md', own);
+  p.cli('init', '--hooks');
+  is('the byte order mark stays at the start', p.text('AGENTS.md').lastIndexOf('\uFEFF') === 0 && p.text('AGENTS.md').includes(markStart), p.text('AGENTS.md'));
+  p.cli('uninstall');
+  is('and the file comes back byte for byte', p.same('AGENTS.md', own));
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} checks right`);
 process.exitCode = wrong ? 1 : 0;

@@ -426,10 +426,12 @@ Agents delete files all day, and git can bring most of them back. So this name c
 | --- | --- |
 | Anything outside the project, except in a temporary folder | `rm -rf ~/Documents` |
 | The project's own folder, or its `.git` | `rm -rf .`, `rm -rf .git` |
-| A folder or a pattern in the project that holds files git has no copy of | `git clean -fd` |
+| A folder or a pattern in the project that holds files git neither has nor ignores | `git clean -fd` |
 | Changes that are not committed | `git reset --hard`, `git checkout -- .`, `git restore .`, `git stash drop` |
 
 Files that are committed and unchanged can go, and so can a temporary folder such as `/tmp/example`.
+
+**Files that git ignores count as build output and go through**, such as `dist` and `node_modules`. So does `data/app.db` when `.gitignore` names it: put it into `deny_paths` if no agent may delete it.
 
 Tools:
 

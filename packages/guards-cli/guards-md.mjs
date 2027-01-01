@@ -10043,9 +10043,10 @@ function cmdSync(args) {
   const note = readManagedManifest(dir);
   const git = gitCheckOf(dir, below);
   const standing = (agent) => checkOfAgent(agent, dir, below) !== '';
-  // An agent in the note that has lost its hook gets it back. In a checkout without a settings file that git ignores there is nothing to compare.
-  // One that could not be set up gets another try.
-  const agents = ALL_CODING_AGENTS.filter((a) => standing(a) || ([...note.agents, ...note.notSetUp].includes(a) && !(checkOnly && gitIgnored(dir, [AGENT_FILES[a][0]]).length > 0)));
+  // An agent in the note that has lost its hook gets it back, and one that could not be set up gets another try. Only where its settings are not
+  // there, and git keeps them out of every checkout, is there nothing to compare.
+  const isLeftOut = (a) => !fs.existsSync(path.join(dir, AGENT_FILES[a][0])) && gitIgnored(dir, [AGENT_FILES[a][0]]).length > 0;
+  const agents = ALL_CODING_AGENTS.filter((a) => standing(a) || ([...note.agents, ...note.notSetUp].includes(a) && !(checkOnly && isLeftOut(a))));
   const installGit = Boolean(git.at?.own) && (git.files.length > 0 || git.dead.length > 0);
 
   const warnings = [];

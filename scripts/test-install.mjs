@@ -507,6 +507,22 @@ await group(async () => {
       is('once they may be, sync does what doctor says', /Put that right, then run npx guards-md sync$/m.test(r.out) && c.cli(c.dir, 'sync').exit === 0 && c.cli(c.dir, 'doctor').exit === 0);
     }
   }
+  // Settings that git ignores are not in every checkout. Where they are, they count.
+  const g = place('ignored-settings');
+  spawnSync('git', ['init', '-q'], { cwd: g.dir, env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(g.home, 'none') } });
+  g.put('.gitignore', '.claude/\n');
+  for (const [text, why] of [['{"model":"opus",}\n', /a comma too many/], ['{"model":"opus"}\n', /does not start the check/]]) {
+    g.put(settings, text);
+    if (text.includes(',')) g.cli(g.dir, 'init', '--agent', 'claude,codex');
+    for (const args of [['doctor'], ['sync', '--check']]) {
+      const r = g.cli(g.dir, ...args);
+      is(`${args.join(' ')} does not pass over settings because git ignores them: ${text.trim()}`, r.exit === 1 && names(r.out) && why.test(r.out) && !/^OK|PASS/m.test(r.out), r.out);
+    }
+    const j = jsonIn(g.cli(g.dir, 'sync', '--check', '--json').out);
+    is('and the JSON says so', j.ok === false && j.inSync === false && [...j.skipped, ...j.unchecked].some((s) => s.agent === 'claude' && why.test(s.reason)), JSON.stringify(j));
+  }
+  fs.rmSync(path.join(g.dir, '.claude'), { recursive: true });
+  is('in a checkout without them sync --check has nothing to compare', g.cli(g.dir, 'sync', '--check').exit === 0);
   // Whoever names other agents has not asked for this one.
   const q = place('not-asked-for');
   q.put(settings, '{\n  // team\n  "model": "opus"\n}\n');

@@ -7276,6 +7276,19 @@ function locateGitHooks(dir) {
   return { top, folder, raw, husky: folder !== raw, own: !everywhere && (isInside(top, folder) || isInside(common, folder)), inCommon: isInside(common, folder), skip };
 }
 
+// A path in a command is one argument, even when the folder name contains spaces or a quote.
+function commandWithPath(command, file, after = '') {
+  if (process.platform !== 'win32') {
+    const arg = /^[\w@%+=:,./-]+$/.test(file) ? file : "'" + file.replaceAll("'", "'\\''") + "'";
+    return command + ' ' + arg + after;
+  }
+  if (/^[\w.:/\\-]+$/.test(file)) return command + ' ' + file + after;
+  const quoted = command + ' "' + file + '"' + after;
+  // PowerShell expands dollars and backticks inside double quotes. cmd.exe needs the double quotes.
+  if (!/[$`]/.test(file)) return quoted;
+  return "PowerShell: " + command + " '" + file.replaceAll("'", "''") + "'" + after + "\n    cmd.exe: " + quoted;
+}
+
 const hookFromTop = (below) => `${below ? `${below}/` : ''}${HOOK_FILE}`;
 
 // One shell line that finds the hook from the repository the commit is made in, so that a worktree checks its own files, a moved
@@ -7823,8 +7836,6 @@ function withMoreDenyPaths(text, patterns) {
 
 function cmdInit(args) {
   let dir = process.cwd();
-  let sawDirFlag = false;
-  let sawPositionalDir = false;
   let linkAgentsMd = false;
   let explicitLinkAgents = false;
   let noLinkAgents = false;
@@ -7848,15 +7859,6 @@ function cmdInit(args) {
         console.error('Missing value for --dir');
         process.exit(1);
       }
-      if (sawPositionalDir) {
-        console.error('Cannot specify both a positional target directory and --dir for init');
-        process.exit(1);
-      }
-      if (sawDirFlag) {
-        console.error('Cannot specify --dir more than once for init');
-        process.exit(1);
-      }
-      sawDirFlag = true;
       dir = path.resolve(args[i + 1]);
       i += 1;
     } else if (a === '--policy-url') {
@@ -7900,16 +7902,7 @@ function cmdInit(args) {
     } else if (a === '--json') {
       jsonOut = true;
     } else if (!a.startsWith('-')) {
-      if (sawDirFlag) {
-        console.error(`Cannot specify both --dir and positional target directory "${a}" for init`);
-        process.exit(1);
-      }
-      if (sawPositionalDir) {
-        console.error(`Unexpected extra positional argument "${a}" for init`);
-        process.exit(1);
-      }
       dir = path.resolve(a);
-      sawPositionalDir = true;
     }
   }
   if (installHooks) parseRequestedAgents(hookForwardArgs); // a misspelt agent ends it here, before anything is written
@@ -8169,7 +8162,7 @@ function applyHooksInstallation(args, opts = {}) {
       }
       if (why && !standing) {
         const add = by === 'program'
-          ? `Have it start this, and stop when that ends with anything but 0:\n    node ${hookFromTop(ctx.below)} ${hook.args.replace('"$1"', '<the file with the message>')}`
+          ? `Have it start this, and stop when that ends with anything but 0:\n    ${commandWithPath('node', hookFromTop(ctx.below), ' ' + hook.args.replace('"$1"', '<the file with the message>'))}`
           : `The line to add by hand:\n    ${by === 'lefthook' ? line.replace('"$1"', '{1}') : line}`;
         gitSkipped.push(`${hook.file} hook not installed. ${here(file)} is left as it is: ${why}. ${add}`);
         continue;
@@ -8577,7 +8570,7 @@ function cmdUninstall(args) {
 
   if (removed.length === 0 && left.length === 0) {
     const top = below ? gitTopLevel(dir) : '';
-    console.log(`Nothing of ours in ${dir}.${top && fs.existsSync(path.join(top, HOOK_FILE)) ? ` The check is installed at the top of this repository. To take it out: npx guards-md uninstall ${top}` : ''}`);
+    console.log(`Nothing of ours in ${dir}.${top && fs.existsSync(path.join(top, HOOK_FILE)) ? ` The check is installed at the top of this repository. To take it out: ${commandWithPath('npx guards-md uninstall', top)}` : ''}`);
     return;
   }
   if (removed.length > 0) console.log(`${dryRun ? '[dry-run] Would be taken' : 'Taken'} out of ${dir}:`);
@@ -8646,9 +8639,22 @@ function loadRepoCustomDetectorsResult(dir) {
 
 // guards-md check GUARDS.md, doctor --dir app/GUARDS.md: the file stands for the folder it is in.
 function folderArgs(cmd, args) {
+  let seen = false;
+  const oneFolder = ['init', 'sync', 'uninstall', 'check', 'doctor'].includes(cmd);
   return args.map((arg, i) => {
-    const named = args[i - 1] === '--dir' || (!arg.startsWith('-') && !/^--(?:agents?|tool|policy-url|idle-flush-ms)$/.test(args[i - 1] || ''));
-    if (!named || !fs.statSync(arg, { throwIfNoEntry: false })?.isFile()) return arg;
+    const previous = args[i - 1];
+    if (oneFolder && arg === '--dir' && (!args[i + 1] || args[i + 1].startsWith('--'))) {
+      console.error('Name a folder after --dir.');
+      process.exit(1);
+    }
+    const optionValue = (!oneFolder || cmd === 'init') && /^--(?:agents?|tool|policy-url|idle-flush-ms)$/.test(previous);
+    if (previous !== '--dir' && (arg.startsWith('-') || optionValue)) return arg;
+    if (oneFolder && seen) {
+      console.error(`guards-md ${cmd} takes only one folder, so put quotes around a path with spaces.`);
+      process.exit(1);
+    }
+    seen = true;
+    if (!fs.statSync(arg, { throwIfNoEntry: false })?.isFile()) return arg;
     if (path.basename(arg).toLowerCase() === 'guards.md') return path.dirname(arg);
     console.error(`${arg} is a file. guards-md ${cmd} takes the folder that holds GUARDS.md, or nothing when you are in it.`);
     return process.exit(1);
@@ -10730,7 +10736,7 @@ export function runGuardsCli(rawArgs = process.argv.slice(2), rawBin = process.a
       process.exit(0);
     }
     const forward = rawArgs[0] === 'init' ? rawArgs.slice(1) : rawArgs;
-    cmdInit(forward);
+    cmdInit(folderArgs('init', forward));
     return;
   }
 

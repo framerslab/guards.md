@@ -688,7 +688,35 @@ group(() => {
   is('uninstall names the empty folder', empty.out.includes('Nothing of ours in ' + plain(p.dir)), empty.out); // E3
   p.cli('init', '--hooks');
   const u = p.run(process.execPath, [CLI, 'uninstall'], p.file('src'));
+  const quote = process.platform === 'win32' ? '"' : "'";
+  is('the command quotes the whole path', u.out.includes('npx guards-md uninstall ' + quote + plain(p.dir) + quote), u.out);
   is('uninstall points to the install at the top and leaves it in place', u.out.includes('Nothing of ours in ' + plain(p.file('src'))) && u.out.split(plain(p.file('src'))).join('').includes(plain(p.dir)) && p.has(hook), u.out); // E3
+});
+
+group(() => {
+  const p = place('two folders');
+  p.mkdir('one');
+  p.mkdir('two');
+  for (const command of ['uninstall', 'sync', 'check', 'doctor', 'init']) {
+    for (const args of [['one', 'two'], ['--dir', 'one', 'two'], ['one', '--dir', 'two'], ['--dir', 'one', '--dir', 'two']]) {
+      const r = p.cli(command, ...args);
+      is(command + ' refuses ' + args.join(' '), r.exit === 1 && /only one folder/i.test(r.err) && r.err.trim().split('\n').length === 1, r.out);
+    }
+  }
+  is('neither folder changed', files(p).length === 0, files(p));
+  const r = p.cli('init', '--agent', 'roo', '--policy-url', '/rules', '--dir', 'two');
+  is('values of options do not count as folders', r.exit === 0 && p.has('two/GUARDS.md'), r.out);
+});
+
+group(() => {
+  const p = place('advice for a Git hook that runs another program');
+  p.git('init', '-q');
+  p.put('.git/hooks/pre-commit', '#!/usr/bin/env python3\n');
+  p.mkdir('team app');
+  const r = p.cli('init', '--git', '--subfolder', 'team app');
+  is('the path in the node command is quoted', /node (['"])team app\/\.guards\/deny-paths-hook\.mjs\1 --agent git-pre-commit/.test(r.out), r.out);
+  const top = p.cli('init', '--git');
+  is('a plain path needs no quotes', top.out.includes('node .guards/deny-paths-hook.mjs --agent git-pre-commit'), top.out);
 });
 
 group(() => {

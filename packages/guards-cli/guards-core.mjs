@@ -5301,7 +5301,7 @@ function startedBy({ program, key, words, handed, code }) {
     if (said) return [{ text: said.text }];
     if (!/^(?:su|script)$/.test(program)) {
       const text = runsInput({ head: program, own }) ? handed() : null;
-      return text ? [{ text }] : [];
+      return text ? [{ text, isInput: true }] : [];
     }
   }
   const started = code().flatMap(commandsInCode).map((text) => ({ text }));
@@ -5328,6 +5328,12 @@ const withoutFront = (words) => {
   return words.slice(at);
 };
 
+// $( ) leaves the empty lines at the end away.
+const withoutLastLines = (text) => {
+  let end = text === null ? 0 : text.length;
+  while (end > 0 && text[end - 1] === '\n') end -= 1;
+  return text === null ? null : text.slice(0, end);
+};
 // What a command prints, where that stands in the line: echo, printf, and cat of what it is handed. null for any other.
 function printedBy(words, handed) {
   const program = words[0] ? actionProgram(words[0]) : '';
@@ -5353,15 +5359,17 @@ function printedBy(words, handed) {
  * Every simple command of a command line and every command one of them starts, in order: its program, its words, its plain words and flags,
  * and the text that is handed to it by echo, printf or a here-document. Throws { tooMuch } when commands are nested too deeply to read.
  */
-function readActionCommands(text, out = [], depth = 0, vars = new Map(), budget = { left: 200000 }) {
+function readActionCommands(text, out = [], depth = 0, vars = new Map(), budget = { left: 200000 }, given = () => null) {
   if (depth > ACTION_DEPTH_MAX) throw { tooMuch: 'commands inside commands' };
-  // $x is filled in when this line sets it to a plain text. What is not known stays a mark.
+  const inside = new Map(); // what the only command of a $( ) prints
+  // $x is filled in when this line sets it to a plain text, and $( ) when a single echo, printf or here-document stands in it. What is not
+  // known stays a mark.
   const filled = (word) => {
-    if (word.refs.length === 0 || vars.size === 0) return [word];
+    if (word.refs.length === 0 || (vars.size === 0 && inside.size === 0)) return [word];
     let split = false;
     const made = word.text.replace(/\uE001(\d+)\uE002/g, (mark, n) => {
       const ref = word.refs[n] || {};
-      const value = ref.name && !ref.op && !ref.sigil ? vars.get(ref.name) : undefined;
+      const value = ref.sub ? inside.get(ref.sub)?.() ?? undefined : ref.name && !ref.op && !ref.sigil ? vars.get(ref.name) : undefined;
       if (value === undefined || value.length > budget.left) return mark;
       budget.left -= value.length;
       split = split || (!ref.quoted && /\s/.test(value));
@@ -5371,8 +5379,8 @@ function readActionCommands(text, out = [], depth = 0, vars = new Map(), budget 
     if (!split || ASSIGNS_RE.test(word.text)) return [{ ...word, text: made }];
     return made.split(/\s+/).filter(Boolean).map((part) => ({ ...word, text: part }));
   };
-  const follow = (given, to, handed, level) => {
-    const words = withoutFront(given);
+  const follow = (written, to, handed, level) => {
+    const words = withoutFront(written);
     if (words.length === 0) return;
     if (level > ACTION_STARTS_MAX) throw { tooMuch: 'commands that start one another' };
     const program = actionProgram(words[0]);
@@ -5380,7 +5388,7 @@ function readActionCommands(text, out = [], depth = 0, vars = new Map(), budget 
       program,
       key: PYTHON_RE.test(program) ? 'python' : program, // how the tables name it
       words,
-      given,
+      written,
       to,
       handed,
       line: lazily(() => lineOf(words)),
@@ -5392,7 +5400,7 @@ function readActionCommands(text, out = [], depth = 0, vars = new Map(), budget 
     const passes = /^(?:xargs|parallel)$/.test(program) ? () => null : handed; // these two read it themselves
     for (const one of startedBy(it)) {
       if (one.text === undefined) follow(one.words, [], passes, level + 1);
-      else readActionCommands(one.text, out, depth + 1, new Map(vars), budget);
+      else readActionCommands(one.text, out, depth + 1, new Map(vars), budget, one.isInput ? undefined : passes);
     }
   };
   const read = [];
@@ -5402,13 +5410,17 @@ function readActionCommands(text, out = [], depth = 0, vars = new Map(), budget 
     const words = c.words.flatMap(filled);
     const isSet = words.length > 0 && words.every((word) => ASSIGNS_RE.test(word.text));
     for (const word of isSet ? words : /^(?:export|declare|typeset|readonly|local)$/.test(words[0]?.text) ? words.slice(1) : []) {
+      if (!ASSIGNS_RE.test(word.text)) continue; // export X
       const set = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(word.text);
       if (set && set[2].length <= 2000 && !set[2].includes('\uE001')) vars.set(set[1], set[2]);
       else vars.delete(/^\w*/.exec(word.text)[0]);
     }
     const fed = c.piped ? before.get(c.pipe) : undefined;
-    const handed = lazily(() => (c.stdin.length > 0 ? c.stdin.flatMap(filled).map((word) => word.text).join('\n') : fed ? fed() : null));
-    before.set(c.pipe, lazily(() => printedBy(withoutFront(words), handed)));
+    const typed = c.stdin.length > 0 ? c.stdin.flatMap(filled).map((word) => word.text).join('\n') : null;
+    const handed = lazily(() => typed ?? (c.piped ? (fed ? fed() : null) : given()));
+    const prints = lazily(() => printedBy(withoutFront(words), handed));
+    before.set(c.pipe, prints);
+    if (c.sub) inside.set(c.sub, inside.has(c.sub) ? () => null : lazily(() => withoutLastLines(prints())));
     follow(words, c.to, handed, 0);
   }
   return out;
@@ -5963,7 +5975,7 @@ const commandPattern = (pattern) => {
   };
 };
 // How a command is written: as it stands, without VAR=, and with its program by its bare name.
-const commandLines = (it) => Array.from(new Set([lineOf(it.given), it.line(), oneLine(`${it.program} ${lineOf(it.words.slice(1))}`)]));
+const commandLines = (it) => Array.from(new Set([lineOf(it.written), it.line(), oneLine(`${it.program} ${lineOf(it.words.slice(1))}`)]));
 /** The first command a list of patterns fits, or ''. A pattern with | ; & < or > in it is also compared with the whole line as it is written. */
 function commandOfPatterns(patterns, commands, texts) {
   const made = patterns.map(commandPattern);

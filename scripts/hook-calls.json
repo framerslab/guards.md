@@ -1082,7 +1082,23 @@
       "a=(.env README.md); diff \"${a[1]}\" \"${a[0]}\"",
       "for f in a .env; do cp \"$f\" \"${f:=x}\"; done",
       "for d in */; do [ -f \"$d/.env.example\" ] || cp \"$d/.env.example\" \"$d/.env\"; done",
-      "for d in strict/; do [ -f \"$d/.env\" ] || cp \"$d/.env.example\" \"$d/.env\"; done"
+      "for d in strict/; do [ -f \"$d/.env\" ] || cp \"$d/.env.example\" \"$d/.env\"; done",
+      "git status && [ -f .env ] || cp .env.example .env",
+      "./x.sh --version && node show.js .env",
+      "[ -f \"~/work/shop/.env\" ] || cp .env.example ~/work/shop/.env; cat .env",
+      "[ -f .env{.example,} ] || cp .env{.example,}",
+      "'X=1' && [ -f .env ] || cp .env.example .env",
+      "X\\=1 && [ -f .env ] || cp .env.example .env",
+      "'X=1' || cat .env",
+      "X=($(false)) && [ -f .env ] || cp .env.example .env",
+      "(false) && [ -f .env ] || cp .env.example .env",
+      "(true) || [ ! -f .env ] && cp .env.example .env",
+      "X=(a) || [ ! -f .env ] && cp .env.example .env",
+      "(false) 2>/dev/null && [ -f .env ] || cp .env.example .env",
+      "! (true) && [ -f .env ] || cp .env.example .env",
+      "[() { false; }; [ -f .env ] || cp .env.example .env",
+      "alias test=false; test -f .env || cp .env.example .env",
+      "IFS=-; for d in . ; do [ -f $d/.env ] || cp \"$d/.env.example\" \"$d/.env\"; done"
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",
@@ -2110,7 +2126,17 @@
       "ag -u KEY",
       "rg -g certs -g 'certs/**' KEY .",
       "rg -g '{certs,certs/**}' KEY .",
-      "rg -g 'certs' -g '*.pem' KEY"
+      "rg -g 'certs' -g '*.pem' KEY",
+      "rg -w KEY .",
+      "rg -S key .",
+      "rg -s -S key .",
+      "rg -s -i key .",
+      "rg -x 'KEY.*' .",
+      "grep -rw KEY tracked",
+      "grep -rx 'KEY.*' tracked",
+      "rg -S '\\S+ey' .",
+      "rg -x KEY .",
+      "grep -rx KEY tracked"
     ],
     "a name glued to an option, or in a text another program runs": [
       "gh issue create -t x --body-file=.env",
@@ -2969,7 +2995,8 @@
       "git restore --staged .env",
       "git restore --staged -- .env",
       "git restore -S .env",
-      "git restore -qS .env"
+      "git restore -qS .env",
+      "git restore --staged --no-progress .env"
     ],
     "reviewers' everyday commands on ignore files": [
       "sed -i -e '1i # ignored' -e '2d' .gitignore",
@@ -3671,7 +3698,10 @@
       "for d in many/*/; do [[ -f $d/.env ]] || cp \"$d/.env.example\" \"$d/.env\"; done",
       "if [ ! -f \"$DIR/.env\" ]; then\n  cp \"$DIR/.env.example\" \"$DIR/.env\"\nfi",
       "for d in many/*/; do [ -f \"${d}.env\" ] || cp \"${d}.env.example\" \"${d}.env\"; done",
-      "for d in many/*/; do if [ ! -f \"$d/.env\" ]; then cp \"$d/.env.example\" \"$d/.env\"; fi; done"
+      "for d in many/*/; do if [ ! -f \"$d/.env\" ]; then cp \"$d/.env.example\" \"$d/.env\"; fi; done",
+      "X=\"a b\" && [ -f .env ] || cp .env.example .env",
+      "export CI=1 NODE_ENV='test' && [ -f .env ] || cp .env.example .env",
+      "(cd src); [ -f .env ] || cp .env.example .env"
     ],
     "a search of the project no line of a listed file fits": [
       "grep -r 'a;b|c' .",
@@ -3693,7 +3723,16 @@
       "rg -g 'certs/**' KEY .",
       "rg -g certs KEY .",
       "rg -g certs -g 'certs/**' -g '!certs' KEY src",
-      "rg -g '**/src/**' KEY ."
+      "rg -g '**/src/**' KEY .",
+      "rg -q KEY .",
+      "rg --quiet KEY . && echo found",
+      "rg -w KE .",
+      "rg -x -w KE .",
+      "rg -S Key .",
+      "rg -i -s key .",
+      "grep -rw KE tracked",
+      "rg -x KE .",
+      "grep -rx KE tracked"
     ],
     "a name glued to an option, or in a text another program runs, of a file that is open": [
       "gh pr create --title x --body-file=README.md",
@@ -3857,7 +3896,10 @@
       "node node_modules/playwright/cli.js test -g event.key",
       "git check-ref-format --branch fix/event.key",
       "git for-each-ref refs/heads/fix/event.key",
-      "python3 show.py file:///nosuch/server.key"
+      "python3 show.py file:///nosuch/server.key",
+      "node --version && node scripts/i18n.js --key event.key",
+      "git status --short && git show --stat fix/event.key",
+      "PATCH_DIFF='diff --git a/locale.key b/locale.key' node show.js"
     ]
   }
 }

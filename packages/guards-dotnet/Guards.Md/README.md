@@ -53,5 +53,5 @@ Parse both files, then call `GuardsEngine.MergePolicies(parent, child, "apps/pay
 
 ## Shared checks
 
-From the repository root, run the 134 shared cases and the .NET regression tests with
+From the repository root, run the 163 shared cases and the .NET regression tests with
 `dotnet run --project packages/guards-dotnet/Guards.Md.Tests`.

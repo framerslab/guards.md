@@ -908,24 +908,10 @@ func ScanDeterministic(text string, opts ScanOptions) ([]Match, [][2]int) {
 			bStart := pos + bLoc[0]
 			bEnd := pos + bLoc[1]
 			eLoc := pemEndRe.FindStringIndex(text[bEnd:])
-			var matchEnd int
-			matched := false
+			// A whole block can arrive in one chunk, even beyond the stream buffer.
+			matchEnd := len(text)
 			if eLoc != nil {
-				innerRunes := utf8.RuneCountInString(text[bEnd : bEnd+eLoc[0]])
-				if innerRunes >= 1 && innerRunes <= 16384 {
-					matchEnd = bEnd + eLoc[1]
-					matched = true
-				}
-			} else {
-				remRunes := utf8.RuneCountInString(text[bEnd:])
-				if remRunes <= 16384 {
-					matchEnd = len(text)
-					matched = true
-				}
-			}
-			if !matched {
-				pos = bEnd
-				continue
+				matchEnd = bEnd + eLoc[1]
 			}
 			val := text[bStart:matchEnd]
 			if opts.Allowlist == nil || !opts.Allowlist[val] {

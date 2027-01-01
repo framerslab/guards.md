@@ -50,7 +50,7 @@ type PIIRedaction struct {
 	VaultEnabled bool `json:"vaultEnabled"`
 	// VaultAllowTools maps tool names to allowlisted argument field paths.
 	VaultAllowTools map[string][]string `json:"vaultAllowTools"`
-	// DenyPaths lists case-insensitive repository glob patterns blocked from agent file access.
+	// DenyPaths lists file and folder patterns. Only ASCII letters ignore case.
 	DenyPaths []string `json:"denyPaths"`
 	// Allowlist lists exact literal strings exempted from redaction.
 	Allowlist []string `json:"allowlist"`
@@ -179,7 +179,7 @@ func LoadPolicy(dir string) (*Policy, error) {
 	return fromCorePolicy(p), nil
 }
 
-// MatchDenyPath reports whether path matches any case-insensitive deny_paths glob pattern.
+// MatchDenyPath checks the path and its leading folders, ignoring ASCII letter case.
 func MatchDenyPath(path string, patterns []string) bool {
 	return core.MatchDenyPath(path, patterns)
 }

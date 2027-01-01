@@ -600,14 +600,16 @@ fn unquote_string(val: &str, line_num: usize) -> Result<String, ParseError> {
                 match chars.next() {
                     Some('"') => out.push('"'),
                     Some('\\') => out.push('\\'),
-                    Some('n') => out.push('\n'),
-                    Some('r') => out.push('\r'),
-                    Some('t') => out.push('\t'),
                     Some(other) => {
                         out.push('\\');
                         out.push(other);
                     }
-                    None => out.push('\\'),
+                    None => {
+                        return Err(ParseError::new(
+                            "Trailing backslash in double-quoted string",
+                            Some(line_num),
+                        ));
+                    }
                 }
             } else {
                 out.push(ch);
@@ -644,6 +646,9 @@ fn is_numeric_literal(s: &str) -> bool {
 }
 
 fn pattern_error(pattern: &str) -> Option<&'static str> {
+    if matches!(pattern, "/" | "./") || pattern.contains("//") {
+        return Some("Write a name between slashes");
+    }
     if pattern.starts_with('!') {
         return Some("Remove !. Patterns cannot make exceptions");
     }
@@ -664,7 +669,7 @@ fn pattern_error(pattern: &str) -> Option<&'static str> {
     None
 }
 
-fn parse_list_string(raw: &str, line_num: usize, deny_paths: bool) -> Result<String, ParseError> {
+fn parse_text(raw: &str, line_num: usize, deny_paths: bool) -> Result<String, ParseError> {
     let item = unquote_string(raw, line_num)?;
     if item.trim().is_empty() {
         return Err(ParseError::new(
@@ -699,10 +704,7 @@ fn parse_list_string(raw: &str, line_num: usize, deny_paths: bool) -> Result<Str
                 .strip_prefix("0o")
                 .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| matches!(b, b'0'..=b'7')))
         {
-            return Err(ParseError::new(
-                "Put quotes around the text of this list entry",
-                Some(line_num),
-            ));
+            return Err(ParseError::new("Put quotes around this text", Some(line_num)));
         }
     }
     Ok(item)
@@ -738,7 +740,7 @@ fn parse_scalar(raw: &str, line_num: usize, deny_paths: bool) -> Result<YamlVal,
                 in_double = !in_double;
                 current.push(ch);
             } else if ch == ',' && !in_single && !in_double {
-                items.push(parse_list_string(current.trim(), line_num, deny_paths)?);
+                items.push(parse_text(current.trim(), line_num, deny_paths)?);
                 current.clear();
             } else {
                 current.push(ch);
@@ -750,7 +752,7 @@ fn parse_scalar(raw: &str, line_num: usize, deny_paths: bool) -> Result<YamlVal,
                 Some(line_num),
             ));
         }
-        items.push(parse_list_string(current.trim(), line_num, deny_paths)?);
+        items.push(parse_text(current.trim(), line_num, deny_paths)?);
         return Ok(YamlVal::List(items));
     }
     if cleaned == "true" {
@@ -893,7 +895,7 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
             }
             let paths = matches!(target, ListTarget::Paths)
                 || matches!(target, ListTarget::Section(_, key, _) if key == "deny_paths");
-            let item_str = parse_list_string(item_raw.trim(), line_num, paths)?;
+            let item_str = parse_text(item_raw.trim(), line_num, paths)?;
             match target {
                 ListTarget::Paths => {
                     let Some(YamlVal::List(items)) = root.get_mut("deny_paths") else {
@@ -995,6 +997,8 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
             } else {
                 let value = if key == "guards_spec" {
                     YamlVal::Str(unquote_string(rest, line_num)?)
+                } else if matches!(key.as_str(), "$schema" | "issuer" | "standard" | "license") {
+                    YamlVal::Str(parse_text(rest, line_num, false)?)
                 } else {
                     parse_scalar(rest, line_num, key == "deny_paths")?
                 };
@@ -1598,65 +1602,73 @@ fn normalize_deny_pattern(pattern: &str) -> String {
     path
 }
 
-fn escape_regex_char(out: &mut String, ch: char) {
-    if matches!(
-        ch,
-        '\\' | '.' | '+' | '*' | '?' | '(' | ')' | '|' | '[' | ']' | '{' | '}' | '^' | '$'
-    ) {
-        out.push('\\');
-    }
-    out.push(ch);
-}
-
-fn glob_to_regex(pattern: &str) -> Option<Regex> {
-    let norm = pattern.trim_start_matches('/');
-    let chars: Vec<char> = norm.chars().collect();
-    let mut out = String::from("(?i)^");
-    let mut i = 0;
-    while i < chars.len() {
-        if i + 3 <= chars.len() && chars[i] == '*' && chars[i + 1] == '*' && chars[i + 2] == '/' {
-            out.push_str("(?:(?s:.)*/)?");
-            i += 3;
-        } else if i + 2 <= chars.len() && chars[i] == '*' && chars[i + 1] == '*' {
-            out.push_str("(?s:.)*");
-            i += 2;
-        } else if chars[i] == '*' {
-            out.push_str("[^/]*");
+// Only the latest star needs to expand when a character does not match.
+fn match_name(pattern: &[char], name: &[char]) -> bool {
+    let (mut p, mut i) = (0, 0);
+    let mut star = None;
+    let mut retry = 0;
+    while i < name.len() {
+        if pattern.get(p) == Some(&'*') {
+            star = Some(p);
+            retry = i;
+            p += 1;
+        } else if p < pattern.len() && (pattern[p] == '?' || pattern[p] == name[i]) {
             i += 1;
-        } else if chars[i] == '?' {
-            out.push_str("[^/]");
-            i += 1;
+            p += 1;
+        } else if let Some(last) = star {
+            retry += 1;
+            i = retry;
+            p = last + 1;
         } else {
-            escape_regex_char(&mut out, chars[i]);
-            i += 1;
+            return false;
         }
     }
-    out.push('$');
-    Regex::new(&out).ok()
+    pattern[p..].iter().all(|&c| c == '*')
+}
+
+fn matches_path(pattern: &str, names: &[Vec<char>], suffix: &str) -> bool {
+    // reachable[j] means the pattern so far fits the first j names.
+    let n = names.len();
+    let mut reachable = vec![false; n + 1];
+    reachable[0] = true;
+    let mut parts = pattern.trim_start_matches('/').split('/').peekable();
+    while let Some(part) = parts.next() {
+        if part == "**" {
+            // A trailing ** needs a descendant, including for the short form dir/.
+            if parts.peek().is_none() {
+                return reachable[..n].contains(&true);
+            }
+            for j in 1..=n {
+                reachable[j] = reachable[j] || reachable[j - 1];
+            }
+        } else {
+            let glob: Vec<_> = part.chars().collect();
+            for j in (1..=n).rev() {
+                reachable[j] = reachable[j - 1] && match_name(&glob, &names[j - 1]);
+            }
+            reachable[0] = false;
+        }
+    }
+    // Only a match on the file itself needs to name the example ending.
+    reachable[1..n].contains(&true) || (reachable[n] && pattern.ends_with(suffix))
 }
 
 pub fn match_deny_path<S: AsRef<str>>(file_path: &str, patterns: &[S]) -> bool {
-    let norm = normalize_posix_path(file_path).to_lowercase();
+    let norm = normalize_posix_path(file_path).to_ascii_lowercase();
+    if norm.is_empty() {
+        return false;
+    }
     let suffix = [
         ".example", ".sample", ".template", ".defaults", ".dist", ".schema", ".d.ts", ".pub",
     ]
     .into_iter()
-    .find(|s| norm.ends_with(*s));
-    for pat in patterns {
-        let pattern = normalize_deny_pattern(pat.as_ref()).to_lowercase();
-        if let Some(ending) = suffix {
-            if !pattern.ends_with("/**") && !pattern.ends_with(ending) {
-                continue;
-            }
-        }
-        let Some(re) = glob_to_regex(&pattern) else {
-            return true;
-        };
-        if re.is_match(&norm) {
-            return true;
-        }
-    }
-    false
+    .find(|s| norm.ends_with(*s))
+    .unwrap_or("");
+    let names: Vec<Vec<char>> = norm.split('/').map(|s| s.chars().collect()).collect();
+    patterns.iter().any(|pat| {
+        let pattern = normalize_deny_pattern(pat.as_ref()).to_ascii_lowercase();
+        matches_path(&pattern, &names, suffix)
+    })
 }
 
 pub fn is_self_protected_path(file_path: &str, repo_root: &str) -> bool {

@@ -266,9 +266,12 @@ func TestPolicyTreeUsesOnlyTheConfiguredRoot(t *testing.T) {
 func TestPathSyntaxAndScope(t *testing.T) {
 	const header = "---\nguards_spec: 1.0\n"
 	for settings, want := range map[string]int{
+		"issuer: @name":                           3,
+		"issuer: null":                            3,
 		"redaction:\n  deny_paths: [x]":           4,
 		"deny_paths:\n  - ok\n  - a/./b":          5,
 		"pii_redaction:\n  allowlist:\n# comment": 4,
+		"pii_redaction:\n  deny_paths: [a//b]":    4,
 		"deny_paths: [a,]":                        3,
 		"deny_paths: [*.csv]":                     3,
 	} {
@@ -283,7 +286,10 @@ func TestPathSyntaxAndScope(t *testing.T) {
 	}
 	for _, suffix := range []string{".defaults", ".dist", ".schema", ".d.ts", ".pub"} {
 		name := "folder/public" + suffix
-		if guards.MatchDenyPath(name, []string{"*"}) || !guards.MatchDenyPath(name, []string{"*", "*" + suffix}) || !guards.MatchDenyPath(name, []string{"folder/"}) {
+		if guards.MatchDenyPath(name, []string{"folder/*"}) ||
+			!guards.MatchDenyPath(name, []string{"folder/*", "*" + suffix}) ||
+			!guards.MatchDenyPath(name, []string{"folder"}) ||
+			!guards.MatchDenyPath(name, []string{"folder/"}) {
 			t.Errorf("unexpected suffix handling for %s", suffix)
 		}
 	}
@@ -422,8 +428,8 @@ func TestConformanceFixtures(t *testing.T) {
 		checked++
 	}
 
-	if checked != 134 {
-		t.Fatalf("expected 134 conformance checks, ran %d", checked)
+	if checked != 163 {
+		t.Fatalf("expected 163 conformance checks, ran %d", checked)
 	}
 }
 
@@ -545,6 +551,14 @@ func TestStreamingDrainOversizedAndStyles(t *testing.T) {
 	// 1. Oversized PEM drain preserving footer boundary context before following OpenAI key.
 	pemBegin := "-----BEGIN PRIVATE KEY-----"
 	pemEnd := "-----END PRIVATE KEY-----"
+	for _, size := range []int{3000, 20000} {
+		body := pemBegin + "\n" + strings.Repeat("A", size) + "\n" + pemEnd
+		for _, parts := range [][]string{{body, " after"}, {body + " after"}, {body[:2500], body[2500:] + " after"}} {
+			if got := runStreamChunks(parts, guards.StreamOptions{}); got != "[PEM_PRIVATE_KEY_REDACTED] after" {
+				t.Fatalf("lost PEM boundary at body size %d", size)
+			}
+		}
+	}
 	followKey := "sk-" + "proj-" + strings.Repeat("B", 24)
 	chunks := []string{
 		"x" + pemBegin + "\n" + strings.Repeat("A", 4096),

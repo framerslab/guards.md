@@ -23,7 +23,7 @@ fn split_n_chars(text: &str, step: usize) -> Vec<String> {
 }
 
 #[test]
-fn embedded_conformance_65_checks_pass() {
+fn embedded_conformance_checks_pass() {
     let parsed: serde_json::Value =
         serde_json::from_str(EMBEDDED_FIXTURES_JSON).expect("valid embedded fixtures.json");
     assert_eq!(parsed["specVersion"], "1.0");
@@ -34,8 +34,8 @@ fn embedded_conformance_65_checks_pass() {
         "conformance failures: {:?}",
         report.failures
     );
-    assert_eq!(report.passed, 134);
-    assert_eq!(report.total, 134);
+    assert_eq!(report.passed, 163);
+    assert_eq!(report.total, 163);
 }
 
 #[test]
@@ -95,6 +95,15 @@ fn child_paths_keep_their_scope_and_errors_keep_their_lines() {
         result.pii_redaction.deny_paths,
         ["apps/pay/**/first", "apps/pay/**/second"]
     );
+    let bad = "---\nguards_spec: 1.0\nissuer: @name\n---";
+    assert_eq!(parse_policy(bad).unwrap_err().line, Some(3));
+    let quoted = "---\nguards_spec: 1.0\nredaction:\n  denylist: [\"a\\nb\"]\n---";
+    let parsed = parse_policy(quoted).unwrap();
+    assert_eq!(parsed.pii_redaction.denylist, [r"a\nb"]);
+    let empty = "---\nguards_spec: 1.0\npii_redaction:\n  deny_paths: [a//b]\n---";
+    assert_eq!(parse_policy(empty).unwrap_err().line, Some(4));
+    let paths = &result.pii_redaction.deny_paths;
+    assert!(match_deny_path("apps/pay/first/x.pub", paths));
     let bad = "---\nguards_spec: 1.0\nredaction:\n  deny_paths: [x]\n---";
     assert_eq!(parse_policy(bad).unwrap_err().line, Some(4));
     let bad = "---\nguards_spec: 1.0\ndeny_paths:\n  - ok\n  - a/./b\n---";
@@ -175,6 +184,14 @@ fn pem_uri_jwt_and_denylist_drain_modes() {
     let pem_begin = concat!("-----", "BEGIN PRIVATE KEY", "-----");
     let pem_end = concat!("-----", "END PRIVATE KEY", "-----");
     let following_key = format!("{}{}", concat!("sk-", "proj-"), "B".repeat(24));
+    let block = format!("{pem_begin}\n{}\n{pem_end}", "A".repeat(3000));
+    assert_eq!(
+        stream_all(
+            &[&block[..2500], &block[2500..], " after"],
+            StreamOptions::default()
+        ),
+        "[PEM_PRIVATE_KEY_REDACTED] after"
+    );
     let body_a = "A".repeat(4096);
 
     let chunks = vec![

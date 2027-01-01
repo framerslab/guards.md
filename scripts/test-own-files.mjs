@@ -1318,6 +1318,29 @@ group(() => {
   is('a file outside the project is not replaced', out.exit === 1 && /outside this project\. Nothing was written/.test(out.err) && p.same('../team.md', '# Team\n') && !p.has('GUARDS.md.bak-5'), out.out);
 });
 
+group(() => {
+  const p = place('the check is marked as generated');
+  const rel = '.guards/.gitattributes';
+  p.git('init', '-q');
+  const first = p.cli('init', '--hooks');
+  is('git is told beside the check, and the output names the folder', first.exit === 0 && p.same(rel, '* linguist-generated -diff\n') && first.out.includes('.guards/'), first.out);
+  is('git goes by it', /^\.guards\/deny-paths-hook\.mjs: linguist-generated: set$/m.test(p.git('check-attr', 'linguist-generated', hook)));
+  is('a linter is told in the file itself', p.text(hook).startsWith('#!/usr/bin/env node\n/* eslint-disable */\n'));
+  is('doctor knows the check', p.cli('doctor').exit === 0);
+  fs.rmSync(p.file(rel));
+  const check = p.cli('sync', '--check');
+  is('sync --check misses the file', check.exit === 1 && check.out.includes(rel) && !p.has(rel), check.out);
+  p.cli('sync');
+  is('sync writes it again, and then all is in line', p.has(rel) && p.cli('sync', '--check').exit === 0);
+  const u = p.cli('uninstall');
+  is('uninstall takes it out', u.exit === 0 && !p.has('.guards') && u.out.includes(rel), u.out);
+  p.put(rel, '* -text\n');
+  p.cli('init', '--hooks');
+  is('one of your own stays, and is no reason to fail', p.same(rel, '* -text\n') && p.cli('sync', '--check').exit === 0);
+  p.cli('uninstall');
+  is('also after uninstall', p.same(rel, '* -text\n') && files(p, '.guards').join() === rel, files(p, '.guards'));
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} checks right`);
 process.exitCode = wrong ? 1 : 0;

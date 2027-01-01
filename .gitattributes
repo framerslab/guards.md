@@ -1,0 +1,4 @@
+# Made by programs of this repository: GitHub folds them in a pull request and leaves them out of its languages.
+.guards/** linguist-generated
+site/shell-check.js linguist-generated
+site/llms-full.txt linguist-generated

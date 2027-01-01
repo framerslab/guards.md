@@ -690,6 +690,7 @@ function parseGuardsPolicy(markdown) {
   const seen = new Set();
   let currentSection = null;
   let currentSubMap = null;
+  let subMap = null; // the object of that name
   let currentListTarget = null;
 
   for (let i = 1; i < endIdx; i += 1) {
@@ -755,7 +756,8 @@ function parseGuardsPolicy(markdown) {
       seen.add(pathKey);
       if (!rest) {
         if (key === 'vault_allow_tools' || currentSection === 'actions') {
-          parentObj[key] = Object.create(null);
+          subMap = Object.create(null);
+          parentObj[key] = subMap;
           currentSubMap = key;
         } else {
           parentObj[key] = [];
@@ -770,7 +772,7 @@ function parseGuardsPolicy(markdown) {
       if (!currentSection || !currentSubMap) {
         throw new GuardsPolicyParseError(`Deeply indented key "${key}" has no nested map parent`, lineNum);
       }
-      const subObj = root[currentSection][currentSubMap];
+      const subObj = subMap;
       if (FORBIDDEN_KEYS.has(key)) throw new GuardsPolicyParseError(`Forbidden tool key "${key}"`, lineNum);
       const pathKey = `${currentSection}.${currentSubMap}.${key}`;
       if (seen.has(pathKey)) throw new GuardsPolicyParseError(`Duplicate key "${pathKey}"`, lineNum);
@@ -4863,12 +4865,15 @@ const commandOf = (words) => {
   return { head: programName(own[0] && own[0].text), own, xargs, dir, before: words.slice(0, at).filter((w) => !ASSIGNS_RE.test(w.text) && !RESERVED_RE.test(w.text)), words };
 };
 
+// A letter among those of a short flag: the c of -lc.
+const hasLetter = (text, letter) => /^-(?!-)[A-Za-z]+$/.test(text) && text.includes(letter);
+
 // The text a shell is told to run: what follows -c, or the rest of the line for cmd and PowerShell.
 const shellText = (own) => {
   const head = programName(own[0] && own[0].text);
   if (!SHELL_RE.test(head)) return null;
   const whole = /^(?:cmd|pwsh|powershell)$/i.test(head);
-  const at = own.findIndex((w, i) => i > 0 && (whole ? /^(?:-c|-command|\/[ck])$/i : /^-(?!-)[A-Za-z]*c[A-Za-z]*$/).test(w.text));
+  const at = own.findIndex((w, i) => i > 0 && (whole ? /^(?:-c|-command|\/[ck])$/i.test(w.text) : hasLetter(w.text, 'c')));
   let from = at + 1;
   while (!whole && at !== -1 && own[from] && /^[-+](?!-)[A-Za-z]+$/.test(own[from].text)) from += /[oO]$/.test(own[from].text) ? 2 : 1; // bash -c -e 'cat .env'
   if (at === -1 || !own[from]) return null;
@@ -4877,7 +4882,7 @@ const shellText = (own) => {
 
 // A shell or an interpreter that is given no script runs what it is handed.
 const runsInput = ({ head, own }) => (INTERPRETER_RE.test(head || '') ? !own.some((w, i) => i > 0 && /^-m/.test(w.text)) && own.slice(1).every((w) => w.text.startsWith('-'))
-  : own.slice(1).every((w, i, all) => /^[-+]/.test(w.text) || (i > 0 && SHELL_RE.test(head || '') && /^(?:[-+](?!-)[A-Za-z]*[oO]|--(?:rcfile|init-file))$/.test(all[i - 1].text)))) || (SHELL_RE.test(head || '') && own.some((w, i) => i > 0 && /^-(?!-)[A-Za-z]*s[A-Za-z]*$/.test(w.text))) || own.some((w) => /^(?:-|\/dev\/(?:stdin|fd\/0))$/.test(w.text));
+  : own.slice(1).every((w, i, all) => /^[-+]/.test(w.text) || (i > 0 && SHELL_RE.test(head || '') && /^(?:[-+](?!-)[A-Za-z]*[oO]|--(?:rcfile|init-file))$/.test(all[i - 1].text)))) || (SHELL_RE.test(head || '') && own.some((w, i) => i > 0 && hasLetter(w.text, 's'))) || own.some((w) => /^(?:-|\/dev\/(?:stdin|fd\/0))$/.test(w.text));
 
 // The programs an interpreter is given on the line, and the words that follow its own: its script and what the script is given.
 const inlineOf = ({ head, own }) => {
@@ -4888,9 +4893,10 @@ const inlineOf = ({ head, own }) => {
   let i = 1;
   for (; i < own.length; i += 1) {
     const { text } = own[i];
-    const glued = i > 0 && /^-(?!-)[A-Za-z0-9]*?[ce]([\s\S]*[^A-Za-z0-9.:=,_-][\s\S]*)$/.exec(text); // python3 -c"…"
-    if (glued) {
-      texts.push(glued[1]);
+    const flag = /^-(?!-)[A-Za-z0-9]*?[ce]/.exec(text); // python3 -c"…"
+    const glued = flag ? text.slice(flag[0].length) : '';
+    if (/[^A-Za-z0-9.:=,_-]/.test(glued)) {
+      texts.push(glued);
       taken.add(own[i]);
     } else if (/^(?:-(?!-)[A-Za-z0-9]*[cepr]|--eval|--execute|--print|eval|runner)$/i.test(text) && own[i + 1] && !(head === 'deno' && text === 'eval')) {
       prints = prints || /^(?:-(?!-)[A-Za-z0-9]*p|--print)$/.test(text);
@@ -5902,7 +5908,8 @@ const isDraftOnly = (words) => {
 
 /** The words of a tool's name and of its server, and the parts of the name that do something: get_and_delete_rows has one. */
 function readToolName(name, serverHint = '') {
-  const mcp = /^mcp__(.*?)__([\s\S]+)$/.exec(name);
+  const end = name.startsWith('mcp__') ? name.indexOf('__', 5) : -1;
+  const mcp = end !== -1 && end + 2 < name.length ? [name, name.slice(5, end), name.slice(end + 2)] : null;
   const words = toolNameWords(mcp ? mcp[2] : name);
   const server = [...toolNameWords(mcp ? mcp[1] : ''), ...toolNameWords(serverHint)];
   const tool = { words, server, all: [...server, ...words], parts: [] };

@@ -520,7 +520,7 @@ export const readSessionPrompt = (() => {
       if (what?.close && kind === 'ask') warn('ASKING_IS_FOR_ACTIONS', `${quote(text)}: asking first is there for actions such as deploy or send_email. A file can only be kept closed.`);
       if (kind === 'ask') return what;
       for (const path of what?.close || []) {
-        if (/^(?:(?:\.|~|\/|\*+)\/?)+$/.test(path)) warn('CLOSES_EVERYTHING', `${quote(text)}: ${path} would close every file in the project, so it was left out. Name the folders that stay closed.`);
+        if (/^[.~/*]+$/.test(path)) warn('CLOSES_EVERYTHING', `${quote(text)}: ${path} would close every file in the project, so it was left out. Name the folders that stay closed.`);
         else if (/(?:^|\/)\.\.(?:\/|$)/.test(path)) warn('OUTSIDE_THE_PROJECT', `${quote(text)}: this leads out of the project, so it was left out. Write the whole path, from the top of the disk.`);
         else {
           if (!closed.includes(path)) closed.push(path);

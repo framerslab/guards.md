@@ -9893,6 +9893,13 @@ function scrubEmbeddedResource(resObj, dir, denyPaths, scanOpts, stats, shouldRe
   return { resource: next, deniedUri: null };
 }
 
+// An image without its tag or digest: ghcr.io/org/server:1.2 is ghcr.io/org/server.
+const imageName = (image) => {
+  const last = image.lastIndexOf('/') + 1;
+  const end = image.slice(last).search(/[:@]/);
+  return end === -1 ? image : image.slice(0, last + end);
+};
+
 // What the wrapped server is called: its package or its program, and never a folder that it lies in. `npx -y @stripe/mcp` is @stripe/mcp, and
 // `node stripe-demo/server.mjs` is server. A bridge such as mcp-remote is called by the address it leads to as well.
 export function mcpServerName(words) {
@@ -9911,7 +9918,7 @@ export function mcpServerName(words) {
       // Flags with a value of their own: node -r x, docker run -e KEY --name x.
       if (isBox ? /^(?:-[evpuwlm]|--(?:env|env-file|volume|mount|name|publish|network|user|workdir|entrypoint|label|memory|cpus|platform|pull|add-host|gpus))$/.test(word) : /^(?:-r|--require|--import|--loader|--env-file|--prefix|--registry|--python|--with|--directory|--project|-u|-C)$/.test(word)) i += 1;
     } else if (!/^(?:run|exec|x|dlx|tool|container)$/.test(word) && !/^[A-Za-z_]\w*=/.test(word)) {
-      if (!starters.test(nameOf(word)) || isBox) return [isBox ? word.replace(/[:@][^/]*$/, '') : nameOf(word), ...hosts].join(' ');
+      if (!starters.test(nameOf(word)) || isBox) return [isBox ? imageName(word) : nameOf(word), ...hosts].join(' ');
       starter = nameOf(word); // env npx -y @stripe/mcp
     }
   }

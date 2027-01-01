@@ -5,7 +5,7 @@
 // person could notice. By hand, on a machine you can throw away: node scripts/agents/speed.mjs --agent claude
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -105,6 +105,17 @@ const from = performance.now();
 guards('lock', '--agent', agent);
 console.error(`guards-md lock itself took ${Math.round(performance.now() - from)} ms`);
 say(await run('the check and the lock'));
+if (agent === 'claude' && process.env.WHY) {
+  const file = join(cwd, '.claude/settings.json');
+  const settings = JSON.parse(readFileSync(file, 'utf8'));
+  console.error(`permission rules: ${settings.permissions.deny.length}: ${settings.permissions.deny.join(' ')}`);
+  const deny = settings.permissions.deny;
+  for (const [name, keep] of [['no Read rules but .env', (r) => !r.startsWith('Read') || r === 'Read(./.env)'], ['nor Edit rules of the list', (r) => (!r.startsWith('Read') || r === 'Read(./.env)') && (!r.startsWith('Edit') || r === 'Edit(./.env)' || /GUARDS|guards|\.claude|\.codex|\.opencode/.test(r))], ['no rules', () => false]]) {
+    settings.permissions.deny = deny.filter(keep);
+    put(file, JSON.stringify(settings, null, 2));
+    say(await run(`the check and the lock, ${name}`));
+  }
+}
 rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 
 const [nothing, own, check, lock] = rows;

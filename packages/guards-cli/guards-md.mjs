@@ -11470,7 +11470,7 @@ const ON_THIS_DISK = ' # a listed file or folder leads here, on this disk';
 const TEMPLATES = ['.env.example', '.env.*.example'];
 const claudeOpens = (paths, here) => {
   const isShown = envKinds(paths).some(hasStar) && paths.shown.some((name) => name.endsWith('.example'));
-  const places = !isShown ? [] : TEMPLATES.flatMap((name) => (paths.allIn ? [`./${name}`] : process.platform === 'darwin' ? [`./**/${name}`] : here.places.map((place) => `./${inPlace(place, name)}`)));
+  const places = !isShown ? [] : process.platform === 'darwin' ? ['./.env.example'] : TEMPLATES.flatMap((name) => (paths.allIn ? [`./${name}`] : here.places.map((place) => `./${inPlace(place, name)}`)));
   const isNear = places.map((place) => globToRegex(place.slice(1)));
   return [...places, ...here.open.filter((f) => !isNear.some((re) => re.test(`/${f}`))).map((f) => `./${f}`)];
 };

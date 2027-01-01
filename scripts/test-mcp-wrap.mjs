@@ -32,7 +32,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 
 async function talk(mode, messages) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guards-mcp-'));
-  fs.writeFileSync(path.join(dir, 'GUARDS.md'), `---\nguards_spec: "1.0"\nmode: ${mode}\npii_redaction:\n  deny_paths:\n    - "**/.env"\n---\n`);
+  fs.writeFileSync(path.join(dir, 'GUARDS.md'), `---\nguards_spec: "1.0"\nmode: ${mode}\npii_redaction:\n  deny_paths:\n    - "**/.env"\n    - id_rsa\n---\n`);
   fs.writeFileSync(path.join(dir, 'server.mjs'), SERVER);
   fs.mkdirSync(path.join(dir, 'config', 'keys'), { recursive: true });
   for (const file of ['.env', '.env.example', 'README.md', 'notes.txt', 'config/app.json', 'config/keys/id_rsa']) fs.writeFileSync(path.join(dir, file), 'x\n');

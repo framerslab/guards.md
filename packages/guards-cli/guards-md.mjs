@@ -2317,6 +2317,7 @@ function runHookRuntime(deps) {
   // What $( ) gives when it only asks where it is: the project's folder, this one, or one of git's own.
   const whereAsked = (code) => {
     if (/^\s*git\s+rev-parse\s+--show-toplevel\b/.test(code)) return 'root';
+    if (/^\s*git\s+rev-parse\s+--show-cdup\b/.test(code)) return 'up';
     const git = /^\s*git\s+rev-parse\s+--git-(?:(?:common-)?dir\b|path\s+["']?([\w/.-]+))/.exec(code);
     if (git) return `.git${git[1] ? `/${git[1]}` : ''}`;
     if (/^\s*mktemp\b/.test(code)) return 'NEW'; // a folder or file that is not there yet, outside the project
@@ -4338,6 +4339,7 @@ function runHookRuntime(deps) {
       if (!ref.name) {
         if (ref.where === 'NEW') return [hPath.join(process.env.TMPDIR || '/tmp', `guards-md-not-made-yet-${ref.sub || 0}`)];
         if (ref.where === 'above') return [hPath.dirname(cwd), cwd];
+        if (ref.where === 'up') return [hPath.relative(cwd, repoRootRaw).replace(/\\/g, '/').replace(/[^/]$/, '$&/')]; // ../../
         if (ref.where) return [ref.where === 'cwd' ? cwd : hPath.join(repoRootRaw, ref.where === 'root' ? '' : ref.where)];
         const known = prints.get(ref.sub); // in each folder the line can be in
         return known ? Array.from(new Set(Array.from(known.values()).flatMap((texts) => (texts.length > 0 ? texts : [UNKNOWN])))) : [UNKNOWN];
@@ -5489,13 +5491,14 @@ function runHookRuntime(deps) {
       };
       const put = (map, scope, list) => { if (!list || list.length > 0) map.set(scope, fewer(map, list)); };
       const CD_RE = /^(?:cd|chdir|pushd|popd|set-location)$/i;
+      const BEFORE_CD_RE = /^(?:builtin|command|noglob|nocorrect|--?)$/;
       const cds = new Map(); // every cd, its name and the words behind it
       const cdsIn = new Map(); // and those that stand in a loop or a group
       const loopScopes = new Map();
       for (const c of commands) {
         for (const id of c.loops) if (!loopScopes.has(id)) loopScopes.set(id, c.scope);
         let at = c.front.length;
-        while (c.words[at] && (/^(?:builtin|command)$/.test(c.words[at].text) || ASSIGNS_RE.test(c.words[at].text))) at += 1;
+        while (c.words[at] && (BEFORE_CD_RE.test(c.words[at].text) || ASSIGNS_RE.test(c.words[at].text))) at += 1;
         if (!c.words[at] || c.words[at].refs.length > 0 || !CD_RE.test(c.words[at].text)) continue;
         cds.set(c, { head: c.words[at].text.toLowerCase(), written: c.words.slice(at + 1).filter((w) => !/^(?:--|-[LP])$/.test(w.text)) });
         for (const id of c.loops) (cdsIn.get(id) || cdsIn.set(id, []).get(id)).push(c);
@@ -5576,16 +5579,16 @@ function runHookRuntime(deps) {
         vars = kept;
         return words;
       };
-      const namesPwd = (c) => [...c.words, ...c.from, ...c.to].some((w) => /^~\+/.test(w.text) || w.refs.some((ref) => ref.name === 'PWD' || /^(?:cwd|above)$/.test(ref.where)));
+      const namesPwd = (c) => [...c.words, ...c.from, ...c.to].some((w) => /^~\+/.test(w.text) || w.refs.some((ref) => ref.name === 'PWD' || /^(?:cwd|above|up)$/.test(ref.where)));
       const cdWordsFrom = (c) => {
         const same = namesPwd(c) ? null : cdWords(c, dirsOf(c.scope)[0]);
         return (dir) => same || cdWords(c, dir);
       };
-      // cd nosuch/../app fails: every folder on the way has to be there.
+      // cd nosuch/../app fails: every folder on the way has to be there. On Windows it can work all the same.
       const isWay = (dir, file) => {
-        if (windows || !/\/\.\.(?:\/|$)/.test(file.replace(/^(?:\.{1,2}\/+)+/, ''))) return true;
-        let at = file.startsWith('/') ? '/' : dir;
-        return file.split('/').every((part) => isFolder(at = hPath.resolve(at, part || '.')));
+        if (!/[\\/]\.\.(?:[\\/]|$)/.test(file.replace(/^(?:\.{1,2}[\\/]+)+/, ''))) return true;
+        let at = dir;
+        return file.split(windows ? /[\\/]/ : '/').every((part, i) => isFolder(at = hPath.resolve(at, part || (i === 0 ? '/' : '.'))));
       };
       // Each round of a loop starts where the one before ended: in for d in a .; do cd $d && b; cd ..; done that can be any folder its cds lead to.
       const begun = new Set();
@@ -5754,6 +5757,8 @@ function runHookRuntime(deps) {
         if (at > 0 && c.words[at - 1].text === 'time' && c.words[at] && c.words[at].text === '-p') at += 1;
         const rest = c.words.slice(at);
         while (rest[1] && rest[0].refs.length === 0 && /^(?:builtin|command)$/.test(rest[0].text) && /^(?:cd|chdir|pushd|popd|set|read|export|eval)$/.test(rest[1].text)) rest.shift();
+        const cdAt = rest.findIndex((w) => !BEFORE_CD_RE.test(w.text));
+        if (cdAt > 0 && rest[cdAt].refs.length === 0 && CD_RE.test(rest[cdAt].text)) rest.splice(0, cdAt);
         const first = rest[0] && rest[0].refs.length === 0 ? rest[0].text : '';
         if (/^(?:for|foreach|select)$/.test(first) && rest[1]) {
           const all = rest.slice(rest[2] && rest[2].text === 'in' ? 3 : 2).flatMap((w) => expand(w, cwd).flat()).flatMap((w) => here.flatMap((dir) => pathsNoted(w, dir)));
@@ -5805,12 +5810,17 @@ function runHookRuntime(deps) {
           const { head, written } = cds.get(c);
           const words = cdWordsFrom(c);
           const isBack = isBackward(c);
+          let isStraight = true;
           // Each folder it can lead to from those, and whether that is there now.
           const leads = (from) => from.flatMap((dir) => {
             const to = words(dir).filter((w) => !/^-./.test(w.text));
             return to.length === 0 ? [{ dir: process.env.HOME || dir, isThere: true, isUnknown: true }]
               : to.flatMap((w) => (w.text.includes(UNKNOWN) ? [{ dir: repoRootRaw, isThere: true, isUnknown: true }]
-                : pathsOf(w, dir).map((file) => ({ dir: hPath.resolve(dir, file), isThere: isWay(dir, file) && isFolder(hPath.resolve(dir, file)) }))));
+                : pathsOf(w, dir).map((file) => {
+                  const way = isWay(dir, file);
+                  isStraight &&= way;
+                  return { dir: hPath.resolve(dir, file), isThere: (way || windows) && isFolder(hPath.resolve(dir, file)) };
+                })));
           });
           const olds = Array.from(ever);
           const found = new Set();
@@ -5840,15 +5850,15 @@ function runHookRuntime(deps) {
           // A cd in a pipe or in a list with an & behind it moves another shell. In a case it may not be reached. With < or >, with two folders or an option
           // nobody knows, or behind command it can fail.
           const isElsewhere = c.piped || c.then === '|' || listOf(c).mark === '&' || c.inCase;
-          const isPlain = /^(?:cd|chdir|pushd|set-location)$/i.test(c.words.slice(c.front.length).find((w) => w.text !== 'builtin')?.text) && !c.front.includes('!') && c.from.length === 0 && c.to.every((w) => w.text === '/dev/null') && !c.copied
+          const isPlain = (run.shell === 'sh' ? /^(?:cd|pushd)$/ : /^(?:cd|chdir|pushd|set-location)$/i).test(c.words.slice(c.front.length).find((w) => w.text !== 'builtin')?.text) && !c.front.includes('!') && c.from.length === 0 && c.to.every((w) => w.text === '/dev/null') && !c.copied
             && (run.shell !== 'sh' || (written.length <= 1 && !written.some((w) => /^-./.test(w.text))));
-          const canFail = /^(?:&&|\|\|)$/.test(c.joined) || !isPlain;
+          const canFail = /^(?:&&|\|\|)$/.test(c.joined) || !isPlain || !isStraight;
           const [goals, gone] = [found, missing].map((list) => Array.from(list).slice(0, 20));
           if (goals.length > 0) move(dirs, c, goals, canFail || gone.length > 0, isElsewhere);
           else if (gone.length > 0 && c.then === '&&') {
             const isMade = isAway || canBeMade();
             move(dirs, c, gone, !isMade || c.joined === '||', isElsewhere, isAway ? [] : here);
-          } else if (gone.length > 0 && units.some((v) => /^(?:mkdir|install|git|tar|unzip|cp|mv)$/.test(v.head))) move(dirs, c, gone, true, isElsewhere);
+          } else if (gone.length > 0 && canBeMade()) move(dirs, c, gone, true, isElsewhere);
           move(places, c, spots, canFail || !spots || !areThere || !units.every((v) => /^(?:|cd|echo|printf|true|false|:|test|\[\[?|pwd|ls|cat|export|set|mkdir|touch|cp)$/.test(v.head)), isElsewhere);
           add({ head: 'cd' });
           continue;

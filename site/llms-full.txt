@@ -589,12 +589,12 @@ One call can belong to two names. `gh release create v1.2.0` belongs to `publish
 
 #### `ask` and `deny`
 
-- `deny` refuses the call. `ask` holds the call until a person has answered.
+- `deny` refuses the call. `ask` holds the call until a person has answered, and only a yes lets it run.
 - A program that applies `actions` **MUST** judge each tool call before it runs. `boundaries.tool_call: off` does not switch `actions` off.
 - Where nobody can be asked, `ask` **MUST** refuse the call.
 - There is no `allow`. A call that no rule covers is not approved by that. The other checks and the agent's own permission prompts decide about it, as they do without `actions`.
-- When several rules cover a call, a refusal wins over a question. Between equal rules the first one in the file gives the reason.
-- A call is judged as a whole. When a rule covers one command in a line, the whole line is refused or waits. A question names one rule, also when the line holds two actions, as in `npm publish && vercel --prod`.
+- When several rules cover a call, a refusal wins over a question. Between equal rules the first one in the file gives the reason. Nobody is asked about a call that another check refuses, for example because it opens a closed file.
+- A call is judged as a whole. When a rule covers one command in a line, the whole line is refused or waits. A question names one rule, also when the line holds two actions, as in `npm publish && vercel --prod`, and a yes lets the whole line run.
 - The answer names the action and the command or tool, and a question about a tool also names the fields of the call. An answer **MUST NOT** hold a secret. The reference check takes keys and passwords out and shows at most 120 characters of a command.
 - A yes counts for the one call that was shown. The reference check keeps no yes and asks again the next time.
 - In `mode: dry-run` nothing is refused and nobody is asked. The program only reports which rule covers the call.
@@ -619,13 +619,13 @@ One call can belong to two names. `gh release create v1.2.0` belongs to `publish
 
 #### Questions about a mail
 
-- The question shows recipient, cc, bcc, subject and the names of the attachments, and it names the other fields. It does not show the text of the mail. With `body` in `review` it shows the first 120 characters of it.
-- Under `send_email: ask`, a tool call that names a draft by its id **MUST** be refused, also when recipient, subject and body stand beside the id. Nobody can see what that draft says. docs/actions.md lists the fields that name a draft.
-- A tool call in which neither a recipient nor a subject nor a body stands **MUST** be refused as well.
+- The question shows recipient, cc, bcc, subject and the names of the attachments, and it names the other fields. It does not show the text of the mail. With `body` in `review` it shows at most its first 120 characters.
+- Under `send_email: ask`, a tool call that names a draft by its id **MUST** be refused, also when recipient, subject and body stand beside the id. Nobody can see what that draft says. [docs/actions.md](https://github.com/framerslab/guards.md/blob/master/docs/actions.md#questions-about-a-mail) lists the fields that name a draft.
+- A call of a mail tool without a recipient, a subject and a body **MUST** be refused as well. One of the three is enough for the question.
 
 #### Rules of your own
 
-A rule has three lists. Each of them may stand under a name of your own or under a built-in name. Under a built-in name they add to what it covers.
+A rule can have three lists. They stand under a name of your own or under a built-in name, where they add to what it covers.
 
 ```
 actions:
@@ -643,7 +643,7 @@ actions:
 
 A rule covers a call when one pattern in `commands` or in `tools` fits. A pattern has to fit the whole text that it is compared with. `*` stands for any text, also for none, and `?` for one character. No other character has a special meaning. Upper and lower case are the same.
 
-**`commands`** is compared with every simple command of a line and with every command that one of them starts. Quotes are left out on both sides, and words stand one space apart. What a command reads from or writes to with `<` and `>` is no part of it. A pattern fits when it fits the command as it is written, the command without a `NAME=value` in front, or the command with the name of its program without a folder. A pattern that does not end in `*` also fits when more words follow. A pattern with `|`, `;`, `&`, `<` or `>` in it is also compared with the whole line as it is written.
+**`commands`** is compared with every simple command of a line and with every command that one of them starts. Quotes are left out on both sides, and words stand one space apart. What a command reads from or writes to with `<` and `>` is no part of it. A pattern fits when it fits the command as it is written, the command without a `NAME=value` in front, or the command with the name of its program without a folder. A pattern that does not end in `*` also fits when more words follow. A pattern with `|`, `;`, `&`, `<` or `>` in it is also compared with the whole line as it is written, in which blanks and line breaks in a row count as one space.
 
 | Pattern | Fits | Does not fit |
 | --- | --- | --- |
@@ -689,7 +689,7 @@ A check from before version 1.5.0 does not know the key `actions` and refuses ev
 
 #### Programs that do not apply `actions`
 
-- A library that only reads the file **MUST** check `actions` like every other setting, **MUST** hand the rules over as data, and **MUST** say that it stops no call because of them. The libraries for languages other than JavaScript do this.
+- A library that only reads the file **MUST** check `actions` like every other setting, **MUST** hand the rules over as data, and **MUST** say in its documentation that it stops no call because of them. The libraries for languages other than JavaScript do this.
 - A program that decides about calls itself and does not apply `actions` **MUST NOT** run with a file that has any. The Rust program `mcp-guards` ends with exit code `1` and names `npx mcp-guards`.
 
 ### 5. Subfolder files can only tighten rules by default
@@ -770,8 +770,9 @@ In `mode: dry-run` the calls go through, and the program reports the file. `npx 
 - `guards-sdk` does not read session files by itself. An app can do it with `sessionInForce` and `mergeSessionOverlay`.
 - The libraries for other languages, the Rust programs and agents without a check do not read them.
 - Git hooks do not apply them, because a commit may be a person's own.
-- They count in one checkout. `guards-md session apply` writes `sessions/` into `.guards/.gitignore`, so a clone and another worktree do not have them. Another program that writes session files **SHOULD** do the same.
-- Only a person ends a session before its time. The reference check refuses `guards-md session clear` and every change in `.guards/sessions/` to an agent. It does not look into a script that the agent writes and then runs.
+- They count in one checkout. `guards-md session apply` writes `sessions/` into `.guards/.gitignore`, so a clone and another worktree do not have them.
+- Only a person ends a session before its time. A program that applies session rules **MUST** refuse a call that writes into a session file or deletes it, as it does for `GUARDS.md` (section 4). The reference check also refuses `guards-md session clear` to an agent. It lets `guards-md session apply` through, which only adds rules. It does not look into a script that the agent writes and then runs.
+- Another program that writes session files **SHOULD** keep them out of git too. It **SHOULD** put a new file in place in one step, because a check that finds half a file stops the call.
 How a sentence such as "Do not deploy, and keep invoices/ closed" becomes rules is not part of this specification. `guards-md session apply` reads it by its words, in English and without a model, and prints what it did not understand.
 
 ### 6. Built-in detectors and code artifacts left alone

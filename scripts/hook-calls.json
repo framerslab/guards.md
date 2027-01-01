@@ -1074,7 +1074,15 @@
       "cd \"$DIR\" && git show HEAD .env.local",
       "cd \"$DIR\" && python3 show.py tls.key",
       "node show.js \"path=$DIR/.env\"",
-      "openssl genrsa -out server.key 2048 && node show.js server.key"
+      "openssl genrsa -out server.key 2048 && node show.js server.key",
+      "python3 show.py 'file://.env'",
+      "python3 show.py file://$PWD/.env",
+      "for f in .env README.md; do diff \"$f\" \"$f.bak\"; done",
+      "for d in */ .; do cp \"$d/.env\" \"$d/x\"; done",
+      "a=(.env README.md); diff \"${a[1]}\" \"${a[0]}\"",
+      "for f in a .env; do cp \"$f\" \"${f:=x}\"; done",
+      "for d in */; do [ -f \"$d/.env.example\" ] || cp \"$d/.env.example\" \"$d/.env\"; done",
+      "for d in strict/; do [ -f \"$d/.env\" ] || cp \"$d/.env.example\" \"$d/.env\"; done"
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",
@@ -3659,9 +3667,11 @@
       "export PATH=\"$PWD/bin:$PATH\"; [ -f .env ] || cp .env.example .env",
       "npm ci; [ -f .env ] || cp .env.example .env",
       "cat .env.example > src/.env 2>/dev/null",
-      "for d in */; do [ -f \"$d/.env\" ] || cp \"$d/.env.example\" \"$d/.env\"; done",
-      "for d in */; do [[ -f $d/.env ]] || cp \"$d/.env.example\" \"$d/.env\"; done",
-      "if [ ! -f \"$DIR/.env\" ]; then\n  cp \"$DIR/.env.example\" \"$DIR/.env\"\nfi"
+      "for d in many/*/; do [ -f \"$d/.env\" ] || cp \"$d/.env.example\" \"$d/.env\"; done",
+      "for d in many/*/; do [[ -f $d/.env ]] || cp \"$d/.env.example\" \"$d/.env\"; done",
+      "if [ ! -f \"$DIR/.env\" ]; then\n  cp \"$DIR/.env.example\" \"$DIR/.env\"\nfi",
+      "for d in many/*/; do [ -f \"${d}.env\" ] || cp \"${d}.env.example\" \"${d}.env\"; done",
+      "for d in many/*/; do if [ ! -f \"$d/.env\" ]; then cp \"$d/.env.example\" \"$d/.env\"; fi; done"
     ],
     "a search of the project no line of a listed file fits": [
       "grep -r 'a;b|c' .",
@@ -3839,7 +3849,6 @@
       "git log fix/event.key -- src",
       "git config get --default=event.key user.name",
       "git config --default event.key user.name",
-      "git diff main fix/event.key",
       "git show fix/event.key",
       "git log -p fix/event.key -- src",
       "python3 manage.py test app.tests.RsaTest.test_invalid_rsa_signature",
@@ -3847,7 +3856,8 @@
       "node scripts/i18n.js --key event.key",
       "node node_modules/playwright/cli.js test -g event.key",
       "git check-ref-format --branch fix/event.key",
-      "git for-each-ref refs/heads/fix/event.key"
+      "git for-each-ref refs/heads/fix/event.key",
+      "python3 show.py file:///nosuch/server.key"
     ]
   }
 }

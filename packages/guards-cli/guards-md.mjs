@@ -748,6 +748,7 @@ function runHookRuntime(deps) {
   // Nothing changes on disk while one call is judged, and a loop over fifty files asks for the same paths thousands of times: each is
   // looked up once.
   const lookedUp = { real: new Map(), folder: new Map(), there: new Map() };
+  const gone = new Set(); // folders that are not there, so nothing in them is: a commit can bring thousands of files into one
   const once = (kind, abs, look) => {
     if (!lookedUp[kind].has(abs)) lookedUp[kind].set(abs, look());
     return lookedUp[kind].get(abs);
@@ -762,6 +763,8 @@ function runHookRuntime(deps) {
     if (depth > 16) {
       emitProtocolDeny('GUARDS.md hook: symlink resolution exceeded 16 hops (failing closed)', true);
     }
+    const above = hPath.dirname(absPath);
+    if (gone.has(above)) return hPath.join(lookedUp.real.get(above), hPath.basename(absPath));
     try {
       return realPath(absPath);
     } catch {
@@ -795,11 +798,18 @@ function runHookRuntime(deps) {
         parts.unshift(hPath.basename(cur));
         if (parent === cur) return absPath;
         cur = parent;
+        let real = lookedUp.real.get(cur);
         try {
-          return hPath.join(realPath(cur), ...parts);
+          real = real || realPath(cur);
         } catch {
-          // continue upward
+          continue;
         }
+        for (let n = 1; n < parts.length && parts.length < 30; n += 1) { // none of those in between is there, and none is a link
+          const folder = hPath.join(cur, ...parts.slice(0, n));
+          lookedUp.real.set(folder, hPath.join(real, ...parts.slice(0, n)));
+          gone.add(folder);
+        }
+        return hPath.join(real, ...parts);
       }
     }
   }
@@ -2298,7 +2308,7 @@ function runHookRuntime(deps) {
       else if (src[j] === '}' && (open -= 1) === 0) break;
     }
     const m = /^([!#~=^]?)([A-Za-z_]\w*|[0-9@*])(\[[^\]]*\])?(?:(:?[-=+?]|%%?|##?|\/\/?|\^\^?|,,?|:)([\s\S]*))?$/.exec(src.slice(i + 2, j));
-    return { ref: m ? { name: m[2], sigil: m[1], op: m[4] || '', arg: m[5] || '', all: /^\[[@*]\]$/.test(m[3] || '') } : { name: '', op: '', arg: src.slice(i + 2, j) }, length: Math.min(j, src.length) - i + 1 };
+    return { ref: m ? { name: m[2], sigil: m[1], op: m[4] || '', arg: m[5] || '', at: m[3] || '', all: /^\[[@*]\]$/.test(m[3] || '') } : { name: '', op: '', arg: src.slice(i + 2, j) }, length: Math.min(j, src.length) - i + 1 };
   }
 
   // The inside of $'…' with its escapes turned into the characters they stand for.
@@ -4504,8 +4514,8 @@ function runHookRuntime(deps) {
       // What is more a sentence, a program or a setting than a path has to be on disk; a file that is made need not be.
       const must = !changes && (there || /[\s"'()|$=;,<]/.test(text));
       if (!changes && /^[\w.-]+:\d+(?:\/|$)/.test(text) && !exists(cwd, text)) return; // localhost:3000/.env is an address
-      const at = (file, only) => {
-        if (windows) file = windowsPath(file);
+      const at = (given, only) => {
+        const file = (windows ? windowsPath(given) : given).replace(/^file:\/\/(?:localhost)?/i, '');
         if (!changes && /[*?]/.test(file) && !exists(cwd, file)) return; // a pattern in quotes that opened to nothing
         if (!/^(?:\.{1,2}\/?)?$/.test(file) && (!only || exists(cwd, file))) look(cwd, file, changes, left);
       };
@@ -5592,14 +5602,28 @@ function runHookRuntime(deps) {
           continue;
         }
         // The words after the first. One that may be this or that option makes a command of each; other values stand together.
-        let lines = [[]];
-        for (const w of rest.slice(1)) {
-          const values = expand(w, cwd);
-          const together = w.refs.some((r) => r.all || r.name === '@' || r.name === '*');
-          const apart = !together && values.length > 1 && (values.some((fields) => fields.some((one) => /^-(?!\d)/.test(one.text))) || lines.length * values.length <= 64);
-          lines = apart ? lines.flatMap((line) => values.map((fields) => [...line, ...fields])) : lines.map((line) => [...line, ...values.flat()]);
-          if (lines.length > 200) throw { tooMuch: 'too many values for the options of one command' };
-        }
+        const inTurn = (start) => {
+          let made = start;
+          for (const w of rest.slice(1)) {
+            const values = expand(w, cwd);
+            const together = w.refs.some((r) => r.all || r.name === '@' || r.name === '*');
+            const apart = !together && values.length > 1 && (values.some((fields) => fields.some((one) => /^-(?!\d)/.test(one.text))) || made.length * values.length <= 64);
+            made = apart ? made.flatMap((line) => values.map((fields) => [...line, ...fields])) : made.map((line) => [...line, ...values.flat()]);
+            if (made.length > 200) throw { tooMuch: 'too many values for the options of one command' };
+          }
+          return made;
+        };
+        // cp "$d/a" "$d/b": whatever $d is, it is the same in both words.
+        const named = rest.slice(1).flatMap((w) => w.refs).filter((ref) => ref.name);
+        const open = Array.from(new Set(named.map((ref) => ref.name))).filter((name) => vars.has(name) && vars.get(name).size > 1);
+        const same = open.length === 1 && /^[A-Za-z_]\w*$/.test(open[0]) && !/^(?:_|S?RANDOM|SECONDS|LINENO|BASHPID|EPOCH\w*)$/.test(open[0]) ? named.filter((ref) => ref.name === open[0]) : [];
+        const turns = same.length > 1 && vars.get(open[0]).size <= 64 && same.every((ref) => !ref.at && !ref.sigil && !/=$/.test(ref.op)) ? vars.get(open[0]) : null;
+        const lines = turns ? Array.from(turns).flatMap((value) => {
+          vars.set(open[0], new Set([value]));
+          return inTurn([[]]);
+        }) : inTurn([[]]);
+        if (turns) vars.set(open[0], turns);
+        if (lines.length > 200) throw { tooMuch: 'too many values for the options of one command' };
         const others = lines.length === 1 ? lines[0] : Array.from(new Set(lines.flat()));
         if (powerShell && /^(?:new-psdrive|ndr|mount)$/i.test(first)) {
           const arg = (flag) => others.find((_w, i) => i > 0 && flag.test(others[i - 1].text))?.text;
@@ -6490,7 +6514,7 @@ function runHookRuntime(deps) {
           const isPrinter = PRINTERS_RE.test(sub) && sub !== 'stash' && !on(/^--no-index$/);
           const moves = args.slice(0, at).flatMap((w, i, all) => (w.text === '-C' && all[i + 1] ? [all[i + 1].text] : []));
           const isRevision = (w, i) => (isPrinter || sub === 'checkout') && i < options.length && /^[^-:*?[\]\s][^:*?[\]\s]*$/.test(w.text) && !w.text.includes(UNKNOWN) && !isValueOf(i, GIT_VALUE_NEXT_RE)
-            && isNotThere(u, w.text, moves) && (isPrinter || Boolean(resolveCommit(w.text)?.length));
+            && !(run.shell === 'pwsh' && w.text.includes(',')) && isNotThere(u, w.text, moves) && (isPrinter || Boolean(resolveCommit(w.text)?.length));
           const plain = rest.filter((one) => (!one.text.startsWith('-') || one.text === '-') && (sub === 'stash' || !sought.has(one))).map((one) => one.text);
           const stash = sub === 'stash' ? plain[0] || 'push' : '';
           const putsAway = /^(?:push|save)$/.test(stash) || (sub === 'stash' && rest[0]?.text === '--');

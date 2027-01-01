@@ -6,6 +6,19 @@
 
 **Small shell scripts made at random are a test of the repository.** The check is asked about each one, and what it lets through is really run in bash and zsh in a folder of its own. Then `.env` has to be as it was, and what stands in it may not be shown or stand in another file. In the night before 1.5.1 more than two million of them found what our written lists had not. It runs for 45 seconds on Linux, macOS and Windows.
 
+**A search is asked about ignored folders and about the folder above.** `rg -g secrets -g 'secrets/**' KEY .` goes into a folder that git ignores and showed the `.env` in it. Claude Code's search did the same with these two patterns, and the one in VS Code with the second alone. A search that starts above the project, with `..` as its path, showed the project's closed files. Both are refused now, and so is a search of a folder that holds too many files to be looked through: the message asks for the folders you need. What the check says was compared with what ripgrep prints for more than 1,600 searches.
+
+**Options that start a program are read.** `ssh -o 'ProxyCommand=cat .env'`, `rsync -e`, `tar -I`, `man -P`, `GIT_EXTERNAL_DIFF`, `expect` and `:!` in `vim` start a program on your computer, and its command is judged like any other now. `rsync -e "ssh -i ~/.ssh/id_ed25519"` goes through as before.
+
+**More everyday commands go through.**
+
+- **Unstaging.** `git restore --staged .env` takes the file out of the next commit and leaves it as it is.
+- **The first `.env` of several folders.** `for d in apps/*/; do [ -f "$d/.env" ] || cp "$d/.env.example" "$d/.env"; done`, and the same with `if`. Where a folder has a `.env`, nothing is written.
+- **Branches that are named like files.** In `git checkout fix/event.key` and `git diff main fix/event.key` the name is a branch.
+- **A repository beside this one.** `git -C ../other commit --no-verify` is that repository's business, unless it has a GUARDS.md of its own or is a second working folder of this one.
+
+**The plugin for OpenCode passes `eslint-config-next`**, which asks for a name for what a file exports.
+
 ## 1.5.1, 1 January 2027
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. If `mcp-guards` stands in front of your MCP servers, run `npx mcp-guards@latest wrap-config .mcp.json` too. Where an agent was left out then, such as Claude Code because of a comment or a comma too many in `.claude/settings.json`, take that out and run `npx guards-md@latest init --hooks` once more, with the same `--agent` if you gave one: earlier versions kept no note of it for `sync` to go by. `doctor` names such a file.

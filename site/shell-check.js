@@ -4732,9 +4732,13 @@ function runHookRuntime(deps) {
     for (const [place, texts] of either) for (const text of texts.slice(1)) checkIgnoreFiles(repoRootReal, toolName, new Map([...changed, [place, text]]));
   }
 
-  // What the check keeps for older branches: .git/guards, .git/worktrees/two/guards, .git/modules/shop/guards for a submodule, and shop.git/guards
-  // for a repository without files of its own.
+  // What the check keeps for older branches: .git/guards, .git/worktrees/two/guards, .git/modules/shop/guards for a submodule, shop.git/guards for a
+  // repository without files of its own, and the same in a git folder of any other name.
   const GIT_COPY_RE = /(?:^|\/)[^/]*\.git\/(?:(?:modules|worktrees)\/(?:[^/]+\/)+)?guards(?:\/|$)/i;
+  const isInCopy = (root, real) => {
+    const git = gitOf(root);
+    return Boolean(git) && [git.own, git.common].some((folder) => /^(?!\.\.(?:[\\/]|$))/.test(hPath.relative(resolveRealPathBestEffort(hPath.join(folder, 'guards')), real)) && real.startsWith(hPath.parse(folder).root));
+  };
   // git runs what stands in .git/hooks, and .git/config says where it looks for them.
   const isOwnPath = (given) => {
     const rel = given.replace(/^(?:[\s\S]*\/)?\.github\/workflows(?:\/|$)/i, ''); // a workflow file is judged by what it holds: checkWorkflow
@@ -4765,7 +4769,7 @@ function runHookRuntime(deps) {
       const inside = !hPath.relative(root, file).startsWith('..');
       const { eff, tests } = policyInFolder(repoRootReal, inside && rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
       // Outside the project only the agents' own settings in the home folder are kept: another project's GUARDS.md is not this one's.
-      const own = inside ? isOwnPath(rel) : GIT_COPY_RE.test(rel) || (CORE_OWN_RE.test(rel) && isSameRepository(root, file)) || (Boolean(home) && !hPath.relative(home, file).startsWith('..') && CORE_OWN_RE.test(hPath.relative(home, file).replace(/\\/g, '/')));
+      const own = inside ? isOwnPath(rel) || isInCopy(repoRootReal, real) : GIT_COPY_RE.test(rel) || isInCopy(repoRootReal, real) || (CORE_OWN_RE.test(rel) && isSameRepository(root, file)) || (Boolean(home) && !hPath.relative(home, file).startsWith('..') && CORE_OWN_RE.test(hPath.relative(home, file).replace(/\\/g, '/')));
       if (isMutating && own) {
         if (eff.mode !== 'dry-run') emitProtocolDeny(`GUARDS.md self-protection blocked ${toolName} on "${rel}" ${HUMAN}`);
         process.stderr.write(`[dry-run] GUARDS.md self-protection flagged ${toolName} on "${rel}"\n`);
@@ -7366,7 +7370,7 @@ function runHookRuntime(deps) {
       const abs = hPath.resolve(cwd, file);
       return [toCheckablePath(repoRootRaw, abs), toCheckablePath(repoRootReal, resolveRealPathBestEffort(abs))];
     };
-    const isOwn = (cwd, file) => pathsAt(cwd, file).some(isOwnPath) || Boolean(workflowAt(repoRootReal, hPath.resolve(cwd, file)));
+    const isOwn = (cwd, file) => pathsAt(cwd, file).some(isOwnPath) || isInCopy(repoRootReal, resolveRealPathBestEffort(hPath.resolve(cwd, file))) || Boolean(workflowAt(repoRootReal, hPath.resolve(cwd, file)));
     const isCore = (cwd, file) => pathsAt(cwd, file).some((rel) => CORE_OWN_RE.test(rel));
     const deniedByName = (file) => policyInFolder(repoRootReal, '').tests.some(({ pat, re }) => re.test(file) && !isTemplate(file, pat));
 
@@ -7958,7 +7962,7 @@ function runHookRuntime(deps) {
       const quote = from - 1;
       const named = /(?:^|[\n;]|\b(?:const|let|var)\s(?:[^;\n]*,)?)\s*([A-Za-z_$][\w$]*)\s*(?::\s*[\w.]+\s*)?=\s*((?:pathlib\s*\.\s*)?Path\s*\(\s*)?[rbuf]{0,2}$/.exec(text.slice(Math.max(0, quote - 200), quote));
       if (!named || !(named[2] ? /^\s*\)(?:\s*\.\s*(?:resolve|absolute|expanduser)\s*\(\s*\))?\s*(?:[;\n#]|$)/ : /^\s*(?:[;\n#,]|\/\/|$)/).test(text.slice(to + 1, to + 120))) return isInFront(quote, to + 1);
-      const uses = Array.from(text.matchAll(new RegExp(`(?<![\\w$.])${named[1].replace(/\$/g, '\\$&')}(?![\\w$])`, 'g'))).map((m) => m.index).filter((at) => (at < quote - named[0].length || at > to) && !isText(at));
+      const uses = Array.from(text.matchAll(new RegExp(`(?<![\\w$.])${named[1].replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}(?![\\w$])`, 'g'))).map((m) => m.index).filter((at) => (at < quote - named[0].length || at > to) && !isText(at));
       return uses.length > 0 && uses.length < 200 && uses.every((at) => isInFront(at, at + named[1].length));
     };
 
@@ -8027,7 +8031,7 @@ function runHookRuntime(deps) {
         // The folders a command it runs may start in: execSync('cat prod.txt', { cwd: 'secrets' }), os.chdir('secrets'), and R = '/home/me/app' with
         // subprocess.run([...], cwd=R). A command that is given a folder starts there and nowhere else. `end` is where its words end.
         const CWD = /\bcwd\s*[:=]\s*(?:str\s*\(\s*)?(?:[rbuf]{0,2}["'`]([^"'`\n]+)["'`]|([A-Za-z_$][\w$]*))/;
-        const valuesOf = (one) => Array.from(text.matchAll(new RegExp(`(?<![\\w$.])${one.replace(/\$/g, '\\$&')}\\s*(?::\\s*[\\w.]+\\s*)?=\\s*(?:(?:pathlib\\s*\\.\\s*)?Path\\s*\\(\\s*)?[rbuf]{0,2}["'\`]([^"'\`\\n]+)["'\`]`, 'g'))).slice(0, 5).map((m) => m[1]);
+        const valuesOf = (one) => Array.from(text.matchAll(new RegExp(`(?<![\\w$.])${one.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}\\s*(?::\\s*[\\w.]+\\s*)?=\\s*(?:(?:pathlib\\s*\\.\\s*)?Path\\s*\\(\\s*)?[rbuf]{0,2}["'\`]([^"'\`\\n]+)["'\`]`, 'g'))).slice(0, 5).map((m) => m[1]);
         const foldersOf = (found) => Array.from(new Set(found.flatMap((m) => (m[1] === undefined ? valuesOf(m[2]) : [m[1]])).map((dir) => hPath.resolve(cwd, dir)))).filter(isFolder).slice(0, 10);
         const movedTo1 = foldersOf([
           ...Array.from(text.matchAll(/\bchdir\s*\(?\s*(?:str\s*\(\s*)?(?:[rbuf]{0,2}["'`]([^"'`\n]+)["'`]|([A-Za-z_$][\w$]*))/g)).slice(0, 20),

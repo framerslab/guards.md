@@ -6,9 +6,8 @@
 int main() {
   const guards::Policy policy = guards::parse_policy(R"(---
 guards_spec: "1.0"
-pii_redaction:
-  deny_paths:
-    - "**/.env"
+deny_paths:
+  - ".env"
 ---
 )");
 

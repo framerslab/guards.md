@@ -6,10 +6,9 @@
 int main() {
   const guards::ParseResult result = guards::try_parse_policy(R"(---
 guards_spec: "1.0"
-pii_redaction:
-  deny_paths:
-    - "**/.env"
-    - secrets/
+deny_paths:
+  - ".env"
+  - secrets/
 ---
 )");
   if (!result) {

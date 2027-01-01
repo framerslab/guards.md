@@ -67,17 +67,14 @@ int streamed(guards_stream* stream, guards_text* out, Run run) noexcept {
   return code;
 }
 
-}  // namespace
-
-const char* guards_version(void) { return guards::version.data(); }
-
-int guards_policy_parse(const char* markdown, size_t length, guards_policy** policy, guards_text* error) {
-  if (policy == nullptr || !is_text(markdown, length)) return GUARDS_WRONG_ARGUMENT;
+// Makes a policy. A mistake in a file becomes GUARDS_WRONG_FILE, with its words in `error` when that is there.
+template <typename Make>
+int made(guards_policy** policy, guards_text* error, Make make) noexcept {
   *policy = nullptr;
   if (error != nullptr) *error = guards_text();
   return guarded([&] {
     try {
-      *policy = new guards_policy{guards::parse_policy(view(markdown, length))};
+      *policy = new guards_policy{make()};
       return static_cast<int>(GUARDS_OK);
     } catch (const guards::ParseError& wrong) {
       if (error != nullptr && give(error, wrong.what()) != GUARDS_OK) return static_cast<int>(GUARDS_NO_MEMORY);
@@ -86,13 +83,25 @@ int guards_policy_parse(const char* markdown, size_t length, guards_policy** pol
   });
 }
 
-int guards_policy_merge(const guards_policy* parent, const guards_policy* child, guards_policy** merged) {
-  if (parent == nullptr || child == nullptr || merged == nullptr) return GUARDS_WRONG_ARGUMENT;
-  *merged = nullptr;
-  return guarded([&] {
-    *merged = new guards_policy{guards::merge_policies(parent->policy, child->policy)};
-    return GUARDS_OK;
-  });
+}  // namespace
+
+const char* guards_version(void) { return guards::version.data(); }
+
+int guards_policy_parse(const char* markdown, size_t length, guards_policy** policy, guards_text* error) {
+  if (policy == nullptr || !is_text(markdown, length)) return GUARDS_WRONG_ARGUMENT;
+  return made(policy, error, [&] { return guards::parse_policy(view(markdown, length)); });
+}
+
+int guards_policy_parse_subfolder(const char* markdown, size_t length, guards_policy** policy, guards_text* error) {
+  if (policy == nullptr || !is_text(markdown, length)) return GUARDS_WRONG_ARGUMENT;
+  return made(policy, error, [&] { return guards::parse_subfolder_policy(view(markdown, length)); });
+}
+
+int guards_policy_merge(const guards_policy* parent, const guards_policy* child, const char* child_folder, size_t length,
+                        guards_policy** merged, guards_text* error) {
+  const bool all = parent != nullptr && child != nullptr && merged != nullptr;
+  if (!all || !is_text(child_folder, length)) return GUARDS_WRONG_ARGUMENT;
+  return made(merged, error, [&] { return guards::merge_policies(parent->policy, child->policy, view(child_folder, length)); });
 }
 
 int guards_policy_json(const guards_policy* policy, guards_text* json) {

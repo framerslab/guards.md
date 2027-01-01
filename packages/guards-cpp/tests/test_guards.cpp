@@ -668,14 +668,120 @@ void wrong_file(const std::string& text, std::size_t line, const std::string& me
   }
 }
 
+void test_reader() {
+  const auto refused = [](const std::string& text, std::size_t line) {
+    const guards::ParseResult result = guards::try_parse_policy(text);
+    check(!result && result.line == line, "expected a refusal on line " + std::to_string(line) + ", got " + result.error);
+  };
+  refused(file("mode: enforce" + std::string(1, '\0') + "\n"), 3);
+  refused(file("# bad byte \xFF\n"), 3);
+  refused(file("") + "one\ntwo\n\xC3", 6);
+  refused(std::string("\xFF\xFE-\0-\0-\0", 8), 1);
+  for (const char* bad : {"\xC0\x80", "\xED\xA0\x80", "\xF4\x90\x80\x80", "\x80"}) refused(file("") + bad, 4);
+  refused(file("issuer: 'a\rb'\n"), 3);
+  refused(file("issuer: one\x1F\n"), 3);
+  refused(file("mode: loud\nunknown: bad\n"), 3);
+  refused(file("redaction:\n  enabled: wrong\n  other: wrong\n"), 4);
+  refused(file("redaction:\n  categories:\n    - EMAIL\n    - unknown\n  enabled: wrong\n"), 6);
+  refused(file("redaction:\n  denylist:\n    - short\n    - " + times(65, "x") + "\n  max_token_chars: 64\n"), 6);
+  refused(file("redaction:\n  denylist:\n    - " + times(2049, "x") + "\n"), 5);
+  refused(file("redaction:\n  vault_allow_tools: []\n"), 4);
+  refused(file("redaction:\n  vault_allow_tools:\n    0x10: [email]\n"), 5);
+  refused(file("redaction:\n  vault_allow_tools:\n    'constructor': [email]\n"), 5);
+  refused(file("redaction:\n  vault_allow_tools:\n    '': [email]\n"), 5);
+  refused(file("redaction:\n  denylist: [*.txt]\n"), 4);
+  refused(file("redaction:\n  max_block_chars: 512.0\n"), 4);
+  refused(file("redaction:\n  max_token_chars: 64.0\n"), 4);
+  refused(file("issuer: .NaN\n"), 3);
+  refused(file("issuer: +0.5\n"), 3);
+  refused(file("issuer: 1E-1\n"), 3);
+  refused(file("issuer: -\n"), 3);
+  refused(file("issuer: ?\n"), 3);
+  refused(file("issuer: %x\n"), 3);
+  wrong_file("---\nnew_key: x\n'guards_spec': 1.1\n---\n", 3,
+             "this file is written for 1.1, and this program reads 1.0. Update the program");
+  const auto policy = guards::parse_policy(file(
+      "issuer: '  Example Lab  '\nlicense: \"a\tb\"\nallow_subdir_relax: TrUe\n"
+      "redaction:\n  presets: [pii, pii]\n  allowlist: [one, one]\n  denylist:\n    - O'Brien # editor\n    - O'Brien\n"
+      "  vault_allow_tools:\n    'a: b': [email, email]\n    mcp:lookup: [a, b, a]\n"));
+  same(policy.issuer, "  Example Lab  ", "quoted spaces");
+  same(policy.license, "a\tb", "quoted tab");
+  check(policy.allow_subdir_relax, "mixed case boolean");
+  const auto& p = policy.pii_redaction;
+  check(p.presets == Texts{"pii"} && p.allowlist == Texts{"one"} && p.denylist == Texts{"O'Brien"}, "keep the first entry");
+  check(p.vault_allow_tools.at("a: b") == Texts{"email"} && p.vault_allow_tools.at("mcp:lookup") == Texts{"a", "b"},
+        "tool names and argument lists");
+  for (const std::string section : {"redaction", "pii_redaction"}) {
+    for (const std::string setting : {"categories: [wrong]", "style: wrong", "presets: [wrong]", "denylist: [1]"}) {
+      const auto error = guards::try_parse_policy(file(section + ":\n  " + setting + "\n"));
+      check(!error && error.error.find(section) != std::string::npos &&
+                (section != "redaction" || error.error.find("pii_redaction") == std::string::npos), "use the section that was written");
+    }
+  }
+
+  const auto edge = guards::parse_policy(
+      file("issuer: :\ndeny_paths: [x\xEF\xBB\xBF]\npremise_guard:\n  min_confidence: 0.99999999999999999999\n"));
+  same(edge.issuer, ":", "a colon as a value");
+  check(edge.pii_redaction.deny_paths == Texts{"**/x\xEF\xBB\xBF"}, "only the initial byte order mark is removed");
+  check(edge.premise_guard.min_confidence == 1, "round a long fraction once");
+  const auto secret = guards::parse_policy(file("boundaries:\n  memory_write: block\nredaction:\n  categories: [ENV_SECRET_ASSIGNMENT]\n"));
+  check(secret.boundaries.memory_write == "block", "the caller sees block");
+  check(secret.pii_redaction.categories == Texts{"ENV_SECRET_ASSIGNMENT"} &&
+            secret.effective_categories() == Texts{"ENV_SECRET_ASSIGNMENT", "PASSWORD"}, "PASSWORD is active too");
+  const std::string leaf = "\xF0\x9F\x8C\xBF";
+  const auto word = times(64, leaf);
+  const auto limit = guards::parse_policy(file("redaction:\n  denylist: [" + word + "]\n  max_token_chars: 64\n  holdback_chars: 64\n"));
+  refused(file("redaction:\n  max_token_chars: 64\n  denylist: [" + word + leaf + "]\n"), 5);
+  const std::string padding(90, ' ');
+  const auto input = padding + word + padding;
+  const auto expected = padding + "[CUSTOM_DENYLIST_REDACTED]" + padding;
+  same(guards::redact(input, limit), expected, "one character per code point");
+  for (std::size_t at = 0; at <= word.size(); ++at) {
+    guards::StreamRedactor stream(limit);
+    std::string out = stream.push(input.substr(0, padding.size() + at));
+    out += stream.push(input.substr(padding.size() + at));
+    out += stream.flush();
+    same(out, expected, "cut a word at byte " + std::to_string(at));
+  }
+  for (const char* pattern : {"/", "./", "././a", "!x", " ", "", "note{draft}.txt", "x\\y", "a**b"}) {
+    try {
+      guards::match_deny_path("a", {"a", pattern});
+      check(false, "check every pattern even after a match");
+    } catch (const guards::ParseError&) {
+      check(true, "bad pattern");
+    }
+  }
+  check(guards::match_deny_path("caf\xE9/.env", {"**/.env"}), "a file below a folder with a non-UTF-8 name");
+  check(!guards::match_deny_path("caf\xE9", {"caf\xEF\xBF\xBD"}), "an invalid byte differs from a replacement character");
+  check(guards::match_deny_path("\xE9/\xC3\xA9", {"??"}), "a non-UTF-8 path is compared byte by byte");
+  check(!guards::match_deny_path("cafe\xCC\x81.txt", {"caf\xC3\xA9.txt"}), "keep the spelling of a name");
+}
+
 void test_wrong_files() {
   wrong_file("", 1, "Missing opening YAML frontmatter delimiter \"---\"");
   wrong_file("# GUARDS\n", 1, "Missing opening YAML frontmatter delimiter \"---\"");
-  wrong_file("---\nguards_spec: \"1.0\"\n", 0, "Missing closing YAML frontmatter delimiter \"---\"");
-  wrong_file("---\nmode: enforce\n---\n", 0, "Missing required guards_spec: \"1.0\"");
-  wrong_file("---\nguards_spec: \"2.0\"\n---\n", 2, "Unsupported guards_spec version \"2.0\" (expected \"1.0\")");
-  wrong_file(file("\tmode: enforce\n"), 3, "Indentation must use multiples of 2 spaces");
-  wrong_file(file("pii_redaction:\n   enabled: true\n"), 4, "Indentation must use multiples of 2 spaces");
+  wrong_file("---\nguards_spec: \"1.0\"\n", 3, "Missing closing YAML frontmatter delimiter \"---\"");
+  wrong_file("---\nmode: enforce\n---\n", 1, "Missing required guards_spec: \"1.0\"");
+  wrong_file("{\"guards_spec\": \"1.0\"}\n", 1, "Missing opening YAML frontmatter delimiter \"---\"");
+  wrong_file("--- \nguards_spec: \"1.0\"\n---\n", 1, "Missing opening YAML frontmatter delimiter \"---\"");
+  wrong_file("---\nguards_spec: \"1.0\"\n --- \n", 3, "Indentation must use multiples of 2 spaces");
+  wrong_file("---\nguards_spec: \"2.0\"\n---\n", 2, "this file is written for 2.0, and this program reads 1.0. Update the program");
+  // A file for a later version says so before one of its new keys is called unknown.
+  wrong_file("---\nguards_spec: \"1.1\"\nnew_key: true\n---\n", 2, "this file is written for 1.1, and this program reads 1.0. Update the program");
+  wrong_file("---\nguards_spec: next\n---\n", 2, "this file is written for an unknown version, and this program reads 1.0. Update the program");
+  wrong_file("---\nguards_spec:\n---\n", 2, "Write \"1.0\" behind guards_spec:");
+  wrong_file(file("\tmode: enforce\n"), 3, "Write spaces in place of the tab");
+  wrong_file(file("mode: enforce\t# loud\n"), 3, "Write spaces in place of the tab");
+  wrong_file(file("mode:enforce\n"), 3, "Malformed key-value line \"mode:enforce\"");
+  wrong_file(file("*mode: enforce\n"), 3, "Write a plain key, or put its name in quotes");
+  wrong_file(file("mode:\n"), 3, "Write a value behind mode:, or remove the key");
+  wrong_file(file("mode: &a enforce\n"), 3, "Write one plain value behind mode:, or put it in quotes");
+  wrong_file(file("issuer: |\n"), 3, "Write one plain value behind issuer:, or put it in quotes");
+  wrong_file(file("issuer: 12\n"), 3, "Expected non-empty string for issuer");
+  wrong_file(file("license: null\n"), 3, "Expected non-empty string for license");
+  wrong_file(file("issuer: \"a\"b\"\n"), 3, "Unterminated double-quoted string");
+  wrong_file(file("issuer: 'it's'\n"), 3, "Unterminated single-quoted string");
+  wrong_file(file("pii_redaction:\n   enabled: true\n"), 4, "pii_redaction: Indentation must use multiples of 2 spaces");
   wrong_file(file("mode enforce\n"), 3, "Malformed key-value line \"mode enforce\"");
   wrong_file(file("mode: enforce\nmode: dry-run\n"), 4, "Duplicate key \"mode\"");
   wrong_file(file("boundaries:\n  input: redact\n  input: off\n"), 5, "Duplicate key \"boundaries.input\"");
@@ -697,78 +803,221 @@ void test_wrong_files() {
   wrong_file(file("pii_redaction:\n  holdback: 128\n"), 4, "Unknown pii_redaction key \"holdback\"");
   wrong_file(file("pii_redaction:\n  enabled: yes\n"), 4, "Expected boolean for pii_redaction.enabled");
   wrong_file(file("pii_redaction:\n  presets: secrets\n"), 4, "Expected string array for pii_redaction.presets");
-  wrong_file(file("pii_redaction:\n  presets: [secret]\n"), 4, "Unknown PII preset \"secret\"");
-  wrong_file(file("pii_redaction:\n  categories: [EMIAL]\n"), 4, "Unknown PII category \"EMIAL\"");
-  wrong_file(file("pii_redaction:\n  categories: [EMAIL, \"SSN]\n"), 4, "Unterminated quote inside inline array");
-  wrong_file(file("pii_redaction:\n  style: stars\n"), 4, "Unknown redaction style \"stars\"");
+  wrong_file(file("pii_redaction:\n  presets: [secret]\n"), 4, "pii_redaction: Unknown PII preset \"secret\"");
+  wrong_file(file("pii_redaction:\n  categories: [EMIAL]\n"), 4, "pii_redaction: Unknown PII category \"EMIAL\"");
+  wrong_file(file("pii_redaction:\n  categories: [EMAIL, \"SSN]\n"), 4, "pii_redaction: Unterminated quote inside inline array");
+  wrong_file(file("pii_redaction:\n  style: stars\n"), 4, "Unknown pii_redaction style \"stars\"");
   wrong_file(file("pii_redaction:\n  holdback_chars: 16\n"), 4, "pii_redaction.holdback_chars must be in [64, 1024]");
   wrong_file(file("pii_redaction:\n  holdback_chars: 64.5\n"), 4, "Expected positive integer for pii_redaction.holdback_chars");
   wrong_file(file("pii_redaction:\n  max_token_chars: 99999999999999999999\n"), 4,
              "pii_redaction.max_token_chars must be in [64, 16384]");
   wrong_file(file("pii_redaction:\n  max_block_chars: 255\n"), 4, "pii_redaction.max_block_chars must be in [256, 65536]");
   wrong_file(file("pii_redaction:\n  max_token_chars: 64\n  denylist: [\"" + times(80, "Z") + "\"]\n"), 5,
-             "pii_redaction.denylist literal length (80) exceeds max_token_chars (64)");
+             "pii_redaction: denylist literal length (80) exceeds max_token_chars (64)");
   wrong_file(file("pii_redaction:\n  vault_allow_tools: [\"billing.lookup\"]\n"), 4,
              "pii_redaction.vault_allow_tools must map tool names to explicit argument-key arrays");
-  wrong_file(file("pii_redaction:\n  vault_allow_tools: true\n"), 4, "Invalid pii_redaction.vault_allow_tools map");
+  wrong_file(file("pii_redaction:\n  vault_allow_tools: true\n"), 4, "pii_redaction.vault_allow_tools must map tool names to explicit argument-key arrays");
   wrong_file(file("pii_redaction:\n  vault_allow_tools:\n    lookup: email\n"), 5,
-             "Expected string array for pii_redaction.vault_allow_tools.lookup");
-  wrong_file(file("pii_redaction:\n  deny_paths:\n    - 123\n"), 5, "Each deny_paths entry must be a string");
-  wrong_file(file("pii_redaction:\n  deny_paths: [secrets/, null]\n"), 4, "Each deny_paths entry must be a string");
-  wrong_file(file("pii_redaction:\n  deny_paths:\n    - \"**/.env\"\n      - \"**/*.pem\"\n"), 6, "Misindented block list item");
-  wrong_file(file("pii_redaction:\n  vault_allow_tools:\n    \"tickets.read\":\n      - \"customer_email\"\n- \"more\"\n"), 7,
-             "Misindented block list item");
+             "pii_redaction: Expected string array for vault_allow_tools.lookup");
+  const std::string no_text = " entry must be a string. Put quotes around it";
+  wrong_file(file("pii_redaction:\n  deny_paths:\n    - 123\n"), 5, "pii_redaction: Each deny_paths" + no_text);
+  wrong_file(file("pii_redaction:\n  deny_paths: [secrets/, null]\n"), 4, "pii_redaction: Each deny_paths" + no_text);
+  wrong_file(file("deny_paths: [[abc]]\n"), 3, "Each deny_paths" + no_text);
+  wrong_file(file("deny_paths:\n  - a: b\n"), 4, "Each deny_paths" + no_text);
+  wrong_file(file("pii_redaction:\n  denylist:\n    - 12\n"), 5, "pii_redaction: Each denylist" + no_text);
+  wrong_file(file("redaction:\n  allowlist: [true]\n"), 4, "redaction: Each allowlist" + no_text);
   wrong_file(file("- x\n"), 3, "Unexpected list item without a parent key");
-  wrong_file(file("pii_redaction:\n  denylist:\n    - 12\n"), 5, "Block list items must be strings");
+  wrong_file(file("boundaries:\n  input: redact\n  - x\n"), 5, "Unexpected list item without a parent key");
+
+  // An entry stands two spaces to the right of its key, and nowhere else.
+  wrong_file(file("deny_paths:\n- .env\n"), 4, "Indent the entries of deny_paths by 2 spaces");
+  wrong_file(file("deny_paths:\n    - .env\n"), 4, "Indent the entries of deny_paths by 2 spaces");
+  wrong_file(file("pii_redaction:\n  deny_paths:\n    - \"**/.env\"\n      - \"**/*.pem\"\n"), 6,
+             "pii_redaction: Indent the entries of deny_paths by 4 spaces");
+  wrong_file(file("pii_redaction:\n  vault_allow_tools:\n    lookup:\n    - email\n"), 6,
+             "pii_redaction: Indent the entries of vault_allow_tools.lookup by 6 spaces");
+  wrong_file(file("pii_redaction:\n  vault_allow_tools:\n    \"tickets.read\":\n      - \"customer_email\"\n- \"more\"\n"), 7,
+             "pii_redaction: Indent the entries of vault_allow_tools.tickets.read by 6 spaces");
+
+  // A key with nothing behind it is a mistake: read as an empty list, it would close no file.
+  wrong_file(file("deny_paths:\nmode: enforce\n"), 3, "Add entries under deny_paths, or write deny_paths: []");
+  wrong_file(file("deny_paths:\n"), 3, "Add entries under deny_paths, or write deny_paths: []");
+  wrong_file(file("pii_redaction:\n  deny_paths:\n  enabled: true\n"), 4, "pii_redaction: Add entries under deny_paths, or write deny_paths: []");
+  wrong_file(file("boundaries:\nmode: enforce\n"), 3, "Add settings under boundaries, or remove the key");
+  wrong_file(file("redaction:\n  vault_allow_tools:\n"), 4, "redaction: Add settings under vault_allow_tools, or remove the key");
+  wrong_file(file("deny_paths:\n  x: y\n"), 4, "Use - before each entry of deny_paths");
+  const std::string empty = "Remove the empty entry in deny_paths, or write [] for a list with nothing in it";
+  wrong_file(file("deny_paths: [\"\"]\n"), 3, empty);
+  wrong_file(file("deny_paths: [.env, ]\n"), 3, empty);
+  wrong_file(file("deny_paths: [.env,, a]\n"), 3, empty);
+  wrong_file(file("deny_paths:\n  - .env\n  -\n"), 5, empty);
+  wrong_file(file("deny_paths:\n  - '  '\n"), 4, empty);
+  wrong_file(file("deny_paths: .env\n"), 3, "Expected string array for deny_paths");
+
+  // Patterns that look like rules and would close nothing.
+  const auto wrong_pattern = [&](const std::string& pattern, const std::string& message) {
+    wrong_file(file("deny_paths: [" + pattern + "]\n"), 3, "deny_paths: " + message);
+    wrong_file(file("pii_redaction:\n  deny_paths:\n    - " + pattern + "\n"), 5, "pii_redaction: deny_paths: " + message);
+  };
+  wrong_pattern("\"!keep.env\"", "there are no exceptions. List only the files to close");
+  wrong_pattern("!keep.env", "there are no exceptions. List only the files to close");
+  wrong_pattern("\"{a,b}.txt\"", "write one entry for each name, without braces");
+  wrong_pattern("a}", "write one entry for each name, without braces");
+  wrong_pattern("'config\\x'", "write / between the names of folders");
+  wrong_pattern("\"a**b\"", "write * inside a name, and ** as a whole folder, as in **/keys");
+  wrong_pattern("keys/**.txt", "write * inside a name, and ** as a whole folder, as in **/keys");
+  wrong_pattern("\"../x\"", "write the path from this folder on, without . or .. in it");
+  wrong_pattern("a/./b", "write the path from this folder on, without . or .. in it");
+  wrong_pattern("././a", "write the path from this folder on, without . or .. in it");
+  wrong_pattern("/", "write a name between two slashes, as in config/keys");
+  wrong_pattern("a//b", "write a name between two slashes, as in config/keys");
+  wrong_pattern(".//a", "write a name between two slashes, as in config/keys");
+  wrong_pattern("./", "write a name between two slashes, as in config/keys");
+
+  // One part of the file under its two names.
+  wrong_file(file("redaction:\n  presets: [secrets]\npii_redaction:\n  presets: [pii]\n"), 5,
+             "Use redaction alone, and put deny_paths at the top: pii_redaction is its older name");
+  wrong_file(file("redaction:\n  deny_paths: [.env]\n"), 4, "Put deny_paths at the top of the file, outside redaction");
+  wrong_file(file("redaction:\n  preset: [secrets]\n"), 4, "Unknown redaction key \"preset\"");
+  wrong_file(file("redaction:\n  holdback_chars: 16\n"), 4, "redaction.holdback_chars must be in [64, 1024]");
+  wrong_file(file("premise_guard:\n  enabled: true\nanti_gaslighting:\n  enabled: true\n"), 5,
+             "Use one of premise_guard and anti_gaslighting, and remove the other");
+  wrong_file(file("anti_gaslighting:\n  sure: true\n"), 4, "Unknown anti_gaslighting key \"sure\"");
   wrong_file(file("premise_guard: no\n"), 3, "premise_guard must be a mapping");
   wrong_file(file("premise_guard:\n  min_confidence: 1.5\n"), 4, "premise_guard.min_confidence must be in [0, 1]");
   wrong_file(file("premise_guard:\n  revisions: maybe\n"), 4, "Invalid premise_guard.revisions \"maybe\"");
   wrong_file(file("premise_guard:\n  sure: true\n"), 4, "Unknown premise_guard key \"sure\"");
-  wrong_file(file("anti_gaslighting:\n  enabled: true\n"), 3, "Unknown top-level key \"anti_gaslighting\"");
-  wrong_file(file("actions: ask\n"), 3, "actions must be a mapping");
-  wrong_file(file("actions:\n  send_email: allow\n"), 4,
-             "Invalid action decision \"allow\" for actions.send_email (expected \"ask\" or \"deny\")");
-  wrong_file(file("actions:\n  send_email: true\n"), 4, "Invalid rule for actions.send_email");
-  wrong_file(file("actions:\n  send_emial: ask\n"), 4,
-             "Unknown built-in action \"send_emial\"; custom actions must specify { decision, tools } or { decision, commands }");
-  wrong_file(file("actions:\n  constructor: ask\n"), 4, "Forbidden key \"constructor\"");
-  wrong_file(file("actions:\n  send_email:\n    tools: [\"mail.send\"]\n"), 4,
-             "Invalid decision in actions.send_email (expected \"ask\" or \"deny\")");
-  wrong_file(file("actions:\n  send_email:\n    decision: allow\n"), 5,
-             "Invalid decision \"allow\" in actions.send_email (expected \"ask\" or \"deny\")");
-  wrong_file(file("actions:\n  send_email:\n    decision: ask\n    extra: [\"x\"]\n"), 6, "Unknown key \"extra\" in actions.send_email");
-  wrong_file(file("actions:\n  rotate_keys:\n    decision: ask\n"), 4,
-             "Custom action \"rotate_keys\" must specify at least one pattern in tools or commands");
-  wrong_file(file("actions:\n  rotate_keys:\n    decision: ask\n    tools: [\"  \"]\n"), 6,
-             "actions.rotate_keys.tools entries must be non-empty strings");
-  wrong_file(file("actions:\n  rotate_keys:\n    decision: ask\n    tools:\n        - \"x\"\n"), 7,
-             "Action list items must use 4 or 6 spaces");
+  // `actions` is no key of 1.0.
+  wrong_file(file("actions:\n  send_email: ask\n"), 3, "Unknown top-level key \"actions\"");
 }
 
 void test_right_files() {
   const guards::Policy plain = guards::parse_policy(file(""));
-  check(plain.mode == "enforce" && plain.actions.empty() && plain.pii_redaction.deny_paths.size() == 7, "the defaults");
+  check(plain.mode == "enforce" && plain.pii_redaction.deny_paths.size() == 7, "the defaults");
   check(!plain.pii_redaction.categories && plain.pii_redaction.holdback_chars == 256, "the defaults of pii_redaction");
+  check(plain.pii_redaction.presets == Texts{"secrets", "pii", "financial", "clinical"}, "default preset order");
 
   const guards::Policy policy = guards::parse_policy(
       "\xEF\xBB\xBF---\r\n# note\r\nguards_spec: 1.0 # note\r\nmode: dry-run\r\nissuer: \"A \\\"B\\\" \\\\ C # no note\"\r\n"
-      "pii_redaction:\r\n  denylist: [a, 'it''s', \"x, y\"]\r\n  vault_allow_tools:\r\n    lookup:\r\n    - email\r\n"
-      "premise_guard:\r\n  min_confidence: 0.85\r\nactions:\r\n  send_email: ask\r\n  rotate_keys:\r\n    decision: deny\r\n"
-      "    tools:\r\n      - \"kms.rotate_*\"\r\n    review: [key_id]\r\n---\r\n\r\n# Text\r\n");
+      "pii_redaction:\r\n  denylist: [a, 'it''s', \"x, y\"]\r\n  vault_allow_tools:\r\n    lookup:\r\n      - email\r\n"
+      "premise_guard:\r\n  min_confidence: 0.85\r\n---\r\n\r\n# Text\r\n");
   same(policy.mode, "dry-run", "the mode");
   same(policy.issuer, "A \"B\" \\ C # no note", "quotes and escapes");
   check(policy.pii_redaction.denylist == Texts{"a", "it's", "x, y"}, "a list in one line");
   check(policy.pii_redaction.vault_allow_tools.at("lookup") == Texts{"email"}, "a list with dashes");
   check(policy.premise_guard.min_confidence > 0.8499 && policy.premise_guard.min_confidence < 0.8501, "a number with a dot");
-  check(policy.actions.at("send_email").decision == "ask" && policy.actions.at("send_email").tools.empty(), "a short action");
-  check(policy.actions.at("rotate_keys").tools == Texts{"kms.rotate_*"} &&
-            policy.actions.at("rotate_keys").review == Texts{"key_id"},
-        "an action with lists is handed over as it stands");
+  same(plain.boundaries.memory_write, "redact", "memory_write without a word in the file");
+  same(guards::parse_policy(file("boundaries:\n  memory_write: verify_and_redact\n")).boundaries.memory_write, "redact",
+       "the older word means redact");
+  check(plain.written.defaults, "what the smallest file says itself");
+}
+
+// The closed files stand at the top of the file, and `redaction` is the name of what was `pii_redaction`.
+void test_final_form() {
+  const auto paths = [](const std::string& inside) { return guards::parse_policy(file(inside)).pii_redaction.deny_paths; };
+  check(paths("deny_paths:\n  - .env\n  - \"*.pem\"\n  - secrets/\n") == Texts{"**/.env", "**/*.pem", "**/secrets/**"}, "a list at the top");
+  check(paths("deny_paths: [.env, /config/prod.json, ./x/y, /secrets/, ./private/, \"**\"]\n") ==
+            Texts{"**/.env", "/config/prod.json", "/x/y", "secrets/**", "private/**", "**/**"},
+        "a list in one line, and a path from the top keeps its slash");
+  check(paths("deny_paths: []\n").empty(), "an empty list closes nothing");
+  check(paths("mode: enforce\n").size() == 7, "no list: the seven defaults");
+  check(paths("pii_redaction:\n  deny_paths: [.env]\n") == Texts{"**/.env"}, "the older place is read too");
+  check(paths("deny_paths:\n  - \"*.pem\"\n  - .env\npii_redaction:\n  deny_paths:\n    - .ENV\n    - \"*.key\"\n    - /.env\n") ==
+            Texts{"**/*.pem", "**/.env", "**/*.key", "/.env"},
+        "both places together, the top one first, each pattern once whatever its case");
+  check(paths("pii_redaction:\n  deny_paths: []\ndeny_paths: [a]\n") == Texts{"**/a"}, "an empty list beside a full one");
+  check(paths("deny_paths:\n\n  # the keys\n  - .env # here\n  - \"a#b\"\n") == Texts{"**/.env", "**/a#b"}, "comments and empty lines in a list");
+
+  const guards::Policy policy = guards::parse_policy(
+      file("redaction:\n  presets: [secrets]\n  denylist: [\"Project Falcon\"]\n  style: mask\n  vault_allow_tools:\n"
+           "    \"billing.lookup\":\n      - email\n"));
+  check(policy.pii_redaction.presets == Texts{"secrets"} && policy.pii_redaction.style == "mask", "redaction is read into pii_redaction");
+  check(policy.pii_redaction.vault_allow_tools.at("billing.lookup") == Texts{"email"}, "a tool under redaction");
+  check(policy.pii_redaction.deny_paths.size() == 7, "redaction leaves the closed files as they are");
+  const std::string left = guards::redact("Project Falcon and a@b.io", policy);
+  check(left.find("Falcon") == std::string::npos && left.find("a@b.io") != std::string::npos, "and it is applied: " + left);
+
+  const guards::Policy older = guards::parse_policy(
+      file("issuer: \"Example\"\nstandard: \"GUARDS.md 1.0\"\nlicense: MIT\npreset: custom\nallow_subdir_relax: true\n"
+           "anti_gaslighting:\n  enabled: false\n  min_confidence: 0.5\n"));
+  check(older.issuer == "Example" && older.license == "MIT" && older.preset == "custom" && older.allow_subdir_relax, "keys from before 1.0 was final");
+  check(!older.premise_guard.enabled && older.premise_guard.min_confidence < 0.51, "anti_gaslighting is read as premise_guard");
+}
+
+// A GUARDS.md in a subfolder adds closed files for its folder, and nothing else.
+void test_subfolder() {
+  const auto merged = [](const std::string& parent, const std::string& child, const std::string& folder) {
+    return guards::merge_policies(guards::parse_policy(file(parent)), guards::parse_policy(file(child)), folder);
+  };
+  const std::string top = "mode: dry-run\nboundaries:\n  tool_call: redact\ndeny_paths: [.env]\n";
+  guards::Policy policy = merged(top, "deny_paths:\n  - ledger.csv\n  - /config/x\n  - keys/\n  - data/*.json\n  - .env\n", "apps/pay");
+  check(policy.pii_redaction.deny_paths ==
+            Texts{"**/.env", "apps/pay/**/ledger.csv", "apps/pay/config/x", "apps/pay/**/keys/**", "apps/pay/data/*.json", "apps/pay/**/.env"},
+        "the patterns of the lower file, written from the top, behind those of the upper one");
+  check(policy.mode == "dry-run" && policy.boundaries.tool_call == "redact", "everything else is the upper file's");
+  const Texts& closed = policy.pii_redaction.deny_paths;
+  check(guards::match_deny_path("apps/pay/a/ledger.csv", closed) && guards::match_deny_path("apps/pay/ledger.csv", closed), "closed below");
+  check(!guards::match_deny_path("ledger.csv", closed) && !guards::match_deny_path("apps/web/ledger.csv", closed), "and open beside it");
+  check(guards::match_deny_path("apps/pay/config/x", closed) && !guards::match_deny_path("apps/pay/a/config/x", closed), "a path from the lower folder");
+
+  check(merged(top, "", "apps/pay").pii_redaction.deny_paths == Texts{"**/.env"}, "the defaults of the lower file are not added");
+  check(merged(top, "deny_paths: []\n", "apps/pay").pii_redaction.deny_paths == Texts{"**/.env"}, "an empty list adds nothing");
+  check(merged(top, "$schema: \"https://www.guards.md/schemas/guards-md-v1.schema.json\"\npii_redaction:\n  deny_paths: [a]\n", "./apps//pay/")
+                .pii_redaction.deny_paths == Texts{"**/.env", "apps/pay/**/a"},
+        "$schema, the older place, and a folder that is written loosely");
+  // Three files, one below the other: each folder is named from the top.
+  const guards::Policy lowest = guards::merge_policies(policy, guards::parse_policy(file("deny_paths: [\"*.pem\"]\n")), "apps/pay/eu");
+  check(lowest.pii_redaction.deny_paths.size() == 7 && lowest.pii_redaction.deny_paths.back() == "apps/pay/eu/**/*.pem", "three files");
+
+  const auto join = [&](const std::string& text, const std::string& folder) {
+    return guards::merge_policies(guards::parse_policy(file(top)), guards::parse_subfolder_policy(text), folder);
+  };
+  const std::string mixed = "---\nmode: impossible\n  new: [\npii_redaction:\n  deny_paths: [x, y]\n"
+                            "  future: bad\n    deny_paths: [ignore]\ndeny_paths: [X]\nactions: {}\n---\n";
+  check(join(mixed, "/./apps\\pay/").pii_redaction.deny_paths == Texts{"**/.env", "apps/pay/**/X", "apps/pay/**/y"},
+        "only the two lists count, in order");
+  check(guards::merge_policies(guards::parse_policy(file(top)), mixed, ".").pii_redaction.deny_paths == Texts{"**/.env", "**/X", "**/y"},
+        "join the text of a lower file directly");
+  check(join(mixed, ".").pii_redaction.deny_paths == Texts{"**/.env", "**/X", "**/y"}, "a folder that is the top");
+  check(join("no header", "").pii_redaction.deny_paths == Texts{"**/.env"}, "no header adds nothing");
+  check(join("---\nguards_spec: 2.0\n---", "app").pii_redaction.deny_paths == Texts{"**/.env"}, "a newer file below");
+  check(join(mixed, "app/[id]/(shop)").pii_redaction.deny_paths.back() == "app/[id]/(shop)/**/y", "literal folder names");
+  check(merged(top, "mode: enforce\nredaction:\n  enabled: false\n", "apps/pay").mode == "dry-run", "keep the upper mode");
+  check(merged(top, "boundaries:\n  tool_call: block\n", "apps/pay").boundaries.tool_call == "redact", "keep the upper steps");
+  check(merged("deny_paths: [/app/X]\n", "deny_paths: [/x]\n", "app").pii_redaction.deny_paths == Texts{"/app/X"},
+        "keep the first spelling across a join");
+  for (const char* folder : {"..", "../pay", "apps/../pay", "a/*", "a?", "{a", "b}", "./!app"}) {
+    try {
+      join(mixed, folder);
+      check(false, "bad folder accepted");
+    } catch (const guards::ParseError& error) {
+      check(!error.message().empty(), "explain a bad folder");
+    }
+  }
+  for (const auto& bad : std::vector<std::pair<std::string, std::size_t>>{
+           {"---\ndeny_paths: []", 2}, {file("deny_paths: x\n"), 3}, {file("deny_paths: []\ndeny_paths: []\n"), 4},
+           {file("pii_redaction:\n  deny_paths: []\n  deny_paths: []\n"), 5}, {file("deny_paths:[]\n"), 3},
+           {file("deny_paths: []\n  - x\n"), 4}, {file("deny_paths:\n  - a\n  - !bad\n"), 5},
+           {file("\x1F" "deny_paths: [x]\n"), 3}, {file("deny_paths\t: [x]\n"), 3},
+           {file("pii_redaction:\n  deny_paths:\n    - a**b\n"), 5}, {file("") + "\xFF", 4}}) {
+    try {
+      join(bad.first, "apps/pay");
+      check(false, "unreadable list accepted");
+    } catch (const guards::ParseError& error) {
+      check(error.line() == bad.second, "line of a bad lower file");
+    }
+  }
+
+  // A policy that a program made itself: every pattern in its list counts.
+  guards::Policy made;
+  made.pii_redaction.deny_paths = {"ledger.csv", "/x"};
+  check(guards::merge_policies(guards::Policy(), made, "a").pii_redaction.deny_paths.size() == 9, "a lower policy that is not from a file");
+  check(guards::match_deny_path("a/b/ledger.csv", guards::merge_policies(guards::Policy(), made, "a").pii_redaction.deny_paths), "and its patterns");
 }
 
 void test_merge() {
   const auto merged = [](const std::string& parent, const std::string& child) {
-    return guards::merge_policies(guards::parse_policy(file(parent)), guards::parse_policy(file(child)));
+    return guards::combine_policies(guards::parse_policy(file(parent)), guards::parse_policy(file(child)));
   };
   check(merged("mode: dry-run\n", "").mode == "enforce", "enforce wins");
   check(merged("mode: enforce\n", "mode: dry-run\n").mode == "enforce", "a lower file does not switch it off");
@@ -780,7 +1029,7 @@ void test_merge() {
   same(tool_call("block", "off"), "block", "the stricter one stays");
   same(tool_call("flag", "block_secrets"), "block_secrets", "the stricter one wins");
   same(merged("boundaries:\n  memory_write: redact\n", "boundaries:\n  memory_write: verify_and_redact\n").boundaries.memory_write,
-       "verify_and_redact", "memory_write");
+       "redact", "memory_write");
 
   const std::string pii = "pii_redaction:\n";
   guards::Policy policy = merged(pii + "  deny_paths: [a/b]\n  allowlist: [x, y]\n  denylist: [p]\n  holdback_chars: 64\n  style: mask\n",
@@ -791,15 +1040,9 @@ void test_merge() {
   check(policy.pii_redaction.holdback_chars == 300 && policy.pii_redaction.style == "mask", "the larger hold, the upper style");
   policy = merged(pii + "  presets: [secrets]\n", pii + "  categories: [EMAIL]\n");
   check(policy.pii_redaction.categories && policy.pii_redaction.categories->size() == 20, "kinds and presets add up");
-  check(merged("allow_subdir_relax: true\nmode: enforce\n", "mode: dry-run\n").mode == "dry-run", "the upper file can let go");
-  check(merged("", "allow_subdir_relax: true\nmode: dry-run\n").mode == "enforce", "the lower file cannot take that");
-
-  const std::string rule = "actions:\n  send_email: ask\n  spend_money: deny\n  rotate_keys:\n    decision: ask\n    tools: [\"kms.*\"]\n";
-  const guards::Policy actions = merged(rule, "actions:\n  send_email: deny\n  spend_money: ask\n  deploy: ask\n  rotate_keys:\n"
-                                              "    decision: deny\n    tools: [\"kms.*\", \"vault.*\"]\n    review: [id]\n");
-  check(actions.actions.at("send_email").decision == "deny" && actions.actions.at("spend_money").decision == "deny", "deny wins");
-  check(actions.actions.at("deploy").decision == "ask", "a new action is added");
-  check(actions.actions.at("rotate_keys").tools == Texts{"kms.*", "vault.*"}, "the lists of an action add up");
+  check(merged("allow_subdir_relax: true\nmode: enforce\n", "mode: dry-run\n").mode == "enforce", "allow_subdir_relax lets nothing go");
+  check(merged("", "allow_subdir_relax: true\nmode: dry-run\n").mode == "enforce", "in neither of the two");
+  check(!merged("allow_subdir_relax: true\n", "allow_subdir_relax: true\n").allow_subdir_relax, "and it is not handed on");
 }
 
 void test_paths() {
@@ -837,28 +1080,92 @@ void test_paths() {
       {"a\xC3\xA9.txt", {"a?.txt"}, true},
       {"x+y(1).txt", {"x+y(1).txt"}, true},
       {"xxy1.txt", {"x+y(1).txt"}, false},
-      {"GEHEIM/SCHL\xC3\x9CSSEL.txt", {"geheim/schl\xC3\xBCssel.txt"}, true},
-      {"\xD0\xBF\xD0\xB0\xD1\x80\xD0\xBE\xD0\xBB\xD1\x8C", {"\xD0\x9F\xD0\x90\xD0\xA0\xD0\x9E\xD0\x9B\xD0\xAC"}, true},
-      {"server.\xE2\x84\xAA" "ey", {"*.key"}, true},  // the Kelvin sign opens the same file on a Mac
+      // Only A to Z match in either case. Every other character matches only itself.
+      {"GEHEIM/SCHL\xC3\xBCSSEL.txt", {"geheim/schl\xC3\xBCssel.txt"}, true},
+      {"GEHEIM/SCHL\xC3\x9CSSEL.txt", {"geheim/schl\xC3\xBCssel.txt"}, false},
+      {"\xD0\xBF\xD0\xB0\xD1\x80\xD0\xBE\xD0\xBB\xD1\x8C", {"\xD0\x9F\xD0\x90\xD0\xA0\xD0\x9E\xD0\x9B\xD0\xAC"}, false},
+      {"server.\xE2\x84\xAA" "ey", {"*.key"}, false},  // the Kelvin sign
+      {"Istanbul.pem", {"\xC4\xB1stanbul.pem"}, false},
+      {"id_r\xC5\xBF" "a", {"*id_rsa*"}, false},
+      // A pattern that fits a folder closes everything in it.
+      {"secrets/a", {"secrets"}, true},
+      {"app/Secrets/b/c", {"secrets"}, true},
+      {"secrets.txt", {"secrets"}, false},
+      {"app/secrets", {"secrets"}, true},
+      {"app/secrets", {"secrets/"}, false},
+      {".env/x", usual, true},
+      {".ssh/id_x", {".ssh"}, true},
+      {"a.example/x.txt", {"*.example"}, true},
+      {"config/a.json/x", {"config/*.json"}, true},
+      {"app/config/a.json/x", {"config/*.json"}, false},
+      {"node_modules/p/.env.example", {"node_modules"}, true},
+      {"a/b", {"a?b"}, false},
       {"any/thing", {"**"}, true},
       {"a", {}, false},
+      {".", usual, false},
+      {"config/prod.json", {"/config/prod.json"}, true},
+      {"app/config/prod.json", {"/config/prod.json"}, false},
+      {"config/b/a.json", {"config/**"}, true},
+      {"config", {"config/**"}, false},
+      // Files that are made to be shown.
+      {".env.example", {".env.*"}, false},
+      {"app/.ENV.Local.Example", {".env.*"}, false},
+      {".env.example", {".env.example"}, true},
+      {".env.example", {"*.EXAMPLE"}, true},
+      {".env.sample", usual, false},
+      {".env.template", usual, false},
+      {"app.defaults", {"app.*"}, false},
+      {"key.pem.dist", {"*.pem*"}, false},
+      {"db.schema", {"db.*"}, false},
+      {"keys.d.ts", {"keys.*"}, false},
+      {"keys.d.ts", {"*.ts"}, false},
+      {"keys.d.ts", {"*.d.ts"}, true},
+      {"id_ed25519.pub", usual, false},
+      {"id_ed25519.pub", {"*id_ed25519*", "*.pub"}, true},
+      {"id_ed25519", usual, true},
+      {"examples.example/.env", {".env"}, true},
+      {"secrets/a.example", {"secrets/"}, true},
+      {"app/secrets/deep/a.pub", {"secrets/"}, true},
+      {"config/a.sample", {"config/**"}, true},
+      {"config/a.sample", {"config/*"}, false},
+      {"config/deep/a.sample", {"config/*"}, true},
+      {"a.sample", {"**"}, true},
+      {"a.sample", {"**/*"}, false},
+      {"a.sample", {"*"}, false},
+      {"x.example", {"*.exampl?"}, false},
+      {".env.examples", {".env.*"}, true},
   };
   for (const Case& c : cases) {
     check(guards::match_deny_path(c.path, c.patterns) == c.closed, c.path + (c.closed ? " is open" : " is closed"));
   }
+  check(guards::match_deny_path(times(40, "a") + "b", {"*a*a*a*a*a*a*a*a*b"}), "many stars that fit");
   // A pattern that would take a backtracking matcher for ever.
   check(!guards::match_deny_path(times(200, "a"), {times(40, "*a") + "b"}), "many stars");
 }
 
 void test_legacy_file() {
   const std::string converted = guards::convert_guardrails(
-      "---\r\nmode: dry-run # observe only\r\ndeny_paths:\r\n  - \"secrets/**\"\r\n  - 'a\"b\\c'\r\nowner: me\r\n---\r\n\r\n# Old\r\n");
+      "\xEF\xBB\xBF---\r\nmode: dry-run # observe only\r\ndeny_paths:\r\n  - \"secrets/**\"\r\n  - 'a\"b'\r\n  - keys/\r\n  - *.p12\r\n"
+      "owner: me\r\n---\r\n\r\n# Old\r\n");
   const guards::Policy policy = guards::parse_policy(converted);
   same(policy.mode, "dry-run", "the mode of an old file");
   check(guards::detail::contains(policy.pii_redaction.deny_paths, "secrets/**"), "the paths of an old file");
-  check(guards::detail::contains(policy.pii_redaction.deny_paths, "a\"b/c"), "a path with quotes and a backslash");
+  check(guards::detail::contains(policy.pii_redaction.deny_paths, "**/a\"b"), "a path with a quote in it");
+  check(guards::detail::contains(policy.pii_redaction.deny_paths, "**/keys/**") && policy.pii_redaction.deny_paths.size() == 11, "a folder and a star");
   check(converted.find("\n# Old\n") != std::string::npos, "the text of an old file");
   same(guards::parse_policy(guards::convert_guardrails("deny_paths: [x]")).mode, "enforce", "an old file without a head");
+  // The new file is written in the final form, with the short patterns.
+  same(guards::convert_guardrails("# Rules\n"),
+       "---\nguards_spec: \"1.0\"\nmode: enforce\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n"
+       "  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\n---\n\n# Rules\n",
+       "what is written for an old file");
+  check(converted.find("pii_redaction") == std::string::npos && converted.find("  - \"**/keys/**\"\n") != std::string::npos, "no older name in it");
+  try {
+    guards::convert_guardrails("---\ndeny_paths:\n  - \"!keep.env\"\n---\n");
+    check(false, "an exception in an old file was taken");
+  } catch (const guards::ParseError& error) {
+    same(error.what(), "GUARDS.md line 3: deny_paths: there are no exceptions. List only the files to close", "a pattern of an old file that closes nothing");
+  }
 }
 
 // ---- The C interface
@@ -874,7 +1181,7 @@ void test_c() {
   check(text.data == nullptr && text.length == 0, "C: a freed text is empty");
   check(guards_policy_parse("x", 1, &policy, nullptr) == GUARDS_WRONG_FILE, "C: a wrong file without a place for the message");
 
-  const std::string markdown = file("pii_redaction:\n  denylist: [falcon]\nactions:\n  send_email: ask\n");
+  const std::string markdown = file("pii_redaction:\n  denylist: [falcon]\n");
   check(guards_policy_parse(markdown.data(), markdown.size(), &policy, &text) == GUARDS_OK && policy != nullptr, "C: a policy");
   check(text.data == nullptr, "C: no message for a right file");
   int closed = -1;
@@ -884,7 +1191,7 @@ void test_c() {
 
   check(guards_policy_json(policy, &text) == GUARDS_OK, "C: JSON");
   const guards_md::Json json = guards_md::read_json(std::string_view(text.data, text.length));
-  same(json.at("actions").at("send_email").text, "ask", "C: the actions are in the JSON");
+  check(json.at("piiRedaction").at("denylist").texts() == Texts{"falcon"}, "C: the words are in the JSON");
   guards_text_free(&text);
 
   const std::string sample = "Falcon " + key;
@@ -907,13 +1214,28 @@ void test_c() {
 
   guards_policy* child = nullptr;
   guards_policy* merged = nullptr;
-  const std::string lower = file("pii_redaction:\n  denylist: [eagle]\n");
-  check(guards_policy_parse(lower.data(), lower.size(), &child, nullptr) == GUARDS_OK, "C: a second policy");
-  check(guards_policy_merge(policy, child, &merged) == GUARDS_OK, "C: merge");
+  const std::string other = file("pii_redaction:\n  denylist: [eagle]\n");
+  check(guards_policy_parse(other.data(), other.size(), &child, nullptr) == GUARDS_OK, "C: a full policy");
+  check(guards_policy_merge(policy, child, "apps/pay", 8, &merged, &text) == GUARDS_OK, "C: the other settings are ignored");
+  guards_policy_free(merged);
+  check(guards_policy_merge(policy, child, "a?", 2, &merged, &text) == GUARDS_WRONG_FILE && merged == nullptr && text.length > 0,
+        "C: explain a bad folder");
+  guards_text_free(&text);
+  check(guards_policy_merge(policy, child, "a?", 2, &merged, nullptr) == GUARDS_WRONG_FILE, "C: no place for the message");
+  guards_policy_free(child);
+  const std::string lower = "---\nguards_spec: 2.0\ndeny_paths: [ledger.csv]\n---\n";
+  check(guards_policy_parse_subfolder(lower.data(), lower.size(), &child, nullptr) == GUARDS_OK, "C: a lower file");
+  check(guards_policy_merge(policy, child, nullptr, 0, &merged, &text) == GUARDS_OK, "C: merge without a folder");
+  guards_policy_free(merged);
+  check(guards_policy_merge(policy, child, nullptr, 3, &merged, &text) == GUARDS_WRONG_ARGUMENT, "C: a folder that is not there");
+  check(guards_policy_merge(policy, nullptr, "a", 1, &merged, &text) == GUARDS_WRONG_ARGUMENT, "C: merge without a lower policy");
+  check(guards_policy_merge(policy, child, "apps/pay", 8, &merged, &text) == GUARDS_OK && text.data == nullptr, "C: merge");
+  check(guards_match_deny_path(merged, "apps/pay/eu/ledger.csv", 22, &closed) == GUARDS_OK && closed == 1, "C: closed by the lower file");
+  check(guards_match_deny_path(merged, "apps/ledger.csv", 15, &closed) == GUARDS_OK && closed == 0, "C: open beside its folder");
   guards_stream* stream = nullptr;
   check(guards_stream_new(merged, &stream) == GUARDS_OK, "C: a stream");
   std::string out;
-  for (const char c : std::string("Falcon eagle ") + key) {
+  for (const char c : std::string("Falcon eagle ") + key) {  // the words of the upper file count, and only those
     check(guards_stream_push(stream, &c, 1, &text) == GUARDS_OK, "C: push");
     out.append(text.data, text.length);
     guards_text_free(&text);
@@ -921,7 +1243,7 @@ void test_c() {
   check(guards_stream_flush(stream, &text) == GUARDS_OK, "C: flush");
   out.append(text.data, text.length);
   guards_text_free(&text);
-  same(out, "[CUSTOM_DENYLIST_REDACTED] [CUSTOM_DENYLIST_REDACTED] [OPENAI_KEY_REDACTED]", "C: a text in pieces");
+  same(out, "[CUSTOM_DENYLIST_REDACTED] eagle [OPENAI_KEY_REDACTED]", "C: a text in pieces");
   check(guards_stream_push(stream, "x", 1, nullptr) == GUARDS_WRONG_ARGUMENT, "C: push without a place for the text");
   check(guards_stream_push(nullptr, "x", 1, &text) == GUARDS_WRONG_ARGUMENT, "C: push without a stream");
   check(guards_stream_push(stream, "abc", 3, &text) == GUARDS_OK && text.length == 0, "C: a short piece waits");
@@ -946,7 +1268,7 @@ void test_shared_cases(const char* path) {
   if (text.empty()) return;
   const guards_md::Report report = guards_md::verify_conformance(guards_md::read_json(text));
   for (const std::string& failure : report.failures) check(false, failure);
-  check(report.passed == 69, "69 shared cases, not " + std::to_string(report.passed));
+  check(report.expected > 0 && report.passed == report.expected, "run every shared case");
 }
 
 }  // namespace
@@ -970,6 +1292,9 @@ int main(int argc, char** argv) {
       {"filter", test_filter},
       {"wrong files", test_wrong_files},
       {"right files", test_right_files},
+      {"reading the file", test_reader},
+      {"the final form", test_final_form},
+      {"subfolders", test_subfolder},
       {"merge", test_merge},
       {"paths", test_paths},
       {"old files", test_legacy_file},

@@ -23,6 +23,7 @@ const file = [
   '    - "*.key"',
   '    - "*id_rsa*"',
   '    - "*id_ed25519*"',
+  '    - "*id_ecdsa*"',
   '# MCP servers, your app',
   'boundaries:',
   ['send', '  tool_call: block_secrets'],

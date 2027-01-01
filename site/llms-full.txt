@@ -16,7 +16,7 @@ npx guards-md init --hooks
 
 It writes GUARDS.md into your repository, adds a short note to your AGENTS.md, and sets up the check in Claude Code, Codex, OpenCode, and in Antigravity, Cursor and others that are on your computer. In Codex, approve the check once in `/hooks`.
 
-GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiAgICAtICIqLmtleSIKICAgIC0gIippZF9yc2EqIgogICAgLSAiKmlkX2VkMjU1MTkqIgojIE1DUCBzZXJ2ZXJzLCB5b3VyIGFwcApib3VuZGFyaWVzOgogIHRvb2xfY2FsbDogYmxvY2tfc2VjcmV0cwogIHRvb2xfb3V0cHV0OiByZWRhY3QKICBzdHJlYW1fb3V0cHV0OiByZWRhY3QKLS0tCg)
+GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiAgICAtICIqLmtleSIKICAgIC0gIippZF9yc2EqIgogICAgLSAiKmlkX2VkMjU1MTkqIgogICAgLSAiKmlkX2VjZHNhKiIKIyBNQ1Agc2VydmVycywgeW91ciBhcHAKYm91bmRhcmllczoKICB0b29sX2NhbGw6IGJsb2NrX3NlY3JldHMKICB0b29sX291dHB1dDogcmVkYWN0CiAgc3RyZWFtX291dHB1dDogcmVkYWN0Ci0tLQo)
 
 ```
 ---
@@ -29,6 +29,7 @@ pii_redaction:
     - "*.key"
     - "*id_rsa*"
     - "*id_ed25519*"
+    - "*id_ecdsa*"
 # MCP servers, your app
 boundaries:
   tool_call: block_secrets
@@ -306,7 +307,7 @@ The list is about files, and it does not make the agent careful. It can still de
 
 The check looks for closed files in a command. `npm publish`, `gh release create` and `git push` name none, so the check lets them run, and they use your login.
 
-- **With the tool's own login.** Log in once yourself, for example with `npm login` or `gh auth login`. The agent can then run `gh release create` or `git push`. At `npm publish`, npm asks for your second factor unless your token may skip it. In npm 12 the agent can run `npm stage publish`, and you release that version yourself with `npm stage approve`.
+- **With the tool's own login.** Log in once yourself, for example with `npm login` or `gh auth login`. The agent can then run `gh release create` or `git push`. At `npm publish`, npm may ask for your second factor. In npm 12 the agent can run `npm stage publish`, which does not ask for it, and you release that version yourself with `npm stage approve`.
 - **With the login files closed.** npm keeps its token in `~/.npmrc`, and the list from the installer does not close that file. The editor has [a list for publishing](https://www.guards.md/editor/?template=publishing) that closes `.npmrc`, `.aws`, `.ssh` and `.config/gh`. The commands above run with it too.
 - **With a token in .env.** `node --env-file=.env publish.mjs` and `docker compose --env-file .env up` run, and so does a script in `package.json` that loads the file. `npx dotenv -e .env -- npm publish` is refused on the command line, so put it into such a script. `source .env` is refused, because the rest of the line could print a value with `echo`.
 - **With every token open to the agent.** If you want the agent to read your tokens and use them itself, start from the example [True YOLO mode](https://www.guards.md/editor/?template=yolo). Its list is empty, and a key in a command goes through. What the agent reads goes to the model it runs on. The check still refuses edits of `GUARDS.md`, and `npx guards-md init --hooks --git` also refuses a commit that holds a key.
@@ -1991,7 +1992,7 @@ Yes, in the agents we have tested. Turning permission prompts off does not turn 
 
 ### Can my agent publish and deploy?
 
-Yes. `npm publish`, `git push` and cloud tools use their own login, and the check lets them run. A program may load `.env`, as in `node --env-file=.env publish.mjs`. `cat .env` and `node --env-file=.env -p process.env` are refused. A script that is given a token can still print it. [How to set it up](https://www.guards.md/agents/#publish)
+Yes. `npm publish`, `git push` and cloud tools use their own login, and the check lets them run. npm itself may ask for your second factor at `npm publish`. A program may load `.env`, as in `node --env-file=.env publish.mjs`. `cat .env` and `node --env-file=.env -p process.env` are refused. A script that is given a token can still print it. [How to set it up](https://www.guards.md/agents/#publish)
 
 ### Can I let the agent use my tokens directly?
 

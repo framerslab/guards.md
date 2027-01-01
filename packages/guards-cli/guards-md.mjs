@@ -6562,7 +6562,7 @@ function runHookRuntime(deps) {
           const isPrinter = PRINTERS_RE.test(sub) && sub !== 'stash' && !on(/^--no-index$/);
           const moves = args.slice(0, at).flatMap((w, i, all) => (w.text === '-C' && all[i + 1] ? [all[i + 1].text] : []));
           const isRevision = (w, i) => (isPrinter || sub === 'checkout') && i < options.length && /^[^-:*?[\]\s][^:*?[\]\s]*$/.test(w.text) && !w.text.includes(UNKNOWN) && !isValueOf(i, GIT_VALUE_NEXT_RE)
-            && !(run.shell === 'pwsh' && w.text.includes(',')) && isNotThere(u, w.text, moves) && !args.slice(0, at).some((one) => /^--(?:git-dir|work-tree)/.test(one.text)) && !/\bGIT_(?:DIR|WORK_TREE)\b/.test(cmdStr)
+            && !(run.shell === 'pwsh' && w.text.includes(',')) && isNotThere(u, w.text, moves) && /^(?:|time|command)$/.test(c.words.slice(c.front.length).map((one) => one.text).filter((text) => !ASSIGNS_RE.test(text)).join('\n').split(/(?:^|\n)(?:\/\S*\/)?git(?:\n|$)/)[0]) && !args.slice(0, at).some((one) => /^--(?:git-dir|work-tree)/.test(one.text)) && !/\bGIT_(?:DIR|WORK_TREE)\b/.test(cmdStr)
             && (isPrinter || (rest.every((one) => one === w || one.text.startsWith('-')) && Boolean(resolveCommit(w.text)?.length)));
           const plain = rest.filter((one) => (!one.text.startsWith('-') || one.text === '-') && (sub === 'stash' || !sought.has(one))).map((one) => one.text);
           const stash = sub === 'stash' ? plain[0] || 'push' : '';
@@ -7490,12 +7490,12 @@ function runHookRuntime(deps) {
         return u.own.length === 0 || /^(?:echo|printf|true|false|:|set|export|exit|return|test|\[\[?|pwd|ls|cat|head|tail|wc|which|type|date|whoami|uname|hostname|sleep|wait)$/.test(ownWords(c).name);
       };
       // Whether a command surely is the first of the call that can make a file: no other one in front of it, beside it, in a $( ) of the line or in
-      // another turn of a loop, and no trap, function or text inside this text, which bring a command at another time.
+      // another turn of a loop, and no trap, function or text inside this text, which bring a command at another time. Nor does the line wait for one.
       let isStraight;
       const isFirstLoud = (c) => {
         isStraight ??= depth === 0 && !isLater && functions.size === 0 && !commands.some((one) => one.then === '&') && !Array.from(closed.values()).includes('&')
           && !units.some((v) => /^(?:trap|coproc|alias|function)$/.test(v.head));
-        return isStraight && c.loops.length === 0 && c.sub === 0 && units.every((v) => v.c === c || isQuiet(v.c) || (v.c.n > c.n && v.c.sub === 0 && v.c.pipe !== c.pipe));
+        return isStraight && c.loops.length === 0 && c.sub === 0 && units.every((v) => v.c === c || (isQuiet(v.c) && v.c.loops.length === 0 && !/^(?:sleep|wait)$/.test(v.head)) || (v.c.n > c.n && v.c.sub === 0 && v.c.pipe !== c.pipe));
       };
       const isAway = () => Boolean(running && running.isAway); // in a container or on another computer, of which this disk says nothing
       const isNotThere = (u, file, moves = []) => !isAway() && isFirstLoud(u.c) && Boolean(u.near) && u.near.every((one) => !exists(moves.reduce((at, to) => hPath.resolve(at, to), one), file));

@@ -39,7 +39,7 @@ A subfolder used to be able to tighten `mode` or `boundaries`. Now the reader ig
 **The commands say what is wrong.**
 
 - `doctor` and `sync --check` fail when an agent has lost its check, or could not be set up in the first place. They name the agent and the file. The settings can be deleted, written over or broken, or hold a matcher that leaves out Bash or Read. `doctor` used to say OK.
-- `init` prints first what it could not set up. A comment or a comma too many in a settings file is named with its line.
+- `init` prints first what it could not set up. A comment or a comma too many in a settings file is named with its line. With `--json`, `unchecked` lists the agents that are checked in part only, as `sync` does.
 - A file that may not be read or written is found before the first write. `init` goes on without an `AGENTS.md` like that and says so, and `doctor` and `check` pass over a folder they may not open.
 - `--help` works after every command, an unknown command is named, and `check` and `names` refuse an option they do not know.
 - `lock` leaves a `config.toml` alone that is not TOML, and prints the lines to add when Codex has a permission profile of your own.

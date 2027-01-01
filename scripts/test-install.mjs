@@ -464,6 +464,19 @@ await group(async () => {
       is(`${args.join(' ')} --json says so too when the settings are ${name}`, j.ok === false && /claude/.test(JSON.stringify(args[0] === 'doctor' ? j.agents.filter((a) => a.lost) : [...(j.unchecked || []), ...j.skipped])), JSON.stringify(j));
     }
   }
+  // init --hooks over settings like these: the JSON has the reason as well, in the same place as that of sync.
+  for (const [name, work, file, why] of [
+    ['hooks switched off', (p) => p.put('.claude/settings.local.json', '{"disableAllHooks":true}\n'), '.claude/settings.local.json', /disableAllHooks/],
+    ['a matcher of Bash alone', (p) => change(p, matcher('Bash')), settings, /so Read, Edit and Write go unchecked/],
+  ]) {
+    const p = place(`init-json-${name.replaceAll(' ', '-')}`);
+    p.cli(p.dir, 'init', '--hooks');
+    is('a whole installation has nothing in unchecked', jsonIn(p.cli(p.dir, 'init', '--hooks', '--json').out).unchecked?.length === 0);
+    work(p);
+    const r = p.cli(p.dir, 'init', '--hooks', '--json');
+    const j = jsonIn(r.out);
+    is(`init --hooks --json gives the agent, the file and the reason with ${name}`, r.exit === 1 && j.ok === false && j.unchecked?.length === 1 && j.unchecked[0].agent === 'claude' && j.unchecked[0].file === file && why.test(j.unchecked[0].reason), r.out);
+  }
   // An agent that could not be set up in the first place is remembered, and sync tries again.
   const p = place('never-set-up');
   p.put(settings, '{\n  // team\n  "model": "opus"\n}\n');

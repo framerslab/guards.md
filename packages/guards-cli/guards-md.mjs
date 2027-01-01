@@ -8977,7 +8977,7 @@ function cmdInit(args) {
       warnings: notes,
       fromRepo,
       enforcedHooksInstalled: result && !dryRun ? result.hooked.length > 0 || result.gitDone : signals.hookInstalled,
-      ...(result ? { skipped: result.skipped } : {}),
+      ...(result ? { skipped: result.skipped, unchecked: result.inPart.map(({ agent, file, reason }) => ({ agent, file, reason })) } : {}),
       plannedWrites,
       discoveredSignals: {
         detectedAgents: signals.detectedAgents,

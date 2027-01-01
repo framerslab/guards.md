@@ -5783,6 +5783,178 @@ function commandActs(action, it) {
   return action === 'delete_data' ? destroysData(it) : '';
 }
 
+// ---- Which tools count -------------------------------------------------------------------------------------------------------
+// A tool is known by the words of its name: sendEmail, send-email and SEND_EMAIL are one. The first verb decides: a tool that gets, lists
+// or searches does nothing, and neither does one whose name ends in status, logs or reader, or a draft that is not being sent. Then a rule
+// needs its verb and, where it names them, one of its nouns and a place it works at.
+
+const ACTION_READS = 'get list read retrieve search find fetch view describe check status show inspect lookup count query preview plan diff validate verify explain analyze analyse browse download watch';
+const ACTION_READS_LAST = 'get list read retrieve search find fetch view describe check show query lookup plan diff'; // issue_read, charge_list
+const ACTION_VERBS = 'create add update edit set delete remove save mark move copy archive trash label cancel close open merge assign enable disable start stop run execute generate import upload push publish submit approve reject apply install uninstall upgrade rollback rollout restart scale drop truncate wipe reset destroy purge flush clear empty erase buy purchase register renew pay confirm capture finalize send deliver forward write patch modify respond sync connect invite subscribe unsubscribe redeploy trigger promote launch wire process spend topup up replace rename restore resume pause link unlink attach detach convert translate format lint parse login logout like unlike pin unpin star unstar follow unfollow react bookmark vote mute join leave kick ban fork clone rebase track toggle resolve complete prepare make';
+// Words that are a verb at the front of a name and a noun behind another verb: post_message, get_post.
+const ACTION_DUALS = 'post reply comment tweet message release deploy charge transfer refund invoice draft share schedule dm text review request issue order report broadcast';
+const ACTION_SMALL = 'mcp server tool tools api a an the to of for in on at by with from my this that new user users me existing saved approved';
+// Where a tool works, by the words of its server and its name. The words behind the | have other meanings too, so they count only as the
+// server or at the front of the name.
+const ACTION_PLACES = {
+  mail: 'gmail outlook mail mails email emails resend sendgrid postmark mailgun mailchimp brevo ses smtp imap',
+  chat: 'slack discord telegram whatsapp mattermost twilio sms mms|teams signal matrix chat',
+  social: 'twitter tweet tweets linkedin reddit bluesky bsky mastodon instagram tiktok youtube facebook hackernews producthunt|x threads',
+  code: 'github gitlab gitea codeberg forgejo bitbucket',
+  cluster: 'kubectl kubernetes k8s openshift helm',
+  infrastructure: 'terraform tofu opentofu pulumi cdk cloudformation',
+  hosting: 'vercel netlify cloudflare wrangler flyctl railway heroku firebase amplify serverless|fly render sam',
+  store: 's3 r2 gcs firestore dynamodb mongodb redis storage',
+  money: 'stripe paypal braintree adyen coinbase mercury billing payment payments razorpay paddle lemonsqueezy|wise square',
+};
+const ACTION_DATA = 'database databases db table tables collection collections bucket buckets branch branches project projects repository repositories repo repos record records row rows many schema schemas data dataset datasets keyspace namespace namespaces volume volumes';
+// `at`: the places, where `alone` is a name that says no place and has no other word in it. `words`: any of them in the name is enough.
+const ACTION_TOOLS = {
+  send_email: [
+    { at: 'mail', verbs: 'send deliver reply forward' },
+    { verbs: 'send deliver', nouns: 'draft drafts', away: 'chat' },
+  ],
+  send_message: [
+    { at: 'chat', verbs: 'send post reply broadcast dm text forward' },
+    { at: 'chat', verbs: 'schedule add create', nouns: 'message messages reply' },
+    { verbs: 'send post broadcast', nouns: 'message messages sms dm dms chat', away: 'mail' },
+  ],
+  post_public: [
+    { at: 'social', verbs: 'post tweet publish submit reply comment share create upload send' },
+    { at: 'code', verbs: 'create write submit open post publish', nouns: 'issue issues pull pr merge mr review reviews comment comments note notes gist gists release releases repository repositories repo discussion discussions snippet reply', not: 'branch label labels milestone webhook hook project link sub' },
+    { at: 'code', verbs: 'add', nouns: 'comment comments reply review note' },
+    { at: 'code', verbs: 'reply comment' },
+    { at: 'alone', verbs: 'create write submit open post publish add reply comment', nouns: 'issue pull pr discussion release gist repository' },
+    { verbs: 'post', nouns: 'public publicly' },
+  ],
+  deploy: [
+    { words: 'deploy redeploy', not: 'key keys token tokens' },
+    { verbs: 'create trigger start run promote rollback launch publish restart approve', nouns: 'deployment deployments' },
+    { at: 'cluster', verbs: 'apply create delete patch replace scale rollout install uninstall upgrade rollback restart set' },
+    { at: 'infrastructure', verbs: 'apply destroy up' },
+    { at: 'infrastructure', verbs: 'create update delete', nouns: 'stack stacks' },
+    { at: 'hosting', verbs: 'promote rollback rollout release upgrade apply up' },
+  ],
+  publish_package: [
+    { verbs: 'publish upload push release', nouns: 'npm pypi crates crate cargo gem gems rubygems nuget maven jsr twine package packages registry' },
+    { verbs: 'push publish', nouns: 'docker image images container' },
+    { verbs: 'publish', nouns: 'release' },
+    { at: 'code', verbs: 'create', nouns: 'release' },
+  ],
+  spend_money: [
+    { verbs: 'buy purchase' },
+    { verbs: 'register renew transfer', nouns: 'domain domains' },
+    { verbs: 'charge', nouns: 'customer customers card cards client user account payment invoice amount' },
+    { verbs: 'pay wire transfer send spend', nouns: 'money payment payments payout funds invoice payroll' },
+    { verbs: 'wire', nouns: 'transfer' },
+    { verbs: 'refund', nouns: 'order payment charge customer transaction invoice purchase' },
+    { verbs: 'create issue process capture confirm finalize', nouns: 'refund payment payout charge', not: 'method methods form page terms' },
+    { at: 'money', verbs: 'create finalize confirm capture pay send update issue process', nouns: 'refund invoice payment payout transfer charge subscription', not: 'method methods' },
+    { at: 'money', verbs: 'charge confirm transfer subscribe upgrade topup pay wire refund' },
+  ],
+  delete_data: [
+    { verbs: 'delete drop truncate wipe reset destroy purge erase clear empty', nouns: ACTION_DATA },
+    { verbs: 'remove', nouns: 'database databases table tables collection collections bucket buckets volume volumes' },
+    { at: 'store', verbs: 'delete remove', nouns: 'object objects document documents item items key keys blob blobs' },
+    { verbs: 'flush', nouns: 'all db database databases' },
+    { words: 'flushall flushdb' },
+  ],
+};
+
+const placeWords = (place) => ACTION_PLACES[place].split('|');
+const isPlaceWord = lazily(() => new Set(Object.keys(ACTION_PLACES).flatMap(placeWords).join(' ').split(' ')));
+const toolNameWords = (name) => name.slice(0, 400)
+  .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+  .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+  .toLowerCase()
+  .split(/[^a-z0-9]+/)
+  .flatMap((word) => (word === 'sendmail' ? ['send', 'mail'] : word ? [word] : []));
+const ordinaryFront = (words) => words.findIndex((word) => !isPlaceWord().has(word) && !wordSet(ACTION_SMALL).has(word));
+const toolVerb = (words) => {
+  const front = ordinaryFront(words);
+  const verb = words.findIndex((word) => wordSet(ACTION_READS).has(word) || wordSet(ACTION_VERBS).has(word));
+  if (front !== -1 && wordSet(ACTION_DUALS).has(words[front])) {
+    // post_delete and charge_list: the verb stands behind what it is about. post_update and post_status post one.
+    const isBehind = verb > front && (verb === front + 1 || verb === words.length - 1) && !(words[front] === 'post' && /^(?:update|status)$/.test(words[verb]));
+    if (verb === -1 || (verb > front && !isBehind)) return words[front];
+  }
+  return verb === -1 ? words.find((word) => wordSet(ACTION_DUALS).has(word)) || '' : words[verb];
+};
+// A draft that is made, changed or read. send_draft, drafts_send and send_email_draft send one; send_message_draft makes one.
+const isDraftOnly = (words) => {
+  const ordinary = words.filter((word) => !isPlaceWord().has(word) && !wordSet(ACTION_SMALL).has(word));
+  const at = ordinary.findIndex((word) => /^drafts?$/.test(word));
+  return at !== -1 && ![ordinary[at - 1], ordinary[at + 1]].some((word) => /^(?:send|deliver|publish|submit)$/.test(word));
+};
+
+/** The words of a tool's name and of its server, and the parts of the name that do something: get_and_delete_rows has one. */
+function readToolName(name, serverHint = '') {
+  const mcp = /^mcp__(.*?)__([\s\S]+)$/.exec(name);
+  const words = toolNameWords(mcp ? mcp[2] : name);
+  const server = [...toolNameWords(mcp ? mcp[1] : ''), ...toolNameWords(serverHint)];
+  const tool = { words, server, all: [...server, ...words], parts: [] };
+  const isAt = (place) => {
+    const [sure, unsure] = placeWords(place);
+    return tool.all.some((word) => wordSet(sure).has(word)) || (unsure !== undefined && [...server, words[0]].some((word) => wordSet(unsure).has(word)));
+  };
+  tool.isAt = (place) => (place === 'alone' ? server.length === 0 && words.every((word) => [ACTION_SMALL, ACTION_READS, ACTION_VERBS, ACTION_DUALS, 'and or then pull pr gist repository discussion'].some((list) => wordSet(list).has(word))) : isAt(place));
+  let part = [];
+  for (const word of [...words, 'and']) {
+    if (!/^(?:and|or|then)$/.test(word)) {
+      part.push(word);
+      continue;
+    }
+    const verb = toolVerb(part);
+    const last = part[part.length - 1];
+    const reads = wordSet(ACTION_READS).has(verb)
+      || /^(?:logs?|reader)$/.test(last)
+      || (last === 'status' && !(tool.isAt('social') && /^(?:post|create|publish|update|submit|send)$/.test(verb))) // a status is a post there
+      || (part.length > 1 && wordSet(ACTION_READS_LAST).has(last) && !/^(?:to|a|the|on|in|from|for)$/.test(part[part.length - 2]));
+    if (part.length > 0 && !reads && !isDraftOnly(part)) tool.parts.push({ words: part, verb });
+    part = [];
+  }
+  return tool;
+}
+
+// Whether a tool does what an action is about, by its name.
+function toolActs(action, tool, args) {
+  if (action === 'post_public' && (args.private === true || /^(?:private|internal)$/i.test(args.visibility)) && tool.words.some((word) => /^repo/.test(word))) return false;
+  const holds = (list, words) => words.some((word) => wordSet(list).has(word));
+  return tool.parts.some((part) => ACTION_TOOLS[action].some((rule) => (!rule.at || rule.at.split(' ').some(tool.isAt))
+    && !(rule.away && tool.isAt(rule.away))
+    && (!rule.verbs || wordSet(rule.verbs).has(part.verb))
+    && (!rule.words || holds(rule.words, part.words))
+    && (!rule.nouns || holds(rule.nouns, tool.all))
+    && !(rule.not && holds(rule.not, tool.words))));
+}
+
+// Tools that run SQL take it as sql or statement, and the ones named below also as query. A search or a page of documentation that has
+// such a text in its question runs nothing.
+const ACTION_SQL_TOOLS = 'sql postgres postgresql pg mysql mariadb sqlite duckdb supabase neon bigquery clickhouse snowflake redshift mssql sqlserver cockroach cockroachdb planetscale turso libsql d1 athena trino databricks timescale database db execute';
+const ACTION_SQL_TALK = 'search docs doc documentation grep web browse help format lint validate parse explain generate translate convert';
+/** The first statement in a tool's arguments that takes data away, or ''. */
+function destroyingSqlIn(tool, args) {
+  if (tool.all.some((word) => wordSet(ACTION_SQL_TALK).has(word))) return '';
+  const keys = wordSet(`sql sqlquery sqlqueries sqlstatement sqlstatements statement statements${tool.all.some((word) => wordSet(ACTION_SQL_TOOLS).has(word)) ? ' query queries' : ''}`);
+  const found = [];
+  const look = (holder, depth) => {
+    for (const [key, value] of Object.entries(holder)) {
+      const isSql = keys.has(key.toLowerCase().replace(/[_-]/g, ''));
+      for (const one of Array.isArray(value) ? value.slice(0, 200) : [value]) {
+        if (typeof one === 'string' && isSql) found.push(one);
+        else if (one && typeof one === 'object' && !Array.isArray(one) && depth < 2) look(one, depth + 1);
+      }
+    }
+  };
+  look(args, 0);
+  const isMysql = tool.all.some((word) => /^(?:mysql|mariadb)$/.test(word));
+  for (const sql of found) {
+    const said = destroyingSql(sql, isMysql);
+    if (said) return said;
+  }
+  return '';
+}
+
 function hasNonEmptyFieldValue(obj, keys) {
   if (!obj || typeof obj !== 'object') return false;
   for (const k of keys) {
@@ -5797,184 +5969,12 @@ function hasNonEmptyFieldValue(obj, keys) {
   return false;
 }
 
-function splitToolWords(name) {
-  return String(name || '')
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
-}
-
-function hasAnyWord(words, setOrList) {
-  for (const w of words) {
-    if (setOrList.has ? setOrList.has(w) : setOrList.includes(w)) return true;
-  }
-  return false;
-}
-
-const EMAIL_PROVIDERS = new Set(['gmail', 'outlook', 'mail', 'email', 'emails', 'mails', 'resend', 'sendgrid', 'postmark', 'mailgun', 'ses', 'smtp', 'imap']);
-const EMAIL_SEND_VERBS = new Set(['send', 'deliver', 'reply', 'forward']);
-const EMAIL_READ_OR_STAGE_VERBS = new Set(['create', 'save', 'update', 'edit', 'patch', 'delete', 'remove', 'trash', 'list', 'get', 'read', 'fetch', 'search', 'find', 'query', 'view', 'inspect']);
-
-const MSG_PROVIDERS = new Set(['slack', 'discord', 'teams', 'telegram', 'whatsapp', 'signal', 'mattermost', 'matrix', 'twilio', 'sms', 'mms', 'chat']);
-const MSG_SEND_VERBS = new Set(['post', 'send', 'reply', 'broadcast', 'dm', 'webhook']);
-
-const PUBLIC_PROVIDERS = new Set(['twitter', 'tweet', 'tweets', 'linkedin', 'reddit', 'bluesky', 'bsky', 'mastodon', 'threads', 'instagram', 'tiktok', 'youtube', 'facebook', 'hackernews', 'producthunt']);
-const PUBLIC_VERBS = new Set(['post', 'tweet', 'publish', 'submit', 'reply', 'comment', 'share', 'create']);
-
-const DEPLOY_PROVIDERS = new Set(['vercel', 'netlify', 'cloudflare', 'wrangler', 'fly', 'flyctl', 'railway', 'render', 'heroku', 'k8s', 'kubernetes', 'kubectl', 'helm', 'terraform', 'pulumi', 'cdk', 'sam', 'serverless']);
-const DEPLOY_VERBS = new Set(['deploy', 'apply', 'rollout', 'promote', 'upgrade']);
-
-const MONEY_PROVIDERS = new Set(['stripe', 'paypal', 'braintree', 'adyen', 'coinbase', 'wise', 'mercury', 'billing', 'payment', 'payments']);
-const MONEY_VERBS = new Set(['charge', 'confirm', 'transfer', 'payout', 'subscribe', 'subscription', 'upgrade', 'purchase', 'buy', 'topup', 'pay', 'wire', 'register']);
-
 // The command lines a call holds, each to be read by itself: one text, the words of one command, or a list of commands.
 function commandTexts(raw, isList = false) {
   if (typeof raw === 'string') return raw.trim() ? [raw] : [];
   if (!Array.isArray(raw)) return [];
   if (!isList && raw.every((one) => typeof one === 'string')) return raw.length > 0 ? [raw.map(quotedForShell).join(' ')] : [];
   return raw.map((one) => (typeof one === 'string' ? one : String(one?.command ?? one?.cmd ?? ''))).filter((one) => one.trim());
-}
-
-function matchBuiltinActionPreset(actionName, toolName, toolArgs, serverHint = '') {
-  const t = String(toolName || '');
-  const leaf = t.split(/__|\/|\./).pop() || t;
-  const leafLower = leaf.toLowerCase();
-  const words = splitToolWords(t);
-  const leafWords = splitToolWords(leaf);
-  const hintWords = serverHint ? splitToolWords(serverHint) : [];
-  const allWords = hintWords.length > 0 ? [...words, ...hintWords] : words;
-
-  if (actionName === 'send_email') {
-    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      const isStageOrRead = hasAnyWord(leafWords, EMAIL_READ_OR_STAGE_VERBS)
-        && !leafWords.includes('send')
-        && !leafWords.includes('deliver')
-        && !leafWords.includes('reply')
-        && !leafWords.includes('forward');
-      if (!isStageOrRead) {
-        if (
-          leafLower === 'send_email' || leafLower === 'send_mail' || leafLower === 'sendmail'
-          || leafLower === 'send_draft' || leafLower === 'draft_send' || leafLower === 'drafts_send'
-          || (hasAnyWord(allWords, EMAIL_PROVIDERS) && hasAnyWord(leafWords, EMAIL_SEND_VERBS))
-        ) {
-          return { matched: true, surface: 'tool' };
-        }
-      }
-    }
-    return { matched: false };
-  }
-
-  if (actionName === 'send_message') {
-    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      const isReadOrDraft = hasAnyWord(leafWords, ['get', 'list', 'read', 'search', 'find', 'fetch', 'history', 'channels', 'users', 'draft', 'drafts'])
-        && !leafWords.includes('send')
-        && !leafWords.includes('post');
-      const isEmailContext = hasAnyWord(allWords, EMAIL_PROVIDERS) && !hasAnyWord(allWords, MSG_PROVIDERS);
-      if (!isReadOrDraft && !isEmailContext) {
-        if (
-          leafLower === 'send_message' || leafLower === 'post_message' || leafLower === 'post_chat_message'
-          || leafLower === 'send_slack' || leafLower === 'post_slack' || leafLower === 'slack_post_message'
-          || leafLower === 'discord_send' || leafLower === 'send_discord' || leafLower === 'send_telegram'
-          || leafLower === 'send_sms' || leafLower === 'send_dm'
-          || (hasAnyWord(allWords, MSG_PROVIDERS) && (hasAnyWord(leafWords, MSG_SEND_VERBS) || leafLower === 'create_message'))
-        ) {
-          return { matched: true, surface: 'tool' };
-        }
-      }
-    }
-    return { matched: false };
-  }
-
-  if (actionName === 'post_public') {
-    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      const isReadOrDraft = hasAnyWord(leafWords, ['get', 'list', 'read', 'search', 'find', 'fetch', 'draft', 'drafts'])
-        && !leafWords.includes('post')
-        && !leafWords.includes('publish')
-        && !leafWords.includes('tweet');
-      if (!isReadOrDraft) {
-        if (
-          leafLower === 'post_public' || leafLower === 'post_tweet' || leafLower === 'create_tweet'
-          || leafLower === 'send_tweet' || leafLower === 'add_issue_comment' || leafLower === 'create_issue_comment'
-          || leafLower === 'create_pull_request_review' || leafLower === 'create_release' || leafLower === 'create_discussion'
-          || (hasAnyWord(allWords, PUBLIC_PROVIDERS) && hasAnyWord(leafWords, PUBLIC_VERBS))
-        ) {
-          return { matched: true, surface: 'tool' };
-        }
-      }
-    }
-    return { matched: false };
-  }
-
-  if (actionName === 'deploy') {
-    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      const isReadOrPlan = hasAnyWord(leafWords, ['get', 'list', 'read', 'status', 'check', 'log', 'logs', 'describe', 'inspect', 'plan', 'diff'])
-        && !leafWords.includes('deploy');
-      if (!isReadOrPlan) {
-        if (
-          leafLower === 'deploy' || leafWords[0] === 'deploy'
-          || (hasAnyWord(allWords, DEPLOY_PROVIDERS) && hasAnyWord(leafWords, DEPLOY_VERBS))
-        ) {
-          return { matched: true, surface: 'tool' };
-        }
-      }
-    }
-    return { matched: false };
-  }
-
-  if (actionName === 'publish_package') {
-    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      if (
-        leafLower === 'publish_package' || leafLower === 'npm_publish' || leafLower === 'pypi_publish'
-        || leafLower === 'cargo_publish' || leafLower === 'gem_push' || leafLower === 'nuget_push'
-        || leafLower === 'release_publish'
-      ) {
-        return { matched: true, surface: 'tool' };
-      }
-    }
-    return { matched: false };
-  }
-
-  if (actionName === 'spend_money') {
-    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      const isRead = hasAnyWord(leafWords, ['get', 'list', 'read', 'retrieve', 'search', 'inspect', 'preview'])
-        && !hasAnyWord(leafWords, MONEY_VERBS);
-      if (!isRead) {
-        if (
-          leafLower === 'spend_money' || leafLower === 'charge_card' || leafLower === 'charge_customer'
-          || leafLower === 'send_payment' || leafLower === 'wire_transfer' || leafLower === 'buy_domain'
-          || leafLower === 'register_domain'
-          || (hasAnyWord(allWords, MONEY_PROVIDERS) && hasAnyWord(leafWords, MONEY_VERBS))
-        ) {
-          return { matched: true, surface: 'tool' };
-        }
-      }
-    }
-    return { matched: false };
-  }
-
-  if (actionName === 'delete_data') {
-    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      if (
-        leafLower === 'delete_data' || leafLower === 'delete_database' || leafLower === 'drop_database'
-        || leafLower === 'drop_table' || leafLower === 'truncate_table' || leafLower === 'reset_database'
-        || leafLower === 'wipe_database' || leafLower === 'flush_all' || leafLower === 'flush_db'
-        || leafLower === 'delete_bucket' || leafLower === 'destroy_database' || leafWords[0] === 'purge'
-      ) {
-        return { matched: true, surface: 'tool' };
-      }
-      if (toolArgs && typeof toolArgs === 'object') {
-        for (const k of ['query', 'sql', 'statement']) {
-          if (typeof toolArgs[k] === 'string' && destroyingSql(toolArgs[k])) {
-            return { matched: true, surface: 'tool' };
-          }
-        }
-      }
-    }
-    return { matched: false };
-  }
-
-  return { matched: false };
 }
 
 /**
@@ -6035,8 +6035,10 @@ export function evaluateActionGate(policy, input = {}) {
       reason: 'GUARDS.md actions: this line holds too many commands inside one another to be read. Write it as separate commands.',
     };
   }
-  const serverHint = typeof input.serverHint === 'string' ? input.serverHint.trim() : '';
   const host = typeof input.host === 'string' ? input.host.trim().toLowerCase() : '';
+  // A shell does what its command says. Claude Code's own SendMessage goes to another agent, not to a person.
+  const hasNoName = !effectiveToolName || ACTION_SHELL_TOOL_RE.test(effectiveToolName) || (host === 'claude' && effectiveToolName === 'SendMessage');
+  const tool = hasNoName ? null : readToolName(effectiveToolName, typeof input.serverHint === 'string' ? input.serverHint : '');
   const nonInteractiveEnv = typeof process !== 'undefined'
     && process.env
     && (process.env.GUARDS_NON_INTERACTIVE === '1' || process.env.GUARDS_NON_INTERACTIVE === 'true');
@@ -6064,17 +6066,17 @@ export function evaluateActionGate(policy, input = {}) {
     let named = '';
 
     if (BUILTIN_ACTION_SET.has(actionName)) {
-      if (matchBuiltinActionPreset(actionName, effectiveToolName, effectiveArgs, serverHint).matched) {
+      if (tool && toolActs(actionName, tool, effectiveArgs)) {
         hit = true;
       } else {
-        for (const it of commands) {
+        const sql = tool && actionName === 'delete_data' ? destroyingSqlIn(tool, effectiveArgs) : '';
+        for (const it of sql ? [] : commands) {
           named = commandActs(actionName, it);
           if (named) break;
         }
-        if (named) {
-          hit = true;
-          surface = 'command';
-        }
+        if (named) surface = 'command';
+        if (sql) named = `${effectiveToolName}: ${sql}`;
+        hit = named !== '';
       }
     }
     if (!hit && rule.tools.length > 0 && effectiveToolName) {

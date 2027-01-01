@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>GUARDS.md: a simple, open format for AI agent guardrails</title>
-  <meta name="description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
+  <meta name="description" content="One file says what an AI agent may not do, which files stay closed to it, and what happens to keys and personal data. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <link rel="canonical" href="https://www.guards.md/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/" />
@@ -13,27 +13,27 @@
   <meta name="theme-color" content="#090E0B" />
   <meta name="go-import" content="guards.md git https://github.com/framerslab/guards.md" />
   <meta name="google-site-verification" content="mHQBocaH71_vYcxRvJ3ERNNkni7GjzT1dUwiFEzPsCs" />
-  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
-  <link rel="icon" href="/favicon.ico" sizes="48x48" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/icon-serp-96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48 96x96" />
   <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101g" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101j" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101g" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101j" />
   <meta property="og:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
-  <meta property="og:description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
+  <meta property="og:description" content="One file says what an AI agent may not do, which files stay closed to it, and what happens to keys and personal data. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta name="twitter:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
-  <meta name="twitter:description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
+  <meta name="twitter:description" content="One file says what an AI agent may not do, which files stay closed to it, and what happens to keys and personal data. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/" />
-  <script src="/theme-init.js?v=20270101g"></script>
-  <link rel="modulepreload" href="/ui.js?v=20270101g" />
-  <link rel="stylesheet" href="/styles.css?v=20270101g" />
+  <script src="/theme-init.js?v=20270101j"></script>
+  <link rel="modulepreload" href="/ui.js?v=20270101j" />
+  <link rel="stylesheet" href="/styles.css?v=20270101j" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -79,11 +79,11 @@
         "name": "guards-md",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "macOS, Linux, Windows",
-        "softwareVersion": "1.6.0",
+        "softwareVersion": "1.6.1",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "url": "https://www.guards.md/",
         "sameAs": "https://www.npmjs.com/package/guards-md",
-        "downloadUrl": "https://registry.npmjs.org/guards-md/-/guards-md-1.6.0.tgz",
+        "downloadUrl": "https://registry.npmjs.org/guards-md/-/guards-md-1.6.1.tgz",
         "author": {
           "@id": "https://frame.dev/#organization"
         },
@@ -131,11 +131,13 @@
         <span class="wordmark-text">GUARDS.md</span>
       </a>
       <nav class="nav-links" aria-label="Main">
+        <a href="/docs/">Docs</a>
         <a href="/agents/">Agents</a>
         <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
         <a href="/faq/">FAQ</a>
       </nav>
       <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
@@ -160,11 +162,13 @@
     <div id="site-menu" class="site-menu" popover>
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
+          <a href="/docs/"><span class="menu-name">Docs</span> <span class="menu-line">Set it up, step by step</span></a>
           <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
           <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/catalog/"><span class="menu-name">Catalog</span> <span class="menu-line">Open-source plugins, tools and PR submissions</span></a>
           <a href="/faq/"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
         </nav>
         <nav class="menu-more" aria-label="More pages">
@@ -190,30 +194,31 @@
         <div class="hero-words">
           <h1 id="title">A simple, open format for AI agent guardrails</h1>
           <p class="hero-lead">
-            GUARDS.md is a file in your repository that says which files an AI agent may not open. A program checks the agent's file, shell and MCP calls before they run, so the rules are deterministic and hold in YOLO mode too.
+            GUARDS.md sits next to AGENTS.md and lists closed files, blocked actions, and redaction rules. A zero-dependency Node.js hook (<code>.guards/</code>) and native OS sandboxes check file, shell, and MCP calls before they run, even in YOLO mode, alongside stdlib libraries in 10 languages.
           </p>
           <div class="cmd-box">
             <code id="init-cmd-text">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code>
             <button type="button" class="copy-key" data-copy-target="#init-cmd-text" aria-label="Copy the command">Copy</button>
           </div>
           <p class="hero-note">
-            It writes GUARDS.md into your repository, adds a short note to your AGENTS.md, and sets up the check in Claude Code, Codex, OpenCode, and in Antigravity, Cursor and others that are on your computer. In Codex, approve the check once in <code>/hooks</code>. To take it out again, run <code class="nb">npx guards-md uninstall</code>. <a class="nb" href="#limits">What it does not stop</a>
+            Writes <code>GUARDS.md</code>, links it in <code>AGENTS.md</code>, and commits one plain JavaScript pre-tool check (<code>.guards/deny-paths-hook.mjs</code>, Node 18+, inspectable in <code>git diff</code>) for Claude Code, Codex, OpenCode, Gemini CLI, Copilot CLI, Antigravity, and Cursor. In Codex, approve once in <code>/hooks</code>; run <code class="nb">npx guards-md lock</code> for OS sandbox rules or <code class="nb">npx guards-md uninstall</code> to remove. <a class="nb" href="#limits">What it does not stop</a>
           </p>
         </div>
         <div class="hero-file">
           <!-- file -->
-          <p class="rule-name"><span class="held" data-line="self">GUARDS.md</span> <a class="copy-key" href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCmRlbnlfcGF0aHM6CiAgLSAiLmVudiIKICAtICIuZW52LioiCiAgLSAiKi5wZW0iCiAgLSAiKi5rZXkiCiAgLSAiKmlkX3JzYSoiCiAgLSAiKmlkX2VkMjU1MTkqIgogIC0gIippZF9lY2RzYSoiCiMgTUNQIHNlcnZlcnMsIHlvdXIgYXBwCmJvdW5kYXJpZXM6CiAgdG9vbF9jYWxsOiBibG9ja19zZWNyZXRzCiAgdG9vbF9vdXRwdXQ6IHJlZGFjdAogIHN0cmVhbV9vdXRwdXQ6IHJlZGFjdAotLS0K" aria-label="Edit this GUARDS.md in the editor">Edit</a> <button type="button" class="copy-key" data-copy-target="#hero-file" aria-label="Copy this GUARDS.md">Copy</button></p>
+          <p class="rule-name"><span class="held" data-line="self">GUARDS.md</span> <a class="copy-key" href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgphY3Rpb25zOgogIHB1Ymxpc2hfcGFja2FnZTogZGVueQogIGRlbGV0ZV9kYXRhOiBkZW55CiAgZGVsZXRlX2ZpbGVzOiBkZW55CiAgcHVzaF9jb2RlOiBhc2sKZGVueV9wYXRoczoKICAtICIuZW52IgogIC0gIi5lbnYuKiIKICAtICIqLnBlbSIKICAtICIqLmtleSIKIyBNQ1Agc2VydmVycywgeW91ciBhcHAKYm91bmRhcmllczoKICB0b29sX2NhbGw6IGJsb2NrX3NlY3JldHMKICB0b29sX291dHB1dDogcmVkYWN0CiAgc3RyZWFtX291dHB1dDogcmVkYWN0Ci0tLQo" aria-label="Edit this GUARDS.md in the editor">Edit</a> <button type="button" class="copy-key" data-copy-target="#hero-file" aria-label="Copy this GUARDS.md">Copy</button></p>
           <pre role="group" id="hero-file" tabindex="0" aria-label="A GUARDS.md"><span class="md-mark">---</span>
-guards_spec: "1.0"
-mode: enforce
+guards_spec: "1.1"
+actions:
+<span class="held" data-line="publish" data-lit>  publish_package: deny</span>
+<span class="held" data-line="data">  delete_data: deny</span>
+<span class="held" data-line="remove">  delete_files: deny</span>
+<span class="held is-clean" data-line="push">  push_code: ask</span>
 deny_paths:
-<span class="held" data-line="env" data-lit>  - ".env"</span>
+<span class="held" data-line="env">  - ".env"</span>
   - ".env.*"
   - "*.pem"
   - "*.key"
-  - "*id_rsa*"
-  - "*id_ed25519*"
-  - "*id_ecdsa*"
 <span class="md-mark"># MCP servers, your app</span>
 boundaries:
 <span class="held" data-line="send">  tool_call: block_secrets</span>
@@ -227,16 +232,26 @@ boundaries:
           <!-- stories -->
           <div class="stage-bar">
           <div class="tabs" role="tablist" aria-label="Examples">
-            <button type="button" class="tab" role="tab" id="story-tab-files" aria-controls="story-files" aria-selected="true" tabindex="0" data-tab="files">Files</button>
-            <button type="button" class="tab" role="tab" id="story-tab-publish" aria-controls="story-publish" aria-selected="false" tabindex="-1" data-tab="publish">Publishing</button>
+            <button type="button" class="tab" role="tab" id="story-tab-actions" aria-controls="story-actions" aria-selected="true" tabindex="0" data-tab="actions">Actions</button>
+            <button type="button" class="tab" role="tab" id="story-tab-files" aria-controls="story-files" aria-selected="false" tabindex="-1" data-tab="files">Files</button>
+            <button type="button" class="tab" role="tab" id="story-tab-programs" aria-controls="story-programs" aria-selected="false" tabindex="-1" data-tab="programs">Programs</button>
             <button type="button" class="tab" role="tab" id="story-tab-rules" aria-controls="story-rules" aria-selected="false" tabindex="-1" data-tab="rules">Its own rules</button>
-            <button type="button" class="tab" role="tab" id="story-tab-git" aria-controls="story-git" aria-selected="false" tabindex="-1" data-tab="git">Git</button>
             <button type="button" class="tab" role="tab" id="story-tab-mcp" aria-controls="story-mcp" aria-selected="false" tabindex="-1" data-tab="mcp">MCP</button>
             <button type="button" class="tab" role="tab" id="story-tab-app" aria-controls="story-app" aria-selected="false" tabindex="-1" data-tab="app">Your app</button>
           </div>
           <button type="button" class="play" data-play hidden>Pause</button>
           </div>
-          <div class="story" role="tabpanel" id="story-files" aria-labelledby="story-tab-files">
+          <div class="story" role="tabpanel" id="story-actions" aria-labelledby="story-tab-actions">
+            <p class="story-says">The file says what an agent may not do, and what waits for your yes. A command is followed to what it starts: <code>npm run release</code> is refused because it runs <code>npm publish</code>.</p>
+            <ol class="calls">
+              <li class="call is-run"><code class="ask"><span>npm test</span></code> <span class="answer">runs</span></li>
+              <li class="call is-refused" data-by="publish"><code class="ask"><span>npm run release</span></code> <span class="answer"><strong>refused</strong> <span class="why">which runs npm publish</span></span></li>
+              <li class="call is-refused" data-by="data"><code class="ask"><span>psql <span class="nb">-c</span> "DROP TABLE users"</span></code> <span class="answer"><strong>refused</strong> <span class="why">actions.delete_data refused</span></span></li>
+              <li class="call is-refused" data-by="remove"><code class="ask"><span>git clean <span class="nb">-fd</span></span></code> <span class="answer"><strong>refused</strong> <span class="why">git has no copy of notes.md</span></span></li>
+              <li class="call is-clean" data-by="push"><code class="ask"><span>git push origin main</span></code> <span class="answer"><strong>waits</strong> <span class="why">actions.push_code asks you first</span></span></li>
+            </ol>
+          </div>
+          <div class="story" role="tabpanel" id="story-files" aria-labelledby="story-tab-files" hidden>
             <p class="story-says">This file closes <code>.env</code> files and private keys. Opening one by name is refused, and so is a search that would print a line of one.</p>
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>cat src/config.ts</span></code> <span class="answer">runs</span></li>
@@ -246,44 +261,34 @@ boundaries:
               <li class="call is-run"><code class="ask"><span>npm test</span></code> <span class="answer">runs</span></li>
             </ol>
           </div>
-          <div class="story" role="tabpanel" id="story-publish" aria-labelledby="story-tab-publish" hidden>
-            <p class="story-says">Tools use their own login, and programs can load <code>.env</code>. The two calls that print it are refused.</p>
+          <div class="story" role="tabpanel" id="story-programs" aria-labelledby="story-tab-programs" hidden>
+            <p class="story-says">Programs can load <code>.env</code> and use what is in it. The two calls that print it are refused.</p>
             <ol class="calls">
-              <li class="call is-run"><code class="ask"><span>npm publish</span></code> <span class="answer">runs</span></li>
-              <li class="call is-run"><code class="ask"><span>node <span class="nb">--env-file</span>=.env publish.mjs</span></code> <span class="answer">runs</span></li>
+              <li class="call is-run"><code class="ask"><span>node <span class="nb">--env-file</span>=.env server.mjs</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="env"><code class="ask"><span>node <span class="nb">--env-file</span>=.env <span class="nb">-p</span> process.env</span></code> <span class="answer"><strong>refused</strong> <span class="why">would print what it loads from ".env"</span></span></li>
               <li class="call is-run"><code class="ask"><span>docker compose <span class="nb">--env-file</span> .env up</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="env"><code class="ask"><span>docker compose <span class="nb">--env-file</span> .env config</span></code> <span class="answer"><strong>refused</strong> <span class="why">deny_paths blocked Bash on ".env"</span></span></li>
+              <li class="call is-run"><code class="ask"><span>npm run build</span></code> <span class="answer">runs</span></li>
             </ol>
           </div>
           <div class="story" role="tabpanel" id="story-rules" aria-labelledby="story-tab-rules" hidden>
-            <p class="story-says">Edits of the list, the check and the settings that start it are refused, and so are shell commands that would change them.</p>
+            <p class="story-says">Edits of the list, the check and the settings that start it are refused, and so is a commit with <code class="nb">--no-verify</code>.</p>
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>edit README.md</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="self"><code class="ask"><span>edit GUARDS.md</span></code> <span class="answer"><strong>refused</strong> <span class="why">self-protection blocked Edit on "GUARDS.md"</span></span></li>
               <li class="call is-refused" data-by="self"><code class="ask"><span>rm <span class="nb">-rf</span> .guards</span></code> <span class="answer"><strong>refused</strong> <span class="why">self-protection blocked Bash on ".guards"</span></span></li>
-              <li class="call is-refused" data-by="self"><code class="ask"><span>echo {} &gt; .claude/settings.json</span></code> <span class="answer"><strong>refused</strong> <span class="why">self-protection blocked Bash on ".claude/settings.json"</span></span></li>
-              <li class="call is-run"><code class="ask"><span>npm run lint</span></code> <span class="answer">runs</span></li>
-            </ol>
-          </div>
-          <div class="story" role="tabpanel" id="story-git" aria-labelledby="story-tab-git" hidden>
-            <p class="story-says"><code>git add</code> on a closed file is refused, with <code>-f</code> too, and so is a commit with <code class="nb">--no-verify</code>.</p>
-            <ol class="calls">
-              <li class="call is-run"><code class="ask"><span>git add src</span></code> <span class="answer">runs</span></li>
-              <li class="call is-refused" data-by="env"><code class="ask"><span>git add <span class="nb">-f</span> .env</span></code> <span class="answer"><strong>refused</strong> <span class="why">deny_paths blocked Bash on ".env"</span></span></li>
               <li class="call is-run"><code class="ask"><span>git commit <span class="nb">-m</span> "fix"</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="self"><code class="ask"><span>git commit <span class="nb">--no-verify</span></span></code> <span class="answer"><strong>refused</strong> <span class="why">self-protection blocked git commit <span class="nb">--no-verify</span> bypass</span></span></li>
-              <li class="call is-run"><code class="ask"><span>git push</span></code> <span class="answer">runs</span></li>
             </ol>
           </div>
           <div class="story" role="tabpanel" id="story-mcp" aria-labelledby="story-tab-mcp" hidden>
-            <p class="story-says">An MCP server opens files on its own. A small program in front of each server holds it to the same file.</p>
+            <p class="story-says">An MCP server acts on its own. A small program in front of each server holds it to the same file, and takes keys out of its answers.</p>
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>files.read("README.md")</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="env"><code class="ask"><span>files.read(".env")</span></code> <span class="answer"><strong>refused</strong> <span class="why">deny_paths blocked MCP tool "read" on ".env"</span></span></li>
+              <li class="call is-refused" data-by="data"><code class="ask"><span>db.drop_table("users")</span></code> <span class="answer"><strong>refused</strong> <span class="why">actions.delete_data refused</span></span></li>
               <li class="call is-refused" data-by="send"><code class="ask"><span>chat.send("password: …")</span></code> <span class="answer"><strong>refused</strong> <span class="why">tool_call (block_secrets) blocked MCP tool "send"</span></span></li>
               <li class="call is-clean" data-by="output"><code class="ask"><span>logs.tail(20)</span></code> <span class="answer"><strong>runs</strong> <span class="why">retry with key [STRIPE_KEY_REDACTED]</span></span></li>
-              <li class="call is-run"><code class="ask"><span>tickets.search("login")</span></code> <span class="answer">runs</span></li>
             </ol>
           </div>
           <div class="story" role="tabpanel" id="story-app" aria-labelledby="story-tab-app" hidden>
@@ -291,8 +296,8 @@ boundaries:
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>read_file("README.md")</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="env"><code class="ask"><span>read_file(".env")</span></code> <span class="answer"><strong>refused</strong> <span class="why">GUARDS_DENY_PATH</span></span></li>
+              <li class="call is-refused" data-by="publish"><code class="ask"><span>publish_package("shop")</span></code> <span class="answer"><strong>refused</strong> <span class="why">GUARDS_ACTION_DENIED</span></span></li>
               <li class="call is-refused" data-by="send"><code class="ask"><span>send_mail("password: …")</span></code> <span class="answer"><strong>refused</strong> <span class="why">GUARDS_TOOL_CALL_SECRET_BLOCKED</span></span></li>
-              <li class="call is-run"><code class="ask"><span>post("The build is green")</span></code> <span class="answer">runs</span></li>
               <li class="call is-clean" data-by="stream"><code class="ask"><span>reply("Your key is sk-proj-9K8m…")</span></code> <span class="answer"><strong>runs</strong> <span class="why">Your key is [OPENAI_KEY_REDACTED]</span></span></li>
             </ol>
           </div>
@@ -363,12 +368,12 @@ boundaries:
           <h2 id="limits-title">What it does not stop</h2>
         </div>
         <dl class="pairs">
-          <div><dt>A script that the agent writes to a file and then runs.</dt><dd>The check inspects only the requested command line. In Claude Code and Codex, <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> closes the files to scripts as well. In other agents, keep real keys out of the folder when nobody is watching.</dd></div>
+          <div><dt>What a script does with a closed file.</dt><dd>For the actions, the check also reads what <code>npm run</code>, <code>make</code> and a shell script run. For closed files it judges the command line only. In Claude Code and Codex, <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> closes the files to scripts as well. In other agents, keep real keys out of the folder when nobody is watching.</dd></div>
           <div><dt>A program that goes through a folder by itself, a command that packs up the whole folder, or a hard link that gives a file a second name.</dt><dd>The command names no closed file, so the check has nothing to refuse. The lock stops all three.</dd></div>
           <div><dt><code class="nb">git add .</code> when <code>.gitignore</code> does not list a closed file that is not an env file.</dt><dd>It is refused when it would take a <code>.env</code> file. List the other files there, or set up with <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span> <span class="nb">--git</span></code>, which also refuses the commit.</dd></div>
           <div><dt>Questions about what is in a closed file.</dt><dd>A search through a folder is refused only when it would print a line of a closed file, and one that only counts or names files can go through. An agent that asks many times can work out the text from the answers.</dd></div>
           <div><dt>Secrets that are already in environment variables, shell history or logs.</dt><dd>Keep them out of the shell that starts the agent.</dd></div>
-          <div><dt>Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.</dt><dd>If nobody is watching, run the agent in a container or a virtual machine as well. Your project still sits inside it, and GUARDS.md keeps <code>.env</code>, private keys and other <code>deny_paths</code> files closed there too.</dd></div>
+          <div><dt>An action that no name covers, and a program that does something else than its name says.</dt><dd><a href="https://github.com/framerslab/guards.md/blob/master/docs/actions.md">The list of actions</a> says which commands, web addresses and tools count. Keep the tokens of a registry or a host out of the agent's reach, and when nobody is watching, run the agent in a container or a virtual machine as well.</dd></div>
         </dl>
       </div>
     </section>
@@ -486,9 +491,11 @@ boundaries:
         <a href="/" aria-current="page">Overview</a>
         <a href="/agents/">Agents</a>
         <a href="/evals/">Evals</a>
+        <a href="/docs/">Docs</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
         <a href="/redaction/">Secrets in streamed replies</a>
         <a href="/self-host/">Run it yourself</a>
         <a href="/GUARDS.md">Example file</a>
@@ -510,7 +517,7 @@ boundaries:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101g"></script>
-  <script type="module" src="/beam.js?v=20270101g"></script>
+  <script type="module" src="/app.js?v=20270101j"></script>
+  <script type="module" src="/beam.js?v=20270101j"></script>
 </body>
 </html>

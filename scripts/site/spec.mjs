@@ -126,7 +126,7 @@ const named = chapters.map((one) => {
 const made = [
   '    <section class="doc-section page-intro">',
   '      <div class="wrap">',
-  '        <h1>GUARDS.md <span class="nb">1.0 specification</span></h1>',
+  '        <h1>GUARDS.md <span class="nb">1.1 specification</span></h1>',
   blocks(intro),
   `        <p>If you only want to use GUARDS.md, <a href="/">the overview</a> is enough. This page is made from <a href="${REPOSITORY}SPEC.md">SPEC.md</a> in the repository. There are also <a href="/schemas/guards-md-v1.schema.json">a JSON schema</a> and <a href="${REPOSITORY}conformance/guards-md-v1/fixtures.json">the shared test cases</a>.</p>`,
   '        <h2 id="contents">Contents</h2>',

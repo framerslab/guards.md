@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GUARDS.md 1.0 spec: the file format, line by line</title>
+  <title>GUARDS.md 1.1 spec: the file format, line by line</title>
   <meta name="description" content="The exact definition of GUARDS.md: which settings exist, what each one does, how files in subfolders combine, and what a program that reads it has to do." />
   <link rel="canonical" href="https://www.guards.md/spec/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/spec/" />
@@ -11,40 +11,40 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
-  <meta property="og:title" content="GUARDS.md 1.0 spec: the file format, line by line" />
+  <meta property="og:title" content="GUARDS.md 1.1 spec: the file format, line by line" />
   <meta property="og:description" content="The exact definition of GUARDS.md: which settings exist, what each one does, how files in subfolders combine, and what a program that reads it has to do." />
-  <meta name="twitter:title" content="GUARDS.md 1.0 spec: the file format, line by line" />
+  <meta name="twitter:title" content="GUARDS.md 1.1 spec: the file format, line by line" />
   <meta name="twitter:description" content="The exact definition of GUARDS.md: which settings exist, what each one does, how files in subfolders combine, and what a program that reads it has to do." />
   <meta property="og:type" content="article" />
   <meta property="og:url" content="https://www.guards.md/spec/" />
-  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
-  <link rel="icon" href="/favicon.ico" sizes="48x48" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/icon-serp-96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48 96x96" />
   <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101g" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101j" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101g" />
-  <script src="/theme-init.js?v=20270101g"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101g" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101j" />
+  <script src="/theme-init.js?v=20270101j"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101j" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@graph": [
       {
         "@type": "TechArticle",
-        "headline": "GUARDS.md 1.0 Specification",
+        "headline": "GUARDS.md 1.1 Specification",
         "description": "The exact definition of GUARDS.md: which settings exist, what each one does, how files in subfolders combine, and what a program that reads it has to do.",
-        "version": "1.0",
+        "version": "1.1",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "url": "https://www.guards.md/spec/",
         "datePublished": "2026-12-27",
-        "dateModified": "2026-12-29",
-        "image": "https://www.guards.md/og-image.png?v=20270101g",
+        "dateModified": "2027-01-01",
+        "image": "https://www.guards.md/og-image.png?v=20270101j",
         "author": {
           "@type": "Organization",
           "name": "Framers Lab, Inc.",
@@ -60,7 +60,7 @@
         "@type": "BreadcrumbList",
         "itemListElement": [
           { "@type": "ListItem", "position": 1, "name": "GUARDS.md", "item": "https://www.guards.md/" },
-          { "@type": "ListItem", "position": 2, "name": "Specification 1.0", "item": "https://www.guards.md/spec/" }
+          { "@type": "ListItem", "position": 2, "name": "Specification 1.1", "item": "https://www.guards.md/spec/" }
         ]
       }
     ]
@@ -78,11 +78,13 @@
         <span class="wordmark-text">GUARDS.md</span>
       </a>
       <nav class="nav-links" aria-label="Main">
+        <a href="/docs/">Docs</a>
         <a href="/agents/">Agents</a>
         <a href="/evals/">Evals</a>
         <a href="/spec/" aria-current="page">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
         <a href="/faq/">FAQ</a>
       </nav>
       <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
@@ -107,11 +109,13 @@
     <div id="site-menu" class="site-menu" popover>
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
+          <a href="/docs/"><span class="menu-name">Docs</span> <span class="menu-line">Set it up, step by step</span></a>
           <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
           <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
           <a href="/spec/" aria-current="page"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/catalog/"><span class="menu-name">Catalog</span> <span class="menu-line">Open-source plugins, tools and PR submissions</span></a>
           <a href="/faq/"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
         </nav>
         <nav class="menu-more" aria-label="More pages">
@@ -134,16 +138,20 @@
   <main id="main" tabindex="-1">
     <section class="doc-section page-intro">
       <div class="wrap">
-        <h1>GUARDS.md <span class="nb">1.0 specification</span></h1>
+        <h1>GUARDS.md <span class="nb">1.1 specification</span></h1>
         <p><code class="nb">GUARDS.md</code> is a file in a repository. It says which files an AI agent can't open, which actions are refused or wait for a person, and what happens to keys, passwords and personal data in what the agent sends and gets. A program reads the first part and holds to it, whatever the agent was told. People and the agent read the rest.</p>
+        <p>This is version 1.1. It adds rules for actions, and a file that says <code class="nb">"1.0"</code> keeps working as it is.</p>
         <div class="code-frame">
           <div class="code-head">
             <span>GUARDS.md</span>
             <button type="button" class="bar-btn" data-copy-target="#spec-file-1" aria-label="Copy: GUARDS.md, example 1">Copy</button>
           </div>
           <pre role="group" id="spec-file-1" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, example 1">---
-guards_spec: "1.0"
+guards_spec: "1.1"
 mode: enforce
+actions:
+  publish_package: deny
+  push_code: ask
 deny_paths:
   - ".env"
   - ".env.*"
@@ -158,14 +166,14 @@ deny_paths:
 
 These files stay closed to agents. Ask a person if you need something from one.</pre>
         </div>
-        <p>The smallest file does the same, because this list is the default:</p>
+        <p>The smallest file closes the same files, because this list is the default. Rules for actions have no default:</p>
         <div class="code-frame">
           <div class="code-head">
             <span>GUARDS.md</span>
             <button type="button" class="bar-btn" data-copy-target="#spec-file-2" aria-label="Copy: GUARDS.md, example 2">Copy</button>
           </div>
           <pre role="group" id="spec-file-2" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, example 2">---
-guards_spec: "1.0"
+guards_spec: "1.1"
 ---</pre>
         </div>
         <p>The words <strong>MUST</strong>, <strong>MUST NOT</strong>, <strong>SHOULD</strong> and <strong>MAY</strong> are used as in RFC 2119. "The program" is whatever stands between the agent and its tools, files or readers: a hook of a coding agent, an MCP proxy, a library in an app.</p>
@@ -723,9 +731,11 @@ actions:
         <a href="/">Overview</a>
         <a href="/agents/">Agents</a>
         <a href="/evals/">Evals</a>
+        <a href="/docs/">Docs</a>
         <a href="/spec/" aria-current="page">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
         <a href="/redaction/">Secrets in streamed replies</a>
         <a href="/self-host/">Run it yourself</a>
         <a href="/GUARDS.md">Example file</a>
@@ -747,6 +757,6 @@ actions:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101g"></script>
+  <script type="module" src="/app.js?v=20270101j"></script>
 </body>
 </html>

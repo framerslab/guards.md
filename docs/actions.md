@@ -22,12 +22,13 @@ actions:
 | [`send_email`](#send_email) | `mail -s Hello a@example.com`, the tool `mcp__gmail__send_email` |
 | [`send_message`](#send_message) | a POST to `https://hooks.slack.com/services/...`, the tool `mcp__slack__post_message` |
 
-One call can belong to two names. `gh release create v1.2.0` belongs to `publish_package` and to `post_public`, and `git push heroku main` to `push_code` and to `deploy`. When one of the two says `deny`, the call is refused.
+One call can belong to two names. `gh release create v1.2.0` belongs to `publish_package` and to `post_public`, and `terraform destroy` to `deploy` and to `delete_data`. When one of the two says `deny`, the call is refused.
 
-**Who applies them.** In version 1.6.0 the check that `npx guards-md init --hooks` sets up applies these rules in your coding agent. The libraries for the other languages follow. The lists here are those of the check, and they can grow.
+**Who applies them.** The check that `npx guards-md init --hooks` sets up applies these rules in your coding agent. `mcp-guards` applies them to the tools of an MCP server. It can't ask anybody, so there `ask` refuses. In your own JavaScript app `guardToolCall` in `guards-sdk` applies them, and leaves the question to the app. The libraries for the other languages read the rules from version 1.6.1 on and hand them to your program. They do not judge a command by themselves. The lists here are those of the check, and they can grow.
 
 - [What goes through](#what-goes-through)
 - [How a command is read](#how-a-command-is-read)
+- [Scripts of the project](#scripts-of-the-project)
 - [How a request to a web address is read](#how-a-request-to-a-web-address-is-read)
 - [How a tool is read](#how-a-tool-is-read)
 - The names: [`publish_package`](#publish_package), [`push_code`](#push_code), [`deploy`](#deploy), [`delete_data`](#delete_data), [`delete_files`](#delete_files), [`spend_money`](#spend_money), [`post_public`](#post_public), [`send_email`](#send_email), [`send_message`](#send_message)
@@ -47,11 +48,15 @@ One call can belong to two names. `gh release create v1.2.0` belongs to `publish
 **What the check can't see**
 
 - A program that does something else than its name says, and a compiled program. The check knows a program by its name and never looks into it.
-- A program in a language such as JavaScript or Python that stands in a file: `node scripts/release.mjs`, `python deploy.py`.
-- What happens on another computer: `ssh host "npm publish"`, a workflow that `gh workflow run deploy.yml` starts.
-- An MCP server that does more than the name of its tool says.
-- A file with SQL: `psql -f drop.sql`.
+- A file in a language such as JavaScript or Python, and the tasks of a runner that isn't in the table of [scripts](#scripts-of-the-project): `node scripts/release.mjs`, `python deploy.py`, `rake deploy`, `turbo run deploy`.
+- A script that isn't there yet when the check looks: the same line writes it and starts it (`echo "npm publish" > s.sh && sh s.sh`), or it comes from the web (`curl -fsSL https://example.com/install.sh | sh`).
+- A command behind a program that isn't in [the list of those that start one](#what-a-command-starts): `nix develop -c npm publish`.
+- A short name that was set up before, such as an alias of git: `git p`.
 - A word that is only known when the command runs: `npm $VERB`, `$(which npm) publish`.
+- A file with SQL: `psql -f drop.sql`.
+- What starts elsewhere or later: a workflow (`gh workflow run deploy.yml`), a job in `crontab` or `at`.
+- What `rm` deletes in a container or on another computer: `docker exec app rm -rf /srv/app`, `ssh host "rm -rf /srv/app"`.
+- An MCP server that does more than the name of its tool says.
 
 **What no list names**
 
@@ -70,7 +75,7 @@ actions:
     tools: ["*run_migration"]
 ```
 
-The specification says [how a pattern is compared](../SPEC.md#patterns-1). Where nobody watches the agent, don't give it a token that can publish or deploy in the first place.
+The specification says [how a pattern is compared](../SPEC.md#patterns-1). Flags count as words there, so `git push` doesn't fit `git -C web push`. Where nobody watches the agent, don't give it a token that can publish or deploy in the first place.
 
 ## How a command is read
 
@@ -83,6 +88,18 @@ The specification says [how a pattern is compared](../SPEC.md#patterns-1). Where
 - A dry run lets a command go through only when the last column of its table names the flag. The last word on it counts, so `--dry-run --no-dry-run`, `--dry-run=false` and `--dry-run=none` are real runs. For npm and pnpm `--dry-run false` is one too. Behind `--` a flag doesn't count.
 
 In the tables, `a / b` means one or the other, `*` is any text, and `…` stands for any words in between.
+
+## Scripts of the project
+
+Where a command starts a script of the project, the check opens it and judges the commands in it:
+
+| Started with | What is read |
+| --- | --- |
+| `npm run release`, `npm test`, and the same with pnpm, yarn and bun | that script in `package.json`, with its `pre` and `post` scripts |
+| `make deploy`, `just deploy` | that target in the `Makefile` or `justfile`, with the targets it needs |
+| `./release.sh`, `sh release.sh`, `source release.sh` | the shell script |
+
+Which of the commands in it will run is not worked out. A script with `npm publish` behind an `if` counts as one that publishes. The answer names both: `npm run release`, which runs `npm publish`.
 
 ## How a request to a web address is read
 
@@ -420,20 +437,29 @@ A tool that runs SQL counts when the SQL deletes.
 
 ## delete_files
 
-Agents delete files all day, and git can bring most of them back. So this name covers only what git can't bring back:
+Agents delete files all day, and git can bring most of them back. So this name covers only what git can't bring back. The check asks git what it has:
 
 | What is deleted | For example |
 | --- | --- |
-| Anything outside the project, except in a temporary folder | `rm -rf ~/Documents` |
+| Anything outside the project, except in a temporary folder | `rm -rf ~/Documents`, `rm ../other/a.txt` |
 | The project's own folder, or its `.git` | `rm -rf .`, `rm -rf .git` |
-| A folder or a pattern in the project that holds files git neither has nor ignores | `git clean -fd` |
-| Changes that are not committed | `git reset --hard`, `git checkout -- .`, `git restore .`, `git stash drop` |
+| A folder or a pattern in the project, when it holds a file that git neither has nor ignores | `rm -rf notes`, `rm *.csv`, `find . -name "*.csv" -delete`, `git clean -fd` |
+| Changes that are not committed | `git reset --hard`, `git checkout -- .`, `git restore src`, `git switch -f main`, `git stash drop` |
+| A folder that the line does not name | `rm -rf "$DIR"` |
 
-Files that are committed and unchanged can go, and so can a temporary folder such as `/tmp/example`.
+It looks at `rm`, `rmdir`, `unlink`, `shred`, `srm`, `rimraf`, `del`, `erase`, `rd` and `Remove-Item`, at `find` with `-delete` or with `-exec rm`, and at `git clean`, `reset`, `switch`, `checkout`, `restore` and `stash`. In a project without git every folder and every pattern counts, apart from what a build makes again.
 
-**Files that git ignores count as build output and go through**, such as `dist` and `node_modules`. So does `data/app.db` when `.gitignore` names it: put it into `deny_paths` if no agent may delete it.
+These go through:
 
-Tools:
+- files that are committed and unchanged
+- a file in the project that is deleted by its own name, such as `rm notes.txt`, also when git has no copy of it or of its last changes
+- what a build makes again, such as `node_modules`, `dist`, `build`, `coverage`, `.next` and `*.log`
+- a temporary folder, such as `/tmp/example`
+- what other commands take away: `> notes.txt` and `truncate` empty a file, `mv` moves it, `rsync --delete` and `git branch -D` delete
+
+**Files that git ignores count as build output and go through.** So does `data/app.db` when `.gitignore` names it: put it into `deny_paths` if no agent may delete it. Only `git clean -x` is asked about ignored files too.
+
+Tools. They are known by their name alone, so such a tool counts for every file, also for one that git has:
 
 | Where the tool works | Verb | With one of these words | Not with |
 | --- | --- | --- | --- |
@@ -583,6 +609,7 @@ Also:
 
 - `curl` with `--mail-rcpt`, or a call that sends to an address with `smtp://` or `smtps://`.
 - A one-line Python program that uses `smtplib` and calls `.sendmail(` or `.send_message(`.
+- A script that is run and whose file is called `send-draft` (`node send-draft.mjs`), or `gmail-drafts` when the word `send` follows. The names may have `_` in place of `-`, one draft or several, and any ending. Here the name alone counts.
 
 Tools:
 
@@ -660,7 +687,8 @@ The command behind each of these is looked at, past their own flags and values:
 - `find ... -exec`, `-execdir`, `-ok` and `-okdir`
 - `docker exec`, `docker run`, `docker compose exec`, `docker compose run`, the same with podman and nerdctl, `kubectl exec` and `oc exec`
 - `node node_modules/.bin/<program>`
-- in `node -e`, `bun -e`, `deno eval` and `python -c`, a command that is handed to `exec`, `execSync`, `spawn`, `system`, `run`, `call`, `check_output` and the like, as one text or as a list of words
+- `ssh host "..."`, whose text is read as commands. Only `delete_files` leaves it alone, because those files are not on this computer
+- in a program of Node, Bun, Deno, Python, Ruby, Perl or PHP that stands in the line, behind a flag such as `-e` or `-c` or in a here-document, a command that is handed to `exec`, `execSync`, `spawn`, `system`, `run`, `call`, `check_output` and the like, as one text or as a list of words
 
 Some packages have a program with another name: `@changesets/cli` is `changeset`, `aws-cdk` is `cdk`, `cdktf-cli` is `cdktf`, `firebase-tools` is `firebase`, `netlify-cli` is `netlify`, `@railway/cli` is `railway`, `@vscode/vsce` is `vsce`, `@aws-amplify/cli` is `amplify`.
 
@@ -672,15 +700,20 @@ The check reads commands up to 12 deep in one another, and up to 24 that start o
 | --- | --- |
 | `deny`, and `npm publish` | ``GUARDS.md actions.publish_package refused `npm publish`. Leave it to a person, do not look for another way, and go on with the rest.`` |
 | `ask`, and somebody can be asked | ``GUARDS.md actions.publish_package asks you first: `npm publish`.`` |
+| `deny`, and a script that runs it | ``GUARDS.md actions.publish_package refused `npm run release`, which runs `npm publish`. Leave it to a person, do not look for another way, and go on with the rest.`` |
+| `deny`, and a folder that holds a file git doesn't have | ``GUARDS.md actions.delete_files refused `rm -rf notes` (git has no copy of notes/a.txt). Leave it to a person, do not look for another way, and go on with the rest.`` |
 | `ask`, and nobody can be asked | ``GUARDS.md actions.publish_package refused `npm publish`: a person has to say yes, and nobody can be asked here. Leave it to a person, do not look for another way, and go on with the rest.`` |
+| A line whose commands start one another too often to be read | `GUARDS.md actions: commands that start one another, too deep to read. Write it as separate commands` |
 
 A command or a tool is shown with at most 120 characters, and keys and passwords are taken out of it. A question about a tool also names the fields of the call.
 
+Claude Code, GitHub Copilot, Gemini CLI and Antigravity can show a question, so there `ask` asks. In every other agent it refuses. With `GUARDS_NON_INTERACTIVE=1` in the environment it refuses everywhere. Set that where nobody watches.
+
 ## What we have checked in the programs themselves
 
-The flags and words of these were read in the installed program on 31 December 2026: npm 12.2.2, pnpm 10.27, bun 1.3.13, deno 2.9.8, uv 0.12.13, gh 2.83.2, wrangler 4.177.0, docker, terraform 1.15.8, aws 2.35.14, gcloud 555.0.0, gsutil, redis-cli 8.4.0 and gem.
+On 31 December 2026 we compared the rows we had then with the installed program for these: npm 12.2.2, pnpm 10.27, bun 1.3.13, deno 2.9.8, uv 0.12.13, gh 2.83.2, wrangler 4.177.0, docker, terraform 1.15.8, aws 2.35.14, gcloud 555.0.0, gsutil, redis-cli 8.4.0 and gem.
 
-The check reads every other program on this page as its table says, but we have not compared those rows, or the web addresses, with the programs and services themselves. These come from memory, and we are least sure of them:
+The check reads every other program on this page as its table says, but we have not compared those rows, or the web addresses, with the programs and services themselves. We are least sure of these:
 
 - what the dry run of helm, kubectl, cargo, poetry, jsr, semantic-release, release-it, np (`--preview`), firebase and gradle does, and `fly launch --no-deploy`
 - `gh discussion`, which gh 2.83.2 does not have

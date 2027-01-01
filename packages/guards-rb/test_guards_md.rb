@@ -45,7 +45,7 @@ Dir.mktmpdir do |dir|
     [header + "# \xff\n---", 3],
     [header + "---\n# \xff", 4],
     [(header + "---").encode("UTF-16"), 1],
-    ["---\nguards_spec: 1.1\n---\n\xff", 2],
+    ["---\nguards_spec: 1.2\n---\n\xff", 2],
     ["---\nunknown: 1\n---", 1],
     [header + "mode: bad\nunknown: 1\n", 3],
     [header + "redaction:\n  denylist:\n    - " + "é"*65 + "\n  max_token_chars: 64\n---", 5],
@@ -61,12 +61,24 @@ Dir.mktmpdir do |dir|
   end
 end
 begin
-  GuardsMd.parse_policy("---\nunknown: 1\n\"guards_spec\": 1.1\n---")
+  GuardsMd.parse_policy("---\nunknown: 1\n\"guards_spec\": 1.2\n---")
   raise "Expected a version error"
 rescue GuardsMd::ParseError => e
-  assert_equal("GUARDS.md line 3: this file is written for 1.1, and this program reads 1.0. Update the program",
+  assert_equal("GUARDS.md line 3: this file is written for 1.2, and this program reads 1.0 and 1.1. Update the program",
                e.message, "version first")
 end
+
+rules = "---\n\"actions\":\n  deploy: ask\nguards_spec: "
+begin
+  GuardsMd.parse_policy(rules + "1.0\n---")
+  raise "Expected a version error for actions"
+rescue GuardsMd::ParseError => e
+  assert_equal('GUARDS.md line 2: actions needs guards_spec: "1.1"', e.message, "actions before version")
+end
+parent = GuardsMd.parse_policy(rules + "1.1\n---")
+child = "---\nguards_spec: 1.0\nactions: broken\n---"
+assert_equal(parent, GuardsMd.merge_policies(parent, child, "app"), "only root actions apply")
+
 ["/", "./", "././a", "!x", " "].each do |pat|
   begin
     GuardsMd.match_deny_path?("a", ["a", pat])

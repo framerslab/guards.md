@@ -58,17 +58,27 @@ inline Json policy_json(const guards::Policy& policy) {
   out.set("allowSubdirRelax", Json::of(policy.allow_subdir_relax));
   out.set("boundaries", boundaries_json(policy.boundaries)).set("piiRedaction", pii);
   out.set("premiseGuard", premise);
+  Json actions = Json::object();
+  for (const auto& name : policy.action_order) {
+    const auto& rule = policy.actions.at(name);
+    Json value = Json::object();
+    value.set("decision", text(rule.decision)).set("commands", Json::of(rule.commands)).set("tools", Json::of(rule.tools));
+    actions.set(name, value);
+  }
+  out.set("actions", actions);
   return out;
 }
 
-// What is missing in `actual`, or nothing. The expected value names only what it is about, but vaultAllowTools is complete.
+// What is missing in `actual`, or nothing. The expected value names only what it is about, but vaultAllowTools and actions are complete.
 inline std::string difference(const Json& actual, const Json& expected, const std::string& label) {
   const auto written = [](const Json& value) {
     std::string out;
     write_json(out, value);
     return out;
   };
-  const bool whole = label.size() > 16 && label.substr(label.size() - 16) == ".vaultAllowTools";
+  const bool actions = label.size() >= 8 && label.substr(label.size() - 8) == ".actions";
+  if (actions && actual.keys != expected.keys) return label + ": action names differ or are out of order";
+  const bool whole = actions || (label.size() >= 16 && label.substr(label.size() - 16) == ".vaultAllowTools");
   if (expected.kind != Json::Kind::object || whole) {
     return actual == expected ? "" : label + ": expected " + written(expected) + ", got " + written(actual);
   }

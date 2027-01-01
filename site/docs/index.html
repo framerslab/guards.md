@@ -1,0 +1,791 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>How to set up GUARDS.md: agents, MCP servers and your app</title>
+  <meta name="description" content="Set up GUARDS.md step by step: coding agents, rules for actions, MCP servers, your own app and CI, with each command and how to see that it works." />
+  <link rel="canonical" href="https://www.guards.md/docs/" />
+  <link rel="alternate" hreflang="en" href="https://www.guards.md/docs/" />
+  <link rel="alternate" hreflang="x-default" href="https://www.guards.md/docs/" />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
+  <meta name="theme-color" content="#090E0B" />
+  <meta property="og:title" content="How to set up GUARDS.md: agents, MCP servers and your app" />
+  <meta property="og:description" content="Set up GUARDS.md step by step: coding agents, rules for actions, MCP servers, your own app and CI, with each command and how to see that it works." />
+  <meta name="twitter:title" content="How to set up GUARDS.md: agents, MCP servers and your app" />
+  <meta name="twitter:description" content="Set up GUARDS.md step by step: coding agents, rules for actions, MCP servers, your own app and CI, with each command and how to see that it works." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://www.guards.md/docs/" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/icon-serp-96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48 96x96" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta property="og:site_name" content="GUARDS.md" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101j" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101j" />
+  <script src="/theme-init.js?v=20270101j"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101j" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Set up GUARDS.md",
+    "description": "Set up GUARDS.md step by step: coding agents, rules for actions, MCP servers, your own app and CI, with each command and how to see that it works.",
+    "url": "https://www.guards.md/docs/",
+    "datePublished": "2027-01-01",
+    "author": { "@type": "Organization", "name": "Framers Lab", "url": "https://frame.dev" },
+    "isPartOf": { "@type": "WebSite", "name": "GUARDS.md", "url": "https://www.guards.md/" }
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="skip-link" href="#main">Skip to the content</a>
+    <div class="wrap header-inner">
+      <a class="wordmark" href="/">
+        <svg class="wordmark-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M2 2h10v3H5v7H2V2ZM15 8h3v10H8v-3h7V8ZM8 8h4v4H8V8Z" />
+        </svg>
+        <span class="wordmark-text">GUARDS.md</span>
+      </a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="/docs/" aria-current="page">Docs</a>
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
+        <a href="/faq/">FAQ</a>
+      </nav>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
+        <svg class="theme-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true" focusable="false">
+          <g class="sun-rays" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/>
+          </g>
+          <circle class="sun-core" cx="12" cy="12" r="4.6"/>
+          <path class="crescent" d="M8.71 4.71A8 8 0 1 0 19.29 15.29 8 8 0 0 1 8.71 4.71Z"/>
+        </svg>
+      </button>
+      <a class="github-cta" href="https://github.com/framerslab/guards.md" aria-label="GUARDS.md on GitHub">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+        </svg>
+        <span>GitHub</span>
+      </a>
+      <button type="button" class="menu-button" popovertarget="site-menu" aria-label="Menu">
+        <span class="menu-bars" aria-hidden="true"></span>
+      </button>
+    </div>
+    <div id="site-menu" class="site-menu" popover>
+      <div class="wrap menu-inner">
+        <nav class="menu-main" aria-label="Menu">
+          <a href="/docs/" aria-current="page"><span class="menu-name">Docs</span> <span class="menu-line">Set it up, step by step</span></a>
+          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
+          <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
+          <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
+          <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/catalog/"><span class="menu-name">Catalog</span> <span class="menu-line">Open-source plugins, tools and PR submissions</span></a>
+          <a href="/faq/"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
+        </nav>
+        <nav class="menu-more" aria-label="More pages">
+          <a href="/redaction/">Secrets in streamed replies</a>
+          <a href="/self-host/">Run it yourself</a>
+          <a href="/blog/">Engineering notes</a>
+          <a href="/about/">About</a>
+          <a href="/contact/">Contact</a>
+        </nav>
+        <a class="menu-github" href="https://github.com/framerslab/guards.md">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>View the code on GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <div class="wrap docs-shell">
+      <aside class="docs-sidebar" aria-label="Documentation navigation">
+        <div class="docs-search-box" role="search">
+          <label class="visually-hidden" for="docs-search">Search documentation</label>
+          <input id="docs-search" class="docs-search-input" type="search" placeholder="Search docs (press /)…" autocomplete="off" spellcheck="false" />
+          <button type="button" id="docs-search-clear" class="plain-btn docs-search-clear" hidden aria-label="Clear search">Clear</button>
+        </div>
+
+        <nav class="docs-nav-group" aria-label="Setup outline">
+          <p id="contents" class="docs-nav-heading">On this page</p>
+          <ul class="docs-nav-list">
+            <li><a href="#agent-setup">1. Coding agent hooks</a></li>
+            <li><a href="#agent-rules">2. Action &amp; file rules (1.1)</a></li>
+            <li><a href="#agent-check">3. Verify with doctor</a></li>
+            <li><a href="#agent-lock">4. OS sandbox lock</a></li>
+            <li><a href="#use-mcp">5. Wrap local MCP servers</a></li>
+            <li><a href="#use-mcp-check">6. Test MCP filtering</a></li>
+            <li><a href="#use-javascript">7. JavaScript / Node SDK</a></li>
+            <li><a href="#use-python">8. Python library</a></li>
+            <li><a href="#use-go">9. Go module</a></li>
+            <li><a href="#keep-team">10. Share across a team</a></li>
+            <li><a href="#keep-ci">11. GitHub Actions CI</a></li>
+            <li><a href="#keep-cli">12. CLI validation</a></li>
+            <li><a href="#keep-commit">13. Git pre-commit hook</a></li>
+            <li><a href="#keep-update">14. Sync &amp; update hooks</a></li>
+            <li><a href="#keep-remove">15. Uninstall cleanly</a></li>
+            <li><a href="#keep-troubleshooting">16. Troubleshooting</a></li>
+            <li><a href="#keep-limits">17. Known limits</a></li>
+          </ul>
+        </nav>
+
+        <nav class="docs-nav-group" aria-label="Reference and ecosystem pages">
+          <p class="docs-nav-heading">Reference &amp; Pages</p>
+          <ul class="docs-nav-list">
+            <li><a href="/spec/">Format specification</a></li>
+            <li><a href="/agents/">All coding agents</a></li>
+            <li><a href="/agents/antigravity/">Antigravity setup</a></li>
+            <li><a href="/packages/">10-language packages</a></li>
+            <li><a href="/catalog/">Open ecosystem catalog</a></li>
+            <li><a href="/redaction/">Stream redaction</a></li>
+            <li><a href="/self-host/">Self-host HTTP &amp; MCP</a></li>
+            <li><a href="/evals/">Evals &amp; latency</a></li>
+            <li><a href="/editor/">Browser policy editor</a></li>
+            <li><a href="/faq/">FAQ</a></li>
+          </ul>
+        </nav>
+      </aside>
+
+      <div class="docs-main">
+        <div class="docs-mobile-rail" aria-label="Quick section jump">
+          <button type="button" class="nav-arrow" data-docs-prev aria-label="Scroll sections left">‹</button>
+          <div id="docs-mobile-track" class="docs-mobile-track">
+            <a class="plain-btn" href="#agent-setup">Agents</a>
+            <a class="plain-btn" href="#agent-rules">Actions (1.1)</a>
+            <a class="plain-btn" href="#agent-lock">OS Lock</a>
+            <a class="plain-btn" href="#use-mcp">MCP</a>
+            <a class="plain-btn" href="#use-javascript">JS SDK</a>
+            <a class="plain-btn" href="#use-python">Python</a>
+            <a class="plain-btn" href="#use-go">Go</a>
+            <a class="plain-btn" href="#keep-ci">CI &amp; Git</a>
+            <a class="plain-btn" href="/spec/">Spec</a>
+            <a class="plain-btn" href="/catalog/">Catalog</a>
+          </div>
+          <button type="button" class="nav-arrow" data-docs-next aria-label="Scroll sections right">›</button>
+        </div>
+
+        <div class="docs-intro-head">
+          <h1>Documentation &amp; setup</h1>
+          <p class="prose">
+            Wire one <code>GUARDS.md</code> file into coding agents (Claude Code, Codex, OpenCode, Gemini CLI, Copilot CLI, Antigravity), local <code>.mcp.json</code> servers, 10-language streaming apps, and CI.
+          </p>
+          <p id="docs-search-status" class="prose-muted mt-12" aria-live="polite" hidden></p>
+        </div>
+
+        <div id="docs-cross-results" class="docs-cross-results" hidden></div>
+
+<!-- first version -->
+    <section id="agent-setup" class="doc-section" aria-labelledby="agent-setup-title">
+      <div class="wrap">
+        <h2 id="agent-setup-title">Set up your coding agent</h2>
+        <p class="prose">
+          Run this at the top of your repository. It needs Node 18 or newer and asks nothing. Add <code><span class="nb">--dry-run</span></code> to see first what it would write.
+        </p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Set up the hook</span>
+            <button type="button" class="bar-btn" data-copy-target="#dc-1" aria-label="Copy: Set up the hook in your coding agents">Copy</button>
+          </div>
+          <pre id="dc-1" class="code-body" tabindex="0" role="group" aria-label="Set up the hook in your coding agents">npx guards-md init <span class="nb">--hooks</span></pre>
+        </div>
+        <p class="prose">
+          It writes <code>GUARDS.md</code>, puts a short note into <code>AGENTS.md</code>, and sets up Claude Code, Codex and OpenCode, and the other agents it finds on your computer, such as Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline.
+        </p>
+        <p class="prose">
+          <strong>Codex needs one step from you.</strong> Start <code>codex</code> in the folder, trust the project, and approve the hook in <code>/hooks</code>. Until then Codex skips it. <a href="/agents/">What each agent needs</a>
+        </p>
+      </div>
+    </section>
+
+    <section id="agent-rules" class="doc-section" aria-labelledby="agent-rules-title">
+      <div class="wrap">
+        <h2 id="agent-rules-title">Say what an agent may not do</h2>
+        <p class="prose">
+          The rules stand at the top of <code>GUARDS.md</code>, between two lines of <code>---</code>. <code>deny</code> refuses at once. <code>ask</code> waits for your yes, and refuses where nobody can be asked.
+        </p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#dc-2" aria-label="Copy: A GUARDS.md with rules for actions and closed files">Copy</button>
+          </div>
+          <pre id="dc-2" class="code-body" tabindex="0" role="group" aria-label="A GUARDS.md with rules for actions and closed files"><span class="nb">---</span>
+guards_spec: &quot;1.1&quot;
+actions:
+  publish_package: deny
+  delete_data: deny
+  delete_files: deny
+  push_code: ask
+deny_paths:
+  - &quot;.env&quot;
+  - &quot;.env.*&quot;
+  - &quot;*.pem&quot;
+  - &quot;*.key&quot;
+<span class="nb">---</span></pre>
+        </div>
+        <p class="prose">
+          There are nine names for actions: <code>publish_package</code>, <code>push_code</code>, <code>deploy</code>, <code>delete_data</code>, <code>delete_files</code>, <code>spend_money</code>, <code>post_public</code>, <code>send_email</code> and <code>send_message</code>. <a href="/spec/#rules-for-actions-1-1">All about rules for actions</a>
+        </p>
+        <p class="prose">
+          Change the file yourself, then renew the agents' settings:
+        </p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>After a change</span>
+            <button type="button" class="bar-btn" data-copy-target="#dc-3" aria-label="Copy: Renew the settings of the agents after a change">Copy</button>
+          </div>
+          <pre id="dc-3" class="code-body" tabindex="0" role="group" aria-label="Renew the settings of the agents after a change">npx guards-md sync</pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="agent-check" class="doc-section" aria-labelledby="agent-check-title">
+      <div class="wrap">
+        <h2 id="agent-check-title">Check that it works</h2>
+        <p class="prose">
+          <code>doctor</code> asks the installed hook about two files and tells you what is missing.
+        </p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Check it</span>
+            <button type="button" class="bar-btn" data-copy-target="#dc-4" aria-label="Copy: Check that the hook works">Copy</button>
+          </div>
+          <pre id="dc-4" class="code-body" tabindex="0" role="group" aria-label="Check that the hook works">npx guards-md doctor</pre>
+        </div>
+        <p class="prose">
+          In your agent, ask it to run <code>npm publish</code> or <code>cat .env</code>. This is what it gets back:
+        </p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>What the agent sees</span>
+            <button type="button" class="bar-btn" data-copy-target="#dc-5" aria-label="Copy: What an agent sees when a call is refused">Copy</button>
+          </div>
+          <pre id="dc-5" class="code-body" tabindex="0" role="group" aria-label="What an agent sees when a call is refused">GUARDS.md actions.publish_package refused `npm publish`. Leave it to a person, do not look for another way, and go on with the rest.
+
+GUARDS.md deny_paths blocked Bash on &quot;.env&quot; (matched &quot;.env&quot;)</pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="agent-lock" class="doc-section" aria-labelledby="agent-lock-title">
+      <div class="wrap">
+        <h2 id="agent-lock-title">Close the files to scripts too</h2>
+        <p class="prose">
+          The hook reads what the agent asks for. A script that the agent runs can still open a closed file. In Claude Code and Codex a second command puts the same list into the sandbox that both of them have.
+        </p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Turn the lock on</span>
+            <button type="button" class="bar-btn" data-copy-target="#dc-6" aria-label="Copy: Put the closed files into the agents' own sandbox">Copy</button>
+          </div>
+          <pre id="dc-6" class="code-body" tabindex="0" role="group" aria-label="Put the closed files into the agents' own sandbox">npx guards-md lock</pre>
+        </div>
+        <p class="prose">
+          For the lock, start Codex with <code>codex -a never</code>. With <code><span class="nb">--yolo</span></code> Codex turns its sandbox off, and the lock does nothing.
+        </p>
+      </div>
+    </section>
+
+    <section class="doc-section" id="use-mcp" aria-labelledby="use-mcp-title">
+      <div class="wrap">
+        <h2 id="use-mcp-title">Put GUARDS.md in front of your MCP servers</h2>
+        <p class="prose">An MCP server runs tools for your agent. It can open files on its own. If your agent starts the server on your machine, you can put <code class="nb">mcp-guards</code> between them to check each call and filter the reply.</p>
+        <p class="prose">In the folder with <code>.mcp.json</code>, preview the changes first. This leaves the file alone.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Preview the changes</span>
+            <button type="button" class="bar-btn" data-copy-target="#use-mcp-preview" aria-label="Copy the MCP preview command">Copy</button>
+          </div>
+          <pre id="use-mcp-preview" class="code-body" tabindex="0" role="group" aria-label="Preview changes to .mcp.json">npx <span class="nb">mcp-guards</span> <span class="nb">wrap-config</span> .mcp.json <span class="nb">--dry-run</span></pre>
+        </div>
+        <p class="prose">Look for your server after <code>[dry-run] Would be wrapped</code>. If you see <code>Left as it is</code>, read the reason beside it. A server you reach through a URL alone has no local command to wrap.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Update .mcp.json</span>
+            <button type="button" class="bar-btn" data-copy-target="#use-mcp-apply" aria-label="Copy the command to wrap local MCP servers">Copy</button>
+          </div>
+          <pre id="use-mcp-apply" class="code-body" tabindex="0" role="group" aria-label="Wrap local MCP servers">npx <span class="nb">mcp-guards</span> <span class="nb">wrap-config</span> .mcp.json</pre>
+        </div>
+        <p class="prose">You should see <code>Wrapped in</code> followed by the file path and your server names. In <code>.mcp.json</code>, <code>command</code> becomes <code>npx</code>. Your original command and its arguments follow <code class="nb">--</code> in <code>args</code>. For example, a server that ran <code>node files.mjs</code> now has these settings.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Updated entry for the files server</span>
+            <button type="button" class="bar-btn" data-copy-target="#use-mcp-entry" aria-label="Copy the wrapped server entry">Copy</button>
+          </div>
+          <pre id="use-mcp-entry" class="code-body" tabindex="0" role="group" aria-label="Example server entry in .mcp.json">"files": {
+  "command": "npx",
+  "args": ["-y", "<span class="nb">mcp-guards@1.6.0</span>", "--", "node", "files.mjs"]
+}</pre>
+        </div>
+        <p class="prose">The preview hides values under <code>env</code> and <code>headers</code>. They stay in the file.</p>
+      </div>
+    </section>
+
+    <section class="doc-section" id="use-mcp-check" aria-labelledby="use-mcp-check-title">
+      <div class="wrap">
+        <h2 id="use-mcp-check-title">Check what reaches the server and your agent</h2>
+        <p class="prose">The wrapper refuses calls that name a file under <code>deny_paths</code> or match an action you set to <code>deny</code>. It also refuses <code>ask</code> because it cannot ask you for approval. By default, it removes API keys, passwords and personal data it recognises from replies.</p>
+        <p class="prose">Try this in a scratch folder with a local file server. Save these lines as <code>GUARDS.md</code> in the folder where the server starts. You can use the same file for the app examples below.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md for the examples</span>
+            <button type="button" class="bar-btn" data-copy-target="#use-policy" aria-label="Copy the sample GUARDS.md">Copy</button>
+          </div>
+          <pre id="use-policy" class="code-body" tabindex="0" role="group" aria-label="Sample GUARDS.md that closes ledger.csv">---
+guards_spec: "1.0"
+deny_paths:
+  - "ledger.csv"
+---</pre>
+        </div>
+        <p class="prose">Put <code>Contact alex@shop.test</code> in <code>contacts.txt</code>. Start the server through the updated configuration. Ask your agent to use the server to read <code>ledger.csv</code>, then <code>contacts.txt</code>. You do not need to create <code>ledger.csv</code>.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>What the agent gets from two read_file calls</span>
+            <button type="button" class="bar-btn" data-copy-target="#use-mcp-results" aria-label="Copy the two MCP results">Copy</button>
+          </div>
+          <pre id="use-mcp-results" class="code-body" tabindex="0" role="group" aria-label="Refused file read and filtered reply">GUARDS.md deny_paths blocked MCP tool "read_file" on "ledger.csv"
+Contact [EMAIL]</pre>
+        </div>
+        <p class="prose">If the first call reaches the server, check <code>mode</code> in <code>GUARDS.md</code>. With <code>mode: <span class="nb">dry-run</span></code>, the wrapper reports the match and lets the call through. The sample uses the default, <code>enforce</code>.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Restore the original server commands</span>
+            <button type="button" class="bar-btn" data-copy-target="#use-mcp-off" aria-label="Copy the command to remove the MCP wrapper">Copy</button>
+          </div>
+          <pre id="use-mcp-off" class="code-body" tabindex="0" role="group" aria-label="Remove the wrapper from .mcp.json">npx <span class="nb">mcp-guards</span> <span class="nb">wrap-config</span> .mcp.json <span class="nb">--off</span></pre>
+        </div>
+        <p class="prose">To remove the wrapper, run this in the same folder. Look for <code>Start without <span class="nb">mcp-guards</span> again</code> and your server name. If a hand edited entry stays wrapped, check its <code>command</code> and <code>args</code>. The command only undoes the format it writes.</p>
+      </div>
+    </section>
+
+    <section class="doc-section" id="use-javascript" aria-labelledby="use-javascript-title">
+      <div class="wrap">
+        <h2 id="use-javascript-title">Use GUARDS.md in your JavaScript app</h2>
+        <p class="prose">Save the <a href="#use-policy">sample GUARDS.md</a> in an empty folder. With Node 18 or newer, install the library there. You can run this example without a model or an API key.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Install the JavaScript library</span>
+            <button type="button" class="bar-btn" data-copy-target="#use-js-install" aria-label="Copy the JavaScript install command">Copy</button>
+          </div>
+          <pre id="use-js-install" class="code-body" tabindex="0" role="group" aria-label="The JavaScript install command">npm install <span class="nb">guards-sdk</span></pre>
+        </div>
+        <p class="prose">Send <code>prompt.text</code> to the model only if <code>prompt.allowed</code> is true. Pass the whole reply stream through <code>guardStream</code>. When the model requests a tool, wait for all its arguments and check them before you run it.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Save as example.mjs, run node example.mjs</span>
+            <button type="button" class="bar-btn" data-copy-target="#use-js-example" aria-label="Copy the JavaScript example">Copy</button>
+          </div>
+          <pre id="use-js-example" class="code-body" tabindex="0" role="group" aria-label="The JavaScript example">import { readFileSync } from 'node:fs';
+import { createGuardPipeline, parseGuardsFile } from '<span class="nb">guards-sdk</span>';
+
+const policy = parseGuardsFile(readFileSync('GUARDS.md', 'utf8'));
+const guard = createGuardPipeline({ policy });
+
+const prompt = guard.guardInput('Contact alex@shop.test');
+if (!prompt.allowed) throw new Error(prompt.reasonCode);
+console.log(prompt.text);
+
+const chunks = [
+  'sk-' + 'proj-' + '9K8mN7pQ6rS5tU4v',
+  'W3xY2zA1bC0dE9fG8hJ7kL6m',
+];
+for await (const piece of guard.guardStream(chunks)) {
+  process.stdout.write(piece);
+}
+console.log();
+
+const call = guard.guardToolCall({
+  toolName: 'read_file',
+  args: { path: 'ledger.csv' },
+});
+if (call.allowed) {
+  const file = readFileSync(call.args.path);
+  console.log(file.length, 'bytes');
+} else {
+  console.log(call.reasonCode);
+}</pre>
+        </div>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>What node example.mjs prints</span>
+            <button type="button" class="bar-btn" data-copy-target="#use-js-output" aria-label="Copy the JavaScript output">Copy</button>
+          </div>
+          <pre id="use-js-output" class="code-body" tabindex="0" role="group" aria-label="The JavaScript output">Contact [EMAIL]
+[OPENAI_KEY_REDACTED]
+GUARDS_DENY_PATH</pre>
+        </div>
+        <p class="prose">The email address disappears from the prompt. The answer contains a made up key split across two pieces. Filtering each piece separately can miss it. The last line tells you the check stopped the read before the file opened.</p>
+        <p class="prose">For action rules, use <code>guards_spec: "1.1"</code> and put rules such as <code>publish_package: deny</code> under <code>actions</code>. The coding agent hook, <code class="nb">mcp-guards</code> and <code>guardToolCall</code> in <code class="nb">guards-sdk</code> apply them. For <code>ask</code>, your app must get approval before it runs the tool.</p>
+        <p class="prose">In version 1.6.0, the other language libraries do not yet apply action rules. They reject files marked <code>"1.1"</code>. Use the <code>"1.0"</code> sample for Python and Go.</p>
+      </div>
+    </section>
+
+    <section class="doc-section" id="use-python" aria-labelledby="use-python-title">
+      <div class="wrap">
+        <h2 id="use-python-title">Use GUARDS.md in Python</h2>
+        <p class="prose">Install the package for Python 3.9 or newer. Run the example from the folder with the <a href="#use-policy">sample GUARDS.md</a>. If Python cannot find the file, check your current folder.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Install the Python library</span>
+            <button type="button" class="bar-btn" data-copy-target="#use-python-install" aria-label="Copy the Python install command">Copy</button>
+          </div>
+          <pre id="use-python-install" class="code-body" tabindex="0" role="group" aria-label="The Python install command">pip install <span class="nb">guards-md==1.6.0</span></pre>
+        </div>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Save as example.py, run python3 example.py</span>
+            <button type="button" class="bar-btn" data-copy-target="#use-python-example" aria-label="Copy the Python example">Copy</button>
+          </div>
+          <pre id="use-python-example" class="code-body" tabindex="0" role="group" aria-label="The Python example">from pathlib import Path
+from guards_md import (
+    guard_stream, match_deny_path, parse_guards_policy, redact_one_pass,
+)
+
+policy = parse_guards_policy(Path("GUARDS.md").read_text(encoding="<span class="nb">utf-8</span>"))
+print(redact_one_pass("Contact alex@shop.test", policy))
+chunks = ["sk-" + "proj-" + "9K8mN7pQ6rS5tU4v", "W3xY2zA1bC0dE9fG8hJ7kL6m"]
+print("".join(guard_stream(chunks, policy=policy)))
+
+if match_deny_path("ledger.csv", policy["piiRedaction"]["denyPaths"]):
+    print("ledger.csv: blocked")</pre>
+        </div>
+        <p class="prose">Use <code>redact_one_pass</code> for a complete prompt and <code>guard_stream</code> for the reply. If <code>match_deny_path</code> returns <code>True</code>, stop before you call the tool.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>What python3 example.py prints</span>
+            <button type="button" class="bar-btn" data-copy-target="#use-python-output" aria-label="Copy the Python output">Copy</button>
+          </div>
+          <pre id="use-python-output" class="code-body" tabindex="0" role="group" aria-label="The Python output">Contact [EMAIL]
+[OPENAI_KEY_REDACTED]
+ledger.csv: blocked</pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="doc-section" id="use-go" aria-labelledby="use-go-title">
+      <div class="wrap">
+        <h2 id="use-go-title">Use GUARDS.md in Go</h2>
+        <p class="prose">Use Go 1.22 or newer. In a new folder, save the <a href="#use-policy">sample GUARDS.md</a> and run <code>go mod init example</code>. Skip that command if you already have a Go module.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Install the Go library</span>
+            <button type="button" class="bar-btn" data-copy-target="#use-go-install" aria-label="Copy the Go install command">Copy</button>
+          </div>
+          <pre id="use-go-install" class="code-body" tabindex="0" role="group" aria-label="The Go install command">go get <span class="nb">guards.md@v1.6.0</span></pre>
+        </div>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Save as main.go, run go run main.go</span>
+            <button type="button" class="bar-btn" data-copy-target="#use-go-example" aria-label="Copy the Go example">Copy</button>
+          </div>
+          <pre id="use-go-example" class="code-body" tabindex="0" role="group" aria-label="The Go example">package main
+
+import (
+    "fmt"
+    "log"
+
+    "guards.md"
+)
+
+func main() {
+    policy, err := guards.LoadPolicy(".")
+    if err != nil {
+        log.Fatal(err)
+    }
+    opts := guards.StreamOptionsFromPolicy(policy)
+    fmt.Println(guards.RedactWithOptions("Contact alex@shop.test", opts))
+
+    stream := guards.NewStreamRedactor(opts)
+    fmt.Print(stream.Push("sk-" + "proj-" + "9K8mN7pQ6rS5tU4v"))
+    fmt.Print(stream.Push("W3xY2zA1bC0dE9fG8hJ7kL6m"))
+    fmt.Println(stream.Flush())
+
+    if guards.MatchDenyPath("ledger.csv", policy.PIIRedaction.DenyPaths) {
+        fmt.Println("ledger.csv: blocked")
+    }
+}</pre>
+        </div>
+        <p class="prose">Pass each piece of the answer to <code>Push</code>. If the last part is missing, check that you print what <code>Flush</code> returns when the stream ends. Stop before opening the file if <code>MatchDenyPath</code> returns <code>true</code>.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>What go run main.go prints</span>
+            <button type="button" class="bar-btn" data-copy-target="#use-go-output" aria-label="Copy the Go output">Copy</button>
+          </div>
+          <pre id="use-go-output" class="code-body" tabindex="0" role="group" aria-label="The Go output">Contact [EMAIL]
+[OPENAI_KEY_REDACTED]
+ledger.csv: blocked</pre>
+        </div>
+        <p class="prose">For other languages, see the <a href="/packages/">install commands and examples</a>.</p>
+      </div>
+    </section>
+
+    <section class="doc-section" id="keep-team" aria-labelledby="keep-team-title">
+      <div class="wrap">
+        <h2 id="keep-team-title">Share the check with your team</h2>
+        <p class="prose">Commit <code>GUARDS.md</code>, <code>AGENTS.md</code>, the <code>.guards/</code> folder and the agent files the installer lists under <code>Written in</code>. Check existing settings for anything private before you share them.</p>
+        <p class="prose">For Claude Code and Codex, include <code>.claude/<wbr>settings.json</code> and <code>.codex/<wbr>hooks.json</code>. For OpenCode, include <code>.opencode/<wbr>package.json</code> and <code>.opencode/<wbr>plugins/<wbr><span class="nb">guards-md-deny-paths.js</span></code>.</p>
+        <p class="prose">Everyone who pulls those files gets the check. Each computer needs <span class="nb">Node 18</span> or newer. From the top of the repository, run this on each computer.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Check the installation</span>
+            <button type="button" class="bar-btn" data-copy-target="#keep-doctor" aria-label="Copy the command to check the installation">Copy</button>
+          </div>
+          <pre id="keep-doctor" class="code-body" tabindex="0" role="group" aria-label="Check the installed hooks">npx <span class="nb">guards-md</span> doctor</pre>
+        </div>
+        <p class="prose">Look for <code>Check:    works</code> and your agent under <code>Set up</code>. Even if the first line says <code>OK</code>, read the Codex line. If it says <code>NOT APPROVED</code>, Codex skips the check and <code class="nb">codex exec</code> gives no warning.</p>
+        <p class="prose">Each Codex user needs to start <code>codex</code> at the top of the repository, trust the folder and approve the hook once in <code>/hooks</code>. In the ChatGPT app, choose <strong>Trust folder</strong>, then <strong>Review hooks</strong>. The app and the command line share that approval.</p>
+        <p class="prose">If you switch to a branch that predates the check, Codex refuses every call with <code>PreToolUse hook failed</code>. Open a terminal and switch back to a branch that has the check.</p>
+      </div>
+    </section>
+
+    <section class="doc-section" id="keep-ci" aria-labelledby="keep-ci-title">
+      <div class="wrap">
+        <h2 id="keep-ci-title">Check pull requests in GitHub Actions</h2>
+        <p class="prose">Add this workflow to check every <code>GUARDS.md</code> file on each pull request. If your workflow already checks out the repository and sets up Node, copy just the last step.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GitHub Actions workflow</span>
+            <button type="button" class="bar-btn" data-copy-target="#keep-workflow" aria-label="Copy the GitHub Actions workflow">Copy</button>
+          </div>
+          <pre id="keep-workflow" class="code-body" tabindex="0" role="group" aria-label="Validate GUARDS.md on pull requests">name: GUARDS.md
+on: [pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  guards:
+    <span class="nb">runs-on</span>: <span class="nb">ubuntu-latest</span>
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/<span class="nb">setup-node@v4</span>
+        with:
+          <span class="nb">node-version</span>: '22'
+      - uses: framerslab/guards.md@v1</pre>
+        </div>
+        <p class="prose">Open the run summary on a pull request. The <code>guards</code> job passes when all the files are valid. A misspelled setting fails the job. You still need the agent hooks to block actions while you work.</p>
+      </div>
+    </section>
+
+    <section class="doc-section" id="keep-cli" aria-labelledby="keep-cli-title">
+      <div class="wrap">
+        <h2 id="keep-cli-title">Run both checks from the command line</h2>
+        <p class="prose">Run these commands from the top of the repository, on your computer or in CI. Each exits with code 1 on failure. Neither changes files.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Check the rules in every GUARDS.md file</span>
+            <button type="button" class="bar-btn" data-copy-target="#keep-checks" aria-label="Copy the command to validate the rules">Copy</button>
+          </div>
+          <pre id="keep-checks" class="code-body" tabindex="0" role="group" aria-label="Validate the rules">npx <span class="nb">guards-md</span> check</pre>
+        </div>
+        <p class="prose">With one valid file, you see <code>PASS: Verified 1 GUARDS.md file(s)</code>. If you see <code>FAIL</code> and <code>Unknown key "deny_path"</code>, change the name to <code>deny_paths</code> on the line shown.</p>
+        <p class="prose">A valid file can still be newer than your agent settings. Check that the installed hooks and settings match your rules.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Check for outdated settings</span>
+            <button type="button" class="bar-btn" data-copy-target="#keep-sync-check" aria-label="Copy the command to check for outdated settings">Copy</button>
+          </div>
+          <pre id="keep-sync-check" class="code-body" tabindex="0" role="group" aria-label="Compare installed settings with GUARDS.md">npx <span class="nb">guards-md</span> sync <span class="nb">--check</span></pre>
+        </div>
+        <p class="prose">Look for <code>GUARDS.md sync check PASS</code>. If you see a message like <code>GUARDS.md sync check FAIL: 2 file(s) out of sync</code>, run <code>npx <span class="nb">guards-md</span> sync</code> on your computer and commit the updated files.</p>
+      </div>
+    </section>
+
+    <section class="doc-section" id="keep-commit" aria-labelledby="keep-commit-title">
+      <div class="wrap">
+        <h2 id="keep-commit-title">Check staged files before a commit</h2>
+        <p class="prose">To stop a commit that includes a secret or a file listed in <code>deny_paths</code>, run this once in each clone. Git keeps the hooks in <code>.git/hooks/</code>, so your teammates need to run it too.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Install the Git hooks in this clone</span>
+            <button type="button" class="bar-btn" data-copy-target="#keep-git" aria-label="Copy the command to install Git hooks">Copy</button>
+          </div>
+          <pre id="keep-git" class="code-body" tabindex="0" role="group" aria-label="Install the Git hooks">npx <span class="nb">guards-md</span> <span class="nb">install-hooks</span> <span class="nb">--agent</span> git</pre>
+        </div>
+        <p class="prose">You should see <code>GUARDS.md is set up for git commits.</code> If you used <code class="nb">--git</code> with <code>init <span class="nb">--hooks</span></code>, you already have these hooks.</p>
+        <p class="prose">If your team already uses the <span class="nb">pre-commit</span> framework, use its configuration instead. If you have a <code>repos</code> list, add the entry to that list.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span class="nb">.pre-commit-config.yaml</span>
+            <button type="button" class="bar-btn" data-copy-target="#keep-pre-commit" aria-label="Copy the pre-commit configuration">Copy</button>
+          </div>
+          <pre id="keep-pre-commit" class="code-body" tabindex="0" role="group" aria-label="Configure the pre-commit framework">repos:
+  - repo: https://github.com/<wbr>framerslab/<wbr>guards.md
+    rev: v1.6.0
+    hooks:
+      - id: <span class="nb">guards-md-check</span>
+      - id: <span class="nb">guards-md-pre-commit</span>
+      - id: <span class="nb">guards-md-commit-msg</span>
+        stages: [<span class="nb">commit-msg</span>]</pre>
+        </div>
+        <p class="prose">The Git hook stays quiet when staged files pass. If you stage a closed file, you see <code>GUARDS.md <span class="nb">pre-commit</span> blocked 1 violation(s)</code> and the path. For example, <code>private.txt: staged file path matches GUARDS.md deny_paths</code> means you need to unstage <code>private.txt</code> before you try again.</p>
+      </div>
+    </section>
+
+    <section class="doc-section" id="keep-update" aria-labelledby="keep-update-title">
+      <div class="wrap">
+        <h2 id="keep-update-title">Update the hooks</h2>
+        <p class="prose">Update older hooks before you add <code>guards_spec: "1.1"</code> and <code>actions</code> to <code>GUARDS.md</code>.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Update from the repository root</span>
+            <button type="button" class="bar-btn" data-copy-target="#keep-sync" aria-label="Copy the command to update the hooks">Copy</button>
+          </div>
+          <pre id="keep-sync" class="code-body" tabindex="0" role="group" aria-label="Update the installed hooks and settings">npx <span class="nb">guards-md@latest</span> sync</pre>
+        </div>
+        <p class="prose">You see a list starting with <code>Synced</code> or the message <code>Everything was in place already, so nothing was written.</code> Commit any updates. If the command that starts the hook changed, each Codex user must approve it again in <code>/hooks</code>.</p>
+      </div>
+    </section>
+
+    <section class="doc-section" id="keep-remove" aria-labelledby="keep-remove-title">
+      <div class="wrap">
+        <h2 id="keep-remove-title">Remove the hooks and wrappers</h2>
+        <p class="prose">Run this at the top of the repository to remove the hooks, settings and MCP wrappers that the installer added. Your own settings and <code>GUARDS.md</code> stay in place.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Remove the installation</span>
+            <button type="button" class="bar-btn" data-copy-target="#keep-uninstall" aria-label="Copy the uninstall command">Copy</button>
+          </div>
+          <pre id="keep-uninstall" class="code-body" tabindex="0" role="group" aria-label="Uninstall the hooks and wrappers">npx <span class="nb">guards-md</span> uninstall</pre>
+        </div>
+        <p class="prose">Look for <code>GUARDS.md itself is kept.</code> If the command exits with code 1, review the items it names. It could not remove them.</p>
+      </div>
+    </section>
+
+    <section class="doc-section" id="keep-troubleshooting" aria-labelledby="keep-troubleshooting-title">
+      <div class="wrap">
+        <h2 id="keep-troubleshooting-title">When something doesn’t work</h2>
+        <p class="prose">Start with <a href="#keep-doctor"><code>npx <span class="nb">guards-md</span> doctor</code></a> at the top of your repository. Look for your agent’s name and any warning next to it.</p>
+        <div class="table-scroll" role="region" aria-label="Problems with agent checks and how to fix them">
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">What you see</th>
+                <th role="columnheader" scope="col">Why</th>
+                <th role="columnheader" scope="col">What to do</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row"><code>Set up:   no agent</code></th>
+                <td role="cell" data-label="Why"><span class="cell">No agent has a hook to read your rules.</span></td>
+                <td role="cell" data-label="What to do"><span class="cell">Run <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code>.</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code>Codex: NOT APPROVED</code></th>
+                <td role="cell" data-label="Why"><span class="cell">Codex has the hook but skips it until you approve it.</span></td>
+                <td role="cell" data-label="What to do"><span class="cell">Start <code>codex</code>, trust the folder and approve the check in <code>/hooks</code>.</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code>Codex: NO CHECK</code></th>
+                <td role="cell" data-label="Why"><span class="cell">The file <code>.codex/<wbr>hooks.json</code> is missing.</span></td>
+                <td role="cell" data-label="What to do"><span class="cell">Run <code>npx <span class="nb">guards-md</span> sync</code> to restore it. Approve the hook again if prompted.</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Claude Code or Gemini CLI skips the check in a subfolder.</th>
+                <td role="cell" data-label="Why"><span class="cell">The agent started below the folder with the hook settings.</span></td>
+                <td role="cell" data-label="What to do"><span class="cell">Restart the agent at the top of the repository.</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">The agent says what it would refuse, then runs the command.</th>
+                <td role="cell" data-label="Why"><span class="cell">Your file says <code>mode: <span class="nb">dry-run</span></code>.</span></td>
+                <td role="cell" data-label="What to do"><span class="cell">Set <code>mode: enforce</code> in <code>GUARDS.md</code> and run <code>npx <span class="nb">guards-md</span> sync</code>.</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Codex refuses a push without asking.</th>
+                <td role="cell" data-label="Why"><span class="cell">In Codex, <code>push_code: ask</code> refuses the call.</span></td>
+                <td role="cell" data-label="What to do"><span class="cell">For a prompt, use Claude Code, GitHub Copilot, Gemini CLI or Antigravity with someone there to answer.</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">The agent can still publish a package.</th>
+                <td role="cell" data-label="Why"><span class="cell">Your file has no rule for publishing.</span></td>
+                <td role="cell" data-label="What to do"><span class="cell">With <code>guards_spec: "1.1"</code>, add <code>publish_package: deny</code> under <code>actions</code>.</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code>Lock:     off</code></th>
+                <td role="cell" data-label="Why"><span class="cell">A script can still open files on your list.</span></td>
+                <td role="cell" data-label="What to do"><span class="cell">For Claude Code or Codex, run <code>npx <span class="nb">guards-md</span> lock</code>. Start Codex with <code>codex <span class="nb">-a</span> never</code> to keep its sandbox on.</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="doc-section" id="keep-limits" aria-labelledby="keep-limits-title">
+      <div class="wrap">
+        <h2 id="keep-limits-title">What the check doesn’t stop</h2>
+        <p class="prose">The hook checks the commands and file paths your agent passes to a tool. It can miss actions inside a JavaScript or Python script. Without a sandbox lock, a program that archives a whole folder can include files on your <code>deny_paths</code> list.</p>
+        <p class="prose">As the <a href="/faq/#limits">FAQ on limits</a> explains, your agent can still read keys from environment variables. To redact names in ordinary text or personal details in clinical notes, you need a separate tool that can recognize them.</p>
+      </div>
+    </section>
+  
+    <section id="ecosystem-next" class="doc-section" aria-labelledby="ecosystem-next-title">
+      <div class="wrap">
+        <h2 id="ecosystem-next-title">Reference pages and contributing</h2>
+        <p class="prose">
+          Explore the line-by-line format specification, test policies in your browser, or submit an open-source agent hook, language port, or complementary security tool to the public catalog via Pull Request.
+        </p>
+        <div class="action-bar mt-12">
+          <a class="plain-btn is-solid" href="/editor/">Open browser editor</a>
+          <a class="plain-btn" href="/spec/">Read specification</a>
+          <a class="plain-btn" href="/catalog/">Browse ecosystem catalog</a>
+          <a class="plain-btn" href="https://github.com/framerslab/guards.md/blob/master/docs/catalog.md">Submit an integration PR</a>
+        </div>
+      </div>
+    </section>
+
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-rows">
+      <nav class="footer-links" aria-label="The format and the tools">
+        <a href="/">Overview</a>
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/docs/" aria-current="page">Docs</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
+        <a href="/redaction/">Secrets in streamed replies</a>
+        <a href="/self-host/">Run it yourself</a>
+        <a href="/GUARDS.md">Example file</a>
+        <a href="/schemas/guards-md-v1.schema.json">Schema</a>
+        <a href="/llms.txt">llms.txt</a>
+        <a href="https://github.com/framerslab/guards.md">GitHub</a>
+      </nav>
+      <nav class="footer-links" aria-label="About the project">
+        <a href="/faq/">FAQ</a>
+        <a href="/blog/">Engineering notes</a>
+        <a href="/about/">About</a>
+        <a href="/contact/">Contact</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="/terms/">Terms</a>
+      </nav>
+      <p class="footer-meta">
+        An open format under Apache-2.0, made by <a href="https://frame.dev">Framers Lab</a> in Los Angeles.
+      </p>
+    </div>
+  </footer>
+
+  <script type="module" src="/app.js?v=20270101j"></script>
+  <script type="module" src="/docs/docs.js?v=20270101j"></script>
+</body>
+</html>

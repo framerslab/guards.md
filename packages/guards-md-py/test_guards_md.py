@@ -49,7 +49,9 @@ class GuardsMdConformanceTest(unittest.TestCase):
     def _assert_subset(self, actual: Any, expected: Any, context: str) -> None:
         if isinstance(expected, dict):
             self.assertIsInstance(actual, dict, context)
-            if context.endswith(".vaultAllowTools"):
+            if context.endswith(".actions"):
+                self.assertEqual(list(actual), list(expected), context)
+            if context.endswith((".vaultAllowTools", ".actions")):
                 self.assertEqual(actual, expected, context)
                 return
             for k, v in expected.items():
@@ -386,7 +388,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
             ver_buf = io.StringIO()
             with contextlib.redirect_stdout(ver_buf):
                 self.assertEqual(guards_md.main(["--version"]), 0)
-            self.assertEqual(ver_buf.getvalue().strip(), "1.6.0")
+            self.assertEqual(ver_buf.getvalue().strip(), "1.6.1")
 
             # Unknown --* flags fail closed across subcommands
             with contextlib.redirect_stderr(io.StringIO()):
@@ -1249,6 +1251,15 @@ class BundledCases(unittest.TestCase):
 
 
 class ReaderAgreement(unittest.TestCase):
+    def test_root_actions_before_version(self) -> None:
+        rules = '---\n"actions":\n  deploy: ask\nguards_spec: '
+        with self.assertRaises(guards_md.GuardsPolicyParseError) as error:
+            guards_md.parse_guards_policy(rules + "1.0\n---")
+        self.assertEqual(str(error.exception), 'GUARDS.md line 2: actions needs guards_spec: "1.1"')
+        parent = guards_md.parse_guards_policy(rules + "1.1\n---")
+        child = "---\nguards_spec: 1.0\nactions: broken\n---"
+        self.assertEqual(guards_md.merge_guards_policies(parent, child, "app"), parent)
+
     def test_load_bytes(self) -> None:
         header = b"---\nguards_spec: 1.0\n"
         with tempfile.TemporaryDirectory() as d:
@@ -1261,7 +1272,7 @@ class ReaderAgreement(unittest.TestCase):
                 (header + b"# \xff\n---", 3),
                 (header + b"---\n# \xff", 4),
                 ((header + b"---").decode().encode("utf-16"), 1),
-                (b"---\nguards_spec: 1.1\n---\n\xff", 2),
+                (b"---\nguards_spec: 1.2\n---\n\xff", 2),
             ):
                 file.write_bytes(data)
                 with self.assertRaises(guards_md.GuardsPolicyParseError) as error:
@@ -1270,9 +1281,9 @@ class ReaderAgreement(unittest.TestCase):
 
     def test_error_order(self) -> None:
         with self.assertRaises(guards_md.GuardsPolicyParseError) as error:
-            guards_md.parse_guards_policy('---\nunknown: 1\n"guards_spec": 1.1\n---')
-        self.assertEqual(str(error.exception), "GUARDS.md line 3: this file is written for 1.1, "
-                         "and this program reads 1.0. Update the program")
+            guards_md.parse_guards_policy('---\nunknown: 1\n"guards_spec": 1.2\n---')
+        self.assertEqual(str(error.exception), "GUARDS.md line 3: this file is written for 1.2, "
+                         "and this program reads 1.0 and 1.1. Update the program")
         for body, line in (
             ("unknown: 1", 1),
             ("guards_spec: 1.0\nmode: bad\nunknown: 1", 3),

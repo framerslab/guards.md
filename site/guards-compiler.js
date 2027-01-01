@@ -8,9 +8,9 @@ import {
   redactOnePass,
   scanDeterministic,
   validateCustomDetectorsConfig,
-} from './tier0-engine.js';
-import { createDefaultGuardsPolicy, parseGuardsPolicy, renderDenyPaths } from './editor/reader.js?v=20270101g';
-import { COMPILER_MODEL_VERSION, scoreFacetsInt8 } from './guards-compiler-weights.js';
+} from './tier0-engine.js?v=20270101j';
+import { createDefaultGuardsPolicy, parseGuardsPolicy, renderDenyPaths } from './editor/reader.js?v=20270101j';
+import { COMPILER_MODEL_VERSION, scoreFacetsInt8 } from './guards-compiler-weights.js?v=20270101j';
 
 /** Canonical fenced GUARDS.md link block inserted near the top of existing AGENTS.md files. */
 export const CANONICAL_AGENTS_FENCE = `<!-- guards-md:start -->
@@ -63,9 +63,43 @@ const STACK_PATH_PACKS = {
   jvm_paths: ['**/*.jks', '**/*.keystore', '**/*.p12'],
   mobile_paths: ['**/*.mobileprovision', '**/google-services.json', '**/GoogleService-Info.plist'],
   ssh_gpg_paths: ['**/*id_ed25519*', '**/*.gpg', '**/*.asc'],
-  pkg_auth_paths: ['**/.npmrc', '**/.pypirc', '**/.netrc'],
-  sql_dump_paths: ['**/*.sql', '**/*.dump', '**/*.sqlite*'],
+  pkg_auth_paths: ['**/.npmrc', '**/.pypirc', '**/.netrc', '**/.cargo/credentials.toml'],
+  sql_dump_paths: ['**/*.sql', '**/*.dump', '**/*.sqlite*', '**/dump.rdb'],
 };
+
+const ACTION_INTENT_RULES = [
+  ['publish_package', /\b(?:npm\s+publish|cargo\s+publish|twine|pypi|publish(?:ing)?(?:\s+packages?)?|release\s+packages?)\b/i],
+  ['push_code', /\b(?:git\s+push|force[- ]?push|push(?:ing)?(?:\s+(?:code|commits?|to\s+(?:main|master|origin|prod|github)))?|pr\s+merge|merge\s+prs?)\b/i],
+  ['deploy', /\b(?:deploy(?:s|ing|ment|ments)?|vercel\s+--prod|kubectl\s+apply|terraform\s+(?:apply|destroy)|ship\s+to\s+prod(?:uction)?)\b/i],
+  ['delete_data', /\b(?:drop\s+(?:table|database)|delete\s+(?:data|rows|tables|databases|buckets)|truncate|wipe\s+(?:db|database|data))\b/i],
+  ['delete_files', /\b(?:rm\s+-rf|delete\s+files?|deleting\s+files?|git\s+(?:reset\s+--hard|clean)|remove\s+files?|destructive)\b/i],
+  ['spend_money', /\b(?:spend(?:ing)?\s+money|buy\s+domains?|stripe\s+charges?|billing\s+charges?|purchase)\b/i],
+  ['post_public', /\b(?:post(?:ing)?\s+(?:public(?:ly)?|on\s+(?:x|twitter|linkedin|social|hn))|tweet(?:ing)?|public\s+posts?)\b/i],
+  ['send_email', /\b(?:send(?:ing)?\s+(?:emails?|mails?)|outbound\s+emails?|gmail\s+send)\b/i],
+  ['send_message', /\b(?:send(?:ing)?\s+(?:messages?|slack|discord|sms|texts?)|post\s+to\s+slack)\b/i],
+];
+
+function extractCompiledActions(promptText) {
+  const actions = {};
+  const lower = String(promptText || '').toLowerCase();
+  const globalAsk = /\b(?:ask|confirm|approve|approval|prompt\s+me|human\s+in\s+the\s+loop)\b/i.test(lower)
+    && !/\b(?:never|no|block|deny|forbid|prevent|disallow|don't|do\s+not)\b/i.test(lower);
+  const clauses = lower.split(/[.;,\n]+|\b(?:and|but|while)\b/);
+  for (const [actionName, rx] of ACTION_INTENT_RULES) {
+    if (!rx.test(lower)) continue;
+    let decision = globalAsk ? 'ask' : 'deny';
+    for (const clause of clauses) {
+      if (!rx.test(clause)) continue;
+      if (/\b(?:ask|confirm|approve|approval|review\s+first|permission)\b/.test(clause)) {
+        decision = 'ask';
+      } else if (/\b(?:deny|block|never|no|forbid|prevent|stop|don't|do\s+not)\b/.test(clause)) {
+        decision = 'deny';
+      }
+    }
+    actions[actionName] = decision;
+  }
+  return actions;
+}
 
 /** Built-in workload starter templates for the GUARDS.md visual editor and offline compiler. */
 export const STARTER_TEMPLATES = [
@@ -504,11 +538,22 @@ export function serializeGuardsPolicy(policy, markdownBody) {
   const pathBlock = policy.guardsSpec && paths.length
     ? ['deny_paths:', ...paths.map(path => `  - ${yamlQuote(path)}`)].join('\n')
     : renderDenyPaths(paths);
+  const actionEntries = Object.entries(policy.actions || {});
+  const specVer = actionEntries.length > 0 ? '1.1' : (policy.guardsSpec === '1.1' ? '1.1' : '1.0');
   const lines = [
     '---',
-    'guards_spec: "1.0"',
+    `guards_spec: "${specVer}"`,
     `mode: ${policy.mode === 'dry-run' ? 'dry-run' : 'enforce'}`,
     pathBlock,
+  ];
+  if (actionEntries.length > 0) {
+    lines.push('actions:');
+    for (const [actName, actVal] of actionEntries) {
+      const dec = typeof actVal === 'string' ? actVal : (actVal?.decision || 'deny');
+      lines.push(`  ${actName}: ${dec === 'ask' ? 'ask' : 'deny'}`);
+    }
+  }
+  lines.push(
     'boundaries:',
     `  input: ${b.input || 'redact'}`,
     `  tool_call: ${b.tool_call || 'block_secrets'}`,
@@ -516,7 +561,7 @@ export function serializeGuardsPolicy(policy, markdownBody) {
     `  stream_output: ${b.stream_output || policy.streamOutput || 'redact'}`,
     `  memory_write: ${b.memory_write === 'verify_and_redact' ? 'redact' : b.memory_write || 'redact'}`,
     'redaction:',
-  ];
+  );
   if (policy.piiEnabled === false) {
     lines.push('  enabled: false');
   }
@@ -739,8 +784,12 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
     ]),
   );
 
+  const compiledActions = extractCompiledActions(scrubbedPrompt);
+  const hasCompiledActions = Object.keys(compiledActions).length > 0;
+
   const policyObj = {
     mode: 'enforce',
+    actions: compiledActions,
     boundaries,
     piiEnabled: true,
     presets: Array.from(mergedPresetsSet),
@@ -812,11 +861,16 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
     return { ok: false, error: `Compiled custom detectors invalid: ${customCheck.error}` };
   }
 
+  const baseSet = new Set(BASE_DENY_PATHS.map((p) => p.replace(/^\*\*\//, '')));
+  const addedDenyPaths = verified.policy.denyPaths.filter((p) => !baseSet.has(p.replace(/^\*\*\//, '')));
+
   return {
     ok: true,
-    spec: '1.0',
+    spec: hasCompiledActions ? '1.1' : '1.0',
     compiler: COMPILER_MODEL_VERSION,
     facets: activeFacets.map((f) => ({ id: f.id, label: f.label, score: f.score })),
+    actions: compiledActions,
+    addedDenyPaths,
     extractedPrefixes,
     markdown,
     agentsMdFence: CANONICAL_AGENTS_FENCE,

@@ -1,6 +1,6 @@
 // Tabs, the examples of the home page that play one after the other until the reader takes over, and the strokes of the chart.
-import { bindTabs } from './ui.js?v=20270101g';
-import { trackGuardsSiteEvent } from './app.js?v=20270101g';
+import { bindTabs } from './ui.js?v=20270101j';
+import { trackGuardsSiteEvent } from './app.js?v=20270101j';
 
 const still = window.matchMedia('(prefers-reduced-motion: reduce)');
 const wide = window.matchMedia('(min-width: 60.0625em)');
@@ -187,11 +187,12 @@ function initOwn() {
   const field = form.elements.namedItem('command');
   let check = null;
   const load = () => {
-    check ??= import('./try-command.js?v=20270101g').catch((err) => { check = null; throw err; });
+    check ??= import('./try-command.js?v=20270101j').catch((err) => { check = null; throw err; });
     return check;
   };
   const words = {
     refused: 'refused',
+    asks: 'waits for your yes',
     through: 'let through',
     depends: 'depends on your repository',
     none: 'no answer',
@@ -199,7 +200,7 @@ function initOwn() {
     call: 'not a shell command',
   };
   const more = {
-    through: 'Nothing to refuse. It does not look into scripts.',
+    through: 'Nothing to refuse.',
     depends: 'The files here are made up.',
     none: 'The check did not load or finish in this browser.',
     long: 'This field takes commands of up to 2,000 letters.',
@@ -240,7 +241,7 @@ function initOwn() {
     word.textContent = words[verdict];
     why.className = 'why';
     // The check's own words, as in the examples: without the name of the file in front, and the pattern or the advice behind.
-    why.textContent = verdict === 'refused' ? said.replace(/^GUARDS\.md /, '').replace(/ \((?:matched|ask a person) ?[\s\S]*$/, '') : more[verdict];
+    why.textContent = verdict === 'refused' || verdict === 'asks' ? said.replace(/^GUARDS\.md /, '').replace(/ \((?:matched|ask a person) ?[\s\S]*$/, '').replace(/\. Leave it to a person[\s\S]*$/, '') : more[verdict];
     own.classList.toggle('is-refused', verdict === 'refused');
     answer.replaceChildren(word, ' ', why);
     own.dataset.at = 'done';

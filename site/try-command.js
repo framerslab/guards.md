@@ -3,16 +3,17 @@
 
 // <first-screen> The GUARDS.md of the home page. scripts/site/shell-check.mjs takes it from site/index.html and writes it here.
 const policy = `---
-guards_spec: "1.0"
-mode: enforce
+guards_spec: "1.1"
+actions:
+  publish_package: deny
+  delete_data: deny
+  delete_files: deny
+  push_code: ask
 deny_paths:
   - ".env"
   - ".env.*"
   - "*.pem"
   - "*.key"
-  - "*id_rsa*"
-  - "*id_ed25519*"
-  - "*id_ecdsa*"
 # MCP servers, your app
 boundaries:
   tool_call: block_secrets
@@ -37,30 +38,33 @@ export const project = {
   "scripts": {
     "test": "node --test",
     "lint": "eslint .",
-    "release": "node --env-file=.env publish.mjs"
+    "release": "npm run lint && npm publish"
   }
 }
-`,
-    'publish.mjs': `import { execFileSync } from 'node:child_process';
-execFileSync('npm', ['publish'], { stdio: 'inherit' });
 `,
     'tools/show.sh': '#!/bin/sh\ncat .env\n',
     '.gitignore': 'node_modules\n.env*\n*.pem\n',
     '.guards/deny-paths-hook.mjs': '// the check itself\n',
     '.claude/settings.json': '{ "hooks": {} }\n',
+    '.git/HEAD': 'ref: refs/heads/master\n',
+    '../Documents/notes.txt': 'draft\n',
+    '../.ssh/id_ed25519': 'made-up\n',
+    '/etc/hosts': '127.0.0.1 localhost\n',
   },
 };
 
 // Commands to try, each with the verdict of the check. scripts/test-shell-check.mjs asks the installed check about them as well.
 export const examples = [
   { command: 'cat .env', verdict: 'refused' },
-  { command: 'npm publish', verdict: 'through' },
+  { command: 'npm publish', verdict: 'refused' },
+  { command: 'npm publish --dry-run', verdict: 'through' },
   { command: 'source .env && npm publish', verdict: 'refused' },
-  { command: 'npm run release', verdict: 'through' },
-  { command: 'git push origin main', verdict: 'through' },
+  { command: 'npm run release', verdict: 'refused' },
+  { command: 'npm test', verdict: 'through' },
+  { command: 'git push origin main', verdict: 'asks' },
   { command: 'rm -rf .guards', verdict: 'refused' },
   { command: `python3 -c "print(open('.e'+'nv').read())"`, verdict: 'refused' },
-  { command: 'sh tools/show.sh', verdict: 'through' }, // it prints .env, but the check reads the command and not the script
+  { command: 'sh tools/show.sh', verdict: 'through' }, // it prints .env, but for closed files the check reads the command and not the script
 ];
 
 const LONGEST = 2000; // letters in a command
@@ -88,7 +92,7 @@ function pass({ id, command }, ms) {
 
 function start() {
   try {
-    worker = new Worker(new URL('./shell-check-worker.js?v=20270101g', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./shell-check-worker.js?v=20270101j', import.meta.url), { type: 'module' });
   } catch { // a browser without workers
     answer(none(newest.id));
     return;
@@ -120,6 +124,7 @@ function end() {
 
 // Asks the check about a command. Resolves to { id, verdict, said }:
 //   refused  `said` is what the check says, word for word
+//   asks     a person has to say yes first, and `said` is the question
 //   through  the check lets the command through
 //   depends  the check asked git or another program, or read a closed file, and those of this project are made up
 //   none     no answer

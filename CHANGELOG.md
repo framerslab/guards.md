@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.1, 1 January 2027
+
+**All ten languages read `guards_spec: "1.1"`.** The libraries for Python, Go, Rust, Java, .NET, Ruby, PHP, Elixir and C++ refused a file with rules for actions in 1.6.0. Now they read it and hand the rules to your program as `actions`, each with its decision, its commands and its tools. They don't stop a command by themselves: that is done by the check in your coding agent, by `mcp-guards`, and by `guardToolCall` in `guards-sdk`. A file that says `"1.0"` is read as before.
+
+The ten share 268 test cases now, 40 of them for version 1.1.
+
 ## 1.6.0, 1 January 2027
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change before you write `actions` into a file. The check of 1.5.3 and older reads only `guards_spec: "1.0"`, and refuses every call while the file says `"1.1"`.
@@ -17,10 +23,13 @@ actions:
 ```
 
 - **Nine names** have a meaning: `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files`, `spend_money`, `post_public`, `send_email` and `send_message`. Each stands for a list of commands, web addresses and tools, all of them in [docs/actions.md](./docs/actions.md).
-- **`deny`** refuses the call, and **`ask`** holds it until a person has said yes to this one call. Where nobody can be asked, `ask` refuses. The rules hold with the prompts off too.
+- **`deny`** refuses the call, and **`ask`** holds it until a person has said yes to this one call. Claude Code, GitHub Copilot, Gemini CLI and Antigravity can show that question. In every other agent `ask` refuses. The rules hold with the prompts off too.
+- **Scripts of the project are read:** a script in `package.json`, a target of a `Makefile` or a `justfile`, and a shell script. `npm run release` is refused when it runs `npm publish`.
+- **`delete_files`** asks git what it has. `rm -rf src/old` goes through when everything in it is committed, and is refused when a file in it is not.
 - **Rules of your own** take patterns for commands and tools: `commands: ["prisma migrate deploy"]`, `tools: ["*refund_order"]`.
 - **Reading, dry runs and plans go through**, and so does a text that only speaks of a command, such as `echo npm publish`.
-- **The check that `npx guards-md init --hooks` sets up applies the rules.** The libraries for the other languages follow.
+- **The check that `npx guards-md init --hooks` sets up applies the rules.** So do `mcp-guards` in front of an MCP server, where `ask` refuses, and `guardToolCall` in `guards-sdk`, which leaves the question to your app.
+- **The libraries for the other languages follow.** In 1.6.0 they read `"1.0"` only, and refuse a file that says `"1.1"`. If a program of yours in Python, Go or another language reads the same `GUARDS.md`, leave `actions` out for now.
 
 **The format is 1.1.** `actions` is the one new key, in [section 10 of the specification](./SPEC.md#10-rules-for-actions-11). A file that says `"1.0"` means what it has always meant and needs no change. `actions` in such a file is an error.
 

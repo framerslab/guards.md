@@ -2,9 +2,11 @@
 // agent, and takes keys, passwords and personal data out of text, also while a
 // model is writing it. It needs nothing besides the standard library.
 //
+// The library passes actions (1.1) to your program. It does not stop commands on its own.
+//
 // GUARDS.md is a simple, open format for AI agent guardrails: https://www.guards.md/
 //
-//	go get guards.md@v1.6.0
+//	go get guards.md@v1.6.1
 //
 // This package is for your own program. To set up a coding agent, run
 // npx guards-md init --hooks, which needs Node 18 or newer. To write a GUARDS.md

@@ -4400,7 +4400,7 @@ function runHookRuntime(deps) {
       const arg = () => textIn(ref.arg, cwd);
       // ${x:-a} and ${x:+a} ask each value by itself: with the colon an empty one counts as not set.
       const isSet = (value) => value !== '' || ref.op[0] !== ':';
-      if (/^:?=$/.test(ref.op) && !values.some((value) => isSet(value))) vars.set(ref.name, new Set([arg(), ...(staysSet ? [] : values.length > 0 ? values : [''])]));
+      if (/^:?=$/.test(ref.op) && !(values.length > 0 && values.every((value) => isSet(value)))) vars.set(ref.name, new Set([arg(), ...values.filter((value) => isSet(value)), ...(staysSet ? [] : [''])]));
       if (/^:?[-=]$/.test(ref.op)) return values.length === 0 ? [arg()] : values.flatMap((value) => (value.includes(UNKNOWN) ? [value, arg()] : [isSet(value) ? value : arg()]));
       if (/^:?\+$/.test(ref.op)) return values.length === 0 ? [''] : values.map((value) => (isSet(value) ? arg() : ''));
       if (values.length === 0) return [UNKNOWN];
@@ -7051,7 +7051,7 @@ function runHookRuntime(deps) {
               if (sub === 'rm' && !indexOnly) refuseClosed(dir, w.text, true);
               // git restore --staged .env gives the next commit what the last one holds of it, and neither shows nor changes the file. Another option may: -p
               // prints the change, and --work is --worktree.
-              const isUnstaged = sub === 'restore' && options.some((one) => /^(?:-S|--staged|-qS|-Sq)$/.test(one.text)) && options.every((one) => !one.text.startsWith('-') || /^(?:-S|--staged|-q|--quiet|-qS|-Sq|--(?:no-)?progress)$/.test(one.text));
+              const isUnstaged = sub === 'restore' && !rest.some((one) => one.text.includes(UNKNOWN)) && options.some((one) => /^(?:-S|--staged|-qS|-Sq)$/.test(one.text)) && options.every((one) => !one.text.startsWith('-') || /^(?:-S|--staged|-q|--quiet|-qS|-Sq|--(?:no-)?progress)$/.test(one.text));
               if (!(indexOnly || (isUnstaged && !IGNORE_FILE_RE.test(`/${w.text}`))) || isOwn(dir, w.text)) name(asGitHasIt(w), dir, changes, false, leftByGit(w.text));
             }
           }
@@ -7327,7 +7327,7 @@ function runHookRuntime(deps) {
           const first = said.findIndex((text) => INTERPRETER_RE.test(programName(text)));
           const isInPlace = /^(?:|time|npx|bunx|uv run|poetry run|pipenv run|pnpm exec|yarn)$/.test(said.slice(0, first).join(' ')) && !said.slice(first + 1).some((text) => /^(?:-C|--(?:cwd|directory|dir|chdir|prefix)(?:=|$))/.test(text))
             && !Array.from(u.vars.keys()).some((one) => /(?:_DIR|_CWD|_PREFIX|_ROOT)$/i.test(one));
-          isScript = texts.length === 0 && rest.length > 0 && isInPlace && !isAway() && isFirstLoud(u.c) && u.near?.length === 1 && u.near[0] === cwd;
+          isScript = texts.length === 0 && rest.length > 0 && !/^(?:-|\/(?:dev|proc)\/[\s\S]*)$/.test(rest[0].text) && (rest[0].from || rest[0]).refs.every((ref) => ref.name) && !rest[0].text.includes(UNKNOWN) && u.from.length === 0 && c.stdin.length === 0 && !c.piped && isInPlace && !isAway() && isFirstLoud(u.c) && u.near?.length === 1 && u.near[0] === cwd;
           words = words.filter((w) => !taken.has(w) && w.text !== '-'); // its flags, its script and what the script is given
           // tests/test_rsa.py::test_name is the file in front of ::, and python -m unittest tests.test_rsa.RsaTest names no file at all.
           const tests = words.findIndex((w, i) => i > 0 && /^(?:pytest|unittest)$/.test(w.text) && words[i - 1].text === '-m'); // also behind -m coverage run
@@ -7512,10 +7512,10 @@ function runHookRuntime(deps) {
       const isAskedFirst = (u) => {
         const { c } = u;
         if (/\balias\b|(?:\[|\btest|\bcp)\s*\(\s*\)|\bfunction\s+(?:\[|test\b|cp\b)/.test(cmdStr)) return false; // these words mean something else here
-        const earlier = Array.from(new Set(units.filter((v) => v.c.scope === c.scope && v.c.n < c.n).map((v) => v.c)));
+        const earlier = Array.from(new Set(units.filter((v) => v.c.sub === 0 && v.c.n < c.n).map((v) => v.c)));
         const then = earlier.length > 0 && earlier[earlier.length - 1].words.length === 1 && isMark(earlier[earlier.length - 1].words[0], 'then') ? earlier.pop() : c; // then on a line of its own
         const asks = earlier.pop();
-        if (!asks || !isMark(c.words[c.front.length], 'cp') || u.own[0]?.text !== 'cp' || asks.piped || c.piped || asks.from.length + asks.to.length > 0 || asks.copied || asks.handed) return false;
+        if (!asks || run.shell !== 'sh' || asks.scope !== c.scope || !isMark(c.words[c.front.length], 'cp') || u.own[0]?.text !== 'cp' || asks.piped || c.piped || asks.from.length + asks.to.length > 0 || asks.copied || asks.handed) return false;
         const words = asks.words.slice(asks.front.length);
         const kind = ['test', '[', '[['].find((one) => isMark(words[0], one));
         if (!kind || (kind !== 'test' && !isMark(words[words.length - 1], kind === '[' ? ']' : ']]'))) return false;
@@ -7559,12 +7559,14 @@ function runHookRuntime(deps) {
       };
       // Whether it succeeds: test, [ and [[ with their closing bracket, which ask one file by -e, -f, -s or -d, while the files are as they are now; cd to
       // a folder that is there; true, false, and echo, as long as somebody takes what it says.
+      let setsPlainly; // no list and no readonly in the line, which can make an assignment fail
       const succeeds = (c, areAsNow) => {
         const u = unitsOf.get(c);
         const { name: name1, args: words } = ownWords(c);
         if (!u || u.from.length > 0 || !u.to.every(isNowhere) || c.copied || c.handed || c.isOpen) return undefined;
         const sets = c.words.slice(c.front.length + (isMark(c.words[c.front.length], 'export') ? 1 : 0)); // X=1, export X=1
-        if (sets.length > 0 && sets.every((w) => /^[A-Za-z_]\w*=/.test(w.lead) && !KEPT_NAMES_RE.test(w.text) && w.refs.every((ref) => ref.name && !ref.sub && !ref.op)) && !units.some((v) => /^(?:readonly|declare|typeset|local)$/.test(v.head) || v.own.some((w) => /^(?:readonly|declare|typeset|local)$/.test(w.text)))) return true;
+        setsPlainly ??= !commands.some((one) => one.list) && !units.some((v) => /^(?:readonly|declare|typeset|local)$/.test(v.head) || v.own.some((w) => /^(?:readonly|declare|typeset|local)$/.test(w.text)));
+        if (sets.length > 0 && setsPlainly && sets.every((w) => /^[A-Za-z_]\w*=/.test(w.lead) && !KEPT_NAMES_RE.test(w.text) && w.refs.every((ref) => ref.name && !ref.sub && !ref.op))) return true;
         if (/^(?:echo|true|:)$/.test(name1) || (name1 === 'pwd' && words.every((w) => /^-[LP]$/.test(w.text)))) return true;
         if (name1 === 'printf') return words.length > 0 && words[0].refs.length === 0 && !words[0].text.replace(/%[%s]/g, '').includes('%') && !words[0].text.startsWith('-') ? true : undefined;
         if (name1 === 'false') return false;

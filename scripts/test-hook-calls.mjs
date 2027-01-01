@@ -475,6 +475,7 @@ put('src/a.js', 'export const a = 1;\n');
 put('src/.env', 'test\n');
 await askAll(own.PowerShell.map((call) => ({ ...call, tool: 'PowerShell' })));
 for (const file of ['src/a.js', 'src/.env']) fs.unlinkSync(path.join(project, file));
+await ask({ command: 'test -f "$d/.env" || cp "$d/.env.example" "$d/.env"', want: 'refused', tool: 'PowerShell' });
 for (const command of ['Get-Content .env', "[IO.File]::ReadAllText('.env')", 'Remove-Item GUARDS.md', 'Get-ChildItem -Recurse -File | Select-String KEY', 'dir | type', 'dir | cat', 'ls -Recurse | cat']) await ask({ command, want: 'refused', tool: 'PowerShell' });
 for (const command of ['Get-Content README.md', "Test-Path '.env'", 'Get-ChildItem', 'dir', 'ls src | cat']) await ask({ command, want: 'allowed', tool: 'PowerShell' });
 

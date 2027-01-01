@@ -1107,7 +1107,16 @@
       "f=.env; f=README.md && true & cat \"$f\"",
       "f=.env; f=README.md | cat; cat \"$f\"",
       "echo \"${d:=sub}\" & cat \"$d.env\"",
-      "if [ -n \"$CI\" ]; then : \"${d:=sub}\"; fi; cat \"$d.env\""
+      "if [ -n \"$CI\" ]; then : \"${d:=sub}\"; fi; cat \"$d.env\"",
+      "git restore --staged $OPTS .env",
+      "cd certs && rg KEY",
+      "X=(a); export X=1 || cat .env",
+      "(d='*'); cp \"${d:=.}/.env.example\" \"$d/.env\"",
+      "python3 - server.pem <<'E'\nimport os, sys\nos.chdir('certs'); print(open(sys.argv[1]).read())\nE",
+      "echo 'x' | python3 - server.pem",
+      "python3 <(echo x) server.pem",
+      "if [ ! -f .env ]; (true); then cp .env.example .env; fi",
+      "[ -f .env ] && (false) || cp .env.example .env"
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",

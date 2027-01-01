@@ -3999,6 +3999,8 @@ function runHookRuntime(deps) {
       if (!text || text.length > STRING_MAX || /^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return;
       if (text.includes(UNKNOWN)) {
         const given = `"${(word.given || text).slice(0, 200)}", because the value of its variable is not known here. Write the path out`;
+        // /proc/$(pgrep web)/environ: which program it is is not known here, what is in the file is.
+        if (!changes && /^\/proc\/[^/]+\/(?:task\/[^/]+\/)?environ$/.test(text) && exists(repoRootReal, '.env') && deniedByName('.env')) refuseRead(`${toolName}: "/proc/<pid>/environ" is the environment of a running program, which holds what it loaded from ".env"`);
         const rel = text.slice(text.lastIndexOf('/') + 1);
         if (changes && IGNORE_FILE_RE.test(rel)) for (const dir of new Set([cwd, repoRootReal])) record(dir, rel, left || (() => null));
         if (changes && (isOwnPath(text) || (/\.github\/workflows\//i.test(text) && heldBy(repoRootReal, '.github/workflows')))) refuseChange(`${toolName} on ${given}`);
@@ -5223,6 +5225,9 @@ function runHookRuntime(deps) {
         // Commands that print what they load: docker compose config, dotenv list, bun -p process.env.
         const envHint = 'would print what it loads from ".env"';
         const loadsEnv = exists(cwd, '.env') && deniedByName('.env');
+        // A container or a program that is running got its settings where it was started: cd deploy && docker exec web env asks the same of it
+        // as docker exec web env at the top of the project.
+        const runsWithEnv = loadsEnv || (deniedByName('.env') && exists(repoRootReal, '.env'));
         const loader = said.findIndex((text) => /^(?:dotenvx?(?:-cli)?|env-cmd|pipenv|foreman|honcho|heroku)(?:@.*)?$/.test(programName(text)));
         if (loadsEnv && loader !== -1) {
           const after = said.slice(loader + 1);
@@ -5237,7 +5242,7 @@ function runHookRuntime(deps) {
         // A container that compose started, and a program started with .env, carry its settings in their environment. Printing all of it, or one
         // of them that is a secret by its name, gives them away. NODE_ENV, PORT and a loop's own $f do not.
         const box = said.findIndex((text) => /^(?:docker|docker-compose|podman|podman-compose|nerdctl)$/.test(programName(text)));
-        if (loadsEnv && box !== -1) {
+        if (runsWithEnv && box !== -1) {
           const after = said.slice(box + 1);
           let k = 0;
           const skip = (valued) => {
@@ -5274,8 +5279,8 @@ function runHookRuntime(deps) {
             if (isContainer && (format.length > 0 ? format.some(isWide) : !filtered)) refuseRead(`${toolName}: ${programName(said[box])} inspect would print the environment of a container, which holds what compose loads from ".env". Name what you need: --format '{{.State.Status}}'`);
           }
         }
-        if (loadsEnv && head === 'pm2' && args[0] && /^(?:env|jlist|prettylist)$/.test(args[0].text) && !has(/^(?:--help|-h)$/)) refuseRead(`${toolName}: pm2 ${args[0].text} would print the environment of running programs, which holds what they loaded from ".env". pm2 list and pm2 logs show the rest`);
-        if (loadsEnv && head === 'ps') {
+        if (runsWithEnv && head === 'pm2' && args[0] && /^(?:env|jlist|prettylist)$/.test(args[0].text) && !has(/^(?:--help|-h)$/)) refuseRead(`${toolName}: pm2 ${args[0].text} would print the environment of running programs, which holds what they loaded from ".env". pm2 list and pm2 logs show the rest`);
+        if (runsWithEnv && head === 'ps') {
           // ps e and ps auxe in the BSD way of writing, and -E on a Mac. A word behind an option that takes one is a name: ps -C node.
           const texts = args.map((w) => w.text);
           const VALUED = /^(?:-(?!-)[A-Za-z]*[oOpuUtgGCqs]|--(?:sort|user|User|group|Group|pid|ppid|tty|format|cols|columns|lines|rows|sid|quick-pid))$/;
@@ -5866,6 +5871,18 @@ function runHookRuntime(deps) {
               const hit = beside(from, fresh.slice(0, 20000)).filter((file) => /^\.env(?:\..+)?$|\.env$/i.test(file.name) && !words.includes(file.rel)).map((file) => deniedAt(file)).find(Boolean);
               if (hit) refuseRead(`${toolName}: git add would take "${hit.path}" into git (matched "${hit.pat}"): no ignore file keeps it out. Add a line for it to .gitignore first, or name the files you mean`, hit.eff);
             }
+          }
+          const addsAll = /^(?:add|stage)$/.test(sub) && !on(/^(?:-(?!-)[A-Za-z]*[npie][A-Za-z]*|--(?:dry-run|patch|interactive|edit|refresh))$/);
+          const commitsAll = sub === 'commit' && on(/^(?:-[apvqnseioz]*a[A-Za-z]*|--all)$/) && !on(/^--dry-run$/);
+          if (addsAll || commitsAll) {
+            // An env file that is in git already and was changed since goes along with git commit -a, git add -u and git add -A.
+            const words = commitsAll ? [] : asGiven.map((w) => w.text).filter((text, i, all) => !text.startsWith('-') || all.slice(0, i).includes('--'));
+            const isFile = (one) => !hasPattern(one) && !/^:/.test(one) && exists(dir, one) && !isFolder(hPath.resolve(dir, one));
+            const from = top() || dir;
+            const changed = (words.length > 0 && words.every(isFile)) || words.some((one) => one.includes(UNKNOWN)) ? [] : askGit(from, ['ls-files', '--modified', '-z', '--', ':(top,glob,icase)**/.env', ':(top,glob,icase)**/.env.*', ':(top,glob,icase)**/*.env'], true) || [];
+            const taken = changed.length > 0 && words.length > 0 ? new Set((askGit(dir, ['ls-files', '--modified', '--full-name', '-z', '--', ...words], true) || [])) : null;
+            const hit = beside(from, changed.filter((file) => exists(from, file) && (!taken || taken.has(file)))).map((file) => deniedAt(file)).find(Boolean);
+            if (hit) refuseRead(`${toolName}: git ${sub} would take the changes of "${hit.path}" into git (matched "${hit.pat}"). Name the files you mean, or take it out of git: git rm --cached "${hit.path}"`, hit.eff);
           }
           if (sub === 'update-index' && on(/^--add$/)) for (const w of fileWords(rest, 'git', dir)) name(w, dir); // the same as git add -f
           if (sub === 'clean' || (putsAway && on(/^(?:-(?!-)[a-z]*[ua][a-z]*|--include-untracked|--all)$/))) {

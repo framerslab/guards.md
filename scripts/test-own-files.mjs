@@ -1101,6 +1101,30 @@ group(() => {
   is('a folder without one says so', /No \.env file/.test(p.cli('names', 'src').out));
 });
 
+// An env file that is in git already: changed since, it goes along with git commit -a, git add -u and git add -A.
+group(() => {
+  const p = place('an env file that git keeps');
+  p.git('init', '-q');
+  p.put('apps/web/.env', 'PUBLIC=1\n');
+  p.put('src/index.js', 'export const a = 1;\n');
+  if (p.cli('init', '--hooks').exit !== 0) throw Error('init');
+  p.git('add', '-A');
+  p.git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'x');
+  const ask = (command, dir = p.dir) => p.run(process.execPath, [p.file(hook), '--agent', 'claude', '--event', 'pre'], dir, { CLAUDE_PROJECT_DIR: p.dir }, JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: dir }));
+  const takers = ['git commit -am x', 'git commit --all -m x', 'git add -A', 'git add -u', 'git add .', 'git add apps'];
+  p.put('src/index.js', 'export const a = 2;\n');
+  for (const command of takers) is(`unchanged, it stops nobody: ${command}`, ask(command).exit === 0, ask(command).out);
+  p.put('apps/web/.env', 'KEY=made-up\n');
+  for (const command of takers) {
+    const r = ask(command);
+    is(`changed, it stops ${command}, and the way out is named`, r.exit === 2 && r.out.includes('apps/web/.env') && r.out.includes('git rm --cached'), r.out);
+  }
+  is('from a folder below the top as well', ask('git commit -am x', p.file('src')).exit === 2);
+  for (const command of ['git add src', 'git add src/index.js', 'git commit -m x', 'git commit -ma', 'git add -p', 'git add -n .', 'git commit -a --dry-run', 'git rm --cached apps/web/.env']) is(`what leaves it out goes through: ${command}`, ask(command).exit === 0, ask(command).out);
+  fs.unlinkSync(p.file('apps/web/.env'));
+  is('a commit that takes the file out of git goes through', ask('git commit -am x').exit === 0, ask('git commit -am x').out);
+});
+
 group(() => {
   const p = place('patterns that close nothing');
   for (const [name, lines] of [['an exception', '    - "!.env.example"\n'], ['a choice', '    - "**/*.{pem,key}"\n'], ['an empty list', '']]) {

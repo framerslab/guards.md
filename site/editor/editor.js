@@ -274,7 +274,7 @@ function renderValidatorTab(parsedPolicy, byogParsed) {
     valPolicyBadge.textContent = parsedPolicy.ok ? 'OK' : 'Mistake';
     valPolicyBadge.className = `mono-cell ${parsedPolicy.ok ? 'ok-word' : 'deny-word'}`;
     valPolicyDetail.textContent = parsedPolicy.ok
-      ? `Valid GUARDS.md 1.0 (mode=${parsedPolicy.policy.mode}, holdback=${parsedPolicy.policy.holdbackChars} chars)`
+      ? `Valid GUARDS.md ${parsedPolicy.policy.guardsSpec || '1.0'} (mode=${parsedPolicy.policy.mode}, holdback=${parsedPolicy.policy.holdbackChars} chars)`
       : parsedPolicy.error;
   }
   if (valByogBadge && valByogDetail) {

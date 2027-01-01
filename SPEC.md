@@ -8,10 +8,15 @@
 
 `GUARDS.md` is a file in a repository. It says which files an AI agent can't open, which actions are refused or wait for a person, and what happens to keys, passwords and personal data in what the agent sends and gets. A program reads the first part and holds to it, whatever the agent was told. People and the agent read the rest.
 
+This is version 1.1. It adds rules for actions, and a file that says `"1.0"` keeps working as it is.
+
 ```markdown
 ---
-guards_spec: "1.0"
+guards_spec: "1.1"
 mode: enforce
+actions:
+  publish_package: deny
+  push_code: ask
 deny_paths:
   - ".env"
   - ".env.*"
@@ -27,11 +32,11 @@ deny_paths:
 These files stay closed to agents. Ask a person if you need something from one.
 ```
 
-The smallest file does the same, because this list is the default:
+The smallest file closes the same files, because this list is the default. Rules for actions have no default:
 
 ```markdown
 ---
-guards_spec: "1.0"
+guards_spec: "1.1"
 ---
 ```
 

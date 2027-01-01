@@ -1,0 +1,20 @@
+name: Measure engines
+on:
+  push:
+    branches: ['measure/engines']
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy: { fail-fast: false, matrix: { engine: [webkit, chromium, firefox] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm init -y > /dev/null && npm install --no-audit --no-fund playwright@1 && npx playwright install --with-deps ${{ matrix.engine }} > /dev/null
+      - run: node engines.mjs ${{ matrix.engine }} | tee faults.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: 'shots-${{ matrix.engine }}', path: shots, retention-days: 3 }

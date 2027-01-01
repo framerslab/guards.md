@@ -5335,8 +5335,27 @@ function runHookRuntime(deps) {
         vars = before;
       };
       const asCommand = (texts) => texts.map((text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, "'\\''")}'`)).join(' ');
+      // COPY (SELECT * FROM users) TO 'users.csv': what stands in the bracket is SQL, and only its texts may name a file.
+      const withoutQuery = (line) => {
+        const at = /^\\?copy\s{0,9}\(/i.exec(line);
+        if (!at) return line;
+        const texts = [];
+        for (let i = at[0].length - 1, depth = 0; i < line.length; i += 1) {
+          if (line[i] === "'") {
+            const end = line.indexOf("'", i + 1);
+            if (end === -1) return line;
+            texts.push(line.slice(i, end + 1));
+            i = end;
+          } else if (line[i] === '(') depth += 1;
+          else if (line[i] === ')') {
+            depth -= 1;
+            if (depth === 0) return `copy ${texts.join(' ')}${line.slice(i + 1)}`;
+          }
+        }
+        return line;
+      };
       const runText = (text, cwd) => {
-        const said = text.trim().replace(/^!\s*/, '').replace(/^--?[A-Za-z][\w-]*=(?=\S+\s)/, '');
+        const said = withoutQuery(text.trim().replace(/^!\s*/, '').replace(/^--?[A-Za-z][\w-]*=(?=\S+\s)/, ''));
         const isCommand = () => {
           try {
             return /[;&|\n]/.test(said) && said.length < 20000 && readAll(said).some((c) => c.words.length > 0 && isKnown(commandOf(c.words).head));
@@ -8040,7 +8059,7 @@ function runHookRuntime(deps) {
           const handed = () => textsInto(u).join('\n') || null;
           // echo notes | xargs rm -rf: the names come from the pipe.
           const more = u.xargs && !u.own.some((w) => w.text.includes('{}')) ? (handed() || '').slice(0, 20000).split(/\s+/).filter(Boolean).slice(0, 200).map((text) => ({ text })) : [];
-          const words = [...u.own.map(withTemp).map((w) => (u.c.loops.length > 0 && (w.from?.refs || []).length > 0 ? { ...w, isFromLoop: true } : w)), ...more];
+          const words = [...u.own.map((w) => withTemp(w, cmdStr)).map((w) => (u.c.loops.length > 0 && (w.from?.refs || []).length > 0 ? { ...w, isFromLoop: true } : w)), ...more];
           const fed = more.length === 0 && u.c.piped ? units.filter((v) => v.c.pipe === u.c.pipe && v.c.n < u.c.n && v.own.length > 0).map((v) => v.own.map((w) => w.text)) : null;
           readCommandWords(words, actionRun, { to: u.to, from: u.from.map((w) => w.text), fed, handed, dir: u.dirs[0], isAway: running.isAway });
         }
@@ -8259,8 +8278,13 @@ function runHookRuntime(deps) {
   const hasActions = Object.keys(rootPolicy.actions || {}).length > 0;
   const actionFound = [];
   let isPartOfList = false; // one word of a command that a tool takes as a list
-  // $TMPDIR is a temporary folder also where nobody has set it.
-  const withTemp = (w) => (w.text.includes(UNKNOWN) && (w.from?.refs || []).length === 1 && /^(?:TMPDIR|TMP|TEMP|RUNNER_TEMP)$/.test(w.from.refs[0].name) ? { ...w, text: w.text.replace(UNKNOWN, '/tmp/.') } : w);
+  // $TMPDIR is a temporary folder also where nobody has set it, and so is what the line makes with mktemp, for a function that is written first:
+  // cleanup() { rm -rf "$DIR"; }; DIR=$(mktemp -d); trap cleanup EXIT.
+  const withTemp = (w, line) => {
+    const name = w.text.includes(UNKNOWN) && (w.from?.refs || []).length === 1 ? String(w.from.refs[0].name) : '';
+    if (/^[A-Za-z_]\w{0,99}$/.test(name) && new RegExp(`(?:^|[\\s;&({])${name}=["']?(?:\\$\\(|\\x60)\\s{0,9}mktemp\\b`).test(line)) return { ...w, text: w.text.replace(UNKNOWN, '/tmp/guards-md-not-made-yet') };
+    return /^(?:TMPDIR|TMP|TEMP|RUNNER_TEMP)$/.test(name) ? { ...w, text: w.text.replace(UNKNOWN, '/tmp/.') } : w;
+  };
   const opened = new Set(); // each script is read once for a call
   const smallText = (file) => {
     try {
@@ -8376,7 +8400,7 @@ function runHookRuntime(deps) {
       const dir = hPath.resolve(at, values('-C', '--directory', '-d', '--working-directory').pop() || '.');
       const named = values('-f', '--file', '--makefile', '--justfile').pop();
       const file = (named ? [named] : isJust ? ['justfile', 'Justfile', '.justfile'] : ['GNUmakefile', 'makefile', 'Makefile']).map((one) => hPath.resolve(dir, one)).find((one) => smallText(one));
-      if (!file || has('-n', '--dry-run', '--just-print', '--show', '-s', '--summary', '--list', '-l', '--evaluate')) return found;
+      if (!file || has('-n', '--dry-run', ...(isJust ? ['--show', '-s', '--summary', '--list', '-l', '--evaluate'] : ['--just-print', '--recon']))) return found;
       const { rules, fill } = targetsIn(smallText(file), isJust);
       const wanted = plain.filter((word) => !word.includes('=')).filter((word, i) => !isJust || i === 0 || rules.has(word)); // behind a recipe stand its values, or more recipes
       const queue = wanted.length > 0 ? wanted : Array.from(rules.keys()).filter((one) => !one.startsWith('.')).slice(0, 1);
@@ -8449,7 +8473,8 @@ function runHookRuntime(deps) {
   const lostWith = (abs, { isWhole, names = [], first = '', isFolderName = false }) => {
     const target = resolveRealPathBestEffort(abs);
     if (/^(?:\/dev\/(?:null|stdin|stdout|stderr|fd\/|tty)|nul$)/i.test(abs)) return '';
-    if (tempFolders.some((dir) => (!samePath(dir, target) || first) && (under(dir, target) || under(dir, abs))) && !under(repoRootReal, target)) return '';
+    const isTempItself = !first && tempFolders.some((dir) => samePath(dir, target) || samePath(dir, abs)); // on macOS /tmp is a link
+    if (!isTempItself && tempFolders.some((dir) => under(dir, target) || under(dir, abs)) && !under(repoRootReal, target)) return '';
     if (!hFs.existsSync(abs)) return '';
     if (!under(repoRootReal, target)) return under(target, repoRootReal) ? 'the project stands in that folder' : 'it is outside the project';
     const rel = hPath.relative(repoRootReal, target).replace(/\\/g, '/');
@@ -8528,7 +8553,8 @@ function runHookRuntime(deps) {
     if (it.program === 'diskutil' && /^(?:erase|partition|secureerase|zero|random)/i.test(plain[0] || '')) return 'it erases a disk';
     if (it.program === 'find') {
       const words = it.words.slice(1).map((w) => w.text);
-      return words.some((word, i) => word === '-delete' || (/^-(?:exec|execdir|ok|okdir)$/.test(word) && /(?:^|\/)(?:rm|unlink|shred|trash)$/.test(words[i + 1] || ''))) ? lostByFind(words, place) : '';
+      const isRemover = (word, i) => /(?:^|\/)(?:rm|unlink|shred|trash)$/.test(words[i + 1] || '') || (/(?:^|\/)(?:ba|z|da|k|a)?sh$/.test(words[i + 1] || '') && /^-\w*c$/.test(words[i + 2] || '') && /(?:^|[\s;&|(/])(?:rm|unlink|shred|trash)\s/.test(words[i + 3] || ''));
+      return words.some((word, i) => word === '-delete' || (/^-(?:exec|execdir|ok|okdir)$/.test(word) && isRemover(word, i))) ? lostByFind(words, place) : '';
     }
     // shutil.rmtree('notes'), fs.rmSync(os.homedir() + '/x', { recursive: true }), FileUtils.rm_rf('notes')
     for (const code of it.code()) {

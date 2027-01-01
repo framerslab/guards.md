@@ -466,7 +466,7 @@ Agents delete files all day, and git can bring most of them back. So this name c
 | Changes that are not committed | `git reset --hard`, `git checkout -- .`, `git restore src`, `git switch -f main`, `git stash drop`, and `rm src/app.js` while that file has some |
 | A folder that the line does not name | `rm -rf $DIR`, `rm -rf "$DIR"` |
 
-It looks at `rm`, `rmdir`, `unlink`, `shred`, `srm`, `rimraf`, `del`, `erase`, `rd` and `Remove-Item`, at `find` with `-delete`, with `-exec rm` or with `xargs rm` behind it, and at `git clean`, `reset`, `switch`, `checkout`, `restore` and `stash`. In a project without git every folder and every pattern counts, apart from what a build makes again.
+It looks at `rm`, `rmdir`, `unlink`, `shred`, `srm`, `rimraf`, `del`, `erase`, `rd` and `Remove-Item`, at `find` with `-delete`, with `-exec rm`, `-exec sh -c 'rm "$1"'` or `xargs rm` behind it, and at `git clean`, `reset`, `switch`, `checkout`, `restore` and `stash`. In a project without git every folder and every pattern counts, apart from what a build makes again.
 
 These go through:
 
@@ -478,7 +478,7 @@ These go through:
 
 **Files that git ignores count as build output and go through.** So does `data/app.db` when `.gitignore` names it: put it into `deny_paths` if no agent may delete it. Only `git clean -x` is asked about ignored files too. `git clean -X` takes nothing but ignored files, and goes through.
 
-Tools. They are known by their name alone, so such a tool counts for every file, also for one that git has:
+Tools. In a project the check looks at the file that the tool names, as it does for `rm`. A tool that names none counts always. In the library, which has no project to look at, it counts for every file:
 
 | Where the tool works | Verb | With one of these words | Not with |
 | --- | --- | --- | --- |

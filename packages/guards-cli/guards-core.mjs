@@ -5763,7 +5763,8 @@ function argumentsOf(words, spec = {}) {
 // `line`: the first word is such a line when it has spaces in it. `module`: a flag whose value names the program (python -m twine).
 // `file`: any other first word is a file it reads. `own`: its own commands; any other first word is the name of a program (pnpm wrangler
 // deploy). `package`: that word may carry a version (npx npm@11). `dashes`: the command stands behind --. `asks`: with this flag it starts
-// nothing. `as`: what follows is a command of this program (yarn workspace a npm publish).
+// nothing. `as`: what follows is a command of this program (yarn workspace a npm publish). `behind`: words of its own may stand in front of
+// that flag (nix shell nixpkgs#nodejs -c npm publish).
 const ACTION_STARTERS = {
   sudo: { takes: '-u -g -h -p -C -D -R -T -U -r -t --user --group --host --prompt --chdir --chroot --role --type --other-user --close-from' },
   doas: { takes: '-u -C' },
@@ -5818,7 +5819,7 @@ const ACTION_STARTERS = {
   bunx: { takes: '-p --package', package: true },
   corepack: { own: 'enable disable install use up pack prepare hydrate cache', package: true },
   python: { takes: '-W -X', module: '-m', file: true },
-  nix: { by: 'develop|shell', module: '-c --command' },
+  nix: { by: 'develop|shell', module: '-c --command', behind: true, takes: '--extra-experimental-features --experimental-features --extra-substituters --substituters -I --inputs-from' },
   'nix-shell': { text: '--run --command' },
   'conda|mamba|micromamba': { by: 'run', takes: '-n --name -p --prefix --cwd' },
   dotenvx: { by: 'run', takes: '-f --env-file -fv --env-vault-file -e --env', dashes: true },
@@ -5868,6 +5869,10 @@ function startedOneWay(words, way, program) {
     if (found !== undefined) return found;
     if (!words[i] || !own.split('|').includes(words[i].text)) return null;
     i += 1;
+  }
+  if (way.behind) {
+    const at = words.findIndex((word, n) => n >= i && modules.has(word.text));
+    return at === -1 ? null : { words: words.slice(at + 1) };
   }
   const dashes = way.dashes ? words.findIndex((word, n) => n >= i && word.text === '--') : -1;
   if (dashes === -1) pastFlags();

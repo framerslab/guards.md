@@ -70,7 +70,7 @@ for (const row of calls) {
 
 // ---- The installed check ----------------------------------------------------------------------------------------------------------
 const [part, parts] = (process.argv[process.argv.indexOf('--part') + 1] || '1/1').split('/').map(Number);
-const queue = process.argv.includes('--library') ? [] : calls.filter((row) => row.hook || row.project).filter((_row, i) => !parts || i % parts === part - 1);
+const queue = process.argv.includes('--library') ? [] : calls.filter((row) => (row.hook || row.project) && (!row.os || row.os.includes(process.platform))).filter((_row, i) => !parts || i % parts === part - 1);
 // What stands in a temporary folder may be deleted, so the projects lie in a folder of the home.
 const top = fs.mkdtempSync(path.join(process.env.GUARDS_TEST_HOME || os.homedir(), '.guards-action-calls-'));
 const git = (dir, ...args) => {

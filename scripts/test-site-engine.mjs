@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// The website reads policies and matches paths with an engine of its own (site/tier0-engine.js). It has to give the answers the library
-// gives, so it goes through the same shared cases.
+// Both the editor and the public tools read policies. A change to one must reach the other.
 import fs from 'node:fs';
-import { matchDenyPath, parseEditableGuardsPolicy } from '../site/tier0-engine.js';
+import * as editor from '../site/editor/policy.js';
+import * as site from '../site/tier0-engine.js';
+import { parseGuardsPolicy } from '../packages/guards-cli/guards-core.mjs';
 
 const { parseValid, parseInvalid, denyPathCases } = JSON.parse(fs.readFileSync(new URL('../conformance/guards-md-v1/fixtures.json', import.meta.url), 'utf8'));
 let wrong = 0;
@@ -11,16 +12,22 @@ const is = (what, ok, detail = '') => {
   wrong += 1;
   console.error(`WRONG: ${what} ${detail}`.trim());
 };
-for (const { id, markdown, expected } of parseValid) {
-  const read = parseEditableGuardsPolicy(markdown);
-  is(`${id} is a good policy`, read.ok, read.error);
-  if (!read.ok) continue;
-  is(`${id}: mode`, !expected.mode || read.policy.mode === expected.mode, read.policy.mode);
-  const wanted = expected.piiRedaction?.denyPaths;
-  is(`${id}: every wanted pattern counts`, !wanted || wanted.every((p) => ['x/', 'a/b/', ''].some((f) => matchDenyPath(f + p.replace(/^\/|\*\*\//g, '').replace(/\*+/g, 'z'), read.policy.denyPaths))), JSON.stringify(read.policy.denyPaths));
+for (const [name, reader] of [['editor', editor], ['site', site]]) {
+  for (const { id, markdown, expected } of parseValid) {
+    const read = reader.parseEditableGuardsPolicy(markdown);
+    is(`${name}: ${id} is a good policy`, read.ok, read.error);
+    if (!read.ok) continue;
+    const { mode, boundaries, denyPaths } = read.policy;
+    is(`${name}: ${id}: mode`, !expected.mode || mode === expected.mode, mode);
+    // The form keeps the author's spelling. Compare the paths after reading those spellings back.
+    const actual = parseGuardsPolicy(`---\nguards_spec: 1.0\ndeny_paths: ${JSON.stringify(denyPaths)}\n---`).piiRedaction.denyPaths;
+    const wanted = expected.piiRedaction?.denyPaths ?? parseGuardsPolicy(markdown).piiRedaction.denyPaths;
+    is(`${name}: ${id}: every pattern in order`, JSON.stringify(wanted) === JSON.stringify(actual));
+    if (expected.boundaries?.memoryWrite) is(`${name}: ${id}: memory_write`, boundaries.memory_write === expected.boundaries.memoryWrite);
+  }
+  for (const { id, markdown } of parseInvalid) is(`${name}: ${id} is refused`, !reader.parseEditableGuardsPolicy(markdown).ok);
+  for (const { path, patterns, denied } of denyPathCases) is(`${name}: ${path} with ${patterns.join(' ')}`, reader.matchDenyPath(path, patterns) === denied, `gave ${!denied}`);
 }
-for (const { id, markdown } of parseInvalid) is(`${id} is refused`, !parseEditableGuardsPolicy(markdown).ok);
-for (const { path, patterns, denied } of denyPathCases) is(`${path} with ${patterns.join(' ')}`, matchDenyPath(path, patterns) === denied, `gave ${!denied}`);
 const total = parseValid.length + parseInvalid.length + denyPathCases.length;
-console.log(wrong ? `${wrong} answers of the website differ from the library` : `The website gives the library's answer in all ${total} shared cases for policies and paths`);
+console.log(wrong ? `${wrong} answers of the website differ from the library` : `Both website readers agree with the library in all ${total} shared cases for policies and paths`);
 process.exit(wrong ? 1 : 0);

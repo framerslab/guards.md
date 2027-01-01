@@ -259,8 +259,12 @@ export declare class GuardsBlockedError extends Error {
 }
 
 export declare function createDefaultGuardsPolicy(): GuardsPolicy;
-export declare function parseGuardsPolicy(markdownOrJson: string): GuardsPolicy;
-export declare function mergeGuardsPolicies(parent: GuardsPolicy, child: GuardsPolicy): GuardsPolicy;
+export declare function parseGuardsPolicy(markdown: string, options?: { onWarning?: (warning: string) => void }): GuardsPolicy;
+export declare function mergeGuardsPolicies(parent: GuardsPolicy, child: GuardsPolicy, childFolder: string): GuardsPolicy;
+export declare function subfolderDenyPaths(child: GuardsPolicy, childFolder: string): string[];
+export declare function combineRootPolicies(parent: GuardsPolicy, child: GuardsPolicy): GuardsPolicy;
+export declare function renderDenyPaths(paths: string[]): string;
+export declare function isShownFile(filePath: string, pattern: string): boolean;
 export declare function unionStrings(a: readonly string[], b: readonly string[]): string[];
 export declare function expandCategories(piiPolicy: GuardsPiiRedactionPolicy): string[];
 export declare function policyToScanOptions(policy?: GuardsPolicy, overrides?: Partial<GuardsScanOptions>): GuardsScanOptions;

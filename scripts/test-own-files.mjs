@@ -341,7 +341,7 @@ for (const mode of ['dry-run', 'off', 'flag']) group(() => {
   p.cli('init', '--hooks');
   p.put('GUARDS.md', policy(['**/.env', '**/.env.*', 'secrets/**'], mode === 'dry-run' ? mode : 'enforce', mode === 'dry-run' ? 'block_secrets' : mode));
   const r = p.cli('sync');
-  is('Claude Code keeps its hook without blocking listed files in settings', r.exit === 0 && p.commands(claude).length === 1 && !p.rules().some((s) => /\.env|secrets/.test(s)), r.out); // A13
+  is('Only dry-run removes the rules for closed files', r.exit === 0 && p.commands(claude).length === 1 && p.rules().some((s) => /\.env|secrets/.test(s)) === (mode !== 'dry-run'), r.out); // A13
 });
 
 // Use a real repository so a single bad file cannot hide a failure to install the git hooks.
@@ -646,12 +646,11 @@ group(() => {
   p.put('GUARDS.md', own);
   p.put('.gitignore', '*.tfvars\nsecrets/\n');
   const r = p.cli('init', '--from-repo');
-  const merged = p.text('GUARDS.md');
-  const added = /^    - ["']?(\*\*\/\*\.tfvars|secrets\/\*\*)["']?\n/gm;
-  const paths = Array.from(`${merged.split('\n---\n')[0]}\n`.split('deny_paths:\n')[1]?.matchAll(added) || [], (m) => m[1]);
-  is('both discovered patterns join the list and nothing else changes', r.exit === 0 && paths.includes('**/*.tfvars') && paths.includes('secrets/**') && merged.replace(added, '') === own, merged); // C4
-  const force = p.cli('init', '--force');
-  is('force keeps the old policy byte for byte in GUARDS.md.bak', force.exit === 0 && p.same('GUARDS.md.bak', merged), force.out); // C4
+  is('discovery suggests both patterns and leaves the policy alone', r.exit === 0 && p.same('GUARDS.md', own) && r.out.includes('tfvars') && r.out.includes('secrets'), r.out);
+  for (const args of [['init', '--force'], ['init', '--hooks'], ['sync']]) {
+    const done = p.cli(...args);
+    is(args.join(' ') + ' leaves the policy intact', done.exit === 0 && p.same('GUARDS.md', own), done.out);
+  }
 });
 
 // A clone of a 1.3.2 install with a short policy. The team had already denied two of these reads.
@@ -1054,6 +1053,13 @@ group(() => {
   }
   p.put('GUARDS.md', '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths: []\n---\n');
   is('an empty list on purpose is fine', p.cli('check').exit === 0);
+  p.put('app/vault/file.txt', 'x');
+  p.put('GUARDS.md', '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths: [vault]\n---\n');
+  const warn = p.cli('check');
+  is('check names the old key and the folder spelling', warn.exit === 0 && warn.out.includes('pii_redaction') && warn.out.includes('vault/'), warn.out);
+  p.put('app/GUARDS.md', '---\nguards_spec: 1.0\nmode: enforce\n---\n');
+  const child = p.cli('check');
+  is('a child cannot repeat the root mode', child.exit === 1 && /line 3.*mode.*top/.test(child.out), child.out);
 });
 
 fs.rmSync(root, { recursive: true, force: true });

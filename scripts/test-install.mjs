@@ -347,7 +347,7 @@ await group(async () => {
   const p = place('scoped-template');
   p.cli(p.dir, 'init');
   const file = path.join(p.dir, 'GUARDS.md');
-  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('    - "**/.env.*"\n', '    - "services/api/.env.*"\n'));
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('  - ".env.*"\n', '  - "services/api/.env.*"\n'));
   p.cli(p.dir, 'install-hooks', '--agent', 'claude');
   const deny = p.json('.claude/settings.json').permissions.deny;
   is('a pattern for one folder that also matches .env.example is a native rule, and .env.example is opened again', deny.includes('Edit(services/api/.env.*)') && deny.includes('Edit(!.env.example)'), deny.filter((x) => /services|!/.test(x)).join(' '));
@@ -394,7 +394,7 @@ await group(async () => {
   p.cli(p.dir, 'init', '--hooks');
   const policy = fs.readFileSync(path.join(p.dir, 'GUARDS.md'), 'utf8');
   const note = fs.readFileSync(path.join(p.dir, 'AGENTS.md'), 'utf8');
-  is('the policy it writes holds the list and no setting that a coding agent does not use', /deny_paths:\n {4}- "\*\*\/\.env"\n/.test(policy) && !/boundaries:|presets:/.test(policy), policy);
+  is('the policy it writes holds the list and no setting that a coding agent does not use', /^deny_paths:\n  - "\.env"\n/m.test(policy) && !/boundaries:|presets:/.test(policy), policy);
   is('the only address in either file is the format\'s', [...`${policy}${note}`.matchAll(/https?:\/\/[^\s)]+/g)].every((m) => m[0] === 'https://www.guards.md/spec/'), `${policy}${note}`);
   is('and the short policy passes the check', p.cli(p.dir, 'check', '.').exit === 0);
 });
@@ -403,7 +403,7 @@ await group(async () => {
   // What a person reads after the install: names, not ids; paths from the project; every file that has to be committed.
   const p = place('what-it-says');
   const first = p.cli(p.dir, 'init', '--hooks').out;
-  is('it names the agents and the files closed to them', /^GUARDS\.md is set up for Claude Code, Codex and OpenCode\.\nClosed to them: \*\*\/\.env,/.test(first), first);
+  is('it names the agents and the files closed to them', /^GUARDS\.md is set up for Claude Code, Codex and OpenCode\.\nClosed to them: \.env, \.env\.\*,/.test(first), first);
   const listed = ['GUARDS.md', 'AGENTS.md', '.guards/ (the check itself, and a note of what was installed)', '.claude/settings.json', '.codex/hooks.json', '.opencode/plugins/guards-md-deny-paths.js', '.opencode/package.json'];
   const plain = first.replaceAll('\\', '/');
   is('it lists what it wrote, by path from the project', listed.every((f) => plain.includes(`\n  - ${f}\n`)), first);

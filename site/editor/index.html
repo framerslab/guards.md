@@ -202,7 +202,7 @@
                 <h2 class="wb-group-title">Files that stay closed</h2>
                 <div class="wb-row-1">
                   <label class="wb-field">
-                    <span>One pattern on each line. <code>**/.env</code> means every <code>.env</code>, in every folder.</span>
+                    <span>One pattern per line. <code>.env</code> covers every folder. Use <code>secrets/</code> to close a folder.</span>
                     <textarea id="cfg-deny-paths" class="editor-field" rows="9" spellcheck="false" autocomplete="off"></textarea>
                   </label>
                 </div>
@@ -221,7 +221,7 @@
               </div>
               <details class="wb-more">
                 <summary>Settings for apps that use the library</summary>
-                <p class="prose-muted">A coding agent does not use these. They are for <a href="/redaction/">your own app</a>.</p>
+                <p class="prose-muted">These settings apply to text. The list of closed files still holds when a text check is off.</p>
               <div class="wb-field-group">
                 <h2 class="wb-group-title">What happens to secrets, step by step</h2>
                 <div class="wb-row-2">
@@ -265,8 +265,8 @@
                   <label class="wb-field">
                     <span>In what is saved for later</span>
                     <select id="cfg-b-memory-write" class="wb-select">
-                      <option value="verify_and_redact">look it up, and take secrets out</option>
                       <option value="redact">take it out</option>
+                      <option value="verify_and_redact" disabled hidden>take it out (older file)</option>
                       <option value="block">stop there</option>
                       <option value="flag">only report it</option>
                       <option value="off">do nothing</option>
@@ -326,47 +326,6 @@
                   <button id="byog-add-btn" type="button" class="plain-btn">Add it</button>
                   <span id="byog-add-status" class="prose-muted" role="status"></span>
                 </div>
-              </div>
-              <div class="wb-field-group">
-                <h2 class="wb-group-title">Claims about earlier agreements</h2>
-                <div class="wb-row-3">
-                  <div>
-                    <label class="wb-field">
-                      <span>How sure it has to be (0 to 1)</span>
-                      <input id="cfg-prem-conf" class="wb-input" type="number" min="0" max="1" step="any" value="0.7" />
-                    </label>
-                    <div id="note-cfg-prem-conf" class="error-line" hidden>How sure it has to be is a number from 0 to 1. This change has not been saved.</div>
-                  </div>
-                  <label class="wb-field">
-                    <span>A later change of an agreement</span>
-                    <select id="cfg-prem-rev" class="wb-select">
-                      <option value="allow">counts</option>
-                      <option value="deny">does not count</option>
-                    </select>
-                  </label>
-                  <label class="wb-field">
-                    <span>If the check does not answer</span>
-                    <select id="cfg-prem-failopen" class="wb-select">
-                      <option value="true">go on, and save nothing</option>
-                      <option value="false">stop the turn</option>
-                    </select>
-                  </label>
-                </div>
-              </div>
-              <div class="wb-field-group">
-                  <label class="wb-field">
-                    <span>Written for</span>
-                    <select id="cfg-preset" class="wb-select">
-                      <option value="coding-agent">coding agents</option>
-                      <option value="support-vault">customer support</option>
-                      <option value="clinical-building-block">medical records</option>
-                      <option value="custom">something else</option>
-                    </select>
-                  </label>
-                <label class="wb-check-row">
-                  <input id="cfg-subdir-relax" type="checkbox" />
-                  <span>A GUARDS.md in a subfolder may open what this one closes (<code>allow_subdir_relax</code>)</span>
-                </label>
               </div>
               </details>
             </div>

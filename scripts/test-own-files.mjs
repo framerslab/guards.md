@@ -1098,6 +1098,7 @@ group(() => {
   const r = p.cli('names');
   is('names prints what the settings are called, file by file', r.exit === 0 && r.stdout.includes('.env: API_KEY, DATABASE_URL, EMPTY (empty), PRIVATE_KEY, PORT') && r.stdout.includes('.env.local: TOKEN'), r.out);
   is('and no value, no line of a value, and no other file', !/made-up|MADEUPLINE|NOTE|OTHER|postgres/.test(r.out), r.out);
+  p.mkdir('src');
   is('a folder without one says so', /No \.env file/.test(p.cli('names', 'src').out));
 });
 

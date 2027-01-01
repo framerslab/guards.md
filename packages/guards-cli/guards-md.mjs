@@ -9191,7 +9191,7 @@ function applyHooksInstallation(args, opts = {}) {
     const written = [...new Set([...(opts.alsoWritten || []), ...touched].map(here)
       .map((f) => (f.split(path.sep)[0] === '.guards' ? '.guards/ (the check itself, and a note of what was installed)' : f)))];
     if (said.length + gitSkipped.length > 0) console.log('');
-    const without = [...skipped.map((s) => AGENT_NAMES[s.agent]), ...(installGit && !gitDone ? ['git commits'] : [])];
+    const without = skipped.map((s) => AGENT_NAMES[s.agent]);
     if (names.length > 0 || toldOnly.length === 0) {
       console.log(`${dryRun ? '[dry-run] ' : ''}GUARDS.md is set up for ${inWords(names) || 'no agent'}${names.length > 0 && without.length > 0 ? `, and not for ${inWords(without)}` : ''}.`);
       if (names.length > 0) {

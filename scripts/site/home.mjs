@@ -39,7 +39,7 @@ const policy = file.map(plain).join('\n') + '\n';
 // answer runs.
 const stories = [
   { id: 'files', name: 'Files', asks: 'agent',
-    says: 'This file closes <code>.env</code> files and private keys. Opening one by name is refused, and so is a search that would read one.',
+    says: 'This file closes <code>.env</code> files and private keys. Opening one by name is refused, and so is a search that would print a line of one.',
     calls: [
       ['cat src/config.ts'],
       ['cat .env', 'deny_paths blocked Bash on ".env"', 'env'],
@@ -57,7 +57,7 @@ const stories = [
       ['docker compose --env-file .env config', 'deny_paths blocked Bash on ".env"', 'env'],
     ] },
   { id: 'rules', name: 'Its own rules', asks: 'agent',
-    says: 'Edits of the list, the check and the settings that start it are refused, and so are commands that name them.',
+    says: 'Edits of the list, the check and the settings that start it are refused, and so are shell commands that would change them.',
     calls: [
       ['edit README.md'],
       ['edit GUARDS.md', 'self-protection blocked Edit on "GUARDS.md"', 'self'],

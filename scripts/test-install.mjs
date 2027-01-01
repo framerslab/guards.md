@@ -609,6 +609,35 @@ await group(async () => {
   is('what could not be set up is the first thing a person reads', fs.readFileSync(shown, 'utf8').startsWith('Claude Code is not set up.'), fs.readFileSync(shown, 'utf8'));
 });
 
+await group(async () => {
+  // A file that may not be written is found before the first write. The rest is set up, and the file is named in one sentence.
+  if (process.platform === 'win32' || process.getuid() === 0) return;
+  const mode = (p, rel, to) => fs.chmodSync(path.join(p.dir, rel), to);
+  for (const [rel, more, exit] of [['AGENTS.md', [], 0], ['AGENTS.md', ['--link-agents-md'], 1], ['llms.txt', ['--link-llms-txt'], 1], ['.guards/.gitignore', [], 0]]) {
+    const p = place(`read-only-${rel.replaceAll('/', '-')}-${exit}`);
+    const own = rel.startsWith('.guards') ? 'managed.json\n' : '# Team\n';
+    p.put(rel, own);
+    mode(p, rel, 0o444);
+    const plan = p.cli(p.dir, 'init', '--hooks', ...more, '--dry-run');
+    const r = p.cli(p.dir, 'init', '--hooks', ...more);
+    is(`a read-only ${rel} is left alone and named, and the agents are set up${exit ? ', and since it was asked for the run ends with 1' : ''}`, r.exit === exit && r.out.includes(`${rel} is left as it is: it cannot be written`) && !/node:|^ +at /m.test(r.out) && p.has('.guards/managed.json') && p.has('.claude/settings.json') && fs.readFileSync(path.join(p.dir, rel), 'utf8') === own, r.out);
+    is('the preview says so too', plan.exit === exit && plan.out.includes(`${rel} is left as it is: it cannot be written`), plan.out);
+    is('and sync --check is content afterwards', p.cli(p.dir, 'sync', '--check').exit === 0);
+  }
+  const p = place('read-only-note');
+  p.cli(p.dir, 'init', '--agent', 'codex');
+  mode(p, '.guards/managed.json', 0o444);
+  const r = p.cli(p.dir, 'init', '--agent', 'claude');
+  is('without its note nothing is installed, since uninstall would not know it', r.exit === 1 && /managed\.json is left as it is: it cannot be written/.test(r.out) && !p.has('.claude'), r.out);
+  for (const rel of ['.guards/deny-paths-hook.mjs', '.codex/hooks.json']) mode(p, rel, 0o444);
+  is('sync --check writes nothing, so it passes in a read-only copy', p.cli(p.dir, 'sync', '--check').exit === 0);
+  const q = place('read-only-folder');
+  mode(q, '.', 0o555);
+  const plain = q.cli(q.dir, 'init');
+  mode(q, '.', 0o755);
+  is('init in a folder that may not be written says so', plain.exit === 1 && /^Nothing was written\./.test(plain.out) && !/node:/.test(plain.out), plain.out);
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);
 process.exit(wrong ? 1 : 0);

@@ -271,6 +271,15 @@ function detectLlmsTxtStatus(dir) {
   };
 }
 
+// A file that only gives hints. One that may not be read gives none.
+function textOrNone(file) {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
 export function discoverRepoSignals(dir = process.cwd()) {
   const rootDir = path.resolve(dir);
   const candidateMap = new Map();
@@ -284,7 +293,7 @@ export function discoverRepoSignals(dir = process.cwd()) {
   // 1. Read .gitignore patterns (never read any denied/secret file!)
   const gitignorePath = path.join(rootDir, '.gitignore');
   if (fs.existsSync(gitignorePath) && fs.lstatSync(gitignorePath).isFile()) {
-    const lines = fs.readFileSync(gitignorePath, 'utf8').split(/\r?\n/);
+    const lines = textOrNone(gitignorePath).split(/\r?\n/);
     for (const rawLine of lines) {
       const t = rawLine.trim();
       if (!t || t.startsWith('#') || t.startsWith('!')) continue;
@@ -312,8 +321,7 @@ export function discoverRepoSignals(dir = process.cwd()) {
     const abs = path.join(rootDir, rel);
     if (!fs.existsSync(abs) || !fs.lstatSync(abs).isFile()) continue;
     presentInstructionFiles.push(rel);
-    const content = fs.readFileSync(abs, 'utf8');
-    for (const line of content.split(/\r?\n/)) {
+    for (const line of textOrNone(abs).split(/\r?\n/)) {
       if (NEGATIVE_READ_LINE_RE.test(line)) {
         for (const pat of extractPathsFromInstructionLine(line)) {
           addCandidate(pat, rel);
@@ -7274,12 +7282,13 @@ function isOwnFile(dir, name) {
     return false;
   }
 }
-// The check that stands in .guards now, or null. Ends the program before anything is written when the place is taken by something else.
-function ownHookOrExit(dir) {
+// The check that stands in .guards now, or null. Ends the program before anything is written when the place is taken by something else, or
+// when the check or its note may not be written. `looks` is for sync --check, which writes nothing and runs on read-only copies too.
+function ownHookOrExit(dir, looks = false) {
   const hookPath = path.join(dir, HOOK_FILE);
   try {
     refuseElsewhere(dir, hookPath);
-    refuseUnwritable(hookPath);
+    if (!looks) for (const file of [hookPath, path.join(dir, '.guards/managed.json')]) refuseUnwritable(file);
     const now = readOwnText(hookPath);
     const name = now === null ? 'managed.json' : 'deny-paths-hook.mjs';
     const file = path.join(dir, '.guards', name);
@@ -8271,6 +8280,11 @@ function whyNotEditGitHook(file, husky) {
   try {
     found = fs.lstatSync(file);
   } catch {
+    try {
+      refuseUnwritable(file);
+    } catch (err) {
+      return { why: err.reason || err.message };
+    }
     return { why: '' }; // no such file yet
   }
   if (found.isSymbolicLink()) return { why: 'it is a link to another file, which may belong to other repositories' };
@@ -8837,6 +8851,15 @@ function cmdInit(args) {
   }
 
   readEffectiveRootPolicyOrExit(dir, { creating: true }); // a policy with a mistake in it ends it here, before anything is written
+  try {
+    refuseUnwritable(path.join(dir, 'GUARDS.md'));
+  } catch (err) {
+    if (!(err instanceof LeaveAlone)) throw err;
+    if (!fs.existsSync(err.file)) {
+      console.error(`Nothing was written. There is no GUARDS.md in ${dir}, and ${err.reason}.`);
+      process.exit(1);
+    }
+  }
   const notes = [];
   const agentsPath = path.join(dir, 'AGENTS.md');
   let agentsText = null; // what is there
@@ -8847,12 +8870,15 @@ function cmdInit(args) {
       if (found !== null) {
         agentsText = readOwnText(agentsPath);
         nextAgentsText = insertOrUpdateEarlyFence(agentsText, AGENTS_MD_LINK_BLOCK);
+        if (nextAgentsText !== agentsText) refuseUnwritable(agentsPath);
       } else if (linkAgentsMd) nextAgentsText = `# AGENTS.md\n\n${AGENTS_MD_LINK_BLOCK}`;
     } catch (err) {
       if (!(err instanceof LeaveAlone)) {
         console.error(err instanceof Error ? err.message : String(err));
         process.exit(1);
       }
+      nextAgentsText = null;
+      if (explicitLinkAgents) process.exitCode = 1; // it was asked for by name
       notes.push(`${err.message}. To tell the agents, add a line to it by hand that points to GUARDS.md.`);
     }
   }
@@ -8892,9 +8918,18 @@ function cmdInit(args) {
   if (linkLlmsTxt) {
     const llmsPath = path.join(dir, 'llms.txt');
     madeLlms = !fs.existsSync(llmsPath);
-    const existing = madeLlms ? '' : fs.readFileSync(llmsPath, 'utf8');
-    const nextLlms = computeHtmlFencedContent(existing, buildLlmsTxtLinkBlock(policyUrl), '# Project Documentation');
-    if (nextLlms !== existing) write(llmsPath, nextLlms);
+    try {
+      const existing = madeLlms ? '' : readOwnText(llmsPath);
+      const nextLlms = computeHtmlFencedContent(existing, buildLlmsTxtLinkBlock(policyUrl), '# Project Documentation');
+      if (nextLlms !== existing) {
+        refuseUnwritable(llmsPath);
+        write(llmsPath, nextLlms);
+      }
+    } catch (err) {
+      if (!(err instanceof LeaveAlone)) throw err;
+      process.exitCode = 1;
+      notes.push(`${err.message}. To link it by hand, add this:\n${buildLlmsTxtLinkBlock(policyUrl).trimEnd()}`);
+    }
   }
 
   let result = null;
@@ -8914,7 +8949,7 @@ function cmdInit(args) {
 
   if (jsonOut) {
     console.log(JSON.stringify({
-      ok: !result || result.skipped.length === 0,
+      ok: !process.exitCode,
       dryRun,
       rootDir: dir,
       guardsPath,
@@ -8995,7 +9030,7 @@ function applyHooksInstallation(args, opts = {}) {
   const { denyPaths } = policy.piiRedaction;
   const hookPath = path.join(dir, HOOK_FILE);
   const hookText = buildDenyPathsHookScript();
-  const hookNow = ownHookOrExit(dir);
+  const hookNow = ownHookOrExit(dir, Boolean(opts.refresh && dryRun));
   const below = gitFolderBelowTop(dir);
   const note = readManagedManifest(dir);
   const here = hereIn(dir);
@@ -9035,7 +9070,18 @@ function applyHooksInstallation(args, opts = {}) {
   };
 
   if (agents.length > 0 || installGit || fs.existsSync(hookPath)) {
-    if (ensureGuardsDirGitignore(path.dirname(hookPath), dryRun)) touched.push(path.join(path.dirname(hookPath), '.gitignore'));
+    const ignore = path.join(dir, '.guards/.gitignore');
+    try {
+      readOwnText(ignore);
+      if (ensureGuardsDirGitignore(path.dirname(hookPath), true)) {
+        refuseUnwritable(ignore);
+        ensureGuardsDirGitignore(path.dirname(hookPath), dryRun);
+        touched.push(ignore);
+      }
+    } catch (err) {
+      if (!(err instanceof LeaveAlone)) throw err;
+      byHand.push(`${here(ignore)} is left as it is: ${err.reason}. To keep the list of refused calls out of git, add this line to it by hand: receipts.jsonl`);
+    }
     // A check that differs only in the version that wrote it is the same check.
     if (hookNow === null || hookSum(hookNow) !== hookSum(hookText)) put(hookPath, hookText, 0o755);
   }
@@ -9073,7 +9119,7 @@ function applyHooksInstallation(args, opts = {}) {
       const file = path.join(at.folder, hook.file);
       const line = gitHookLine(ctx.below, hook);
       const whose = (l) => whoseGitLine(l, hook, dir, ctx.below, at);
-      const standing = fs.existsSync(file) && !fs.statSync(file).isDirectory() && fs.readFileSync(file, 'utf8').split('\n').some((l) => l.trimEnd() === line);
+      const standing = fs.existsSync(file) && !fs.statSync(file).isDirectory() && textOrNone(file).split('\n').some((l) => l.trimEnd() === line);
       const { why, by } = at.own ? whyNotEditGitHook(file, at.husky) : { why: 'git config core.hooksPath points at hooks that other repositories share' };
       if (why && !standing && inHookManager(at.top, hook)) {
         gitIn.push(hook.file);
@@ -9512,7 +9558,14 @@ function cmdUninstall(args) {
     for (const file of new Set([path.join(git.at.folder, hook.file), path.join(git.at.raw, hook.file)])) {
       if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) continue;
       const whose = (l) => whoseGitLine(l, hook, dir, below, git.at);
-      const raw = fs.readFileSync(file, 'utf8');
+      let raw;
+      try {
+        raw = fs.readFileSync(file, 'utf8');
+      } catch (err) {
+        left.push(`${here(file)} could not be read (${err.code}). If a line in it ends in "${hook.mark}", take it out by hand; it does nothing once .guards is gone.`);
+        process.exitCode = 1;
+        continue;
+      }
       if (raw.split('\n').some((l) => whose(l) === 'shared')) left.push(`${file} holds the commit check as a line added by hand. Other repositories use that hooks folder too, so the line is left there; it does nothing in a repository without ${HOOK_FILE}.`);
       if (!raw.split('\n').some((l) => whose(l) === 'ours')) continue;
       try {
@@ -9764,8 +9817,16 @@ function cmdNames(args) {
   }
   for (const name of files) {
     const found = [];
+    let text = '';
+    try {
+      text = fs.readFileSync(path.join(dir, name), 'utf8');
+    } catch (err) {
+      console.error(`${name} cannot be read (${err.code}).`);
+      process.exitCode = 1;
+      continue;
+    }
     let open = ''; // the quote of a value that goes on over several lines
-    for (const line of fs.readFileSync(path.join(dir, name), 'utf8').split(/\r?\n/)) {
+    for (const line of text.split(/\r?\n/)) {
       if (open) {
         if (new RegExp(`(?<!\\\\)${open}\\s*(?:#.*)?$`).test(line)) open = '';
         continue;
@@ -14370,5 +14431,12 @@ if (process.argv[1]) {
 }
 
 if (invokedAsScript) {
-  runGuardsCli();
+  try {
+    runGuardsCli();
+  } catch (err) {
+    // A file or a folder that the system will not give is no fault of this program, and its stack says nothing to a person.
+    if (!err?.code || !err.syscall) throw err;
+    console.error(`guards-md stopped: ${err.message}`);
+    process.exit(1);
+  }
 }

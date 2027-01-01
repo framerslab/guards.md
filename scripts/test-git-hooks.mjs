@@ -624,6 +624,24 @@ await group(async () => {
   is('uninstall restores the complete file', p.text(pre) === own, p.text(pre));
 });
 
+await group(async () => {
+  if (process.platform === 'win32' || process.getuid() === 0) return;
+  const p = project('hooks that may not be read or written');
+  p.git('init', '-q');
+  const pre = path.join(p.dir, '.git/hooks/pre-commit');
+  fs.mkdirSync(path.dirname(pre), { recursive: true });
+  fs.writeFileSync(pre, '#!/bin/sh\nexit 0\n');
+  for (const [mode, why] of [[0o200, 'cannot be read'], [0o555, 'cannot be written']]) {
+    fs.chmodSync(pre, mode);
+    const r = p.cli('init', '--hooks', '--git');
+    is(`a hook that ${why} is named with its reason, and the agents are set up`, r.exit === 1 && /pre-commit hook not installed/.test(r.out) && r.out.includes(why) && !/node:/.test(r.out) && fs.existsSync(path.join(p.dir, '.claude/settings.json')), r.out);
+  }
+  fs.chmodSync(pre, 0o200);
+  const off = p.cli('uninstall');
+  is('uninstall says that it could not read the hook, and takes out the rest', off.exit === 1 && /pre-commit could not be read \(EACCES\)/.test(off.out) && !fs.existsSync(path.join(p.dir, '.guards')), off.out);
+  fs.chmodSync(pre, 0o755);
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} git hook checks right`);
 process.exit(wrong ? 1 : 0);

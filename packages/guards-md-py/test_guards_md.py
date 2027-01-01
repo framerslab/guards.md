@@ -829,6 +829,29 @@ class GuardsMdConformanceTest(unittest.TestCase):
             self.assertLess(migrated.index("<!-- guards-md:start -->"), migrated.index("## Build"))
             self.assertEqual(migrated.count("<!-- guards-md:start -->"), 1)
 
+            # Lines that a person put into the block go below it, and the second run changes nothing
+            start, end = "<!-- guards-md:start -->", "<!-- guards-md:end -->"
+            block = guards_md.AGENTS_MD_LINK_BLOCK
+            self.assertIn(start + "\n<!-- guards-md writes this block. Put your own lines below its end. -->\n", block)
+            earlier = block.replace("<!-- guards-md writes this block. Put your own lines below its end. -->\n", "")
+            wrapped = earlier.replace("in this repository: do", "in\n  this repository: do").replace("\n- ", "\n* ")
+            own_dir = base / "own_lines"
+            own_dir.mkdir()
+            own_agents = own_dir / "AGENTS.md"
+            for nl in ("\n", "\r\n"):
+                for was in (block, earlier, wrapped):
+                    text = ("# Team\n\n" + was.replace(end, "- Own rule.\n\n  make check\n" + end) + "\n## Build\n").replace("\n", nl)
+                    own_agents.write_bytes(text.encode("utf-8"))
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out):
+                        self.assertEqual(guards_md.main(["init", "--dir", str(own_dir)]), 0)
+                    want = ("# Team\n\n" + block + "\n- Own rule.\n\n  make check\n\n## Build\n").replace("\n", nl)
+                    self.assertEqual(own_agents.read_bytes().decode("utf-8"), want)
+                    self.assertIn("stands below it now: - Own rule. ...", out.getvalue())
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(guards_md.main(["init", "--dir", str(own_dir)]), 0)
+                    self.assertEqual(own_agents.read_bytes().decode("utf-8"), want)
+
             # 9. Out-of-repo symlink rejected; in-repo symlink updated through target without unlinking
             outside_target = base / "outside.md"
             outside_target.write_text("# Outside\n", encoding="utf-8")

@@ -1716,6 +1716,7 @@ func LoadEffectivePolicy(targetDir string) (*Policy, error) {
 
 // AgentsMDLinkBlock is the canonical fenced Guardrails block inserted into AGENTS.md by init.
 const AgentsMDLinkBlock = "<!-- guards-md:start -->\n" +
+	"<!-- guards-md writes this block. Put your own lines below its end. -->\n" +
 	"## Guardrails\n\n" +
 	"- Follow [GUARDS.md](./GUARDS.md). It lists the files that stay closed in this repository: do not open them, and do not print what is in them.\n" +
 	"- Do not edit `GUARDS.md` or the settings that start its check (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.agents/hooks.json`, `.github/hooks/`, `.git/hooks/`) unless a person asks for it.\n" +

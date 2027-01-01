@@ -1385,7 +1385,8 @@ With GUARDS.md a program looks at the call before the file is opened. This is wh
 
 ```
 { "tool_name": "Read",
-  "tool_input": { "file_path": "services/payments/.env.production" } }
+  "tool_input": {
+    "file_path": "services/payments/.env.production" } }
 ```
 
 And this is what comes back, with an exit code that tells Claude Code not to go on:
@@ -1398,7 +1399,8 @@ You can try that without an agent, in a repository that has the check:
 
 ```
 echo '{"tool_name":"Read","tool_input":{"file_path":".env"}}' \
-  | node .guards/deny-paths-hook.mjs --agent claude; echo "exit $?"
+  | node .guards/deny-paths-hook.mjs --agent claude
+echo "exit $?"
 ```
 
 ### Which ones do you need?

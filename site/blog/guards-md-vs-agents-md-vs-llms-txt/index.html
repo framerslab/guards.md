@@ -222,7 +222,8 @@
             <button type="button" class="bar-btn" data-copy-target="#ar-in" aria-label="Copy: The call">Copy</button>
           </div>
           <pre role="group" id="ar-in" class="code-body keeps-lines" tabindex="0" aria-label="The call">{ "tool_name": "Read",
-  "tool_input": { "file_path": "services/payments/.env.production" } }</pre>
+  "tool_input": {
+    "file_path": "services/payments/.env.production" } }</pre>
         </div>
         <p>And this is what comes back, with an exit code that tells Claude Code not to go on:</p>
         <div class="code-frame">
@@ -239,7 +240,8 @@
             <button type="button" class="bar-btn" data-copy-target="#ar-try" aria-label="Copy: Try it yourself">Copy</button>
           </div>
           <pre role="group" id="ar-try" class="code-body keeps-lines" tabindex="0" aria-label="Try it yourself">echo '{"tool_name":"Read","tool_input":{"file_path":".env"}}' \
-  | node .guards/deny-paths-hook.mjs --agent claude; echo "exit $?"</pre>
+  | node .guards/deny-paths-hook.mjs --agent claude
+echo "exit $?"</pre>
         </div>
       </div>
     </section>

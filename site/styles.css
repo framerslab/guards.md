@@ -2378,6 +2378,14 @@ pre[data-goes-on] {
   mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent);
 }
 
+/* On a phone the two panes of the example show all of their lines. */
+
+@media (max-width: 40em) {
+  #live-diff-view .diff-pre {
+    max-height: none;
+  }
+}
+
 /* In the redaction example the values that wrap have to be read to their last character. */
 
 .diff-pre[data-goes-on] {
@@ -2407,9 +2415,9 @@ pre[data-goes-on] {
   max-height: min(56svh, 580px);
 }
 
-/* On a phone a file shows all of its lines. A box that also moves up and down would catch the thumb that moves the page. */
+/* On a phone and on a tablet a file shows all of its lines. A box that also moves up and down would catch the thumb that moves the page. */
 
-@media (max-width: 47.5em) {
+@media (max-width: 60em) {
   .code-body.keeps-lines {
     max-height: none;
   }
@@ -3284,7 +3292,7 @@ input[type="radio"] {
 
   .stack-table tbody td {
     display: grid;
-    grid-template-columns: 8.6em minmax(0, 1fr);
+    grid-template-columns: 9.675rem minmax(0, 1fr);
     gap: 10px;
     align-items: baseline;
   }
@@ -3317,6 +3325,14 @@ input[type="radio"] {
 
   .stack-table .version {
     font-size: 1rem;
+  }
+}
+
+/* The specification's labels are longer. */
+
+@media (min-width: 35.0625em) and (max-width: 60em) {
+  .labels-above tbody td {
+    grid-template-columns: 13.5rem minmax(0, 1fr);
   }
 }
 

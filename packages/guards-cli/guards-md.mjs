@@ -3506,13 +3506,34 @@ function runHookRuntime(deps) {
       }
       return ref.op && !/\?$/.test(ref.op) ? values.map((value) => changeValue(value, ref.op, arg())) : values;
     };
+    // basename takes an ending off a name, and never the whole of it: basename .env .env is .env. With -a and -s it takes many names, and dirname always.
+    const namesPrinted = (head, texts) => {
+      let words = texts;
+      let end = '';
+      let isMany = head === 'dirname';
+      for (let word = words[0]; word && /^-./.test(word); word = words[0]) {
+        words = words.slice(1);
+        if (word === '--') break;
+        const given = head === 'basename' ? /^(?:-a|--multiple|-s(.*)|--suffix=(.*))$/.exec(word) : null;
+        if (!given) return undefined;
+        isMany = true;
+        if (/^-s/.test(word)) {
+          end = given[1] || words[0] || '';
+          if (!given[1]) words = words.slice(1);
+        } else if (word.startsWith('--s')) end = given[2];
+      }
+      if (!isMany && words.length > 1) end = words[1];
+      return (isMany ? words : words.slice(0, 1)).map((word) => {
+        const name = head === 'dirname' ? hPath.posix.dirname(word) : hPath.posix.basename(word);
+        return end && name !== end && name.endsWith(end) ? name.slice(0, -end.length) : name;
+      }).join('\n');
+    };
     // What a command prints, when all of it stands here: echo, printf, a cat of a here-document, basename, dirname.
     const printOf = (head, texts, stdin) => {
       if (head === 'echo') return texts.filter((t, i) => i > 0 || !/^-[neE]+$/.test(t)).join(' ');
       if (head === 'printf' && texts[0] !== '-v') return printfText(texts);
       if (head === 'cat' && texts.length === 0 && stdin.length > 0) return stdin.join('');
-      if (head === 'basename' && texts[0]) return hPath.posix.basename(texts[0], texts[1] || '');
-      if (head === 'dirname' && texts[0]) return hPath.posix.dirname(texts[0]);
+      if (/^(?:basename|dirname)$/.test(head) && texts[0]) return namesPrinted(head, texts);
       return undefined;
     };
     const wrote = new Map(); // what this text has written to a file by now; null where that is not known

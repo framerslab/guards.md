@@ -155,6 +155,8 @@ function initStage() {
   key.textContent = '';
   show();
   key.addEventListener('click', () => { if (goesOn) stop(); else start(false); });
+  // Somebody who types a command wants nothing to move above it.
+  stage.querySelector('[data-own]')?.addEventListener('focusin', stop);
   stage.addEventListener('pointerover', (ev) => { reader.points = ev.pointerType === 'mouse' && Boolean(ev.target.closest('.story')); changed(); });
   stage.addEventListener('pointerleave', () => { reader.points = false; changed(); });
   const tabRow = stage.querySelector('.tabs');
@@ -174,6 +176,59 @@ function initStage() {
   if (still.matches) return;
   key.hidden = false;
   start(phone.matches);
+}
+
+// The field where a visitor types a command. The check itself is loaded when somebody comes to the field, and it answers in the browser.
+function initOwn() {
+  const own = document.querySelector('[data-own]');
+  const form = own?.querySelector('form');
+  const answer = own?.querySelector('.answer');
+  if (!form || !answer) return;
+  const field = form.elements.namedItem('command');
+  let check = null;
+  const load = () => {
+    check ??= import('./try-command.js?v=20261231t').catch((err) => { check = null; throw err; });
+    return check;
+  };
+  const words = {
+    refused: 'refused',
+    through: 'runs',
+    depends: 'depends on your repository',
+    none: 'no answer',
+  };
+  const more = {
+    through: 'It reads the command, not what a script does.',
+    depends: 'It asks git here, and this page has no git.',
+    none: 'That took too long for this page.',
+  };
+  let turn = 0;
+
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const command = field.value.trim();
+    if (!command) return;
+    turn += 1;
+    const mine = turn;
+    own.classList.remove('is-refused');
+    answer.replaceChildren();
+    own.dataset.at = 'checks';
+    const light = new Promise((done) => window.setTimeout(done, still.matches ? 0 : 320));
+    const { verdict, said } = await load().then(({ askTheCheck }) => askTheCheck(command)).catch(() => ({ verdict: 'none' }));
+    await light;
+    if (mine !== turn) return;
+    const word = document.createElement('strong');
+    const why = document.createElement('span');
+    word.textContent = words[verdict];
+    why.className = 'why';
+    // The check's own words, as in the examples: without the name of the file in front and the pattern behind.
+    why.textContent = verdict === 'refused' ? said.replace(/^GUARDS\.md /, '').replace(/ \(matched [\s\S]*$/, '') : more[verdict];
+    own.classList.toggle('is-refused', verdict === 'refused');
+    answer.replaceChildren(word, ' ', why);
+    own.dataset.at = 'done';
+    trackGuardsSiteEvent('guards_own_command', { answer: verdict });
+  });
+  field.addEventListener('focus', () => load().catch(() => {}), { once: true });
+  own.hidden = false;
 }
 
 function initWays() {
@@ -196,4 +251,5 @@ function initWays() {
 }
 
 initStage();
+initOwn();
 initWays();

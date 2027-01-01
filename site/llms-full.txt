@@ -46,6 +46,16 @@ This file closes `.env` and `.env.local`. Opening them by name is refused, and s
 - `grep -r KEY src` runs
 - `npm test` runs
 
+#### Publishing
+
+Tools still publish with their own login, and programs start with `.env`. Printing it is refused.
+
+- `npm publish` runs
+- `node --env-file=.env publish.mjs` runs
+- `node --env-file=.env -p process.env` **refused** would print what it loads from ".env"
+- `docker compose --env-file .env up` runs
+- `docker compose --env-file .env config` **refused** deny_paths blocked Bash on ".env"
+
 #### Its own rules
 
 Edits of the list, the check and the settings that start it are refused, and so are commands that name them.
@@ -66,7 +76,7 @@ Edits of the list, the check and the settings that start it are refused, and so 
 - `git commit --no-verify` **refused** self-protection blocked git commit --no-verify bypass
 - `git push` runs
 
-#### MCP servers
+#### MCP
 
 An MCP server opens files on its own. A small program in front of each server holds it to the same file.
 
@@ -85,6 +95,7 @@ In your own code, the JavaScript library checks each tool call of your model, an
 - `send_mail("password: …")` **refused** GUARDS_TOOL_CALL_SECRET_BLOCKED
 - `post("The build is green")` runs
 - `reply("Your key is sk-proj-9K8m…")` **runs** Your key is [OPENAI_KEY_REDACTED]
+The same check answers here, in your browser. What you type is not sent.
 
 ### How often `.env` was printed
 
@@ -280,6 +291,14 @@ The same command also leaves an ignore file and a note for Aider, Goose, Roo Cod
 If you work with an agent all day, you have probably turned its permission prompts off. You can keep it that way and still have a short list of files that stay closed. We keep [a longer list for this](https://github.com/framerslab/guards.md/tree/master/examples/prompts-off), with cloud credentials, package tokens and Terraform state as well as `.env` and keys.
 
 The list is about files, and it does not make the agent careful. It can still delete, push and upload. When nobody is watching, give it a container or a virtual machine to work in.
+
+### Let an agent publish and deploy
+
+The list keeps the agent from reading a token. The tools that need the token still get it, so the agent can publish with your account without reading it.
+
+- **With the tool's own login.** Log in once yourself, for example with `npm login` or `gh auth login`. The agent can then run `npm publish`, `gh release create` or `git push`. The [longer list](https://github.com/framerslab/guards.md/tree/master/examples/prompts-off) also closes files where tools keep their logins, such as `.npmrc` and `.aws`, and all of these still run.
+- **With a token in .env.** `node --env-file=.env publish.mjs` and `docker compose --env-file .env up` run, and so does a script in `package.json` that loads the file. `source .env` is refused, because any command after it could print the values.
+The list does not cover a token that is already in the agent's environment, where `printenv` shows it, or one that a tool prints when asked, as `gh auth token` does. An agent that can change `publish.mjs` can also make it print the token. If a token must never get out, publish from your build server.
 
 ### Guardrails for MCP servers
 
@@ -1054,6 +1073,10 @@ The same command sets up Codex and OpenCode. Codex needs you to approve the chec
 ### Does it still work in YOLO mode?
 
 Yes, in the agents we have tested. Turning permission prompts off does not turn the check off. In Codex it works once you have approved it. [Test results](https://www.guards.md/evals/#agents)
+
+### Can my agent still publish and deploy?
+
+Yes. `npm publish`, `git push` and cloud tools use their own login and run as before. A program may also start with `.env`, as in `node --env-file=.env publish.mjs`. A command that would print the file is refused. [How to set it up](https://www.guards.md/agents/#publish)
 
 ### Claude Code has deny rules already. Why use this?
 

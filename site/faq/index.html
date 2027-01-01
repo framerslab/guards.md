@@ -88,6 +88,14 @@
           },
           {
             "@type": "Question",
+            "name": "Can my agent still publish and deploy?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. npm publish, git push and cloud tools use their own login and run as before. A program may also start with .env, as in node --env-file=.env publish.mjs. A command that would print the file is refused. How to set it up"
+            }
+          },
+          {
+            "@type": "Question",
             "name": "Claude Code has deny rules already. Why use this?",
             "acceptedAnswer": {
               "@type": "Answer",
@@ -346,6 +354,10 @@
         <article id="yolo" class="faq-item">
           <h2>Does it still work in YOLO mode?</h2>
           <p>Yes, in the agents we have tested. Turning permission prompts off does not turn the check off. In Codex it works once you have approved it. <a href="/evals/#agents">Test results</a></p>
+        </article>
+        <article id="publish" class="faq-item">
+          <h2>Can my agent still publish and deploy?</h2>
+          <p>Yes. <code>npm publish</code>, <code>git push</code> and cloud tools use their own login and run as before. A program may also start with <code>.env</code>, as in <code>node <span class="nb">--env-file=.env</span> publish.mjs</code>. A command that would print the file is refused. <a href="/agents/#publish">How to set it up</a></p>
         </article>
         <article id="deny" class="faq-item">
           <h2>Claude Code has deny rules already. Why use this?</h2>

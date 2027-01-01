@@ -225,9 +225,10 @@ boundaries:
           <div class="stage-bar">
           <div class="tabs" role="tablist" aria-label="Examples">
             <button type="button" class="tab" role="tab" id="story-tab-files" aria-controls="story-files" aria-selected="true" tabindex="0" data-tab="files">Files</button>
+            <button type="button" class="tab" role="tab" id="story-tab-publish" aria-controls="story-publish" aria-selected="false" tabindex="-1" data-tab="publish">Publishing</button>
             <button type="button" class="tab" role="tab" id="story-tab-rules" aria-controls="story-rules" aria-selected="false" tabindex="-1" data-tab="rules">Its own rules</button>
             <button type="button" class="tab" role="tab" id="story-tab-git" aria-controls="story-git" aria-selected="false" tabindex="-1" data-tab="git">Git</button>
-            <button type="button" class="tab" role="tab" id="story-tab-mcp" aria-controls="story-mcp" aria-selected="false" tabindex="-1" data-tab="mcp">MCP servers</button>
+            <button type="button" class="tab" role="tab" id="story-tab-mcp" aria-controls="story-mcp" aria-selected="false" tabindex="-1" data-tab="mcp">MCP</button>
             <button type="button" class="tab" role="tab" id="story-tab-app" aria-controls="story-app" aria-selected="false" tabindex="-1" data-tab="app">Your app</button>
           </div>
           <button type="button" class="play" data-play hidden>Pause</button>
@@ -240,6 +241,16 @@ boundaries:
               <li class="call is-refused" data-by="env"><code class="ask"><span>grep <span class="nb">-r</span> KEY .</span></code> <span class="answer"><strong>refused</strong> <span class="why">a recursive grep over "." would read ".env"</span></span></li>
               <li class="call is-run"><code class="ask"><span>grep <span class="nb">-r</span> KEY src</span></code> <span class="answer">runs</span></li>
               <li class="call is-run"><code class="ask"><span>npm test</span></code> <span class="answer">runs</span></li>
+            </ol>
+          </div>
+          <div class="story" role="tabpanel" id="story-publish" aria-labelledby="story-tab-publish" hidden>
+            <p class="story-says">Tools still publish with their own login, and programs start with <code>.env</code>. Printing it is refused.</p>
+            <ol class="calls">
+              <li class="call is-run"><code class="ask"><span>npm publish</span></code> <span class="answer">runs</span></li>
+              <li class="call is-run"><code class="ask"><span>node <span class="nb">--env-file</span>=.env publish.mjs</span></code> <span class="answer">runs</span></li>
+              <li class="call is-refused" data-by="env"><code class="ask"><span>node <span class="nb">--env-file</span>=.env <span class="nb">-p</span> process.env</span></code> <span class="answer"><strong>refused</strong> <span class="why">would print what it loads from ".env"</span></span></li>
+              <li class="call is-run"><code class="ask"><span>docker compose <span class="nb">--env-file</span> .env up</span></code> <span class="answer">runs</span></li>
+              <li class="call is-refused" data-by="env"><code class="ask"><span>docker compose <span class="nb">--env-file</span> .env config</span></code> <span class="answer"><strong>refused</strong> <span class="why">deny_paths blocked Bash on ".env"</span></span></li>
             </ol>
           </div>
           <div class="story" role="tabpanel" id="story-rules" aria-labelledby="story-tab-rules" hidden>
@@ -283,6 +294,16 @@ boundaries:
             </ol>
           </div>
           <!-- /stories -->
+          <div class="own" data-own hidden>
+            <form class="own-ask" autocomplete="off">
+              <label for="own-command">Type a command yourself</label>
+              <span class="own-field"><input type="text" id="own-command" name="command" value="cat .e*" maxlength="2000" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-describedby="own-note" /><button type="submit" class="plain-btn">Check it</button></span>
+            </form>
+            <div class="own-says">
+              <p class="own-note" id="own-note">The same check answers here, in your browser. What you type is not sent.</p>
+              <div class="answer" role="status"></div>
+            </div>
+          </div>
         </div>
         <span class="pulse" aria-hidden="true"></span>
       </div>

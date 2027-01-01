@@ -7897,7 +7897,7 @@ function runHookRuntime(deps) {
       const quote = from - 1;
       const named = /(?:^|[\n;]|\b(?:const|let|var)\s)\s*([A-Za-z_$][\w$]*)\s*=\s*((?:pathlib\s*\.\s*)?Path\s*\(\s*)?[rbuf]{0,2}$/.exec(text.slice(Math.max(0, quote - 120), quote));
       if (!named || !(named[2] ? /^\s*\)\s*(?:[;\n#]|$)/ : /^\s*(?:[;\n#]|\/\/|$)/).test(text.slice(to + 1, to + 120))) return isInFront(quote, to + 1);
-      const uses = Array.from(text.matchAll(new RegExp(`(?<![\\w$.])${named[1].replace(/\$/g, '\\$&')}(?![\\w$])`, 'g'))).map((m) => m.index).filter((at) => at < quote - named[0].length || at > to);
+      const uses = Array.from(text.matchAll(new RegExp(`(?<![\\w$.])${named[1].replace(/[\\$]/g, '\\$&')}(?![\\w$])`, 'g'))).map((m) => m.index).filter((at) => at < quote - named[0].length || at > to);
       return uses.length > 0 && uses.length < 200 && uses.every((at) => isInFront(at, at + named[1].length));
     };
 
@@ -7957,7 +7957,7 @@ function runHookRuntime(deps) {
         const startsIn = [
           ...Array.from(text.matchAll(/\b(?:cwd\s*[:=]|chdir\s*\(?)\s*["'`]([^"'`\n]+)["'`]/g)).slice(0, 5).map((m) => m[1]),
           ...Array.from(new Set(Array.from(text.matchAll(/\b(?:cwd\s*[:=]|chdir\s*\()\s*(?:str\s*\(\s*)?([A-Za-z_$][\w$]*)/g)).slice(0, 50).map((m) => m[1]))).slice(0, 5)
-            .flatMap((one) => Array.from(text.matchAll(new RegExp(`(?<![\\w$.])${one.replace(/\$/g, '\\$&')}\\s*=\\s*(?:(?:pathlib\\s*\\.\\s*)?Path\\s*\\(\\s*)?[rbuf]{0,2}["'\`]([^"'\`\\n]+)["'\`]`, 'g'))).slice(0, 5).map((m) => m[1])),
+            .flatMap((one) => Array.from(text.matchAll(new RegExp(`(?<![\\w$.])${one.replace(/[\\$]/g, '\\$&')}\\s*=\\s*(?:(?:pathlib\\s*\\.\\s*)?Path\\s*\\(\\s*)?[rbuf]{0,2}["'\`]([^"'\`\\n]+)["'\`]`, 'g'))).slice(0, 5).map((m) => m[1])),
         ];
         const places = [cwd, ...Array.from(new Set(startsIn.map((dir) => hPath.resolve(cwd, dir)))).filter((dir) => dir !== cwd && isFolder(dir))];
         for (const said of marks ? [] : handed) if (!/\bexec\s*\(\s*["'`]/.test(text)) inner(said, cwd); // a text of several lines that is run

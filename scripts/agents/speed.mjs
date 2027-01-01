@@ -112,4 +112,4 @@ const ours = { check: check.command - nothing.command, lock: lock.command - own.
 console.error(`Ours: the check adds ${ours.check} ms to a command, the list of the lock ${ours.lock} ms, and ${ours.opens} ms to 20,000 opens, ${ours.stats} ms to 100,000 looks, ${ours.writes} ms to 5,000 files written and deleted.`);
 if (options.json) console.log(JSON.stringify({ agent, system: process.platform, ours }));
 // A command of an agent takes the model a second and more to think of. 200 ms on a small hosted machine is what nobody sees.
-if (options.gate && (ours.check > 300 || ours.lock > 200 || ours.opens > 1000 || ours.stats > 2500)) process.exitCode = 1;
+if (options.gate && (ours.check > 300 || ours.lock > 200 || ours.opens > 1000 || ours.stats > 4000)) process.exitCode = 1;

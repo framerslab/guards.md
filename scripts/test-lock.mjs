@@ -1239,8 +1239,8 @@ if (!onWindows) {
   q.cli('lock');
   const saved = JSON.stringify({ ...q.json(CLAUDE), permissions: { allow: ['Bash(ls)'] } });
   const nodeOf = path.join(q.home, 'save.cjs');
-  fs.writeFileSync(nodeOf, `const fs = require('node:fs'); const read = fs.readFileSync; let n = 0; fs.readFileSync = (...a) => { const t = read(...a); if (String(a[0]).endsWith('settings.local.json') && (n += 1) === 1) { setImmediate(() => {}); fs.writeFileSync(a[0], ${JSON.stringify(saved)}); } return t; };`);
-  const r = spawnSync(process.execPath, ['--require', pretend, '--require', nodeOf, CLI, 'lock', '--off', '--agent', 'claude'], { cwd: q.dir, env: { ...process.env, HOME: q.home, CODEX_HOME: path.join(q.home, '.codex'), AS_SYSTEM: 'darwin', GIT_CONFIG_GLOBAL: path.join(q.home, 'none') }, encoding: 'utf8' });
+  fs.writeFileSync(nodeOf, `const fs = require('node:fs'); const read = fs.readFileSync; let n = 0; fs.readFileSync = (...a) => { const t = read(...a); if (String(a[0]).endsWith('settings.local.json') && (n += 1) === 1) { setImmediate(() => {}); fs.writeFileSync(a[0], process.env.SAVED); } return t; };`);
+  const r = spawnSync(process.execPath, ['--require', pretend, '--require', nodeOf, CLI, 'lock', '--off', '--agent', 'claude'], { cwd: q.dir, env: { ...process.env, SAVED: saved, HOME: q.home, CODEX_HOME: path.join(q.home, '.codex'), AS_SYSTEM: 'darwin', GIT_CONFIG_GLOBAL: path.join(q.home, 'none') }, encoding: 'utf8' });
   is('what an agent saves while the lock is taken out is not written over', r.status === 1 && /it changed while this ran, and what was written there meanwhile stays\. Run this again/.test(`${r.stdout}${r.stderr}`) && q.read(CLAUDE) === saved, `${r.stdout}${r.stderr}`);
   is('and the next run takes it out and keeps what was saved', q.cli('lock', '--off').exit === 0 && JSON.stringify(q.json(CLAUDE)) === '{"permissions":{"allow":["Bash(ls)"]}}', q.read(CLAUDE));
 }

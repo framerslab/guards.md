@@ -1,6 +1,6 @@
 #!/bin/bash
 # Has one language answer every line: bash conformance/agree/run.sh <language> <folder with the lines> <folder for the answers>
-# The languages: javascript python ruby elixir php go rust java dotnet. What a language needs to be built is built first.
+# The languages: javascript python ruby elixir php go rust java dotnet cpp. What a language needs to be built is built first.
 set -euo pipefail
 lines="$(cd "$2" && pwd)"; mkdir -p "$3"; answers="$(cd "$3" && pwd)"
 cd "$(dirname "$0")/../.."
@@ -16,6 +16,10 @@ case "$1" in
     mix compile
     ask=(mix run --no-compile --no-start ../../conformance/agree/answer.exs) ;;
   php) ask=(php conformance/agree/answer.php) ;;
+  cpp)
+    cmake -S conformance/agree/cpp -B "$built" -DCMAKE_BUILD_TYPE=Release -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE="$built"
+    cmake --build "$built" --config Release --parallel 2
+    ask=("$built/agree$end") ;;
   go) go build -o "$built/agree$end" ./conformance/agree/go; ask=("$built/agree$end") ;;
   rust) cargo build -q --release -p guards --example agree --manifest-path packages/guards-rs/Cargo.toml; ask=("packages/guards-rs/target/release/examples/agree$end") ;;
   dotnet) dotnet build conformance/agree/dotnet -c Release -o "$built" --nologo -v quiet; ask=(dotnet "$built/Agree.dll") ;;

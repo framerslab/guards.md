@@ -104,8 +104,6 @@ bool takes_dir(const std::vector<std::string>& args, std::size_t& n, fs::path& d
 // ---- check
 
 std::vector<fs::path> guards_files(const fs::path& root) {
-  const std::vector<fs::path> left_out = {".git",   "node_modules", "dist",        "build", ".next", "coverage",
-                                          ".turbo", ".cache",       "__pycache__", ".venv", "venv"};
   std::vector<fs::path> out;
   std::error_code error;
   fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, error);
@@ -113,7 +111,7 @@ std::vector<fs::path> guards_files(const fs::path& root) {
     std::error_code ignored;
     const fs::path name = it->path().filename();
     if (it->is_directory(ignored)) {
-      if (std::find(left_out.begin(), left_out.end(), name) != left_out.end()) it.disable_recursion_pending();
+      if (name == ".git") it.disable_recursion_pending();
     } else if (name == "GUARDS.md") {
       out.push_back(it->path());
     }
@@ -141,7 +139,9 @@ int check(const std::vector<std::string>& args) {
 
   const std::vector<fs::path> files = guards_files(root);
   std::vector<std::string> errors;
+  std::vector<std::string> warnings;
   if (files.empty()) errors.push_back("No GUARDS.md found");
+  else if (files.front().parent_path() != root) warnings.push_back("There is no GUARDS.md at the top. The defaults apply there");
   std::map<fs::path, guards::Policy> by_folder;
   Json policies;
   policies.kind = Json::Kind::list;
@@ -152,19 +152,25 @@ int check(const std::vector<std::string>& args) {
       errors.push_back(name + ": cannot be read");
       continue;
     }
-    const guards::ParseResult result = guards::try_parse_policy(*text);
-    if (!result) {
-      errors.push_back(name + ": " + result.error);
+    guards::Policy policy;
+    try {
+      if (file.parent_path() == root) {
+        policy = guards::parse_policy(*text);
+      } else {
+        const auto child = guards::parse_subfolder_policy(*text);
+        if (child.written.extra) {
+          warnings.push_back(name + ": only its deny_paths are read (a GUARDS.md below the top adds closed files and sets nothing else)");
+        }
+        // Take the nearest policy above the file, or the defaults if there is none.
+        fs::path above = file.parent_path().parent_path();
+        while (above != root && above.has_relative_path() && !by_folder.count(above)) above = above.parent_path();
+        const auto found = by_folder.find(above);
+        const auto relative = utf8(file.parent_path().lexically_relative(root).generic_u8string());
+        policy = guards::merge_policies(found == by_folder.end() ? guards::Policy() : found->second, child, relative);
+      }
+    } catch (const guards::ParseError& wrong) {
+      errors.push_back(name + ": " + wrong.what());
       continue;
-    }
-    // The nearest file above counts as well.
-    guards::Policy policy = *result.policy;
-    for (fs::path above = file.parent_path(); above != root && above.has_relative_path();) {
-      above = above.parent_path();
-      const auto found = by_folder.find(above);
-      if (found == by_folder.end()) continue;
-      policy = guards::merge_policies(found->second, policy);
-      break;
     }
     Json summary = Json::object();
     summary.set("file", Json::of(std::string_view(name))).set("mode", Json::of(std::string_view(policy.mode)));
@@ -176,11 +182,14 @@ int check(const std::vector<std::string>& args) {
   }
 
   const std::string where = utf8(root.u8string());
+  if (!json) {
+    for (const auto& warning : warnings) print(stdout, warning + "\n");
+  }
   if (json) {
     Json report = Json::object();
     report.set("ok", Json::of(errors.empty())).set("rootDir", Json::of(std::string_view(where)));
     report.set("filesChecked", Json::of(static_cast<double>(files.size())));
-    report.set("errors", Json::of(errors)).set("policies", policies);
+    report.set("errors", Json::of(errors)).set("warnings", Json::of(warnings)).set("policies", policies);
     std::string out;
     guards_md::write_json(out, report);
     print(stdout, out + "\n");
@@ -195,43 +204,18 @@ int check(const std::vector<std::string>& args) {
 
 // ---- redact
 
-// The policy for a folder: its own GUARDS.md with those above it, up to the top of the repository. The search stops below the
-// home folder and the folder for temporary files.
+// The policy of a folder: its GUARDS.md, or the defaults when it has none, and then it says so. It does not look for a file
+// above the folder it was started for. A link that leads nowhere counts as a file that cannot be read.
 guards::Policy policy_for(const fs::path& dir) {
+  const fs::path file = dir / "GUARDS.md";
   std::error_code error;
-  fs::path here = fs::weakly_canonical(dir, error);
-  if (error) here = dir;
-  const auto real = [](const fs::path& path) {
-    std::error_code ignored;
-    const fs::path out = fs::weakly_canonical(path, ignored);
-    return ignored ? path : folder(out);
-  };
-  const fs::path temporary = real(fs::temp_directory_path(error));
-  const char* const home = std::getenv(
-#ifdef _WIN32
-      "USERPROFILE"
-#else
-      "HOME"
-#endif
-  );
-  const fs::path own = home == nullptr || *home == '\0' ? fs::path() : real(home);
-
-  std::vector<fs::path> chain = {here};
-  while (!fs::exists(chain.back() / ".git", error)) {
-    const fs::path above = chain.back().parent_path();
-    if (above == chain.back() || above.empty() || above == temporary || above == own) break;
-    chain.push_back(above);
+  if (!fs::exists(fs::symlink_status(file, error))) {
+    print(stderr, "No GUARDS.md in " + utf8(dir.u8string()) + ": the defaults are used\n");
+    return guards::Policy();
   }
-  std::optional<guards::Policy> policy;
-  for (auto place = chain.rbegin(); place != chain.rend(); ++place) {
-    const fs::path file = *place / "GUARDS.md";
-    if (!fs::exists(file, error)) continue;
-    const std::optional<std::string> text = read_file(file);
-    if (!text) throw std::runtime_error("cannot read " + utf8(file.u8string()));
-    const guards::Policy next = guards::parse_policy(*text);
-    policy = policy ? guards::merge_policies(*policy, next) : next;
-  }
-  return policy.value_or(guards::Policy());
+  const std::optional<std::string> text = read_file(file);
+  if (!text) throw std::runtime_error("cannot read " + utf8(file.u8string()));
+  return guards::parse_policy(*text);
 }
 
 // Reads what is there, and waits only when there is nothing. So text goes on as it comes.

@@ -36,6 +36,15 @@ case "$1" in
     try "the $cases shared cases" shared elixir_package guards.verify_conformance --fixtures ../../conformance/guards-md-v1/fixtures.json ;;
   php)
     try "the $cases shared cases and the package's own tests" shared php packages/guards-php/test_guards.php ;;
+  cpp)
+    built="$(mktemp -d)" || exit 1
+    end=""
+    case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) built="$(cygpath -m "$built")"; end=".exe";; esac
+    try "configure C++" cmake -S packages/guards-cpp -B "$built" -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE="$built" -DGUARDS_WARNINGS_ARE_ERRORS=ON
+    try "build C++" cmake --build "$built" --config Release --parallel 2
+    try "the $cases shared cases" shared "$built/guards-md$end" verify-conformance
+    try "the package's own tests" ctest --test-dir "$built" -C Release --output-on-failure ;;
   go)
     try "go vet" go vet ./...
     try "the package's own tests" go test ./... -count=1

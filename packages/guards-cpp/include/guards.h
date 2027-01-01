@@ -41,16 +41,22 @@ typedef struct guards_detection {
   size_t end;
 } guards_detection;
 
-/* The version, such as "1.4.0". */
+/* The version, such as "1.5.0". */
 const char *guards_version(void);
 
 /* Reads the text of a GUARDS.md file. On GUARDS_WRONG_FILE `error` says what is wrong and in which line; it can be NULL. */
 int guards_policy_parse(const char *markdown, size_t length, guards_policy **policy, guards_text *error);
 
-/* The policy for a folder with a GUARDS.md of its own below another one. */
-int guards_policy_merge(const guards_policy *parent, const guards_policy *child, guards_policy **merged);
+/* Reads only the closed files listed in a GUARDS.md below the top. Use the result with guards_policy_merge. */
+int guards_policy_parse_subfolder(const char *markdown, size_t length, guards_policy **policy, guards_text *error);
 
-/* Everything the file says, as JSON. This is also the way to `actions`: the library reads them and does not stop a call. */
+/* The policy for a folder that has a GUARDS.md of its own below the one at the top: the upper policy with the patterns of
+ * the lower file behind its own. `child_folder` is the folder of the lower file as seen from the top, such as "apps/pay".
+ * An empty folder means the top. A bad folder gives GUARDS_WRONG_FILE. The error text is optional. */
+int guards_policy_merge(const guards_policy *parent, const guards_policy *child, const char *child_folder, size_t length,
+                        guards_policy **merged, guards_text *error);
+
+/* Everything the file says, as JSON, with the names that the shared test cases use, such as piiRedaction.denyPaths. */
 int guards_policy_json(const guards_policy *policy, guards_text *json);
 
 void guards_policy_free(guards_policy *policy);

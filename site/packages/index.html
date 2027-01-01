@@ -371,7 +371,7 @@
     <section id="examples" class="doc-section" aria-labelledby="examples-title">
       <div class="wrap">
         <h2 id="examples-title">The same example in each language</h2>
-        <p>A made-up OpenAI key arrives in two pieces, as it would in a streamed reply, and two file paths are checked. We run all nine on every change, and each one prints this:</p>
+        <p>A made-up OpenAI key arrives in two pieces, as it would in a streamed reply, and two file paths are checked. We run all ten on every change, and each one prints this:</p>
         <div class="code-frame prints">
           <!-- prints: scripts/site/packages.mjs writes this -->
           <pre id="prints" class="code-body" tabindex="0" role="group" aria-label="What every example prints">[OPENAI_KEY_REDACTED]
@@ -707,9 +707,8 @@ foreach (['.env', 'src/index.ts'] as $path) {
 int main() {
   const guards::Policy policy = guards::parse_policy(R"(---
 guards_spec: "1.0"
-pii_redaction:
-  deny_paths:
-    - "**/.env"
+deny_paths:
+  - ".env"
 ---
 )");
 

@@ -2499,38 +2499,30 @@ AGENTS_MD_LINK_BLOCK = (
     "<!-- guards-md:end -->\n"
 )
 
-# What stood between the marks in earlier versions: the SHA-256 of each line, shortened. The list in guards-md.mjs is the same.
-_EARLIER_LINES = frozenset(
-    (
-        "c690964e8023ff3e",
-        "1a1fcf3648f40c1f",
-        "c12a232506b0f389",
-        "ac02a7a4f40eb4a8",
-        "a68afa4dea5ba5d6",
-        "47cd6e388fb03eb3",
-        "e9ca3aa1e77fa387",
-        "af4046c1d4625c11",
-        "975eb88437ff9f0e",
-        "023c700bc18c0a06",
-        "21260b99f7451742",
-        "2a65a3ba9487ddbf",
-        "a384c048d2523cf4",
-        "84548ab9cf407ee7",
-        "1bbdd5e1a663ad03",
-        "cde9c14b0e1c7e55",
-        "2a2a09ecc9c81993",
-        "917e67a74b5ac362",
-    )
+# What stood between the marks before: a row for each earlier version, the last one first, with the SHA-256 of each line, shortened.
+# guards-md.mjs has the same rows.
+_EARLIER_BLOCKS = (
+    ("912452e7a8d72e14", "e3c9458fb881fbb5", "af4046c1d4625c11", "901a411e44cd9a0a"),
+    ("912452e7a8d72e14", "ac02a7a4f40eb4a8", "e9ca3aa1e77fa387", "47cd6e388fb03eb3"),
+    ("912452e7a8d72e14", "ac02a7a4f40eb4a8", "a68afa4dea5ba5d6", "47cd6e388fb03eb3"),
+    ("912452e7a8d72e14", "c690964e8023ff3e", "1a1fcf3648f40c1f", "c12a232506b0f389"),
+    ("912452e7a8d72e14", "1bbdd5e1a663ad03", "cde9c14b0e1c7e55", "2a2a09ecc9c81993", "917e67a74b5ac362", "84548ab9cf407ee7"),
+    ("912452e7a8d72e14", "023c700bc18c0a06", "21260b99f7451742", "2a65a3ba9487ddbf", "a384c048d2523cf4", "84548ab9cf407ee7"),
 )
 
 
 def _own_lines_in_block(inside: Sequence[str]) -> List[str]:
-    """Return the lines between the marks that a person put there. A formatter may have wrapped ours."""
+    """Return the lines between the marks that a person put there.
 
-    def joined(part: Sequence[str]) -> str:
-        return re.sub(r"^[*+] ", "- ", re.sub(r"\s+", " ", " ".join(part)).strip())
+    Ours are the lines of one version of the block, the one it has the most of, and each of them once. A formatter may have wrapped them.
+    """
 
-    known = {joined([line]) for line in AGENTS_MD_LINK_BLOCK.split("\n")}
+    def line_sum(part: Sequence[str]) -> str:
+        said = re.sub(r"^[*+] ", "- ", re.sub(r"\s+", " ", " ".join(part)).strip())
+        return hashlib.sha256(said.encode("utf-8")).hexdigest()[:16]
+
+    marks = (AGENTS_MD_FENCE_START, AGENTS_MD_FENCE_END)
+    now = tuple(line_sum([line]) for line in AGENTS_MD_LINK_BLOCK.split("\n") if line and line not in marks)
     parts: List[List[str]] = []  # a heading, an entry or a paragraph, with the lines it goes on over
     for i, line in enumerate(inside):
         starts = re.match(r"\s*(?:#|[-*+] |>|\||```|~~~|<!--|[0-9]+\. )", line) is not None
@@ -2538,15 +2530,20 @@ def _own_lines_in_block(inside: Sequence[str]) -> List[str]:
             parts.append([line])
         else:
             parts[-1].append(line)
-    own: List[str] = []
-    for part in parts:
-        n = len(part)
-        while n > 0:
-            said = joined(part[:n])
-            if said and (said in known or hashlib.sha256(said.encode("utf-8")).hexdigest()[:16] in _EARLIER_LINES):
-                break
-            n -= 1
-        own.extend(part[n:])
+    sums = [[line_sum(part[: n + 1]) for n in range(len(part))] for part in parts]
+    ours: Dict[int, int] = {}  # a part, and how many of its lines the line of ours takes up
+    for version in (now, *_EARLIER_BLOCKS):
+        found: Dict[int, int] = {}
+        below = -1
+        for one in reversed(version):
+            at = [i for i, said in enumerate(sums) if i not in found and one in said]
+            if at:
+                # Of two with the same words, ours is the one in front of our next line, or else the first.
+                below = max((i for i in at if i < below), default=at[0])
+                found[below] = sums[below].index(one) + 1
+        if len(found) > len(ours):
+            ours = found
+    own = [line for i, part in enumerate(parts) for line in part[ours.get(i, 0) :]]
     while own and not own[0].strip():
         own.pop(0)
     while own and not own[-1].strip():

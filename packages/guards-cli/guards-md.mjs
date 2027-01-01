@@ -8315,13 +8315,17 @@ function isOwnFile(dir, name) {
     return false;
   }
 }
+// What to do next, where the reason does not say it.
+const withNextStep = (why) => `${why}.${/run this again$/.test(why) ? '' : ' Put that right, then run this again.'}`;
 // The check that stands in .guards now, or null. Ends the program before anything is written when the place is taken by something else, or
-// when the check or its note may not be written. `looks` is for sync --check, which writes nothing and runs on read-only copies too.
+// when the check or its note may not be read or written. `looks` is for sync --check, which writes nothing and runs on read-only copies too.
 function ownHookOrExit(dir, looks = false) {
   const hookPath = path.join(dir, HOOK_FILE);
+  const noteFile = path.join(dir, '.guards/managed.json');
   try {
     refuseElsewhere(dir, hookPath);
-    if (!looks) for (const file of [hookPath, path.join(dir, '.guards/managed.json')]) refuseUnwritable(file);
+    if (!looks) for (const file of [hookPath, noteFile]) refuseUnwritable(file);
+    readOwnText(noteFile); // it is written last, and what is wrong with it has to come out first
     const now = readOwnText(hookPath);
     const name = now === null ? 'managed.json' : 'deny-paths-hook.mjs';
     const file = path.join(dir, '.guards', name);
@@ -8329,7 +8333,7 @@ function ownHookOrExit(dir, looks = false) {
     return now;
   } catch (err) {
     if (!(err instanceof LeaveAlone)) throw err;
-    console.error(`No agent was set up. ${err.message}.`);
+    console.error(`No agent was set up. ${withNextStep(err.message)}`);
     process.exit(1);
   }
 }
@@ -8540,13 +8544,19 @@ function lostCheck(agent, dir, below) {
 }
 
 // What is wrong with the check of an agent that was to be set up here, or null. What it said on the day of the installation does not count: settings
-// are deleted, written over and broken later.
+// are deleted, written over and broken later. Of the agents without a hook only Aider starts the check, after an edit.
 function whatIsLost(agent, dir, below) {
+  if (AGENTS_WITHOUT_HOOK.includes(agent) && agent !== 'aider') return null;
   const [rel] = AGENT_FILES[agent];
   const file = path.join(dir, rel);
   const found = (reason, todo) => ({ agent, file: rel, reason, todo });
   try {
-    if (readOwnText(file) === null) return found(`${rel} is not there`, PUT_BACK);
+    const text = readOwnText(file);
+    if (text === null) return found(`${rel} is not there`, PUT_BACK);
+    if (agent === 'aider') {
+      const lacks = aiderLacks(text);
+      return lacks && { ...found(lacks.reason, lacks.todo), inPart: true };
+    }
     const settings = HOOK_EVENTS[agent] || agent === 'antigravity' ? openSettings(file, agentComments(agent)).value : null;
     if (checkOfAgent(agent, dir, below) === '') return found(`${rel} does not start the check`, PUT_BACK);
     const off = agent === 'claude' ? claudeHooksOff(dir) : '';
@@ -8734,6 +8744,7 @@ function withIgnoreBlock(text, denyPaths) {
   return sameLines(text.slice(at.from, at.to), block) ? text : `${text.slice(0, at.from)}${withLineEndsOf(text, block)}${text.slice(at.to)}`;
 }
 
+const hasIgnoreMark = (text) => text.split(/\r?\n/).some((l) => [IGNORE_START, IGNORE_END].includes(l.trimEnd()));
 function withoutIgnoreBlock(text) {
   const at = findBlock(text, IGNORE_START, IGNORE_END);
   return at ? `${text.slice(0, at.from)}${text.slice(at.to)}` : text;
@@ -8754,57 +8765,91 @@ const withoutAddedLines = (text, at) => {
   return at.to === text.length && !text.endsWith('\n') ? withoutLastEnd(before) : before + text.slice(at.to);
 };
 
-// What stood between our marks in AGENTS.md before this version, in the template on the site too: the SHA-256 of each line, shortened.
-const EARLIER_LINES = new Set([
-  'c690964e8023ff3e', '1a1fcf3648f40c1f', 'c12a232506b0f389', 'ac02a7a4f40eb4a8', 'a68afa4dea5ba5d6', '47cd6e388fb03eb3', 'e9ca3aa1e77fa387', 'af4046c1d4625c11', '975eb88437ff9f0e',
-  '023c700bc18c0a06', '21260b99f7451742', '2a65a3ba9487ddbf', 'a384c048d2523cf4', '84548ab9cf407ee7', '1bbdd5e1a663ad03', 'cde9c14b0e1c7e55', '2a2a09ecc9c81993', '917e67a74b5ac362',
-]);
-const LLMS_LINK = /^- \[GUARDS\.md\]\((\S+)\): (?:The files that stay closed to coding agents in this repository|Deterministic GUARDS\.md 1\.0 boundary, streaming redaction, and deny_paths policy enforced by host hooks and CI)\.$/;
-// A formatter may wrap a line of ours, or write another sign in front of it.
+// What stood between our marks before: a row for each earlier version of the block in that document, the last one first, with the SHA-256 of each
+// line, shortened. The last two rows of AGENTS.md were the template on the site.
+const EARLIER_BLOCKS = {
+  'AGENTS.md': [
+    ['912452e7a8d72e14', 'e3c9458fb881fbb5', 'af4046c1d4625c11', '901a411e44cd9a0a'],
+    ['912452e7a8d72e14', 'ac02a7a4f40eb4a8', 'e9ca3aa1e77fa387', '47cd6e388fb03eb3'],
+    ['912452e7a8d72e14', 'ac02a7a4f40eb4a8', 'a68afa4dea5ba5d6', '47cd6e388fb03eb3'],
+    ['912452e7a8d72e14', 'c690964e8023ff3e', '1a1fcf3648f40c1f', 'c12a232506b0f389'],
+    ['912452e7a8d72e14', '1bbdd5e1a663ad03', 'cde9c14b0e1c7e55', '2a2a09ecc9c81993', '917e67a74b5ac362', '84548ab9cf407ee7'],
+    ['912452e7a8d72e14', '023c700bc18c0a06', '21260b99f7451742', '2a65a3ba9487ddbf', 'a384c048d2523cf4', '84548ab9cf407ee7'],
+  ],
+  'llms.txt': [['cd3474d5d1b22963', '2eda734d7acb66c7']],
+};
+// A formatter may wrap a line of ours, or write another sign in front of it. The address in llms.txt is the person's choice and does not count.
 const asOneLine = (lines) => lines.join(' ').replace(/\s+/g, ' ').trim().replace(/^[*+] /, '- ');
-const lineSum = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
+const LLMS_LINK = /^(- \[GUARDS\.md\])\((.+?)\)(?=: )/;
+const lineSum = (lines) => createHash('sha256').update(asOneLine(lines).replace(LLMS_LINK, '$1')).digest('hex').slice(0, 16);
 
-// A block of ours is written anew as a whole. What a person put between its marks goes below the end mark first, and `moved` is that.
-function moveOwnLinesOut(text, block = '') {
+// The parts of a block that start with a line of this version, and how many of their lines it takes up. Each line of ours counts once: of two with
+// the same words the one in front of our next line, or else the first, since a person mostly adds at the end.
+function linesOfVersion(sums, version) {
+  const found = new Map();
+  let next;
+  for (const sum of [...version].reverse()) {
+    const at = [...sums.keys()].filter((i) => !found.has(i) && sums[i].includes(sum));
+    const part = at.filter((i) => i < next).pop() ?? at[0];
+    if (part === undefined) continue;
+    found.set(part, sums[part].indexOf(sum) + 1);
+    next = part;
+  }
+  return found;
+}
+
+// The block between our marks in parts, and `ours`: how many lines at the start of a part are ours. These are the lines of one version of this
+// document's block, the one it has the most of. Words that we use in another one are the person's here. Null where the marks are no pair.
+function readFence(text, doc, block = '') {
   const { lines, plain } = splitLines(text);
   const { starts, ends } = scanAgentsFenceMarkers(plain);
-  if (starts.length !== 1 || ends.length !== 1 || ends[0] < starts[0]) return { text, moved: [] };
-  const known = new Set(`${AGENTS_MD_LINK_BLOCK}${buildLlmsTxtLinkBlock()}${block}`.split(/\r?\n/).map((l) => asOneLine([l])));
+  if (starts.length !== 1 || ends.length !== 1 || ends[0] < starts[0]) return null;
   const parts = []; // a heading, an entry or a paragraph, with the lines it goes on over
   for (let i = starts[0] + 1; i < ends[0]; i += 1) {
     const isNew = parts.length === 0 || plain[i].trim() === '' || plain[i - 1].trim() === '' || isStructuralMarkdownLine(plain[i]);
     if (isNew) parts.push([i]);
     else parts[parts.length - 1].push(i);
   }
-  const isOurs = (part) => {
-    const said = asOneLine(part.map((i) => plain[i]));
-    return said !== '' && (known.has(said) || LLMS_LINK.test(said) || EARLIER_LINES.has(lineSum(said)));
-  };
-  const own = parts.flatMap((part) => {
-    let n = part.length;
-    while (n > 0 && !isOurs(part.slice(0, n))) n -= 1;
-    return part.slice(n);
+  const sums = parts.map((part) => part.map((_, n) => lineSum(part.slice(0, n + 1).map((i) => plain[i]))));
+  const now = [block, doc === 'llms.txt' ? buildLlmsTxtLinkBlock() : AGENTS_MD_LINK_BLOCK]
+    .map((b) => b.split(/\r?\n/).filter((l) => l.trim() !== '' && l !== FENCE_START && l !== FENCE_END).map((l) => lineSum([l])));
+  const ours = [...now, ...EARLIER_BLOCKS[doc]].map((version) => linesOfVersion(sums, version)).reduce((most, one) => (one.size > most.size ? one : most));
+  // Two links in our words with another address: nobody can say which of them is ours.
+  const said = (i, sum) => asOneLine(parts[i].slice(0, sums[i].indexOf(sum) + 1).map((l) => plain[l]));
+  const inDoubt = [...ours.keys()].filter((i) => {
+    const sum = sums[i][ours.get(i) - 1];
+    return parts.some((_, other) => !ours.has(other) && sums[other].includes(sum) && said(other, sum) !== said(i, sum));
   });
+  return { lines, plain, start: starts[0], end: ends[0], parts, ours, inDoubt };
+}
+
+// A block of ours is written anew as a whole. What a person put between its marks goes below the end mark first, and `moved` is that. When the
+// block is taken out for good (`isLast`), a line in doubt counts as the person's.
+function moveOwnLinesOut(text, doc, { block = '', isLast = false } = {}) {
+  const found = readFence(text, doc, block);
+  if (!found) return { text, moved: [] };
+  const { lines, plain, start, end, parts, ours, inDoubt } = found;
+  const own = parts.flatMap((part, i) => part.slice((!(isLast && inDoubt.includes(i)) && ours.get(i)) || 0));
   while (own.length > 0 && plain[own[0]].trim() === '') own.shift();
   while (own.length > 0 && plain[own[own.length - 1]].trim() === '') own.pop();
   if (own.length === 0) return { text, moved: [] };
-  const eol = lines[starts[0]].endsWith('\r\n') ? '\r\n' : '\n';
-  const rest = lines.slice(ends[0] + 1);
+  const eol = lines[start].endsWith('\r\n') ? '\r\n' : '\n';
+  const rest = lines.slice(end + 1);
   return {
     text: [
-      ...lines.slice(0, ends[0]).filter((_, i) => !own.includes(i)), plain[ends[0]], eol, eol, ...own.map((i) => lines[i]),
-      ...(rest.length > 0 && plain[ends[0] + 1].trim() !== '' ? [eol] : []), ...rest,
+      ...lines.slice(0, end).filter((_, i) => !own.includes(i)), plain[end], eol, eol, ...own.map((i) => lines[i]),
+      ...(rest.length > 0 && plain[end + 1].trim() !== '' ? [eol] : []), ...rest,
     ].join(''),
     moved: own.map((i) => plain[i]).filter((l) => l.trim() !== ''),
   };
 }
 const tellMoved = (name, moved, dryRun = false) => `${name}: ${moved.length === 1 ? 'a line' : `${moved.length} lines`} of your own stood inside the block that guards-md writes, and ${dryRun ? 'would go' : moved.length === 1 ? 'stands' : 'stand'} below it${dryRun ? '' : ' now'}: ${moved[0].trim()}${moved.length > 1 ? ' ...' : ''}`;
 
-// The address that the link in our block of llms.txt has.
+// The address that the link in our block of llms.txt has: that of our own line, or else of a line that a person made of it.
 function linkedPolicyUrl(text) {
-  const { plain } = splitLines(text);
-  const { starts, ends } = scanAgentsFenceMarkers(plain);
-  return plain.slice(starts[0], ends[0]).map((l) => /^- \[GUARDS\.md\]\((\S+)\): /.exec(l)?.[1]).find(Boolean) || '/GUARDS.md';
+  const { plain, parts, ours } = readFence(text, 'llms.txt') || { parts: [] };
+  const links = parts.map((part, i) => ({ isOurs: ours.has(i), url: LLMS_LINK.exec(asOneLine(part.map((l) => plain[l])))?.[2] })).filter((l) => l.url);
+  return (links.find((l) => l.isOurs) || links.find((l) => !/\s/.test(l.url)))?.url || '/GUARDS.md';
 }
 
 function computeHtmlFencedContent(existingText, block, defaultHeader = '') {
@@ -8812,7 +8857,7 @@ function computeHtmlFencedContent(existingText, block, defaultHeader = '') {
     return defaultHeader ? `${defaultHeader}\n\n${block}` : block;
   }
   if (existingText.startsWith('\uFEFF')) return `\uFEFF${computeHtmlFencedContent(existingText.slice(1), block)}`;
-  const { text } = moveOwnLinesOut(existingText, block);
+  const { text } = moveOwnLinesOut(existingText, 'llms.txt', { block });
   const { lines, plain } = splitLines(text);
   const { starts, ends } = scanAgentsFenceMarkers(plain);
   if (starts.length > 1 || starts.length !== ends.length || ends[0] < starts[0]) {
@@ -8904,7 +8949,7 @@ export function insertOrUpdateEarlyFence(existingText, block = AGENTS_MD_LINK_BL
   let text = String(existingText ?? '');
   // The mark of an editor in front of the first line stays in front of ours.
   if (text.startsWith('\uFEFF')) return `\uFEFF${insertOrUpdateEarlyFence(text.slice(1), block)}`;
-  ({ text } = moveOwnLinesOut(text, block));
+  ({ text } = moveOwnLinesOut(text, 'AGENTS.md', { block }));
   const windows = (text.match(/\r\n/g) || []).length;
   const eol = windows > (text.match(/\n/g) || []).length - windows ? '\r\n' : '\n';
   const blockLines = block.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n');
@@ -8929,7 +8974,7 @@ export function insertOrUpdateEarlyFence(existingText, block = AGENTS_MD_LINK_BL
     const atTheEnd = h2Lines.some((h) => h < s) && fenced.includes('Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md)');
     if (e === lines.length - 1 && !text.endsWith('\n') && !atTheEnd) return lines.slice(0, s).join('') + withoutLastEnd(made);
     if (!atTheEnd) return `${lines.slice(0, s).join('')}${made}${lines.slice(e + 1).join('')}`;
-    text = removeHtmlFence(text);
+    text = removeHtmlFence(text, 'AGENTS.md');
     ({ lines, plain } = splitLines(text));
   }
 
@@ -8958,13 +9003,13 @@ export function insertOrUpdateEarlyFence(existingText, block = AGENTS_MD_LINK_BL
   return text + (said ? eol : '') + made;
 }
 
-// A text without our block, or null when it holds none.
-function removeHtmlFence(before) {
+// A document without our block, or null when it holds none.
+function removeHtmlFence(before, doc) {
   if (before.startsWith('\uFEFF')) {
-    const rest = removeHtmlFence(before.slice(1));
+    const rest = removeHtmlFence(before.slice(1), doc);
     return rest === null ? null : `\uFEFF${rest}`;
   }
-  const { text } = moveOwnLinesOut(before);
+  const { text } = moveOwnLinesOut(before, doc, { isLast: true });
   const { lines, plain } = splitLines(text);
   const { starts, ends } = scanAgentsFenceMarkers(plain);
   if (starts.length !== 1 || ends.length !== 1 || ends[0] < starts[0]) return null;
@@ -9057,8 +9102,10 @@ const openCodeRuleKey = (r) => `${r?.action}:${r?.resource}:${r?.effect}`;
 
 // What was installed here. 1.3.2 and earlier kept the note out of git, so a second clone has none or an empty one, and a merge can
 // damage it. Then what those versions wrote is recognised by its order, and `guessed` says why, so that a person can be told.
+// A note that is there and may not be read is no reason to guess: `unread` is the reason then.
 function readManagedManifest(dir) {
   const file = path.join(dir, '.guards', 'managed.json');
+  const empty = { agents: [], notSetUp: [], claudePermissionsDeny: [], openCodePermissions: [], createdFiles: [], wereEmpty: {}, asWritten: {} };
   let note = null;
   let why = 'This checkout holds no note of what was installed (versions before 1.3.3 kept it out of git)';
   try {
@@ -9071,7 +9118,8 @@ function readManagedManifest(dir) {
         why = `${file}, the note of what was installed, is empty`;
       }
     }
-  } catch {
+  } catch (err) {
+    if (err.isUnread) return { ...empty, unread: err.reason };
     // damaged
   }
   const below = gitFolderBelowTop(dir) || '';
@@ -9081,7 +9129,6 @@ function readManagedManifest(dir) {
     const known = (list) => (Array.isArray(list) ? list.filter((a) => ALL_CODING_AGENTS.includes(a)) : []);
     return { wereEmpty: {}, asWritten: {}, ...note, agents: known(note.agents), notSetUp: known(note.notSetUp), old: !Array.isArray(note.agents) };
   }
-  const empty = { agents: [], notSetUp: [], claudePermissionsDeny: [], openCodePermissions: [], createdFiles: [], wereEmpty: {}, asWritten: {} };
   if (!installed) return empty;
   let listed = [];
   try {
@@ -9558,6 +9605,24 @@ function withoutAiderBlock(text, at) {
   const entryFollows = (i) => /^\s*- /.test(lines.slice(i + 1).find((l) => isOwnAiderLine(l) && !l.trim().startsWith('#')) || '');
   return text.slice(0, at.from) + lines.filter((l, i) => isOwnAiderLine(l) || (l.trim() === 'read:' && entryFollows(i))).join('') + text.slice(at.to);
 }
+// A second `read:` or `lint-cmd:` key would replace the user's own when Aider reads the file.
+const setsAiderKeys = (text) => /^["']?(?:read|lint-cmd)["']?\s*:/m.test(text);
+// What is gone from the Aider settings of what we put there, and what to do: null where nothing is, and where the person was told at the start what
+// to add to settings of their own.
+function aiderLacks(text) {
+  const at = findBlock(text, IGNORE_START, IGNORE_END);
+  const block = aiderLines(text, at);
+  const theirs = withoutAddedLines(text, at);
+  const hasOwn = block.some(isOwnAiderLine);
+  if (!hasOwn && (theirs.includes('deny-paths-hook.mjs') || setsAiderKeys(theirs))) return null;
+  const lacks = [['GUARDS.md', 'no GUARDS.md under read', 'put GUARDS.md under read'], [AIDER_COMMAND, 'no lint-cmd that starts the check', `set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command`]]
+    .filter(([entry]) => !block.some((l) => !l.trim().startsWith('#') && l.includes(entry)));
+  if (lacks.length === 0) return null;
+  return {
+    reason: `${AGENT_FILES.aider[0]} has ${lacks.map(([, what]) => what).join(' and ')}`,
+    todo: hasOwn ? `There are lines of your own between the marks of guards-md, so do this by hand: ${lacks.map(([, , todo]) => todo).join(', and ')}` : PUT_BACK,
+  };
+}
 const GOOSE_LINE = '<!-- guards-md:managed --> Follow deterministic policy rules in GUARDS.md.';
 const ROO_RULE = '<!-- guards-md:managed -->\n# GUARDS.md Enforcement\n\nFollow all boundaries and `deny_paths` rules declared in `GUARDS.md`. Never read or print secrets matching `deny_paths`.\n';
 const CONTINUE_RULE = '---\nname: GUARDS.md Policy\nalwaysApply: true\n---\n\n<!-- guards-md:managed -->\nFollow all boundaries and `deny_paths` rules declared in `GUARDS.md`.\n';
@@ -9571,8 +9636,17 @@ function planSettings(ctx, agent, change, made = {}) {
   const were = emptyParts(opened.value);
   const filled = opened.text !== null && !opened.root ? [''] : were.filter((p) => !emptyParts(wanted).includes(p));
   const rel = AGENT_FILES[agent][0];
-  const shapes = shapesIn(opened, wanted, filled);
-  return { writes: [[file, settingsText(opened, wanted)]], settings: wanted, wereEmpty: filled.length > 0 ? { [rel]: filled } : {}, asWritten: Object.keys(shapes).length > 0 ? { [rel]: shapes } : {} };
+  // What an earlier run noted of a place stays, since that is how the person had it, until the place itself is taken out of the file.
+  const stands = (name) => Boolean(opened.root && partAt(opened.root, name));
+  const had = (ctx.note.wereEmpty[rel] || []).filter(stands);
+  const written = Object.entries(ctx.note.asWritten[rel] || {}).filter(([name]) => stands(name));
+  const shapes = Object.entries(shapesIn(opened, wanted, filled)).filter(([name]) => !had.includes(name));
+  return {
+    writes: [[file, settingsText(opened, wanted)]],
+    settings: wanted,
+    wereEmpty: { [rel]: [...new Set([...had, ...filled])] },
+    asWritten: { [rel]: Object.fromEntries([...shapes, ...written]) },
+  };
 }
 
 // How the empty places that we fill were written, where that was not the plain {} or [] that stays when our part goes: null, { }, a blank file.
@@ -9731,16 +9805,10 @@ const PLANS = {
     const file = path.join(ctx.dir, AGENT_FILES.aider[0]);
     const text = readOwnText(file) || '';
     const at = findBlock(text, IGNORE_START, IGNORE_END);
-    const block = aiderLines(text, at);
-    if (block.some(isOwnAiderLine)) {
-      const works = block.some((l) => l.includes('GUARDS.md')) && block.some((l) => l.includes(AIDER_COMMAND));
-      if (!works) process.exitCode = 1; // it was set up there, and is not any more
-      return { writes: [], byHand: works ? [] : [`${ctx.here(file)} has lines of your own between the marks of guards-md, so it is left as it is. To have the check there: put GUARDS.md under read, and set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command.`] };
-    }
+    if (aiderLines(text, at).some(isOwnAiderLine)) return { writes: [], lacks: aiderLacks(text) };
     const theirs = withoutAddedLines(text, at);
     if (theirs.includes('deny-paths-hook.mjs')) return { writes: at ? [[file, theirs]] : [] };
-    // A second `read:` or `lint-cmd:` key would replace the user's own when Aider reads the file.
-    if (/^["']?(?:read|lint-cmd)["']?\s*:/m.test(theirs)) {
+    if (setsAiderKeys(theirs)) {
       return { writes: at ? [[file, theirs]] : [], byHand: [`${ctx.here(file)} already sets read or lint-cmd, so it is left as it is. To add the check by hand: put GUARDS.md under read, and set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command.`] };
     }
     const ours = withLineEndsOf(text, AIDER_BLOCK);
@@ -9947,6 +10015,7 @@ function cmdInit(args) {
   let noLinkAgents = false;
   let linkLlmsTxt = false;
   let policyUrl = '/GUARDS.md';
+  let hasPolicyUrl = false;
   let fromRepo = false;
   let installHooks = false;
   let force = false;
@@ -9973,6 +10042,7 @@ function cmdInit(args) {
         process.exit(1);
       }
       policyUrl = args[i + 1];
+      hasPolicyUrl = true;
       i += 1;
     } else if (a === '--link-agents-md') {
       explicitLinkAgents = true;
@@ -10061,7 +10131,7 @@ function cmdInit(args) {
         agentsText = readOwnText(agentsPath);
         nextAgentsText = insertOrUpdateEarlyFence(agentsText, AGENTS_MD_LINK_BLOCK);
         if (nextAgentsText !== agentsText) refuseUnwritable(agentsPath);
-        const { moved } = moveOwnLinesOut(agentsText);
+        const { moved } = moveOwnLinesOut(agentsText, 'AGENTS.md');
         if (moved.length > 0) notes.push(tellMoved('AGENTS.md', moved, dryRun));
       } else if (linkAgentsMd) nextAgentsText = `# AGENTS.md\n\n${AGENTS_MD_LINK_BLOCK}`;
     } catch (err) {
@@ -10123,10 +10193,11 @@ function cmdInit(args) {
       refuseElsewhere(dir, llmsPath);
       refuseDeadLink(llmsPath);
       const existing = readOwnText(llmsPath);
-      const nextLlms = computeHtmlFencedContent(existing ?? '', buildLlmsTxtLinkBlock(policyUrl), existing === null ? '# Project Documentation' : '');
+      const block = buildLlmsTxtLinkBlock(hasPolicyUrl ? policyUrl : linkedPolicyUrl(existing ?? '')); // an address that was chosen once stays
+      const nextLlms = computeHtmlFencedContent(existing ?? '', block, existing === null ? '# Project Documentation' : '');
       if (nextLlms !== existing) {
         refuseUnwritable(llmsPath);
-        const { moved } = moveOwnLinesOut(existing ?? '');
+        const { moved } = moveOwnLinesOut(existing ?? '', 'llms.txt');
         if (moved.length > 0) notes.push(tellMoved('llms.txt', moved, dryRun));
         write(llmsPath, nextLlms);
         madeLlms = existing === null;
@@ -10310,11 +10381,13 @@ function applyHooksInstallation(args, opts = {}) {
       for (const [file, text, mode] of writes) put(file, text, mode);
       for (const plan of plans) {
         Object.assign(next, plan.note);
-        Object.assign(next.wereEmpty, plan.wereEmpty);
-        Object.assign(next.asWritten, plan.asWritten);
+        for (const key of ['wereEmpty', 'asWritten']) for (const [rel, found] of Object.entries(plan[key] || {})) {
+          if (Object.keys(found).length > 0) next[key][rel] = found;
+          else delete next[key][rel];
+        }
         byHand.push(...(plan.byHand || []));
         gone.push(...(plan.gone || []));
-        const part = plan.settings && callsNotAsked(agent, plan.settings, (h) => whoseHook(h, agent, dir, ctx.below), AGENT_FILES[agent][0]);
+        const part = plan.lacks || (plan.settings && callsNotAsked(agent, plan.settings, (h) => whoseHook(h, agent, dir, ctx.below), AGENT_FILES[agent][0]));
         if (part) inPart.push({ agent, file: AGENT_FILES[agent][0], ...part });
       }
       done.push(agent);
@@ -10451,7 +10524,7 @@ function cmdInstallHooks(args) {
 const OWN_DOCS = [['AGENTS.md', '# AGENTS.md'], ['llms.txt', '# Project Documentation']];
 function isOwnDoc(file, header) {
   try {
-    return removeHtmlFence(readOwnText(file) || '')?.trim() === header;
+    return removeHtmlFence(readOwnText(file) || '', path.basename(file))?.trim() === header;
   } catch {
     return false;
   }
@@ -10488,13 +10561,14 @@ function cmdSync(args) {
   const note = readManagedManifest(dir);
   const git = gitCheckOf(dir, below);
   const standing = (agent) => checkOfAgent(agent, dir, below) !== '';
-  // An agent in the note that has lost its hook gets it back. In a checkout without a settings file that git ignores there is nothing to compare.
-  // One that could not be set up gets another try.
-  const agents = ALL_CODING_AGENTS.filter((a) => standing(a) || ([...note.agents, ...note.notSetUp].includes(a) && !(checkOnly && gitIgnored(dir, [AGENT_FILES[a][0]]).length > 0)));
+  // An agent in the note that has lost its hook gets it back, and one that could not be set up gets another try. Only where its settings are not
+  // there, and git keeps them out of every checkout, is there nothing to compare.
+  const isLeftOut = (a) => !fs.existsSync(path.join(dir, AGENT_FILES[a][0])) && gitIgnored(dir, [AGENT_FILES[a][0]]).length > 0;
+  const agents = ALL_CODING_AGENTS.filter((a) => standing(a) || ([...note.agents, ...note.notSetUp].includes(a) && !(checkOnly && isLeftOut(a))));
   const installGit = Boolean(git.at?.own) && (git.files.length > 0 || git.dead.length > 0);
 
   const warnings = [];
-  const lost = agents.filter((a) => !AGENTS_WITHOUT_HOOK.includes(a)).map((a) => lostCheck(a, dir, below)).filter(Boolean);
+  const lost = agents.map((a) => lostCheck(a, dir, below)).filter(Boolean);
   const result = applyHooksInstallation([], { dir, dryRun: effectiveDry, silent: true, explicitAgents: agents, installGit, refresh: true, warnings });
   if (!jsonOut) for (const warning of warnings) console.error(warning);
   const updatedFiles = result.touched;
@@ -10518,7 +10592,7 @@ function cmdSync(args) {
   const refresh = (file, change) => {
     try {
       const cur = readOwnText(file);
-      if (cur === null || removeHtmlFence(cur) === null && !(cur.includes(FENCE_START) && file.endsWith('AGENTS.md'))) return;
+      if (cur === null || removeHtmlFence(cur, path.basename(file)) === null && !(cur.includes(FENCE_START) && file.endsWith('AGENTS.md'))) return;
       if (file.endsWith('AGENTS.md')) inspectAgentsMdTargetOrExit(dir, file);
       const next = change(cur);
       if (sameLines(cur, next)) return;
@@ -10526,7 +10600,7 @@ function cmdSync(args) {
       if (!checkOnly) refuseUnwritable(file);
       if (!effectiveDry) fs.writeFileSync(file, next, 'utf8');
       updatedFiles.push(file);
-      const { moved } = moveOwnLinesOut(cur);
+      const { moved } = moveOwnLinesOut(cur, path.basename(file));
       if (moved.length > 0) tell(tellMoved(path.basename(file), moved, effectiveDry));
     } catch (err) {
       tell(err instanceof LeaveAlone ? `${path.basename(file)} is left as it is: ${err.reason}` : err instanceof Error ? err.message : String(err));
@@ -10629,6 +10703,10 @@ function cmdUninstall(args) {
   const here = hereIn(dir);
   const below = gitFolderBelowTop(dir) || '';
   const note = readManagedManifest(dir);
+  if (note.unread) {
+    console.error(`Nothing was taken out: .guards/managed.json says what was there before guards-md, and ${note.unread}. Once you may read it, run this again.`);
+    process.exit(1);
+  }
   const created = new Set(note.createdFiles);
   const removed = [];
   const left = []; // what could not be cleaned, with the reason
@@ -10641,10 +10719,15 @@ function cmdUninstall(args) {
   if (lock.left.length > 0) process.exitCode = 1;
 
   const put = (file, text) => {
-    refuseElsewhere(dir, file);
-    refuseUnwritable(file);
-    if (!dryRun && text === null) fs.unlinkSync(file);
-    if (!dryRun && text !== null) fs.writeFileSync(file, text, 'utf8');
+    try {
+      refuseElsewhere(dir, file);
+      refuseUnwritable(file);
+      if (!dryRun && text === null) fs.unlinkSync(file);
+      if (!dryRun && text !== null) fs.writeFileSync(file, text, 'utf8');
+    } catch (err) {
+      if (!(err instanceof LeaveAlone) && !err.code) throw err;
+      throw Object.assign(new LeaveAlone(file, err.reason || `it cannot be ${text === null ? 'removed' : 'written'} (${err.code})`), { isOurs: true });
+    }
     removed.push(file);
   };
   // An empty file may have been there before our lines went in. Only remove files we made.
@@ -10654,10 +10737,28 @@ function cmdUninstall(args) {
     if (!left.includes(line)) left.push(line);
   };
   const staysUnread = (file, why) => `${here(file)} stays, because ${why}. Once you may read it, run this again.`;
-  const attempt = (rel, work) => {
+  // What is ours and could not be taken out is named, and the run ends with 1. The note stays too then, for the run that finishes this.
+  let isUnfinished = false;
+  const staysOurs = (file, why) => {
+    say(`${here(file)} could not be cleaned: ${withNextStep(why)}`);
+    process.exitCode = 1;
+    isUnfinished = true;
+  };
+  const noPair = (file, start, end) => staysOurs(file, `the lines ${start} and ${end} are not there as one pair. Take out by hand what guards-md wrote there, and run this again`);
+  // A file in a folder that nobody may open is not the same as no file.
+  const isThere = (file) => {
+    try {
+      return Boolean(fs.statSync(file));
+    } catch (err) {
+      if (['EACCES', 'EPERM'].includes(err.code)) throw err;
+      return false;
+    }
+  };
+  // `isNoted` says that there is something of ours in the file by the note.
+  const attempt = (rel, work, isNoted = false) => {
     const file = path.join(dir, rel);
     try {
-      if (fs.existsSync(file)) work(file);
+      if (isThere(file)) work(file);
     } catch (err) {
       if (!(err instanceof LeaveAlone) && !err.code) throw err;
       let text;
@@ -10675,11 +10776,10 @@ function cmdUninstall(args) {
         return;
       }
       const starts = text.includes('deny-paths-hook.mjs');
-      // Claude Code's settings hold rules of ours beside the line that starts the check, and other files a block of ours.
-      if (!starts && !text.includes('guards-md:') && !(rel === AGENT_FILES.claude[0] && text.includes('.guards/'))) return;
-      process.exitCode = 1;
-      say(`${here(file)} could not be cleaned: ${err.reason || err.message}.`);
-      if (starts) inUse.push(file);
+      // Claude Code's settings hold rules of ours beside the line that starts the check, other files a block of ours or servers behind mcp-guards.
+      if (!err.isOurs && !isNoted && !starts && !text.includes('guards-md:') && !(rel === AGENT_FILES.claude[0] && text.includes('.guards/')) && !(MCP_FILES.includes(rel) && text.includes('mcp-guards'))) return;
+      staysOurs(file, err.reason || `it cannot be used (${err.code})`);
+      if (starts && path.dirname(rel) !== '.guards') inUse.push(file);
     }
   };
   const keepsOwn = (name, lines) => `${name} keeps ${lines.length === 1 ? 'a line' : `${lines.length} lines`} of your own that stood inside our block: ${lines[0].trim()}${lines.length > 1 ? ' ...' : ''}`;
@@ -10739,7 +10839,7 @@ function cmdUninstall(args) {
     if (!cleaned) return;
     put(file, cleaned.text);
     if (note.guessed) gone.push(...cleaned.gone);
-  });
+  }, note.openCodePermissions.length > 0);
   attempt(AGENT_FILES.cline[0], (file) => {
     const text = readOwnText(file);
     if (ourClineScript(dir, text)) put(file, null);
@@ -10759,6 +10859,7 @@ function cmdUninstall(args) {
     if (kept.length > 0) left.push(keepsOwn(here(file), kept));
     const next = withoutAiderBlock(text, at).split(/(?<=\n)/).filter((l) => l.trim() !== `lint-cmd: "${AIDER_COMMAND}"`).join('');
     if (next !== text) putBack(file, next);
+    if (hasIgnoreMark(next)) noPair(file, IGNORE_START, IGNORE_END);
     const own = next.split('\n').find((l) => l.includes('deny-paths-hook.mjs'));
     if (own) theirs(file, own.trim());
   });
@@ -10770,15 +10871,23 @@ function cmdUninstall(args) {
   for (const rel of Object.values(AGENT_FILES).flat().filter(isIgnoreFile)) attempt(rel, (file) => {
     const text = readOwnText(file);
     const next = withoutIgnoreBlock(text);
-    if (next === text) return;
-    if (fs.lstatSync(file).isSymbolicLink()) left.push(`${rel} is a link to another file, which holds lines between "${IGNORE_START}" and "${IGNORE_END}". Take them out there by hand.`);
-    else putBack(file, next);
+    if (next !== text && fs.lstatSync(file).isSymbolicLink()) {
+      left.push(`${rel} is a link to another file, which holds lines between "${IGNORE_START}" and "${IGNORE_END}". Take them out there by hand.`);
+      process.exitCode = 1;
+      return;
+    }
+    if (next !== text) putBack(file, next);
+    if (hasIgnoreMark(next)) noPair(file, IGNORE_START, IGNORE_END);
   });
   for (const [doc, header] of OWN_DOCS) attempt(doc, (file) => {
     const text = readOwnText(file);
-    const next = removeHtmlFence(text);
-    if (next === null) return;
-    const { moved } = moveOwnLinesOut(text);
+    const next = removeHtmlFence(text, doc);
+    if (next === null) {
+      const { starts, ends } = scanAgentsFenceMarkers(splitLines(text).plain);
+      if (starts.length + ends.length > 0) noPair(file, FENCE_START, FENCE_END);
+      return;
+    }
+    const { moved } = moveOwnLinesOut(text, doc, { isLast: true });
     if (moved.length > 0) left.push(keepsOwn(doc, moved));
     const rest = next.replace(/^\uFEFF/, '').trim();
     put(file, (created.has(doc) || note.old) && (rest === '' || rest === header) ? null : next);
@@ -10802,10 +10911,10 @@ function cmdUninstall(args) {
   if (others.length > 0 && git.files.length > 0) left.push(`The commit check stays in ${here(git.at.folder)}: ${inWords(others)} still use${others.length > 1 ? '' : 's'} it. It does nothing in a checkout without .guards.`);
   for (const hook of git.at && others.length === 0 ? GIT_HOOKS : []) {
     for (const file of new Set([path.join(git.at.folder, hook.file), path.join(git.at.raw, hook.file)])) {
-      if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) continue;
       const whose = (l) => whoseGitLine(l, hook, dir, below, git.at);
       let raw;
       try {
+        if (!isThere(file) || fs.statSync(file).isDirectory()) continue;
         raw = fs.readFileSync(file, 'utf8');
       } catch (err) {
         left.push(`${here(file)} could not be read (${err.code}). If a line in it ends in "${hook.mark}", take it out by hand; it does nothing once .guards is gone.`);
@@ -10826,7 +10935,9 @@ function cmdUninstall(args) {
         removed.push(file);
       } catch (err) {
         if (!(err instanceof LeaveAlone) && !err.code) throw err;
-        left.push(`${here(file)} keeps the line that ends in "${hook.mark}": ${err.reason || err.message}. It does nothing once .guards is gone; take it out by hand if you want.`);
+        left.push(`${here(file)} keeps the line that ends in "${hook.mark}": ${err.reason || `it cannot be changed (${err.code})`}. It does nothing without the check. Take it out by hand or put that right, then run this again.`);
+        process.exitCode = 1;
+        isUnfinished = true;
       }
     }
   }
@@ -10844,8 +10955,10 @@ function cmdUninstall(args) {
     process.exitCode = 1;
   }
   if (inUse.length + unread.length === 0) {
-    for (const name of Object.keys(OWN_FILES)) attempt(path.join('.guards', name), (file) => {
-      if (note.asWritten[`.guards/${name}`]?.added === RECEIPTS) {
+    // The note is the last of them, since a run that could not finish leaves it for the next one.
+    for (const name of [...Object.keys(OWN_FILES).filter((n) => n !== 'managed.json'), 'managed.json']) attempt(path.join('.guards', name), (file) => {
+      if (name === 'managed.json' && isUnfinished && isOwnFile(dir, name)) left.push(`${here(file)} stays for that run: it says what was there before guards-md.`);
+      else if (note.asWritten[`.guards/${name}`]?.added === RECEIPTS) {
         const text = readOwnText(file);
         const next = withoutAddedLines(text, findBlock(text, RECEIPTS, RECEIPTS));
         if (next !== text) put(file, next);
@@ -10857,16 +10970,19 @@ function cmdUninstall(args) {
     for (const file of git && hadCheck ? [path.join(git.own, 'guards/policies.json'), path.join(git.common, 'guards/deny-paths-hook.mjs')] : []) {
       if (!fs.existsSync(file)) continue;
       const isCopy = file.endsWith('.mjs');
-      if (isCopy && !readOwnText(file).slice(0, 600).includes('generated by guards-md')) continue;
-      if (isCopy && hasOthers) {
-        left.push(`${here(file)} stays: another working tree of this repository may be on a branch that has no other check.`);
-        continue;
-      }
       try {
+        if (isCopy && !readOwnText(file).slice(0, 600).includes('generated by guards-md')) continue;
+        if (isCopy && hasOthers) {
+          left.push(`${here(file)} stays: another working tree of this repository may be on a branch that has no other check.`);
+          continue;
+        }
         if (!dryRun) fs.unlinkSync(file);
         removed.push(file);
       } catch (err) {
-        left.push(`${here(file)} could not be removed: ${err.message}. It does nothing any more.`);
+        if (!(err instanceof LeaveAlone) && !err.code) throw err;
+        if (err instanceof LeaveAlone && !err.isUnread) continue; // a folder, or a file of another kind
+        left.push(`${here(file)} stays: ${err.reason || `it cannot be removed (${err.code})`}. It does nothing any more; delete it by hand.`);
+        process.exitCode = 1;
         continue;
       }
       try {
@@ -11141,13 +11257,14 @@ function cmdDoctor(args) {
   const here = hereIn(dir);
   const off = claudeHooksOff(dir);
   const noted = readManagedManifest(dir);
+  const unknown = noted.unread ? `.guards/managed.json says which agents are to have the check, and ${noted.unread}. Once you may read it, run this again.` : '';
   const agents = Object.entries(AGENT_FILES).map(([agent, relFiles]) => {
     const present = relFiles.filter((f) => fs.existsSync(path.join(dir, f)));
     let configured = checkOfAgent(agent, dir, below) !== '';
     let note = '';
-    const lost = !AGENTS_WITHOUT_HOOK.includes(agent) && (configured || [...noted.agents, ...noted.notSetUp].includes(agent)) ? lostCheck(agent, dir, below) : null;
+    const lost = configured || [...noted.agents, ...noted.notSetUp].includes(agent) ? lostCheck(agent, dir, below) : null;
     if (agent === 'claude' && off) configured = false;
-    if (AGENTS_WITHOUT_HOOK.includes(agent)) configured = configured && present.length === relFiles.length;
+    if (AGENTS_WITHOUT_HOOK.includes(agent)) configured = configured && !lost && present.length === relFiles.length;
     if (agent === 'aider' && configured) configured = fs.readFileSync(path.join(dir, relFiles[0]), 'utf8').includes('deny-paths-hook.mjs');
     if (agent === 'claude' && configured && below === '' && gitTopLevel(dir)) note = 'start it at the top of the repository. Started in a folder below, Claude Code does not see the check.';
     const approval = agent === 'codex' && configured ? codexApproval(dir, below) : '';
@@ -11220,14 +11337,14 @@ function cmdDoctor(args) {
   const saidOfLock = jsonOut ? '' : tellLock(dir, lock);
   const starts = agents.filter((a) => a.configured && a.agent !== 'git-hooks' && !AGENTS_WITHOUT_HOOK.includes(a.agent)).map((a) => AGENT_NAMES[a.agent]);
   const isMissing = !hookInstalled && starts.length > 0;
-  const ok = tree.ok && !isMissing && !agents.some((a) => a.lost) && (!hookInstalled || selfTest.passed) && !gitHalf && lock.left.every((l) => l.policy) && !/^NOT /.test(saidOfLock);
+  const ok = tree.ok && !unknown && !isMissing && !agents.some((a) => a.lost) && (!hookInstalled || selfTest.passed) && !gitHalf && lock.left.every((l) => l.policy) && !/^NOT /.test(saidOfLock);
   const report = {
     ok,
     rootDir: dir,
     policyValid: tree.ok,
     filesChecked: tree.filesChecked,
     errors: tree.errors,
-    warnings: tree.warnings,
+    warnings: unknown ? [...tree.warnings, unknown] : tree.warnings,
     hookInstalled,
     ...(hookInstalled ? { hookVersion: hookVersion || 'unknown', programVersion: CLI_VERSION } : {}),
     selfTest,
@@ -11250,6 +11367,7 @@ function cmdDoctor(args) {
       console.log(`  Check:    ${isMissing ? `not installed, and ${inWords(starts)} would start it from ${HOOK_FILE}. ${PUT_BACK}` : !hookInstalled ? 'not installed' : hookVersion ? 'installed, not tried' : hookUnread ? `NOT TRIED. ${here(hookPath)} is left as it is: ${hookUnread}. Once you may read it, run this again.`
         : `NOT TRIED. ${here(hookPath)} is not what guards-md ${CLI_VERSION} or an earlier version writes, and doctor starts no other file. ${isOwnFile(dir, 'deny-paths-hook.mjs') ? 'To have it written again' : 'Move it away. To have the check written again'}: npx guards-md sync`}`);
     }
+    if (unknown) console.log(`  Note:     ${unknown}`);
     if (hookVersion && hookVersion !== CLI_VERSION) console.log(`  Version:  the check in this project is from ${hookVersion}, and this is ${CLI_VERSION}. To bring it up to date: npx guards-md sync`);
     const checked = wired.filter((a) => !AGENTS_WITHOUT_HOOK.includes(a));
     const told = wired.filter((a) => AGENTS_WITHOUT_HOOK.includes(a));

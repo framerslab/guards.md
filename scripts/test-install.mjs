@@ -507,12 +507,38 @@ await group(async () => {
       is('once they may be, sync does what doctor says', /Put that right, then run npx guards-md sync$/m.test(r.out) && c.cli(c.dir, 'sync').exit === 0 && c.cli(c.dir, 'doctor').exit === 0);
     }
   }
+  // Settings that git ignores are not in every checkout. Where they are, they count.
+  const g = place('ignored-settings');
+  spawnSync('git', ['init', '-q'], { cwd: g.dir, env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(g.home, 'none') } });
+  g.put('.gitignore', '.claude/\n');
+  for (const [text, why] of [['{"model":"opus",}\n', /a comma too many/], ['{"model":"opus"}\n', /does not start the check/]]) {
+    g.put(settings, text);
+    if (text.includes(',')) g.cli(g.dir, 'init', '--agent', 'claude,codex');
+    for (const args of [['doctor'], ['sync', '--check']]) {
+      const r = g.cli(g.dir, ...args);
+      is(`${args.join(' ')} does not pass over settings because git ignores them: ${text.trim()}`, r.exit === 1 && names(r.out) && why.test(r.out) && !/^OK|PASS/m.test(r.out), r.out);
+    }
+    const j = jsonIn(g.cli(g.dir, 'sync', '--check', '--json').out);
+    is('and the JSON says so', j.ok === false && j.inSync === false && [...j.skipped, ...j.unchecked].some((s) => s.agent === 'claude' && why.test(s.reason)), JSON.stringify(j));
+  }
+  fs.rmSync(path.join(g.dir, '.claude'), { recursive: true });
+  is('in a checkout without them sync --check has nothing to compare', g.cli(g.dir, 'sync', '--check').exit === 0);
   // Whoever names other agents has not asked for this one.
   const q = place('not-asked-for');
   q.put(settings, '{\n  // team\n  "model": "opus"\n}\n');
   q.cli(q.dir, 'init', '--agent', 'codex');
   const d = q.cli(q.dir, 'doctor');
   is('an agent that nobody asked for is named and is no failure', d.exit === 0 && /Claude Code: has no check here/.test(d.out) && q.cli(q.dir, 'sync', '--check').exit === 0, d.out);
+  // 1.5.0 and older kept no note of an agent that they left out. doctor names its settings file, and what it says to do has to work.
+  const o = place('left-out-by-an-earlier-version');
+  o.put(settings, '{"model":"opus",}\n');
+  o.cli(o.dir, 'init', '--hooks');
+  const { notSetUp, ...older } = o.json('.guards/managed.json');
+  o.put('.guards/managed.json', JSON.stringify(older));
+  const named = o.cli(o.dir, 'doctor');
+  is('doctor names the settings that an earlier version passed over, and init --hooks', notSetUp.join() === 'claude' && /Claude Code: has no check here, and \.claude\/settings\.json cannot be used: it has a comma too many in line 1, .*run npx guards-md init --hooks\./.test(named.out), named.out);
+  o.put(settings, '{"model":"opus"}\n');
+  is('which sets that agent up once the comma is out', o.cli(o.dir, 'init', '--hooks').exit === 0 && JSON.stringify(o.json(settings)).includes('deny-paths-hook') && o.cli(o.dir, 'doctor').exit === 0);
   // The settings are there, and the check they start is not.
   const n = place('no-check');
   n.cli(n.dir, 'init', '--hooks');
@@ -677,6 +703,17 @@ await group(async () => {
   is('without its note nothing is installed, since uninstall would not know it', r.exit === 1 && /managed\.json is left as it is: it cannot be written/.test(r.out) && !p.has('.claude'), r.out);
   for (const rel of ['.guards/deny-paths-hook.mjs', '.codex/hooks.json']) mode(p, rel, 0o444);
   is('sync --check writes nothing, so it passes in a read-only copy', p.cli(p.dir, 'sync', '--check').exit === 0);
+  // Without what the note says nobody knows what is installed, or what was there before. So each command stops at it, in one line.
+  const u = place('unreadable-note');
+  u.cli(u.dir, 'init', '--agent', 'codex');
+  mode(u, '.guards/managed.json', 0o200);
+  for (const args of [['init', '--agent', 'claude'], ['init', '--agent', 'claude', '--json'], ['sync'], ['sync', '--check'], ['uninstall'], ['doctor']]) {
+    const said = u.cli(u.dir, ...args);
+    is(`${args.join(' ')} says that the note cannot be read, and ends with 1`, said.exit === 1 && /managed\.json.* cannot be read \(EACCES\)/.test(said.out) && !/node:|^ +at /m.test(said.out) && (args[0] === 'doctor' || said.out.trim().split('\n').length === 1), said.out);
+  }
+  mode(u, '.guards/managed.json', 0o644);
+  is('and none of them wrote anything or took anything out', !u.has('.claude') && u.has('.codex/hooks.json') && u.json('.guards/managed.json').agents.join() === 'codex');
+  is('once it may be read, uninstall does its work', u.cli(u.dir, 'uninstall').exit === 0 && !u.has('.guards') && !u.has('.codex'));
   const q = place('read-only-folder');
   mode(q, '.', 0o555);
   const plain = q.cli(q.dir, 'init');

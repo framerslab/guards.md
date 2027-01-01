@@ -470,8 +470,8 @@ jobs:
           test -f "$TMP/disc/GUARDS.md"
           test ! -f "$TMP/disc/.guards/deny-paths-hook.mjs"
 
-          # 2. All 22 coding agents and IDEs + protocol JSON decisions
-          node "$CLI" init --dir "$TMP/all12" --all-agents
+          # 2. 19 agents, 12 with a check before each call, plus protocol JSON decisions
+          node "$CLI" init --dir "$TMP/all19" --all-agents
           for f in \
             .claude/settings.json \
             .codex/hooks.json \
@@ -488,11 +488,9 @@ jobs:
             .geminiignore \
             .github/hooks/guards-md.json \
             .agents/hooks.json \
-            .kimi-code/config.toml \
             .qwen/settings.json \
             .kiro/hooks/guards-md.json \
             .factory/hooks.json \
-            .amp/settings.json \
             .aider.conf.yml \
             .aiderignore \
             .goosehints \
@@ -501,14 +499,13 @@ jobs:
             .continueignore \
             .aiignore \
             .zed/settings.json \
-            .augmentignore \
-            .trae/.ignore
+            .augmentignore
           do
-            test -f "$TMP/all12/$f" || { echo "Missing generated agent file: $f"; exit 1; }
+            test -f "$TMP/all19/$f" || { echo "Missing generated agent file: $f"; exit 1; }
           done
 
           (
-            cd "$TMP/all12"
+            cd "$TMP/all19"
             node -e '
               const curCfg = JSON.parse(require("fs").readFileSync(".cursor/hooks.json", "utf8"));
               for (const event of ["preToolUse", "beforeReadFile", "beforeShellExecution", "beforeMCPExecution"]) {
@@ -546,20 +543,20 @@ jobs:
             const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
             cfg.permissions.deny.push("Bash(rm -rf /)");
             fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n");
-          ' "$TMP/all12"
-          printf 'model: sonnet\n' >> "$TMP/all12/.aider.conf.yml"
-          node "$CLI" uninstall --dir "$TMP/all12"
-          test ! -f "$TMP/all12/.guards/deny-paths-hook.mjs"
-          ! grep -q "deny-paths-hook.mjs" "$TMP/all12/.aider.conf.yml"
-          grep -q "model: sonnet" "$TMP/all12/.aider.conf.yml"
+          ' "$TMP/all19"
+          printf 'model: sonnet\n' >> "$TMP/all19/.aider.conf.yml"
+          node "$CLI" uninstall --dir "$TMP/all19"
+          test ! -f "$TMP/all19/.guards/deny-paths-hook.mjs"
+          ! grep -q "deny-paths-hook.mjs" "$TMP/all19/.aider.conf.yml"
+          grep -q "model: sonnet" "$TMP/all19/.aider.conf.yml"
           node -e '
             const fs = require("fs");
             const cfg = JSON.parse(fs.readFileSync(process.argv[1] + "/.claude/settings.json", "utf8"));
             if (!cfg.permissions?.deny?.includes("Bash(rm -rf /)")) throw new Error("Lost user custom Claude deny rule");
             if (cfg.permissions.deny.includes("Read(./*.pem)")) throw new Error("Failed to remove managed Claude deny rule");
-          ' "$TMP/all12"
-          # Re-install default hooks on all12 for subsequent gate/pipe assertions
-          node "$CLI" install-hooks --dir "$TMP/all12"
+          ' "$TMP/all19"
+          # Re-install default hooks on all19 for subsequent gate/pipe assertions
+          node "$CLI" install-hooks --dir "$TMP/all19"
 
           # Verify pre-existing user deny rules stay unmanaged, post-install user keys survive uninstall, and a bad settings file leaves the other agents working
           mkdir -p "$TMP/preuser/.claude" "$TMP/preuser/.opencode"
@@ -628,18 +625,18 @@ jobs:
 
           # 3. gate --json and pipe (with ANSI color codes mid-secret)
           TOK="sk-""proj-""9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
-          GATE_ALLOW="$(printf '{"boundary":"input","text":"mail alice@company.org"}' | node "$CLI" gate --dir "$TMP/all12" --json)"
+          GATE_ALLOW="$(printf '{"boundary":"input","text":"mail alice@company.org"}' | node "$CLI" gate --dir "$TMP/all19" --json)"
           echo "$GATE_ALLOW" | grep -q '"decision":"redact"'
           echo "$GATE_ALLOW" | grep -q '\[EMAIL\]'
 
           set +e
-          GATE_BLOCK="$(printf '{"boundary":"tool_call","tool":"Read","args":{"file_path":".env"}}' | node "$CLI" gate --dir "$TMP/all12" --json)"
+          GATE_BLOCK="$(printf '{"boundary":"tool_call","tool":"Read","args":{"file_path":".env"}}' | node "$CLI" gate --dir "$TMP/all19" --json)"
           RC_GATE_BLOCK=$?
           set -e
           test "$RC_GATE_BLOCK" -eq 1
           echo "$GATE_BLOCK" | grep -q '"decision":"block"'
 
-          PIPE_OUT="$(printf 'key=\033[31msk-proj-\033[0m9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m\n' | node "$CLI" pipe --dir "$TMP/all12")"
+          PIPE_OUT="$(printf 'key=\033[31msk-proj-\033[0m9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m\n' | node "$CLI" pipe --dir "$TMP/all19")"
           echo "$PIPE_OUT" | grep -q '\[OPENAI_KEY_REDACTED\]'
 
           # gate stream_output boundary evaluated independently of boundaries.input

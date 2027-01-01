@@ -13,6 +13,11 @@ const codex = '.codex/hooks.json';
 const cursor = '.cursor/hooks.json';
 const windsurf = '.windsurf/hooks.json';
 const gemini = '.gemini/settings.json';
+const qwen = '.qwen/settings.json';
+const kiro = '.kiro/hooks/guards-md.json';
+const factory = '.factory/hooks.json';
+const retired = ['.kimi-code/config.toml', '.amp/settings.json', '.trae/.ignore'];
+const aider = '.aider.conf.yml';
 const plugin = '.opencode/plugins/guards-md-deny-paths.js';
 const hook = '.guards/deny-paths-hook.mjs';
 const note = '.guards/managed.json';
@@ -106,6 +111,121 @@ const config = (...entries) => ({ hooks: { PreToolUse: entries } });
 // The approved command and matcher were the same in 1.1.0 and 1.3.2.
 const approved = pretty(config(entry(codexLine(), '^(apply_patch|read_file|write_file|edit_file|view_file|Bash|shell|exec_command)$')));
 const wired = (p, name) => p.cli('doctor', '--json').json?.agents?.some((a) => a.agent === name && a.configured);
+
+group(() => {
+  const p = place('partial setup and settings without a final newline');
+  const own = { [kiro]: '{"hooks":[]}', '.goosehints': 'Keep notes.', '.aider.conf.yml': 'model: local', '.aiignore': '' };
+  for (const [rel, text] of Object.entries(own)) p.put(rel, text);
+  const r = p.cli('init', '--agent', 'kiro,goose,aider,jetbrains');
+  is('settings accept the additions', r.exit === 0, r.out);
+  is('sync preserves the original formatting record', p.cli('sync').exit === 0);
+  const u = p.cli('uninstall');
+  is('the additions come out', u.exit === 0, u.out);
+  for (const [rel, text] of Object.entries(own)) is(rel + ' keeps the original bytes', p.same(rel, text), JSON.stringify(p.text(rel)));
+  p.put('.aider.conf.yml', 'lint-cmd: audit\n');
+  for (const out of [p.cli('init', '--agent', 'aider').out, p.cli('doctor').out]) {
+    is('Aider with its own lint command gets only an ignore file', /Aider: .*\.aiderignore\./.test(out) && !/Aider: .*\.aider\.conf\.yml/.test(out), out);
+  }
+});
+
+group(() => {
+  const p = place('all 19 agents in an empty project');
+  for (const agent of ['kimi', 'amp', 'trae']) {
+    const refused = p.cli('init', '--agent', agent);
+    is(agent + ' cannot be installed explicitly', refused.exit === 1 && /Unsupported --agent/.test(refused.out) && !fs.readdirSync(p.dir).length, refused.out);
+  }
+  const hooked = ['claude', 'codex', 'opencode', 'cursor', 'windsurf', 'cline', 'gemini', 'copilot', 'antigravity', 'qwen', 'kiro', 'factory'];
+  const others = ['roo', 'continue', 'goose', 'aider', 'zed', 'jetbrains', 'augment'];
+  const r = p.cli('init', '--all-agents');
+  is('init --all-agents succeeds', r.exit === 0, r.out);
+  is('no retired agent gets a directory', retired.every((rel) => !p.has(path.dirname(rel))));
+  const doc = p.cli('doctor', '--json').json;
+  is('doctor reports 12 with hooks, seven others and git separately', doc?.agents?.length === 20 && doc.agents.some((a) => a.agent === 'git-hooks')
+    && [...hooked, ...others].every((name) => doc.agents.some((a) => a.agent === name && a.configured)), JSON.stringify(doc?.agents));
+  is('JetBrains and Augment get ignore files', ['.aiignore', '.augmentignore'].every((f) => p.text(f).includes('# guards-md:start')));
+  is('help explains coverage', /19 agents.*12 with a check before each call/.test(p.cli('--help').out));
+  for (const [name, out] of [['init', r.out], ['doctor', p.cli('doctor').out]]) {
+    is(name + ' explains Qwen approval and updates', /Start qwen .*without --yolo.*approve the hooks.*again after an update/i.test(out), out);
+    is(name + ' explains the shell limit', /We set up no hook for .*; shell commands are not checked there\./.test(out), out);
+    is(name + ' names each setting or instruction', [/Roo Code.*\.rooignore.*\.roo\/rules/, /Continue.*\.continueignore.*\.continue\/rules/,
+      /Goose.*\.gooseignore.*\.goosehints/, /Aider.*\.aiderignore.*\.aider\.conf.yml/, /Zed.*private_files/, /JetBrains AI Assistant.*\.aiignore.*Enable \.aiignore/,
+      /Augment.*\.augmentignore/].every((re) => re.test(out)), out);
+    is(name + ' omits retired names', !/Kimi Code|\bAmp\b|Trae|Junie/.test(out));
+  }
+  const check = p.cli('sync', '--check');
+  is('sync --check passes across all 19 agents', check.exit === 0, check.out);
+  const u = p.cli('uninstall');
+  is('only GUARDS.md remains, with no empty directories', u.exit === 0 && fs.readdirSync(p.dir).join() === 'GUARDS.md', u.out);
+});
+
+group(() => {
+  const p = place('installed commands');
+  p.cli('init', '--agent', 'qwen,kiro,factory');
+  p.mkdir('src/lib');
+  const shell = (command, input, cwd = p.dir, env = {}) => {
+    const r = spawnSync(command, { shell: true, cwd, env: { ...p.env, ...env }, encoding: 'utf8', input });
+    return { exit: r.status, stdout: r.stdout, out: r.stdout + r.stderr };
+  };
+  for (const [agent, h, tool_name] of [['qwen', p.groups(qwen)[0].hooks[0], 'run_shell_command'], ['factory', p.json(factory).PreToolUse[0].hooks[0], 'Execute']]) {
+    is(agent + ' blocks hook failures', h.onFailure === 'block');
+    for (const [command, exit] of [['cat ../../.env', 2], ['ls', 0]]) {
+      const input = JSON.stringify({ tool_name, tool_input: JSON.stringify({ command }) });
+      const result = shell(h.command, input, p.file('src/lib'), { QWEN_PROJECT_DIR: p.dir, FACTORY_PROJECT_DIR: p.file('src/lib') });
+      is(agent + ' checks ' + command + ' from a subfolder', result.exit === exit && result.stdout === '', result.out);
+    }
+  }
+  const line = p.json(kiro).hooks[0].action.command;
+  if (process.platform === 'win32') is('Kiro keeps the Windows command', line === 'node ' + hook + ' --agent kiro --event pre');
+  else is('Kiro refuses if Node cannot start', shell(line, '{}', p.dir, { PATH: '' }).exit === 2);
+  for (const tool_name of ['control_bash_process', 'control_pwsh_process']) {
+    const call = (tool_input) => shell(line, JSON.stringify({ tool_name, tool_input }));
+    is(tool_name + ' checks the command', call({ action: 'start', command: 'cat .env > out.txt' }).exit === 2);
+    is(tool_name + ' accepts a stop without a command', call({ action: 'stop' }).exit === 0);
+  }
+  const input = JSON.stringify({ tool_name: 'Read', tool_input: JSON.stringify({ file_path: '.env' }) });
+  is('the check still reads Kimi calls', p.run(process.execPath, [hook, '--agent', 'kimi'], p.dir, {}, input).exit === 2);
+});
+
+group(() => {
+  const p = place('existing agent settings');
+  const own = {
+    [retired[0]]: 'model = "local"\n', [retired[1]]: '{"amp.permissions":[]}\n', [retired[2]]: 'local/\n',
+    [claude]: pretty({ model: 'local' }), [codex]: pretty(config(entry('audit'))), '.opencode/opencode.json': '{"theme":"local"}',
+    [cursor]: pretty({ version: 1, hooks: {} }), [windsurf]: pretty({ hooks: {} }), '.clineignore': 'local/\n',
+    [gemini]: pretty({ theme: 'dark' }), '.github/hooks/guards-md.json': pretty({ version: 1, hooks: {} }),
+    '.agents/hooks.json': pretty({ other: { enabled: true } }),
+    [qwen]: pretty(config(entry('audit'))), [factory]: pretty({ PreToolUse: [entry('audit')] }),
+    [kiro]: pretty({ version: 'v1', hooks: [{ name: 'audit', action: { command: 'audit' } }] }),
+    '.rooignore': 'local/\n', '.continueignore': 'local/\n', '.goosehints': 'Keep notes.\n', [aider]: 'model: local\n',
+    '.zed/settings.json': '{\n  // Keep Zed font size\n  "buffer_font_size": 15,\n  "private_files": ["notes"]\n}\n',
+    '.aiignore': 'drafts/\r\n', '.augmentignore': 'local/',
+  };
+  for (const [rel, text] of Object.entries(own)) p.put(rel, text);
+  const detected = p.cli('discover', '--json').json.detectedAgents;
+  is('discovery skips retired agents', !detected.some((a) => ['kimi', 'amp', 'trae'].includes(a)), detected);
+  const r = p.cli('init', '--all-agents');
+  is('init leaves retired files untouched', r.exit === 0 && retired.every((rel) => p.same(rel, own[rel])), r.out);
+  const zed = p.text('.zed/settings.json');
+  is('Zed keeps its comment and adds private_files', zed.includes('// Keep Zed font size') && parse(zed.replace(/^ *\/\/.*$/gm, ''))?.private_files.includes('**/.env'), zed);
+  const u = p.cli('uninstall');
+  is('uninstall leaves only the original files and GUARDS.md', u.exit === 0 && files(p).join() === [...Object.keys(own), 'GUARDS.md'].sort().join(), u.out);
+  for (const [rel, text] of Object.entries(own)) is(rel + ' comes back byte for byte', p.same(rel, text), p.text(rel));
+});
+
+group(() => {
+  const p = place('uninstall earlier agent files');
+  p.put(factory, pretty({ PreToolUse: [entry('node "${FACTORY_PROJECT_DIR:-.}/.guards/deny-paths-hook.mjs" --agent factory --event pre')] }));
+  p.put(qwen, pretty(config(entry('node ' + hook + ' --agent qwen --event pre'))));
+  p.put(kiro, pretty({ version: 'v1', hooks: [{ action: { command: 'node ' + hook + ' --agent kiro --event pre' } }] }));
+  p.put(retired[0], '# guards-md:start\ncommand = "node ' + hook + ' --agent kimi --event pre"\n# guards-md:end\n');
+  p.put(retired[1], pretty({ 'amp.permissions': [{ tool: 'Read', matches: { path: 'local/' }, action: 'reject' }] }));
+  p.put(retired[2], '# guards-md:start\nlocal/\n# guards-md:end\n');
+  const paths = files(p);
+  p.put(note, pretty({ agents: ['kimi', 'amp', 'trae', 'factory', 'kiro', 'qwen'], createdFiles: paths,
+    claudePermissionsDeny: [], openCodePermissions: [], ampPermissions: ['Read:local/:reject'] }));
+  const u = p.cli('uninstall');
+  is('earlier commands and marked files come out', u.exit === 0 && files(p).length === 0, files(p));
+});
 
 group(() => {
   const p = place('settings with different spacing');
@@ -524,7 +644,6 @@ group(() => {
   is('uninstall leaves the link and target alone', p.same('.gitignore', own) && fs.lstatSync(p.file('.cursorignore')).isSymbolicLink()); // C2
 });
 
-const aider = '.aider.conf.yml';
 const lint = 'node .guards/deny-paths-hook.mjs --agent aider-lint';
 group(() => {
   const p = place('a team lint command');
@@ -786,24 +905,6 @@ group(() => {
   }
   p.put('GUARDS.md', '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths: []\n---\n');
   is('an empty list on purpose is fine', p.cli('check').exit === 0);
-});
-
-group(() => {
-  const p = place('all 22 coding agents and IDEs');
-  const zedOwn = '{\n  // Keep Zed font size\n  "buffer_font_size": 15\n}\n';
-  p.put('.zed/settings.json', zedOwn);
-  const r = p.cli('init', '--all-agents');
-  is('init --all-agents succeeds', r.exit === 0, r.out);
-  const doc = p.cli('doctor', '--json').json;
-  const extraNine = ['kimi', 'qwen', 'kiro', 'factory', 'amp', 'jetbrains', 'zed', 'augment', 'trae'];
-  is('doctor reports all 22 coding agents + git-hooks (23 entries)', doc?.agents?.length === 23 && extraNine.every((name) => doc.agents.some((a) => a.agent === name && a.configured)), JSON.stringify(doc?.agents));
-  is('JetBrains, Augment and Trae privacy ignore files are written', ['.aiignore', '.augmentignore', '.trae/.ignore'].every((f) => p.text(f).includes('# guards-md:start')));
-  const zedParsed = parse(p.text('.zed/settings.json').replace(/^\s*\/\/.*$/gm, ''));
-  is('Zed keeps its JSONC comment and private_files', p.text('.zed/settings.json').includes('// Keep Zed font size') && Array.isArray(zedParsed?.private_files) && zedParsed.private_files.includes('**/.env'), p.text('.zed/settings.json'));
-  const check = p.cli('sync', '--check');
-  is('sync --check passes across all 22 coding agents', check.exit === 0, check.out);
-  const u = p.cli('uninstall');
-  is('uninstall cleans all created agent files and restores Zed byte for byte', u.exit === 0 && p.same('.zed/settings.json', zedOwn) && files(p).join(' ') === '.zed/settings.json GUARDS.md', files(p));
 });
 
 group(() => {

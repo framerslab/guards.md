@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import { createGuardedFetch, createGuardPipeline, createSseGuardTransformStream, guardStreamSync, redactOnePass } from '../packages/guards-cli/guards-core.mjs';
 import worker from '../site/_worker.js';
@@ -359,6 +360,31 @@ test('Ordinary fields stay as they are, and the settings count for named values 
   assert.deepEqual([dry.decision, dry.output], ['flag', given]);
 });
 
+test('A value with line breaks or with words of a sentence is taken out whole, and messages about a password stay', () => {
+  const policy = (action) => createGuardPipeline({ policy: `---\nguards_spec: "1.0"\nboundaries:\n  tool_call: ${action}\n---\n` });
+  for (const [name, value, category] of [
+    ['password', `line1Secret\n${'line2'}Secret`, 'PASSWORD'], ['API_KEY', `tab\tSecr${'et99x'}`, 'ENV_SECRET_ASSIGNMENT'], ['password', 'the cat is on my roof', 'PASSWORD'],
+    ['password', 'my secret must be kept', 'PASSWORD'], ['privateKey', `MIIEvQIBADANBgkqhkiG9w0B\n${'AQEFAASCBKcwggSj'}AgEA1234`, 'ENV_SECRET_ASSIGNMENT'],
+  ]) {
+    assert.deepEqual(policy('redact').guardToolCall({ toolName: 't', args: { [name]: value } }).args, { [name]: `[${category}_REDACTED]` });
+    assert.equal(redactOnePass(JSON.stringify({ [name]: value })), JSON.stringify({ [name]: `[${category}_REDACTED]` }));
+  }
+  for (const args of [
+    { errors: { password: ['is invalid'] } }, { password: ['has already been used', 'is too short'] }, { password: ['user', 'admin_user'] }, { password: ['password.too_short'] },
+    { password: 'is invalid' }, { password: 'Wrong password' }, { password: 'has already been used' },
+  ]) {
+    assert.equal(policy('block').guardToolCall({ toolName: 't', args }).decision, 'allow', JSON.stringify(args));
+    assert.deepEqual(createGuardPipeline().guardToolOutput({ output: args }).output, args);
+  }
+});
+
+test('Every function that the library exports stands in its types', () => {
+  const read = (file) => fs.readFileSync(new URL(`../packages/guards-cli/${file}`, import.meta.url), 'utf8');
+  const names = Array.from(read('guards-core.mjs').matchAll(/^export (?:async )?function\*? (\w+)/gm), (m) => m[1]);
+  assert.ok(names.length > 30);
+  for (const file of ['guards-core.d.mts', 'guards-core.d.ts']) for (const name of names) assert.match(read(file), new RegExp(`^export declare (?:async )?function\\*? ${name}\\b`, 'm'), `${name} in ${file}`);
+});
+
 test('guardToolCall takes the arguments as text or as an object, and finds the file under any name', () => {
   const guard = createGuardPipeline({ repoRoot: '/work/app' });
   const decide = (args, toolName = 'read_file') => guard.guardToolCall({ toolName, args });
@@ -379,6 +405,14 @@ test('guardToolCall takes the arguments as text or as an object, and finds the f
   for (const tool of ['write_file', 'update_file', 'append_file']) assert.equal(decide('{"file":"GUARDS.md"}', tool).reasonCode, 'GUARDS_SELF_PROTECTED_PATH', tool);
   assert.equal(decide({ command: 'cat GUARDS.md' }, 'edit').decision, 'allow');
   assert.equal(decide('{"password":"correct-horse-9xyz"}', 'log_in').decision, 'block');
+});
+
+test('A login value that ends in = is taken out, and the sentence goes on', () => {
+  const login = `dXNlcjpwYXNzd29y${'ZDEyMw'}`;
+  for (const value of [`${login}==`, `${login}=`, `${'aB3dE6gH9j'.repeat(300)}==`, `${'aB3dE6gH9j'.repeat(300)}=x/+y`]) {
+    for (const after of ['. Then go on', ', then', '', '\nAccept: */*']) sameInPieces(`Use Authorization: Basic ${value}${after}`, `Use Authorization: Basic [API_KEY_REDACTED]${after}`);
+  }
+  for (const text of ['Basic configuration-options=foo', 'the Bearer of news']) sameInPieces(text, text);
 });
 
 test('A long value behind the name of a secret is taken out to its end', () => {
@@ -425,6 +459,47 @@ test('A private key is taken out in every form it is written in, also without it
   ]) sameInPieces(text, expected);
 });
 
+test('A private key is taken out behind tags, colours, code and what a log puts in front of each line', () => {
+  const lines = (count) => `${FIRST}\n${keyText(count)}\n${LAST}`.split('\n');
+  const time = '2026-12-31T10:00:00.000Z';
+  const forms = {
+    spans: (key) => `<pre>${key.map((line) => `<span>${line}</span>`).join('\n')}</pre>`,
+    paragraphs: (key) => key.map((line) => `<p>${line}</p>`).join('\n'),
+    cells: (key) => key.map((line, i) => `<tr><td class="blob-num" data-line-number="${i + 1}"></td><td class="blob-code"><span class="string">${line}</span></td></tr>`).join('\n'),
+    colours: (key) => key.map((line) => `\x1b[32m${line}\x1b[0m`).join('\n'),
+    numbers: (key) => key.map((line, i) => `\x1b[38;5;238m   ${i + 1}\x1b[0m   \x1b[38;5;231m${line}\x1b[0m`).join('\n'),
+    log: (key) => key.map((line) => JSON.stringify({ level: 'info', ts: time, msg: line })).join('\n'),
+    'long log': (key) => key.map((line) => `${time} app-deployment-7d9f8c6b5-x2x4z container=api level=info logger=com.example.config msg=${line}`).join('\n'),
+    'a call for each line': (key) => key.map((line) => `sb.AppendLine("${line}");`).join('\n'),
+    'a sum': (key) => key.map((line) => `s += "${line}";`).join('\n'),
+    sql: (key) => key.map((line) => `'${line}' || chr(10) ||`).join('\n'),
+    entities: (key) => key.join('&#10;'),
+    semicolons: (key) => key.join(';'),
+    'short lines': (key) => [key[0], ...key.slice(1, -1).join('').match(/.{1,10}/g), key.at(-1)].join('\n'),
+    'JSON in JSON': (key) => JSON.stringify(JSON.stringify({ key: [key[0], 'Proc-Type: 4,ENCRYPTED', 'DEK-Info: AES-128-CBC,00', '', ...key.slice(1)].join('\n') })),
+    'found by grep': (key) => [key[0], 'Proc-Type: 4,ENCRYPTED', 'DEK-Info: AES-128-CBC,00', '', ...key.slice(1)].map((line, i) => `${i + 1}:${line}`).join('\n'),
+  };
+  for (const [name, form] of Object.entries(forms)) {
+    const text = `a ${form(lines(name === 'spans' ? 30 : 4))} b`;
+    const clean = `${text.slice(0, text.indexOf(FIRST))}[PEM_PRIVATE_KEY_REDACTED]${text.slice(text.indexOf(LAST) + LAST.length)}`;
+    assert.equal(redactOnePass(text), clean, name);
+    sameInPieces(text, clean);
+  }
+});
+test('Other long text near a mention of the first line is no private key', () => {
+  const rest = `Then run step two: npm start. ${'Here is the rest of the long answer. '.repeat(60)}`;
+  const line = 'MIIDdzCCAl+gAwIBAgIEAgAAuTANBgkqhkiG9w0BAQUFADBaMQswCQYDVQQGEwJJ';
+  for (const text of [
+    `The file holds "${FIRST}", the other one:\n-----BEGIN CERTIFICATE-----\n${line}\n${line}\n-----END CERTIFICATE-----\n${rest}`,
+    `"${FIRST}"\nssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC7vbqajDw4oaf3dE4kSqRSZ8fFqM2BZ3dXkL9mPqRsTuVwXyZ ann\n${rest}`,
+    `"${FIRST}"\n<script integrity="sha512-v2+R0p4HqL9mX7tW3kY8nF1cZ6bJ5dE0gA4sV9uP2wQ8rK3jM7xT1yC5vN6hB4lD9fG2sA8kW1pQ3rT5uV7xYz=="></script>${rest}`,
+    `Error: expected ${FIRST}\n${'    at parse (/Users/ann/Projects/MyApp2/src/features/signIn/tokens.ts:12:3)\n'.repeat(4)}${rest}`,
+    `grep -rl "${FIRST}"\n/usr/local/share/company2/certs/archive/server\n/home/ann2/projects/app/config/keys/old/deploy\n${rest}`,
+    `if (!key.startsWith('${FIRST}') || !key.endsWith('${LAST}')) throw new Error('no key');\n${rest}`,
+  ]) sameInPieces(text, text);
+  sameInPieces(`Sign with the key (${FIRST}) and you get ${signInToken(100)}. ${rest}`, `Sign with the key (${FIRST}) and you get [JWT_BEARER_REDACTED]. ${rest}`);
+});
+
 test('Responses: every event that repeats the text is looked through, also when the answer was cut off or failed', async () => {
   const text = cut.join('');
   const response = { status: 'x', instructions: `say ${whole}`, output: [{ type: 'message', content: [{ type: 'output_text', text }] }] };
@@ -457,11 +532,11 @@ test('A long list of addresses takes time in step with its length, and overlaps 
 
 test('Addresses of a database with a password, and keys of OpenRouter', () => {
   const word = `S3cretPassw${'0rd'}`;
-  for (const address of [`redis://:${word}@cache:6379/0`, `redis://:${word}@db`, `postgres://app:${word}@db`, `postgresql+psycopg2://app:${word}@db/app`, `mysql+pymysql://u:${word}@db.internal/app`, `mongodb+srv://u:${word}@c.acme.io/x`]) {
+  for (const address of [`redis://:${word}@cache:6379/0`, `redis://:${word}@db`, `postgres://app:${word}@db`, `redis://:${'correct-horse'}-battery@cache:6379`, `redis://:${'correct'}horse@cache`, `postgresql+psycopg2://app:${word}@db/app`, `mysql+pymysql://u:${word}@db.internal/app`, `mongodb+srv://u:${word}@c.acme.io/x`]) {
     sameInPieces(`URL=${address} next`, 'URL=[DATABASE_URI_REDACTED] next');
   }
   sameInPieces(`key sk-${'or-v1-'}${'0123456789abcdef'.repeat(4)} next`, 'key [API_KEY_REDACTED] next');
-  for (const text of ['redis://cache:6379/0', 'postgres://localhost/app', 'http://localhost:3000/@scope/pkg', 'https://example.com:8443/a@b', 'redis://:@cache', 'redis://:${REDIS_PASSWORD}@redis:6379', 'redis://:changeme123@redis:6379', 'postgresql+asyncpg://{user}:{key_1}@{host}/app']) sameInPieces(text, text);
+  for (const text of ['redis://cache:6379/0', 'postgres://localhost/app', 'http://localhost:3000/@scope/pkg', 'https://example.com:8443/a@b', 'redis://:@cache', 'redis://:${REDIS_PASSWORD}@redis:6379', 'redis://:changeme123@redis:6379', 'redis://:redis-password@cache', 'redis://:your_password_here@cache', 'redis://:REDIS_PASSWORD@cache', 'postgresql+psycopg2://superset:superset@db/x', 'postgresql+asyncpg://{user}:{key_1}@{host}/app']) sameInPieces(text, text);
 });
 
 test('Ordinary rows of numbers, counts of files, versions and addresses of Git stay as they are', () => {

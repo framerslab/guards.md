@@ -9,13 +9,13 @@
 **The JavaScript library and `mcp-guards` find more, and lose less.**
 
 - **Passwords in objects.** `{ password: '...' }` went through in tool calls, tool output, memory records, requests and answers, while the same data as text was caught. A value is now read together with its name, and the names of fields are looked through too.
-- **Closed files in MCP calls.** `mcp-guards` knew 14 argument names. It now refuses a closed file under any name that holds a path, in a list, in a command, in JSON text and in an address such as `file:///.../.env`. A call that only searches for `.env` or writes about it goes through. `guardToolCall` reads arguments that arrive as text and uses the same search.
+- **Closed files in MCP calls.** `mcp-guards` knew 14 argument names. It now refuses a closed file under any name that holds a path, in a list, in a command, in JSON text and in an address such as `file:///.../.env`. A call that only searches for `.env` or writes about it goes through. So does a command that leaves it out, such as `tar --exclude=.env`. `guardToolCall` reads arguments that arrive as text and uses the same search.
 - **Everything a server sends.** `mcp-guards` also looks through prompts, log lines, progress, and what a server asks the model or the person. Names of tools, schemas and pictures stay as they are.
 - **Long whole numbers.** `mcp-guards` and the guarded fetch rounded every whole number over 2^53, such as the id of a message, also when there was nothing to take out. They pass as they were written now. Node 18 and 20 cannot do that, so there they are still rounded.
 - **Ordinary text stays.** `256 512 1024` became a phone number, `3 files in Google Drive` a street address, and the address npm writes for a Git dependency lost its host. Three groups of digits with only spaces between them need a word such as `phone` or `call` near them now.
 - **The order of an answer.** A refusal or a thought that came in the same event as the end of an answer was given out end first.
 - **Answers that are cut off.** When an answer of the OpenAI Responses API failed or reached its limit, its last event repeated the whole text unread.
-- **Text about keys.** An answer that mentioned the first line of a private key lost everything behind it. Now only a key is taken out.
+- **Text about keys.** An answer that mentioned the first line of a private key lost everything behind it. Now only a key is taken out, also from a web page, a coloured terminal or a log with a prefix in front of each line.
 - **More addresses.** `redis://:password@host`, `postgresql+psycopg2://` and short host names, and keys of OpenRouter.
 - **Long lists.** 40,000 lines with an e-mail address took 24 seconds on our machine and take less than one.
 

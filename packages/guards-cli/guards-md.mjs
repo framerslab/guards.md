@@ -470,7 +470,7 @@ function collectEffectivePolicyForRelPath(repoRoot, targetRel) {
   for (let i = 0; i <= segments.length; i++) {
     if (i) {
       const name = segments[i - 1];
-      if (name === '..' || name === '.git' || path.isAbsolute(name)) break;
+      if (name === '..' || (process.platform === 'win32' ? name.toLowerCase() : name) === '.git' || path.isAbsolute(name)) break;
       dir = path.join(dir, name);
       if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) break;
     }
@@ -535,14 +535,46 @@ function gitFolders(fsx, pathx, root) {
   }
 }
 
+// Git Bash, Cygwin, file URLs and Win32 can all name the same drive. For C:name the
+// drive's private working folder is unknown, so judge name in the command's folder.
+function windowsPath(raw, glob = false) {
+  // In a shell glob the separators are already slashes. A remaining backslash quotes a wildcard.
+  const file = (glob ? raw : raw.replace(/\\/g, '/')).replace(/^\/\/\?\/(?=[a-z]:\/)|^\/(?=[a-z]:\/)/i, '')
+    .replace(/^\/(?:cygdrive\/)?([a-z])(?:\/|$)/i, '$1:/').replace(/^[a-z]:(?!\/)/i, '');
+  // An alternate data stream belongs to the file before the colon. Keep . and ..
+  // until path.resolve has followed them.
+  const drive = /^[a-z]:\//i.test(file) ? file.slice(0, 2) : '';
+  return drive + file.slice(drive.length).replace(/:[^/]*$/, '').split('/').map((part) => {
+    if (!/[. ]$/.test(part)) return part;
+    const name = part.replace(/ +$/, '');
+    return name === '.' || name === '..' ? name : part.replace(/[. ]+$/, '');
+  }).join('/');
+}
+
+function windowsDevice(name) {
+  return /^(?:nul|con(?:in\$|out\$)?|prn|aux|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/i.test(name);
+}
+
 function runHookRuntime(deps) {
   const {
-    path: hPath,
+    path,
     fileURLToPath: hFileUrlToPath,
     runInNewContext: hRunInNewContext,
     StringDecoder: HStringDecoder,
     importMetaUrl,
   } = deps;
+  const windows = process.platform === 'win32';
+  const hPath = windows ? {
+    ...path,
+    resolve: (...parts) => path.resolve(...parts.map((word) => windowsPath(word))),
+    isAbsolute: (name) => path.isAbsolute(windowsPath(name)),
+  } : path;
+  const pathKey = (file) => windows ? file.replace(/\\/g, '/').toLowerCase() : file;
+  const samePath = (a, b) => pathKey(a) === pathKey(b);
+  const withinRoot = (rel) => windows ? !/^\.\.(?:[\\/]|$)/.test(rel) && !path.isAbsolute(rel) : !rel.startsWith('..');
+  const under = (root, file) => withinRoot(hPath.relative(root, file));
+  const startsAt = (file, prefix) => pathKey(file).startsWith(pathKey(prefix));
+  const device = (file) => windows && windowsDevice(path.basename(windowsPath(file)));
   // A named pipe or a device can keep its reader waiting for ever, and no limit of time ends that.
   const hFs = Object.create(deps.fs, {
     readFileSync: {
@@ -666,8 +698,8 @@ function runHookRuntime(deps) {
     return lookedUp[kind].get(abs);
   };
   // The name as the disk has it. A Mac opens server.key for a name with the Kelvin sign in it, and .guards for one with a long s, and only
-  // the system's own call says so. On Windows that call also follows mapped drives.
-  const realPath = process.platform === 'darwin' ? hFs.realpathSync.native : hFs.realpathSync;
+  // the system's own call says so. On Windows the JS version can leave an 8.3 name in place.
+  const realPath = windows || process.platform === 'darwin' ? hFs.realpathSync.native || hFs.realpathSync : hFs.realpathSync;
   function resolveRealPathBestEffort(absPath, depth = 0) {
     return depth === 0 ? once('real', absPath, () => followPath(absPath, 0)) : followPath(absPath, depth);
   }
@@ -760,7 +792,9 @@ function runHookRuntime(deps) {
     const git = IS_COPY && gitOf(root);
     if (!git) return null;
     kept ??= policiesKept(git.own) || policiesKept(git.common) || {};
-    const text = kept[placeInGit(git.top, file)];
+    const name = placeInGit(git.top, file);
+    const key = windows && !(name in kept) ? Object.keys(kept).find((one) => samePath(one, name)) : name;
+    const text = key && kept[key];
     return typeof text === 'string' ? text : null;
   }
   function keepText(root, file, text) {
@@ -796,7 +830,7 @@ function runHookRuntime(deps) {
     if (!git) return;
     for (const file of askGit(git.top, ['ls-files', '--cached', '-z', '--', ':(glob)**/GUARDS.md'], true) || []) {
       const near = hPath.relative(root, hPath.join(git.top, file));
-      if (!near.startsWith('..')) collectPolicyForTarget(root, near);
+      if (withinRoot(near)) collectPolicyForTarget(root, near);
     }
   }
   // Whether the check goes on when the files of a branch hold none: the line that started it knows the copy, and the copy is there.
@@ -848,7 +882,7 @@ function runHookRuntime(deps) {
       if (i) {
         const name = parts[i - 1];
         // The git folder holds the check and its records, never a child policy.
-        if (name === '..' || name === '.git' || hPath.isAbsolute(name)) break;
+        if (name === '..' || pathKey(name) === '.git' || hPath.isAbsolute(name)) break;
         dir = hPath.join(dir, name);
         if (entryAt(dir)?.isSymbolicLink()) break;
       }
@@ -1011,7 +1045,7 @@ function runHookRuntime(deps) {
   function checkToolCall(repoRootReal, baseCwd, toolName, input, candidates) {
     const plain = plainTool(toolName);
     if (input && typeof input === 'object' && ((typeof input.owner === 'string' && typeof input.repo === 'string' && /github|gitlab|bitbucket|gitea/.test(plain)) || ((input.dryRun === true || input.dry_run === true) && /edit_file$/.test(plain)))) return; // a file of a project elsewhere, or nothing is written
-    const absOf = (raw) => (hPath.isAbsolute(raw) ? hPath.resolve(raw) : hPath.resolve(baseCwd, raw));
+    const absOf = (raw) => hPath.resolve(baseCwd, raw);
     const read = (raw) => {
       const text = raw === undefined ? null : ignoreText(absOf(raw));
       return text === GONE ? null : text;
@@ -1019,6 +1053,7 @@ function runHookRuntime(deps) {
     const changed = new Map();
     const either = [];
     for (const raw of candidates) {
+      if (device(raw)) continue;
       if (/(?:^|_)(?:delete|remove|move|mv|rename|trash|unlink|erase|rm|rmdir)(?:_|$)/.test(plain) && isFolder(absOf(raw))) {
         const held = heldInFolder(repoRootReal, absOf(raw));
         if (held && policyInFolder(repoRootReal, '').eff.mode !== 'dry-run') emitProtocolDeny(`GUARDS.md self-protection blocked ${toolName} on "${raw}": it holds "${held}" ${HUMAN}`);
@@ -1042,7 +1077,10 @@ function runHookRuntime(deps) {
   const GIT_COPY_RE = /(?:^|\/)[^/]*\.git\/(?:(?:modules|worktrees)\/(?:[^/]+\/)+)?guards(?:\/|$)/i;
   const isInCopy = (root, real) => {
     const git = gitOf(root);
-    return Boolean(git) && [git.own, git.common].some((folder) => /^(?!\.\.(?:[\\/]|$))/.test(hPath.relative(resolveRealPathBestEffort(hPath.join(folder, 'guards')), real)) && real.startsWith(hPath.parse(folder).root));
+    return Boolean(git) && [git.own, git.common].some((folder) => {
+      const rel = hPath.relative(resolveRealPathBestEffort(hPath.join(folder, 'guards')), real);
+      return !/^\.\.(?:[\\/]|$)/.test(rel) && !path.isAbsolute(rel);
+    });
   };
   // git runs what stands in .git/hooks, and .git/config says where it looks for them.
   const isOwnPath = (given) => {
@@ -1051,23 +1089,24 @@ function runHookRuntime(deps) {
     return rel !== '' && (isSelfProtectedPath(rel) || isSelfProtectedPath(`${rel}/x`) || /(?:^|\/)\.git\/(?:hooks(?:\/|$)|config$)/i.test(rel) || GIT_COPY_RE.test(rel));
   };
   // Claude Code gives a subagent a working copy of its own, .claude/worktrees/<name>: config/prod.yml is closed there too.
-  const fits = (re, rel) => re.test(rel) || (rel.includes('.claude/worktrees/') && re.test(rel.replace(/^(?:[\s\S]*\/)?\.claude\/worktrees\/[^/]+\//, '')));
+  const fits = (re, rel) => re.test(rel) || (pathKey(rel).includes('.claude/worktrees/') && re.test(pathKey(rel).replace(/^(?:[\s\S]*\/)?\.claude\/worktrees\/[^/]+\//, '')));
   // The policy of another working tree of this repository (git worktree add) is the same policy on another branch.
   const isSameRepository = (root, file) => {
     const [mine, its] = [root, hPath.dirname(file)].map((dir) => gitOf(resolveRealPathBestEffort(dir)));
-    return Boolean(mine && its) && resolveRealPathBestEffort(mine.common) === resolveRealPathBestEffort(its.common);
+    return Boolean(mine && its) && samePath(resolveRealPathBestEffort(mine.common), resolveRealPathBestEffort(its.common));
   };
   // Check the name the tool asked for and the one it leads to.
   function checkResolvedPath(repoRootRaw, repoRootReal, baseCwd, rawPath, toolName, isMutating) {
-    const abs = hPath.isAbsolute(rawPath) ? hPath.resolve(rawPath) : hPath.resolve(baseCwd, rawPath);
+    if (device(rawPath)) return;
+    const abs = hPath.resolve(baseCwd, rawPath);
     const real = resolveRealPathBestEffort(abs);
     const home = process.env.HOME || process.env.USERPROFILE || '';
     for (const [root, file] of [[repoRootRaw, abs], [repoRootReal, real]]) {
       const rel = toCheckablePath(root, file);
-      const inside = !hPath.relative(root, file).startsWith('..');
+      const inside = under(root, file);
       const { eff, tests } = policyInFolder(repoRootReal, inside && rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
       // Outside the project only the agents' own settings in the home folder are kept: another project's GUARDS.md is not this one's.
-      const own = inside ? isOwnPath(rel) || isInCopy(repoRootReal, real) : GIT_COPY_RE.test(rel) || isInCopy(repoRootReal, real) || (CORE_OWN_RE.test(rel) && isSameRepository(root, file)) || (Boolean(home) && !hPath.relative(home, file).startsWith('..') && CORE_OWN_RE.test(hPath.relative(home, file).replace(/\\/g, '/')));
+      const own = inside ? isOwnPath(rel) || isInCopy(repoRootReal, real) : GIT_COPY_RE.test(rel) || isInCopy(repoRootReal, real) || (CORE_OWN_RE.test(rel) && isSameRepository(root, file)) || (Boolean(home) && under(home, file) && CORE_OWN_RE.test(hPath.relative(home, file).replace(/\\/g, '/')));
       if (isMutating && own) {
         if (eff.mode !== 'dry-run') emitProtocolDeny(`GUARDS.md self-protection blocked ${toolName} on "${rel}" ${HUMAN}`);
         process.stderr.write(`[dry-run] GUARDS.md self-protection flagged ${toolName} on "${rel}"\n`);
@@ -1278,7 +1317,7 @@ function runHookRuntime(deps) {
       };
       // One or two names for every deny_paths pattern, those the lines themselves name, those below a folder a new ! line takes
       // back, and the denied files that are there.
-      const known = tests.flatMap(({ pat }) => namesFor(pat)).map((name) => (prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name));
+      const known = tests.flatMap(({ pat }) => namesFor(pat)).map((name) => (prefix && startsAt(name, prefix) ? name.slice(prefix.length) : name));
       const back = now.filter((rule) => rule.not && !old.some((one) => one.not && one.name === rule.name)).map((rule) => rule.name.replace(/(?:^|\/)[^/]*[*?[][\s\S]*$/, ''));
       const names = [...known, ...known.map((name) => `x/${name}`), ...[...old, ...now].flatMap((rule) => namesFor(rule.name)), ...back.filter(Boolean).flatMap((dir) => known.map((name) => `${dir}/${name}`))];
       for (const name of names) {
@@ -1286,7 +1325,7 @@ function runHookRuntime(deps) {
         if (found) return found;
       }
       for (const path of deniedOnDisk(repoRootReal)) {
-        const found = path.startsWith(prefix) && judge(path.slice(prefix.length));
+        const found = startsAt(path, prefix) && judge(path.slice(prefix.length));
         if (found) return found;
       }
     }
@@ -1335,7 +1374,7 @@ function runHookRuntime(deps) {
   // the call names no other file, so the patch is for this one whatever its header says.
   function leftByPatch(patch, file, text, only = false) {
     const bare = (name) => name.replace(/\t.*$/, '').trim().replace(/^"|"$/g, '').replace(/^[ab]\//, '').replace(/^(?:\.\/)+/, '');
-    const isIt = (name) => bare(name) === bare(file) || (hPath.isAbsolute(file) && file.replace(/\\/g, '/').endsWith(`/${bare(name)}`));
+    const isIt = (name) => samePath(bare(name), bare(file)) || (hPath.isAbsolute(file) && pathKey(file.replace(/\\/g, '/')).endsWith(`/${pathKey(bare(name))}`));
     const rows = patch.split(/\r?\n/);
     const hunks = [];
     let [on, seen, gone, fresh, hunk] = [only, only, false, false, null];
@@ -2057,7 +2096,7 @@ function runHookRuntime(deps) {
       for (const near of listedByGit(dir, ['--others', '--ignored', '--exclude-standard', '--directory']) || []) {
         const folder = near.endsWith('/');
         if (!folder) all.push(near);
-        else if (!/(?:^|\/)node_modules\/$/.test(near) && rules.some((rule) => !rule.out && (rgGlob(rule.glob, near.slice(0, -1), false) || rule.glob.replace(/^\//, '').startsWith(near)))) for (const file of under(near)) all.push(file);
+        else if (!/(?:^|\/)node_modules\/$/.test(near) && rules.some((rule) => !rule.out && (rgGlob(rule.glob, near.slice(0, -1), false) || startsAt(rule.glob.replace(/^\//, ''), near)))) for (const file of under(near)) all.push(file);
       }
     }
     // What .ignore and .rgignore leave out of a search, unless a glob names it.
@@ -2066,7 +2105,7 @@ function runHookRuntime(deps) {
     const prefix = hPath.relative(repoRootReal, dir).replace(/\\/g, '/');
     for (const near of new Set(all)) {
       const rel = hPath.posix.normalize(prefix ? `${prefix}/${near}` : near);
-      if (rel.startsWith('../')) continue; // another project's
+      if (rel.startsWith('../') || (windows && path.isAbsolute(rel))) continue; // another project's
       const { eff, tests } = policyInFolder(repoRootReal, rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
       const hit = tests.find(({ pat, re }) => fits(re, rel));
       if (!hit || !isTaken(near) || saidOf(left, rel) === 'out') continue;
@@ -2231,7 +2270,10 @@ function runHookRuntime(deps) {
     const add = (text, quoted, raw = text) => {
       if (!word) word = { text: '', glob: '', raw: '', quoted: false, refs: [], dots: false };
       word.text += text;
-      word.glob += quoted ? escapeGlob(text) : text;
+      // At this point Bash has consumed its escapes. Any backslash left in a
+      // Windows path separates folders, including the one just before a star.
+      const part = windows ? text.replace(/\\/g, '/') : text;
+      word.glob += quoted && !run.native ? escapeGlob(part) : part;
       word.raw += raw;
       word.quoted = word.quoted || quoted;
     };
@@ -2326,7 +2368,7 @@ function runHookRuntime(deps) {
     const soft = (text, from, stop, keep) => {
       let i = from;
       for (; i < text.length && text[i] !== stop; i += 1) {
-        if (text[i] === '\\') {
+        if (text[i] === '\\' && !run.native) {
           i += 1;
           const next = text[i] || '';
           if (keep && next !== '\n') add(/["\\$`]/.test(next) ? next : `\\${next}`, true);
@@ -2357,7 +2399,7 @@ function runHookRuntime(deps) {
     for (; i < src.length; i += 1) {
       const ch = src[i];
       const next = src[i + 1];
-      if (ch === '\\') {
+      if (ch === '\\' && !run.native) {
         i += 1;
         if (next !== '\n') add(next || '', true, `\\${next || ''}`);
       } else if ((ch === "'" || ch === '"') && src.indexOf(ch, i + 1) === -1) {
@@ -2569,8 +2611,11 @@ function runHookRuntime(deps) {
 
   // The paths a word with * ? or [ ] in it opens to, looked up folder by folder as a shell does.
   function matchingPaths(cwd, glob, dotted) {
-    let found = [glob.startsWith('/') ? '/' : cwd];
-    for (const part of glob.split('/').filter((p) => p && p !== '.')) {
+    // Parse the root before splitting. Otherwise C: becomes a child of cwd.
+    if (windows) glob = windowsPath(glob, true);
+    const root = windows ? path.parse(glob).root : glob.startsWith('/') ? '/' : '';
+    let found = [root ? hPath.resolve(cwd, root) : cwd];
+    for (const part of glob.slice(root.length).split('/').filter((p) => p && p !== '.')) {
       const next = [];
       const test = hasPattern(part) ? shellPattern(part) : null;
       for (const dir of found) {
@@ -2623,7 +2668,7 @@ function runHookRuntime(deps) {
       let entries;
       try {
         if (links) {
-          const real = hFs.realpathSync(dir.abs);
+          const real = windows ? pathKey(realPath(dir.abs)) : hFs.realpathSync(dir.abs);
           if (been.has(real)) continue;
           been.add(real);
         }
@@ -2700,17 +2745,20 @@ function runHookRuntime(deps) {
     const near = folders.filter((abs) => !hFs.existsSync(hPath.join(abs, '.git'))).map((abs) => hPath.relative(cwd, abs).replace(/\\/g, '/')).filter((rel) => rel !== '' && !/^(?:\.\.(?:\/|$)|\/|[A-Za-z]:)/.test(rel));
     if (near.length < 4) return each;
     const sorted = (args) => {
-      const held = new Map(near.map((rel) => [rel, []]));
+      const held = new Map(near.map((rel) => [pathKey(rel), []]));
       for (let i = 0; i < near.length; i += 200) {
         const all = listedByGit(cwd, args, 0, near.slice(i, i + 200));
         if (!all) return null;
-        for (const file of all) for (let at = file.lastIndexOf('/', file.length - 2); at > 0; at = file.lastIndexOf('/', at - 1)) held.get(file.slice(0, at))?.push(file.slice(at + 1));
+        for (const file of all) for (let at = file.lastIndexOf('/', file.length - 2); at > 0; at = file.lastIndexOf('/', at - 1)) held.get(pathKey(file.slice(0, at)))?.push(file.slice(at + 1));
       }
       return held;
     };
     const listed = sorted(LISTED);
     const ignored = listed && ignoredToo ? sorted(IGNORED) : null;
-    for (const rel of near) if (!listed || listed.get(rel).length > 0) each.set(hPath.resolve(cwd, rel), { listed: listed && listed.get(rel), ignored: (ignored && ignored.get(rel)) || [] });
+    for (const rel of near) {
+      const key = pathKey(rel);
+      if (!listed || listed.get(key).length > 0) each.set(hPath.resolve(cwd, rel), { listed: listed && listed.get(key), ignored: (ignored && ignored.get(key)) || [] });
+    }
     return each;
   }
 
@@ -3007,6 +3055,7 @@ function runHookRuntime(deps) {
 
   // One glob of rg against a path beside the working folder. Without a slash in it, it is a name at any depth.
   function rgGlob(glob, rel, orFolder) {
+    if (windows) glob = glob.replace(/\\/g, '/');
     return openBraces(glob).some((one) => {
       const clean = one.replace(/\/+$/, '');
       const test = shellPattern(clean.replace(/^\/+/, ''), false, true);
@@ -3647,7 +3696,7 @@ function runHookRuntime(deps) {
     const powerShell = /^(?:powershell|pwsh)$/i.test(toolName);
     const dotted = /dotglob|globdots|glob_dots/i.test(cmdStr);
     let vars = new Map(); // every value a variable may have by now
-    const run = { ids: 0, kinds: new Map() }; // so that no two commands or substitutions share a number; what each loop is
+    const run = { ids: 0, kinds: new Map(), native: windows && !/^(?:bash|sh|zsh)$/i.test(toolName) }; // what each loop is, and which shell reads the words
     const prints = new Map(); // what a $( ) gives, when all of it stands here
     const told = new Set();
     // Only dry-run lets a closed file through.
@@ -3683,7 +3732,9 @@ function runHookRuntime(deps) {
     };
     const looked = new Set();
     const look = (cwd, file, changes, left = () => null, spare = false) => {
-      if (!changes && file && !file.includes('\0') && /^\/proc\/(?!self\/)[^/]+\/(?:task\/[^/]+\/)?environ$/.test(hPath.resolve(cwd, file)) && exists(repoRootReal, '.env') && deniedByName('.env')) {
+      if (file && device(file)) return;
+      // Git Bash's /proc is a shell path. Resolving it on a Windows drive loses that name.
+      if (!changes && file && !file.includes('\0') && /^\/proc\/(?!self\/)[^/]+\/(?:task\/[^/]+\/)?environ$/.test(windows ? hPath.posix.normalize(file) : hPath.resolve(cwd, file)) && exists(repoRootReal, '.env') && deniedByName('.env')) {
         refuseRead(`${toolName}: "${file}" is the environment of a running program, which holds what it loaded from ".env"`);
       }
       if (running && running.never) return; // [ -f .env ] || cp .env.example .env, where there is one: that never runs
@@ -3729,7 +3780,7 @@ function runHookRuntime(deps) {
     // Workflow files are left to checkWorkflow, which asks what stays in them, unless `flows` says that they go as a whole.
     const ownListed = (dir, isListed, flows = false) => ownFiles().filter((rel) => flows || !FLOW_RE.test(rel)).find((rel) => {
       const near = hPath.relative(resolveRealPathBestEffort(dir), hPath.join(repoRootReal, rel)).replace(/\\/g, '/');
-      return !near.startsWith('..') && isListed(near);
+      return withinRoot(near) && isListed(near);
     });
 
     // user.key, tls.key: a word with a dot in it, unless a file of that name is somewhere in the project.
@@ -3848,7 +3899,10 @@ function runHookRuntime(deps) {
       for (let i = 0; i < texts.length; i += 1) {
         const ref = i % 2 ? word.refs[Number(texts[i])] : null;
         const parts = ref
-          ? valuesOf(ref, cwd).map((value) => (ref.quoted || whole ? [value, escapeGlob(value)] : [value.replace(/\s+/g, GAP), value.replace(/\s+/g, GAP)]))
+          ? valuesOf(ref, cwd).map((value) => {
+              const pattern = windows ? value.replace(/\\/g, '/') : value;
+              return ref.quoted || whole ? [value, escapeGlob(pattern)] : [value.replace(/\s+/g, GAP), pattern.replace(/\s+/g, GAP)];
+            })
           : [[texts[i], globs[i] === undefined ? '' : globs[i]]];
         made = made.flatMap(([text, glob]) => parts.map(([t, g]) => [text + t, glob + g])).slice(0, VALUES_MAX);
         if (made.some(([text, glob]) => text.length + glob.length > 2 * VALUE_MAX)) throw { tooMuch: 'a value that grows too long to read' };
@@ -3876,7 +3930,8 @@ function runHookRuntime(deps) {
     // A word that names a file: as it stands, what follows = : ; , < or @ in it, and what its pattern opens to. With `there`
     // only files on disk count, because a program nobody here knows may mean something else by the word.
     const name = (word, cwd, changes = false, there = false, left = undefined) => {
-      const text = word.text.replace(/^file:\/\/(?:localhost)?/i, '');
+      const raw = word.text.replace(/^file:\/\/(?:localhost)?/i, '');
+      const text = windows && /:\$/.test(raw) ? windowsPath(raw) : raw;
       if (!text || text.length > STRING_MAX || /^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return;
       if (text.includes(UNKNOWN)) {
         const given = `"${(word.given || text).slice(0, 200)}", because the value of its variable is not known here. Write the path out`;
@@ -3890,13 +3945,14 @@ function runHookRuntime(deps) {
       const must = !changes && (there || /[\s"'()|$=;,<]/.test(text));
       if (!changes && /^[\w.-]+:\d+(?:\/|$)/.test(text) && !exists(cwd, text)) return; // localhost:3000/.env is an address
       const at = (file, only) => {
+        if (windows) file = windowsPath(file);
         if (!changes && /[*?]/.test(file) && !exists(cwd, file)) return; // a pattern in quotes that opened to nothing
         if (!/^(?:\.{1,2}\/?)?$/.test(file) && (!only || exists(cwd, file))) look(cwd, file, changes, left);
       };
       for (const file of pathsOf(word, cwd)) at(file, must);
-      const parts = /\s/.test(text) ? [] : text.split(/[=:;,<@]/);
+      const parts = /\s/.test(text) ? [] : text.split(windows ? /[=;,<@]|(?<!^[a-z]):/i : /[=:;,<@]/);
       for (const part of parts.length > 1 ? parts : []) at(part, there || (!changes && isOnlyWord(part)));
-      if (word.raw && word.raw.includes('\\')) at(word.raw.replace(/\\/g, '/'), must);
+      if (!windows && word.raw && word.raw.includes('\\')) at(word.raw.replace(/\\/g, '/'), must);
       if (word.given && word.given.includes('\\') && /\$\{?pwd\}?/i.test(word.given)) at(word.given.replace(/\$\{?pwd\}?/gi, cwd).replace(/\\/g, '/'), true); // $PWD\.env
     };
     // The words of a command that can be files: no flags, not what is left out, and which of them it writes.
@@ -4009,10 +4065,12 @@ function runHookRuntime(deps) {
     };
     const deniedAt = (file) => {
       const paths = new Set([toCheckablePath(repoRootRaw, file.abs)]);
-      if (file.real) paths.add(toCheckablePath(repoRootReal, file.real));
-      const inside = !hPath.relative(repoRootRaw, file.abs).startsWith('..');
+      const resolved = file.real && toCheckablePath(repoRootReal, file.real);
+      if (file.real) paths.add(resolved);
+      const inside = under(repoRootRaw, file.abs);
       for (const rel of paths) {
-        const { eff, tests } = policyInFolder(repoRootReal, inside && rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
+        const local = inside || (windows && rel === resolved && under(repoRootReal, file.real));
+        const { eff, tests } = policyInFolder(repoRootReal, local && rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
         const hit = tests.find((t) => fits(t.re, rel));
         if (hit) return { path: rel, pat: hit.pat, eff };
       }
@@ -4029,11 +4087,11 @@ function runHookRuntime(deps) {
       const hits = new Map();
       let until = Infinity;
       // The project, the home folder and what holds them are looked through to the end; a system folder for a moment.
-      const near = [repoRootReal, process.env.HOME || ''].some((dir) => dir && (real === dir || real.startsWith(`${dir}${hPath.sep}`) || dir.startsWith(`${real.replace(/[\\/]+$/, '')}${hPath.sep}`)));
+      const near = [repoRootReal, process.env.HOME || ''].some((dir) => dir && (samePath(real, dir) || startsAt(real, `${dir}${hPath.sep}`) || startsAt(dir, `${real.replace(/[\\/]+$/, '')}${hPath.sep}`)));
       // By its name and its place a file is none of the closed ones: that is asked of every file, and the rest of a few.
       const fromTop = hPath.relative(repoRootRaw, abs).replace(/\\/g, '/');
       const isInside = !/^(?:\.\.(?:\/|$)|\/|[A-Za-z]:)/.test(fromTop);
-      const isSamePlace = hPath.relative(repoRootReal, real).replace(/\\/g, '/') === fromTop; // a linked folder is judged by where it leads
+      const isSamePlace = samePath(hPath.relative(repoRootReal, real).replace(/\\/g, '/'), fromTop); // a linked folder is judged by where it leads
       const start = isInside ? fromTop : toCheckablePath(repoRootRaw, abs).replace(/\/$/, '');
       let folder = null;
       let place = '';
@@ -4060,7 +4118,7 @@ function runHookRuntime(deps) {
         if (file.link && !links) continue;
         if (file.link || file.through) {
           try {
-            file.real = hFs.realpathSync(file.abs);
+            file.real = windows ? realPath(file.abs) : hFs.realpathSync(file.abs);
           } catch {
             continue; // a link that leads nowhere cannot be read either
           }
@@ -4088,8 +4146,8 @@ function runHookRuntime(deps) {
     let running = null; // the command that is judged, and whether it surely runs
     const placeOf = (cwd, file) => {
       let abs = hPath.resolve(cwd, file);
-      for (const [from, to] of linked) if (abs.startsWith(`${from}${hPath.sep}`)) abs = `${to}${abs.slice(from.length)}`;
-      return linked.get(abs) || ignorePlace(abs) || abs;
+      for (const [from, to] of linked) if (startsAt(abs, `${from}${hPath.sep}`)) abs = `${to}${abs.slice(from.length)}`;
+      return linked.get(pathKey(abs)) || ignorePlace(abs) || abs;
     };
     const staged = new Map(); // what a git command of this line put into the index for a file
     // The functions this line makes, with their bodies.
@@ -4104,7 +4162,7 @@ function runHookRuntime(deps) {
     }
     const textsAt = (cwd, file) => {
       const place = placeOf(cwd, file);
-      if (file === '/dev/null') return [''];
+      if (file === '/dev/null' || device(file)) return [''];
       if (file.includes(UNKNOWN)) return [null];
       if (holding.has(place)) return holding.get(place);
       if (IGNORE_FILE_RE.test(place)) return [ignoreText(place)];
@@ -4123,8 +4181,8 @@ function runHookRuntime(deps) {
       if ((running && running.never) || file.includes(UNKNOWN)) return;
       const place = placeOf(cwd, file);
       // A path that leaves the project by ../ may be read from the wrong folder here: the ignore files of that name are judged too.
-      if (wide && !hPath.isAbsolute(file) && /(?:^|\/)\.\.\//.test(file) && IGNORE_FILE_RE.test(place) && hPath.relative(repoRootReal, place).startsWith('..')) {
-        for (const rel of keepingFiles()) if (hPath.basename(rel) === hPath.basename(place)) record(repoRootReal, hPath.join(repoRootReal, rel), left, false);
+      if (wide && !hPath.isAbsolute(file) && /(?:^|\/)\.\.\//.test(pathKey(file)) && IGNORE_FILE_RE.test(place) && !under(repoRootReal, place)) {
+        for (const rel of keepingFiles()) if (samePath(hPath.basename(rel), hPath.basename(place))) record(repoRootReal, hPath.join(repoRootReal, rel), left, false);
       }
       const now = textsAt(cwd, file);
       const c = running && running.c;
@@ -4189,13 +4247,13 @@ function runHookRuntime(deps) {
       return keepers;
     };
     // Those of them a command comes to by itself, named from the folder it looks through.
-    const keepingBelow = (dir) => keepingFiles().map((rel) => ({ abs: hPath.join(repoRootReal, rel), near: hPath.relative(resolveRealPathBestEffort(dir), hPath.join(repoRootReal, rel)).replace(/\\/g, '/') })).filter(({ near }) => near && !near.startsWith('..'));
-    const beside = (abs, list) => list.map((rel) => ({ abs: process.platform === 'win32' ? hPath.join(abs, rel) : `${abs}/${rel}`, rel, name: rel.slice(rel.lastIndexOf('/') + 1) }));
+    const keepingBelow = (dir) => keepingFiles().map((rel) => ({ abs: hPath.join(repoRootReal, rel), near: hPath.relative(resolveRealPathBestEffort(dir), hPath.join(repoRootReal, rel)).replace(/\\/g, '/') })).filter(({ near }) => near && withinRoot(near));
+    const beside = (abs, list) => list.map((rel) => ({ abs: windows ? hPath.join(abs, rel) : `${abs}/${rel}`, rel, name: rel.slice(rel.lastIndexOf('/') + 1) }));
     // rm -r .guards, mv .claude elsewhere: a folder that holds policy or hook files.
     const refuseHeld = (words, cwd, what, spare = () => false) => {
       for (const file of words.flatMap((w) => pathsOf(w, cwd))) {
         const held = file && !file.includes(UNKNOWN) && !spare(file) && heldBy(cwd, file);
-        const itself = held && resolveRealPathBestEffort(hPath.resolve(cwd, file)) === resolveRealPathBestEffort(hPath.join(repoRootReal, held));
+        const itself = held && samePath(resolveRealPathBestEffort(hPath.resolve(cwd, file)), resolveRealPathBestEffort(hPath.join(repoRootReal, held)));
         if (held) refuseChange(`${what} on "${file}"${workflowAt(repoRootReal, hPath.join(repoRootReal, held)) ? `: a step in ${itself ? 'it' : `"${held}"`} runs this check. Ask a person to change that` : `${itself ? '' : `: it holds "${held}"`} ${HUMAN}`}`);
       }
     };
@@ -4346,7 +4404,7 @@ function runHookRuntime(deps) {
         if (/\bassert\b[^\n;]*,\s*$|\bsys\s*\.\s*path\s*\.\s*(?:insert\s*\(\s*\d+\s*,|append\s*\()\s*$/.test(pre)) return /^\s*(?:\)|[;\n]|$)/.test(post);
         if (/\bcwd\s*[:=]\s*$/.test(pre)) return /^\s*[,)}]/.test(post); // the command is judged in that folder
         if (/\[\s*["']git["']\s*,\s*["']-C["']\s*,\s*$/.test(pre)) return !/^[^\]]*(?:--no-veri|hookspath)/i.test(post) && /^\s*,\s*["'](?:add|blame|branch|cat-file|commit|describe|diff|fetch|for-each-ref|grep|log|ls-files|ls-tree|merge-base|push|remote|rev-list|rev-parse|show|status)["']/.test(post);
-        if (/\bchdir\s*\(\s*$/.test(pre) && top === hPath.resolve(cwd)) return /^\s*\)/.test(post); // it is there already
+        if (/\bchdir\s*\(\s*$/.test(pre) && samePath(top, hPath.resolve(cwd))) return /^\s*\)/.test(post); // it is there already
         if (/\bchdir\s*\(\s*$/.test(pre)) return /^\s*\)/.test(post) && !/["'`]\.\/?["'`]|\b(?:walk|listdir|scandir|iterdir|r?glob\w*|readdir\w*|opendir|getcwd|cwd)\b/.test(text);
         const found = /^\s*\.\s*(r?)glob\s*\(\s*[rbuf]{0,2}["']([^"'\n]+)["']/.exec(post);
         if (found) return isLeftAlone(found[1] ? `**/${found[2]}` : found[2]) && isLeftAlone(found[2]);
@@ -4362,9 +4420,12 @@ function runHookRuntime(deps) {
 
     const visit = (commands, startDirs, depth) => {
       if (depth > 12) throw { tooMuch: 'shell command nested too deeply to read' };
-      const inner = (text, cwd) => {
+      const inner = (text, cwd, native = run.native) => {
         const before = vars; // what the inner text sets stays in it
+        const shell = run.native;
+        run.native = native;
         visit(readAll(text), [cwd], depth + 1);
+        run.native = shell;
         vars = before;
       };
       const runText = (text, cwd) => {
@@ -5158,7 +5219,7 @@ function runHookRuntime(deps) {
           if (run !== null) {
             run.given.slice(0, 10).forEach((w, n) => vars.set(String(n), new Set(pathsOf(w, cwd)))); // its $0, $1, $@
             for (const every of ['@', '*']) if (run.given.length > 1) vars.set(every, new Set(run.given.slice(1).flatMap((w) => pathsOf(w, cwd))));
-            inner(run.text, cwd);
+            inner(run.text, cwd, windows && /^(?:cmd|pwsh|powershell)$/i.test(head));
           }
           if (run !== null && /^(?:pwsh|powershell)$/i.test(head)) program(run.text, cwd);
           if (run === null && runsInput(u)) for (const text of textsInto(u)) inner(text, cwd);
@@ -5367,7 +5428,7 @@ function runHookRuntime(deps) {
             const above = (rel) => rel.split('/').slice(0, -1).map((_p, i, all) => all.slice(0, i + 1).join('/'));
             const reached = (rel) => has(/^-(?:depth|delete|d)$/) || !above(rel).some((dir) => ask(dir, false, true).pruned);
             const changedBy = (done, rel, folder = false) => (done.deletes && !folder) || (done.prints && handed.changed && handed.changed(printed(rel))) || (handed.changes && done.runs.some(lists)) || done.runs.some((run) => runsOne(run, changesFiles));
-            const inProject = !hPath.relative(repoRootRaw, hPath.resolve(cwd, root)).startsWith('..');
+            const inProject = under(repoRootRaw, hPath.resolve(cwd, root));
             const isOpened = (rel, link = false) => {
               const done = ask(rel, link, false);
               return changedBy(done, rel) || (done.prints && handed.read && handed.read(printed(rel))) || (handed.reads && done.runs.some(lists)) || done.runs.some((run) => runsOne(run, opensNames));
@@ -5428,13 +5489,13 @@ function runHookRuntime(deps) {
             if (run !== -1) runText(rest.slice(run + 1).map((w) => w.text).join(' '), dir);
           }
           // A path, or a pattern of git's own, that takes in the file `near`.
-          const takesIn = (near) => (t) => shellPattern(t, true).test(near) || near.startsWith(`${t}/`);
+          const takesIn = (near) => (t) => shellPattern(t, true).test(near) || startsAt(near, `${t}/`);
           const pathspecs = (words) => words.filter((w) => !w.text.startsWith('-')).map((w) => w.text.replace(/^\.\/|\/+$/g, '')).filter((t) => t && t !== '.');
           const git = (...args1) => askGit(dir, args1, true);
           const top = () => {
             if (gitRoots.has(dir)) return gitRoots.get(dir);
             const root = exists(dir, '.git') ? dir : git('rev-parse', '--show-toplevel')?.[0]?.trimEnd();
-            if (root) gitRoots.set(dir, resolveRealPathBestEffort(root) === repoRootReal ? repoRootRaw : root);
+            if (root) gitRoots.set(dir, samePath(resolveRealPathBestEffort(root), repoRootReal) ? repoRootRaw : root);
             return gitRoots.get(dir);
           };
           // Whether a git command that is handed commits prints the files in them: git show, git log -p, git grep. git show --stat does not.
@@ -5454,7 +5515,7 @@ function runHookRuntime(deps) {
 
           // git did not say in time what it would replace. That matters where the project's own files are.
           const there = resolveRealPathBestEffort(dir);
-          const isHere = there === repoRootReal || there.startsWith(repoRootReal + hPath.sep) || repoRootReal.startsWith(there + hPath.sep);
+          const isHere = samePath(there, repoRootReal) || startsAt(there, repoRootReal + hPath.sep) || startsAt(repoRootReal, there + hPath.sep);
           const uncertain = () => {
             if (gitSlow && isHere) refuseChange(`git ${sub}: git did not say in time which files it would replace. Try it again`);
           };
@@ -5481,7 +5542,10 @@ function runHookRuntime(deps) {
             if (there.length === 0) return;
             const held = (file) => askGit(root, ['show', `${source}:${file}`], true, [])?.join('').replace(/\r\n/g, '\n');
             const number = (text) => (/ generated by guards-md (\d+)\.(\d+)\.(\d+)/.exec((text || '').slice(0, 600)) || [0, 0, 0, 0]).slice(1).reduce((sum, part) => sum * 1000 + Number(part), 0);
-            const [policy, check, settings] = files.map((file) => (there.includes(file) ? held(file) : undefined));
+            const [policy, check, settings] = files.map((file) => {
+              const tracked = there.find((name) => samePath(name, file));
+              return tracked ? held(tracked) : undefined;
+            });
             const last = keptText(repoRootReal, hPath.join(repoRootReal, 'GUARDS.md'));
             const wrong = (policy !== undefined && last !== null && policy !== last.replace(/\r\n/g, '\n') && files[0])
               || (check !== undefined && number(check) < number(hFs.readFileSync(hFileUrlToPath(importMetaUrl), 'utf8')) && files[1])
@@ -5530,10 +5594,10 @@ function runHookRuntime(deps) {
               : ask('ls-files', '--cached', ...(head.length ? ['--with-tree=HEAD'] : []), '-z', '--', ...specs);
             if (!saved) return uncertain();
             if (!saved.length) return;
-            const kept = files.filter((file) => saved.includes(file));
+            const kept = windows ? saved.filter((name) => files.some((file) => samePath(file, name))) : files.filter((file) => saved.includes(file));
             if (!kept.length) return;
             const blobs = !source.startsWith('-') && ask('rev-parse', ...kept.map((file) => source + ':' + file))?.[0]?.trim().split('\n');
-            const linked = kept.some((file) => resolveRealPathBestEffort(hPath.join(root, file)) !== hPath.join(root, file));
+            const linked = kept.some((file) => !samePath(resolveRealPathBestEffort(hPath.join(root, file)), hPath.join(root, file)));
             // With git's own conversion of line ends, as git add would store the file: a checkout with CRLF is the same file.
             const hashes = blobs && !linked && ask('hash-object', '--', ...kept)?.[0]?.trim().split('\n');
             const lost = kept.find((_file, i) => !hashes?.[i] || hashes[i] !== blobs[i]);
@@ -5623,7 +5687,7 @@ function runHookRuntime(deps) {
           }
           if (/^(?:add|stage)$/.test(sub) && on(/^(?:-(?!-)[A-Za-z]*f[A-Za-z]*|--force)$/)) {
             // git add -f takes what .gitignore keeps out, and git diff --cached then shows it. -fA, -Af and $PWD are the same.
-            const wanted = pathspecs(rest).map((one) => (hPath.isAbsolute(one) ? hPath.relative(resolveRealPathBestEffort(dir), resolveRealPathBestEffort(one)).replace(/\\/g, '/') : one));
+            const wanted = pathspecs(rest).map((one) => (hPath.isAbsolute(one) ? hPath.relative(resolveRealPathBestEffort(dir), resolveRealPathBestEffort(windows ? hPath.resolve(dir, one) : one)).replace(/\\/g, '/') : one));
             const above = wanted.some((one) => /^\.\.(?:\/|$)/.test(one));
             const all = above || wanted.includes('') || on(/^(?:\.\/?|:\/|-(?!-)[A-Za-z]*A[A-Za-z]*|--all)$/);
             const from = above || on(/^:\//) ? top() || dir : dir;
@@ -6007,7 +6071,7 @@ function runHookRuntime(deps) {
           const out = tool === -1 ? null : args.slice(tool + 1).filter((w) => !w.text.startsWith('-'))[1]; // python -m json.tool in out
           if (out) name(out, cwd, true);
           const held = Array.from(new Set(texts.flatMap((text) => [
-            ...Array.from(text.matchAll(/([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?[^;\n=]{0,80}?(?:\bloadEnv(?:Config)?\s*\(|\bdotenv[\w$.'")\s]*\.\s*config\s*\(|\brequire\s*\(\s*["']dotenv["']\s*\)\s*\.\s*config\s*\()/g)).map((m) => m[1]),
+            ...Array.from(text.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?[^;\n=]{0,80}?(?:\bloadEnv(?:Config)?\s*\(|\bdotenv[\w$.'")\s]*\.\s*config\s*\(|\brequire\s*\(\s*["']dotenv["']\s*\)\s*\.\s*config\s*\()/g)).map((m) => m[1]),
             ...(/\{[^{}]*\b(?:parsed|combinedEnv)\b[^{}]*\}\s*=/.test(text) ? ['parsed', 'combinedEnv'] : []),
           ]))).filter((one) => !/^(?:const|let|var)$/.test(one)).slice(0, 8); // e = loadEnv(...), const { parsed } = dotenv.config()
           const env = new RegExp(`(?:\\b(?:process\\.env|Bun\\.env|import\\.meta\\.env|os\\.environ|os\\.getenv|dotenv_values|ENV|combinedEnv${held.map((one) => `|${one.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}`).join('')})\\b|\\.\\s*parsed\\b)(?!\\s*\\.\\s*(?:NODE_ENV|HOME|PATH|PWD|length|size)\\b)`);
@@ -6143,8 +6207,8 @@ function runHookRuntime(deps) {
             for (const file of away || w.text.includes(UNKNOWN) ? [] : pathsOf(w, cwd).filter(Boolean)) {
               const inside = flat || /(?:^|\/)\.$/.test(file) || (head === 'rsync' && /\/$/.test(file)); // its content, not the folder
               const made = inside || !isThere ? hPath.resolve(cwd, to || '.') : hPath.resolve(cwd, to || '.', hPath.basename(file));
-              if (links && !IGNORE_FILE_RE.test(made) && !FLOW_RE.test(made.replace(/\\/g, '/'))) linked.set(made, placeOf(cwd, file));
-              if (hPath.relative(repoRootRaw, made).startsWith('..')) continue;
+              if (links && !IGNORE_FILE_RE.test(made) && !FLOW_RE.test(made.replace(/\\/g, '/'))) linked.set(pathKey(made), placeOf(cwd, file));
+              if (!under(repoRootRaw, made)) continue;
               if (spares && exists(cwd, made)) continue;
               if (!inside || !isFolder(hPath.resolve(cwd, file))) look(cwd, made, true, leaves(made, heldBefore.get(file)), fresh);
               for (const one of isFolder(hPath.resolve(cwd, file)) ? filesUnder(hPath.resolve(cwd, file), (folder) => folder !== 'node_modules', false) : []) {
@@ -6171,7 +6235,7 @@ function runHookRuntime(deps) {
           const tool = own.find((o, i) => !o.text.startsWith('-') && (i > 0 || !WRAPPER_RE.test(programName(o.text)))) || own[0];
           if (core) refuseChange(`${toolName}: "${programName(tool.text)}" is given "${core}" and could change it ${HUMAN}. cat, head and grep can read it`);
         }
-        const root = (file) => hPath.resolve(cwd, file) === repoRootRaw;
+        const root = (file) => samePath(hPath.resolve(cwd, file), repoRootRaw);
         if (REMOVER_RE.test(head)) refuseHeld(files, cwd, head);
         if (changes && /^(?:chmod|chown|chgrp|chflags|chattr|setfacl)$/.test(head)) refuseHeld(files, cwd, head, root);
         if (changes && /^(?:(?:bsd)?tar|unzip)$/.test(head)) refuseHeld(into.map((text) => ({ text, glob: '' })), cwd, head, root);
@@ -6467,7 +6531,7 @@ function runHookRuntime(deps) {
       process.stderr.write('GUARDS.md commit-msg hook requires a commit message file path\n');
       process.exit(2);
     }
-    const absMsg = hPath.isAbsolute(msgFile) ? msgFile : hPath.resolve(process.cwd(), msgFile);
+    const absMsg = hPath.resolve(process.cwd(), msgFile);
     const rawMsg = hFs.readFileSync(absMsg, 'utf8');
     const activeLines = [];
     for (const line of rawMsg.split(/\r?\n/)) {
@@ -6547,7 +6611,7 @@ function runHookRuntime(deps) {
     // Named from the top of the repository, and from the project's own folder where that is another.
     const below = hPath.relative(resolveRealPathBestEffort(gitTop), repoRootReal).replace(/\\/g, '/');
     // Git reports paths from its own top. Only look for policy files under the installed project.
-    const localPath = (file) => !below ? file : file.startsWith(`${below}/`) ? file.slice(below.length + 1) : null;
+    const localPath = (file) => !below ? file : startsAt(file, `${below}/`) ? file.slice(below.length + 1) : null;
     const stagedPolicy = (file) => {
       const local = localPath(file);
       return local === null ? rootPolicy : collectPolicyForTarget(repoRootReal, local);
@@ -6588,8 +6652,9 @@ function runHookRuntime(deps) {
         if (meta[0] === '120000' && meta[1]) {
           const filePol = stagedPolicy(relFile);
           const target = git('cat-file', '-p', meta[1]);
-          const resolvedRel = hPath.posix.normalize(hPath.posix.join(hPath.posix.dirname(relFile), target));
-          const targetInside = resolvedRel !== '..' && !resolvedRel.startsWith('../');
+          const resolvedRel = windows ? placeInGit(gitTop, hPath.resolve(gitTop, hPath.dirname(relFile), target))
+            : hPath.posix.normalize(hPath.posix.join(hPath.posix.dirname(relFile), target));
+          const targetInside = resolvedRel !== '..' && !resolvedRel.startsWith('../') && !hPath.isAbsolute(resolvedRel);
           const targetPol = targetInside ? stagedPolicy(resolvedRel) : filePol;
           const matchedOwn = isDenied(target, filePol) || isDenied(resolvedRel, filePol);
           const matchedTarget = targetInside && isDenied(resolvedRel, targetPol);
@@ -6780,6 +6845,7 @@ function runHookRuntime(deps) {
     emitProtocolDeny('GUARDS.md hook: malformed nested tool arguments JSON (failing closed)', true);
   }
 
+  if (windows) baseCwd = hPath.resolve(repoRootRaw, baseCwd);
   if (event === 'post') {
     if (rootPolicy.boundaries.toolOutput === 'block' && rootPolicy.mode === 'enforce' && toolOutput !== null) {
       const serializedOut = stripAnsiSgr(typeof toolOutput === 'string' ? toolOutput : JSON.stringify(toolOutput));
@@ -6843,8 +6909,8 @@ function runHookRuntime(deps) {
             maybePaths.push(address[1].replace(/^file:\/\/[^/]*/i, ''));
           }
         } else if (value.length < 1024 && !/[\n\r\0]/.test(value) && !/^(?:content|contents|text|body|message|title|subject|summary|header|caption|notes?|reason|question|answer|query|q|pattern|regex|search|prompt|description|instructions?|name|label|comment|glob|includes?|excludes?|(?:include|exclude|file)_?pattern|old_?(?:string|str|text)|new_?(?:string|str|text)|search_?(?:text|term|query)|needle|repl|replacement|keywords?|terms?|phrase|code|\w*(?:exclude|ignore|skip|omit)\w*)$/i.test(key) && (isOnFiles || !/^(?:labels?|tags?|names?|entity_?names?|library_?names?|element|topic|values?|from|to|payload)$/i.test(key)) && toolName !== 'Skill'
-          && !(process.platform === 'win32' && /^[\\/]{2}/.test(value))) { // on Windows such a name is a network share, and asking for it goes to that computer
-          for (const abs of new Set([hPath.resolve(baseCwd, value), hPath.resolve(workFolder, value)])) if (!maybePaths.includes(value) || workFolder !== baseCwd) {
+          && !(windows && /^\/\//.test(windowsPath(value)))) { // on Windows such a name is a network share, and asking for it goes to that computer
+          for (const abs of new Set([hPath.resolve(baseCwd, value), hPath.resolve(workFolder, value)])) if (!maybePaths.includes(value) || !samePath(workFolder, baseCwd)) {
             if (hFs.existsSync(abs) && !isFolder(abs)) maybePaths.push(abs);
           }
         }
@@ -6929,6 +6995,8 @@ function buildDenyPathsHookScript() {
     '',
     policyTextAt.toString(),
     gitFolders.toString(),
+    windowsPath.toString(),
+    windowsDevice.toString(),
     '',
     runHookRuntime.toString(),
     '',
@@ -10126,9 +10194,11 @@ function cmdPreCommit(args) {
   // Each file below is checked with its own ancestors. An unrelated folder
   // with an unreadable list must not prevent this commit.
   const rootPolicy = readEffectiveRootPolicyOrExit(dir);
+  const windows = process.platform === 'win32';
+  const realPath = windows ? fs.realpathSync.native : fs.realpathSync;
   let rootReal = dir;
   try {
-    rootReal = fs.realpathSync(dir);
+    rootReal = realPath(dir);
   } catch {
     rootReal = dir;
   }
@@ -10143,10 +10213,11 @@ function cmdPreCommit(args) {
 
   if (explicitFilesMode) {
     for (const fileArg of explicitFiles) {
-      const rawAbs = path.isAbsolute(fileArg) ? path.resolve(fileArg) : path.resolve(dir, fileArg);
+      const rawAbs = path.resolve(dir, windows ? windowsPath(fileArg) : fileArg);
+      if (windows && windowsDevice(path.basename(rawAbs))) continue;
       let parentReal = path.dirname(rawAbs);
       try {
-        parentReal = fs.realpathSync(parentReal);
+        parentReal = realPath(parentReal);
       } catch {
         // retain lexical parent when parent does not exist yet
       }
@@ -10167,11 +10238,11 @@ function cmdPreCommit(args) {
       }
       if (lstat.isSymbolicLink()) {
         const linkTarget = fs.readlinkSync(ownAbs);
-        const lexTargetAbs = path.resolve(path.dirname(ownAbs), linkTarget);
+        const lexTargetAbs = path.resolve(path.dirname(ownAbs), windows ? windowsPath(linkTarget) : linkTarget);
         const lexTargetRel = path.relative(rootReal, lexTargetAbs).replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
         let realTargetRel = lexTargetRel;
         try {
-          const realTargetAbs = fs.realpathSync(ownAbs);
+          const realTargetAbs = realPath(ownAbs);
           realTargetRel = path.relative(rootReal, realTargetAbs).replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
         } catch {
           // broken symlink target; keep lexical relative target
@@ -10194,6 +10265,15 @@ function cmdPreCommit(args) {
         }
       }
       if (lstat.isFile()) {
+        // Only the native call expands a final 8.3 name. Check it before reading the file.
+        if (windows && /~\d/.test(path.basename(ownAbs))) {
+          const long = realPath(ownAbs);
+          const name = isInside(rootReal, long) ? path.relative(rootReal, long) : long;
+          if (matchDenyPath(name.replace(/\\/g, '/'), effPol.piiRedaction.denyPaths)) {
+            recordPreCommitFinding(effPol.mode, `${checkRel}: file path matches GUARDS.md deny_paths`, ['DENY_PATH']);
+            continue;
+          }
+        }
         const buf = fs.readFileSync(ownAbs);
         if (buf.includes(0)) continue;
         const text = buf.toString('utf8');

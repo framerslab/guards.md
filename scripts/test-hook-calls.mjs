@@ -744,7 +744,8 @@ if (fs.existsSync(path.join(history, 'changes.patch'))) throw new Error('The hoo
   for (const ref of ['added', 'revised', 'moving']) {
     git('checkout', '-qb', ref, 'base');
     write(ref === 'moving' ? 'doc' : '.env', lines + (ref === 'revised' ? '-two\n' : '\n'));
-    git('commit', '-qm', 'fix: added');
+    // :/fix: added searches every branch. A later commit of doc must not win that search.
+    git('commit', '-qm', `fix: ${ref}`);
   }
   git('mv', 'doc', 'moved.pem');
   write('moved.pem', lines + '\nnext\n');
@@ -837,7 +838,9 @@ await askAll(own.vault.map((call) => ({ ...call, dir: folders })));
 const spaced = copyOf('My Projects/app', (text) => text);
 fs.mkdirSync(path.join(spaced, 'My App'));
 fs.writeFileSync(path.join(spaced, 'My App/.env'), 'KEY=made-up\n');
-await askAll(own.spaced.map(({ command, want }) => ({ command: command.replaceAll('<here>', spaced), want, dir: spaced })));
+// Backslashes inside the Python and JavaScript literals would start escapes.
+const literal = spaced.split(path.sep).join('/');
+await askAll(own.spaced.map(({ command, want }) => ({ command: command.replaceAll('<here>', literal), want, dir: spaced })));
 
 // The check came with the last commit but one: old is the commit before it, old0 an earlier one.
 {
@@ -943,7 +946,8 @@ const commit = (want, name, files, more = []) => {
 commit('refused', '.env', { '.env': 'KEY=made-up\n' });
 commit('allowed', 'files made to be shown', { '.env.example': 'KEY=\n', 'keys/id_ed25519.pub': 'x\n', '.guards/deny-paths-hook.mjs': fs.readFileSync(path.join(store, '.guards/deny-paths-hook.mjs'), 'utf8') });
 commit('refused', 'a key in a file made to be shown', { '.env.example': `TOKEN=${key}\n` });
-for (const name of ['a b.txt', 'käse.txt', ':(exclude)x.txt', '[a].txt', ...(process.platform === 'win32' ? [] : ['"q".txt', 'tab\there.txt'])]) commit('refused', `a key in ${name}`, { 'a.txt': 'x\n', [name]: `x\n${key}\n` });
+// Windows forbids a colon, a double quote and a tab in a file name.
+for (const name of ['a b.txt', 'käse.txt', '[a].txt', ...(process.platform === 'win32' ? [] : [':(exclude)x.txt', '"q".txt', 'tab\there.txt'])]) commit('refused', `a key in ${name}`, { 'a.txt': 'x\n', [name]: `x\n${key}\n` });
 commit('refused', 'a key in a file .gitattributes hides from git diff', { '.gitattributes': '*.json -diff\n', 'a.json': `{"k": "${key}"}\n` });
 commit('allowed', 'a picture', { '.gitattributes': '*.png binary\n', 'a.png': 'x\0y\n' });
 commit('refused', 'a file its folder\'s own policy denies', { 'app/GUARDS.md': '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n    - "**/plain.txt"\n---\n', 'app/plain.txt': 'x\n' });

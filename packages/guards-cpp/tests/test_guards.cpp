@@ -392,6 +392,23 @@ void test_small_limits() {
     }
   }
 
+  // A known key behind a name, Bearer or Basic keeps its own mark, also when it is longer than the limit.
+  const std::string tail = times(9, "Ab3dEf7hIj");
+  const Texts keys = {"sk-ant-" "oat01-" + tail, "sk-" "proj-" + tail, "gh" "p_" + times(7, "Ab3dEf7hIj"), "xa" "i-" + tail,
+                      "sk_" "live_" + tail, "postgres://app:" + times(8, "Ab3dEf7hIj") + "@db.internal/app"};
+  const Texts fronts = {"CLAUDE_CODE_OAUTH_TOKEN=", "API_KEY: ", "\"apiKey\": \"", "Authorization: Bearer ", "Authorization: Basic "};
+  for (const std::string& front : fronts) {
+    for (const std::string& one : keys) {
+      for (const std::string& end : Texts{" next=ok", "\", more", "", "-_" + times(30, "Zz9_") + " next=ok"}) {
+        const std::string text = "see " + front + one + end;
+        const std::string want = guards::redact(text);
+        for (const std::size_t size : {1U, 7U, 64U, 10000U}) {
+          same(in_pieces(text, size, small(64, 64)), want, "a known key behind a name with small limits");
+        }
+      }
+    }
+  }
+
   // A block with nothing in it stays, also when its two lines are longer than the limit.
   const std::string label = "ABCDEFGHIJKLMNOPQRSTUVW PRIVATE KEY-----";
   const std::string empty_block = "x -----BEGIN " + label + "-----END " + label + " y";

@@ -37,6 +37,7 @@ export function parseEditableGuardsPolicy(text) {
     return { ok: true, warnings, policy: {
       guardsSpec: policy.guardsSpec,
       mode: policy.mode,
+      actions: policy.actions || {},
       preset: policy.preset,
       allowSubdirRelax: policy.allowSubdirRelax,
       boundaries: settingsOf(policy.boundaries),

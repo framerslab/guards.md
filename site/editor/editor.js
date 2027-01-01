@@ -571,7 +571,7 @@ if (compilerForm && promptInput) {
     const text = promptInput.value.trim();
     if (!text) {
       if (compilerReceipt) {
-        compilerReceipt.textContent = 'Describe your stack above (for example: Next.js app with Stripe and AWS) or pick an example stack below.';
+        compilerReceipt.textContent = 'Describe your stack or action rules above (e.g. Next.js + Stripe, block deploys, ask before git push) or pick an example below.';
         compilerReceipt.hidden = false;
       }
       compilerForm.classList.remove('is-attention');
@@ -580,45 +580,75 @@ if (compilerForm && promptInput) {
       promptInput.focus();
       return;
     }
-    const res = compilePolicyFromPrompt(text);
-    if (!compilerReceipt) return;
-    if (!res.ok) {
-      compilerReceipt.textContent = res.error;
+    if (compileBtn) {
+      compileBtn.disabled = true;
+      compileBtn.textContent = 'Writing…';
+    }
+    if (compilerReceipt) {
+      compilerReceipt.textContent = 'Compiling stack paths, action gates, and boundary rules locally…';
       compilerReceipt.hidden = false;
-      return;
     }
-    const patterns = JSON.stringify(
-      res.customDetectors || {
-        $schema: 'https://www.guards.md/schemas/custom-detectors-v1.schema.json',
-        custom_detectors_spec: '1.0',
-        detectors: [],
-      },
-      null,
-      2,
-    );
-    const nextGuards = withoutUsualSettings(res.markdown);
-    const parsedNext = parseEditableGuardsPolicy(nextGuards);
-    const totalPaths = parsedNext.ok ? parsedNext.policy.denyPaths.length : 7;
-    const addedPaths = Math.max(0, totalPaths - 7);
-    const toolMode = parsedNext.ok ? parsedNext.policy.boundaries.tool_call : 'block_secrets';
-    replaceFiles([nextGuards, agentsSource, patterns, claudeSource]);
-    if (activeTab !== 'config' && activeTab !== 'source') {
-      switchTab('config');
-    }
-    showFile('guards');
-    const facetSummary = res.facets.length > 0 ? res.facets.map((f) => f.label).join(', ') : 'baseline repository secrets (.env and private keys)';
-    const addedLabel = addedPaths > 0 ? ` (+${addedPaths} stack patterns added)` : '';
-    const modeLabel = toolMode === 'block' ? ', tool_call: block' : '';
-    const sugSummary = res.suggestions.length > 0 ? ` ${res.suggestions[0]}` : '';
-    compilerReceipt.textContent = `Updated GUARDS.md below: ${totalPaths} closed file patterns${addedLabel}${modeLabel}. Matched: ${facetSummary}.${sugSummary}`;
-    compilerReceipt.hidden = false;
-    flashCompileBtn('Written ✓');
-    refreshAll(true);
-    pulseUpdated(denyPathsTextarea);
-    pulseUpdated(livePreviewEl);
-    pulseUpdated(sourceTextarea);
-    pulseUpdated(compilerReceipt);
-    sayReplaced(''); // the line above has said the rest
+    window.setTimeout(() => {
+      if (compileBtn) compileBtn.disabled = false;
+      const res = compilePolicyFromPrompt(text);
+      if (!compilerReceipt) return;
+      if (!res.ok) {
+        if (compileBtn) compileBtn.textContent = 'Write it';
+        compilerReceipt.textContent = res.error;
+        compilerReceipt.hidden = false;
+        return;
+      }
+      const patterns = JSON.stringify(
+        res.customDetectors || {
+          $schema: 'https://www.guards.md/schemas/custom-detectors-v1.schema.json',
+          custom_detectors_spec: '1.0',
+          detectors: [],
+        },
+        null,
+        2,
+      );
+      const nextGuards = withoutUsualSettings(res.markdown);
+      const parsedNext = parseEditableGuardsPolicy(nextGuards);
+      const totalPaths = parsedNext.ok ? parsedNext.policy.denyPaths.length : 7;
+      const addedList = Array.isArray(res.addedDenyPaths) ? res.addedDenyPaths : [];
+      const actionPairs = Object.entries(res.actions || {}).map(([k, v]) => `${k}: ${v}`);
+      const toolMode = parsedNext.ok ? parsedNext.policy.boundaries.tool_call : 'block_secrets';
+      replaceFiles([nextGuards, agentsSource, patterns, claudeSource]);
+      if (activeTab !== 'config' && activeTab !== 'source') {
+        switchTab('config');
+      }
+      showFile('guards');
+      const parts = [];
+      if (addedList.length > 0) {
+        const preview = addedList.slice(0, 6).join(', ') + (addedList.length > 6 ? `, +${addedList.length - 6} more` : '');
+        parts.push(`+${addedList.length} stack paths (${preview})`);
+      }
+      if (actionPairs.length > 0) {
+        parts.push(`actions (${actionPairs.join(', ')})`);
+      }
+      if (toolMode === 'block') {
+        parts.push('boundaries.tool_call: block');
+      }
+      if (Array.isArray(res.extractedPrefixes) && res.extractedPrefixes.length > 0) {
+        parts.push(`custom prefixes (${res.extractedPrefixes.join(', ')})`);
+      }
+      if (parts.length > 0) {
+        compilerReceipt.textContent = `Wrote GUARDS.md (${totalPaths} closed paths): added ${parts.join(' · ')}.`;
+      } else {
+        compilerReceipt.textContent = `Wrote baseline GUARDS.md (${totalPaths} closed paths: .env and private keys). Add stack names, file globs (e.g. *.secret), or actions (e.g. block npm publish, ask git push) to tighten further.`;
+      }
+      compilerReceipt.hidden = false;
+      flashCompileBtn('Written ✓');
+      refreshAll(true);
+      if (denyPathsTextarea && addedList.length > 0) {
+        denyPathsTextarea.scrollTop = denyPathsTextarea.scrollHeight;
+      }
+      pulseUpdated(denyPathsTextarea);
+      pulseUpdated(livePreviewEl);
+      pulseUpdated(sourceTextarea);
+      pulseUpdated(compilerReceipt);
+      sayReplaced('');
+    }, 140);
   });
 }
 

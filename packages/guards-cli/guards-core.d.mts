@@ -367,7 +367,7 @@ export declare function readCommandWords(
 ): void;
 
 /** The commands that a program in JavaScript, Python, Ruby, Perl or PHP hands to a shell or starts itself, one on each line. */
-export declare function commandsOfProgram(code: string): string;
+export declare function commandsOfProgram(code: string, hint?: string): string;
 
 /** The script that the words of a shell command run: `release.sh` of `bash -eu release.sh`. Empty with -c, -n and -s, or without one. */
 export declare function scriptOfShell(words: { text: string }[]): string;

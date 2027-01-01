@@ -8065,7 +8065,7 @@ function runHookRuntime(deps) {
           const handed = () => textsInto(u).join('\n') || null;
           // echo notes | xargs rm -rf: the names come from the pipe.
           const more = u.xargs && !u.own.some((w) => w.text.includes('{}')) ? (handed() || '').slice(0, 20000).split(/\s+/).filter(Boolean).slice(0, 200).map((text) => ({ text })) : [];
-          const inFn = u.c.scope !== '' && functions.size > 0;
+          const inFn = kinds.includes('{') && functions.size > 0;
           const words = [...u.own.map((w) => withTemp(w, cmdStr, inFn)).map((w) => (u.c.loops.length > 0 && (w.from?.refs || []).length > 0 ? { ...w, isFromLoop: true } : w)), ...more];
           const fed = more.length === 0 && u.c.piped ? units.filter((v) => v.c.pipe === u.c.pipe && v.c.n < u.c.n && v.own.length > 0).map((v) => v.own.map((w) => w.text)) : null;
           readCommandWords(words, actionRun, { to: u.to, from: u.from.map((w) => w.text), fed, handed, dir: u.dirs[0], isAway: running.isAway });
@@ -8426,13 +8426,13 @@ function runHookRuntime(deps) {
       if (isProgram) { // node scripts/release.mjs: what it hands to execSync and the like
         if (!name || !/\.(?:[cm]?[jt]sx?|py|rb|pl|php)$/.test(name) || /(?:^|[\\/])node_modules[\\/]/.test(name)) return found;
         const code = smallText(hPath.resolve(at, name));
-        if (code) give(hPath.resolve(at, name), commandsOfProgram(code), at);
+        if (code) give(hPath.resolve(at, name), commandsOfProgram(code, it.program || name), at);
         return found;
       }
       if (!name || (!isShell && !/[\\/]/.test(name)) || name.length > 1000) return found;
       const file = hPath.resolve(at, name);
       const text = smallText(file);
-      if (text && !isShell && /^#!.*\b(?:node|bun|deno|tsx|python[0-9.]*|ruby|perl|php)\b/.test(text.slice(0, 200))) give(file, commandsOfProgram(text), at); // ./release.mjs
+      if (text && !isShell && /^#!.*\b(?:node|bun|deno|tsx|python[0-9.]*|ruby|perl|php)\b/.test(text.slice(0, 200))) give(file, commandsOfProgram(text, file), at); // ./release.mjs
       else if (text && (isShell || /^#!.*\b(?:ba|z|da|k|a)?sh\b/.test(text.slice(0, 200)) || (/\.(?:sh|bash|zsh)$/.test(name) && !text.startsWith('#!')))) give(file, text, at);
     }
     return found;

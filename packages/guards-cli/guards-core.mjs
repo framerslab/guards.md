@@ -5896,17 +5896,25 @@ function startedOneWay(words, way, program) {
 }
 
 // The commands a one-line program hands to a shell or starts itself: execSync('npm publish'), subprocess.run(['npm', 'publish']).
-function commandsInCode(code) {
+function commandsInCode(code, hint = '') {
+  const isPython = /(?:^|[\\/.\s-])(?:python[0-9.]*|pypy[0-9.]*|py)\b|\.py$/i.test(hint) || /^#!.*\b(?:python[0-9.]*|pypy[0-9.]*)\b/.test(code.slice(0, 200));
   const masked = new Uint8Array(code.length);
   for (let i = 0; i < code.length;) {
     const ch = code[i];
     const next = code[i + 1];
-    if (ch === '/' && next === '/') {
+    if (!isPython && ch === '/' && next === '/') {
+      let p = i - 1;
+      while (p >= 0 && (code[p] === ' ' || code[p] === '\t')) p -= 1;
       const end = code.indexOf('\n', i + 2);
       const stop = end === -1 ? code.length : end;
-      masked.fill(1, i, stop);
-      i = stop;
-    } else if (ch === '/' && next === '*') {
+      const isFloorDiv = code[i + 2] === '=' || (p >= 0 && /[A-Za-z0-9_)\]]/.test(code[p]) && /^\s*(?:[+-~]?\s*(?:\d|\(|\[)|[A-Za-z_]\w*\s*(?:[+\-*/%|&^~<>=!)\],:;]|$))/.test(code.slice(i + 2, stop)));
+      if (isFloorDiv) {
+        i += 2;
+      } else {
+        masked.fill(1, i, stop);
+        i = stop;
+      }
+    } else if (!isPython && ch === '/' && next === '*') {
       const end = code.indexOf('*/', i + 2);
       const stop = end === -1 ? code.length : end + 2;
       masked.fill(1, i, stop);
@@ -5965,7 +5973,7 @@ function commandsInCode(code) {
 }
 
 /** The commands that a program of the project starts, by execSync, subprocess.run and the like, as lines of a shell. SQL that it runs is left out. */
-export const commandsOfProgram = (code) => commandsInCode(code).filter((one) => !/^\s*(?:drop|alter|delete|truncate|insert|select|update|create|with|begin|commit|pragma|vacuum)\b/i.test(one)).slice(0, 300).join('\n');
+export const commandsOfProgram = (code, hint = '') => commandsInCode(code, hint).filter((one) => !/^\s*(?:drop|alter|delete|truncate|insert|select|update|create|with|begin|commit|pragma|vacuum)\b/i.test(one)).slice(0, 300).join('\n');
 
 // The tests of the shell reader look at a flag as a whole. No flag is longer than this.
 const shortFlags = (words) => (words.some((word) => word.text.length > 1000 && word.text[0] === '-') ? words.map((word) => (word.text[0] === '-' ? { ...word, text: word.text.slice(0, 1000) } : word)) : words);
@@ -6011,7 +6019,7 @@ function startedBy({ program, key, words, handed, code, inlineCode }) {
     }
   }
   const isFromInput = inlineCode ? inlineCode().length === 0 : true;
-  const started = code().flatMap(commandsInCode).map((text) => ({ text, isInput: isFromInput })); // what was handed over is the program itself only when stdin held it
+  const started = code().flatMap((src) => commandsInCode(src, key || program)).map((text) => ({ text, isInput: isFromInput })); // what was handed over is the program itself only when stdin held it
   if (started.length > 0) return started;
   if (SCRIPT_RUNTIME_RE.test(program)) {
     const at = words.findIndex((word, i) => i > 0 && word.text[0] !== '-');
@@ -6171,7 +6179,7 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
   const script = file ? run.written.get(file) : undefined;
   if (script) {
     run.written.set(file, ''); // it may run itself
-    const text = isProgramRun || (!isShellRun && /^#!.*\b(?:node|python|perl|ruby|php|deno|bun)/.test(script)) ? commandsOfProgram(script) : script;
+    const text = isProgramRun || (!isShellRun && /^#!.*\b(?:node|python|perl|ruby|php|deno|bun)/.test(script)) ? commandsOfProgram(script, file || it.key || program) : script;
     readActionCommands(text, run, { depth: depth + 1, dir, via, isAway });
     run.written.set(file, script);
   }

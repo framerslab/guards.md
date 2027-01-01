@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Open source AI guardrails library: Python, JavaScript, Go</title>
-  <meta name="description" content="Take API keys, passwords and personal data out of text and streamed LLM replies, and check file paths. Ten languages, Apache-2.0, no account." />
+  <meta name="description" content="Check file paths and redact secrets in prompts and streamed replies in ten languages. In JavaScript and TypeScript, guards-sdk also checks action rules." />
   <link rel="canonical" href="https://www.guards.md/packages/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/packages/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/packages/" />
@@ -12,9 +12,9 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
   <meta property="og:title" content="Open source AI guardrails library: Python, JavaScript, Go" />
-  <meta property="og:description" content="Take API keys, passwords and personal data out of text and streamed LLM replies, and check file paths. Ten languages, Apache-2.0, no account." />
+  <meta property="og:description" content="Check file paths and redact secrets in prompts and streamed replies in ten languages. In JavaScript and TypeScript, guards-sdk also checks action rules." />
   <meta name="twitter:title" content="Open source AI guardrails library: Python, JavaScript, Go" />
-  <meta name="twitter:description" content="Take API keys, passwords and personal data out of text and streamed LLM replies, and check file paths. Ten languages, Apache-2.0, no account." />
+  <meta name="twitter:description" content="Check file paths and redact secrets in prompts and streamed replies in ten languages. In JavaScript and TypeScript, guards-sdk also checks action rules." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/packages/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -39,7 +39,7 @@
         "@type": "WebPage",
         "name": "AI guardrails libraries for ten languages",
         "url": "https://www.guards.md/packages/",
-        "description": "Take API keys, passwords and personal data out of text and streamed LLM replies, and check file paths. Ten languages, Apache-2.0, no account.",
+        "description": "Check file paths and redact secrets in prompts and streamed replies in ten languages. In JavaScript and TypeScript, guards-sdk also checks action rules.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -281,10 +281,13 @@
       <div class="wrap">
         <h1>AI guardrails libraries for ten languages</h1>
         <p class="prose">
-          Check what an AI model may read and send from your own program, in JavaScript, TypeScript, Python, Go, Rust, Java, C#, Ruby, PHP, C++ or Elixir. Each library reads a GUARDS.md file, says whether a path is closed, and takes API keys, passwords and personal data out of text and out of streamed model replies.
+          All ten libraries read GUARDS.md to check file paths and redact API keys, passwords and personal data in prompts and streamed replies.
         </p>
         <p class="prose">
-          To set up a coding agent you need no library, only this command from npm:
+          In version 1.6.0, <a href="#javascript"><code>guards-sdk</code> for JavaScript and TypeScript</a> can also check <a href="/spec/">action rules</a> before your app calls a tool. The other nine libraries do not apply those rules yet. The coding agent hook and the <a href="/agents/#mcp"><code>mcp-guards</code> wrapper on npm</a> check actions directly.
+        </p>
+        <p class="prose">
+          To install the hook in a coding agent, run this command from the root of your repository.
         </p>
         <div class="code-frame">
           <div class="code-head">
@@ -788,7 +791,7 @@ end</pre>
               <tr role="row">
                 <th role="rowheader" scope="row">MCP servers</th>
                 <td role="cell" data-label="How"><div class="copy-row"><code id="run-mcp-servers">npx <span class="nb">mcp-guards</span> <span class="nb">wrap-config</span> .mcp.json</code><button type="button" class="copy-key" data-copy-target="#run-mcp-servers" aria-label="Copy the line for MCP servers">Copy</button></div></td>
-                <td role="cell" data-label="Good to know"><span class="cell">Puts the list in front of the MCP servers on your machine. <a href="/agents/#mcp">How it works with MCP servers</a></span></td>
+                <td role="cell" data-label="Good to know"><span class="cell">Checks actions and file paths before calls to local MCP servers and redacts secrets in replies. <a href="/agents/#mcp">How it works with MCP servers</a></span></td>
               </tr>
             </tbody>
           </table>

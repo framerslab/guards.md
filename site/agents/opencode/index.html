@@ -158,6 +158,7 @@
         <p class="breadcrumb"><a href="/agents/">Agents</a> · <time datetime="2027-01-01">1 January 2027</time></p>
         <h1>Keep .env closed in OpenCode</h1>
         <p class="prose">OpenCode asks you before its read tool opens <code>.env</code>, but its shell can print the file without asking. With <code class="nb">--auto</code> the question is answered with yes, and the read tool opens it too. Deny rules close it to the read tool and to <code class="nb">cat .env</code> in both cases. Some other shell commands still get past them.</p>
+        <p class="prose">In GUARDS.md you can set file rules alongside rules that <a href="/spec/">block <code class="nb">npm publish</code></a> or redact personal data from replies in your app.</p>
       </div>
     </section>
 

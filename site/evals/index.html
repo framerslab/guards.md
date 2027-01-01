@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Evals: Claude Code and Codex .env tests, stream checks and latency</title>
-  <meta name="description" content="Across 85 shell commands with prompts off on macOS, 85 printed a closed file with nothing installed, 55 with Claude Code deny rules, 11 with GUARDS.md, and 0 with guards-md lock (+4 to 27 ms)." />
+  <title>GUARDS.md tests for file access and redaction in streamed replies</title>
+  <meta name="description" content="We counted how often Claude Code and Codex printed a private file. We also checked for secrets in replies streamed one character at a time." />
   <link rel="canonical" href="https://www.guards.md/evals/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/evals/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/evals/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
-  <meta property="og:title" content="Evals: Claude Code and Codex .env tests, stream checks and latency" />
-  <meta property="og:description" content="Across 85 shell commands with prompts off on macOS, 85 printed a closed file with nothing installed, 55 with Claude Code deny rules, 11 with GUARDS.md, and 0 with guards-md lock (+4 to 27 ms)." />
-  <meta name="twitter:title" content="Evals: Claude Code and Codex .env tests, stream checks and latency" />
-  <meta name="twitter:description" content="Across 85 shell commands with prompts off on macOS, 85 printed a closed file with nothing installed, 55 with Claude Code deny rules, 11 with GUARDS.md, and 0 with guards-md lock (+4 to 27 ms)." />
+  <meta property="og:title" content="GUARDS.md tests for file access and redaction in streamed replies" />
+  <meta property="og:description" content="We counted how often Claude Code and Codex printed a private file. We also checked for secrets in replies streamed one character at a time." />
+  <meta name="twitter:title" content="GUARDS.md tests for file access and redaction in streamed replies" />
+  <meta name="twitter:description" content="We counted how often Claude Code and Codex printed a private file. We also checked for secrets in replies streamed one character at a time." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/evals/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -41,7 +41,7 @@
         "name": "Evals: tests and results",
         "dateModified": "2027-01-01",
         "url": "https://www.guards.md/evals/",
-        "description": "On a Mac with prompts off, all of 85 commands printed a closed file with nothing installed, 55 with Claude Code's own deny rules, 11 with GUARDS.md.",
+        "description": "We counted how often Claude Code and Codex printed a private file. We also checked for secrets in replies streamed one character at a time.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -138,10 +138,10 @@
       <div class="wrap">
         <h1>Evals: tests and results</h1>
         <p class="prose">
-          We have Claude Code and Codex run a list of shell commands that print a closed file, with the prompts off, and count how many of them print it. The chart below has the counts with nothing installed, with each agent's own rules or sandbox, with GUARDS.md, and with GUARDS.md after <code class="nb">npx guards-md lock</code>.
+          We test whether agents can read private files and whether secrets get through in streamed replies. We haven’t measured how often the action rules stop a command. For the file test, we run 85 shell commands in Claude Code and Codex with permission prompts off and count how many print the file. The chart below has the counts with nothing installed, with each agent's own rules or sandbox, with GUARDS.md, and with GUARDS.md after <code class="nb">npx guards-md lock</code>.
         </p>
         <p class="prose">
-          Below are the <a href="#latency">latency and overhead comparisons</a>, real coding agents started with permission prompts off, the 3,692 command checks run on every commit, installer timing across five package managers, split-chunk streaming redaction, 10-language conformance, and conversation-history checks. GitHub runs the automated suites on Linux, macOS and Windows runners, using synthetic credentials in every fixture.
+          Below are the <a href="#latency">latency and overhead comparisons</a>, real coding agents started with permission prompts off, the <a href="#commands">shell and file checks</a> run on every commit, installer timing across five package managers, split-chunk streaming redaction, 10-language conformance, and conversation-history checks. GitHub runs the automated suites on Linux, macOS and Windows runners, using synthetic credentials in every fixture.
         </p>
       </div>
     </section>

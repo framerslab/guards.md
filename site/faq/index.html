@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231o" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231v" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
-  <script src="/theme-init.js?v=20261231u"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231u" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231v" />
+  <script src="/theme-init.js?v=20261231v"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231v" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -84,6 +84,22 @@
             "acceptedAnswer": {
               "@type": "Answer",
               "text": "Yes, in the agents we have tested. Turning permission prompts off does not turn the check off. In Codex it works once you have approved it. Test results"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can my agent still publish and deploy?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. npm publish, git push and cloud tools use their own login and run as before. A program may also start with .env, as in node --env-file=.env publish.mjs. Commands that would print the file, such as cat .env, are refused. A script that is given a token can still print it. How to set it up"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can I let the agent use my tokens directly?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Empty the list in GUARDS.md, or start from the example True YOLO mode in the editor. The agent then reads .env and keys like any other file, and what it reads goes to the model it runs on. The check still refuses edits of GUARDS.md. Open the example"
             }
           },
           {
@@ -347,6 +363,14 @@
           <h2>Does it still work in YOLO mode?</h2>
           <p>Yes, in the agents we have tested. Turning permission prompts off does not turn the check off. In Codex it works once you have approved it. <a href="/evals/#agents">Test results</a></p>
         </article>
+        <article id="publish" class="faq-item">
+          <h2>Can my agent still publish and deploy?</h2>
+          <p>Yes. <code>npm publish</code>, <code>git push</code> and cloud tools use their own login and run as before. A program may also start with <code>.env</code>, as in <code>node <span class="nb">--env-file=.env</span> publish.mjs</code>. Commands that would print the file, such as <code>cat .env</code>, are refused. A script that is given a token can still print it. <a href="/agents/#publish">How to set it up</a></p>
+        </article>
+        <article id="open-tokens" class="faq-item">
+          <h2>Can I let the agent use my tokens directly?</h2>
+          <p>Yes. Empty the list in <code>GUARDS.md</code>, or start from the example True YOLO mode in the editor. The agent then reads <code>.env</code> and keys like any other file, and what it reads goes to the model it runs on. The check still refuses edits of <code>GUARDS.md</code>. <a href="/editor/?template=yolo">Open the example</a></p>
+        </article>
         <article id="deny" class="faq-item">
           <h2>Claude Code has deny rules already. Why use this?</h2>
           <p>Keep the deny rules; the installer writes them for you. They cover the agent's own file tools and the commands it recognises, such as <code>cat</code>. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them.</p>
@@ -453,6 +477,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231u"></script>
+  <script type="module" src="/app.js?v=20261231v"></script>
 </body>
 </html>

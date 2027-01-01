@@ -124,6 +124,95 @@ The files under \`deny_paths\` stay closed to coding agents. People can edit the
 }`,
   },
   {
+    id: 'publishing',
+    label: 'Publishing and deploying',
+    shortLabel: 'Publishing',
+    summary: 'Closes the files where tools keep a login, such as .npmrc, .aws and .ssh. The agent can still publish, and sees a token only if a tool or a script prints it.',
+    guardsMd: `---
+guards_spec: "1.0"
+mode: enforce
+preset: coding-agent
+boundaries:
+  input: redact
+  tool_call: block_secrets
+  tool_output: redact
+  stream_output: redact
+  memory_write: verify_and_redact
+pii_redaction:
+  presets: [secrets, pii, financial, clinical]
+  code_diff_immunity: true
+  holdback_chars: 256
+  deny_paths:
+    - "**/.env"
+    - "**/.env.*"
+    - "**/*.pem"
+    - "**/*.key"
+    - "**/.ssh/**"
+    - "**/.npmrc"
+    - "**/.pypirc"
+    - "**/.netrc"
+    - "**/.cargo/credentials*"
+    - "**/.gem/credentials"
+    - "**/.config/gh/**"
+    - "**/.config/gcloud/**"
+    - "**/.aws/**"
+    - "**/.docker/config.json"
+    - "**/.kube/config"
+    - "**/*.tfstate"
+premise_guard:
+  enabled: true
+  cue_gate: true
+  min_confidence: 0.7
+  revisions: allow
+  fail_open: true
+---
+
+# Guardrails for this repository
+
+The files under \`deny_paths\` stay closed to coding agents. People can edit the list.
+
+- Publish with the tool itself, for example \`npm publish\` or \`gh release create\`. It reads its own login.
+- Never print a token, and never run a command that shows one, such as \`gh auth token\`.
+`,
+    agentsMd: EARLY_AGENTS_MD_SAMPLE,
+    agentsDiff: EARLY_AGENTS_MD_DIFF,
+    customDetectorsJson: `{
+  "$schema": "https://www.guards.md/schemas/custom-detectors-v1.schema.json",
+  "custom_detectors_spec": "1.0",
+  "detectors": []
+}`,
+  },
+  {
+    id: 'yolo',
+    label: 'True YOLO mode',
+    shortLabel: 'True YOLO',
+    summary: 'The agent may read your tokens and passwords and use them directly. The check still refuses edits of these rules, and with --git a commit that holds a key.',
+    guardsMd: `---
+guards_spec: "1.0"
+mode: enforce
+boundaries:
+  tool_call: off
+  tool_output: off
+pii_redaction:
+  deny_paths: []
+---
+
+# Guardrails for this repository
+
+Tokens and passwords are open to the agent here. It may read them and use them directly.
+
+- Use them for the task you were given, and for nothing else.
+- Do not write one into a file that gets committed, or into an issue, a message or a log.
+`,
+    agentsMd: EARLY_AGENTS_MD_SAMPLE,
+    agentsDiff: EARLY_AGENTS_MD_DIFF,
+    customDetectorsJson: `{
+  "$schema": "https://www.guards.md/schemas/custom-detectors-v1.schema.json",
+  "custom_detectors_spec": "1.0",
+  "detectors": []
+}`,
+  },
+  {
     id: 'fintech-pci',
     label: 'Payments',
     shortLabel: 'Payments',

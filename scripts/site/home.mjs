@@ -43,6 +43,15 @@ const stories = [
       ['grep -r KEY src'],
       ['npm test'],
     ] },
+  { id: 'publish', name: 'Publishing', asks: 'agent',
+    says: 'Tools use their own login, and programs can load <code>.env</code>. The two calls that print it are refused.',
+    calls: [
+      ['npm publish'],
+      ['node --env-file=.env publish.mjs'],
+      ['node --env-file=.env -p process.env', 'would print what it loads from ".env"', 'env'],
+      ['docker compose --env-file .env up'],
+      ['docker compose --env-file .env config', 'deny_paths blocked Bash on ".env"', 'env'],
+    ] },
   { id: 'rules', name: 'Its own rules', asks: 'agent',
     says: 'Edits of the list, the check and the settings that start it are refused, and so are commands that name them.',
     calls: [
@@ -61,7 +70,7 @@ const stories = [
       ['git commit --no-verify', 'self-protection blocked git commit --no-verify bypass', 'self'],
       ['git push'],
     ] },
-  { id: 'mcp', name: 'MCP servers', asks: 'mcp',
+  { id: 'mcp', name: 'MCP', asks: 'mcp',
     says: 'An MCP server opens files on its own. A small program in front of each server holds it to the same file.',
     calls: [
       ['files.read("README.md")'],

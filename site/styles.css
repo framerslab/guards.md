@@ -1264,6 +1264,153 @@ html:has(.site-menu:popover-open) {
   font: inherit;
 }
 
+/* The field under the examples. What a visitor types runs up to the same line. */
+
+.own {
+  position: relative;
+  display: grid;
+  grid-area: 3 / 1;
+  grid-template-columns: minmax(0, 54fr) minmax(0, 46fr);
+  margin-top: 26px;
+  align-items: end;
+}
+
+.own[hidden] {
+  display: none;
+}
+
+.own-ask {
+  padding-right: var(--after);
+}
+
+.own-ask label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 1.125rem;
+}
+
+.own-field {
+  display: flex;
+  min-height: 60px;
+  padding: 7px 8px 7px 0;
+  align-items: center;
+  gap: 8px;
+  border: var(--edge);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.own-field:has(input:focus-visible) {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.own-field input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+  flex: 1 1 0;
+  min-height: 46px;
+  padding: 0 0 0 20px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  font: var(--code-regular) 1.3125rem/1.4 var(--mono-own);
+}
+
+@supports selector(:has(*)) {
+  .own-field input:focus-visible {
+    outline: 0;
+    box-shadow: none;
+  }
+}
+
+.own-field button {
+  flex: 0 0 auto;
+}
+
+.own-says {
+  display: grid;
+  min-width: 0;
+  min-height: 60px;
+  align-items: center;
+}
+
+.own-says > * {
+  grid-area: 1 / 1;
+  margin: 0;
+}
+
+.own-note {
+  max-width: 34rem;
+  padding-left: var(--after);
+  color: var(--muted);
+  font-size: 1.125rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.own .answer {
+  font: var(--code-regular) 1.3125rem/1.4 var(--mono-own);
+}
+
+.own .answer:empty::before {
+  content: none;
+}
+
+.own[data-at] .own-note {
+  visibility: hidden;
+}
+
+/* Without scripts the first example stands alone, and the row that changes it has nothing to do. */
+
+@media (scripting: none) {
+  .stage-bar {
+    display: none;
+  }
+}
+
+/* The stroke from the field to the line. */
+
+.own::before {
+  position: absolute;
+  bottom: 13px;
+  left: calc(54% - var(--after));
+  width: var(--after);
+  height: 34px;
+  background:
+    linear-gradient(to right, transparent, var(--line)) center / 100% 1px no-repeat,
+    radial-gradient(ellipse 100% 50% at 100% 50%, rgb(var(--glow) / 0.34), transparent 72%);
+  opacity: 0;
+  content: "";
+  transform-origin: left;
+}
+
+.own[data-at]::before {
+  opacity: var(--beam);
+  animation: runs-up 300ms cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+
+.own.is-refused::before {
+  background:
+    linear-gradient(to right, transparent, rgb(var(--stop))) center / 100% 1px no-repeat,
+    radial-gradient(ellipse 100% 50% at 100% 50%, rgb(var(--stop) / 0.3), transparent 72%);
+}
+
+@keyframes runs-up {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.own[data-at="done"] .answer::before {
+  animation: met 420ms cubic-bezier(0.3, 0.7, 0.2, 1) both;
+}
+
+@keyframes met {
+  from {
+    opacity: 0;
+    transform: scale(0.3, 0.6);
+  }
+}
+
 /* The stroke from a call to the line. */
 
 .ask::after {
@@ -1345,6 +1492,7 @@ html:has(.site-menu:popover-open) {
 /* The light where a call is being checked, and the one that goes from the file to that place. */
 
 .call::after,
+.own::after,
 .pulse {
   position: absolute;
   z-index: 1;
@@ -1361,6 +1509,11 @@ html:has(.site-menu:popover-open) {
 
 .call::after {
   top: 50%;
+}
+
+.own::after {
+  top: auto;
+  bottom: 30px;
 }
 
 .pulse {
@@ -1407,7 +1560,7 @@ html:has(.site-menu:popover-open) {
   opacity: 0;
 }
 
-.call[data-at="checks"]::after {
+:is(.call, .own)[data-at="checks"]::after {
   animation: checked 420ms ease-out both;
 }
 
@@ -1764,6 +1917,25 @@ html:has(.site-menu:popover-open) {
     padding-right: 0;
   }
 
+  /* The beam of the calls ends above the field here. */
+
+  .own {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .own-ask,
+  .own-note,
+  .own .answer {
+    padding-inline: 0;
+  }
+
+  .own::before,
+  .own::after,
+  .own .answer::before {
+    display: none;
+  }
+
   /* The file follows the calls. */
 
   .hero-file {
@@ -1959,7 +2131,7 @@ html:has(.site-menu:popover-open) {
     padding: 0;
   }
 
-  :is(.is-refused, .is-clean) .answer {
+  .call:is(.is-refused, .is-clean) .answer {
     display: contents;
   }
 
@@ -2862,7 +3034,7 @@ input[type="radio"] {
 
 .wb-template-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(17.5rem, 100%), 1fr));
   gap: 12px;
   margin-top: 10px;
 }
@@ -2870,12 +3042,15 @@ input[type="radio"] {
 .wb-tpl-card {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
   gap: 10px;
-  padding: 13px;
+  padding: 16px;
   border: var(--edge);
   border-radius: var(--radius);
   background: var(--surface);
+}
+
+.wb-tpl-card > button {
+  margin-top: auto;
 }
 
 .wb-tpl-title {

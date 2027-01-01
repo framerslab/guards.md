@@ -1,6 +1,6 @@
 // Tabs, the examples of the home page that play one after the other until the reader takes over, and the strokes of the chart.
-import { bindTabs } from './ui.js?v=20261231u';
-import { trackGuardsSiteEvent } from './app.js?v=20261231u';
+import { bindTabs } from './ui.js?v=20261231v';
+import { trackGuardsSiteEvent } from './app.js?v=20261231v';
 
 const still = window.matchMedia('(prefers-reduced-motion: reduce)');
 const wide = window.matchMedia('(min-width: 60.0625em)');
@@ -155,6 +155,8 @@ function initStage() {
   key.textContent = '';
   show();
   key.addEventListener('click', () => { if (goesOn) stop(); else start(false); });
+  // Somebody who types a command wants nothing to move above it.
+  stage.querySelector('[data-own]')?.addEventListener('focusin', stop);
   stage.addEventListener('pointerover', (ev) => { reader.points = ev.pointerType === 'mouse' && Boolean(ev.target.closest('.story')); changed(); });
   stage.addEventListener('pointerleave', () => { reader.points = false; changed(); });
   const tabRow = stage.querySelector('.tabs');
@@ -174,6 +176,72 @@ function initStage() {
   if (still.matches) return;
   key.hidden = false;
   start(phone.matches);
+}
+
+// The field where a visitor types a command. The check itself is loaded when somebody comes to the field, and it answers in the browser.
+function initOwn() {
+  const own = document.querySelector('[data-own]');
+  const form = own?.querySelector('form');
+  const answer = own?.querySelector('.answer');
+  if (!form || !answer) return;
+  const field = form.elements.namedItem('command');
+  let check = null;
+  const load = () => {
+    check ??= import('./try-command.js?v=20261231v').catch((err) => { check = null; throw err; });
+    return check;
+  };
+  const words = {
+    refused: 'refused',
+    through: 'let through',
+    depends: 'depends on your repository',
+    none: 'no answer',
+  };
+  const more = {
+    through: 'It reads the command, not what a script does.',
+    depends: 'It asks git or another program, and this page has none.',
+    none: 'The check did not load or finish in this browser.',
+  };
+  let turn = 0;
+  // An answer belongs to the words it was given for.
+  const clear = () => {
+    turn += 1;
+    own.classList.remove('is-refused');
+    own.removeAttribute('data-at');
+    answer.replaceChildren();
+  };
+  // A file that never arrives counts as no answer after a while.
+  const inTime = (work, ms) => new Promise((done, fail) => {
+    const late = window.setTimeout(() => fail(new Error('too late')), ms);
+    work.then(done, fail).finally(() => window.clearTimeout(late));
+  });
+  field.addEventListener('input', clear);
+
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const command = field.value.trim();
+    clear();
+    if (!command) return;
+    const mine = turn;
+    own.dataset.at = 'checks';
+    const slow = window.setTimeout(() => { if (mine === turn) answer.textContent = 'checking…'; }, 700);
+    const light = new Promise((done) => window.setTimeout(done, still.matches ? 0 : 320));
+    const { verdict, said } = await inTime(load(), 15000).then(({ askTheCheck }) => askTheCheck(command)).catch(() => ({ verdict: 'none' }));
+    await light;
+    window.clearTimeout(slow);
+    if (mine !== turn) return;
+    const word = document.createElement('strong');
+    const why = document.createElement('span');
+    word.textContent = words[verdict];
+    why.className = 'why';
+    // The check's own words, as in the examples: without the name of the file in front and the pattern behind.
+    why.textContent = verdict === 'refused' ? said.replace(/^GUARDS\.md /, '').replace(/ \(matched [\s\S]*$/, '') : more[verdict];
+    own.classList.toggle('is-refused', verdict === 'refused');
+    answer.replaceChildren(word, ' ', why);
+    own.dataset.at = 'done';
+    trackGuardsSiteEvent('guards_own_command'); // that the field was used, and neither the command nor the answer
+  });
+  field.addEventListener('focus', () => load().catch(() => {}), { once: true });
+  own.hidden = false;
 }
 
 function initWays() {
@@ -196,4 +264,5 @@ function initWays() {
 }
 
 initStage();
+initOwn();
 initWays();

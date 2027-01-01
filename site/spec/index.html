@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231o" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231v" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
-  <script src="/theme-init.js?v=20261231u"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231u" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231v" />
+  <script src="/theme-init.js?v=20261231v"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231v" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -44,7 +44,7 @@
         "url": "https://www.guards.md/spec/",
         "datePublished": "2026-12-27",
         "dateModified": "2026-12-29",
-        "image": "https://www.guards.md/og-image.png?v=20261231o",
+        "image": "https://www.guards.md/og-image.png?v=20261231v",
         "author": {
           "@type": "Organization",
           "name": "Framers Lab, Inc.",
@@ -486,7 +486,7 @@ Agent loop (model owns the steps):
           response in one pass:
         </p>
         <ul class="plain-list">
-          <li>Unclosed multi-line PEM blocks exceeding the effective <code>max_block_chars</code> limit (default <code>4096</code>, at least <code>max_token_chars</code>) <strong>MUST</strong> drain fail-closed, emitting the <code>PEM_PRIVATE_KEY</code> redaction token (<code>[PEM_PRIVATE_KEY_REDACTED]</code> in default <code>placeholder</code> style) and discarding subsequent bytes until the closing <code>-----END ...-----</code> marker or end of stream.</li>
+          <li>Unclosed multi-line PEM blocks exceeding the effective <code>max_block_chars</code> limit (default <code>4096</code>, at least <code>max_token_chars</code>) <strong>MUST</strong> drain fail-closed, emitting the <code>PEM_PRIVATE_KEY</code> redaction token (<code>[PEM_PRIVATE_KEY_REDACTED]</code> in default <code>placeholder</code> style) and discarding subsequent bytes until the closing <code class="nb">-----END ...-----</code> marker or end of stream.</li>
           <li>Where <code>denylist</code> prefix tokens run inside the stream scanner, matches exceeding <code>max_token_chars</code> <strong>MUST</strong> emit the <code>CUSTOM_DENYLIST</code> redaction token and drain trailing token characters without leaking the overflow tail.</li>
           <li>An emission boundary <strong>MUST NOT</strong> split a Unicode code point or a UTF-16 surrogate pair.</li>
         </ul>
@@ -607,6 +607,6 @@ Agent loop (model owns the steps):
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231u"></script>
+  <script type="module" src="/app.js?v=20261231v"></script>
 </body>
 </html>

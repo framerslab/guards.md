@@ -6025,7 +6025,7 @@ function printedBy(words, handed) {
   if (program === 'printf') {
     // The format is used again for the words that are left, so thousands of them can be taken in parts.
     const at = texts[0] === '--' ? 1 : 0;
-    const takes = ((texts[at] || '').match(/%%|%[-+ 0#]*(?:\d+|\*)?(?:\.(?:\d+|\*)?)?[a-zA-Z]/g) || []).filter((one) => one !== '%%').length;
+    const takes = ((texts[at] || '').match(/%%|%[-+ 0#]*(?:[1-9]\d*|\*)?(?:\.(?:\d+|\*)?)?[a-zA-Z]/g) || []).filter((one) => one !== '%%').length;
     if (texts.length < 1000 || takes === 0) return printfText(texts);
     let said = '';
     for (let i = at + 1; i < texts.length; i += takes * 200) said += printfText([texts[at], ...texts.slice(i, i + takes * 200)]);

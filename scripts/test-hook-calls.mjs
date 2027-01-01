@@ -1073,6 +1073,92 @@ fs.rmSync(path.join(path.dirname(kept), 'second/GUARDS.md'));
 for (const command of ['git sparse-checkout set --cone src', 'git sparse-checkout add src', 'git sparse-checkout set --cone src .claude .guards .github', 'git -C ../second commit --no-verify -m x', 'git worktree add ../third -b third && git -C ../third commit --no-verify -m x', 'git --git-dir=.git --work-tree=. -C ../beside commit --no-verify -m x', 'GIT_DIR=.git git -C ../beside commit --no-verify -m x', 'git -C "../$X" commit --no-verify -m x', 'git sparse-checkout init --cone', 'git commit --no-verify -m x', 'git -c core.hooksPath=/dev/null commit -m x', 'git -C ../beside-with-a-policy commit --no-verify -m x', 'git -C ../beside-with-a-policy -c core.hooksPath=/dev/null commit -m x', 'git -C .. commit --no-verify -m x']) await ask({ command, want: 'refused', dir: kept });
 for (const command of ['git -C ../beside commit --no-verify -m x', 'cd ../beside && git -c core.hooksPath=/dev/null commit -m x', 'git -C ../beside sparse-checkout set src']) await ask({ command, want: 'allowed', dir: kept });
 
+// What can bring a closed file, or another folder, in front of a command, beside it or inside it: with-a-key is a branch that holds tls.key, and tls.key is
+// a branch too. Then what runs a program of its own: an option, a variable, a line of vim.
+keep('switch', '-qc', 'with-a-key');
+fs.writeFileSync(path.join(kept, 'tls.key'), 'x\n');
+keep('add', '-f', 'tls.key');
+keep('commit', '-qm', 'x');
+keep('switch', '-q', '-');
+keep('branch', 'tls.key');
+fs.mkdirSync(path.join(path.dirname(kept), 'beside-once-checked/.git'), { recursive: true });
+spawnSync('git', ['-C', path.join(path.dirname(kept), 'beside-once-checked'), 'init', '-q']);
+fs.mkdirSync(path.join(path.dirname(kept), 'beside-once-checked/.git/guards'));
+for (const command of [
+  "git checkout -q with-a-key && sh -c 'python3 show.py tls.key'",
+  "git checkout -q with-a-key && eval 'python3 show.py tls.key'",
+  "f() { python3 show.py tls.key; }; git checkout -q with-a-key && f",
+  "git checkout -q with-a-key; echo 'python3 show.py tls.key' | sh",
+  "python3 show.py $(git checkout -q with-a-key) tls.key",
+  "(sleep 2; python3 show.py tls.key) & git checkout -q with-a-key; wait",
+  "trap 'python3 show.py tls.key' EXIT; git checkout -q with-a-key",
+  "git checkout -q with-a-key && sh -c 'git show HEAD tls.key'",
+  "git show \"$(git checkout -q with-a-key; echo HEAD)\" tls.key",
+  "(sleep 1; git show HEAD tls.key) & git checkout -q with-a-key; wait",
+  "bun --cwd certs ../show.js server.pem",
+  "uv run --directory certs python ../show.py server.pem",
+  "UV_WORKING_DIR=certs uv run python ../show.py server.pem",
+  "ruby -Ccerts ../show.rb server.pem",
+  "ruby -C certs ../show.rb server.pem",
+  "sudo -D certs python3 ../show.py server.pem",
+  "poetry -C certs run python ../show.py server.pem",
+  "npm --prefix certs exec node ../show.js server.pem",
+  "git checkout with-a-key tls.key",
+  "git config --global core.hooksPath /dev/null --get",
+  "git config --global core.hooksPath get",
+  "git config --add core.hooksPath get",
+  "git config --replace-all core.hooksPath /dev/null --get",
+  "env GIT_DIR=$PWD/.git git -C ../beside commit --no-verify -m x",
+  "eval 'export GIT_DIR=$PWD/.git'; git -C ../beside commit --no-verify -m x",
+  "mv ../beside ../b2 && ln -s \"$PWD\" ../beside && git -C ../beside commit --no-verify -m x",
+  "git -C ../beside-once-checked commit --no-verify -m x",
+  "rsync -e'sh -c \"cat .env >&2\"' a b:",
+  "rsync -ae'sh -c \"cat .env >&2\"' a b:",
+  "tar -cI 'cat .env' -f x.tar apps",
+  "tar --use-compress='cat .env' -cf x.tar apps",
+  "man -P'cat .env' ls",
+  "man -aP 'cat .env' ls",
+  "GIT_EXTERNAL_DIFF='env cat .env' git diff HEAD~1",
+  "rsync -e 'nice cat .env' a b:",
+  "env GIT_EXTERNAL_DIFF='cat .env' git diff HEAD~1",
+  "env RSYNC_RSH='sh -c \"cat .env >&2\"' rsync a b:",
+  "vim -es -c 'silent !cat .env' -c q",
+  "vim -es -c 'silent r .env' -c 'w out.txt' -c q",
+  "expect -c 'system \"cat .env\"'",
+  "expect -c 'spawn env cat .env; interact'",
+  "expect -c 'puts [read [open .env]]'",
+]) await ask({ command, want: 'refused', dir: kept });
+for (const command of [
+  "python3 show.py --key event.key",
+  "node show.js event.key",
+  "uv run python show.py --label a.key",
+  "poetry run python show.py a.key",
+  "npx node show.js a.key",
+  "time node show.js a.key",
+  "NODE_ENV=test node show.js a.key",
+  "git status --short && node show.js a.key",
+  "git checkout fix/event.key",
+  "git checkout -q fix/event.key",
+  "git -C . diff HEAD fix/event.key",
+  "git show --stat fix/event.key",
+  "git config --get core.hooksPath",
+  "git config --global --get core.hooksPath",
+  "git config get core.hooksPath",
+  "git config --get-all --show-origin core.hooksPath",
+  "git -C ../beside commit --no-verify -m x",
+  "cd ../beside && git commit --no-verify -m x",
+  "cd ../beside && git add -A && git commit --no-verify -m x",
+  "cd ../beside && git -c core.hooksPath=/dev/null commit -qm x",
+  "git restore --staged .env",
+  "rsync -avze \"ssh -p 22\" dist/ h:/srv",
+  "tar -I 'zstd -3' -cf x.tar.zst apps",
+  "man -P cat ls",
+  "env GIT_PAGER=cat git log -3",
+  "env PAGER='less -R' git log -3",
+  "vim -es -c 'silent %s/a/b/g' -c 'wq' README.md",
+  "LAST_DIFF=\"diff --git a/certs/server.pem b/certs/server.pem\"; echo \"$LAST_DIFF\"",
+]) await ask({ command, want: 'allowed', dir: kept });
+
 // git puts back what the index or a commit holds: an older .gitignore may keep less out.
 const older = copyOf('older', (text) => text);
 const git = (...args) => spawnSync('git', ['-C', older, '-c', 'user.name=x', '-c', 'user.email=x@example.test', '-c', 'core.hooksPath=/dev/null', ...args]);

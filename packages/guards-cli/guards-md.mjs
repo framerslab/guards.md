@@ -13418,6 +13418,23 @@ function cmdMcpWrap(args) {
         }
       }
 
+      // The rules for actions. A proxy has nobody to ask, so `ask` refuses here.
+      if (Object.keys(policy.actions || {}).length > 0) {
+        let reason = '';
+        try {
+          const covered = coveringAction(policy, { toolName, toolArgs, host: 'mcp-guards', server: cmdArgs.join(' ') });
+          if (covered) ({ reason } = actionAnswer(policy, covered));
+        } catch (err) {
+          if (!err || !err.tooMuch) throw err;
+          reason = `GUARDS.md actions: ${err.tooMuch}, too deep to read. Send separate commands`;
+        }
+        if (reason && !dryRun) {
+          sendToClient({ jsonrpc: '2.0', id: msg.id, ...(jsonrpcErrors ? { error: { code: -32002, message: reason } } : { result: { isError: true, content: [{ type: 'text', text: reason }] } }) });
+          return;
+        }
+        if (reason) process.stderr.write(`[dry-run] ${reason}\n`);
+      }
+
       const tcAction = policy.boundaries.toolCall;
       if (tcAction !== 'off' && scanOpts.enabled) {
         const tcScanOpts = tcAction === 'block_secrets' ? { ...scanOpts, onlySecrets: true } : scanOpts;

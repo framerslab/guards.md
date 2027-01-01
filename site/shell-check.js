@@ -3758,6 +3758,21 @@ function createGuardPipeline(options = {}) {
         }
       }
 
+      // The rules for actions. `ask` is handed to the app: it asks, and after a yes it makes the call itself.
+      if (policy.actions && Object.keys(policy.actions).length > 0) {
+        let covered;
+        try {
+          covered = coveringAction(policy, { toolName, toolArgs: args, host: options.host || '', server: options.server || '' });
+        } catch (err) {
+          if (!err || !err.tooMuch) throw err;
+          covered = { name: 'unreadable', decision: 'deny', seen: toolName, via: '', why: `${err.tooMuch}, too deep to read`, fields: [], commands: [] };
+        }
+        if (covered) {
+          const { decision, reasonCode, reason } = actionAnswer(policy, covered, { canAsk: options.canAsk !== false });
+          return { ok: dryRun, allowed: dryRun, decision: dryRun ? 'flag' : 'block', boundary: 'tool_call', reasonCode, categories: [covered.name], args, action: covered.name, actionDecision: decision, error: reason };
+        }
+      }
+
       let baseRes;
       if (action === 'off' || !baseScanOpts.enabled) {
         baseRes = { ok: true, allowed: true, decision: 'allow', boundary: 'tool_call', reasonCode: null, categories: [], args };
@@ -5687,6 +5702,8 @@ const ACTION_PROGRAMS = {
   dropdb: { takes: '-h --host -p --port -U --username --maintenance-db', help: '--help -? --version -V' },
   supabase: { takes: '--workdir --project-ref --db-url --network-id -o --output' },
   prisma: { takes: '--schema --config --url --file' },
+  'make|gmake': { takes: '-C --directory -f --file --makefile -I -o -W' },
+  just: { takes: '-f --justfile -d --working-directory --set' },
   curl: { takes: '-A -b -c -C -d -D -e -E -F -H -K -m -o -P -Q -r -t -T -u -U -w -x -X -y -Y -z --data --data-ascii --data-binary --data-raw --data-urlencode --json --form --form-string --upload-file --request --url --header --user --output --user-agent --referer --cookie --cookie-jar --cert --key --cacert --capath --proxy --proxy-user --max-time --connect-timeout --retry --retry-delay --retry-max-time --resolve --write-out --config --range --limit-rate --mail-from --mail-rcpt --mail-auth --oauth2-bearer --aws-sigv4 --interface --dump-header --url-query --variable' },
   wget: { takes: '-O -o -a -i -P -U -T -t -w -Q -e -B -D -A -R -X -I -l --post-data --post-file --method --body-data --body-file --header --output-document --user-agent --user --password --timeout --tries' },
   'http|https|xh|xhs': { takes: '-a --auth -A --auth-type -o --output -p --print -s --style --session --session-read-only --proxy --verify --cert --cert-key --timeout --max-redirects --raw' },
@@ -5993,7 +6010,7 @@ function printedBy(words, handed) {
 
 // A command and everything it starts, put into run.found: its program, its words, its plain words and flags, and the text that is handed to it
 // by echo, printf or a here-document. `via` is the command of the line that runs the script it stands in.
-function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = new Map(), dir = '', via = '' } = {}) {
+function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = new Map(), dir = '', via = '', isAway = false } = {}) {
   const words = withoutFront(written);
   if (words.length === 0) return;
   if (level > ACTION_STARTS_MAX) throw { tooMuch: 'commands that start one another' };
@@ -6007,6 +6024,7 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
     handed,
     dir,
     via,
+    isAway, // in a container or on another computer
     line: lazily(() => lineOf(words)),
     args: lazily(() => argumentsOf(words, programSpec(program))),
     code: lazily(() => (SCRIPT_RUNTIME_RE.test(program) || it.key === 'python' ? inlineOf({ head: program, own: shortFlags(words) }).texts : [])),
@@ -6014,11 +6032,12 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
   };
   run.found.push(it);
   const passes = /^(?:xargs|parallel)$/.test(program) ? () => null : handed; // these two read it themselves
+  const away = isAway || CONTAINER_RE.test(program) || program === 'ssh';
   for (const one of startedBy(it)) {
-    if (one.text === undefined) followCommand(one.words, [], passes, run, { level: level + 1, depth, vars, dir, via });
-    else readActionCommands(one.text, run, { depth: depth + 1, vars: new Map(vars), given: one.isInput ? undefined : passes, dir, via });
+    if (one.text === undefined) followCommand(one.words, [], passes, run, { level: level + 1, depth, vars, dir, via, isAway: away });
+    else readActionCommands(one.text, run, { depth: depth + 1, vars: new Map(vars), given: one.isInput ? undefined : passes, dir, via, isAway: away });
   }
-  for (const one of run.scripts ? run.scripts(it, dir) : []) readActionCommands(one.text, run, { depth: depth + 1, dir: one.dir, via: via || it.line() });
+  for (const one of run.scripts && !away ? run.scripts(it, dir) : []) readActionCommands(one.text, run, { depth: depth + 1, dir: one.dir, via: via || it.line() });
 }
 
 /**
@@ -6026,7 +6045,7 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
  * deeply to read. What all of them share stands in `run`: `found`, `left` (how many letters variables may still fill in), and two functions
  * of a program that can open files: `scripts` gives the texts of the project that a command runs, `folder` where a cd leads.
  */
-function readActionCommands(text, run, { depth = 0, vars = new Map(), given = () => null, dir = '', via = '' } = {}) {
+function readActionCommands(text, run, { depth = 0, vars = new Map(), given = () => null, dir = '', via = '', isAway = false } = {}) {
   if (depth > ACTION_DEPTH_MAX) throw { tooMuch: 'commands inside commands' };
   const inside = new Map(); // what the only command of a $( ) prints
   // $x is filled in when this line sets it to a plain text, and $( ) when a single echo, printf or here-document stands in it. What is not
@@ -6069,7 +6088,7 @@ function readActionCommands(text, run, { depth = 0, vars = new Map(), given = ()
     if (c.sub) inside.set(c.sub, inside.has(c.sub) ? () => null : lazily(() => withoutLastLines(prints())));
     const here = folderOf(c.scope);
     if (run.folder && own.length === 2 && /^(?:cd|pushd)$/.test(own[0].text) && own[1].refs.length === 0) folders.set(c.scope, run.folder(here, own[1].text));
-    followCommand(words, c.to, handed, run, { depth, vars, dir: here, via });
+    followCommand(words, c.to, handed, run, { depth, vars, dir: here, via, isAway });
   }
 }
 
@@ -6816,6 +6835,7 @@ function coveringAction(policy, { toolName = '', toolArgs, command, host = '', s
     if (best && (best.decision === rule.decision || rule.decision !== 'deny')) continue;
     let seen = '';
     let via = '';
+    let why = '';
     let isTool = false;
     const isNamed = ACTION_NAMES.includes(action);
     if (action === 'delete_files') {
@@ -6824,9 +6844,10 @@ function coveringAction(policy, { toolName = '', toolArgs, command, host = '', s
       if (gone || it) {
         seen = gone ? gone.seen : it.line();
         via = gone ? gone.via || '' : it.via;
+        why = gone ? gone.why || '' : '';
       }
     }
-    if (!seen && isNamed && tool && !(action === 'delete_files' && deletes) && toolActs(action, tool, args)) isTool = true;
+    if (!seen && isNamed && tool && toolActs(action, tool, args)) isTool = true;
     if (!seen && !isTool && isNamed && action !== 'delete_files') {
       const sql = tool && action === 'delete_data' ? destroyingSqlIn(tool, args) : '';
       if (sql) seen = `${name}: ${sql}`;
@@ -6839,16 +6860,16 @@ function coveringAction(policy, { toolName = '', toolArgs, command, host = '', s
     if (!seen && !isTool && name && rule.tools.some((pattern) => toolFits(pattern, name, host, server))) isTool = true;
     if (!seen && !isTool && rule.commands.length > 0) [seen, via] = commandOfPatterns(rule.commands, run.found, texts);
     if (!seen && !isTool) continue;
-    best = { name: action, decision: rule.decision, seen: seen || name, via: seen ? via : '', fields: isTool ? Object.keys(args).slice(0, 12) : [], commands: run.found };
+    best = { name: action, decision: rule.decision, seen: seen || name, via: seen ? via : '', why, fields: isTool ? Object.keys(args).slice(0, 12) : [], commands: run.found };
     if (rule.decision === 'deny') break;
   }
   return best;
 }
 
 /** Commands that another reader took apart already, as words, for coveringAction: each is followed to what it starts. */
-function readCommandWords(words, found, { to = [], handed = () => null, dir = '', scripts, folder } = {}) {
+function readCommandWords(words, found, { to = [], handed = () => null, dir = '', isAway = false, scripts, folder } = {}) {
   const own = words.map((word) => (typeof word === 'string' ? madeWord(word) : { ...madeWord(word.text), quoted: Boolean(word.quoted) }));
-  followCommand(own, to.map((word) => (typeof word === 'string' ? madeWord(word) : word)), handed, { found, left: 200000, scripts, folder }, { dir });
+  followCommand(own, to.map((word) => (typeof word === 'string' ? madeWord(word) : word)), handed, { found, left: 200000, scripts, folder }, { dir, isAway });
 }
 
 /** Whether one of the commands writes into .git or .claude. In the mode that asks nothing Claude Code may then run the line unasked. */
@@ -6861,11 +6882,12 @@ const writesSettings = (commands) => commands.some(writesIntoSettings);
 function actionAnswer(policy, covered, { canAsk = false } = {}) {
   const hide = policyToScanOptions(policy, { onlySecrets: true });
   const short = (text) => {
-    const said = redactOnePass(oneLine(String(text).slice(0, 4000).replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]+/g, ' ')), hide);
+    const said = redactOnePass(oneLine(String(text).replace(/__UNKNOWN__/g, '$…').slice(0, 4000).replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]+/g, ' ')), hide);
     return said.length > 120 ? `${said.slice(0, 119)}…` : said;
   };
-  const { name, decision, seen, via, fields } = covered;
-  const call = via ? `\`${short(via)}\`, which runs \`${short(seen)}\`` : `\`${short(seen)}\``;
+  const { name, decision, seen, via, why, fields } = covered;
+  const because = why ? ` (${short(why)})` : '';
+  const call = via ? `\`${short(via)}\`, which runs \`${short(seen)}\`${because}` : `\`${short(seen)}\`${because}`;
   const rule = `GUARDS.md actions.${name}`;
   if (decision === 'ask' && canAsk) {
     const more = fields.length > 0 ? ` with ${fields.map(short).join(', ')}` : '';
@@ -7068,6 +7090,21 @@ function runHookRuntime(deps) {
     }
     process.stderr.write(`${msg}\n`);
     process.exit(2);
+  }
+
+  // A question to a person. Only these four agents show one; the others would run the call or stand still, so there it is refused.
+  const canAsk = /^(?:claude|copilot|gemini|antigravity)$/.test(agent) && !/^(?:1|true)$/i.test(process.env.GUARDS_NON_INTERACTIVE || '');
+  function emitProtocolAsk(msg) {
+    const said = { permissionDecision: 'ask', permissionDecisionReason: msg };
+    const answer = {
+      antigravity: { decision: 'force_ask', reason: msg },
+      claude: { ...said, hookSpecificOutput: { hookEventName: 'PreToolUse', ...said } }, // GitHub Copilot reads these settings too and looks at the top
+      copilot: said,
+      gemini: { decision: 'ask', reason: msg, systemMessage: msg },
+    }[agent];
+    if (!answer) emitProtocolDeny(msg);
+    hFs.writeSync(1, `${JSON.stringify(answer)}\n`);
+    process.exit(0);
   }
 
   // Nothing changes on disk while one call is judged, and a loop over fifty files asks for the same paths thousands of times: each is
@@ -14332,6 +14369,9 @@ function runHookRuntime(deps) {
             || (u === units[0] && typeof u.unless === 'string' && !u.unless.includes(UNKNOWN) && exists(u.dirs[0], u.unless)),
           certain: (!around1 || around1.certain) && !u.c.inCase && !kinds.some((kindOf) => /^(?:if|while|until)$/.test(kindOf)) && !(u.c.joined === '||' && line.before.get(u.c) === undefined),
         };
+        if (hasActions && u.own.length > 0 && actionFound.length < 5000) {
+          readCommandWords(u.own.filter((w) => w.quoted || w.text !== UNKNOWN), actionFound, { to: u.to, handed: () => textsInto(u).join('\n') || null, dir: u.dirs[0], isAway: running.isAway, scripts: scriptsOf, folder: (dir, text) => hPath.resolve(dir, text) });
+        }
         if (goesByThem(u)) settle();
         // git clean takes what is there, so it is asked about every folder that the line can be in.
         for (const dir of u.head === 'git' && u.own.some((w) => w.text === 'clean') ? new Set([...u.dirs, ...(u.near || startDirs).slice(0, 20)]) : u.dirs) {
@@ -14541,6 +14581,229 @@ function runHookRuntime(deps) {
   );
   const repoRootReal = resolveRealPathBestEffort(repoRootRaw);
   const rootPolicy = collectPolicyForTarget(repoRootReal, '');
+
+  // ---- Rules for actions (GUARDS.md 1.1) ------------------------------------------------------------------------------
+  // The commands of the call, with what they start, as the reader above took them apart. Only kept when the file has a rule.
+  const hasActions = Object.keys(rootPolicy.actions || {}).length > 0;
+  const actionFound = [];
+  const opened = new Set(); // each script is read once for a call
+  const smallText = (file) => {
+    try {
+      const text = hFs.statSync(file).size < 262144 ? hFs.readFileSync(file, 'utf8') : '';
+      return text.includes('\0') ? '' : text;
+    } catch {
+      return '';
+    }
+  };
+  const forShell = (word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`);
+  // The package.json that stands nearest to a folder, and with a workspace named, those of the workspaces.
+  const packagesAt = (folder, isMany, wanted) => {
+    let at = folder;
+    while (!hFs.existsSync(hPath.join(at, 'package.json')) && at !== hPath.dirname(at)) at = hPath.dirname(at);
+    const read = (dir) => {
+      try {
+        const made = JSON.parse(smallText(hPath.join(dir, 'package.json')));
+        return made && typeof made === 'object' ? [{ dir, name: String(made.name || ''), scripts: made.scripts || {}, workspaces: [].concat(made.workspaces?.packages || made.workspaces || []) }] : [];
+      } catch {
+        return [];
+      }
+    };
+    const [top] = read(at);
+    if (!top || !isMany) return top ? [top] : [];
+    const listed = top.workspaces.length > 0 ? top.workspaces : Array.from(smallText(hPath.join(at, 'pnpm-workspace.yaml')).matchAll(/^\s*-\s*["']?([^"'\n#!]+)/gm), (m) => m[1].trim());
+    const folders = listed.slice(0, 40).flatMap((one) => {
+      const dir = hPath.join(at, String(one).replace(/\/?\*.*$/, ''));
+      if (!String(one).includes('*')) return [dir];
+      try {
+        return hFs.readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).slice(0, 200).map((entry) => hPath.join(dir, entry.name));
+      } catch {
+        return [];
+      }
+    });
+    const all = [top, ...folders.flatMap(read)];
+    const named = all.filter((one) => wanted.some((text) => one.name === text || samePath(one.dir, hPath.resolve(at, text))));
+    return named.length > 0 ? named : all;
+  };
+  // The targets of a Makefile or a justfile with what they need and run.
+  const targetsIn = (text) => {
+    const rules = new Map();
+    const values = new Map();
+    let now = [];
+    for (const line of text.replace(/\\\r?\n/g, ' ').split(/\r?\n/)) {
+      if (/^(?:\t| {2,})/.test(line) && now.length > 0) {
+        for (const name of now) rules.get(name).lines.push(line.trim().replace(/^[@+-]+\s*/, ''));
+        continue;
+      }
+      const value = /^(?:export\s+)?([A-Za-z_]\w*)\s*[:?+]?=\s*(.*)$/.exec(line);
+      if (value) {
+        values.set(value[1], value[2].trim());
+        continue;
+      }
+      const rule = /^([A-Za-z0-9_./%-][^:=#]*?)\s*::?(?!=)\s*([^;#]*)(?:;(.*))?/.exec(line);
+      if (rule) {
+        now = rule[1].split(/\s+/).slice(0, 50);
+        for (const name of now) {
+          if (!rules.has(name)) rules.set(name, { needs: [], lines: [] });
+          rules.get(name).needs.push(...rule[2].split(/\s+/).filter(Boolean));
+          if (rule[3]) rules.get(name).lines.push(rule[3].trim());
+        }
+      } else if (line.trim() && !/^\s*#/.test(line)) now = [];
+    }
+    const fill = (line) => {
+      let made = line;
+      for (let i = 0; i < 4 && made.length < 20000; i += 1) made = made.replace(/\$[({]([A-Za-z_]\w*)[)}]/g, (all, name) => (name === 'MAKE' ? 'make' : values.get(name) ?? all)).replace(/\{\{\s*(\w+)\s*\}\}/g, (all, name) => values.get(name) ?? all);
+      return made.replace(/\$\$/g, '$');
+    };
+    return { rules, fill };
+  };
+  // What a command runs of the project: a script in package.json, a target of a Makefile or a justfile, a shell script.
+  const scriptsOf = (it, folder) => {
+    const at = folder || baseCwd;
+    const found = [];
+    const give = (key, text, dir) => {
+      if (!text || opened.has(key) || opened.size > 300) return;
+      opened.add(key);
+      found.push({ text, dir });
+    };
+    const { plain, flags } = it.args();
+    const values = (...names) => flags.filter(([flag, value, how]) => names.includes(flag) && value && how !== 'value').map(([, value]) => value);
+    const has = (...names) => flags.some(([flag]) => names.includes(flag));
+    if (/^(?:npm|pnpm|yarn|bun)$/.test(it.program)) {
+      const isRun = /^(?:run|run-script|rum|urn)$/.test(plain[0]);
+      const name = isRun ? plain[1] : it.program === 'npm' ? { t: 'test', tst: 'test', test: 'test', start: 'start', stop: 'stop', restart: 'restart' }[plain[0]] : plain[0];
+      if (!name || (!isRun && it.program === 'pnpm' && /^(?:deploy|publish|add|install|i|exec|dlx)$/.test(name))) return found;
+      const rest = it.words.slice(it.words.findIndex((w) => w.text === name) + 1).map((w) => w.text).filter((text) => text !== '--').map(forShell).join(' ');
+      const wanted = values('-w', '--workspace', '-F', '--filter');
+      for (const one of packagesAt(hPath.resolve(at, values('--prefix', '-C', '--dir', '--cwd').pop() || '.'), wanted.length > 0 || has('-r', '--recursive', '-ws', '--workspaces'), wanted)) {
+        for (const key of [`pre${name}`, name, `post${name}`]) {
+          const text = Object.prototype.hasOwnProperty.call(one.scripts, key) ? one.scripts[key] : '';
+          if (typeof text === 'string') give(`${one.dir}\n${key}`, key === name && rest ? `${text} ${rest}` : text, one.dir);
+        }
+      }
+    } else if (/^(?:g?make|just)$/.test(it.program)) {
+      const isJust = it.program === 'just';
+      const dir = hPath.resolve(at, values('-C', '--directory', '-d', '--working-directory').pop() || '.');
+      const named = values('-f', '--file', '--makefile', '--justfile').pop();
+      const file = (named ? [named] : isJust ? ['justfile', 'Justfile', '.justfile'] : ['GNUmakefile', 'makefile', 'Makefile']).map((one) => hPath.resolve(dir, one)).find((one) => smallText(one));
+      if (!file || has('-n', '--dry-run', '--just-print')) return found;
+      const { rules, fill } = targetsIn(smallText(file));
+      const wanted = plain.filter((word) => !word.includes('='));
+      const queue = wanted.length > 0 ? wanted : Array.from(rules.keys()).filter((one) => !one.startsWith('.')).slice(0, 1);
+      for (let i = 0; i < queue.length && i < 200; i += 1) {
+        const rule = rules.get(queue[i]);
+        if (!rule) continue;
+        for (const need of rule.needs) if (!queue.includes(need)) queue.push(need);
+        give(`${file}\n${queue[i]}`, rule.lines.map(fill).join('\n'), dir);
+      }
+    } else {
+      const isShell = /^(?:(?:ba|z|da|k|a)?sh|source|\.)$/.test(it.program);
+      const name = isShell ? plain[0] : it.words[0].text;
+      if (!name || (!isShell && !/[\\/]/.test(name)) || name.length > 1000) return found;
+      const file = hPath.resolve(at, name);
+      const text = smallText(file);
+      if (text && (isShell || /^#!.*\b(?:ba|z|da|k|a)?sh\b/.test(text.slice(0, 200)) || (/\.(?:sh|bash|zsh)$/.test(name) && !text.startsWith('#!')))) give(file, text, at);
+    }
+    return found;
+  };
+
+  // What git can't bring back. A file in the project that is deleted by its own name goes through; a folder, a pattern and everything outside the
+  // project is looked at.
+  const AGAIN_RE = /(?:^|[\\/])(?:node_modules|dist|build|out|target|coverage|\.next|\.nuxt|\.output|\.svelte-kit|\.turbo|\.cache|\.parcel-cache|\.vite|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.tox|\.gradle|\.?venv|tmp|temp|\.DS_Store)(?:[\\/]|$)|\.(?:log|pyc|pyo|tsbuildinfo)$/i;
+  const homeFolder = process.env.HOME || process.env.USERPROFILE || '';
+  const tempFolders = [process.env.TMPDIR, process.env.TEMP, process.env.TMP, ...(windows ? [] : ['/tmp', '/private/tmp', '/var/tmp', '/private/var/tmp', '/var/folders', '/private/var/folders', '/dev/shm'])].filter(Boolean).map((dir) => hPath.resolve(dir));
+  const gitAnswers = (args) => {
+    try {
+      return String(hExecFileSync('git', ['-C', repoRootReal, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 4000, maxBuffer: 1 << 26 }));
+    } catch {
+      return null;
+    }
+  };
+  // The files of a place that git has no copy of: changed ones and untracked ones. null where there is no git.
+  const unsavedIn = (rel, { isIgnored = false, isTracked = true, isNew = true } = {}) => {
+    const said = gitAnswers(['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', ...(isIgnored ? ['--ignored=matching'] : []), '--', rel || '.']);
+    return said === null ? null : said.split('\0').filter((line) => line.length > 3 && !/^.D|^D /.test(line)).filter((line) => (/^(?:\?\?|!!)/.test(line) ? isNew : isTracked)).map((line) => line.slice(3)).filter((file) => !AGAIN_RE.test(file));
+  };
+  const lostFiles = (files) => (files === null ? 'there is no git here that could bring it back' : files.length > 0 ? `git has no copy of ${files[0]}${files.length > 1 ? ` and ${files.length - 1} more` : ''}` : '');
+  const nameTest = (pattern) => new RegExp(`^${pattern.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i');
+  // What is lost with one place. `names`: patterns of which a file in it has to fit one. `first`: of its first part below that place.
+  const lostWith = (abs, { isWhole, names = [], first = '' }) => {
+    const target = resolveRealPathBestEffort(abs);
+    if (tempFolders.some((dir) => !samePath(dir, target) && (under(dir, target) || under(dir, abs))) && !under(repoRootReal, target)) return '';
+    if (!hFs.existsSync(abs)) return '';
+    if (!under(repoRootReal, target)) return under(target, repoRootReal) ? 'the project stands in that folder' : 'it is outside the project';
+    const rel = hPath.relative(repoRootReal, target).replace(/\\/g, '/');
+    if (/^\.git(?:\/|$)/.test(rel)) return 'that is where git keeps its copies';
+    if (!isWhole || AGAIN_RE.test(rel)) return '';
+    if (rel === '' && names.length === 0 && !first) return 'that is the whole project';
+    const files = unsavedIn(rel);
+    const fits = (file) => (names.length === 0 || names.some((name) => name.test(file.split('/').pop()))) && (!first || nameTest(first).test(file.slice(rel ? rel.length + 1 : 0).split('/')[0]));
+    return lostFiles(files && files.filter(fits));
+  };
+  const lostBy = (it) => {
+    const dir = it.dir || baseCwd;
+    const { plain, flags } = it.args();
+    const has = (...names) => flags.some(([flag]) => names.includes(flag));
+    const place = (text) => hPath.resolve(dir, text.replace(/^~(?=[\\/]|$)/, () => homeFolder));
+    const isOpen = (text) => /[\uE001]|__UNKNOWN__/.test(text);
+    const shown = (text) => text.replace(/\uE001\d+\uE002|__UNKNOWN__/g, '$…');
+    if (/^(?:rm|rmdir|unlink|shred|srm|rimraf|del|erase|rd|ri|remove-item)$/.test(it.program)) {
+      const words = it.words.slice(1);
+      const isWhole = it.program === 'rimraf' || words.some((w) => /^(?:-[a-z]*r[a-z]*|--recursive|-recurse|\/s)$/i.test(w.text));
+      if (it.program === 'rmdir' && !isWhole) return ''; // it takes empty folders only
+      for (const { text } of words.filter((w) => !/^-./.test(w.text) && !(windows && /^\/[a-z]$/i.test(w.text)))) {
+        if (isOpen(text)) {
+          if (isWhole) return `the line does not say what ${shown(text)} is`;
+          continue;
+        }
+        const cut = text.search(/[*?[]/);
+        const from = cut === -1 ? text : text.slice(0, text.lastIndexOf('/', cut) + 1) || '.';
+        const lost = lostWith(place(from), { isWhole: isWhole || cut !== -1, first: cut === -1 ? '' : text.slice(text.lastIndexOf('/', cut) + 1).split('/')[0] });
+        if (lost) return lost;
+      }
+      return '';
+    }
+    if (it.program === 'find') {
+      const words = it.words.slice(1).map((w) => w.text);
+      if (!words.some((word, i) => word === '-delete' || (/^-(?:exec|execdir|ok|okdir)$/.test(word) && /(?:^|\/)(?:rm|unlink|shred|trash)$/.test(words[i + 1] || '')))) return '';
+      const end = words.findIndex((word) => /^[-(!]/.test(word));
+      const names = words.flatMap((word, i) => (/^-i?name$/.test(words[i - 1]) ? [nameTest(word)] : []));
+      for (const text of end === 0 ? ['.'] : words.slice(0, end)) {
+        const lost = isOpen(text) ? `the line does not say what ${shown(text)} is` : lostWith(place(text), { isWhole: true, names });
+        if (lost) return lost;
+      }
+      return '';
+    }
+    if (it.program !== 'git') return '';
+    const home = values(flags, '-C').reduce((at, one) => hPath.resolve(at, one), dir);
+    if (!under(repoRootReal, resolveRealPathBestEffort(home))) return '';
+    const rels = (list) => (list.length > 0 ? list : ['.']).filter((text) => !isOpen(text)).map((text) => hPath.relative(repoRootReal, resolveRealPathBestEffort(hPath.resolve(home, text.replace(/^:\/?/, '')))) || '.');
+    const among = (list, how) => lostFiles(rels(list).flatMap((rel) => unsavedIn(rel, how) || []));
+    const behind = it.words.slice(it.words.findIndex((w) => w.text === plain[0]) + 1).map((w) => w.text);
+    const dashes = behind.indexOf('--');
+    const paths = dashes === -1 ? [] : behind.slice(dashes + 1);
+    if (plain[0] === 'clean') {
+      if (has('-n', '--dry-run') || !has('-f', '--force')) return '';
+      return among(plain.slice(1), { isTracked: false, isIgnored: has('-x', '-X') });
+    }
+    if (plain[0] === 'reset') return has('--hard') ? among([], { isNew: false }) : '';
+    if (plain[0] === 'switch') return has('-f', '--force', '--discard-changes') ? among([], { isNew: false }) : '';
+    if (plain[0] === 'checkout') {
+      if (has('-f', '--force')) return among([], { isNew: false });
+      const named = paths.length > 0 ? paths : plain.slice(1).filter((text) => text === '.' || (!has('-b', '-B') && hFs.existsSync(hPath.resolve(home, text)) && /[./]/.test(text)));
+      return named.length > 0 ? among(named, { isNew: false }) : '';
+    }
+    if (plain[0] === 'restore') return has('--staged', '-S') && !has('--worktree', '-W') ? '' : among(plain.slice(1), { isNew: false });
+    if (plain[0] === 'stash') return /^(?:drop|clear)$/.test(plain[1] || '') && gitAnswers(['stash', 'list']) ? 'git drops what was put aside there' : '';
+    return '';
+  };
+  const values = (flags, name) => flags.filter(([flag, value]) => flag === name && value).map(([, value]) => value);
+  const deletedForGood = () => {
+    for (const it of actionFound) {
+      const why = it.isAway ? '' : lostBy(it);
+      if (why) return { seen: it.line(), via: it.via, why };
+    }
+    return '';
+  };
   keepCheck(repoRootReal);
 
   // Mode 1: UNIX streaming redaction (--event stream-redact)
@@ -15006,6 +15269,35 @@ function runHookRuntime(deps) {
   };
   callUntil = Date.now() + CALL_TIME_MAX_MS;
   if (!atMost(CALL_TIME_MAX_MS, judgeCall)) refuseLate();
+
+  // Nobody is asked about a call that was refused above, so the rules for actions come last.
+  if (hasActions && event === 'pre') {
+    const isDryRun = rootPolicy.mode === 'dry-run';
+    let answer = null;
+    const judgeAction = () => {
+      let covered;
+      try {
+        covered = coveringAction(rootPolicy, { toolName, toolArgs: toolInput, host: agent, found: actionFound, deletes: deletedForGood });
+      } catch (err) {
+        if (!err || !err.tooMuch) throw err;
+        answer = { decision: 'deny', reasonCode: 'GUARDS_ACTION_UNREADABLE', reason: `GUARDS.md actions: ${err.tooMuch}, too deep to read. Write it as separate commands`, name: 'unreadable' };
+        return true;
+      }
+      if (!covered) return true;
+      // In the mode that asks for nothing Claude Code may run a line unasked that also writes into .git or .claude.
+      const isSplit = covered.decision === 'ask' && agent === 'claude' && payload.permission_mode === 'bypassPermissions' && writesSettings(covered.commands);
+      answer = { ...actionAnswer(rootPolicy, covered, { canAsk: canAsk && !isSplit }), name: covered.name };
+      if (isSplit) answer.reason = `GUARDS.md actions.${covered.name} refused this line: it also writes into .git or .claude, and then nobody is asked. Write it as two commands, so that a person can say yes`;
+      return true;
+    };
+    if (!atMost(CALL_TIME_MAX_MS, judgeAction)) refuseLate();
+    if (answer) {
+      recordHookReceipt(repoRootReal, 'action', isDryRun ? 'flag' : answer.decision, answer.reasonCode, [answer.name]);
+      if (isDryRun) process.stderr.write(`[dry-run] ${answer.reason}\n`);
+      else if (answer.decision === 'ask') emitProtocolAsk(answer.reason);
+      else emitProtocolDeny(answer.reason);
+    }
+  }
 
   emitProtocolAllow();
 }

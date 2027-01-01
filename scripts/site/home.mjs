@@ -43,6 +43,15 @@ const stories = [
       ['grep -r KEY src'],
       ['npm test'],
     ] },
+  { id: 'publish', name: 'Publishing', asks: 'agent',
+    says: 'Tools still publish with their own login, and programs start with <code>.env</code>. Printing it is refused.',
+    calls: [
+      ['npm publish'],
+      ['node --env-file=.env publish.mjs'],
+      ['node --env-file=.env -p process.env', 'would print what it loads from ".env"', 'env'],
+      ['docker compose --env-file .env up'],
+      ['docker compose --env-file .env config', 'deny_paths blocked Bash on ".env"', 'env'],
+    ] },
   { id: 'rules', name: 'Its own rules', asks: 'agent',
     says: 'Edits of the list, the check and the settings that start it are refused, and so are commands that name them.',
     calls: [
@@ -61,7 +70,7 @@ const stories = [
       ['git commit --no-verify', 'self-protection blocked git commit --no-verify bypass', 'self'],
       ['git push'],
     ] },
-  { id: 'mcp', name: 'MCP servers', asks: 'mcp',
+  { id: 'mcp', name: 'MCP', asks: 'mcp',
     says: 'An MCP server opens files on its own. A small program in front of each server holds it to the same file.',
     calls: [
       ['files.read("README.md")'],
@@ -134,9 +143,9 @@ ${w.rows.map(([name, n]) => `    <div class="way" data-stopped="${Math.round((85
 </div>`;
 
 const parts = {
-  file: `<p class="rule-name"><span class="held" data-line="self">GUARDS.md</span> ${copy('hero-file', 'Copy this GUARDS.md')} <a class="copy-key" href="/editor/#policy=${Buffer.from(policy).toString('base64url')}" aria-label="Edit this GUARDS.md in the editor">Edit</a></p>
+  file: `<p class="rule-name"><span class="held" data-line="self">GUARDS.md</span> <a class="copy-key" href="/editor/#policy=${Buffer.from(policy).toString('base64url')}" aria-label="Edit this GUARDS.md in the editor">Edit</a> ${copy('hero-file', 'Copy this GUARDS.md')}</p>
 <pre role="group" id="hero-file" tabindex="0" aria-label="A GUARDS.md">${shown(file)}</pre>`,
-  stories: `<div class="stage-bar">\n${tabs('story', 'What an agent tries', stories)}\n<button type="button" class="play" data-play hidden>Pause</button>\n</div>\n${stories.map(storyOf).join('\n')}`,
+  stories: `<div class="stage-bar">\n${tabs('story', 'Examples', stories)}\n<button type="button" class="play" data-play hidden>Pause</button>\n</div>\n${stories.map(storyOf).join('\n')}`,
   'ways-tabs': tabs('ways', 'The agent that ran them', ways),
   ways: ways.map(wayOf).join('\n'),
 };

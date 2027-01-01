@@ -29,8 +29,8 @@
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
-  <script src="/theme-init.js?v=20261231s"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231s" />
+  <script src="/theme-init.js?v=20261231t"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231t" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -84,6 +84,14 @@
             "acceptedAnswer": {
               "@type": "Answer",
               "text": "Yes, in the agents we have tested. Turning permission prompts off does not turn the check off. In Codex it works once you have approved it. Test results"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can my agent still publish and deploy?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. npm publish, git push and cloud tools use their own login and run as before. A program may also start with .env, as in node --env-file=.env publish.mjs. A command that would print the file is refused. How to set it up"
             }
           },
           {
@@ -293,8 +301,8 @@
     <div id="site-menu" class="site-menu" popover>
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
-          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Which ones it works in, and what each one needs</span></a>
-          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">What we run, and what came out</span></a>
+          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
@@ -346,6 +354,10 @@
         <article id="yolo" class="faq-item">
           <h2>Does it still work in YOLO mode?</h2>
           <p>Yes, in the agents we have tested. Turning permission prompts off does not turn the check off. In Codex it works once you have approved it. <a href="/evals/#agents">Test results</a></p>
+        </article>
+        <article id="publish" class="faq-item">
+          <h2>Can my agent still publish and deploy?</h2>
+          <p>Yes. <code>npm publish</code>, <code>git push</code> and cloud tools use their own login and run as before. A program may also start with <code>.env</code>, as in <code>node <span class="nb">--env-file=.env</span> publish.mjs</code>. A command that would print the file is refused. <a href="/agents/#publish">How to set it up</a></p>
         </article>
         <article id="deny" class="faq-item">
           <h2>Claude Code has deny rules already. Why use this?</h2>
@@ -453,6 +465,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231s"></script>
+  <script type="module" src="/app.js?v=20261231t"></script>
 </body>
 </html>

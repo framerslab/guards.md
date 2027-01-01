@@ -68,7 +68,7 @@ const byId = id => elements.find(el => el.id === id);
 const all = selector => elements.filter(el => selector.includes('[') && selector.slice(selector.indexOf('[') + 1, -1) in el.attributes);
 const controls = elements.filter(el => el.id?.startsWith('cfg-') || el.getAttribute('data-cfg-preset'));
 // The stream preview is independent of these checks. Avoid running it for each keystroke.
-globalThis.document = { body: new Element('body'), getElementById: id => id === 'val-naive-pre' ? null : byId(id), querySelectorAll: all, querySelector: () => null, createElement: tag => new Element(tag) };
+globalThis.document = { body: new Element('body'), getElementById: id => id === 'val-naive-pre' ? null : byId(id), querySelectorAll: all, querySelector: () => null, createElement: tag => new Element(tag), createElementNS: (space, tag) => new Element(tag) };
 const preferences = new Map();
 Object.defineProperty(globalThis, 'localStorage', {
   value: { getItem: key => preferences.get(key), setItem: (key, value) => preferences.set(key, value) },
@@ -430,7 +430,7 @@ async function answer(id) {
   assert.equal(document.activeElement, byId('wb-tab-config'));
   assert.equal(byId('wb-panel-config').hidden, false);
   await wait(100);
-  assert.deepEqual(heard(), ['wb-said: The example “Payments” is loaded.']);
+  assert.deepEqual(heard(), [`wb-said: The example “${STARTER_TEMPLATES[1].label}” is loaded.`]);
 }
 
 // 2. Each answer is read out once, by an element that stands in the page from the start.
@@ -615,10 +615,10 @@ async function answer(id) {
 
   for (const [name, replace, line] of [
     ['Start again', () => press('wb-reset-btn'), 'Started again. ' + undo],
-    ['Use this one', () => examples()[2].fire('click'), 'The example “Medical records” is loaded. ' + undoThere],
+    ['Use this one', () => examples()[2].fire('click'), `The example “${STARTER_TEMPLATES[2].label}” is loaded. ` + undoThere],
     ['Write it for me', describe, undo],
     ['Write it for me, twice', async () => { await describe(); await describe(); }, undo],
-    ['two examples in a row', async () => { await examples()[2].fire('click'); await examples()[3].fire('click'); }, 'The example “Customer support” is loaded. ' + undoThere],
+    ['two examples in a row', async () => { await examples()[2].fire('click'); await examples()[3].fire('click'); }, `The example “${STARTER_TEMPLATES[3].label}” is loaded. ` + undoThere],
   ]) {
     await visit('source');
     await load('My agents', 'AGENTS.md');

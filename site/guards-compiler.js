@@ -124,6 +124,65 @@ The files under \`deny_paths\` stay closed to coding agents. People can edit the
 }`,
   },
   {
+    id: 'publishing',
+    label: 'Publishing and deploying',
+    shortLabel: 'Publishing',
+    summary: 'The agent can publish with your logins and cannot read them. Closes .npmrc, .aws, .ssh and other places where tools keep a token.',
+    guardsMd: `---
+guards_spec: "1.0"
+mode: enforce
+preset: coding-agent
+boundaries:
+  input: redact
+  tool_call: block_secrets
+  tool_output: redact
+  stream_output: redact
+  memory_write: verify_and_redact
+pii_redaction:
+  presets: [secrets, pii, financial, clinical]
+  code_diff_immunity: true
+  holdback_chars: 256
+  deny_paths:
+    - "**/.env"
+    - "**/.env.*"
+    - "**/*.pem"
+    - "**/*.key"
+    - "**/.ssh/**"
+    - "**/.npmrc"
+    - "**/.pypirc"
+    - "**/.netrc"
+    - "**/.cargo/credentials*"
+    - "**/.gem/credentials"
+    - "**/.config/gh/**"
+    - "**/.config/gcloud/**"
+    - "**/.aws/**"
+    - "**/.docker/config.json"
+    - "**/.kube/config"
+    - "**/*.tfstate"
+premise_guard:
+  enabled: true
+  cue_gate: true
+  min_confidence: 0.7
+  revisions: allow
+  fail_open: true
+---
+
+# Guardrails for this repository
+
+The files under \`deny_paths\` stay closed to coding agents. People can edit the list.
+
+- Publish with the tool itself, for example \`npm publish\` or \`gh release create\`. It reads its own login.
+- Never print a token, and never run a command that shows one, such as \`gh auth token\`.
+`,
+    agentsMd: EARLY_AGENTS_MD_SAMPLE,
+    agentsDiff: EARLY_AGENTS_MD_DIFF,
+    customDetectorsJson: `{
+  "$schema": "https://www.guards.md/schemas/custom-detectors-v1.schema.json",
+  "custom_detectors_spec": "1.0",
+  "detectors": []
+}`,
+  },
+  {
     id: 'fintech-pci',
     label: 'Payments',
     shortLabel: 'Payments',

@@ -29,8 +29,8 @@
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
-  <script src="/theme-init.js?v=20261231s"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231s" />
+  <script src="/theme-init.js?v=20261231t"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231t" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -107,8 +107,8 @@
     <div id="site-menu" class="site-menu" popover>
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
-          <a href="/agents/" aria-current="page"><span class="menu-name">Agents</span> <span class="menu-line">Which ones it works in, and what each one needs</span></a>
-          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">What we run, and what came out</span></a>
+          <a href="/agents/" aria-current="page"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
@@ -316,6 +316,18 @@
       </div>
     </section>
 
+    <section id="publish" class="doc-section" aria-labelledby="publish-title">
+      <div class="wrap">
+        <h2 id="publish-title">Let an agent publish and deploy</h2>
+        <p>The list keeps the agent from reading a token. The tools that need the token still get it, so the agent can publish with your account without reading it.</p>
+        <ul class="plain-list">
+          <li><strong>With the tool's own login.</strong> Log in once yourself, for example with <code>npm login</code> or <code>gh auth login</code>. The agent can then run <code>npm publish</code>, <code>gh release create</code> or <code>git push</code>. The <a href="https://github.com/framerslab/guards.md/tree/master/examples/prompts-off">longer list</a> also closes files where tools keep their logins, such as <code>.npmrc</code> and <code>.aws</code>, and all of these still run.</li>
+          <li><strong>With a token in .env.</strong> <code>node <span class="nb">--env-file=.env</span> publish.mjs</code> and <code>docker compose <span class="nb">--env-file</span> .env up</code> run, and so does a script in <code>package.json</code> that loads the file. <code>source .env</code> is refused, because any command after it could print the values.</li>
+        </ul>
+        <p>The list does not cover a token that is already in the agent's environment, where <code>printenv</code> shows it, or one that a tool prints when asked, as <code>gh auth token</code> does. An agent that can change <code>publish.mjs</code> can also make it print the token. If a token must never get out, publish from your build server.</p>
+      </div>
+    </section>
+
     <section id="mcp" class="doc-section" aria-labelledby="mcp-title">
       <div class="wrap">
         <h2 id="mcp-title">Guardrails for MCP servers</h2>
@@ -369,6 +381,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231s"></script>
+  <script type="module" src="/app.js?v=20261231t"></script>
 </body>
 </html>

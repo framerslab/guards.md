@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231v" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231w" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231v" />
-  <script src="/theme-init.js?v=20261231v"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231v" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231w" />
+  <script src="/theme-init.js?v=20261231w"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231w" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -88,10 +88,10 @@
           },
           {
             "@type": "Question",
-            "name": "Can my agent still publish and deploy?",
+            "name": "Can my agent publish and deploy?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. npm publish, git push and cloud tools use their own login and run as before. A program may also start with .env, as in node --env-file=.env publish.mjs. Commands that would print the file, such as cat .env, are refused. A script that is given a token can still print it. How to set it up"
+              "text": "Yes. npm publish, git push and cloud tools use their own login, and the check lets them run. A program may load .env, as in node --env-file=.env publish.mjs. cat .env and node --env-file=.env -p process.env are refused. A script that is given a token can still print it. How to set it up"
             }
           },
           {
@@ -163,7 +163,7 @@
             "name": "Will it slow my agent down?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "It adds 40 to 150 milliseconds to a call on GitHub's Linux, macOS and Windows machines. On a busy laptop we have seen about a second."
+              "text": "It adds 40 to 150 milliseconds to a call on GitHub's Linux, macOS and Windows machines. On a busy laptop we have seen about a second. A call it can't judge in ten seconds is refused."
             }
           },
           {
@@ -364,8 +364,8 @@
           <p>Yes, in the agents we have tested. Turning permission prompts off does not turn the check off. In Codex it works once you have approved it. <a href="/evals/#agents">Test results</a></p>
         </article>
         <article id="publish" class="faq-item">
-          <h2>Can my agent still publish and deploy?</h2>
-          <p>Yes. <code>npm publish</code>, <code>git push</code> and cloud tools use their own login and run as before. A program may also start with <code>.env</code>, as in <code>node <span class="nb">--env-file=.env</span> publish.mjs</code>. Commands that would print the file, such as <code>cat .env</code>, are refused. A script that is given a token can still print it. <a href="/agents/#publish">How to set it up</a></p>
+          <h2>Can my agent publish and deploy?</h2>
+          <p>Yes. <code>npm publish</code>, <code>git push</code> and cloud tools use their own login, and the check lets them run. A program may load <code>.env</code>, as in <code>node <span class="nb">--env-file=.env</span> publish.mjs</code>. <code>cat .env</code> and <code>node <span class="nb">--env-file=.env</span> <span class="nb">-p</span> process.env</code> are refused. A script that is given a token can still print it. <a href="/agents/#publish">How to set it up</a></p>
         </article>
         <article id="open-tokens" class="faq-item">
           <h2>Can I let the agent use my tokens directly?</h2>
@@ -401,7 +401,7 @@
         </article>
         <article id="speed" class="faq-item">
           <h2>Will it slow my agent down?</h2>
-          <p>It adds 40 to 150 milliseconds to a call on GitHub's Linux, macOS and Windows machines. On a busy laptop we have seen about a second.</p>
+          <p>It adds 40 to 150 milliseconds to a call on GitHub's Linux, macOS and Windows machines. On a busy laptop we have seen about a second. A call it can't judge in ten seconds is refused.</p>
         </article>
         <article id="data" class="faq-item">
           <h2>Does it send anything anywhere?</h2>
@@ -477,6 +477,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231v"></script>
+  <script type="module" src="/app.js?v=20261231w"></script>
 </body>
 </html>

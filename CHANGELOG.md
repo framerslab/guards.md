@@ -27,6 +27,16 @@ We had Claude Code and Codex run 85 commands that print a closed file, with the 
 
 **When git is slow,** `git show` of a commit is refused and can be tried again. Before, the check then looked only at the files that are there now.
 
+## 1.3.8, 31 December 2026
+
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change.
+
+**The check always gives an answer, and within ten seconds.** A command made for it could keep the earlier versions busy without end: a file pattern with dozens of stars, or tens of thousands of commands in one line. Claude Code, Codex and Cursor then wait for ten minutes and refuse the call. GitHub Copilot, Antigravity and Gemini CLI wait for 15 to 60 seconds and run it, also when it reads a listed file. What the check can't judge in ten seconds is now refused, and the message says so.
+
+**GitHub Copilot waits for the check as long as it does by itself,** 30 seconds instead of 15. `sync` writes that.
+
+No other answer of the check has changed.
+
 ## 1.3.7, 31 December 2026
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. The check is a new one.

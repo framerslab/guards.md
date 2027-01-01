@@ -8,7 +8,7 @@
  * Copyright 2026 Framers Lab, Inc. SPDX-License-Identifier: Apache-2.0
  * You may commit, copy and change this file. Keep these lines; you need no separate licence file for it.
  */
-import { Buffer, process } from './shell-check-host.js?v=20261231v';
+import { Buffer, process } from './shell-check-host.js?v=20261231w';
 
 /**
  * guards-core.mjs: Zero-dependency pure JavaScript and WHATWG Web Streams
@@ -5663,6 +5663,7 @@ function runHookRuntime(deps) {
   const ONLY_LOOKS_RE = /^(?:--check|--dry-run|--list-different|--diff|check|lint|validate|doctor|sync|verify-conformance|view|show|status)$/;
   const FOLDER_FILES_MAX = 200000;
   const FOLDER_TIME_MAX_MS = 2500;
+  const CALL_TIME_MAX_MS = 10_000; // GitHub Copilot waits 15 to 30 seconds for an answer, Antigravity 30
   const STRING_MAX = 4096;
   const UNKNOWN = '__UNKNOWN__'; // what a variable nobody set stands for
 
@@ -6084,13 +6085,13 @@ function runHookRuntime(deps) {
       if (ch === '\\' && i + 1 < pattern.length) {
         i += 1;
         out += literal(pattern[i]);
-      } else if (pattern.startsWith('**/', i)) {
-        out += '(?:[\\s\\S]*\\/)?';
-        i += 2;
       } else if (ch === '*') {
-        const both = pattern[i + 1] === '*';
-        out += cross || both ? '[\\s\\S]*' : '[^/]*';
-        if (both) i += 1;
+        let row = 1; // a longer row takes what two take, and as a RegExp of many stars it would never end
+        while (pattern[i + row] === '*') row += 1;
+        const folders = row % 2 === 0 && pattern[i + row] === '/';
+        if (!folders || row > 2) out += cross || row > 1 ? '[\\s\\S]*' : '[^/]*';
+        if (folders) out += '(?:[\\s\\S]*\\/)?';
+        i += folders ? row : row - 1;
       } else if (ch === '?') {
         out += '[^/]';
       } else if (set) {
@@ -8779,20 +8780,36 @@ function runHookRuntime(deps) {
             const lost = kept.find((_file, i) => !hashes?.[i] || hashes[i] !== blobs[i]);
             if (lost) refuseChange(`git ${sub} would remove or change ${blobs ? '"' + lost + '"' : 'a file that keeps this check in place'} ${HUMAN}`);
           };
-          // With the lock on, this agent's sandbox keeps some paths as they are. A switch leaves the old file there, says that it worked, and the next
-          // commit puts the old one back. An exception of the lock runs outside the sandbox.
-          const checkHeld = (commit) => {
+          // With the lock on, this agent's sandbox keeps some paths as they are, and git cannot replace a file there. A switch and a bisect leave the old
+          // one, say that they worked, and the next commit puts it back. A merge, a rebase, a reset or a revert stops half way, with other files changed.
+          const heldByLock = () => {
             let lock = null;
             try {
               lock = isHere ? JSON.parse(hFs.readFileSync(hPath.join(repoRootReal, '.guards/lock.json'), 'utf8')) : null;
             } catch {
               // there is no lock here
             }
-            const paths = lock?.held?.[agent];
-            if (!Array.isArray(paths) || !paths.length || (agent === 'claude' && Array.isArray(lock.except) && lock.except.some((one) => /^git (?:switch|checkout)\b/.test(one)))) return;
-            const changed = askGit(top() || dir, [...differences, 'HEAD', commit, '--', ...paths.map((one) => ':(top,literal)' + one)], true);
-            if (changed?.length) refuseChange(`git ${sub} would change "${changed[0]}", and the lock keeps that as it is. Git would leave the old file there and still say that it switched. Ask a person to switch`);
+            const paths = Array.isArray(lock?.agents) && lock.agents.includes(agent) ? lock.held?.[agent] : null;
+            if (!Array.isArray(paths)) return [];
+            // An exception of the lock runs outside the sandbox: the command alone, in the words of the exception.
+            const asked = own.map((w) => w.text).join(' ');
+            const isLetOut = agent === 'claude' && units.filter((v) => v.own.length > 0).length === 1 && Array.isArray(lock.except)
+              && lock.except.some((one) => one === asked || (String(one).endsWith(' *') && `${asked} `.startsWith(String(one).slice(0, -1))));
+            return isLetOut ? [] : paths.flatMap((one) => (one.startsWith('**/') ? [':(top,glob)' + one, ':(top,glob)' + one + '/**'] : [':(top,literal)' + one]));
           };
+          const checkHeld = (range, isQuiet = true) => {
+            const specs = heldByLock();
+            const changed = specs.length ? askGit(top() || dir, [...differences, ...range, '--', ...specs], true) : null;
+            if (changed?.length) refuseChange(`git ${sub} would change "${changed[0]}", and the lock keeps that as it is. ${isQuiet ? 'Git would leave the old file there and still say that it worked' : 'Git would stop half way and leave other files changed'}. Ask a person to do it`);
+          };
+          if (/^(?:merge|pull|rebase|cherry-pick|revert|reset)$/.test(sub) && !on(/^--(?:abort|quit|continue|skip|edit-todo)$/) && (sub !== 'reset' || on(/^--(?:h(?:a|ar|ard)?|k(?:e|ee|eep)?|me(?:r|rg|rge)?)$/)) && heldByLock().length) {
+            // Of a pull only what was fetched before is known here.
+            const named = sub === 'pull' ? [plain[1] ? (plain[0] === '.' ? plain[1] : `refs/remotes/${plain[0]}/${plain[1]}`) : '@{upstream}'] : plain.length ? plain.slice(0, 4) : sub === 'rebase' || sub === 'merge' ? ['@{upstream}'] : [];
+            for (const ref of named.filter((one) => !one.includes(UNKNOWN))) {
+              const commit = resolveCommit(ref)?.[0]?.trim();
+              if (commit) checkHeld(/^(?:cherry-pick|revert)$/.test(sub) ? [commit + '^', commit] : sub === 'reset' ? ['HEAD', commit] : ['HEAD...' + commit], false);
+            }
+          }
           // git takes the first letters of an option for the whole: --har, --kee. After git reset --soft old in the same line, HEAD is old.
           const movedTo = units.filter((v) => v.head === 'git' && v.c.n < c.n).flatMap((v) => {
             const words = v.own.slice(1).map((w) => w.text);
@@ -8807,7 +8824,10 @@ function runHookRuntime(deps) {
             if (/^(?:HEAD|@)(?![\w{])/.test(source)) for (const ref of movedTo) checkTree(/^(?:HEAD|@)$/.test(source) ? ref : UNKNOWN);
           }
           // These put another commit's files in place: what git bisect is told to go between, and what git rebase --onto starts from.
-          if (sub === 'bisect' && /^(?:start|good|bad|old|new)$/.test(plain[0] || '')) for (const ref of plain.slice(1).filter((one) => resolveCommit(one)?.length)) checkTree(ref, [], [], true);
+          if (sub === 'bisect' && /^(?:start|good|bad|old|new)$/.test(plain[0] || '')) for (const ref of plain.slice(1).filter((one) => resolveCommit(one)?.length)) {
+            checkTree(ref, [], [], true);
+            checkHeld(['HEAD', ref]);
+          }
           const onto = sub === 'rebase' ? rest.map((w, i) => (/^--onto$/.test(w.text) ? rest[i + 1]?.text : /^--onto=(.+)$/.exec(w.text)?.[1])).find(Boolean) : undefined;
           if (onto && (onto.includes(UNKNOWN) || resolveCommit(onto)?.length)) checkTree(onto, [], [], true);
           if ((sub === 'read-tree' && !on(/^(?:-n|--dry-run)$/) && on(/^(?:-[a-z]*u[a-z]*|--reset)$/)) || (sub === 'sparse-checkout' && /^(?:set|add|init|reapply)$/.test(plain[0] || ''))) {
@@ -8827,6 +8847,7 @@ function runHookRuntime(deps) {
             if (!found) return uncertain();
             const commit = found[0]?.trim();
             if (commit) checkTree(commit, [], stash === 'branch' ? [] : [commit + '^', commit]);
+            if (commit) checkHeld([commit + '^', commit], false);
           }
 
           // What is staged but in no commit goes with git stash, git reset --hard and git checkout -f.
@@ -9017,12 +9038,12 @@ function runHookRuntime(deps) {
                 const matches = remotes[0]?.trim().split('\n') || [];
                 for (const target of matches) {
                   checkTree(target, [], [], !force);
-                  checkHeld(target);
+                  checkHeld(['HEAD', target]);
                 }
                 if (matches.length) return;
               }
               if (commit) checkTree(commit, [], [], !force);
-              if (commit) checkHeld(commit);
+              if (commit) checkHeld(['HEAD', commit]);
               else if (units.some((v) => v.head === 'git' && v.c.n < c.n && v.own.some((w) => w.text === 'fetch'))) {
                 const own = isHere && checkTree(UNKNOWN, [], [], 'list');
                 if (own?.length) refuseChange(`git ${sub} to a branch that is not here yet could change "${own[0]}". Fetch first, then run git ${sub} in a second command`);
@@ -9975,6 +9996,9 @@ function runHookRuntime(deps) {
     emitProtocolAllow();
   }
 
+  // An agent that waits in vain for this check runs the call in the end, or stands still for ten minutes. So there is an answer in ten seconds,
+  // and what could not be judged by then is refused.
+  const judgeCall = () => {
   // The folder a command runs in, where the call names one.
   const workFolder = hPath.resolve(baseCwd, [toolInput?.workdir, toolInput?.dir_path, toolInput?.directory, toolInput?.cwd, toolInput?.working_directory].find((one) => typeof one === 'string' && !one.includes('\0')) || '.');
   if (FILE_TOOL_RE.test(toolName)) {
@@ -10070,6 +10094,13 @@ function runHookRuntime(deps) {
         emitProtocolDeny(`GUARDS.md boundaries.tool_call (${tcAction}) blocked ${toolName} (${cats})`);
       }
     }
+  }
+    return true;
+  };
+  if (!atMost(CALL_TIME_MAX_MS, judgeCall)) {
+    const said = `GUARDS.md hook: this ${toolName || 'call'} call takes more than ${CALL_TIME_MAX_MS / 1000} seconds to check (failing closed). Ask for it in shorter pieces`;
+    if (rootPolicy.mode !== 'dry-run') emitProtocolDeny(said);
+    process.stderr.write(`[dry-run] ${said}\n`);
   }
 
   emitProtocolAllow();

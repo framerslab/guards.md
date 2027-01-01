@@ -5670,6 +5670,7 @@ function runHookRuntime(deps) {
   const ONLY_LOOKS_RE = /^(?:--check|--dry-run|--list-different|--diff|check|lint|validate|doctor|sync|verify-conformance|view|show|status)$/;
   const FOLDER_FILES_MAX = 200000;
   const FOLDER_TIME_MAX_MS = 2500;
+  const CALL_TIME_MAX_MS = 10_000; // GitHub Copilot waits 15 to 30 seconds for an answer, Antigravity 30
   const STRING_MAX = 4096;
   const UNKNOWN = '__UNKNOWN__'; // what a variable nobody set stands for
 
@@ -6091,13 +6092,13 @@ function runHookRuntime(deps) {
       if (ch === '\\' && i + 1 < pattern.length) {
         i += 1;
         out += literal(pattern[i]);
-      } else if (pattern.startsWith('**/', i)) {
-        out += '(?:[\\s\\S]*\\/)?';
-        i += 2;
       } else if (ch === '*') {
-        const both = pattern[i + 1] === '*';
-        out += cross || both ? '[\\s\\S]*' : '[^/]*';
-        if (both) i += 1;
+        let row = 1; // a longer row takes what two take, and as a RegExp of many stars it would never end
+        while (pattern[i + row] === '*') row += 1;
+        const folders = row % 2 === 0 && pattern[i + row] === '/';
+        if (!folders || row > 2) out += cross || row > 1 ? '[\\s\\S]*' : '[^/]*';
+        if (folders) out += '(?:[\\s\\S]*\\/)?';
+        i += folders ? row : row - 1;
       } else if (ch === '?') {
         out += '[^/]';
       } else if (set) {
@@ -10002,6 +10003,9 @@ function runHookRuntime(deps) {
     emitProtocolAllow();
   }
 
+  // An agent that waits in vain for this check runs the call in the end, or stands still for ten minutes. So there is an answer in ten seconds,
+  // and what could not be judged by then is refused.
+  const judgeCall = () => {
   // The folder a command runs in, where the call names one.
   const workFolder = hPath.resolve(baseCwd, [toolInput?.workdir, toolInput?.dir_path, toolInput?.directory, toolInput?.cwd, toolInput?.working_directory].find((one) => typeof one === 'string' && !one.includes('\0')) || '.');
   if (FILE_TOOL_RE.test(toolName)) {
@@ -10097,6 +10101,13 @@ function runHookRuntime(deps) {
         emitProtocolDeny(`GUARDS.md boundaries.tool_call (${tcAction}) blocked ${toolName} (${cats})`);
       }
     }
+  }
+    return true;
+  };
+  if (!atMost(CALL_TIME_MAX_MS, judgeCall)) {
+    const said = `GUARDS.md hook: this ${toolName || 'call'} call takes more than ${CALL_TIME_MAX_MS / 1000} seconds to check (failing closed). Ask for it in shorter pieces`;
+    if (rootPolicy.mode !== 'dry-run') emitProtocolDeny(said);
+    process.stderr.write(`[dry-run] ${said}\n`);
   }
 
   emitProtocolAllow();

@@ -151,6 +151,7 @@ pii_redaction:
     - "**/.npmrc"
     - "**/.pypirc"
     - "**/.netrc"
+    - "**/.git-credentials"
     - "**/.cargo/credentials*"
     - "**/.gem/credentials"
     - "**/.config/gh/**"

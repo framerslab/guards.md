@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101l" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101m" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101l" />
-  <script src="/theme-init.js?v=20270101l"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101l" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101m" />
+  <script src="/theme-init.js?v=20270101m"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101m" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -378,7 +378,7 @@ After making a folder that matches a pattern, run npx guards-md sync to update t
       </div>
       <pre id="agent-doctor-out" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Policy and hook results" translate="no">OK: ~/app
   Policy:   1 GUARDS.md file read, no mistakes
-  Check:    works, written by 1.6.1. Reading .env was refused, reading src/index.ts was let through.
+  Check:    works, written by 1.6.2. Reading .env was refused, reading src/index.ts was let through.
   Set up:   Claude Code, Codex and OpenCode
   Lock:     off. A script that an agent starts can still read these files. To close that: npx guards-md lock</pre>
     </div>
@@ -452,7 +452,7 @@ GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")</pre>
       </div>
       <pre id="use-mcp-entry" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Updated entry in .mcp.json">"files": {
   "command": "npx",
-  "args": ["-y", "<span class="nb">mcp-guards@1.6.1</span>", "--", "node", "files.mjs"]
+  "args": ["-y", "<span class="nb">mcp-guards@1.6.2</span>", "--", "node", "files.mjs"]
 }</pre>
     </div>
   </div>
@@ -499,7 +499,7 @@ Contact [EMAIL]</pre>
 <section class="doc-section" id="use-javascript" aria-labelledby="use-javascript-title">
   <div class="wrap">
     <h2 id="use-javascript-title">Check tool calls and replies in JavaScript</h2>
-    <p class="prose">All ten libraries in 1.6.1 read <code>guards_spec: "1.1"</code>. The coding agent hook, <code class="nb">mcp-guards</code> and <code>guardToolCall</code> in <code class="nb">guards-sdk</code> enforce action rules. The other nine libraries pass the rules to your program, which decides whether to run each action.</p>
+    <p class="prose">All ten libraries in 1.6.2 read <code>guards_spec: "1.1"</code>. The coding agent hook, <code class="nb">mcp-guards</code> and <code>guardToolCall</code> in <code class="nb">guards-sdk</code> enforce action rules. The other nine libraries pass the rules to your program, which decides whether to run each action.</p>
     <p class="prose">With <span class="nb">Node 18</span> or newer, run this in the folder with the <a href="#use-policy">sample GUARDS.md</a>. The example checks a publish request without running it.</p>
     <div class="code-frame">
       <div class="code-head">
@@ -737,7 +737,7 @@ jobs:
       </div>
       <pre id="keep-pre-commit" class="code-body keeps-lines" tabindex="0" role="group" aria-label=".pre-commit-config.yaml">repos:
   - repo: https://github.com/<wbr>framerslab/<wbr>guards.md
-    rev: v1.6.1
+    rev: v1.6.2
     hooks:
       - id: <span class="nb">guards-md-check</span>
       - id: <span class="nb">guards-md-pre-commit</span>
@@ -884,7 +884,7 @@ jobs:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101l"></script>
-  <script type="module" src="/docs-nav.js?v=20270101l"></script>
+  <script type="module" src="/app.js?v=20270101m"></script>
+  <script type="module" src="/docs-nav.js?v=20270101m"></script>
 </body>
 </html>

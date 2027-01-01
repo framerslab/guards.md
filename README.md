@@ -95,13 +95,13 @@ All ten libraries can check file paths and redact secrets.
 | --- | --- |
 | JavaScript / TypeScript | `npm install guards-sdk` |
 | Python | `pip install guards-md` |
-| Go | `go get guards.md@v1.6.1` |
-| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.1 guards` |
-| Java / Kotlin / Scala | [guards-md-1.6.1.jar](https://github.com/framerslab/guards.md/releases/download/v1.6.1/guards-md-1.6.1.jar) |
+| Go | `go get guards.md@v1.6.2` |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.2 guards` |
+| Java / Kotlin / Scala | [guards-md-1.6.2.jar](https://github.com/framerslab/guards.md/releases/download/v1.6.2/guards-md-1.6.2.jar) |
 | .NET / C# | `dotnet add package Guards.Md` |
 | Ruby | `gem install guards-md` |
 | PHP | [packages/guards-php](./packages/guards-php) |
-| Elixir | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.1", sparse: "packages/guards-ex"}` |
+| Elixir | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.2", sparse: "packages/guards-ex"}` |
 | C++ | [guards.hpp](./packages/guards-cpp/include/guards.hpp) |
 
 ## CI and pre-commit
@@ -117,7 +117,7 @@ GitHub Actions checks `GUARDS.md`, and the Git hooks block commits that include 
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/framerslab/guards.md
-    rev: v1.6.1
+    rev: v1.6.2
     hooks:
       - id: guards-md-check
       - id: guards-md-pre-commit

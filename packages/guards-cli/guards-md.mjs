@@ -71,7 +71,7 @@ const SELF_FILE = (() => {
 })();
 const __dirname = path.dirname(SELF_FILE);
 
-const CLI_VERSION = '1.6.1';
+const CLI_VERSION = '1.6.2';
 
 const FENCE_START = '<!-- guards-md:start -->';
 const FENCE_END = '<!-- guards-md:end -->';

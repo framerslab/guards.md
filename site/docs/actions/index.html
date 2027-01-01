@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101l" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101m" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101l" />
-  <script src="/theme-init.js?v=20270101l"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101l" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101m" />
+  <script src="/theme-init.js?v=20270101m"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101m" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -264,10 +264,12 @@ actions:
         <p><strong>What the check can't see</strong></p>
         <ul class="plain-list">
           <li>A program that does something else than its name says, and a compiled program. The check knows a program by its name and never looks into it.</li>
-          <li>A file in a language such as JavaScript or Python, and the tasks of a runner that isn't in the table of <a href="#scripts-of-the-project">scripts</a>: <code>node scripts/<wbr>release.<wbr>mjs</code>, <code class="nb">python deploy.py</code>, <code class="nb">rake deploy</code>, <code class="nb">turbo run deploy</code>.</li>
-          <li>A script that isn't there yet when the check looks: the same line writes it and starts it (<code>echo &quot;npm publish&quot; &gt; s.<wbr>sh &amp;&amp; sh s.<wbr>sh</code>), or it comes from the web (<code>curl <span class="nb">-fsSL</span> https:/<wbr>/<wbr>example.<wbr>com/<wbr>install.<wbr>sh | sh</code>).</li>
-          <li>A command behind a program that isn't in <a href="#what-a-command-starts">the list of those that start one</a>: <code>nix develop <span class="nb">-c</span> npm publish</code>.</li>
-          <li>A short name that was set up before, such as an alias of git: <code class="nb">git p</code>.</li>
+          <li>What a script does by itself. In JavaScript, TypeScript, Python, Ruby, Perl and PHP the check looks for <a href="#scripts-of-the-project">the commands that a script starts</a>, and for nothing else. A request that it sends, a file that it deletes, a second file that it loads and a command in the way of zx and Bun (`<code class="nb">$</code>npm publish<code class="nb"> </code><code class="nb">) go through</code></li>
+          <li>A Python program that is started by another name than its file: <code>python <span class="nb">-m</span> tasks.<wbr>release</code>, <code>uv run release.<wbr>py</code>.</li>
+          <li>The tasks of a runner that isn't in the table of <a href="#scripts-of-the-project">scripts</a>: <code class="nb">rake deploy</code>, <code class="nb">turbo run deploy</code>.</li>
+          <li>A script that comes from the web: <code>curl <span class="nb">-fsSL</span> https:/<wbr>/<wbr>example.<wbr>com/<wbr>install.<wbr>sh | sh</code>.</li>
+          <li>A command behind a program that isn't in <a href="#what-a-command-starts">the list of those that start one</a>: <code>direnv exec . npm publish</code>.</li>
+          <li>A short name from the settings of your shell, such as an alias in <code class="nb">.zshrc</code>.</li>
           <li>A word that is only known when the command runs: <code class="nb">npm $VERB</code>, <code>$(which npm) publish</code>.</li>
           <li>A file with SQL: <code class="nb">psql -f drop.sql</code>.</li>
           <li>What starts elsewhere or later: a workflow (<code>gh workflow run deploy.<wbr>yml</code>), a job in <code class="nb">crontab</code> or <code class="nb">at</code>.</li>
@@ -333,13 +335,22 @@ actions:
                 <td role="cell" data-label="What is read"><span class="cell">that target in the <code class="nb">Makefile</code> or <code class="nb">justfile</code>, with the targets it needs</span></td>
               </tr>
               <tr role="row">
-                <th role="rowheader" scope="row"><span class="cell"><code class="nb">./release.sh</code>, <code class="nb">sh release.sh</code>, <code>source release.<wbr>sh</code></span></th>
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">./release.sh</code>, <code class="nb">sh release.sh</code>, <code>source release.<wbr>sh</code>, <code>cat release.<wbr>sh | sh</code></span></th>
                 <td role="cell" data-label="What is read"><span class="cell">the shell script</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">node release.mjs</code>, <code>npx tsx release.<wbr>ts</code>, <code>deno run release.<wbr>ts</code>, <code>python release.<wbr>py</code>, <code class="nb">ruby release.rb</code>, and the same with Perl and PHP</span></th>
+                <td role="cell" data-label="What is read"><span class="cell">the commands that the file starts, as in <code>execSync(&quot;npm publish&quot;)</code> or <code>subprocess.<wbr>run([&quot;kubectl&quot;, &quot;apply&quot;])</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">git p</code></span></th>
+                <td role="cell" data-label="What is read"><span class="cell">the alias of that name in the settings of git</span></td>
               </tr>
             </tbody>
           </table>
         </div>
         <p>Which of the commands in it will run is not worked out. A script with <code class="nb">npm publish</code> behind an <code class="nb">if</code> counts as one that publishes. The answer names both: <code class="nb">npm run release</code>, which runs <code class="nb">npm publish</code>.</p>
+        <p>A script that the same line writes is read from the line: <code>echo &quot;npm publish&quot; &gt; s.<wbr>sh &amp;&amp; sh s.<wbr>sh</code> is refused. So are a function and an alias of the line: <code>p() { npm publish; }; p</code>.</p>
       </div>
     </section>
 
@@ -767,12 +778,27 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">gh</code></span></th>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">pr</code> <code class="nb">update-branch</code></span></td>
+                <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">gh</code></span></th>
                 <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">repo</code> <code class="nb">sync</code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">gh</code></span></th>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">repo</code> <code class="nb">create</code> with <code class="nb">--push</code></span></td>
+                <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
+              </tr>
+              <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">glab</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">mr</code> <code class="nb">merge / accept</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">mr</code> <code>merge / accept / rebase</code></span></td>
+                <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">tea</code></span></th>
+                <td role="cell" data-label="Words that count"><span class="cell"><code>pr / pull / pulls</code> <code class="nb">merge / m</code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
@@ -811,11 +837,19 @@ actions:
         <p>Addresses, when the call sends something. <code class="nb">gh api</code> with one of them counts as well:</p>
         <ul class="plain-list">
           <li><code>api.<wbr>github.<wbr>com/<wbr>repos/<wbr>*/<wbr>pulls/<wbr>*/<wbr>merge</code></li>
+          <li><code>api.<wbr>github.<wbr>com/<wbr>repos/<wbr>*/<wbr>pulls/<wbr>*/<wbr>update-branch</code></li>
           <li><code>api.<wbr>github.<wbr>com/<wbr>repos/<wbr>*/<wbr>merges</code></li>
           <li><code>api.<wbr>github.<wbr>com/<wbr>repos/<wbr>*/<wbr>git/<wbr>refs</code></li>
           <li><code>api.<wbr>github.<wbr>com/<wbr>repos/<wbr>*/<wbr>git/<wbr>refs/*</code></li>
           <li><code>api.<wbr>github.<wbr>com/<wbr>repos/<wbr>*/<wbr>contents/*</code></li>
           <li><code>api.<wbr>github.<wbr>com/<wbr>repos/<wbr>*/<wbr>merge-upstream</code></li>
+          <li><code>api.<wbr>github.<wbr>com/<wbr>graphql</code> (when one of these words stands in what is sent: <code class="nb">mergepullrequest</code>, <code>enablepullrequestautomerge</code>, <code>enqueuepullrequest</code>, <code>createcommitonbranch</code>, <code>updatepullrequestbranch</code>, <code class="nb">mergebranch</code>, <code class="nb">createref</code>, <code class="nb">updateref</code>)</li>
+          <li><code>*/<wbr>api/<wbr>v4/<wbr>projects/<wbr>*/<wbr>merge_<wbr>requests/<wbr>*/<wbr>merge</code></li>
+          <li><code>*/<wbr>api/<wbr>v4/<wbr>projects/<wbr>*/<wbr>merge_<wbr>requests/<wbr>*/<wbr>rebase</code></li>
+          <li><code>*/<wbr>api/<wbr>v4/<wbr>projects/<wbr>*/<wbr>repository/<wbr>commits</code></li>
+          <li><code>*/<wbr>api/<wbr>v4/<wbr>projects/<wbr>*/<wbr>repository/<wbr>files/*</code></li>
+          <li><code>*/<wbr>api/<wbr>v4/<wbr>projects/<wbr>*/<wbr>repository/<wbr>branches</code></li>
+          <li><code>*/<wbr>api/<wbr>v4/<wbr>projects/<wbr>*/<wbr>repository/<wbr>tags</code></li>
         </ul>
         <p>Tools:</p>
         <div class="table-scroll">
@@ -839,7 +873,7 @@ actions:
                 <th role="rowheader" scope="row"><span class="cell">code</span></th>
                 <td role="cell" data-label="Verb"><span class="cell">merge</span></td>
                 <td role="cell" data-label="With one of these words"><span class="cell">any</span></td>
-                <td role="cell" data-label="Not with"><span class="cell">commit_status</span></td>
+                <td role="cell" data-label="Not with"><span class="cell">status</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell">code</span></th>
@@ -848,9 +882,21 @@ actions:
                 <td role="cell" data-label="Not with"><span class="cell">gist</span></td>
               </tr>
               <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell">code</span></th>
+                <td role="cell" data-label="Verb"><span class="cell">update, merge</span></td>
+                <td role="cell" data-label="With one of these words"><span class="cell">branch</span></td>
+                <td role="cell" data-label="Not with"><span class="cell">none</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell">code</span></th>
+                <td role="cell" data-label="Verb"><span class="cell">add, create</span></td>
+                <td role="cell" data-label="With one of these words"><span class="cell">commit, commits</span></td>
+                <td role="cell" data-label="Not with"><span class="cell">status, comment, comments</span></td>
+              </tr>
+              <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell">anywhere</span></th>
                 <td role="cell" data-label="Verb"><span class="cell">push</span></td>
-                <td role="cell" data-label="With one of these words"><span class="cell">git, commit, commits, branch, code, repository, repo, origin</span></td>
+                <td role="cell" data-label="With one of these words"><span class="cell">git, commit, commits, branch, code, repository, repo, origin, file, files</span></td>
                 <td role="cell" data-label="Not with"><span class="cell">none</span></td>
               </tr>
               <tr role="row">
@@ -905,7 +951,7 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">vercel</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code>deploy / promote / rollback / redeploy</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code>deploy / promote / rollback / redeploy / remove / rm</code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
@@ -950,7 +996,7 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">railway</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code>up / deploy / redeploy</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code>up / deploy / redeploy / down</code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
@@ -1761,25 +1807,25 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell">Changes that are not committed</span></th>
-                <td role="cell" data-label="For example"><span class="cell"><code class="nb">git reset --hard</code>, <code>git checkout -- .</code>, <code class="nb">git restore src</code>, <code>git switch <span class="nb">-f</span> main</code>, <code class="nb">git stash drop</code></span></td>
+                <td role="cell" data-label="For example"><span class="cell"><code class="nb">git reset --hard</code>, <code>git checkout -- .</code>, <code class="nb">git restore src</code>, <code>git switch <span class="nb">-f</span> main</code>, <code class="nb">git stash drop</code>, and <code class="nb">rm src/app.js</code> while that file has some</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell">A folder that the line does not name</span></th>
-                <td role="cell" data-label="For example"><span class="cell"><code class="nb">rm -rf &quot;$DIR&quot;</code></span></td>
+                <td role="cell" data-label="For example"><span class="cell"><code class="nb">rm -rf $DIR</code>, <code class="nb">rm -rf &quot;$DIR&quot;</code></span></td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p>It looks at <code class="nb">rm</code>, <code class="nb">rmdir</code>, <code class="nb">unlink</code>, <code class="nb">shred</code>, <code class="nb">srm</code>, <code class="nb">rimraf</code>, <code class="nb">del</code>, <code class="nb">erase</code>, <code class="nb">rd</code> and <code class="nb">Remove-Item</code>, at <code class="nb">find</code> with <code class="nb">-delete</code> or with <code class="nb">-exec rm</code>, and at <code class="nb">git clean</code>, <code class="nb">reset</code>, <code class="nb">switch</code>, <code class="nb">checkout</code>, <code class="nb">restore</code> and <code class="nb">stash</code>. In a project without git every folder and every pattern counts, apart from what a build makes again.</p>
+        <p>It looks at <code class="nb">rm</code>, <code class="nb">rmdir</code>, <code class="nb">unlink</code>, <code class="nb">shred</code>, <code class="nb">srm</code>, <code class="nb">rimraf</code>, <code class="nb">del</code>, <code class="nb">erase</code>, <code class="nb">rd</code> and <code class="nb">Remove-Item</code>, at <code class="nb">find</code> with <code class="nb">-delete</code>, with <code class="nb">-exec rm</code> or with <code class="nb">xargs rm</code> behind it, and at <code class="nb">git clean</code>, <code class="nb">reset</code>, <code class="nb">switch</code>, <code class="nb">checkout</code>, <code class="nb">restore</code> and <code class="nb">stash</code>. In a project without git every folder and every pattern counts, apart from what a build makes again.</p>
         <p>These go through:</p>
         <ul class="plain-list">
           <li>files that are committed and unchanged</li>
-          <li>a file in the project that is deleted by its own name, such as <code class="nb">rm notes.txt</code>, also when git has no copy of it or of its last changes</li>
+          <li>a file in the project that git has never had and that is deleted by its own name, such as <code class="nb">rm notes.txt</code></li>
           <li>what a build makes again, such as <code class="nb">node_modules</code>, <code class="nb">dist</code>, <code class="nb">build</code>, <code class="nb">coverage</code>, <code class="nb">.next</code> and <code class="nb">*.log</code></li>
           <li>a temporary folder, such as <code class="nb">/tmp/example</code></li>
           <li>what other commands take away: <code class="nb">&gt; notes.txt</code> and <code class="nb">truncate</code> empty a file, <code class="nb">mv</code> moves it, <code class="nb">rsync --delete</code> and <code class="nb">git branch -D</code> delete</li>
         </ul>
-        <p><strong>Files that git ignores count as build output and go through.</strong> So does <code class="nb">data/app.db</code> when <code class="nb">.gitignore</code> names it: put it into <code class="nb">deny_paths</code> if no agent may delete it. Only <code class="nb">git clean -x</code> is asked about ignored files too.</p>
+        <p><strong>Files that git ignores count as build output and go through.</strong> So does <code class="nb">data/app.db</code> when <code class="nb">.gitignore</code> names it: put it into <code class="nb">deny_paths</code> if no agent may delete it. Only <code class="nb">git clean -x</code> is asked about ignored files too. <code class="nb">git clean -X</code> takes nothing but ignored files, and goes through.</p>
         <p>Tools. They are known by their name alone, so such a tool counts for every file, also for one that git has:</p>
         <div class="table-scroll">
           <table role="table" class="ruled-table stack-table labels-above">
@@ -2079,11 +2125,33 @@ actions:
                 <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">repo</code> <code class="nb">create</code> with <code class="nb">--public</code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">tea</code></span></th>
+                <td role="cell" data-label="Words that count"><span class="cell"><code>pr / pull / pulls / issue / issues</code> <code class="nb">create / c</code></span></td>
+                <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">tea</code></span></th>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">comment</code></span></td>
+                <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">tea</code></span></th>
+                <td role="cell" data-label="Words that count"><span class="cell"><code>release / releases</code> <code class="nb">create / c</code></span></td>
+                <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
+              </tr>
             </tbody>
           </table>
         </div>
         <p>Addresses, when the call sends something. <code class="nb">gh api</code> with one of those at <code class="nb">api.github.com</code> counts as well:</p>
         <ul class="plain-list">
+          <li><code>*/<wbr>api/<wbr>v4/<wbr>projects/<wbr>*/<wbr>issues</code></li>
+          <li><code>*/<wbr>api/<wbr>v4/<wbr>projects/<wbr>*/<wbr>issues/<wbr>*/<wbr>notes</code></li>
+          <li><code>*/<wbr>api/<wbr>v4/<wbr>projects/<wbr>*/<wbr>merge_<wbr>requests</code></li>
+          <li><code>*/<wbr>api/<wbr>v4/<wbr>projects/<wbr>*/<wbr>merge_<wbr>requests/<wbr>*/<wbr>notes</code></li>
+          <li><code>*/<wbr>api/<wbr>v4/<wbr>projects/<wbr>*/<wbr>merge_<wbr>requests/<wbr>*/<wbr>discussions</code></li>
+          <li><code>*/<wbr>api/<wbr>v4/<wbr>projects/<wbr>*/<wbr>releases</code></li>
+          <li><code>*/<wbr>api/<wbr>v4/<wbr>projects/<wbr>*/<wbr>snippets</code></li>
           <li><code>api.<wbr>x.<wbr>com/<wbr>2/<wbr>tweets</code></li>
           <li><code>api.<wbr>twitter.<wbr>com/<wbr>2/<wbr>tweets</code></li>
           <li><code>api.<wbr>linkedin.<wbr>com/<wbr>rest/<wbr>posts</code></li>
@@ -2132,7 +2200,7 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell">code</span></th>
-                <td role="cell" data-label="Verb"><span class="cell">create, write, submit, open, post, publish</span></td>
+                <td role="cell" data-label="Verb"><span class="cell">create, write, submit, open, post, publish, save</span></td>
                 <td role="cell" data-label="With one of these words"><span class="cell">issue, issues, pull, pr, merge, mr, review, reviews, comment, comments, note, notes, gist, gists, release, releases, repository, repositories, repo, discussion, discussions, snippet, reply</span></td>
                 <td role="cell" data-label="Not with"><span class="cell">branch, label, labels, milestone, webhook, hook, project, link, sub</span></td>
               </tr>
@@ -2457,9 +2525,10 @@ actions:
         <h2 id="what-a-command-starts-title">What a command starts</h2>
         <p>The command behind each of these is looked at, past their own flags and values:</p>
         <ul class="plain-list">
-          <li><code class="nb">sudo</code>, <code class="nb">doas</code>, <code class="nb">env</code>, <code class="nb">command</code>, <code class="nb">exec</code>, <code class="nb">builtin</code>, <code class="nb">nohup</code>, <code class="nb">setsid</code>, <code class="nb">chronic</code>, <code class="nb">unbuffer</code>, <code class="nb">busybox</code>, <code class="nb">arch</code>, <code class="nb">firejail</code>, <code class="nb">time</code>, <code class="nb">timeout</code>, <code class="nb">gtimeout</code>, <code class="nb">nice</code>, <code class="nb">ionice</code>, <code class="nb">stdbuf</code>, <code class="nb">caffeinate</code>, <code class="nb">watch</code>, <code class="nb">parallel</code>, <code class="nb">xargs</code>, <code class="nb">script</code>, <code class="nb">flock</code>, <code class="nb">taskset</code>, <code class="nb">chrt</code>, <code class="nb">setarch</code>, <code class="nb">gosu</code>, <code class="nb">su-exec</code>, <code class="nb">faketime</code>, <code class="nb">setpriv</code>, <code class="nb">runuser</code></li>
+          <li><code class="nb">sudo</code>, <code class="nb">doas</code>, <code class="nb">env</code>, <code class="nb">command</code>, <code class="nb">exec</code>, <code class="nb">builtin</code>, <code class="nb">nohup</code>, <code class="nb">setsid</code>, <code class="nb">chronic</code>, <code class="nb">unbuffer</code>, <code class="nb">busybox</code>, <code class="nb">arch</code>, <code class="nb">firejail</code>, <code class="nb">time</code>, <code class="nb">timeout</code>, <code class="nb">gtimeout</code>, <code class="nb">nice</code>, <code class="nb">ionice</code>, <code class="nb">stdbuf</code>, <code class="nb">caffeinate</code>, <code class="nb">watch</code>, <code class="nb">parallel</code>, <code class="nb">xargs</code>, <code class="nb">script</code>, <code class="nb">flock</code>, <code class="nb">taskset</code>, <code class="nb">chrt</code>, <code class="nb">setarch</code>, <code class="nb">gosu</code>, <code class="nb">su-exec</code>, <code class="nb">faketime</code>, <code class="nb">setpriv</code>, <code class="nb">runuser</code>, <code class="nb">ssh-agent</code>, <code class="nb">screen</code>, <code class="nb">entr</code>, <code class="nb">hyperfine</code>, <code class="nb">watchexec</code></li>
           <li><code class="nb">npx</code>, <code class="nb">bunx</code>, <code class="nb">pnpx</code>, <code class="nb">uvx</code>, <code class="nb">corepack</code>, <code class="nb">npm exec</code>, <code class="nb">npm x</code>, <code class="nb">pnpm exec</code>, <code class="nb">pnpm dlx</code>, <code class="nb">pnpm &lt;program&gt;</code>, <code class="nb">yarn dlx</code>, <code class="nb">yarn exec</code>, <code>yarn run &lt;program&gt;</code>, <code class="nb">yarn &lt;program&gt;</code>, <code>yarn workspace &lt;name&gt; ...</code>, <code>yarn workspaces foreach ...</code>, <code class="nb">bun x</code>, <code>bun run &lt;program&gt;</code>, <code class="nb">bun &lt;program&gt;</code>, <code class="nb">uv run</code>, <code class="nb">uv tool run</code>, <code class="nb">pipx run</code>, <code class="nb">poetry run</code>, <code class="nb">pipenv run</code>, <code class="nb">bundle exec</code>, <code class="nb">mise exec</code>, <code class="nb">python -m</code></li>
-          <li><code class="nb">op run --</code>, <code class="nb">doppler run --</code> and <code class="nb">dotenv --</code>, with what stands behind <code class="nb">--</code></li>
+          <li><code class="nb">op run --</code>, <code class="nb">doppler run --</code>, <code class="nb">dotenv --</code>, <code class="nb">dotenvx run --</code> and <code class="nb">lerna exec --</code>, with what stands behind <code class="nb">--</code></li>
+          <li><code class="nb">conda run</code>, <code class="nb">mamba run</code>, <code class="nb">micromamba run</code>, <code class="nb">nix develop -c</code>, <code class="nb">nix-shell --run</code>, <code class="nb">tmux new-session</code>, <code class="nb">tmux send-keys</code> and <code>git submodule foreach</code></li>
           <li><code class="nb">sh -c</code>, <code class="nb">bash -lc</code>, <code class="nb">zsh -c</code>, <code class="nb">su -c</code>, <code class="nb">cmd /c</code>, <code>powershell <span class="nb">-Command</span></code> and <code class="nb">eval</code>, whose text is read as commands</li>
           <li><code class="nb">find ... -exec</code>, <code class="nb">-execdir</code>, <code class="nb">-ok</code> and <code class="nb">-okdir</code></li>
           <li><code class="nb">docker exec</code>, <code class="nb">docker run</code>, <code>docker compose exec</code>, <code>docker compose run</code>, the same with podman and nerdctl, <code class="nb">kubectl exec</code> and <code class="nb">oc exec</code></li>
@@ -2467,7 +2536,7 @@ actions:
           <li><code class="nb">ssh host &quot;...&quot;</code>, whose text is read as commands. Only <code class="nb">delete_files</code> leaves it alone, because those files are not on this computer</li>
           <li>in a program of Node, Bun, Deno, Python, Ruby, Perl or PHP that stands in the line, behind a flag such as <code class="nb">-e</code> or <code class="nb">-c</code> or in a here-document, a command that is handed to <code class="nb">exec</code>, <code class="nb">execSync</code>, <code class="nb">spawn</code>, <code class="nb">system</code>, <code class="nb">run</code>, <code class="nb">call</code>, <code class="nb">check_output</code> and the like, as one text or as a list of words</li>
         </ul>
-        <p>Some packages have a program with another name: <code class="nb">@changesets/cli</code> is <code class="nb">changeset</code>, <code class="nb">aws-cdk</code> is <code class="nb">cdk</code>, <code class="nb">cdktf-cli</code> is <code class="nb">cdktf</code>, <code class="nb">firebase-tools</code> is <code class="nb">firebase</code>, <code class="nb">netlify-cli</code> is <code class="nb">netlify</code>, <code class="nb">@railway/cli</code> is <code class="nb">railway</code>, <code class="nb">@vscode/vsce</code> is <code class="nb">vsce</code>, <code class="nb">@aws-amplify/cli</code> is <code class="nb">amplify</code>.</p>
+        <p>Some packages have a program with another name: <code class="nb">@changesets/cli</code> is <code class="nb">changeset</code>, <code class="nb">aws-cdk</code> is <code class="nb">cdk</code>, <code class="nb">cdktf-cli</code> is <code class="nb">cdktf</code>, <code class="nb">firebase-tools</code> is <code class="nb">firebase</code>, <code class="nb">netlify-cli</code> is <code class="nb">netlify</code>, <code class="nb">@railway/cli</code> is <code class="nb">railway</code>, <code class="nb">eas-cli</code> is <code class="nb">eas</code>, <code class="nb">@vscode/vsce</code> is <code class="nb">vsce</code>, <code class="nb">@aws-amplify/cli</code> is <code class="nb">amplify</code>.</p>
         <p>The check reads commands up to 12 deep in one another, and up to 24 that start one another. A line that goes further is refused when the file has any rule for an action.</p>
       </div>
     </section>
@@ -2568,7 +2637,7 @@ actions:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101l"></script>
-  <script type="module" src="/docs-nav.js?v=20270101l"></script>
+  <script type="module" src="/app.js?v=20270101m"></script>
+  <script type="module" src="/docs-nav.js?v=20270101m"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@
 //
 // GUARDS.md is a simple, open format for AI agent guardrails: https://www.guards.md/
 //
-//	go get guards.md@v1.6.1
+//	go get guards.md@v1.6.2
 //
 // This package is for your own program. To set up a coding agent, run
 // npx guards-md init --hooks, which needs Node 18 or newer. To write a GUARDS.md

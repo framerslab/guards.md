@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101l" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101m" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101l" />
-  <script src="/theme-init.js?v=20270101l"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101l" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101m" />
+  <script src="/theme-init.js?v=20270101m"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101m" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -157,6 +157,7 @@
         <li><a href="/faq/">Questions and answers</a></li>
         <li><a href="/docs/changelog/" aria-current="page">Changelog</a>
           <ul class="docs-here" aria-label="On this page">
+            <li><a href="#v1-6-2">1.6.2, 1 January 2027</a></li>
             <li><a href="#v1-6-1">1.6.1, 1 January 2027</a></li>
             <li><a href="#v1-6-0">1.6.0, 1 January 2027</a></li>
             <li><a href="#v1-5-3">1.5.3, 1 January 2027</a></li>
@@ -183,6 +184,25 @@
       <div class="wrap">
         <h1>Changelog</h1>
         <p>What changed in each version, newest first. To bring a project up to date, run <code>npx <span class="nb">guards-md@latest</span> sync</code> and commit the change.</p>
+      </div>
+    </section>
+
+    <section id="v1-6-2" class="doc-section" aria-labelledby="v1-6-2-title">
+      <div class="wrap">
+        <h2 id="v1-6-2-title">1.6.2, 1 January 2027</h2>
+        <p><strong>Ordinary work goes through again.</strong> With <code class="nb">delete_files</code> in the file, 1.6.0 and 1.6.1 stopped commands that lose nothing: <code>find . <span class="nb">-name</span> &quot;*.<wbr>log&quot; <span class="nb">-exec</span> rm {} \;</code>, a loop with <code class="nb">rm -r &quot;$d&quot;</code> over <code class="nb">dist</code> and <code class="nb">build</code>, <code>rm <span class="nb">-rf</span> &quot;$ROOT/<wbr>dist&quot;</code> in a build script, a script that removes its own temporary folder, <code>rm <span class="nb">-f</span> .<wbr>git/<wbr>index.<wbr>lock</code> and <code class="nb">git clean -X</code>. <code>bash <span class="nb">-n</span> release.<wbr>sh</code> only reads the script, and goes through too. So does <code class="nb">gh pr edit</code>.</p>
+        <p><strong>The check follows more of what an agent writes:</strong></p>
+        <ul class="plain-list">
+          <li><strong>Scripts in JavaScript, TypeScript, Python, Ruby, Perl and PHP:</strong> <code class="nb">node release.mjs</code> is refused when the file runs <code>execSync(&quot;npm publish&quot;)</code>, and <code class="nb">python deploy.py</code> when it runs <code>subprocess.<wbr>run([&quot;kubectl&quot;, &quot;apply&quot;])</code>. What a script does by itself, such as a request, still goes through.</li>
+          <li><strong>A script that the same line writes and starts:</strong> <code>echo &quot;npm publish&quot; &gt; s.<wbr>sh &amp;&amp; sh s.<wbr>sh</code>.</li>
+          <li><strong>Other names:</strong> an alias of git (<code class="nb">git p</code>), and an alias or a function of the same line.</li>
+          <li><strong>Programs that start another one:</strong> <code class="nb">tmux</code>, <code class="nb">screen</code>, <code class="nb">nix develop -c</code>, <code class="nb">conda run</code>, <code class="nb">lerna exec</code>, <code class="nb">xargs</code> with words from a pipe, and more.</li>
+          <li><strong>Deletions:</strong> <code class="nb">rm -rf $DIR</code> without quotes, <code>find ... | xargs rm</code>, <code class="nb">rm</code> of a file with changes that are not committed, and <code class="nb">git reset --hard</code>, <code class="nb">git switch -f</code> and <code class="nb">git restore :/</code> from a folder below the top, which take changes away in the whole project.</li>
+          <li><strong>GitLab and Gitea:</strong> <code class="nb">glab mr rebase</code>, <code class="nb">tea pr merge</code>, and the web addresses of GitLab for merges, commits, issues and comments.</li>
+        </ul>
+        <p><strong><code>npx guards-md init <span class="nb">--hooks</span> <span class="nb">--actions</span></code></strong> writes a file with six rules that ask first: <code class="nb">publish_package</code>, <code class="nb">push_code</code>, <code class="nb">deploy</code>, <code class="nb">delete_data</code>, <code class="nb">delete_files</code> and <code class="nb">spend_money</code>. <code>npx guards-md doctor</code> says which rules your file has, and in which of your agents a question becomes a refusal. <code>npx guards-md check</code> names them too.</p>
+        <p><strong>A list of 5,658 calls is a test of the repository.</strong> Each stands there with the answer it has to get, and more than half of them have to go through. 1.6.1 answered 126 of them wrongly. <a href="https://github.com/framerslab/guards.md/blob/master/scripts/action-calls.json"><code>scripts/<wbr>action-calls.<wbr>json</code></a></p>
+        <p><a href="/docs/actions/">docs/actions.md</a> says for every name what counts, and what the check still doesn't see.</p>
       </div>
     </section>
 
@@ -581,7 +601,7 @@ deny_paths:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101l"></script>
-  <script type="module" src="/docs-nav.js?v=20270101l"></script>
+  <script type="module" src="/app.js?v=20270101m"></script>
+  <script type="module" src="/docs-nav.js?v=20270101m"></script>
 </body>
 </html>

@@ -9,7 +9,7 @@ pii_redaction:
   deny_paths:
     - ".env*"
     - "*.pem"
-# for MCP servers and your app
+# MCP servers, your app
 boundaries:
   tool_call: block_secrets
   tool_output: redact
@@ -83,7 +83,7 @@ function pass({ id, command }, ms) {
 
 function start() {
   try {
-    worker = new Worker(new URL('./shell-check-worker.js?v=20261231s', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./shell-check-worker.js?v=20261231v', import.meta.url), { type: 'module' });
   } catch { // a browser without workers
     answer(none(newest.id));
     return;

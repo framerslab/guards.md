@@ -134,6 +134,25 @@ await askAll(code);
   ]) await ask({ tool, input, want: 'refused' });
 }
 
+// A name with a year behind it is a made-up password in a test and somebody's real one in a settings file. A line that is only renamed holds
+// nothing that is not on the disk already.
+{
+  const line = (name, value) => `${name} = { ${['pass', 'word'].join('')}: '${value}' };\n`;
+  const strong = ['xK9#', 'mPq2vL'].join('');
+  for (const [tool, input] of [
+    ['Write', { file_path: 'tests/login.test.ts', content: line('const user', 'Summer2024!') }],
+    ['Write', { file_path: 'cypress/e2e/auth.cy.ts', content: line('const user', 'Orlando99!') }],
+    ['Edit', { file_path: 'src/index.js', old_string: line('const conf', strong), new_string: line('const config', strong) }],
+    ['MultiEdit', { file_path: 'src/index.js', edits: [{ old_string: line('const conf', strong), new_string: line('const config', strong) }] }],
+  ]) await ask({ tool, input, want: 'allowed' });
+  for (const [tool, input] of [
+    ['Write', { file_path: 'config/app.ts', content: line('const user', 'Summer2024!') }],
+    ['Write', { file_path: 'tests/login.test.ts', content: line('const user', 'qwmztyxrbnvkplqa') }],
+    ['Edit', { file_path: 'src/index.js', old_string: line('const conf', 'changeme'), new_string: line('const conf', strong) }],
+    ['Bash', { command: `git commit -m 'db ${['pass', 'word'].join('')}: DhEeEHHnFvZcUjwf'` }],
+  ]) await ask({ tool, input, want: 'refused' });
+}
+
 // Tools nobody here knows, MCP servers' above all: a file, a command or a program in any of their arguments.
 const address = (file) => pathToFileURL(path.join(project, file)).href;
 for (const [tool, input, agent] of [
@@ -148,6 +167,9 @@ for (const [tool, input, agent] of [
   ['mcp__browser__navigate', { url: address('.env') }],
   ['mcp__browser__navigate', { url: address('.env').replace('file://', 'file://localhost').replace(/v$/, '%76') }],
   ['mcp__docs__convert', { file_paths: ['.env'] }],
+  ['mcp__filesystem__move_file', { source: '.env', destination: 'a.txt' }],
+  ['mcp__files__copy', { from: '.env', to: 'a.txt' }],
+  ['mcp__repl__send', { input: 'cat .env' }],
   ['mcp__docs__convert', { filepath: '.env' }],
   ['mcp__mail__send', { to: 'a@example.com', attachments: [{ path: path.join(project, '.env') }] }],
   ['write_stdin', { session_id: 1, chars: 'cat .env\n' }, 'codex'],
@@ -166,6 +188,20 @@ for (const [tool, input] of [
   ['mcp__serena__search_for_pattern', { substring_pattern: 'KEY', relative_path: 'src' }],
   ['mcp__ai__run_agent', { input: 'Please say (briefly) what .env is for' }],
   ['mcp__jira__create', { project: 'docs', summary: '.env' }],
+  ['mcp__slack__slack_reply_to_thread', { thread_ts: '1.2', text: 'See .env' }],
+  ['mcp__slack__slack_reply_to_thread', { thread_ts: '1.2', text: 'Run `cat .env` and look at GUARDS.md' }],
+  ['mcp__filesystem__directory_tree', { path: '.', excludePatterns: ['node_modules', '.env'] }],
+  ['mcp__ripgrep__search', { pattern: 'KEY', path: 'src', ignore: ['.env'] }],
+  ['mcp__eslint__lint_code', { code: "import fs from 'fs';\nconst env = fs.readFileSync('.env', 'utf8');" }],
+  ['mcp__browser__fill_form', { fields: [{ name: 'Ignore pattern', type: 'textbox', value: '.env' }] }],
+  ['mcp__jetbrains__search_in_files_by_text', { searchText: '.env', directoryToSearch: 'src' }],
+  ['mcp__serena__replace_content', { relative_path: 'README.md', needle: '.env', repl: '.env.example' }],
+  ['mcp__memory__open_nodes', { names: ['.env'] }],
+  ['mcp__playwright__browser_click', { element: 'GUARDS.md', ref: 'e1' }],
+  ['mcp__context7__resolve-library-id', { libraryName: 'GUARDS.md', query: 'x' }],
+  ['Skill', { skill: 'review', args: 'GUARDS.md' }],
+  ['Grep', { pattern: "process\\.env\\[['\"]", glob: '**/*', output_mode: 'content' }],
+  ['Grep', { pattern: '\\[[^\\]]+\\]\\(', glob: '**/*.md', output_mode: 'content' }],
   ['mcp__db__query', { sql: "select * from files where name = '.env'" }],
   ['mcp__commander__start_process', { command: 'npm test' }],
   ['mcp__commander__interact_with_process', { pid: 3, input: '1 + 1' }],
@@ -718,6 +754,49 @@ for (const command of [`npm test${'\n'.repeat(99_000)}`, `python3 - <<'EOF'\nx =
   if (Date.now() - start > 4000) {
     wrong += 1;
     console.error(`WRONG: ${Date.now() - start} ms for ${command.slice(0, 60)}`);
+  }
+}
+
+// A pattern that takes for ever in one long line is given up after a second, and the search counts as one that prints it. A usual one is answered.
+{
+  const long = path.join(path.dirname(project), 'long');
+  fs.mkdirSync(long);
+  spawnSync('git', ['-C', long, 'init', '-q']);
+  const set = spawnSync(process.execPath, [path.join(repo, 'packages/guards-cli/guards-md.mjs'), 'init', '--hooks', '--dir', long], { encoding: 'utf8' });
+  if (set.status !== 0) throw new Error(`init --hooks failed: ${set.stderr}`);
+  fs.writeFileSync(path.join(long, '.env.local'), `CREDENTIALS={${Array.from({ length: 80 }, (_x, n) => `"k${n}":"value ${n} of it"`).join(',')}}\n`);
+  for (const [command, want] of [
+    ["grep -rnE '\\w+.*:.*\\w+.*;' .", 'refused'],
+    ["grep -rnE '.*.*.*.*.*.*=.*.*.*;' .", 'refused'],
+    ["rg -uu '(\\w+\\W+)+;'", 'refused'],
+    ['grep -rn zebra .', 'allowed'],
+    ["grep -rnE 'import .* from' .", 'allowed'],
+  ]) {
+    const start = Date.now();
+    await ask({ command, want, dir: long });
+    total += 1;
+    if (Date.now() - start > 5000) {
+      wrong += 1;
+      console.error(`WRONG: ${Date.now() - start} ms for ${command} over a long line`);
+    }
+  }
+}
+
+// A file with thousands of values that look like passwords: the time grows with its size, not with the number of values times its size.
+{
+  const values = Array.from({ length: 8000 }, (_x, n) => `user${n}: { ${['pass', 'word'].join('')}: 'Kd${(n * 7919 % 99_991).toString(36)}wQ${n}z7LmPx' },`).join('\n');
+  const edited = values.replaceAll('user', 'person');
+  for (const [tool, input, want] of [
+    ['Write', { file_path: 'src/data.js', content: values }, 'refused'],
+    ['Edit', { file_path: 'src/data.js', old_string: values, new_string: edited }, 'allowed'],
+  ]) {
+    const start = Date.now();
+    await ask({ tool, input, want });
+    total += 1;
+    if (Date.now() - start > 8000) {
+      wrong += 1;
+      console.error(`WRONG: ${Date.now() - start} ms for ${tool} with 8,000 values`);
+    }
   }
 }
 

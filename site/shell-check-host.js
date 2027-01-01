@@ -211,6 +211,13 @@ export function diskOf(files) {
 
 const fileURLToPath = (address) => decodeURIComponent(new URL(address).pathname);
 
+// The check gives a search pattern a limit of time this way. A page cannot stop a pattern that has begun: here the page ends the whole
+// worker when an answer takes too long, and says that there is none.
+const runInNewContext = (line, box) => {
+  if (line !== 'out = work()') throw new Error(`The check runs another line than expected: ${line}`);
+  box.out = box.work();
+};
+
 // What git may say. Neither it nor rg nor any other program is here.
 const noRepository = (program) => {
   throw Object.assign(new Error(`${program} is not here`), { status: 128 });
@@ -228,7 +235,7 @@ function ask(runHookRuntime, disk, command, program) {
   let failed = null;
   run = { input: JSON.stringify(call), stdout: '', stderr: '', code: undefined };
   try {
-    runHookRuntime({ fs: disk, path, execFileSync, fileURLToPath, importMetaUrl: `file://${CHECK}` });
+    runHookRuntime({ fs: disk, path, execFileSync, runInNewContext, fileURLToPath, importMetaUrl: `file://${CHECK}` });
   } catch (err) {
     if (err !== ENDED) failed = err;
   }

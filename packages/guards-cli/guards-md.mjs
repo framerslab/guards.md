@@ -4324,19 +4324,16 @@ function runHookRuntime(deps) {
       return !secretNames.has(foldPath(text));
     };
 
-    let standsIn = []; // the folders that the command which is read now can run in
     // Every value a reference may stand for; UNKNOWN where this text does not say.
     const valuesOf = (ref, cwd) => {
-      const folders = standsIn.includes(cwd) ? standsIn : [cwd];
       if (!ref.name) {
         if (ref.where === 'NEW') return [hPath.join(process.env.TMPDIR || '/tmp', `guards-md-not-made-yet-${ref.sub || 0}`)];
-        if (ref.where === 'cwd') return folders;
-        if (ref.where) return [hPath.join(repoRootRaw, ref.where === 'root' ? '' : ref.where)];
+        if (ref.where) return [ref.where === 'cwd' ? cwd : hPath.join(repoRootRaw, ref.where === 'root' ? '' : ref.where)];
         return [prints.has(ref.sub) ? prints.get(ref.sub) : UNKNOWN];
       }
-      const fixed = new Map([['HOME', process.env.HOME], ['CLAUDE_PROJECT_DIR', process.env.CLAUDE_PROJECT_DIR || repoRootRaw], ['GUARDS_REPO_ROOT', process.env.GUARDS_REPO_ROOT || repoRootRaw]]);
+      const fixed = new Map([['PWD', cwd], ['HOME', process.env.HOME], ['CLAUDE_PROJECT_DIR', process.env.CLAUDE_PROJECT_DIR || repoRootRaw], ['GUARDS_REPO_ROOT', process.env.GUARDS_REPO_ROOT || repoRootRaw]]);
       const outside = Object.prototype.hasOwnProperty.call(process.env, ref.name) ? process.env[ref.name] : '';
-      let values = vars.has(ref.name) ? Array.from(vars.get(ref.name)) : ref.name === 'PWD' ? folders : [fixed.get(ref.name) || outside].filter(Boolean); // none: it is not set
+      let values = vars.has(ref.name) ? Array.from(vars.get(ref.name)) : [fixed.get(ref.name) || outside].filter(Boolean); // none: it is not set
       if (ref.sigil === '#') return ['0'];
       if (ref.sigil === '!') values = values.flatMap((name) => valuesOf({ name, op: '', arg: '' }, cwd));
       const arg = () => textIn(ref.arg, cwd);
@@ -5443,14 +5440,133 @@ function runHookRuntime(deps) {
         return map.get(at);
       };
       const dirsOf = (scope) => inScope(dirs, scope);
-      // Every folder the line can be in at a command, or null when nobody can say. The folder before a cd counts as well, unless that cd surely works or the
-      // command runs only when it did: in cd new && a; b that holds for a, and b can run where the shell was.
+      // `dirs` are the folders in which a command is judged. `places` are all in which it can run, or null when nobody can say: a first .env needs every one of
+      // them to be without one. Behind git clone ... && cd app the one holds app alone, the other also the folder where the line began.
       const places = new Map([['', startDirs]]);
-      const before = new Map();
-      const wasIn = new Map(); // the same for dirs: where the line is again when a cd new && ... has failed
-      const placesWith = (scope, more) => {
-        const now = inScope(places, scope);
-        return now && more ? Array.from(new Set([...now, ...more])) : null;
+      const join = (...lists) => (lists.includes(null) ? null : Array.from(new Set(lists.flat())));
+      const numbers = new Map(commands.map((c, i) => [c, i]));
+      const NO_END_RE = /^(?:&&|\|\|?)$/;
+      // The list a command stands in, cd app && a | b || c: the number of the command behind it, the mark that ends it, and the next one behind a ||.
+      const lists = new Map();
+      const listOf = (c) => {
+        if (lists.has(c)) return lists.get(c);
+        const own = []; // without what stands in a group, a loop or a case of the list
+        let mark = '';
+        let i = numbers.get(c);
+        for (; i < commands.length && (own.length === 0 || NO_END_RE.test(mark)); i += 1) {
+          const one = commands[i];
+          if (one.loops.length - one.front.filter((word) => /^(?:fi|done|\})$/.test(word)).length > c.loops.length || (one.inCase && !c.inCase)) continue;
+          let its = one.then;
+          if (one.scope !== c.scope && one.scope.startsWith(`${c.scope}.`)) { // behind ( ) counts the mark that follows the bracket
+            const group = `${c.scope}.${one.scope.slice(c.scope.length + 1).split('.')[0]}`;
+            const next = commands[i + 1];
+            its = next && `${next.scope}.`.startsWith(`${group}.`) ? undefined : run.closed.get(group);
+            if (its === undefined) continue;
+          }
+          mark = its;
+          own.push([i, its]);
+        }
+        let or = -1;
+        for (const [at, its] of own.reverse()) {
+          if (its === '||') or = at + 1;
+          lists.set(commands[at], { end: i, mark, or });
+        }
+        return lists.get(c);
+      };
+      const isExit = (c) => c.words[0]?.text === 'exit' && !c.words[0].quoted && (c.words.length === 1 || (c.words.length === 2 && /^\d{1,3}$/.test(c.words[1].text))) && c.from.length + c.to.length === 0 && !c.copied;
+      // After a cd the commands up to the next || of its list run only when it worked. Behind that list the line is there, or where it was when the cd can have
+      // failed, unless a failure ends it: cd app && make || exit 1. `isElsewhere`: the cd may not be reached, or moves another shell, and no exit helps then.
+      // What a branch or a loop changes is joined with the folder in front of it at its end.
+      const moves = [];
+      const branches = [];
+      const move = (map, c, there, canFail, isElsewhere, gone = []) => {
+        const here = inScope(map, c.scope);
+        const { end, or } = listOf(c);
+        for (const id of loopsOf(c)) if (!branches.some((one) => one.map === map && one.scope === c.scope && one.id === id)) branches.push({ map, scope: c.scope, id, was: here });
+        let it = moves.find((one) => one.map === map && one.scope === c.scope && one.end === end);
+        const isFirst = !it;
+        if (isFirst) moves.push(it = { map, scope: c.scope, end, was: [], worked: [], gone: [] });
+        if (isElsewhere || (isFirst && c.joined === '||')) it.worked = join(it.worked, here);
+        if (canFail || isElsewhere) it.was = join(it.was, here);
+        it.gone = [...it.gone, ...gone];
+        it.or = c.then === '||' ? -1 : or;
+        it.leaves = or >= 0 && or + 1 === end && isExit(commands[or]);
+        const isOnlyThen = c.then === '&&' && c.joined !== '||' && !c.piped && !c.front.includes('!') && !/^(?:command|!)$/.test(c.words[c.front.length]?.text);
+        if (c.then === '||') it.worked = join(it.worked, there, c.front.includes('!') ? here : []);
+        map.set(c.scope, isOnlyThen || !(canFail || isElsewhere) ? there : join(there, here));
+      };
+      const loopsOf = (c) => (c.owner ? [...loopsOf(c.owner), ...c.loops] : c.loops); // what stands in $( ) is where the command around it is
+      // for d in a b; do cd "$d": in the loop d is a or b and never empty, as it can be elsewhere.
+      const loopNames = new Map(); // each loop over a list, and its variable
+      const isOfLoop = (written, c) => written.length === 1 && written[0].refs.length > 0 && written[0].refs.every((ref) => loopsOf(c).some((id) => loopNames.get(id) === ref.name));
+      const filled = (word, cwd) => {
+        const kept = vars;
+        vars = new Map(vars);
+        for (const { name } of word.refs) vars.set(name, new Set(Array.from(vars.get(name)).filter(Boolean)));
+        const words = expand(word, cwd).flat();
+        vars = kept;
+        return words;
+      };
+      // Each round of a loop starts where the one before ended: in for d in a .; do cd $d && b; cd ..; done that can be any folder its cds lead to.
+      const begun = new Set();
+      const startRounds = (id, c) => {
+        begun.add(id);
+        const inside = commands.filter((one) => one.scope === c.scope && loopsOf(one).includes(id) && /^(?:cd|chdir|pushd|popd|set-location)$/i.test(one.words.slice(one.front.length).find((w) => !/^(?:builtin|command)$/.test(w.text))?.text));
+        if (inside.length === 0) return;
+        const cwd = dirsOf(c.scope)[0];
+        const goals = inside.flatMap((one) => {
+          const written = one.words.slice(one.words.findIndex((w) => /^(?:cd|chdir|pushd|popd|set-location)$/i.test(w.text)) + 1).filter((w) => !/^(?:--|-[LP])$/.test(w.text));
+          return written.length !== 1 ? [null] : (isOfLoop(written, one) ? filled(written[0], cwd) : expand(written[0], cwd).flat()).map((w) => (w.text.includes(UNKNOWN) || /^[-+]/.test(w.text) ? null : w));
+        });
+        for (const map of [dirs, places]) {
+          let all = inScope(map, c.scope);
+          if (map === places && goals.includes(null)) all = null;
+          for (let round = 0; all && round < 4; round += 1) {
+            const more = join(all, all.flatMap((dir) => goals.filter(Boolean).flatMap((w) => pathsOf(w, dir)).map((file) => hPath.resolve(dir, file)).filter(isFolder)));
+            if (more.length === all.length) break;
+            all = more.length > 100 ? (map === places ? null : more.slice(0, 20)) : more;
+          }
+          map.set(c.scope, all);
+        }
+      };
+      const arrive = (c) => {
+        const at = numbers.get(c);
+        const loopsNow = loopsOf(c);
+        const left = (list, it) => list && list.filter((dir) => !it.gone.includes(dir));
+        for (let n = 0; n < moves.length;) {
+          const it = moves[n];
+          const now = inScope(it.map, it.scope);
+          if (it.end <= at) {
+            const all = it.leaves ? it.worked : join(now, it.was, it.worked);
+            it.map.set(it.scope, left(all, it)?.length === 0 ? it.was : left(all, it));
+            moves.splice(n, 1);
+            continue;
+          }
+          if (it.or === at) {
+            it.worked = join(it.worked, now);
+            it.map.set(it.scope, left(join(now, it.was), it));
+            it.or = -1;
+          }
+          n += 1;
+        }
+        for (let n = 0; n < branches.length;) {
+          const it = branches[n];
+          const isLeft = !loopsNow.includes(it.id);
+          if (isLeft || (c.loops[c.loops.length - 1] === it.id && c.front.some((word) => /^(?:else|elif)$/.test(word)))) it.map.set(it.scope, join(inScope(it.map, it.scope), it.was));
+          if (isLeft) branches.splice(n, 1);
+          else n += 1;
+        }
+        if (!/^(?:for|select)$/.test(c.words[c.front.length]?.text)) for (const id of c.loops) if (!begun.has(id) && /^(?:for|while|until)$/.test(run.kinds.get(id))) startRounds(id, c);
+      };
+      // A command that names $PWD is read once for each folder it can run in.
+      const namesPwd = (c) => [...c.words, ...c.from, ...c.to].some((w) => w.refs.some((ref) => ref.name === 'PWD' || ref.where === 'cwd'));
+      const readings = function* () {
+        for (const c of commands) {
+          arrive(c);
+          const all = dirsOf(c.scope).slice(0, 20);
+          if (all.length > 1 && namesPwd(c) && !/^(?:cd|chdir|pushd|popd|set-location)$/i.test(c.words[c.front.length]?.text)) for (const dir of all) yield [c, [dir]];
+          else yield [c, all];
+        }
       };
       const ever = new Set(); // every folder the line has been in
       // Commands that can make a folder: cp and mkdir, git clone and its like, and every program that is not known to only read or print.
@@ -5459,27 +5575,6 @@ function runHookRuntime(deps) {
         : NAMES_FOLDER_RE.test(v.head) || (!SILENT_RE.test(v.head) && !/^(?:|test|\[\[?|ls|cat|head|tail|grep|sort|uniq|cut|awk|find|xargs|wc|stat|file|which|type|builtin|command|exec)$/.test(v.head)));
       const makers = [];
       let asked = 0; // so many units were looked at for it
-      // cd app && npm start & grep x: with an & behind the whole list the cd moves a shell of its own. In cd app; npm start & it does not.
-      const numbers = new Map(commands.map((c, i) => [c, i]));
-      const left = new Map(); // all commands of a list have the same answer
-      const isLeftRunning = (c) => {
-        const list = [];
-        for (let i = numbers.get(c); !left.has(c) && i < commands.length; i += 1) {
-          const one = commands[i];
-          let mark = one.then;
-          if (one.loops.length - one.front.filter((word) => /^(?:fi|done|\})$/.test(word)).length > c.loops.length || (one.inCase && !c.inCase)) continue; // in a group, a loop or a case of that list
-          if (one.scope !== c.scope && one.scope.startsWith(`${c.scope}.`)) { // in ( ) the last mark is the one behind the bracket
-            const group = `${c.scope}.${one.scope.slice(c.scope.length + 1).split('.')[0]}`;
-            const next = commands[i + 1];
-            mark = next && `${next.scope}.`.startsWith(`${group}.`) ? undefined : run.closed.get(group);
-            if (mark === undefined) continue;
-          } else list.push(one);
-          if (!/^(?:&&|\|\|?)$/.test(mark) || i === commands.length - 1) for (const each of [c, ...list]) left.set(each, mark === '&');
-        }
-        return left.get(c) === true;
-      };
-      const stoodIn = standsIn;
-      let prior;
       // The texts a command is handed on its standard input, as far as they are written here. With `files`, also what
       // stands in a file it is handed: a list of names.
       const textsInto = (u, files = false) => {
@@ -5511,16 +5606,7 @@ function runHookRuntime(deps) {
         const some = all.length > 300 ? all.filter((file) => deniedByName(file) || OWN_HINT_RE.test(file) || isFolder(hPath.resolve(cwd, file))) : all;
         return some.length > 0 ? some : all.slice(0, 1);
       };
-      for (const c of commands) {
-        if (prior && prior.then !== '&&') {
-          for (const [scope, more] of before) places.set(scope, placesWith(scope, more));
-          for (const [scope, was] of wasIn) dirs.set(scope, was);
-          before.clear();
-          wasIn.clear();
-        }
-        prior = c;
-        const here = dirsOf(c.scope);
-        standsIn = here;
+      for (const [c, here] of readings()) {
         const near = inScope(places, c.scope);
         const cwd = here[0];
         const sets = [];
@@ -5558,7 +5644,9 @@ function runHookRuntime(deps) {
         const first = rest[0] && rest[0].refs.length === 0 ? rest[0].text : '';
         if (/^(?:for|foreach|select)$/.test(first) && rest[1]) {
           const all = rest.slice(rest[2] && rest[2].text === 'in' ? 3 : 2).flatMap((w) => expand(w, cwd).flat()).flatMap((w) => here.flatMap((dir) => pathsOf(w, dir)));
-          keep(rest[1].text, whatMatters(rest[2] ? all : Array.from(vars.get('@') || []), cwd));
+          const values = whatMatters(rest[2] ? all : Array.from(vars.get('@') || []), cwd);
+          keep(rest[1].text, values);
+          if (values.length > 0) loopNames.set(c.loops[c.loops.length - 1], rest[1].text);
           add({ head: 'for' });
           continue;
         }
@@ -5600,42 +5688,36 @@ function runHookRuntime(deps) {
           for (const every of ['@', '*']) keep(every, given, c.sure);
         }
         if (/^(?:cd|chdir|pushd|popd|set-location)$/i.test(first)) {
+          const written = c.words.slice(c.front.length + 1).filter((w) => !/^(?:--|-[LP])$/.test(w.text)); // cd $d is one word, whatever d can be
+          if (isOfLoop(written, c)) others.splice(0, others.length, ...filled(written[0], cwd));
           const to = others.filter((w) => !/^-./.test(w.text));
           let next = to.length > 0 ? to.flatMap((w) => here.flatMap((dir) => pathsOf(w, dir).map((file) => (w.text === '-' || w.text.includes(UNKNOWN) ? repoRootRaw : hPath.resolve(dir, file))))) : [process.env.HOME || cwd];
           if (/^popd$/i.test(first)) next = startDirs;
-          const made = c.then === '&&' && to.length > 0 && !next.some(isFolder) ? next.slice(0, 20) : []; // cd new && …: what follows runs there or not at all
-          const madeHere = next.filter((dir) => !isFolder(dir) && units.some((v) => /^(?:mkdir|install|git|tar|unzip|cp|mv)$/.test(v.head)) && to.length > 0).slice(0, 20);
+          const missing = to.length > 0 ? Array.from(new Set(next.filter((dir) => !isFolder(dir)))).slice(0, 20) : [];
           next = Array.from(new Set(next.filter(isFolder))).slice(0, 20);
-          if (c.then === '&') next = []; // it moves a shell of its own
           if (next.length > 0) vars.set('OLDPWD', new Set(here));
           const goals = others.filter((w) => !/^(?:--|-[LP])$/.test(w.text));
-          const written = c.words.slice(c.front.length + 1).filter((w) => !/^(?:--|-[LP])$/.test(w.text)); // cd $d is one word, whatever d can be
-          const isPlain = written.length === 1 && goals.length > 0 && /^(?:cd|pushd)$/.test(c.words[c.front.length].text) && !c.front.includes('!') && !goals.some((w) => /^[-+]/.test(w.text) || w.text.includes(UNKNOWN));
+          const isPlain = written.length === 1 && goals.length > 0 && /^(?:cd|pushd)$/.test(c.words[c.front.length].text) && !goals.some((w) => /^[-+]/.test(w.text) || w.text.includes(UNKNOWN));
           for (const dir of near || []) ever.add(dir);
-          const from = (list) => Array.from(new Set(list.flatMap((dir) => goals.flatMap((w) => pathsOf(w, dir)).filter(Boolean).map((file) => hPath.resolve(dir, file)))));
+          const from = (list) => Array.from(new Set(list.flatMap((dir) => goals.flatMap((w) => pathsOf(w, dir)).map((file) => hPath.resolve(dir, file))))); // cd "" stays
           let there = near && isPlain ? from(near) : /^popd$/i.test(first) || (goals.length === 1 && goals[0].text === '-') ? Array.from(ever) : null; // back to one of them
-          if (there && isPlain && c.loops.length > 0) there = Array.from(new Set([...there, ...from(there)])); // the next round starts where this one ends
           if (there && (there.length === 0 || there.length > 200)) there = null;
-          const isChained = Boolean(there) && isPlain && c.then === '&&' && c.joined !== '||'; // a || cd new && b: b can run without the cd
           // Whether nothing in front can have made the folder. cp, mkdir and the like can when they name it.
           const isQuietSoFar = () => {
             for (; asked < units.length; asked += 1) if (makesFolders(units[asked])) makers.push(units[asked]);
             return !makers.some((v) => !NAMES_FOLDER_RE.test(v.head) || v.own.some((w) => w.text.includes(UNKNOWN) || to.some((goal) => w.text.includes(hPath.basename(goal.text)))));
           };
-          // A cd with an & in the line, with < or > or behind command can have moved another shell, or none.
-          const isHere = c.sure && !c.piped && c.then !== '|' && !isLeftRunning(c) && /^(?:cd|chdir|pushd|popd|set-location)$/i.test(c.words.slice(c.front.length).find((w) => w.text !== 'builtin')?.text) && c.from.length === 0 && c.to.every((w) => w.text === '/dev/null');
-          const isSure = Boolean(there) && c.sure && c.front.length === 0 && !c.piped && c.then !== '|' && c.from.length + c.to.length === 0 && !isLeftRunning(c) && there.every(isFolder)
-            && units.every((v) => /^(?:|cd|echo|printf|true|false|:|test|\[\[?|pwd|ls|cat|export|set|mkdir|touch|cp)$/.test(v.head));
-          if (!isSure && isChained) before.set(c.scope, before.has(c.scope) ? placesWith(c.scope, before.get(c.scope)) : near);
-          places.set(c.scope, isSure || isChained ? there : placesWith(c.scope, there));
-          if (next.length > 0) dirs.set(c.scope, isHere ? next : Array.from(new Set([...next, ...here])).slice(0, 20)); // a folder that is not there leaves the shell where it was
-          else if (made.length > 0) {
-            const both = Array.from(new Set([...made, ...here])).slice(0, 20);
-            if (isQuietSoFar()) wasIn.set(c.scope, wasIn.get(c.scope) || here); // nobody has made it, so the cd fails
-            else if (c.loops.length > 0 || c.inCase || isLeftRunning(c)) wasIn.set(c.scope, wasIn.get(c.scope) || both); // in an if or a case it may not run at all, and with & in another shell
-            dirs.set(c.scope, c.joined === '||' ? both : made);
-          }
-          else if (madeHere.length > 0 && c.then !== '&') dirs.set(c.scope, Array.from(new Set([...madeHere, ...here])).slice(0, 20));
+          // A cd in a pipe or in a list with an & behind it moves another shell. With < or > or behind command it can fail. In a case it may not be reached.
+          const isElsewhere = c.piped || c.then === '|' || listOf(c).mark === '&' || c.inCase;
+          const isReached = !/^(?:&&|\|\|)$/.test(c.joined);
+          const isSimple = /^(?:cd|chdir|pushd|set-location)$/i.test(c.words.slice(c.front.length).find((w) => w.text !== 'builtin')?.text) && !c.front.includes('!') && c.from.length === 0 && c.to.every((w) => w.text === '/dev/null');
+          const canFail = !isReached || !isSimple;
+          if (next.length > 0) move(dirs, c, next, canFail || missing.length > 0, isElsewhere);
+          else if (missing.length > 0 && c.then === '&&') {
+            if (isQuietSoFar()) move(dirs, c, missing, true, isElsewhere, missing); // nobody has made it, so the cd fails
+            else move(dirs, c, missing, c.joined === '||', isElsewhere);
+          } else if (missing.length > 0 && units.some((v) => /^(?:mkdir|install|git|tar|unzip|cp|mv)$/.test(v.head))) move(dirs, c, missing, true, isElsewhere);
+          move(places, c, there, canFail || !there || !there.every(isFolder) || !units.every((v) => /^(?:|cd|echo|printf|true|false|:|test|\[\[?|pwd|ls|cat|export|set|mkdir|touch|cp)$/.test(v.head)), isElsewhere);
           add({ head: 'cd' });
           continue;
         }
@@ -5651,8 +5733,6 @@ function runHookRuntime(deps) {
         }
         if (first === 'printf' && others[0] && others[0].text === '-v' && others[1]) keep(others[1].text, [printfText(others.slice(2).map((w) => w.text)), ...others.slice(2).map((w) => w.text)]);
       }
-
-      standsIn = stoodIn;
 
       // Then who takes the names a command prints: xargs behind it, the command around its $( ), and whoever uses the variable
       // they are read into. Each with the greps they pass on the way.

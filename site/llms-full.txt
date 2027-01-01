@@ -314,11 +314,11 @@ This writes the check where each vendor's documentation says it belongs. We have
 
 - **Cursor** has been called [Grok Build since 30 November 2026](https://grok.com/news/cursor-is-now-grok-build). The installer writes `.cursor/hooks.json`, which [its Agents Window reads](https://cursor.com/docs/hooks.md). The Terminal UI reads `.grok/hooks`, and the installer does not write there.
 - **Cline** runs the check in its editor extension, once hooks are switched on in its settings. Its command line [looks for hooks in another folder](https://docs.cline.bot/customization/clineignore), and with `--yolo` it runs none.
-The same command also leaves an ignore file and a note for Aider, Goose, Roo Code and Continue. That is a request the agent can overlook. For Windsurf it writes the file that older versions read, and the agent that has replaced it since does not.
+The same command also leaves an ignore file and a note for Aider, Goose, Roo Code and Continue. That is a request the agent can overlook. [The page on ignore files](https://www.guards.md/ignore-files/) has what the makers of eleven tools say about theirs. For Windsurf it writes the file that older versions read, and the agent that has replaced it since does not.
 
 ### Permission prompts off (YOLO mode)
 
-If you work with an agent all day, you have probably turned its permission prompts off. You can keep it that way and still have a short list of files that stay closed. We keep [a longer list for this](https://github.com/framerslab/guards.md/tree/master/examples/prompts-off), with cloud credentials, package tokens and Terraform state as well as `.env` and keys.
+If you work with an agent all day, you have probably turned its permission prompts off. You can keep it that way and still have a short list of files that stay closed. We keep [a longer list for this](https://github.com/framerslab/guards.md/tree/master/examples/prompts-off), with cloud credentials, package tokens and Terraform state as well as `.env` and keys. [What the flag of each agent turns off](https://www.guards.md/yolo-mode/)
 
 The list is about files, and it does not make the agent careful. It can still delete, push and upload. When nobody is watching, give it a container or a virtual machine to work in.
 
@@ -698,7 +698,7 @@ In VS Code, content exclusion covers chat and agents. GitHub says that [Copilot 
 - Secrets that are already in environment variables, in logs or in the chat.
 - A copy of `.env` under another name.
 - Deleting, pushing and uploading.
-For a run that nobody watches, use a container or a virtual machine as well. We did the same test with [Claude Code](https://www.guards.md/agents/claude-code/) and [Codex](https://www.guards.md/agents/codex/), and wrote down [what each agent needs](https://www.guards.md/agents/).
+For a run that nobody watches, use a container or a virtual machine as well. We did the same test with [Claude Code](https://www.guards.md/agents/claude-code/) and [Codex](https://www.guards.md/agents/codex/), and wrote down [what each agent needs](https://www.guards.md/agents/). [What `--yolo` turns off in each agent](https://www.guards.md/yolo-mode/) · [Which ignore file each agent reads](https://www.guards.md/ignore-files/)
 
 ---
 
@@ -878,7 +878,7 @@ There is nothing to approve. It works with version 2, and with version 1 from 1.
 - A script that the agent writes and then runs.
 - Secrets that are already in environment variables, in logs or in the chat.
 - Deleting, pushing and uploading.
-OpenCode's shell [runs with your own rights](https://opencode.ai/docs/permissions/). For a session that nobody watches, start it in a container or a virtual machine. [What each agent needs](https://www.guards.md/agents/)
+OpenCode's shell [runs with your own rights](https://opencode.ai/docs/permissions/). For a session that nobody watches, start it in a container or a virtual machine. [What `--auto` and the flags of other agents turn off](https://www.guards.md/yolo-mode/) · [Which ignore file each agent reads](https://www.guards.md/ignore-files/) · [What each agent needs](https://www.guards.md/agents/)
 
 ---
 
@@ -1031,7 +1031,7 @@ Put the entries of your `.claudeignore` into `.claude/settings.json` as Read rul
 
 The last line keeps `.env.example` open. The rules hold in every permission mode. They cover the file tools and commands such as `cat`. [Anthropic names two gaps](https://code.claude.com/docs/en/permissions): a command that reads files without naming them, such as `grep -r pattern .`, and a Python or Node script that opens the file itself.
 
-We ran 85 commands that print a closed file against rules of this kind, in Claude Code 2.1.358 on a Mac. 55 of them still printed it. Without the rules it was all of them. [The test and its commands](https://www.guards.md/evals/#ways)
+We ran 85 commands that print a closed file against rules of this kind, in Claude Code 2.1.358 on a Mac. 55 of them still printed it. Without the rules it was all of them. [More on Claude Code](https://www.guards.md/agents/claude-code/) · [The test and its commands](https://www.guards.md/evals/#ways)
 
 ### Codex: a permission profile in place of .codexignore
 
@@ -1054,10 +1054,11 @@ glob_scan_max_depth = 3
 We tried this profile with `codex sandbox` in Codex 0.180.0 on a Mac. These could not read the file: `cat`, `grep -r`, a line of Python, a shell script and a symbolic link. A hard link, which gives the file a second name, could. The second pattern closes `.env.example` as well. With that file in git, `git status` failed in our try. Then name each file in place of the pattern, such as `"**/.env.local"`.
 
 - **Older settings win.** If `sandbox_mode` is in one of your config files, or you pass `--sandbox`, [Codex uses that and not the profile](https://learn.chatgpt.com/docs/permissions). The exception is an administrator who requires permission profiles.
-- **With `--yolo` there is no sandbox**, and the profile goes with it.
+- **With `--yolo` there is no sandbox**, and the profile goes with it. [The same flag in other agents](https://www.guards.md/yolo-mode/)
 - **On Linux and Windows** Codex looks for matching files when a command starts. A file that is made later [can be read by a command that is already running](https://learn.chatgpt.com/docs/permissions). `glob_scan_max_depth` says how many folders deep it looks.
 - **On Windows we have not tried it.** [A report to OpenAI from December 2026](https://github.com/openai/codex/issues/65402) says that deny entries did not stop a read there, with the `elevated` sandbox of Codex 0.169.0. It was open when we looked on 31 December 2026.
 - **It is a beta.** OpenAI says that profiles may change.
+[More on Codex](https://www.guards.md/agents/codex/)
 
 ### Cursor and Grok Build
 

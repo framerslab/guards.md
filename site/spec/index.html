@@ -463,19 +463,19 @@ Agent loop (model owns the steps):
                 <th role="rowheader" scope="row">Streamed reply chunks</th>
                 <td role="cell" data-label="Check points" class="mono-cell">stream_output</td>
                 <td role="cell" data-label="Flow API" class="mono-cell">createGuardTransformStream() / guardStream()</td>
-                <td role="cell" data-label="Execution rules">Processes chunks via <code>push(chunk) -&gt; flush()</code>, keeping 96 characters of emitted left context by default and holding back <code>holdback_chars</code> (256) of trailing text, extending up to <code>max_token_chars</code> (2048) while a candidate token or multi-part secret prefix touches the end of the buffer.</td>
+                <td role="cell" data-label="Execution rules"><span class="cell">Processes chunks via <code>push(chunk) -&gt; flush()</code>, keeping 96 characters of emitted left context by default and holding back <code>holdback_chars</code> (256) of trailing text, extending up to <code>max_token_chars</code> (2048) while a candidate token or multi-part secret prefix touches the end of the buffer.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Complete messages and tool frames</th>
                 <td role="cell" data-label="Check points" class="mono-cell">input, tool_call, tool_output</td>
                 <td role="cell" data-label="Flow API" class="mono-cell">guardInput() / guardToolCall() / PreToolUse</td>
-                <td role="cell" data-label="Execution rules">Evaluates complete input messages, assembled JSON tool arguments at <code>content_block_stop</code> or <code>function_call_arguments.done</code>, and tool results synchronously before side effects run.</td>
+                <td role="cell" data-label="Execution rules"><span class="cell">Evaluates complete input messages, assembled JSON tool arguments at <code>content_block_stop</code> or <code>function_call_<wbr>arguments.done</code>, and tool results synchronously before side effects run.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">When saving memory after a stream</th>
                 <td role="cell" data-label="Check points" class="mono-cell">memory_write</td>
                 <td role="cell" data-label="Flow API" class="mono-cell">await guardMemoryWrite() at flush()</td>
-                <td role="cell" data-label="Execution rules">Scrubs pattern matches locally before calling an optional single-call classifier (<code>PremiseGuard</code>) prior to durable storage, adding 0 ms to Time-To-First-Token unless synchronous <code>stream_output: block</code> buffering is configured.</td>
+                <td role="cell" data-label="Execution rules"><span class="cell">Scrubs pattern matches locally before calling an optional single-call classifier (<code>PremiseGuard</code>) prior to durable storage, adding 0 ms to Time-To-First-Token unless synchronous <code>stream_output: block</code> buffering is configured.</span></td>
               </tr>
             </tbody>
           </table>
@@ -530,7 +530,7 @@ Agent loop (model owns the steps):
         <h2>10. Set up once, then check on every turn</h2>
         <p class="prose">
           Run <code>npm create guards</code>, <code>npx <span class="nb">guards-md</span> init</code>,
-          <code>uvx <span class="nb">guards-md</span> init</code>, or <code>go run guards.md/cmd/guards-md@latest init</code>
+          <code>uvx <span class="nb">guards-md</span> init</code>, or <code>go run guards.md/<wbr>cmd/<wbr><span class="nb">guards-md@latest</span> init</code>
           with no prior global install. Initialization runs locally offline, inspects
           <code>.gitignore</code>, <code>AGENTS.md</code>, <code>CLAUDE.md</code>, and
           <code>.mcp.json</code> read-only, writes <code>GUARDS.md</code>, and when

@@ -1893,6 +1893,10 @@ html:has(.site-menu:popover-open) {
     margin-right: 0;
   }
 
+  .copy-row code {
+    font-size: 1rem;
+  }
+
   /* The file's name on the left, its two keys on the right, in one row on the narrowest phone too. */
 
   .rule-name {
@@ -3457,7 +3461,7 @@ input[type="radio"] {
   }
 }
 
-@media (max-width: 26.25em) {
+@media (max-width: 30em) {
   .wb-actions {
     width: 100%;
     gap: 4px;
@@ -3467,7 +3471,9 @@ input[type="radio"] {
     flex: 1 1 auto;
     padding-inline: 4px;
   }
+}
 
+@media (max-width: 26.25em) {
   .wb-compiler-bar {
     gap: 6px;
   }

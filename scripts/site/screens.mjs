@@ -123,7 +123,7 @@ const measure = () => {
     if (!el.checkVisibility() || el.closest('.visually-hidden') || el.parentElement.closest('code, pre')) continue;
     const box = el.matches('pre');
     const cell = el.matches('th, td');
-    const strict = box || el.matches('.mono-cell') || (!cell && el.closest('.cmd-box, .copy-row, th, td'));
+    const strict = box || el.matches('.mono-cell') || (!cell && /^(npx|npm|uvx|git|go|node) /.test(el.textContent)) || (!cell && el.closest('.cmd-box, .copy-row, th, td'));
     // A box that holds a file, an example or a picture of a folder keeps its lines: what wraps would read as another setting.
     const keeps = box && !el.matches('.file-pre, .diff-pre') && /\n[ \t]+\S/.test(el.textContent);
     for (const e of ends(el)) {

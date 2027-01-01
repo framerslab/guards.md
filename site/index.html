@@ -338,7 +338,7 @@ boundaries:
         <dl class="pairs">
           <div><dt>A script that the agent writes to a file and then runs.</dt><dd>The check reads the command, not the script behind it. Such a script can open a closed file, or change the list. Keep real keys out of the folder when nobody is watching.</dd></div>
           <div><dt>A program that goes through a folder by itself, a command that packs up the whole folder, or a hard link that gives a file a second name.</dt><dd>The command names no closed file, so the check has nothing to refuse.</dd></div>
-          <div><dt><code class="nb">git add .</code> when <code>.gitignore</code> does not list the file.</dt><dd>List it there, or set up with <code>npx guards-md init <span class="nb">--hooks</span> <span class="nb">--git</span></code>, which also refuses the commit.</dd></div>
+          <div><dt><code class="nb">git add .</code> when <code>.gitignore</code> does not list the file.</dt><dd>List it there, or set up with <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span> <span class="nb">--git</span></code>, which also refuses the commit.</dd></div>
           <div><dt>Secrets that are already in environment variables, shell history or logs.</dt><dd>Keep them out of the shell that starts the agent.</dd></div>
           <div><dt>Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.</dt><dd>If nobody is watching, run the agent in a container or a virtual machine as well. Your project still sits inside it, and GUARDS.md keeps its <code>.env</code> closed there too.</dd></div>
         </dl>
@@ -401,7 +401,7 @@ boundaries:
             <tbody role="rowgroup">
               <tr role="row">
                 <th role="rowheader" scope="row">Claude Code <span class="version">2.1.358</span></th>
-                <td role="cell" data-label="Started with"><code><span class="nb">--dangerously-</span>skip-permissions</code></td>
+                <td role="cell" data-label="Started with"><code><span class="nb">--dangerously-</span><span class="nb">skip-permissions</span></code></td>
                 <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
                 <td role="cell" data-label="Before the first run">Trust the folder when it asks.</td>
               </tr>

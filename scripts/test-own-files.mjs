@@ -1226,7 +1226,12 @@ group(() => {
     const r = p.cli(...args);
     for (const [rel] of clean) is(`${args[0]} keeps each of them in ${rel}, in their order`, r.exit === 0 && p.text(rel).split(markEnd).pop().includes(`\n\n${own[rel]}\n`), r.err + p.text(rel));
   }
-  const [[, text]] = clean;
+  const [[, text], [, list]] = clean;
+  for (const args of [['sync'], ['uninstall']]) {
+    p.put('llms.txt', list.replace('- [GUARDS.md]', `${link}\n- [GUARDS.md]`));
+    p.cli(...args);
+    is(`${args[0]} loses neither of two links in our words, since nobody can say which is ours`, [link, '- [GUARDS.md](/GUARDS.md): '].every((l) => p.text('llms.txt').includes(l)), p.text('llms.txt'));
+  }
   p.put('AGENTS.md', text.replace('## Guardrails', '## Guardrails\n\n- Ask Ann.\n\n## Guardrails'));
   p.cli('init');
   is('a heading in our words above ours goes with the line below it', p.same('AGENTS.md', `${text}\n## Guardrails\n\n- Ask Ann.\n`), p.text('AGENTS.md'));

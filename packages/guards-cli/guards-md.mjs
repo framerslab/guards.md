@@ -8333,15 +8333,22 @@ function readFence(text, doc, block = '') {
   const now = [block, doc === 'llms.txt' ? buildLlmsTxtLinkBlock() : AGENTS_MD_LINK_BLOCK]
     .map((b) => b.split(/\r?\n/).filter((l) => l.trim() !== '' && l !== FENCE_START && l !== FENCE_END).map((l) => lineSum([l])));
   const ours = [...now, ...EARLIER_BLOCKS[doc]].map((version) => linesOfVersion(sums, version)).reduce((most, one) => (one.size > most.size ? one : most));
-  return { lines, plain, start: starts[0], end: ends[0], parts, ours };
+  // Two links in our words with another address: nobody can say which of them is ours.
+  const said = (i, sum) => asOneLine(parts[i].slice(0, sums[i].indexOf(sum) + 1).map((l) => plain[l]));
+  const inDoubt = [...ours.keys()].filter((i) => {
+    const sum = sums[i][ours.get(i) - 1];
+    return parts.some((_, other) => !ours.has(other) && sums[other].includes(sum) && said(other, sum) !== said(i, sum));
+  });
+  return { lines, plain, start: starts[0], end: ends[0], parts, ours, inDoubt };
 }
 
-// A block of ours is written anew as a whole. What a person put between its marks goes below the end mark first, and `moved` is that.
-function moveOwnLinesOut(text, doc, block = '') {
+// A block of ours is written anew as a whole. What a person put between its marks goes below the end mark first, and `moved` is that. When the
+// block is taken out for good (`isLast`), a line in doubt counts as the person's.
+function moveOwnLinesOut(text, doc, { block = '', isLast = false } = {}) {
   const found = readFence(text, doc, block);
   if (!found) return { text, moved: [] };
-  const { lines, plain, start, end, parts, ours } = found;
-  const own = parts.flatMap((part, i) => part.slice(ours.get(i) || 0));
+  const { lines, plain, start, end, parts, ours, inDoubt } = found;
+  const own = parts.flatMap((part, i) => part.slice((!(isLast && inDoubt.includes(i)) && ours.get(i)) || 0));
   while (own.length > 0 && plain[own[0]].trim() === '') own.shift();
   while (own.length > 0 && plain[own[own.length - 1]].trim() === '') own.pop();
   if (own.length === 0) return { text, moved: [] };
@@ -8369,7 +8376,7 @@ function computeHtmlFencedContent(existingText, block, defaultHeader = '') {
     return defaultHeader ? `${defaultHeader}\n\n${block}` : block;
   }
   if (existingText.startsWith('\uFEFF')) return `\uFEFF${computeHtmlFencedContent(existingText.slice(1), block)}`;
-  const { text } = moveOwnLinesOut(existingText, 'llms.txt', block);
+  const { text } = moveOwnLinesOut(existingText, 'llms.txt', { block });
   const { lines, plain } = splitLines(text);
   const { starts, ends } = scanAgentsFenceMarkers(plain);
   if (starts.length > 1 || starts.length !== ends.length || ends[0] < starts[0]) {
@@ -8461,7 +8468,7 @@ export function insertOrUpdateEarlyFence(existingText, block = AGENTS_MD_LINK_BL
   let text = String(existingText ?? '');
   // The mark of an editor in front of the first line stays in front of ours.
   if (text.startsWith('\uFEFF')) return `\uFEFF${insertOrUpdateEarlyFence(text.slice(1), block)}`;
-  ({ text } = moveOwnLinesOut(text, 'AGENTS.md', block));
+  ({ text } = moveOwnLinesOut(text, 'AGENTS.md', { block }));
   const windows = (text.match(/\r\n/g) || []).length;
   const eol = windows > (text.match(/\n/g) || []).length - windows ? '\r\n' : '\n';
   const blockLines = block.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n');
@@ -8521,7 +8528,7 @@ function removeHtmlFence(before, doc) {
     const rest = removeHtmlFence(before.slice(1), doc);
     return rest === null ? null : `\uFEFF${rest}`;
   }
-  const { text } = moveOwnLinesOut(before, doc);
+  const { text } = moveOwnLinesOut(before, doc, { isLast: true });
   const { lines, plain } = splitLines(text);
   const { starts, ends } = scanAgentsFenceMarkers(plain);
   if (starts.length !== 1 || ends.length !== 1 || ends[0] < starts[0]) return null;
@@ -10399,7 +10406,7 @@ function cmdUninstall(args) {
       if (starts.length + ends.length > 0) noPair(file, FENCE_START, FENCE_END);
       return;
     }
-    const { moved } = moveOwnLinesOut(text, doc);
+    const { moved } = moveOwnLinesOut(text, doc, { isLast: true });
     if (moved.length > 0) left.push(keepsOwn(doc, moved));
     const rest = next.replace(/^\uFEFF/, '').trim();
     put(file, (created.has(doc) || note.old) && (rest === '' || rest === header) ? null : next);

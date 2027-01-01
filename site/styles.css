@@ -1507,14 +1507,15 @@ html:has(.site-menu:popover-open) {
 /* A call that asks stands in the beam, in a white light, and its stroke goes on in dashes: it runs after a yes. */
 
 .is-asks .answer::before {
-  left: -36px;
-  width: calc(var(--after) + 24px);
+  --reach: 36px;
+  left: calc(-1 * var(--reach));
+  width: calc(var(--reach) + var(--after));
   background:
-    repeating-linear-gradient(to right, var(--line) 0 5px, transparent 5px 11px) right / calc(100% - 42px) 1px no-repeat,
-    linear-gradient(to bottom, transparent, var(--light) 30%, var(--light) 70%, transparent) 35px 50% / 2px 100% no-repeat,
-    radial-gradient(circle closest-side, var(--light), transparent) 30px 50% / 12px 12px no-repeat,
-    radial-gradient(closest-side, rgb(var(--glow) / 0.5), transparent) 0 50% / 72px 100% no-repeat;
-  transform-origin: 36px 50%;
+    repeating-linear-gradient(to right, var(--line) 0 5px, transparent 5px 11px) right 12px top 50% / calc(100% - var(--reach) - 18px) 1px no-repeat,
+    linear-gradient(to bottom, transparent, var(--light) 30%, var(--light) 70%, transparent) calc(var(--reach) - 1px) 50% / 2px 100% no-repeat,
+    radial-gradient(circle closest-side, var(--light), transparent) calc(var(--reach) - 6px) 50% / 12px 12px no-repeat,
+    radial-gradient(closest-side, rgb(var(--glow) / 0.5), transparent) 0 50% / calc(2 * var(--reach)) 100% no-repeat;
+  transform-origin: var(--reach) 50%;
 }
 
 /* The light where a call is being checked, and the one that goes from the file to that place. */

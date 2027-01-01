@@ -5966,7 +5966,7 @@ function runHookRuntime(deps) {
         const inTurn = (start) => {
           let made = start;
           for (const w of rest.slice(1)) {
-            const values = expand(w, cwd);
+            const values = whenSet(c, [w], () => expand(w, cwd)); // for d in dist build; do rm -rf ./$d: in the loop it is never empty
             const together = w.refs.some((r) => r.all || r.name === '@' || r.name === '*');
             const apart = !together && values.length > 1 && (values.some((fields) => fields.some((one) => /^-(?!\d)/.test(one.text))) || made.length * values.length <= 64);
             made = apart ? made.flatMap((line) => values.map((fields) => [...line, ...fields])) : made.map((line) => [...line, ...values.flat()]);
@@ -8040,7 +8040,7 @@ function runHookRuntime(deps) {
           const handed = () => textsInto(u).join('\n') || null;
           // echo notes | xargs rm -rf: the names come from the pipe.
           const more = u.xargs && !u.own.some((w) => w.text.includes('{}')) ? (handed() || '').slice(0, 20000).split(/\s+/).filter(Boolean).slice(0, 200).map((text) => ({ text })) : [];
-          const words = [...u.own.map(withTemp), ...more];
+          const words = [...u.own.map(withTemp).map((w) => (u.c.loops.length > 0 && (w.from?.refs || []).length > 0 ? { ...w, isFromLoop: true } : w)), ...more];
           const fed = more.length === 0 && u.c.piped ? units.filter((v) => v.c.pipe === u.c.pipe && v.c.n < u.c.n && v.own.length > 0).map((v) => v.own.map((w) => w.text)) : null;
           readCommandWords(words, actionRun, { to: u.to, from: u.from.map((w) => w.text), fed, handed, dir: u.dirs[0], isAway: running.isAway });
         }
@@ -8353,11 +8353,13 @@ function runHookRuntime(deps) {
     const has = (...names) => flags.some(([flag]) => names.includes(flag));
     if (/^(?:npm|pnpm|yarn|bun)$/.test(it.program) && !(it.program === 'bun' && /\.[cm]?[jt]sx?$/.test(plain[0] === 'run' ? plain[1] : plain[0]))) {
       const isRun = /^(?:run|run-script|rum|urn)$/.test(plain[0]);
-      const name = isRun ? plain[1] : it.program === 'npm' ? { t: 'test', tst: 'test', test: 'test', start: 'start', stop: 'stop', restart: 'restart', version: 'version' }[plain[0]] : plain[0];
+      const isEvery = it.program === 'yarn' && plain[0] === 'workspaces' && plain[1] === 'run';
+      const name = isEvery ? plain[2] : isRun ? plain[1] : it.program === 'npm' ? { t: 'test', tst: 'test', test: 'test', start: 'start', stop: 'stop', restart: 'restart', version: 'version' }[plain[0]] : plain[0];
+      if (name === 'version' && !isRun && !plain[1]) return found; // it only says the versions
       if (!name || (!isRun && it.program === 'pnpm' && /^(?:deploy|publish|add|install|i|exec|dlx)$/.test(name))) return found;
       const rest = it.words.slice(it.words.findIndex((w) => w.text === name) + 1).map((w) => w.text).filter((text) => text !== '--').map(forShell).join(' ');
       const wanted = values('-w', '--workspace', '-F', '--filter');
-      for (const one of packagesAt(hPath.resolve(at, values('--prefix', '-C', '--dir', '--cwd').pop() || '.'), wanted.length > 0 || has('-r', '--recursive', '-ws', '--workspaces'), wanted)) {
+      for (const one of packagesAt(hPath.resolve(at, values('--prefix', '-C', '--dir', '--cwd').pop() || '.'), wanted.length > 0 || isEvery || has('-r', '--recursive', '-ws', '--workspaces'), wanted)) {
         for (const key of [`pre${name}`, name, `post${name}`]) {
           const text = Object.prototype.hasOwnProperty.call(one.scripts, key) ? one.scripts[key] : '';
           if (typeof text === 'string') give(`${one.dir}\n${key}`, key === name && rest ? `${text} ${rest}` : text, one.dir);
@@ -8374,9 +8376,9 @@ function runHookRuntime(deps) {
       const dir = hPath.resolve(at, values('-C', '--directory', '-d', '--working-directory').pop() || '.');
       const named = values('-f', '--file', '--makefile', '--justfile').pop();
       const file = (named ? [named] : isJust ? ['justfile', 'Justfile', '.justfile'] : ['GNUmakefile', 'makefile', 'Makefile']).map((one) => hPath.resolve(dir, one)).find((one) => smallText(one));
-      if (!file || has('-n', '--dry-run', '--just-print')) return found;
+      if (!file || has('-n', '--dry-run', '--just-print', '--show', '-s', '--summary', '--list', '-l', '--evaluate')) return found;
       const { rules, fill } = targetsIn(smallText(file), isJust);
-      const wanted = plain.filter((word) => !word.includes('=')).slice(0, isJust ? 1 : undefined); // behind a recipe stand its values
+      const wanted = plain.filter((word) => !word.includes('=')).filter((word, i) => !isJust || i === 0 || rules.has(word)); // behind a recipe stand its values, or more recipes
       const queue = wanted.length > 0 ? wanted : Array.from(rules.keys()).filter((one) => !one.startsWith('.')).slice(0, 1);
       for (let i = 0; i < queue.length && i < 200; i += 1) {
         const rule = rules.get(queue[i]);
@@ -8420,7 +8422,7 @@ function runHookRuntime(deps) {
     return gitAliases.get(name);
   };
 
-  const actionRun = { found: actionFound, left: 200000, scripts: (it, dir) => scriptsOf(it, dir), folder: (dir, text) => hPath.resolve(dir, text), gitAlias };
+  const actionRun = { root: repoRootReal, found: actionFound, left: 200000, scripts: (it, dir) => scriptsOf(it, dir), folder: (dir, text) => hPath.resolve(dir, text), gitAlias };
 
   // What git can't bring back. In the project a new file that is deleted by its own name goes through; a changed one, a folder, a pattern and
   // everything outside the project is looked at.
@@ -8451,6 +8453,7 @@ function runHookRuntime(deps) {
     if (!hFs.existsSync(abs)) return '';
     if (!under(repoRootReal, target)) return under(target, repoRootReal) ? 'the project stands in that folder' : 'it is outside the project';
     const rel = hPath.relative(repoRootReal, target).replace(/\\/g, '/');
+    if (/^\.git\/(?:.*\/)?[\w.-]+\.lock$/.test(rel)) return ''; // what a git that was stopped leaves behind
     if (/^\.git(?:\/|$)/.test(rel)) return 'that is where git keeps its copies';
     if (AGAIN_RE.test(rel)) return '';
     if (!isWhole) return lostFiles(unsavedIn(rel, { isNew: false }) || [], CHANGES); // by its own name: a changed file counts, a new one goes
@@ -8461,7 +8464,10 @@ function runHookRuntime(deps) {
   };
   const lostByFind = (words, place) => {
     const end = words.findIndex((word) => /^[-(!]/.test(word));
-    const names = words.flatMap((word, i) => (/^-i?name$/.test(words[i - 1]) ? [nameTest(word)] : []));
+    if (words.some((word, i) => /^-i?name$/.test(words[i - 1]) && word === '.git')) return 'that is where git keeps its copies';
+    if (words.includes('-empty')) return ''; // nothing is in them
+    const isNot = (i) => /^(?:!|-not)$/.test(words[i - 2] || '');
+    const names = words.flatMap((word, i) => (/^-i?name$/.test(words[i - 1]) && !isNot(i) ? [nameTest(word)] : []));
     for (const text of end === 0 ? ['.'] : words.slice(0, end === -1 ? undefined : end)) {
       const lost = /\uE001|__UNKNOWN__/.test(text) ? 'the line does not say which folder that is' : lostWith(place(text), { isWhole: true, names, isFolderName: words.some((word, i) => word === 'd' && words[i - 1] === '-type') });
       if (lost) return lost;
@@ -8499,14 +8505,19 @@ function runHookRuntime(deps) {
       if (it.program === 'rmdir' && !isWhole) return ''; // it takes empty folders only
       const named = words.filter((w) => w.text && !/^-./.test(w.text) && !(windows && /^\/[a-z]$/i.test(w.text)));
       if (named.length === 0 && it.fed) return lostFrom(it.fed, dir);
-      for (const { text } of named) {
+      for (const { text, isFromLoop } of named) {
         if (isOpen(text)) {
-          if (isWhole) return `the line does not say what ${shown(text)} is`;
+          const front = text.slice(0, text.search(/\uE001|__UNKNOWN__/));
+          if (AGAIN_RE.test(front) || (/[\\/]/.test(front) && tempFolders.some((folder) => under(folder, place(front)) && !samePath(folder, place(`${front}x`))))) continue; // build/$VERSION, /tmp/shop-$$
+          if (AGAIN_RE.test(text.slice(text.search(/\uE002(?!.*\uE002)|__UNKNOWN__(?!.*__UNKNOWN__)/)).replace(/^(?:\uE002|__UNKNOWN__)/, ''))) continue; // rm -rf "$ROOT/dist"
+          if (isWhole || isFromLoop) return `the line does not say what ${shown(text)} is`;
           continue;
         }
         const cut = text.search(/[*?[]/);
+        const last = text.replace(/\/+$/, '').split('/').pop();
+        if (cut !== -1 && !/[*?[]/.test(last) && AGAIN_RE.test(`/${last}`)) continue; // **/node_modules
         const from = cut === -1 ? text : text.slice(0, text.lastIndexOf('/', cut) + 1) || '.';
-        const lost = lostWith(place(from), { isWhole: isWhole || cut !== -1, first: cut === -1 ? '' : text.slice(text.lastIndexOf('/', cut) + 1).split('/')[0] });
+        const lost = lostWith(place(from), { isWhole: isWhole || isFromLoop || cut !== -1, first: cut === -1 ? '' : text.slice(text.lastIndexOf('/', cut) + 1).split('/')[0] });
         if (lost) return lost;
       }
       return '';
@@ -8531,7 +8542,9 @@ function runHookRuntime(deps) {
     if (it.program !== 'git') return '';
     const home = values(flags, '-C').reduce((at, one) => hPath.resolve(at, one), dir);
     if (!under(repoRootReal, resolveRealPathBestEffort(home))) return '';
-    const rels = (list) => (list.length > 0 ? list : ['.']).filter((text) => !isOpen(text)).map((text) => hPath.relative(repoRootReal, resolveRealPathBestEffort(hPath.resolve(home, text.replace(/^:\/?/, '')))) || '.');
+    const rels = (list) => (list.some((text) => !/^:[!^(]/.test(text)) ? list.filter((text) => !/^:[!^]/.test(text)) : ['.']).filter((text) => !isOpen(text)).map((text) => hPath.relative(repoRootReal, resolveRealPathBestEffort(hPath.resolve(/^:(?:\/|\(top\))/.test(text) ? repoRootReal : home, text.replace(/^:(?:\(top\)|\/)?/, '')))) || '.');
+    // These work on the whole tree, whatever folder they are started in.
+    const everywhere = () => lostFiles(unsavedIn('.', { isNew: false }) || [], CHANGES);
     const among = (list, how) => lostFiles(rels(list).flatMap((rel) => unsavedIn(rel, how) || []), how.isNew === false && how.isTracked !== false ? CHANGES : undefined);
     const behind = it.words.slice(it.words.findIndex((w) => w.text === plain[0]) + 1).map((w) => w.text).filter((text, i, all) => !/^(?:-e|--exclude)$/.test(text) && !(plain[0] === 'clean' && /^(?:-e|--exclude)$/.test(all[i - 1])));
     const dashes = behind.indexOf('--');
@@ -8540,17 +8553,22 @@ function runHookRuntime(deps) {
       if (has('-n', '--dry-run') || !has('-f', '--force')) return '';
       return has('-X') ? '' : among(behind.filter((text) => !/^-/.test(text)), { isTracked: false }); // what git ignores counts as build output
     }
-    if (plain[0] === 'reset') return has('--hard') ? among([], { isNew: false }) : '';
-    if (plain[0] === 'switch') return has('-f', '--force', '--discard-changes') ? among([], { isNew: false }) : '';
+    if (plain[0] === 'reset') return has('--hard') ? everywhere() : '';
+    if (plain[0] === 'switch') return has('-f', '--force', '--discard-changes') ? everywhere() : '';
     if (plain[0] === 'checkout') {
-      if (has('-f', '--force')) return among([], { isNew: false });
+      if (has('-f', '--force') && paths.length === 0) return everywhere();
       const named = paths.length > 0 ? paths : dashes !== -1 && it.fed ? ['.'] : plain.slice(1).filter((text) => text === '.' || (!has('-b', '-B') && hFs.existsSync(hPath.resolve(home, text)) && /[./]/.test(text)));
       return named.length > 0 ? among(named, { isNew: false }) : '';
     }
     if (plain[0] === 'rm') return has('-f', '--force') && !has('--cached') ? among(plain.slice(1), { isNew: false }) : '';
     if (plain[0] === 'checkout-index') return has('-f', '--force') ? among(has('-a', '--all') ? [] : plain.slice(1), { isNew: false }) : '';
     if (plain[0] === 'restore') return has('--staged', '-S') && !has('--worktree', '-W') ? '' : among(plain.slice(1), { isNew: false });
-    if (plain[0] === 'stash') return /^(?:drop|clear)$/.test(plain[1] || '') && gitAnswers(['stash', 'list']) ? 'git drops what was put aside there' : '';
+    if (plain[0] === 'stash') {
+      if (!/^(?:drop|clear)$/.test(plain[1] || '')) return '';
+      if (gitAnswers(['stash', 'list'])) return 'git drops what was put aside there';
+      const isPutAside = actionFound.some((one) => one.program === 'git' && one.args().plain[0] === 'stash' && /^(?:push|save|)$/.test(one.args().plain[1] || '')); // git stash && git stash drop
+      return isPutAside ? everywhere() : '';
+    }
     return '';
   };
   const values = (flags, name) => flags.filter(([flag, value]) => flag === name && value).map(([, value]) => value);

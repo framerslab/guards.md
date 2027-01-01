@@ -5634,7 +5634,7 @@ const ACTION_PROGRAMS = {
   lerna: { takes: '--concurrency --loglevel --scope --ignore --registry --dist-tag --preid --message -m' },
   'semantic-release': { takes: '-b --branches -r --repository-url -t --tag-format -p --plugins -e --extends' },
   'release-it': { takes: '-c --config -i --increment --preReleaseId' },
-  cargo: { takes: '--manifest-path --registry --index --token -p --package --target --target-dir --config --color -j --jobs -F --features -Z -C', drops: '+*' },
+  cargo: { takes: '--version --vers --manifest-path --registry --index --token -p --package --target --target-dir --config --color -j --jobs -F --features -Z -C', drops: '+*' },
   twine: { takes: '-r --repository --repository-url -i --identity -u --username -p --password -c --comment --config-file --cert --client-cert' },
   uv: { takes: '--index -u --username -p --password -t --token --publish-url --check-url --directory --project --config-file --cache-dir --color --python' },
   poetry: { takes: '-C --directory -P --project -r --repository -u --username -p --password --cert --client-cert' },
@@ -5830,7 +5830,7 @@ const ACTION_STARTERS = {
 };
 const actionStarters = byProgram(ACTION_STARTERS);
 // A package whose program has another name.
-const PACKAGE_PROGRAMS = { '@changesets/cli': 'changeset', 'aws-cdk': 'cdk', 'cdktf-cli': 'cdktf', 'firebase-tools': 'firebase', 'netlify-cli': 'netlify', '@railway/cli': 'railway', '@vscode/vsce': 'vsce', '@aws-amplify/cli': 'amplify' };
+const PACKAGE_PROGRAMS = { '@changesets/cli': 'changeset', 'aws-cdk': 'cdk', 'cdktf-cli': 'cdktf', 'firebase-tools': 'firebase', 'netlify-cli': 'netlify', '@railway/cli': 'railway', 'eas-cli': 'eas', '@vscode/vsce': 'vsce', '@aws-amplify/cli': 'amplify' };
 const CONTAINER_RE = /^(?:docker|docker-compose|podman|podman-compose|nerdctl|kubectl|oc)$/;
 const PYTHON_RE = /^(?:python[0-9.]*|pypy[0-9.]*|py)$/;
 const SCRIPT_RUNTIME_RE = /^(?:node(?:js)?|bun|deno|tsx|ts-node)$/;
@@ -6149,7 +6149,11 @@ function readActionCommands(text, run, { depth = 0, vars = new Map(), given = ()
     for (const word of isSet ? words : /^(?:export|declare|typeset|readonly|local)$/.test(words[0]?.text) ? words.slice(1) : []) {
       if (!ASSIGNS_RE.test(word.text)) continue; // export X
       const set = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(word.text);
-      if (set && set[2].length <= 2000 && !set[2].includes('\uE001')) vars.set(set[1], set[2]);
+      const asked = set && /^\uE001\d+\uE002$/.test(set[2]) ? word.refs[Number(/\d+/.exec(set[2])[0])]?.where : '';
+      const known = { NEW: '/tmp/.made', root: run.root, cwd: dir }[asked];
+      if (known) vars.set(set[1], known);
+      else if (set && set[2].length <= 2000 && set[2].replace(/\uE001\d+\uE002/g, '') !== '') vars.set(set[1], set[2].replace(/\uE001\d+\uE002/g, UNKNOWN));
+      else if (set && set[2] === '') vars.set(set[1], '');
       else vars.delete(/^\w*/.exec(word.text)[0]);
     }
     const fed = c.piped ? before.get(c.pipe) : undefined;
@@ -6202,10 +6206,10 @@ const ACTION_COMMANDS = {
   },
   deploy: {
     wrangler: ['deploy|delete ~--dry-run', 'publish ~--dry-run', 'pages deploy|publish', 'versions|triggers deploy ~--dry-run', 'rollback'],
-    vercel: ['deploy|promote|rollback|redeploy', '!activity|agent|alias|api|bisect|blob|build|buy|cache|certs|contract|crons|curl|dev|develop|dns|domains|edge-config|env|flags|git|guidance|help|httpstat|i|init|inspect|install|integration|integration-resource|link|list|login|logout|logs|ls|mcp|metrics|microfrontends|open|project|projects|pull|redirects|remove|rm|rolling-release|rr|routes|sandbox|secrets|skills|switch|target|targets|team|teams|telemetry|tokens|upgrade|usage|webhooks|whoami'],
+    vercel: ['deploy|promote|rollback|redeploy|remove|rm', '!activity|agent|alias|api|bisect|blob|build|buy|cache|certs|contract|crons|curl|dev|develop|dns|domains|edge-config|env|flags|git|guidance|help|httpstat|i|init|inspect|install|integration|integration-resource|link|list|login|logout|logs|ls|mcp|metrics|microfrontends|open|project|projects|pull|redirects|remove|rm|rolling-release|rr|routes|sandbox|secrets|skills|switch|target|targets|team|teams|telemetry|tokens|upgrade|usage|webhooks|whoami'],
     'netlify|ntl': ['deploy'],
     'fly|flyctl': ['deploy', 'launch ~--no-deploy', 'apps|app destroy|restart|suspend', 'destroy|restart|suspend', 'scale count|vm|memory', 'machine|machines|m destroy|stop|restart|update'],
-    railway: ['up|deploy|redeploy'],
+    railway: ['up|deploy|redeploy|down'],
     heroku: ['container:release', 'rollback|releases:rollback', 'pipelines:promote', 'ps:scale|ps:restart|ps:stop|restart|scale', 'apps:destroy|destroy|apps:delete'],
     git: ['push heroku|dokku|*git.heroku.com* ~--dry-run|-n'],
     'kubectl|oc': ['apply|create|delete|replace|patch|scale|set !view-last-applied|edit-last-applied|set-last-applied ~--dry-run', 'rollout restart|undo'],
@@ -6217,7 +6221,7 @@ const ACTION_COMMANDS = {
     sam: ['deploy|sync|delete'],
     'serverless|sls': ['deploy !list', 'remove'],
     gcloud: ['run|app|functions deploy', 'run services replace|update|update-traffic', 'builds submit', 'run services|jobs delete', 'functions delete', 'app versions delete|stop|migrate', 'app services set-traffic', 'compute instances delete|stop|reset|suspend', 'container clusters delete|resize', 'deploy releases create|promote'],
-    aws: ['cloudformation deploy|create-stack|update-stack|delete-stack|execute-change-set', 'lambda update-function-code ~--dry-run', 'ecs update-service', 'deploy create-deployment', 'ec2 terminate-instances|stop-instances|reboot-instances ~--dry-run', 'ecs create-service|delete-service|run-task|stop-task', 'lambda delete-function|publish-version|update-alias', 'elasticbeanstalk update-environment|terminate-environment', 'amplify start-job|start-deployment', 'apigateway create-deployment'],
+    aws: ['s3 sync|cp *dist|*dist/|*build|*build/|*out|*out/|*public|*public/|*site|*site/|*www|*www/ s3://* ~--dryrun', 'cloudformation deploy|create-stack|update-stack|delete-stack|execute-change-set', 'lambda update-function-code ~--dry-run', 'ecs update-service', 'deploy create-deployment', 'ec2 terminate-instances|stop-instances|reboot-instances ~--dry-run', 'ecs create-service|delete-service|run-task|stop-task', 'lambda delete-function|publish-version|update-alias', 'elasticbeanstalk update-environment|terminate-environment', 'amplify start-job|start-deployment', 'apigateway create-deployment'],
     firebase: ['deploy ~--dry-run'],
     amplify: ['publish|push'],
     az: ['webapp up|deploy', 'containerapp up', 'deployment group create', 'functionapp deployment source config-zip', 'group delete', 'webapp|functionapp|containerapp|vm|aks delete|stop|restart'],
@@ -6396,7 +6400,7 @@ const ACTION_ADDRESSES = {
     'api.github.com/graphql mergepullrequest|enablepullrequestautomerge|enqueuepullrequest|createcommitonbranch|updatepullrequestbranch|mergebranch|createref|updateref',
     ...['merge_requests/*/merge', 'merge_requests/*/rebase', 'repository/commits', 'repository/files/*', 'repository/branches', 'repository/tags'].map((path) => `*/api/v4/projects/*/${path}`),
   ],
-  post_public: ['api.x.com/2/tweets', 'api.twitter.com/2/tweets', 'api.linkedin.com/rest/posts', 'api.linkedin.com/v2/posts', 'api.linkedin.com/v2/ugcposts', 'api.linkedin.com/v2/shares', '*/xrpc/com.atproto.repo.createrecord', '*/api/v1/statuses', ...GITHUB_POSTS, 'api.github.com/gists', 'api.github.com/user/repos', 'api.github.com/orgs/*/repos', 'api.github.com/graphql addcomment|createissue|createpullrequest|addpullrequestreview|submitpullrequestreview|creatediscussion|adddiscussioncomment|createrepository'],
+  post_public: [...['issues', 'issues/*/notes', 'merge_requests', 'merge_requests/*/notes', 'merge_requests/*/discussions', 'releases', 'snippets'].map((path) => `*/api/v4/projects/*/${path}`), 'api.x.com/2/tweets', 'api.twitter.com/2/tweets', 'api.linkedin.com/rest/posts', 'api.linkedin.com/v2/posts', 'api.linkedin.com/v2/ugcposts', 'api.linkedin.com/v2/shares', '*/xrpc/com.atproto.repo.createrecord', '*/api/v1/statuses', ...GITHUB_POSTS, 'api.github.com/gists', 'api.github.com/user/repos', 'api.github.com/orgs/*/repos', 'api.github.com/graphql addcomment|createissue|createpullrequest|addpullrequestreview|submitpullrequestreview|creatediscussion|adddiscussioncomment|createrepository'],
   publish_package: ['registry.npmjs.org/*', 'upload.pypi.org/legacy', 'api.github.com/repos/*/releases', 'uploads.github.com/repos/*/releases/*/assets'],
   spend_money: ['charges', 'payment_intents', 'transfers', 'payouts', 'refunds', 'topups', 'payment_links', 'subscriptions', 'invoices', 'checkout/sessions'].map((path) => `api.stripe.com/v1/${path}*`),
 };
@@ -6429,7 +6433,7 @@ function requestOf({ program, words, args, code, handed }) {
     const body = flags.filter(([flag, given]) => given !== null && /^(?:-d|--data(?:-[a-z]+)?|--json|-F|--form(?:-string)?|-T|--upload-file)$/.test(flag));
     const method = valuesOf(flags, ['-X', '--request']).pop();
     const asks = flags.some(([flag]) => /^(?:-G|--get|-I|--head)$/.test(flag));
-    return { places: [...plain, ...valuesOf(flags, ['--url'])], sends: method === undefined ? body.length > 0 && !asks : sendsBy(method), body: body.map(([, given]) => given).join('\n'), mail: flags.some(([flag]) => flag === '--mail-rcpt') };
+    return { method, places: [...plain, ...valuesOf(flags, ['--url'])], sends: method === undefined ? body.length > 0 && !asks : sendsBy(method), body: body.map(([, given]) => given).join('\n'), mail: flags.some(([flag]) => flag === '--mail-rcpt') };
   }
   if (program === 'wget') {
     const { plain, flags } = args();
@@ -6448,7 +6452,13 @@ function requestOf({ program, words, args, code, handed }) {
     const { plain, flags } = argumentsOf(words, { takes: '-X --method -f --raw-field -F --field --input -H --header --hostname -q --jq -t --template -p --preview --cache' });
     const body = valuesOf(flags, ['-f', '--raw-field', '-F', '--field', '--input']);
     const method = valuesOf(flags, ['-X', '--method']).pop();
-    return { places: [`api.github.com/${(plain[1] || '').replace(/^\//, '')}`], sends: method === undefined ? body.length > 0 : sendsBy(method), body: body.join('\n') };
+    return { method, places: [`api.github.com/${(plain[1] || '').replace(/^\//, '')}`], sends: method === undefined ? body.length > 0 : sendsBy(method), body: body.join('\n') };
+  }
+  if (/^(?:invoke-restmethod|invoke-webrequest|irm|iwr)$/.test(program)) {
+    const behind = (flag) => words[words.findIndex((word) => flag.test(word.text)) + 1]?.text;
+    const has = (flag) => words.some((word) => flag.test(word.text));
+    const method = has(/^-m(?:e(?:t(?:h(?:o(?:d)?)?)?)?)?$/i) ? behind(/^-m(?:e(?:t(?:h(?:o(?:d)?)?)?)?)?$/i) : undefined;
+    return { method, places: [has(/^-uri?$/i) ? behind(/^-uri?$/i) : words[1]?.text || ''], sends: method === undefined ? has(/^-(?:body|infile|form)$/i) : sendsBy(method), body: has(/^-body$/i) ? behind(/^-body$/i) || '' : '' };
   }
   if (program === 'stripe' && args().plain[0] === 'post') return { places: [`api.stripe.com/${(args().plain[1] || '').replace(/^\//, '')}`], sends: true, body: '' };
   return null;
@@ -6545,6 +6555,12 @@ function destroyingSql(sql, mysql = false) {
 // What a command does to data by SQL, in MongoDB's or in Redis's own language: how it is named in the answer, or ''.
 function destroysData(it) {
   const { program, args, line, handed } = it;
+  const request = it.request();
+  if (/^delete$/i.test(request?.method || '') && request.places.some((text) => /^api\.github\.com\/repos\/[^/]+\/[^/]+$|\/api\/v4\/projects\/[^/]+$/.test(placeOfAddress(text).place))) return line();
+  // c.execute('DROP TABLE users') in a one-line program
+  for (const code of it.code()) {
+    for (const call of code.matchAll(/\b(?:execute|executescript|executemany|query|exec|run|raw|unsafe|sql)\s*\(?\s*(['"`]{1,3})([^'"`]{4,2000})\1/gi)) if (destroyingSql(call[2])) return line();
+  }
   const handedOn = (said) => `${said.replace(/\s+/g, ' ').slice(0, 80)} | ${program}`;
   const client = actionSqlClients().get(program);
   if (client) {
@@ -6636,7 +6652,7 @@ const ACTION_TOOLS = {
   post_public: [
     { at: 'social', verbs: 'post tweet publish submit reply comment share create send', not: 'dm dms message messages' },
     { at: 'social', verbs: 'upload', nouns: 'video videos' },
-    { at: 'code', verbs: 'create write submit open post publish', nouns: 'issue issues pull pr merge mr review reviews comment comments note notes gist gists release releases repository repositories repo discussion discussions snippet reply', not: 'branch label labels milestone webhook hook project link sub' },
+    { at: 'code', verbs: 'create write submit open post publish save', nouns: 'issue issues pull pr merge mr review reviews comment comments note notes gist gists release releases repository repositories repo discussion discussions snippet reply', not: 'branch label labels milestone webhook hook project link sub' },
     { at: 'code', verbs: 'add', nouns: 'comment comments reply review note' },
     { at: 'code', verbs: 'reply comment' },
     { at: 'alone', verbs: 'create write submit open post publish add reply comment', nouns: 'issue pull pr discussion release gist repository' },
@@ -6959,8 +6975,8 @@ export function coveringAction(policy, { toolName = '', toolArgs, command, host 
 export function readCommandWords(words, run, { to = [], from = [], fed = null, handed = () => null, dir = '', isAway = false } = {}) {
   // A word that is only a variable nobody knows may be no word, or several.
   const own = words.map((word) => (typeof word === 'string' ? madeWord(word)
-    : word.text === UNKNOWN && !word.quoted ? { ...madeWord('\uE0010\uE002'), refs: [{ name: word.from?.refs?.[0]?.name ?? '' }] }
-      : { ...madeWord(word.text), quoted: Boolean(word.quoted) }));
+    : word.text === UNKNOWN && !word.quoted ? { ...madeWord('\uE0010\uE002'), refs: [{ name: word.from?.refs?.[0]?.name ?? '' }], isFromLoop: word.isFromLoop }
+      : { ...madeWord(word.text), quoted: Boolean(word.quoted), isFromLoop: word.isFromLoop }));
   followCommand(own, to.map((word) => (typeof word === 'string' ? madeWord(word) : word)), handed, run, { dir, isAway, from, fed });
 }
 

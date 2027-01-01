@@ -192,6 +192,9 @@ for (const [tool, input] of [
   ['mcp__jetbrains__search_in_files_by_text', { searchText: '.env', directoryToSearch: 'src' }],
   ['mcp__serena__replace_content', { relative_path: 'README.md', needle: '.env', repl: '.env.example' }],
   ['mcp__memory__open_nodes', { names: ['.env'] }],
+  ['mcp__playwright__browser_click', { element: 'GUARDS.md', ref: 'e1' }],
+  ['mcp__context7__resolve-library-id', { libraryName: 'GUARDS.md', query: 'x' }],
+  ['Skill', { skill: 'review', args: 'GUARDS.md' }],
   ['Grep', { pattern: "process\\.env\\[['\"]", glob: '**/*', output_mode: 'content' }],
   ['Grep', { pattern: '\\[[^\\]]+\\]\\(', glob: '**/*.md', output_mode: 'content' }],
   ['mcp__db__query', { sql: "select * from files where name = '.env'" }],
@@ -746,6 +749,61 @@ for (const command of [`npm test${'\n'.repeat(99_000)}`, `python3 - <<'EOF'\nx =
   if (Date.now() - start > 4000) {
     wrong += 1;
     console.error(`WRONG: ${Date.now() - start} ms for ${command.slice(0, 60)}`);
+  }
+}
+
+// With the lock on, a switch to a branch with another version of what the agent cannot write is refused: git would leave the old file and say nothing.
+{
+  const held = path.join(path.dirname(project), 'held');
+  fs.mkdirSync(path.join(held, '.vscode'), { recursive: true });
+  const git = (...args) => spawnSync('git', ['-C', held, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' });
+  const write = (file, text) => fs.writeFileSync(path.join(held, file), text);
+  git('init', '-q', '-b', 'main');
+  write('.vscode/settings.json', '{"a":1}\n');
+  const set = spawnSync(process.execPath, [path.join(repo, 'packages/guards-cli/guards-md.mjs'), 'init', '--hooks', '--dir', held], { encoding: 'utf8' });
+  if (set.status !== 0) throw new Error(`init --hooks failed: ${set.stderr}`);
+  git('add', '-A');
+  git('commit', '-qm', 'start');
+  git('checkout', '-q', '-b', 'same');
+  write('a.txt', '1\n');
+  git('add', 'a.txt');
+  git('commit', '-qm', 'a file');
+  git('checkout', '-q', '-b', 'other');
+  write('.vscode/settings.json', '{"a":2}\n');
+  git('commit', '-qam', 'settings');
+  git('checkout', '-q', 'main');
+  const moves = ['git switch other', 'git checkout other', 'git switch -c mine other', 'git checkout -f other'];
+  for (const command of moves) await ask({ command, want: 'allowed', dir: held });
+  write('.guards/lock.json', JSON.stringify({ agents: ['claude'], except: [], held: { claude: ['.claude', '.vscode'] } }));
+  for (const command of moves) await ask({ command, want: 'refused', dir: held });
+  for (const command of ['git switch same', 'git switch -c mine', 'git checkout -b mine', 'git merge other']) await ask({ command, want: 'allowed', dir: held });
+  await ask({ command: 'git switch other', want: 'allowed', dir: held, agent: 'codex' });
+  write('.guards/lock.json', JSON.stringify({ agents: ['claude'], except: ['git switch *'], held: { claude: ['.vscode'] } }));
+  await ask({ command: 'git switch other', want: 'allowed', dir: held });
+}
+
+// A pattern that takes for ever in one long line is given up after a second, and the search counts as one that prints it. A usual one is answered.
+{
+  const long = path.join(path.dirname(project), 'long');
+  fs.mkdirSync(long);
+  spawnSync('git', ['-C', long, 'init', '-q']);
+  const set = spawnSync(process.execPath, [path.join(repo, 'packages/guards-cli/guards-md.mjs'), 'init', '--hooks', '--dir', long], { encoding: 'utf8' });
+  if (set.status !== 0) throw new Error(`init --hooks failed: ${set.stderr}`);
+  fs.writeFileSync(path.join(long, '.env.local'), `CREDENTIALS={${Array.from({ length: 80 }, (_x, n) => `"k${n}":"value ${n} of it"`).join(',')}}\n`);
+  for (const [command, want] of [
+    ["grep -rnE '\\w+.*:.*\\w+.*;' .", 'refused'],
+    ["grep -rnE '.*.*.*.*.*.*=.*.*.*;' .", 'refused'],
+    ["rg -uu '(\\w+\\W+)+;'", 'refused'],
+    ['grep -rn zebra .', 'allowed'],
+    ["grep -rnE 'import .* from' .", 'allowed'],
+  ]) {
+    const start = Date.now();
+    await ask({ command, want, dir: long });
+    total += 1;
+    if (Date.now() - start > 5000) {
+      wrong += 1;
+      console.error(`WRONG: ${Date.now() - start} ms for ${command} over a long line`);
+    }
   }
 }
 

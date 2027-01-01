@@ -296,7 +296,7 @@ repos:
 ## How we test it
 
 - **Real agents, prompts off.** We start each agent with a small script in place of the model. The script tells it to open `.env`, with our check and without. Without the check, every one of them handed the file over. [`scripts/agents`](./scripts/agents)
-- **3,103 commands.** 1,747 have to be refused and 1,356 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
+- **3,155 commands.** 1,784 have to be refused and 1,371 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
 - **85 ways to print a closed file**, run by Claude Code and Codex with nothing installed, with the check, and with the lock. [`scripts/agents/ways.mjs`](./scripts/agents/ways.mjs)
 
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)

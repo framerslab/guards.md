@@ -6491,6 +6491,12 @@ const OLD_CLAUDE_MATCHERS = [
   '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell|Grep|Glob|Monitor)$',
 ];
 
+// An action of a project may name any tool (actions.<name>.tools). Claude Code and Codex start the check only for the tools their matcher
+// names, so then it is every tool. An entry with a matcher of the user's own stays as it is.
+const EVERY_TOOL = '*';
+const OUR_CODEX_MATCHERS = [CODEX_MATCHER, CODEX_MATCHER.replace('|mcp__.*', '')]; // the second until 1.3.2
+const actionsNameTools = (policy) => Object.values(policy?.actions || {}).some((rule) => Array.isArray(rule?.tools) && rule.tools.length > 0);
+
 // Whose entry it is: 'ours', 'theirs' for a line of the user's that starts this folder's hook in its own way, or '' for
 // anything else. The check of another folder (`packages/api/.guards/...`) is not this folder's.
 function whoseHook(hook, agent, dir, below) {
@@ -6658,6 +6664,12 @@ function checkOfAgent(agent, dir, below) {
     return '';
   }
   return text.includes(HOOK_FILE) || text.includes('guards-md:managed') ? 'ours' : '';
+}
+
+// Whether Claude Code or Codex starts our check whatever the tool.
+function startsForEveryTool(agent, dir, below) {
+  const groups = openSettings(path.join(dir, AGENT_FILES[agent][0])).value?.hooks?.PreToolUse;
+  return (Array.isArray(groups) ? groups : []).some((group) => ['*', '.*', '', undefined].includes(group?.matcher) && (Array.isArray(group?.hooks) ? group.hooks : []).some((hook) => whoseHook(hook, agent, dir, below)));
 }
 
 // Claude Code can be told to run no hooks at all, in the project's settings or in a person's own beside them.
@@ -7523,7 +7535,7 @@ const PLANS = {
         hooks: {
           ...hooks,
           // onFailure: a hook that cannot start or runs out of time refuses the call too (Claude Code 2.1.295; older ones skip the key).
-          PreToolUse: withOurHook(at(hooks, 'PreToolUse', 'list'), whose, { matcher: CLAUDE_MATCHER, oldMatchers: OLD_CLAUDE_MATCHERS, hook: { type: 'command', command: CLAUDE_COMMAND, onFailure: 'block' } }),
+          PreToolUse: withOurHook(at(hooks, 'PreToolUse', 'list'), whose, { ...(ctx.everyTool ? { matcher: EVERY_TOOL, oldMatchers: [...OLD_CLAUDE_MATCHERS, CLAUDE_MATCHER] } : { matcher: CLAUDE_MATCHER, oldMatchers: OLD_CLAUDE_MATCHERS }), hook: { type: 'command', command: CLAUDE_COMMAND, onFailure: 'block' } }),
         },
       };
     });
@@ -7535,10 +7547,12 @@ const PLANS = {
       const groups = at(hooks, 'PreToolUse', 'list');
       const command = codexCommand(ctx.below);
       // A person's approval in Codex holds for exactly this entry. While what 1.3.2 wrote still works, sync leaves it alone.
-      if (ctx.refresh && groups.some((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => h?.command === command))) return settings;
+      // Only an action that names tools changes it: the hook then has to start for them too, and sync says that it needs a new approval.
+      const ours = groups.filter((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => h?.command === command));
+      if (ctx.refresh && ours.length > 0 && !(ctx.everyTool && ours.some((g) => OUR_CODEX_MATCHERS.includes(g.matcher)))) return settings;
       // onFailure: a hook that cannot start refuses the call too (Codex 0.175; older ones skip the key).
       const hook = { type: 'command', command, commandWindows: codexWindowsCommand(ctx.below, ctx.inGit), onFailure: 'block' };
-      return { ...settings, hooks: { ...hooks, PreToolUse: withOurHook(groups, whose, { matcher: CODEX_MATCHER, hook }) } };
+      return { ...settings, hooks: { ...hooks, PreToolUse: withOurHook(groups, whose, { ...(ctx.everyTool ? { matcher: EVERY_TOOL, oldMatchers: OUR_CODEX_MATCHERS } : { matcher: CODEX_MATCHER }), hook }) } };
     });
   },
   opencode(ctx) {
@@ -8189,6 +8203,7 @@ function applyHooksInstallation(args, opts = {}) {
     dryPolicy,
     // With mode: dry-run, or tool_call off or flag, no listed file is closed, so no agent gets a rule or an ignore line for one.
     closed: dryPolicy ? [] : denyPaths,
+    everyTool: actionsNameTools(policy),
   };
 
   const touched = [];
@@ -8906,6 +8921,7 @@ function cmdDoctor(args) {
     if (agent === 'aider' && configured) configured = fs.readFileSync(path.join(dir, relFiles[0]), 'utf8').includes('deny-paths-hook.mjs');
     if (agent === 'claude' && configured && below === '' && gitTopLevel(dir)) note = 'start it at the top of the repository. Started in a folder below, Claude Code does not see the check.';
     if (agent === 'codex' && present.length > 0) note = `Doctor cannot see whether the hook is approved. ${CODEX_APPROVAL}`;
+    if ((agent === 'claude' || agent === 'codex') && configured && actionsNameTools(tree.rootPolicy) && !startsForEveryTool(agent, dir, below)) note = `an action in GUARDS.md names tools, and this agent does not start the check for all of them. To change that: npx guards-md sync${note ? `. ${note}` : ''}`;
     return { agent, configured, files: present, ...(note ? { note } : {}) };
   });
 

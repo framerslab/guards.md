@@ -205,6 +205,15 @@ await Promise.all(Array.from({ length: 8 }, async () => {
   const named = project('tools named', policyText(rules['own tools']));
   const done = sync(named);
   check(done.status === 0 && matchers(named).every((one) => one === '*'), 'matcher with an action that names tools', `${matchers(named).join(', ')} ${done.stderr}`);
+  // Before the sync doctor says what is missing, and a matcher of the user's own stays.
+  const doctor = (dir) => spawnSync(process.execPath, [cli, 'doctor', '--dir', dir], { encoding: 'utf8' }).stdout;
+  const late = project('tools named later', policyText(rules['own tools']));
+  check(/Claude Code: an action in GUARDS\.md names tools/.test(doctor(late)), 'doctor tells of an action that names tools before the sync', doctor(late));
+  check(!/names tools/.test(doctor(named)) && !/names tools/.test(doctor(first)), 'doctor says nothing of it after the sync, or without such an action', doctor(named));
+  const settings = path.join(late, '.claude/settings.json');
+  fs.writeFileSync(settings, fs.readFileSync(settings, 'utf8').replace(/"matcher": "[^"]*"/, '"matcher": "Bash|WebFetch"'));
+  sync(late);
+  check(matchers(late)[0] === 'Bash|WebFetch', "a matcher of the user's own stays", matchers(late).join(', '));
   const builtin = project('no tools named', policyText(rules.all));
   sync(builtin);
   check(matchers(builtin).join() === before.join(), 'matcher with the seven names only', matchers(builtin).join(', '));

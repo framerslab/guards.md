@@ -281,11 +281,11 @@ await group(async () => {
   // Without a word about agents a project is set up for the three usual ones, for those it has files of, and for those on this computer.
   const p = place('on-this-computer');
   const bare = p.cli(p.dir, 'init', '--hooks');
-  is('on a computer without other agents the three usual ones are set up', !['.cursor', '.agents', '.clinerules', '.qwen', '.kiro', '.factory'].some(p.has) && !/Cursor|Antigravity|Cline|Qwen|Kiro|Droid/.test(bare.out), bare.out);
+  is('on a computer without other agents the three usual ones are set up', !['.cursor', '.agents', '.clinerules', '.qwen', '.kiro', '.factory', '.grok'].some(p.has) && !/Cursor|Antigravity|Cline|Qwen|Kiro|Droid/.test(bare.out), bare.out);
   const q = place('with-others');
-  for (const at of ['.gemini/antigravity', '.cursor', '.qwen', '.kiro', '.factory', '.vscode/extensions/saoudrizwan.claude-dev-3.40.0']) fs.mkdirSync(path.join(q.home, at), { recursive: true });
+  for (const at of ['.gemini/antigravity', '.cursor', '.qwen', '.kiro', '.factory', '.grok', '.vscode/extensions/saoudrizwan.claude-dev-3.40.0']) fs.mkdirSync(path.join(q.home, at), { recursive: true });
   const r = q.cli(q.dir, 'init', '--hooks');
-  is('agents are set up where they are on this computer, and that is said', ['.agents/hooks.json', '.cursor/hooks.json', '.qwen/settings.json', '.kiro/hooks/guards-md.json', '.factory/hooks.json'].every(q.has) && /Antigravity, Cline, Cursor, Qwen Code, Kiro and Factory Droid are set up because they are on this computer\. To choose yourself: npx guards-md init --hooks --agent claude,codex,opencode/.test(r.out), r.out);
+  is('agents are set up where they are on this computer, and that is said', ['.agents/hooks.json', '.cursor/hooks.json', '.qwen/settings.json', '.kiro/hooks/guards-md.json', '.factory/hooks.json', '.grok/hooks/guards-md.json'].every(q.has) && /Antigravity, Cline, Cursor, Qwen Code, Kiro, Factory Droid and Grok Build are set up because they are on this computer\. To choose yourself: npx guards-md init --hooks --agent claude,codex,opencode/.test(r.out), r.out);
   const chosen = place('chosen');
   fs.mkdirSync(path.join(chosen.home, '.cursor'), { recursive: true });
   const c = chosen.cli(chosen.dir, 'init', '--hooks', '--agent', 'claude');

@@ -83,7 +83,7 @@
       "mirror_package_name": "@framers/guards-md",
       "tier": "reference",
       "version": "1.3.7",
-      "runtime": "Node.js >= 18 CLI, check and ignore files for 19 coding agents, offline prompt compiler, and Web Streams runtime (zero dependencies)",
+      "runtime": "Node.js >= 18 CLI, check and ignore files for 20 coding agents, offline prompt compiler, and Web Streams runtime (zero dependencies)",
       "license": "Apache-2.0",
       "open_source": true,
       "requires_signup": false,

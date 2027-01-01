@@ -16,6 +16,7 @@ const gemini = '.gemini/settings.json';
 const qwen = '.qwen/settings.json';
 const kiro = '.kiro/hooks/guards-md.json';
 const factory = '.factory/hooks.json';
+const grok = '.grok/hooks/guards-md.json';
 const retired = ['.kimi-code/config.toml', '.amp/settings.json', '.trae/.ignore'];
 const aider = '.aider.conf.yml';
 const plugin = '.opencode/plugins/guards-md-deny-paths.js';
@@ -129,21 +130,21 @@ group(() => {
 });
 
 group(() => {
-  const p = place('all 19 agents in an empty project');
+  const p = place('all 20 agents in an empty project');
   for (const agent of ['kimi', 'amp', 'trae']) {
     const refused = p.cli('init', '--agent', agent);
     is(agent + ' cannot be installed explicitly', refused.exit === 1 && /Unsupported --agent/.test(refused.out) && !fs.readdirSync(p.dir).length, refused.out);
   }
-  const hooked = ['claude', 'codex', 'opencode', 'cursor', 'windsurf', 'cline', 'gemini', 'copilot', 'antigravity', 'qwen', 'kiro', 'factory'];
+  const hooked = ['claude', 'codex', 'opencode', 'cursor', 'windsurf', 'cline', 'gemini', 'copilot', 'antigravity', 'qwen', 'kiro', 'factory', 'grok'];
   const others = ['roo', 'continue', 'goose', 'aider', 'zed', 'jetbrains', 'augment'];
   const r = p.cli('init', '--all-agents');
   is('init --all-agents succeeds', r.exit === 0, r.out);
   is('no retired agent gets a directory', retired.every((rel) => !p.has(path.dirname(rel))));
   const doc = p.cli('doctor', '--json').json;
-  is('doctor reports 12 with hooks, seven others and git separately', doc?.agents?.length === 20 && doc.agents.some((a) => a.agent === 'git-hooks')
+  is('doctor reports 13 with hooks, seven others and git separately', doc?.agents?.length === 21 && doc.agents.some((a) => a.agent === 'git-hooks')
     && [...hooked, ...others].every((name) => doc.agents.some((a) => a.agent === name && a.configured)), JSON.stringify(doc?.agents));
   is('JetBrains and Augment get ignore files', ['.aiignore', '.augmentignore'].every((f) => p.text(f).includes('# guards-md:start')));
-  is('help explains coverage', /19 agents.*12 with a check before each call/.test(p.cli('--help').out));
+  is('help explains coverage', /20 agents.*13 with a check before each call/.test(p.cli('--help').out));
   for (const [name, out] of [['init', r.out], ['doctor', p.cli('doctor').out]]) {
     is(name + ' explains Qwen approval and updates', /Start qwen .*without --yolo.*approve the hooks.*again after an update/i.test(out), out);
     is(name + ' explains the shell limit', /We set up no hook for .*; shell commands are not checked there\./.test(out), out);
@@ -153,24 +154,24 @@ group(() => {
     is(name + ' omits retired names', !/Kimi Code|\bAmp\b|Trae|Junie/.test(out));
   }
   const check = p.cli('sync', '--check');
-  is('sync --check passes across all 19 agents', check.exit === 0, check.out);
+  is('sync --check passes across all 20 agents', check.exit === 0, check.out);
   const u = p.cli('uninstall');
   is('only GUARDS.md remains, with no empty directories', u.exit === 0 && fs.readdirSync(p.dir).join() === 'GUARDS.md', u.out);
 });
 
 group(() => {
   const p = place('installed commands');
-  p.cli('init', '--agent', 'qwen,kiro,factory');
+  p.cli('init', '--agent', 'qwen,kiro,factory,grok');
   p.mkdir('src/lib');
   const shell = (command, input, cwd = p.dir, env = {}) => {
     const r = spawnSync(command, { shell: true, cwd, env: { ...p.env, ...env }, encoding: 'utf8', input });
     return { exit: r.status, stdout: r.stdout, out: r.stdout + r.stderr };
   };
-  for (const [agent, h, tool_name] of [['qwen', p.groups(qwen)[0].hooks[0], 'run_shell_command'], ['factory', p.json(factory).PreToolUse[0].hooks[0], 'Execute']]) {
-    is(agent + ' blocks hook failures', h.onFailure === 'block');
+  for (const [agent, h, tool_name] of [['qwen', p.groups(qwen)[0].hooks[0], 'run_shell_command'], ['factory', p.json(factory).PreToolUse[0].hooks[0], 'Execute'], ['grok', p.groups(grok)[0].hooks[0], 'run_terminal_cmd']]) {
+    is(agent + ' blocks hook failures', h.onFailure === 'block' || h.failClosed === true);
     for (const [command, exit] of [['cat ../../.env', 2], ['ls', 0]]) {
       const input = JSON.stringify({ tool_name, tool_input: JSON.stringify({ command }) });
-      const result = shell(h.command, input, p.file('src/lib'), { QWEN_PROJECT_DIR: p.dir, FACTORY_PROJECT_DIR: p.file('src/lib') });
+      const result = shell(h.command, input, p.file('src/lib'), { QWEN_PROJECT_DIR: p.dir, GROK_WORKSPACE_ROOT: p.dir, FACTORY_PROJECT_DIR: p.file('src/lib') });
       is(agent + ' checks ' + command + ' from a subfolder', result.exit === exit && result.stdout === '', result.out);
     }
   }
@@ -245,10 +246,10 @@ group(() => {
 group(() => {
   const p = place('settings of agents that are set up');
   p.git('init', '-q');
-  p.cli('init', '--agent', 'claude,qwen,factory,kiro,zed,jetbrains');
+  p.cli('init', '--agent', 'claude,qwen,factory,kiro,grok,zed,jetbrains');
   const ask = asks(p);
-  for (const rel of [qwen, factory, kiro, '.zed/settings.json']) is(rel + ' is kept', ask('Write', { file_path: p.file(rel), content: '{}' }) === 2);
-  for (const command of ['rm -rf .qwen', 'rm -rf .kiro/hooks', 'rm .factory/hooks.json', 'mv .kiro .kiro-old', 'echo {} > .qwen/settings.json', 'sed -i "" s/a/b/ .factory/hooks.json', 'echo dist > .aiignore', 'rm .aiignore']) is(command + ' is refused', ask('Bash', { command }) === 2);
+  for (const rel of [qwen, factory, kiro, grok, '.zed/settings.json']) is(rel + ' is kept', ask('Write', { file_path: p.file(rel), content: '{}' }) === 2);
+  for (const command of ['rm -rf .qwen', 'rm -rf .grok', 'rm -rf .kiro/hooks', 'rm .factory/hooks.json', 'mv .kiro .kiro-old', 'echo {} > .qwen/settings.json', 'sed -i "" s/a/b/ .factory/hooks.json', 'echo dist > .aiignore', 'rm .aiignore']) is(command + ' is refused', ask('Bash', { command }) === 2);
   for (const rel of ['.zed/tasks.json', '.qwen/QWEN.md', '.factory/droids/a.md', '.kiro/agents/a.json', '.kiro/hooks/mine.json']) is(rel + ' can be written', ask('Write', { file_path: p.file(rel), content: 'x' }) === 0);
   for (const command of ['echo build >> .aiignore', 'cat .qwen/settings.json', 'mkdir -p .factory/droids']) is(command + ' runs', ask('Bash', { command }) === 0);
   is('the settings in the home folder are kept too', ask('Write', { file_path: path.join(p.env.HOME, qwen), content: '{}' }) === 2);

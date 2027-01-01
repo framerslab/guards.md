@@ -35,6 +35,7 @@ In a coding agent the check refuses a closed file before the agent opens it, als
 
 ## Optional
 
+- [Announcing GUARDS.md](https://www.guards.md/blog/announcing-guards-md/): why we built it, the four deterministic checks, benchmark results, parser edge cases, limits, and roadmap
 - [The text of all pages](https://www.guards.md/llms-full.txt)
 - [Packages as data](https://www.guards.md/catalog.json)
 - [AGENTS.md, GUARDS.md and llms.txt: which file does what](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/)

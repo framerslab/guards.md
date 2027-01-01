@@ -490,6 +490,8 @@ glob_scan_max_depth = 3
 
 [Permission profiles](https://learn.chatgpt.com/docs/permissions) are in beta, says OpenAI. We tried this one with Codex 0.180.0 on a Mac, before we added the line `glob_scan_max_depth`. OpenAI [asks for that line](https://learn.chatgpt.com/docs/permissions#deny-reads-with-exact-paths-or-globs) on Linux, WSL and Windows.
 
+We have not tried the profile on Windows. [A report to OpenAI from December 2026](https://github.com/openai/codex/issues/65402) says that deny entries did not stop a read there, with the `elevated` sandbox of Codex 0.169.0. It was open when we looked on 31 December 2026. On Windows, [test the profile with a made-up value](https://www.guards.md/ignore-files/#try) before you rely on it.
+
 You can try the profile without a model. This asks for one character of the file, in case it is open:
 
 ```
@@ -529,7 +531,7 @@ The 8, the 7 and the 3 all found the value through a hard link in our test proje
 
 ### What switches the profile off
 
-- `--yolo`, which is short for `--dangerously-bypass-approvals-and-sandbox`. With it, `cat .env` printed the file. To work without questions and keep the sandbox, start Codex with [`codex -a never`](https://learn.chatgpt.com/docs/agent-approvals-security#run-without-approval-prompts).
+- `--yolo`, which is short for `--dangerously-bypass-approvals-and-sandbox`. With it, `cat .env` printed the file. To work without questions and keep the sandbox, start Codex with [`codex -a never`](https://learn.chatgpt.com/docs/agent-approvals-security#run-without-approval-prompts). [The same flag in other agents](https://www.guards.md/yolo-mode/)
 - `--sandbox` on the command line, `workspace-write` included. That is the older kind of setting. In our try it dropped the profile, and the screen looked the same.
 - `sandbox_mode` in a config file. OpenAI says [the two kinds of setting don't mix](https://learn.chatgpt.com/docs/permissions), so take that line out.
 - A command that you allow to run outside the sandbox, and MCP servers. [The profile covers neither.](https://learn.chatgpt.com/docs/permissions#what-profiles-control)
@@ -560,7 +562,17 @@ The check doesn't look into a script that Codex writes and then runs. `npx guard
 
 ### Is there a .codexignore?
 
-OpenAI's documentation describes none. [The request for one](https://github.com/openai/codex/issues/205) is closed, and so is [the longer one about sensitive files](https://github.com/openai/codex/issues/2847). The profile above is the documented way. A line in `AGENTS.md` is read by the model, and no program enforces it.
+OpenAI's documentation describes none. [The request for one](https://github.com/openai/codex/issues/205) is closed, and so is [the longer one about sensitive files](https://github.com/openai/codex/issues/2847). The profile above is the documented way. A line in `AGENTS.md` is read by the model, and no program enforces it. [Which ignore file other agents read](https://www.guards.md/ignore-files/)
+
+### If Codex has already read your .env
+
+Make new keys at the services they belong to, and delete the old ones there. What Codex read was sent to the model. By default Codex also [saves transcripts of your sessions](https://learn.chatgpt.com/docs/config-file/config-advanced) under `~/.codex`. This lists the files there that hold the name of a key, here `STRIPE_SECRET_KEY`:
+
+```
+grep -rl STRIPE_SECRET_KEY ~/.codex
+```
+
+Inside a session, [`/delete`](https://learn.chatgpt.com/docs/developer-commands) deletes that session's transcript for good, OpenAI says. Run the search again afterwards.
 
 ### What stays open
 
@@ -1032,6 +1044,7 @@ We tried this profile with `codex sandbox` in Codex 0.180.0 on a Mac. These coul
 - **Older settings win.** If `sandbox_mode` is in one of your config files, or you pass `--sandbox`, [Codex uses that and not the profile](https://learn.chatgpt.com/docs/permissions). The exception is an administrator who requires permission profiles.
 - **With `--yolo` there is no sandbox**, and the profile goes with it.
 - **On Linux and Windows** Codex looks for matching files when a command starts. A file that is made later [can be read by a command that is already running](https://learn.chatgpt.com/docs/permissions). `glob_scan_max_depth` says how many folders deep it looks.
+- **On Windows we have not tried it.** [A report to OpenAI from December 2026](https://github.com/openai/codex/issues/65402) says that deny entries did not stop a read there, with the `elevated` sandbox of Codex 0.169.0. It was open when we looked on 31 December 2026.
 - **It is a beta.** OpenAI says that profiles may change.
 
 ### Cursor and Grok Build

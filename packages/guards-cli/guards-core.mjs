@@ -6009,9 +6009,26 @@ function printedBy(words, handed) {
 // A file by the name a line gives it: ./push.sh and push.sh are one.
 const writtenName = (text) => String(text ?? '').replace(/^(?:\.\/)+/, '');
 
+/** The script that a shell is told to run: bash -euo pipefail release.sh. '' with -c, -n (which only reads it) and -s, or without one. */
+export function scriptOfShell(words) {
+  for (let i = 1; i < words.length; i += 1) {
+    const { text } = words[i];
+    if (text === '--') return words[i + 1]?.text || '';
+    if (/^(?:--(?:rcfile|init-file))$/.test(text)) i += 1;
+    else if (/^[-+](?!-)[A-Za-z]+$/.test(text)) {
+      if (text[0] === '-' && /[cns]/.test(text)) return '';
+      if (/[oO]$/.test(text)) {
+        i += 1;
+        if (words[i]?.text === 'noexec') return '';
+      }
+    } else if (text[0] !== '-' || text === '-') return text === '-' ? '' : text;
+  }
+  return '';
+}
+
 // A command and everything it starts, put into run.found: its program, its words, its plain words and flags, and the text that is handed to it
 // by echo, printf or a here-document. `via` is the command of the line that runs the script it stands in.
-function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = new Map(), dir = '', via = '', isAway = false } = {}) {
+function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = new Map(), dir = '', via = '', isAway = false, from = [], fed = null } = {}) {
   const words = withoutFront(written);
   if (words.length === 0) return;
   if (level > ACTION_STARTS_MAX) throw { tooMuch: 'commands that start one another' };
@@ -6026,6 +6043,8 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
     dir,
     via,
     isAway, // in a container or on another computer
+    from,
+    fed,
     line: lazily(() => lineOf(words)),
     args: lazily(() => argumentsOf(words, programSpec(program))),
     code: lazily(() => {
@@ -6076,7 +6095,7 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
     run.aliases.set(words[0].text, text);
   }
   const isShellRun = /^(?:(?:ba|z|da|k|a)?sh|source|\.)$/.test(program);
-  const script = run.written.size > 0 ? run.written.get(writtenName(isShellRun ? it.args().plain[0] : words[0].text)) : undefined;
+  const script = run.written.size > 0 ? run.written.get(writtenName(isShellRun ? scriptOfShell(words) : words[0].text)) : undefined;
   if (script !== undefined) {
     if (isShellRun || !/^#!.*\b(?:node|python|perl|ruby|php|deno|bun)/.test(script)) readActionCommands(script, run, { depth: depth + 1, dir, via, isAway });
     else for (const text of commandsInCode(script)) readActionCommands(text, run, { depth: depth + 1, dir, via, isAway });
@@ -6876,11 +6895,11 @@ function deletesByWords(it) {
  *
  * toolName, toolArgs, command: the call as the agent makes it. host: the agent, or 'mcp-guards' in front of one server, whose name is `server`.
  * A program that knows the files gives more: `found`, a list that readCommandWords filled; `scripts` and `folder` as readActionCommands takes
- * them; and `deletes`, which answers what the call would delete for good, or ''.
+ * them; `deletes`, which answers what these commands would delete for good, or ''; and `deletesPath`, which says it of a tool's arguments.
  *
  * Throws { tooMuch } for a line whose commands are nested too deeply to read.
  */
-export function coveringAction(policy, { toolName = '', toolArgs, command, host = '', server = '', found = [], scripts, folder, dir = '', deletes } = {}) {
+export function coveringAction(policy, { toolName = '', toolArgs, command, host = '', server = '', found = [], scripts, folder, dir = '', deletes, deletesPath } = {}) {
   const rules = Object.entries(policy?.actions || {});
   if (rules.length === 0) return null;
   const [name, args] = innerCall(String(toolName || '').trim(), toolArgs);
@@ -6901,7 +6920,7 @@ export function coveringAction(policy, { toolName = '', toolArgs, command, host 
     let isTool = false;
     const isNamed = ACTION_NAMES.includes(action);
     if (action === 'delete_files') {
-      const gone = deletes ? deletes() : '';
+      const gone = deletes ? deletes(run.found) : '';
       const it = deletes ? null : run.found.find(deletesByWords);
       if (gone || it) {
         seen = gone ? gone.seen : it.line();
@@ -6909,7 +6928,11 @@ export function coveringAction(policy, { toolName = '', toolArgs, command, host 
         why = gone ? gone.why || '' : '';
       }
     }
-    if (!seen && isNamed && tool && toolActs(action, tool, args)) isTool = true;
+    if (!seen && isNamed && tool && toolActs(action, tool, args)) {
+      const lost = action === 'delete_files' && deletesPath ? deletesPath(args) : undefined; // '' for a file that git can bring back
+      isTool = lost !== '';
+      why = lost || '';
+    }
     if (!seen && !isTool && isNamed && action !== 'delete_files') {
       const sql = tool && action === 'delete_data' ? destroyingSqlIn(tool, args) : '';
       if (sql) seen = `${name}: ${sql}`;
@@ -6928,13 +6951,17 @@ export function coveringAction(policy, { toolName = '', toolArgs, command, host 
   return best;
 }
 
-/** Commands that another reader took apart already, as words, for coveringAction: each is followed to what it starts. */
-export function readCommandWords(words, found, { to = [], handed = () => null, dir = '', isAway = false, scripts, folder, gitAlias } = {}) {
+/**
+ * A command that another reader took apart already, as words, for coveringAction: it is followed to what it starts and put into run.found.
+ * `run` is one record for all commands of a call: { found: [], left: 200000, scripts, folder, gitAlias }. `from` are the files it reads on its
+ * standard input, and `fed` the commands in front of it in a pipe.
+ */
+export function readCommandWords(words, run, { to = [], from = [], fed = null, handed = () => null, dir = '', isAway = false } = {}) {
   // A word that is only a variable nobody knows may be no word, or several.
   const own = words.map((word) => (typeof word === 'string' ? madeWord(word)
     : word.text === UNKNOWN && !word.quoted ? { ...madeWord('\uE0010\uE002'), refs: [{ name: word.from?.refs?.[0]?.name ?? '' }] }
       : { ...madeWord(word.text), quoted: Boolean(word.quoted) }));
-  followCommand(own, to.map((word) => (typeof word === 'string' ? madeWord(word) : word)), handed, { found, left: 200000, scripts, folder, gitAlias }, { dir, isAway });
+  followCommand(own, to.map((word) => (typeof word === 'string' ? madeWord(word) : word)), handed, run, { dir, isAway, from, fed });
 }
 
 /** Whether one of the commands writes into .git or .claude. In the mode that asks nothing Claude Code may then run the line unasked. */

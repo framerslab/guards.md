@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cli = path.join(repo, 'packages/guards-cli/guards-md.mjs');
 const { actionAnswer, coveringAction, createGuardPipeline, parseGuardsPolicy } = await import(pathToFileURL(path.join(repo, 'packages/guards-cli/guards-core.mjs')));
-const { rules, projects = {}, calls } = JSON.parse(fs.readFileSync(path.join(repo, 'scripts/action-calls.json'), 'utf8'));
+const { rules, projects = {}, calls } = JSON.parse(fs.readFileSync(process.env.GUARDS_ACTION_CALLS || path.join(repo, 'scripts/action-calls.json'), 'utf8'));
 delete process.env.GUARDS_NON_INTERACTIVE; // here somebody can be asked
 
 let total = 0;

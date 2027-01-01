@@ -756,7 +756,7 @@ group(() => {
   is('uninstall names the empty folder', empty.out.includes('Nothing of ours in ' + plain(p.dir)), empty.out); // E3
   p.cli('init', '--hooks');
   const d = p.run(process.execPath, [CLI, 'doctor'], p.file('src'));
-  is('doctor finds the check at the top', d.exit === 0 && d.out.includes('installed at the top of this repository') && d.out.includes(plain(p.dir)) && !/no agent has the check|init --hooks/.test(d.out), d.out);
+  is('doctor finds the check at the top', d.exit === 0 && d.out.includes('installed at the top of this repository') && d.out.includes(plain(p.dir)) && !/no agent has the check|init --hooks(?! --actions)/.test(d.out), d.out);
   const report = p.cli('doctor', '--dir', 'src', '--json');
   is('the report names the folder it checked', report.json?.hookInstalled && plain(report.json.rootDir) === plain(p.dir), report.out);
   const u = p.run(process.execPath, [CLI, 'uninstall'], p.file('src'));

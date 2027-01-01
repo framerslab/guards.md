@@ -79,7 +79,7 @@ test('site schemas reflect the reader and the published copies match', () => {
     assert.equal(pattern.test('note{draft}.txt'), false);
     assert.equal(pattern.test('app/[id]/file'), true);
     assert.doesNotMatch(read(path), /"uniqueItems"/);
-    assert.equal(properties.guards_spec.const, '1.0');
+    assert.deepEqual(properties.guards_spec.enum ?? [properties.guards_spec.const], name === 'guards-md-v1' ? ['1.0', '1.1'] : ['1.0']);
   }
 });
 
@@ -113,8 +113,8 @@ test('invalid direct patterns give input errors, including after a match', async
 function readerError(error) { return error.name === 'GuardsPolicyParseError'; }
 
 test('unknown version takes precedence and reports its own line', () => {
-  assert.throws(() => reader.parseGuardsPolicy('---\nother: no\nguards_spec: 1.1\n---'), {
-    message: 'GUARDS.md line 3: this file is written for 1.1, and this program reads 1.0. Update the program',
+  assert.throws(() => reader.parseGuardsPolicy('---\nother: no\nguards_spec: 1.2\n---'), {
+    message: 'GUARDS.md line 3: this file is written for 1.2, and this program reads 1.0 and 1.1. Update the program',
   });
   assert.equal(reader.parseGuardsPolicy(file('issuer: "  Example Lab  "')).issuer, '  Example Lab  ');
   for (const name of ['redaction', 'pii_redaction']) {

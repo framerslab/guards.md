@@ -5832,6 +5832,15 @@ const ACTION_STARTERS = {
   bunx: { takes: '-p --package', package: true },
   corepack: { own: 'enable disable install use up pack prepare hydrate cache', package: true },
   python: { takes: '-W -X', module: '-m', file: true },
+  nix: { by: 'develop|shell', module: '-c --command' },
+  'nix-shell': { text: '--run --command' },
+  'conda|mamba|micromamba': { by: 'run', takes: '-n --name -p --prefix --cwd' },
+  dotenvx: { by: 'run', takes: '-f --env-file -fv --env-vault-file -e --env', dashes: true },
+  watchexec: { takes: '-e --exts -w --watch -i --ignore -f --filter -d --debounce -s --signal', line: true },
+  lerna: { by: 'exec', takes: '--scope --ignore --concurrency', dashes: true },
+  'screen|entr': { takes: '-S -t -s -c -p -h -T' },
+  tmux: { by: 'new-session|new|new-window|neww|split-window|splitw|respawn-pane', takes: '-s -t -n -c -x -y -F -e -l -p', line: true },
+  hyperfine: { takes: '-r --runs -w --warmup -m --min-runs -M --max-runs -p --prepare -c --cleanup -n --command-name -S --shell -i -u --time-unit --export-json --export-markdown', line: true },
 };
 const actionStarters = byProgram(ACTION_STARTERS);
 // A package whose program has another name.
@@ -5924,6 +5933,9 @@ function commandsInCode(code) {
   return found;
 }
 
+/** The commands that a program of the project starts, by execSync, subprocess.run and the like, as lines of a shell. SQL that it runs is left out. */
+const commandsOfProgram = (code) => commandsInCode(code).filter((one) => !/^\s*(?:drop|alter|delete|truncate|insert|select|update|create|with|begin|commit|pragma|vacuum)\b/i.test(one)).slice(0, 300).join('\n');
+
 // The tests of the shell reader look at a flag as a whole. No flag is longer than this.
 const shortFlags = (words) => (words.some((word) => word.text.length > 1000 && word.text[0] === '-') ? words.map((word) => (word.text[0] === '-' ? { ...word, text: word.text.slice(0, 1000) } : word)) : words);
 
@@ -6011,9 +6023,26 @@ function printedBy(words, handed) {
 // A file by the name a line gives it: ./push.sh and push.sh are one.
 const writtenName = (text) => String(text ?? '').replace(/^(?:\.\/)+/, '');
 
+/** The script that a shell is told to run: bash -euo pipefail release.sh. '' with -c, -n (which only reads it) and -s, or without one. */
+function scriptOfShell(words) {
+  for (let i = 1; i < words.length; i += 1) {
+    const { text } = words[i];
+    if (text === '--') return words[i + 1]?.text || '';
+    if (/^(?:--(?:rcfile|init-file))$/.test(text)) i += 1;
+    else if (/^[-+](?!-)[A-Za-z]+$/.test(text)) {
+      if (text[0] === '-' && /[cns]/.test(text)) return '';
+      if (/[oO]$/.test(text)) {
+        i += 1;
+        if (words[i]?.text === 'noexec') return '';
+      }
+    } else if (text[0] !== '-' || text === '-') return text === '-' ? '' : text;
+  }
+  return '';
+}
+
 // A command and everything it starts, put into run.found: its program, its words, its plain words and flags, and the text that is handed to it
 // by echo, printf or a here-document. `via` is the command of the line that runs the script it stands in.
-function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = new Map(), dir = '', via = '', isAway = false } = {}) {
+function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = new Map(), dir = '', via = '', isAway = false, from = [], fed = null } = {}) {
   const words = withoutFront(written);
   if (words.length === 0) return;
   if (level > ACTION_STARTS_MAX) throw { tooMuch: 'commands that start one another' };
@@ -6028,6 +6057,8 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
     dir,
     via,
     isAway, // in a container or on another computer
+    from,
+    fed,
     line: lazily(() => lineOf(words)),
     args: lazily(() => argumentsOf(words, programSpec(program))),
     code: lazily(() => {
@@ -6062,10 +6093,10 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
     }
     const named = plain[0] === 'config' ? plain.find((word) => word.startsWith('alias.')) : '';
     if (named && plain[plain.indexOf(named) + 1]) run.gitNames.set(named.slice(6), plain[plain.indexOf(named) + 1]);
-    const text = run.gitNames.get(plain[0]);
+    const text = run.gitNames.get(plain[0]) ?? run.gitAlias?.(plain[0]);
     if (text && level < ACTION_STARTS_MAX) {
       const rest = words.slice(words.findIndex((word) => word.text === plain[0]) + 1).map((word) => quotedForShell(word.text)).join(' ');
-      run.gitNames.delete(plain[0]);
+      run.gitNames.set(plain[0], ''); // an alias is not looked up in itself
       readActionCommands(text[0] === '!' ? `${text.slice(1)} ${rest}` : `git ${text} ${rest}`, run, { depth: depth + 1, vars: new Map(vars), given: handed, dir, via, isAway });
       run.gitNames.set(plain[0], text);
     }
@@ -6078,7 +6109,7 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
     run.aliases.set(words[0].text, text);
   }
   const isShellRun = /^(?:(?:ba|z|da|k|a)?sh|source|\.)$/.test(program);
-  const script = run.written.size > 0 ? run.written.get(writtenName(isShellRun ? it.args().plain[0] : words[0].text)) : undefined;
+  const script = run.written.size > 0 ? run.written.get(writtenName(isShellRun ? scriptOfShell(words) : words[0].text)) : undefined;
   if (script !== undefined) {
     if (isShellRun || !/^#!.*\b(?:node|python|perl|ruby|php|deno|bun)/.test(script)) readActionCommands(script, run, { depth: depth + 1, dir, via, isAway });
     else for (const text of commandsInCode(script)) readActionCommands(text, run, { depth: depth + 1, dir, via, isAway });
@@ -6238,7 +6269,7 @@ const ACTION_COMMANDS = {
     'docker-compose|podman-compose': ['push'],
     helm: ['push'],
     gh: ['release create ~--draft|-d', 'release upload'],
-    mix: ['hex.publish !--dry-run', 'hex.retire'],
+    mix: ['hex.publish ~--dry-run', 'hex.retire'],
     'dart|flutter': ['pub publish|lish ~--dry-run|-n'],
     pod: ['trunk push|delete|deprecate'],
     luarocks: ['upload'],
@@ -6627,7 +6658,7 @@ const ACTION_TOOLS = {
   ],
   push_code: [
     { at: 'code', verbs: 'push' },
-    { at: 'code', verbs: 'merge', not: 'commit_status' },
+    { at: 'code', verbs: 'merge', not: 'status' },
     { at: 'code', verbs: 'create update delete write edit upload', nouns: 'file files', not: 'gist' },
     { at: 'code', verbs: 'update merge', nouns: 'branch' },
     { at: 'code', verbs: 'add create', nouns: 'commit commits', not: 'status comment comments' },
@@ -6878,11 +6909,11 @@ function deletesByWords(it) {
  *
  * toolName, toolArgs, command: the call as the agent makes it. host: the agent, or 'mcp-guards' in front of one server, whose name is `server`.
  * A program that knows the files gives more: `found`, a list that readCommandWords filled; `scripts` and `folder` as readActionCommands takes
- * them; and `deletes`, which answers what the call would delete for good, or ''.
+ * them; `deletes`, which answers what these commands would delete for good, or ''; and `deletesPath`, which says it of a tool's arguments.
  *
  * Throws { tooMuch } for a line whose commands are nested too deeply to read.
  */
-function coveringAction(policy, { toolName = '', toolArgs, command, host = '', server = '', found = [], scripts, folder, dir = '', deletes } = {}) {
+function coveringAction(policy, { toolName = '', toolArgs, command, host = '', server = '', found = [], scripts, folder, dir = '', deletes, deletesPath } = {}) {
   const rules = Object.entries(policy?.actions || {});
   if (rules.length === 0) return null;
   const [name, args] = innerCall(String(toolName || '').trim(), toolArgs);
@@ -6903,7 +6934,7 @@ function coveringAction(policy, { toolName = '', toolArgs, command, host = '', s
     let isTool = false;
     const isNamed = ACTION_NAMES.includes(action);
     if (action === 'delete_files') {
-      const gone = deletes ? deletes() : '';
+      const gone = deletes ? deletes(run.found) : '';
       const it = deletes ? null : run.found.find(deletesByWords);
       if (gone || it) {
         seen = gone ? gone.seen : it.line();
@@ -6911,7 +6942,11 @@ function coveringAction(policy, { toolName = '', toolArgs, command, host = '', s
         why = gone ? gone.why || '' : '';
       }
     }
-    if (!seen && isNamed && tool && toolActs(action, tool, args)) isTool = true;
+    if (!seen && isNamed && tool && toolActs(action, tool, args)) {
+      const lost = action === 'delete_files' && deletesPath ? deletesPath(args) : undefined; // '' for a file that git can bring back
+      isTool = lost !== '';
+      why = lost || '';
+    }
     if (!seen && !isTool && isNamed && action !== 'delete_files') {
       const sql = tool && action === 'delete_data' ? destroyingSqlIn(tool, args) : '';
       if (sql) seen = `${name}: ${sql}`;
@@ -6930,10 +6965,17 @@ function coveringAction(policy, { toolName = '', toolArgs, command, host = '', s
   return best;
 }
 
-/** Commands that another reader took apart already, as words, for coveringAction: each is followed to what it starts. */
-function readCommandWords(words, found, { to = [], handed = () => null, dir = '', isAway = false, scripts, folder } = {}) {
-  const own = words.map((word) => (typeof word === 'string' ? madeWord(word) : { ...madeWord(word.text), quoted: Boolean(word.quoted) }));
-  followCommand(own, to.map((word) => (typeof word === 'string' ? madeWord(word) : word)), handed, { found, left: 200000, scripts, folder }, { dir, isAway });
+/**
+ * A command that another reader took apart already, as words, for coveringAction: it is followed to what it starts and put into run.found.
+ * `run` is one record for all commands of a call: { found: [], left: 200000, scripts, folder, gitAlias }. `from` are the files it reads on its
+ * standard input, and `fed` the commands in front of it in a pipe.
+ */
+function readCommandWords(words, run, { to = [], from = [], fed = null, handed = () => null, dir = '', isAway = false } = {}) {
+  // A word that is only a variable nobody knows may be no word, or several.
+  const own = words.map((word) => (typeof word === 'string' ? madeWord(word)
+    : word.text === UNKNOWN && !word.quoted ? { ...madeWord('\uE0010\uE002'), refs: [{ name: word.from?.refs?.[0]?.name ?? '' }] }
+      : { ...madeWord(word.text), quoted: Boolean(word.quoted) }));
+  followCommand(own, to.map((word) => (typeof word === 'string' ? madeWord(word) : word)), handed, run, { dir, isAway, from, fed });
 }
 
 /** Whether one of the commands writes into .git or .claude. In the mode that asks nothing Claude Code may then run the line unasked. */
@@ -14433,8 +14475,13 @@ function runHookRuntime(deps) {
             || (u === units[0] && typeof u.unless === 'string' && !u.unless.includes(UNKNOWN) && exists(u.dirs[0], u.unless)),
           certain: (!around1 || around1.certain) && !u.c.inCase && !kinds.some((kindOf) => /^(?:if|while|until)$/.test(kindOf)) && !(u.c.joined === '||' && line.before.get(u.c) === undefined),
         };
-        if (hasActions && u.own.length > 0 && actionFound.length < 5000) {
-          readCommandWords(u.own.filter((w) => w.quoted || w.text !== UNKNOWN), actionFound, { to: u.to, handed: () => textsInto(u).join('\n') || null, dir: u.dirs[0], isAway: running.isAway, scripts: scriptsOf, folder: (dir, text) => hPath.resolve(dir, text) });
+        if (hasActions && !isPartOfList && u.own.length > 0 && actionFound.length < 5000) {
+          const handed = () => textsInto(u).join('\n') || null;
+          // echo notes | xargs rm -rf: the names come from the pipe.
+          const more = u.xargs && !u.own.some((w) => w.text.includes('{}')) ? (handed() || '').slice(0, 20000).split(/\s+/).filter(Boolean).slice(0, 200).map((text) => ({ text })) : [];
+          const words = [...u.own.map(withTemp), ...more];
+          const fed = more.length === 0 && u.c.piped ? units.filter((v) => v.c.pipe === u.c.pipe && v.c.n < u.c.n && v.own.length > 0).map((v) => v.own.map((w) => w.text)) : null;
+          readCommandWords(words, actionRun, { to: u.to, from: u.from.map((w) => w.text), fed, handed, dir: u.dirs[0], isAway: running.isAway });
         }
         if (goesByThem(u)) settle();
         // git clean takes what is there, so it is asked about every folder that the line can be in.
@@ -14650,6 +14697,9 @@ function runHookRuntime(deps) {
   // The commands of the call, with what they start, as the reader above took them apart. Only kept when the file has a rule.
   const hasActions = Object.keys(rootPolicy.actions || {}).length > 0;
   const actionFound = [];
+  let isPartOfList = false; // one word of a command that a tool takes as a list
+  // $TMPDIR is a temporary folder also where nobody has set it.
+  const withTemp = (w) => (w.text.includes(UNKNOWN) && (w.from?.refs || []).length === 1 && /^(?:TMPDIR|TMP|TEMP|RUNNER_TEMP)$/.test(w.from.refs[0].name) ? { ...w, text: w.text.replace(UNKNOWN, '/tmp/.') } : w);
   const opened = new Set(); // each script is read once for a call
   const smallText = (file) => {
     try {
@@ -14689,13 +14739,21 @@ function runHookRuntime(deps) {
     return named.length > 0 ? named : all;
   };
   // The targets of a Makefile or a justfile with what they need and run.
-  const targetsIn = (text) => {
+  const targetsIn = (text, isJust = false) => {
     const rules = new Map();
     const values = new Map();
     let now = [];
     for (const line of text.replace(/\\\r?\n/g, ' ').split(/\r?\n/)) {
       if (/^(?:\t| {2,})/.test(line) && now.length > 0) {
         for (const name of now) rules.get(name).lines.push(line.trim().replace(/^[@+-]+\s*/, ''));
+        continue;
+      }
+      // just: deploy env='prod' *args: build
+      const recipe = isJust && /^@?([A-Za-z_][\w-]*)((?:\s+[*+$]?[\w-]+(?:\s*=\s*(?:'[^']*'|"[^"]*"|[\w./-]+))?)*)\s*:(?!=)\s*([^#]*)/.exec(line);
+      if (recipe) {
+        now = [recipe[1]];
+        rules.set(recipe[1], { needs: recipe[3].split(/\s+/).filter((word) => /^[\w-]+$/.test(word)), lines: [] });
+        for (const set of recipe[2].matchAll(/([\w-]+)\s*=\s*(?:'([^']*)'|"([^"]*)"|([\w./-]+))/g)) values.set(set[1], set[2] ?? set[3] ?? set[4]);
         continue;
       }
       const value = /^(?:export\s+)?([A-Za-z_]\w*)\s*[:?+]?=\s*(.*)$/.exec(line);
@@ -14732,9 +14790,9 @@ function runHookRuntime(deps) {
     const { plain, flags } = it.args();
     const values = (...names) => flags.filter(([flag, value, how]) => names.includes(flag) && value && how !== 'value').map(([, value]) => value);
     const has = (...names) => flags.some(([flag]) => names.includes(flag));
-    if (/^(?:npm|pnpm|yarn|bun)$/.test(it.program)) {
+    if (/^(?:npm|pnpm|yarn|bun)$/.test(it.program) && !(it.program === 'bun' && /\.[cm]?[jt]sx?$/.test(plain[0] === 'run' ? plain[1] : plain[0]))) {
       const isRun = /^(?:run|run-script|rum|urn)$/.test(plain[0]);
-      const name = isRun ? plain[1] : it.program === 'npm' ? { t: 'test', tst: 'test', test: 'test', start: 'start', stop: 'stop', restart: 'restart' }[plain[0]] : plain[0];
+      const name = isRun ? plain[1] : it.program === 'npm' ? { t: 'test', tst: 'test', test: 'test', start: 'start', stop: 'stop', restart: 'restart', version: 'version' }[plain[0]] : plain[0];
       if (!name || (!isRun && it.program === 'pnpm' && /^(?:deploy|publish|add|install|i|exec|dlx)$/.test(name))) return found;
       const rest = it.words.slice(it.words.findIndex((w) => w.text === name) + 1).map((w) => w.text).filter((text) => text !== '--').map(forShell).join(' ');
       const wanted = values('-w', '--workspace', '-F', '--filter');
@@ -14744,14 +14802,20 @@ function runHookRuntime(deps) {
           if (typeof text === 'string') give(`${one.dir}\n${key}`, key === name && rest ? `${text} ${rest}` : text, one.dir);
         }
       }
+    } else if (/^(?:turbo|lerna)$/.test(it.program)) { // turbo run release: the script of that name in every package
+      const name = plain[0] === 'run' ? plain[1] : it.program === 'turbo' ? plain[0] : '';
+      for (const one of name ? packagesAt(at, true, values('--filter', '-F', '--scope')) : []) {
+        const text = Object.prototype.hasOwnProperty.call(one.scripts, name) ? one.scripts[name] : '';
+        if (typeof text === 'string' && !/^\s*(?:turbo|lerna)\b/.test(text)) give(`${one.dir}\n${name}`, text, one.dir);
+      }
     } else if (/^(?:g?make|just)$/.test(it.program)) {
       const isJust = it.program === 'just';
       const dir = hPath.resolve(at, values('-C', '--directory', '-d', '--working-directory').pop() || '.');
       const named = values('-f', '--file', '--makefile', '--justfile').pop();
       const file = (named ? [named] : isJust ? ['justfile', 'Justfile', '.justfile'] : ['GNUmakefile', 'makefile', 'Makefile']).map((one) => hPath.resolve(dir, one)).find((one) => smallText(one));
       if (!file || has('-n', '--dry-run', '--just-print')) return found;
-      const { rules, fill } = targetsIn(smallText(file));
-      const wanted = plain.filter((word) => !word.includes('='));
+      const { rules, fill } = targetsIn(smallText(file), isJust);
+      const wanted = plain.filter((word) => !word.includes('=')).slice(0, isJust ? 1 : undefined); // behind a recipe stand its values
       const queue = wanted.length > 0 ? wanted : Array.from(rules.keys()).filter((one) => !one.startsWith('.')).slice(0, 1);
       for (let i = 0; i < queue.length && i < 200; i += 1) {
         const rule = rules.get(queue[i]);
@@ -14761,17 +14825,44 @@ function runHookRuntime(deps) {
       }
     } else {
       const isShell = /^(?:(?:ba|z|da|k|a)?sh|source|\.)$/.test(it.program);
-      const name = isShell ? plain[0] : it.words[0].text;
+      const isProgram = /^(?:node|nodejs|bun|deno|tsx|ts-node|python[0-9.]*|pypy[0-9.]*|py|ruby|perl|php)$/.test(it.program);
+      const name = isShell ? (/^(?:source|\.)$/.test(it.program) ? plain[0] : scriptOfShell(it.words)) || (it.words.length === 1 ? it.from[0] : '') : isProgram ? plain.find((word) => word !== 'run') : it.words[0].text;
+      if (isProgram) { // node scripts/release.mjs: what it hands to execSync and the like
+        if (!name || !/\.(?:[cm]?[jt]sx?|py|rb|pl|php)$/.test(name) || /(?:^|[\\/])node_modules[\\/]/.test(name)) return found;
+        const code = smallText(hPath.resolve(at, name));
+        if (code) give(hPath.resolve(at, name), commandsOfProgram(code), at);
+        return found;
+      }
       if (!name || (!isShell && !/[\\/]/.test(name)) || name.length > 1000) return found;
       const file = hPath.resolve(at, name);
       const text = smallText(file);
-      if (text && (isShell || /^#!.*\b(?:ba|z|da|k|a)?sh\b/.test(text.slice(0, 200)) || (/\.(?:sh|bash|zsh)$/.test(name) && !text.startsWith('#!')))) give(file, text, at);
+      if (text && !isShell && /^#!.*\b(?:node|bun|deno|tsx|python[0-9.]*|ruby|perl|php)\b/.test(text.slice(0, 200))) give(file, commandsOfProgram(text), at); // ./release.mjs
+      else if (text && (isShell || /^#!.*\b(?:ba|z|da|k|a)?sh\b/.test(text.slice(0, 200)) || (/\.(?:sh|bash|zsh)$/.test(name) && !text.startsWith('#!')))) give(file, text, at);
     }
     return found;
   };
 
-  // What git can't bring back. A file in the project that is deleted by its own name goes through; a folder, a pattern and everything outside the
-  // project is looked at.
+  // git p, where the project or the person has named push so.
+  let gitAliases = null;
+  const gitAlias = (name) => {
+    if (!gitAliases) {
+      gitAliases = new Map();
+      for (const file of [hPath.join(homeFolder, '.gitconfig'), hPath.join(homeFolder, '.config', 'git', 'config'), hPath.join(repoRootReal, '.git', 'config')]) {
+        let isAlias = false;
+        for (const line of smallText(file).split(/\r?\n/)) {
+          if (/^\s*\[/.test(line)) isAlias = /^\s*\[alias\]/i.test(line);
+          const set = isAlias && /^\s*([\w-]+)\s*=\s*(.*?)\s*$/.exec(line);
+          if (set) gitAliases.set(set[1], set[2].replace(/^"(.*)"$/, '$1').replace(/\\(["\\])/g, '$1'));
+        }
+      }
+    }
+    return gitAliases.get(name);
+  };
+
+  const actionRun = { found: actionFound, left: 200000, scripts: (it, dir) => scriptsOf(it, dir), folder: (dir, text) => hPath.resolve(dir, text), gitAlias };
+
+  // What git can't bring back. In the project a new file that is deleted by its own name goes through; a changed one, a folder, a pattern and
+  // everything outside the project is looked at.
   const AGAIN_RE = /(?:^|[\\/])(?:node_modules|dist|build|out|target|coverage|\.next|\.nuxt|\.output|\.svelte-kit|\.turbo|\.cache|\.parcel-cache|\.vite|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.tox|\.gradle|\.?venv|tmp|temp|\.DS_Store)(?:[\\/]|$)|\.(?:log|pyc|pyo|tsbuildinfo)$/i;
   const homeFolder = process.env.HOME || process.env.USERPROFILE || '';
   const tempFolders = [process.env.TMPDIR, process.env.TEMP, process.env.TMP, ...(windows ? [] : ['/tmp', '/private/tmp', '/var/tmp', '/private/var/tmp', '/var/folders', '/private/var/folders', '/dev/shm'])].filter(Boolean).map((dir) => hPath.resolve(dir));
@@ -14785,23 +14876,54 @@ function runHookRuntime(deps) {
   // The files of a place that git has no copy of: changed ones and untracked ones. null where there is no git.
   const unsavedIn = (rel, { isIgnored = false, isTracked = true, isNew = true } = {}) => {
     const said = gitAnswers(['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', ...(isIgnored ? ['--ignored=matching'] : []), '--', rel || '.']);
-    return said === null ? null : said.split('\0').filter((line) => line.length > 3 && !/^.D|^D /.test(line)).filter((line) => (/^(?:\?\?|!!)/.test(line) ? isNew : isTracked)).map((line) => line.slice(3)).filter((file) => !AGAIN_RE.test(file));
+    return said === null ? null : said.split('\0').filter((line) => line.length > 3 && !/^.D|^D /.test(line)).filter((line) => (line.startsWith('!!') ? isIgnored : line.startsWith('??') ? isNew : isTracked)).map((line) => line.slice(3)).filter((file) => !AGAIN_RE.test(file) && !/^\.guards\/(?:receipts\.jsonl|managed\.json|\.gitignore)$/.test(file));
   };
-  const lostFiles = (files) => (files === null ? 'there is no git here that could bring it back' : files.length > 0 ? `git has no copy of ${files[0]}${files.length > 1 ? ` and ${files.length - 1} more` : ''}` : '');
+  const lostFiles = (files, what = 'git has no copy of') => (files === null ? 'there is no git here that could bring it back' : files.length > 0 ? `${what} ${files[0]}${files.length > 1 ? ` and ${files.length - 1} more` : ''}` : '');
+  const CHANGES = 'changes are not committed in';
+  const isHome = (text) => /\bhomedir\b|expanduser|Path\.home|\bHOME\b|USERPROFILE|Dir\.home/.test(text);
   const nameTest = (pattern) => new RegExp(`^${pattern.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i');
   // What is lost with one place. `names`: patterns of which a file in it has to fit one. `first`: of its first part below that place.
-  const lostWith = (abs, { isWhole, names = [], first = '' }) => {
+  const lostWith = (abs, { isWhole, names = [], first = '', isFolderName = false }) => {
     const target = resolveRealPathBestEffort(abs);
-    if (tempFolders.some((dir) => !samePath(dir, target) && (under(dir, target) || under(dir, abs))) && !under(repoRootReal, target)) return '';
+    if (/^(?:\/dev\/(?:null|stdin|stdout|stderr|fd\/|tty)|nul$)/i.test(abs)) return '';
+    if (tempFolders.some((dir) => (!samePath(dir, target) || first) && (under(dir, target) || under(dir, abs))) && !under(repoRootReal, target)) return '';
     if (!hFs.existsSync(abs)) return '';
     if (!under(repoRootReal, target)) return under(target, repoRootReal) ? 'the project stands in that folder' : 'it is outside the project';
     const rel = hPath.relative(repoRootReal, target).replace(/\\/g, '/');
     if (/^\.git(?:\/|$)/.test(rel)) return 'that is where git keeps its copies';
-    if (!isWhole || AGAIN_RE.test(rel)) return '';
+    if (AGAIN_RE.test(rel)) return '';
+    if (!isWhole) return lostFiles(unsavedIn(rel, { isNew: false }) || [], CHANGES); // by its own name: a changed file counts, a new one goes
     if (rel === '' && names.length === 0 && !first) return 'that is the whole project';
     const files = unsavedIn(rel);
-    const fits = (file) => (names.length === 0 || names.some((name) => name.test(file.split('/').pop()))) && (!first || nameTest(first).test(file.slice(rel ? rel.length + 1 : 0).split('/')[0]));
+    const fits = (file) => (names.length === 0 || (isFolderName ? file.split('/').slice(0, -1) : [file.split('/').pop()]).some((part) => names.some((name) => name.test(part)))) && (!first || nameTest(first).test(file.slice(rel ? rel.length + 1 : 0).split('/')[0]));
     return lostFiles(files && files.filter(fits));
+  };
+  const lostByFind = (words, place) => {
+    const end = words.findIndex((word) => /^[-(!]/.test(word));
+    const names = words.flatMap((word, i) => (/^-i?name$/.test(words[i - 1]) ? [nameTest(word)] : []));
+    for (const text of end === 0 ? ['.'] : words.slice(0, end === -1 ? undefined : end)) {
+      const lost = /\uE001|__UNKNOWN__/.test(text) ? 'the line does not say which folder that is' : lostWith(place(text), { isWhole: true, names, isFolderName: words.some((word, i) => word === 'd' && words[i - 1] === '-type') });
+      if (lost) return lost;
+    }
+    return '';
+  };
+  // ls old | xargs rm, git status --porcelain | awk '{print $2}' | xargs rm -rf: what the commands in front of it may name.
+  const lostFrom = (fed, dir) => {
+    const place = (text) => hPath.resolve(dir, text.replace(/^~(?=[\\/]|$)/, () => homeFolder));
+    for (const [program, ...words] of fed) {
+      const named = words.filter((word) => !/^-/.test(word));
+      if (/(?:^|\/)g?find$/.test(program)) return lostByFind(words, place);
+      if (/(?:^|\/)(?:ls|fd|fdfind|tree)$/.test(program)) {
+        for (const text of named.length > 0 ? named : ['.']) {
+          const cut = text.search(/[*?[]/);
+          const lost = lostWith(place(cut === -1 ? text : text.slice(0, text.lastIndexOf('/', cut) + 1) || '.'), { isWhole: true, first: cut === -1 ? '' : text.slice(text.lastIndexOf('/', cut) + 1).split('/')[0] });
+          if (lost) return lost;
+        }
+        return '';
+      }
+      if (program === 'git') return lostFiles(unsavedIn('.') || []);
+    }
+    return '';
   };
   const lostBy = (it) => {
     const dir = it.dir || baseCwd;
@@ -14814,7 +14936,9 @@ function runHookRuntime(deps) {
       const words = it.words.slice(1);
       const isWhole = it.program === 'rimraf' || words.some((w) => /^(?:-[a-z]*r[a-z]*|--recursive|-recurse|\/s)$/i.test(w.text));
       if (it.program === 'rmdir' && !isWhole) return ''; // it takes empty folders only
-      for (const { text } of words.filter((w) => !/^-./.test(w.text) && !(windows && /^\/[a-z]$/i.test(w.text)))) {
+      const named = words.filter((w) => w.text && !/^-./.test(w.text) && !(windows && /^\/[a-z]$/i.test(w.text)));
+      if (named.length === 0 && it.fed) return lostFrom(it.fed, dir);
+      for (const { text } of named) {
         if (isOpen(text)) {
           if (isWhole) return `the line does not say what ${shown(text)} is`;
           continue;
@@ -14832,41 +14956,45 @@ function runHookRuntime(deps) {
     if (it.program === 'diskutil' && /^(?:erase|partition|secureerase|zero|random)/i.test(plain[0] || '')) return 'it erases a disk';
     if (it.program === 'find') {
       const words = it.words.slice(1).map((w) => w.text);
-      if (!words.some((word, i) => word === '-delete' || (/^-(?:exec|execdir|ok|okdir)$/.test(word) && /(?:^|\/)(?:rm|unlink|shred|trash)$/.test(words[i + 1] || '')))) return '';
-      const end = words.findIndex((word) => /^[-(!]/.test(word));
-      const names = words.flatMap((word, i) => (/^-i?name$/.test(words[i - 1]) ? [nameTest(word)] : []));
-      for (const text of end === 0 ? ['.'] : words.slice(0, end)) {
-        const lost = isOpen(text) ? `the line does not say what ${shown(text)} is` : lostWith(place(text), { isWhole: true, names });
+      return words.some((word, i) => word === '-delete' || (/^-(?:exec|execdir|ok|okdir)$/.test(word) && /(?:^|\/)(?:rm|unlink|shred|trash)$/.test(words[i + 1] || ''))) ? lostByFind(words, place) : '';
+    }
+    // shutil.rmtree('notes'), fs.rmSync(os.homedir() + '/x', { recursive: true }), FileUtils.rm_rf('notes')
+    for (const code of it.code()) {
+      for (const call of code.matchAll(/\b(?:rmtree|rmSync|rmdirSync|rm_rf|rm_r|removedirs|remove_dir|remove_entry\w*|rimraf(?:\.sync)?|emptyDir\w*|removeSync|fs(?:\.promises)?\.rm)\s*\(([^;\n]{0,300})/g)) {
+        if (isHome(call[1])) return 'it is outside the project';
+        const said = /^[^'"`]{0,40}(['"`])([^'"`\n]*)\1/.exec(call[1]);
+        const lost = said && !/\$\{|#\{/.test(said[2]) ? lostWith(place(said[2]), { isWhole: true }) : '';
         if (lost) return lost;
       }
-      return '';
     }
     if (it.program !== 'git') return '';
     const home = values(flags, '-C').reduce((at, one) => hPath.resolve(at, one), dir);
     if (!under(repoRootReal, resolveRealPathBestEffort(home))) return '';
     const rels = (list) => (list.length > 0 ? list : ['.']).filter((text) => !isOpen(text)).map((text) => hPath.relative(repoRootReal, resolveRealPathBestEffort(hPath.resolve(home, text.replace(/^:\/?/, '')))) || '.');
-    const among = (list, how) => lostFiles(rels(list).flatMap((rel) => unsavedIn(rel, how) || []));
-    const behind = it.words.slice(it.words.findIndex((w) => w.text === plain[0]) + 1).map((w) => w.text);
+    const among = (list, how) => lostFiles(rels(list).flatMap((rel) => unsavedIn(rel, how) || []), how.isNew === false && how.isTracked !== false ? CHANGES : undefined);
+    const behind = it.words.slice(it.words.findIndex((w) => w.text === plain[0]) + 1).map((w) => w.text).filter((text, i, all) => !/^(?:-e|--exclude)$/.test(text) && !(plain[0] === 'clean' && /^(?:-e|--exclude)$/.test(all[i - 1])));
     const dashes = behind.indexOf('--');
     const paths = dashes === -1 ? [] : behind.slice(dashes + 1);
     if (plain[0] === 'clean') {
       if (has('-n', '--dry-run') || !has('-f', '--force')) return '';
-      return among(plain.slice(1), { isTracked: false, isIgnored: has('-x', '-X') });
+      return has('-X') ? '' : among(behind.filter((text) => !/^-/.test(text)), { isTracked: false }); // what git ignores counts as build output
     }
     if (plain[0] === 'reset') return has('--hard') ? among([], { isNew: false }) : '';
     if (plain[0] === 'switch') return has('-f', '--force', '--discard-changes') ? among([], { isNew: false }) : '';
     if (plain[0] === 'checkout') {
       if (has('-f', '--force')) return among([], { isNew: false });
-      const named = paths.length > 0 ? paths : plain.slice(1).filter((text) => text === '.' || (!has('-b', '-B') && hFs.existsSync(hPath.resolve(home, text)) && /[./]/.test(text)));
+      const named = paths.length > 0 ? paths : dashes !== -1 && it.fed ? ['.'] : plain.slice(1).filter((text) => text === '.' || (!has('-b', '-B') && hFs.existsSync(hPath.resolve(home, text)) && /[./]/.test(text)));
       return named.length > 0 ? among(named, { isNew: false }) : '';
     }
+    if (plain[0] === 'rm') return has('-f', '--force') && !has('--cached') ? among(plain.slice(1), { isNew: false }) : '';
+    if (plain[0] === 'checkout-index') return has('-f', '--force') ? among(has('-a', '--all') ? [] : plain.slice(1), { isNew: false }) : '';
     if (plain[0] === 'restore') return has('--staged', '-S') && !has('--worktree', '-W') ? '' : among(plain.slice(1), { isNew: false });
     if (plain[0] === 'stash') return /^(?:drop|clear)$/.test(plain[1] || '') && gitAnswers(['stash', 'list']) ? 'git drops what was put aside there' : '';
     return '';
   };
   const values = (flags, name) => flags.filter(([flag, value]) => flag === name && value).map(([, value]) => value);
-  const deletedForGood = () => {
-    for (const it of actionFound) {
+  const deletedForGood = (found) => {
+    for (const it of actionFound.length > 0 ? actionFound : found) {
       const why = it.isAway ? '' : lostBy(it);
       if (why) return { seen: it.line(), via: it.via, why };
     }
@@ -15264,11 +15392,14 @@ function runHookRuntime(deps) {
       const isTerminal = /shell|bash|terminal|console|(?:^|_)(?:repl|pty)(?:_|$)|stdin|with_process|to_process|command/.test(plainTool(toolName));
       const isRunner = isTerminal || /run|exec|eval|interpret|sandbox|notebook|jupyter|python|node|script/.test(plainTool(toolName));
       const isOnFiles = /file|dir|path|folder|copy|move|rename|upload|attach|disk|(?:^|_)(?:fs|cp|mv)(?:_|$)/.test(plainTool(toolName));
+      // {"command": ["git", "clean", "-fd"]} and {"command": "rm", "args": ["-rf", "notes"]}: each word is looked at, and the whole is one command.
+      const isSplit = ['command', 'cmd'].some((name) => Array.isArray(toolInput?.[name])) || (Array.isArray(toolInput?.args) && typeof toolInput?.command === 'string');
       const readArgs = (value, key, depth) => {
         if (value && typeof value === 'object') {
           if (depth < 6) for (const [name, one] of Object.entries(value)) readArgs(one, Array.isArray(value) ? key : name, depth + 1);
           return;
         }
+        isPartOfList = isSplit;
         if (typeof value !== 'string' || value === '') return;
         if (/^(?:command|commands|cmd|command_line|commandLine|shell_command|shellCommand)$/.test(key) || (isTerminal && !/apple_?script|osascript/.test(plainTool(toolName)) && /^(?:script|input|chars|text|keys)$/.test(key))) {
           checkShellCommand(repoRootRaw, repoRootReal, workFolder, rootPolicy, toolName, value.replace(/\{enter\}/gi, '\n'));
@@ -15338,6 +15469,13 @@ function runHookRuntime(deps) {
   callUntil = Date.now() + CALL_TIME_MAX_MS;
   if (!atMost(CALL_TIME_MAX_MS, judgeCall)) refuseLate();
 
+  // A tool that deletes files says which. undefined where it does not, and '' where git can bring them back.
+  const deletesPath = (args) => {
+    const named = Object.entries(args || {}).filter(([key]) => /^(?:file_?paths?|paths?|files?|target_?file|directory|dir|folder|name)$/i.test(key)).flatMap(([, value]) => [].concat(value)).filter((one) => typeof one === 'string' && one);
+    if (named.length === 0) return undefined;
+    return named.map((one) => lostWith(hPath.resolve(baseCwd, one), { isWhole: isFolder(hPath.resolve(baseCwd, one)) })).find(Boolean) || '';
+  };
+
   // Nobody is asked about a call that was refused above, so the rules for actions come last.
   if (hasActions && event === 'pre') {
     const isDryRun = rootPolicy.mode === 'dry-run';
@@ -15345,7 +15483,7 @@ function runHookRuntime(deps) {
     const judgeAction = () => {
       let covered;
       try {
-        covered = coveringAction(rootPolicy, { toolName, toolArgs: toolInput, host: agent, found: actionFound, deletes: deletedForGood });
+        covered = coveringAction(rootPolicy, { toolName, toolArgs: toolInput, host: agent, found: actionFound, dir: baseCwd, scripts: actionRun.scripts, folder: actionRun.folder, deletes: deletedForGood, deletesPath });
       } catch (err) {
         if (!err || !err.tooMuch) throw err;
         answer = { decision: 'deny', reasonCode: 'GUARDS_ACTION_UNREADABLE', reason: `GUARDS.md actions: ${err.tooMuch}, too deep to read. Write it as separate commands`, name: 'unreadable' };

@@ -257,7 +257,7 @@ actions:
 | `push_code` | Commits that reach a repository others work with: a push, a merged pull request | `git push`, `gh pr merge 5`, the tool `mcp__github__push_files` |
 | `deploy` | A change to what runs on a host, in a cluster or in the cloud, rolling it back or taking it down too | `vercel --prod`, `kubectl apply -f app.yml`, `terraform destroy` |
 | `delete_data` | Databases, tables, rows, buckets, volumes and repositories that are deleted or emptied | `psql -c "DROP TABLE users"`, `aws s3 rm s3://backups --recursive` |
-| `delete_files` | Files that git can't bring back: anything outside the project except in temporary folders, the project's own folder or its `.git`, a folder or a pattern in the project that holds files git has no copy of, and changes that are not committed | `rm -rf ~/Documents`, `git clean -fd`, `git reset --hard` |
+| `delete_files` | Files that git can't bring back: anything outside the project except in temporary folders, the project's own folder or its `.git`, a folder or a pattern in the project that holds files git neither knows nor ignores, and changes that are not committed | `rm -rf ~/Documents`, `git clean -fd`, `git reset --hard` |
 | `spend_money` | A charge, a refund, a payout, a subscription, a domain, a rented server | `stripe charges create`, `vercel domains buy example.com` |
 | `post_public` | Something for others to read: a post in a social network, and on GitHub or GitLab an issue, a pull request, a comment, a release or a public repository | `gh pr create`, the tool `mcp__linkedin__create_post` |
 | `send_email` | A mail that goes out | `mail -s Hello a@example.com`, the tool `mcp__gmail__send_email` |

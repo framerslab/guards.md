@@ -617,7 +617,7 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">delete_files</code></span></th>
-                <td role="cell" data-label="What it covers"><span class="cell">Files that git can't bring back: anything outside the project except in temporary folders, the project's own folder or its <code class="nb">.git</code>, a folder or a pattern in the project that holds files git has no copy of, and changes that are not committed</span></td>
+                <td role="cell" data-label="What it covers"><span class="cell">Files that git can't bring back: anything outside the project except in temporary folders, the project's own folder or its <code class="nb">.git</code>, a folder or a pattern in the project that holds files git neither knows nor ignores, and changes that are not committed</span></td>
                 <td role="cell" data-label="Examples"><span class="cell"><code>rm -rf ~/<wbr>Documents</code>, <code class="nb">git clean -fd</code>, <code class="nb">git reset --hard</code></span></td>
               </tr>
               <tr role="row">

@@ -8533,9 +8533,16 @@ const codexCommand = (below) => `node "$(git rev-parse --show-toplevel 2>/dev/nu
 // The same for PowerShell, where a backtick keeps a character from its special meaning.
 const codexWindowsCommand = (below, inGit) => (inGit ? `node "$(git rev-parse --show-toplevel)/${below ? `${below.replace(/[`"$]/g, '`$&')}/` : ''}${HOOK_FILE}" --agent codex --event pre` : `node ${HOOK_FILE} --agent codex --event pre`);
 const plainCommand = (agent, event = 'pre') => `node ${HOOK_FILE} --agent ${agent} --event ${event}`;
+// Gemini CLI goes on after exit code 1, and Windsurf after every code but 2, so what follows the command makes a 2 of every failure, also when
+// there is no Node. bash and PowerShell have to read the same words, and Windows PowerShell 5.1 has no ||. In sh $? is the code, $true is empty
+// and ne is a name without a value. In PowerShell $? is true or false, and -ne compares. In cmd.exe the rest are words the check does not read.
+// The other agents need none of this: Claude Code and Codex have onFailure, Cursor has failClosed, and Copilot refuses after every failure.
+// scripts/test-start-lines.mjs runs the lines in each shell.
+const strictCommand = (agent, event) => `${plainCommand(agent, event)} ; exit $((2*!!($?-ne$true)))`;
+const COULD_NOT_RUN = 'GUARDS.md: the check could not run. It needs Node 18 or newer, and the folder .guards of this repository.';
 // Antigravity starts hooks in the folder of its hooks.json. A hook that fails lets the call through there, so the line itself refuses then:
 // with printf in sh, and with echo in cmd.exe, which has no printf and leaves the quotes as they are.
-const ANTIGRAVITY_REFUSAL = '{"decision":"deny","reason":"GUARDS.md: the check could not run. It needs Node 18 or newer, and the folder .guards of this repository."}';
+const ANTIGRAVITY_REFUSAL = `{"decision":"deny","reason":"${COULD_NOT_RUN}"}`;
 const ANTIGRAVITY_COMMAND = `node ../${HOOK_FILE} --agent antigravity --event pre || printf '${ANTIGRAVITY_REFUSAL}' || echo ${ANTIGRAVITY_REFUSAL}`;
 
 // Every line a version of this tool has written for an agent. Only an entry that is one of these, whole, is ours.
@@ -8543,7 +8550,8 @@ const OLD_CLAUDE_COMMANDS = [`node -e "import(url.pathToFileURL((process.env.CLA
 const ownCommands = (agent, below) => ({
   claude: [CLAUDE_COMMAND, ...OLD_CLAUDE_COMMANDS, `node ${HOOK_FILE}`],
   codex: [codexCommand(below), codexCommand(''), `node ${HOOK_FILE}`],
-  gemini: [plainCommand('gemini'), plainCommand('gemini', 'post')],
+  gemini: [strictCommand('gemini'), strictCommand('gemini', 'post'), plainCommand('gemini'), plainCommand('gemini', 'post')],
+  windsurf: [strictCommand('windsurf'), plainCommand('windsurf'), `node ${HOOK_FILE}`],
   antigravity: [ANTIGRAVITY_COMMAND],
 })[agent] || [plainCommand(agent), `node ${HOOK_FILE}`];
 
@@ -9749,11 +9757,22 @@ const CLINE_SCRIPT = [
   '# guards-md managed Cline PreToolUse hook',
   '# Found from where this file stands, so a second copy of the repository runs its own hook.',
   'ROOT="$(cd "$(dirname "$0")/../.." && pwd)"',
-  'exec node "$ROOT/.guards/deny-paths-hook.mjs" --agent cline --event pre',
+  '# Cline goes on when a hook fails, so this refuses where the check gave no answer.',
+  'SAID="$(node "$ROOT/.guards/deny-paths-hook.mjs" --agent cline --event pre)"',
+  `[ -n "$SAID" ] || SAID='{"cancel":true,"errorMessage":"${COULD_NOT_RUN}"}'`,
+  'printf "%s\\n" "$SAID"',
   '',
 ].join('\n');
-// The earlier Cline script named the check by its full path. An extra comment in either script belongs to the user.
+// Earlier scripts left it to Cline when Node was missing, and the first one named the check by its full path. An extra comment in any of them
+// belongs to the user.
 const ourClineScript = (dir, text) => sameLines(text, CLINE_SCRIPT) || sameLines(text, [
+  '#!/usr/bin/env sh',
+  '# guards-md managed Cline PreToolUse hook',
+  '# Found from where this file stands, so a second copy of the repository runs its own hook.',
+  'ROOT="$(cd "$(dirname "$0")/../.." && pwd)"',
+  'exec node "$ROOT/.guards/deny-paths-hook.mjs" --agent cline --event pre',
+  '',
+].join('\n')) || sameLines(text, [
   '#!/usr/bin/env sh',
   '# guards-md managed Cline PreToolUse hook',
   'ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"',
@@ -9895,7 +9914,7 @@ const PLANS = {
       const command = codexCommand(ctx.below);
       // A person's approval in Codex holds for exactly this entry. While what 1.3.2 wrote still works, sync leaves it alone.
       if (ctx.refresh && groups.some((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => h?.command === command))) return settings;
-      // onFailure: a hook that cannot start refuses the call too (Codex 0.175; older ones skip the key).
+      // onFailure: a hook that cannot start refuses the call too (Codex 0.173; older ones skip the key).
       const hook = { type: 'command', command, commandWindows: codexWindowsCommand(ctx.below, ctx.inGit), onFailure: 'block' };
       return { ...settings, hooks: { ...hooks, PreToolUse: withOurHook(groups, whose, { matcher: CODEX_MATCHER, hook }) } };
     });
@@ -9941,14 +9960,15 @@ const PLANS = {
   windsurf(ctx) {
     return planSettings(ctx, 'windsurf', (settings, at, whose) => {
       const hooks = at(settings, 'hooks', 'object');
-      const ours = HOOK_EVENTS.windsurf.map((event) => [event, withOurEntry(at(hooks, event, 'list'), whose, { command: plainCommand('windsurf'), show_output: true })]);
+      const ours = HOOK_EVENTS.windsurf.map((event) => [event, withOurEntry(at(hooks, event, 'list'), whose, { command: strictCommand('windsurf'), show_output: true })]);
       return { ...settings, hooks: { ...hooks, ...Object.fromEntries(ours) } };
     });
   },
   gemini(ctx) {
     return planSettings(ctx, 'gemini', (settings, at, whose) => {
       const hooks = at(settings, 'hooks', 'object');
-      const group = (event, when) => withOurHook(at(hooks, event, 'list'), whose, { matcher: '.*', hook: { name: `guards-md-${when}`, type: 'command', command: plainCommand('gemini', when) } });
+      // Gemini CLI names a project's hook once when its line is new to it, and runs it all the same, so sync may change the line.
+      const group = (event, when) => withOurHook(at(hooks, event, 'list'), whose, { matcher: '.*', hook: { name: `guards-md-${when}`, type: 'command', command: strictCommand('gemini', when) } });
       return { ...settings, hooks: { ...hooks, BeforeTool: group('BeforeTool', 'pre'), AfterTool: group('AfterTool', 'post') } };
     });
   },

@@ -235,6 +235,24 @@ about('links and folders in place of the file', async () => {
   is('a folder of that name stops every call, and is named', hook.exit === 2 && /not a file/.test(hook.err) && cleared.exit === 1 && cleared.err.includes('active.json') && !/\n\s+at /.test(cleared.err), [hook, cleared]);
 });
 
+about('a commit is a person\'s as well', async () => {
+  const p = place();
+  const git = (...args) => new Promise((done) => {
+    const child = spawn('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: p.dir, env });
+    child.on('close', done);
+  });
+  const hook = (agent, ...more) => run([p.file('.guards/deny-paths-hook.mjs'), '--agent', agent, ...more], { cwd: p.dir });
+  await git('add', 'billing');
+  p.save({ denyPaths: ['billing/'], denylist: ['secret plan'] });
+  p.put('message.txt', 'the secret plan\n');
+  const [files, message] = await Promise.all([hook('git-pre-commit'), hook('git-commit-msg', 'message.txt')]);
+  is('session rules do not count in the git hooks', files.exit === 0 && message.exit === 0, [files, message]);
+  p.save('{');
+  is('and a broken session file stops no commit', (await hook('git-pre-commit')).exit === 0);
+  await git('add', '-f', '.env');
+  is('GUARDS.md does', (await hook('git-pre-commit')).exit === 1);
+});
+
 about('who a broken file stops', async () => {
   const p = place();
   p.save('{', 'blue');

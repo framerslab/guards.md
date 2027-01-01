@@ -5461,7 +5461,7 @@ const readSessionPrompt = (() => {
     upgrade: (rest) => when(has(rest, list('plan plans subscription subscriptions tier tiers account accounts')), 'spend_money'),
     transfer: (rest) => when(MONEY.has(nounOf(rest)), 'spend_money'),
     top: (rest) => when(rest[0]?.low === 'up', 'spend_money'),
-    use: (rest) => when(has(rest, list('paid')), 'spend_money'),
+    use: (rest) => when(has(rest, list('paid')), 'spend_money') || doing('run', rest),
     delete: erasing,
     erase: erasing,
     destroy: erasing,
@@ -5484,6 +5484,7 @@ const readSessionPrompt = (() => {
     const [tool, act] = [rest[0]?.low || '', rest[1]?.low || ''];
     if (REQUEST.has(what) && /^(?:create|open|file|submit|raise|make|draft)$/.test(verb)) return ['post_public'];
     if (/^(?:releases?|versions?|tags?)$/.test(what) && /^(?:cut|tag|create|make|draft|do)$/.test(verb)) return ['publish_package'];
+    if (/^(?:rm|rmdir|unlink)$/.test(tool)) return ['delete_files'];
     if (/^(?:terraform|kubectl|helm|pulumi)$/.test(tool)) return when(/^(?:apply|up|destroy|install|upgrade|delete)$/.test(act), 'deploy');
     if (/^(?:npm|pnpm|yarn|bun|cargo|gem|twine|poetry|uv|vercel|netlify|wrangler|fly|flyctl|git|gh)$/.test(tool)) return act === 'publish' ? ['publish_package'] : /^(?:deploy|push|commit|merge)$/.test(act) ? VERBS[act]([]) : null;
     const named = NOUNS.get(what);
@@ -5535,7 +5536,7 @@ const readSessionPrompt = (() => {
     const isWhole = end === '' || end.length === raw.length || /^(?:e\.g|i\.e|etc|vs)\.$|^[a-z]:$/i.test(raw);
     const word = isWhole ? raw : raw.slice(0, -end.length);
     const small = bare(word).toLowerCase().replace(/^e-(?=mail)/, '').replace(/\s+/g, '_');
-    const low = /^#[a-z]/.test(small) ? 'channel' : small === "let's" ? small : small.replace(/'(?:ve|ll|d|m|s)$/, '');
+    const low = /^#[a-z]/.test(small) ? 'channel' : /^[$\u20ac\u00a3]\d/.test(small) ? 'money' : small === "let's" ? small : small.replace(/'(?:ve|ll|d|m|s)$/, '');
     const two = /^([a-z]+)\/([a-z]+)$/.exec(low); // deploy/publish
     const isTwo = two && [two[1], two[2]].every((one) => one === 'or' || baseOf(one) !== '' || NOUNS.has(one));
     return [
@@ -5676,7 +5677,7 @@ const readSessionPrompt = (() => {
     const lead = tokens.length - core.length;
     if (negative) {
       // never deploy without asking me, do not publish until I say so
-      const yes = at(wordsOf(core), /\b(?:without|unless|until|before|till) (?:(?:\w|')+ ){0,4}?(?:asking|approval|approve|approved|permission|ok|okay|confirmation|confirm|confirmed|consent|checking|confirming|telling|consulting|go-ahead|sign-off|say|said|says|tell|told|ask|asked|review|reviewed|allow|agree|agreed|yes) /);
+      const yes = at(wordsOf(core), /\b(?:unless|until|before|till) i |\bwithout (?:me|us|a human|a person) |\b(?:without|unless|until|before|till) (?:(?:\w|')+ ){0,4}?(?:asking|approval|approve|approved|permission|ok|okay|confirmation|confirm|confirmed|consent|checking|confirming|telling|consulting|go-ahead|sign-off|say|said|says|tell|told|ask|asked|review|reviewed|allow|agree|agreed|yes) /);
       return yes === -1 ? null : { on: skip(core.slice(0, yes), NEGATIVE) };
     }
     const only = at(text, /(?:^| )only /);
@@ -5695,9 +5696,12 @@ const readSessionPrompt = (() => {
   };
 
   // { kind, on }: what sort of part this is, and the words it is about. null for a part without a cue.
-  const cueOf = (tokens) => {
+  const cueOf = (given) => {
+    const start = given.length - skip(given, LEAD).length;
+    const isNothing = given[start + 1]?.low === 'nothing' && baseOf(given[start].low) !== '';
+    const tokens = isNothing ? [...given.slice(0, start), { low: 'not' }, given[start], { low: 'anything' }, ...given.slice(start + 2)] : given;
     const text = wordsOf(tokens);
-    const core = skip(tokens, LEAD);
+    const core = tokens.slice(start);
     const said = wordsOf(core);
     const lead = tokens.length - core.length;
     const who = tokens[lead - 1]?.low || '';
@@ -5718,6 +5722,10 @@ const readSessionPrompt = (() => {
 
     const ask = askOf(tokens, core, negative);
     if (ask) return { kind: 'ask', ...ask };
+    const mine = /^only (?:i|we|me|humans?|people|a human|a person) (?:(?:may|can|should|must|will|am allowed to|are allowed to) )?/.exec(said);
+    if (mine) return { kind: 'deny', on: core.slice(sizeOf(mine[0])) };
+    const left = /^(?:leave|leaving) (.{1,200}?) (?:to|for) (?:me|us) /.exec(said);
+    if (left && about(core.slice(1, 1 + sizeOf(left[1])))?.actions) return { kind: 'deny', on: core.slice(1, 1 + sizeOf(left[1])) };
 
     // Drafts only, so nothing is sent
     if (/(?:^| )(?:only|just) (?:\w+ ){0,3}drafts? |\bdrafts? (?:\w+ ){0,4}only |\b(?:keep|leave|save|hold) (?:\w+ ){0,4}(?:as |in )?(?:a |the )?drafts? /.test(text) && !has(tokens, REQUEST)) {
@@ -5762,7 +5770,6 @@ const readSessionPrompt = (() => {
       if (cue === 'nothing') return { kind: 'deny', on: [{ low: 'anything' }, ...on] };
       return { kind: 'deny', on, noun: cue === 'no' };
     }
-    if (core[1]?.low === 'nothing' && baseOf(core[0].low) !== '') return { kind: 'deny', on: [core[0], { low: 'anything' }, ...core.slice(2)] }; // buy nothing
     // billing/ must not be touched, emails must never be sent
     const late = at(text, /\b(?:(?:must|should|may|can|shall|will|are|is) (?:not|never)|cannot|can't|mustn't|shouldn't|aren't|isn't|never) /);
     const then = skip(tokens.slice(Math.max(0, late)), /^(?:(?:must|should|may|can|shall|will|are|is|not|never|cannot|can't|mustn't|shouldn't|aren't|isn't|to|be|get|ever) )+/);

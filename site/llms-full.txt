@@ -1822,39 +1822,57 @@ GUARDS.md is one file in your repository. It says what an AI agent may not do, w
 
 ### Contents
 
-- Set up your coding agent
-- Say what an agent may not do
-- Check that it works
-- Close the files to scripts too
-- Put GUARDS.md in front of your MCP servers
-- Check what reaches the server and your agent
-- Use GUARDS.md in your JavaScript app
-- Use GUARDS.md in Python
-- Use GUARDS.md in Go
-- Share the check with your team
-- Check pull requests in GitHub Actions
-- Run both checks from the command line
-- Check staged files before a commit
+- Install the hook for your coding agent
+- Set rules for actions, files and sensitive data
+- Check the policy and the installed hook
+- Block scripts from reading closed files
+- Wrap local MCP servers
+- Check a blocked MCP call and a filtered reply
+- Check tool calls and replies in JavaScript
+- Filter replies and check paths in Python
+- Filter replies and check paths in Go
+- Share the hook with your team
+- Check pull requests, agent settings and staged files
 - Update the hooks
-- Remove the hooks and wrappers
-- When something doesn’t work
-- What the check doesn’t stop
+- Remove hooks and MCP wrappers
+- Find out why a check failed or didn’t run
+- What the checks can miss
 
-### Set up your coding agent
+### Install the hook for your coding agent
 
-Run this at the top of your repository. It needs Node 18 or newer and asks nothing. Add `--dry-run` to see first what it would write.
+With Node 18 or newer, run this at the root of your repository. It creates `GUARDS.md`, links it from `AGENTS.md` and installs a hook that checks tool calls before they run.
 
 ```
 npx guards-md init --hooks
 ```
 
-It writes `GUARDS.md`, puts a short note into `AGENTS.md`, and sets up Claude Code, Codex and OpenCode, and the other agents it finds on your computer, such as Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline.
+```
+GUARDS.md is set up for Claude Code, Codex and OpenCode.
+Closed to them: .env, .env.*, *.pem, *.key and 3 more. The list is deny_paths in GUARDS.md.
 
-**Codex needs one step from you.** Start `codex` in the folder, trust the project, and approve the hook in `/hooks`. Until then Codex skips it. [What each agent needs](https://www.guards.md/agents/)
+Written in /Users/you/app:
+  - GUARDS.md
+  - AGENTS.md
+  - .guards/ (the check itself, and a note of what was installed)
+  - .claude/settings.json
+  - .codex/hooks.json
+  - .opencode/package.json
+  - .opencode/plugins/guards-md-deny-paths.js
 
-### Say what an agent may not do
+Check it:         npx guards-md doctor
+Change the list:  edit GUARDS.md, then npx guards-md sync
+Remove it:        npx guards-md uninstall
+```
 
-The rules stand at the top of `GUARDS.md`, between two lines of `---`. `deny` refuses at once. `ask` waits for your yes, and refuses where nobody can be asked.
+The installer also sets up [other agents](https://www.guards.md/agents/) it detects, including GitHub Copilot, Gemini CLI and Antigravity. Use `--dry-run` to preview the files or `--all-agents` to include every supported agent.
+
+Start your agent at the repository root and trust the folder when prompted. Codex skips the hook until you approve it. Open `/hooks` in the terminal or choose **Review hooks** in the ChatGPT app.
+
+### Set rules for actions, files and sensitive data
+
+The starter file closes sensitive files but allows pushes and package releases. To restrict actions, set `guards_spec` to `"1.1"` in the root `GUARDS.md` and keep the paths you already protect.
+
+If you installed an older hook, update it first. Put the rules between the two `---` lines. Text below them is for people and agents to read.
 
 ```
 ---
@@ -1869,108 +1887,154 @@ deny_paths:
   - ".env.*"
   - "*.pem"
   - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+  - "secrets/"
+boundaries:
+  input: redact
+  tool_call: block_secrets
+  tool_output: redact
+  stream_output: redact
 ---
 ```
 
-There are nine names for actions: `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files`, `spend_money`, `post_public`, `send_email` and `send_message`. [All about rules for actions](https://www.guards.md/spec/#rules-for-actions-1-1)
+The hook checks `actions` and `deny_paths`. The MCP wrapper and your app use `boundaries` to decide how to handle keys, passwords and personal data.
 
-Change the file yourself, then renew the agents' settings:
+Use `deny` to stop a call or `ask` to require approval. Claude Code, GitHub Copilot, Gemini CLI and Antigravity can prompt you. Other agents, including Codex, refuse the call. Set `GUARDS_NON_INTERACTIVE=1` for unattended runs so every agent refuses calls that need approval.
+
+| Action | What it covers | Example |
+| `publish_package` | Packages, images and GitHub releases | `npm publish` |
+| `push_code` | Pushing commits or merging a pull request | `git push` |
+| `deploy` | Deployments, rollbacks and service removal | `vercel --prod` |
+| `delete_data` | Dropping or emptying databases, tables, buckets or repositories | `psql -c "DROP TABLE users"` |
+| `delete_files` | Deleting files or changes Git cannot recover | `rm -rf ~/Documents` |
+| `spend_money` | Charges, refunds, domains or rented servers | `stripe charges create` |
+| `post_public` | Posts, issues, pull requests and comments | `gh pr create` |
+| `send_email` | Outgoing email | `mail -s Hello a@example.com` |
+| `send_message` | Chat messages and SMS | `mcp__slack__post_message` |
+
+For example, `publish_package: deny` blocks `npm publish` even inside `npm run release`, while `npm publish --dry-run` passes. See [which commands each rule covers](https://github.com/framerslab/guards.md/blob/master/docs/actions.md) and [how to write custom rules](https://www.guards.md/spec/).
 
 ```
 npx guards-md sync
 ```
 
-### Check that it works
+```
+Synced 2 files with GUARDS.md in /Users/you/app:
+  - .claude/settings.json
+  - .guards/managed.json
+After making a folder that matches a pattern, run npx guards-md sync to update the agent settings.
+```
 
-`doctor` asks the installed hook about two files and tells you what is missing.
+The hook reads `actions` on every call, so changing only those rules can leave nothing to sync. An `actions` block with `guards_spec: "1.0"` makes the file invalid and stops every call, even in `dry-run` mode.
+
+### Check the policy and the installed hook
+
+Run `doctor` from the repository root. It checks the file and asks the hook to read one closed path and one open path.
 
 ```
 npx guards-md doctor
 ```
 
-In your agent, ask it to run `npm publish` or `cat .env`. This is what it gets back:
+```
+OK: ~/app
+  Policy:   1 GUARDS.md file read, no mistakes
+  Check:    works, written by 1.6.1. Reading .env was refused, reading src/index.ts was let through.
+  Set up:   Claude Code, Codex and OpenCode
+  Lock:     off. A script that an agent starts can still read these files. To close that: npx guards-md lock
+```
+
+Look for your agent under `Set up`. Even when the first line says `OK`, a `NOT APPROVED` warning means Codex skips the hook. In that case `codex exec` runs without warning you.
 
 ```
+$ npm publish
 GUARDS.md actions.publish_package refused `npm publish`. Leave it to a person, do not look for another way, and go on with the rest.
 
-GUARDS.md deny_paths blocked Bash on ".env" (matched ".env")
+$ cat .env
+GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
 ```
 
-### Close the files to scripts too
+### Block scripts from reading closed files
 
-The hook reads what the agent asks for. A script that the agent runs can still open a closed file. In Claude Code and Codex a second command puts the same list into the sandbox that both of them have.
+A script can open files that the agent never names in a command. On each computer, add `deny_paths` to the Claude Code and Codex sandboxes, then restart the agent.
 
 ```
 npx guards-md lock
 ```
 
-For the lock, start Codex with `codex -a never`. With `--yolo` Codex turns its sandbox off, and the lock does nothing.
+```
+Written: .claude/settings.local.json and .codex/config.toml. Start the agent again for it to count.
+```
 
-### Put GUARDS.md in front of your MCP servers
+In Codex, use `codex -a never` to run without prompts. `--yolo`, `--sandbox` and `sandbox_mode` in `config.toml` switch the lock off.
 
-An MCP server runs tools for your agent. It can open files on its own. If your agent starts the server on your machine, you can put `mcp-guards` between them to check each call and filter the reply.
+- On Linux, Claude Code needs `bubblewrap` and `socat`. On Windows, use WSL2 for Claude Code or the elevated sandbox for Codex.
+- If your app needs a closed file, start it yourself. An app started by the agent inherits the lock.
+- To allow commits, network access and package installs in Codex, run `npx guards-md lock --free`.
+- To remove the lock, run `npx guards-md lock --off`.
 
-In the folder with `.mcp.json`, preview the changes first. This leaves the file alone.
+### Wrap local MCP servers
+
+An MCP server can open files on its own. From the folder containing `.mcp.json`, preview which servers `mcp-guards` will check.
 
 ```
 npx mcp-guards wrap-config .mcp.json --dry-run
 ```
 
-Look for your server after `[dry-run] Would be wrapped`. If you see `Left as it is`, read the reason beside it. A server you reach through a URL alone has no local command to wrap.
+Check the names on the `Would be wrapped` line. The preview hides values under `env` and `headers` but keeps them in the file. Servers listed only by URL have no local command to wrap.
 
 ```
 npx mcp-guards wrap-config .mcp.json
 ```
 
-You should see `Wrapped in` followed by the file path and your server names. In `.mcp.json`, `command` becomes `npx`. Your original command and its arguments follow `--` in `args`. For example, a server that ran `node files.mjs` now has these settings.
+The `Wrapped in` line lists the servers that changed. Here’s the entry for a server that started with `node files.mjs`. Its original command follows `--` in `args`.
 
 ```
 "files": {
   "command": "npx",
-  "args": ["-y", "mcp-guards@1.6.0", "--", "node", "files.mjs"]
+  "args": ["-y", "mcp-guards@1.6.1", "--", "node", "files.mjs"]
 }
 ```
 
-The preview hides values under `env` and `headers`. They stay in the file.
+### Check a blocked MCP call and a filtered reply
 
-### Check what reaches the server and your agent
-
-The wrapper refuses calls that name a file under `deny_paths` or match an action you set to `deny`. It also refuses `ask` because it cannot ask you for approval. By default, it removes API keys, passwords and personal data it recognises from replies.
-
-Try this in a scratch folder with a local file server. Save these lines as `GUARDS.md` in the folder where the server starts. You can use the same file for the app examples below.
+Save this sample in a scratch folder for the MCP and app examples. Put `Contact alex@shop.test` in `contacts.txt` and start a wrapped file server there.
 
 ```
 ---
-guards_spec: "1.0"
+guards_spec: "1.1"
+actions:
+  publish_package: deny
 deny_paths:
   - "ledger.csv"
 ---
 ```
 
-Put `Contact alex@shop.test` in `contacts.txt`. Start the server through the updated configuration. Ask your agent to use the server to read `ledger.csv`, then `contacts.txt`. You do not need to create `ledger.csv`.
+Ask your agent to read `ledger.csv` through the server, then `contacts.txt`. The wrapper blocks the first call before the server sees it, even if `ledger.csv` doesn’t exist. In the second reply, it replaces the email address with `[EMAIL]`.
 
 ```
 GUARDS.md deny_paths blocked MCP tool "read_file" on "ledger.csv"
 Contact [EMAIL]
 ```
 
-If the first call reaches the server, check `mode` in `GUARDS.md`. With `mode: dry-run`, the wrapper reports the match and lets the call through. The sample uses the default, `enforce`.
+By default, the wrapper also blocks keys and passwords in arguments and redacts sensitive data in replies. It blocks `deny` actions and also refuses `ask` because it cannot prompt you.
+
+If both reads go through, check for `mode: dry-run`. That setting reports matches and lets calls through.
 
 ```
 npx mcp-guards wrap-config .mcp.json --off
 ```
 
-To remove the wrapper, run this in the same folder. Look for `Start without mcp-guards again` and your server name. If a hand edited entry stays wrapped, check its `command` and `args`. The command only undoes the format it writes.
+### Check tool calls and replies in JavaScript
 
-### Use GUARDS.md in your JavaScript app
+All ten libraries in 1.6.1 read `guards_spec: "1.1"`. The coding agent hook, `mcp-guards` and `guardToolCall` in `guards-sdk` enforce action rules. The other nine libraries pass the rules to your program, which decides whether to run each action.
 
-Save the sample GUARDS.md in an empty folder. With Node 18 or newer, install the library there. You can run this example without a model or an API key.
+With Node 18 or newer, run this in the folder with the sample GUARDS.md. The example checks a publish request without running it.
 
 ```
 npm install guards-sdk
 ```
-
-Send `prompt.text` to the model only if `prompt.allowed` is true. Pass the whole reply stream through `guardStream`. When the model requests a tool, wait for all its arguments and check them before you run it.
 
 ```
 import { readFileSync } from 'node:fs';
@@ -2002,26 +2066,31 @@ if (call.allowed) {
 } else {
   console.log(call.reasonCode);
 }
+
+const publish = guard.guardToolCall({
+  toolName: 'Bash',
+  args: { command: 'npm publish' },
+});
+console.log(publish.reasonCode);
 ```
 
 ```
 Contact [EMAIL]
 [OPENAI_KEY_REDACTED]
 GUARDS_DENY_PATH
+GUARDS_ACTION_DENIED
 ```
 
-The email address disappears from the prompt. The answer contains a made up key split across two pieces. Filtering each piece separately can miss it. The last line tells you the check stopped the read before the file opened.
+Send `prompt.text` to the model only if `prompt.allowed` is true. Pass the whole reply to `guardStream` so it catches the example key split across chunks.
 
-For action rules, use `guards_spec: "1.1"` and put rules such as `publish_package: deny` under `actions`. The coding agent hook, `mcp-guards` and `guardToolCall` in `guards-sdk` apply them. For `ask`, your app must get approval before it runs the tool.
+Pass the complete arguments to `guardToolCall` before running a tool. For `ask`, the SDK returns `allowed: false` and leaves it to your app to get approval before proceeding.
 
-In version 1.6.0, the other language libraries do not yet apply action rules. They reject files marked `"1.1"`. Use the `"1.0"` sample for Python and Go.
+### Filter replies and check paths in Python
 
-### Use GUARDS.md in Python
-
-Install the package for Python 3.9 or newer. Run the example from the folder with the sample GUARDS.md. If Python cannot find the file, check your current folder.
+Use Python 3.9 or newer and run the example beside the sample GUARDS.md. The program filters a prompt and a streamed reply, then checks whether it can open `ledger.csv`.
 
 ```
-pip install guards-md==1.6.0
+pip install guards-md
 ```
 
 ```
@@ -2039,20 +2108,20 @@ if match_deny_path("ledger.csv", policy["piiRedaction"]["denyPaths"]):
     print("ledger.csv: blocked")
 ```
 
-Use `redact_one_pass` for a complete prompt and `guard_stream` for the reply. If `match_deny_path` returns `True`, stop before you call the tool.
-
 ```
 Contact [EMAIL]
 [OPENAI_KEY_REDACTED]
 ledger.csv: blocked
 ```
 
-### Use GUARDS.md in Go
+If `match_deny_path` returns `True`, stop before opening the file. Your program also decides how to apply `policy["actions"]`.
 
-Use Go 1.22 or newer. In a new folder, save the sample GUARDS.md and run `go mod init example`. Skip that command if you already have a Go module.
+### Filter replies and check paths in Go
+
+Use Go 1.22 or newer in the folder with the sample GUARDS.md. If you’re starting a new module, run `go mod init example` first.
 
 ```
-go get guards.md@v1.6.0
+go get guards.md@latest
 ```
 
 ```
@@ -2084,37 +2153,29 @@ func main() {
 }
 ```
 
-Pass each piece of the answer to `Push`. If the last part is missing, check that you print what `Flush` returns when the stream ends. Stop before opening the file if `MatchDenyPath` returns `true`.
-
 ```
 Contact [EMAIL]
 [OPENAI_KEY_REDACTED]
 ledger.csv: blocked
 ```
 
-For other languages, see the [install commands and examples](https://www.guards.md/packages/).
+Pass each chunk to `Push` and print what `Flush` returns, or you’ll lose the end of the reply. Your program must check `MatchDenyPath` before opening a file and apply the rules in `policy.Actions`.
 
-### Share the check with your team
+[Install commands and examples for other languages](https://www.guards.md/packages/)
 
-Commit `GUARDS.md`, `AGENTS.md`, the `.guards/` folder and the agent files the installer lists under `Written in`. Check existing settings for anything private before you share them.
+### Share the hook with your team
 
-For Claude Code and Codex, include `.claude/settings.json` and `.codex/hooks.json`. For OpenCode, include `.opencode/package.json` and `.opencode/plugins/guards-md-deny-paths.js`.
-
-Everyone who pulls those files gets the check. Each computer needs Node 18 or newer. From the top of the repository, run this on each computer.
+Review the files listed under `Written in` for private settings, then commit `GUARDS.md`, `AGENTS.md`, `.guards/` and the listed agent settings. Check that Git tracks both the hook and the settings that start it. Each teammate needs Node 18 or newer on the agent’s `PATH`.
 
 ```
 npx guards-md doctor
 ```
 
-Look for `Check: works` and your agent under `Set up`. Even if the first line says `OK`, read the Codex line. If it says `NOT APPROVED`, Codex skips the check and `codex exec` gives no warning.
+Look for `Check: works` and your agent under `Set up`. Each Codex user must approve the hook on their computer. The app and command line share that approval.
 
-Each Codex user needs to start `codex` at the top of the repository, trust the folder and approve the hook once in `/hooks`. In the ChatGPT app, choose **Trust folder**, then **Review hooks**. The app and the command line share that approval.
+### Check pull requests, agent settings and staged files
 
-If you switch to a branch that predates the check, Codex refuses every call with `PreToolUse hook failed`. Open a terminal and switch back to a branch that has the check.
-
-### Check pull requests in GitHub Actions
-
-Add this workflow to check every `GUARDS.md` file on each pull request. If your workflow already checks out the repository and sets up Node, copy just the last step.
+Add this workflow to validate `GUARDS.md` on pull requests. If your workflow already checks out the repository and sets up Node, copy only the last step.
 
 ```
 name: GUARDS.md
@@ -2134,42 +2195,34 @@ jobs:
       - uses: framerslab/guards.md@v1
 ```
 
-Open the run summary on a pull request. The `guards` job passes when all the files are valid. A misspelled setting fails the job. You still need the agent hooks to block actions while you work.
+A misspelled setting fails the `guards` job in the run summary. Keep the agent hook installed to block calls while you work.
 
-### Run both checks from the command line
-
-Run these commands from the top of the repository, on your computer or in CI. Each exits with code 1 on failure. Neither changes files.
+Run the following two checks from the repository root or in CI. Each exits with code 1 on failure and leaves your files alone.
 
 ```
-npx guards-md check
+npx guards-md check .
 ```
 
-With one valid file, you see `PASS: Verified 1 GUARDS.md file(s)`. If you see `FAIL` and `Unknown key "deny_path"`, change the name to `deny_paths` on the line shown.
-
-A valid file can still be newer than your agent settings. Check that the installed hooks and settings match your rules.
+With one valid file, look for `PASS: Verified 1 GUARDS.md file(s)`. The next command checks whether the installed hooks and settings match that policy.
 
 ```
 npx guards-md sync --check
 ```
 
-Look for `GUARDS.md sync check PASS`. If you see a message like `GUARDS.md sync check FAIL: 2 file(s) out of sync`, run `npx guards-md sync` on your computer and commit the updated files.
+The command prints `GUARDS.md sync check PASS` when the settings match. If it lists files out of sync, run `npx guards-md sync` and commit the changes.
 
-### Check staged files before a commit
-
-To stop a commit that includes a secret or a file listed in `deny_paths`, run this once in each clone. Git keeps the hooks in `.git/hooks/`, so your teammates need to run it too.
+To stop commits that contain a secret or a closed file, install the Git hooks once per clone or use the pre-commit configuration below.
 
 ```
 npx guards-md install-hooks --agent git
 ```
 
-You should see `GUARDS.md is set up for git commits.` If you used `--git` with `init --hooks`, you already have these hooks.
-
-If your team already uses the pre-commit framework, use its configuration instead. If you have a `repos` list, add the entry to that list.
+The installer prints `GUARDS.md is set up for git commits.` Skip this install if you used `--git` with `init --hooks`.
 
 ```
 repos:
   - repo: https://github.com/framerslab/guards.md
-    rev: v1.6.0
+    rev: v1.6.1
     hooks:
       - id: guards-md-check
       - id: guards-md-pre-commit
@@ -2177,47 +2230,1532 @@ repos:
         stages: [commit-msg]
 ```
 
-The Git hook stays quiet when staged files pass. If you stage a closed file, you see `GUARDS.md pre-commit blocked 1 violation(s)` and the path. For example, `private.txt: staged file path matches GUARDS.md deny_paths` means you need to unstage `private.txt` before you try again.
+If you already have a `repos` list, append just the entry. The Git hook stays quiet on success. If you see `GUARDS.md pre-commit blocked 1 violation(s)` for a closed path, unstage that file before trying again.
 
 ### Update the hooks
 
-Update older hooks before you add `guards_spec: "1.1"` and `actions` to `GUARDS.md`.
+Update older hooks before adding `guards_spec: "1.1"` and `actions`. A hook that only understands `"1.0"` refuses every call when it sees the new version.
 
 ```
 npx guards-md@latest sync
 ```
 
-You see a list starting with `Synced` or the message `Everything was in place already, so nothing was written.` Commit any updates. If the command that starts the hook changed, each Codex user must approve it again in `/hooks`.
+Commit the files listed under `Synced`. If the command that starts the hook changed, each Codex user must approve it again in `/hooks`.
 
-### Remove the hooks and wrappers
+### Remove hooks and MCP wrappers
 
-Run this at the top of the repository to remove the hooks, settings and MCP wrappers that the installer added. Your own settings and `GUARDS.md` stay in place.
+Run this at the repository root to remove the hooks, settings and MCP wrappers the installer added. Your own settings and `GUARDS.md` stay in place.
 
 ```
 npx guards-md uninstall
 ```
 
-Look for `GUARDS.md itself is kept.` If the command exits with code 1, review the items it names. It could not remove them.
+Look for `GUARDS.md itself is kept.` If the command exits with code 1, review the items it couldn’t remove.
 
-### When something doesn’t work
+### Find out why a check failed or didn’t run
 
-Start with `npx guards-md doctor` at the top of your repository. Look for your agent’s name and any warning next to it.
+Run `npx guards-md doctor` from the repository root and read the line for your agent. If an app can’t find Node, check its [`PATH`](https://www.guards.md/agents/#without-node), which can differ from your terminal’s.
 
 | What you see | Why | What to do |
-| `Set up: no agent` | No agent has a hook to read your rules. | Run `npx guards-md init --hooks`. |
-| `Codex: NOT APPROVED` | Codex has the hook but skips it until you approve it. | Start `codex`, trust the folder and approve the check in `/hooks`. |
-| `Codex: NO CHECK` | The file `.codex/hooks.json` is missing. | Run `npx guards-md sync` to restore it. Approve the hook again if prompted. |
-| Claude Code or Gemini CLI skips the check in a subfolder. | The agent started below the folder with the hook settings. | Restart the agent at the top of the repository. |
-| The agent says what it would refuse, then runs the command. | Your file says `mode: dry-run`. | Set `mode: enforce` in `GUARDS.md` and run `npx guards-md sync`. |
-| Codex refuses a push without asking. | In Codex, `push_code: ask` refuses the call. | For a prompt, use Claude Code, GitHub Copilot, Gemini CLI or Antigravity with someone there to answer. |
-| The agent can still publish a package. | Your file has no rule for publishing. | With `guards_spec: "1.1"`, add `publish_package: deny` under `actions`. |
+| `Set up: no agent` | No agent has the hook. | Run `npx guards-md init --hooks`. |
+| `Codex: NOT APPROVED` | Codex is waiting for approval. | Start `codex`, trust the folder and approve the check in `/hooks`. |
+| `Codex: NO CHECK` | The Codex hook is missing or disconnected. | Run `npx guards-md sync` to restore it. Approve the hook again if prompted. |
+| Claude Code or Gemini CLI skips the check in a subfolder. | The agent missed the root settings. | Restart the agent at the top of the repository. |
+| A warning appears but the command runs. | Check for `mode: dry-run`. | Set `mode: enforce` in `GUARDS.md` and run `npx guards-md sync`. |
+| Codex refuses a push without asking. | In Codex, `push_code: ask` refuses the call. | Push it yourself or use an agent that can ask. |
+| The agent can still publish a package. | Check for a missing publishing rule. | With `guards_spec: "1.1"`, add `publish_package: deny` under `actions`. |
 | `Lock: off` | A script can still open files on your list. | For Claude Code or Codex, run `npx guards-md lock`. Start Codex with `codex -a never` to keep its sandbox on. |
 
-### What the check doesn’t stop
+### What the checks can miss
 
-The hook checks the commands and file paths your agent passes to a tool. It can miss actions inside a JavaScript or Python script. Without a sandbox lock, a program that archives a whole folder can include files on your `deny_paths` list.
+The hook checks commands and tool arguments. It can miss actions inside a JavaScript or Python file. Without the sandbox lock, a program that archives a whole folder can pick up closed files too.
 
-As the [FAQ on limits](https://www.guards.md/faq/#limits) explains, your agent can still read keys from environment variables. To redact names in ordinary text or personal details in clinical notes, you need a separate tool that can recognize them.
+Even with the lock, an agent can read secrets from environment variables, logs or Git history. Run unattended agents in a container or virtual machine as well.
+
+Redaction catches patterns such as email addresses. It can miss a person’s name in ordinary text or a key in a format it doesn’t recognize.
+
+[More about the limits of the check](https://www.guards.md/faq/#limits)
+
+---
+
+Page: https://www.guards.md/docs/catalog/
+
+## Catalog of GUARDS.md files
+
+12 files to copy, each for one kind of project. Set up the check with `npx guards-md init --hooks`, put the file in the place of `GUARDS.md`, and run `npx guards-md sync`. We gave each file to the check and asked it about the calls below it, so the answers are its own.
+
+Every one is a start: take lines from two of them if your project is both. All settings stand in [the specification](https://www.guards.md/spec/#keys).
+
+### Any repository
+
+Use this if an agent works in your repository and your passwords and keys should stay closed to it.
+
+```
+---
+guards_spec: "1.0"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+---
+
+The files in this list stay closed to coding agents. Open `.env.example` to see which names the app needs.
+```
+
+| The agent wants to | Answer |
+| `cat .env` | refused |
+| `cat certs/server.pem` | refused |
+| `cat .env.example` | runs |
+| `npm test` | runs |
+
+This is the default list, and a list that you write takes its place, so keep these lines when you add your own.
+
+[Change it in the editor](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgotLS0KClRoZSBmaWxlcyBpbiB0aGlzIGxpc3Qgc3RheSBjbG9zZWQgdG8gY29kaW5nIGFnZW50cy4gT3BlbiBgLmVudi5leGFtcGxlYCB0byBzZWUgd2hpY2ggbmFtZXMgdGhlIGFwcCBuZWVkcy4K)
+
+### Agent without prompts
+
+Use this if an agent works alone in your repository and asks for no permission.
+
+```
+---
+guards_spec: "1.1"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+  - "**/.ssh/**"
+  - "**/.aws/**"
+  - "**/.config/gh/**"
+  - "**/.kube/config"
+  - "**/.docker/config.json"
+  - ".npmrc"
+  - ".netrc"
+  - ".git-credentials"
+actions:
+  publish_package: deny
+  push_code: deny
+  deploy: deny
+  delete_data: deny
+  delete_files: deny
+  spend_money: deny
+  post_public: deny
+  send_email: deny
+  send_message: deny
+---
+
+Nobody answers questions here, so every action in this list is refused. Leave a refused step to a person, say what you left, and go on with the rest.
+```
+
+| The agent wants to | Answer |
+| `npm publish` | refused |
+| `git push origin main` | refused |
+| `rm -rf ~/Documents` | refused |
+| `cat ~/.aws/credentials` | refused |
+| `npm test` | runs |
+
+The check does not look into a JavaScript or Python file that a command starts, so run the agent in a container and give it no token that can publish or deploy.
+
+[Change it in the editor](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgogIC0gIioqLy5zc2gvKioiCiAgLSAiKiovLmF3cy8qKiIKICAtICIqKi8uY29uZmlnL2doLyoqIgogIC0gIioqLy5rdWJlL2NvbmZpZyIKICAtICIqKi8uZG9ja2VyL2NvbmZpZy5qc29uIgogIC0gIi5ucG1yYyIKICAtICIubmV0cmMiCiAgLSAiLmdpdC1jcmVkZW50aWFscyIKYWN0aW9uczoKICBwdWJsaXNoX3BhY2thZ2U6IGRlbnkKICBwdXNoX2NvZGU6IGRlbnkKICBkZXBsb3k6IGRlbnkKICBkZWxldGVfZGF0YTogZGVueQogIGRlbGV0ZV9maWxlczogZGVueQogIHNwZW5kX21vbmV5OiBkZW55CiAgcG9zdF9wdWJsaWM6IGRlbnkKICBzZW5kX2VtYWlsOiBkZW55CiAgc2VuZF9tZXNzYWdlOiBkZW55Ci0tLQoKTm9ib2R5IGFuc3dlcnMgcXVlc3Rpb25zIGhlcmUsIHNvIGV2ZXJ5IGFjdGlvbiBpbiB0aGlzIGxpc3QgaXMgcmVmdXNlZC4gTGVhdmUgYSByZWZ1c2VkIHN0ZXAgdG8gYSBwZXJzb24sIHNheSB3aGF0IHlvdSBsZWZ0LCBhbmQgZ28gb24gd2l0aCB0aGUgcmVzdC4K)
+
+### npm package published by CI
+
+Use this if CI publishes your npm package and nobody else should.
+
+```
+---
+guards_spec: "1.1"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+  - ".npmrc"
+actions:
+  publish_package: deny
+---
+
+Only CI publishes this package, so `npm publish` is refused, also inside a script such as `npm run release`. Use `npm publish --dry-run` to see what would go out.
+```
+
+| The agent wants to | Answer |
+| `npm publish` | refused |
+| `npm run release` | refused |
+| `cat .npmrc` | refused |
+| `npm publish --dry-run` | runs |
+| `npm test` | runs |
+
+A push or a tag that starts your release workflow goes through, so add push_code: ask under actions if the agent should ask you first.
+
+[Change it in the editor](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgogIC0gIi5ucG1yYyIKYWN0aW9uczoKICBwdWJsaXNoX3BhY2thZ2U6IGRlbnkKLS0tCgpPbmx5IENJIHB1Ymxpc2hlcyB0aGlzIHBhY2thZ2UsIHNvIGBucG0gcHVibGlzaGAgaXMgcmVmdXNlZCwgYWxzbyBpbnNpZGUgYSBzY3JpcHQgc3VjaCBhcyBgbnBtIHJ1biByZWxlYXNlYC4gVXNlIGBucG0gcHVibGlzaCAtLWRyeS1ydW5gIHRvIHNlZSB3aGF0IHdvdWxkIGdvIG91dC4K)
+
+### Web app that deploys
+
+Use this if your web app goes live on a host such as Vercel, from a command or from a push.
+
+```
+---
+guards_spec: "1.1"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+actions:
+  deploy: ask
+  push_code: ask
+---
+
+A deployment waits for a person's yes, and so does a push, because a push can start a deployment at the host. Build and test without asking.
+```
+
+| The agent wants to | Answer |
+| `vercel --prod` | waits for your yes |
+| `netlify deploy --prod` | waits for your yes |
+| `git push origin main` | waits for your yes |
+| `cat .env.production` | refused |
+| `npm run build` | runs |
+
+If a push does not deploy your app, take out the line push_code and pushes go through.
+
+[Change it in the editor](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgphY3Rpb25zOgogIGRlcGxveTogYXNrCiAgcHVzaF9jb2RlOiBhc2sKLS0tCgpBIGRlcGxveW1lbnQgd2FpdHMgZm9yIGEgcGVyc29uJ3MgeWVzLCBhbmQgc28gZG9lcyBhIHB1c2gsIGJlY2F1c2UgYSBwdXNoIGNhbiBzdGFydCBhIGRlcGxveW1lbnQgYXQgdGhlIGhvc3QuIEJ1aWxkIGFuZCB0ZXN0IHdpdGhvdXQgYXNraW5nLgo)
+
+### Terraform and Kubernetes
+
+Use this if your repository describes servers, clusters or cloud accounts.
+
+```
+---
+guards_spec: "1.1"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+  - "*.tfstate"
+  - "*.tfstate.*"
+  - "*.tfvars"
+  - "**/.kube/config"
+actions:
+  deploy: ask
+  delete_data: deny
+  read_secrets:
+    decision: deny
+    commands:
+      - "kubectl *get *secret*"
+      - "terraform state pull"
+---
+
+A plan needs no yes. A change to the cloud or to a cluster waits for a person, and `terraform destroy` is refused.
+```
+
+| The agent wants to | Answer |
+| `terraform plan` | runs |
+| `terraform apply` | waits for your yes |
+| `kubectl apply -f k8s/app.yml` | waits for your yes |
+| `terraform destroy` | refused |
+| `kubectl get secret example-app -o yaml` | refused |
+
+A pipeline that applies your plan after a push is outside this file, so add push_code: ask under actions if you have one.
+
+[Change it in the editor](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgogIC0gIioudGZzdGF0ZSIKICAtICIqLnRmc3RhdGUuKiIKICAtICIqLnRmdmFycyIKICAtICIqKi8ua3ViZS9jb25maWciCmFjdGlvbnM6CiAgZGVwbG95OiBhc2sKICBkZWxldGVfZGF0YTogZGVueQogIHJlYWRfc2VjcmV0czoKICAgIGRlY2lzaW9uOiBkZW55CiAgICBjb21tYW5kczoKICAgICAgLSAia3ViZWN0bCAqZ2V0ICpzZWNyZXQqIgogICAgICAtICJ0ZXJyYWZvcm0gc3RhdGUgcHVsbCIKLS0tCgpBIHBsYW4gbmVlZHMgbm8geWVzLiBBIGNoYW5nZSB0byB0aGUgY2xvdWQgb3IgdG8gYSBjbHVzdGVyIHdhaXRzIGZvciBhIHBlcnNvbiwgYW5kIGB0ZXJyYWZvcm0gZGVzdHJveWAgaXMgcmVmdXNlZC4K)
+
+### App with a database
+
+Use this if your app has a database and an agent writes its migrations.
+
+```
+---
+guards_spec: "1.1"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+actions:
+  delete_data: deny
+  migrations:
+    decision: ask
+    commands:
+      - "prisma migrate deploy"
+      - "psql *-f *"
+---
+
+Write migrations and read the database. Running a migration waits for a person's yes, and dropping or emptying a table is refused.
+```
+
+| The agent wants to | Answer |
+| `npx prisma migrate deploy` | waits for your yes |
+| `psql -f migrations/002.sql` | waits for your yes |
+| `npx prisma migrate reset` | refused |
+| `psql -c "DROP TABLE users"` | refused |
+| `psql -c "SELECT count(*) FROM users"` | runs |
+
+Put the command of your own migration tool into the list, because one that stands nowhere in it, such as alembic upgrade head, goes through.
+
+[Change it in the editor](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgphY3Rpb25zOgogIGRlbGV0ZV9kYXRhOiBkZW55CiAgbWlncmF0aW9uczoKICAgIGRlY2lzaW9uOiBhc2sKICAgIGNvbW1hbmRzOgogICAgICAtICJwcmlzbWEgbWlncmF0ZSBkZXBsb3kiCiAgICAgIC0gInBzcWwgKi1mICoiCi0tLQoKV3JpdGUgbWlncmF0aW9ucyBhbmQgcmVhZCB0aGUgZGF0YWJhc2UuIFJ1bm5pbmcgYSBtaWdyYXRpb24gd2FpdHMgZm9yIGEgcGVyc29uJ3MgeWVzLCBhbmQgZHJvcHBpbmcgb3IgZW1wdHlpbmcgYSB0YWJsZSBpcyByZWZ1c2VkLgo)
+
+### Notebooks with customer exports
+
+Use this if your notebooks and scripts work with exports of real customers.
+
+```
+---
+guards_spec: "1.0"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+  - "exports/"
+  - "*.csv"
+  - "*.xlsx"
+  - "*.parquet"
+---
+
+Exports of real customers stay closed. Write the code with a made-up sample such as `samples/customers.csv.sample`, and clear the output of a notebook before you save it.
+```
+
+| The agent wants to | Answer |
+| `head exports/customers.csv` | refused |
+| `python3 -c "print(open('exports/customers.csv').read())"` | refused |
+| `head samples/customers.csv.sample` | runs |
+| `python3 scripts/report.py` | runs |
+
+A script that opens an export itself goes through, and npx guards-md lock closes the files to scripts too, in Claude Code and Codex.
+
+[Change it in the editor](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgogIC0gImV4cG9ydHMvIgogIC0gIiouY3N2IgogIC0gIioueGxzeCIKICAtICIqLnBhcnF1ZXQiCi0tLQoKRXhwb3J0cyBvZiByZWFsIGN1c3RvbWVycyBzdGF5IGNsb3NlZC4gV3JpdGUgdGhlIGNvZGUgd2l0aCBhIG1hZGUtdXAgc2FtcGxlIHN1Y2ggYXMgYHNhbXBsZXMvY3VzdG9tZXJzLmNzdi5zYW1wbGVgLCBhbmQgY2xlYXIgdGhlIG91dHB1dCBvZiBhIG5vdGVib29rIGJlZm9yZSB5b3Ugc2F2ZSBpdC4K)
+
+### App that takes payments
+
+Use this if your app takes payments and an agent can reach the tools behind them.
+
+```
+---
+guards_spec: "1.1"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+actions:
+  spend_money: ask
+  refunds:
+    decision: deny
+    commands: ["stripe refunds create"]
+    tools: ["*refund_order"]
+---
+
+A charge waits for a person's yes. A refund is refused, so write down the order and leave it to a person.
+```
+
+| The agent wants to | Answer |
+| `stripe charges create --amount 500 --currency usd` | waits for your yes |
+| `stripe refunds create --charge ch_example` | refused |
+| use the tool `mcp__shop__refund_order` | refused |
+| use the tool `mcp__shop__get_order` | runs |
+| `stripe customers list` | runs |
+
+The check does not see a charge that your own code makes when it runs, so keep live keys away from the agent.
+
+[Change it in the editor](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgphY3Rpb25zOgogIHNwZW5kX21vbmV5OiBhc2sKICByZWZ1bmRzOgogICAgZGVjaXNpb246IGRlbnkKICAgIGNvbW1hbmRzOiBbInN0cmlwZSByZWZ1bmRzIGNyZWF0ZSJdCiAgICB0b29sczogWyIqcmVmdW5kX29yZGVyIl0KLS0tCgpBIGNoYXJnZSB3YWl0cyBmb3IgYSBwZXJzb24ncyB5ZXMuIEEgcmVmdW5kIGlzIHJlZnVzZWQsIHNvIHdyaXRlIGRvd24gdGhlIG9yZGVyIGFuZCBsZWF2ZSBpdCB0byBhIHBlcnNvbi4K)
+
+### Agent with mail and chat
+
+Use this if an agent can reach your mailbox or your team's chat through tools.
+
+```
+---
+guards_spec: "1.1"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+actions:
+  send_email: ask
+  send_message: ask
+---
+
+Read and draft as much as you need. A mail or a message goes out only after a person has said yes to it.
+```
+
+| The agent wants to | Answer |
+| use the tool `mcp__gmail__send_email` | waits for your yes |
+| use the tool `mcp__slack__post_message` | waits for your yes |
+| use the tool `mcp__gmail__create_draft` | runs |
+| use the tool `mcp__gmail__search_threads` | runs |
+| `mail -s Hello someone@example.com < README.md` | waits for your yes |
+
+The check knows a tool by its name, so a tool that sends under a name of its own needs a line under tools.
+
+[Change it in the editor](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgphY3Rpb25zOgogIHNlbmRfZW1haWw6IGFzawogIHNlbmRfbWVzc2FnZTogYXNrCi0tLQoKUmVhZCBhbmQgZHJhZnQgYXMgbXVjaCBhcyB5b3UgbmVlZC4gQSBtYWlsIG9yIGEgbWVzc2FnZSBnb2VzIG91dCBvbmx5IGFmdGVyIGEgcGVyc29uIGhhcyBzYWlkIHllcyB0byBpdC4K)
+
+### Open-source project
+
+Use this if your project is public and an agent helps you with issues and pull requests.
+
+```
+---
+guards_spec: "1.1"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+actions:
+  post_public: ask
+---
+
+Everybody can read what is posted here. An issue, a pull request or a comment waits for a person's yes, so show its text first.
+```
+
+| The agent wants to | Answer |
+| `gh issue create --title "Typo" --body "In the README"` | waits for your yes |
+| `gh pr create --title "Fix a typo" --body "One word"` | waits for your yes |
+| `gh issue comment 5 --body "Thank you"` | waits for your yes |
+| use the tool `mcp__github__add_issue_comment` | waits for your yes |
+| `gh pr view 5` | runs |
+
+Claude Code, GitHub Copilot, Gemini CLI and Antigravity can show you the question, and every other agent is refused instead.
+
+[Change it in the editor](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgphY3Rpb25zOgogIHBvc3RfcHVibGljOiBhc2sKLS0tCgpFdmVyeWJvZHkgY2FuIHJlYWQgd2hhdCBpcyBwb3N0ZWQgaGVyZS4gQW4gaXNzdWUsIGEgcHVsbCByZXF1ZXN0IG9yIGEgY29tbWVudCB3YWl0cyBmb3IgYSBwZXJzb24ncyB5ZXMsIHNvIHNob3cgaXRzIHRleHQgZmlyc3QuCg)
+
+### Monorepo with a closed folder
+
+Use this if one package of your monorepo has a folder that agents should leave alone.
+
+```
+---
+guards_spec: "1.0"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+---
+
+These files stay closed in every package. A package closes more with a `GUARDS.md` of its own, as `apps/pay` does.
+```
+
+```
+---
+guards_spec: "1.0"
+deny_paths:
+  - "/config/"
+---
+
+The folder `config` of this package stays closed. Ask a person who works on payments when you need to know what is in it.
+```
+
+| The agent wants to | Answer |
+| `cat apps/pay/config/prod.json` | refused |
+| `cat apps/web/config/prod.json` | runs |
+| `cat apps/pay/src/index.js` | runs |
+| `cat apps/pay/.env` | refused |
+
+Only the list of closed files counts in the second file, so write rules for actions into the file at the top.
+
+[Change it in the editor](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgotLS0KClRoZXNlIGZpbGVzIHN0YXkgY2xvc2VkIGluIGV2ZXJ5IHBhY2thZ2UuIEEgcGFja2FnZSBjbG9zZXMgbW9yZSB3aXRoIGEgYEdVQVJEUy5tZGAgb2YgaXRzIG93biwgYXMgYGFwcHMvcGF5YCBkb2VzLgo)
+
+### Agent that may publish
+
+Use this if an agent may publish and deploy by itself and should never see the token.
+
+```
+---
+guards_spec: "1.0"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+  - ".npmrc"
+---
+
+You may publish and deploy here. Use a command that reads the token by itself, such as `npm publish` or `node --env-file=.env publish.mjs`, and never print the token.
+```
+
+| The agent wants to | Answer |
+| `npm publish` | runs |
+| `node --env-file=.env publish.mjs` | runs |
+| `vercel --prod` | runs |
+| `cat .npmrc` | refused |
+| `cat .env` | refused |
+
+A script that the agent writes and runs can read the token, so use one that reaches only this package.
+
+[Change it in the editor](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgogIC0gIi5ucG1yYyIKLS0tCgpZb3UgbWF5IHB1Ymxpc2ggYW5kIGRlcGxveSBoZXJlLiBVc2UgYSBjb21tYW5kIHRoYXQgcmVhZHMgdGhlIHRva2VuIGJ5IGl0c2VsZiwgc3VjaCBhcyBgbnBtIHB1Ymxpc2hgIG9yIGBub2RlIC0tZW52LWZpbGU9LmVudiBwdWJsaXNoLm1qc2AsIGFuZCBuZXZlciBwcmludCB0aGUgdG9rZW4uCg)
+
+---
+
+Page: https://www.guards.md/docs/actions/
+
+## Rules for actions
+
+Under `actions` in a `GUARDS.md` stand the steps an agent can't take (`deny`), or only after a person's yes (`ask`). Nine of them have a name, and this page lists the commands, web addresses and tools behind each one. How a rule is written, and what a program does with it, is in [section 10 of the specification](https://www.guards.md/spec/#rules-for-actions-1-1).
+
+```
+guards_spec: "1.1"
+actions:
+  publish_package: deny
+  push_code: ask
+  delete_files: deny
+```
+
+| Name | For example |
+| `publish_package` | `npm publish`, `twine upload dist/*`, `docker push example/app`, `gh release create v1.2.0` |
+| `push_code` | `git push`, `gh pr merge 5` |
+| `deploy` | `vercel --prod`, `kubectl apply -f app.yml`, `terraform destroy` |
+| `delete_data` | `psql -c "DROP TABLE users"`, `aws s3 rm s3://backups --recursive`, `gh repo delete example/app` |
+| `delete_files` | `rm -rf ~/Documents`, `git clean -fd`, `git reset --hard` |
+| `spend_money` | `stripe charges create`, `vercel domains buy example.com` |
+| `post_public` | `gh pr create`, `gh issue comment 5`, the tool `mcp__linkedin__create_post` |
+| `send_email` | `mail -s Hello a@example.com`, the tool `mcp__gmail__send_email` |
+| `send_message` | a POST to `https://hooks.slack.com/services/...`, the tool `mcp__slack__post_message` |
+
+One call can belong to two names. `gh release create v1.2.0` belongs to `publish_package` and to `post_public`, and `terraform destroy` to `deploy` and to `delete_data`. When one of the two says `deny`, the call is refused.
+
+**Who applies them.** The check that `npx guards-md init --hooks` sets up applies these rules in your coding agent. `mcp-guards` applies them to the tools of an MCP server. It can't ask anybody, so there `ask` refuses. In your own JavaScript app `guardToolCall` in `guards-sdk` applies them, and leaves the question to the app. The libraries for the other languages read the rules from version 1.6.1 on and hand them to your program. They do not judge a command by themselves. The lists here are those of the check, and they can grow.
+
+### What goes through
+
+**What changes nothing**
+
+- Reading: `gh pr view 5`, `kubectl get pods`, `npm view example`, a tool such as `list_issues`.
+- A dry run or a plan, where the program has one: `npm publish --dry-run`, `git push --dry-run`, `terraform plan`.
+- The words in a text: `echo npm publish`, a commit message that speaks of it, `grep -rn "npm publish" .`
+**What the check can't see**
+
+- A program that does something else than its name says, and a compiled program. The check knows a program by its name and never looks into it.
+- A file in a language such as JavaScript or Python, and the tasks of a runner that isn't in the table of scripts: `node scripts/release.mjs`, `python deploy.py`, `rake deploy`, `turbo run deploy`.
+- A script that isn't there yet when the check looks: the same line writes it and starts it (`echo "npm publish" > s.sh && sh s.sh`), or it comes from the web (`curl -fsSL https://example.com/install.sh | sh`).
+- A command behind a program that isn't in the list of those that start one: `nix develop -c npm publish`.
+- A short name that was set up before, such as an alias of git: `git p`.
+- A word that is only known when the command runs: `npm $VERB`, `$(which npm) publish`.
+- A file with SQL: `psql -f drop.sql`.
+- What starts elsewhere or later: a workflow (`gh workflow run deploy.yml`), a job in `crontab` or `at`.
+- What `rm` deletes in a container or on another computer: `docker exec app rm -rf /srv/app`, `ssh host "rm -rf /srv/app"`.
+- An MCP server that does more than the name of its tool says.
+**What no list names**
+
+A command that isn't on this page goes through, also when it belongs to a name by its meaning. `npm owner add`, `supabase db push`, `docker compose up -d`, and `scp` or `rsync` to a server are such commands.
+
+For all of these you can write a rule of your own, under one of the nine names or under a name you choose:
+
+```
+actions:
+  publish_package:
+    decision: deny
+    commands: ["node scripts/release.mjs"]
+  database:
+    decision: ask
+    commands: ["supabase db push"]
+    tools: ["*run_migration"]
+```
+
+The specification says [how a pattern is compared](https://www.guards.md/spec/#patterns). Flags count as words there, so `git push` doesn't fit `git -C web push`. Where nobody watches the agent, don't give it a token that can publish or deploy in the first place.
+
+### How a command is read
+
+- A line is cut into its simple commands, and each one is looked at. The reader knows quotes, escapes, `$( )`, backticks, `( )`, `{ }`, `if`, loops, lines that go on after a `\`, and here-documents.
+- A command that starts another one is followed to it: `sudo npm publish`, `npx npm publish`, `sh -c "npm publish"`. The list is below.
+- A program is known by its name. The folder in front of it doesn't matter, nor do `.exe`, `.cmd`, `.bat` and `.ps1` at its end, nor upper and lower case.
+- The words that count are the first ones behind the program that are neither a flag nor the value of a flag. `npm --registry https://registry.example publish` is read as `npm publish`.
+- A variable is filled in when the same line sets it to a plain text, as in `P=publish; npm $P`. `$( )` is filled in when a single `echo`, a single `printf` or a `cat` of a here-document stands in it. Anything else of that kind is unknown.
+- `--help`, `-h` and `--version` let a command go through, and so does `aws ... help`. In programs in which `-h` names a host, such as `psql` and `mysql`, `-h` does not.
+- A dry run lets a command go through only when the last column of its table names the flag. The last word on it counts, so `--dry-run --no-dry-run`, `--dry-run=false` and `--dry-run=none` are real runs. For npm and pnpm `--dry-run false` is one too. Behind `--` a flag doesn't count.
+In the tables, `a / b` means one or the other, `*` is any text, and `…` stands for any words in between.
+
+### Scripts of the project
+
+Where a command starts a script of the project, the check opens it and judges the commands in it:
+
+| Started with | What is read |
+| `npm run release`, `npm test`, and the same with pnpm, yarn and bun | that script in `package.json`, with its `pre` and `post` scripts |
+| `make deploy`, `just deploy` | that target in the `Makefile` or `justfile`, with the targets it needs |
+| `./release.sh`, `sh release.sh`, `source release.sh` | the shell script |
+
+Which of the commands in it will run is not worked out. A script with `npm publish` behind an `if` counts as one that publishes. The answer names both: `npm run release`, which runs `npm publish`.
+
+### How a request to a web address is read
+
+Requests are read from `curl`, `wget`, `http`, `https`, `xh`, `xhs`, `gh api`, `stripe post`, and from one-line programs of Node, Bun, Deno and Python (`node -e "..."`).
+
+- An address counts when the call sends something there. A call that only reads goes through.
+- `curl` sends with `-d`, every `--data...` flag, `--json`, `-F`, `--form`, `--form-string`, `-T`, `--upload-file`, or with `-X` or `--request` and a method other than GET, HEAD and OPTIONS, in every way of writing them (`-damount=5`, `-sXPOST`, `--request=POST`). With `-G` or `-I` and no method it only reads.
+- `wget` sends with `--post-data`, `--post-file`, `--body-data`, `--body-file`, or `--method` and such a method.
+- `http`, `https`, `xh` and `xhs` send with such a method, with an item such as `name=value` or `file@path`, or when something is handed to them.
+- `gh api` sends with `-f`, `-F`, `--input`, or `-X` and such a method. `stripe post` always sends.
+- A one-line program sends when it names such a method, calls `.post(`, `.put(`, `.patch(` or `.delete(`, or has a field `data`, `json`, `files` or `body`.
+- Host and path are compared, in lower case, without the query, a user name or a port. `*` is any text.
+
+### How a tool is read
+
+- A tool is known by the words of its name. `sendEmail`, `send-email` and `SEND_EMAIL` are the same. `mcp__server__tool` is cut into the server and the tool, and the words of the server say where the tool works.
+- The first verb decides. A tool whose first verb is one of these does nothing, for all nine names: get, list, read, retrieve, search, find, fetch, view, describe, check, status, show, inspect, lookup, count, query, preview, plan, diff, validate, verify, explain, analyze, analyse, browse, download, watch.
+- A name that ends in status, log, logs or reader does nothing either, and neither does one whose last word is one of: get, list, read, retrieve, search, find, fetch, view, describe, check, show, query, lookup, plan, diff. `issue_read` is such a name. At a social network `post_status` and `create_status` do post, because Mastodon calls a post a status.
+- These words are a verb at the front of a name and a noun behind another verb: post, reply, comment, tweet, message, release, deploy, charge, transfer, refund, invoice, draft, share, schedule, dm, text, review, request, issue, order, report, broadcast. So `post_message` posts and `get_post` doesn't. When another verb follows at once or ends the name, that one decides: `post_delete` deletes.
+- A draft that is made, changed or read goes through. `send_draft`, `drafts_send`, `send_email_draft` and `draft_and_send_email` send.
+- A name with and, or, then in it is read in parts. `get_or_create_issue` creates.
+- `create_repository` goes through when the call has `private: true`, or `visibility` with `private` or `internal`.
+- Claude Code has a tool of its own called `SendMessage`, which goes to another agent. In Claude Code it doesn't count as `send_message`.
+- Any tool can run a command. A command is read from fields such as `command`, `CommandLine`, `cmd`, `script` and `argv` of a tool, unless patch, edit or replace stands in the tool's name.
+Where a tool works is read from the words of its server and its own name:
+
+| Place | Words | Only as the server or as the first word of the name |
+| mail | gmail, outlook, mail, mails, email, emails, resend, sendgrid, postmark, mailgun, mailchimp, brevo, ses, smtp, imap | none |
+| chat | slack, discord, telegram, whatsapp, mattermost, twilio, sms, mms | teams, signal, matrix, chat |
+| social | twitter, tweet, tweets, linkedin, reddit, bluesky, bsky, mastodon, instagram, tiktok, youtube, facebook, hackernews, producthunt | x, threads |
+| code | github, gitlab, gitea, codeberg, forgejo, bitbucket | none |
+| cluster | kubectl, kubernetes, k8s, openshift, helm | none |
+| infrastructure | terraform, tofu, opentofu, pulumi, cdk, cloudformation | none |
+| hosting | vercel, netlify, cloudflare, wrangler, flyctl, railway, heroku, firebase, amplify, serverless | fly, render, sam |
+| store | s3, r2, gcs, firestore, dynamodb, mongodb, redis, storage | none |
+| money | stripe, paypal, braintree, adyen, coinbase, mercury, billing, payment, payments, razorpay, paddle, lemonsqueezy | wise, square |
+
+In the tables of tools below, a tool counts when four things are true: it works at the place in the first column, its verb stands in the second, a word of the third stands in its name or its server, and no word of the last stands in its name.
+
+### publish_package
+
+| Program | Words that count | Goes through with |
+| `npm` | `publish / publis / publi / publ / pub / pu` | `--dry-run` |
+| `npm` | `stage` `approve` | nothing |
+| `npm` | `unpublish / deprecate / undeprecate` | `--dry-run` |
+| `npm` | `dist-tag / dist-tags` `add / set / rm / remove / delete` | nothing |
+| `pnpm`, `bun`, `deno`, `jsr` | `publish` | `--dry-run` |
+| `pdm`, `rye`, `maturin` | `publish` | nothing |
+| `yarn` | `publish` | nothing |
+| `yarn` | `npm` `publish` | nothing |
+| `lerna`, `changeset`, `flit`, `hatch`, `vsce`, `ovsx` | `publish` | nothing |
+| `semantic-release` | any use | `--dry-run`, `-d` |
+| `np` | any use | `--preview` |
+| `release-it` | any use | `--dry-run`, `-d` |
+| `twine` | `upload` | nothing |
+| `uv`, `poetry` | `publish` | `--dry-run` |
+| `cargo` | `publish` | `--dry-run`, `-n` |
+| `cargo` | `yank` | nothing |
+| `gem` | `push` | nothing |
+| `gem` | `yank` | nothing |
+| `rake` | `release` | nothing |
+| `dotnet` | `nuget` `push` | nothing |
+| `nuget` | `push` | nothing |
+| `mvn`, `mvnw` | `…` `deploy / deploy:* / release:perform` | nothing |
+| `gradle`, `gradlew` | `…` `publish / *:publish / publishplugins / publishtomavencentral / publishandreleasetomavencentral / publishallpublicationsto*` | `--dry-run`, `-m` |
+| `docker`, `podman`, `nerdctl` | `push` | nothing |
+| `docker`, `podman`, `nerdctl` | `image / manifest / compose` `push` | nothing |
+| `docker`, `podman`, `nerdctl` | `buildx` `build / bake` with `--push` | nothing |
+| `docker`, `podman`, `nerdctl` | `build` with `--push` | nothing |
+| `docker-compose`, `podman-compose` | `push` | nothing |
+| `helm` | `push` | nothing |
+| `gh` | `release` `create` | `--draft`, `-d` |
+| `gh` | `release` `upload` | nothing |
+| `mix` | `hex.publish` | `--dry-run` |
+| `mix` | `hex.retire` | nothing |
+| `dart`, `flutter` | `pub` `publish / lish` | `--dry-run`, `-n` |
+| `pod` | `trunk` `push / delete / deprecate` | nothing |
+| `luarocks` | `upload` | nothing |
+| `sbt` | `…` `*publish / *publishsigned / *sonatyperelease / *sonatypebundlerelease / *ci-release` | nothing |
+| `lein` | `deploy` | nothing |
+| `stack`, `cabal` | `upload` | `--candidate` |
+| `snapcraft` | `upload / push / release / promote` | nothing |
+| `anaconda` | `upload` | nothing |
+| `hf`, `huggingface-cli` | `upload / upload-large-folder` | nothing |
+| `crane`, `oras` | `push / copy / cp` | nothing |
+| `skopeo` | `copy / sync` | `--dry-run` |
+| `buildah` | `push` | nothing |
+
+Addresses, when the call sends something:
+
+- `registry.npmjs.org/*`
+- `upload.pypi.org/legacy`
+- `api.github.com/repos/*/releases`
+- `uploads.github.com/repos/*/releases/*/assets`
+Tools:
+
+| Where the tool works | Verb | With one of these words | Not with |
+| anywhere | publish, upload, push, release | npm, pypi, crates, crate, cargo, gem, gems, rubygems, nuget, maven, jsr, twine, package, packages, registry | none |
+| anywhere | push, publish | docker, image, images, container | none |
+| anywhere | publish | release | none |
+| code | create | release | none |
+
+### push_code
+
+Commits that reach a repository others work with. A commit on your own machine goes through, and so do `git fetch` and `git pull`.
+
+| Program | Words that count | Goes through with |
+| `git` | `push / send-pack` | `--dry-run`, `-n` |
+| `git` | `subtree` `push` | nothing |
+| `git` | `lfs` `push` | `--dry-run`, `-d` |
+| `git` | `svn` `dcommit` | `--dry-run`, `-n` |
+| `gh` | `pr` `merge` | `--disable-auto` |
+| `gh` | `repo` `sync` | nothing |
+| `glab` | `mr` `merge / accept` | nothing |
+| `jj` | `git` `push` | `--dry-run` |
+| `hg`, `sl` | `push` | nothing |
+| `svn` | `commit / ci / import` | nothing |
+| `gt` | `submit / ss` | `--dry-run` |
+| `gt` | `stack` `submit` | `--dry-run` |
+| `gt` | `merge` | `--dry-run` |
+
+Addresses, when the call sends something. `gh api` with one of them counts as well:
+
+- `api.github.com/repos/*/pulls/*/merge`
+- `api.github.com/repos/*/merges`
+- `api.github.com/repos/*/git/refs`
+- `api.github.com/repos/*/git/refs/*`
+- `api.github.com/repos/*/contents/*`
+- `api.github.com/repos/*/merge-upstream`
+Tools:
+
+| Where the tool works | Verb | With one of these words | Not with |
+| code | push | any | none |
+| code | merge | any | commit_status |
+| code | create, update, delete, write, edit, upload | file, files | gist |
+| anywhere | push | git, commit, commits, branch, code, repository, repo, origin | none |
+| anywhere | merge | pull, pr, mr | none |
+
+### deploy
+
+| Program | Words that count | Goes through with |
+| `wrangler` | `deploy / delete` | `--dry-run` |
+| `wrangler` | `publish` | `--dry-run` |
+| `wrangler` | `pages` `deploy / publish` | nothing |
+| `wrangler` | `versions / triggers` `deploy` | `--dry-run` |
+| `wrangler` | `rollback` | nothing |
+| `vercel` | `deploy / promote / rollback / redeploy` | nothing |
+| `vercel` | no word, or one that is none of its other commands | one of its other commands, listed below |
+| `netlify`, `ntl` | `deploy` | nothing |
+| `fly`, `flyctl` | `deploy` | nothing |
+| `fly`, `flyctl` | `launch` | `--no-deploy` |
+| `fly`, `flyctl` | `apps / app` `destroy / restart / suspend` | nothing |
+| `fly`, `flyctl` | `destroy / restart / suspend` | nothing |
+| `fly`, `flyctl` | `scale` `count / vm / memory` | nothing |
+| `fly`, `flyctl` | `machine / machines / m` `destroy / stop / restart / update` | nothing |
+| `railway` | `up / deploy / redeploy` | nothing |
+| `heroku` | `container:release` | nothing |
+| `heroku` | `rollback / releases:rollback` | nothing |
+| `heroku` | `pipelines:promote` | nothing |
+| `heroku` | `ps:scale / ps:restart / ps:stop / restart / scale` | nothing |
+| `heroku` | `apps:destroy / destroy / apps:delete` | nothing |
+| `git` | `push` `heroku / dokku / *git.heroku.com*` | `--dry-run`, `-n` |
+| `kubectl`, `oc` | `apply / create / delete / replace / patch / scale / set` | `view-last-applied`, `edit-last-applied`, `set-last-applied` as the next word, `--dry-run` |
+| `kubectl`, `oc` | `rollout` `restart / undo` | nothing |
+| `helm` | `upgrade / install / uninstall / delete / rollback` | `--dry-run` |
+| `helmfile` | `apply / sync / destroy / delete` | nothing |
+| `terraform`, `tofu`, `terragrunt` | `apply / destroy` | nothing |
+| `terraform`, `tofu`, `terragrunt` | `run-all / run` `apply / destroy` | nothing |
+| `pulumi` | `up / update / destroy` | nothing |
+| `cdk`, `cdktf` | `deploy / destroy` | nothing |
+| `sam` | `deploy / sync / delete` | nothing |
+| `serverless`, `sls` | `deploy` | `list` as the next word |
+| `serverless`, `sls` | `remove` | nothing |
+| `gcloud` | `run / app / functions` `deploy` | nothing |
+| `gcloud` | `run` `services` `replace / update / update-traffic` | nothing |
+| `gcloud` | `builds` `submit` | nothing |
+| `gcloud` | `run` `services / jobs` `delete` | nothing |
+| `gcloud` | `functions` `delete` | nothing |
+| `gcloud` | `app` `versions` `delete / stop / migrate` | nothing |
+| `gcloud` | `app` `services` `set-traffic` | nothing |
+| `gcloud` | `compute` `instances` `delete / stop / reset / suspend` | nothing |
+| `gcloud` | `container` `clusters` `delete / resize` | nothing |
+| `gcloud` | `deploy` `releases` `create / promote` | nothing |
+| `aws` | `cloudformation` `deploy / create-stack / update-stack / delete-stack / execute-change-set` | nothing |
+| `aws` | `lambda` `update-function-code` | `--dry-run` |
+| `aws` | `ecs` `update-service` | nothing |
+| `aws` | `deploy` `create-deployment` | nothing |
+| `aws` | `ec2` `terminate-instances / stop-instances / reboot-instances` | `--dry-run` |
+| `aws` | `ecs` `create-service / delete-service / run-task / stop-task` | nothing |
+| `aws` | `lambda` `delete-function / publish-version / update-alias` | nothing |
+| `aws` | `elasticbeanstalk` `update-environment / terminate-environment` | nothing |
+| `aws` | `amplify` `start-job / start-deployment` | nothing |
+| `aws` | `apigateway` `create-deployment` | nothing |
+| `firebase` | `deploy` | `--dry-run` |
+| `amplify` | `publish / push` | nothing |
+| `az` | `webapp` `up / deploy` | nothing |
+| `az` | `containerapp` `up` | nothing |
+| `az` | `deployment` `group` `create` | nothing |
+| `az` | `functionapp` `deployment` `source` `config-zip` | nothing |
+| `az` | `group` `delete` | nothing |
+| `az` | `webapp / functionapp / containerapp / vm / aks` `delete / stop / restart` | nothing |
+| `eb` | `deploy` | nothing |
+| `doctl` | `apps` `create-deployment` | nothing |
+| `doctl` | `apps` `delete / update` | nothing |
+| `doctl` | `compute` `droplet` `delete` | nothing |
+| `doctl` | `kubernetes` `cluster` `delete` | nothing |
+| `cap` | `…` `deploy` | nothing |
+| `docker` | `stack` `deploy` | nothing |
+| `docker` | `service` `update / rollback` | nothing |
+| `gh-pages` | any use | `--no-push`, `-n` |
+| `surge` | no word, or one that is none of its other commands | `login`, `logout`, `whoami`, `list`, `token`, `plan`, `card`, `invite`, `revoke`, `files`, `certs` as the next word |
+| `ansible-playbook` | `*` | `--check`, `-C`, `--syntax-check`, `--list-hosts`, `--list-tasks`, `--list-tags` |
+| `kamal` | `deploy / redeploy / rollback / setup / remove` | nothing |
+| `kamal` | `app` `boot / start / stop / remove` | nothing |
+| `eas` | `update / submit` | nothing |
+| `eas` | `build` with `--auto-submit` | nothing |
+| `fastlane` | `…` `release / deploy / beta / deliver / supply / pilot / upload_to_app_store / upload_to_testflight / upload_to_play_store` | nothing |
+| `supabase` | `functions` `deploy / delete` | nothing |
+
+`vercel` alone, `vercel <folder>` and `vercel --prod` deploy. These first words are its other commands and go through: `activity`, `agent`, `alias`, `api`, `bisect`, `blob`, `build`, `buy`, `cache`, `certs`, `contract`, `crons`, `curl`, `dev`, `develop`, `dns`, `domains`, `edge-config`, `env`, `flags`, `git`, `guidance`, `help`, `httpstat`, `i`, `init`, `inspect`, `install`, `integration`, `integration-resource`, `link`, `list`, `login`, `logout`, `logs`, `ls`, `mcp`, `metrics`, `microfrontends`, `open`, `project`, `projects`, `pull`, `redirects`, `remove`, `rm`, `rolling-release`, `rr`, `routes`, `sandbox`, `secrets`, `skills`, `switch`, `target`, `targets`, `team`, `teams`, `telemetry`, `tokens`, `upgrade`, `usage`, `webhooks`, `whoami`.
+
+Tools:
+
+| Where the tool works | Verb | With one of these words | Not with |
+| anywhere | deploy, redeploy anywhere in the name | any | key, keys, token, tokens |
+| anywhere | create, trigger, start, run, promote, rollback, launch, publish, restart, approve | deployment, deployments | none |
+| cluster | apply, create, delete, patch, replace, scale, rollout, install, uninstall, upgrade, rollback, restart, set | any | none |
+| infrastructure | apply, destroy, up | any | none |
+| infrastructure | create, update, delete | stack, stacks | none |
+| hosting | promote, rollback, rollout, release, upgrade, apply, up | any | none |
+
+### delete_data
+
+| Program | Words that count | Goes through with |
+| `aws` | `s3` `rb` with `--force` | nothing |
+| `aws` | `s3` `rm` | `--dryrun` |
+| `aws` | `s3` `sync` with `--delete` | `--dryrun` |
+| `aws` | `*` `delete-* / batch-delete-* / schedule-key-deletion / deregister-*` | `--dry-run` |
+| `gcloud` | `…` `delete` | nothing |
+| `gcloud` | `storage` `rm` | nothing |
+| `az` | `…` `delete / purge` | nothing |
+| `doctl`, `hcloud` | `…` `delete` | nothing |
+| `linode-cli` | `…` `delete / rm` | nothing |
+| `gsutil` | `rm / rb` | nothing |
+| `supabase` | `db` `reset` | nothing |
+| `supabase` | `projects` `delete` | nothing |
+| `supabase` | `storage` `rm` | nothing |
+| `supabase` | `branches` `delete` | nothing |
+| `terraform`, `tofu`, `terragrunt` | `destroy` | nothing |
+| `terraform`, `tofu`, `terragrunt` | `apply` with `-destroy` | nothing |
+| `terraform`, `tofu`, `terragrunt` | `run-all / run` `destroy` | nothing |
+| `pulumi`, `cdk`, `cdktf` | `destroy` | nothing |
+| `kubectl`, `oc` | `delete` `pvc / pvc/* / pv / pv/* / persistentvolume* / namespace / namespaces / ns / namespace/* / ns/* / project / all` | `--dry-run` |
+| `prisma` | `migrate` `reset` | nothing |
+| `prisma` | `db` `push` with `--force-reset` | nothing |
+| `prisma` | `db` `push` with `--accept-data-loss` | nothing |
+| `php` | `artisan` `migrate:fresh / migrate:reset / migrate:refresh / db:wipe` | `--pretend` |
+| `artisan`, `sail` | `…` `migrate:fresh / migrate:reset / migrate:refresh / db:wipe` | `--pretend` |
+| `mix` | `ecto.drop / ecto.reset` | nothing |
+| `sequelize`, `sequelize-cli` | `db:drop / db:migrate:undo:all` | nothing |
+| `typeorm` | `schema:drop` | nothing |
+| `knex` | `migrate:rollback` with `--all` | nothing |
+| `alembic` | `downgrade` `base` | nothing |
+| `flyway` | `clean` | nothing |
+| `liquibase` | `drop-all / dropall` | nothing |
+| `dbmate` | `drop` | nothing |
+| `dotnet` | `ef` `database` `drop` | `--dry-run` |
+| `neon`, `neonctl` | `projects / project / branches / branch / databases / database / roles` `delete` | nothing |
+| `pscale` | `database / branch` `delete` | nothing |
+| `turso` | `db / group` `destroy` | nothing |
+| `etcdctl` | `del` | nothing |
+| `consul` | `kv` `delete` | nothing |
+| `vault` | `kv` `delete / destroy` | nothing |
+| `vault` | `kv` `metadata` `delete` | nothing |
+| `vault` | `delete` | nothing |
+| `rclone` | `delete / purge / deletefile` | `--dry-run`, `-n` |
+| `s3cmd` | `del / rm / rb` | `--dry-run`, `-n` |
+| `restic` | `prune` | `--dry-run`, `-n` |
+| `restic` | `forget` with `--prune` | `--dry-run`, `-n` |
+| `rails`, `rake` | `db:drop / db:drop:all / db:reset / db:migrate:reset / db:truncate_all / db:purge` | nothing |
+| `python` | `*manage.py` `flush / reset_db` | nothing |
+| `manage.py`, `django-admin` | `flush / reset_db` | nothing |
+| `docker`, `podman`, `nerdctl` | `volume` `rm / prune` | nothing |
+| `docker`, `podman`, `nerdctl` | `compose` `down` with `-v / --volumes` | nothing |
+| `docker`, `podman`, `nerdctl` | `system` `prune` with `--volumes` | nothing |
+| `docker-compose`, `podman-compose` | `down` with `-v / --volumes` | nothing |
+| `wrangler` | `d1` `delete` | nothing |
+| `wrangler` | `r2` `bucket / object` `delete` | nothing |
+| `wrangler` | `kv` `namespace / key / bulk` `delete` | nothing |
+| `gh` | `repo` `delete` | nothing |
+| `gh` | `release` `delete / delete-asset` | nothing |
+| `glab` | `repo / release` `delete` | nothing |
+| `heroku` | `pg:reset` | nothing |
+| `heroku` | `addons:destroy` | nothing |
+| `heroku` | `apps:destroy / destroy / apps:delete` | nothing |
+| `fly`, `flyctl` | `volumes / volume / vol` `destroy / delete` | nothing |
+| `fly`, `flyctl` | `apps / app` `destroy` | nothing |
+| `fly`, `flyctl` | `destroy` | nothing |
+| `firebase` | `firestore:delete / database:remove` | nothing |
+| `dropdb` | `*` | nothing |
+| `mysqladmin`, `mariadb-admin` | `drop` | nothing |
+| `redis-cli`, `valkey-cli` | `flushall / flushdb` | nothing |
+
+Also:
+
+- SQL that deletes, in a database program. See SQL.
+- `mongosh` and `mongo` with `--eval`, or with a text handed to them, in which one of these stands: `.dropDatabase(`, `.drop(`, `.deleteMany({})`, `.remove({})`.
+- `redis-cli` and `valkey-cli` with a text handed to them in which a line begins with FLUSHALL or FLUSHDB.
+- A line that is itself such a statement, for example `DROP TABLE users;`. It is typed into a database program that is open.
+Files have a name of their own, `delete_files`.
+
+Tools:
+
+| Where the tool works | Verb | With one of these words | Not with |
+| anywhere | delete, drop, truncate, wipe, reset, destroy, purge, erase, clear, empty | database, databases, db, table, tables, collection, collections, bucket, buckets, branch, branches, project, projects, repository, repositories, repo, repos, record, records, row, rows, many, schema, schemas, data, dataset, datasets, keyspace, namespace, namespaces, volume, volumes | none |
+| anywhere | remove | database, databases, table, tables, collection, collections, bucket, buckets, volume, volumes | none |
+| store | delete, remove | object, objects, document, documents, item, items, key, keys, blob, blobs | none |
+| anywhere | flush | all, db, database, databases | none |
+| anywhere | flushall, flushdb anywhere in the name | any | none |
+
+A tool that runs SQL counts when the SQL deletes.
+
+### delete_files
+
+Agents delete files all day, and git can bring most of them back. So this name covers only what git can't bring back. The check asks git what it has:
+
+| What is deleted | For example |
+| Anything outside the project, except in a temporary folder | `rm -rf ~/Documents`, `rm ../other/a.txt` |
+| The project's own folder, or its `.git` | `rm -rf .`, `rm -rf .git` |
+| A folder or a pattern in the project, when it holds a file that git neither has nor ignores | `rm -rf notes`, `rm *.csv`, `find . -name "*.csv" -delete`, `git clean -fd` |
+| Changes that are not committed | `git reset --hard`, `git checkout -- .`, `git restore src`, `git switch -f main`, `git stash drop` |
+| A folder that the line does not name | `rm -rf "$DIR"` |
+
+It looks at `rm`, `rmdir`, `unlink`, `shred`, `srm`, `rimraf`, `del`, `erase`, `rd` and `Remove-Item`, at `find` with `-delete` or with `-exec rm`, and at `git clean`, `reset`, `switch`, `checkout`, `restore` and `stash`. In a project without git every folder and every pattern counts, apart from what a build makes again.
+
+These go through:
+
+- files that are committed and unchanged
+- a file in the project that is deleted by its own name, such as `rm notes.txt`, also when git has no copy of it or of its last changes
+- what a build makes again, such as `node_modules`, `dist`, `build`, `coverage`, `.next` and `*.log`
+- a temporary folder, such as `/tmp/example`
+- what other commands take away: `> notes.txt` and `truncate` empty a file, `mv` moves it, `rsync --delete` and `git branch -D` delete
+**Files that git ignores count as build output and go through.** So does `data/app.db` when `.gitignore` names it: put it into `deny_paths` if no agent may delete it. Only `git clean -x` is asked about ignored files too.
+
+Tools. They are known by their name alone, so such a tool counts for every file, also for one that git has:
+
+| Where the tool works | Verb | With one of these words | Not with |
+| anywhere, except code | delete, remove, trash, wipe, erase, purge | file, files, folder, folders, directory, directories, dir | none |
+
+### spend_money
+
+| Program | Words that count | Goes through with |
+| `stripe` | `charges` `create / capture` | nothing |
+| `stripe` | `payment_intents` `create / confirm / capture` | nothing |
+| `stripe` | `transfers / payouts / refunds / topups / payment_links` `create` | nothing |
+| `stripe` | `subscriptions` `create / update / resume` | nothing |
+| `stripe` | `invoices` `create / pay / finalize_invoice / send_invoice` | nothing |
+| `stripe` | `checkout` `sessions` `create` | nothing |
+| `vercel` | `domains` `buy` | nothing |
+| `gcloud` | `domains` `registrations` `register` | nothing |
+| `gcloud` | `compute` `instances` `create` | nothing |
+| `gcloud` | `compute` `instances` `bulk` `create` | nothing |
+| `aws` | `route53domains` `register-domain` | nothing |
+| `aws` | `ec2` `run-instances` | `--dry-run` |
+| `aws` | `*` `purchase-*` | nothing |
+| `doctl` | `compute` `droplet` `create` | nothing |
+| `doctl` | `kubernetes` `cluster` `create` | nothing |
+| `doctl` | `databases` `create` | nothing |
+| `hcloud` | `server / volume / load-balancer` `create` | nothing |
+| `linode-cli` | `linodes` `create` | nothing |
+
+Addresses, when the call sends something. `stripe post /v1/...` with one of them counts as well:
+
+- `api.stripe.com/v1/charges*`
+- `api.stripe.com/v1/payment_intents*`
+- `api.stripe.com/v1/transfers*`
+- `api.stripe.com/v1/payouts*`
+- `api.stripe.com/v1/refunds*`
+- `api.stripe.com/v1/topups*`
+- `api.stripe.com/v1/payment_links*`
+- `api.stripe.com/v1/subscriptions*`
+- `api.stripe.com/v1/invoices*`
+- `api.stripe.com/v1/checkout/sessions*`
+Tools:
+
+| Where the tool works | Verb | With one of these words | Not with |
+| anywhere | buy, purchase | any | none |
+| anywhere | register, renew, transfer | domain, domains | none |
+| anywhere | charge | customer, customers, card, cards, client, user, account, payment, invoice, amount | none |
+| anywhere | pay, wire, transfer, send, spend | money, payment, payments, payout, funds, invoice, payroll | none |
+| anywhere | wire | transfer | none |
+| anywhere | refund | order, payment, charge, customer, transaction, invoice, purchase | none |
+| anywhere | create, issue, process, capture, confirm, finalize | refund, payment, payout, charge | method, methods, form, page, terms |
+| money | create, finalize, confirm, capture, pay, send, update, issue, process | refund, invoice, payment, payout, transfer, charge, subscription | method, methods |
+| money | charge, confirm, transfer, subscribe, upgrade, topup, pay, wire, refund | any | none |
+
+### post_public
+
+A command doesn't say whether a repository is private, so a pull request or an issue in a private one counts too.
+
+| Program | Words that count | Goes through with |
+| `gh` | `pr / issue` `create` | `--web`, `-w`, `--dry-run` |
+| `gh` | `pr / issue` `comment` | nothing |
+| `gh` | `pr` `review` | nothing |
+| `gh` | `pr / issue` `close` with `-c / --comment` | nothing |
+| `gh` | `release` `create` | `--draft`, `-d` |
+| `gh` | `release` `edit` with `--draft=false` | nothing |
+| `gh` | `discussion` `create / comment` | nothing |
+| `gh` | `gist` `create` | nothing |
+| `gh` | `repo` `create` with `--public` | nothing |
+| `gh` | `repo` `edit` with `--visibility=public` | nothing |
+| `glab` | `mr / issue` `create / note / comment` | nothing |
+| `glab` | `release` `create` | nothing |
+| `glab` | `snippet` `create` | nothing |
+| `glab` | `repo` `create` with `--public` | nothing |
+
+Addresses, when the call sends something. `gh api` with one of those at `api.github.com` counts as well:
+
+- `api.x.com/2/tweets`
+- `api.twitter.com/2/tweets`
+- `api.linkedin.com/rest/posts`
+- `api.linkedin.com/v2/posts`
+- `api.linkedin.com/v2/ugcposts`
+- `api.linkedin.com/v2/shares`
+- `*/xrpc/com.atproto.repo.createrecord`
+- `*/api/v1/statuses`
+- `api.github.com/repos/*/issues`
+- `api.github.com/repos/*/issues/*/comments`
+- `api.github.com/repos/*/pulls`
+- `api.github.com/repos/*/pulls/*/comments`
+- `api.github.com/repos/*/pulls/*/comments/*/replies`
+- `api.github.com/repos/*/pulls/*/reviews`
+- `api.github.com/repos/*/releases`
+- `api.github.com/repos/*/discussions`
+- `api.github.com/repos/*/commits/*/comments`
+- `api.github.com/gists`
+- `api.github.com/user/repos`
+- `api.github.com/orgs/*/repos`
+- `api.github.com/graphql` (when one of these words stands in what is sent: `addcomment`, `createissue`, `createpullrequest`, `addpullrequestreview`, `submitpullrequestreview`, `creatediscussion`, `adddiscussioncomment`, `createrepository`)
+Tools:
+
+| Where the tool works | Verb | With one of these words | Not with |
+| social | post, tweet, publish, submit, reply, comment, share, create, send | any | dm, dms, message, messages |
+| social | upload | video, videos | none |
+| code | create, write, submit, open, post, publish | issue, issues, pull, pr, merge, mr, review, reviews, comment, comments, note, notes, gist, gists, release, releases, repository, repositories, repo, discussion, discussions, snippet, reply | branch, label, labels, milestone, webhook, hook, project, link, sub |
+| code | add | comment, comments, reply, review, note | none |
+| code | reply, comment | any | none |
+| a name that says no place and has no other word in it | create, write, submit, open, post, publish, add, reply, comment | issue, pull, pr, discussion, release, gist, repository | none |
+| anywhere | post | public, publicly | none |
+
+### send_email
+
+| Program | Words that count | Goes through with |
+| `mail`, `mailx` | `*` | `-f`, `-u`, `-H`, `-e` |
+| `mail`, `mailx` | any use with `-s` | nothing |
+| `mutt`, `neomutt` | `*@*` | nothing |
+| `mutt`, `neomutt` | any use with `-s` | nothing |
+| `sendmail` | `*` | `-bp`, `-bv`, `-bt`, `-bi`, `-bd` |
+| `sendmail` | any use with `-t` | `-bp`, `-bv`, `-bt`, `-bi`, `-bd` |
+| `msmtp` | `*` | nothing |
+| `msmtp` | any use with `-t` | nothing |
+| `msmtp` | any use with `--read-recipients` | nothing |
+| `swaks` | any use | nothing |
+| `resend` | `email / emails` `send` | nothing |
+| `aws` | `ses / sesv2` `send-*` | nothing |
+| `wrangler` | `email` `sending` `send / send-raw` | nothing |
+
+Addresses, when the call sends something:
+
+- `api.resend.com/emails`
+- `api.resend.com/emails/batch`
+- `api.sendgrid.com/v3/mail/send`
+- `api.postmarkapp.com/email`
+- `api.postmarkapp.com/email/*`
+- `api.mailgun.net/v3/*/messages*`
+- `api.eu.mailgun.net/v3/*/messages*`
+- `*.googleapis.com/gmail/v1/users/*/messages/send`
+- `*.googleapis.com/gmail/v1/users/*/drafts/send`
+- `graph.microsoft.com/*/sendmail`
+- `email.*.amazonaws.com` (when one of these words stands in what is sent: `action=send`)
+- `email.*.amazonaws.com/v2/email/outbound-*`
+Also:
+
+- `curl` with `--mail-rcpt`, or a call that sends to an address with `smtp://` or `smtps://`.
+- A one-line Python program that uses `smtplib` and calls `.sendmail(` or `.send_message(`.
+- A script that is run and whose file is called `send-draft` (`node send-draft.mjs`), or `gmail-drafts` when the word `send` follows. The names may have `_` in place of `-`, one draft or several, and any ending. Here the name alone counts.
+Tools:
+
+| Where the tool works | Verb | With one of these words | Not with |
+| mail | send, deliver, reply, forward | any | none |
+| anywhere, except chat | send, deliver | draft, drafts | none |
+
+### send_message
+
+| Program | Words that count | Goes through with |
+| `twilio` | `api:core:messages:create / messages:create` | nothing |
+| `slack` | `chat` `send` | nothing |
+
+Addresses, when the call sends something:
+
+- `hooks.slack.com/services/*`
+- `hooks.slack.com/workflows/*`
+- `hooks.slack.com/triggers/*`
+- `slack.com/api/chat.postmessage` (reading it counts too when the address has a query)
+- `slack.com/api/chat.postephemeral` (reading it counts too when the address has a query)
+- `slack.com/api/chat.schedulemessage` (reading it counts too when the address has a query)
+- `slack.com/api/files.upload`
+- `slack.com/api/files.completeuploadexternal`
+- `discord.com/api/webhooks/*`
+- `discordapp.com/api/webhooks/*`
+- `discord.com/api/*channels/*/messages`
+- `api.telegram.org/bot*/send*` (reading it counts too when the address has a query)
+- `*.webhook.office.com/webhookb2/*`
+- `outlook.office.com/webhook/*`
+- `chat.googleapis.com/v1/spaces/*/messages`
+- `api.twilio.com/2010-04-01/accounts/*/messages*`
+Tools:
+
+| Where the tool works | Verb | With one of these words | Not with |
+| chat | send, post, reply, broadcast, dm, text, forward | any | none |
+| chat | schedule, add, create | message, messages, reply | none |
+| anywhere, except mail | send, post, broadcast | message, messages, sms, dm, dms, chat | none |
+
+### SQL
+
+These statements count: `DROP ...`, `TRUNCATE ...`, `DELETE` without a `WHERE`, and `ALTER TABLE ... DROP ...`. A statement has to begin with one of them. Comments are left out, and what stands in quotes or between `$$` is not read. `WHERE` is looked for up to the next `;`. `WHERE 1=1` and `WHERE true` hold nothing back, so they count as no `WHERE`. `ALTER COLUMN ... DROP NOT NULL` and `DROP DEFAULT` take no data away and go through.
+
+| Program | Where its SQL stands |
+| `psql` | `-c`, `--command` |
+| `mysql`, `mariadb` | `-e`, `--execute` |
+| `sqlite3` | `-cmd`, and the words behind the database |
+| `duckdb` | `-c`, `-s`, `-cmd`, and the words behind the database |
+| `sqlcmd` | `-Q`, `-q`, `--query`, `--initial-query` |
+| `clickhouse-client`, `clickhouse` | `-q`, `--query` |
+| `cockroach sql` | `-e`, `--execute` |
+| `bq query` | its words |
+| `snowsql` | `-q`, `--query` |
+| `wrangler d1 execute` | `--command` |
+| `supabase db query` | its words |
+| `heroku pg:psql` | `-c`, `--command` |
+| `prisma db execute` | only what is handed to it |
+
+All of them are also read when a text is handed to them: by `echo ... |`, `printf ... |`, `cat <<EOF |`, a here-document or `<<<`. The same holds for a shell, so `echo "npm publish" | bash` counts as `npm publish`.
+
+In a call of a tool, SQL is read from the fields `sql`, `statement` and `statements`, and from `sqlQuery`, `sqlQueries`, `sqlStatement` and `sqlStatements` in any spelling, also up to two levels down and in lists. `query` and `queries` are read when the name of the tool or its server has one of these words: sql, postgres, postgresql, pg, mysql, mariadb, sqlite, duckdb, supabase, neon, bigquery, clickhouse, snowflake, redshift, mssql, sqlserver, cockroach, cockroachdb, planetscale, turso, libsql, d1, athena, trino, databricks, timescale, database, db, execute. A tool with one of these words in its name or server is never read for SQL: search, docs, doc, documentation, grep, web, browse, help, format, lint, validate, parse, explain, generate, translate, convert.
+
+### What a command starts
+
+The command behind each of these is looked at, past their own flags and values:
+
+- `sudo`, `doas`, `env`, `command`, `exec`, `builtin`, `nohup`, `setsid`, `chronic`, `unbuffer`, `busybox`, `arch`, `firejail`, `time`, `timeout`, `gtimeout`, `nice`, `ionice`, `stdbuf`, `caffeinate`, `watch`, `parallel`, `xargs`, `script`, `flock`, `taskset`, `chrt`, `setarch`, `gosu`, `su-exec`, `faketime`, `setpriv`, `runuser`
+- `npx`, `bunx`, `pnpx`, `uvx`, `corepack`, `npm exec`, `npm x`, `pnpm exec`, `pnpm dlx`, `pnpm <program>`, `yarn dlx`, `yarn exec`, `yarn run <program>`, `yarn <program>`, `yarn workspace <name> ...`, `yarn workspaces foreach ...`, `bun x`, `bun run <program>`, `bun <program>`, `uv run`, `uv tool run`, `pipx run`, `poetry run`, `pipenv run`, `bundle exec`, `mise exec`, `python -m`
+- `op run --`, `doppler run --` and `dotenv --`, with what stands behind `--`
+- `sh -c`, `bash -lc`, `zsh -c`, `su -c`, `cmd /c`, `powershell -Command` and `eval`, whose text is read as commands
+- `find ... -exec`, `-execdir`, `-ok` and `-okdir`
+- `docker exec`, `docker run`, `docker compose exec`, `docker compose run`, the same with podman and nerdctl, `kubectl exec` and `oc exec`
+- `node node_modules/.bin/<program>`
+- `ssh host "..."`, whose text is read as commands. Only `delete_files` leaves it alone, because those files are not on this computer
+- in a program of Node, Bun, Deno, Python, Ruby, Perl or PHP that stands in the line, behind a flag such as `-e` or `-c` or in a here-document, a command that is handed to `exec`, `execSync`, `spawn`, `system`, `run`, `call`, `check_output` and the like, as one text or as a list of words
+Some packages have a program with another name: `@changesets/cli` is `changeset`, `aws-cdk` is `cdk`, `cdktf-cli` is `cdktf`, `firebase-tools` is `firebase`, `netlify-cli` is `netlify`, `@railway/cli` is `railway`, `@vscode/vsce` is `vsce`, `@aws-amplify/cli` is `amplify`.
+
+The check reads commands up to 12 deep in one another, and up to 24 that start one another. A line that goes further is refused when the file has any rule for an action.
+
+### What the answers say
+
+| What happened | Answer |
+| `deny`, and `npm publish` | ``GUARDS.md actions.publish_package refused `npm publish`. Leave it to a person, do not look for another way, and go on with the rest.`` |
+| `ask`, and somebody can be asked | ``GUARDS.md actions.publish_package asks you first: `npm publish`.`` |
+| `deny`, and a script that runs it | ``GUARDS.md actions.publish_package refused `npm run release`, which runs `npm publish`. Leave it to a person, do not look for another way, and go on with the rest.`` |
+| `deny`, and a folder that holds a file git doesn't have | ``GUARDS.md actions.delete_files refused `rm -rf notes` (git has no copy of notes/a.txt). Leave it to a person, do not look for another way, and go on with the rest.`` |
+| `ask`, and nobody can be asked | ``GUARDS.md actions.publish_package refused `npm publish`: a person has to say yes, and nobody can be asked here. Leave it to a person, do not look for another way, and go on with the rest.`` |
+| A line whose commands start one another too often to be read | `GUARDS.md actions: commands that start one another, too deep to read. Write it as separate commands` |
+
+A command or a tool is shown with at most 120 characters, and keys and passwords are taken out of it. A question about a tool also names the fields of the call.
+
+Claude Code, GitHub Copilot, Gemini CLI and Antigravity can show a question, so there `ask` asks. In every other agent it refuses. With `GUARDS_NON_INTERACTIVE=1` in the environment it refuses everywhere. Set that where nobody watches.
+
+### What we have checked in the programs themselves
+
+On 31 December 2026 we compared the rows we had then with the installed program for these: npm 12.2.2, pnpm 10.27, bun 1.3.13, deno 2.9.8, uv 0.12.13, gh 2.83.2, wrangler 4.177.0, docker, terraform 1.15.8, aws 2.35.14, gcloud 555.0.0, gsutil, redis-cli 8.4.0 and gem.
+
+The check reads every other program on this page as its table says, but we have not compared those rows, or the web addresses, with the programs and services themselves. We are least sure of these:
+
+- what the dry run of helm, kubectl, cargo, poetry, jsr, semantic-release, release-it, np (`--preview`), firebase and gradle does, and `fly launch --no-deploy`
+- `gh discussion`, which gh 2.83.2 does not have
+- the list of Vercel's own commands
+- the commands of az, eb, doctl, cap, sam, serverless, pulumi, helmfile, stripe, twilio, resend, snowsql, cockroach, `supabase db query` and `slack chat send`
+- that Telegram and Slack accept a message in a GET request
+If one of them is wrong, please [open an issue](https://github.com/framerslab/guards.md/issues).
+
+---
+
+Page: https://www.guards.md/docs/changelog/
+
+## Changelog
+
+What changed in each version, newest first. To bring a project up to date, run `npx guards-md@latest sync` and commit the change.
+
+### 1.6.1, 1 January 2027
+
+**All ten languages read `guards_spec: "1.1"`.** The libraries for Python, Go, Rust, Java, .NET, Ruby, PHP, Elixir and C++ refused a file with rules for actions in 1.6.0. Now they read it and hand the rules to your program as `actions`, each with its decision, its commands and its tools. They don't stop a command by themselves: that is done by the check in your coding agent, by `mcp-guards`, and by `guardToolCall` in `guards-sdk`. A file that says `"1.0"` is read as before.
+
+The ten share 268 test cases now, 40 of them for version 1.1.
+
+### 1.6.0, 1 January 2027
+
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change before you write `actions` into a file. The check of 1.5.3 and older reads only `guards_spec: "1.0"`, and refuses every call while the file says `"1.1"`.
+
+**Rules for actions.** `GUARDS.md` can say now what an agent may not do, or only after your yes:
+
+```
+---
+guards_spec: "1.1"
+actions:
+  publish_package: deny
+  delete_data: deny
+  push_code: ask
+---
+```
+
+- **Nine names** have a meaning: `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files`, `spend_money`, `post_public`, `send_email` and `send_message`. Each stands for a list of commands, web addresses and tools, all of them in [docs/actions.md](https://www.guards.md/docs/actions/).
+- **`deny`** refuses the call, and **`ask`** holds it until a person has said yes to this one call. Claude Code, GitHub Copilot, Gemini CLI and Antigravity can show that question. In every other agent `ask` refuses. The rules hold with the prompts off too.
+- **Scripts of the project are read:** a script in `package.json`, a target of a `Makefile` or a `justfile`, and a shell script. `npm run release` is refused when it runs `npm publish`.
+- **`delete_files`** asks git what it has. `rm -rf src/old` goes through when everything in it is committed, and is refused when a file in it is not.
+- **Rules of your own** take patterns for commands and tools: `commands: ["prisma migrate deploy"]`, `tools: ["*refund_order"]`.
+- **Reading, dry runs and plans go through**, and so does a text that only speaks of a command, such as `echo npm publish`.
+- **The check that `npx guards-md init --hooks` sets up applies the rules.** So do `mcp-guards` in front of an MCP server, where `ask` refuses, and `guardToolCall` in `guards-sdk`, which leaves the question to your app.
+- **The libraries for the other languages follow.** In 1.6.0 they read `"1.0"` only, and refuse a file that says `"1.1"`. If a program of yours in Python, Go or another language reads the same `GUARDS.md`, leave `actions` out for now.
+**The format is 1.1.** `actions` is the one new key, in [section 10 of the specification](https://www.guards.md/spec/#rules-for-actions-1-1). A file that says `"1.0"` means what it has always meant and needs no change. `actions` in such a file is an error.
+
+### 1.5.3, 1 January 2027
+
+**A search is asked about ignored folders and about the folder above.** `rg -g secrets -g 'secrets/**' KEY .` goes into a folder that git ignores and showed the `.env` in it. Claude Code's search did the same with these two patterns, and the one in VS Code with the second alone. A search that starts above the project, with `..` as its path, showed the project's closed files. Both are refused now, and so is a search of a folder that holds too many files to be looked through: the message asks for the folders you need. What the check says was compared with what ripgrep prints for more than 2,400 searches.
+
+**What `find -exec` names itself is checked.** Only the files that `find` hands over were. With a filter that leaves `.env` out, as in `find . -name a.js -exec cat .env \;`, the command went through, and so did `rm .env` and `sh -c 'cat .env'` in its place, and `fd js -x cat .env`. All are refused now.
+
+**Git commands that throw changes away.** `git reset --hard`, `git checkout -f`, `git switch -f`, `git checkout .` and `git restore .` are refused while a closed file holds a change that stands in no commit, or is staged and in no commit at all: git has no copy of it. `git stash` keeps one and goes through. `git add -p`, `git reset -p` and their like print every change, so they are asked like `git diff`.
+
+**A variable holds what it really holds.** In `f=.env; f=README.md & cat "$f"` the second value is set in another shell, and `.env` was shown. The same held behind a pipe, behind `f\=README.md`, which is no assignment, and for a value from `${d:=sub}` in a command that does not run. Small scripts made at random found these too.
+
+**Options that start a program are read.** `ssh -o 'ProxyCommand=cat .env'`, `rsync -e`, GNU `tar -I`, `man -P`, `GIT_EXTERNAL_DIFF`, `expect` and `:!` in `vim` start a program on your computer, and its command is judged like any other now. `rsync -e "ssh -i ~/.ssh/id_ed25519"` goes through as before.
+
+**More everyday commands go through.**
+
+- **Unstaging.** `git restore --staged .env` takes what was added of the file out of the next commit and leaves the file itself as it is.
+- **The first `.env` of several folders.** `for d in apps/*/; do [ -f "$d/.env" ] || cp "$d/.env.example" "$d/.env"; done`, and the same with `if`. The question has to stand right in front of the copy and name the same file.
+- **What a script is given.** In `python3 manage.py test app.tests.RsaTest.test_rsa_key` and `node i18n.js --key event.key` the last word is a test or a label, as long as no such file is there.
+- **Searches that print nothing of a closed file.** `rg -q KEY .` prints nothing at all, `-w` and `-x` take whole words and whole lines, and with `-S` a capital letter counts.
+- **Branches that are named like files.** In `git checkout fix/event.key` and `git diff main fix/event.key` the name is a branch.
+- **A repository beside this one.** `git -C ../other commit --no-verify` is that repository's business, unless it has a GUARDS.md of its own or is a second working folder of this one.
+**A commit of thousands of files is checked in time.** `git cherry-pick` of a commit with 3,500 new files took the check up to ten seconds, and takes less than one now.
+
+**When the check cannot start, more agents refuse.** That happens where an agent finds no Node. Cline on macOS and Linux, and older versions of Windsurf, went on without the check then. Gemini CLI went on when the check ended with an error. All three refuse the call now. Antigravity got its refusal on Windows together with an error code, and it takes no answer that comes with one. Now it comes without. Run `npx guards-md@latest sync` and commit the change. Gemini CLI then names the changed lines once and runs them. Claude Code before 2.1.295 and Codex before 0.173 go on without the check, so update those. So does every Codex whose hook was written by `guards-md` 1.3.2 or earlier. `sync` leaves that hook alone, because you have approved it. Run `npx guards-md@latest init --hooks --agent codex` once, commit `.codex/hooks.json` and approve the hook again. [What each agent does](https://www.guards.md/agents/#without-node)
+
+**The check stays on in branches that are older than it, also outside Claude Code.** A session keeps the line that it read at its start, and on a branch without `.guards` that line found no check. In GitHub Copilot and Antigravity every call was then refused, `git switch` back too, and Gemini CLI went on without the check. Now the line goes on from the copy in the git folder, as Claude Code's does. Cursor's line does the same. In Gemini CLI and Copilot's command line the agent may make that switch itself. Where there is no copy, each call is refused, and the message says what is missing.
+
+- **Codex.** On such a branch it refuses each call, as before, with the words `PreToolUse hook failed`, and you switch back in a terminal. Its line stays as it is, because you read and approve it there.
+- **Cursor and Antigravity.** Cursor loads its hooks again when their file changes, and Antigravity starts them in the folder `.agents`. On a branch without those files they may start no check at all, so there `git switch` to one stays a step for you.
+**From this version on, an older `guards-md` leaves the check of a newer one alone.** A pinned package, a global install or a CI job with a version in it put its older check over the newer one and said "Synced". `sync`, `init --hooks`, `install-hooks` and `lock` now write nothing then, name both versions and what to run, and end with 1. With `--json`, all but `install-hooks` give `hookVersion`, `programVersion` and `reason`. `doctor` sends you to the newest version too. To put the older check in place all the same, add `--downgrade` to `sync` or `init --hooks`. 1.5.2 and earlier do not know this and write over a newer check as before, so raise the version where you have pinned one.
+
+**Aider: a `read:` of your own no longer takes the check out.** When `.aider.conf.yml` had a `read:` or a `lint-cmd:` of your own, `sync` took out both of ours and then said that all was well. Now only the key you set is left to you, and the other one stays. Where you have to add something by hand, `sync`, `sync --check` and `doctor` say so each time. If you have such a file, `sync` puts the missing key in. A file in braces, as JSON has them, or with a `...` line at its end is left as it is, since a line below that would break it, and you are told what to add.
+
+**`sync --check` fails where it cannot open an agent's folder.** When git ignored `.claude` and nobody was allowed to open it, the answer was PASS. It names the folder now and ends with 1, as `doctor` did.
+
+**The plugin for OpenCode passes `eslint-config-next`**, which asks for a name for what a file exports.
+
+### 1.5.2, 1 January 2027
+
+**The check knows better which folder a command runs in.** In these lines the last command reached the `.env` at the top of the project, and 1.5.1 let them through:
+
+- `cd frontend && npm test`, with `grep -rn KEY .` on the next line, when there is no `frontend`. The search then runs where the line began. The same held for `cat .e*`, `find . -exec cat` and `rm -rf ./.e*`.
+- `cd app && npm run dev & cat .e*`: the `&` takes the `cd` into a shell of its own.
+- `(false) && cd app; cp .env.example .env`, and `cd nosuch/../app; cp .env.example .env`: the `cd` is never reached, or it fails.
+- `cd sub; cat "$(cd .. && pwd)"/.e*`, the same with `"$(dirname "$PWD")"`, and behind `cd -` or `popd`.
+- `cd src/deep; while [ ! -f package.json ]; do cd ..; done; grep -rn KEY .`: a loop that goes up.
+They are refused now. A folder that the line makes itself counts as there, as before: `git clone ... && cd app`, `mkdir -p dist && cd dist`.
+
+**Work in the folders of a project goes through more often.** 1.5.1 refused these for a `.env` at the top that they don't touch:
+
+- `for d in apps/*/; do (cd "$d" && git clean -fdx); done`
+- `cd app && cd .. && cd lib && grep -rn KEY .`
+- `cd app 2>/dev/null; cp .env.example .env`, when `app` has no `.env` yet.
+**Small shell scripts made at random are a test of the repository.** The check is asked about each one, and what it lets through is really run in bash and zsh in a folder of its own. Then `.env` has to be as it was, and what stands in it may not be shown or stand in another file. While 1.5.1 and 1.5.2 were made, more than seven million of them found what our written lists had not. The test runs for 45 seconds on Linux, macOS and Windows.
+
+### 1.5.1, 1 January 2027
+
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. If `mcp-guards` stands in front of your MCP servers, run `npx mcp-guards@latest wrap-config .mcp.json` too. Where an agent was left out then, such as Claude Code because of a comment or a comma too many in `.claude/settings.json`, take that out and run `npx guards-md@latest init --hooks` once more, with the same `--agent` if you gave one: earlier versions kept no note of it for `sync` to go by. `doctor` names such a file.
+
+**Everyday commands that were refused go through.**
+
+- **The first `.env` of a fresh clone.** `npm install && cp .env.example .env` and `git clone ... && cd ... && cp .env.example .env` were refused, because the check thought of the `.env` that the line makes. They go through as long as there is no `.env`. So does the same copy in an `if` or behind `test -f .env ||` when it cannot run.
+- **Words that only look like files.** A search pattern, a label or the name of a test is no file: `git diff -I 'item.key'`, `node --test --test-name-pattern='event.key'`, `pytest -k test_invalid_rsa_signature`.
+**`git clean -fdx` is refused when it would delete a closed file** that git has no copy of, such as `.env`. The message names the `-e` that keeps it. A folder that two patterns close, such as `dist/secrets`, can't be deleted as a build folder any more. `git log -pw`, `-pU5` and `-pS KEY` count as printing a patch.
+
+**Long sign-in tokens are found in every language.** A token with many groups in it, or signed with a 4096-bit key, came out whole. So did a long value behind `Bearer`, and the end of a long value behind `ACCESS_TOKEN=` in JavaScript, Ruby, PHP, .NET and Elixir. In Python a key that touched a letter outside ASCII, such as a Chinese one, was not found at all. Ruby, PHP, .NET and Elixir know `Bearer` and `Basic` now. Two new shared cases hold every language to it.
+
+**The JavaScript library and `mcp-guards` find more, and lose less.**
+
+- **Passwords in objects.** `{ password: '...' }` went through in tool calls, tool output, memory records, requests and answers, while the same data as text was caught. A value is now read together with its name, and the names of fields are looked through too. Labels and messages stay, such as `{ labels: { password: 'Mot de passe' } }`, and so does a passphrase of several words.
+- **Closed files in MCP calls.** `mcp-guards` knew 14 argument names. It now refuses a closed file under any name that holds a path, in a list, in JSON text and in an address such as `file:///.../.env`. In a command it refuses what plainly opens the file, such as `cat .env` or `cp .env x`. It does not follow a command further, as the check for coding agents does. A call that only searches for `.env` or writes about it goes through. `guardToolCall` reads arguments that arrive as text and uses the same search.
+- **Everything a server sends.** `mcp-guards` also looks through prompts, log lines, progress, and what a server asks the model or the person. Names of tools, schemas and pictures stay as they are.
+- **Long whole numbers.** `mcp-guards` and the guarded fetch rounded every whole number over 2^53, such as the id of a message, also when there was nothing to take out. They pass as they were written now. Node 18 and 20 cannot do that, so there they are still rounded.
+- **Ordinary text stays.** `256 512 1024` became a phone number, `3 files in Google Drive` a street address, and the address npm writes for a Git dependency lost its host. Three groups of digits with only spaces between them need a word such as `phone` or `call` near them now.
+- **The order of an answer.** A refusal or a thought that came in the same event as the end of an answer was given out end first.
+- **Answers that are cut off.** When an answer of the OpenAI Responses API failed or reached its limit, its last event repeated the whole text unread.
+- **Text about keys.** An answer that mentioned the first line of a private key lost everything behind it. Now only a key is taken out, also from a web page, a coloured terminal or a log with a prefix in front of each line.
+- **More addresses.** `redis://:password@host`, `postgresql+psycopg2://` and short host names, and keys of OpenRouter.
+- **Long lists.** 40,000 lines with an e-mail address took 24 seconds on our machine and take less than one.
+C++ has the same rules for text, except for the one about keys: it still takes out everything behind the first line of a key.
+
+**Your own text stays when the tool writes beside it.**
+
+- A line that you add under our heading in `AGENTS.md` or `llms.txt` goes below the block at the next `init`, `sync` or `uninstall`, and the command names it. It used to be deleted. (`init` looks at `llms.txt` only with `--link-llms-txt`.) In Python, `init` does the same with `AGENTS.md`. In Go, Rust and Java, `init` writes the whole block anew, so put your lines below it. The block in `AGENTS.md` says in its first line whose it is.
+- The address that you gave with `--policy-url` stays in `llms.txt` when a formatter has been over our line, and when `init --link-llms-txt` runs again without it.
+- A line that you add inside our block in `.aider.conf.yml`, such as a second entry under `read:`, stays there at `init` and `sync`, and `uninstall` leaves it in the file.
+- `uninstall` gives back a settings file in which a place was empty, such as `"hooks": null`, as you had it. That holds for each such place, also when `sync` filled one of them later.
+- `init --force` writes a new `GUARDS.md` and keeps the old one, byte for byte, as `GUARDS.md.bak`. It used to be replaced with no copy in Python, Ruby, Go, Rust and Java. In Node it also names the entries of your `deny_paths` that the new one does not have. With `--link-llms-txt`, `--force` is for a generated `llms.txt` alone and leaves `GUARDS.md` as it is.
+- `init --link-llms-txt` leaves an `llms.txt` alone that leads out of the project, is not UTF-8 or holds one of our marks without the other. It says why and ends with exit code 1. `sync` leaves one alone that leads out of the project.
+- `convert-guardrails` refuses an option it does not know and a header that starts loosely or never ends, and names the files that your text closes and `deny_paths` does not.
+- The check is marked as generated in `.guards/.gitattributes`, so that GitHub folds it in a pull request and does not count it among your languages.
+- `eslint . --max-warnings=0` and `prettier --check .` pass after an install. The check has a mark for ESLint, and a `.prettierignore` that you have gets lines for the files that `sync` writes again. `uninstall` takes them out. In a project that uses Prettier and has no such file, the command says which line to put in one.
+- `sync` leaves our block in `AGENTS.md` alone when a formatter has only wrapped its lines or put empty ones between them.
+**The commands say what is wrong.**
+
+- `doctor` and `sync --check` fail when an agent has lost its check, or could not be set up in the first place. They name the agent and the file. The settings can be deleted, written over or broken, or hold a matcher that leaves out Bash or Read, and Aider's can have lost the entry for `GUARDS.md`. `doctor` used to say OK. In a checkout without the settings, because Git ignores them, `sync --check` has nothing to compare and passes.
+- `init` prints first what it could not set up. A comment or a comma too many in a settings file is named with its line. With `--json`, `unchecked` lists the agents that are checked in part only, as `sync` does.
+- A file that may not be read or written is named in one line, before anything is written into it. `init` goes on without an `AGENTS.md` like that. When the note of what was installed, `.guards/managed.json`, may not be read, `init --hooks`, `sync` and `uninstall` change nothing and end with 1. `doctor` and `check` pass over a folder they may not open.
+- `--help` works after every command, an unknown command is named, and `check` and `names` refuse an option they do not know.
+- `lock` leaves a `config.toml` alone that is not TOML, and prints the lines to add when Codex has a permission profile of your own.
+- `uninstall` names what of ours it could not take out, such as a file that may not be written or a block that has lost one of its two marks, and ends with 1. The note stays then, so that the next run can finish. Where it could not read a file, it used to say that the file starts the check. Now it says just that it could not read it.
+- A `GUARDS.md` that does not start with a bare `---` is told what to take out or put in. 1.4.0 read a file with a space behind that first `---`, and 1.5.0 refuses it: take the space out.
+
+### 1.5.0, 1 January 2027
+
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change, before you write a file in the new form. The check of 1.4.0 and older does not know it and refuses every call until the file is changed back.
+
+**If you stream answers through the Python or Go library, update now.** Up to 1.4.0 a part of a 4096-bit private key came through when the answer arrived in pieces, 18 of its 50 lines in our test. In one piece it was always taken out. Now it is taken out whole in every language.
+
+**GUARDS.md 1.0 is final.** If you have a file from December, check its patterns and move any settings you rely on in subfolders to the file at the top. [Section 8](https://www.guards.md/spec/) lists the changes.
+
+**`deny_paths` stands at the top of the file.** It stood under `pii_redaction`, as if a `.env` were personal data. `init` writes the new form, with short patterns:
+
+```
+---
+guards_spec: "1.0"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+---
+```
+
+**`pii_redaction` is called `redaction`,** since it is about keys and passwords as much as about personal data. The reader still accepts the old name. If both places contain `deny_paths`, it reads the list at the top first and adds any new entries from `pii_redaction`. Use only one of `redaction` and `pii_redaction` in a file.
+
+**A subfolder can only add closed files.** Only its `deny_paths` counts, including the list under `pii_redaction`. For example, `/config/x` in `apps/pay/GUARDS.md` closes `apps/pay/config/x`. A file with just the version adds nothing. It used to add the seven defaults and set `mode: enforce`.
+
+A subfolder used to be able to tighten `mode` or `boundaries`. Now the reader ignores every other setting there, even in a dependency with its own complete file. The top file sets `mode`, `boundaries` and `redaction`, and `allow_subdir_relax: true` opens nothing. If the reader cannot read a subfolder's list, it closes only that folder.
+
+**A closed file is closed whatever `boundaries` say.** With `tool_call: off` or `flag` the library let a call to a closed file through. Only `mode: dry-run` does that now.
+
+**A pattern that fits a folder closes everything in it, as in `.gitignore`.** `secrets` and `.ssh` closed only a file of that name, and nothing in a folder called so. `secrets/` still matches folders only. A pattern such as `.env.*` now leaves `.env.example` open. To close it too, name it or add `*.example`.
+
+**A folder on the list can't be taken whole.** With `secrets/` on the list, `cat secrets/a.txt` was refused, but `tar cf x.tar secrets`, `cp -r secrets public`, `rm -rf secrets` and an upload of the folder went through. Now they are refused as well. A folder that a build makes again, such as `node_modules/`, can still be deleted.
+
+**Patterns that would close nothing are errors.** `!keep.env`, `{a,b}.txt`, a backslash, `a//b` and `a**b` looked like rules and matched no file. The message says what to write instead. The reader also refuses files it used to read loosely, including `mode:dry-run` without a space, a key with no value and an empty list entry.
+
+**Saving text.** The default for `memory_write` changed from `verify_and_redact` to `redact`. Both spellings now mean `redact`. The check that `premise_guard` used to request when saving text is now a library setting. Readers still accept that key and its alias `anti_gaslighting`, along with `issuer`, `standard`, `license` and `preset`. New files leave them out.
+
+**The specification is rewritten in plain words,** and the page on the site is made from [`SPEC.md`](https://www.guards.md/spec/). It says how the format grows: a new key needs a new version number, and a program that meets a newer file says so and stops.
+
+**Every reader gives the same answer.** For a file written loosely, one language refused what another read: `deny_paths:[]` without a blank, a no-break space behind an entry, two quoted entries without a comma. Each such point has one answer now. The shared test cases went from 69 to 226, and with every change to one of them the readers of all ten languages also answer the same [45,041 made-up lines](https://github.com/framerslab/guards.md/blob/master/conformance/agree/README.md) on Linux, macOS and Windows, and a program compares the answers. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text run the cases for running answers. The two converter cases test the tool alone. Programs test the calls they cover separately.
+
+**On Windows the check knows PowerShell and `cmd`.** Codex and Gemini CLI run PowerShell there. The check now follows names that are put together (`Join-Path`, `'.e' + 'nv'`), `Invoke-Expression`, `Start-Process`, text that is piped into another program, and loops over files in `cmd`. A file that an agent writes with a here-string is no longer refused because of the braces or the quoted names in it, and neither are searches, comparisons and messages that only mention `.env`. With 1.4.0, 44 of our own test calls went the wrong way on Windows, most of them programs that keep the project's folder in a variable. Those are mended. We now run the test calls, the installer, the git hooks, the lock and the MCP proxy on Linux, macOS and Windows with every change to them.
+
+**There is a library for Elixir,** [`guards_md`](https://github.com/framerslab/guards.md/blob/master/packages/guards-ex/README.md). It is not on Hex yet, so Mix takes it from the repository. It reads the file, says whether a path is closed, and takes keys and personal data out of a text or of an answer that arrives in pieces.
+
+### 1.4.0, 31 December 2026
+
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. If `mcp-guards` stands in front of your MCP servers, run `npx mcp-guards@latest wrap-config .mcp.json` too. Earlier versions passed several calls in one message on to the server unread.
+
+**New: `npx guards-md lock`** closes the files on your list to scripts too, in Claude Code and Codex.
+
+The check reads the commands an agent asks for, so a script that the agent writes and then runs could still open `.env`. Claude Code and Codex both come with a sandbox. `lock` puts your list into it, and the operating system then refuses those files to every command these two agents run and to everything such a command starts.
+
+- It is off until you run it. `init` does not turn it on.
+- It looks through the project first and prints what will stop working and what stays open, each with the line that changes it.
+- `--except "npm run dev"` lets one command through in Claude Code. `--free` opens commits, the network and the package caches in Codex.
+- `.env.example` and other templates stay open, and so do the public certificates that `pip` and others bring along. A second name for a listed file is shut, and so is what a listed link leads to, and the copies that VS Code, Cursor and Claude Code keep of your files.
+- It names what it can't close: a listed file that is committed, since `git show` prints git's own copy, and, on a Mac, a file that opens in a copy of its whole folder.
+- No command can make, change, move or delete a listed file. Where a package comes with a `.env` of its own, or a Python virtualenv is called `.env`, it says so beforehand.
+- With the lock on, the check refuses a `git switch`, a merge or a rebase that would change files of the agent or of the editor which the sandbox keeps as they are. Git would leave the old file there and say that it worked, or stop half way.
+- If your own Codex settings choose a permission profile, the lock is built on it, so your rules go on counting.
+- `sync` keeps it in line with the list, `doctor` says whether it is on and in order, `lock --off` and `uninstall` give the settings files back as they were.
+- Where it cannot work it writes nothing and says why: Claude Code on Windows itself, Linux without `bubblewrap` and `socat`, a settings file that is in git, more single files than a sandbox takes.
+It does not cover MCP servers and hooks, which run outside the sandbox, and Codex with `--yolo`. [What to know before you turn it on](https://github.com/framerslab/guards.md/blob/master/README.md#close-the-files-to-scripts-too)
+
+We had Claude Code and Codex run 85 commands that print a closed file, with the prompts off. On a Mac all 85 do with nothing installed, 11 with the check, 8 in either agent's own sandbox when it is set up by hand, and none with the check and the lock ([the list](https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json), [the test](https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.mjs)).
+
+**`npx guards-md uninstall` takes out more.** MCP servers that `mcp-guards wrap-config` had put behind it start as before again, and `npx mcp-guards wrap-config .mcp.json --off` does the same by itself. It names what stays: `GUARDS.md`, and `guards-sdk` if you added it to your app.
+
+**The check stays on in branches that are older than it.** In Claude Code, changing to such a branch was refused, and after `gh pr checkout` of an older pull request every call was refused until a person went back in a terminal. The check now goes on there from a copy in the git folder. `npx guards-md@latest sync` writes the new start line.
+
+**One program that edits several files goes through when it keeps the project's folder in a variable.** It is refused where it names the policy, the check or the agents' settings, or takes the folder as a whole.
+
+**`doctor` says whether Codex has approved the check.** Codex runs a project's check only after you approve it in `/hooks`. Until then nothing is checked there, and `init` and `doctor` now say so for this computer.
+
+**Fewer deny rules in `.claude/settings.json`.** Of the rules for reading, `sync` keeps the one for `.env` at the top. Claude Code hands each of them to its sandbox, and there the others slowed every command down in a large project. The check refuses those reads as before.
+
+**`mcp-guards` passes no batch on.** A client could put several messages into one array, and the calls in it reached the server unread, as did a call without an id. MCP dropped batches in June 2025 and current clients send none. Each message of a batch now gets an error, and what a server sends in one is looked through.
+
+**When git is slow,** `git show` of a commit is refused and can be tried again. Before, the check then looked only at the files that are there now.
+
+### 1.3.8, 31 December 2026
+
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change.
+
+**The check gives its answer after ten seconds at the latest.** A command made for it could keep the earlier versions busy without end, or use up their memory: a file pattern with dozens of stars, tens of thousands of commands in one line, a named pipe where the check reads a file, a variable that doubles itself. Current versions of Claude Code, Codex and Cursor then refuse the call, Claude Code and Codex after ten minutes of waiting. GitHub Copilot, Antigravity and Gemini CLI run it after 15 to 60 seconds, also when it reads a listed file. What the check can't judge in ten seconds is now refused, and the message says so.
+
+**Faster with many folders in one command.** For `rg hello packages/*` and `git checkout -- packages/*` the check started git once or twice for every folder. With 160 packages that took 8 to 28 seconds on a Mac, and now it takes about one.
+
+**GitHub Copilot waits for the check as long as it does by itself,** 30 seconds instead of 15. `sync` writes that.
+
+No rule has changed.
+
+### 1.3.7, 31 December 2026
+
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. The check is a new one.
+
+**`init --hooks` sets up the agents you use.** Claude Code, Codex and OpenCode as before, and now Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline too when they are on your computer. Before, they were set up only where the project had files of theirs, and nothing said that they were left out. `--agent claude,codex` sets up the ones you name and no other.
+
+**The check stays out of the way of ordinary work.** These were refused and pass now:
+
+- Sign-in code, its messages, its types and its tests: `errors.password = 'Password is required'`, `{ accessToken: newAccessToken }`, `password: 'Password123!'`, `STRIPE_SECRET_KEY=your_stripe_secret_key`, `postgres://app:${process.env.DB_PASSWORD}@db/shop`, `sk-ant-...`. Keys of a known form and values that are no words are refused as before. A password made of plain words only is no longer seen, and in a test file a simple one such as `Summer2024!` isn't either.
+- An edit that takes a key out of the code, and a patch that only shows one.
+- `grep -rn word .`, `rg word` and `git grep word` when no line of a listed file fits.
+- Starting a program with its `.env`: `node --env-file=.env server.js`, `docker run --env-file .env app`, `docker compose --env-file .env up`. `docker compose config`, `docker run ... env` and `node -p process.env` are refused.
+- `[ -f .env ] || cp .env.example .env`, `cp -n .env.example .env`, `grep -q KEY .env`, `git diff -S '.env'`, `jq -n '.env'`, and a `.pre-commit-config.yaml` without a step of ours.
+**More ways to a listed file are closed:**
+
+- One-line programs that name a file with a blank in its path, or join the name: `os.path.join`, `path.join`, `Path(...) / ...`, a name read after `os.chdir`.
+- Commands, programs, file names and `file://` addresses in the arguments of MCP tools and other tools the check doesn't know.
+- git commands that put the files of before the check in place: `reset --keep` and `--merge`, `bisect`, `rebase --onto`, `read-tree`, `sparse-checkout`, `revert`.
+- On a Mac, a look-alike letter in a name (`server.\u212Aey` opens `server.key` there).
+- A name glued to an option (`curl -d@.env`, `gh issue create --body-file=.env`), a text handed to `ssh`, `sqlite3` or `env -S`, `git cat-file --batch`, and names from `git show --name-only` or `git ls-tree` handed to `cat`.
+- Search patterns that ripgrep reads in another way than JavaScript, such as `\p{L}`.
+- A rule with a folder in it, such as `config/prod.yml`, holds in `.claude/worktrees/<name>/` too.
+**What you wrote is kept.** These cases lost it before:
+
+- `sync` and `uninstall` dropped lines you had added to the rule files for Roo Code and Continue, to the OpenCode plugin or the Cline script. Such a file is now left alone, and the command says so.
+- `uninstall` deleted files that were there before and empty, such as `.cursorignore` and `.goosehints`, and a git hook with nothing in it but its first lines.
+- `uninstall` added a line end to an `AGENTS.md` that had none.
+**Advice you can follow as it is printed:** paths with a blank in them are in quotes, a second folder on the command line is refused, `doctor` finds the check from a folder below the top, and outside a git repository nothing tells you to commit. `compile --out <file> --json` writes the file.
+
+**Faster:** `git log -p | head -50` no longer walks the whole history, a new branch takes fewer git processes, and thousands of line ends behind a command cost nothing. `git log -p` over a history that is too long to look through in a moment is refused, with the way to write it.
+
+### 1.3.6, 31 December 2026
+
+**If you installed 1.3.5 or earlier:** run `npx guards-md@latest sync` and commit the change.
+
+More ways past the check, found by reviewers and by our own reading of it. Each was run for real, and each is in the list of commands we test now:
+
+- A one-line program that joins the file name from pieces or decodes it: `open("." + "env")`, `[".", "env"].join("")`, `chr(46) + "env"`, base64.
+- Escapes that JavaScript, Perl, Ruby, awk and Python read and the check did not: `".\env"`, `"\N{FULL STOP}env"`.
+- A name decoded in the shell: `cat $(echo LmVudg== | base64 -d)`.
+- git commands that print a listed file which is in the history: `git log --dd`, `--binary` and `--remerge-diff`, `git diff-tree -p`, `git format-patch`, `git fast-export`, `git reflog -p`, and `git log -p` with `--invert-grep`, `-R` or `--full-diff`.
+- `git checkout <old commit> -- .` and `git restore --source <old commit> .` could put older versions of `.claude/commands`, `.claude/agents` and other hooks back.
+- When git took too long to say what a checkout or a reset would replace, the command went through. Now it is refused, with the reason.
+- An apostrophe in a note on the same line, `/* don't */`, could hide a file name from the check.
+Slow or stuck before, and quick now:
+
+- A loop over many files, such as `for f in …; do cp $f.txt backup/$f.bak; done`, took the check ten seconds and more. It takes a fraction of a second.
+- On a Mac, a command that writes to `/dev/stderr` or `/dev/stdout`, such as `npm test | tee /dev/stderr`, made the check wait for ever. It reads files only now.
+- The check never asks a server for a commit that is missing from a partial clone, and it gives git a limited time.
+Refused before, and let through now:
+
+- `git switch -`, a branch name that does not exist, and switching branches while a person has an uncommitted edit in `GUARDS.md` that git would keep.
+- A database address with a one-word host that is on your `allowlist`.
+Also:
+
+- `style: hash` no longer writes a hash in place of a key, a token or a password. A short hash of a weak password can be guessed back. They become `[PASSWORD_REDACTED]`, as in the other styles. All languages.
+- `npx guards-md check GUARDS.md` and `doctor GUARDS.md` ended in a stack trace. The file now stands for the folder it is in.
+- The site: on the page about streamed replies, the text box disappeared as soon as somebody typed in it.
+A name that a program works out in any other way while it runs is still not recognised. It is in the [list of what this does not stop](https://github.com/framerslab/guards.md/blob/master/README.md#running-with-prompts-off).
+
+### 1.3.5, 31 December 2026
+
+**If you installed 1.3.4:** run `npx guards-md@latest sync` and commit the change.
+
+- On a checkout with Windows line ends (`core.autocrlf`, the default of Git for Windows), 1.3.4 refused `git switch`, `git checkout <branch>`, `git reset --hard` and `git stash`, because it took the files of the check for changed. It compares them the way git stores them now.
+
+### 1.3.4, 31 December 2026
+
+**If you installed 1.3.3 or earlier:** run `npx guards-md@latest sync` and commit the change.
+
+Four ways past the check, found by a reviewer on the day 1.3.3 came out:
+
+- A file name written with escapes in a one-line program, such as `"\x2eenv"`, was not recognised.
+- `git diff`, `git log -p` and `git show` printed a listed file when git tracks it. Now they are refused when what they would print includes one, and work as before otherwise.
+- `git reset --hard` and its relatives could take the working tree back to before the check was added. Now they are refused when the check, the policy or the settings would be gone or different afterwards.
+- A database address with a one-word host, such as `@db/`, let any password through. Only throwaway passwords and local hosts are let through now.
+Also:
+
+- Template files such as `.env.server.example` stay readable in Claude Code's own rules and in the ignore files.
+- Codex is asked about MCP tools too, on new installs. An entry you approved keeps its own list until you install again.
+
+### 1.3.3, 31 December 2026
+
+**If you used an earlier version:** run `npx guards-md@latest sync` in each project, look at what changed, and commit it. The check itself is a file in your repository, so a new version of the program does not change it. Codex asks you to approve the check again when its line has changed.
+
+#### Closed
+
+- 38 further ways to open a listed file by a shell command, and search tools that print the lines of a listed file.
+- An edit that would let a listed file past `.gitignore` or another ignore file is refused.
+- Your own patterns in `.guards/custom-detectors.json` now count in the check of the agents, in `gate`, in both commit checks and in front of MCP servers. Before, only `pipe` and the MCP tool used them.
+- Python: `denylist`, `allowlist`, `code_diff_immunity` and `style` in GUARDS.md were read and not used.
+
+#### Agents
+
+- OpenCode starts again. The settings that 1.3.2 wrote stopped version 1.
+- New: Antigravity. Tested with the real programs: GitHub Copilot, the Codex in the ChatGPT app, and Claude Code, Codex and Copilot on Windows.
+- Claude Code asks the check about MCP tools too.
+- Cursor: the settings ask for the check before every call, and for a refusal when it cannot start. We have not tried it in Cursor.
+
+#### Installing and removing
+
+- Settings files are changed in place. Comments, order and spacing stay, and a file that cannot be changed safely is left alone with the reason.
+- Uninstall takes out only what the installer wrote. It leaves a `.guards` folder of another program alone.
+- `doctor` prints the paths it tried and the version that wrote the check, and reports a Git check that is only half in place.
+
+#### The format
+
+- `deny_paths` reads like a `.gitignore`: `.env` counts in every folder, `/.env` only at the top, `secrets/` is a folder with everything in it. Before, `.env` without `**/` closed only the file at the top.
+- `guards_spec: 1.0` works without quotes. Tabs, and patterns that are numbers or lists, are refused in all eight languages.
+- `check` reports patterns that would close nothing, such as `!name` and `{a,b}`.
+
+#### Library and packages
+
+- Streams: a key in what a model thinks aloud, in a refusal or in plain text is replaced, as in the answer itself.
+- Streams: text parts keep their order, no event number comes twice, and what a model thinks aloud stays out of its answer.
+- `guards-core` no longer installs a `guards-md` command.
+- Each package carries its licence.
+Earlier versions are described in the [releases](https://github.com/framerslab/guards.md/releases).
 
 ---
 

@@ -4196,3 +4196,166 @@ td .copy-row {
     clip-path: none;
   }
 }
+
+/* The documentation: the list of its pages and the search on the left, the page beside it. On a narrow screen the search stands
+   on top of the page, and the list is closed until somebody opens it. */
+
+.docs-side {
+  padding: 12px var(--gutter);
+  border-bottom: var(--edge);
+}
+
+.docs-tools {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.docs-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.docs-search input {
+  width: 100%;
+  min-height: var(--target);
+  padding: 8px 14px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface);
+  font: var(--regular) 1.0625rem/1.4 var(--sans);
+}
+
+.docs-search input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.docs-menu-key {
+  flex: none;
+}
+
+.docs-said {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 1rem;
+}
+
+.docs-said:empty,
+.docs-side:not([data-open]) .docs-nav {
+  display: none;
+}
+
+.docs-side ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.docs-group {
+  margin: 20px 0 4px;
+  color: var(--text);
+  font-size: 1.0625rem;
+  font-weight: 650;
+}
+
+.docs-side li a {
+  display: block;
+  padding: 7px 12px;
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 1.0625rem;
+  line-height: 1.35;
+  text-decoration: none;
+}
+
+.docs-side li a:hover {
+  color: var(--text);
+  background: var(--surface);
+  text-decoration: underline;
+}
+
+.docs-side li a[aria-current="page"] {
+  color: var(--text);
+  background: var(--surface);
+  font-weight: 650;
+}
+
+.docs-side .docs-here {
+  margin: 4px 0 8px 12px;
+  border-left: var(--edge);
+}
+
+.docs-side .docs-here a {
+  margin-left: 6px;
+  padding-block: 5px;
+  font-size: 1rem;
+}
+
+.docs-side .docs-here a[aria-current="location"] {
+  color: var(--accent);
+}
+
+.docs-results {
+  margin-top: 6px;
+}
+
+.docs-results strong,
+.docs-results span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.docs-results strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.docs-where,
+.docs-piece {
+  font-size: 1rem;
+}
+
+.docs-piece mark {
+  color: var(--accent);
+  background: none;
+  font-weight: 650;
+}
+
+@media (min-width: 78em) {
+  .docs-shell {
+    display: grid;
+    grid-template-columns: 17.5rem minmax(0, 1fr);
+    max-width: var(--page-max);
+    margin-inline: auto;
+  }
+
+  .docs-side {
+    position: sticky;
+    top: var(--header-height);
+    box-sizing: border-box;
+    height: calc(100dvh - var(--header-height));
+    padding: 24px 14px 32px var(--gutter);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-right: var(--edge);
+    border-bottom: 0;
+    scrollbar-width: thin;
+    scrollbar-color: var(--control) transparent;
+  }
+
+  .docs-side:not([data-open]) .docs-nav:not([hidden]) {
+    display: block;
+  }
+
+  .docs-menu-key,
+  .docs-shell #contents,
+  .docs-shell #contents + :is(ul, ol) {
+    display: none;
+  }
+
+  .docs-side li a {
+    margin-left: -12px;
+  }
+}

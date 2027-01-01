@@ -5,3 +5,9 @@ https://guards.md/* https://www.guards.md/:splat 301
 /guards/ / 301
 /tests /evals/ 301
 /tests/ /evals/ 301
+/catalog /docs/catalog/ 301
+/catalog/ /docs/catalog/ 301
+/changelog /docs/changelog/ 301
+/changelog/ /docs/changelog/ 301
+/actions /docs/actions/ 301
+/actions/ /docs/actions/ 301

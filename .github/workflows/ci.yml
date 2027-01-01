@@ -428,6 +428,9 @@ jobs:
       - name: Test what actions in GUARDS.md do with a call
         run: node scripts/test-action-calls.mjs
 
+      - name: Test the rules for one session and the MCP proxy
+        run: node scripts/test-sessions.mjs
+
       - name: Check streamed text one character at a time
         run: node scripts/test-stream.mjs
       - name: Whole output for a slow reader

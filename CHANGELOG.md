@@ -11,7 +11,9 @@
 - The check applies them, and so do `guards-sdk` and `mcp-guards` from npm. The libraries for the other languages read `actions` and hand it to your program. The Rust program `mcp-guards` does not start with a GUARDS.md that has them.
 - A script, a make target or an npm script is not looked into: `npm run release` runs, even when it publishes.
 
-**Rules for one session.** `npx guards-md session apply --prompt "Do not deploy, and never send an email"` adds limits for eight hours, or until a person ends them. They can add to GUARDS.md and never take anything away from it.
+**Rules for one session.** `npx guards-md session apply --prompt "Do not deploy, and keep invoices/ closed"` adds rules on top of `GUARDS.md`, for eight hours or until `npx guards-md session clear`. They can only add limits. `session status` shows them, `session promote` prints the lines that put them into `GUARDS.md` for good, and the check refuses `session clear` from an agent.
+
+**MCP servers.** `mcp-guards` from npm refuses a batch of calls, checks calls without an id like the others, and reads commands in the arguments of every tool for `actions`. The folder that a server lies in no longer counts as its name.
 
 **More agents.** Qwen Code, Kiro, Factory Droid and the terminal version of Grok Build (called Cursor until 30 November 2026) get the check. Zed, JetBrains AI Assistant and Augment get their own ignore list. We have not started these ourselves yet.
 

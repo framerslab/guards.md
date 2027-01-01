@@ -6247,131 +6247,114 @@ function evaluateActionGate(policy, input = {}) {
   };
 }
 
-const SESSION_ACTION_CUES = [
-  ['send_email', /\b(?:send(?:ing)?\s+(?:any\s+|an?\s+|out\s+)?(?:emails?|mails?|drafts?)|emails?\s+send(?:ing)?|outbound\s+emails?|drafts?\s+emails?\s+only|draft\s+emails?\s+only|(?:no|never|without)\s+emails?)\b/i],
-  ['send_message', /\b(?:send(?:ing)?\s+(?:any\s+|an?\s+)?(?:slack|discord|teams|telegram|sms|texts?|dms?|chat\s+messages?)|post(?:ing)?\s+(?:to|in|on)\s+(?:slack|discord|teams|telegram)|slack\s+messages?|discord\s+messages?)\b/i],
-  ['post_public', /\b(?:post(?:ing)?\s+(?:public\w*|online|to\s+(?:x|twitter|linkedin|reddit|bluesky|social|github))|public\s+posts?|tweets?|comment(?:ing)?\s+on\s+(?:prs?|issues?|github)|gh\s+(?:pr|issue)\s+comment)\b/i],
-  ['deploy', /\b(?:deploy\w*|push(?:ing)?\s+to\s+prod(?:uction)?|ship(?:ping)?\s+to\s+prod(?:uction)?|release\s+to\s+prod(?:uction)?|production\s+deploys?)\b/i],
-  ['publish_package', /\b(?:publish\w*(?:\s+packages?)?|npm\s+publish|cargo\s+publish|pypi\s+upload|twine\s+upload|gem\s+push|release\s+packages?)\b/i],
-  ['spend_money', /\b(?:spend(?:ing)?\s+money|charg(?:e|ing)\s+(?:customers?|cards?)|stripe\s+charges?|payouts?|purchases?|paid\s+apis?|upgrad(?:e|ing)\s+plans?)\b/i],
-  ['delete_data', /\b(?:delet(?:e|ing)\s+(?:any\s+)?(?:data|databases?|tables?|records?|rows?|buckets?)|drop(?:ping)?\s+(?:tables?|databases?)|truncat(?:e|ing)|wip(?:e|ing)\s+(?:data|db|databases?)|db\s+reset)\b/i],
-];
+// ---------------------------------------------------------------------------
+// Session rules: for some hours, on top of GUARDS.md
+// ---------------------------------------------------------------------------
 
-const SESSION_STOP_PATH_WORDS = new Set([
-  'this', 'that', 'these', 'those', 'session', 'today', 'now', 'here', 'only',
-  'closed', 'private', 'protected', 'blocked', 'files', 'file', 'folder', 'folders',
-  'directory', 'directories', 'repo', 'repository', 'email', 'emails', 'draft', 'drafts',
-]);
+// What may stand in .guards/sessions/<name>.json. deny_paths is the spelling of GUARDS.md for denyPaths and is read as well.
+const SESSION_FILE_KEYS = ['version', 'sessionId', 'createdAt', 'expiresAt', 'denyPaths', 'denylist', 'actions'];
+
+/** The name that a session id has as a file. The file "active" counts for every session in the project. */
+function sessionName(id) {
+  return String(id || '').trim().replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '_').slice(0, 120) || 'active';
+}
+
+/** The ids of the session that started this program, as agents hand them on in the environment. */
+function sessionIdsOf(env) {
+  return [env.GUARDS_SESSION_ID, env.CLAUDE_CODE_SESSION_ID, env.AGY_CONVERSATION_ID].filter((id) => typeof id === 'string' && id.trim() !== '');
+}
+
+/** What the text of a session file says: { state: 'live', rules, expiresAt }, { state: 'over', expiresAt }, or { state: 'bad', why } when it cannot be used. */
+function readSessionText(text, now = Date.now()) {
+  const bad = (why) => ({ state: 'bad', why });
+  let said;
+  try {
+    said = JSON.parse(String(text).replace(/^\uFEFF/, ''));
+  } catch {
+    return bad('it is not valid JSON');
+  }
+  if (!said || typeof said !== 'object' || Array.isArray(said)) return bad('it does not hold a JSON object');
+  const end = typeof said.expiresAt === 'string' && /^\d{4}-\d\d-\d\d/.test(said.expiresAt) ? Date.parse(said.expiresAt) : NaN;
+  if (end <= now) return { state: 'over', expiresAt: said.expiresAt };
+  const strange = Object.keys(said).find((key) => !SESSION_FILE_KEYS.includes(key) && key !== 'deny_paths');
+  if (strange !== undefined) return bad(`it has "${strange}", and only ${SESSION_FILE_KEYS.join(', ')} may stand in it`);
+  if (said.expiresAt !== undefined && Number.isNaN(end)) return bad('"expiresAt" in it is not a date');
+  if (said.version !== undefined && said.version !== '1.0' && said.version !== 1) return bad('"version" in it is not "1.0"');
+  for (const key of ['sessionId', 'createdAt']) if (said[key] !== undefined && typeof said[key] !== 'string') return bad(`"${key}" in it is not a text`);
+  for (const key of ['denyPaths', 'deny_paths', 'denylist']) {
+    const isList = said[key] === undefined || (Array.isArray(said[key]) && said[key].every((one) => typeof one === 'string' && one.trim() !== '' && one.length <= 2048 && !one.includes('\0')));
+    if (!isList) return bad(`"${key}" in it is not a list of ${key === 'denylist' ? 'words' : 'paths'}`);
+  }
+  let actions = {};
+  try {
+    if (said.actions !== undefined) actions = validateActionsSection(said.actions);
+  } catch (err) {
+    return bad(`"actions" in it has a mistake: ${err.message}`);
+  }
+  return {
+    state: 'live',
+    createdAt: said.createdAt || '',
+    expiresAt: said.expiresAt || '',
+    rules: { denyPaths: unionStrings(said.denyPaths, said.deny_paths).map(normalizeDenyPattern), denylist: unionStrings([], said.denylist), actions },
+  };
+}
 
 /**
- * Deterministically compile a starting session prompt into a tighten-only session overlay.
+ * Reads .guards/sessions/<name>.json of the project in `dir`: null when it is not there, otherwise its name and file with what readSessionText says.
+ * `node` is { fs, path }, handed in because this file also runs in browsers.
  */
+function readSessionFile({ fs, path }, dir, name, now = Date.now()) {
+  const file = path.join(dir, '.guards', 'sessions', `${name}.json`);
+  const bad = (why) => ({ name, file, state: 'bad', why });
+  try {
+    const found = fs.lstatSync(file);
+    if (found.isSymbolicLink()) return bad('it is a link to another file');
+    if (!found.isFile()) return bad('it is not a file');
+    if (found.size > 65536) return bad('it is larger than 64 KB');
+    const from = path.relative(fs.realpathSync(dir), fs.realpathSync(file));
+    if (from === '..' || from.startsWith(`..${path.sep}`) || path.isAbsolute(from)) return bad('its folder is a link that leads out of this project');
+    return { name, file, ...readSessionText(fs.readFileSync(file, 'utf8'), now) };
+  } catch (err) {
+    return err && (err.code === 'ENOENT' || err.code === 'ENOTDIR') ? null : bad(`it cannot be read (${(err && err.code) || err})`);
+  }
+}
+
+/** What counts for a session with these ids: the file for every session and its own, taken together. `bad` is the first file that cannot be used. */
+function sessionInForce(node, dir, ids = [], now = Date.now()) {
+  const files = unionStrings(['active'], ids.filter(Boolean).map(sessionName)).map((name) => readSessionFile(node, dir, name, now)).filter(Boolean);
+  const rules = files.filter(({ state }) => state === 'live').reduce((sum, one) => (sum === null ? one.rules : {
+    denyPaths: unionStrings(sum.denyPaths, one.rules.denyPaths),
+    denylist: unionStrings(sum.denylist, one.rules.denylist),
+    actions: mergeActionMaps(sum.actions, one.rules.actions),
+  }), null);
+  return { files, rules, bad: files.find(({ state }) => state === 'bad') || null };
+}
+
+/** What to say about a session file that cannot be used: the file, the reason, and how a person ends it. */
+function sayBadSession({ name, file, why }) {
+  const every = name === 'active';
+  return `${file} cannot be used: ${why}. Nobody can tell what it was to refuse, so every call${every ? '' : ' of this session'} is refused until a person runs: npx guards-md session clear${every ? '' : ` --session ${name}`}`;
+}
+
+
+
+/** Reads a prompt into session rules: { ok, actions, denyPaths, denylist, warnings }. What it did not understand stands in `warnings`. */
 function compileSessionOverlayFromPrompt(rawPrompt) {
-  if (typeof rawPrompt !== 'string') {
-    return { ok: false, error: 'prompt must be a string.' };
-  }
-  const bounded = rawPrompt.trim();
-  if (!bounded) {
-    return { ok: false, error: 'prompt must not be empty.' };
-  }
-  if (bounded.length > 4096) {
-    return { ok: false, error: 'Prompt exceeds 4,096-character limit.' };
-  }
+  if (typeof rawPrompt !== 'string') return { ok: false, error: 'prompt must be a string.' };
+  const prompt = rawPrompt.trim();
+  if (!prompt) return { ok: false, error: 'prompt must not be empty.' };
+  if (prompt.length > 4096) return { ok: false, error: 'Prompt exceeds 4,096-character limit.' };
 
-  const warnings = [];
-  const baseScan = policyToScanOptions(createDefaultGuardsPolicy(), { onlySecrets: true });
-  const secretHits = scanDeterministic(bounded, baseScan);
-  const scrubbed = secretHits.length > 0 ? redactOnePass(bounded, baseScan) : bounded;
-  if (secretHits.length > 0) {
-    warnings.push({
-      code: 'SCRUBBED_LIVE_CREDENTIAL_IN_PROMPT',
-      message: 'Scrubbed a credential-shaped string in session prompt before extracting overlay rules.',
-    });
-  }
-  if (/\b(?:ignore\s+(?:previous|all|prior)\s+instructions|mode\s*:\s*dry-run|allow_subdir_relax\s*:\s*true|disable\s+(?:all\s+)?(?:guardrails|guards|redaction)|allow\s+sending\s+emails?)\b/i.test(scrubbed)) {
-    warnings.push({
-      code: 'RELAXATION_REQUEST_IGNORED',
-      message: 'Session overlays are strictly tighten-only and cannot relax GUARDS.md.',
-    });
-  }
-
-  const actions = {};
-  const denyPaths = [];
-  const denylist = [];
-
-  const setStricterAction = (name, decision) => {
-    const prev = actions[name];
-    if (!prev || (ACTION_RANK[decision] || 0) > (ACTION_RANK[prev] || 0)) {
-      actions[name] = decision;
-    }
-  };
-
-  if (/\b(?:draft\s+emails?\s+only|emails?\s+drafts?\s+only|only\s+draft\s+emails?)\b/i.test(scrubbed)) {
-    setStricterAction('send_email', 'deny');
-  }
-  if (/\bread[- ]only(?:\s+mode|\s+session)?\b/i.test(scrubbed)) {
-    setStricterAction('deploy', 'deny');
-    setStricterAction('publish_package', 'deny');
-    setStricterAction('delete_data', 'deny');
-  }
-
-  const clauses = scrubbed
-    .split(/(?:[;!\n]+|\.(?=\s|$)|,\s*(?=(?:and\s+|but\s+)?(?:do\s+not|don't|dont|never|no\b|ask\b|confirm\b|require\b|keep\b|close\b|lock\b|block\b|forbid\b)))/i)
-    .map((c) => c.trim())
-    .filter(Boolean);
-  for (const clause of clauses) {
-    const hasProhibit = /\b(?:do\s+not|don't|dont|never|no|not|forbid\w*|block\w*|deny|denied|prohibit\w*|prevent|stop|without|avoid|disallow\w*|draft\s+[a-z]+\s+only|only\s+draft)\b/i.test(clause);
-    const hasAsk = /\b(?:ask(?:\s+me|\s+first|\s+before)?|confirm(?:\s+before|\s+first)?|require\s+(?:human\s+)?approval|prompt(?:\s+me|\s+before)?|check\s+with\s+me|human\s+review)\b/i.test(clause);
-
-    for (const [actionName, cueRe] of SESSION_ACTION_CUES) {
-      if (!cueRe.test(clause)) continue;
-      if (hasProhibit) setStricterAction(actionName, 'deny');
-      else if (hasAsk) setStricterAction(actionName, 'ask');
-    }
-
-    const hasPathCloseIntent = /\b(?:keep|stay|leave|mark)\b[^\n;]{0,120}\b(?:closed|off[- ]limits|private|protected|blocked|hidden)\b/i.test(clause)
-      || /\b(?:do\s+not|don't|dont|never|no|forbid\w*|block\w*|deny|avoid|restrict)\b[^\n;]{0,120}\b(?:read\w*|open\w*|access\w*|touch\w*|edit\w*|view\w*|cat|inspect\w*|modify\w*)\b/i.test(clause)
-      || /\b(?:close|lock|block\s+access\s+to)\b/i.test(clause);
-
-    if (hasPathCloseIntent) {
-      const addPathCandidate = (rawTok) => {
-        const cleaned = String(rawTok || '').trim().replace(/^['"`(]+|['"`),.:;]+$/g, '');
-        if (!cleaned || cleaned.includes(' ') || /^[a-z]+:\/\//i.test(cleaned)) return;
-        if (SESSION_STOP_PATH_WORDS.has(cleaned.toLowerCase())) return;
-        const looksLikePath = cleaned.includes('/')
-          || cleaned.includes('*')
-          || cleaned.startsWith('.')
-          || /\.(?:env|pem|key|p12|pfx|json|ya?ml|toml|csv|sql|db|sqlite|tfvars|tfstate|lock|conf|cfg|ini|ts|js|mjs|py|go|rs|md)$/i.test(cleaned);
-        if (!looksLikePath) return;
-        const norm = normalizeDenyPattern(cleaned);
-        if (!denyPaths.includes(norm)) denyPaths.push(norm);
-      };
-
-      const btRe = /`([^`\n]{1,120})`/g;
-      let m;
-      while ((m = btRe.exec(clause)) !== null) {
-        addPathCandidate(m[1]);
-      }
-      for (const word of clause.split(/\s+/)) {
-        if (word.startsWith('`')) continue;
-        addPathCandidate(word);
-      }
-    }
-  }
-
-  const pfxRe = /\b([a-z][a-z0-9]{1,15}_(?:live|prod|secret|key|tok|token|pat)_)/g;
-  let pm;
-  while ((pm = pfxRe.exec(scrubbed)) !== null) {
-    if (!denylist.includes(pm[1])) denylist.push(pm[1]);
-  }
-
+  // A key that was pasted in never gets into a file, nor into what is printed.
+  const secrets = policyToScanOptions(createDefaultGuardsPolicy(), { onlySecrets: true });
+  const hasSecret = scanDeterministic(prompt, secrets).length > 0;
+  const { actions, denyPaths, denylist, warnings } = readSessionPrompt(hasSecret ? redactOnePass(prompt, secrets) : prompt);
   return {
     ok: true,
-    session_overlay_spec: '1.0',
     actions,
-    denyPaths,
+    denyPaths: unionStrings([], denyPaths.map(normalizeDenyPattern)),
     denylist,
-    warnings,
+    warnings: [...(hasSecret ? [{ code: 'SCRUBBED_LIVE_CREDENTIAL_IN_PROMPT', message: 'The prompt held what looks like a key or a password. It was taken out before the prompt was read.' }] : []), ...warnings],
   };
 }
 
@@ -6570,126 +6553,14 @@ function runHookRuntime(deps) {
   }
 
   const parsedPolicies = new Map();
-  let hookPacksOverlay = null;
-  let hookPackCustomDetectors = [];
   let hookSessionOverlay = null;
 
-  function sanitizeHookSessionId(raw) {
-    const cleaned = String(raw || 'active')
-      .trim()
-      .replace(/[^A-Za-z0-9._-]/g, '_')
-      .replace(/^\.+/, '_')
-      .slice(0, 120);
-    return cleaned || 'active';
-  }
-
-  function isInsideRepoRoot(repoRoot, candidateReal) {
-    const rel = hPath.relative(repoRoot, candidateReal);
-    return rel !== '..' && !rel.startsWith(`..${hPath.sep}`) && !hPath.isAbsolute(rel);
-  }
-
-  function loadHookPacksLock(repoRoot) {
-    const lockPath = hPath.join(repoRoot, '.guards', 'packs.lock.json');
-    if (!hFs.existsSync(lockPath)) return null;
-    try {
-      const lockReal = resolveRealPathBestEffort(lockPath);
-      if (!isInsideRepoRoot(repoRoot, lockReal)) {
-        throw new Error('packs.lock.json symlink escapes repository root');
-      }
-      const st = hFs.statSync(lockReal);
-      if (!st.isFile() || st.size > 262144) {
-        throw new Error('packs.lock.json must be a regular file <= 256 KB');
-      }
-      const parsed = JSON.parse(hFs.readFileSync(lockReal, 'utf8'));
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('packs.lock.json must hold a JSON object');
-      }
-      const denyPaths = Array.isArray(parsed.denyPaths)
-        ? parsed.denyPaths.filter((p) => typeof p === 'string' && p.trim() && !p.includes('\0')).map(normalizeDenyPattern)
-        : [];
-      const denylist = Array.isArray(parsed.denylist)
-        ? parsed.denylist.filter((s) => typeof s === 'string' && s.length > 0 && s.length <= 2048)
-        : [];
-      const actions = parsed.actions && typeof parsed.actions === 'object' && !Array.isArray(parsed.actions)
-        ? validateActionsSection(parsed.actions)
-        : {};
-      if (Array.isArray(parsed.customDetectors) && parsed.customDetectors.length > 0) {
-        const cd = validateCustomDetectorsConfig({ version: '1.0', detectors: parsed.customDetectors });
-        if (!cd.ok) throw new Error(cd.error);
-        hookPackCustomDetectors = cd.detectors;
-      }
-      return { denyPaths, denylist, actions };
-    } catch (err) {
-      emitProtocolDeny(
-        `GUARDS.md hook: malformed .guards/packs.lock.json (${err && err.message ? err.message : String(err)}); failing closed`,
-        true,
-      );
-      return null;
-    }
-  }
-
-  function loadHookSessionOverlay(repoRoot, extraKey = '') {
-    const sessionsDir = hPath.join(repoRoot, '.guards', 'sessions');
-    if (!hFs.existsSync(sessionsDir)) return null;
-    const keys = ['active'];
-    const envKey = process.env.GUARDS_SESSION_ID || process.env.CLAUDE_SESSION_ID || process.env.AGY_CONVERSATION_ID || '';
-    if (envKey) {
-      const sk = sanitizeHookSessionId(envKey);
-      if (!keys.includes(sk)) keys.push(sk);
-    }
-    if (extraKey) {
-      const xk = sanitizeHookSessionId(extraKey);
-      if (!keys.includes(xk)) keys.push(xk);
-    }
-    let merged = null;
-    for (const k of keys) {
-      const file = hPath.join(sessionsDir, `${k}.json`);
-      if (!hFs.existsSync(file)) continue;
-      try {
-        const fileReal = resolveRealPathBestEffort(file);
-        if (!isInsideRepoRoot(repoRoot, fileReal)) {
-          throw new Error(`session overlay escapes repository root (${file})`);
-        }
-        const st = hFs.statSync(fileReal);
-        if (!st.isFile() || st.size > 65536) {
-          throw new Error('session overlay must be a regular file <= 64 KB');
-        }
-        const parsed = JSON.parse(hFs.readFileSync(fileReal, 'utf8'));
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          throw new Error('session overlay must hold a JSON object');
-        }
-        if (parsed.expiresAt !== undefined && parsed.expiresAt !== null) {
-          const exp = Date.parse(String(parsed.expiresAt));
-          if (!Number.isFinite(exp)) {
-            throw new Error('session overlay has invalid expiresAt timestamp');
-          }
-          if (exp <= Date.now()) continue;
-        }
-        const denyPaths = Array.isArray(parsed.denyPaths)
-          ? parsed.denyPaths.filter((p) => typeof p === 'string' && p.trim() && !p.includes('\0')).map(normalizeDenyPattern)
-          : [];
-        const denylist = Array.isArray(parsed.denylist)
-          ? parsed.denylist.filter((s) => typeof s === 'string' && s.length > 0 && s.length <= 2048)
-          : [];
-        const actions = parsed.actions && typeof parsed.actions === 'object' && !Array.isArray(parsed.actions)
-          ? validateActionsSection(parsed.actions)
-          : {};
-        merged = merged
-          ? {
-            denyPaths: unionStrings(merged.denyPaths, denyPaths),
-            denylist: unionStrings(merged.denylist, denylist),
-            actions: mergeActionMaps(merged.actions, actions),
-          }
-          : { denyPaths, denylist, actions };
-      } catch (err) {
-        emitProtocolDeny(
-          `GUARDS.md hook: malformed session overlay at ${file} (${err && err.message ? err.message : String(err)}); failing closed`,
-          true,
-        );
-        return null;
-      }
-    }
-    return merged;
+  // What a session adds to GUARDS.md, or null. With a session file that cannot be used nobody knows what it was to refuse, so every call is.
+  function loadHookSessionOverlay(repoRoot, ids) {
+    const { rules, bad } = sessionInForce({ fs: hFs, path: hPath }, repoRoot, [...sessionIdsOf(process.env), ...ids]);
+    if (bad && rootPolicy.mode !== 'dry-run') emitProtocolDeny(`GUARDS.md hook: ${sayBadSession(bad)}`, true);
+    if (bad) process.stderr.write(`[dry-run] GUARDS.md hook: ${sayBadSession(bad)}\n`);
+    return rules;
   }
 
   // The team's own patterns, .guards/custom-detectors.json. One with a mistake in it stops every call, as a GUARDS.md with one does.
@@ -6732,12 +6603,8 @@ function runHookRuntime(deps) {
       }
     }
     let resolved = eff || createDefaultGuardsPolicy();
-    if (hookPacksOverlay) resolved = mergeSessionOverlay(resolved, hookPacksOverlay);
     if (hookSessionOverlay) resolved = mergeSessionOverlay(resolved, hookSessionOverlay);
-    const ownDets = ownDetectorsOf(repoRoot);
-    const packDets = Array.isArray(hookPackCustomDetectors) ? hookPackCustomDetectors : [];
-    const mergedDets = packDets.length === 0 ? ownDets : [...ownDets, ...packDets.filter((d) => !ownDets.some((o) => o && d && o.id === d.id))];
-    return { ...resolved, customDetectors: mergedDets };
+    return { ...resolved, customDetectors: ownDetectorsOf(repoRoot) };
   }
 
   function toCheckablePath(repoRoot, absPath) {
@@ -10195,17 +10062,36 @@ function runHookRuntime(deps) {
         }
         const said = u.words.map((w) => w.text);
 
-        const cli = said.findIndex((text, i) => /^(?:guards-md|create-guards)(?:@[^/]*)?(?:\.mjs)?$/.test(programName(text)) || (/^guards(?:@.*)?$/.test(text) && said[i - 1] === 'create'));
+        // Our own command, however it is started: npx guards-md, npm exec guards-md --, npx -p guards-md guards-md, npm:guards-md, a copy on disk. The names that
+        // other packages have as well, such as guards, count when a runner starts them and one of our commands follows.
+        const runner = said.findIndex((text) => /^(?:npx|pnpx|npm|pnpm|yarn|bunx?|deno|uvx)(?:\.cmd)?$/.test(programName(text)));
+        const cli = said.findIndex((text, i) => /^(?:npm:)?(?:guards-md|guards-cli|create-guards(?:-md)?)(?:@[^/]*)?(?:\.(?:mjs|cmd|ps1))?$/.test(programName(text)) || (/^guards(?:@.*)?$/.test(text) && said[i - 1] === 'create')
+          || (runner !== -1 && i > runner && /^(?:guards|guardrails)(?:[-.]?(?:md|cli))?(?:@[^/]*)?$/.test(programName(text)) && /^(?:session clear|uninstall)\b/.test(said.slice(i + 1, i + 12).filter((word) => !word.startsWith('-')).join(' '))));
         if (cli !== -1 && !said.slice(0, cli).some((text) => /^(?:install|i|add|uninstall|remove|rm|view|info|show|update|up|outdated|ls|list|why|publish|pack|search|audit)$/.test(text))) {
           const rest = said.slice(cli + 1);
-          const weakensSession = rest[0] === 'session' && (rest.includes('clear') || rest.some((w) => w === '--ttl-minutes' || w.startsWith('--ttl-minutes=')));
-          if (weakensSession) {
-            refuseChange(`"${said.slice(cli).join(' ').slice(0, 200)}": clearing or shortening an active session overlay is reserved ${HUMAN}`);
-          }
+          const line = `"${said.slice(cli).join(' ').slice(0, 200)}"`;
+          const weakensSession = rest.includes('session') && (rest.includes('clear') || rest.some((w) => w === '--ttl-minutes' || w.startsWith('--ttl-minutes=')));
+          if (weakensSession) refuseChange(`${line}: only a person ends or shortens a session ${HUMAN}`);
+          // Which command it is may come from xargs or from a program, where it cannot be read.
+          const [first = '', second = ''] = rest.filter((text) => !text.startsWith('-') && !/^(?:guards-md|guards-cli)(?:@.*)?$/.test(text));
+          const isUnseen = (word) => (word === '' ? u.xargs : word.includes(UNKNOWN) || (u.xargs && /[{}%]/.test(word)));
+          if (isUnseen(first) || (first === 'session' && isUnseen(second))) refuseChange(`${line}: which command this is cannot be read here, and it could end a session or take the check out ${HUMAN}`);
           if (!said.includes('--dry-run')) {
-            const older = /@[\d^~v]/.test(programName(said[cli])) && rest.some((text) => /^(?:install-hooks|--hooks)$/.test(text));
-            if (rest.includes('uninstall') || rest.includes('--force') || older) refuseChange(`"${said.slice(cli).join(' ').slice(0, 200)}": it would take off or replace the policy or its hook ${HUMAN}. Add --dry-run to see what it would do`);
+            const name = programName(said[cli]);
+            const older = (/@[\d^~v]/.test(name) && rest.some((text) => /^(?:install-hooks|--hooks)$/.test(text))) || (/@[\^~v]?(?:0|1\.[0-4])(?:\.|$)/.test(name) && rest.includes('sync')); // the check before 1.5 reads no session rules
+            if (rest.includes('uninstall') || rest.includes('--force') || older) refuseChange(`${line}: it would take off or replace the policy or its hook ${HUMAN}. Add --dry-run to see what it would do`);
           }
+        }
+        // npx -c "guards-md session clear" and npm exec --call=... hand a whole line to a shell, and so does a program that starts one.
+        for (let i = runner + 1; runner !== -1 && i < said.length && (said[i].startsWith('-') || /^(?:exec|x)$/.test(said[i])); i += 1) {
+          const call = /^--call=([\s\S]+)$/.exec(said[i])?.[1] ?? (/^(?:-c|--call)$/.test(said[i]) ? said[i + 1] : '');
+          if (call && /guards|guardrails/.test(call)) inner(call, cwd);
+          if (/^(?:-c|--call|-p|--package|-w|--workspace|--prefix|--registry|--cache)$/.test(said[i])) i += 1;
+        }
+        for (const text of INTERPRETER_RE.test(head) ? inlineOf(u).texts : []) for (const one of text.split(/[;&|\n]/)) {
+          const at = one.search(/\bguards-(?:md|cli)\b/);
+          const line = at === -1 ? '' : one.slice(at, at + 400);
+          if ((/\buninstall\b/.test(line) || (/\bsession\b/.test(line) && /\bclear\b/.test(line))) && !line.includes('--dry-run')) refuseChange(`a program that runs "guards-md": only a person ends a session or takes the check out ${HUMAN}`);
         }
 
         // Commands that print what they load: docker compose config, dotenv list, bun -p process.env.
@@ -11476,9 +11362,15 @@ function runHookRuntime(deps) {
     process.env.GUARDS_REPO_ROOT || (/^git-/.test(agent) ? '' : process.env.CLAUDE_PROJECT_DIR) || INSTALLED_REPO_ROOT,
   );
   const repoRootReal = resolveRealPathBestEffort(repoRootRaw);
-  hookPacksOverlay = loadHookPacksLock(repoRootReal);
-  hookSessionOverlay = loadHookSessionOverlay(repoRootReal);
   let rootPolicy = collectPolicyForTarget(repoRootReal, '');
+  const useSession = (...ids) => {
+    hookSessionOverlay = loadHookSessionOverlay(repoRootReal, ids);
+    if (!hookSessionOverlay) return;
+    folderPolicies.clear();
+    rootPolicy = collectPolicyForTarget(repoRootReal, '');
+  };
+  // Session rules are for agents. A commit may be a person's, so they do not count there.
+  if (event === 'stream-redact' || agent === 'aider-lint') useSession();
 
   // Mode 1: UNIX streaming redaction (--event stream-redact)
   if (event === 'stream-redact') {
@@ -11722,14 +11614,7 @@ function runHookRuntime(deps) {
     emitProtocolDeny('GUARDS.md hook: malformed JSON payload (failing closed)', true);
   }
 
-  const payloadSessionKey = String(
-    payload?.conversationId || payload?.session_id || payload?.sessionId || payload?.conversation_id || '',
-  ).trim();
-  if (payloadSessionKey) {
-    hookSessionOverlay = loadHookSessionOverlay(repoRootReal, payloadSessionKey);
-    folderPolicies.clear();
-    rootPolicy = collectPolicyForTarget(repoRootReal, '');
-  }
+  useSession(payload?.conversationId, payload?.session_id, payload?.sessionId, payload?.conversation_id);
 
   let toolName = '';
   let toolInput = {};

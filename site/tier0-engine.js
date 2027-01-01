@@ -994,7 +994,7 @@ function matchLinearGlobTokens(tokens, lowerTarget) {
 // A pattern reads as in .gitignore: a name alone counts in every folder, a slash in front or inside ties it to the top, and one at
 // the end means the folder with everything in it. A single name at the top keeps its slash in front, so that reading the result
 // again changes nothing.
-function normalizeDenyPattern(pattern) {
+export function normalizeDenyPattern(pattern) {
   let path = pattern.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '/');
   const folder = path.length > 1 && path.endsWith('/');
   if (path && !(folder ? path.slice(0, -1) : path).includes('/')) path = `**/${path}`;

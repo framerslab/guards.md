@@ -135,10 +135,12 @@ actions:
 ## Rules for one session
 
 ```bash
-npx guards-md session apply --prompt "Do not deploy, and never send an email"
+npx guards-md session apply --prompt "Do not deploy, and keep invoices/ closed"
 ```
 
-The sentence becomes rules for the agents in this repository. They hold for eight hours, or until a person runs `npx guards-md session clear`. They can add limits to `GUARDS.md` and never take one away. Look at what was understood before you rely on it: `npx guards-md session status`.
+The sentence becomes rules on top of `GUARDS.md`, for the agents that work in this checkout. They can only add limits. They hold for eight hours, or until you run `npx guards-md session clear`, which the check refuses to an agent.
+
+The sentence is read by its words, in English, without a model. The command prints what it understood and what it did not, so look at that before you rely on it. `npx guards-md session status` shows the rules again, and `npx guards-md session promote` prints the lines that put them into `GUARDS.md` for good.
 
 ---
 

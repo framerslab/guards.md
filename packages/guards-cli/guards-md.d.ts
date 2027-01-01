@@ -54,4 +54,7 @@ export declare function wrapMcpConfigObject(config: McpConfigDocument): {
   why: Record<string, string>;
 };
 
+/** What an MCP server is called that is started with these words: its package or its program, without the folders it lies in. */
+export declare function mcpServerName(words: string[]): string;
+
 export declare function runGuardsCli(rawArgs?: string[], rawBin?: string): void;

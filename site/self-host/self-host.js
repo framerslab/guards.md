@@ -94,7 +94,7 @@ function initSessionMergeDemo() {
       ? compilePolicyFromPrompt(rawPrompt, { projectGuardsMd: PROJECT_GUARDS_MD, scope: 'session' })
       : {
         ok: true,
-        sessionOverlay: { guards_session_spec: '1.0', scope: 'session', deny_paths: [], actions: {} },
+        sessionOverlay: { version: '1.0', sessionId: 'active', denyPaths: [], denylist: [], actions: {} },
         warnings: [],
       };
 
@@ -106,7 +106,7 @@ function initSessionMergeDemo() {
       return;
     }
 
-    const overlay = compiled.sessionOverlay || { guards_session_spec: '1.0', scope: 'session', deny_paths: [], actions: {} };
+    const overlay = compiled.sessionOverlay;
     const sawRelax = Array.isArray(compiled.warnings)
       && compiled.warnings.some((w) => w.code === 'RELAXATION_REQUEST_IGNORED');
 
@@ -130,7 +130,7 @@ function initSessionMergeDemo() {
     pathTh.scope = 'row';
     pathTh.textContent = 'Closed paths';
     const projPaths = projectPolicy.denyPaths;
-    const addedPaths = Array.isArray(overlay.deny_paths) ? overlay.deny_paths : [];
+    const addedPaths = overlay.denyPaths;
     const sessPathText = sessionEnded
       ? 'Ended'
       : (addedPaths.length > 0 ? `+ ${addedPaths.join(', ')}` : 'No extra paths');

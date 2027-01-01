@@ -65,9 +65,9 @@ import {
   stripAnsiSgr,
   unescapeGitDiffPath,
   unionStrings,
-  validateActionsSection,
   validateCustomDetectorsConfig,
 } from './guards-core.mjs';
+import { readSessionFile, sayBadSession, sessionIdsOf, sessionInForce, sessionName } from './guards-core.mjs';
 
 const SELF_FILE = (() => {
   const raw = fileURLToPath(import.meta.url);
@@ -103,7 +103,7 @@ ${FENCE_END}
 }
 
 const SKIP_DIRS = new Set([
-  '.git', 'node_modules', 'dist', 'build', '.next', 'coverage', '.turbo', '.cache', '__pycache__', '.venv', 'venv',
+  '.git', 'node_modules', 'dist', 'build', '.next', 'coverage', '.turbo', '.cache', '__pycache__', '.venv', 'venv', '.guards',
 ]);
 
 const ALL_CODING_AGENTS = [
@@ -481,356 +481,12 @@ function validatePolicyTree(targetDir) {
   };
 }
 
-const APPROVED_OFFICIAL_PACK_DEFAULTS = {
-  'mcp-guards': {},
-  '@framers/mcp-guards': {},
-};
-
-function sortJsonKeysDeep(val) {
-  if (Array.isArray(val)) return val.map(sortJsonKeysDeep);
-  if (val && typeof val === 'object') {
-    const out = {};
-    for (const k of Object.keys(val).sort()) {
-      out[k] = sortJsonKeysDeep(val[k]);
-    }
-    return out;
-  }
-  return val;
-}
-
-function loadCatalogSyncForPacks() {
-  const source = String(process.env.GUARDS_CATALOG_URL || '').trim();
-  if (source && !/^https?:\/\//i.test(source)) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(path.resolve(source), 'utf8'));
-      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.packages)) return parsed;
-    } catch {
-      // fall back to bundled catalog
-    }
-  }
-  try {
-    return loadApprovedCatalogObject();
-  } catch {
-    return { packages: [] };
-  }
-}
-
-function normalizeDeclarativePackRules(rawObj) {
-  if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) {
-    return { denyPaths: [], denylist: [], actions: {}, customDetectors: [] };
-  }
-  const rawDeny = Array.isArray(rawObj.denyPaths)
-    ? rawObj.denyPaths
-    : (Array.isArray(rawObj.deny_paths) ? rawObj.deny_paths : []);
-  const denyPaths = unionStrings(
-    [],
-    rawDeny.filter((p) => typeof p === 'string' && p.trim() && !p.includes('\0')).map(normalizeDenyPattern),
-  );
-  const denylist = unionStrings(
-    [],
-    (Array.isArray(rawObj.denylist) ? rawObj.denylist : []).filter(
-      (s) => typeof s === 'string' && s.length > 0 && s.length <= 2048,
-    ),
-  );
-  const actions = rawObj.actions && typeof rawObj.actions === 'object' && !Array.isArray(rawObj.actions)
-    ? validateActionsSection(rawObj.actions)
-    : {};
-  let customDetectors = [];
-  const rawDetectors = Array.isArray(rawObj.customDetectors)
-    ? rawObj.customDetectors
-    : (Array.isArray(rawObj.custom_detectors) ? rawObj.custom_detectors : []);
-  if (rawDetectors.length > 0) {
-    const cd = validateCustomDetectorsConfig({ version: '1.0', detectors: rawDetectors });
-    if (!cd.ok) throw new Error(`Invalid customDetectors in pack declaration: ${cd.error}`);
-    customDetectors = cd.detectors;
-  }
-  return { denyPaths, denylist, actions, customDetectors };
-}
-
-function extractPythonDeclaredPackages(dir) {
-  const names = new Set();
-  const reqPath = path.join(dir, 'requirements.txt');
-  if (fs.existsSync(reqPath) && fs.lstatSync(reqPath).isFile()) {
-    try {
-      for (const line of fs.readFileSync(reqPath, 'utf8').split(/\r?\n/)) {
-        const clean = line.split('#', 1)[0].trim();
-        const m = /^([A-Za-z0-9_.-]+)/.exec(clean);
-        if (m) names.add(m[1].toLowerCase());
-      }
-    } catch {
-      // ignore unreadable requirements.txt
-    }
-  }
-  const pyPath = path.join(dir, 'pyproject.toml');
-  if (fs.existsSync(pyPath) && fs.lstatSync(pyPath).isFile()) {
-    try {
-      const text = fs.readFileSync(pyPath, 'utf8');
-      for (const m of text.matchAll(/["']([A-Za-z0-9_.-]+)(?:\[[^\]]+\])?\s*(?:[><=!~][^"']*)?["']/g)) {
-        if (m[1]) names.add(m[1].toLowerCase());
-      }
-    } catch {
-      // ignore unreadable pyproject.toml
-    }
-  }
-  return names;
-}
-
-function discoverInstalledPacks(dir) {
-  const catalog = loadCatalogSyncForPacks();
-  const approvedNames = new Set(Object.keys(APPROVED_OFFICIAL_PACK_DEFAULTS));
-  const catalogPackRules = new Map();
-  for (const [k, v] of Object.entries(APPROVED_OFFICIAL_PACK_DEFAULTS)) {
-    if (v && Object.keys(v).length > 0) catalogPackRules.set(k, v);
-  }
-  for (const pkg of catalog?.packages || []) {
-    const names = [pkg?.package_name, pkg?.alias_package_name, pkg?.mirror_package_name]
-      .map((v) => String(v || '').trim())
-      .filter(Boolean);
-    if (names.length === 0) continue;
-    const decl = pkg.guardsMd || pkg.default_rules || null;
-    for (const pName of names) {
-      approvedNames.add(pName);
-      approvedNames.add(pName.toLowerCase());
-      if (decl && typeof decl === 'object' && !Array.isArray(decl)) {
-        catalogPackRules.set(pName, decl);
-        catalogPackRules.set(pName.toLowerCase(), decl);
-      }
-    }
-  }
-
-  let rootPkg = null;
-  const rootPkgPath = path.join(dir, 'package.json');
-  if (fs.existsSync(rootPkgPath) && fs.lstatSync(rootPkgPath).isFile()) {
-    try {
-      rootPkg = JSON.parse(fs.readFileSync(rootPkgPath, 'utf8'));
-    } catch {
-      rootPkg = null;
-    }
-  }
-  const allowPacks = new Set(
-    Array.isArray(rootPkg?.guardsMd?.allowPacks)
-      ? rootPkg.guardsMd.allowPacks.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim())
-      : [],
-  );
-
-  const candidates = new Set();
-  for (const depName of Object.keys({ ...(rootPkg?.dependencies || {}), ...(rootPkg?.devDependencies || {}) })) {
-    candidates.add(depName);
-  }
-  for (const pyDep of extractPythonDeclaredPackages(dir)) {
-    candidates.add(pyDep);
-  }
-  // Also discover approved catalog packs installed directly in local node_modules with an explicit "guardsMd" manifest.
-  const nmDir = path.join(dir, 'node_modules');
-  if (fs.existsSync(nmDir) && fs.lstatSync(nmDir).isDirectory()) {
-    for (const approved of approvedNames) {
-      if (approved.includes(' ')) continue;
-      const pkgManifest = path.join(nmDir, ...approved.split('/'), 'package.json');
-      if (fs.existsSync(pkgManifest)) candidates.add(approved);
-    }
-  }
-
-  const rootReal = realPlace(dir);
-  const packs = [];
-  let mergedDenyPaths = [];
-  let mergedDenylist = [];
-  let mergedActions = {};
-  const mergedCustomDetectors = [];
-  const seenDetectorIds = new Set();
-
-  for (const pkgName of Array.from(candidates).sort()) {
-    const isTrusted = approvedNames.has(pkgName)
-      || approvedNames.has(pkgName.toLowerCase())
-      || allowPacks.has(pkgName);
-    if (!isTrusted) continue;
-
-    let nmGuardsMd = null;
-    let nmVersion = '';
-    let source = '';
-    const nmPkgPath = path.join(dir, 'node_modules', ...pkgName.split('/'), 'package.json');
-    if (fs.existsSync(nmPkgPath)) {
-      try {
-        const realPkg = realPlace(nmPkgPath);
-        if (isInside(rootReal, realPkg) && fs.statSync(realPkg).isFile() && fs.statSync(realPkg).size <= 262144) {
-          const parsedPkg = JSON.parse(fs.readFileSync(realPkg, 'utf8'));
-          nmVersion = typeof parsedPkg?.version === 'string' ? parsedPkg.version : '';
-          if (parsedPkg?.guardsMd && typeof parsedPkg.guardsMd === 'object' && !Array.isArray(parsedPkg.guardsMd)) {
-            nmGuardsMd = parsedPkg.guardsMd;
-            source = `node_modules/${pkgName}/package.json`;
-          }
-        }
-      } catch {
-        // ignore unreadable package.json in node_modules
-      }
-    }
-
-    const catDecl = catalogPackRules.get(pkgName) || catalogPackRules.get(pkgName.toLowerCase()) || null;
-    // If pkgName was only found via node_modules scan (not declared in package.json/pyproject/requirements), require explicit guardsMd in its package.json.
-    const declaredInRepo = Boolean(
-      rootPkg?.dependencies?.[pkgName]
-      || rootPkg?.devDependencies?.[pkgName]
-      || extractPythonDeclaredPackages(dir).has(pkgName.toLowerCase()),
-    );
-    if (!declaredInRepo && !nmGuardsMd) continue;
-    if (!nmGuardsMd && !catDecl) continue;
-
-    const fromCat = catDecl ? normalizeDeclarativePackRules(catDecl) : { denyPaths: [], denylist: [], actions: {}, customDetectors: [] };
-    const fromNm = nmGuardsMd ? normalizeDeclarativePackRules(nmGuardsMd) : { denyPaths: [], denylist: [], actions: {}, customDetectors: [] };
-    const packDenyPaths = unionStrings(fromCat.denyPaths, fromNm.denyPaths);
-    const packDenylist = unionStrings(fromCat.denylist, fromNm.denylist);
-    const packActions = mergeActionMaps(fromCat.actions, fromNm.actions);
-    const packDetectors = [...fromCat.customDetectors, ...fromNm.customDetectors];
-
-    if (
-      packDenyPaths.length === 0
-      && packDenylist.length === 0
-      && Object.keys(packActions).length === 0
-      && packDetectors.length === 0
-    ) {
-      continue;
-    }
-
-    mergedDenyPaths = unionStrings(mergedDenyPaths, packDenyPaths);
-    mergedDenylist = unionStrings(mergedDenylist, packDenylist);
-    mergedActions = mergeActionMaps(mergedActions, packActions);
-    for (const det of packDetectors) {
-      if (!seenDetectorIds.has(det.id)) {
-        seenDetectorIds.add(det.id);
-        mergedCustomDetectors.push(det);
-      }
-    }
-
-    packs.push({
-      name: pkgName,
-      ...(nmVersion ? { version: nmVersion } : {}),
-      source: source || 'catalog.json',
-      denyPaths: packDenyPaths,
-      denylist: packDenylist,
-      actions: packActions,
-      customDetectorsCount: packDetectors.length,
-    });
-  }
-
-  return {
-    version: '1.0',
-    packs,
-    denyPaths: mergedDenyPaths,
-    denylist: mergedDenylist,
-    actions: mergedActions,
-    customDetectors: mergedCustomDetectors,
-  };
-}
-
-function renderPacksLockJson(lockObj) {
-  return `${JSON.stringify(sortJsonKeysDeep(lockObj), null, 2)}\n`;
-}
-
-function readPacksLockOrNull(dir) {
-  const lockPath = path.join(dir, '.guards', 'packs.lock.json');
-  let st;
-  try {
-    st = fs.lstatSync(lockPath);
-  } catch (err) {
-    if (err && err.code === 'ENOENT') return null;
-    console.error(`Failed to stat ${lockPath} (failing closed): ${err instanceof Error ? err.message : String(err)}`);
-    process.exit(2);
-  }
-  try {
-    const rootReal = realPlace(dir);
-    const lockReal = realPlace(lockPath);
-    if (!isInside(rootReal, lockReal)) {
-      throw new Error('symlink resolves outside repository root');
-    }
-    const realSt = fs.statSync(lockReal);
-    if (!realSt.isFile() || realSt.size > 262144) {
-      throw new Error('packs.lock.json must be a regular file <= 256 KB');
-    }
-    const parsed = JSON.parse(fs.readFileSync(lockReal, 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('packs.lock.json root must be an object');
-    }
-    const rules = normalizeDeclarativePackRules(parsed);
-    const packs = Array.isArray(parsed.packs) ? parsed.packs : [];
-    return {
-      version: String(parsed.version || '1.0'),
-      packs,
-      ...rules,
-    };
-  } catch (err) {
-    console.error(`Malformed .guards/packs.lock.json at ${lockPath} (failing closed): ${err instanceof Error ? err.message : String(err)}`);
-    process.exit(2);
-  }
-}
-
-function sanitizeSessionId(raw) {
-  const cleaned = String(raw || 'active')
-    .trim()
-    .replace(/[^A-Za-z0-9._-]/g, '_')
-    .replace(/^\.+/, '_')
-    .slice(0, 120);
-  return cleaned || 'active';
-}
-
-function defaultSessionIdFromEnv() {
-  return sanitizeSessionId(
-    process.env.GUARDS_SESSION_ID
-      || process.env.CLAUDE_SESSION_ID
-      || process.env.AGY_CONVERSATION_ID
-      || 'active',
-  );
-}
-
-function readSingleSessionOverlay(dir, rawSessionId) {
-  const sessionId = sanitizeSessionId(rawSessionId);
-  const file = path.join(dir, '.guards', 'sessions', `${sessionId}.json`);
-  if (!fs.existsSync(file)) return null;
-  try {
-    if (!isInside(realPlace(dir), realPlace(file))) return null;
-    const st = fs.statSync(file);
-    if (!st.isFile() || st.size > 65536) return null;
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    if (parsed.expiresAt !== undefined) {
-      const exp = Date.parse(String(parsed.expiresAt));
-      if (!Number.isFinite(exp) || exp <= Date.now()) return null;
-    }
-    const rules = normalizeDeclarativePackRules(parsed);
-    return {
-      version: String(parsed.version || '1.0'),
-      sessionId,
-      createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : '',
-      expiresAt: typeof parsed.expiresAt === 'string' ? parsed.expiresAt : '',
-      ttlMinutes: typeof parsed.ttlMinutes === 'number' ? parsed.ttlMinutes : 480,
-      prompt: typeof parsed.prompt === 'string' ? parsed.prompt : '',
-      actions: rules.actions,
-      denyPaths: rules.denyPaths,
-      denylist: rules.denylist,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function loadActiveSessionOverlayForDir(dir, explicitSessionId = '') {
-  const keys = ['active'];
-  const target = sanitizeSessionId(explicitSessionId || defaultSessionIdFromEnv());
-  if (!keys.includes(target)) keys.push(target);
-  let found = null;
-  for (const k of keys) {
-    const one = readSingleSessionOverlay(dir, k);
-    if (!one) continue;
-    if (!found) {
-      found = { ...one };
-    } else {
-      found = {
-        ...one,
-        actions: mergeActionMaps(found.actions, one.actions),
-        denyPaths: unionStrings(found.denyPaths, one.denyPaths),
-        denylist: unionStrings(found.denylist, one.denylist),
-      };
-    }
-  }
-  return found;
+// What counts for that session here. Ends the program when a file of it cannot be used.
+function sessionRulesOrExit(dir, policy) {
+  const { rules, bad } = sessionInForce({ fs, path }, dir, sessionIdsOf(process.env));
+  if (bad) console.error(`${policy.mode === 'dry-run' ? '[dry-run] ' : ''}${sayBadSession(bad)}`);
+  if (bad && policy.mode !== 'dry-run') process.exit(2);
+  return rules;
 }
 
 function collectEffectivePolicyForRelPath(repoRoot, targetRel) {
@@ -850,10 +506,7 @@ function collectEffectivePolicyForRelPath(repoRoot, targetRel) {
       eff = eff ? mergeGuardsPolicies(eff, parsed) : parsed;
     }
   }
-  let resolved = eff || createDefaultGuardsPolicy();
-  const packsLock = readPacksLockOrNull(repoRoot);
-  if (packsLock) resolved = mergeSessionOverlay(resolved, packsLock);
-  return { ...resolved, customDetectors: ownDetectorsOrExit(repoRoot) };
+  return { ...(eff || createDefaultGuardsPolicy()), customDetectors: ownDetectorsOrExit(repoRoot) };
 }
 
 // The team's own patterns count wherever a text is looked through.
@@ -878,13 +531,9 @@ function readEffectiveRootPolicyOrExit(dir, opts = {}) {
     }
   }
   const ownDetectors = ownDetectorsOrExit(dir);
-  if (!opts.ignorePacks) {
-    const packsLock = readPacksLockOrNull(dir);
-    if (packsLock) policy = mergeSessionOverlay(policy, packsLock);
-  }
   if (opts.includeSession) {
-    const sess = loadActiveSessionOverlayForDir(dir, opts.sessionId || '');
-    if (sess) policy = mergeSessionOverlay(policy, sess);
+    const rules = sessionRulesOrExit(dir, policy);
+    if (rules) policy = mergeSessionOverlay(policy, rules);
   }
   return { ...policy, customDetectors: ownDetectors };
 }
@@ -1091,126 +740,14 @@ function runHookRuntime(deps) {
   }
 
   const parsedPolicies = new Map();
-  let hookPacksOverlay = null;
-  let hookPackCustomDetectors = [];
   let hookSessionOverlay = null;
 
-  function sanitizeHookSessionId(raw) {
-    const cleaned = String(raw || 'active')
-      .trim()
-      .replace(/[^A-Za-z0-9._-]/g, '_')
-      .replace(/^\.+/, '_')
-      .slice(0, 120);
-    return cleaned || 'active';
-  }
-
-  function isInsideRepoRoot(repoRoot, candidateReal) {
-    const rel = hPath.relative(repoRoot, candidateReal);
-    return rel !== '..' && !rel.startsWith(`..${hPath.sep}`) && !hPath.isAbsolute(rel);
-  }
-
-  function loadHookPacksLock(repoRoot) {
-    const lockPath = hPath.join(repoRoot, '.guards', 'packs.lock.json');
-    if (!hFs.existsSync(lockPath)) return null;
-    try {
-      const lockReal = resolveRealPathBestEffort(lockPath);
-      if (!isInsideRepoRoot(repoRoot, lockReal)) {
-        throw new Error('packs.lock.json symlink escapes repository root');
-      }
-      const st = hFs.statSync(lockReal);
-      if (!st.isFile() || st.size > 262144) {
-        throw new Error('packs.lock.json must be a regular file <= 256 KB');
-      }
-      const parsed = JSON.parse(hFs.readFileSync(lockReal, 'utf8'));
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('packs.lock.json must hold a JSON object');
-      }
-      const denyPaths = Array.isArray(parsed.denyPaths)
-        ? parsed.denyPaths.filter((p) => typeof p === 'string' && p.trim() && !p.includes('\0')).map(normalizeDenyPattern)
-        : [];
-      const denylist = Array.isArray(parsed.denylist)
-        ? parsed.denylist.filter((s) => typeof s === 'string' && s.length > 0 && s.length <= 2048)
-        : [];
-      const actions = parsed.actions && typeof parsed.actions === 'object' && !Array.isArray(parsed.actions)
-        ? validateActionsSection(parsed.actions)
-        : {};
-      if (Array.isArray(parsed.customDetectors) && parsed.customDetectors.length > 0) {
-        const cd = validateCustomDetectorsConfig({ version: '1.0', detectors: parsed.customDetectors });
-        if (!cd.ok) throw new Error(cd.error);
-        hookPackCustomDetectors = cd.detectors;
-      }
-      return { denyPaths, denylist, actions };
-    } catch (err) {
-      emitProtocolDeny(
-        `GUARDS.md hook: malformed .guards/packs.lock.json (${err && err.message ? err.message : String(err)}); failing closed`,
-        true,
-      );
-      return null;
-    }
-  }
-
-  function loadHookSessionOverlay(repoRoot, extraKey = '') {
-    const sessionsDir = hPath.join(repoRoot, '.guards', 'sessions');
-    if (!hFs.existsSync(sessionsDir)) return null;
-    const keys = ['active'];
-    const envKey = process.env.GUARDS_SESSION_ID || process.env.CLAUDE_SESSION_ID || process.env.AGY_CONVERSATION_ID || '';
-    if (envKey) {
-      const sk = sanitizeHookSessionId(envKey);
-      if (!keys.includes(sk)) keys.push(sk);
-    }
-    if (extraKey) {
-      const xk = sanitizeHookSessionId(extraKey);
-      if (!keys.includes(xk)) keys.push(xk);
-    }
-    let merged = null;
-    for (const k of keys) {
-      const file = hPath.join(sessionsDir, `${k}.json`);
-      if (!hFs.existsSync(file)) continue;
-      try {
-        const fileReal = resolveRealPathBestEffort(file);
-        if (!isInsideRepoRoot(repoRoot, fileReal)) {
-          throw new Error(`session overlay escapes repository root (${file})`);
-        }
-        const st = hFs.statSync(fileReal);
-        if (!st.isFile() || st.size > 65536) {
-          throw new Error('session overlay must be a regular file <= 64 KB');
-        }
-        const parsed = JSON.parse(hFs.readFileSync(fileReal, 'utf8'));
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          throw new Error('session overlay must hold a JSON object');
-        }
-        if (parsed.expiresAt !== undefined && parsed.expiresAt !== null) {
-          const exp = Date.parse(String(parsed.expiresAt));
-          if (!Number.isFinite(exp)) {
-            throw new Error('session overlay has invalid expiresAt timestamp');
-          }
-          if (exp <= Date.now()) continue;
-        }
-        const denyPaths = Array.isArray(parsed.denyPaths)
-          ? parsed.denyPaths.filter((p) => typeof p === 'string' && p.trim() && !p.includes('\0')).map(normalizeDenyPattern)
-          : [];
-        const denylist = Array.isArray(parsed.denylist)
-          ? parsed.denylist.filter((s) => typeof s === 'string' && s.length > 0 && s.length <= 2048)
-          : [];
-        const actions = parsed.actions && typeof parsed.actions === 'object' && !Array.isArray(parsed.actions)
-          ? validateActionsSection(parsed.actions)
-          : {};
-        merged = merged
-          ? {
-            denyPaths: unionStrings(merged.denyPaths, denyPaths),
-            denylist: unionStrings(merged.denylist, denylist),
-            actions: mergeActionMaps(merged.actions, actions),
-          }
-          : { denyPaths, denylist, actions };
-      } catch (err) {
-        emitProtocolDeny(
-          `GUARDS.md hook: malformed session overlay at ${file} (${err && err.message ? err.message : String(err)}); failing closed`,
-          true,
-        );
-        return null;
-      }
-    }
-    return merged;
+  // What a session adds to GUARDS.md, or null. With a session file that cannot be used nobody knows what it was to refuse, so every call is.
+  function loadHookSessionOverlay(repoRoot, ids) {
+    const { rules, bad } = sessionInForce({ fs: hFs, path: hPath }, repoRoot, [...sessionIdsOf(process.env), ...ids]);
+    if (bad && rootPolicy.mode !== 'dry-run') emitProtocolDeny(`GUARDS.md hook: ${sayBadSession(bad)}`, true);
+    if (bad) process.stderr.write(`[dry-run] GUARDS.md hook: ${sayBadSession(bad)}\n`);
+    return rules;
   }
 
   // The team's own patterns, .guards/custom-detectors.json. One with a mistake in it stops every call, as a GUARDS.md with one does.
@@ -1253,12 +790,8 @@ function runHookRuntime(deps) {
       }
     }
     let resolved = eff || createDefaultGuardsPolicy();
-    if (hookPacksOverlay) resolved = mergeSessionOverlay(resolved, hookPacksOverlay);
     if (hookSessionOverlay) resolved = mergeSessionOverlay(resolved, hookSessionOverlay);
-    const ownDets = ownDetectorsOf(repoRoot);
-    const packDets = Array.isArray(hookPackCustomDetectors) ? hookPackCustomDetectors : [];
-    const mergedDets = packDets.length === 0 ? ownDets : [...ownDets, ...packDets.filter((d) => !ownDets.some((o) => o && d && o.id === d.id))];
-    return { ...resolved, customDetectors: mergedDets };
+    return { ...resolved, customDetectors: ownDetectorsOf(repoRoot) };
   }
 
   function toCheckablePath(repoRoot, absPath) {
@@ -4716,17 +4249,36 @@ function runHookRuntime(deps) {
         }
         const said = u.words.map((w) => w.text);
 
-        const cli = said.findIndex((text, i) => /^(?:guards-md|create-guards)(?:@[^/]*)?(?:\.mjs)?$/.test(programName(text)) || (/^guards(?:@.*)?$/.test(text) && said[i - 1] === 'create'));
+        // Our own command, however it is started: npx guards-md, npm exec guards-md --, npx -p guards-md guards-md, npm:guards-md, a copy on disk. The names that
+        // other packages have as well, such as guards, count when a runner starts them and one of our commands follows.
+        const runner = said.findIndex((text) => /^(?:npx|pnpx|npm|pnpm|yarn|bunx?|deno|uvx)(?:\.cmd)?$/.test(programName(text)));
+        const cli = said.findIndex((text, i) => /^(?:npm:)?(?:guards-md|guards-cli|create-guards(?:-md)?)(?:@[^/]*)?(?:\.(?:mjs|cmd|ps1))?$/.test(programName(text)) || (/^guards(?:@.*)?$/.test(text) && said[i - 1] === 'create')
+          || (runner !== -1 && i > runner && /^(?:guards|guardrails)(?:[-.]?(?:md|cli))?(?:@[^/]*)?$/.test(programName(text)) && /^(?:session clear|uninstall)\b/.test(said.slice(i + 1, i + 12).filter((word) => !word.startsWith('-')).join(' '))));
         if (cli !== -1 && !said.slice(0, cli).some((text) => /^(?:install|i|add|uninstall|remove|rm|view|info|show|update|up|outdated|ls|list|why|publish|pack|search|audit)$/.test(text))) {
           const rest = said.slice(cli + 1);
-          const weakensSession = rest[0] === 'session' && (rest.includes('clear') || rest.some((w) => w === '--ttl-minutes' || w.startsWith('--ttl-minutes=')));
-          if (weakensSession) {
-            refuseChange(`"${said.slice(cli).join(' ').slice(0, 200)}": clearing or shortening an active session overlay is reserved ${HUMAN}`);
-          }
+          const line = `"${said.slice(cli).join(' ').slice(0, 200)}"`;
+          const weakensSession = rest.includes('session') && (rest.includes('clear') || rest.some((w) => w === '--ttl-minutes' || w.startsWith('--ttl-minutes=')));
+          if (weakensSession) refuseChange(`${line}: only a person ends or shortens a session ${HUMAN}`);
+          // Which command it is may come from xargs or from a program, where it cannot be read.
+          const [first = '', second = ''] = rest.filter((text) => !text.startsWith('-') && !/^(?:guards-md|guards-cli)(?:@.*)?$/.test(text));
+          const isUnseen = (word) => (word === '' ? u.xargs : word.includes(UNKNOWN) || (u.xargs && /[{}%]/.test(word)));
+          if (isUnseen(first) || (first === 'session' && isUnseen(second))) refuseChange(`${line}: which command this is cannot be read here, and it could end a session or take the check out ${HUMAN}`);
           if (!said.includes('--dry-run')) {
-            const older = /@[\d^~v]/.test(programName(said[cli])) && rest.some((text) => /^(?:install-hooks|--hooks)$/.test(text));
-            if (rest.includes('uninstall') || rest.includes('--force') || older) refuseChange(`"${said.slice(cli).join(' ').slice(0, 200)}": it would take off or replace the policy or its hook ${HUMAN}. Add --dry-run to see what it would do`);
+            const name = programName(said[cli]);
+            const older = (/@[\d^~v]/.test(name) && rest.some((text) => /^(?:install-hooks|--hooks)$/.test(text))) || (/@[\^~v]?(?:0|1\.[0-4])(?:\.|$)/.test(name) && rest.includes('sync')); // the check before 1.5 reads no session rules
+            if (rest.includes('uninstall') || rest.includes('--force') || older) refuseChange(`${line}: it would take off or replace the policy or its hook ${HUMAN}. Add --dry-run to see what it would do`);
           }
+        }
+        // npx -c "guards-md session clear" and npm exec --call=... hand a whole line to a shell, and so does a program that starts one.
+        for (let i = runner + 1; runner !== -1 && i < said.length && (said[i].startsWith('-') || /^(?:exec|x)$/.test(said[i])); i += 1) {
+          const call = /^--call=([\s\S]+)$/.exec(said[i])?.[1] ?? (/^(?:-c|--call)$/.test(said[i]) ? said[i + 1] : '');
+          if (call && /guards|guardrails/.test(call)) inner(call, cwd);
+          if (/^(?:-c|--call|-p|--package|-w|--workspace|--prefix|--registry|--cache)$/.test(said[i])) i += 1;
+        }
+        for (const text of INTERPRETER_RE.test(head) ? inlineOf(u).texts : []) for (const one of text.split(/[;&|\n]/)) {
+          const at = one.search(/\bguards-(?:md|cli)\b/);
+          const line = at === -1 ? '' : one.slice(at, at + 400);
+          if ((/\buninstall\b/.test(line) || (/\bsession\b/.test(line) && /\bclear\b/.test(line))) && !line.includes('--dry-run')) refuseChange(`a program that runs "guards-md": only a person ends a session or takes the check out ${HUMAN}`);
         }
 
         // Commands that print what they load: docker compose config, dotenv list, bun -p process.env.
@@ -5997,9 +5549,15 @@ function runHookRuntime(deps) {
     process.env.GUARDS_REPO_ROOT || (/^git-/.test(agent) ? '' : process.env.CLAUDE_PROJECT_DIR) || INSTALLED_REPO_ROOT,
   );
   const repoRootReal = resolveRealPathBestEffort(repoRootRaw);
-  hookPacksOverlay = loadHookPacksLock(repoRootReal);
-  hookSessionOverlay = loadHookSessionOverlay(repoRootReal);
   let rootPolicy = collectPolicyForTarget(repoRootReal, '');
+  const useSession = (...ids) => {
+    hookSessionOverlay = loadHookSessionOverlay(repoRootReal, ids);
+    if (!hookSessionOverlay) return;
+    folderPolicies.clear();
+    rootPolicy = collectPolicyForTarget(repoRootReal, '');
+  };
+  // Session rules are for agents. A commit may be a person's, so they do not count there.
+  if (event === 'stream-redact' || agent === 'aider-lint') useSession();
 
   // Mode 1: UNIX streaming redaction (--event stream-redact)
   if (event === 'stream-redact') {
@@ -6243,14 +5801,7 @@ function runHookRuntime(deps) {
     emitProtocolDeny('GUARDS.md hook: malformed JSON payload (failing closed)', true);
   }
 
-  const payloadSessionKey = String(
-    payload?.conversationId || payload?.session_id || payload?.sessionId || payload?.conversation_id || '',
-  ).trim();
-  if (payloadSessionKey) {
-    hookSessionOverlay = loadHookSessionOverlay(repoRootReal, payloadSessionKey);
-    folderPolicies.clear();
-    rootPolicy = collectPolicyForTarget(repoRootReal, '');
-  }
+  useSession(payload?.conversationId, payload?.session_id, payload?.sessionId, payload?.conversation_id);
 
   let toolName = '';
   let toolInput = {};
@@ -6485,7 +6036,8 @@ function runHookRuntime(deps) {
 
 function buildDenyPathsHookScript() {
   const coreSource = fs.readFileSync(path.join(__dirname, 'guards-core.mjs'), 'utf8');
-  const strippedCore = coreSource.replace(/^export\s+/gm, '');
+  // The check never reads a prompt, so what does that stays out of it.
+  const strippedCore = coreSource.replace(/^\/\/ <session-prompt>[\s\S]*?^\/\/ <\/session-prompt>$/m, '').replace(/^export\s+/gm, '');
   const header = [
     '#!/usr/bin/env node',
     '/**',
@@ -6837,7 +6389,6 @@ const firstJson = (text) => {
 const OWN_FILES = {
   'deny-paths-hook.mjs': (text) => text.slice(0, 600).includes('generated by guards-md'),
   'managed.json': (text) => NOTE_LISTS.every((k) => Array.isArray(firstJson(text)?.[k])),
-  'packs.lock.json': (text) => firstJson(text)?.version === '1.0' && Array.isArray(firstJson(text)?.packs),
   'receipts.jsonl': (text) => text.trim() === '' || ['boundary', 'decision', 'reasonCode'].every((k) => typeof firstJson(text.trim().split('\n', 1)[0])?.[k] === 'string'),
   '.gitignore': (text) => text.split(/\r?\n/).every((l) => ['', 'receipts.jsonl', 'managed.json', 'sessions/'].includes(l)),
 };
@@ -8212,7 +7763,6 @@ const KNOWN_INSTALL_FLAGS = new Set([
   '--agents',
   '--all-agents',
   '--git',
-  '--packs',
   '--subfolder',
   '--dry-run',
   '--force',
@@ -8341,7 +7891,6 @@ const KNOWN_INIT_FLAGS = new Set([
   '--policy-url',
   '--from-repo',
   '--hooks',
-  '--packs',
   '--all',
   '--all-agents',
   '--git',
@@ -8426,11 +7975,7 @@ function cmdInit(args) {
     } else if (a === '--hooks' || a === '--all') {
       linkAgentsMd = true;
       installHooks = true;
-    } else if (a === '--subfolder' || a === '--packs') {
-      if (a === '--packs') {
-        linkAgentsMd = true;
-        installHooks = true;
-      }
+    } else if (a === '--subfolder') {
       hookForwardArgs.push(a);
     } else if (a === '--all-agents' || a === '--git' || (a.startsWith('--') && ALL_CODING_AGENTS.includes(a.slice(2)))) {
       linkAgentsMd = true;
@@ -8629,9 +8174,7 @@ function applyHooksInstallation(args, opts = {}) {
   refuseHomeFolder(dir);
   if (!opts.explicitAgents) refuseSubfolder(dir, args);
 
-  const discoveredPacks = discoverInstalledPacks(dir);
-  const rawPolicy = opts.policy || readEffectiveRootPolicyOrExit(dir, { ignorePacks: true });
-  const policy = discoveredPacks.packs.length > 0 ? mergeSessionOverlay(rawPolicy, discoveredPacks) : rawPolicy;
+  const policy = opts.policy || readEffectiveRootPolicyOrExit(dir);
   const { denyPaths } = policy.piiRedaction;
   const hookPath = path.join(dir, HOOK_FILE);
   const hookText = buildDenyPathsHookScript();
@@ -8680,12 +8223,6 @@ function applyHooksInstallation(args, opts = {}) {
     if (ensureGuardsDirGitignore(path.dirname(hookPath), dryRun)) touched.push(path.join(path.dirname(hookPath), '.gitignore'));
     // A check that differs only in the version that wrote it is the same check.
     if (hookNow === null || hookSum(hookNow) !== hookSum(hookText)) put(hookPath, hookText, 0o755);
-    const packsLockPath = path.join(path.dirname(hookPath), 'packs.lock.json');
-    if (discoveredPacks.packs.length > 0 || args.includes('--packs')) {
-      put(packsLockPath, renderPacksLockJson(discoveredPacks));
-    } else if (fs.existsSync(packsLockPath) && isOwnFile(dir, 'packs.lock.json')) {
-      put(packsLockPath, null);
-    }
   }
 
   for (const agent of agents) {
@@ -9159,13 +8696,7 @@ function cmdUninstall(args) {
     if (!hadCheck && fs.existsSync(path.join(dir, HOOK_FILE))) left.push(`${here(path.join(dir, HOOK_FILE))} is not a file this tool wrote, so it is left there.`);
     const sessionsDir = path.join(guards, 'sessions');
     if (fs.existsSync(sessionsDir) && fs.lstatSync(sessionsDir).isDirectory()) {
-      for (const entry of fs.readdirSync(sessionsDir)) {
-        if (!entry.endsWith('.json')) continue;
-        attempt(path.join('.guards', 'sessions', entry), (file) => {
-          const parsed = firstJson(readOwnText(file) || '');
-          if (parsed && typeof parsed.sessionId === 'string') put(file, null);
-        });
-      }
+      for (const { name } of sessionFilesIn(dir)) attempt(path.join('.guards', 'sessions', `${name}.json`), (file) => put(file, null));
     }
     for (const name of Object.keys(OWN_FILES)) attempt(path.join('.guards', name), (file) => {
       if (isOwnFile(dir, name) || (name === 'managed.json' && hadCheck)) put(file, null); // a merge can damage the note
@@ -9222,27 +8753,13 @@ function pruneEmptied(next, before, keep = []) {
 // ---------------------------------------------------------------------------
 
 function loadRepoCustomDetectorsResult(dir) {
-  const packsLock = readPacksLockOrNull(dir);
-  const packDetectors = Array.isArray(packsLock?.customDetectors) ? packsLock.customDetectors : [];
-  const mergeWithPackDetectors = (base) => {
-    const seen = new Set(base.map((d) => d.id));
-    const out = [...base];
-    for (const d of packDetectors) {
-      if (!seen.has(d.id)) {
-        seen.add(d.id);
-        out.push(d);
-      }
-    }
-    return out;
-  };
-
   const relFile = path.join('.guards', 'custom-detectors.json');
   const fullPath = path.join(dir, relFile);
   let st;
   try {
     st = fs.lstatSync(fullPath);
   } catch (err) {
-    if (err && err.code === 'ENOENT') return { present: packDetectors.length > 0, ok: true, detectors: packDetectors };
+    if (err && err.code === 'ENOENT') return { present: false, ok: true, detectors: [] };
     return { present: true, ok: false, error: `Failed to stat ${relFile}: ${err instanceof Error ? err.message : String(err)}`, detectors: [] };
   }
   try {
@@ -9263,7 +8780,7 @@ function loadRepoCustomDetectorsResult(dir) {
     if (!parsed.ok) {
       return { present: true, ok: false, error: `${relFile}: ${parsed.error}`, detectors: [] };
     }
-    return { present: true, ok: true, detectors: mergeWithPackDetectors(parsed.detectors) };
+    return { present: true, ok: true, detectors: parsed.detectors };
   } catch (err) {
     return { present: true, ok: false, error: `Failed to read ${relFile}: ${err instanceof Error ? err.message : String(err)}`, detectors: [] };
   }
@@ -9416,6 +8933,11 @@ function cmdDoctor(args) {
     ...(git.missing.length > 0 ? { note: `only half set up: ${inWords(git.missing.map(here))} does not hold the check.` } : {}),
   });
 
+  // Session rules count in the calls doctor makes as well. A session file that cannot be used stops every call.
+  const session = sessionInForce({ fs, path }, dir, sessionIdsOf(process.env));
+  const badSessions = sessionFilesIn(dir).filter(({ state }) => state === 'bad');
+  const inForce = session.rules && tree.rootPolicy ? mergeSessionOverlay(tree.rootPolicy, session.rules) : tree.rootPolicy;
+
   const selfTest = {
     ran: false,
     denyEnvExitCode: null,
@@ -9423,15 +8945,10 @@ function cmdDoctor(args) {
     passed: false,
   };
 
-  const packsLock = readPacksLockOrNull(dir);
-  const effRootPolicy = packsLock && tree.rootPolicy
-    ? mergeSessionOverlay(tree.rootPolicy, packsLock)
-    : tree.rootPolicy;
-
-  if (hookVersion && tree.ok) {
+  if (hookVersion && tree.ok && !session.bad) {
     selfTest.ran = true;
-    const rootDenyList = effRootPolicy?.piiRedaction?.denyPaths || [];
-    const hasDenyRule = rootDenyList.length > 0 && effRootPolicy?.boundaries?.toolCall !== 'off';
+    const rootDenyList = inForce?.piiRedaction?.denyPaths || [];
+    const hasDenyRule = rootDenyList.length > 0 && tree.rootPolicy?.boundaries?.toolCall !== 'off';
     const probeDenyPath = hasDenyRule
       ? (matchDenyPath('.env', rootDenyList) ? '.env' : synthesizePathFromGlob(rootDenyList[0]))
       : 'GUARDS.md';
@@ -9451,13 +8968,13 @@ function cmdDoctor(args) {
     selfTest.asked = [`${probeToolName === 'Read' ? 'Reading' : 'Editing'} ${probeDenyPath}`, `reading ${allowCandidate}`];
     selfTest.denyEnvExitCode = denyRun.status;
     selfTest.allowSrcExitCode = allowRun.status;
-    const isSoftMode = effRootPolicy?.mode === 'dry-run' || (hasDenyRule && effRootPolicy?.boundaries?.toolCall === 'flag');
+    const isSoftMode = tree.rootPolicy?.mode === 'dry-run' || (hasDenyRule && tree.rootPolicy?.boundaries?.toolCall === 'flag');
     const expectedDeny = isSoftMode ? 0 : 2;
     selfTest.passed = denyRun.status === expectedDeny && allowRun.status === 0;
   }
 
   const gitHalf = git.files.length > 0 && git.missing.length > 0;
-  const ok = tree.ok && (!hookInstalled || selfTest.passed) && !gitHalf;
+  const ok = tree.ok && (!hookInstalled || selfTest.passed) && !gitHalf && badSessions.length === 0;
   const report = {
     ok,
     rootDir: dir,
@@ -9466,9 +8983,9 @@ function cmdDoctor(args) {
     errors: tree.errors,
     hookInstalled,
     ...(hookInstalled ? { hookVersion: hookVersion || 'unknown', programVersion: CLI_VERSION } : {}),
-    ...(packsLock ? { installedPacks: packsLock.packs.map((p) => p.name), activePacks: packsLock.packs } : {}),
     selfTest,
     agents,
+    sessions: sessionFilesIn(dir).filter(({ state }) => state !== 'over').map(({ name, file, state, why, expiresAt }) => ({ sessionId: name, file, state, ...(why ? { why } : { expiresAt: expiresAt || null }) })),
   };
 
   if (jsonOut) {
@@ -9479,15 +8996,16 @@ function cmdDoctor(args) {
     console.log(`${ok ? 'OK' : 'NOT OK'}: ${os.homedir() && isInside(os.homedir(), dir) ? path.join('~', path.relative(os.homedir(), dir)) : dir}`);
     console.log(`  Policy:   ${tree.filesChecked} GUARDS.md file${tree.filesChecked === 1 ? '' : 's'} read, ${tree.ok ? 'no mistakes' : 'with mistakes'}`);
     for (const e of tree.errors) console.log(`            ${e}`);
-    if (packsLock) {
-      console.log(`  Packs:    ${packsLock.packs.length > 0 ? packsLock.packs.map((p) => (p.version ? `${p.name}@${p.version}` : p.name)).join(', ') : 'none'}`);
-    }
     if (selfTest.ran) {
       console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}, written by ${hookVersion}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}, ${selfTest.asked[1]} was ${selfTest.allowSrcExitCode === 0 ? 'let through' : 'not let through'}.`);
+    } else if (session.bad) {
+      console.log(`  Check:    ${hookInstalled ? 'refuses every call because of a session file, see below' : 'not installed'}`);
     } else {
       console.log(`  Check:    ${!hookInstalled ? 'not installed' : hookVersion ? 'installed, not tried' : `NOT TRIED. ${here(hookPath)} is not what guards-md ${CLI_VERSION} or an earlier version writes, and doctor starts no other file. To have it written again: npx guards-md sync`}`);
     }
     if (hookVersion && hookVersion !== CLI_VERSION) console.log(`  Version:  the check in this project is from ${hookVersion}, and this is ${CLI_VERSION}. To bring it up to date: npx guards-md sync`);
+    for (const one of badSessions) console.log(`  Session:  ${sayBadSession(one)}`);
+    for (const { name, expiresAt, rules } of session.files.filter(({ state }) => state === 'live')) console.log(`  Session:  rules for ${whoIsMeant(name)} ${untilWhen(expiresAt)}: ${ruleLines(rules, '').map((line) => line.replace(/ +/g, ' ')).join('; ')}`);
     const checked = wired.filter((a) => !AGENTS_WITHOUT_HOOK.includes(a));
     const told = agents.filter((a) => a.note && AGENTS_WITHOUT_HOOK.includes(a.agent)).map((a) => a.agent);
     console.log(`  Set up:   ${checked.length > 0 ? inWords(checked.map((a) => AGENT_NAMES[a] || 'git commits')) : 'no agent'}`);
@@ -10295,6 +9813,40 @@ function scrubEmbeddedResource(resObj, dir, denyPaths, scanOpts, stats, shouldRe
   return { resource: next, deniedUri: null };
 }
 
+// What the wrapped server is called: its package or its program, and never a folder that it lies in. `npx -y @stripe/mcp` is @stripe/mcp, and
+// `node stripe-demo/server.mjs` is server. A bridge such as mcp-remote is called by the address it leads to as well.
+export function mcpServerName(words) {
+  const nameOf = (word) => (/^@[^/]+\/[^/]+$/.test(word) ? word : path.posix.basename(word.replace(/\\/g, '/'))).replace(/(?!^)@[^@/]*$/, '').replace(/\.(?:[cm]?[jt]s|py|exe|cmd|sh|jar)$/i, '');
+  const hosts = words.filter((word) => /^https?:\/\//i.test(word)).map((word) => word.replace(/^https?:\/\/(?:[^/@]*@)?/i, '').split(/[/:?#]/, 1)[0]);
+  const starters = /^(?:npx|pnpx|bunx|uvx|pipx|node|nodejs|deno|bun|npm|pnpm|yarn|uv|python[\d.]*|java|docker|podman|env|sudo|sh|bash|zsh)$/;
+  let starter = nameOf(words[0] || '');
+  if (!starters.test(starter)) return [starter, ...hosts].join(' ');
+  for (let i = 1; i < words.length; i += 1) {
+    const word = words[i];
+    const isBox = /^(?:docker|podman)$/.test(starter);
+    if (/^(?:-c|--call)$/.test(word) && /^(?:sh|bash|zsh|npx|npm)$/.test(starter) && words[i + 1]) return mcpServerName(words[i + 1].trim().split(/\s+/));
+    if (/^(?:-m|--from|--package)$/.test(word) || (word === '-p' && !isBox)) return [nameOf(words[i + 1] || ''), ...hosts].join(' ');
+    if (word.startsWith('--package=') || word.startsWith('--from=')) return [nameOf(word.slice(word.indexOf('=') + 1)), ...hosts].join(' ');
+    if (word.startsWith('-')) {
+      // Flags with a value of their own: node -r x, docker run -e KEY --name x.
+      if (isBox ? /^(?:-[evpuwlm]|--(?:env|env-file|volume|mount|name|publish|network|user|workdir|entrypoint|label|memory|cpus|platform|pull|add-host|gpus))$/.test(word) : /^(?:-r|--require|--import|--loader|--env-file|--prefix|--registry|--python|--with|--directory|--project|-u|-C)$/.test(word)) i += 1;
+    } else if (!/^(?:run|exec|x|dlx|tool|container)$/.test(word) && !/^[A-Za-z_]\w*=/.test(word)) {
+      if (!starters.test(nameOf(word)) || isBox) return [isBox ? word.replace(/[:@][^/]*$/, '') : nameOf(word), ...hosts].join(' ');
+      starter = nameOf(word); // env npx -y @stripe/mcp
+    }
+  }
+  return [starter, ...hosts].join(' ');
+}
+
+// The command in the arguments of a tool, under the names that tools have for it, or ''.
+function commandInArgs(args) {
+  if (!args || typeof args !== 'object') return '';
+  const given = ['command', 'CommandLine', 'command_line', 'cmd', 'script'].map((key) => args[key]).filter((value) => typeof value === 'string' && value.trim() !== '');
+  const more = Array.isArray(args.args) && args.args.every((one) => typeof one === 'string') ? args.args : []; // { command: "npm", args: ["publish"] }
+  if (given.length > 0 && more.length > 0) given[0] = [given[0], ...more.map((one) => (/^[\w@%+=:,./-]+$/.test(one) ? one : `'${one.replace(/'/g, "'\\''")}'`))].join(' ');
+  return given.join('\n');
+}
+
 function cmdMcpWrap(args) {
   let dir = process.cwd();
   let jsonrpcErrors = false;
@@ -10327,15 +9879,14 @@ function cmdMcpWrap(args) {
   const basePolicy = readEffectiveRootPolicyOrExit(dir);
   const customRes = loadRepoCustomDetectorsResult(dir);
   const dryRun = basePolicy.mode === 'dry-run';
-  const getActiveMcpPolicy = () => {
-    const sess = loadActiveSessionOverlayForDir(dir);
-    return sess ? mergeSessionOverlay(basePolicy, sess) : basePolicy;
+  // What counts at this moment: a session can start or end while the server runs.
+  const inForce = () => {
+    const { rules, bad } = sessionInForce({ fs, path }, dir, sessionIdsOf(process.env));
+    return { policy: rules ? mergeSessionOverlay(basePolicy, rules) : basePolicy, bad };
   };
   const repoMcpDetectors = customRes.ok ? customRes.detectors : [];
   const mergeWithRepoDetectors = (pol) => [...(pol.customDetectors || []), ...repoMcpDetectors.filter((d) => !(pol.customDetectors || []).some((b) => b && d && b.id === d.id))];
-  const scanOpts = policyToScanOptions(basePolicy, {
-    customDetectors: mergeWithRepoDetectors(basePolicy),
-  });
+  const serverHint = mcpServerName(cmdArgs);
   const pendingRequests = new Map();
   let clientFraming = 'ndjson';
   let childFraming = null;
@@ -10353,18 +9904,41 @@ function cmdMcpWrap(args) {
   const sendToClient = (msg) => writeJsonRpcMessage(process.stdout, msg, clientFraming);
   const sendToChild = (msg) => writeJsonRpcMessage(child.stdin, msg, childFraming || clientFraming);
 
+  // Answers a call that is refused. Nobody waits for the answer to a call without an id: it is only not passed on, and the log says so.
+  const refuse = (msg, reason, { asError = jsonrpcErrors, data } = {}) => {
+    if (!hasJsonRpcId(msg)) process.stderr.write(`guards-md mcp-wrap did not pass on a call without an id: ${reason}\n`);
+    else if (asError) sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason, ...(data ? { data } : {}) } });
+    else sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
+  };
+
   const onClientMessage = (msg, framing) => {
     clientFraming = framing;
     if (childFraming === null) childFraming = framing;
 
     if (!msg || typeof msg !== 'object') return;
+    // Several calls in one array: a server may run them all, so none is passed on. Each that waits for an answer gets one.
+    if (Array.isArray(msg)) {
+      const reason = 'GUARDS.md: calls in a batch are not passed on. Send each call by itself.';
+      for (const one of msg) if (hasJsonRpcId(one) && !Array.isArray(one) && typeof one.method === 'string') sendToClient({ jsonrpc: '2.0', id: one.id, error: { code: -32600, message: reason } });
+      process.stderr.write(`guards-md mcp-wrap did not pass on a batch of ${msg.length}.\n`);
+      return;
+    }
     const isRequest = typeof msg.method === 'string' && hasJsonRpcId(msg);
-    const policy = getActiveMcpPolicy();
+    const { policy, bad } = inForce();
     const effScanOpts = policyToScanOptions(policy, {
       customDetectors: mergeWithRepoDetectors(policy),
     });
+    // With a session file that cannot be used nobody knows what it was to refuse, so every call is.
+    if (bad && ['tools/call', 'resources/read'].includes(msg.method)) {
+      const reason = `GUARDS.md: ${sayBadSession(bad)}`;
+      if (!dryRun) {
+        refuse(msg, reason, { asError: jsonrpcErrors || msg.method === 'resources/read' });
+        return;
+      }
+      process.stderr.write(`[dry-run] ${reason}\n`);
+    }
 
-    if (msg.method === 'tools/call' && isRequest) {
+    if (msg.method === 'tools/call') {
       const toolName = String(msg.params?.name || '');
       const toolArgs = msg.params?.arguments ?? {};
       const isReadOnlyTool = MCP_READONLY_TOOL_RE.test(toolName);
@@ -10375,11 +9949,7 @@ function cmdMcpWrap(args) {
         if (!isReadOnlyTool && checkPaths.some((p) => isSelfProtectedPath(p, dir))) {
           const reason = `GUARDS.md self-protection blocked MCP tool "${toolName}" on "${rawCand}"`;
           if (!dryRun) {
-            if (jsonrpcErrors) {
-              sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } });
-            } else {
-              sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
-            }
+            refuse(msg, reason);
             return;
           }
           process.stderr.write(`[dry-run] ${reason}\n`);
@@ -10387,11 +9957,7 @@ function cmdMcpWrap(args) {
         if (policy.boundaries.toolCall !== 'off' && checkPaths.some((p) => matchDenyPath(p, policy.piiRedaction.denyPaths))) {
           const reason = `GUARDS.md deny_paths blocked MCP tool "${toolName}" on "${rawCand}"`;
           if (!dryRun && policy.boundaries.toolCall !== 'flag') {
-            if (jsonrpcErrors) {
-              sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } });
-            } else {
-              sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
-            }
+            refuse(msg, reason);
             return;
           }
           process.stderr.write(`[dry-run] ${reason}\n`);
@@ -10406,12 +9972,7 @@ function cmdMcpWrap(args) {
         if (stats.hitCount > 0) {
           const cats = Array.from(stats.categories).join(', ');
           if ((tcAction === 'block_secrets' || tcAction === 'block') && !dryRun) {
-            const reason = `GUARDS.md boundaries.tool_call (${tcAction}) blocked MCP tool "${toolName}" (${cats})`;
-            if (jsonrpcErrors) {
-              sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } });
-            } else {
-              sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
-            }
+            refuse(msg, `GUARDS.md boundaries.tool_call (${tcAction}) blocked MCP tool "${toolName}" (${cats})`);
             return;
           }
           if (tcAction === 'redact' && !dryRun && msg.params) {
@@ -10423,39 +9984,27 @@ function cmdMcpWrap(args) {
       const actionRes = evaluateActionGate(policy, {
         toolName,
         toolArgs,
-        serverHint: cmdArgs.join(' '),
+        command: commandInArgs(toolArgs),
+        serverHint,
         host: 'mcp-wrap',
         interactive: false,
       });
       if (actionRes.matched) {
-        if (dryRun) {
-          process.stderr.write(`[dry-run] ${actionRes.reason}\n`);
-        } else {
-          if (jsonrpcErrors) {
-            sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: actionRes.reason } });
-          } else {
-            sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: actionRes.reason }] } });
-          }
+        if (!dryRun) {
+          refuse(msg, actionRes.reason);
           return;
         }
+        process.stderr.write(`[dry-run] ${actionRes.reason}\n`);
       }
     }
 
-    if (msg.method === 'resources/read' && isRequest) {
+    if (msg.method === 'resources/read') {
       const uri = String(msg.params?.uri || '');
       const checkPaths = uriOrPathToRelCheckPaths(dir, uri);
       if (policy.boundaries.toolCall !== 'off' && checkPaths.some((p) => matchDenyPath(p, policy.piiRedaction.denyPaths))) {
         const reason = `GUARDS.md deny_paths blocked MCP resource "${uri}"`;
         if (!dryRun && policy.boundaries.toolCall !== 'flag') {
-          sendToClient({
-            jsonrpc: '2.0',
-            id: msg.id,
-            error: {
-              code: -32002,
-              message: reason,
-              data: { uri, reasonCode: 'GUARDS_DENY_PATH' },
-            },
-          });
+          refuse(msg, reason, { asError: true, data: { uri, reasonCode: 'GUARDS_DENY_PATH' } });
           return;
         }
         process.stderr.write(`[dry-run] ${reason}\n`);
@@ -10471,10 +10020,14 @@ function cmdMcpWrap(args) {
   const onChildMessage = (msg, framing) => {
     childFraming = framing;
     if (!msg || typeof msg !== 'object') return;
+    if (Array.isArray(msg)) { // each message in it is looked through and passed on by itself
+      for (const one of msg) if (!Array.isArray(one)) onChildMessage(one, framing);
+      return;
+    }
 
     const reqMeta = hasJsonRpcId(msg) ? pendingRequests.get(rpcIdKey(msg.id)) : null;
     if (hasJsonRpcId(msg)) pendingRequests.delete(rpcIdKey(msg.id));
-    const policy = getActiveMcpPolicy();
+    const { policy } = inForce();
     const effOutScanOpts = policyToScanOptions(policy, {
       customDetectors: mergeWithRepoDetectors(policy),
     });
@@ -10543,16 +10096,16 @@ function cmdMcpWrap(args) {
       }
     }
 
-    if (msg.error && typeof msg.error === 'object' && outAction !== 'off' && scanOpts.enabled) {
+    if (msg.error && typeof msg.error === 'object' && outAction !== 'off' && effOutScanOpts.enabled) {
       const shouldRedact = outAction === 'redact' && !dryRun;
       const shouldBlock = outAction === 'block' && !dryRun;
       const errStats = { hitCount: 0, categories: new Set() };
       const nextErr = { ...msg.error };
       if (typeof nextErr.message === 'string') {
-        nextErr.message = scrubMcpValue(nextErr.message, scanOpts, errStats, shouldRedact);
+        nextErr.message = scrubMcpValue(nextErr.message, effOutScanOpts, errStats, shouldRedact);
       }
       if (nextErr.data !== undefined) {
-        nextErr.data = scrubMcpValue(nextErr.data, scanOpts, errStats, shouldRedact);
+        nextErr.data = scrubMcpValue(nextErr.data, effOutScanOpts, errStats, shouldRedact);
       }
       if (shouldBlock && errStats.hitCount > 0) {
         const cats = Array.from(errStats.categories).join(', ');
@@ -11416,327 +10969,283 @@ function cmdVerifyConformance(args) {
   console.log(`CONFORMANCE PASS: ${passed} checks verified against ${fixturesPath}`);
 }
 
-function formatActionRuleSummary(actionsObj) {
-  const entries = Object.entries(actionsObj || {});
-  if (entries.length === 0) return 'none';
-  return entries
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, v]) => `${k}=${typeof v === 'string' ? v : v.decision}`)
-    .join(', ');
+// ---------------------------------------------------------------------------
+// guards-md session: rules for some hours, read from a sentence
+// ---------------------------------------------------------------------------
+
+const SESSION_EXAMPLES = [
+  'npx guards-md session apply --prompt "Do not deploy, and never send an email"',
+  'npx guards-md session apply --prompt "Keep invoices/ closed, and ask me before you publish"',
+];
+const SESSION_HELP = `Rules for some hours on top of GUARDS.md. They can only add to it.
+
+Usage:
+  guards-md session apply --prompt "<what the agent must not do>" [--ttl-minutes <n>]
+  guards-md session status
+  guards-md session clear [--all]
+  guards-md session promote
+  Each takes [--session <id>] [--dir <path>] [--json]
+
+Examples:
+  ${SESSION_EXAMPLES.join('\n  ')}`;
+
+// The project a folder belongs to: the nearest one above it, inside the same repository, that has the check. The check looks for session files there.
+function projectAbove(dir) {
+  for (let at = dir; ; at = path.dirname(at)) {
+    if (fs.existsSync(path.join(at, HOOK_FILE))) return at;
+    if (fs.existsSync(path.join(at, '.git')) || path.dirname(at) === at) return dir;
+  }
 }
 
-function renderSessionPromoteYaml(overlay, basePolicy) {
-  const baseDeny = new Set(basePolicy?.piiRedaction?.denyPaths || []);
-  const baseDenylist = new Set(basePolicy?.piiRedaction?.denylist || []);
-  const baseActions = basePolicy?.actions || {};
-  const addedDenyPaths = (overlay.denyPaths || []).filter((p) => !baseDeny.has(p));
-  const addedDenylist = (overlay.denylist || []).filter((s) => !baseDenylist.has(s));
-  const mergedActions = mergeActionMaps(baseActions, overlay.actions || {});
-  const tightenedActions = {};
-  for (const [k, v] of Object.entries(mergedActions)) {
-    if (!isDeepStrictEqual(baseActions[k], v)) {
-      tightenedActions[k] = v;
-    }
+const whoIsMeant = (name) => (name === 'active' ? 'every agent session in this project' : `the session "${name}"`);
+
+// An end as a person reads it, in the time of this machine: until 2026-12-31 23:52 (7 h 58 min from now).
+function untilWhen(expiresAt) {
+  if (!expiresAt) return 'until a person clears it';
+  const at = new Date(expiresAt);
+  const two = (n) => String(n).padStart(2, '0');
+  const left = Math.max(1, Math.round((at - Date.now()) / 60_000));
+  const span = [left >= 60 ? `${Math.floor(left / 60)} h` : '', left % 60 ? `${left % 60} min` : ''].filter(Boolean).join(' ');
+  return `until ${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())} (${span} from now)`;
+}
+
+// Rules as lines, in the words of GUARDS.md.
+function ruleLines({ actions, denyPaths, denylist }, indent = '  ') {
+  return [
+    ['actions', Object.entries(actions).map(([name, rule]) => `${name}: ${rule.decision || rule}`).sort()],
+    ['deny_paths', denyPaths.filter((one) => !denyPaths.includes(`${one}/**`))], // a closed folder stands there once
+    ['denylist', denylist],
+  ].filter(([, list]) => list.length > 0).map(([key, list]) => `${indent}${`${key}:`.padEnd(12)}${list.join(', ')}`);
+}
+
+// Every session file of a project, the one for every session first.
+function sessionFilesIn(dir) {
+  const folder = path.join(dir, '.guards', 'sessions');
+  let names;
+  try {
+    names = fs.readdirSync(folder).filter((file) => file.endsWith('.json')).map((file) => file.slice(0, -'.json'.length));
+  } catch (err) {
+    return err.code === 'ENOENT' || err.code === 'ENOTDIR' ? [] : [{ name: 'active', file: folder, state: 'bad', why: `it cannot be read (${err.code})` }];
+  }
+  return names.sort((a, b) => (b === 'active') - (a === 'active') || (a < b ? -1 : 1)).map((name) => readSessionFile({ fs, path }, dir, name)).filter(Boolean);
+}
+
+// The lines that would put what a session adds into GUARDS.md. A GUARDS.md without deny_paths closes the files of the built-in list, and a list that is
+// added to it takes the place of that one, so the built-in files are in the lines then.
+function renderSessionPromoteYaml(rules, basePolicy, hasOwnList) {
+  const { denyPaths, denylist } = basePolicy.piiRedaction;
+  const added = rules.denyPaths.filter((one) => !denyPaths.includes(one));
+  const addedDenyPaths = added.length > 0 && !hasOwnList ? [...denyPaths, ...added] : added;
+  const addedDenylist = rules.denylist.filter((one) => !denylist.includes(one));
+  const merged = mergeActionMaps(basePolicy.actions, rules.actions);
+  const tightenedActions = Object.fromEntries(Object.entries(merged).filter(([name, rule]) => !isDeepStrictEqual(basePolicy.actions?.[name], rule)).sort(([a], [b]) => (a < b ? -1 : 1)));
+  const listed = (key, list) => (list.length > 0 ? [`  ${key}:`, ...list.map((one) => `    - ${JSON.stringify(one)}`)] : []);
+  const lines = [...listed('deny_paths', addedDenyPaths), ...listed('denylist', addedDenylist)];
+  if (lines.length > 0) lines.unshift('pii_redaction:');
+  if (Object.keys(tightenedActions).length > 0) lines.push('actions:');
+  for (const [name, rule] of Object.entries(tightenedActions)) {
+    if (typeof rule === 'string') lines.push(`  ${name}: ${rule}`);
+    else lines.push(`  ${name}:`, `    decision: ${rule.decision}`, ...['tools', 'commands', 'review'].filter((key) => rule[key].length > 0).map((key) => `    ${key}: [${rule[key].map((one) => JSON.stringify(one)).join(', ')}]`));
+  }
+  return { addedDenyPaths, addedDenylist, tightenedActions, yamlSnippet: lines.map((line) => `${line}\n`).join('') };
+}
+
+function sessionApply({ dir, name, prompt, minutes, tell, stop }) {
+  if (!prompt) return stop(`What must the agent not do? For example:\n  ${SESSION_EXAMPLES.join('\n  ')}`);
+  const read = compileSessionOverlayFromPrompt(prompt);
+  if (!read.ok) return stop(`The prompt was not read: ${read.error}`);
+  const { actions, denyPaths, denylist, warnings } = read;
+  const notes = warnings.map(({ message }) => message);
+  if (Object.keys(actions).length + denyPaths.length + denylist.length === 0) {
+    return stop(['No rule was found in this prompt, so nothing was written.', ...notes, `Two that work:\n  ${SESSION_EXAMPLES.join('\n  ')}`].join('\n'), { warnings });
   }
 
-  const lines = [];
-  if (addedDenyPaths.length > 0 || addedDenylist.length > 0) {
-    lines.push('pii_redaction:');
-    if (addedDenyPaths.length > 0) {
-      lines.push('  deny_paths:');
-      for (const p of addedDenyPaths) {
-        lines.push(`    - "${p.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
-      }
-    }
-    if (addedDenylist.length > 0) {
-      lines.push('  denylist:');
-      for (const s of addedDenylist) {
-        lines.push(`    - "${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
-      }
-    }
+  const policy = readEffectiveRootPolicyOrExit(dir);
+  const hook = readOwnText(path.join(dir, HOOK_FILE));
+  if (hook !== null && !hook.includes('sessionInForce')) return stop('The check in this project is older and does not read session rules, so nothing was written. Bring it up to date first: npx guards-md sync');
+  const folder = path.join(dir, '.guards', 'sessions');
+  const file = path.join(folder, `${name}.json`);
+  const before = readSessionFile({ fs, path }, dir, name);
+  if (before?.state === 'bad') return stop(`Nothing was written. ${sayBadSession(before)}`);
+  const held = before?.state === 'live' ? before : null;
+
+  // Applying again adds to what is there, and never brings its end nearer.
+  const now = Date.now();
+  const asked = new Date(now + Math.round(minutes * 60_000)).toISOString();
+  const expiresAt = !held ? asked : held.expiresAt && Date.parse(held.expiresAt) < Date.parse(asked) ? asked : held.expiresAt;
+  const rules = held
+    ? { denyPaths: unionStrings(held.rules.denyPaths, denyPaths), denylist: unionStrings(held.rules.denylist, denylist), actions: mergeActionMaps(held.rules.actions, actions) }
+    : { denyPaths, denylist, actions };
+  const record = { version: '1.0', sessionId: name, createdAt: held?.createdAt || new Date(now).toISOString(), ...(expiresAt ? { expiresAt } : {}), ...rules };
+
+  refuseHomeFolder(dir);
+  refuseElsewhere(dir, file);
+  fs.mkdirSync(folder, { recursive: true });
+  ensureGuardsDirGitignore(path.dirname(folder), false, true);
+  const half = `${file}.${process.pid}.new`; // a check that runs at this moment finds the old file or the new one, never half of one
+  try {
+    fs.writeFileSync(half, `${JSON.stringify(record, null, 2)}\n`, 'utf8');
+    fs.renameSync(half, file);
+  } finally {
+    fs.rmSync(half, { force: true });
   }
-  if (Object.keys(tightenedActions).length > 0) {
-    lines.push('actions:');
-    for (const [name, rule] of Object.entries(tightenedActions).sort(([a], [b]) => a.localeCompare(b))) {
-      if (typeof rule === 'string') {
-        lines.push(`  ${name}: ${rule}`);
-      } else {
-        lines.push(`  ${name}:`);
-        lines.push(`    decision: ${rule.decision}`);
-        if (Array.isArray(rule.tools) && rule.tools.length > 0) {
-          lines.push(`    tools: ${JSON.stringify(rule.tools)}`);
-        }
-        if (Array.isArray(rule.commands) && rule.commands.length > 0) {
-          lines.push(`    commands: ${JSON.stringify(rule.commands)}`);
-        }
-        if (Array.isArray(rule.review) && rule.review.length > 0) {
-          lines.push(`    review: ${JSON.stringify(rule.review)}`);
-        }
-      }
-    }
+
+  const force = mergeSessionOverlay(policy, rules);
+  const dry = policy.mode === 'dry-run';
+  const loose = !dry && denyPaths.length > 0 && ['off', 'flag'].includes(policy.boundaries.toolCall);
+  const unheld = AGENTS_WITHOUT_HOOK.filter((agent) => checkOfAgent(agent, dir, '') !== '').map((agent) => AGENT_NAMES[agent]);
+  return tell({
+    ok: true,
+    sessionId: name,
+    countsFor: whoIsMeant(name),
+    sessionFile: file,
+    expiresAt: expiresAt || null,
+    minutesLeft: expiresAt ? Math.round((Date.parse(expiresAt) - now) / 60_000) : null,
+    ttlMinutes: minutes,
+    refusesCalls: !dry,
+    agentsNotHeld: unheld,
+    overlay: rules,
+    warnings,
+    effectivePolicy: { mode: force.mode, actions: force.actions, denyPaths: force.piiRedaction.denyPaths, denylist: force.piiRedaction.denylist },
+  }, [
+    `These rules count for ${whoIsMeant(name)} ${untilWhen(expiresAt)}:`,
+    ...ruleLines(rules),
+    ...notes,
+    ...(dry ? ['GUARDS.md sets mode: dry-run, so nothing is refused. The check only says what it would have refused.'] : []),
+    ...(loose ? [`GUARDS.md sets tool_call: ${policy.boundaries.toolCall}, so the closed files are not refused. The actions are.`] : []),
+    ...(hook === null ? [`No agent has the check in ${dir}, so only MCP servers behind mcp-guards are held to these rules. To set up the check: npx guards-md init --hooks`] : []),
+    ...(unheld.length > 0 ? [`${inWords(unheld)} ${unheld.length > 1 ? 'have' : 'has'} no hook and ${unheld.length > 1 ? 'do' : 'does'} not read these rules.`] : []),
+    'Look at them: npx guards-md session status',
+    `End them:     npx guards-md session clear${name === 'active' ? '' : ` --session ${name}`}`,
+  ]);
+}
+
+function sessionStatus({ dir, name, ids, tell }) {
+  const policy = readEffectiveRootPolicyOrExit(dir);
+  const all = sessionFilesIn(dir).filter(({ state }) => state !== 'over');
+  const { rules, bad } = sessionInForce({ fs, path }, dir, ids);
+  const force = rules ? mergeSessionOverlay(policy, rules) : policy;
+  const parts = ({ mode, actions, piiRedaction }) => ({ mode, actions, denyPaths: piiRedaction.denyPaths, denylist: piiRedaction.denylist });
+  const broken = all.filter(({ state }) => state === 'bad');
+  const live = all.filter(({ state }) => state === 'live');
+  if (broken.length > 0) process.exitCode = 1;
+  return tell({
+    ok: broken.length === 0,
+    rootDir: dir,
+    sessionId: name,
+    active: Boolean(rules),
+    session: rules,
+    everyCallRefused: Boolean(bad) && policy.mode !== 'dry-run',
+    sessions: all.map(({ name: sessionId, file, state, why, expiresAt, rules: own }) => ({ sessionId, countsFor: whoIsMeant(sessionId), file, state, ...(state === 'bad' ? { why } : { expiresAt: expiresAt || null, ...own }) })),
+    projectPolicy: parts(policy),
+    effectivePolicy: parts(force),
+  }, [
+    live.length === 0 ? `No session rules in ${dir}.` : `Session rules in ${dir}:`,
+    ...live.flatMap((one) => [`  For ${whoIsMeant(one.name)}, ${untilWhen(one.expiresAt)}:`, ...ruleLines(one.rules, '    ')]),
+    ...broken.map(sayBadSession),
+    bad && policy.mode !== 'dry-run' ? `In force for ${whoIsMeant(name)}: every call is refused.` : `In force for ${whoIsMeant(name)}, together with GUARDS.md:`,
+    ...(bad && policy.mode !== 'dry-run' ? [] : ruleLines({ actions: force.actions, denyPaths: force.piiRedaction.denyPaths, denylist: force.piiRedaction.denylist })),
+    ...(policy.mode === 'dry-run' ? ['GUARDS.md sets mode: dry-run, so nothing is refused. The check only says what it would have refused.'] : []),
+  ]);
+}
+
+// Ends sessions: the one that is named, every one with --all, and without a name the rules that count where this is run.
+function sessionClear({ dir, names, all, tell, stop }) {
+  const folder = path.join(dir, '.guards', 'sessions');
+  if (!isInside(realPlace(dir), realPlace(folder))) return stop(`${folder} leads to ${realPlace(folder)}, outside this project, so nothing was deleted there. Take the link away by hand.`);
+  const there = sessionFilesIn(dir);
+  const cleared = [];
+  for (const { name, file } of there.filter((one) => all || names.includes(one.name))) {
+    if (file === folder) return stop(`${folder} cannot be read, so nothing was deleted there. Give yourself access to it, or take it away by hand.`);
+    if (fs.lstatSync(file).isDirectory()) return stop(`${file} is a folder, which this command does not delete. Take it away by hand.`);
+    fs.unlinkSync(file); // a link goes, and what it leads to stays
+    cleared.push(name);
   }
-  return {
-    addedDenyPaths,
-    addedDenylist,
-    tightenedActions,
-    yamlSnippet: lines.length > 0 ? `${lines.join('\n')}\n` : '# Active session adds no rules beyond GUARDS.md\n',
-  };
+  try {
+    fs.rmdirSync(folder);
+  } catch {
+    // another session is in it, or there is none
+  }
+  const left = there.filter(({ name, state }) => !cleared.includes(name) && state !== 'over').map(({ name }) => name);
+  return tell({ ok: true, rootDir: dir, cleared, left }, [
+    cleared.length > 0 ? `Ended: the rules for ${inWords(cleared.map(whoIsMeant))} in ${dir}.` : `There were no rules for ${all ? 'any session' : inWords(names.map(whoIsMeant))} in ${dir}.`,
+    ...(left.length > 0 ? [`There are others: for ${inWords(left.map(whoIsMeant))}. To end them all: npx guards-md session clear --all`] : []),
+  ]);
+}
+
+function sessionPromote({ dir, name, ids, tell, stop }) {
+  const { rules, bad } = sessionInForce({ fs, path }, dir, ids);
+  if (bad) return stop(sayBadSession(bad));
+  if (!rules) return stop(`There are no session rules for ${whoIsMeant(name)} in ${dir}.`);
+  const policy = readEffectiveRootPolicyOrExit(dir);
+  const promoted = renderSessionPromoteYaml(rules, policy, /^\s*deny_paths\s*:/m.test(readOwnText(path.join(dir, 'GUARDS.md')) || ''));
+  return tell({ ok: true, rootDir: dir, sessionId: name, ...promoted }, promoted.yamlSnippet === '' ? ['# GUARDS.md has all of this already.'] : [
+    '# To keep these rules for good, put these lines between the --- lines of GUARDS.md, then run npx guards-md sync.',
+    '# Where a line such as actions: is there already, add only what stands below it. This command changes nothing.',
+    promoted.yamlSnippet.trimEnd(),
+  ]);
 }
 
 function cmdSession(args) {
-  const sub = args[0] && !args[0].startsWith('-') ? args[0] : '';
-  const rest = sub ? args.slice(1) : args;
+  const json = args.includes('--json');
+  const stop = (why, more = {}) => {
+    if (json) console.log(JSON.stringify({ ok: false, error: why, ...more }, null, 2));
+    else console.error(why);
+    process.exitCode = 1;
+  };
+  const tell = (value, lines) => console.log(json ? JSON.stringify(value, null, 2) : lines.join('\n'));
+  const [sub, ...rest] = args;
+  if (sub === undefined || args.includes('--help') || args.includes('-h')) {
+    console.log(SESSION_HELP);
+    if (sub === undefined) process.exitCode = 1;
+    return;
+  }
   if (!['apply', 'status', 'clear', 'promote'].includes(sub)) {
-    console.error('Usage: guards-md session <apply|status|clear|promote> [options]');
-    process.exit(1);
+    stop(`session ${sub} is not a command. There are apply, status, clear and promote.`);
+    return;
   }
 
-  let dir = process.cwd();
-  let explicitSession = '';
+  let dir = '';
+  let named = '';
   let prompt = '';
-  const promptParts = [];
-  let ttlMinutes = 480;
-  let clearAll = false;
-  let jsonOut = false;
-
+  const words = [];
+  let minutes = 480;
+  let all = false;
   for (let i = 0; i < rest.length; i += 1) {
-    const a = rest[i];
-    if (a === '--dir') {
-      if (!rest[i + 1] || rest[i + 1].startsWith('-')) {
-        console.error('Missing value for --dir');
-        process.exit(1);
+    const arg = rest[i];
+    if (['--dir', '--session', '--prompt', '--ttl-minutes'].includes(arg)) {
+      const value = rest[i + 1];
+      if (value === undefined || value.trim() === '' || /^--?[a-z][\w-]*$/i.test(value)) {
+        stop(`${arg} needs a value.`);
+        return;
       }
-      dir = path.resolve(rest[i + 1]);
+      if (arg === '--dir') dir = path.resolve(value);
+      else if (arg === '--session') named = value;
+      else if (arg === '--prompt') prompt = value;
+      else minutes = Number(value);
       i += 1;
-    } else if (a === '--session') {
-      if (!rest[i + 1] || rest[i + 1].startsWith('-')) {
-        console.error('Missing value for --session');
-        process.exit(1);
-      }
-      explicitSession = rest[i + 1];
-      i += 1;
-    } else if (a === '--prompt') {
-      if (!rest[i + 1] || rest[i + 1].startsWith('-')) {
-        console.error('Missing value for --prompt');
-        process.exit(1);
-      }
-      prompt = rest[i + 1];
-      i += 1;
-    } else if (a === '--ttl-minutes') {
-      if (!rest[i + 1] || rest[i + 1].startsWith('-')) {
-        console.error('Missing value for --ttl-minutes');
-        process.exit(1);
-      }
-      ttlMinutes = Number(rest[i + 1]);
-      if (!Number.isFinite(ttlMinutes) || ttlMinutes < 1 || ttlMinutes > 43200) {
-        console.error('Invalid --ttl-minutes (expected a number from 1 to 43200)');
-        process.exit(1);
-      }
-      i += 1;
-    } else if (a === '--all' && sub === 'clear') {
-      clearAll = true;
-    } else if (a === '--json') {
-      jsonOut = true;
-    } else if (a.startsWith('-')) {
-      console.error(`Unknown option "${a}" for session ${sub}`);
-      process.exit(1);
-    } else if (sub === 'apply') {
-      promptParts.push(a);
-    } else {
-      dir = path.resolve(a);
-    }
-  }
-
-  const sessionId = sanitizeSessionId(explicitSession || defaultSessionIdFromEnv());
-  const guardsDir = path.join(dir, '.guards');
-  const sessionsDir = path.join(guardsDir, 'sessions');
-
-  if (sub === 'apply') {
-    const fullPrompt = (prompt || promptParts.join(' ')).trim();
-    if (!fullPrompt) {
-      console.error('Usage: guards-md session apply --prompt "<starting prompt>" [--session <id>] [--ttl-minutes <n>] [--dir <path>] [--json]');
-      process.exit(1);
-    }
-    const compiled = compileSessionOverlayFromPrompt(fullPrompt);
-    if (!compiled.ok) {
-      console.error(`Session compile failed: ${compiled.error}`);
-      process.exit(1);
-    }
-    const projectPolicy = readEffectiveRootPolicyOrExit(dir);
-    const existing = readSingleSessionOverlay(dir, sessionId);
-    const mergedActions = existing ? mergeActionMaps(existing.actions, compiled.actions) : compiled.actions;
-    const mergedDenyPaths = existing ? unionStrings(existing.denyPaths, compiled.denyPaths) : compiled.denyPaths;
-    const mergedDenylist = existing ? unionStrings(existing.denylist, compiled.denylist) : compiled.denylist;
-    const scrubbedPrompt = redactOnePass(
-      fullPrompt,
-      policyToScanOptions(createDefaultGuardsPolicy(), { onlySecrets: true }),
-    );
-
-    const now = new Date();
-    let expiresAtMs = now.getTime() + Math.round(ttlMinutes * 60_000);
-    if (existing?.expiresAt) {
-      const prevMs = Date.parse(String(existing.expiresAt));
-      if (Number.isFinite(prevMs) && prevMs > expiresAtMs) {
-        expiresAtMs = prevMs;
-      }
-    }
-    const expiresAt = new Date(expiresAtMs).toISOString();
-    const record = {
-      version: '1.0',
-      sessionId,
-      createdAt: existing?.createdAt || now.toISOString(),
-      expiresAt,
-      ttlMinutes,
-      prompt: scrubbedPrompt,
-      actions: mergedActions,
-      denyPaths: mergedDenyPaths,
-      denylist: mergedDenylist,
-    };
-
-    refuseHomeFolder(dir);
-    fs.mkdirSync(sessionsDir, { recursive: true });
-    refuseElsewhere(dir, sessionsDir);
-    ensureGuardsDirGitignore(guardsDir, false, true);
-    const sessionFile = path.join(sessionsDir, `${sessionId}.json`);
-    refuseElsewhere(dir, sessionFile);
-    fs.writeFileSync(sessionFile, `${JSON.stringify(sortJsonKeysDeep(record), null, 2)}\n`, 'utf8');
-
-    const effectivePolicy = mergeSessionOverlay(projectPolicy, record);
-    if (jsonOut) {
-      console.log(JSON.stringify({
-        ok: true,
-        sessionId,
-        sessionFile,
-        expiresAt,
-        ttlMinutes,
-        overlay: {
-          actions: record.actions,
-          denyPaths: record.denyPaths,
-          denylist: record.denylist,
-        },
-        warnings: compiled.warnings,
-        effectivePolicy: {
-          mode: effectivePolicy.mode,
-          actions: effectivePolicy.actions,
-          denyPaths: effectivePolicy.piiRedaction.denyPaths,
-          denylist: effectivePolicy.piiRedaction.denylist,
-        },
-      }, null, 2));
+    } else if (arg === '--all' && sub === 'clear') all = true;
+    else if (arg.startsWith('-') && arg !== '--json') {
+      stop(`session ${sub} has no option ${arg}.`);
       return;
-    }
-    console.log(`Applied tighten-only session overlay "${sessionId}" in ${dir}`);
-    console.log(`  Expires:      ${expiresAt} (${ttlMinutes} min)`);
-    console.log(`  Actions:      ${formatActionRuleSummary(record.actions)}`);
-    console.log(`  Deny paths:   ${record.denyPaths.length > 0 ? record.denyPaths.join(', ') : 'none added'}`);
-    if (record.denylist.length > 0) {
-      console.log(`  Denylist:     ${record.denylist.length} literal token(s) added`);
-    }
-    console.log(`  Effective:    actions=[${formatActionRuleSummary(effectivePolicy.actions)}], deny_paths=${effectivePolicy.piiRedaction.denyPaths.length}`);
+    } else if (arg !== '--json' && sub === 'apply') words.push(arg);
+    else if (arg !== '--json') dir = path.resolve(arg);
+  }
+  if (!(minutes >= 1 && minutes <= 43200)) {
+    stop('--ttl-minutes takes a number from 1 to 43200, which is thirty days.');
     return;
   }
 
-  if (sub === 'status') {
-    const projectPolicy = readEffectiveRootPolicyOrExit(dir);
-    const overlay = explicitSession
-      ? readSingleSessionOverlay(dir, sessionId)
-      : loadActiveSessionOverlayForDir(dir, sessionId);
-    const effectivePolicy = overlay ? mergeSessionOverlay(projectPolicy, overlay) : projectPolicy;
-    const out = {
-      ok: true,
-      rootDir: dir,
-      sessionId,
-      active: Boolean(overlay),
-      session: overlay,
-      projectPolicy: {
-        mode: projectPolicy.mode,
-        actions: projectPolicy.actions,
-        denyPaths: projectPolicy.piiRedaction.denyPaths,
-        denylist: projectPolicy.piiRedaction.denylist,
-      },
-      effectivePolicy: {
-        mode: effectivePolicy.mode,
-        actions: effectivePolicy.actions,
-        denyPaths: effectivePolicy.piiRedaction.denyPaths,
-        denylist: effectivePolicy.piiRedaction.denylist,
-      },
-    };
-    if (jsonOut) {
-      console.log(JSON.stringify(out, null, 2));
+  try {
+    if (dir && !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+      stop(`There is no folder ${dir}.`);
       return;
     }
-    console.log(`GUARDS.md Session Status (${dir})`);
-    console.log(`  Project policy:    mode=${projectPolicy.mode}, actions=[${formatActionRuleSummary(projectPolicy.actions)}], deny_paths=${projectPolicy.piiRedaction.denyPaths.length}`);
-    if (overlay) {
-      console.log(`  Session overlay:   ${overlay.sessionId} (expires ${overlay.expiresAt})`);
-      console.log(`                     actions=[${formatActionRuleSummary(overlay.actions)}], deny_paths=[${overlay.denyPaths.join(', ') || 'none'}]`);
-    } else {
-      console.log(`  Session overlay:   none active for "${sessionId}"`);
-    }
-    console.log(`  Effective policy:  mode=${effectivePolicy.mode}, actions=[${formatActionRuleSummary(effectivePolicy.actions)}], deny_paths=${effectivePolicy.piiRedaction.denyPaths.length}`);
-    return;
-  }
-
-  if (sub === 'clear') {
-    const cleared = [];
-    if (fs.existsSync(sessionsDir) && fs.lstatSync(sessionsDir).isDirectory()) {
-      refuseElsewhere(dir, sessionsDir);
-      const targets = clearAll
-        ? fs.readdirSync(sessionsDir).filter((f) => f.endsWith('.json'))
-        : [`${sessionId}.json`];
-      for (const fname of targets) {
-        const fp = path.join(sessionsDir, fname);
-        if (fs.existsSync(fp) && fs.lstatSync(fp).isFile()) {
-          refuseElsewhere(dir, fp);
-          if (clearAll) {
-            try {
-              const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
-              if (!parsed || parsed.version !== '1.0' || typeof parsed.sessionId !== 'string') continue;
-            } catch {
-              continue;
-            }
-          }
-          fs.unlinkSync(fp);
-          cleared.push(fname.replace(/\.json$/, ''));
-        }
-      }
-      try {
-        if (fs.readdirSync(sessionsDir).length === 0) fs.rmdirSync(sessionsDir);
-      } catch {
-        // ignore non-empty sessions directory
-      }
-    }
-    if (jsonOut) {
-      console.log(JSON.stringify({ ok: true, rootDir: dir, cleared }, null, 2));
-      return;
-    }
-    console.log(
-      cleared.length > 0
-        ? `Cleared session overlay (${cleared.join(', ')}) in ${dir}`
-        : `No active session overlay "${sessionId}" in ${dir}`,
-    );
-    return;
-  }
-
-  if (sub === 'promote') {
-    const overlay = explicitSession
-      ? readSingleSessionOverlay(dir, sessionId)
-      : loadActiveSessionOverlayForDir(dir, sessionId);
-    if (!overlay) {
-      console.error(`No active session overlay found for "${sessionId}" in ${dir}`);
-      process.exit(1);
-    }
-    const basePolicy = readEffectiveRootPolicyOrExit(dir, { ignorePacks: true });
-    const promoted = renderSessionPromoteYaml(overlay, basePolicy);
-    if (jsonOut) {
-      console.log(JSON.stringify({
-        ok: true,
-        rootDir: dir,
-        sessionId: overlay.sessionId,
-        ...promoted,
-      }, null, 2));
-      return;
-    }
-    process.stdout.write(promoted.yamlSnippet);
+    const ids = named ? [named] : sessionIdsOf(process.env);
+    const about = { dir: dir || projectAbove(process.cwd()), name: sessionName(ids[0]), ids, names: named ? [sessionName(named)] : ['active', ...ids.map(sessionName)], all, prompt: (prompt || words.join(' ')).trim(), minutes, tell, stop };
+    ({ apply: sessionApply, status: sessionStatus, clear: sessionClear, promote: sessionPromote })[sub](about);
+  } catch (err) {
+    stop(`session ${sub} stopped: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -11778,7 +11287,7 @@ Usage:
   guards-md mcp-wrap [--dir <path>] [--jsonrpc-errors] [--] <command> [args...]
   guards-md mcp-server [--dir <path>]
   guards-md mcp-wrap-config <mcp.json> [--dry-run]
-  guards-md session <apply|status|clear|promote> [--prompt "<text>"] [--session <id>] [--ttl-minutes <n>] [--dir <path>] [--json]
+  guards-md session <apply|status|clear|promote> [--prompt "<text>"] [--ttl-minutes <n>] [--session <id>] [--all] [--dir <path>] [--json]
   guards-md compile "<prompt>" [--out <path>] [--write-custom-detectors] [--json] [--dry-run] [--force]
   guards-md catalog [--catalog <path-or-https-url>] [--json]
   guards-md convert-guardrails <source> [--out <dest>] [--dry-run] [--report] [--force]

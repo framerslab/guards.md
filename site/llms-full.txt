@@ -1804,7 +1804,7 @@ npx guards-md init --hooks
 | C++ | `curl -LO https://raw.githubusercontent.com/framerslab/guards.md/master/packages/guards-cpp/include/guards.hpp` | One header for C++17 and newer, without other libraries. It has a C interface too. |
 | Elixir | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.0", sparse: "packages/guards-ex"}` | A line for `deps` in mix.exs, for Elixir 1.15 and newer, without other packages. Not on Hex yet, so Mix takes it from the repository. |
 
-None of them needs an account, and all of them are under Apache-2.0. With every change they run the same [228 shared test cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on [Linux, macOS and Windows](https://github.com/framerslab/guards.md/actions/workflows/systems.yml).
+None of them needs an account, and all of them are under Apache-2.0. With every change they run the same [268 shared test cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on [Linux, macOS and Windows](https://github.com/framerslab/guards.md/actions/workflows/systems.yml).
 
 ### The same example in each language
 
@@ -2195,7 +2195,7 @@ In auto mode a second model looks at each action and decides. [Anthropic lists](
 
 ### Can my agent publish and deploy?
 
-Yes. `npm publish`, `git push` and cloud tools use their own login, and the check lets them run. npm itself may ask for your second factor at `npm publish`. A program may load `.env`, as in `node --env-file=.env publish.mjs`. `cat .env` and `node --env-file=.env -p process.env` are refused. A script that is given a token can still print it. [How to set it up](https://www.guards.md/agents/#publish)
+Yes, unless your `GUARDS.md` has a rule for it under `actions`, such as `publish_package: deny`. `npm publish`, `git push` and cloud tools use their own login. npm itself may ask for your second factor at `npm publish`. A program may load `.env`, as in `node --env-file=.env publish.mjs`. `cat .env` and `node --env-file=.env -p process.env` are refused. A script that is given a token can still print it. [How to set it up](https://www.guards.md/agents/#publish)
 
 ### Can I let the agent use my tokens directly?
 
@@ -2205,9 +2205,13 @@ Yes. Empty the list in `GUARDS.md`, or start from the example True YOLO mode in 
 
 Keep the deny rules. They cover the agent's own file tools and the commands it recognises, such as `cat`. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. [Commands that get past deny rules](https://www.guards.md/agents/claude-code/#deny-rules)
 
+### Why not just a denylist?
+
+Have one as well. The agent's own rules cost nothing, and they stop the plain command. They compare the words of a command, though, and the same file can be printed in many ways. On a Mac, Claude Code's own deny rules let 55 of 85 commands print a closed file, such as `bash -c "cat .env"`. The GUARDS.md check let 11 through, because it also reads what a command starts. [The results](https://www.guards.md/evals/), and [all 85 commands](https://www.guards.md/blog/85-commands-that-print-env/)
+
 ### What does it not stop?
 
-A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. In Claude Code and Codex, [`npx guards-md lock`](https://www.guards.md/agents/#lock) stops these three. Secrets that are already in environment variables or logs. An agent that asks many searches can also work out what a closed file holds, because a search is refused only when it would print a line of it. And anything that is not about files, such as a wrong push. Use a container or a virtual machine as well when nobody is watching.
+A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. In Claude Code and Codex, [`npx guards-md lock`](https://www.guards.md/agents/#lock) stops these three. Secrets that are already in environment variables or logs. An agent that asks many searches can also work out what a closed file holds, because a search is refused only when it would print a line of it. And anything your file has no rule for, such as a push when `push_code` is not under `actions`. Use a container or a virtual machine as well when nobody is watching.
 
 ### Is this a sandbox?
 

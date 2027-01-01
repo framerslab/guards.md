@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.6.0, 1 January 2027
+
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change before you write `actions` into a file. The check of 1.5.3 and older reads only `guards_spec: "1.0"`, and refuses every call while the file says `"1.1"`.
+
+**Rules for actions.** `GUARDS.md` can say now what an agent may not do, or only after your yes:
+
+```yaml
+---
+guards_spec: "1.1"
+actions:
+  publish_package: deny
+  delete_data: deny
+  push_code: ask
+---
+```
+
+- **Nine names** have a meaning: `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files`, `spend_money`, `post_public`, `send_email` and `send_message`. Each stands for a list of commands, web addresses and tools, all of them in [docs/actions.md](./docs/actions.md).
+- **`deny`** refuses the call, and **`ask`** holds it until a person has said yes to this one call. Where nobody can be asked, `ask` refuses. The rules hold with the prompts off too.
+- **Rules of your own** take patterns for commands and tools: `commands: ["prisma migrate deploy"]`, `tools: ["*refund_order"]`.
+- **Reading, dry runs and plans go through**, and so does a text that only speaks of a command, such as `echo npm publish`.
+- **The check that `npx guards-md init --hooks` sets up applies the rules.** The libraries for the other languages follow.
+
+**The format is 1.1.** `actions` is the one new key, in [section 10 of the specification](./SPEC.md#10-rules-for-actions-11). A file that says `"1.0"` means what it has always meant and needs no change. `actions` in such a file is an error.
+
 ## 1.5.3, 1 January 2027
 
 **A search is asked about ignored folders and about the folder above.** `rg -g secrets -g 'secrets/**' KEY .` goes into a folder that git ignores and showed the `.env` in it. Claude Code's search did the same with these two patterns, and the one in VS Code with the second alone. A search that starts above the project, with `..` as its path, showed the project's closed files. Both are refused now, and so is a search of a folder that holds too many files to be looked through: the message asks for the folders you need. What the check says was compared with what ripgrep prints for more than 2,400 searches.

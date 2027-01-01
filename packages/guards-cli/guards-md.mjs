@@ -11831,6 +11831,13 @@ function cmdPreCommit(args) {
 
 function createJsonRpcReader(onMessage, onParseError) {
   let buf = Buffer.alloc(0);
+  const read = (text, framing) => {
+    try {
+      onMessage(parseJsonExact(text), framing);
+    } catch (err) {
+      if (onParseError) onParseError(err, text);
+    }
+  };
 
   return function pushBuffer(chunk) {
     buf = buf.length === 0 ? Buffer.from(chunk) : Buffer.concat([buf, chunk]);
@@ -11865,22 +11872,14 @@ function createJsonRpcReader(onMessage, onParseError) {
         if (buf.length < totalNeeded) break;
         const bodyStr = buf.subarray(sepIdx + sepLen, totalNeeded).toString('utf8');
         buf = buf.subarray(totalNeeded);
-        try {
-          onMessage(parseJsonExact(bodyStr), 'content-length');
-        } catch (err) {
-          if (onParseError) onParseError(err);
-        }
+        read(bodyStr, 'content-length');
       } else {
         const nlIdx = buf.indexOf(0x0a);
         if (nlIdx === -1) break;
         const lineStr = buf.subarray(0, nlIdx).toString('utf8').trim();
         buf = buf.subarray(nlIdx + 1);
         if (!lineStr) continue;
-        try {
-          onMessage(parseJsonExact(lineStr), 'ndjson');
-        } catch (err) {
-          if (onParseError) onParseError(err);
-        }
+        read(lineStr, 'ndjson');
       }
     }
   };
@@ -12247,11 +12246,23 @@ function cmdMcpWrap(args) {
     sendToClient(msg);
   };
 
-  const feedClient = createJsonRpcReader(onClientMessage, (err) => {
+  // A message that cannot be looked through, such as one with thousands of levels, is not passed on. Who waits for an answer to it gets one.
+  const answerUnread = (err, text = '', send = sendToClient) => {
+    let id;
+    try {
+      ({ id } = JSON.parse(text));
+    } catch {
+      return; // no JSON, so nobody can be waiting for this id
+    }
+    if (id !== undefined && id !== null) send({ jsonrpc: '2.0', id, error: { code: -32600, message: `GUARDS.md could not look through this message, so it was not passed on (${err.message})` } });
+  };
+  const feedClient = createJsonRpcReader(onClientMessage, (err, text) => {
     process.stderr.write(`guards-md mcp-wrap client frame parse error: ${err.message}\n`);
+    answerUnread(err, text);
   });
-  const feedChild = createJsonRpcReader(onChildMessage, (err) => {
+  const feedChild = createJsonRpcReader(onChildMessage, (err, text) => {
     process.stderr.write(`guards-md mcp-wrap server frame parse error: ${err.message}\n`);
+    answerUnread(err, text);
   });
 
   endWhenNobodyReads(() => child.kill());

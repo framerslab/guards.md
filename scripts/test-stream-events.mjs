@@ -304,7 +304,7 @@ test('A long value after Bearer is taken out to its end, and what only looks lik
 const named = {
   password: ['correct-horse-9xyz', 'PASSWORD'],
   db_password: ['it"s-a-long-0ne', 'PASSWORD'],
-  userPassword: [`two'quotes'and"more"7`, 'PASSWORD'],
+  userPassword: [`two'quotes'and"more"7x9`, 'PASSWORD'],
   SecretAccessKey: [`wJalr${'XUtnFEMI/K7MDENG/bPxRfiCYzzzzzzKEY'}`, 'AWS_KEY'],
   API_KEY: ['abcd1234abcd1234', 'ENV_SECRET_ASSIGNMENT'],
   client_secret: ['"abcd1234abcd1234"', 'ENV_SECRET_ASSIGNMENT'],
@@ -374,7 +374,10 @@ test('A value with line breaks is taken out whole, and labels, messages and rule
     { password: 'is invalid' }, { password: 'Wrong password' }, { password: 'has already been used' },
     { translations: { password: 'Mot de passe' } }, { translations: { password: 'Passwort' } }, { translations: { apiKey: 'API-Schlüssel' } }, { errors: { password: 'must contain a digit' } },
     { errors: { password: ['パスワードが一致しません'] } }, { selectors: { password: 'input[type=password]' } }, { selectors: { password: '#login-password' } }, { rules: { password: 'required|min:8' } },
-    { patterns: { password: '^.{8,64}$' } }, { password: 'the cat is on my roof' },
+    { patterns: { password: '^.{8,64}$' } }, { password: 'the cat is on my roof' }, { labels: { password: 'Password*', resetPassword: 'Zurücksetzen!' } }, { labels: { password: '密码（必填，8位）' } },
+    { columns: { password: 'varchar(255)' } }, { rules: { password: 'min:8,max:64' } }, { errors: { password: 'ERR_PASSWORD_422' } }, { testIds: { password: 'login-password-input-1' } },
+    { selectors: { password: 'input#password' } }, { password: 'env:DB_PASSWORD_2' }, { password: 'ssm:/prod/db/password1' }, { apiKey: 'x-api-key-2024-10' }, { data: [{ secretKey: 'db-password-v2' }] },
+    { privateKey: 'certs/server2.key' }, { accessToken: 'ACCESS_TOKEN_V2' },
   ]) {
     assert.equal(policy('block').guardToolCall({ toolName: 't', args }).decision, 'allow', JSON.stringify(args));
     assert.deepEqual(createGuardPipeline().guardToolOutput({ output: args }).output, args);

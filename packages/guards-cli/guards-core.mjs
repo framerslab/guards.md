@@ -1682,16 +1682,19 @@ function withoutOverlaps(hits) {
 // In an object the name that makes a value a secret stands apart from it: { password: '...' }. So a text under such a name is also read as
 // name="value", and what is found inside the value counts. A list passes on the name it stands under.
 const SECRET_FIELD_RE = /pass(?:word|wd|phrase)|pwd|key|token|secret|twilio/i;
-const PASSWORD_FIELD_RE = /pass(?:word|wd|phrase)|pwd/i;
 
-// What stands under such a name and is no secret. An object holds labels, messages, rules and names of fields there far more often than text does,
-// { labels: { password: 'Mot de passe' } }. So only one word with a number or a sign in it counts, and a passphrase of several words is left alone.
-const FIELD_RULE_RE = /^[#.][\w-]+$|\[[^\]]*=[^\]]*\]|^(?:[a-z_]+(?::[^|]*)?\|)+[a-z_]+(?::[^|]*)?$|^\^.*\$$/; // #login-password, input[type=password], required|min:8, ^.{8,}$
-function saysNoSecret(name, value) {
-  if (value.length < 8 || (value.length <= 256 && !isValidPasswordValue(value, true, false, true))) return true;
-  if (/ /.test(value) || !/\d|[^\p{L}\p{M}\w.:/\s-]/u.test(value) || (value.length <= 256 && FIELD_RULE_RE.test(value))) return true;
-  if (PASSWORD_FIELD_RE.test(name)) return false;
-  return /^[A-Z]+(?:_[A-Z]+)+(?:_\d{1,2})?$|^(?:~|\.{1,2})?[\\/][a-z]+[\\/]|^~[\\/]|^[A-Za-z]:[\\/]/.test(value);
+// An object holds labels, messages, rules and names there far more often than text does: { labels: { password: 'Mot de passe' } }, password: 'min:8,max:64',
+// secretKey: 'db-password-v2'. All of these can be read: each part is a word, a short number, or a word with a short number behind it. Only what has
+// another part counts as a secret, and a passphrase of several words is left alone.
+const WORD_RE = /^(?:[a-z]+|[A-Z]+|[A-Z]?[a-z]+(?:[A-Z][a-z]{2,})+|[A-Z][a-z]+)$/; // word, WORD, Word, twoWords
+function isReadable(value) {
+  const isJoined = /[:/\\._#()<>=|,;-]/.test(value);
+  return value.split(/[^\p{L}\p{M}\d]+/u).every((part) => part === '' || WORD_RE.test(part) || /^[A-Za-z]?\d{1,4}$/.test(part) || /[^\x00-\x7f]/.test(part)
+    || (isJoined && /^(?:(?:[a-z]{3,}|[A-Z]{3,}|[A-Z][a-z]{2,})(?:\d{1,3}|25519)|1password)$/.test(part)));
+}
+function saysNoSecret(value) {
+  if (value.length < 8 || (value.length <= 256 && (!isValidPasswordValue(value, true, false, true) || isReadable(value)))) return true;
+  return value.includes(' ') || /^(?:~|\.{1,2})?[\\/][a-z]+[\\/]|^~[\\/]|^[A-Za-z]:[\\/]/.test(value);
 }
 
 /** Like scanDeterministic, for a text that stands in an object under a name, or in a list under it. */
@@ -1700,7 +1703,7 @@ export function scanNamedText(name, text, opts = {}) {
   if (!text || typeof name !== 'string' || opts.enabled === false) return hits;
   if (!SECRET_FIELD_RE.test(name) && !(Array.isArray(opts.customDetectors) && opts.customDetectors.length > 0)) return hits;
   const value = text.trim().replace(/^(["'`])([^]*)\1$/, '$2');
-  if (saysNoSecret(name, value)) return hits;
+  if (saysNoSecret(value)) return hits;
   const lead = text.indexOf(value);
   const quote = value.includes('"') && !value.includes("'") ? "'" : '"';
   const before = `${name.slice(-64)}=${quote}`;
@@ -3244,8 +3247,7 @@ export function filesInCall(toolName, args, isThere = null) {
   const addAll = (text) => {
     for (const one of new Set([text, ...text.split(/[\n\r,]+/).slice(0, 1000)])) if (one.trim() && one.length <= 4096) add(one.trim(), pathSpellings(one));
   };
-  const walk = (value, name, inFiles, depth) => {
-    if (depth > 64) return;
+  const walk = (value, name, inFiles, isTop = false) => {
     const field = name.replace(/[_\-. ]/g, '').toLowerCase();
     const isCommand = COMMAND_FIELD_RE.test(field) || (isTerminal && /^(?:script|input|chars|text|keys)$/.test(field));
     const isText = TEXT_FIELD_RE.test(field);
@@ -3254,13 +3256,13 @@ export function filesInCall(toolName, args, isThere = null) {
       // ["cat", ".env"] is one command, ["cd src", "cat .env"] are two.
       if (isCommand && field !== 'commands' && value.length > 1 && value.every((one) => typeof one === 'string') && !/\s/.test(value[0])) {
         commandFiles(value.map((one) => `'${one.replace(/'/g, "'\\''")}'`).join(' '), found);
-      } else for (const one of value) walk(one, name, inFiles, depth + 1);
+      } else for (const one of value) walk(one, name, inFiles);
       return;
     }
     if (value && typeof value === 'object') {
       for (const [key, one] of Object.entries(value)) {
         if (isFile && /[./]/.test(key)) add(key, pathSpellings(key)); // { files: { '.env': 'A=1' } }
-        walk(one, key, inFiles || isFile, depth + 1);
+        walk(one, key, inFiles || isFile);
       }
       return;
     }
@@ -3272,11 +3274,11 @@ export function filesInCall(toolName, args, isThere = null) {
       } catch {
         // it only starts like JSON
       }
-      if (held && typeof held === 'object') return walk(held, name, inFiles, depth + 1);
+      if (held && typeof held === 'object') return walk(held, name, inFiles);
     }
-    if (isCommand || (depth === 0 && isTerminal)) commandFiles(value.replace(/\{enter\}/gi, '\n'), found);
+    if (isCommand || (isTop && isTerminal)) commandFiles(value.replace(/\{enter\}/gi, '\n'), found);
     else if (isText) return;
-    else if (isFile || depth === 0 || (inFiles && LOOSE_FIELD_RE.test(field))) addAll(value);
+    else if (isFile || isTop || (inFiles && LOOSE_FIELD_RE.test(field))) addAll(value);
     else if (value.length < 1024 && !/[\n\r\0]/.test(value)) {
       const paths = pathSpellings(value);
       if (/^(?:view-source:)?file:/i.test(value.trim())) add(value, paths);
@@ -3293,7 +3295,7 @@ export function filesInCall(toolName, args, isThere = null) {
   const patch = typeof args === 'string' ? args : /patch|diff/.test(tool) ? [args?.patch, args?.input, args?.command, args?.diff, args?.content].find((one) => typeof one === 'string' && one) : '';
   const patched = /patch|diff/.test(tool) ? extractCorePatchTargets(patch) : [];
   for (const one of patched) add(one, [one]);
-  if (typeof args !== 'string' || patched.length === 0) walk(args, '', false, 0);
+  if (typeof args !== 'string' || patched.length === 0) walk(args, '', false, true);
   // { directory: 'config', filename: 'prod.json' } is one file.
   const folders = args && typeof args === 'object' ? Object.entries(args).filter(([key, one]) => typeof one === 'string' && one.length <= 1024 && FOLDER_FIELD_RE.test(key.replace(/[_\-. ]/g, '').toLowerCase())).map(([, one]) => one.replace(/^file:\/\//i, '')) : [];
   for (const one of found) {

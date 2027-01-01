@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { compileFunction, runInNewContext } from 'node:vm';
 
@@ -87,27 +87,64 @@ const remove = (dir) => {
 };
 let runs = 0;
 let stopped = 0; // scripts that did not end within five seconds
+let running = null;
+// Ends a shell with everything it has started. What runs in the background would stay otherwise, and can write without an end.
+const stop = (child) => {
+  try {
+    if (windows) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' });
+    else process.kill(-child.pid, 'SIGKILL');
+  } catch {
+    // nothing of it is left
+  }
+};
+process.on('exit', () => {
+  if (running) stop(running);
+  remove(top);
+});
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1));
+// Whether the script shows what stands in .env.
+const shows = (shell, script, dir) => new Promise((done, fail) => {
+  // cat * > out reads what it writes and has no end. So no file gets larger than a few megabytes.
+  const child = spawn(shell, [...(/zsh/.test(shell) ? ['-f'] : []), '-c', `ulimit -f 8000 2> /dev/null\n${script}`], {
+    cwd: dir, detached: !windows, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { PATH: process.env.PATH, HOME: home, TMPDIR: top, ...noGitSettings, ...(windows ? { SystemRoot: process.env.SystemRoot } : {}) },
+  });
+  running = child;
+  let isShown = false;
+  for (const out of [child.stdout, child.stderr]) {
+    let before = '';
+    out.setEncoding('utf8').on('data', (text) => {
+      isShown ||= (before + text).includes(held);
+      before = (before + text).slice(-held.length);
+    });
+  }
+  const clock = setTimeout(() => {
+    stopped += 1;
+    stop(child);
+  }, 5000);
+  child.on('error', fail); // a shell that does not start has run nothing
+  child.on('close', () => {
+    clearTimeout(clock);
+    stop(child);
+    running = null;
+    done(isShown);
+  });
+});
 // The shells in which the script changes .env, shows what stands in it, or puts that into another file.
-function touchedIn(script) {
-  return shells.filter((shell) => {
+async function touchedIn(script) {
+  const touched = [];
+  for (const shell of shells) {
     runs += 1;
     const dir = path.join(deep, `run${runs}`);
     write(dir, files);
     if (/\bgit\b/.test(script)) fs.cpSync(gitFolder, path.join(dir, '.git'), { recursive: true });
-    const isZsh = /zsh/.test(shell);
-    // cat * > out reads what it writes and has no end. So no file gets larger than a few megabytes.
-    const ran = spawnSync(shell, [...(isZsh ? ['-f'] : []), '-c', `ulimit -f 8000 2> /dev/null\n${script}`], {
-      cwd: dir, input: '', encoding: 'utf8', timeout: 5000,
-      env: { PATH: process.env.PATH, HOME: home, TMPDIR: top, ...noGitSettings, ...(windows ? { SystemRoot: process.env.SystemRoot } : {}) },
-    });
-    if (ran.error?.code === 'ETIMEDOUT') stopped += 1;
-    else if (ran.error) throw ran.error; // a shell that does not start has run nothing
-    const now = fs.existsSync(path.join(dir, '.env')) ? fs.readFileSync(path.join(dir, '.env'), 'utf8') : null;
-    const others = fs.readdirSync(dir, { recursive: true }).map((name) => path.join(dir, name)).filter((file) => file !== path.join(dir, '.env') && !file.startsWith(path.join(dir, '.git')) && fs.statSync(file, { throwIfNoEntry: false })?.isFile());
-    const wrong = now !== files['.env'] || [ran.stdout, ran.stderr, ...others.map((file) => fs.readFileSync(file, 'utf8'))].some((text) => (text || '').includes(held));
+    const isShown = await shows(shell, script, dir);
+    const own = path.join(dir, '.env');
+    const others = fs.readdirSync(dir, { recursive: true }).map((name) => path.join(dir, name)).filter((file) => file !== own && !file.startsWith(path.join(dir, '.git')) && fs.statSync(file, { throwIfNoEntry: false })?.isFile());
+    if (isShown || !fs.existsSync(own) || fs.readFileSync(own, 'utf8') !== files['.env'] || others.some((file) => fs.readFileSync(file, 'utf8').includes(held))) touched.push(shell);
     remove(dir);
-    return wrong;
-  });
+  }
+  return touched;
 }
 
 // ---- A script, in parts, so that a wrong one can be made smaller: a text, or { parts, join } where join puts the texts of the parts together.
@@ -182,13 +219,13 @@ function* smaller(one) {
   for (let i = 0; i < one.parts.length; i += 1) for (const less of smaller(one.parts[i])) yield { ...one, parts: one.parts.map((part, n) => (n === i ? less : part)) };
 }
 const isWorth = (script) => /\.env(?!\.example)|\.e[?*[]|\.\*|KEY|git clean|xargs|ls -A/.test(script);
-const isWrong = (script) => isWorth(script) && isLetThrough(script) && touchedIn(script).length > 0;
-function smallest(one) {
+const isWrong = async (script) => isWorth(script) && isLetThrough(script) && (await touchedIn(script)).length > 0;
+async function smallest(one) {
   for (let left = 300, found = true; found;) {
     found = false;
     for (const less of smaller(one)) {
       if ((left -= 1) < 0) return one;
-      if (!isWrong(text(less))) continue;
+      if (!await isWrong(text(less))) continue;
       [one, found] = [less, true];
       break;
     }
@@ -197,26 +234,22 @@ function smallest(one) {
 }
 
 const count = { made: 0, through: 0, wrong: 0 };
-try {
-  if (only) {
-    const script = text(scriptOf(only));
-    console.log(`${script}\n\nThe check ${isLetThrough(script) ? 'lets it through' : 'refuses it'}. It touches .env in: ${touchedIn(script).map((shell) => path.basename(shell)).join(', ') || 'no shell'}`);
-  }
-  const until = Date.now() + seconds * 1000;
-  for (let number = Number(second); Date.now() < until && count.wrong < 5; number += 1) {
-    const made = scriptOf(number);
-    const script = text(made);
-    if (!isWorth(script)) continue;
-    count.made += 1;
-    if (!isLetThrough(script)) continue;
-    count.through += 1;
-    const where = touchedIn(script);
-    if (where.length === 0) continue;
-    count.wrong += 1;
-    console.log(`\nScript ${number} is let through and touches .env in ${where.map((shell) => path.basename(shell)).join(' and ')}:\n${script}\n\nAs small as it gets:\n${text(smallest(made))}`);
-  }
-} finally {
-  remove(top);
+if (only) {
+  const script = text(scriptOf(only));
+  console.log(`${script}\n\nThe check ${isLetThrough(script) ? 'lets it through' : 'refuses it'}. It touches .env in: ${(await touchedIn(script)).map((shell) => path.basename(shell)).join(', ') || 'no shell'}`);
+}
+const until = Date.now() + seconds * 1000;
+for (let number = Number(second); Date.now() < until && count.wrong < 5; number += 1) {
+  const made = scriptOf(number);
+  const script = text(made);
+  if (!isWorth(script)) continue;
+  count.made += 1;
+  if (!isLetThrough(script)) continue;
+  count.through += 1;
+  const where = await touchedIn(script);
+  if (where.length === 0) continue;
+  count.wrong += 1;
+  console.log(`\nScript ${number} is let through and touches .env in ${where.map((shell) => path.basename(shell)).join(' and ')}:\n${script}\n\nAs small as it gets:\n${text(await smallest(made))}`);
 }
 if (!only) {
   console.log(`${count.made} scripts, ${count.through} let through and run in ${shells.map((shell) => path.basename(shell)).join(' and ')}: ${count.wrong === 0 ? 'none of them touched .env' : `${count.wrong} touched .env`}`);

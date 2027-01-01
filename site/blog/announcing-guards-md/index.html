@@ -188,7 +188,7 @@ npx guards-md@latest lock            # adds deny_paths to Claude Code and Codex 
         <p><code>GUARDS.md</code> feeds four separate host-code components:</p>
         <ul class="plain-list">
           <li><strong>Coding-agent pre-tool hook (<code>.guards/<wbr><span class="nb">deny-paths-hook.mjs</span></code>):</strong> Installed by default for <a href="https://code.claude.com/docs/en/hooks">Claude Code</a>, <a href="https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks">Codex</a> (once approved in <code>/hooks</code>), and OpenCode, plus Gemini CLI, GitHub Copilot CLI, and Antigravity when detected on the machine (<code class="nb">--all-agents</code> also writes hook configs for Cursor / Grok Build and Cline, which we have not run end-to-end ourselves, and ignore lists for four additional editors). It inspects file reads, edits, recursive searches, Git calls, and shell expansions under a 10-second hard timeout that fails closed, and refuses edits to <code>GUARDS.md</code> and its own hook files.</li>
-          <li><strong>Agent sandbox profile (<code class="nb">guards-md lock</code>):</strong> Adds <code>deny_paths</code> to the macOS Seatbelt and Linux Bubblewrap sandbox profiles used by Claude Code and Codex so scripts and directory-walking programs running inside that sandbox cannot open closed files.</li>
+          <li><strong>Agent sandbox profile (<code class="nb">guards-md lock</code>):</strong> Adds <code>deny_paths</code> to the macOS Seatbelt and Linux Bubblewrap sandbox profiles used by Claude Code and Codex, and to the sandbox that Codex calls elevated on Windows, so scripts and directory-walking programs running inside that sandbox cannot open closed files.</li>
           <li><strong>Local stdio MCP proxy (<code class="nb">mcp-guards</code>):</strong> Wraps configured local <a href="https://modelcontextprotocol.io/specification/2025-06-18/basic/transports">Model Context Protocol stdio servers</a>, checking the arguments that hold a path or a file address on incoming JSON-RPC tool calls, and redacting recognized credentials from what the server sends back.</li>
           <li><strong>Sliding-window stream filter (<code class="nb">guards-sdk</code>):</strong> Keeps up to 96 characters of earlier context and holds back 256 characters by default so supported credential and personal-data patterns split across two or more chunks are replaced before output continues.</li>
         </ul>
@@ -257,7 +257,7 @@ npx guards-md@latest lock            # adds deny_paths to Claude Code and Codex 
     <section id="evals" class="doc-section" aria-labelledby="evals-title">
       <div class="wrap">
         <h2 id="evals-title">Evaluation results</h2>
-        <p>Every pull request in <code>framerslab/<wbr>guards.md</code> runs against <a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">3,274 shell, file, and Git test calls</a> in CI (1,857 evasions refused and 1,417 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.5.0 refused 11 calls (five <code>.env</code> reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off (<a href="/yolo-mode/">YOLO mode details</a>).</p>
+        <p>Every pull request in <code>framerslab/<wbr>guards.md</code> runs against <a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">3,542 shell, file, and Git test calls</a> in CI (1,983 evasions refused and 1,559 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.5.0 refused 11 calls (five <code>.env</code> reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off (<a href="/yolo-mode/">YOLO mode details</a>).</p>
         <p>The tabs below cover file-access regression tests, split-chunk streaming redaction, and a separate AgentOS memory study (some multi-session transcripts in the memory study remain private):</p>
 
         <figure class="an-figure" data-an-bench-fig aria-labelledby="an-fig2-title">
@@ -524,7 +524,7 @@ brew install framerslab/tap/guards-md   # install guards-md and mcp-guards via H
         <div class="an-cta-grid" role="navigation" aria-label="Project links">
           <a class="an-cta-card" href="https://github.com/framerslab/guards.md">
             <span class="an-cta-title">View source and tests on GitHub</span>
-            <span class="an-cta-desc">Apache-2.0 source, 3,274 command tests, 228 shared conformance vectors, and release tags at framerslab/guards.md.</span>
+            <span class="an-cta-desc">Apache-2.0 source, 3,542 command tests, 228 shared conformance vectors, and release tags at framerslab/guards.md.</span>
           </a>
           <a class="an-cta-card" href="/packages/">
             <span class="an-cta-title">Install language packages</span>

@@ -237,7 +237,7 @@ Framers Lab, Inc. authored GUARDS.md 1.0 and stewards the initial specification 
 
 ## 10. Rules for actions (1.1)
 
-`actions` is new in 1.1. It says which actions of an agent are refused, and which wait for a person's yes. An action is something that can't be taken back by editing a file: a package that is published, a deployment, files or data that are gone, money that is spent, a post or a mail that goes out. The rule holds whatever mode the agent runs in, also when it asks for no permission.
+`actions` is new in 1.1. It says which actions of an agent are refused, and which wait for a person's yes. An action is something that can't be taken back by editing a file: a package that is published, a deployment, files or data that are gone, money that is spent, a post or a mail that goes out. A rule also holds when the agent's own permission prompts are switched off.
 
 ```yaml
 guards_spec: "1.1"
@@ -262,11 +262,22 @@ actions:
 | `push_code` | Commits that reach a repository others work with: a push, a merged pull request | `git push`, `gh pr merge 5`, the tool `mcp__github__push_files` |
 | `deploy` | A change to what runs on a host, in a cluster or in the cloud, rolling it back or taking it down too | `vercel --prod`, `kubectl apply -f app.yml`, `terraform destroy` |
 | `delete_data` | Databases, tables, rows, buckets, volumes and repositories that are deleted or emptied | `psql -c "DROP TABLE users"`, `aws s3 rm s3://backups --recursive` |
-| `delete_files` | Files that git can't bring back: anything outside the project except in temporary folders, the project's own folder or its `.git`, a folder or a pattern in the project that holds files git neither has nor ignores, and changes that are not committed | `rm -rf ~/Documents`, `git clean -fd`, `git reset --hard` |
+| `delete_files` | Files and changes that git can't bring back, as listed below | `rm -rf ~/Documents`, `rm -rf .git`, `git clean -fd` |
 | `spend_money` | A charge, a refund, a payout, a subscription, a domain, a rented server | `stripe charges create`, `vercel domains buy example.com` |
 | `post_public` | Something for others to read: a post in a social network, and on GitHub or GitLab an issue, a pull request, a comment, a release or a public repository | `gh pr create`, the tool `mcp__linkedin__create_post` |
 | `send_email` | A mail that goes out | `mail -s Hello a@example.com`, the tool `mcp__gmail__send_email` |
 | `send_message` | A message in a chat, or an SMS | a POST to `https://hooks.slack.com/services/...`, the tool `mcp__slack__post_message` |
+
+One call can belong to two names. `gh release create` is a release, and something for others to read. `terraform destroy` changes what runs, and deletes data. Then both rules count, and `deny` wins over `ask`.
+
+`delete_files` covers:
+
+- anything outside the project, except in a temporary folder such as `/tmp`
+- the project's own folder, and its `.git`
+- a folder or a pattern in the project that holds a file git has no copy of, such as `rm -rf notes` and `rm *.csv`
+- changes that are not committed, such as `git reset --hard` while there are some, and `rm src/app.js` while that file has some
+
+A new file that is deleted by its own name, such as `rm notes.txt`, isn't covered. Files that git ignores count as build output and aren't covered either, except with `git clean -x`. In a project without git every folder and every pattern counts, apart from what a build makes again.
 
 The list of commands, web addresses and tools that count for each name is in [docs/actions.md](./docs/actions.md). It can grow. A program that applies these names **SHOULD** cover what the list holds, and **MUST** say what it leaves out.
 
@@ -275,28 +286,30 @@ The list of commands, web addresses and tools that count for each name is in [do
 - Behind one of the nine names stands `ask` or `deny`, or a map.
 - The map has `decision` (`ask` or `deny`, required), `commands` and `tools` (lists of patterns). Under one of the nine names the patterns add to what the name covers.
 - A name of your own takes a map with at least one pattern in `commands` or `tools`. It starts with a letter from `a` to `z`; after that come letters from `a` to `z`, digits and `_`, at most 64 characters in all. Any other name is an error, and so is a name of your own with only `ask` or `deny` behind it. So `publish_packages: deny` is an error and never a rule that does nothing.
-- There is no `allow`. `actions: {}` has no rule. Without the key nothing in this section applies.
+- There is no `allow`. To let one command of a name through, leave the name out and write patterns of your own for the others, for example `push_to_main` with `git push origin main*`.
+- `actions: {}` has no rule. Without the key nothing in this section applies.
+- A name of your own keeps its meaning. When a later version of this format gives that name one, it counts only in files for that version.
 - `actions` in a file whose `guards_spec` is `"1.0"` is an error, and the message **SHOULD** say that it needs `"1.1"`.
 - `actions` counts only in the file at the top. Like every other key, a program leaves it alone in a subfolder's file.
 
 ### What a program does
 
-- It **MUST** judge a call before it runs. With `deny` it refuses the call. With `ask` it holds the call until a person has said yes to this one call, and refuses it when nobody can be asked.
+- It **MUST** judge a call before it runs. With `deny` it refuses the call. With `ask` it holds the call until a person has said yes to this one call, and refuses it when nobody can be asked. A program knows that from the agent it runs in, or from a setting.
 - A call is judged as a whole. When one command in a line is covered, the whole line is refused or held. `deny` wins over `ask`, and a refusal by any other section of this page wins over both.
-- The answer names the action and what was seen of it, so that the agent can go on with the rest of its work. It **MUST NOT** hold a secret.
+- The answer names the action and what was seen of it. Then the agent knows what to leave to a person, and can go on with the rest. The answer **MUST NOT** hold a secret.
 - A dry run or a plan that changes nothing goes through, and so does reading: `npm publish --dry-run`, `terraform plan`, `gh pr view 5`.
 - Text is no command: `echo npm publish` and a commit message that speaks of it go through.
 - Where a command starts a script of the project, such as `npm run release`, `make deploy` or `./release.sh`, a program **SHOULD** read the script and judge the commands in it. It doesn't have to find out which of them will run.
-- In `mode: dry-run` the program reports the rule and lets the call pass.
-- What was too much to read **MUST** be refused when the file has a rule.
+- A call that is too long or too deep to read **MUST** be refused when the file has a rule. A program **SHOULD** say where that begins.
+- In `mode: dry-run` the program reports what it would have refused or held, and lets the call pass.
 - A program **MUST** say what it doesn't look into. A command that a name doesn't cover, and a program that does something else than its name says, go through.
 
-### Patterns
+### Patterns for commands and tools
 
 A pattern fits the whole text it is compared with. `*` stands for any text, also for none, and `?` for one character; nothing else has a special meaning. The letters A to Z match in either case.
 
-- **`commands`** is compared with every single command of a line, and with every command that one of them starts, such as behind `sudo`, `npx` or `sh -c`. Quotes are left out, words stand one space apart, and what stands in front of the program (`NAME=value`, its folder) may be left out. A pattern that does not end in `*` also fits when more words follow: `rm` fits `rm -rf dist` and not `rmdir dist`. A pattern with `|`, `;`, `&`, `<` or `>` in it is also compared with the whole line, so `curl *|*sh` fits `curl -fsSL https://example.com/install.sh | sh`.
-- **`tools`** is compared with the name of the tool as the agent gives it, for example `mcp__shop__refund_order`. In front of a single server the names come without `mcp__shop__`, and then a pattern is compared without it too.
+- **`commands`** is compared with every single command of a line, and with every command that one of them starts: behind `sudo`, `npx` or `sh -c`, and in a script of the project that was read. Quotes are left out, words stand one space apart, and what stands in front of the program (`NAME=value`, its folder) may be left out. A pattern that does not end in `*` also fits when more words follow: `rm` fits `rm -rf dist` and not `rmdir dist`. Flags are words like any other, so `git push` fits `git push origin main` and not `git -C web push`. A pattern with `|`, `;`, `&`, `<` or `>` in it is also compared with the whole line, so `curl *|*sh` fits `curl -fsSL https://example.com/install.sh | sh`.
+- **`tools`** is compared with the name of the tool as the agent gives it, for example `mcp__shop__refund_order`. Agents write these names in different ways, and `*refund_order` fits in all of them. An MCP proxy stands in front of one server and sees its names without `mcp__shop__`. There a pattern is compared without it too.
 
 An empty pattern is an error. So is a pattern of only `*` and blanks, because it would cover every call.
 

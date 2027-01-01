@@ -77,7 +77,7 @@ actions:
     tools: ["*run_migration"]
 ```
 
-The specification says [how a pattern is compared](../SPEC.md#patterns-1). Flags count as words there, so `git push` doesn't fit `git -C web push`. Where nobody watches the agent, don't give it a token that can publish or deploy in the first place.
+The specification says [how a pattern is compared](../SPEC.md#patterns-for-commands-and-tools). Flags count as words there, so `git push` doesn't fit `git -C web push`. Where nobody watches the agent, don't give it a token that can publish or deploy in the first place.
 
 ## How a command is read
 

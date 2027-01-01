@@ -212,6 +212,35 @@ group(() => {
   for (const [rel, text] of Object.entries(own)) is(rel + ' comes back byte for byte', p.same(rel, text), p.text(rel));
 });
 
+const asks = (p) => (tool_name, tool_input) => p.run(process.execPath, [hook, '--agent', 'claude', '--event', 'pre'], p.dir, {}, JSON.stringify({ hook_event_name: 'PreToolUse', cwd: p.dir, tool_name, tool_input })).exit;
+
+group(() => {
+  const p = place('settings of agents that are not set up');
+  const own = { '.zed/settings.json': '{ "tab_size": 2 }\n', '.qwen/settings.json': '{}\n', '.qwen/QWEN.md': '# Notes\n', '.factory/hooks.json': '{}\n', '.kiro/agents/a.json': '{}\n', '.aiignore': 'dist\n' };
+  for (const [rel, text] of Object.entries(own)) p.put(rel, text);
+  p.git('init', '-q');
+  p.cli('init', '--agent', 'claude');
+  p.git('add', '-A');
+  p.git('-c', 'user.name=a', '-c', 'user.email=a@example.test', 'commit', '-qm', 'first', '--no-verify');
+  const ask = asks(p);
+  for (const rel of [...Object.keys(own), '.zed/tasks.json', '.factory/droids/a.md', '.kiro/hooks/mine.json']) is(rel + ' can be written', ask('Write', { file_path: p.file(rel), content: 'dist\n' }) === 0);
+  for (const command of ['rm -rf .zed', 'echo hi > .qwen/QWEN.md', 'echo build >> .aiignore', 'echo build > .aiignore', 'mv .factory .factory-old']) is(command + ' runs', ask('Bash', { command }) === 0);
+  for (const rel of Object.keys(own)) p.put(rel, own[rel] + '\n');
+  for (const command of ['git restore .', 'git checkout -- .', 'git stash', 'git reset --hard']) is(command + ' runs with changed settings', ask('Bash', { command }) === 0);
+});
+
+group(() => {
+  const p = place('settings of agents that are set up');
+  p.git('init', '-q');
+  p.cli('init', '--agent', 'claude,qwen,factory,kiro,zed,jetbrains');
+  const ask = asks(p);
+  for (const rel of [qwen, factory, kiro, '.zed/settings.json']) is(rel + ' is kept', ask('Write', { file_path: p.file(rel), content: '{}' }) === 2);
+  for (const command of ['rm -rf .qwen', 'rm -rf .kiro/hooks', 'rm .factory/hooks.json', 'mv .kiro .kiro-old', 'echo {} > .qwen/settings.json', 'sed -i "" s/a/b/ .factory/hooks.json', 'echo dist > .aiignore', 'rm .aiignore']) is(command + ' is refused', ask('Bash', { command }) === 2);
+  for (const rel of ['.zed/tasks.json', '.qwen/QWEN.md', '.factory/droids/a.md', '.kiro/agents/a.json', '.kiro/hooks/mine.json']) is(rel + ' can be written', ask('Write', { file_path: p.file(rel), content: 'x' }) === 0);
+  for (const command of ['echo build >> .aiignore', 'cat .qwen/settings.json', 'mkdir -p .factory/droids']) is(command + ' runs', ask('Bash', { command }) === 0);
+  is('the settings in the home folder are kept too', ask('Write', { file_path: path.join(p.env.HOME, qwen), content: '{}' }) === 2);
+});
+
 group(() => {
   const p = place('uninstall earlier agent files');
   p.put(factory, pretty({ PreToolUse: [entry('node "${FACTORY_PROJECT_DIR:-.}/.guards/deny-paths-hook.mjs" --agent factory --event pre')] }));

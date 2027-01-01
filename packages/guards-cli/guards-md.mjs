@@ -1399,11 +1399,32 @@ function runHookRuntime(deps) {
     for (const [place, texts] of either) for (const text of texts.slice(1)) checkIgnoreFiles(repoRootReal, toolName, new Map([...changed, [place, text]]));
   }
 
+  // Qwen Code, Factory Droid, Kiro and Zed keep other things in their folders as well. One file in each is ours, and only while
+  // our check, or for Zed our list, is in it: a project that has not set up that agent keeps its settings to itself.
+  const GUEST_FILES = { '.qwen': 'settings.json', '.factory': 'hooks.json', '.kiro': 'hooks/guards-md.json', '.zed': 'settings.json' };
+  const GUEST_RE = /^((?:[^/]+\/)*)(\.(?:qwen|factory|kiro|zed))(?:\/([^]*))?$/i;
+  function isGuestPath(rel) {
+    const [, before, folder, rest = ''] = GUEST_RE.exec(rel.replace(/\/+$/, '')) || [];
+    if (!folder) return false;
+    const file = GUEST_FILES[folder.toLowerCase()];
+    const named = rest.toLowerCase();
+    if (named && named !== file && !file.startsWith(`${named}/`)) return false;
+    const text = ignoreText(hPath.join(repoRootReal, before, folder, file));
+    if (folder.toLowerCase() !== '.zed') return Boolean(text) && text.includes('deny-paths-hook.mjs');
+    const note = ignoreText(hPath.join(repoRootReal, '.guards', 'managed.json'));
+    return Boolean(text) && text !== GONE && /"agents"\s*:\s*\[[^\]]*"zed"/.test(note || '');
+  }
+  // The same agent's settings in the home folder can switch the check off, so they count while it is set up here.
+  const isGuestAtHome = (rel) => {
+    const folder = /^(\.(?:qwen|factory|kiro))\/(?:settings|hooks)/i.exec(rel)?.[1];
+    return Boolean(folder) && isGuestPath(folder);
+  };
+
   // git runs what stands in .git/hooks, and .git/config says where it looks for them.
   const isOwnPath = (given) => {
     const rel = given.replace(/^(?:[\s\S]*\/)?\.github\/workflows(?:\/|$)/i, ''); // a workflow file is judged by what it holds: checkWorkflow
     if (/^\.pre-commit-config\.ya?ml$/i.test(rel) && !/guards/i.test(ignoreText(hPath.join(repoRootReal, rel)) || 'guards')) return false; // no step of ours in it
-    return rel !== '' && (isSelfProtectedPath(rel) || isSelfProtectedPath(`${rel}/x`) || /(?:^|\/)\.git\/(?:hooks(?:\/|$)|config$)/i.test(rel));
+    return rel !== '' && (isSelfProtectedPath(rel) || isSelfProtectedPath(`${rel}/x`) || isGuestPath(rel) || /(?:^|\/)\.git\/(?:hooks(?:\/|$)|config$)/i.test(rel));
   };
   // .env.example and id_ed25519.pub are made to be shown; a pattern that names them still holds.
   function isTemplate(rel, pat) {
@@ -1424,7 +1445,8 @@ function runHookRuntime(deps) {
       const inside = !hPath.relative(root, file).startsWith('..');
       const { eff, tests } = policyInFolder(repoRootReal, inside && rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
       // Outside the project only the agents' own settings in the home folder are kept: another project's GUARDS.md is not this one's.
-      const own = inside ? isOwnPath(rel) : Boolean(home) && !hPath.relative(home, file).startsWith('..') && CORE_OWN_RE.test(hPath.relative(home, file).replace(/\\/g, '/'));
+      const atHome = inside || !home ? '' : hPath.relative(home, file).replace(/\\/g, '/');
+      const own = inside ? isOwnPath(rel) : Boolean(atHome) && !atHome.startsWith('..') && (CORE_OWN_RE.test(atHome) || isGuestAtHome(atHome));
       if (isMutating && own) {
         if (eff.mode !== 'dry-run') emitProtocolDeny(`GUARDS.md self-protection blocked ${toolName} on "${rel}" ${HUMAN}`);
         process.stderr.write(`[dry-run] GUARDS.md self-protection flagged ${toolName} on "${rel}"\n`);
@@ -2439,9 +2461,9 @@ function runHookRuntime(deps) {
   const LEFT_OUT_RE = /^--?(?:exclude|exclude-dir|exclude-from|ignore|ignores|ignore-dir|ignore-pattern|ignore-glob|omit)$/;
   const OUTPUT_RE = /^(?:-o|-O|-out|--out|--output|--output-file|--output-document|--outfile|--out-file)$/;
   const TEMPLATE_RE = /\.(?:example|sample|template|defaults|dist|schema|d\.ts)$/i;
-  const OWN_HINT_RE = /guards\.(?:md|lock)$|[\\/]\.(?:guards|claude|codex|opencode|cursor|windsurf|clinerules|roo|gemini|agents|github|git|kimi-code|qwen|kiro|factory|amp|aider|continue|zed|trae|pre-commit)/i;
+  const OWN_HINT_RE = /guards\.(?:md|lock)$|[\\/]\.(?:guards|claude|codex|opencode|cursor|windsurf|clinerules|roo|gemini|agents|github|git|qwen|kiro|factory|aider|continue|zed|pre-commit)/i;
   // The policy, the hook and the settings that switch it on: a program nobody here knows is not let near them.
-  const CORE_OWN_RE = /(?:^|\/)(?:guards\.(?:md|lock)$|\.guards(?:\/|$)|\.claude\/(?:settings|hooks)|\.codex\/|\.cursor\/hooks|\.windsurf\/hooks|\.clinerules\/hooks|\.gemini\/(?:settings|config\/hooks)|\.agents\/hooks|\.opencode\/|\.github\/hooks|\.kimi-code\/|\.qwen\/|\.kiro\/(?:hooks|agents)|\.factory\/|\.amp\/|\.zed\/)/i;
+  const CORE_OWN_RE = /(?:^|\/)(?:guards\.(?:md|lock)$|\.guards(?:\/|$)|\.claude\/(?:settings|hooks)|\.codex\/|\.cursor\/hooks|\.windsurf\/hooks|\.clinerules\/hooks|\.gemini\/(?:settings|config\/hooks)|\.agents\/hooks|\.opencode\/|\.github\/hooks)/i;
   const ONLY_LOOKS_RE = /^(?:--check|--dry-run|--list-different|--diff|check|lint|validate|doctor|sync|verify-conformance|view|show|status)$/;
   const FOLDER_FILES_MAX = 200000;
   const FOLDER_TIME_MAX_MS = 2500;
@@ -3955,7 +3977,7 @@ function runHookRuntime(deps) {
       return [toCheckablePath(repoRootRaw, abs), toCheckablePath(repoRootReal, resolveRealPathBestEffort(abs))];
     };
     const isOwn = (cwd, file) => pathsAt(cwd, file).some(isOwnPath) || Boolean(workflowAt(repoRootReal, hPath.resolve(cwd, file)));
-    const isCore = (cwd, file) => pathsAt(cwd, file).some((rel) => CORE_OWN_RE.test(rel));
+    const isCore = (cwd, file) => pathsAt(cwd, file).some((rel) => CORE_OWN_RE.test(rel) || isGuestPath(rel));
     const deniedByName = (file) => policyInFolder(repoRootReal, '').tests.some(({ pat, re }) => re.test(file) && !isTemplate(file, pat));
 
     // This project's own policy and hook files that are on disk, named from its root.
@@ -3972,6 +3994,7 @@ function runHookRuntime(deps) {
           if (isOwn(repoRootReal, `${rel}/${file.rel}`)) ownList.push(`${rel}/${file.rel}`);
         }
       }
+      for (const [folder, file] of Object.entries(GUEST_FILES)) if (isGuestPath(folder)) ownList.push(`${folder}/${file}`);
       return ownList;
     };
     // The policy or hook file that `file` is, or that stands in the folder it names.
@@ -5478,7 +5501,7 @@ function runHookRuntime(deps) {
             if (!folder) return uncertain();
             const root = resolveRealPathBestEffort(folder);
             const files = ownFiles().filter((rel) => {
-              if (!CORE_OWN_RE.test(rel) || !/(?:^|\/)(?:GUARDS\.md|guards\.lock|deny-paths-hook\.mjs|custom-detectors\.json|settings(?:\.local)?\.json|hooks\.json|PreToolUse|guards-md\.json|guards-md-deny-paths\.js)$/.test(rel)) return false;
+              if (!(CORE_OWN_RE.test(rel) || isGuestPath(rel)) || !/(?:^|\/)(?:GUARDS\.md|guards\.lock|deny-paths-hook\.mjs|custom-detectors\.json|settings(?:\.local)?\.json|hooks\.json|PreToolUse|guards-md\.json|guards-md-deny-paths\.js)$/.test(rel)) return false;
               const abs = hPath.join(repoRootReal, rel);
               const near = hPath.relative(there, abs).replace(/\\/g, '/');
               return !leftOut.some(takesIn(near)) && (!paths.length || paths.some((path) => {

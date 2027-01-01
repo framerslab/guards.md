@@ -2940,7 +2940,7 @@ input[type="radio"] {
 
 .wb-template-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(17.5rem, 100%), 1fr));
   gap: 12px;
   margin-top: 10px;
 }
@@ -2948,12 +2948,15 @@ input[type="radio"] {
 .wb-tpl-card {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
   gap: 10px;
-  padding: 13px;
+  padding: 16px;
   border: var(--edge);
   border-radius: var(--radius);
   background: var(--surface);
+}
+
+.wb-tpl-card > button {
+  margin-top: auto;
 }
 
 .wb-tpl-title {

@@ -35,6 +35,18 @@ class ConformanceTest {
     private static final Path ROOT_GUARDS_MD = REPO_ROOT.resolve("GUARDS.md");
 
     @Test
+    void actionsBeforeVersion() {
+        String start = "---\nactions:\n  send_message: ask\n  deploy: deny\nguards_spec: ";
+        var error = assertThrows(GuardsParseException.class, () -> Guards.parsePolicy(start + "1.0\n---"));
+        assertEquals("GUARDS.md line 2: actions needs guards_spec: \"1.1\"", error.getMessage());
+        var root = Guards.parsePolicy(start + "1.1\n---");
+        var merged = Guards.mergeSubfolder(root, "---\nguards_spec: 1.0\nactions: bad\n---", "pkg");
+        assertEquals("1.1", merged.guardsSpec());
+        assertEquals(List.of("send_message", "deploy"), List.copyOf(merged.actions().keySet()));
+        assertEquals(root.actions(), merged.actions());
+    }
+
+    @Test
     void readerAgreement(@TempDir Path dir) throws IOException {
         Path file = dir.resolve("GUARDS.md");
         String head = "---\nguards_spec: 1.0\n";
@@ -48,13 +60,16 @@ class ConformanceTest {
         Files.writeString(file, head + "---\n# Règles", StandardCharsets.UTF_8);
         Guards.parsePolicy(file);
         var error = assertThrows(GuardsParseException.class,
-                () -> Guards.parsePolicy("---\nunknown: bad\nguards_spec: 1.1\n---"));
-        assertEquals("GUARDS.md line 3: this file is written for 1.1, and this program reads 1.0. Update the program",
+                () -> Guards.parsePolicy("---\nunknown: bad\nguards_spec: 1.2\n---"));
+        assertEquals("GUARDS.md line 3: this file is written for 1.2, and this program reads 1.0 and 1.1. Update the program",
                 error.getMessage());
         assertThrows(GuardsParseException.class, () -> Guards.matchDenyPath("x", List.of("x", "/")));
         byte[] path = "café/.env".getBytes(StandardCharsets.ISO_8859_1);
         assertTrue(Guards.matchDenyPathBytes(path, List.of("**/.env")));
         assertFalse(Guards.matchDenyPathBytes(path, List.of("caf�/.env")));
+        Files.write(file, "---\n# é\nguards_spec: 1.2\n---".getBytes(StandardCharsets.ISO_8859_1));
+        assertEquals(error.getMessage(), assertThrows(GuardsParseException.class,
+                () -> Guards.parsePolicy(file)).getMessage());
     }
 
     @Test

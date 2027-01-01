@@ -1,5 +1,7 @@
 # GUARDS.md for PHP
 
+The library passes `actions` (1.1) to your program. It does not stop commands itself.
+
 ## Install
 
 Copy `src/Guards.php` into your project under `src/`. Save this as `example.php` next to the `src` directory and run `php example.php` with PHP 8.1 or newer.
@@ -42,7 +44,7 @@ call `Guards::matchDenyPath` directly. The matcher compares each name that
 cannot be decoded as UTF-8 byte by byte.
 
 From this package directory in the repository, run `php test_guards.php` for
-the package tests and all 228 shared cases.
+the package tests and all 268 shared cases.
 
 ## Subfolders
 

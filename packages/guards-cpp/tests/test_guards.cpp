@@ -769,8 +769,10 @@ void test_reader() {
   refused(file("issuer: -\n"), 3);
   refused(file("issuer: ?\n"), 3);
   refused(file("issuer: %x\n"), 3);
-  wrong_file("---\nnew_key: x\n'guards_spec': 1.1\n---\n", 3,
-             "this file is written for 1.1, and this program reads 1.0. Update the program");
+  wrong_file("---\n# \xff\nguards_spec: 1.2\n---\n", 3,
+             "this file is written for 1.2, and this program reads 1.0 and 1.1. Update the program");
+  wrong_file("---\nnew_key: x\n'guards_spec': 1.2\n---\n", 3,
+             "this file is written for 1.2, and this program reads 1.0 and 1.1. Update the program");
   const auto policy = guards::parse_policy(file(
       "issuer: '  Example Lab  '\nlicense: \"a\tb\"\nallow_subdir_relax: TrUe\n"
       "redaction:\n  presets: [pii, pii]\n  allowlist: [one, one]\n  denylist:\n    - O'Brien # editor\n    - O'Brien\n"
@@ -836,10 +838,10 @@ void test_wrong_files() {
   wrong_file("{\"guards_spec\": \"1.0\"}\n", 1, "Missing opening YAML frontmatter delimiter \"---\"");
   wrong_file("--- \nguards_spec: \"1.0\"\n---\n", 1, "Missing opening YAML frontmatter delimiter \"---\"");
   wrong_file("---\nguards_spec: \"1.0\"\n --- \n", 3, "Indentation must use multiples of 2 spaces");
-  wrong_file("---\nguards_spec: \"2.0\"\n---\n", 2, "this file is written for 2.0, and this program reads 1.0. Update the program");
+  wrong_file("---\nguards_spec: \"2.0\"\n---\n", 2, "this file is written for 2.0, and this program reads 1.0 and 1.1. Update the program");
   // A file for a later version says so before one of its new keys is called unknown.
-  wrong_file("---\nguards_spec: \"1.1\"\nnew_key: true\n---\n", 2, "this file is written for 1.1, and this program reads 1.0. Update the program");
-  wrong_file("---\nguards_spec: next\n---\n", 2, "this file is written for an unknown version, and this program reads 1.0. Update the program");
+  wrong_file("---\nguards_spec: \"1.2\"\nnew_key: true\n---\n", 2, "this file is written for 1.2, and this program reads 1.0 and 1.1. Update the program");
+  wrong_file("---\nguards_spec: next\n---\n", 2, "this file is written for an unknown version, and this program reads 1.0 and 1.1. Update the program");
   wrong_file("---\nguards_spec:\n---\n", 2, "Write \"1.0\" behind guards_spec:");
   wrong_file(file("\tmode: enforce\n"), 3, "Write spaces in place of the tab");
   wrong_file(file("mode: enforce\t# loud\n"), 3, "Write spaces in place of the tab");
@@ -959,7 +961,7 @@ void test_wrong_files() {
   wrong_file(file("premise_guard:\n  revisions: maybe\n"), 4, "Invalid premise_guard.revisions \"maybe\"");
   wrong_file(file("premise_guard:\n  sure: true\n"), 4, "Unknown premise_guard key \"sure\"");
   // `actions` is no key of 1.0.
-  wrong_file(file("actions:\n  send_email: ask\n"), 3, "Unknown top-level key \"actions\"");
+  wrong_file(file("actions:\n  send_email: ask\n"), 3, "actions needs guards_spec: \"1.1\"");
 }
 
 void test_right_files() {
@@ -1087,6 +1089,21 @@ void test_subfolder() {
 }
 
 void test_merge() {
+  wrong_file("---\nactions: {}\nguards_spec: 1.0\n---", 2, "actions needs guards_spec: \"1.1\"");
+  const auto left = guards::parse_policy("---\nactions:\n  send_email: ask\n  deploy:\n    decision: ask\n"
+                                        "    commands: [one, two]\n    tools: [x]\nguards_spec: 1.1\n---");
+  const auto right = guards::parse_policy("---\nguards_spec: 1.1\nactions:\n  deploy:\n    decision: deny\n"
+                                         "    commands: [two, three]\n    tools: [y]\n  delete_data: deny\n---");
+  const auto lower = guards::merge_policies(left, "---\nguards_spec: 1.0\nactions: bad\n---", "pkg");
+  check(lower.guards_spec == "1.1" && lower.actions.at("deploy").decision == "ask", "only root actions count");
+  const auto both = guards::combine_policies(left, right);
+  check(both.action_order == std::vector<std::string>{"send_email", "deploy", "delete_data"}, "root action order");
+  const auto& rule = both.actions.at("deploy");
+  check(rule.decision == "deny" && rule.commands == std::vector<std::string>{"one", "two", "three"} &&
+            rule.tools == std::vector<std::string>{"x", "y"}, "join both lists and keep deny");
+  check(guards::combine_policies(right, left).actions.at("deploy").decision == "deny", "deny in either order");
+  check(guards::combine_policies(guards::Policy{}, right).guards_spec == "1.1", "higher root version");
+
   const auto merged = [](const std::string& parent, const std::string& child) {
     return guards::combine_policies(guards::parse_policy(file(parent)), guards::parse_policy(file(child)));
   };

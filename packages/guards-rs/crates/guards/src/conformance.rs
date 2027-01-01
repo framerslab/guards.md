@@ -24,9 +24,10 @@ fn assert_subset(actual: &JsonValue, expected: &JsonValue, label: &str) -> Resul
         let Some(act_obj) = actual.as_object() else {
             return Err(format!("{label}: expected object"));
         };
-        if label.ends_with(".vaultAllowTools") && act_obj != exp_obj {
+        let whole = label.ends_with(".vaultAllowTools") || label.ends_with(".actions");
+        if whole && act_obj != exp_obj {
             return Err(format!(
-                "{label}: vaultAllowTools mismatch, expected {}, got {}",
+                "{label}: map mismatch, expected {}, got {}",
                 expected.to_pretty_string(),
                 actual.to_pretty_string()
             ));

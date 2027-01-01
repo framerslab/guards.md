@@ -24,7 +24,7 @@ actions:
 
 One call can belong to two names. `gh release create v1.2.0` belongs to `publish_package` and to `post_public`, and `git push heroku main` to `push_code` and to `deploy`. When one of the two says `deny`, the call is refused.
 
-**Who applies them.** In version 1.6.0 the check that `npx guards-md init --hooks` sets up applies these rules in your coding agent. The libraries for the other languages follow. The lists here are those of the check, and they can grow.
+**Who applies them.** The check that `npx guards-md init --hooks` sets up applies these rules in your coding agent, [`mcp-guards`](https://www.npmjs.com/package/mcp-guards) in front of an MCP server, and [`guards-sdk`](https://www.npmjs.com/package/guards-sdk) in your own JavaScript app. The libraries for the other languages read the rules from version 1.6.1 on and hand them to your program. They do not judge a command by themselves. The lists here are those of the check, and they can grow.
 
 - [What goes through](#what-goes-through)
 - [How a command is read](#how-a-command-is-read)

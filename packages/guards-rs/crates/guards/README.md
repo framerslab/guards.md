@@ -2,6 +2,8 @@
 
 Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is still writing it. For Rust 1.74 and newer. The only dependency is `regex-lite`.
 
+The library passes `actions` (1.1) to your program. It does not stop commands on its own.
+
 To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 
 ## Install

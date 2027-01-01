@@ -75,7 +75,7 @@ struct PremiseGuard {
   bool fail_open = true;
 };
 
-// For programs that keep their own rules in a Policy. The file format has no actions key.
+// GUARDS.md 1.1 supplies decision, tools and commands. The review list belongs to the caller.
 struct ActionRule {
   std::string decision;
   std::vector<std::string> tools;
@@ -104,6 +104,7 @@ struct Policy {
   PremiseGuard premise_guard;
   std::map<std::string, ActionRule> actions;
   Written written = {};
+  std::vector<std::string> action_order = {};  // names in file order
 
   // The kinds of secrets and personal data that this policy takes out, such as "OPENAI_KEY" and "EMAIL".
   std::vector<std::string> effective_categories() const;
@@ -2697,7 +2698,8 @@ inline constexpr std::string_view personal_kinds[] = {
 // it, and can hold seven keys more that do nothing in the format.
 inline constexpr std::string_view top_keys[] = {
     "$schema", "guards_spec",   "mode",    "deny_paths", "boundaries",         "redaction",     "pii_redaction",
-    "issuer",  "standard",      "license", "preset",     "allow_subdir_relax", "premise_guard", "anti_gaslighting"};
+    "issuer",  "standard",      "license", "preset",     "allow_subdir_relax", "premise_guard", "anti_gaslighting",
+    "actions"};
 inline constexpr std::string_view boundary_keys[] = {"input", "tool_call", "tool_output", "stream_output", "memory_write"};
 inline constexpr std::string_view redaction_keys[] = {
     "enabled",         "presets",         "categories",    "style",             "code_diff_immunity", "holdback_chars",
@@ -2972,14 +2974,17 @@ class PolicyReader {
     }
   }
 
-  static void read_version(std::string_view rest, std::size_t line) {
+  void read_version(std::string_view rest, std::size_t line) {
     if (rest.empty()) throw ParseError("Write \"1.0\" behind guards_spec:", line);
     const std::string name = unquoted(rest, line);
-    if (name == "1.0") return;
+    if (name == "1.0" || name == "1.1") {
+      policy_.guards_spec = name;
+      return;
+    }
     const bool number = !name.empty() && name.find_first_not_of("0123456789.") == std::string::npos &&
                         name.front() != '.' && name.back() != '.' && name.find("..") == std::string::npos;
     throw ParseError("this file is written for " + (number ? name : std::string("an unknown version")) +
-                         ", and this program reads 1.0. Update the program", line);
+                         ", and this program reads 1.0 and 1.1. Update the program", line);
   }
 
   // YAML also reads spellings such as +1 and .5 as numbers. Only x and o in the radix prefix are case sensitive.
@@ -3011,6 +3016,9 @@ class PolicyReader {
     }
     std::string value = unquoted(raw, line);
     if (spaces(value).empty()) throw ParseError(empty, line);
+    if ((key == "commands" || key == "tools") && value.find_first_not_of("* ") == none) {
+      throw ParseError("Add a character other than a star or space to the pattern", line);
+    }
     if (key == "deny_paths") check_pattern(value, line);
     if (key == "presets" && !one_of(Words{"pii", "financial", "clinical", "secrets"}, value)) {
       throw ParseError("Unknown PII preset " + in_quotes(value), line);
@@ -3155,7 +3163,31 @@ class PolicyReader {
     }
   }
 
-  void read_map(const std::string& section, std::size_t indent) {
+  static std::string decision(std::string_view raw, std::size_t line) {
+    const auto value = unquoted(raw, line);
+    if (value != "ask" && value != "deny") throw ParseError("Choose ask or deny for this action", line);
+    return value;
+  }
+
+  void read_action(const std::string& name, std::string_view rest, std::size_t line) {
+    if (name.size() > 64 || name.front() < 'a' || name.front() > 'z' ||
+        name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != none) {
+      throw ParseError("Start the action name with a lowercase letter and use up to 64 lowercase letters, digits or underscores", line);
+    }
+    ActionRule rule;
+    if (rest.empty()) read_map("actions." + name, 4, &rule);
+    else rule.decision = decision(rest, line);
+    if (rule.decision.empty()) throw ParseError("Give " + name + " a decision of ask or deny", line);
+    if (rule.commands.empty() && rule.tools.empty() &&
+        !one_of(Words{"publish_package", "push_code", "deploy", "delete_data", "delete_files",
+                      "spend_money", "post_public", "send_email", "send_message"}, name)) {
+      throw ParseError("Give " + name + " at least one command or tool pattern", line);
+    }
+    policy_.actions.emplace(name, std::move(rule));
+    policy_.action_order.push_back(name);
+  }
+
+  void read_map(const std::string& section, std::size_t indent, ActionRule* rule = nullptr) {
     std::set<std::string> seen;
     const bool tool = section == "vault_allow_tools";
     const bool redaction = section == "redaction" || section == "pii_redaction";
@@ -3168,7 +3200,7 @@ class PolicyReader {
       if (dash(text)) throw ParseError("Unexpected list item without a parent key", line);
       if (!setting.colon || setting.colon == none) throw ParseError("Malformed key-value line " + in_quotes(text), line);
       const auto name = spaces(text.substr(0, setting.colon));
-      if (name.empty() || needs_quotes(name, false) || name[0] == '[' || (tool && no_text(name))) {
+      if (name.empty() || needs_quotes(name, false) || name[0] == '[' || ((tool || section == "actions") && no_text(name))) {
         throw ParseError("Write a plain key, or put its name in quotes", line);
       }
       const std::string key = unquoted(name, line);
@@ -3183,6 +3215,20 @@ class PolicyReader {
       const std::string field = section.empty() ? key : section + "." + key;
       if (!seen.insert(key).second) throw ParseError("Duplicate key " + in_quotes(field), line);
       const auto rest = spaces(text.substr(setting.colon + 1));
+      if (rule) {
+        if (key == "decision") rule->decision = decision(rest, line);
+        else if (key == "commands") rule->commands = read_list(row, rest, key, field);
+        else if (key == "tools") rule->tools = read_list(row, rest, key, field);
+        else throw ParseError("Use only decision, commands or tools under an action", line);
+        continue;
+      }
+      if (section == "actions") {
+        read_action(key, rest, line);
+        continue;
+      }
+      if (!indent && key == "actions" && policy_.guards_spec != "1.1") {
+        throw ParseError("actions needs guards_spec: \"1.1\"", line);
+      }
       if (tool) {
         policy_.pii_redaction.vault_allow_tools[key] = read_list(row, rest, field, field);
         continue;
@@ -3210,7 +3256,7 @@ class PolicyReader {
         else if (key == "presets") p.presets = std::move(list);
         else if (key == "allowlist") p.allowlist = std::move(list);
         else p.denylist = std::move(list);
-      } else if (one_of(Words{"boundaries", "redaction", "pii_redaction", "premise_guard", "anti_gaslighting", "vault_allow_tools"}, key)) {
+      } else if (one_of(Words{"actions", "boundaries", "redaction", "pii_redaction", "premise_guard", "anti_gaslighting", "vault_allow_tools"}, key)) {
         if (rest == "{}") continue;
         if (!rest.empty()) {
           if (key == "vault_allow_tools") throw ParseError(field + " must map tool names to explicit argument-key arrays", line);
@@ -3561,6 +3607,28 @@ inline Policy merge_policies(const Policy& parent, const Policy& child) {
 
 inline Policy combine_policies(const Policy& parent, const Policy& child) {
   Policy out = parent;
+  if (child.guards_spec == "1.1") out.guards_spec = "1.1";
+  // Policies made by callers may have rules without a recorded file order.
+  if (!parent.actions.empty() || !child.actions.empty()) {
+    std::set<std::string> names;
+    out.action_order.clear();
+    for (const Policy* source : {&parent, &child}) {
+      for (const auto& name : source->action_order) {
+        if (source->actions.count(name) && names.insert(name).second) out.action_order.push_back(name);
+      }
+      for (const auto& entry : source->actions) {
+        if (names.insert(entry.first).second) out.action_order.push_back(entry.first);
+      }
+    }
+    for (const auto& [name, rule] : child.actions) {
+      auto [it, added] = out.actions.emplace(name, rule);
+      if (added) continue;
+      auto& current = it->second;
+      if (rule.decision == "deny") current.decision = "deny";
+      current.commands = detail::together(current.commands, rule.commands);
+      current.tools = detail::together(current.tools, rule.tools);
+    }
+  }
   out.allow_subdir_relax = false;
   out.written = Written();
   if (child.mode == "enforce") out.mode = "enforce";

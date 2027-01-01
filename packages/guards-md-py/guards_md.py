@@ -131,6 +131,7 @@ _VALID_TOP_KEYS = frozenset(
     (
         "$schema",
         "guards_spec",
+        "actions",
         "issuer",
         "standard",
         "license",
@@ -203,6 +204,7 @@ def create_default_guards_policy() -> Dict[str, Any]:
     """Return the default strict GUARDS.md 1.0 policy (enforce mode, deny-all vault)."""
     return {
         "guardsSpec": "1.0",
+        "actions": {},
         "issuer": "Framers Lab, Inc.",
         "standard": "GUARDS.md 1.0",
         "license": "Apache-2.0",
@@ -323,6 +325,8 @@ def _parse_list_string(raw: str, line_num: int, key: str) -> str:
         raise GuardsPolicyParseError(f'Unknown category "{value}"', line_num)
     elif key == "presets" and value not in VALID_PRESETS:
         raise GuardsPolicyParseError(f'Unknown preset "{value}"', line_num)
+    elif key in ("commands", "tools") and not value.strip(" *"):
+        raise GuardsPolicyParseError("Give the pattern more than stars and spaces", line_num)
     elif raw.startswith("!"):
         raise GuardsPolicyParseError("Put quotes around text starting with !", line_num)
     return value
@@ -412,9 +416,10 @@ class _ParsedPolicy(dict):
         return result
 
 
-def _header_settings(lines: List[str], *, require_version: bool = True) -> int:
+def _header_settings(lines: List[str], *, require_version: bool = True) -> Tuple[int, str]:
     """Check the version first and find the limit even if denylist comes first."""
     found = False
+    version = ""
     redaction = False
     limit = None
     for number, raw in enumerate(lines[1:], 2):
@@ -432,9 +437,10 @@ def _header_settings(lines: List[str], *, require_version: bool = True) -> int:
                     version = _unquote_string(value, number)
                 except GuardsPolicyParseError:
                     continue  # Report malformed quotes in file order.
-                if value and value[0] not in "[{*&|>@%`" and version != "1.0" and not _BAD_BLANK.search(value):
+                if (value and value[0] not in "[{*&|>@%`" and version not in ("1.0", "1.1")
+                        and not _BAD_BLANK.search(value)):
                     raise GuardsPolicyParseError(
-                        f"this file is written for {version}, and this program reads 1.0. Update the program", number
+                        f"this file is written for {version}, and this program reads 1.0 and 1.1. Update the program", number
                     )
         elif redaction and limit is None:
             match = re.fullmatch(r"""  (["']?)max_token_chars\1 *: +0*([0-9]{1,5}) *(?: #.*)?""", raw)
@@ -442,7 +448,7 @@ def _header_settings(lines: List[str], *, require_version: bool = True) -> int:
                 limit = int(match[2])
     if require_version and not found:
         raise GuardsPolicyParseError('Add guards_spec: "1.0"', 1)
-    return limit or 2048
+    return limit or 2048, version
 
 
 def _check_denylist(term: str, limit: int, number: int) -> None:
@@ -458,8 +464,10 @@ def _set_scalar(policy: Dict[str, Any], section: str, key: str, raw: str, line: 
             policy[key] = text
         return
     if key == "guards_spec" and not section:
-        if _unquote_string(raw, line) != "1.0":
-            raise GuardsPolicyParseError("Expected guards_spec 1.0", line)
+        version = _unquote_string(raw, line)
+        if version not in ("1.0", "1.1"):
+            raise GuardsPolicyParseError("Use guards_spec 1.0 or 1.1", line)
+        policy["guardsSpec"] = version
         return
     value = _parse_scalar(raw, line, key)
     name, *parts = key.split("_")
@@ -505,6 +513,35 @@ def _set_scalar(policy: Dict[str, Any], section: str, key: str, raw: str, line: 
     target[field] = value
 
 
+def _read_list(raw: str, line: int, key: str, path: str) -> List[str]:
+    values = _parse_scalar(raw, line, key) if raw else []
+    if not isinstance(values, list):
+        raise GuardsPolicyParseError(f"Write {path} as a list or []", line)
+    return values
+
+
+_BUILTIN_ACTIONS = frozenset((
+    "publish_package", "push_code", "deploy", "delete_data", "delete_files",
+    "spend_money", "post_public", "send_email", "send_message",
+))
+
+
+def _action_decision(raw: str, line: int) -> str:
+    value = _unquote_string(raw, line)
+    if value not in ("ask", "deny"):
+        raise GuardsPolicyParseError("Choose ask or deny for the action", line)
+    return value
+
+
+def _finish_action(name: str, rule: Dict[str, Any], line: int) -> None:
+    if "decision" not in rule:
+        raise GuardsPolicyParseError(f"Give {name} a decision of ask or deny", line)
+    for key in ("commands", "tools"):
+        rule[key] = list(dict.fromkeys(rule.get(key, [])))
+    if name not in _BUILTIN_ACTIONS and not (rule["commands"] or rule["tools"]):
+        raise GuardsPolicyParseError(f"Give {name} a pattern in commands or tools", line)
+
+
 _SECTION_KEYS = {
     "boundaries": _VALID_BOUNDARY_KEYS,
     "redaction": _VALID_PII_KEYS,
@@ -515,13 +552,13 @@ _SECTION_KEYS = {
 
 
 def parse_guards_policy(markdown: str) -> Dict[str, Any]:
-    """Parse GUARDS.md YAML frontmatter strictly according to GUARDS.md 1.0."""
+    """Parse GUARDS.md YAML frontmatter strictly according to GUARDS.md 1.0 and 1.1."""
     lines = markdown.removeprefix("\ufeff").replace("\r\n", "\n").split("\n")
     if lines[0] != "---":
         raise GuardsPolicyParseError("Start the file with --- on its own line", 1)
-    limit = _header_settings(lines)
+    limit, version = _header_settings(lines)
     try:
-        return _parse_header(lines, limit)
+        return _parse_header(lines, limit, version)
     except GuardsPolicyParseError as exc:
         # Preserve the spelling of the section even for errors in nested lists.
         if exc.line and lines[exc.line - 1].startswith(" "):
@@ -535,9 +572,10 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
         raise
 
 
-def _parse_header(lines: List[str], limit: int) -> Dict[str, Any]:
+def _parse_header(lines: List[str], limit: int, version: str) -> Dict[str, Any]:
     policy = _ParsedPolicy(create_default_guards_policy())
     source = policy.source_lines = {}
+    action = None
     paths: Dict[str, List[str]] = {}
     # Each open level holds a map (no list) or the list being filled.
     stack: List[Tuple[str, Optional[List[str]]]] = [("", None)]
@@ -559,12 +597,15 @@ def _parse_header(lines: List[str], limit: int) -> Dict[str, Any]:
         pending = None
         if indent % 2 or depth >= len(stack):
             raise GuardsPolicyParseError("Indent each level by two spaces", number)
+        if action and depth <= 1:
+            _finish_action(action, policy["actions"][action], source[f"actions.{action}"])
+            action = None
         del stack[depth + 1:]
         prefix, entries = stack[-1]
         if item:
             if entries is None:
                 raise GuardsPolicyParseError("Indent list entries two spaces below their key", number)
-            owner = prefix.split(".")[-1] if depth <= 2 else ""
+            owner = prefix.rsplit(".", 1)[-1] if depth <= 2 or action else ""
             entry = _parse_list_string(content[1:].strip(" "), number, owner)
             if owner == "denylist":
                 _check_denylist(entry, limit, number)
@@ -575,11 +616,18 @@ def _parse_header(lines: List[str], limit: int) -> Dict[str, Any]:
         if colon < 0:
             raise GuardsPolicyParseError("Write a key followed by a colon and a space", number)
         raw_key = text[:colon].strip(" ")
-        key = _parse_list_string(raw_key, number, "vault_allow_tools") if depth == 2 else _unquote_string(raw_key, number)
+        if prefix == "actions":
+            key = _parse_list_string(raw_key, number, "actions")
+        elif depth == 2 and not action:
+            key = _parse_list_string(raw_key, number, "vault_allow_tools")
+        else:
+            key = _unquote_string(raw_key, number)
         if not key or key in FORBIDDEN_KEYS:
             raise GuardsPolicyParseError(f'Forbidden key "{key}"', number)
-        if depth < 2 and key not in (_VALID_TOP_KEYS if not depth else _SECTION_KEYS[prefix]):
-            raise GuardsPolicyParseError(f'Unknown {prefix or "top-level"} key "{key}"', number)
+        if depth < 2 and prefix != "actions":
+            allowed = _VALID_TOP_KEYS if not depth else _SECTION_KEYS[prefix]
+            if key not in allowed:
+                raise GuardsPolicyParseError(f'Unknown {prefix or "top-level"} key "{key}"', number)
         path = f"{prefix}.{key}" if prefix else key
         if path in source:
             raise GuardsPolicyParseError(f'Duplicate key "{key}"', number)
@@ -593,16 +641,35 @@ def _parse_header(lines: List[str], limit: int) -> Dict[str, Any]:
         rest = text[colon + 1:].strip(" ")
         if not rest:
             pending = path
-        if (not depth and key in _SECTION_KEYS) or (depth == 1 and key == "vault_allow_tools"):
+        if path == "actions" and version == "1.0":
+            raise GuardsPolicyParseError('actions needs guards_spec: "1.1"', number)
+        if prefix == "actions":
+            if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", key):
+                raise GuardsPolicyParseError("Use up to 64 lowercase letters, digits or _, starting with a letter", number)
+            action = key
+            policy["actions"][key] = {}
+            if rest:
+                policy["actions"][key]["decision"] = _action_decision(rest, number)
+            else:
+                stack.append((path, None))
+        elif action:
+            rule = policy["actions"][action]
+            if key == "decision":
+                rule[key] = _action_decision(rest, number)
+            elif key in ("commands", "tools"):
+                rule[key] = _read_list(rest, number, key, path)
+                if not rest:
+                    stack.append((path, rule[key]))
+            else:
+                raise GuardsPolicyParseError("Use decision, commands or tools in an action", number)
+        elif (not depth and (key in _SECTION_KEYS or key == "actions")) or (depth == 1 and key == "vault_allow_tools"):
             if not rest:
                 stack.append((path, None))
             elif rest != "{}":
                 raise GuardsPolicyParseError(f"{path} must be a mapping", number)
         elif depth == 2 or key in ("deny_paths", "presets", "categories", "allowlist", "denylist"):
             owner = "" if depth == 2 else key
-            values = _parse_scalar(rest, number, owner) if rest else []
-            if not isinstance(values, list):
-                raise GuardsPolicyParseError(f"Write {path} as a list or []", number)
+            values = _read_list(rest, number, owner, path)
             if depth == 2:
                 policy["piiRedaction"]["vaultAllowTools"][key] = values
             elif key == "deny_paths":
@@ -620,6 +687,8 @@ def _parse_header(lines: List[str], limit: int) -> Dict[str, Any]:
             _set_scalar(policy, prefix, key, rest, number)
     if pending:
         raise GuardsPolicyParseError(f"Give {pending} a value or an indented entry", source[pending])
+    if action:
+        _finish_action(action, policy["actions"][action], source[f"actions.{action}"])
     if not closed:
         raise GuardsPolicyParseError("End the rules with --- on its own line", len(lines))
     pii = policy["piiRedaction"]
@@ -3367,7 +3436,9 @@ def _assert_subset(actual: Any, expected: Any, label: str) -> None:
     if isinstance(expected, dict):
         if not isinstance(actual, dict):
             raise AssertionError(f"{label}: expected dict")
-        if label.endswith(".vaultAllowTools") and actual != expected:
+        if label.endswith(".actions") and list(actual) != list(expected):
+            raise AssertionError(f"{label}: expected names {list(expected)}, got {list(actual)}")
+        if label.endswith((".vaultAllowTools", ".actions")) and actual != expected:
             raise AssertionError(f"{label}: expected {expected}, got {actual}")
         for k, v in expected.items():
             if k not in actual:

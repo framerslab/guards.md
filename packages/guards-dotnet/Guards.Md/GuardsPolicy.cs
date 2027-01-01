@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 namespace Guards.Md;
 
 /// <summary>
-/// Exception thrown when a GUARDS.md 1.0 policy frontmatter document fails syntax or schema validation.
+/// Exception thrown when a GUARDS.md policy frontmatter document fails syntax or schema validation.
 /// </summary>
 public sealed class GuardsPolicyParseException : Exception
 {
@@ -122,7 +122,24 @@ public sealed class GuardsPremiseGuard
 }
 
 /// <summary>
-/// Parsed and validated GUARDS.md 1.0 policy configuration.
+/// A decision and the extra patterns supplied by the file.
+/// </summary>
+public sealed class GuardsActionRule
+{
+    public string Decision { get; set; } = "";
+    public List<string> Commands { get; set; } = new();
+    public List<string> Tools { get; set; } = new();
+
+    public GuardsActionRule Clone() => new()
+    {
+        Decision = Decision,
+        Commands = new List<string>(Commands),
+        Tools = new List<string>(Tools),
+    };
+}
+
+/// <summary>
+/// Parsed and validated GUARDS.md policy configuration.
 /// </summary>
 public sealed class GuardsPolicy
 {
@@ -136,6 +153,7 @@ public sealed class GuardsPolicy
     public GuardsBoundaries Boundaries { get; set; } = new();
     public GuardsPiiRedaction PiiRedaction { get; set; } = new();
     public GuardsPremiseGuard PremiseGuard { get; set; } = new();
+    public Dictionary<string, GuardsActionRule> Actions { get; set; } = new(StringComparer.Ordinal);
 
     // Defaults are not declarations when this file is read as a child.
     internal bool HasPaths { get; set; }
@@ -153,11 +171,12 @@ public sealed class GuardsPolicy
         Boundaries = Boundaries.Clone(),
         PiiRedaction = PiiRedaction.Clone(),
         PremiseGuard = PremiseGuard.Clone(),
+        Actions = Actions.ToDictionary(pair => pair.Key, pair => pair.Value.Clone(), StringComparer.Ordinal),
     };
 }
 
 /// <summary>
-/// Deterministic GUARDS.md 1.0 parser, monotonic policy merger, deny_paths matcher, and NonBacktracking redactor.
+/// Deterministic GUARDS.md 1.0 and 1.1 parser, monotonic policy merger, deny_paths matcher, and NonBacktracking redactor.
 /// </summary>
 public static class GuardsEngine
 {
@@ -171,7 +190,7 @@ public static class GuardsEngine
 
     private static readonly HashSet<string> ValidTopKeys = new(StringComparer.Ordinal)
     {
-        "$schema", "guards_spec", "issuer", "standard", "license", "mode", "preset",
+        "$schema", "guards_spec", "actions", "issuer", "standard", "license", "mode", "preset",
         "allow_subdir_relax", "boundaries", "pii_redaction", "premise_guard", "deny_paths",
     };
 
@@ -354,6 +373,11 @@ public static class GuardsEngine
         try { return ParsePolicy(StrictUtf8.GetString(bytes)); }
         catch (DecoderFallbackException e)
         {
+            // Only version lookup can precede the decoding error.
+            var text = Encoding.UTF8.GetString(bytes);
+            if (text.StartsWith('\uFEFF')) text = text[1..];
+            var lines = text.Replace("\r\n", "\n").Split('\n');
+            if (lines[0] == "---") HeaderSettings(lines, lines.Length, DefaultPolicy());
             int line = 1;
             for (int i = 0; i < e.Index; i++) if (bytes[i] == '\n') line++;
             throw new GuardsPolicyParseException("Save the file as UTF-8", line);
@@ -361,12 +385,13 @@ public static class GuardsEngine
     }
 
     // The limit can follow the denylist. Defer malformed values to the ordered pass.
-    private static int HeaderSettings(string[] lines, int end)
+    private static int? HeaderSettings(string[] lines, int end, GuardsPolicy policy)
     {
         bool found = false, redaction = false;
         int? limit = null;
         for (int i = 1; i < end; i++)
         {
+            if (lines[i] == "---") break;
             string text = StripInlineComment(lines[i]);
             if (text.Length == 0) continue;
             int indent = text.Length - text.TrimStart(' ').Length;
@@ -385,16 +410,16 @@ public static class GuardsEngine
                 string version;
                 try { StripInlineComment(raw, i + 1); version = ParseYamlString(raw, i + 1); }
                 catch (GuardsPolicyParseException) { continue; }
-                if (version != "1.0")
-                    throw new GuardsPolicyParseException($"this file is written for {version}, and this program reads 1.0. Update the program", i + 1);
+                policy.GuardsSpec = version;
+                if (version is not ("1.0" or "1.1"))
+                    throw new GuardsPolicyParseException($"this file is written for {version}, and this program reads 1.0 and 1.1. Update the program", i + 1);
             }
             else if (indent == 2 && redaction && key == "max_token_chars" && limit is null &&
                      int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out int n) &&
                      n is >= 64 and <= 16384)
                 limit = n;
         }
-        if (!found) throw new GuardsPolicyParseException("Add guards_spec: \"1.0\"", 1);
-        return limit ?? 2048;
+        return found ? limit ?? 2048 : null;
     }
 
     public static GuardsPolicy ParsePolicy(string markdown)
@@ -428,8 +453,12 @@ public static class GuardsEngine
         }
         bool unclosed = closeIdx < 0;
         if (unclosed) closeIdx = lines.Length;
-        int tokenLimit = HeaderSettings(lines, closeIdx);
         var policy = DefaultPolicy();
+        int tokenLimit = HeaderSettings(lines, closeIdx, policy)
+            ?? throw new GuardsPolicyParseException("Add guards_spec: \"1.0\"", 1);
+        string? actionName = null;
+        int actionLine = 0;
+        bool actionMap = false;
         var redaction = false;
         string RedactionName() => redaction ? "redaction" : "pii_redaction";
         List<string>? topPaths = null;
@@ -492,7 +521,8 @@ public static class GuardsEngine
             }
 
             var rawKey = trimmed[..colonIdx].Trim(' ');
-            var key = indent == 4 ? ParseListString(rawKey, lineNo, "") : UnquoteKeyIfNeeded(rawKey, lineNo);
+            var key = indent == 4 || (indent == 2 && currentSection == "actions")
+                ? ParseListString(rawKey, lineNo, "") : UnquoteKeyIfNeeded(rawKey, lineNo);
             var rawVal = trimmed[(colonIdx + 1)..].Trim(' ');
 
             if (key.Length == 0 || ForbiddenKeys.Contains(key))
@@ -506,6 +536,11 @@ public static class GuardsEngine
                 pendingLine = lineNo;
                 pendingIndent = indent;
                 listIndent = indent + 2;
+            }
+            if (indent <= 2 && actionName is not null)
+            {
+                FinishAction(actionName, policy.Actions[actionName], actionLine);
+                actionName = null;
             }
             if (indent == 0)
             {
@@ -545,9 +580,9 @@ public static class GuardsEngine
                         break;
                     case "guards_spec":
                         var spec = ParseYamlString(rawVal, lineNo);
-                        if (spec != "1.0")
+                        if (spec is not ("1.0" or "1.1"))
                         {
-                            throw new GuardsPolicyParseException($"this file is written for {spec}, and this program reads 1.0. Update the program", lineNo);
+                            throw new GuardsPolicyParseException($"this file is written for {spec}, and this program reads 1.0 and 1.1. Update the program", lineNo);
                         }
                         policy.GuardsSpec = spec;
                         break;
@@ -576,6 +611,9 @@ public static class GuardsEngine
                     case "allow_subdir_relax":
                         policy.AllowSubdirRelax = ParseYamlBool(rawVal, key, lineNo);
                         break;
+                    case "actions" when policy.GuardsSpec != "1.1":
+                        throw new GuardsPolicyParseException("actions needs guards_spec: \"1.1\"", lineNo);
+                    case "actions":
                     case "boundaries":
                     case "pii_redaction":
                     case "premise_guard":
@@ -593,6 +631,48 @@ public static class GuardsEngine
             if (currentSection is null)
             {
                 throw new GuardsPolicyParseException($"Unexpected indented key '{key}' outside section", lineNo);
+            }
+
+            if (currentSection == "actions")
+            {
+                activeList = null;
+                activeListOwner = null;
+                var fields = seenNested[currentSection];
+                if (indent == 2)
+                {
+                    if (!Regex.IsMatch(key, @"\A[a-z][a-z0-9_]{0,63}\z", NonBt))
+                        throw new GuardsPolicyParseException("Start the action name with a lowercase letter and use up to 64 lowercase letters, digits or underscores", lineNo);
+                    var rule = new GuardsActionRule();
+                    if (!policy.Actions.TryAdd(key, rule))
+                        throw new GuardsPolicyParseException("Write each action only once", lineNo);
+                    actionName = key;
+                    actionLine = lineNo;
+                    fields.Clear();
+                    actionMap = rawVal.Length == 0;
+                    if (!actionMap) rule.Decision = ParseDecision(rawVal, lineNo);
+                }
+                else if (indent == 4 && actionName is not null && actionMap)
+                {
+                    if (!fields.Add(key))
+                        throw new GuardsPolicyParseException($"Write {key} only once per action", lineNo);
+                    var rule = policy.Actions[actionName];
+                    switch (key)
+                    {
+                        case "decision":
+                            rule.Decision = ParseDecision(rawVal, lineNo);
+                            break;
+                        case "commands":
+                            rule.Commands = ParseOrBeginList(rawVal, key, lineNo, out activeList, out activeListOwner);
+                            break;
+                        case "tools":
+                            rule.Tools = ParseOrBeginList(rawVal, key, lineNo, out activeList, out activeListOwner);
+                            break;
+                        default:
+                            throw new GuardsPolicyParseException("Use only decision, commands or tools under an action", lineNo);
+                    }
+                }
+                else throw new GuardsPolicyParseException("Indent each action and its settings by two spaces", lineNo);
+                continue;
             }
 
             if (indent == 4 && currentSection == "pii_redaction" && inVaultAllowTools)
@@ -761,6 +841,7 @@ public static class GuardsEngine
         }
 
         if (pendingKey is not null) throw MissingValue(pendingKey, pendingLine);
+        if (actionName is not null) FinishAction(actionName, policy.Actions[actionName], actionLine);
         if (unclosed)
             throw new GuardsPolicyParseException("End the settings with --- on its own line", lines.Length);
 
@@ -776,6 +857,26 @@ public static class GuardsEngine
             policy.PiiRedaction.DenyPaths = UniquePaths(topPaths ?? new List<string>(), legacyPaths ?? new List<string>());
         }
         return policy;
+    }
+
+    private static string ParseDecision(string raw, int line)
+    {
+        var decision = ParseYamlString(raw, line);
+        if (decision is not ("ask" or "deny"))
+            throw new GuardsPolicyParseException("Choose ask or deny for this action", line);
+        return decision;
+    }
+
+    private static void FinishAction(string name, GuardsActionRule rule, int line)
+    {
+        if (rule.Decision.Length == 0)
+            throw new GuardsPolicyParseException($"Give {name} a decision of ask or deny", line);
+        if (rule.Commands.Count == 0 && rule.Tools.Count == 0 &&
+            name is not ("publish_package" or "push_code" or "deploy" or "delete_data" or "delete_files" or
+                         "spend_money" or "post_public" or "send_email" or "send_message"))
+            throw new GuardsPolicyParseException($"Give {name} at least one command or tool pattern", line);
+        Deduplicate(rule.Commands);
+        Deduplicate(rule.Tools);
     }
 
     private static GuardsPolicyParseException MissingValue(string key, int line) =>
@@ -2839,6 +2940,8 @@ public static class GuardsEngine
 
     private static void ValidateListElement(string key, string value, int lineNo, string section)
     {
+        if ((key is "commands" or "tools") && value.All(c => c is '*' or ' '))
+            throw new GuardsPolicyParseException("Add a character other than a star or space to the pattern", lineNo);
         if (key == "presets" && !ValidPresets.Contains(value))
         {
             throw new GuardsPolicyParseException($"Unknown preset in {section}.presets", lineNo);

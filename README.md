@@ -121,7 +121,7 @@ actions:
   delete_data: deny
 ```
 
-`ask` shows you a question before the call runs, and `deny` refuses it. There are names for seven kinds of action: `publish_package`, `deploy`, `delete_data`, `spend_money`, `post_public`, `send_message` and `send_email`. What each one covers is in [the specification](./SPEC.md). For everything else, take a name of your own and list the commands or tools:
+`ask` shows you a question before the call runs, and `deny` refuses it. There are names for seven kinds of action: `publish_package`, `deploy`, `delete_data`, `spend_money`, `post_public`, `send_message` and `send_email`. [See which commands and tools each action covers](./docs/actions.md). For everything else, take a name of your own and list the commands or tools:
 
 ```yaml
 actions:

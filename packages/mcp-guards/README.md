@@ -8,6 +8,8 @@ AI agent guardrails for MCP servers, with the rules in a [GUARDS.md](https://www
 - Secrets are taken out of what the server sends back.
 - Each call in a batch gets the same checks as a single call. The server receives the allowed calls together, in order.
 
+Put `actions` in the top-level `GUARDS.md` where you start the proxy, or in the folder you pass with `--dir`. The proxy skips rules in subfolders.
+
 What a command in a call does with a closed file is not looked at, only whether `actions` names the command.
 
 ```bash

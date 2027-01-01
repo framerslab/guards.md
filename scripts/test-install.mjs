@@ -501,6 +501,24 @@ await group(async () => {
   }
 });
 
+await group(async () => {
+  const p = place('folder-actions');
+  const top = '---\nguards_spec: "1.0"\n---\n';
+  const child = '---\nguards_spec: "1.0"\nactions:\n  deploy: deny\n---\n';
+  p.put('GUARDS.md', top);
+  p.put('packages/api/GUARDS.md', child);
+  for (const cmd of ['check', 'doctor']) {
+    const r = p.cli(p.dir, cmd, '--json');
+    const result = JSON.parse(r.out);
+    is(cmd + ' names the folder and explains which actions count', result.warnings?.some((note) => note.includes('packages/api/GUARDS.md') && /mcp-guards.*actions.*top/.test(note) && note.includes('guards-sdk')), r.out);
+  }
+  const { createGuardPipeline, parseGuardsPolicy, mergeGuardsPolicies } = await import('../packages/guards-sdk/index.mjs');
+  const policy = mergeGuardsPolicies(parseGuardsPolicy(top), parseGuardsPolicy(child));
+  const call = { toolName: 'Bash', args: { command: 'cd packages/api && npx wrangler deploy' } };
+  is('the SDK applies the folder policy when supplied', createGuardPipeline({ policy }).guardToolCall(call).actionDecision === 'deny');
+  is('the top policy alone leaves the call open', createGuardPipeline({ policy: top }).guardToolCall(call).allowed);
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);
 process.exit(wrong ? 1 : 0);

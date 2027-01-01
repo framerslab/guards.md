@@ -61,6 +61,8 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: 
 
 ### Ask a person first
 
+`guardToolCall` checks only the policy you pass to `createGuardPipeline`. If you pass the top-level `GUARDS.md`, actions in a subfolder have no effect. To apply both files there, parse each with `parseGuardsPolicy` and pass `mergeGuardsPolicies(parent, child)` as the policy.
+
 A tool call under an `ask` rule of `actions:` comes back with `allowed: false` and `actionDecision: 'ask'`. The library asks nobody, your app does: show `error` and `args`, and after a yes call the tool with `args`. Your own `customGuards` have run by then, and what they changed is in `args`.
 
 ```js

@@ -482,6 +482,8 @@ function patternsThatCloseNothing(text, policy) {
   return out;
 }
 
+const MCP_ACTION_SCOPE = 'mcp-guards reads actions only from GUARDS.md at the top of the folder it starts in or the folder given with --dir.';
+
 function validatePolicyTree(targetDir) {
   const files = discoverGuardsFiles(targetDir);
   if (files.length === 0) {
@@ -490,12 +492,14 @@ function validatePolicyTree(targetDir) {
       rootDir: targetDir,
       filesChecked: 0,
       errors: ['No GUARDS.md found'],
+      warnings: [],
       policies: [],
       rootPolicy: null,
     };
   }
   const parsedByDir = new Map();
   const errors = [];
+  const warnings = [];
   const policies = [];
   for (const file of files) {
     const rel = path.relative(targetDir, file).replace(/\\/g, '/');
@@ -503,6 +507,9 @@ function validatePolicyTree(targetDir) {
       const raw = fs.readFileSync(file, 'utf8');
       const parsed = parseGuardsPolicy(raw);
       const dir = path.dirname(file);
+      if (dir !== targetDir && Object.keys(parsed.actions || {}).length) {
+        warnings.push(`${rel} sets actions in a subfolder. ${MCP_ACTION_SCOPE} guards-sdk uses only the policy your app supplies. Put shared actions in the top-level GUARDS.md.`);
+      }
       errors.push(...patternsThatCloseNothing(raw, parsed).map((why) => `${rel}: ${why}`));
 
       let effective = parsed;
@@ -535,6 +542,7 @@ function validatePolicyTree(targetDir) {
     rootDir: targetDir,
     filesChecked: files.length,
     errors,
+    warnings,
     policies,
     rootPolicy: parsedByDir.get(targetDir) || createDefaultGuardsPolicy(),
   };
@@ -8934,6 +8942,7 @@ function cmdCheck(args) {
     filesChecked: res.filesChecked,
     customDetectorsCount: customRes.detectors.length,
     errors: allErrors,
+    ...(res.warnings.length ? { warnings: res.warnings } : {}),
     policies: res.policies,
   };
   if (jsonOut) {
@@ -8947,6 +8956,7 @@ function cmdCheck(args) {
     console.error(`FAIL: ${allErrors.length} error(s) in GUARDS.md files under ${targetDir}`);
     for (const e of allErrors) console.error(`  - ${e}`);
   }
+  if (!jsonOut) for (const warning of res.warnings) console.error(`Warning: ${warning}`);
   process.exitCode = allOk ? 0 : 1;
 }
 
@@ -9104,6 +9114,7 @@ function cmdDoctor(args) {
     policyValid: tree.ok,
     filesChecked: tree.filesChecked,
     errors: tree.errors,
+    ...(tree.warnings.length ? { warnings: tree.warnings } : {}),
     hookInstalled,
     ...(hookInstalled ? { hookVersion: hookVersion || 'unknown', programVersion: CLI_VERSION } : {}),
     selfTest,
@@ -9119,6 +9130,7 @@ function cmdDoctor(args) {
     console.log(`${ok ? 'OK' : 'NOT OK'}: ${os.homedir() && isInside(os.homedir(), dir) ? path.join('~', path.relative(os.homedir(), dir)) : dir}`);
     console.log(`  Policy:   ${tree.filesChecked} GUARDS.md file${tree.filesChecked === 1 ? '' : 's'} read, ${tree.ok ? 'no mistakes' : 'with mistakes'}`);
     for (const e of tree.errors) console.log(`            ${e}`);
+    for (const warning of tree.warnings) console.log(`  Warning:  ${warning}`);
     if (selfTest.ran) {
       const action = selfTest.probeAction;
       const second = action ? `${action.decision === 'deny' ? 'was refused by' : 'needs approval under'} actions.${action.name}`
@@ -10519,6 +10531,7 @@ function cmdMcpServer(args) {
             rootDir: tree.rootDir,
             filesChecked: tree.filesChecked,
             errors: tree.errors,
+            ...(tree.warnings.length ? { warnings: tree.warnings } : {}),
             policies: tree.policies,
           };
           reply({
@@ -11410,7 +11423,9 @@ function printHelp(binName = 'guards-md') {
 Usage:
   mcp-guards [--dir <path>] [--jsonrpc-errors] -- <server-command> [args...]
   mcp-guards --server [--dir <path>]
-  mcp-guards wrap-config <mcp.json> [--dry-run]`);
+  mcp-guards wrap-config <mcp.json> [--dry-run]
+
+${MCP_ACTION_SCOPE}`);
     return;
   }
   if (binName.includes('create-guards') || binName.includes('create-guardrails')) {

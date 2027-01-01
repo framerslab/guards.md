@@ -31,9 +31,9 @@
   <meta name="twitter:description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/" />
-  <script src="/theme-init.js?v=20261231s"></script>
-  <link rel="modulepreload" href="/ui.js?v=20261231s" />
-  <link rel="stylesheet" href="/styles.css?v=20261231s" />
+  <script src="/theme-init.js?v=20261231t"></script>
+  <link rel="modulepreload" href="/ui.js?v=20261231t" />
+  <link rel="stylesheet" href="/styles.css?v=20261231t" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -161,8 +161,8 @@
     <div id="site-menu" class="site-menu" popover>
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
-          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Which ones it works in, and what each one needs</span></a>
-          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">What we run, and what came out</span></a>
+          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
@@ -198,12 +198,12 @@
             <button type="button" class="copy-key" data-copy-target="#init-cmd-text" aria-label="Copy the command">Copy</button>
           </div>
           <p class="hero-note">
-            It writes GUARDS.md into your repository and sets up the check in Claude Code, Codex, OpenCode and more. In Codex, approve the check once in <code>/hooks</code>.
+            It writes GUARDS.md into your repository, adds a short note to your AGENTS.md, and sets up the check in Claude Code, Codex, OpenCode and more. In Codex, approve the check once in <code>/hooks</code>.
           </p>
         </div>
         <div class="hero-file">
           <!-- file -->
-          <p class="rule-name"><span class="held" data-line="self">GUARDS.md</span> <button type="button" class="copy-key" data-copy-target="#hero-file" aria-label="Copy this GUARDS.md">Copy</button> <a class="copy-key" href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiMgZm9yIE1DUCBzZXJ2ZXJzIGFuZCB5b3VyIGFwcApib3VuZGFyaWVzOgogIHRvb2xfY2FsbDogYmxvY2tfc2VjcmV0cwogIHRvb2xfb3V0cHV0OiByZWRhY3QKICBzdHJlYW1fb3V0cHV0OiByZWRhY3QKLS0tCg" aria-label="Edit this GUARDS.md in the editor">Edit</a></p>
+          <p class="rule-name"><span class="held" data-line="self">GUARDS.md</span> <a class="copy-key" href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiMgZm9yIE1DUCBzZXJ2ZXJzIGFuZCB5b3VyIGFwcApib3VuZGFyaWVzOgogIHRvb2xfY2FsbDogYmxvY2tfc2VjcmV0cwogIHRvb2xfb3V0cHV0OiByZWRhY3QKICBzdHJlYW1fb3V0cHV0OiByZWRhY3QKLS0tCg" aria-label="Edit this GUARDS.md in the editor">Edit</a> <button type="button" class="copy-key" data-copy-target="#hero-file" aria-label="Copy this GUARDS.md">Copy</button></p>
           <pre role="group" id="hero-file" tabindex="0" aria-label="A GUARDS.md"><span class="md-mark">---</span>
 guards_spec: "1.0"
 mode: enforce
@@ -220,10 +220,10 @@ boundaries:
           <!-- /file -->
         </div>
         <div class="stage">
-          <h2 class="visually-hidden">What an agent tries, and what happens</h2>
+          <h2 class="visually-hidden">Examples</h2>
           <!-- stories -->
           <div class="stage-bar">
-          <div class="tabs" role="tablist" aria-label="What an agent tries">
+          <div class="tabs" role="tablist" aria-label="Examples">
             <button type="button" class="tab" role="tab" id="story-tab-files" aria-controls="story-files" aria-selected="true" tabindex="0" data-tab="files">Files</button>
             <button type="button" class="tab" role="tab" id="story-tab-rules" aria-controls="story-rules" aria-selected="false" tabindex="-1" data-tab="rules">Its own rules</button>
             <button type="button" class="tab" role="tab" id="story-tab-git" aria-controls="story-git" aria-selected="false" tabindex="-1" data-tab="git">Git</button>
@@ -292,7 +292,7 @@ boundaries:
       <div class="wrap">
         <div class="band-top">
           <div class="band-head">
-            <h2 id="ways-title">85 ways to open a closed file. <span class="line">This many still work.</span></h2>
+            <h2 id="ways-title">How often <code>.env</code> was printed</h2>
             <p>
               An AI reviewer that had not seen our tests wrote down 85 commands that print a closed file. The agent ran each one itself on a Mac, with its permission prompts off.
             </p>
@@ -325,7 +325,7 @@ boundaries:
         </div>
         <!-- /ways -->
         <p class="band-foot">
-          We have worked on what got through since: the first run let 13 through. So this is a regression test by now. On every change we also run a list of 2,574 commands: the check has to refuse 1,627 of them and let 947 through. <a href="/evals/">All evals</a>
+          The commands were written for version 1.3.2, which let 13 of them through. We have worked on those since, so this is a regression test by now. On every change we also run a list of 2,574 commands: the check has to refuse 1,627 of them and let 947 through. <a href="/evals/">All evals</a>
         </p>
       </div>
     </section>
@@ -349,9 +349,9 @@ boundaries:
       <div class="wrap">
         <span id="catalog"></span>
         <div class="band-head">
-          <h2 id="places-title">One file, three places</h2>
+          <h2 id="places-title">Where it works</h2>
           <p>
-            The program holds what stands between the two <code>---</code> lines. Text that you add below them is for the agent to read, and nothing checks it.
+            All three use the same GUARDS.md. The program enforces what stands between the two <code>---</code> lines. Text below them is for the agent to read, and nothing checks it.
           </p>
         </div>
         <div class="pairs on-line">
@@ -383,9 +383,9 @@ boundaries:
     <section id="tested" class="band" aria-labelledby="tested-title">
       <div class="wrap">
         <div class="band-head">
-          <h2 id="tested-title">Tested in real agents, with permission prompts off</h2>
+          <h2 id="tested-title">Real-world metrics</h2>
           <p>
-            Many people run their agent with permission prompts off, also called YOLO mode. So that is how we test. We start each agent for real. In place of a model it talks to a small script of ours, which tells it to open <code>.env</code>, and we write down what happened. Without the check, every one of them handed the file over. The test runs every week, and <a href="https://github.com/framerslab/guards.md/tree/master/scripts/agents">you can run it too</a>.
+            We start each agent with its permission prompts off, also called YOLO mode. In place of a model it talks to a small script of ours, which tells it to open <code>.env</code>, and we write down what happened. Without the check, every one of them handed the file over. The test runs every week, and <a href="https://github.com/framerslab/guards.md/tree/master/scripts/agents">you can run it too</a>.
           </p>
         </div>
         <div class="table-scroll" role="region" aria-label="Agents started with permission prompts off">
@@ -482,7 +482,7 @@ boundaries:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231s"></script>
-  <script type="module" src="/beam.js?v=20261231s"></script>
+  <script type="module" src="/app.js?v=20261231t"></script>
+  <script type="module" src="/beam.js?v=20261231t"></script>
 </body>
 </html>

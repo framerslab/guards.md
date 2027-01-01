@@ -13,9 +13,8 @@ use GuardsMd\Guards;
 $policy = Guards::parsePolicy(<<<'POLICY'
 ---
 guards_spec: "1.0"
-pii_redaction:
-  deny_paths:
-    - "**/.env"
+deny_paths:
+  - ".env"
 ---
 POLICY);
 $chunks = [
@@ -37,3 +36,12 @@ foreach (['.env', 'src/index.ts'] as $path) {
 .env: blocked
 src/index.ts: allowed
 ```
+
+## Subfolders
+
+Pass the two parsed files and the child folder relative to the repository root to
+`Guards::mergePolicies($parent, $child, 'apps/pay')`. A child rule for `ledger.csv` then covers only
+`apps/pay` and its subfolders. The parent keeps its settings. A child with no
+`deny_paths` adds nothing. Put settings such as `mode` and `redaction` in the root file.
+
+The parsed array includes `_sourceLines` so the merger can tell which keys the child supplied.

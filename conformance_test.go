@@ -34,6 +34,8 @@ type fixtureSuite struct {
 	MergeMonotonic []struct {
 		ID                         string         `json:"id"`
 		ParentMarkdown             string         `json:"parentMarkdown"`
+		ChildFolder                string         `json:"childFolder"`
+		ExpectedError              bool           `json:"expectedError"`
 		ChildMarkdown              string         `json:"childMarkdown"`
 		Expected                   map[string]any `json:"expected"`
 		ExpectedContainsCategories []string       `json:"expectedContainsCategories"`
@@ -231,7 +233,63 @@ func TestRootGuardsMDParses(t *testing.T) {
 	}
 }
 
-func TestConformanceFixturesAll65(t *testing.T) {
+func TestPolicyTreeUsesOnlyTheConfiguredRoot(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "apps", "pay")
+	if err := os.MkdirAll(sub, 0755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(dir, settings string) {
+		t.Helper()
+		text := "---\nguards_spec: 1.0\n" + settings + "\n---\n"
+		if err := os.WriteFile(filepath.Join(dir, "GUARDS.md"), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(root, "mode: dry-run\nallow_subdir_relax: true\ndeny_paths: []")
+	write(sub, "pii_redaction:\n  deny_paths: [ledger.csv, keys/]")
+	report := core.ValidatePolicyTree(root)
+	if !report.OK || len(report.Policies) != 2 || report.Policies[1].DenyPathsCount != 2 || report.Policies[1].Mode != "dry-run" {
+		t.Fatalf("unexpected child policy: %+v", report)
+	}
+	write(sub, "mode: enforce")
+	report = core.ValidatePolicyTree(root)
+	if report.OK || len(report.Errors) != 1 || !strings.Contains(report.Errors[0], "line 3") || !strings.Contains(report.Errors[0], "mode") {
+		t.Fatalf("expected a child mode error, got %v", report.Errors)
+	}
+	write(root, "unsupported: true")
+	if _, err := guards.LoadPolicy(sub); err != nil {
+		t.Fatalf("read above the configured folder: %v", err)
+	}
+}
+
+func TestPathSyntaxAndScope(t *testing.T) {
+	const header = "---\nguards_spec: 1.0\n"
+	for settings, want := range map[string]int{
+		"redaction:\n  deny_paths: [x]":           4,
+		"deny_paths:\n  - ok\n  - a/./b":          5,
+		"pii_redaction:\n  allowlist:\n# comment": 4,
+		"deny_paths: [a,]":                        3,
+		"deny_paths: [*.csv]":                     3,
+	} {
+		var pe *guards.ParseError
+		if _, err := guards.ParsePolicy(header + settings + "\n---"); !errors.As(err, &pe) || pe.Line != want {
+			t.Fatalf("want line %d, got %v", want, err)
+		}
+	}
+	p, err := guards.ParsePolicy(header + "pii_redaction:\n  deny_paths: [second, first]\ndeny_paths: [first]\nanti_gaslighting:\n  enabled: false\n---")
+	if err != nil || !reflect.DeepEqual(p.PIIRedaction.DenyPaths, []string{"**/first", "**/second"}) {
+		t.Fatalf("unexpected path order: %v", err)
+	}
+	for _, suffix := range []string{".defaults", ".dist", ".schema", ".d.ts", ".pub"} {
+		name := "folder/public" + suffix
+		if guards.MatchDenyPath(name, []string{"*"}) || !guards.MatchDenyPath(name, []string{"*", "*" + suffix}) || !guards.MatchDenyPath(name, []string{"folder/"}) {
+			t.Errorf("unexpected suffix handling for %s", suffix)
+		}
+	}
+}
+
+func TestConformanceFixtures(t *testing.T) {
 	suite := loadFixtures(t)
 	checked := 0
 
@@ -270,7 +328,13 @@ func TestConformanceFixturesAll65(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse child: %v", err)
 			}
-			merged := guards.MergePolicies(parent, child)
+			merged, err := guards.MergePolicies(parent, child, c.ChildFolder)
+			if (err != nil) != c.ExpectedError {
+				t.Fatalf("expected merge error %t, got %v", c.ExpectedError, err)
+			}
+			if err != nil {
+				return
+			}
 			if len(c.Expected) > 0 {
 				checkSubset(t, policyMap(t, merged), c.Expected, c.ID)
 			}
@@ -358,8 +422,8 @@ func TestConformanceFixturesAll65(t *testing.T) {
 		checked++
 	}
 
-	if checked != 69 {
-		t.Fatalf("expected 69 conformance checks, ran %d", checked)
+	if checked != 134 {
+		t.Fatalf("expected 134 conformance checks, ran %d", checked)
 	}
 }
 
@@ -552,7 +616,7 @@ func TestStreamingDrainOversizedAndStyles(t *testing.T) {
 		t.Fatalf("split ANSI stream mismatch: %q", got)
 	}
 
-	// 5. Monotonic (block_secrets, redact) -> block and oversized denylist parse failure.
+	// 5. Root-only boundaries and oversized denylist parse failure.
 	parent, err := guards.ParsePolicy("---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: block_secrets\n---\n")
 	if err != nil {
 		t.Fatal(err)
@@ -561,8 +625,8 @@ func TestStreamingDrainOversizedAndStyles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if merged := guards.MergePolicies(parent, child); merged.Boundaries.ToolCall != "block" {
-		t.Fatalf("expected merged toolCall block, got %q", merged.Boundaries.ToolCall)
+	if _, err := guards.MergePolicies(parent, child, "apps/pay"); err == nil || !strings.Contains(err.Error(), "boundaries") {
+		t.Fatalf("expected a root-only boundaries error, got %v", err)
 	}
 	if _, err := guards.ParsePolicy("---\nguards_spec: \"1.0\"\npii_redaction:\n  max_token_chars: 64\n  denylist: [\"" + strings.Repeat("Z", 80) + "\"]\n---\n"); err == nil {
 		t.Fatal("expected ParseError on oversized denylist literal")

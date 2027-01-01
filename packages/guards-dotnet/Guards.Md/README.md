@@ -21,9 +21,8 @@ using Guards.Md;
 var policy = GuardsEngine.ParsePolicy("""
     ---
     guards_spec: "1.0"
-    pii_redaction:
-      deny_paths:
-        - "**/.env"
+    deny_paths:
+      - ".env"
     ---
     """);
 var chunks = new[]
@@ -47,3 +46,12 @@ foreach (var path in new[] { ".env", "src/index.ts" })
 .env: blocked
 src/index.ts: allowed
 ```
+
+## Subfolders
+
+Parse both files, then call `GuardsEngine.MergePolicies(parent, child, "apps/pay")`. The third argument is the child folder relative to the repository root. A child can add paths only within that folder. A setting reserved for the root throws a GuardsPolicyParseException.
+
+## Shared checks
+
+From the repository root, run the 134 shared cases and the .NET regression tests with
+`dotnet run --project packages/guards-dotnet/Guards.Md.Tests`.

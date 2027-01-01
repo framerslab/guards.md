@@ -223,16 +223,15 @@ public final class Cli {
                     GuardsPolicy parsed = Guards.parsePolicy(fpath);
                     Path curDir = fpath.getParent();
                     GuardsPolicy effective = parsed;
-                    Path parentDir = curDir != null ? curDir.getParent() : null;
-                    while (parentDir != null && parentDir.startsWith(targetDir)) {
-                        if (parsedByDir.containsKey(parentDir)) {
-                            effective = Guards.mergePolicies(parsedByDir.get(parentDir), parsed);
-                            break;
+                    if (curDir != null && !curDir.equals(targetDir)) {
+                        Path ancestor = curDir.getParent();
+                        while (ancestor != null && ancestor.startsWith(targetDir)
+                                && !parsedByDir.containsKey(ancestor)) {
+                            ancestor = ancestor.getParent();
                         }
-                        if (parentDir.equals(targetDir)) {
-                            break;
-                        }
-                        parentDir = parentDir.getParent();
+                        GuardsPolicy parent = parsedByDir.getOrDefault(ancestor, Guards.defaultPolicy());
+                        effective = Guards.mergePolicies(
+                                parent, parsed, targetDir.relativize(curDir).toString());
                     }
                     if (curDir != null) {
                         parsedByDir.put(curDir, effective);
@@ -303,7 +302,7 @@ public final class Cli {
 
         GuardsPolicy policy;
         try {
-            policy = resolveEffectivePolicyForDir(targetDir);
+            policy = resolveEffectivePolicyForDir(targetDir, err);
         } catch (IOException | RuntimeException ex) {
             err.println("Malformed GUARDS.md: " + ex.getMessage());
             return 2;
@@ -775,25 +774,14 @@ public final class Cli {
         return digits > 0 && t.startsWith(". ", digits);
     }
 
-    private static GuardsPolicy resolveEffectivePolicyForDir(Path targetDir) throws IOException {
-        List<Path> dirsBottomUp = new ArrayList<>();
-        Path cur = targetDir.toAbsolutePath().normalize();
-        while (cur != null) {
-            dirsBottomUp.add(cur);
-            if (Files.exists(cur.resolve(".git"))) {
-                break;
-            }
-            cur = cur.getParent();
+    private static GuardsPolicy resolveEffectivePolicyForDir(Path targetDir, PrintStream err)
+            throws IOException {
+        Path file = targetDir.resolve("GUARDS.md");
+        if (Files.notExists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            err.println("No GUARDS.md found. Using defaults.");
+            return Guards.defaultPolicy();
         }
-        GuardsPolicy effective = null;
-        for (int i = dirsBottomUp.size() - 1; i >= 0; i--) {
-            Path candidate = dirsBottomUp.get(i).resolve("GUARDS.md");
-            if (Files.isRegularFile(candidate)) {
-                GuardsPolicy parsed = Guards.parsePolicy(candidate);
-                effective = effective != null ? Guards.mergePolicies(effective, parsed) : parsed;
-            }
-        }
-        return effective != null ? effective : Guards.defaultPolicy();
+        return Guards.parsePolicy(file);
     }
 
     private static List<Path> discoverGuardsFiles(Path rootDir, List<String> walkErrors) {

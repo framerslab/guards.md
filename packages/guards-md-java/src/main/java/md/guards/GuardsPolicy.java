@@ -1,6 +1,5 @@
 package md.guards;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -18,10 +17,11 @@ import java.util.Set;
  * @param license Policy license identifier
  * @param mode Enforcement mode ({@code "enforce"} or {@code "dry-run"})
  * @param preset Top-level policy preset name
- * @param allowSubdirRelax Whether child directories are allowed to relax parent settings
+ * @param allowSubdirRelax Legacy setting retained without effect
  * @param boundaries Enforcement actions across the five agent execution boundaries
  * @param piiRedaction Tier-0 PII and secret redaction configuration
  * @param premiseGuard Premise verification configuration for memory writes
+ * @param declaredLines Locations of explicit keys, used to check subfolder files
  */
 public record GuardsPolicy(
         String guardsSpec,
@@ -33,7 +33,30 @@ public record GuardsPolicy(
         boolean allowSubdirRelax,
         Boundaries boundaries,
         PiiRedaction piiRedaction,
-        PremiseGuard premiseGuard) {
+        PremiseGuard premiseGuard,
+        Map<String, Integer> declaredLines) {
+
+    /**
+     * Creates a policy without a source file.
+     *
+     * @param guardsSpec Version of the file format
+     * @param issuer Legacy issuer
+     * @param standard Legacy standard
+     * @param license Legacy license
+     * @param mode Enforcement mode
+     * @param preset Legacy preset
+     * @param allowSubdirRelax Legacy setting retained without effect
+     * @param boundaries Actions for each step
+     * @param piiRedaction Redaction settings and closed paths
+     * @param premiseGuard Legacy memory settings
+     */
+    public GuardsPolicy(
+            String guardsSpec, String issuer, String standard, String license, String mode,
+            String preset, boolean allowSubdirRelax, Boundaries boundaries,
+            PiiRedaction piiRedaction, PremiseGuard premiseGuard) {
+        this(guardsSpec, issuer, standard, license, mode, preset, allowSubdirRelax,
+                boundaries, piiRedaction, premiseGuard, Map.of());
+    }
 
     /**
      * Validates non-null components for an immutable {@link GuardsPolicy}.
@@ -44,10 +67,11 @@ public record GuardsPolicy(
      * @param license Policy license identifier
      * @param mode Enforcement mode ({@code "enforce"} or {@code "dry-run"})
      * @param preset Top-level policy preset name
-     * @param allowSubdirRelax Whether child directories are allowed to relax parent settings
+     * @param allowSubdirRelax Legacy setting retained without effect
      * @param boundaries Enforcement actions across the five agent execution boundaries
      * @param piiRedaction Tier-0 PII and secret redaction configuration
      * @param premiseGuard Premise verification configuration for memory writes
+     * @param declaredLines Locations of explicit keys, used to check subfolder files
      */
     public GuardsPolicy {
         Objects.requireNonNull(guardsSpec, "guardsSpec");
@@ -59,6 +83,7 @@ public record GuardsPolicy(
         Objects.requireNonNull(boundaries, "boundaries");
         Objects.requireNonNull(piiRedaction, "piiRedaction");
         Objects.requireNonNull(premiseGuard, "premiseGuard");
+        declaredLines = Collections.unmodifiableMap(new LinkedHashMap<>(declaredLines));
     }
 
     /**
@@ -290,10 +315,10 @@ public record GuardsPolicy(
                 "enforce",
                 "coding-agent",
                 false,
-                new Boundaries("redact", "block_secrets", "redact", "redact", "verify_and_redact"),
+                new Boundaries("redact", "block_secrets", "redact", "redact", "redact"),
                 new PiiRedaction(
                         true,
-                        List.of("pii", "financial", "clinical", "secrets"),
+                        List.of("secrets", "pii", "financial", "clinical"),
                         null,
                         "placeholder",
                         true,
@@ -326,25 +351,6 @@ public record GuardsPolicy(
         map.put("piiRedaction", piiRedaction.toMap());
         map.put("premiseGuard", premiseGuard.toMap());
         return Collections.unmodifiableMap(new LinkedHashMap<>(map));
-    }
-
-    static List<String> expandCategoriesForMerge(PiiRedaction pii) {
-        if (pii.categories() != null) {
-            return unionPreserve(pii.categories(), List.of());
-        }
-        List<String> out = new ArrayList<>();
-        for (String presetName : pii.presets()) {
-            switch (presetName) {
-                case "secrets" -> out = unionPreserve(out, Guards.SECRET_CATEGORIES);
-                case "financial" -> out = unionPreserve(out, Guards.FINANCIAL_CATEGORIES);
-                case "clinical" -> out = unionPreserve(out, Guards.CLINICAL_CATEGORIES);
-                case "pii" -> out = unionPreserve(out, Guards.PERSONAL_CATEGORIES);
-                default -> {
-                    // Validated at parse time.
-                }
-            }
-        }
-        return out;
     }
 
     static List<String> unionPreserve(List<String> a, List<String> b) {

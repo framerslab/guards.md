@@ -34,8 +34,8 @@ fn embedded_conformance_65_checks_pass() {
         "conformance failures: {:?}",
         report.failures
     );
-    assert_eq!(report.passed, 69);
-    assert_eq!(report.total, 69);
+    assert_eq!(report.passed, 134);
+    assert_eq!(report.total, 134);
 }
 
 #[test]
@@ -79,6 +79,26 @@ fn policy_redaction_in_one_pass_and_one_character_at_a_time() {
         &format!("x 550e8400{tail}"),
         &format!("[CUSTOM_DENYLIST_REDACTED]{tail}"),
     );
+}
+
+#[test]
+fn child_paths_keep_their_scope_and_errors_keep_their_lines() {
+    let parent = parse_policy("---\nguards_spec: 1.0\ndeny_paths: []\n---").unwrap();
+    let child = parse_policy(concat!(
+        "---\nguards_spec: 1.0\n",
+        "pii_redaction:\n  deny_paths: [second, first]\n",
+        "deny_paths: [first]\n---",
+    ))
+    .unwrap();
+    let result = merge_policies(&parent, &child, "apps/pay").unwrap();
+    assert_eq!(
+        result.pii_redaction.deny_paths,
+        ["apps/pay/**/first", "apps/pay/**/second"]
+    );
+    let bad = "---\nguards_spec: 1.0\nredaction:\n  deny_paths: [x]\n---";
+    assert_eq!(parse_policy(bad).unwrap_err().line, Some(4));
+    let bad = "---\nguards_spec: 1.0\ndeny_paths:\n  - ok\n  - a/./b\n---";
+    assert_eq!(parse_policy(bad).unwrap_err().line, Some(5));
 }
 
 #[test]
@@ -359,10 +379,8 @@ fn widened_secret_formats_and_styles_and_strict_parser() {
             .expect("valid parent");
     let child = parse_policy("---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: redact\n---\n")
         .expect("valid child");
-    assert_eq!(
-        merge_policies(&parent, &child).boundaries.tool_call,
-        "block"
-    );
+    let error = merge_policies(&parent, &child, "apps/pay").unwrap_err();
+    assert!(error.to_string().contains("boundaries"));
 
     let oversized_dl = format!(
         concat!(

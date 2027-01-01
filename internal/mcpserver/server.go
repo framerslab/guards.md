@@ -362,7 +362,7 @@ func buildToolsList() []map[string]any {
 					},
 					"markdown": map[string]any{
 						"type":        "string",
-						"description": "Optional child GUARDS.md policy markdown merged monotonically on top of the repository GUARDS.md.",
+						"description": "Optional child GUARDS.md policy markdown adding deny_paths relative to the repository root.",
 					},
 				},
 				"required":             []string{"text"},
@@ -381,7 +381,7 @@ func buildToolsList() []map[string]any {
 					},
 					"markdown": map[string]any{
 						"type":        "string",
-						"description": "Optional child GUARDS.md policy markdown merged monotonically on top of the repository GUARDS.md.",
+						"description": "Optional child GUARDS.md policy markdown adding deny_paths relative to the repository root.",
 					},
 					"write": map[string]any{
 						"type":        "boolean",
@@ -413,88 +413,24 @@ func makeToolResult(structured any, isError bool) mcpToolResult {
 	}
 }
 
-func loadEffectiveRepoPolicy(targetDir string) (*guards.Policy, error) {
-	absTarget, err := filepath.Abs(targetDir)
-	if err != nil {
-		absTarget = targetDir
-	}
-	if realTarget, evalErr := filepath.EvalSymlinks(absTarget); evalErr == nil {
-		absTarget = realTarget
-	}
-
-	tempRoot := filepath.Clean(os.TempDir())
-	if realTemp, evalErr := filepath.EvalSymlinks(tempRoot); evalErr == nil {
-		tempRoot = realTemp
-	}
-	homeRoot := ""
-	if h, hErr := os.UserHomeDir(); hErr == nil && h != "" {
-		homeRoot = filepath.Clean(h)
-		if realHome, evalErr := filepath.EvalSymlinks(homeRoot); evalErr == nil {
-			homeRoot = realHome
-		}
-	}
-
-	var chain []string
-	cur := absTarget
-	for {
-		chain = append(chain, cur)
-		if _, statErr := os.Stat(filepath.Join(cur, ".git")); statErr == nil {
-			break
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			break
-		}
-		if (tempRoot != "" && parent == tempRoot) || (homeRoot != "" && parent == homeRoot) {
-			break
-		}
-		cur = parent
-	}
-
-	var eff *guards.Policy
-	for i := len(chain) - 1; i >= 0; i-- {
-		cand := filepath.Join(chain[i], "GUARDS.md")
-		rawBytes, readErr := os.ReadFile(cand)
-		if readErr != nil {
-			if os.IsNotExist(readErr) {
-				continue
-			}
-			return nil, readErr
-		}
-		parsed, parseErr := guards.ParsePolicy(string(rawBytes))
-		if parseErr != nil {
-			return nil, parseErr
-		}
-		if eff == nil {
-			eff = parsed
-		} else {
-			eff = guards.MergePolicies(eff, parsed)
-		}
-	}
-	if eff == nil {
-		return guards.DefaultPolicy(), nil
-	}
-	return eff, nil
-}
-
 func loadMergedRepoPolicy(dir string, childMarkdown *string) (*guards.Policy, error) {
-	basePolicy, err := loadEffectiveRepoPolicy(dir)
+	basePolicy, err := guards.LoadPolicy(dir)
 	if err != nil {
 		return nil, err
 	}
 	basePolicy.AllowSubdirRelax = false
 
-	if childMarkdown != nil && *childMarkdown != "" {
+	if childMarkdown != nil {
 		childPolicy, err := guards.ParsePolicy(*childMarkdown)
 		if err != nil {
 			return nil, err
 		}
-		return guards.MergePolicies(basePolicy, childPolicy), nil
+		return guards.MergePolicies(basePolicy, childPolicy, "")
 	}
 	return basePolicy, nil
 }
 
-func mergeSubdirectoryPolicies(base *guards.Policy, rootDir, targetFile string, seenReal map[string]bool) (*guards.Policy, error) {
+func mergeSubdirectoryPolicies(base *guards.Policy, rootDir, targetFile string, seenFolders map[string]bool) (*guards.Policy, error) {
 	parentDir := filepath.Dir(targetFile)
 	relParent, inside := relativeInsideDir(rootDir, parentDir)
 	if !inside || relParent == "" || relParent == "." {
@@ -507,63 +443,59 @@ func mergeSubdirectoryPolicies(base *guards.Policy, rootDir, targetFile string, 
 			continue
 		}
 		cur = filepath.Join(cur, seg)
+		// Directory links are checked on the resolved path below.
+		if info, err := os.Lstat(cur); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			break
+		}
 		candGuards := filepath.Join(cur, "GUARDS.md")
-		rawBytes, err := os.ReadFile(candGuards)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return nil, err
-		}
-		realKey := filepath.Clean(candGuards)
-		if rg, rErr := filepath.EvalSymlinks(candGuards); rErr == nil {
-			realKey = filepath.Clean(rg)
-		}
-		if seenReal[realKey] {
+		if _, err := os.Lstat(candGuards); os.IsNotExist(err) {
 			continue
 		}
-		seenReal[realKey] = true
-
+		folder, _ := relativeInsideDir(rootDir, cur)
+		if seenFolders[folder] {
+			continue
+		}
+		seenFolders[folder] = true
+		rawBytes, err := os.ReadFile(candGuards)
+		if err != nil {
+			return nil, err
+		}
 		subPolicy, parseErr := guards.ParsePolicy(string(rawBytes))
 		if parseErr != nil {
 			return nil, parseErr
 		}
-		base = guards.MergePolicies(base, subPolicy)
+		base, err = guards.MergePolicies(base, subPolicy, folder)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return base, nil
 }
 
 func loadPolicyForCheckedPath(dir string, target resolvedTarget, childMarkdown *string) (*guards.Policy, error) {
-	policy, err := loadEffectiveRepoPolicy(dir)
+	policy, err := guards.LoadPolicy(dir)
 	if err != nil {
 		return nil, err
 	}
 
 	cleanDir := filepath.Clean(dir)
-	seenReal := make(map[string]bool)
-	rootGuards := filepath.Join(cleanDir, "GUARDS.md")
-	if rg, rErr := filepath.EvalSymlinks(rootGuards); rErr == nil {
-		seenReal[filepath.Clean(rg)] = true
-	} else {
-		seenReal[filepath.Clean(rootGuards)] = true
-	}
-
-	policy, err = mergeSubdirectoryPolicies(policy, cleanDir, target.absLexical, seenReal)
+	seenFolders := make(map[string]bool)
+	policy, err = mergeSubdirectoryPolicies(policy, cleanDir, target.absLexical, seenFolders)
 	if err != nil {
 		return nil, err
 	}
-	policy, err = mergeSubdirectoryPolicies(policy, target.realDir, target.realCand, seenReal)
+	policy, err = mergeSubdirectoryPolicies(policy, target.realDir, target.realCand, seenFolders)
 	if err != nil {
 		return nil, err
 	}
 
 	policy.AllowSubdirRelax = false
-	if childMarkdown != nil && *childMarkdown != "" {
+	if childMarkdown != nil {
 		childPolicy, parseErr := guards.ParsePolicy(*childMarkdown)
 		if parseErr != nil {
 			return nil, parseErr
 		}
-		return guards.MergePolicies(policy, childPolicy), nil
+		return guards.MergePolicies(policy, childPolicy, "")
 	}
 	return policy, nil
 }

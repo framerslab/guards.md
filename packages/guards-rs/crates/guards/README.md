@@ -18,9 +18,8 @@ use guards::{match_deny_path, parse_policy, StreamOptions, StreamRedactor};
 fn main() {
     let policy = parse_policy(r#"---
 guards_spec: "1.0"
-pii_redaction:
-  deny_paths:
-    - "**/.env"
+deny_paths:
+  - ".env"
 ---
 "#).unwrap();
     let mut guard = StreamRedactor::new(StreamOptions::from_policy(&policy));
@@ -43,16 +42,20 @@ pii_redaction:
 src/index.ts: allowed
 ```
 
+## Subfolders
+
+Parse both files, then call `merge_policies(&parent, &child, "apps/pay")`. The third argument is the child folder relative to the repository root. A child can add paths only within that folder. Handle the returned Result before applying the policy.
+
 ## Test it
 
-The 69 test cases that every language version shares are in the crate:
+The 134 test cases that every language version shares are in the crate:
 
 ```rust
 use guards::{verify_conformance, EMBEDDED_FIXTURES_JSON};
 
 let report = verify_conformance(EMBEDDED_FIXTURES_JSON);
 assert!(report.is_ok());
-assert_eq!(report.passed, 69);
+assert_eq!(report.passed, 134);
 ```
 
 ```bash

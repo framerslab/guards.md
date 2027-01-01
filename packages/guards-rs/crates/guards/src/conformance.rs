@@ -171,7 +171,27 @@ pub fn verify_conformance(fixtures_json: &str) -> ConformanceReport {
                 failures.push(format!("{id}: failed to parse parent or child markdown"));
                 continue;
             };
-            let merged = merge_policies(&parent, &child);
+            let Some(folder) = case.get("childFolder").and_then(JsonValue::as_str) else {
+                failures.push(format!("{id}: missing childFolder"));
+                continue;
+            };
+            let error_flag = case.get("expectedError").and_then(JsonValue::as_bool);
+            let expect_error = error_flag == Some(true);
+            let merged = match merge_policies(&parent, &child, folder) {
+                Err(_) if expect_error => {
+                    passed += 1;
+                    continue;
+                }
+                Err(e) => {
+                    failures.push(format!("{id}: {e}"));
+                    continue;
+                }
+                Ok(_) if expect_error => {
+                    failures.push(format!("{id}: expected a subfolder error"));
+                    continue;
+                }
+                Ok(policy) => policy,
+            };
             let mut err_opt = None;
             if let Some(expected) = case.get("expected") {
                 if let Err(e) = assert_subset(&merged.to_json_value(), expected, id) {

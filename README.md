@@ -227,9 +227,8 @@ import { createGuardPipeline, matchDenyPath, parseGuardsPolicy } from 'guards-sd
 
 const policy = parseGuardsPolicy(`---
 guards_spec: "1.0"
-pii_redaction:
-  deny_paths:
-    - .env
+deny_paths:
+  - ".env"
 ---`);
 const guard = createGuardPipeline({ policy });
 const chunks = ['sk-' + 'proj-' + '9K8mN7pQ6rS5tU4v', 'W3xY2zA1bC0dE9fG8hJ7kL6m'];
@@ -314,7 +313,7 @@ repos:
 
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)
 - **338 texts, one character at a time**, for the library. [`scripts/test-stream.mjs`](./scripts/test-stream.mjs)
-- **69 shared test cases** that every language version except .NET and PHP runs. [`conformance`](./conformance)
+- **162 shared test cases** that every language version except .NET and PHP runs. [`conformance`](./conformance)
 
 [The results](https://www.guards.md/evals/) include the failures.
 

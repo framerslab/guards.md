@@ -145,6 +145,9 @@ func cmdRedact(cmdName string, args []string) int {
 		}
 	}
 
+	if _, err := os.Lstat(filepath.Join(targetDir, "GUARDS.md")); os.IsNotExist(err) {
+		fmt.Fprintln(os.Stderr, "No GUARDS.md found. Using defaults.")
+	}
 	corePolicy, loadErr := core.LoadEffectivePolicy(targetDir)
 	if loadErr != nil {
 		fmt.Fprintf(os.Stderr, "Malformed GUARDS.md: %v\n", loadErr)
@@ -262,6 +265,8 @@ type conformanceFixtures struct {
 	MergeMonotonic []struct {
 		ID                         string         `json:"id"`
 		ParentMarkdown             string         `json:"parentMarkdown"`
+		ChildFolder                string         `json:"childFolder"`
+		ExpectedError              bool           `json:"expectedError"`
 		ChildMarkdown              string         `json:"childMarkdown"`
 		Expected                   map[string]any `json:"expected"`
 		ExpectedContainsCategories []string       `json:"expectedContainsCategories"`
@@ -488,7 +493,15 @@ func cmdVerifyConformance(args []string) int {
 			failures = append(failures, fmt.Sprintf("%s: parse failed: parent=%v child=%v", c.ID, pErr, cErr))
 			continue
 		}
-		merged := guards.MergePolicies(parent, child)
+		merged, err := guards.MergePolicies(parent, child, c.ChildFolder)
+		if (err != nil) != c.ExpectedError {
+			failures = append(failures, fmt.Sprintf("%s: expected merge error %t, got %v", c.ID, c.ExpectedError, err))
+			continue
+		}
+		if err != nil {
+			passed++
+			continue
+		}
 		failed := false
 		if len(c.Expected) > 0 {
 			m, mapErr := policyToGenericMap(merged)

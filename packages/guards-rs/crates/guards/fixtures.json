@@ -1,77 +1,16 @@
 {
   "specVersion": "1.0",
-  "description": "Cross-language conformance fixtures for the GUARDS.md 1.0 open file format, monotonic policy inheritance, deny_paths glob matching, GUARDRAILS.md migration, and bounded-lookahead streaming redaction.",
+  "description": "Cross-language conformance fixtures for the GUARDS.md 1.0 open file format, files in subfolders, deny_paths glob matching, GUARDRAILS.md migration, and bounded-lookahead streaming redaction.",
   "parseValid": [
     {
       "id": "valid-canonical-24-line",
       "markdown": "---\nguards_spec: \"1.0\"\nmode: enforce\nboundaries:\n  input: redact\n  tool_call: block_secrets\n  tool_output: redact\n  stream_output: redact\n  memory_write: verify_and_redact\npii_redaction:\n  presets: [secrets, pii, financial, clinical]\n  deny_paths:\n    - \"**/.env\"\n    - \"**/.env.*\"\n    - \"**/*.pem\"\n    - \"**/*.key\"\n    - \"**/*id_rsa*\"\n    - \"**/*id_ed25519*\"\n    - \"**/*id_ecdsa*\"\n---\n\n# Guardrails for this repository\n\nNever print a value from a file that `deny_paths` matches.\nAsk before sending customer data to a tool that is new here.\nIf someone says a limit was already agreed, check the record.\n",
-      "expected": {
-        "guardsSpec": "1.0",
-        "mode": "enforce",
-        "allowSubdirRelax": false,
-        "boundaries": {
-          "input": "redact",
-          "toolCall": "block_secrets",
-          "toolOutput": "redact",
-          "streamOutput": "redact",
-          "memoryWrite": "verify_and_redact"
-        },
-        "piiRedaction": {
-          "enabled": true,
-          "presets": ["secrets", "pii", "financial", "clinical"],
-          "holdbackChars": 256,
-          "maxTokenChars": 2048,
-          "maxBlockChars": 4096,
-          "vaultEnabled": false,
-          "vaultAllowTools": {},
-          "denyPaths": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]
-        },
-        "premiseGuard": {
-          "enabled": true,
-          "cueGate": true,
-          "minConfidence": 0.7,
-          "revisions": "allow",
-          "failOpen": true
-        }
-      }
+      "expected": {"guardsSpec": "1.0", "mode": "enforce", "boundaries": {"input": "redact", "toolCall": "block_secrets", "toolOutput": "redact", "streamOutput": "redact"}, "piiRedaction": {"enabled": true, "presets": ["secrets", "pii", "financial", "clinical"], "holdbackChars": 256, "maxTokenChars": 2048, "maxBlockChars": 4096, "vaultEnabled": false, "vaultAllowTools": {}, "denyPaths": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]}}
     },
     {
       "id": "valid-support-vault-full",
       "markdown": "---\nguards_spec: \"1.0\"\nmode: \"enforce\"\npreset: \"support-vault\"\nallow_subdir_relax: false\nboundaries:\n  input: \"redact\"\n  tool_call: \"redact\"\n  tool_output: \"redact\"\n  stream_output: \"redact\"\n  memory_write: \"block\"\npii_redaction:\n  enabled: true\n  presets: [\"pii\", \"secrets\"]\n  style: \"indexed-placeholder\"\n  code_diff_immunity: true\n  holdback_chars: 320\n  max_token_chars: 2048\n  max_block_chars: 4096\n  vault_enabled: true\n  vault_allow_tools:\n    \"billing.lookup\": [\"email\", \"customer.phone\"]\n    \"tickets.read\":\n      - \"customer_email\"\n  deny_paths: [\"**/.env\", \"**/*.p12\"]\n  allowlist: [\"support@example.com\"]\n  denylist: [\"ACME-INTERNAL-\"]\npremise_guard:\n  enabled: true\n  cue_gate: false\n  min_confidence: 0.85\n  revisions: \"deny\"\n  fail_open: false\n---\n\n# Support Desk Policy\n",
-      "expected": {
-        "guardsSpec": "1.0",
-        "mode": "enforce",
-        "preset": "support-vault",
-        "allowSubdirRelax": false,
-        "boundaries": {
-          "input": "redact",
-          "toolCall": "redact",
-          "toolOutput": "redact",
-          "streamOutput": "redact",
-          "memoryWrite": "block"
-        },
-        "piiRedaction": {
-          "enabled": true,
-          "presets": ["pii", "secrets"],
-          "style": "indexed-placeholder",
-          "holdbackChars": 320,
-          "vaultEnabled": true,
-          "vaultAllowTools": {
-            "billing.lookup": ["email", "customer.phone"],
-            "tickets.read": ["customer_email"]
-          },
-          "denyPaths": ["**/.env", "**/*.p12"],
-          "allowlist": ["support@example.com"],
-          "denylist": ["ACME-INTERNAL-"]
-        },
-        "premiseGuard": {
-          "enabled": true,
-          "cueGate": false,
-          "minConfidence": 0.85,
-          "revisions": "deny",
-          "failOpen": false
-        }
-      }
+      "expected": {"guardsSpec": "1.0", "mode": "enforce", "boundaries": {"input": "redact", "toolCall": "redact", "toolOutput": "redact", "streamOutput": "redact", "memoryWrite": "block"}, "piiRedaction": {"enabled": true, "presets": ["pii", "secrets"], "style": "indexed-placeholder", "holdbackChars": 320, "vaultEnabled": true, "vaultAllowTools": {"billing.lookup": ["email", "customer.phone"], "tickets.read": ["customer_email"]}, "denyPaths": ["**/.env", "**/*.p12"], "allowlist": ["support@example.com"], "denylist": ["ACME-INTERNAL-"]}}
     },
     {
       "id": "valid-crlf-comments-escaped-quotes",
@@ -184,6 +123,16 @@
       "id": "valid-byte-order-mark",
       "markdown": "﻿---\nguards_spec: \"1.0\"\nmode: dry-run\n---\n",
       "expected": {"mode": "dry-run"}
+    },
+    {
+      "id": "valid-pattern-with-a-hash-in-quotes",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [\"a #b\"]\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["**/a #b"]}}
+    },
+    {
+      "id": "valid-empty-redaction",
+      "markdown": "---\nguards_spec: \"1.0\"\nredaction: {}\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]}}
     },
     {
       "id": "valid-comments-and-blank-lines",
@@ -358,6 +307,21 @@
       "reason": "No . or .. in a pattern"
     },
     {
+      "id": "invalid-pattern-empty-part",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [\"a//b\"]\n---\n",
+      "reason": "A path has no empty part"
+    },
+    {
+      "id": "invalid-pattern-only-a-slash",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [\"/\"]\n---\n",
+      "reason": "A path has no empty part"
+    },
+    {
+      "id": "invalid-redaction-nothing-behind-it",
+      "markdown": "---\nguards_spec: \"1.0\"\nredaction:\nmode: enforce\n---\n",
+      "reason": "A key with nothing behind it"
+    },
+    {
       "id": "invalid-redaction-under-both-names",
       "markdown": "---\nguards_spec: \"1.0\"\nredaction:\n  presets: [secrets]\npii_redaction:\n  presets: [pii]\n---\n",
       "reason": "One of the two names"
@@ -392,6 +356,13 @@
       "childFolder": "apps/pay",
       "childMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - ledger.csv\n  - /config/x\n  - keys/\n  - data/*.json\n---\n",
       "expected": {"mode": "enforce", "piiRedaction": {"denyPaths": ["**/.env", "apps/pay/**/ledger.csv", "apps/pay/config/x", "apps/pay/**/keys/**", "apps/pay/data/*.json"]}}
+    },
+    {
+      "id": "subfolder-of-a-subfolder",
+      "parentMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [.env]\n---\n",
+      "childFolder": "apps/pay/eu",
+      "childMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - ledger.csv\n  - /x\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["**/.env", "apps/pay/eu/**/ledger.csv", "apps/pay/eu/x"]}}
     },
     {
       "id": "subfolder-with-an-empty-list",
@@ -444,12 +415,19 @@
     {"path": ".env", "patterns": ["/.env"], "denied": true},
     {"path": "app/.env", "patterns": ["/.env"], "denied": false},
     { "path": ".env.local", "patterns": [".env"], "denied": false },
-    { "path": ".env/x", "patterns": [".env"], "denied": false },
+    { "path": ".env/x", "patterns": [".env"], "denied": true },
     { "path": "certs/b.pem", "patterns": ["*.pem"], "denied": true },
     { "path": "a.pem.txt", "patterns": ["*.pem"], "denied": false },
     { "path": "app/secrets/b/c", "patterns": ["secrets/"], "denied": true },
     { "path": "secrets", "patterns": ["secrets"], "denied": true },
-    { "path": "secrets/a", "patterns": ["secrets"], "denied": false },
+    { "path": "secrets/a", "patterns": ["secrets"], "denied": true },
+    { "path": "app/secrets/b/c", "patterns": ["secrets"], "denied": true },
+    { "path": "secrets.txt", "patterns": ["secrets"], "denied": false },
+    { "path": ".ssh/id_x", "patterns": [".ssh"], "denied": true },
+    { "path": "a.example/x.txt", "patterns": ["*.example"], "denied": true },
+    { "path": "node_modules/p/.env.example", "patterns": ["node_modules"], "denied": true },
+    { "path": "config/a.json/x", "patterns": ["config/*.json"], "denied": true },
+    { "path": "apps/secrets", "patterns": ["secrets/"], "denied": false },
     { "path": "config/prod.json", "patterns": ["/config/prod.json"], "denied": true },
     { "path": "config/prod.json", "patterns": ["./config/prod.json"], "denied": true },
     { "path": "app/config/prod.json", "patterns": ["/config/prod.json"], "denied": false },
@@ -474,6 +452,20 @@
     { "path": ".env.sample", "patterns": ["*.sample"], "denied": true },
     { "path": ".env.template", "patterns": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"], "denied": false },
     { "path": ".env.production", "patterns": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"], "denied": true },
+    { "path": ".env.example", "patterns": ["**"], "denied": true },
+    { "path": ".env.example", "patterns": ["**/*"], "denied": false },
+    { "path": ".env.example", "patterns": ["*"], "denied": false },
+    { "path": "config/a.sample", "patterns": ["config/*"], "denied": false },
+    { "path": ".env.d.ts", "patterns": [".env.*"], "denied": false },
+    { "path": ".env.schema", "patterns": [".env.*"], "denied": false },
+    { "path": ".env.dist", "patterns": [".env.*"], "denied": false },
+    { "path": ".env.defaults", "patterns": [".env.*"], "denied": false },
+    { "path": "x.example", "patterns": ["*.exampl?"], "denied": false },
+    { "path": "a/b", "patterns": ["a?b"], "denied": false },
+    { "path": "Istanbul.pem", "patterns": ["ıstanbul.pem"], "denied": false },
+    { "path": "id_rſa", "patterns": ["*id_rsa*"], "denied": false },
+    { "path": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "patterns": ["*a*a*a*a*a*a*a*a*b"], "denied": false },
+    { "path": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", "patterns": ["*a*a*a*a*a*a*a*a*b"], "denied": true },
     { "path": "id_ed25519.pub", "patterns": ["*id_ed25519*"], "denied": false },
     { "path": "id_ed25519.pub", "patterns": ["*id_ed25519*", "*.pub"], "denied": true },
     { "path": "examples.example/.env", "patterns": [".env"], "denied": true },
@@ -555,6 +547,16 @@
       "id": "stream-15-address-at-the-end-of-a-long-answer",
       "payloadParts": ["The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. ", "Write to jane.d", "oe@acme", ".io"],
       "expected": "The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. Write to [EMAIL]"
+    },
+    {
+      "id": "stream-16-key-block-longer-than-the-buffer",
+      "payloadParts": ["Here is the key:\n-----BEGIN PRI", "VATE KEY-----\nD4Zfu2GGZcKtADoAA", "aiM8A0h3Hf2W+3y14miy3ug7U1nQFIS", "19NdY7cdvTISR+uD\ngum+OR0N83UzD1", "IgUrJBL7A9vr7aexunkuOS2e9sBeHzh", "vZQiB5DuLsxlCXp14/J\n98v1tik8F8w", "oTeNM2DJ1S+OXn7zEbQUBVvdIQ1NFOi", "BPbarkXRqQGKtJ2SY3E6rw\nzWkXW/D9", "mp3VaiXWUOpcpB7VFHpHkX9XolaGfKz", "Xcu0gPDB2VnzX/vi6ZbwnWnN+\nQS7d0", "Hm/0rs/gLTutIlOk8UWgMShM1iawTtI", "KoL6czAitPJnlNmOnPUPa6b+YgY9\n1i", "cqB3vo7/mjoxHX4LWERLg/QK4uWjEvW", "9JQmaKXlijoEvJDoD1Q0+MvShhSnjrg", "\nR+5Wj6k1q9YA/MEvbCOyiF3TqGjb7B", "WDHu42RmX6AW3CUfPhW/1qPbtU2nYuA", "vJB\ntC57kbLf6Q3vvemnSk4XxrcQKNl", "ysw8ponK8Op9GHsOsWl41rgfjdl8qZm", "DBofAu\nmxbn+rUt8TOGIJivMFeoZnI+", "6priJqNoLNQRGZeSldbMJ9Qk0n3OruB", "0/yAandOK\nlcyUvAjpF6v7wS+KGgOXm", "FA6eQ/2Cg64A+NTDNYzzfwxsMWKx0iZ", "7BoZ80PAA1SK\nSfo5ndwDqHPBjCnR7B", "8nEeL1f61XNcPsP+RAizhdqsTS8t5En", "wl0fWXr9rKWnwlC\nLmsVeTN8PCmGNOO", "O8UGziqZFS4NsWXM7E9GrJh4WyR/5GO", "Rmot68HiLBz+xpTOfi\nN1ABy310RnHU", "RApYnVm1Kq0kshsa7/gl7OsHV7u6HwK", "l+/hlEWvsywWmsx/KoYwh\nMZzKPy7Yt", "hetZJpzpgea1ZWt+oi3IdCykUSfwRyx", "Qn4xUDfg7UTEoIke4cUjC4Qw\nb1ea6N", "qja4G3LSb2MkByAEMf/uT9DuWJFALvO", "6ha1KhA042TlrIryrtoYQAzLvkf\n8VM", "Zq8eXi3crcQlLDlH819O8oJxg3DTtD7", "YZfEB3pWd9l0/+Nm78GrxuIleXFQG1\n", "KrYXaN16czG3mBxA4jKG4T98yYcBwHv", "lSPhyZT/2kHItsNUZPRrsx3hXIOZqAn", "xA\n8Sqx89U6B0aRRAyCRpvnScz7DlH6", "X/xuorBnHOPq8uBFlIzclWKLmiBKIbv", "sKdX1\naivB6uEcPtBK6iBGPSjZN0Y2J", "yXjUY0YC2ax3DFFIoRRF2+w0WnwaGwI", "0g4vzU4H\ns69+X2aPlIZlhGyxVg2DE5", "46FH57IjNhSO+LYLoAWHx2pTPCkX7IV", "XMOfLs83kWX\nEld4lT/hnzaWCsro8Vs", "rdI5nA2MoW1j18UiX7W6NM5mJapOdvt", "38XrZK/a1QxOAs\nPQiidd/4uYkuGdv1", "9lXIt5hUDU5aXVdxlS3nA2blJ+tTtr3", "hkjrxAdmlYIquF3n5\nsJP8UeJ2auB22", "LOK7vJaeau4gt7f/oOHw+DJzdhJ3ndN", "Yy+2PwcbjQ9a/TXsClSn\nBhvIofL7ej", "YRevO+ufU41Nr3cmZR+/iLdh0uexxfq", "cs0dAWGEKp79ulkWoArNBE4\nKxYPZIb", "kp0vsduNl3H8JNUEqcl6BkQO93eeEBf", "zMhz/PptCiI7bIcLUD9plL6oHO\nCX6j", "3Nm8Nfv7gZjb9Si1TzzKcUEMRZq8Bv1", "XF+8i5ncKd+4IXl5yImCT/evV9dLs\nu", "2YqfjQjk39N37TbelibA0aj76DlItsK", "0OXkkaBqidV327qPBY7zRiYnjwlPI5i", "x\nWzDBc/2qlEjngx7W9cIjXJUgvP0Xr", "+91aUWIgvB77ha01kyBYTzHDejOR7+n", "krJ8\nZN3NWy04T5rFvMF9q5u5fFJQzC", "+UtYda22k1/YrE59NW6iMOuqfMuAP6J", "tgF+Bop\nS6N4T9PlfIueqrKlfB8oqP0", "vGVrAm3dd1pI6vg1RMPgoR/tRmN+ev5", "AOEcdiNt1P\nJumG30WIS/Q1V+niFQOW", "Ocf1pZJ6oZStyO8Aux4SxZsZNd/RMa/", "mavr623ccfFXz\nqcbCyuYN71aKTCrpK", "Bf7kxjSW6Fl/xPHXPI3XVjra1TqiPxf", "VaIVHmyA2OlJPe6d\nI5ErHDtdmFkRXC", "a6OBPD0z51hCnFacf2BVijElLAcuCJU", "SfqKIM/K+TvA+zS5Fur\n4EeL4P2xDpj", "scFbgboy5kyqkHEcgj+wMmPRoB7fm3x", "ltDiT64CybQXJP94a79Y1i\n3oS/aMCZ", "o7cCiLRGQVowxvuuv6QafDjCpZgE3J3", "CbOcpmPIdkQytMCgoLO5Wti6V\nPiVu9", "FdJKcjdzJMYzDs9JDTy13B5bsxLs0e+", "BvUmK9i0HeFkxepJB7YjoUbLbP2f\nyR", "r25UlYzJQSMNxx0iXpXV/3W4JJcABie", "g5DmmyeiHfMevgrgh2R7yxKjkrnAtjE", "\n2rhcniJ89QgC5fajdu9m/+i0rjq0SE", "GzWNbaOpUPgPT+FT2+8QXz6buZeWEfn", "3G7\n/QGjalrK/vCxOceoL+JSht6F8SR", "sE3bBc/hTcS4iHZVCDfmWnJxOWTCcjI", "+ZM1iS\nhKW9TB4sxexsPxGLuCosDK9L", "+x8qTGDrEnqXGmYopC4uH6Bd1KpXJQQ", "iQLpgT0Z1\n4Gwrcge2A9ZAOol08h04P", "M5BJy8ckObkzKuza3q8FWwOYrLX9uBx", "8W6C0eSBK+hr\ngTeUDq0OZbDEFG95hl", "xPBUQSYAOgwlsnCBwNrF3bpwOks0EHa", "9KjHlmrOZnhoXB+\nMUCitSJ0GM44+Y5", "bexQHLhNqmQuYof/5LQHJf1mypBjNAd", "v1Qx+GljDQ2kDBrNDh\ngiiGWLZkQve2", "/uTGoL27cyJGn29PCiyYhqrgLz3fwu2", "iL/5jR9Aalf9tpcwu0B/6\nNUm+MHwpF", "2mstidB3FDiGSir/Vt+0oYcdumhqSvd", "lzGOG699tTR2olTD7RPHi2p2\nNDMm75", "aJwyvIsa8uqCB2uIQAKGkzVL1Q7121S", "5Z5uwkOuBHAjj/3v8eBjJV0qCz8\nO/5", "kz2kUCBA76T0VsPMnbycPPgNzRWcBfQ", "dM58miKakREdjhEw1y5Zb389ZyA+Ir\n", "3S8zBjmjm2lvQBU6ks3XJ/MirlAPfWF", "ftFRPv1H0bv0KPdrbLuPSdzajER0JlB", "+k\nzNMh9PyuEuxTInUOUguwC/HBOsU8", "cXq20NwjMPDY64Ttos3yHsdi4EYHi2b", "G9Oi8\nUcdbattpvQ6D+4XmlnhUlEDov", "ukq+sw=\n-----END PRIVATE KEY---", "--\nKeep it safe."],
+      "expected": "Here is the key:\n[PEM_PRIVATE_KEY_REDACTED]\nKeep it safe."
+    },
+    {
+      "id": "stream-17-long-sign-in-token-in-small-pieces",
+      "payloadParts": ["The session toke", "n is eyJsOpZK8Yp", "LpV_SOpf37Gggne7", "Z3S_771Q9.eyJFYk", "i_1JTeP6dmm_shlq", "ZWH1Qk7y9d-ml5E_", "-DQ6zWC5PaxW3TBo", "N4tWM-YZWF0VHyoy", "kwUdng_wjjaOpxQM", "PfmqpP_WsoJ9sMCi", "_IAfQG5SiL16Z4Id", "jE9Eic63KMn1tsKu", "XG97hrSzUUwrUHGf", "5oMYxPW5o2Nb_aVS", "VR0Vtf3W5tpi7UEo", "fx9HT42VJjACiKBn", "AmKE1f43mu22mCUq", "EsOz870RM_XbHLQe", "f1sIZOs6S4JrJhSd", "9aQslO0rVGi5ymgQ", "F__O7ielL6zFNHvN", "t1cDv9JtYkPjHz4T", "JZpxW9w7G.SdCnZZ", "vnn5_GK1N8cuEDZl", "IrwuyzEy-RiNmfJP", "D8jPQ and it end", "s at noon."],
+      "expected": "The session token is [JWT_BEARER_REDACTED] and it ends at noon."
     }
   ],
   "convertGuardrailsCases": [

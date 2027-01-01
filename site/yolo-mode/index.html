@@ -301,25 +301,25 @@
           <pre role="group" id="yo-guards" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md">---
 guards_spec: "1.0"
 mode: enforce
-pii_redaction:
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+  - ".ssh/"
+  - ".aws/"
+  - "**/.config/gcloud/**"
+  - "**/.kube/config"
+  - "**/.docker/config.json"
+  - ".npmrc"
+  - ".netrc"
+  - ".pypirc"
+  - "*.tfstate"
+redaction:
   presets: [secrets]
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*id_ed25519*"
-    - "**/*id_ecdsa*"
-    - "**/.ssh/**"
-    - "**/.aws/**"
-    - "**/.config/gcloud/**"
-    - "**/.kube/config"
-    - "**/.docker/config.json"
-    - "**/.npmrc"
-    - "**/.netrc"
-    - "**/.pypirc"
-    - "**/*.tfstate"
 ---</pre>
         </div>
         <p>Then run this in the same folder. It keeps the file you saved and sets up the check:</p>

@@ -28,7 +28,7 @@ your-command | guards-md pipe
 # Look through what is about to be committed
 guards-md pre-commit
 
-# Run the 69 test cases that every language version shares
+# Run the 134 test cases that every language version shares
 guards-md verify-conformance
 ```
 
@@ -41,9 +41,8 @@ from guards_md import (
 
 policy = parse_guards_policy("""---
 guards_spec: "1.0"
-pii_redaction:
-  deny_paths:
-    - "**/.env"
+deny_paths:
+  - ".env"
 ---
 """)
 chunks = ["sk-" + "proj-" + "9K8mN7pQ6rS5tU4v", "W3xY2zA1bC0dE9fG8hJ7kL6m"]
@@ -60,3 +59,10 @@ for path in [".env", "src/index.ts"]:
 .env: blocked
 src/index.ts: allowed
 ```
+
+## Subfolders
+
+Pass the two parsed files and the child folder relative to the repository root to
+`merge_guards_policies(parent, child, 'apps/pay')`. A child rule for `ledger.csv` then covers only
+`apps/pay` and its subfolders. The parent keeps its settings. A child with no
+`deny_paths` adds nothing. Put settings such as `mode` and `redaction` in the root file.

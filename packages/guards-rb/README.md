@@ -18,9 +18,8 @@ require "guards_md"
 policy = GuardsMd.parse_policy(<<~POLICY)
   ---
   guards_spec: "1.0"
-  pii_redaction:
-    deny_paths:
-      - "**/.env"
+  deny_paths:
+    - ".env"
   ---
 POLICY
 chunks = ["sk-" + "proj-" + "9K8mN7pQ6rS5tU4v", "W3xY2zA1bC0dE9fG8hJ7kL6m"]
@@ -37,3 +36,10 @@ end
 .env: blocked
 src/index.ts: allowed
 ```
+
+## Subfolders
+
+Pass the two parsed files and the child folder relative to the repository root to
+`GuardsMd.merge_policies(parent, child, 'apps/pay')`. A child rule for `ledger.csv` then covers only
+`apps/pay` and its subfolders. The parent keeps its settings. A child with no
+`deny_paths` adds nothing. Put settings such as `mode` and `redaction` in the root file.

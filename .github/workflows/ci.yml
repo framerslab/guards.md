@@ -1366,6 +1366,7 @@ jobs:
           composer validate --strict
           PHP_OUT="$(php packages/guards-php/test_guards.php)"
           echo "$PHP_OUT"
+          echo "$PHP_OUT" | grep -q "CONFORMANCE PASS: 134 checks"
           echo "$PHP_OUT" | grep -q "PHP GUARDS.MD PASS"
       - name: Build and run the container images
         run: |

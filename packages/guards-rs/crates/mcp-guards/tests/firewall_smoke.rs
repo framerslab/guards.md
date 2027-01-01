@@ -78,6 +78,13 @@ fn main() {
     fs::create_dir_all(&tmp_dir).expect("create temp dir");
     fs::write(tmp_dir.join("GUARDS.md"), CANONICAL_GUARDS_MD).expect("write GUARDS.md");
 
+    fs::create_dir_all(tmp_dir.join("apps/pay")).expect("create subfolder");
+    fs::write(
+        tmp_dir.join("apps/pay/GUARDS.md"),
+        "---\nguards_spec: 1.0\ndeny_paths: [ledger.csv]\n---\n",
+    )
+    .expect("write child policy");
+
     let mcp_bin = env!("CARGO_BIN_EXE_mcp-guards");
     let self_test_exe = env::current_exe().expect("current test binary path");
 
@@ -173,6 +180,10 @@ fn main() {
                 "arguments": { "path": [".env"] }
             }
         }),
+        json!({
+            "jsonrpc": "2.0", "id": 10, "method": "tools/call",
+            "params": { "name": "read_file", "arguments": { "path": "apps/pay/ledger.csv" } }
+        }),
     ];
 
     for req in &requests {
@@ -237,5 +248,6 @@ fn main() {
     assert_eq!(replies[&7]["result"]["isError"], true);
     assert_eq!(replies[&8]["result"]["isError"], true);
     assert_eq!(replies[&9]["result"]["isError"], true);
+    assert_eq!(replies[&10]["result"]["isError"], true);
     println!("mcp-guards firewall smoke test: ok");
 }

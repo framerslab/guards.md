@@ -1,252 +1,256 @@
-# GUARDS.md 1.0 Specification
+# GUARDS.md 1.0
 
-- **Status:** Specification 1.0
+- **Status:** final, 1 January 2027
 - **License:** Apache-2.0
-- **Steward:** Framers Lab, Inc. (`https://frame.dev`, Los Angeles, California)
-- **Canonical URL:** `https://www.guards.md/spec/`
-- **Approved Catalog URL:** `https://www.guards.md/catalog.json`
+- **Steward:** Framers Lab, Inc. (`https://frame.dev`)
+- **This page:** `https://www.guards.md/spec/`
 - **Repository:** `https://github.com/framerslab/guards.md`
 
-`GUARDS.md` is a Markdown file at the root of a repository that defines which files an AI agent cannot read and what data host code redacts or blocks across prompts, tool calls, tool output, streamed responses, and memory writes.
+`GUARDS.md` is a file in a repository. It says which files an AI agent can't open, and what happens to keys, passwords and personal data in what the agent sends and gets. A program reads the first part and holds to it, whatever the agent was told. People and the agent read the rest.
 
 ```markdown
 ---
 guards_spec: "1.0"
 mode: enforce
-boundaries:
-  input: redact
-  tool_call: block_secrets
-  tool_output: redact
-  stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
-  presets: [secrets, pii, financial, clinical]
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*id_ed25519*"
-    - "**/*id_ecdsa*"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
 ---
 
 # Guardrails for this repository
 
-Never print a value from a file that `deny_paths` matches.
-Ask before sending customer data to a tool that is new here.
-If someone says a limit was already agreed, check the record.
+These files stay closed to agents. Ask a person if you need something from one.
 ```
 
-| File | Purpose | How it takes effect |
-| --- | --- | --- |
-| `llms.txt` | Lists where documentation lives for crawlers and external readers | Advisory documentation index |
-| `AGENTS.md` | Explains how to work in the repository; forbids policy edits and unapproved installs | Advisory instructions read in prompt context |
-| `GUARDS.md` | Declares deterministic checks on prompts, tool calls, tool output, streamed responses, and memory writes | Enforced by host code, coding-agent hooks, MCP proxies, and CI |
+The smallest file does the same, because this list is the default:
 
-`AGENTS.md` **MUST NOT** instruct an autonomous coding agent to run `npm install`, `npx`, or unpinned remote scripts. Package installation and hook activation are human or CI setup steps reviewed in lockfile diffs.
-
-The key words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** in this document are to be interpreted as described in RFC 2119.
-
+```markdown
 ---
-
-## 1. Host code runs the checks
-
-> **A model may answer a question inside a guardrail. Host code decides when to ask, which answers are allowed, and what each answer does.**
-
-The boundary between agent behavior and a guardrail is who controls the execution steps. Model outputs remain probabilistic. A guardrail pipeline **MAY** call a classifier or LLM judge (for example, to check whether a user's claim about a prior agreement contradicts saved records), provided that trusted host code owns the step order, permissions, call limits, timeouts, and enforcement actions.
-
-```text
-Conformant guardrail (host code owns the steps):
-  event -> local rules -> [LLM judge (default 1 call, no tools): pass | flag | block] -> fixed rule -> action + receipt
-
-Agent loop (model owns the steps):
-  goal  -> [model] -> picks tool -> [model] -> picks next step -> ...
+guards_spec: "1.0"
+---
 ```
 
-Any runtime claiming conformance with `GUARDS.md` 1.0 **MUST** satisfy all seven rules:
-
-1. **Every protected event goes through the check:** Host code **MUST** run the registered check on every protected event at each enabled check point before irreversible side effects occur. Removing every mention of guardrails from prompts **MUST NOT** change which checks run.
-2. **The check order is fixed when the policy loads, and replays give the same result:** Check steps, ordering, routing conditions, transitions, and termination limits **MUST** be fixed at policy load with no loops. For a fixed policy, input, configuration, and recorded judge answers, replay **MUST** produce the identical enforcement decision and execution trace.
-3. **An LLM judge gets a fixed call limit, a pinned model, size caps, a deadline, and no tools:** An optional classifier or LLM judge step **MUST** run with a fixed call budget (default `maxCalls = 1`), a pinned model identifier, input and output byte caps, and a hard wall-clock deadline. A judge **MUST NOT** receive tool definitions (`tools: []`), filesystem or network write access, memory write access, or the ability to start downstream agents or extra checks.
-4. **The judge answers from a fixed list, and every failure has a preset outcome:** A judge **MUST** return only schema-validated enum values (for example `supported | contradicted | unknown` or `allow | flag | redact | block`). Unknown keys, parse errors, refusals, output overflows, and timeouts **MUST** map deterministically to a preset failure policy (`block`, `decline_write`, or `degraded_flag`) configured before execution. Late responses after deadline expiration **MUST** be discarded.
-5. **Later checks and subfolders can only make rules stricter:** Later checks, child directory policies (when parent `allow_subdir_relax` is `false`), and classifier or LLM judge steps **MUST NOT** weaken an earlier deterministic restriction. A judge answer can never allow a secret or path blocked or redacted by local rules. Conditional triggers (such as phrase-cue checks) act strictly as deterministic routing checks and **MUST** record skipped runs (`skipped: cue_miss`).
-6. **Prompts and tool output can never change the policy:** Policy **MUST** load from a file that the model cannot change while it runs. A host **SHOULD** record a cryptographic hash of it. User prompts, retrieved documents, and tool outputs **MUST** stay delimited data and **MUST NOT** alter the active policy or grant exemptions.
-7. **A receipt never holds a secret:** A host pipeline **SHOULD** be able to write a structured receipt for a check that refuses, removes or flags something: the check point, the decision, the kind of rule and how often it matched, and, where the host has them, the policy hash, the steps run or skipped, the latency, and whether a failure fallback ran. Receipts **MUST NOT** contain raw secret or PII values.
+The words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are used as in RFC 2119. "The program" is whatever stands between the agent and its tools, files or readers: a hook of a coding agent, an MCP proxy, a library in an app.
 
 ---
 
-## 2. What a model judge may and may not do
+## 1. The keys
 
-The following designs hand step selection to the model and **MUST NOT** be claimed as conformant `GUARDS.md` guardrails:
-
-- **Open-ended critique-and-retry loops:** Feeding judge feedback back to the agent in an unbounded loop (`while (!approved)`) lets the model keep retrying without a fixed limit.
-- **Judges with search or database tools:** Giving a judge web, file, or database tools turns the judge into a sub-agent. Host code **MUST** gather bounded evidence deterministically before calling the judge.
-- **Judges that choose policy or rewrite arbitrary text:** Allowing a judge to return `next_policy`, custom code, or unvalidated replacement text hands control to the model.
-- **Sending unredacted text to a remote judge:** Sending raw prompts or diffs to a remote judge before running local secret scrubbing leaks credentials to external APIs. Local secret checks **MUST** run first.
-- **Failing open on secret, path, or tool-call checks:** High-severity secret, path, and tool-call checks **MUST** fail closed on timeout, parse error, or hook crash (exit code `2` or a protocol-specific JSON deny payload in coding-agent `PreToolUse` hooks; JSON-RPC error `-32002` or `isError: true` in MCP stdio proxies).
-
----
-
-## 3. File format and strict parsing
-
-A conformant `GUARDS.md` file begins with UTF-8 YAML frontmatter enclosed by `---` lines. Markdown below the closing `---` is advisory rationale for humans and coding agents and is not executed as policy.
-
-Parsers **MUST** fail closed on:
-
-- Missing or unclosed `---` frontmatter delimiters
-- Missing or unsupported `guards_spec` version (must equal `"1.0"`)
-- Indentation that uses tabs or is not a multiple of 2 spaces, or mapping keys indented deeper than 4 spaces (block list items under 4-space tool keys in `vault_allow_tools` may use 6 spaces)
-- Duplicate keys or unknown top-level or nested keys (typos such as `toolcall: block` **MUST** raise a parse error so weaker defaults cannot take effect)
-- Prototype-pollution keys (`__proto__`, `prototype`, `constructor`) at any nesting level
-- Quoted boolean strings (such as `allow_subdir_relax: "true"`), out-of-range numeric values, `denylist` entries longer than `max_token_chars`, or passing a bare list directly to `vault_allow_tools` instead of a tool-name map (such as `vault_allow_tools: ["billing.lookup"]`)
-- Unsupported enum values for `mode` (`enforce`, `dry-run`), `preset`, `pii_redaction.presets`, `pii_redaction.categories`, `pii_redaction.style`, `premise_guard.revisions`, or any boundary action
-- Declaring both `premise_guard` and its legacy alias `anti_gaslighting` in the same file
-
-### Supported frontmatter fields (v1.0)
-
-- `$schema` (optional non-empty string): Schema URI (`https://www.guards.md/schemas/guards-md-v1.schema.json`) for editor validation.
-- `guards_spec` (required) accepts `"1.0"` or unquoted `1.0`.
-- `mode` (optional string): `"enforce"` (default) or `"dry-run"`.
-- `preset` (optional string): `"coding-agent"` (default), `"support-vault"`, `"clinical-building-block"`, or `"custom"`.
-- `issuer`, `standard`, `license` (optional non-empty strings; omitting a field keeps its default): Document metadata fields (defaults `"Framers Lab, Inc."`, `"GUARDS.md 1.0"`, `"Apache-2.0"`).
-- `allow_subdir_relax` (optional boolean): `false` (default).
-- `boundaries` (optional object):
-  - `input`: `"off" | "flag" | "redact" | "block"` (default `"redact"`).
-  - `tool_call`: `"off" | "flag" | "block_secrets" | "redact" | "block"` (default `"block_secrets"`).
-  - `tool_output`: `"off" | "flag" | "redact" | "block"` (default `"redact"`).
-  - `stream_output`: `"off" | "flag" | "redact" | "block"` (default `"redact"`).
-  - `memory_write`: `"off" | "flag" | "redact" | "verify_and_redact" | "block"` (default `"verify_and_redact"`).
-- `pii_redaction` (optional object):
-  - `enabled`: Boolean, default `true`.
-  - `presets`: Array of `"secrets"`, `"pii"`, `"financial"`, `"clinical"` (default includes all four).
-  - `categories`: Explicit subset of the 36 built-in detectors plus `"CUSTOM_DENYLIST"` (when set, overrides `presets` expansion for that file).
-  - `style`: `"placeholder"` (default), `"indexed-placeholder"`, `"mask"`, `"hash"`, or `"category-tag"`. `"mask"` keeps the first three characters and `"hash"` writes a short unkeyed hash, so that equal values stay recognisable as equal; a short value such as an SSN can be guessed back from either. Keys, tokens and passwords get neither: they become `[<CATEGORY>_REDACTED]`. Entries of your own `denylist` are hashed, so do not list a password there with that style.
-  - `code_diff_immunity`: Boolean, default `true`.
-  - `holdback_chars`: Integer `64..1024`, default `256`.
-  - `max_token_chars`: Integer `64..16384`, default `2048`.
-  - `max_block_chars`: Integer `256..65536`, default `4096`.
-  - `vault_enabled`: Boolean, default `false`.
-  - `vault_allow_tools`: Map of tool names to arrays of allowed argument keys, default `{}`.
-  - `deny_paths`: Array of case-insensitive glob strings (default `["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]`). A leading `/` anchors a pattern at the repository root, and a trailing `/` covers all files under that folder at any depth (`secrets/` becomes `**/secrets/**`) unless another slash anchors the folder at the root (`config/secrets/` becomes `config/secrets/**` and both `/secrets/` and `./secrets/` become `secrets/**`).
-  - `allowlist`: Array of exact literal strings exempted from redaction, default `[]`.
-  - `denylist`: Array of custom literal strings or prefix tokens matched as `CUSTOM_DENYLIST` (each at most `max_token_chars` long), default `[]`.
-- `premise_guard` (optional object; optional mutually-exclusive alias `anti_gaslighting` in `@framers/agentos` and `www.guards.md`):
-  - `enabled`: Boolean, default `true`.
-  - `cue_gate`: Boolean, default `true` (checks 8 prior-claim phrase groups before calling the verifier).
-  - `min_confidence`: Number `0..1`, default `0.7`.
-  - `revisions`: `"allow"` (default) or `"deny"`.
-  - `fail_open`: Boolean, default `true` (when `true`, verifier timeouts or errors withhold the memory write and let the turn continue; when `false`, verifier timeouts or errors abort the turn and block the memory write).
-
----
-
-## 4. The five check points
-
-| Check point | Data checked | Allowed actions (weakest to strictest) | Default |
+| Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `input` | User prompts and retrieved context before calling the model | `off`, `flag`, `redact`, `block` | `redact` |
-| `tool_call` | Complete tool arguments and target file paths before execution | `off`, `flag`, `block_secrets`, `redact`, `block` | `block_secrets` |
-| `tool_output` | Tool and MCP results before returning them to the model | `off`, `flag`, `redact`, `block` | `redact` |
-| `stream_output` | Outbound text chunks and SSE deltas during streaming | `off`, `flag`, `redact`, `block` | `redact` |
-| `memory_write` | Records and conversation turns before saving to durable memory | `off`, `flag`, `redact`, `verify_and_redact`, `block` | `verify_and_redact` |
+| `guards_spec` | `"1.0"` | required | The version the file is written for |
+| `mode` | `enforce`, `dry-run` | `enforce` | `dry-run` reports what would be refused or changed, and lets it pass |
+| `deny_paths` | list of patterns | the seven above | The files that stay closed (section 3) |
+| `boundaries` | map | see section 4 | What happens to keys, passwords and personal data at each step |
+| `redaction` | map | see section 4 | What is looked for in a text, and what is put in its place |
+| `$schema` | text | none | The address of the JSON schema, for editors. A reader never fetches it |
 
-Host file-tool checks and coding-agent hooks **MUST** canonicalize existing paths with symlink resolution (`realpath`) before matching `deny_paths` globs case-insensitively so symlinks inside the workspace cannot bypass restrictions. In `enforce` mode, hooks and tool gates **MUST** also block unapproved agent writes to `GUARDS.md`, `guards.lock`, and installed agent hook directories. Coding-agent hooks **SHOULD** also refuse a change to an ignore file (`.gitignore`, `.dockerignore`, `.cursorignore` and the like) that would no longer keep out a file `deny_paths` matches.
-
----
-
-## 5. Subfolder files can only tighten rules by default
-
-Subdirectory files (such as `packages/payments/GUARDS.md`) merge with ancestor files from the repository root down to the target folder. Permission to relax a rule comes strictly from the parent (`parent.allow_subdir_relax === true`); a child file can never grant relaxation to itself or its descendants. When `parent.allow_subdir_relax` is `true`, the child policy replaces the parent policy and `allow_subdir_relax` becomes `parent.allow_subdir_relax && child.allow_subdir_relax`.
-
-When `parent.allow_subdir_relax` is `false` (the default), merging **MUST** only preserve or tighten parent restrictions:
-
-- `mode`: `dry-run < enforce`
-- `input`, `tool_output`, `stream_output`: `off < flag < redact < block`
-- `tool_call`: `off < flag < block_secrets < redact < block` (combining `block_secrets` in one file with `redact` in the other **MUST** escalate to `block` so secrets stay blocked and PII never passes unredacted)
-- `memory_write`: `off < flag < redact < verify_and_redact < block`
-- `pii_redaction.enabled`: Logical OR (`false < true`)
-- `code_diff_immunity` and `vault_enabled`: Logical AND of parent and child
-- `deny_paths`, `denylist`, `presets`, and explicit `categories` (when either file defines `categories`, expanding presets to categories first): Set union of parent and child
-- `allowlist` and `vault_allow_tools` (per tool name and argument key): Set intersection of parent and child (an empty parent denies all vault restoration)
-- `holdback_chars`, `max_token_chars`, `max_block_chars`: Maximum of parent and child
-- `issuer`, `standard`, `license`, `pii_redaction.style`: Kept from parent (`preset` stays parent unless child sets `"custom"`)
-- `premise_guard` (and legacy alias `anti_gaslighting` where supported, normalized before merge): `enabled` (`false < true`), `cue_gate` (`true < false`), `min_confidence` (minimum of parent and child), `revisions` (`allow < deny`), `fail_open` (`true < false`)
-- `allow_subdir_relax`: `false`
+No other key is allowed at the top, apart from those in section 8.
 
 ---
 
-## 6. Built-in detectors and code artifacts left alone
+## 2. Reading the file
 
-The four built-in `pii_redaction.presets` expand to 36 local pattern detectors that run with no model calls or network requests:
+The file is UTF-8, with or without a byte order mark, and with either kind of line end. Its first line is `---`, with nothing behind it. The next line that is only `---` ends the part that the program reads. Everything below is for people and the agent, and a reader **MUST NOT** take a rule from it.
 
-- **`secrets` (19; never vaulted):** `PEM_PRIVATE_KEY`, `OPENAI_KEY`, `ANTHROPIC_KEY`, `GITHUB_PAT`, `AWS_KEY`, `GCP_API_KEY`, `STRIPE_KEY`, `SLACK_TOKEN`, `JWT_BEARER`, `DATABASE_URI`, `NPM_TOKEN`, `SENDGRID_KEY`, `HUGGINGFACE_TOKEN`, `DOCKER_PAT`, `DIGITALOCEAN_TOKEN`, `TWILIO_KEY`, `ENV_SECRET_ASSIGNMENT`, `PASSWORD` (env/JSON/YAML/TOML/INI/Go `:=` password assignments, CLI `--password` / `--passphrase` / MySQL `-p` flags, and URL `?password=` query parameters), `API_KEY`.
-- **`financial` (4; checksum or prefix+cue validated; vault optional):** `CREDIT_CARD` (Luhn-10), `IBAN` (ISO 13616 mod-97), `ROUTING_NUMBER` (ABA mod-10 + cue), `TIN_EIN` (IRS campus prefix + cue).
-- **`clinical` (2; checksum or cue validated; vault optional):** `NPI` (CMS 80840 Luhn-10 + cue), `MRN` (cue-matched medical record number).
-- **`pii` (11; structured formats; vault optional):** `SSN`, `EMAIL`, `PHONE`, `IP_ADDRESS`, `MAC_ADDRESS`, `DATE_OF_BIRTH`, `PASSPORT`, `DRIVERS_LICENSE`, `STREET_ADDRESS`, `SOCIAL_HANDLE`, `CRYPTO_ADDRESS`.
+The first part is a small piece of YAML:
 
-### Code artifacts left alone
+- Keys at the top start at the beginning of a line. Each level below is indented two spaces more than the one above. A tab anywhere is an error.
+- A list stands below its key with one `- ` for each entry, or on one line in `[ ]` with commas. An empty list is `[]`, and an empty map is `{}`.
+- A text may stand in single or double quotes. A text that starts with `*`, `[`, `{`, `!`, `&`, `|`, `>` or `@` must. In double quotes only `\"` and `\\` are changed, and in single quotes `''` stands for one. Without quotes, `true`, `false`, `null`, `~` and numbers are not texts; every other word is, `off`, `yes` and `no` too.
+- `#` starts a comment at the beginning of a line or after a space, outside quotes.
 
-When `code_diff_immunity: true` (default), real credentials inside code or diffs are still caught, while non-secret code artifacts **MUST** remain untouched: UUIDv1 through UUIDv8 identifiers, 40-hex Git commit SHAs, unified diff headers, standalone 64-hex digests without secret assignment keys, SRI lockfile integrity hashes (`sha256-`, `sha384-`, `sha512-`), semver tags (such as `v2.4.1-rc.1`), loopback addresses (`127.0.0.0/8`, `::1`), the unspecified bind address (`0.0.0.0`), RFC 5737 documentation IPs, RFC 2606 example domains, Git SSH remotes, and documentation placeholders (`YOUR_API_KEY`).
+A reader **MUST** refuse the file, and say the line, for: a missing or unclosed `---`, a key it doesn't know at any level, a key that stands there twice, a value of the wrong type or outside its list, a key with nothing behind it, an empty entry, wrong indentation, and any other YAML such as anchors, tags and texts over several lines. A misspelt key is an error and never a weaker file.
 
----
+### Versions
 
-## 7. Streaming: Same result as scanning the whole response
+`guards_spec` **MUST** be there and **MUST** be `"1.0"`; `1.0` without quotes counts as the same. A reader **MUST** refuse a version it doesn't know and say which one it needs, for example: `GUARDS.md line 2: this file is written for 1.1, and this program reads 1.0. Update the program`.
 
-All conformant `GUARDS.md` runtimes **MUST** work inside streaming agent loops (`WHATWG TransformStream`, `AsyncIterable<string>`, ASGI `AsyncIterator[str]`, Python `Iterator[str]`, or event-stream middleware) across three execution stages:
+A later 1.x version can add keys, values and kinds. It keeps the meaning of every 1.0 file, and what is new does nothing where it isn't used. A reader refuses a key that is newer than the file's `guards_spec`. So a file needs the higher number only when it uses something from that version, and a program that doesn't know a rule never skips it in silence.
 
-1. **Streamed reply chunks (`stream_output`):** Processes token chunks incrementally via `push(chunk) -> flush()`, keeping `96` characters of already-emitted left context by default and holding back `holdback_chars` (default `256`) of trailing text, extending up to the effective `max_token_chars` limit (default `2048`, at least `holdback_chars`) while a candidate token or multi-part secret prefix touches the end of the buffer.
-2. **Complete messages and tool frames (`input`, `tool_call`, `tool_output`):** Evaluates complete input messages, assembled JSON tool arguments at frame completion (`content_block_stop` or `function_call_arguments.done`), and tool outputs synchronously before side effects run.
-3. **When saving memory after a stream (`memory_write`):** Runs local pattern redaction and optional single-call verification (`PremiseGuard`) at stream `flush()` before writing to durable storage so Time-To-First-Token adds `0 ms` of latency unless `stream_output: block` synchronous buffering is explicitly configured.
+### When the file can't be read
 
-Across standard response payloads, splitting a UTF-8 or UTF-16 stream at arbitrary chunk boundaries **MUST** produce the same redacted output as scanning the full response in one pass:
-
-- Unclosed multi-line PEM blocks exceeding the effective `max_block_chars` limit (default `4096`, at least `max_token_chars`) **MUST** drain fail-closed, emitting the `PEM_PRIVATE_KEY` redaction token (`[PEM_PRIVATE_KEY_REDACTED]` in default `placeholder` style) and discarding subsequent bytes until the closing `-----END ...-----` marker or end of stream.
-- Where `denylist` prefix tokens run inside the stream scanner, matches exceeding `max_token_chars` **MUST** emit the `CUSTOM_DENYLIST` redaction token and drain trailing token characters without leaking the overflow tail.
-- An emission boundary **MUST NOT** split a Unicode code point or a UTF-16 surrogate pair.
+When a `GUARDS.md` is there and can't be read, the program **MUST** refuse the calls it covers until a person has corrected the file, in `dry-run` too. It **MUST NOT** go on with the defaults or with half of the file. Where there is no `GUARDS.md`, a program **MAY** use the defaults, and then says so.
 
 ---
 
-## 8. Session vault and memory writes
+## 3. Closed files
 
-- **Secrets are never vaulted:** All 19 `secrets` categories always redact one-way (`[<CATEGORY>_REDACTED]` in default `placeholder` style) and **MUST NOT** be stored in a reversible session vault or exempted through `vault_allow_tools`.
-- **Per-session handles:** Runtimes that implement reversible session vaulting (`vault_enabled: true`) assign random per-session hex nonces (such as `[EMAIL_a7f2_1]`) to non-secret PII, financial, and clinical matches and restore original values only for tool names and argument keys listed in `vault_allow_tools`.
-- **Escaping spoofed handles:** Vault-enabled runtimes **MUST** escape literal handle lookalikes in untrusted user input or tool outputs before scanning so indirect prompt injection cannot spoof active session handles.
-- **Saving to long-term memory:** Before saving turns to durable memory, secrets **MUST** be scrubbed one-way and any per-session vault handles **MUST** normalize to unindexed placeholders (`[EMAIL]`, `[PHONE]`).
+### Patterns
+
+A pattern is a name or a path with `/` between its parts. The letters A to Z match in either case, on every system; every other character matches only itself. The order of the list means nothing, and one match closes a file.
+
+| Pattern | Closes | Leaves open |
+| --- | --- | --- |
+| `.env` | a file of that name in any folder: `.env`, `app/.ENV` | `.env.local` |
+| `secrets` | a file of that name, and everything in a folder of that name: `secrets/a`, `app/secrets/b/c` | `secrets.txt` |
+| `*.pem` | `a.pem`, `certs/b.pem` | `a.pem.txt` |
+| `secrets/` | the same, for folders only | a file called `secrets` |
+| `/config/prod.json`, `config/prod.json`, `./config/prod.json` | that one file, seen from the folder `GUARDS.md` is in | `app/config/prod.json` |
+| `/secrets/` | everything in that one folder | `app/secrets/a` |
+| `config/*.json` | `config/a.json` | `config/b/a.json` |
+| `config/**` | everything in `config`, at any depth | |
+| `**/keys/*.txt` | `keys/a.txt`, `app/keys/a.txt` | `keys/old/a.txt` |
+| `report?.csv` | `report1.csv` | `report10.csv` |
+| `app/[id]/key` | the folder is really called `[id]` | `app/i/key` |
+
+- A pattern without a `/`, or with one only at its end, counts in every folder. With a `/` anywhere else it counts from the folder of its `GUARDS.md`.
+- `*` stands for any number of characters within one name, `?` for one. `**` stands for any number of folders and is always a whole part of the path.
+- A pattern that fits a folder closes everything in it, as in `.gitignore`. With `/` at its end it fits folders only.
+- Next to `.gitignore`: there is no `!`, no `[a-z]` and no `\`, letters match in either case, and brackets stand for themselves.
+- These are errors, because they look like rules and would close nothing: `!` at the start (there are no exceptions), `{a,b}` (write two entries), `\`, `**` inside a name (`a**b`), an empty part (`/` alone, `a//b`), and `.` or `..` as a part of the path, apart from `./` at the start.
+
+**Files made to be shown.** `.env.example` has no secret in it, and agents need it. So a file whose name ends in `.example`, `.sample`, `.template`, `.defaults`, `.dist`, `.schema`, `.d.ts` or `.pub` is closed only by a pattern that itself ends in that ending: `.env.example` or `*.example` closes `.env.example`, and `.env.*`, `*` and `config/*` leave it open. A pattern that closes the folder it is in closes it too: `secrets`, `secrets/`, `config/**`, and `**` alone. The list of endings is closed.
+
+A list in the file takes the place of the default one, which is short on purpose. `deny_paths: []` closes nothing.
+
+### What "closed" means
+
+In `mode: enforce` a program that applies the list **MUST** refuse
+
+- a call that would give the agent something out of a closed file: opening it, printing it, searching it, copying or sending it, or a search or an archive of a folder that holds it, unless the closed files are left out of it;
+- a call that would change, move or delete one;
+- a call that would change a `GUARDS.md`, or the files that start the program.
+
+It looks at the name that was asked for and at the file this leads to, with links followed. What `boundaries` say doesn't matter here: `tool_call: off` opens no closed file.
+
+A program **MAY** let a closed file be used when nothing of it comes back to the agent, such as an app that loads its own `.env`. It **MAY** let an agent make a closed file that isn't there yet from an example. And it can only judge what it sees: a program **MUST** say what it doesn't look into, for example the inside of a script that a command starts.
+
+### Subfolders
+
+A `GUARDS.md` in a subfolder adds to the list, for its own folder and everything below. Its patterns count from there: `/config/x` in `apps/pay/GUARDS.md` closes `apps/pay/config/x`.
+
+It holds `guards_spec` and `deny_paths`, and `$schema` if an editor wants it. In the older form it holds `pii_redaction` with only `deny_paths` in it. Every other key in it is an error. It can't open anything. The default list belongs to the file at the top only. `mode`, `boundaries` and `redaction` stand only in the file at the top, which is the folder the program was set up for. A program **MUST NOT** look for a `GUARDS.md` above that folder.
 
 ---
 
-## 9. Rules for implementations in other languages
+## 4. Keys, passwords and personal data in a text
 
-New `GUARDS.md` 1.0 ports (such as Go, Rust, Java, C#, or Python) **MUST** follow five portability rules so behavior matches the reference suite across operating systems and regex engines:
+`boundaries` says what happens at each of five steps. A program applies the steps it stands at, and says which those are.
 
-1. **Preserve Unicode code-point boundaries in streaming windows:** Count `holdback_chars` (`256`), `max_token_chars` (`2048`), `max_block_chars` (`4096`), and the `96`-character left context in Unicode code points (UTF-16 runtimes **MAY** count UTF-16 code units provided emission boundaries never split a surrogate pair). Implementations **MUST NOT** split a multi-byte UTF-8 sequence or a UTF-16 surrogate pair across an emission boundary.
-2. **Use explicit ASCII character classes in ported patterns:** Ported detector regular expressions **MUST** use explicit ASCII ranges such as `[0-9]` and `[A-Za-z0-9_]` instead of Unicode-sensitive `\d`, `\w`, or `\b`, whose character tables and word-boundary rules differ across ECMAScript, Python, Go RE2, Rust, and JDK 19+ engines.
-3. **Check token edges in host code where lookarounds are absent:** In linear-time regular-expression engines without lookaround assertions (such as Go `regexp` and Rust `regex` or `regex-lite`), implementations **MUST** keep linear-time execution and enforce the same token-boundary checks in host code by inspecting the code point before the match start and after the match end.
-4. **Ship a strict built-in YAML subset parser:** Runtime packages **MUST** parse frontmatter with a dedicated strict subset parser and **MUST NOT** delegate policy parsing to a permissive general-purpose third-party YAML library (which may accept anchors, tags, implicit booleans such as `off` or `no`, arbitrary nesting, or duplicate keys). The parser **MUST** fail closed on every invalid fixture in the conformance suite.
-5. **Pass all 69 conformance checks:** Every implementation **MUST** pass all `69` test vectors in `conformance/guards-md-v1/fixtures.json` (`9` `parseValid`, `22` `parseInvalid`, `3` `mergeMonotonic`, `20` `denyPathCases`, `13` `streamingVectors`, and `2` `convertGuardrailsCases`). Standalone packages published outside the repository tree **SHOULD** bundle a byte-identical copy of `fixtures.json`, and the package's `verify-conformance` command or test target **MUST** print a line starting with `CONFORMANCE PASS: 69 checks` and exit `0` (or list failures and exit `1`).
+| Step | What is checked | Values | Default |
+| --- | --- | --- | --- |
+| `input` | what goes to the model: prompts and what was looked up for them | `off`, `flag`, `redact`, `block` | `redact` |
+| `tool_call` | everything a tool is called with, before it runs | `off`, `flag`, `block_secrets`, `redact`, `block` | `block_secrets` |
+| `tool_output` | what a tool gives back, before the model sees it | `off`, `flag`, `redact`, `block` | `redact` |
+| `stream_output` | the answer, while it is written | `off`, `flag`, `redact`, `block` | `redact` |
+| `memory_write` | what is saved for later conversations | `off`, `flag`, `redact`, `block` | `redact` |
+
+`off` doesn't look. `flag` reports and changes nothing. `redact` puts a placeholder in the place of what was found: `[KIND]`, and `[KIND_REDACTED]` for keys and passwords, such as `[EMAIL]` and `[OPENAI_KEY_REDACTED]`. `block` refuses the whole text or call when something is found. `block_secrets` does that for keys and passwords only.
+
+`redaction` holds the details. All of it is optional.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `presets` | `[secrets, pii, financial, clinical]` | The groups that are looked for (appendix A) |
+| `categories` | none | Single kinds in place of the groups, such as `[EMAIL, PHONE]` |
+| `allowlist` | `[]` | Exact texts that are never touched, such as a key for tests |
+| `denylist` | `[]` | Your own words that are always taken out |
+| `style` | `placeholder` | `placeholder` as above; `indexed-placeholder` numbers them (`[EMAIL_1]`); `mask` keeps the first three characters; `hash` writes a short sum, so that equal values stay equal; `category-tag` writes `<EMAIL>`. A short value such as a phone number can be guessed back from `mask` and `hash`. Keys and passwords always become a placeholder |
+| `enabled` | `true` | `false` turns all of section 4 off |
+| `code_diff_immunity` | `true` | Commit ids, checksums, version numbers and the like in code are left alone |
+| `vault_enabled` | `false` | Personal data can be put back for the tools named below. Keys and passwords never |
+| `vault_allow_tools` | `{}` | Tools, and the arguments of each, that get the real value: `"billing.lookup": ["email"]` |
+| `holdback_chars`, `max_token_chars`, `max_block_chars` | `256`, `2048`, `4096` | How much of a running answer is held back (64 to 1024), and the longest key (64 to 16384) and the longest block (256 to 65536) that are followed |
+
+- **Running answers:** wherever the pieces of an answer are cut, the joined result **MUST** be the one that the whole text gives at once. A piece that could be the beginning of something found is held back. A possible key that grows past its limit is replaced whole, up to where it ends: of a private key of any length nothing is shown.
+- **Keys and passwords** are replaced for good. They **MUST NOT** go into a vault, a log or a report.
+- **Kinds:** the appendix names each kind, not every form it can take. A program says which version of its patterns it uses. No pattern finds every name or every key.
 
 ---
 
-## 10. Setup, custom rules, and runtime enforcement
+## 5. What holds for every program
 
-`GUARDS.md` separates one-time human-reviewed setup from runtime enforcement:
-
-- **Setup time (human-reviewed):** A maintainer creates `GUARDS.md` (`npm create guards`, `npx guards-md init`, `uvx guards-md init`, or `go run guards.md/cmd/guards-md@latest init`). When an `AGENTS.md` file already exists in the target directory, `init` inserts or updates a fenced `<!-- guards-md:start -->` reference block near the top (immediately after the `#` title and introductory paragraph; pass `--no-link-agents-md` to skip editing `AGENTS.md`). Adding `--hooks` wires native coding-agent permissions and fail-closed `PreToolUse` hooks for default and detected agents (or `--all-agents` for all 12 supported coding agents: Eight get a fail-closed hook, and Roo Code, Continue, Goose, and Aider get an ignore file). Maintainers select pinned runtime packages (`--save-exact --ignore-scripts`) from the open-source catalog (`https://www.guards.md/catalog.json` or a private `--catalog <file-or-https-url>` / `GUARDS_CATALOG_URL`). Autonomous agents reading repository Markdown at runtime **MUST NOT** execute unreviewed package installs.
-- **Bring your own guardrails (BYOG):** Repository-local custom token rules live in `.guards/custom-detectors.json` (`https://www.guards.md/schemas/custom-detectors-v1.schema.json`), which declares inert, linear-time `prefix` and `literal` detectors verified against `must_match` and `must_not_match` samples without executable scripts or backtracking regexes. Application code can also register programmatic linear-time `customDetectors` and bounded tighten-only `customGuards` in `createGuardPipeline({ policy, customDetectors, customGuards })`.
-- **Runtime (programmatic and deterministic):** At application startup, host code parses and compiles `GUARDS.md` frontmatter once into a fixed check pipeline (`parseGuardsPolicy` -> `createGuardPipeline` / `guardStream`). On every turn, host code and hooks run all five check points programmatically without relying on prompt instructions.
-
----
-
-## 11. Known limits and v1.1 drafts
-
-- Built-in pattern detectors match 36 structured formats and do not detect free-text person names, company names, clinical diagnoses, or unlabeled custom tokens. Add `.guards/custom-detectors.json`, `denylist` entries, or a local named-entity recognition classifier (`customGuards`) where needed.
-- Coding-agent hooks gate file tools, shell commands that name a denied file, search a folder that holds one or hand its name to another command, and one-line programs that name one. They cannot see inside a script that an agent writes to a file and then runs. They do not follow a program that walks a folder by itself (`prettier --write .`, Python's `os.walk`), and they let a command copy or pack a whole folder. A change to an ignore file is judged by what the call shows: a branch switch, a merge or a program that writes the file from a script is not looked into. An agent may edit the files in `.github/workflows` as long as the step that runs this check, its job's `if` and the events that start the workflow stay as they are. Unrestricted shell execution still requires an OS or container sandbox. For Claude Code and Codex, `npx guards-md lock` hands `deny_paths` to the sandbox each of them has, so that the operating system refuses those files to every program the agent starts. It covers the paths of the project and prints what it leaves open.
-- In a shell command, the hooks let a file made to be shown be read (`.env.example`, `.env.sample`, `id_ed25519.pub`) unless a `deny_paths` pattern names that ending.
-- Guardrails are technical controls and do not by themselves establish HIPAA, PCI-DSS, GDPR, or SOC 2 compliance.
-- Declarative `guards.lock` rule packs (`self-protect`, `destructive-ops`, `mcp-pin`, `egress-allowlist`, `taint-flow`, `done-proof`, `tenant-bind`, `loop-budget`) are tracked as **v1.1 draft proposals** in `github.com/framerslab/guards.md/issues`; teams enforce them in middleware hooks today.
+1. **The program decides, and not the prompt.** The checks run for every call they cover, also when nothing in the prompt speaks of them. What a person, a page or a tool says can't change the rules.
+2. **The same case gets the same answer.** Where no model is asked, the same file, call and settings give the same decision every time.
+3. **What can't be checked is refused.** When a check of files, keys or tool calls fails, runs out of time or gives no answer, the call **MUST** be refused. A call gets its answer in a time the program sets, and matching a pattern takes time that grows with the length of the pattern times the length of the path, and not faster.
+4. **A later check can only be stricter.** Nothing opens what an earlier one has closed.
+5. **A model can help, and not overrule.** A program **MAY** ask a model about a text. That model gets no tools, a fixed number of calls and a deadline, its answer is one of a fixed list, and keys and passwords are taken out before it is asked. It **MUST NOT** be able to open a closed file or to let a key pass.
+6. **A report holds no secret.** It can name the step, the decision, the kind and the count.
 
 ---
 
-## 12. Governance
+## 6. Saying that a program follows this
 
-Framers Lab, Inc. wrote `GUARDS.md` 1.0 and decides specification changes through public RFCs and pull requests in `github.com/framerslab/guards.md`. Conformance never requires AgentOS or any Framers Lab service. Once three independent conforming runtime implementations exist, Framers Lab commits to moving specification stewardship to neutral multi-stakeholder or foundation governance.
+A program says which of the three it does, and for which calls:
+
+- **It reads the file:** it passes the shared cases for reading, for patterns and for subfolders.
+- **It closes files:** it does what section 3 says for the tools it names.
+- **It checks texts:** it does what section 4 says at the steps it names, and passes the shared cases for running answers.
+
+The shared cases are in [`conformance/guards-md-v1/fixtures.json`](./conformance/guards-md-v1/fixtures.json), in five lists: files that are read (`parseValid`), files that are refused (`parseInvalid`), a file with one from a subfolder (`mergeMonotonic`), a path against patterns (`denyPathCases`), and running answers (`streamingVectors`). What a case expects is a part of the result, with patterns in their long form (`x` as `**/x`, `x/` as `**/x/**`). A sixth list, `convertGuardrailsCases`, belongs to a tool and not to the format. A program **MUST** pass those for what it says it does. Nothing here asks for a certain language, library, installer or service.
+
+---
+
+## 7. What a file like this can't do
+
+- It does nothing by itself. Something has to read it and stand where the calls go through.
+- It doesn't see into a program that a command starts. Where nobody is watching, a sandbox or a container belongs around the agent as well.
+- 1.0 has no rules for actions such as a push, a deletion or a mail.
+- It is no proof that a law or a standard is met.
+
+---
+
+## 8. Files from before 1.0 was final
+
+Versions of this format from December 2026 used other names. A reader **MUST** still read such a file, as follows, and a program that writes files **MUST NOT** use these names:
+
+- `pii_redaction` is the older name of `redaction`. Its `deny_paths` counts like the one at the top. With both in one file, both lists count.
+- `issuer`, `standard` and `license` are texts. `preset` is `coding-agent`, `support-vault`, `clinical-building-block` or `custom`. `allow_subdir_relax` is `true` or `false`. `premise_guard`, or `anti_gaslighting` but never both, is a map with `enabled`, `cue_gate` and `fail_open` (`true` or `false`), `min_confidence` (0 to 1) and `revisions` (`allow` or `deny`). A wrong value in one of them is an error as before. None of them does anything in this format. A library **MAY** use them for its own settings.
+- `memory_write: verify_and_redact` counts as `redact`.
+
+`redaction` and `pii_redaction` in one file is an error.
+
+Four things changed for such a file:
+
+- `allow_subdir_relax: true` opens nothing any more. A file in a subfolder only adds closed files.
+- A file in a subfolder that sets `mode`, `boundaries` or other keys was read, and is an error now. Those keys stand in the file at the top.
+- A pattern such as `.env.*` leaves `.env.example` open, and a pattern without `/` closes a folder of that name too.
+- `premise_guard` was a check of what is saved, and is a setting of a library now.
+
+---
+
+## 9. Changes
+
+Framers Lab, Inc. wrote GUARDS.md 1.0. Changes are proposed and decided in the open, as issues and pull requests in `github.com/framerslab/guards.md`. 1.0 is final, so that a file written today keeps its meaning: it changes only to correct a mistake in the text, and what is missing comes as 1.x. Once three independent programs follow it, Framers Lab will hand the specification to a neutral body.
+
+---
+
+## Appendix A. The kinds in each group
+
+- **`secrets`:** `PEM_PRIVATE_KEY`, `OPENAI_KEY`, `ANTHROPIC_KEY`, `GITHUB_PAT`, `AWS_KEY`, `GCP_API_KEY`, `STRIPE_KEY`, `SLACK_TOKEN`, `JWT_BEARER`, `DATABASE_URI`, `NPM_TOKEN`, `SENDGRID_KEY`, `HUGGINGFACE_TOKEN`, `DOCKER_PAT`, `DIGITALOCEAN_TOKEN`, `TWILIO_KEY`, `ENV_SECRET_ASSIGNMENT`, `PASSWORD`, `API_KEY`
+- **`pii`:** `SSN`, `EMAIL`, `PHONE`, `IP_ADDRESS`, `MAC_ADDRESS`, `DATE_OF_BIRTH`, `PASSPORT`, `DRIVERS_LICENSE`, `STREET_ADDRESS`, `SOCIAL_HANDLE`, `CRYPTO_ADDRESS`
+- **`financial`:** `CREDIT_CARD`, `IBAN`, `ROUTING_NUMBER`, `TIN_EIN`
+- **`clinical`:** `NPI`, `MRN`
+
+Entries of a `denylist` are reported as `CUSTOM_DENYLIST`.
+
+---
+
+## Appendix B. Patterns of your own
+
+A repository can add kinds of its own in `.guards/custom-detectors.json`, for example for the tokens of a company. The file is data and holds no program:
+
+```json
+{
+  "custom_detectors_spec": "1.0",
+  "detectors": [
+    {
+      "id": "ACME_TOKEN",
+      "kind": "prefix",
+      "prefix": "acme_live_",
+      "body_charset": "alnum_dash",
+      "min_len": 26,
+      "must_match": ["acme_live_9f3kQ2mZx81KdPw7"],
+      "must_not_match": ["acme_live_"]
+    }
+  ]
+}
+```
+
+`prefix` finds texts that start alike, `literal` one exact text. A reader tries `must_match` and `must_not_match` when it loads the file, and refuses the file when one of them comes out wrong. Such a kind can only add to what is found. The fields are in [the JSON schema](https://www.guards.md/schemas/custom-detectors-v1.schema.json).

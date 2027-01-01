@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Changelog: what is new in each version | GUARDS.md</title>
+  <meta name="description" content="What is new in each version of GUARDS.md: the check for coding agents, the format, the MCP proxy and the libraries, newest first." />
+  <link rel="canonical" href="https://www.guards.md/docs/changelog/" />
+  <link rel="alternate" hreflang="en" href="https://www.guards.md/docs/changelog/" />
+  <link rel="alternate" hreflang="x-default" href="https://www.guards.md/docs/changelog/" />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
+  <meta name="theme-color" content="#090E0B" />
+  <meta property="og:title" content="Changelog: what is new in each version | GUARDS.md" />
+  <meta property="og:description" content="What is new in each version of GUARDS.md: the check for coding agents, the format, the MCP proxy and the libraries, newest first." />
+  <meta name="twitter:title" content="Changelog: what is new in each version | GUARDS.md" />
+  <meta name="twitter:description" content="What is new in each version of GUARDS.md: the check for coding agents, the format, the MCP proxy and the libraries, newest first." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://www.guards.md/docs/changelog/" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/icon-serp-96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48 96x96" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta property="og:site_name" content="GUARDS.md" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101l" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101l" />
+  <script src="/theme-init.js?v=20270101l"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101l" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Changelog",
+    "description": "What is new in each version of GUARDS.md: the check for coding agents, the format, the MCP proxy and the libraries, newest first.",
+    "url": "https://www.guards.md/docs/changelog/",
+    "datePublished": "2027-01-01",
+    "author": { "@type": "Organization", "name": "Framers Lab", "url": "https://frame.dev" },
+    "isPartOf": { "@type": "WebSite", "name": "GUARDS.md", "url": "https://www.guards.md/" }
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="skip-link" href="#main">Skip to the content</a>
+    <div class="wrap header-inner">
+      <a class="wordmark" href="/">
+        <svg class="wordmark-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M2 2h10v3H5v7H2V2ZM15 8h3v10H8v-3h7V8ZM8 8h4v4H8V8Z" />
+        </svg>
+        <span class="wordmark-text">GUARDS.md</span>
+      </a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="/docs/" aria-current="page">Docs</a>
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
+        <a href="/faq/">FAQ</a>
+      </nav>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
+        <svg class="theme-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true" focusable="false">
+          <g class="sun-rays" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/>
+          </g>
+          <circle class="sun-core" cx="12" cy="12" r="4.6"/>
+          <path class="crescent" d="M8.71 4.71A8 8 0 1 0 19.29 15.29 8 8 0 0 1 8.71 4.71Z"/>
+        </svg>
+      </button>
+      <a class="github-cta" href="https://github.com/framerslab/guards.md" aria-label="GUARDS.md on GitHub">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+        </svg>
+        <span>GitHub</span>
+      </a>
+      <button type="button" class="menu-button" popovertarget="site-menu" aria-label="Menu">
+        <span class="menu-bars" aria-hidden="true"></span>
+      </button>
+    </div>
+    <div id="site-menu" class="site-menu" popover>
+      <div class="wrap menu-inner">
+        <nav class="menu-main" aria-label="Menu">
+          <a href="/docs/" aria-current="page"><span class="menu-name">Docs</span> <span class="menu-line">Set it up, step by step</span></a>
+          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
+          <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
+          <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
+          <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/catalog/"><span class="menu-name">Catalog</span> <span class="menu-line">Open-source plugins, tools and PR submissions</span></a>
+          <a href="/faq/"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
+        </nav>
+        <nav class="menu-more" aria-label="More pages">
+          <a href="/redaction/">Secrets in streamed replies</a>
+          <a href="/self-host/">Run it yourself</a>
+          <a href="/blog/">Engineering notes</a>
+          <a href="/about/">About</a>
+          <a href="/contact/">Contact</a>
+        </nav>
+        <a class="menu-github" href="https://github.com/framerslab/guards.md">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>View the code on GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <div class="docs-shell">
+  <!-- docs-side: scripts/site/docs.mjs writes this -->
+  <aside class="docs-side" aria-label="Documentation">
+    <div class="docs-tools">
+      <form class="docs-search" role="search" action="/docs/">
+        <label class="visually-hidden" for="docs-query">Search the documentation</label>
+        <input id="docs-query" name="q" type="search" placeholder="Search the docs" autocomplete="off" autocapitalize="off" spellcheck="false" aria-controls="docs-results" aria-describedby="docs-said" />
+      </form>
+      <button type="button" class="plain-btn docs-menu-key" data-docs-menu aria-expanded="false" aria-controls="docs-nav">All pages</button>
+    </div>
+    <p id="docs-said" class="docs-said" role="status"></p>
+    <ul id="docs-results" class="docs-results" hidden></ul>
+    <nav id="docs-nav" class="docs-nav" aria-label="Pages of the documentation">
+      <p id="docs-group-1" class="docs-group">Get started</p>
+      <ul aria-labelledby="docs-group-1">
+        <li><a href="/docs/">Set up GUARDS.md</a></li>
+        <li><a href="/docs/examples/">Examples to copy</a></li>
+        <li><a href="/docs/actions/">Rules for actions</a></li>
+        <li><a href="/yolo-mode/">Agents without prompts</a></li>
+        <li><a href="/ignore-files/">Ignore files of each agent</a></li>
+      </ul>
+      <p id="docs-group-2" class="docs-group">Coding agents</p>
+      <ul aria-labelledby="docs-group-2">
+        <li><a href="/agents/">All agents</a></li>
+        <li><a href="/agents/claude-code/">Claude Code</a></li>
+        <li><a href="/agents/codex/">Codex</a></li>
+        <li><a href="/agents/copilot/">GitHub Copilot</a></li>
+        <li><a href="/agents/opencode/">OpenCode</a></li>
+        <li><a href="/agents/antigravity/">Antigravity</a></li>
+      </ul>
+      <p id="docs-group-3" class="docs-group">Your own app</p>
+      <ul aria-labelledby="docs-group-3">
+        <li><a href="/packages/">Libraries for ten languages</a></li>
+        <li><a href="/redaction/">Secrets in streamed replies</a></li>
+        <li><a href="/guardrails/">What guardrails are</a></li>
+        <li><a href="/self-host/">Run it yourself</a></li>
+        <li><a href="/catalog/">Catalog of packages and tools</a></li>
+      </ul>
+      <p id="docs-group-4" class="docs-group">Reference</p>
+      <ul aria-labelledby="docs-group-4">
+        <li><a href="/spec/">Specification</a></li>
+        <li><a href="/evals/">Tests and results</a></li>
+        <li><a href="/faq/">Questions and answers</a></li>
+        <li><a href="/docs/changelog/" aria-current="page">Changelog</a>
+          <ul class="docs-here" aria-label="On this page">
+            <li><a href="#v1-6-1">1.6.1, 1 January 2027</a></li>
+            <li><a href="#v1-6-0">1.6.0, 1 January 2027</a></li>
+            <li><a href="#v1-5-3">1.5.3, 1 January 2027</a></li>
+            <li><a href="#v1-5-2">1.5.2, 1 January 2027</a></li>
+            <li><a href="#v1-5-1">1.5.1, 1 January 2027</a></li>
+            <li><a href="#v1-5-0">1.5.0, 1 January 2027</a></li>
+            <li><a href="#v1-4-0">1.4.0, 31 December 2026</a></li>
+            <li><a href="#v1-3-8">1.3.8, 31 December 2026</a></li>
+            <li><a href="#v1-3-7">1.3.7, 31 December 2026</a></li>
+            <li><a href="#v1-3-6">1.3.6, 31 December 2026</a></li>
+            <li><a href="#v1-3-5">1.3.5, 31 December 2026</a></li>
+            <li><a href="#v1-3-4">1.3.4, 31 December 2026</a></li>
+            <li><a href="#v1-3-3">1.3.3, 31 December 2026</a></li>
+          </ul>
+        </li>
+        <li><a href="/editor/">Editor</a></li>
+        <li><a href="/blog/">Engineering notes</a></li>
+      </ul>
+    </nav>
+  </aside>
+  <!-- /docs-side -->
+  <main id="main" tabindex="-1">
+    <section class="doc-section page-intro">
+      <div class="wrap">
+        <h1>Changelog</h1>
+        <p>What changed in each version, newest first. To bring a project up to date, run <code>npx <span class="nb">guards-md@latest</span> sync</code> and commit the change.</p>
+      </div>
+    </section>
+
+    <section id="v1-6-1" class="doc-section" aria-labelledby="v1-6-1-title">
+      <div class="wrap">
+        <h2 id="v1-6-1-title">1.6.1, 1 January 2027</h2>
+        <p><strong>All ten languages read <code>guards_<wbr>spec: &quot;1.1&quot;</code>.</strong> The libraries for Python, Go, Rust, Java, .NET, Ruby, PHP, Elixir and C++ refused a file with rules for actions in 1.6.0. Now they read it and hand the rules to your program as <code class="nb">actions</code>, each with its decision, its commands and its tools. They don't stop a command by themselves: that is done by the check in your coding agent, by <code class="nb">mcp-guards</code>, and by <code class="nb">guardToolCall</code> in <code class="nb">guards-sdk</code>. A file that says <code class="nb">&quot;1.0&quot;</code> is read as before.</p>
+        <p>The ten share 268 test cases now, 40 of them for version 1.1.</p>
+      </div>
+    </section>
+
+    <section id="v1-6-0" class="doc-section" aria-labelledby="v1-6-0-title">
+      <div class="wrap">
+        <h2 id="v1-6-0-title">1.6.0, 1 January 2027</h2>
+        <p><strong>If you installed an earlier version:</strong> run <code>npx guards-md@latest sync</code> and commit the change before you write <code class="nb">actions</code> into a file. The check of 1.5.3 and older reads only <code>guards_<wbr>spec: &quot;1.0&quot;</code>, and refuses every call while the file says <code class="nb">&quot;1.1&quot;</code>.</p>
+        <p><strong>Rules for actions.</strong> <code class="nb">GUARDS.md</code> can say now what an agent may not do, or only after your yes:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#cl-1" aria-label="Copy: GUARDS.md, 1">Copy</button>
+          </div>
+          <pre role="group" id="cl-1" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, 1">---
+guards_spec: "1.1"
+actions:
+  publish_package: deny
+  delete_data: deny
+  push_code: ask
+---</pre>
+        </div>
+        <ul class="plain-list">
+          <li><strong>Nine names</strong> have a meaning: <code class="nb">publish_package</code>, <code class="nb">push_code</code>, <code class="nb">deploy</code>, <code class="nb">delete_data</code>, <code class="nb">delete_files</code>, <code class="nb">spend_money</code>, <code class="nb">post_public</code>, <code class="nb">send_email</code> and <code class="nb">send_message</code>. Each stands for a list of commands, web addresses and tools, all of them in <a href="/docs/actions/">docs/actions.md</a>.</li>
+          <li><strong><code class="nb">deny</code></strong> refuses the call, and <strong><code class="nb">ask</code></strong> holds it until a person has said yes to this one call. Claude Code, GitHub Copilot, Gemini CLI and Antigravity can show that question. In every other agent <code class="nb">ask</code> refuses. The rules hold with the prompts off too.</li>
+          <li><strong>Scripts of the project are read:</strong> a script in <code class="nb">package.json</code>, a target of a <code class="nb">Makefile</code> or a <code class="nb">justfile</code>, and a shell script. <code class="nb">npm run release</code> is refused when it runs <code class="nb">npm publish</code>.</li>
+          <li><strong><code class="nb">delete_files</code></strong> asks git what it has. <code class="nb">rm -rf src/old</code> goes through when everything in it is committed, and is refused when a file in it is not.</li>
+          <li><strong>Rules of your own</strong> take patterns for commands and tools: <code>commands: [&quot;prisma migrate deploy&quot;]</code>, <code>tools: [&quot;*refund_<wbr>order&quot;]</code>.</li>
+          <li><strong>Reading, dry runs and plans go through</strong>, and so does a text that only speaks of a command, such as <code class="nb">echo npm publish</code>.</li>
+          <li><strong>The check that <code>npx guards-md init <span class="nb">--hooks</span></code> sets up applies the rules.</strong> So do <code class="nb">mcp-guards</code> in front of an MCP server, where <code class="nb">ask</code> refuses, and <code class="nb">guardToolCall</code> in <code class="nb">guards-sdk</code>, which leaves the question to your app.</li>
+          <li><strong>The libraries for the other languages follow.</strong> In 1.6.0 they read <code class="nb">&quot;1.0&quot;</code> only, and refuse a file that says <code class="nb">&quot;1.1&quot;</code>. If a program of yours in Python, Go or another language reads the same <code class="nb">GUARDS.md</code>, leave <code class="nb">actions</code> out for now.</li>
+        </ul>
+        <p><strong>The format is 1.1.</strong> <code class="nb">actions</code> is the one new key, in <a href="/spec/#rules-for-actions-1-1">section 10 of the specification</a>. A file that says <code class="nb">&quot;1.0&quot;</code> means what it has always meant and needs no change. <code class="nb">actions</code> in such a file is an error.</p>
+      </div>
+    </section>
+
+    <section id="v1-5-3" class="doc-section" aria-labelledby="v1-5-3-title">
+      <div class="wrap">
+        <h2 id="v1-5-3-title">1.5.3, 1 January 2027</h2>
+        <p><strong>A search is asked about ignored folders and about the folder above.</strong> <code>rg <span class="nb">-g</span> secrets <span class="nb">-g</span> 'secrets/<wbr>**' KEY .</code> goes into a folder that git ignores and showed the <code class="nb">.env</code> in it. Claude Code's search did the same with these two patterns, and the one in VS Code with the second alone. A search that starts above the project, with <code class="nb">..</code> as its path, showed the project's closed files. Both are refused now, and so is a search of a folder that holds too many files to be looked through: the message asks for the folders you need. What the check says was compared with what ripgrep prints for more than 2,400 searches.</p>
+        <p><strong>What <code class="nb">find -exec</code> names itself is checked.</strong> Only the files that <code class="nb">find</code> hands over were. With a filter that leaves <code class="nb">.env</code> out, as in <code>find . <span class="nb">-name</span> a.<wbr>js <span class="nb">-exec</span> cat .<wbr>env \;</code>, the command went through, and so did <code class="nb">rm .env</code> and <code class="nb">sh -c 'cat .env'</code> in its place, and <code>fd js <span class="nb">-x</span> cat .<wbr>env</code>. All are refused now.</p>
+        <p><strong>Git commands that throw changes away.</strong> <code class="nb">git reset --hard</code>, <code class="nb">git checkout -f</code>, <code class="nb">git switch -f</code>, <code class="nb">git checkout .</code> and <code class="nb">git restore .</code> are refused while a closed file holds a change that stands in no commit, or is staged and in no commit at all: git has no copy of it. <code class="nb">git stash</code> keeps one and goes through. <code class="nb">git add -p</code>, <code class="nb">git reset -p</code> and their like print every change, so they are asked like <code class="nb">git diff</code>.</p>
+        <p><strong>A variable holds what it really holds.</strong> In <code>f=.<wbr>env; f=README.<wbr>md &amp; cat &quot;$f&quot;</code> the second value is set in another shell, and <code class="nb">.env</code> was shown. The same held behind a pipe, behind <code class="nb">f\=README.md</code>, which is no assignment, and for a value from <code class="nb">${d:=sub}</code> in a command that does not run. Small scripts made at random found these too.</p>
+        <p><strong>Options that start a program are read.</strong> <code>ssh <span class="nb">-o</span> 'ProxyCommand=cat .<wbr>env'</code>, <code class="nb">rsync -e</code>, GNU <code class="nb">tar -I</code>, <code class="nb">man -P</code>, <code>GIT_<wbr>EXTERNAL_<wbr>DIFF</code>, <code class="nb">expect</code> and <code class="nb">:!</code> in <code class="nb">vim</code> start a program on your computer, and its command is judged like any other now. <code>rsync <span class="nb">-e</span> &quot;ssh <span class="nb">-i</span> ~/<wbr>.<wbr>ssh/<wbr>id_<wbr>ed25519&quot;</code> goes through as before.</p>
+        <p><strong>More everyday commands go through.</strong></p>
+        <ul class="plain-list">
+          <li><strong>Unstaging.</strong> <code>git restore <span class="nb">--staged</span> .<wbr>env</code> takes what was added of the file out of the next commit and leaves the file itself as it is.</li>
+          <li><strong>The first <code class="nb">.env</code> of several folders.</strong> <code>for d in apps/<wbr>*/; do [ <span class="nb">-f</span> &quot;$d/<wbr>.<wbr>env&quot; ] || cp &quot;$d/<wbr>.<wbr>env.<wbr>example&quot; &quot;$d/<wbr>.<wbr>env&quot;; done</code>, and the same with <code class="nb">if</code>. The question has to stand right in front of the copy and name the same file.</li>
+          <li><strong>What a script is given.</strong> In <code>python3 manage.<wbr>py test app.<wbr>tests.RsaTest.<wbr>test_<wbr>rsa_<wbr>key</code> and <code>node i18n.<wbr>js <span class="nb">--key</span> event.<wbr>key</code> the last word is a test or a label, as long as no such file is there.</li>
+          <li><strong>Searches that print nothing of a closed file.</strong> <code class="nb">rg -q KEY .</code> prints nothing at all, <code class="nb">-w</code> and <code class="nb">-x</code> take whole words and whole lines, and with <code class="nb">-S</code> a capital letter counts.</li>
+          <li><strong>Branches that are named like files.</strong> In <code>git checkout fix/<wbr>event.<wbr>key</code> and <code>git diff main fix/<wbr>event.<wbr>key</code> the name is a branch.</li>
+          <li><strong>A repository beside this one.</strong> <code>git <span class="nb">-C</span> ../<wbr>other commit <span class="nb">--no-verify</span></code> is that repository's business, unless it has a GUARDS.md of its own or is a second working folder of this one.</li>
+        </ul>
+        <p><strong>A commit of thousands of files is checked in time.</strong> <code class="nb">git cherry-pick</code> of a commit with 3,500 new files took the check up to ten seconds, and takes less than one now.</p>
+        <p><strong>When the check cannot start, more agents refuse.</strong> That happens where an agent finds no Node. Cline on macOS and Linux, and older versions of Windsurf, went on without the check then. Gemini CLI went on when the check ended with an error. All three refuse the call now. Antigravity got its refusal on Windows together with an error code, and it takes no answer that comes with one. Now it comes without. Run <code>npx guards-md@latest sync</code> and commit the change. Gemini CLI then names the changed lines once and runs them. Claude Code before 2.1.295 and Codex before 0.173 go on without the check, so update those. So does every Codex whose hook was written by <code class="nb">guards-md</code> 1.3.2 or earlier. <code class="nb">sync</code> leaves that hook alone, because you have approved it. Run <code>npx guards-md@latest init <span class="nb">--hooks</span> <span class="nb">--agent</span> codex</code> once, commit <code>.<wbr>codex/<wbr>hooks.<wbr>json</code> and approve the hook again. <a href="/agents/#without-node">What each agent does</a></p>
+        <p><strong>The check stays on in branches that are older than it, also outside Claude Code.</strong> A session keeps the line that it read at its start, and on a branch without <code class="nb">.guards</code> that line found no check. In GitHub Copilot and Antigravity every call was then refused, <code class="nb">git switch</code> back too, and Gemini CLI went on without the check. Now the line goes on from the copy in the git folder, as Claude Code's does. Cursor's line does the same. In Gemini CLI and Copilot's command line the agent may make that switch itself. Where there is no copy, each call is refused, and the message says what is missing.</p>
+        <ul class="plain-list">
+          <li><strong>Codex.</strong> On such a branch it refuses each call, as before, with the words <code>PreToolUse hook failed</code>, and you switch back in a terminal. Its line stays as it is, because you read and approve it there.</li>
+          <li><strong>Cursor and Antigravity.</strong> Cursor loads its hooks again when their file changes, and Antigravity starts them in the folder <code class="nb">.agents</code>. On a branch without those files they may start no check at all, so there <code class="nb">git switch</code> to one stays a step for you.</li>
+        </ul>
+        <p><strong>From this version on, an older <code class="nb">guards-md</code> leaves the check of a newer one alone.</strong> A pinned package, a global install or a CI job with a version in it put its older check over the newer one and said "Synced". <code class="nb">sync</code>, <code class="nb">init --hooks</code>, <code class="nb">install-hooks</code> and <code class="nb">lock</code> now write nothing then, name both versions and what to run, and end with 1. With <code class="nb">--json</code>, all but <code class="nb">install-hooks</code> give <code class="nb">hookVersion</code>, <code class="nb">programVersion</code> and <code class="nb">reason</code>. <code class="nb">doctor</code> sends you to the newest version too. To put the older check in place all the same, add <code class="nb">--downgrade</code> to <code class="nb">sync</code> or <code class="nb">init --hooks</code>. 1.5.2 and earlier do not know this and write over a newer check as before, so raise the version where you have pinned one.</p>
+        <p><strong>Aider: a <code class="nb">read:</code> of your own no longer takes the check out.</strong> When <code class="nb">.aider.conf.yml</code> had a <code class="nb">read:</code> or a <code class="nb">lint-cmd:</code> of your own, <code class="nb">sync</code> took out both of ours and then said that all was well. Now only the key you set is left to you, and the other one stays. Where you have to add something by hand, <code class="nb">sync</code>, <code class="nb">sync --check</code> and <code class="nb">doctor</code> say so each time. If you have such a file, <code class="nb">sync</code> puts the missing key in. A file in braces, as JSON has them, or with a <code class="nb">...</code> line at its end is left as it is, since a line below that would break it, and you are told what to add.</p>
+        <p><strong><code class="nb">sync --check</code> fails where it cannot open an agent's folder.</strong> When git ignored <code class="nb">.claude</code> and nobody was allowed to open it, the answer was PASS. It names the folder now and ends with 1, as <code class="nb">doctor</code> did.</p>
+        <p><strong>The plugin for OpenCode passes <code class="nb">eslint-config-next</code></strong>, which asks for a name for what a file exports.</p>
+      </div>
+    </section>
+
+    <section id="v1-5-2" class="doc-section" aria-labelledby="v1-5-2-title">
+      <div class="wrap">
+        <h2 id="v1-5-2-title">1.5.2, 1 January 2027</h2>
+        <p><strong>The check knows better which folder a command runs in.</strong> In these lines the last command reached the <code class="nb">.env</code> at the top of the project, and 1.5.1 let them through:</p>
+        <ul class="plain-list">
+          <li><code>cd frontend &amp;&amp; npm test</code>, with <code class="nb">grep -rn KEY .</code> on the next line, when there is no <code class="nb">frontend</code>. The search then runs where the line began. The same held for <code class="nb">cat .e*</code>, <code class="nb">find . -exec cat</code> and <code class="nb">rm -rf ./.e*</code>.</li>
+          <li><code>cd app &amp;&amp; npm run dev &amp; cat .<wbr>e*</code>: the <code class="nb">&amp;</code> takes the <code class="nb">cd</code> into a shell of its own.</li>
+          <li><code>(false) &amp;&amp; cd app; cp .<wbr>env.<wbr>example .<wbr>env</code>, and <code>cd nosuch/<wbr>../<wbr>app; cp .<wbr>env.<wbr>example .<wbr>env</code>: the <code class="nb">cd</code> is never reached, or it fails.</li>
+          <li><code>cd sub; cat &quot;$(cd .. &amp;&amp; pwd)&quot;/<wbr>.<wbr>e*</code>, the same with <code>&quot;$(dirname &quot;$PWD&quot;)&quot;</code>, and behind <code class="nb">cd -</code> or <code class="nb">popd</code>.</li>
+          <li><code>cd src/<wbr>deep; while [ ! <span class="nb">-f</span> package.<wbr>json ]; do cd ..; done; grep <span class="nb">-rn</span> KEY .</code>: a loop that goes up.</li>
+        </ul>
+        <p>They are refused now. A folder that the line makes itself counts as there, as before: <code>git clone ... &amp;&amp; cd app</code>, <code>mkdir <span class="nb">-p</span> dist &amp;&amp; cd dist</code>.</p>
+        <p><strong>Work in the folders of a project goes through more often.</strong> 1.5.1 refused these for a <code class="nb">.env</code> at the top that they don't touch:</p>
+        <ul class="plain-list">
+          <li><code>for d in apps/<wbr>*/; do (cd &quot;$d&quot; &amp;&amp; git clean <span class="nb">-fdx);</span> done</code></li>
+          <li><code>cd app &amp;&amp; cd .. &amp;&amp; cd lib &amp;&amp; grep <span class="nb">-rn</span> KEY .</code></li>
+          <li><code>cd app 2&gt;/<wbr>dev/<wbr>null; cp .<wbr>env.<wbr>example .<wbr>env</code>, when <code class="nb">app</code> has no <code class="nb">.env</code> yet.</li>
+        </ul>
+        <p><strong>Small shell scripts made at random are a test of the repository.</strong> The check is asked about each one, and what it lets through is really run in bash and zsh in a folder of its own. Then <code class="nb">.env</code> has to be as it was, and what stands in it may not be shown or stand in another file. While 1.5.1 and 1.5.2 were made, more than seven million of them found what our written lists had not. The test runs for 45 seconds on Linux, macOS and Windows.</p>
+      </div>
+    </section>
+
+    <section id="v1-5-1" class="doc-section" aria-labelledby="v1-5-1-title">
+      <div class="wrap">
+        <h2 id="v1-5-1-title">1.5.1, 1 January 2027</h2>
+        <p><strong>If you installed an earlier version:</strong> run <code>npx guards-md@latest sync</code> and commit the change. If <code class="nb">mcp-guards</code> stands in front of your MCP servers, run <code>npx mcp-guards@latest wrap-config .<wbr>mcp.<wbr>json</code> too. Where an agent was left out then, such as Claude Code because of a comment or a comma too many in <code>.<wbr>claude/<wbr>settings.<wbr>json</code>, take that out and run <code>npx guards-md@latest init <span class="nb">--hooks</span></code> once more, with the same <code class="nb">--agent</code> if you gave one: earlier versions kept no note of it for <code class="nb">sync</code> to go by. <code class="nb">doctor</code> names such a file.</p>
+        <p><strong>Everyday commands that were refused go through.</strong></p>
+        <ul class="plain-list">
+          <li><strong>The first <code class="nb">.env</code> of a fresh clone.</strong> <code>npm install &amp;&amp; cp .<wbr>env.<wbr>example .<wbr>env</code> and <code>git clone ... &amp;&amp; cd ... &amp;&amp; cp .<wbr>env.<wbr>example .<wbr>env</code> were refused, because the check thought of the <code class="nb">.env</code> that the line makes. They go through as long as there is no <code class="nb">.env</code>. So does the same copy in an <code class="nb">if</code> or behind <code class="nb">test -f .env ||</code> when it cannot run.</li>
+          <li><strong>Words that only look like files.</strong> A search pattern, a label or the name of a test is no file: <code>git diff <span class="nb">-I</span> 'item.<wbr>key'</code>, <code>node <span class="nb">--test</span> <span class="nb">--test-name-pattern='event.key'</span></code>, <code>pytest <span class="nb">-k</span> test_<wbr>invalid_<wbr>rsa_<wbr>signature</code>.</li>
+        </ul>
+        <p><strong><code class="nb">git clean -fdx</code> is refused when it would delete a closed file</strong> that git has no copy of, such as <code class="nb">.env</code>. The message names the <code class="nb">-e</code> that keeps it. A folder that two patterns close, such as <code class="nb">dist/secrets</code>, can't be deleted as a build folder any more. <code class="nb">git log -pw</code>, <code class="nb">-pU5</code> and <code class="nb">-pS KEY</code> count as printing a patch.</p>
+        <p><strong>Long sign-in tokens are found in every language.</strong> A token with many groups in it, or signed with a 4096-bit key, came out whole. So did a long value behind <code class="nb">Bearer</code>, and the end of a long value behind <code class="nb">ACCESS_TOKEN=</code> in JavaScript, Ruby, PHP, .NET and Elixir. In Python a key that touched a letter outside ASCII, such as a Chinese one, was not found at all. Ruby, PHP, .NET and Elixir know <code class="nb">Bearer</code> and <code class="nb">Basic</code> now. Two new shared cases hold every language to it.</p>
+        <p><strong>The JavaScript library and <code class="nb">mcp-guards</code> find more, and lose less.</strong></p>
+        <ul class="plain-list">
+          <li><strong>Passwords in objects.</strong> <code>{ password: '...' }</code> went through in tool calls, tool output, memory records, requests and answers, while the same data as text was caught. A value is now read together with its name, and the names of fields are looked through too. Labels and messages stay, such as <code>{ labels: { password: 'Mot de passe' } }</code>, and so does a passphrase of several words.</li>
+          <li><strong>Closed files in MCP calls.</strong> <code class="nb">mcp-guards</code> knew 14 argument names. It now refuses a closed file under any name that holds a path, in a list, in JSON text and in an address such as <code class="nb">file:///.../.env</code>. In a command it refuses what plainly opens the file, such as <code class="nb">cat .env</code> or <code class="nb">cp .env x</code>. It does not follow a command further, as the check for coding agents does. A call that only searches for <code class="nb">.env</code> or writes about it goes through. <code class="nb">guardToolCall</code> reads arguments that arrive as text and uses the same search.</li>
+          <li><strong>Everything a server sends.</strong> <code class="nb">mcp-guards</code> also looks through prompts, log lines, progress, and what a server asks the model or the person. Names of tools, schemas and pictures stay as they are.</li>
+          <li><strong>Long whole numbers.</strong> <code class="nb">mcp-guards</code> and the guarded fetch rounded every whole number over 2^53, such as the id of a message, also when there was nothing to take out. They pass as they were written now. Node 18 and 20 cannot do that, so there they are still rounded.</li>
+          <li><strong>Ordinary text stays.</strong> <code class="nb">256 512 1024</code> became a phone number, <code>3 files in Google Drive</code> a street address, and the address npm writes for a Git dependency lost its host. Three groups of digits with only spaces between them need a word such as <code class="nb">phone</code> or <code class="nb">call</code> near them now.</li>
+          <li><strong>The order of an answer.</strong> A refusal or a thought that came in the same event as the end of an answer was given out end first.</li>
+          <li><strong>Answers that are cut off.</strong> When an answer of the OpenAI Responses API failed or reached its limit, its last event repeated the whole text unread.</li>
+          <li><strong>Text about keys.</strong> An answer that mentioned the first line of a private key lost everything behind it. Now only a key is taken out, also from a web page, a coloured terminal or a log with a prefix in front of each line.</li>
+          <li><strong>More addresses.</strong> <code>redis:/<wbr>/<wbr>:password@host</code>, <code>postgresql+psycopg2://</code> and short host names, and keys of OpenRouter.</li>
+          <li><strong>Long lists.</strong> 40,000 lines with an e-mail address took 24 seconds on our machine and take less than one.</li>
+        </ul>
+        <p>C++ has the same rules for text, except for the one about keys: it still takes out everything behind the first line of a key.</p>
+        <p><strong>Your own text stays when the tool writes beside it.</strong></p>
+        <ul class="plain-list">
+          <li>A line that you add under our heading in <code class="nb">AGENTS.md</code> or <code class="nb">llms.txt</code> goes below the block at the next <code class="nb">init</code>, <code class="nb">sync</code> or <code class="nb">uninstall</code>, and the command names it. It used to be deleted. (<code class="nb">init</code> looks at <code class="nb">llms.txt</code> only with <code class="nb">--link-llms-txt</code>.) In Python, <code class="nb">init</code> does the same with <code class="nb">AGENTS.md</code>. In Go, Rust and Java, <code class="nb">init</code> writes the whole block anew, so put your lines below it. The block in <code class="nb">AGENTS.md</code> says in its first line whose it is.</li>
+          <li>The address that you gave with <code class="nb">--policy-url</code> stays in <code class="nb">llms.txt</code> when a formatter has been over our line, and when <code>init <span class="nb">--link-llms-txt</span></code> runs again without it.</li>
+          <li>A line that you add inside our block in <code class="nb">.aider.conf.yml</code>, such as a second entry under <code class="nb">read:</code>, stays there at <code class="nb">init</code> and <code class="nb">sync</code>, and <code class="nb">uninstall</code> leaves it in the file.</li>
+          <li><code class="nb">uninstall</code> gives back a settings file in which a place was empty, such as <code class="nb">&quot;hooks&quot;: null</code>, as you had it. That holds for each such place, also when <code class="nb">sync</code> filled one of them later.</li>
+          <li><code class="nb">init --force</code> writes a new <code class="nb">GUARDS.md</code> and keeps the old one, byte for byte, as <code class="nb">GUARDS.md.bak</code>. It used to be replaced with no copy in Python, Ruby, Go, Rust and Java. In Node it also names the entries of your <code class="nb">deny_paths</code> that the new one does not have. With <code class="nb">--link-llms-txt</code>, <code class="nb">--force</code> is for a generated <code class="nb">llms.txt</code> alone and leaves <code class="nb">GUARDS.md</code> as it is.</li>
+          <li><code>init <span class="nb">--link-llms-txt</span></code> leaves an <code class="nb">llms.txt</code> alone that leads out of the project, is not UTF-8 or holds one of our marks without the other. It says why and ends with exit code 1. <code class="nb">sync</code> leaves one alone that leads out of the project.</li>
+          <li><code class="nb">convert-guardrails</code> refuses an option it does not know and a header that starts loosely or never ends, and names the files that your text closes and <code class="nb">deny_paths</code> does not.</li>
+          <li>The check is marked as generated in <code>.<wbr>guards/<wbr>.<wbr>gitattributes</code>, so that GitHub folds it in a pull request and does not count it among your languages.</li>
+          <li><code>eslint . <span class="nb">--max-warnings=0</span></code> and <code>prettier <span class="nb">--check</span> .</code> pass after an install. The check has a mark for ESLint, and a <code class="nb">.prettierignore</code> that you have gets lines for the files that <code class="nb">sync</code> writes again. <code class="nb">uninstall</code> takes them out. In a project that uses Prettier and has no such file, the command says which line to put in one.</li>
+          <li><code class="nb">sync</code> leaves our block in <code class="nb">AGENTS.md</code> alone when a formatter has only wrapped its lines or put empty ones between them.</li>
+        </ul>
+        <p><strong>The commands say what is wrong.</strong></p>
+        <ul class="plain-list">
+          <li><code class="nb">doctor</code> and <code class="nb">sync --check</code> fail when an agent has lost its check, or could not be set up in the first place. They name the agent and the file. The settings can be deleted, written over or broken, or hold a matcher that leaves out Bash or Read, and Aider's can have lost the entry for <code class="nb">GUARDS.md</code>. <code class="nb">doctor</code> used to say OK. In a checkout without the settings, because Git ignores them, <code class="nb">sync --check</code> has nothing to compare and passes.</li>
+          <li><code class="nb">init</code> prints first what it could not set up. A comment or a comma too many in a settings file is named with its line. With <code class="nb">--json</code>, <code class="nb">unchecked</code> lists the agents that are checked in part only, as <code class="nb">sync</code> does.</li>
+          <li>A file that may not be read or written is named in one line, before anything is written into it. <code class="nb">init</code> goes on without an <code class="nb">AGENTS.md</code> like that. When the note of what was installed, <code>.<wbr>guards/<wbr>managed.<wbr>json</code>, may not be read, <code class="nb">init --hooks</code>, <code class="nb">sync</code> and <code class="nb">uninstall</code> change nothing and end with 1. <code class="nb">doctor</code> and <code class="nb">check</code> pass over a folder they may not open.</li>
+          <li><code class="nb">--help</code> works after every command, an unknown command is named, and <code class="nb">check</code> and <code class="nb">names</code> refuse an option they do not know.</li>
+          <li><code class="nb">lock</code> leaves a <code class="nb">config.toml</code> alone that is not TOML, and prints the lines to add when Codex has a permission profile of your own.</li>
+          <li><code class="nb">uninstall</code> names what of ours it could not take out, such as a file that may not be written or a block that has lost one of its two marks, and ends with 1. The note stays then, so that the next run can finish. Where it could not read a file, it used to say that the file starts the check. Now it says just that it could not read it.</li>
+          <li>A <code class="nb">GUARDS.md</code> that does not start with a bare <code class="nb">---</code> is told what to take out or put in. 1.4.0 read a file with a space behind that first <code class="nb">---</code>, and 1.5.0 refuses it: take the space out.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="v1-5-0" class="doc-section" aria-labelledby="v1-5-0-title">
+      <div class="wrap">
+        <h2 id="v1-5-0-title">1.5.0, 1 January 2027</h2>
+        <p><strong>If you installed an earlier version:</strong> run <code>npx guards-md@latest sync</code> and commit the change, before you write a file in the new form. The check of 1.4.0 and older does not know it and refuses every call until the file is changed back.</p>
+        <p><strong>If you stream answers through the Python or Go library, update now.</strong> Up to 1.4.0 a part of a 4096-bit private key came through when the answer arrived in pieces, 18 of its 50 lines in our test. In one piece it was always taken out. Now it is taken out whole in every language.</p>
+        <p><strong>GUARDS.md 1.0 is final.</strong> If you have a file from December, check its patterns and move any settings you rely on in subfolders to the file at the top. <a href="/spec/">Section 8</a> lists the changes.</p>
+        <p><strong><code class="nb">deny_paths</code> stands at the top of the file.</strong> It stood under <code class="nb">pii_redaction</code>, as if a <code class="nb">.env</code> were personal data. <code class="nb">init</code> writes the new form, with short patterns:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#cl-2" aria-label="Copy: GUARDS.md, 2">Copy</button>
+          </div>
+          <pre role="group" id="cl-2" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, 2">---
+guards_spec: "1.0"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+---</pre>
+        </div>
+        <p><strong><code class="nb">pii_redaction</code> is called <code class="nb">redaction</code>,</strong> since it is about keys and passwords as much as about personal data. The reader still accepts the old name. If both places contain <code class="nb">deny_paths</code>, it reads the list at the top first and adds any new entries from <code class="nb">pii_redaction</code>. Use only one of <code class="nb">redaction</code> and <code class="nb">pii_redaction</code> in a file.</p>
+        <p><strong>A subfolder can only add closed files.</strong> Only its <code class="nb">deny_paths</code> counts, including the list under <code class="nb">pii_redaction</code>. For example, <code class="nb">/config/x</code> in <code>apps/<wbr>pay/<wbr>GUARDS.<wbr>md</code> closes <code>apps/<wbr>pay/<wbr>config/x</code>. A file with just the version adds nothing. It used to add the seven defaults and set <code class="nb">mode: enforce</code>.</p>
+        <p>A subfolder used to be able to tighten <code class="nb">mode</code> or <code class="nb">boundaries</code>. Now the reader ignores every other setting there, even in a dependency with its own complete file. The top file sets <code class="nb">mode</code>, <code class="nb">boundaries</code> and <code class="nb">redaction</code>, and <code>allow_<wbr>subdir_<wbr>relax: true</code> opens nothing. If the reader cannot read a subfolder's list, it closes only that folder.</p>
+        <p><strong>A closed file is closed whatever <code class="nb">boundaries</code> say.</strong> With <code class="nb">tool_call: off</code> or <code class="nb">flag</code> the library let a call to a closed file through. Only <code class="nb">mode: dry-run</code> does that now.</p>
+        <p><strong>A pattern that fits a folder closes everything in it, as in <code class="nb">.gitignore</code>.</strong> <code class="nb">secrets</code> and <code class="nb">.ssh</code> closed only a file of that name, and nothing in a folder called so. <code class="nb">secrets/</code> still matches folders only. A pattern such as <code class="nb">.env.*</code> now leaves <code class="nb">.env.example</code> open. To close it too, name it or add <code class="nb">*.example</code>.</p>
+        <p><strong>A folder on the list can't be taken whole.</strong> With <code class="nb">secrets/</code> on the list, <code>cat secrets/<wbr>a.<wbr>txt</code> was refused, but <code>tar cf x.<wbr>tar secrets</code>, <code>cp <span class="nb">-r</span> secrets public</code>, <code class="nb">rm -rf secrets</code> and an upload of the folder went through. Now they are refused as well. A folder that a build makes again, such as <code class="nb">node_modules/</code>, can still be deleted.</p>
+        <p><strong>Patterns that would close nothing are errors.</strong> <code class="nb">!keep.env</code>, <code class="nb">{a,b}.txt</code>, a backslash, <code class="nb">a//b</code> and <code class="nb">a**b</code> looked like rules and matched no file. The message says what to write instead. The reader also refuses files it used to read loosely, including <code class="nb">mode:dry-run</code> without a space, a key with no value and an empty list entry.</p>
+        <p><strong>Saving text.</strong> The default for <code class="nb">memory_write</code> changed from <code>verify_<wbr>and_<wbr>redact</code> to <code class="nb">redact</code>. Both spellings now mean <code class="nb">redact</code>. The check that <code class="nb">premise_guard</code> used to request when saving text is now a library setting. Readers still accept that key and its alias <code class="nb">anti_gaslighting</code>, along with <code class="nb">issuer</code>, <code class="nb">standard</code>, <code class="nb">license</code> and <code class="nb">preset</code>. New files leave them out.</p>
+        <p><strong>The specification is rewritten in plain words,</strong> and the page on the site is made from <a href="/spec/"><code class="nb">SPEC.md</code></a>. It says how the format grows: a new key needs a new version number, and a program that meets a newer file says so and stops.</p>
+        <p><strong>Every reader gives the same answer.</strong> For a file written loosely, one language refused what another read: <code class="nb">deny_paths:[]</code> without a blank, a no-break space behind an entry, two quoted entries without a comma. Each such point has one answer now. The shared test cases went from 69 to 226, and with every change to one of them the readers of all ten languages also answer the same <a href="https://github.com/framerslab/guards.md/blob/master/conformance/agree/README.md">45,041 made-up lines</a> on Linux, macOS and Windows, and a program compares the answers. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text run the cases for running answers. The two converter cases test the tool alone. Programs test the calls they cover separately.</p>
+        <p><strong>On Windows the check knows PowerShell and <code class="nb">cmd</code>.</strong> Codex and Gemini CLI run PowerShell there. The check now follows names that are put together (<code class="nb">Join-Path</code>, <code class="nb">'.e' + 'nv'</code>), <code>Invoke-Expression</code>, <code class="nb">Start-Process</code>, text that is piped into another program, and loops over files in <code class="nb">cmd</code>. A file that an agent writes with a here-string is no longer refused because of the braces or the quoted names in it, and neither are searches, comparisons and messages that only mention <code class="nb">.env</code>. With 1.4.0, 44 of our own test calls went the wrong way on Windows, most of them programs that keep the project's folder in a variable. Those are mended. We now run the test calls, the installer, the git hooks, the lock and the MCP proxy on Linux, macOS and Windows with every change to them.</p>
+        <p><strong>There is a library for Elixir,</strong> <a href="https://github.com/framerslab/guards.md/blob/master/packages/guards-ex/README.md"><code class="nb">guards_md</code></a>. It is not on Hex yet, so Mix takes it from the repository. It reads the file, says whether a path is closed, and takes keys and personal data out of a text or of an answer that arrives in pieces.</p>
+      </div>
+    </section>
+
+    <section id="v1-4-0" class="doc-section" aria-labelledby="v1-4-0-title">
+      <div class="wrap">
+        <h2 id="v1-4-0-title">1.4.0, 31 December 2026</h2>
+        <p><strong>If you installed an earlier version:</strong> run <code>npx guards-md@latest sync</code> and commit the change. If <code class="nb">mcp-guards</code> stands in front of your MCP servers, run <code>npx mcp-guards@latest wrap-config .<wbr>mcp.<wbr>json</code> too. Earlier versions passed several calls in one message on to the server unread.</p>
+        <p><strong>New: <code>npx guards-md lock</code></strong> closes the files on your list to scripts too, in Claude Code and Codex.</p>
+        <p>The check reads the commands an agent asks for, so a script that the agent writes and then runs could still open <code class="nb">.env</code>. Claude Code and Codex both come with a sandbox. <code class="nb">lock</code> puts your list into it, and the operating system then refuses those files to every command these two agents run and to everything such a command starts.</p>
+        <ul class="plain-list">
+          <li>It is off until you run it. <code class="nb">init</code> does not turn it on.</li>
+          <li>It looks through the project first and prints what will stop working and what stays open, each with the line that changes it.</li>
+          <li><code class="nb">--except &quot;npm run dev&quot;</code> lets one command through in Claude Code. <code class="nb">--free</code> opens commits, the network and the package caches in Codex.</li>
+          <li><code class="nb">.env.example</code> and other templates stay open, and so do the public certificates that <code class="nb">pip</code> and others bring along. A second name for a listed file is shut, and so is what a listed link leads to, and the copies that VS Code, Cursor and Claude Code keep of your files.</li>
+          <li>It names what it can't close: a listed file that is committed, since <code class="nb">git show</code> prints git's own copy, and, on a Mac, a file that opens in a copy of its whole folder.</li>
+          <li>No command can make, change, move or delete a listed file. Where a package comes with a <code class="nb">.env</code> of its own, or a Python virtualenv is called <code class="nb">.env</code>, it says so beforehand.</li>
+          <li>With the lock on, the check refuses a <code class="nb">git switch</code>, a merge or a rebase that would change files of the agent or of the editor which the sandbox keeps as they are. Git would leave the old file there and say that it worked, or stop half way.</li>
+          <li>If your own Codex settings choose a permission profile, the lock is built on it, so your rules go on counting.</li>
+          <li><code class="nb">sync</code> keeps it in line with the list, <code class="nb">doctor</code> says whether it is on and in order, <code class="nb">lock --off</code> and <code class="nb">uninstall</code> give the settings files back as they were.</li>
+          <li>Where it cannot work it writes nothing and says why: Claude Code on Windows itself, Linux without <code class="nb">bubblewrap</code> and <code class="nb">socat</code>, a settings file that is in git, more single files than a sandbox takes.</li>
+        </ul>
+        <p>It does not cover MCP servers and hooks, which run outside the sandbox, and Codex with <code class="nb">--yolo</code>. <a href="https://github.com/framerslab/guards.md/blob/master/README.md#close-the-files-to-scripts-too">What to know before you turn it on</a></p>
+        <p>We had Claude Code and Codex run 85 commands that print a closed file, with the prompts off. On a Mac all 85 do with nothing installed, 11 with the check, 8 in either agent's own sandbox when it is set up by hand, and none with the check and the lock (<a href="https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json">the list</a>, <a href="https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.mjs">the test</a>).</p>
+        <p><strong><code>npx guards-md uninstall</code> takes out more.</strong> MCP servers that <code>mcp-guards wrap-config</code> had put behind it start as before again, and <code>npx mcp-guards wrap-config .<wbr>mcp.<wbr>json <span class="nb">--off</span></code> does the same by itself. It names what stays: <code class="nb">GUARDS.md</code>, and <code class="nb">guards-sdk</code> if you added it to your app.</p>
+        <p><strong>The check stays on in branches that are older than it.</strong> In Claude Code, changing to such a branch was refused, and after <code class="nb">gh pr checkout</code> of an older pull request every call was refused until a person went back in a terminal. The check now goes on there from a copy in the git folder. <code>npx guards-md@latest sync</code> writes the new start line.</p>
+        <p><strong>One program that edits several files goes through when it keeps the project's folder in a variable.</strong> It is refused where it names the policy, the check or the agents' settings, or takes the folder as a whole.</p>
+        <p><strong><code class="nb">doctor</code> says whether Codex has approved the check.</strong> Codex runs a project's check only after you approve it in <code class="nb">/hooks</code>. Until then nothing is checked there, and <code class="nb">init</code> and <code class="nb">doctor</code> now say so for this computer.</p>
+        <p><strong>Fewer deny rules in <code>.<wbr>claude/<wbr>settings.<wbr>json</code>.</strong> Of the rules for reading, <code class="nb">sync</code> keeps the one for <code class="nb">.env</code> at the top. Claude Code hands each of them to its sandbox, and there the others slowed every command down in a large project. The check refuses those reads as before.</p>
+        <p><strong><code class="nb">mcp-guards</code> passes no batch on.</strong> A client could put several messages into one array, and the calls in it reached the server unread, as did a call without an id. MCP dropped batches in June 2025 and current clients send none. Each message of a batch now gets an error, and what a server sends in one is looked through.</p>
+        <p><strong>When git is slow,</strong> <code class="nb">git show</code> of a commit is refused and can be tried again. Before, the check then looked only at the files that are there now.</p>
+      </div>
+    </section>
+
+    <section id="v1-3-8" class="doc-section" aria-labelledby="v1-3-8-title">
+      <div class="wrap">
+        <h2 id="v1-3-8-title">1.3.8, 31 December 2026</h2>
+        <p><strong>If you installed an earlier version:</strong> run <code>npx guards-md@latest sync</code> and commit the change.</p>
+        <p><strong>The check gives its answer after ten seconds at the latest.</strong> A command made for it could keep the earlier versions busy without end, or use up their memory: a file pattern with dozens of stars, tens of thousands of commands in one line, a named pipe where the check reads a file, a variable that doubles itself. Current versions of Claude Code, Codex and Cursor then refuse the call, Claude Code and Codex after ten minutes of waiting. GitHub Copilot, Antigravity and Gemini CLI run it after 15 to 60 seconds, also when it reads a listed file. What the check can't judge in ten seconds is now refused, and the message says so.</p>
+        <p><strong>Faster with many folders in one command.</strong> For <code>rg hello packages/*</code> and <code>git checkout -- packages/*</code> the check started git once or twice for every folder. With 160 packages that took 8 to 28 seconds on a Mac, and now it takes about one.</p>
+        <p><strong>GitHub Copilot waits for the check as long as it does by itself,</strong> 30 seconds instead of 15. <code class="nb">sync</code> writes that.</p>
+        <p>No rule has changed.</p>
+      </div>
+    </section>
+
+    <section id="v1-3-7" class="doc-section" aria-labelledby="v1-3-7-title">
+      <div class="wrap">
+        <h2 id="v1-3-7-title">1.3.7, 31 December 2026</h2>
+        <p><strong>If you installed an earlier version:</strong> run <code>npx guards-md@latest sync</code> and commit the change. The check is a new one.</p>
+        <p><strong><code class="nb">init --hooks</code> sets up the agents you use.</strong> Claude Code, Codex and OpenCode as before, and now Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline too when they are on your computer. Before, they were set up only where the project had files of theirs, and nothing said that they were left out. <code class="nb">--agent claude,codex</code> sets up the ones you name and no other.</p>
+        <p><strong>The check stays out of the way of ordinary work.</strong> These were refused and pass now:</p>
+        <ul class="plain-list">
+          <li>Sign-in code, its messages, its types and its tests: <code>errors.<wbr>password = 'Password is required'</code>, <code>{ accessToken: newAccessToken }</code>, <code>password: 'Password123!'</code>, <code>STRIPE_<wbr>SECRET_<wbr>KEY=your_<wbr>stripe_<wbr>secret_<wbr>key</code>, <code>postgres:/<wbr>/<wbr>app:${process.<wbr>env.DB_<wbr>PASSWORD}@db/<wbr>shop</code>, <code class="nb">sk-ant-...</code>. Keys of a known form and values that are no words are refused as before. A password made of plain words only is no longer seen, and in a test file a simple one such as <code class="nb">Summer2024!</code> isn't either.</li>
+          <li>An edit that takes a key out of the code, and a patch that only shows one.</li>
+          <li><code class="nb">grep -rn word .</code>, <code class="nb">rg word</code> and <code class="nb">git grep word</code> when no line of a listed file fits.</li>
+          <li>Starting a program with its <code class="nb">.env</code>: <code>node <span class="nb">--env-file=.env</span> server.<wbr>js</code>, <code>docker run <span class="nb">--env-file</span> .<wbr>env app</code>, <code>docker compose <span class="nb">--env-file</span> .<wbr>env up</code>. <code>docker compose config</code>, <code>docker run ... env</code> and <code>node <span class="nb">-p</span> process.<wbr>env</code> are refused.</li>
+          <li><code>[ <span class="nb">-f</span> .<wbr>env ] || cp .<wbr>env.<wbr>example .<wbr>env</code>, <code>cp <span class="nb">-n</span> .<wbr>env.<wbr>example .<wbr>env</code>, <code class="nb">grep -q KEY .env</code>, <code>git diff <span class="nb">-S</span> '.<wbr>env'</code>, <code class="nb">jq -n '.env'</code>, and a <code>.<wbr>pre-commit-config.<wbr>yaml</code> without a step of ours.</li>
+        </ul>
+        <p><strong>More ways to a listed file are closed:</strong></p>
+        <ul class="plain-list">
+          <li>One-line programs that name a file with a blank in its path, or join the name: <code class="nb">os.path.join</code>, <code class="nb">path.join</code>, <code class="nb">Path(...) / ...</code>, a name read after <code class="nb">os.chdir</code>.</li>
+          <li>Commands, programs, file names and <code class="nb">file://</code> addresses in the arguments of MCP tools and other tools the check doesn't know.</li>
+          <li>git commands that put the files of before the check in place: <code class="nb">reset --keep</code> and <code class="nb">--merge</code>, <code class="nb">bisect</code>, <code class="nb">rebase --onto</code>, <code class="nb">read-tree</code>, <code class="nb">sparse-checkout</code>, <code class="nb">revert</code>.</li>
+          <li>On a Mac, a look-alike letter in a name (<code class="nb">server.\u212Aey</code> opens <code class="nb">server.key</code> there).</li>
+          <li>A name glued to an option (<code class="nb">curl -d@.env</code>, <code>gh issue create <span class="nb">--body-file=.env</span></code>), a text handed to <code class="nb">ssh</code>, <code class="nb">sqlite3</code> or <code class="nb">env -S</code>, <code>git cat-file <span class="nb">--batch</span></code>, and names from <code>git show <span class="nb">--name-only</span></code> or <code class="nb">git ls-tree</code> handed to <code class="nb">cat</code>.</li>
+          <li>Search patterns that ripgrep reads in another way than JavaScript, such as <code class="nb">\p{L}</code>.</li>
+          <li>A rule with a folder in it, such as <code class="nb">config/prod.yml</code>, holds in <code>.<wbr>claude/<wbr>worktrees/<wbr>&lt;name&gt;/</code> too.</li>
+        </ul>
+        <p><strong>What you wrote is kept.</strong> These cases lost it before:</p>
+        <ul class="plain-list">
+          <li><code class="nb">sync</code> and <code class="nb">uninstall</code> dropped lines you had added to the rule files for Roo Code and Continue, to the OpenCode plugin or the Cline script. Such a file is now left alone, and the command says so.</li>
+          <li><code class="nb">uninstall</code> deleted files that were there before and empty, such as <code class="nb">.cursorignore</code> and <code class="nb">.goosehints</code>, and a git hook with nothing in it but its first lines.</li>
+          <li><code class="nb">uninstall</code> added a line end to an <code class="nb">AGENTS.md</code> that had none.</li>
+        </ul>
+        <p><strong>Advice you can follow as it is printed:</strong> paths with a blank in them are in quotes, a second folder on the command line is refused, <code class="nb">doctor</code> finds the check from a folder below the top, and outside a git repository nothing tells you to commit. <code>compile <span class="nb">--out</span> &lt;file&gt; <span class="nb">--json</span></code> writes the file.</p>
+        <p><strong>Faster:</strong> <code>git log <span class="nb">-p</span> | head <span class="nb">-50</span></code> no longer walks the whole history, a new branch takes fewer git processes, and thousands of line ends behind a command cost nothing. <code class="nb">git log -p</code> over a history that is too long to look through in a moment is refused, with the way to write it.</p>
+      </div>
+    </section>
+
+    <section id="v1-3-6" class="doc-section" aria-labelledby="v1-3-6-title">
+      <div class="wrap">
+        <h2 id="v1-3-6-title">1.3.6, 31 December 2026</h2>
+        <p><strong>If you installed 1.3.5 or earlier:</strong> run <code>npx guards-md@latest sync</code> and commit the change.</p>
+        <p>More ways past the check, found by reviewers and by our own reading of it. Each was run for real, and each is in the list of commands we test now:</p>
+        <ul class="plain-list">
+          <li>A one-line program that joins the file name from pieces or decodes it: <code>open(&quot;.&quot; + &quot;env&quot;)</code>, <code>[&quot;.&quot;, &quot;env&quot;].<wbr>join(&quot;&quot;)</code>, <code class="nb">chr(46) + &quot;env&quot;</code>, base64.</li>
+          <li>Escapes that JavaScript, Perl, Ruby, awk and Python read and the check did not: <code class="nb">&quot;.\env&quot;</code>, <code>&quot;\N{FULL STOP}env&quot;</code>.</li>
+          <li>A name decoded in the shell: <code>cat $(echo LmVudg== | base64 <span class="nb">-d)</span></code>.</li>
+          <li>git commands that print a listed file which is in the history: <code class="nb">git log --dd</code>, <code class="nb">--binary</code> and <code class="nb">--remerge-diff</code>, <code class="nb">git diff-tree -p</code>, <code class="nb">git format-patch</code>, <code class="nb">git fast-export</code>, <code class="nb">git reflog -p</code>, and <code class="nb">git log -p</code> with <code class="nb">--invert-grep</code>, <code class="nb">-R</code> or <code class="nb">--full-diff</code>.</li>
+          <li><code>git checkout &lt;old commit&gt; -- .</code> and <code>git restore <span class="nb">--source</span> &lt;old commit&gt; .</code> could put older versions of <code class="nb">.claude/commands</code>, <code class="nb">.claude/agents</code> and other hooks back.</li>
+          <li>When git took too long to say what a checkout or a reset would replace, the command went through. Now it is refused, with the reason.</li>
+          <li>An apostrophe in a note on the same line, <code class="nb">/* don't */</code>, could hide a file name from the check.</li>
+        </ul>
+        <p>Slow or stuck before, and quick now:</p>
+        <ul class="plain-list">
+          <li>A loop over many files, such as <code>for f in …; do cp $f.<wbr>txt backup/<wbr>$f.<wbr>bak; done</code>, took the check ten seconds and more. It takes a fraction of a second.</li>
+          <li>On a Mac, a command that writes to <code class="nb">/dev/stderr</code> or <code class="nb">/dev/stdout</code>, such as <code>npm test | tee /<wbr>dev/<wbr>stderr</code>, made the check wait for ever. It reads files only now.</li>
+          <li>The check never asks a server for a commit that is missing from a partial clone, and it gives git a limited time.</li>
+        </ul>
+        <p>Refused before, and let through now:</p>
+        <ul class="plain-list">
+          <li><code class="nb">git switch -</code>, a branch name that does not exist, and switching branches while a person has an uncommitted edit in <code class="nb">GUARDS.md</code> that git would keep.</li>
+          <li>A database address with a one-word host that is on your <code class="nb">allowlist</code>.</li>
+        </ul>
+        <p>Also:</p>
+        <ul class="plain-list">
+          <li><code class="nb">style: hash</code> no longer writes a hash in place of a key, a token or a password. A short hash of a weak password can be guessed back. They become <code>[PASSWORD_<wbr>REDACTED]</code>, as in the other styles. All languages.</li>
+          <li><code>npx guards-md check GUARDS.<wbr>md</code> and <code class="nb">doctor GUARDS.md</code> ended in a stack trace. The file now stands for the folder it is in.</li>
+          <li>The site: on the page about streamed replies, the text box disappeared as soon as somebody typed in it.</li>
+        </ul>
+        <p>A name that a program works out in any other way while it runs is still not recognised. It is in the <a href="https://github.com/framerslab/guards.md/blob/master/README.md#running-with-prompts-off">list of what this does not stop</a>.</p>
+      </div>
+    </section>
+
+    <section id="v1-3-5" class="doc-section" aria-labelledby="v1-3-5-title">
+      <div class="wrap">
+        <h2 id="v1-3-5-title">1.3.5, 31 December 2026</h2>
+        <p><strong>If you installed 1.3.4:</strong> run <code>npx guards-md@latest sync</code> and commit the change.</p>
+        <ul class="plain-list">
+          <li>On a checkout with Windows line ends (<code class="nb">core.autocrlf</code>, the default of Git for Windows), 1.3.4 refused <code class="nb">git switch</code>, <code>git checkout &lt;branch&gt;</code>, <code class="nb">git reset --hard</code> and <code class="nb">git stash</code>, because it took the files of the check for changed. It compares them the way git stores them now.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="v1-3-4" class="doc-section" aria-labelledby="v1-3-4-title">
+      <div class="wrap">
+        <h2 id="v1-3-4-title">1.3.4, 31 December 2026</h2>
+        <p><strong>If you installed 1.3.3 or earlier:</strong> run <code>npx guards-md@latest sync</code> and commit the change.</p>
+        <p>Four ways past the check, found by a reviewer on the day 1.3.3 came out:</p>
+        <ul class="plain-list">
+          <li>A file name written with escapes in a one-line program, such as <code class="nb">&quot;\x2eenv&quot;</code>, was not recognised.</li>
+          <li><code class="nb">git diff</code>, <code class="nb">git log -p</code> and <code class="nb">git show</code> printed a listed file when git tracks it. Now they are refused when what they would print includes one, and work as before otherwise.</li>
+          <li><code class="nb">git reset --hard</code> and its relatives could take the working tree back to before the check was added. Now they are refused when the check, the policy or the settings would be gone or different afterwards.</li>
+          <li>A database address with a one-word host, such as <code class="nb">@db/</code>, let any password through. Only throwaway passwords and local hosts are let through now.</li>
+        </ul>
+        <p>Also:</p>
+        <ul class="plain-list">
+          <li>Template files such as <code>.<wbr>env.<wbr>server.<wbr>example</code> stay readable in Claude Code's own rules and in the ignore files.</li>
+          <li>Codex is asked about MCP tools too, on new installs. An entry you approved keeps its own list until you install again.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="v1-3-3" class="doc-section" aria-labelledby="v1-3-3-title">
+      <div class="wrap">
+        <h2 id="v1-3-3-title">1.3.3, 31 December 2026</h2>
+        <p><strong>If you used an earlier version:</strong> run <code>npx guards-md@latest sync</code> in each project, look at what changed, and commit it. The check itself is a file in your repository, so a new version of the program does not change it. Codex asks you to approve the check again when its line has changed.</p>
+        <h3 id="v1-3-3-closed">Closed</h3>
+        <ul class="plain-list">
+          <li>38 further ways to open a listed file by a shell command, and search tools that print the lines of a listed file.</li>
+          <li>An edit that would let a listed file past <code class="nb">.gitignore</code> or another ignore file is refused.</li>
+          <li>Your own patterns in <code>.<wbr>guards/<wbr>custom-detectors.<wbr>json</code> now count in the check of the agents, in <code class="nb">gate</code>, in both commit checks and in front of MCP servers. Before, only <code class="nb">pipe</code> and the MCP tool used them.</li>
+          <li>Python: <code class="nb">denylist</code>, <code class="nb">allowlist</code>, <code>code_<wbr>diff_<wbr>immunity</code> and <code class="nb">style</code> in GUARDS.md were read and not used.</li>
+        </ul>
+        <h3 id="v1-3-3-agents">Agents</h3>
+        <ul class="plain-list">
+          <li>OpenCode starts again. The settings that 1.3.2 wrote stopped version 1.</li>
+          <li>New: Antigravity. Tested with the real programs: GitHub Copilot, the Codex in the ChatGPT app, and Claude Code, Codex and Copilot on Windows.</li>
+          <li>Claude Code asks the check about MCP tools too.</li>
+          <li>Cursor: the settings ask for the check before every call, and for a refusal when it cannot start. We have not tried it in Cursor.</li>
+        </ul>
+        <h3 id="v1-3-3-installing-and-removing">Installing and removing</h3>
+        <ul class="plain-list">
+          <li>Settings files are changed in place. Comments, order and spacing stay, and a file that cannot be changed safely is left alone with the reason.</li>
+          <li>Uninstall takes out only what the installer wrote. It leaves a <code class="nb">.guards</code> folder of another program alone.</li>
+          <li><code class="nb">doctor</code> prints the paths it tried and the version that wrote the check, and reports a Git check that is only half in place.</li>
+        </ul>
+        <h3 id="v1-3-3-the-format">The format</h3>
+        <ul class="plain-list">
+          <li><code class="nb">deny_paths</code> reads like a <code class="nb">.gitignore</code>: <code class="nb">.env</code> counts in every folder, <code class="nb">/.env</code> only at the top, <code class="nb">secrets/</code> is a folder with everything in it. Before, <code class="nb">.env</code> without <code class="nb">**/</code> closed only the file at the top.</li>
+          <li><code class="nb">guards_spec: 1.0</code> works without quotes. Tabs, and patterns that are numbers or lists, are refused in all eight languages.</li>
+          <li><code class="nb">check</code> reports patterns that would close nothing, such as <code class="nb">!name</code> and <code class="nb">{a,b}</code>.</li>
+        </ul>
+        <h3 id="v1-3-3-library-and-packages">Library and packages</h3>
+        <ul class="plain-list">
+          <li>Streams: a key in what a model thinks aloud, in a refusal or in plain text is replaced, as in the answer itself.</li>
+          <li>Streams: text parts keep their order, no event number comes twice, and what a model thinks aloud stays out of its answer.</li>
+          <li><code class="nb">guards-core</code> no longer installs a <code class="nb">guards-md</code> command.</li>
+          <li>Each package carries its licence.</li>
+        </ul>
+        <p>Earlier versions are described in the <a href="https://github.com/framerslab/guards.md/releases">releases</a>.</p>
+      </div>
+    </section>
+  </main>
+  </div><!-- /docs-shell -->
+
+  <footer class="site-footer">
+    <div class="wrap footer-rows">
+      <nav class="footer-links" aria-label="The format and the tools">
+        <a href="/">Overview</a>
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/docs/" aria-current="page">Docs</a>
+        <a href="/docs/examples/">Examples</a>
+        <a href="/docs/changelog/">Changelog</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
+        <a href="/redaction/">Secrets in streamed replies</a>
+        <a href="/self-host/">Run it yourself</a>
+        <a href="/GUARDS.md">Example file</a>
+        <a href="/schemas/guards-md-v1.schema.json">Schema</a>
+        <a href="/llms.txt">llms.txt</a>
+        <a href="https://github.com/framerslab/guards.md">GitHub</a>
+      </nav>
+      <nav class="footer-links" aria-label="About the project">
+        <a href="/faq/">FAQ</a>
+        <a href="/blog/">Engineering notes</a>
+        <a href="/about/">About</a>
+        <a href="/contact/">Contact</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="/terms/">Terms</a>
+      </nav>
+      <p class="footer-meta">
+        An open format under Apache-2.0, made by <a href="https://frame.dev">Framers Lab</a> in Los Angeles.
+      </p>
+    </div>
+  </footer>
+
+  <script type="module" src="/app.js?v=20270101l"></script>
+  <script type="module" src="/docs-nav.js?v=20270101l"></script>
+</body>
+</html>

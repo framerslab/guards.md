@@ -16,7 +16,7 @@ Every catalog entry must satisfy `eligibility_policy` or `complementary_tools_po
 - **Open-source only:** `Apache-2.0`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, or `ISC` (`LGPL-2.0-or-later` is also accepted for out-of-process complementary CLI tools).
 - **Public source and direct download:** Both `repository` and `download_url` must resolve publicly without an account, waitlist, trial form, or sales gate (`"requires_signup": false`).
 - **Reproducible verification:**
-  - Entries in `packages[]` with `"tier": "reference"` or `"tier": "community"` must pass the shared conformance fixtures in `conformance/guards-md-v1/fixtures.json` (`228` cases) and provide a runnable `verification_command`.
+  - Entries in `packages[]` with `"tier": "reference"` or `"tier": "community"` must pass the shared conformance fixtures in `conformance/guards-md-v1/fixtures.json` (`268` cases) and provide a runnable `verification_command`.
   - Entries in `complementary_tools[]` must set `"parses_guards_md_natively": false` and name the documented limit they cover in `addresses_documented_limit`.
 
 ---

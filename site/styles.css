@@ -4258,165 +4258,185 @@ td .copy-row {
   margin-top: 10px;
 }
 
-/* Two-column /docs/ layout with sticky left outline + instant search */
-.docs-shell {
-  display: grid;
-  grid-template-columns: 256px minmax(0, 1fr);
-  gap: 36px;
-  align-items: start;
-  padding-block: 28px 56px;
+/* The documentation: the list of its pages and the search on the left, the page beside it. On a narrow screen the search stands
+   on top of the page, and the list is closed until somebody opens it. */
+
+.docs-side {
+  padding: 12px var(--gutter);
+  border-bottom: var(--edge);
 }
 
-.docs-sidebar {
-  position: sticky;
-  top: 76px;
-  max-height: calc(100vh - 92px);
-  overflow-y: auto;
-  padding-right: 12px;
-  border-right: var(--edge);
+.docs-tools {
+  display: flex;
+  gap: 10px;
+  align-items: center;
 }
 
-.docs-search-box {
-  position: relative;
-  margin-bottom: 16px;
+.docs-search {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
-.docs-search-clear {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  min-height: 32px;
-  padding-inline: 8px;
-  font-size: 0.875rem;
+.docs-search input {
+  width: 100%;
+  min-height: var(--target);
+  padding: 8px 14px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface);
+  font: var(--regular) 1.0625rem/1.4 var(--sans);
 }
 
-.docs-nav-group + .docs-nav-group {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: var(--edge);
-}
-
-.docs-nav-heading {
-  margin: 0 0 8px;
-  font: 700 0.875rem/1.3 var(--mono);
+.docs-search input::placeholder {
   color: var(--muted);
-  letter-spacing: 0.02em;
+  opacity: 1;
 }
 
-.docs-nav-list {
-  list-style: none;
+.docs-menu-key {
+  flex: none;
+}
+
+.docs-said {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 1rem;
+}
+
+.docs-said:empty,
+.docs-side:not([data-open]) .docs-nav {
+  display: none;
+}
+
+.docs-side ul {
   margin: 0;
   padding: 0;
-  display: grid;
-  gap: 2px;
+  list-style: none;
 }
 
-.docs-nav-list a {
+.docs-group {
+  margin: 20px 0 4px;
+  color: var(--text);
+  font-size: 1.0625rem;
+  font-weight: 650;
+}
+
+.docs-side li a {
   display: block;
-  padding: 6px 10px;
-  border-left: 2px solid transparent;
-  border-radius: 0 var(--radius) var(--radius) 0;
+  padding: 7px 12px;
+  border-radius: var(--radius);
   color: var(--muted);
-  font-size: 0.95rem;
+  font-size: 1.0625rem;
   line-height: 1.35;
   text-decoration: none;
 }
 
-.docs-nav-list a:hover {
+.docs-side li a:hover {
   color: var(--text);
   background: var(--surface);
+  text-decoration: underline;
 }
 
-.docs-nav-list a.is-active {
+.docs-side li a[aria-current="page"] {
+  color: var(--text);
+  background: var(--surface);
+  font-weight: 650;
+}
+
+.docs-side .docs-here {
+  margin: 4px 0 8px 12px;
+  border-left: var(--edge);
+}
+
+.docs-side .docs-here a {
+  margin-left: 6px;
+  padding-block: 5px;
+  font-size: 1rem;
+}
+
+.docs-side .docs-here a[aria-current="location"] {
   color: var(--accent);
-  border-left-color: var(--brand);
-  background: var(--surface);
-  font-weight: 600;
 }
 
-.docs-main {
-  min-width: 0;
+.docs-results {
+  margin-top: 6px;
 }
 
-.docs-main > .doc-section {
-  padding-block: 24px;
+.docs-results strong,
+.docs-results span {
+  display: block;
+  overflow-wrap: anywhere;
 }
 
-.docs-main > .doc-section:first-of-type {
-  padding-top: 0;
+.docs-results strong {
+  color: var(--text);
+  font-weight: 650;
 }
 
-.docs-main > .doc-section > .wrap {
-  width: 100%;
-  margin-inline: 0;
+.docs-where,
+.docs-piece {
+  font-size: 1rem;
 }
 
-.docs-intro-head {
-  padding-bottom: 20px;
-  border-bottom: var(--edge);
-  margin-bottom: 20px;
+.docs-piece mark {
+  color: var(--accent);
+  background: none;
+  font-weight: 650;
 }
 
-.docs-cross-results {
-  margin: 0 0 20px;
-  padding: 12px 14px;
-  border: var(--edge);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-
-.docs-cross-head {
-  margin: 0 0 8px;
-  font: 600 0.9375rem/1.35 var(--sans);
-  color: var(--muted);
-}
-
-.docs-cross-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.docs-mobile-rail {
-  display: none;
-}
-
-@media (max-width: 60em) {
+@media (min-width: 78em) {
   .docs-shell {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 18px;
-    padding-top: 18px;
+    display: grid;
+    grid-template-columns: 17.5rem minmax(0, 1fr);
+    max-width: var(--page-max);
+    margin-inline: auto;
   }
-  .docs-sidebar {
-    position: static;
-    max-height: none;
-    overflow: visible;
-    padding-right: 0;
-    border-right: 0;
+
+  .docs-side {
+    position: sticky;
+    top: var(--header-height);
+    box-sizing: border-box;
+    height: calc(100dvh - var(--header-height));
+    padding: 24px 14px 32px var(--gutter);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-right: var(--edge);
+    border-bottom: 0;
+    scrollbar-width: thin;
+    scrollbar-color: var(--control) transparent;
   }
-  .docs-sidebar .docs-nav-group {
+
+  .docs-side:not([data-open]) .docs-nav:not([hidden]) {
+    display: block;
+  }
+
+  .docs-menu-key,
+  .docs-shell #contents,
+  .docs-shell #contents + :is(ul, ol) {
     display: none;
   }
-  .docs-mobile-rail {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-bottom: 12px;
+
+  .docs-side li a {
+    margin-left: -12px;
   }
-  .docs-mobile-track {
-    display: flex;
-    gap: 8px;
-    overflow-x: auto;
-    scrollbar-width: none;
-    padding-block: 2px;
-    flex: 1 1 auto;
-  }
-  .docs-mobile-track::-webkit-scrollbar {
-    display: none;
-  }
-  .docs-mobile-track a {
-    flex: 0 0 auto;
-    white-space: nowrap;
-  }
+}
+
+/* The catalog: the name and the kind take what they need, the command has the rest and goes on in a second line. */
+
+.cat-table {
+  table-layout: fixed;
+}
+
+.cat-table th:nth-child(1) { width: 17%; }
+.cat-table th:nth-child(2) { width: 15%; }
+.cat-table th:nth-child(3) { width: 32%; }
+
+.cat-table :is(th, td) {
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.cat-table .copy-row code {
+  min-width: 0;
+  white-space: pre-wrap;
 }

@@ -12,7 +12,7 @@ body:
     attributes:
       label: Entry kind
       options:
-        - Conforming GUARDS.md library or runtime (passes 228 conformance fixtures)
+        - Conforming GUARDS.md library or runtime (passes 268 conformance fixtures)
         - Coding-agent or IDE hook integration
         - Optional open-source guardrail plugin
         - Complementary open-source security tool (NER, Git history, sandbox, CI evals)

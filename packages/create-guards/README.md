@@ -1,6 +1,6 @@
 # create-guards
 
-Writes a [GUARDS.md](https://www.guards.md/) into your repository, a simple, open format for AI agent guardrails. With `--hooks` it also sets up Claude Code, Codex and OpenCode to keep to it.
+Writes a [GUARDS.md](https://www.guards.md/) into your repository, a simple, open format for AI agent guardrails. With `--hooks` it also sets up Claude Code, Codex and OpenCode to keep to it, and the other agents it finds on your computer.
 
 ```bash
 npm create guards -- --hooks

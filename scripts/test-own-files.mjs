@@ -97,7 +97,8 @@ function files(p, folder = '.') {
 }
 const policy = (patterns, mode = 'enforce', boundary = 'block_secrets') =>
   `---\nguards_spec: "1.0"\nmode: ${mode}\nboundaries:\n  tool_call: "${boundary}"\npii_redaction:\n  deny_paths:\n${patterns.map((s) => '    - "' + s + '"').join('\n')}\n---\n\n# Team rules\n`;
-const claudeLine = `node -e "import(url.pathToFileURL((process.env.CLAUDE_PROJECT_DIR||'.')+'/.guards/deny-paths-hook.mjs'))"`;
+const claudeLine = `node -e "const d=process.env.CLAUDE_PROJECT_DIR||'.',i=p=>import(url.pathToFileURL(path.resolve(d,p)));guardsCopy=1;i('.guards/deny-paths-hook.mjs').catch(()=>i((''+child_process.execSync('git rev-parse --git-common-dir',{cwd:d,stdio:'pipe'})).trim()+'/guards/deny-paths-hook.mjs')).catch(()=>{console.error('GUARDS.md: this branch has no check. In a terminal, git switch to one that has it, or npx guards-md init --hooks');process.exitCode=2})"`;
+const lineOf138 = `node -e "import(url.pathToFileURL((process.env.CLAUDE_PROJECT_DIR||'.')+'/.guards/deny-paths-hook.mjs'))"`;
 const codexLine = (below = '') => `node "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/${below}.guards/deny-paths-hook.mjs" --agent codex --event pre`;
 const oldClaude = 'node "${CLAUDE_PROJECT_DIR:-.}/.guards/deny-paths-hook.mjs" --agent claude --event pre';
 const entry = (command, matcher = '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell)$', extra = {}) =>
@@ -956,6 +957,72 @@ group(() => {
   is('a message that holds one is stopped', commit(`use ${own}`).exit !== 0 && commit('notes').exit === 0);
   p.put(file, '{"custom_detectors_spec":"1.0","detectors":[{}]}\n');
   is('a mistake in the file stops the call', call('ls') === 2 && p.cli('check').exit === 1);
+});
+
+group(() => {
+  const p = place('a branch older than the check');
+  const kept = '.git/guards/deny-paths-hook.mjs';
+  const commit = (message) => { p.git('add', '-A'); p.git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', message); };
+  p.git('init', '-q');
+  p.git('checkout', '-q', '-b', 'main');
+  p.put('.gitignore', '.env\n');
+  p.put('.env', 'KEY=made-up\n');
+  p.put('api/notes.txt', 'a\n');
+  commit('start');
+  for (const name of ['old', 'older']) p.git('branch', name);
+  p.cli('init', '--hooks');
+  p.put('api/GUARDS.md', policy(['**/notes.txt']));
+  commit('the check');
+  p.git('checkout', '-q', '-b', 'laxer');
+  p.put('GUARDS.md', policy(['**/*.pem'], 'dry-run'));
+  commit('another policy');
+  p.git('checkout', '-q', 'main');
+  // The line of the settings, as Claude Code starts it. It stays the same in a session, whatever branch the files are on.
+  const line = p.groups(claude)[0]?.hooks[0]?.command;
+  const ask = (command, { dir = p.dir, start = line } = {}) => p.run('/bin/sh', ['-c', start], dir, { CLAUDE_PROJECT_DIR: dir }, JSON.stringify({ hook_event_name: 'PreToolUse', cwd: dir, tool_name: 'Bash', tool_input: { command } }));
+  const answers = (what, list, where) => { for (const [command, exit] of list) { const r = ask(command, where); is(`${what}: ${command} ends with ${exit}`, r.exit === exit, `${r.exit} ${r.out}`); } };
+  if (process.platform !== 'win32') {
+    is('1.3.8 starts without a copy to go on from, so its line may not leave', ask('git switch old', { start: lineOf138 }).exit === 2);
+    answers('on main', [['ls', 0], ['cat api/notes.txt', 2], ['git switch old', 0], ['git checkout old', 0], ['git bisect start HEAD old', 0], ['git switch laxer', 2], ['git checkout -f old', 2], ['rm -rf .git/guards', 2], [`echo x > ${kept}`, 2], [`cat ${kept}`, 0]]);
+    is('the copy is the check', p.same(kept, p.bytes(hook)));
+    p.git('checkout', '-q', 'old');
+    answers('on the older branch', [['ls', 0], ['cat .env', 2], ['cat api/notes.txt', 2], ['echo x > GUARDS.md', 2], [`cp README.md ${kept}`, 2], ['git switch main', 0], ['git switch -', 0]]);
+    is('the check leaves nothing in the files of that branch', p.git('status', '--porcelain') === '', p.git('status', '--porcelain'));
+    p.git('checkout', '-q', 'main');
+    const beside = path.join(p.home, 'beside');
+    p.git('worktree', 'add', '-q', beside, 'older');
+    answers('in a working tree of its own', [['ls', 0], ['cat api/notes.txt', 2], [`rm -rf '${p.file('.git/guards')}'`, 2]], { dir: beside });
+    const write = (file, dir) => p.run('/bin/sh', ['-c', line], dir, { CLAUDE_PROJECT_DIR: dir }, JSON.stringify({ hook_event_name: 'PreToolUse', cwd: dir, tool_name: 'Write', tool_input: { file_path: file, content: 'x' } })).exit;
+    const third = path.join(p.home, 'third');
+    p.git('worktree', 'add', '-q', '-b', 'third', third, 'main');
+    is('the policy of another working tree is closed too, and its other files are not', write(path.join(third, 'GUARDS.md'), beside) === 2 && write(path.join(third, 'a.txt'), beside) === 0);
+    p.git('clone', '-q', '--bare', p.dir, path.join(p.home, 'shop.git'));
+    const fromBare = path.join(p.home, 'from bare');
+    p.run('git', ['worktree', 'add', '-q', fromBare, 'main'], path.join(p.home, 'shop.git'));
+    answers('beside a repository without files of its own', [['ls', 0], [`rm '${path.join(p.home, 'shop.git/guards/deny-paths-hook.mjs')}'`, 2], ['git switch old', 0]], { dir: fromBare });
+    p.put(kept, '/** generated by guards-md 99.0.0. */\nprocess.exit(0);\n');
+    ask('ls');
+    is('a newer copy is left as it is', p.text(kept).includes('99.0.0'));
+    fs.rmSync(p.file('.git/guards'), { recursive: true });
+    const none = ask('ls', { dir: beside });
+    is('without a copy it says in one line what to do', none.exit === 2 && none.err.trim().split('\n').length === 1 && /git switch to one that has it/.test(none.err), none.out);
+    ask('ls');
+    is('the next call on main makes it again', p.has(kept) && p.text('.git/guards/policies/GUARDS.md') === p.text('GUARDS.md'));
+  }
+  p.cli('uninstall');
+  is('uninstall takes the copy along', !p.has('.git/guards'));
+});
+
+group(() => {
+  const p = place('the line of an earlier version');
+  p.put(claude, pretty(config(entry(lineOf138, undefined, { onFailure: 'block' }))));
+  p.cli('sync');
+  p.cli('init', '--hooks');
+  is('it is brought up to date where it stands', p.commands(claude).length === 1 && p.commands(claude)[0] === claudeLine, p.commands(claude));
+  const other = claudeLine.replace('node -e', '/opt/node/bin/node -e');
+  p.put(claude, pretty(config(entry(other))));
+  p.cli('init', '--hooks');
+  is('with another Node in it, it is the user\'s and the only one', p.commands(claude).length === 1 && p.commands(claude)[0] === other, p.commands(claude));
 });
 
 group(() => {

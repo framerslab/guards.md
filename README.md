@@ -53,6 +53,8 @@ The check knows the usual ways to read a file: by name, with the rest of a folde
 
 Commit them, so that everybody who works in the repository gets the same check. The agent cannot edit them; a person can. Every machine that opens the repository with an agent then needs Node 18 or newer on the PATH: without it the check refuses each call and says why. Run the command at the top of the repository, where the agent is started; in a folder below it the installer stops, unless you pass `--subfolder`.
 
+A branch that is older than the check does not have these files. In Claude Code the check stays on there all the same: it keeps a copy of itself and of your policies in the git folder (`.git/guards/`).
+
 - **Try it:** `npx guards-md doctor`
 - **Change the list:** edit `deny_paths` in `GUARDS.md`, then `npx guards-md sync`. It reads like a `.gitignore`: `.env` counts in every folder, `/.env` only at the top, `secrets/` is a folder with everything in it
 - **Look without refusing:** set `mode: dry-run` in `GUARDS.md`. Every call goes through, and the check only prints what it would have refused.

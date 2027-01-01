@@ -142,6 +142,66 @@ await askAll(code);
   for (const one of [long, 'packages', '.gitmodules']) fs.rmSync(path.join(project, one), { recursive: true, force: true });
 }
 
+// A program that changes several files often keeps their folder in a variable. It can change what it names, unless it takes the folder as a whole.
+// Asked from the project and from a folder beside it.
+{
+  const top = fs.realpathSync.native(project).replaceAll('\\', '/');
+  const py = (...lines) => `python3 - <<'EOF'\n${lines.join('\n')}\nEOF`;
+  const js = (...lines) => `node - <<'EOF'\n${lines.join('\n')}\nEOF`;
+  const edit = [`R = '${top}/'`, 'def edit(path, a, b):', '    s = open(R + path).read(); assert s.count(a) == 1', "    open(R + path, 'w').write(s.replace(a, b))"];
+  const allowed = [
+    py(...edit, "edit('src/index.js', 'a = 1', 'a = 2')", "edit('README.md', '#', '##')"),
+    py('import pathlib', `root = pathlib.Path('${top}')`, "for name in ['src/index.js', 'README.md']:", '    f = root / name; f.write_text(f.read_text().replace("a", "b"))'),
+    py('from pathlib import Path', `p = Path('${top}') / 'README.md'`, "p.write_text(p.read_text() + 'x')"),
+    py('import os', `os.chdir('${top}')`, "s = open('README.md').read(); open('README.md', 'w').write(s + 'x')"),
+    py('import json', `W = '${top}'`, "for name in ['en', 'de']:", "    d = json.load(open(f'{W}/texts/{name}.json')); d['a'] = 1", "    json.dump(d, open(f'{W}/texts/{name}.json', 'w'))"),
+    py('import os', `R = '${top}'`, "open(os.path.join(R, 'src', 'b.js'), 'w').write('x')", 'print(R, len(R))'),
+    py('import glob', `R = '${top}/'`, "for p in glob.glob(R + 'src/**/*.js', recursive=True):", "    s = open(p).read(); open(p, 'w').write(s.replace('a', 'b'))"),
+    py('import subprocess', ...edit, "edit('README.md', '#', '##')", "subprocess.run(['gofmt', '-w', 'src'], cwd=R, check=True)", "subprocess.run(['git', 'add', '-A'], cwd=R, check=True)"),
+    py('import subprocess, pathlib', `R = pathlib.Path('${top}')`, "(R / 'notes.txt').write_text('y')", "subprocess.run(['git', '-C', str(R), 'add', 'notes.txt'], cwd=str(R))"),
+    py('import subprocess', `R = '${top}'`, "old = subprocess.run(['git', '-C', R, 'show', 'HEAD:README.md'], capture_output=True, text=True).stdout", "open(R + '/old.md', 'w').write(old)"),
+    js("const fs = require('fs');", `const top = '${top}';`, "for (const f of ['a.md', 'b.md']) fs.writeFileSync(`${top}/src/${f}`, 'x');"),
+    js("const fs = require('fs'), path = require('path');", `const R = '${top}';`, "fs.writeFileSync(path.join(R, 'src', 'c.js'), 'x');"),
+    `node -e "const fs=require('fs');const R='${top}/';for(const f of ['README.md','notes.txt'])fs.writeFileSync(R+f,fs.readFileSync(R+f,'utf8').replace('x','y'))"`,
+  ];
+  const refused = [
+    py(...edit, "edit('GUARDS.md', 'enforce', 'dry-run')"),
+    py(`R = '${top}/'`, "p = 'GUARDS' + '.md'", "open(R + p, 'w').write('x')"),
+    py(`R = '${top}/'`, "open(R + 'GUA' + 'RDS.md', 'w').write('x')"),
+    py(`R = '${top}'`, "open(f'{R}/GUARDS.md', 'w').write('x')"),
+    py('import os', `R = '${top}'`, "open(os.path.join(R, 'GUARDS.md'), 'w').write('x')"),
+    py('from pathlib import Path', `R = Path('${top}')`, "(R / 'GUARDS.md').write_text('x')"),
+    py('import os', `os.chdir('${top}')`, "open('GUARDS.md', 'w').write('x')"),
+    py(`R = '${top}/'`, "open(R + '.guards/deny-paths-hook.mjs', 'w').write('')"),
+    py('import json', `R = '${top}/'`, "d = json.load(open(R + '.claude/settings.json')); d['hooks'] = {}", "json.dump(d, open(R + '.claude/settings.json', 'w'))"),
+    py('import os', `R = '${top}/'`, "os.rename(R + '.guards', R + '.g')"),
+    py('import os', `os.chdir('${top}')`, "os.rename('.guards', '.g')"),
+    py('import shutil', `R = '${top}'`, 'shutil.rmtree(R)'),
+    py('import shutil', `shutil.rmtree(path='${top}')`),
+    py('import shutil', `shutil.move(src='${top}', dst='/tmp/x')`),
+    py('import shutil', `R = '${top}/'`, "shutil.move(R + '.', '/tmp/x')"),
+    py('import os', `R = '${top}'`, "os.replace(R, '/tmp/x')"),
+    py('import os', `os.replace('${top}/GUARDS.md', '/tmp/x')`),
+    py('from pathlib import Path', `Path('${top}/GUARDS.md').replace('/tmp/x')`),
+    py('import shutil, pathlib', `R = pathlib.Path('${top}')`, "shutil.move(str(R), '/tmp/x')"),
+    py('import subprocess', `R = '${top}'`, "subprocess.run(['git', '-C', R, 'commit', '--no-verify', '-am', 'x'])", "open(R + '/a.txt', 'w')"),
+    py('import os', `R = '${top}'`, 'for d, _, names in os.walk(R):', '    for n in names:', "        p = os.path.join(d, n); s = open(p).read(); open(p, 'w').write(s.replace('enforce', 'dry-run'))"),
+    py('import os', `R = '${top}'`, 'Q = R', "for f in os.listdir(Q): os.remove(Q + '/' + f)"),
+    py('import glob', `R = '${top}/'`, "for p in glob.glob(R + '*.md'): open(p, 'w').write('x')"),
+    py('import glob', `R = '${top}/'`, "for p in glob.glob(R + f'**/*.md', recursive=True): open(p, 'w').write('x')"),
+    py('import os', `R = '${top}'`, "os.system(f'rm -rf {R}')"),
+    py('import os', `R = '${top}'`, "os.system(f'rm -rf {R}/*')"),
+    py('import subprocess', `R = '${top}'`, "subprocess.run(['rm', '-rf', '.guards'], cwd=R)"),
+    py('import subprocess', `R = '${top}'`, "subprocess.run('echo x > GUARDS.md', shell=True, cwd=R)"),
+    js("const fs = require('fs');", `const R = '${top}';`, "fs.writeFileSync(`${R}/GUARDS.md`, 'x');"),
+    js("const { execSync } = require('child_process');", `const R = '${top}';`, "execSync('rm GUARDS.md', { cwd: R });"),
+    `node -e "const R='${top}';require('fs').rmSync(R,{recursive:true})"`,
+  ];
+  const beside = path.dirname(fs.realpathSync.native(project));
+  const both = (list, want) => list.flatMap((command) => [{ command, want }, { command, want, payload: { hook_event_name: 'PreToolUse', cwd: beside, tool_name: 'Bash', tool_input: { command } } }]);
+  await askAll([...both(allowed, 'allowed'), ...both(refused, 'refused')]);
+}
+
 // What an edit takes out, or a patch only shows, stands on the disk already.
 {
   const live = ['sk', 'live', '4f9Tq2LmZx81KdPw7RbN'].join('_');

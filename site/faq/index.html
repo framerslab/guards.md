@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GUARDS.md FAQ: .env files, YOLO mode, deny rules and limits</title>
-  <meta name="description" content="How to stop Claude Code and other agents from reading .env, whether it works in YOLO mode, what it does not stop, and how to change or remove it." />
+  <title>GUARDS.md questions: setup, updates, limits and removal</title>
+  <meta name="description" content="How to change the list, be asked before an agent publishes, update or remove the check, what it does not stop, and what it costs." />
   <link rel="canonical" href="https://www.guards.md/faq/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/faq/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/faq/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
-  <meta property="og:title" content="GUARDS.md FAQ: .env files, YOLO mode, deny rules and limits" />
-  <meta property="og:description" content="How to stop Claude Code and other agents from reading .env, whether it works in YOLO mode, what it does not stop, and how to change or remove it." />
-  <meta name="twitter:title" content="GUARDS.md FAQ: .env files, YOLO mode, deny rules and limits" />
-  <meta name="twitter:description" content="How to stop Claude Code and other agents from reading .env, whether it works in YOLO mode, what it does not stop, and how to change or remove it." />
+  <meta property="og:title" content="GUARDS.md questions: setup, updates, limits and removal" />
+  <meta property="og:description" content="How to change the list, be asked before an agent publishes, update or remove the check, what it does not stop, and what it costs." />
+  <meta name="twitter:title" content="GUARDS.md questions: setup, updates, limits and removal" />
+  <meta name="twitter:description" content="How to change the list, be asked before an agent publishes, update or remove the check, what it does not stop, and what it costs." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/faq/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -39,7 +39,7 @@
         "@type": "FAQPage",
         "name": "FAQ",
         "url": "https://www.guards.md/faq/",
-        "description": "How to stop Claude Code and other agents from reading .env, whether it works in YOLO mode, what it does not stop, and how to change or remove it.",
+        "description": "How to change the list, be asked before an agent publishes, update or remove the check, what it does not stop, and what it costs.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -51,7 +51,7 @@
             "name": "What is GUARDS.md?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "A simple, open format for AI agent guardrails. One file at the top of your repository says what an AI agent may read, send and save: which files stay closed, and what happens to keys and personal data. A program checks the rules in coding agents, in front of MCP servers, and in your own app."
+              "text": "A simple, open format for AI agent guardrails. One file at the top of your repository says what an AI agent may read, send and save: which files stay closed, what it has to ask you first, and what happens to keys and personal data. A program checks the rules in coding agents, in front of MCP servers, and in your own app."
             }
           },
           {
@@ -59,7 +59,7 @@
             "name": "How do I stop Claude Code from reading .env?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Run npx guards-md init --hooks at the top of the repository. It adds a check that runs before every file and every command, and it writes Claude Code's own deny rules for the same files. More about Claude Code"
+              "text": "Run npx guards-md init --hooks at the top of the repository. It adds a check that runs before every file and every command, and it writes Claude Code's own deny rules for the same files. Keep .env closed in Claude Code"
             }
           },
           {
@@ -72,10 +72,10 @@
           },
           {
             "@type": "Question",
-            "name": "What about Codex, Cursor and the others?",
+            "name": "What about Codex, Cursor (Grok Build) and the others?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "The same command sets up Codex and OpenCode. Codex needs you to approve the check once. So does the Codex in the ChatGPT app. Gemini CLI, GitHub Copilot, Antigravity, Cursor and Cline can be added. What each agent needs, and which ones we have tested"
+              "text": "The same command sets up Codex and OpenCode, and also GitHub Copilot, Antigravity, Gemini CLI, Cursor (now called Grok Build), Cline, Qwen Code, Kiro and Factory Droid when they are on your computer. Codex needs you to approve the check once. So does the Codex in the ChatGPT app. Zed, JetBrains AI Assistant, Augment, Roo Code, Continue, Goose and Aider have no check of ours. --all-agents writes their own ignore list or setting. What each agent needs, and which ones we have tested"
             }
           },
           {
@@ -91,7 +91,23 @@
             "name": "Can my agent publish and deploy?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. npm publish, git push and cloud tools use their own login, and the check lets them run. A program may load .env, as in node --env-file=.env publish.mjs. cat .env and node --env-file=.env -p process.env are refused. A script that is given a token can still print it. How to set it up"
+              "text": "Yes. npm publish, git push and cloud tools use their own login, and the check lets them run unless GUARDS.md says otherwise. npm itself may ask for your second factor at npm publish. A program may load .env, as in node --env-file=.env publish.mjs. cat .env and node --env-file=.env -p process.env are refused. A script that is given a token can still print it. How to set it up"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can it ask me before the agent publishes or deploys?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes, from version 1.5.0 on. Put publish_package: ask and deploy: ask under actions: in GUARDS.md. Claude Code, Antigravity, GitHub Copilot and Gemini CLI then show you a question first. In Claude Code and Gemini CLI we have seen it with permission prompts off too. The other agents with a check refuse the call. A script that deploys is not recognised. There are names for deleting data, spending money and sending mail as well. An older check refuses every call when it finds actions, so run npx guards-md@latest sync first. The lines to add, and what each name covers"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can I set rules for one session?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. npx guards-md session apply --prompt \"Do not deploy, and keep invoices/ closed\" adds rules on top of GUARDS.md for eight hours. They can only add limits. npx guards-md session clear ends them, and the check refuses that command to an agent. Who the rules count for, and for how long"
             }
           },
           {
@@ -99,7 +115,7 @@
             "name": "Can I let the agent use my tokens directly?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. Empty the list in GUARDS.md, or start from the example True YOLO mode in the editor. The agent then reads .env and keys like any other file, and what it reads goes to the model it runs on. The check still refuses edits of GUARDS.md. Open the example"
+              "text": "Yes. Run npx guards-md init --hooks --preset yolo. It writes a GUARDS.md with an empty list. If you have one already, add --force, and the old file is kept beside it. The agent then reads .env and keys like any other file, and what it reads goes to the model it runs on. The check refuses edits of GUARDS.md as before. See the file in the editor"
             }
           },
           {
@@ -107,7 +123,7 @@
             "name": "Claude Code has deny rules already. Why use this?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Keep the deny rules; the installer writes them for you. They cover the agent's own file tools and the commands it recognises, such as cat. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them."
+              "text": "Keep the deny rules; the installer writes them for you. They cover the agent's own file tools and the commands it recognises, such as cat. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. Commands that get past deny rules"
             }
           },
           {
@@ -115,7 +131,7 @@
             "name": "What does it not stop?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. Secrets that are already in environment variables or logs. And anything that is not about files, such as a wrong push. Use a container or a virtual machine as well when nobody is watching."
+              "text": "A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. Secrets that are already in environment variables or logs. And what your file does not name, such as deleting files or a push to the wrong branch. Use a container or a virtual machine as well when nobody is watching."
             }
           },
           {
@@ -123,7 +139,7 @@
             "name": "Is this a sandbox?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its .env with it. GUARDS.md closes that file. They work well together."
+              "text": "No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its .env with it. You can give the sandbox of Claude Code, Codex or Copilot a list of files as well. Your app then can't read them either. GUARDS.md lets the app start. They work well together."
             }
           },
           {
@@ -345,19 +361,19 @@
       <div class="wrap faq-list">
         <article id="what" class="faq-item">
           <h2>What is GUARDS.md?</h2>
-          <p>A simple, open format for AI agent guardrails. One file at the top of your repository says what an AI agent may read, send and save: which files stay closed, and what happens to keys and personal data. A program checks the rules in coding agents, in front of MCP servers, and in your own app.</p>
+          <p>A simple, open format for AI agent guardrails. One file at the top of your repository says what an AI agent may read, send and save: which files stay closed, what it has to ask you first, and what happens to keys and personal data. A program checks the rules in coding agents, in front of MCP servers, and in your own app.</p>
         </article>
         <article id="claude-env" class="faq-item">
           <h2>How do I stop Claude Code from reading .env?</h2>
-          <p>Run <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code> at the top of the repository. It adds a check that runs before every file and every command, and it writes Claude Code's own deny rules for the same files. <a href="/agents/#claude-code">More about Claude Code</a></p>
+          <p>Run <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code> at the top of the repository. It adds a check that runs before every file and every command, and it writes Claude Code's own deny rules for the same files. <a href="/agents/claude-code/">Keep .env closed in Claude Code</a></p>
         </article>
         <article id="ignore" class="faq-item">
           <h2>Does Claude Code leave .env alone by itself?</h2>
           <p>No. In our tests it opened <code>.env</code> when it was told to, and so did every other agent we tried. A line in <code>.gitignore</code> keeps the file out of git. It does not keep an agent away from it.</p>
         </article>
         <article id="others" class="faq-item">
-          <h2>What about Codex, Cursor and the others?</h2>
-          <p>The same command sets up Codex and OpenCode. Codex needs you to approve the check once. So does the Codex in the ChatGPT app. Gemini CLI, GitHub Copilot, Antigravity, Cursor and Cline can be added. <a href="/agents/">What each agent needs, and which ones we have tested</a></p>
+          <h2>What about Codex, Cursor (Grok Build) and the others?</h2>
+          <p>The same command sets up <a href="/agents/codex/">Codex</a> and <a href="/agents/opencode/">OpenCode</a>, and also <a href="/agents/copilot/">GitHub Copilot</a>, <a href="/agents/antigravity/">Antigravity</a>, Gemini CLI, Cursor (now called Grok Build), Cline, Qwen Code, Kiro and Factory Droid when they are on your computer. Codex needs you to approve the check once. So does the Codex in the ChatGPT app. Zed, JetBrains AI Assistant, Augment, Roo Code, Continue, Goose and Aider have no check of ours. <code class="nb">--all-agents</code> writes their own ignore list or setting. <a href="/agents/">What each agent needs, and which ones we have tested</a></p>
         </article>
         <article id="yolo" class="faq-item">
           <h2>Does it still work in YOLO mode?</h2>
@@ -365,23 +381,31 @@
         </article>
         <article id="publish" class="faq-item">
           <h2>Can my agent publish and deploy?</h2>
-          <p>Yes. <code>npm publish</code>, <code>git push</code> and cloud tools use their own login, and the check lets them run. A program may load <code>.env</code>, as in <code>node <span class="nb">--env-file=.env</span> publish.mjs</code>. <code>cat .env</code> and <code>node <span class="nb">--env-file=.env</span> <span class="nb">-p</span> process.env</code> are refused. A script that is given a token can still print it. <a href="/agents/#publish">How to set it up</a></p>
+          <p>Yes. <code>npm publish</code>, <code>git push</code> and cloud tools use their own login, and the check lets them run unless GUARDS.md says otherwise. npm itself may ask for your second factor at <code>npm publish</code>. A program may load <code>.env</code>, as in <code>node <span class="nb">--env-file=.env</span> publish.mjs</code>. <code>cat .env</code> and <code>node <span class="nb">--env-file=.env</span> <span class="nb">-p</span> process.env</code> are refused. A script that is given a token can still print it. <a href="/agents/#publish">How to set it up</a></p>
+        </article>
+        <article id="ask" class="faq-item">
+          <h2>Can it ask me before the agent publishes or deploys?</h2>
+          <p>Yes, from version 1.5.0 on. Put <code class="nb">publish_package: ask</code> and <code class="nb">deploy: ask</code> under <code>actions:</code> in GUARDS.md. Claude Code, Antigravity, GitHub Copilot and Gemini CLI then show you a question first. In Claude Code and Gemini CLI we have seen it with permission prompts off too. The other agents with a check refuse the call. A script that deploys is not recognised. There are names for deleting data, spending money and sending mail as well. An older check refuses every call when it finds <code>actions</code>, so run <code class="nb">npx guards-md@latest sync</code> first. <a href="/agents/#ask-first">The lines to add, and what each name covers</a></p>
+        </article>
+        <article id="session" class="faq-item">
+          <h2>Can I set rules for one session?</h2>
+          <p>Yes. <code>npx <span class="nb">guards-md</span> session apply <span class="nb">--prompt</span> "Do not deploy, and keep invoices/ closed"</code> adds rules on top of GUARDS.md for eight hours. They can only add limits. <code>npx <span class="nb">guards-md</span> session clear</code> ends them, and the check refuses that command to an agent. <a href="/agents/#session">Who the rules count for, and for how long</a></p>
         </article>
         <article id="open-tokens" class="faq-item">
           <h2>Can I let the agent use my tokens directly?</h2>
-          <p>Yes. Empty the list in <code>GUARDS.md</code>, or start from the example True YOLO mode in the editor. The agent then reads <code>.env</code> and keys like any other file, and what it reads goes to the model it runs on. The check still refuses edits of <code>GUARDS.md</code>. <a href="/editor/?template=yolo">Open the example</a></p>
+          <p>Yes. Run <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span> <span class="nb">--preset yolo</span></code>. It writes a GUARDS.md with an empty list. If you have one already, add <code class="nb">--force</code>, and the old file is kept beside it. The agent then reads <code>.env</code> and keys like any other file, and what it reads goes to the model it runs on. The check refuses edits of <code>GUARDS.md</code> as before. <a href="/editor/?template=yolo">See the file in the editor</a></p>
         </article>
         <article id="deny" class="faq-item">
           <h2>Claude Code has deny rules already. Why use this?</h2>
-          <p>Keep the deny rules; the installer writes them for you. They cover the agent's own file tools and the commands it recognises, such as <code>cat</code>. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them.</p>
+          <p>Keep the deny rules; the installer writes them for you. They cover the agent's own file tools and the commands it recognises, such as <code>cat</code>. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. <a href="/agents/claude-code/#deny-rules">Commands that get past deny rules</a></p>
         </article>
         <article id="limits" class="faq-item">
           <h2>What does it not stop?</h2>
-          <p>A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. Secrets that are already in environment variables or logs. And anything that is not about files, such as a wrong push. Use a container or a virtual machine as well when nobody is watching.</p>
+          <p>A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. Secrets that are already in environment variables or logs. And what your file does not name, such as deleting files or a push to the wrong branch. Use a container or a virtual machine as well when nobody is watching.</p>
         </article>
         <article id="sandbox" class="faq-item">
           <h2>Is this a sandbox?</h2>
-          <p>No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its <code>.env</code> with it. GUARDS.md closes that file. They work well together.</p>
+          <p>No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its <code>.env</code> with it. You can give <a href="/agents/claude-code/">the sandbox of Claude Code</a>, Codex or Copilot a list of files as well. Your app then can't read them either. GUARDS.md lets the app start. They work well together.</p>
         </article>
         <article id="edit" class="faq-item">
           <h2>Can the agent just edit GUARDS.md?</h2>

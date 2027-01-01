@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Run GUARDS.md yourself: site, editor, web API and MCP server</title>
-  <meta name="description" content="Host the GUARDS.md site, editor, web API and MCP server on your own machines, use your own package list, and check everything without a network." />
+  <meta name="description" content="Host the GUARDS.md site, editor, web API and MCP server on your own machines, have your app ask a person first, and check everything without a network." />
   <link rel="canonical" href="https://www.guards.md/self-host/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/self-host/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/self-host/" />
@@ -12,9 +12,9 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
   <meta property="og:title" content="Run GUARDS.md yourself: site, editor, web API and MCP server" />
-  <meta property="og:description" content="Host the GUARDS.md site, editor, web API and MCP server on your own machines, use your own package list, and check everything without a network." />
+  <meta property="og:description" content="Host the GUARDS.md site, editor, web API and MCP server on your own machines, have your app ask a person first, and check everything without a network." />
   <meta name="twitter:title" content="Run GUARDS.md yourself: site, editor, web API and MCP server" />
-  <meta name="twitter:description" content="Host the GUARDS.md site, editor, web API and MCP server on your own machines, use your own package list, and check everything without a network." />
+  <meta name="twitter:description" content="Host the GUARDS.md site, editor, web API and MCP server on your own machines, have your app ask a person first, and check everything without a network." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/self-host/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -39,7 +39,7 @@
         "@type": "WebPage",
         "name": "Run it yourself",
         "url": "https://www.guards.md/self-host/",
-        "description": "Host the GUARDS.md site, editor, web API and MCP server on your own machines, use your own package list, and check everything without a network.",
+        "description": "Host the GUARDS.md site, editor, web API and MCP server on your own machines, have your app ask a person first, and check everything without a network.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -136,7 +136,7 @@
       <div class="wrap">
         <h1>Run it yourself</h1>
         <p class="prose">
-          The check runs on your own computer from the start and needs nothing from us. This page is about the other parts: this site with its editor, the web API, the MCP server and your own list of packages.
+          The check runs on your own computer from the start and needs nothing from us. This page is about the other parts: this site with its editor, the web API, the MCP server, your own list of packages, and the checks in your own app.
         </p>
       </div>
     </section>
@@ -238,6 +238,42 @@ export const guards = createGuardPipeline({
       </div>
     </section>
 
+    <section id="ask-a-person" class="doc-section" aria-labelledby="ask-a-person-title">
+      <div class="wrap">
+        <h2 id="ask-a-person-title">Ask a person in your own app</h2>
+        <p>GUARDS.md can name <a href="/agents/#ask-first">actions that need a person's yes</a>. The JavaScript library checks the tool calls of your model against them, and it asks nobody itself. For such a call it returns <code class="nb">allowed: false</code> and <code class="nb">actionDecision: "ask"</code>, and your app does the asking:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>A question before the call, in JavaScript</span>
+            <button type="button" class="bar-btn" data-copy-target="#sh-ask" aria-label="Copy: A question before the call, in JavaScript">Copy</button>
+          </div>
+          <pre role="group" id="sh-ask" class="code-body keeps-lines" tabindex="0" aria-label="A question before the call, in JavaScript">import { readFileSync } from 'node:fs';
+import {
+  createGuardPipeline, parseGuardsPolicy,
+} from 'guards-sdk';
+
+const guard = createGuardPipeline({
+  policy: parseGuardsPolicy(readFileSync('./GUARDS.md', 'utf8')),
+});
+
+export async function callTool(name, args, tools, askPerson) {
+  const check = guard.guardToolCall({ toolName: name, args });
+  let yes = check.allowed;
+  if (!yes &amp;&amp; check.actionDecision === 'ask') {
+    yes = await askPerson(check.error, check.args);
+  }
+  return yes ? tools[name](check.args) : 'refused';
+}</pre>
+        </div>
+        <ul class="plain-list">
+          <li><code>tools</code> holds your functions by name. <code>askPerson</code> shows a question to somebody and returns true or false. <code>check.error</code> holds the question for it, with the name of the tool and the fields of the call.</li>
+          <li>After a yes, call the tool with <code>check.args</code>. If a check of your own took something out, it is gone there.</li>
+          <li>With <code>deny</code>, a closed file or a secret in the call, nobody is asked and the call is refused.</li>
+        </ul>
+        <p>The libraries for other languages read <code>actions</code> and hand them to your program as data. They do not stop a call.</p>
+      </div>
+    </section>
+
     <section id="offline" class="doc-section" aria-labelledby="offline-title">
       <div class="wrap">
         <h2 id="offline-title">Check it without a network</h2>
@@ -250,7 +286,7 @@ export const guards = createGuardPipeline({
           <pre role="group" id="sh-off" class="code-body" tabindex="0" aria-label="Check your files, and the tool itself"># every GUARDS.md here
 npx <span class="nb">guards-md</span> check .
 
-# the 69 shared test cases
+# the 82 shared test cases
 npx <span class="nb">guards-md</span> <span class="nb">verify-conformance</span></pre>
         </div>
       </div>

@@ -104,7 +104,10 @@ function askExamples(scratch) {
   for (const { command, verdict } of list) {
     const input = JSON.stringify({ hook_event_name: 'PreToolUse', cwd: shop, tool_name: 'Bash', tool_input: { command } });
     const real = spawnSync(process.execPath, [check, '--agent', 'claude', '--event', 'pre'], { cwd: shop, encoding: 'utf8', env, input, timeout: 20_000 });
-    const installed = { verdict: { 0: 'through', 2: 'refused' }[real.status] ?? `exit ${real.status}`, said: real.stderr.trim() };
+    // A question to a person comes with exit code 0, as JSON on standard output.
+    const question = real.status === 0 && real.stdout ? JSON.parse(real.stdout).hookSpecificOutput : null;
+    const installed = question ? { verdict: question.permissionDecision === 'ask' ? 'asks' : real.stdout, said: question.permissionDecisionReason }
+      : { verdict: { 0: 'through', 2: 'refused' }[real.status] ?? `exit ${real.status}`, said: real.stderr.trim() };
     const website = askWorker({ id: 7, command });
     const isSame = website.id === 7 && website.verdict === installed.verdict && website.said === installed.said;
     if (isSame) alike += 1;
@@ -138,7 +141,7 @@ async function askAsThePage() {
 
   workers[2].fails = true;
   const failed = await askTheCheck('cat .env');
-  const after = await askTheCheck('npm publish');
+  const after = await askTheCheck('npm run release');
   is('a worker that fails gives no answer, and the next question starts a new one', failed.verdict === 'none' && after.verdict === 'through' && workers.length === 4, `${failed.verdict}, ${after.verdict}, ${workers.length} workers`);
 
   workers[3].fails = true;
@@ -150,7 +153,7 @@ async function askAsThePage() {
 
 // The ways a run of the check can end, and what the website makes of each. Nothing but an answer is given as one.
 function checkEndings() {
-  const { exit, stderr } = host.process;
+  const { exit, stderr, stdout } = host.process;
   const askGit = ({ execFileSync }, program = 'git') => {
     try {
       return execFileSync(program);
@@ -170,6 +173,28 @@ function checkEndings() {
   ends('a run that stops without an exit', 'none', () => {});
   ends('another exit code', 'none', () => exit(1));
   ends('a refusal without a word', 'none', () => exit(2));
+  const question = (permissionDecision, permissionDecisionReason) => stdout.write(JSON.stringify({ hookSpecificOutput: { permissionDecision, permissionDecisionReason } }));
+  ends('a question to a person', 'asks', () => {
+    question('ask', 'yes or no');
+    exit(0);
+  });
+  ends('a question after git was asked', 'depends', (deps) => {
+    askGit(deps);
+    question('ask', 'yes or no');
+    exit(0);
+  });
+  ends('a question with another exit code', 'none', () => {
+    question('ask', 'yes or no');
+    exit(1);
+  });
+  ends('a question without a word', 'none', () => {
+    question('ask', '');
+    exit(0);
+  });
+  ends('another answer on standard output', 'none', () => {
+    question('later', 'not now');
+    exit(0);
+  });
   ends('a refusal, and an exit after it', 'refused', () => {
     try {
       refuse();

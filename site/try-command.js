@@ -12,6 +12,7 @@ pii_redaction:
     - "*.key"
     - "*id_rsa*"
     - "*id_ed25519*"
+    - "*id_ecdsa*"
 # MCP servers, your app
 boundaries:
   tool_call: block_secrets
@@ -87,7 +88,7 @@ function pass({ id, command }, ms) {
 
 function start() {
   try {
-    worker = new Worker(new URL('./shell-check-worker.js?v=20261231w', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./shell-check-worker.js?v=20261231x', import.meta.url), { type: 'module' });
   } catch { // a browser without workers
     answer(none(newest.id));
     return;

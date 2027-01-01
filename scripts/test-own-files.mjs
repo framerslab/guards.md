@@ -1012,7 +1012,7 @@ group(() => {
   ask('ls');
   is('the copy is the check, and the policy lies beside it', p.same(copy, p.bytes(hook)) && p.json(last)?.['GUARDS.md'] === p.text('GUARDS.md'), p.text(last));
   if (process.platform !== 'win32') {
-    is('1.4.0 starts without a copy to go on from, so its line may not leave', ask('git switch old', p.dir, lineOf138).exit === 2);
+    is('1.3.8 starts without a copy to go on from, so its line may not leave', ask('git switch old', p.dir, lineOf138).exit === 2);
     answers('on main', [['ls', 0], ['cat api/notes.txt', 2], ['git switch laxer', 2], ['git checkout -f old', 2], ['git checkout -B main old', 2], ['git rebase --onto old main', 2], ['rm -rf .git/guards', 2], [`echo x > ${copy}`, 2], [`cat ${copy}`, 0], ['git checkout old', 0], ['git bisect start HEAD old', 0], ['git switch old', 0]]);
     is('the policies of all folders are kept before the files go', Object.keys(p.json(last)).sort().join() === 'GUARDS.md,api/GUARDS.md,docs/GUARDS.md', p.text(last));
     fs.rmSync(p.file(last));

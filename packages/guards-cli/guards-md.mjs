@@ -7104,7 +7104,7 @@ function whoseHook(hook, agent, dir, below) {
   const at = line.indexOf('.guards/deny-paths-hook.mjs');
   if (at === -1) return '';
   const before = line.slice(0, at);
-  if (/CLAUDE_PROJECT_DIR(?:\|\|\.)?\)?\+\/$/.test(before) && before.includes('import(')) return 'theirs'; // the line of 1.3.3 to 1.4.0, changed in the same way
+  if (/CLAUDE_PROJECT_DIR(?:\|\|\.)?\)?\+\/$/.test(before) && before.includes('import(')) return 'theirs'; // the line of 1.3.3 to 1.3.8, changed in the same way
   // The words of this one command, and the last change of folder before it.
   const cut = Math.max(...[';', '|', '&', '('].map((c) => before.lastIndexOf(c))) + 1;
   const words = before.slice(cut).split(' ').filter((w, i, all) => w !== '' || i === all.length - 1);

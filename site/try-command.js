@@ -5,14 +5,14 @@
 const policy = `---
 guards_spec: "1.0"
 mode: enforce
-pii_redaction:
-  deny_paths:
-    - ".env*"
-    - "*.pem"
-    - "*.key"
-    - "*id_rsa*"
-    - "*id_ed25519*"
-    - "*id_ecdsa*"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
 # MCP servers, your app
 boundaries:
   tool_call: block_secrets

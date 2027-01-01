@@ -17,17 +17,11 @@ boundaries:
   tool_call: block_secrets
   tool_output: redact
   stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
+  memory_write: redact
+redaction:
   presets: [secrets, pii, financial, clinical]
   code_diff_immunity: true
   holdback_chars: 256
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.7
-  revisions: allow
-  fail_open: true
 ---`;
 
 const STACK_EXAMPLES = [

@@ -990,7 +990,7 @@ group(() => {
   commit('start');
   for (const name of ['old', 'older']) p.git('branch', name);
   p.cli('init', '--hooks');
-  p.put('api/GUARDS.md', policy(['**/notes.txt']));
+  p.put('api/GUARDS.md', '---\nguards_spec: 1.0\ndeny_paths: [notes.txt]\n---\n');
   commit('the check');
   p.git('checkout', '-q', '-b', 'laxer');
   p.put('GUARDS.md', policy(['**/*.pem'], 'dry-run'));
@@ -1004,6 +1004,9 @@ group(() => {
     is('1.4.0 starts without a copy to go on from, so its line may not leave', ask('git switch old', { start: lineOf138 }).exit === 2);
     answers('on main', [['ls', 0], ['cat api/notes.txt', 2], ['git switch old', 0], ['git checkout old', 0], ['git bisect start HEAD old', 0], ['git switch laxer', 2], ['git checkout -f old', 2], ['rm -rf .git/guards', 2], [`echo x > ${kept}`, 2], [`cat ${kept}`, 0]]);
     is('the copy is the check', p.same(kept, p.bytes(hook)));
+    const search = ask('grep -r KEY .');
+    is('a search over the saved root policy still reaches the closed files', search.exit === 2 && search.out.includes('would read'), search.out);
+    is('the saved root is never saved again as a child', !p.has('.git/guards/policies/.git'));
     p.git('checkout', '-q', 'old');
     answers('on the older branch', [['ls', 0], ['cat .env', 2], ['cat api/notes.txt', 2], ['echo x > GUARDS.md', 2], [`cp README.md ${kept}`, 2], ['git switch main', 0], ['git switch -', 0]]);
     is('the check leaves nothing in the files of that branch', p.git('status', '--porcelain') === '', p.git('status', '--porcelain'));

@@ -4378,7 +4378,9 @@ function runHookRuntime(deps) {
     for (let i = 0; i <= parts.length; i++) {
       if (i) {
         const name = parts[i - 1];
-        if (name === '..' || hPath.isAbsolute(name)) break;
+        // The policies saved in .git belong to the original folders. A recursive
+        // search still checks these paths, but must not load the copies as children.
+        if (name === '..' || name === '.git' || hPath.isAbsolute(name)) break;
         dir = hPath.join(dir, name);
         if (entryAt(dir)?.isSymbolicLink()) break;
       }

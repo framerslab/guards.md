@@ -474,7 +474,7 @@ function collectEffectivePolicyForRelPath(repoRoot, targetRel) {
   for (let i = 0; i <= segments.length; i++) {
     if (i) {
       const name = segments[i - 1];
-      if (name === '..' || path.isAbsolute(name)) break;
+      if (name === '..' || name === '.git' || path.isAbsolute(name)) break;
       dir = path.join(dir, name);
       if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) break;
     }
@@ -792,7 +792,9 @@ function runHookRuntime(deps) {
     for (let i = 0; i <= parts.length; i++) {
       if (i) {
         const name = parts[i - 1];
-        if (name === '..' || hPath.isAbsolute(name)) break;
+        // The policies saved in .git belong to the original folders. A recursive
+        // search still checks these paths, but must not load the copies as children.
+        if (name === '..' || name === '.git' || hPath.isAbsolute(name)) break;
         dir = hPath.join(dir, name);
         if (entryAt(dir)?.isSymbolicLink()) break;
       }

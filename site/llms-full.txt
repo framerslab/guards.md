@@ -16,20 +16,20 @@ npx guards-md init --hooks
 
 It writes GUARDS.md into your repository, adds a short note to your AGENTS.md, and sets up the check in Claude Code, Codex, OpenCode, and in Antigravity, Cursor and others that are on your computer. In Codex, approve the check once in `/hooks`.
 
-GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiAgICAtICIqLmtleSIKICAgIC0gIippZF9yc2EqIgogICAgLSAiKmlkX2VkMjU1MTkqIgogICAgLSAiKmlkX2VjZHNhKiIKIyBNQ1Agc2VydmVycywgeW91ciBhcHAKYm91bmRhcmllczoKICB0b29sX2NhbGw6IGJsb2NrX3NlY3JldHMKICB0b29sX291dHB1dDogcmVkYWN0CiAgc3RyZWFtX291dHB1dDogcmVkYWN0Ci0tLQo)
+GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCmRlbnlfcGF0aHM6CiAgLSAiLmVudiIKICAtICIuZW52LioiCiAgLSAiKi5wZW0iCiAgLSAiKi5rZXkiCiAgLSAiKmlkX3JzYSoiCiAgLSAiKmlkX2VkMjU1MTkqIgogIC0gIippZF9lY2RzYSoiCiMgTUNQIHNlcnZlcnMsIHlvdXIgYXBwCmJvdW5kYXJpZXM6CiAgdG9vbF9jYWxsOiBibG9ja19zZWNyZXRzCiAgdG9vbF9vdXRwdXQ6IHJlZGFjdAogIHN0cmVhbV9vdXRwdXQ6IHJlZGFjdAotLS0K)
 
 ```
 ---
 guards_spec: "1.0"
 mode: enforce
-pii_redaction:
-  deny_paths:
-    - ".env*"
-    - "*.pem"
-    - "*.key"
-    - "*id_rsa*"
-    - "*id_ed25519*"
-    - "*id_ecdsa*"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
 # MCP servers, your app
 boundaries:
   tool_call: block_secrets
@@ -1602,7 +1602,7 @@ Start from one of these and change what you need.
 
 ### Files that stay closed
 
-- One pattern on each line. `**/.env` means every `.env`, in every folder.
+- One pattern per line. `.env` covers every folder. Use `secrets/` to close a folder.
 
 ### What the check does
 
@@ -1610,7 +1610,7 @@ Start from one of these and change what you need.
 
 ### Settings for apps that use the library
 
-A coding agent does not use these. They are for [your own app](https://www.guards.md/redaction/).
+These settings apply to text. The list of closed files still holds when a text check is off.
 
 ### What happens to secrets, step by step
 
@@ -1618,7 +1618,7 @@ A coding agent does not use these. They are for [your own app](https://www.guard
 - In what the model hands to a tool — stop on secrets / stop there / take it out / only report it / do nothing
 - In what a tool sends back — take it out / stop there / only report it / do nothing
 - In the answer — take it out / stop there / only report it / do nothing
-- In what is saved for later — look it up, and take secrets out / take it out / stop there / only report it / do nothing
+- In what is saved for later — take it out / take it out (older file) / stop there / only report it / do nothing
 - Characters held back while the answer is written (64 to 1024)
 
 ### What counts as a secret
@@ -1635,14 +1635,6 @@ A coding agent does not use these. They are for [your own app](https://www.guard
 - Name
 - It begins with
 - Then come — letters and digits / letters, digits, dashes / 0 to 9 and a to f / base64 characters / digits
-
-### Claims about earlier agreements
-
-- How sure it has to be (0 to 1)
-- A later change of an agreement — counts / does not count
-- If the check does not answer — go on, and save nothing / stop the turn
-- Written for — coding agents / customer support / medical records / something else
-- A GUARDS.md in a subfolder may open what this one closes (`allow_subdir_relax`)
 
 ### The file itself
 

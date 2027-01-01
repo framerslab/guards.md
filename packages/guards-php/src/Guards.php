@@ -28,12 +28,17 @@ final class GuardsPolicyParseException extends \RuntimeException
  */
 final class Guards
 {
-    public const VERSION = '1.6.0';
+    public const VERSION = '1.6.1';
 
     private const VALID_TOP_KEYS = [
         '$schema', 'guards_spec', 'issuer', 'standard', 'license', 'mode', 'preset',
         'allow_subdir_relax', 'boundaries', 'pii_redaction', 'premise_guard',
-        'deny_paths', 'redaction', 'anti_gaslighting',
+        'deny_paths', 'redaction', 'anti_gaslighting', 'actions',
+    ];
+
+    private const BUILTIN_ACTIONS = [
+        'publish_package', 'push_code', 'deploy', 'delete_data', 'delete_files',
+        'spend_money', 'post_public', 'send_email', 'send_message',
     ];
 
     private const FORBIDDEN_KEYS = ['__proto__', 'prototype', 'constructor'];
@@ -134,6 +139,7 @@ final class Guards
     {
         return [
             'guardsSpec' => '1.0',
+            'actions' => [],
             'issuer' => 'Framers Lab, Inc.',
             'standard' => 'GUARDS.md 1.0',
             'license' => 'Apache-2.0',
@@ -211,7 +217,7 @@ final class Guards
         if ($lines[0] !== '---') {
             throw new GuardsPolicyParseException("Missing opening YAML frontmatter delimiter '---'", 1);
         }
-        [$closeIdx, $limit] = self::headerSettings($lines);
+        [$closeIdx, $limit, $version] = self::headerSettings($lines);
         $policy = self::defaultPolicy();
         $seenTop = [];
         $seenNested = [];
@@ -219,6 +225,7 @@ final class Guards
         $pending = null;
 
         $currentSection = null;
+        $currentAction = null;
         $activeListOwner = null;
         $activeListField = null;
         $inVaultAllowTools = false;
@@ -239,8 +246,22 @@ final class Guards
                 throw new GuardsPolicyParseException("Give {$pending[1]} a value or an indented entry", $pending[2]);
             }
             $pending = null;
+            if ($currentAction !== null && $indent <= 2) {
+                $policy['actions'][$currentAction] = self::finishAction(
+                    $currentAction, $policy['actions'][$currentAction], $seenNested['actions'][$currentAction]
+                );
+                $currentAction = null;
+            }
             if ($item) {
                 $itemRaw = strlen($trimmed) > 1 ? trim(substr($trimmed, 1), ' ') : '';
+                if ($currentSection === 'actions') {
+                    if ($indent !== 6 || $currentAction === null || $activeListOwner === null) {
+                        throw new GuardsPolicyParseException('Indent action patterns with six spaces', $lineNo);
+                    }
+                    $policy['actions'][$currentAction][$activeListOwner][] =
+                        self::parseListString($itemRaw, $lineNo, $activeListOwner);
+                    continue;
+                }
                 if ($indent === 6 && $inVaultAllowTools && $currentVaultTool !== null) {
                     $val = self::parseListString($itemRaw, $lineNo, '');
                     $policy['piiRedaction']['vaultAllowTools'][$currentVaultTool][] = $val;
@@ -265,7 +286,7 @@ final class Guards
             }
 
             $rawKey = trim(substr($trimmed, 0, $colonIdx), ' ');
-            $key = $indent === 4 && $inVaultAllowTools
+            $key = ($indent === 4 && $inVaultAllowTools) || ($indent === 2 && $currentSection === 'actions')
                 ? self::parseListString($rawKey, $lineNo, '')
                 : self::unquoteKeyIfNeeded($rawKey, $lineNo);
             $rawVal = trim(substr($trimmed, $colonIdx + 1), ' ');
@@ -308,8 +329,8 @@ final class Guards
                         break;
                     case 'guards_spec':
                         $spec = self::parseYamlString($rawVal, $lineNo);
-                        if ($spec !== '1.0') {
-                            throw new GuardsPolicyParseException("this file is written for {$spec}, and this program reads 1.0. Update the program", $lineNo);
+                        if ($spec !== '1.0' && $spec !== '1.1') {
+                            throw new GuardsPolicyParseException("this file is written for {$spec}, and this program reads 1.0 and 1.1. Update the program", $lineNo);
                         }
                         $policy['guardsSpec'] = $spec;
                         break;
@@ -339,11 +360,15 @@ final class Guards
                     case 'allow_subdir_relax':
                         $policy['allowSubdirRelax'] = self::parseYamlBool($rawVal, $key, $lineNo);
                         break;
+                    case 'actions':
                     case 'boundaries':
                     case 'redaction':
                     case 'anti_gaslighting':
                     case 'pii_redaction':
                     case 'premise_guard':
+                        if ($key === 'actions' && $version === '1.0') {
+                            throw new GuardsPolicyParseException('actions needs guards_spec: "1.1"', $lineNo);
+                        }
                         if ($rawVal !== '' && $rawVal !== '{}') {
                             throw new GuardsPolicyParseException("Section '{$key}' must be a mapping", $lineNo);
                         }
@@ -356,6 +381,26 @@ final class Guards
 
             if ($currentSection === null) {
                 throw new GuardsPolicyParseException("Unexpected indented key '{$key}' outside section", $lineNo);
+            }
+
+            if ($indent === 4 && $currentAction !== null) {
+                if (isset($policy['actions'][$currentAction][$key])) {
+                    throw new GuardsPolicyParseException("Duplicate action key '{$key}'", $lineNo);
+                }
+                $activeListOwner = null;
+                if ($key === 'decision') {
+                    $policy['actions'][$currentAction][$key] = self::actionDecision($rawVal, $lineNo);
+                } elseif ($key === 'commands' || $key === 'tools') {
+                    $policy['actions'][$currentAction][$key] = $rawVal === ''
+                        ? []
+                        : self::parseInlineList($rawVal, $lineNo, $key);
+                    if ($rawVal === '') {
+                        $activeListOwner = $key;
+                    }
+                } else {
+                    throw new GuardsPolicyParseException('Use decision, commands or tools in an action', $lineNo);
+                }
+                continue;
             }
 
             if ($indent === 4 && $inVaultAllowTools) {
@@ -383,7 +428,20 @@ final class Guards
             }
             $seenNested[$currentSection][$key] = $lineNo;
 
-            if ($currentSection === 'boundaries') {
+            if ($currentSection === 'actions') {
+                if (!preg_match('/^[a-z][a-z0-9_]{0,63}$/D', $key)) {
+                    throw new GuardsPolicyParseException(
+                        'Use up to 64 lowercase letters, digits or _, starting with a letter', $lineNo
+                    );
+                }
+                if ($rawVal === '') {
+                    $currentAction = $key;
+                    $policy['actions'][$key] = [];
+                } else {
+                    $rule = ['decision' => self::actionDecision($rawVal, $lineNo)];
+                    $policy['actions'][$key] = self::finishAction($key, $rule, $lineNo);
+                }
+            } elseif ($currentSection === 'boundaries') {
                 if (!in_array($key, self::VALID_BOUNDARY_KEYS, true)) {
                     throw new GuardsPolicyParseException("Unknown boundaries key '{$key}'", $lineNo);
                 }
@@ -503,6 +561,12 @@ final class Guards
         }
         if ($closeIdx === count($lines)) {
             throw new GuardsPolicyParseException("Unclosed YAML frontmatter delimiter '---'", $closeIdx);
+        }
+
+        if ($currentAction !== null) {
+            $policy['actions'][$currentAction] = self::finishAction(
+                $currentAction, $policy['actions'][$currentAction], $seenNested['actions'][$currentAction]
+            );
         }
 
         // Keep line numbers so a merge can distinguish omitted values from explicit defaults.
@@ -2201,11 +2265,12 @@ final class Guards
     /**
      * Check the version first and find the limit even if denylist comes first.
      * @param list<string> $lines
-     * @return array{int, int}
+     * @return array{int, int, ?string}
      */
     private static function headerSettings(array $lines, bool $requireVersion = true): array
     {
         $closeIdx = count($lines);
+        $spec = null;
         $found = $redaction = false;
         $limit = null;
         for ($i = 1; $i < $closeIdx; $i++) {
@@ -2232,9 +2297,9 @@ final class Guards
                 } catch (GuardsPolicyParseException) {
                     continue; // Report malformed quotes in file order.
                 }
-                if ($spec !== '1.0') {
+                if ($spec !== '1.0' && $spec !== '1.1') {
                     throw new GuardsPolicyParseException(
-                        "this file is written for {$spec}, and this program reads 1.0. Update the program", $i + 1
+                        "this file is written for {$spec}, and this program reads 1.0 and 1.1. Update the program", $i + 1
                     );
                 }
             } elseif ($redaction && $limit === null
@@ -2246,7 +2311,29 @@ final class Guards
         if ($requireVersion && !$found) {
             throw new GuardsPolicyParseException('Add guards_spec: "1.0"', 1);
         }
-        return [$closeIdx, $limit ?? 2048];
+        return [$closeIdx, $limit ?? 2048, $spec];
+    }
+
+    private static function actionDecision(string $raw, int $lineNo): string
+    {
+        $value = self::parseYamlString($raw, $lineNo);
+        if ($value !== 'ask' && $value !== 'deny') {
+            throw new GuardsPolicyParseException('Choose ask or deny for the action', $lineNo);
+        }
+        return $value;
+    }
+
+    private static function finishAction(string $name, array $rule, int $lineNo): array
+    {
+        if (!isset($rule['decision'])) {
+            throw new GuardsPolicyParseException("Give {$name} a decision of ask or deny", $lineNo);
+        }
+        $commands = array_values(array_unique($rule['commands'] ?? []));
+        $tools = array_values(array_unique($rule['tools'] ?? []));
+        if (!in_array($name, self::BUILTIN_ACTIONS, true) && !$commands && !$tools) {
+            throw new GuardsPolicyParseException("Give {$name} a pattern in commands or tools", $lineNo);
+        }
+        return ['decision' => $rule['decision'], 'commands' => $commands, 'tools' => $tools];
     }
 
     private static function validateListElement(string $key, string $value, int $lineNo, int $limit): void
@@ -2454,6 +2541,9 @@ final class Guards
         $value = self::parseYamlString($raw, $lineNo, $key === 'deny_paths');
         if (trim($value, ' ') === '') {
             throw new GuardsPolicyParseException('Remove the empty entry or write [] for an empty list', $lineNo);
+        }
+        if (($key === 'commands' || $key === 'tools') && trim($value, ' *') === '') {
+            throw new GuardsPolicyParseException('Give the pattern more than stars and spaces', $lineNo);
         }
         if ($key !== 'deny_paths') {
             if (str_starts_with($raw, '!')) {

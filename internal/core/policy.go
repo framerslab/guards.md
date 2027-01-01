@@ -114,6 +114,7 @@ var (
 	validTopKeys = map[string]bool{
 		"$schema":            true,
 		"guards_spec":        true,
+		"actions":            true,
 		"issuer":             true,
 		"standard":           true,
 		"license":            true,
@@ -265,10 +266,17 @@ type PremiseGuard struct {
 	FailOpen bool `json:"failOpen"`
 }
 
-// Policy represents a parsed and validated GUARDS.md 1.0 policy document.
+// ActionRule describes a rule for the calling program to apply.
+type ActionRule struct {
+	Decision string   `json:"decision"`
+	Commands []string `json:"commands"`
+	Tools    []string `json:"tools"`
+}
+
+// Policy represents a parsed and validated GUARDS.md policy document.
 type Policy struct {
 	Source PolicySource `json:"-"`
-	// GuardsSpec is the GUARDS.md specification version ("1.0").
+	// GuardsSpec is the GUARDS.md specification version ("1.0" or "1.1").
 	GuardsSpec string `json:"guardsSpec"`
 	// Issuer identifies the specification issuer.
 	Issuer string `json:"issuer"`
@@ -288,6 +296,9 @@ type Policy struct {
 	PIIRedaction PIIRedaction `json:"piiRedaction"`
 	// PremiseGuard holds memory_write premise verification settings.
 	PremiseGuard PremiseGuard `json:"premiseGuard"`
+	// ActionOrder lists the names in Actions in file order.
+	ActionOrder []string              `json:"-"`
+	Actions     map[string]ActionRule `json:"actions"`
 }
 
 // ParseError reports a syntax, schema, or constraint failure in GUARDS.md frontmatter.
@@ -310,6 +321,7 @@ func (e *ParseError) Error() string {
 func DefaultPolicy() *Policy {
 	return &Policy{
 		GuardsSpec:       "1.0",
+		Actions:          map[string]ActionRule{},
 		Issuer:           "Framers Lab, Inc.",
 		Standard:         "GUARDS.md 1.0",
 		License:          "Apache-2.0",
@@ -354,6 +366,13 @@ func ClonePolicy(p *Policy) *Policy {
 		return DefaultPolicy()
 	}
 	cp := *p
+	cp.ActionOrder = slices.Clone(p.ActionOrder)
+	cp.Actions = make(map[string]ActionRule, len(p.Actions))
+	for name, rule := range p.Actions {
+		rule.Commands = cloneStringSliceNonNil(rule.Commands)
+		rule.Tools = cloneStringSliceNonNil(rule.Tools)
+		cp.Actions[name] = rule
+	}
 	cp.PIIRedaction.Presets = cloneStringSliceNonNil(p.PIIRedaction.Presets)
 	if p.PIIRedaction.Categories != nil {
 		cp.PIIRedaction.Categories = cloneStringSliceNonNil(p.PIIRedaction.Categories)
@@ -571,6 +590,9 @@ func parseText(raw string, lineNum int, key string) (string, error) {
 			return "", &ParseError{"Put quotes around this text", lineNum}
 		}
 	}
+	if (key == "commands" || key == "tools") && strings.Trim(item, "* ") == "" {
+		return "", &ParseError{"Add a character other than a star or space to the pattern", lineNum}
+	}
 	if key == "presets" && !validPresets[item] {
 		return "", &ParseError{"Unknown PII preset", lineNum}
 	}
@@ -708,7 +730,7 @@ func checkUTF8(text string) error {
 }
 
 // Look ahead for the version and token limit. All remaining checks run in source order.
-func headerSettings(lines []string) (int, error) {
+func headerSettings(lines []string, policy *Policy) (int, error) {
 	found, inPII := false, false
 	limit := 0
 	for i, raw := range lines[1:] {
@@ -737,8 +759,12 @@ func headerSettings(lines []string) (int, error) {
 				found = true
 				version, err := unquoteString(val, i+2)
 				_, _, invalid := scanLine(val, i+2)
-				if err == nil && invalid == nil && val != "" && !strings.ContainsAny(val[:1], "[{*&|>@`") && version != "1.0" {
-					return 0, &ParseError{fmt.Sprintf("this file is written for %s, and this program reads 1.0. Update the program", version), i + 2}
+				if err == nil && invalid == nil && val != "" && utf8.ValidString(version) && !strings.ContainsAny(val[:1], "[{*&|>@`") {
+					if version == "1.0" || version == "1.1" {
+						policy.GuardsSpec = version
+						continue
+					}
+					return 0, &ParseError{fmt.Sprintf("this file is written for %s, and this program reads 1.0 and 1.1. Update the program", version), i + 2}
 				}
 			}
 		} else if indent == 2 && inPII && key == "max_token_chars" && limit == 0 {
@@ -748,7 +774,7 @@ func headerSettings(lines []string) (int, error) {
 		}
 	}
 	if !found {
-		return 0, &ParseError{"Add guards_spec: \"1.0\"", 1}
+		return 0, nil
 	}
 	if limit == 0 {
 		limit = 2048
@@ -776,7 +802,7 @@ func setScalar(p *Policy, field, label, raw string, line int) error {
 			return invalid
 		}
 	case "guards_spec":
-		if text != "1.0" {
+		if text != "1.0" && text != "1.1" {
 			return invalid
 		}
 	case "issuer", "standard", "license":
@@ -884,20 +910,55 @@ func setScalar(p *Policy, field, label, raw string, line int) error {
 	return nil
 }
 
+var actionName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+func actionDecision(raw string, line int) (string, error) {
+	value, err := parseText(raw, line, "")
+	if err != nil {
+		return "", err
+	}
+	if value != "ask" && value != "deny" {
+		return "", &ParseError{"Choose ask or deny for this action", line}
+	}
+	return value, nil
+}
+
+func (p *Policy) addAction(name string, rule ActionRule, line int) error {
+	if rule.Decision == "" {
+		return &ParseError{"Give " + name + " a decision of ask or deny", line}
+	}
+	switch name {
+	case "publish_package", "push_code", "deploy", "delete_data", "delete_files", "spend_money", "post_public", "send_email", "send_message":
+	default:
+		if len(rule.Commands)+len(rule.Tools) == 0 {
+			return &ParseError{"Give " + name + " at least one command or tool pattern", line}
+		}
+	}
+	p.Actions[name] = rule
+	p.ActionOrder = append(p.ActionOrder, name)
+	return nil
+}
+
 // ParsePolicy validates each setting where it occurs, including block-list entries.
 func ParsePolicy(markdown string) (*Policy, error) {
-	if err := checkUTF8(markdown); err != nil {
-		return nil, err
-	}
 	lines := strings.Split(strings.ReplaceAll(strings.TrimPrefix(markdown, "\uFEFF"), "\r\n", "\n"), "\n")
 	if lines[0] != "---" {
+		if err := checkUTF8(markdown); err != nil {
+			return nil, err
+		}
 		return nil, &ParseError{"Start the file with --- on its own line", 1}
 	}
-	limit, err := headerSettings(lines)
+	policy := DefaultPolicy()
+	limit, err := headerSettings(lines, policy)
 	if err != nil {
 		return nil, err
 	}
-	policy := DefaultPolicy()
+	if err := checkUTF8(markdown); err != nil {
+		return nil, err
+	}
+	if limit == 0 {
+		return nil, &ParseError{"Add guards_spec: \"1.0\"", 1}
+	}
 	pr := &policy.PIIRedaction
 	sections := map[string]map[string]bool{"boundaries": validBoundaryKeys, "pii_redaction": validPIIKeys, "premise_guard": validPremiseKeys}
 	seen := map[string]bool{}
@@ -918,11 +979,19 @@ func ParsePolicy(markdown string) (*Policy, error) {
 	}
 	stack := []level{{}}
 	var pending *ParseError
+	var action string
+	var rule ActionRule
+	var actionLine int
 	for i, raw := range lines[1:] {
 		line := i + 2
 		if raw == "---" {
 			if pending != nil {
 				return nil, pending
+			}
+			if action != "" {
+				if err := policy.addAction(action, rule, actionLine); err != nil {
+					return nil, err
+				}
 			}
 			if top != nil || legacy != nil {
 				policy.Source.hasPaths = true
@@ -954,6 +1023,12 @@ func ParsePolicy(markdown string) (*Policy, error) {
 		if indent%2 != 0 || depth >= len(stack) {
 			return nil, &ParseError{"Indent each level by two spaces", line}
 		}
+		if action != "" && depth <= 1 {
+			if err := policy.addAction(action, rule, actionLine); err != nil {
+				return nil, err
+			}
+			action = ""
+		}
 		stack = stack[:depth+1]
 		parent := stack[depth]
 		if item {
@@ -971,7 +1046,7 @@ func ParsePolicy(markdown string) (*Policy, error) {
 				parent.entries[value] = true
 				*parent.items = append(*parent.items, value)
 			}
-			if depth == 3 {
+			if depth == 3 && action == "" {
 				pr.VaultAllowTools[parent.prefix] = *parent.items
 			}
 			continue
@@ -981,7 +1056,7 @@ func ParsePolicy(markdown string) (*Policy, error) {
 		}
 		rawKey := strings.TrimRight(text[:colon], " ")
 		var key string
-		if depth == 2 {
+		if depth == 2 || parent.prefix == "actions" {
 			key, err = parseText(rawKey, line, "")
 		} else {
 			key, err = unquoteString(rawKey, line)
@@ -1006,7 +1081,7 @@ func ParsePolicy(markdown string) (*Policy, error) {
 			field = parent.prefix + "." + key
 		}
 		label := displayName(field)
-		if depth == 0 && !validTopKeys[key] || depth == 1 && !sections[parent.prefix][key] {
+		if depth == 0 && !validTopKeys[key] || depth == 1 && parent.prefix != "actions" && !sections[parent.prefix][key] {
 			return nil, &ParseError{fmt.Sprintf("Unknown key %q", label), line}
 		}
 		if seen[field] {
@@ -1020,7 +1095,26 @@ func ParsePolicy(markdown string) (*Policy, error) {
 		if rest == "" {
 			pending = &ParseError{"Give " + label + " a value", line}
 		}
-		if (depth == 0 && sections[key] != nil) || field == "pii_redaction.vault_allow_tools" {
+		if field == "actions" && policy.GuardsSpec != "1.1" {
+			return nil, &ParseError{`actions needs guards_spec: "1.1"`, line}
+		}
+		if parent.prefix == "actions" {
+			if !actionName.MatchString(key) {
+				return nil, &ParseError{"Start the action name with a lowercase letter and use up to 64 lowercase letters, digits or underscores", line}
+			}
+			action, actionLine = key, line
+			rule = ActionRule{Commands: []string{}, Tools: []string{}}
+			if rest == "" {
+				stack = append(stack, level{prefix: field})
+			} else {
+				rule.Decision, err = actionDecision(rest, line)
+				if err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
+		if field == "actions" || (depth == 0 && sections[key] != nil) || field == "pii_redaction.vault_allow_tools" {
 			if rest == "" {
 				stack = append(stack, level{prefix: field})
 			} else if rest != "{}" {
@@ -1030,7 +1124,22 @@ func ParsePolicy(markdown string) (*Policy, error) {
 		}
 		var dst *[]string
 		owner := key
-		if depth == 2 {
+		if action != "" {
+			switch key {
+			case "decision":
+				rule.Decision, err = actionDecision(rest, line)
+				if err != nil {
+					return nil, err
+				}
+				continue
+			case "commands":
+				dst = &rule.Commands
+			case "tools":
+				dst = &rule.Tools
+			default:
+				return nil, &ParseError{"Use only decision, commands or tools under an action", line}
+			}
+		} else if depth == 2 {
 			owner = ""
 			dst = new([]string)
 		} else {
@@ -1081,7 +1190,7 @@ func ParsePolicy(markdown string) (*Policy, error) {
 				}
 			}
 		}
-		if depth == 2 {
+		if depth == 2 && action == "" {
 			pr.VaultAllowTools[key] = *dst
 		}
 	}

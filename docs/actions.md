@@ -24,7 +24,7 @@ actions:
 
 One call can belong to two names. `gh release create v1.2.0` belongs to `publish_package` and to `post_public`, and `terraform destroy` to `deploy` and to `delete_data`. When one of the two says `deny`, the call is refused.
 
-**Who applies them.** In version 1.6.0 these rules are applied by the check that `npx guards-md init --hooks` sets up in your coding agent. `mcp-guards` applies them to the tools of an MCP server. It can't ask anybody, so there `ask` refuses. In your own app `guardToolCall` in `guards-sdk` applies them, and leaves the question to the app. The libraries for the other languages follow. Until then they read `"1.0"` only, and refuse a file that says `"1.1"`. The lists here are those of the check, and they can grow.
+**Who applies them.** The check that `npx guards-md init --hooks` sets up applies these rules in your coding agent. `mcp-guards` applies them to the tools of an MCP server. It can't ask anybody, so there `ask` refuses. In your own JavaScript app `guardToolCall` in `guards-sdk` applies them, and leaves the question to the app. The libraries for the other languages read the rules from version 1.6.1 on and hand them to your program. They do not judge a command by themselves. The lists here are those of the check, and they can grow.
 
 - [What goes through](#what-goes-through)
 - [How a command is read](#how-a-command-is-read)

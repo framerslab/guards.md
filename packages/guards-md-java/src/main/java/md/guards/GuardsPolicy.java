@@ -9,9 +9,9 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Immutable parsed {@code GUARDS.md} 1.0 policy configuration.
+ * Immutable parsed {@code GUARDS.md} 1.0 or 1.1 policy configuration.
  *
- * @param guardsSpec Specification version string ({@code "1.0"})
+ * @param guardsSpec Specification version string
  * @param issuer Policy issuer identifier
  * @param standard Guardrail standard identifier
  * @param license Policy license identifier
@@ -22,6 +22,7 @@ import java.util.Set;
  * @param piiRedaction Tier-0 PII and secret redaction configuration
  * @param premiseGuard Premise verification configuration for memory writes
  * @param declaredLines Locations of explicit keys, used to check subfolder files
+ * @param actions Rules in file order
  */
 public record GuardsPolicy(
         String guardsSpec,
@@ -34,7 +35,53 @@ public record GuardsPolicy(
         Boundaries boundaries,
         PiiRedaction piiRedaction,
         PremiseGuard premiseGuard,
-        Map<String, Integer> declaredLines) {
+        Map<String, Integer> declaredLines,
+        Map<String, ActionRule> actions) {
+
+    /**
+     * A decision and the extra patterns supplied by the file.
+     *
+     * @param decision Whether to ask or deny
+     * @param commands Command patterns in file order
+     * @param tools Tool patterns in file order
+     */
+    public record ActionRule(String decision, List<String> commands, List<String> tools) {
+        /**
+         * Keeps the first occurrence of each pattern.
+         *
+         * @param decision Whether to ask or deny
+         * @param commands Command patterns
+         * @param tools Tool patterns
+         */
+        public ActionRule {
+            Objects.requireNonNull(decision, "decision");
+            commands = List.copyOf(new LinkedHashSet<>(commands));
+            tools = List.copyOf(new LinkedHashSet<>(tools));
+        }
+    }
+
+    /**
+     * Creates a policy without action rules.
+     *
+     * @param guardsSpec Version of the file format
+     * @param issuer Legacy issuer
+     * @param standard Legacy standard
+     * @param license Legacy license
+     * @param mode Enforcement mode
+     * @param preset Legacy preset
+     * @param allowSubdirRelax Legacy setting retained without effect
+     * @param boundaries Actions for each step
+     * @param piiRedaction Redaction settings and closed paths
+     * @param premiseGuard Legacy memory settings
+     * @param declaredLines Locations of explicit keys
+     */
+    public GuardsPolicy(
+            String guardsSpec, String issuer, String standard, String license, String mode,
+            String preset, boolean allowSubdirRelax, Boundaries boundaries,
+            PiiRedaction piiRedaction, PremiseGuard premiseGuard, Map<String, Integer> declaredLines) {
+        this(guardsSpec, issuer, standard, license, mode, preset, allowSubdirRelax,
+                boundaries, piiRedaction, premiseGuard, declaredLines, Map.of());
+    }
 
     /**
      * Creates a policy without a source file.
@@ -61,7 +108,7 @@ public record GuardsPolicy(
     /**
      * Validates non-null components for an immutable {@link GuardsPolicy}.
      *
-     * @param guardsSpec Specification version string ({@code "1.0"})
+     * @param guardsSpec Specification version string
      * @param issuer Policy issuer identifier
      * @param standard Guardrail standard identifier
      * @param license Policy license identifier
@@ -72,6 +119,7 @@ public record GuardsPolicy(
      * @param piiRedaction Tier-0 PII and secret redaction configuration
      * @param premiseGuard Premise verification configuration for memory writes
      * @param declaredLines Locations of explicit keys, used to check subfolder files
+     * @param actions Rules in file order
      */
     public GuardsPolicy {
         Objects.requireNonNull(guardsSpec, "guardsSpec");
@@ -83,6 +131,7 @@ public record GuardsPolicy(
         Objects.requireNonNull(boundaries, "boundaries");
         Objects.requireNonNull(piiRedaction, "piiRedaction");
         Objects.requireNonNull(premiseGuard, "premiseGuard");
+        actions = actions.isEmpty() ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(actions));
         declaredLines = Collections.unmodifiableMap(new LinkedHashMap<>(declaredLines));
     }
 
@@ -346,6 +395,10 @@ public record GuardsPolicy(
     public Map<String, Object> toMap() {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("guardsSpec", guardsSpec);
+        Map<String, Object> rules = new LinkedHashMap<>();
+        actions.forEach((name, rule) -> rules.put(name, Map.of(
+                "decision", rule.decision(), "commands", rule.commands(), "tools", rule.tools())));
+        map.put("actions", Collections.unmodifiableMap(rules));
         map.put("issuer", issuer);
         map.put("standard", standard);
         map.put("license", license);

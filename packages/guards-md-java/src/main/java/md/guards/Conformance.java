@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Cross-language conformance runner verifying all 228 GUARDS.md 1.0 vectors
+ * Cross-language conformance runner verifying the shared GUARDS.md vectors
  * ({@code parseValid}, {@code parseInvalid}, {@code mergeMonotonic}, {@code denyPathCases},
  * {@code streamingVectors}, and {@code convertGuardrailsCases}).
  */
@@ -78,7 +78,7 @@ public final class Conformance {
         List<String> failures = new ArrayList<>();
 
         Object specVer = fixtures.get("specVersion");
-        if (!"1.0".equals(specVer)) {
+        if (!"1.0".equals(specVer) && !"1.1".equals(specVer)) {
             failures.add("Unsupported or missing fixtures specVersion: " + specVer);
         }
 
@@ -239,7 +239,9 @@ public final class Conformance {
             if (!(actual instanceof Map<?, ?> actMap)) {
                 throw new AssertionError(label + ": expected object map, got " + actual);
             }
-            if (label.endsWith(".vaultAllowTools") && !valuesEqual(actMap, expMap)) {
+            if (label.endsWith(".actions") && !List.copyOf(actMap.keySet()).equals(List.copyOf(expMap.keySet())))
+                throw new AssertionError(label + ": action names differ or are out of order");
+            if ((label.endsWith(".vaultAllowTools") || label.endsWith(".actions")) && !valuesEqual(actMap, expMap)) {
                 throw new AssertionError(
                         label + ": expected " + expMap + ", got " + actMap);
             }

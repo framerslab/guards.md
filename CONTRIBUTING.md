@@ -13,7 +13,7 @@ To add or update an agent in [`packages/guards-cli/guards-md.mjs`](./packages/gu
 
 ## 3. Language implementations and conformance
 
-An independent implementation conforms to `GUARDS.md` 1.0 when it passes the [228 shared conformance fixtures](./conformance/guards-md-v1/fixtures.json) for its declared scope ([SPEC.md section 6](./SPEC.md#6-saying-that-a-program-follows-this)) and matches the [45,041 cross-language agreement lines](./conformance/agree/README.md). Open an issue or PR to add your implementation to [`catalog.json`](./catalog.json) and the README.
+An independent implementation conforms to `GUARDS.md` 1.0 when it passes the [268 shared conformance fixtures](./conformance/guards-md-v1/fixtures.json) for its declared scope ([SPEC.md section 6](./SPEC.md#6-saying-that-a-program-follows-this)) and matches the [45,041 cross-language agreement lines](./conformance/agree/README.md). Open an issue or PR to add your implementation to [`catalog.json`](./catalog.json) and the README.
 
 ## 4. Specification changes and multi-party governance
 

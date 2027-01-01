@@ -2,6 +2,8 @@
 
 Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is still writing it. Needs nothing besides Python.
 
+The library passes `actions` (1.1) to your program. It does not stop commands itself.
+
 To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 
 ## Install, and use it in a terminal
@@ -12,7 +14,7 @@ uvx guards-md init
 pipx run guards-md init
 
 # Or install it
-pip install guards-md==1.6.0
+pip install guards-md==1.6.1
 
 # Write a GUARDS.md, and a note in AGENTS.md if there is one
 guards-md init
@@ -28,7 +30,7 @@ your-command | guards-md pipe
 # Look through what is about to be committed
 guards-md pre-commit
 
-# Run the 228 test cases that every language version shares
+# Run the 268 test cases that every language version shares
 guards-md verify-conformance
 ```
 

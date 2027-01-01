@@ -78,7 +78,7 @@ GUARDS.md actions.publish_package refused `npm publish`. Leave it to a person, d
 
 - **Built-in action classes (9):** `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files`, `spend_money`, `post_public`, `send_email`, and `send_message`, plus custom named rules matching `commands` or `tools` patterns ([docs/actions.md](./docs/actions.md), [SPEC.md section 10](./SPEC.md#10-rules-for-actions-11)).
 - **Decisions:** `deny` refuses immediately; `ask` requires per-call confirmation (and refuses when unattended). Dry runs and read-only commands (`npm publish --dry-run`, `terraform plan`) pass through. Run `npx guards-md@latest sync` before adding `1.1` rules to older hook installs.
-- **Who applies the rules:** the check that `npx guards-md init --hooks` sets up, `mcp-guards`, and `guardToolCall` in `guards-sdk`. The libraries for the other languages follow. In 1.6.0 they read `"1.0"` only and refuse a file that says `"1.1"`.
+- **Who applies the rules:** the check that `npx guards-md init --hooks` sets up, `mcp-guards`, and `guardToolCall` in `guards-sdk`. The libraries for the other languages read the rules since 1.6.1 and hand them to your program. They don't stop a command by themselves.
 - **Who can be asked:** Claude Code, GitHub Copilot, Gemini CLI and Antigravity show the question. In Codex, OpenCode and every other agent `ask` refuses.
 - **Scripts are read:** `npm run release`, `make deploy` and `./release.sh` are refused when a command in them is covered. A script in JavaScript or Python is not opened.
 - **`delete_files`** covers what git can't bring back, such as `rm -rf ~/Documents`, or `git reset --hard` while there are changes that are not committed. Folders that `.gitignore` names count as build output and can go. If one holds your data, put it under `deny_paths`.
@@ -109,7 +109,7 @@ Across [85 shell commands designed to print a closed file](./scripts/agents/ways
 | --- | --- |
 | `npx guards-md init --hooks` | Create `GUARDS.md` and install hooks (`--all-agents` for all supported configs, `--git` to block denied files in commits, `--dry-run` to preview). |
 | `npx guards-md lock` | Add `deny_paths` to Claude Code and Codex OS sandboxes (`lock --off` removes it). |
-| `npx guards-md sync` | Propagate `GUARDS.md` edits to agent configs (`--check` exits 1 in CI if out of sync; from 1.6.0 on, preserves newer hook formats unless `--downgrade` is passed). |
+| `npx guards-md sync` | Propagate `GUARDS.md` edits to agent configs (`--check` exits 1 in CI if out of sync; from 1.5.3 on, preserves newer hook formats unless `--downgrade` is passed). |
 | `npx guards-md doctor` | Verify installed hooks and sandbox lock status (exits 1 if broken). |
 | `npx guards-md check .` | Validate every `GUARDS.md` in the repository against the schema. |
 | `npx guards-md names` | Print variable names from `.env` and `.env.*` without exposing values. |
@@ -179,19 +179,19 @@ const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, fetch: guardedFe
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: guardedFetch });
 ```
 
-All 10 language libraries pass the same [228 conformance cases](./conformance/guards-md-v1/fixtures.json) and [45,041 cross-language agreement vectors](./conformance/agree) on Linux, macOS, and Windows:
+All 10 language libraries pass the same [268 conformance cases](./conformance/guards-md-v1/fixtures.json) and [45,041 cross-language agreement vectors](./conformance/agree) on Linux, macOS, and Windows:
 
 | Language | Install | Notes |
 | --- | --- | --- |
 | JavaScript / TypeScript | `npm install guards-sdk` | Zero dependencies; Node 18+, Deno, Bun, Workers, browsers |
 | Python | `pip install guards-md` | Standard library only ([README](./packages/guards-md-py/README.md)) |
-| Go | `go get guards.md@v1.6.0` | Standard library only ([pkg.go.dev](https://pkg.go.dev/guards.md)) |
-| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.0 guards` | `regex-lite` only ([README](./packages/guards-rs/crates/guards/README.md)) |
-| Java / Kotlin / Scala | [guards-md-1.6.0.jar](https://github.com/framerslab/guards.md/releases/download/v1.6.0/guards-md-1.6.0.jar) | Standard library only, Java 17+ ([README](./packages/guards-md-java/README.md)) |
+| Go | `go get guards.md@v1.6.1` | Standard library only ([pkg.go.dev](https://pkg.go.dev/guards.md)) |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.1 guards` | `regex-lite` only ([README](./packages/guards-rs/crates/guards/README.md)) |
+| Java / Kotlin / Scala | [guards-md-1.6.1.jar](https://github.com/framerslab/guards.md/releases/download/v1.6.1/guards-md-1.6.1.jar) | Standard library only, Java 17+ ([README](./packages/guards-md-java/README.md)) |
 | .NET / C# | `dotnet add package Guards.Md` | Standard library only, .NET 8+ ([README](./packages/guards-dotnet/Guards.Md/README.md)) |
 | Ruby | `gem install guards-md` | Standard library only, Ruby 3.1+ ([README](./packages/guards-rb/README.md)) |
 | PHP | [packages/guards-php](./packages/guards-php) | Single file, PHP 8.1+ |
-| Elixir | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.0", sparse: "packages/guards-ex"}` | Zero dependencies ([README](./packages/guards-ex/README.md)) |
+| Elixir | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.1", sparse: "packages/guards-ex"}` | Zero dependencies ([README](./packages/guards-ex/README.md)) |
 | C++ | [guards.hpp](./packages/guards-cpp/include/guards.hpp) | Single C++17 header + C ABI ([README](./packages/guards-cpp/README.md)) |
 
 ---
@@ -209,7 +209,7 @@ Validate `GUARDS.md` files in GitHub Actions and block staged secrets or closed 
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/framerslab/guards.md
-    rev: v1.6.0
+    rev: v1.6.1
     hooks:
       - id: guards-md-check
       - id: guards-md-pre-commit

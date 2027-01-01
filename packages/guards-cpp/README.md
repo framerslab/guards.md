@@ -4,6 +4,8 @@ Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed,
 
 It reads GUARDS.md 1.0. `mode` and `boundaries` are read and handed to your program as data: the library does not stop a call.
 
+The library passes `actions` (1.1) to your program. It does not stop commands on its own.
+
 To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 
 ## Install

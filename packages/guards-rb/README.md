@@ -2,12 +2,14 @@
 
 Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is still writing it. For Ruby 3.1 and newer, without other gems.
 
+The library passes `actions` (1.1) to your program. It does not stop commands itself.
+
 To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 
 ## Install
 
 ```bash
-gem install guards-md -v 1.6.0
+gem install guards-md -v 1.6.1
 ```
 
 ## Usage
@@ -41,7 +43,7 @@ An invalid pattern raises `GuardsMd::ParseError` even when you call
 `match_deny_path?` directly. The matcher compares each name that cannot be
 decoded as UTF-8 byte by byte.
 
-Run the 228 shared cases with `guards-md verify-conformance`.
+Run the 268 shared cases with `guards-md verify-conformance`.
 
 ## Subfolders
 

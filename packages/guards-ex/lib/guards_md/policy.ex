@@ -1,10 +1,13 @@
 defmodule GuardsMd.Policy do
   @moduledoc """
   GUARDS.md settings. Pattern strings in `redaction.deny_paths` are in long form.
+  `action_order` lists the names in file order for callers iterating `actions`.
   `declared_paths` distinguishes explicit child lists from root defaults.
   """
 
   defstruct guards_spec: "1.0",
+            actions: %{},
+            action_order: [],
             issuer: "Framers Lab, Inc.",
             standard: "GUARDS.md 1.0",
             license: "Apache-2.0",
@@ -46,13 +49,14 @@ defmodule GuardsMd.Policy do
 
   @doc "Return the string-keyed representation used by the shared cases."
   def to_map(%__MODULE__{} = policy) do
-    policy |> Map.from_struct() |> Map.delete(:declared_paths) |> external()
+    policy |> Map.from_struct() |> Map.drop([:declared_paths, :action_order]) |> external()
   end
 
   defp external(map) when is_map(map) do
     Map.new(map, fn
       {:redaction, value} -> {"piiRedaction", external(value)}
       {:vault_allow_tools, tools} -> {"vaultAllowTools", tools}
+      {key, value} when is_binary(key) -> {key, external(value)}
       {key, value} -> {camel(key), external(value)}
     end)
   end

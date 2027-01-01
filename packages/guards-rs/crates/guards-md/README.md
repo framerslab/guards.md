@@ -2,16 +2,18 @@
 
 A single program that writes a [GUARDS.md](https://www.guards.md/) file, looks for mistakes in it, and takes secrets out of what a command prints.
 
+Used as a library, it passes `actions` (1.1) to your program. It does not stop commands on its own.
+
 It does not set up coding agents. For that, use `npx guards-md init --hooks`.
 
 ## Install
 
 ```bash
 # The program
-cargo install --git https://github.com/framerslab/guards.md --tag v1.6.0 guards-md
+cargo install --git https://github.com/framerslab/guards.md --tag v1.6.1 guards-md
 
 # Or as a library, the same as the guards crate
-cargo add --git https://github.com/framerslab/guards.md --tag v1.6.0 guards-md
+cargo add --git https://github.com/framerslab/guards.md --tag v1.6.1 guards-md
 ```
 
 ## Use it
@@ -32,7 +34,7 @@ your-command | guards-md redact
 # The same for coloured terminal output
 your-command | guards-md pipe
 
-# Run the 228 test cases that every language version shares
+# Run the 268 test cases that every language version shares
 guards-md verify-conformance
 ```
 

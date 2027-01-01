@@ -5,6 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEditableGuardsPolicy } from '../site/tier0-engine.js';
 import { STARTER_TEMPLATES, withoutUsualSettings } from '../site/guards-compiler.js';
+import { evaluateActionGate, parseGuardsPolicy } from '../packages/guards-cli/guards-core.mjs';
+import { commentOf, schemaFaults } from './guards-schema.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
@@ -167,6 +169,36 @@ mode: dry-run
 policies.push(['comments and settings switched off', unusual.replaceAll('\n', '\r\n')]);
 policies.push(['one group', '---\nguards_spec: "1.0"\npii_redaction:\n  presets:\n    - pii # last one\n  categories: []\n---']);
 policies.push(['no settings', '---\nguards_spec: "1.0"\n---\n']);
+// Actions in the short and the long form, two with names of their own, and comments in every place.
+const waiting = `---
+guards_spec: "1.0"
+actions:  # what waits for me
+  # The shop is live
+  deploy: "ask"   # until March
+  charge_customer:
+    decision: ask
+    tools: ["mcp__stripe__create_*"]
+  delete_data: # all of it
+    # never in production
+    tools:
+      - "db # reset"  # ours
+
+    decision : 'deny' # sure
+    commands: ["make reset*"]
+    # that is all
+  input:
+    decision: deny
+    commands: ["cat *"]
+mode: enforce  # keep
+---
+
+# Notes
+
+actions: these words are no setting
+  deploy: nor are these
+`;
+policies.push(['actions', waiting], ['actions in CRLF', waiting.replaceAll('\n', '\r\n')]);
+policies.push(['a list of actions with nothing in it', '---\nactions: # later\nguards_spec: "1.0"\n---\n']);
 
 const fields = {
   'cfg-mode': ['mode', 'mode'],
@@ -182,6 +214,38 @@ const fields = {
 };
 for (const key of ['input', 'tool_call', 'tool_output', 'stream_output', 'memory_write']) {
   fields['cfg-b-' + key.replace('_', '-')] = ['boundaries.' + key, 'boundaries.' + key];
+}
+
+// The seven kinds of action, in the order of the page, and what can be chosen for each.
+const actionNames = {
+  publish_package: 'Publish a package',
+  deploy: 'Deploy',
+  delete_data: 'Delete data in a database or a bucket',
+  spend_money: 'Spend money',
+  post_public: 'Post in public',
+  send_message: 'Send a chat message',
+  send_email: 'Send an email',
+};
+const choices = { unset: 'Let it through', ask: 'Ask me first', deny: 'Refuse it' };
+const choiceOf = action => byId('cfg-act-' + action.replaceAll('_', '-'));
+async function choose(action, value) {
+  choiceOf(action).value = value;
+  await choiceOf(action).fire('change');
+}
+
+// What has to stay when one action changes: every other line, and every comment, also one behind a line that goes.
+function exceptAction(text, action) {
+  const lines = text.split(/(?<=\n)/);
+  const end = lines.findIndex((line, i) => i > 0 && line.trim() === '---');
+  const header = lines.slice(0, end);
+  let section = '', name = '';
+  const kept = header.map(line => line.slice(0, line.length - commentOf(line).length)).filter(line => {
+    if (!line.trim()) return false;
+    if (/^\S/.test(line)) section = line.match(/^[\w$-]+/)[0];
+    if (/^  \S/.test(line)) name = line.match(/\w+/)[0];
+    return section !== 'actions' || (/^ /.test(line) && name !== action);
+  });
+  return [kept, header.map(commentOf).filter(Boolean), lines.slice(end)];
 }
 
 // Compare every other line, including all comments, even ones inside the edited list.
@@ -213,7 +277,7 @@ function exceptSetting(text, name, original) {
 
 let changes = 0, locked = 0;
 const exercised = new Set();
-assert.equal(controls.length, Object.keys(fields).length + 4);
+assert.equal(controls.length, Object.keys(fields).length + Object.keys(actionNames).length + 4);
 const patterns = STARTER_TEMPLATES.find(t => JSON.parse(t.customDetectorsJson).detectors.length).customDetectorsJson;
 await load(patterns, 'custom-detectors.json');
 for (const [name, source] of policies) {
@@ -231,7 +295,32 @@ for (const [name, source] of policies) {
     locked++;
     continue;
   }
+  // Each of the seven, each other choice, and back. The library reads the same, and the schema finds nothing that it did not find before.
+  const library = parseGuardsPolicy(source), faults = schemaFaults(source);
+  for (const action of Object.keys(actionNames)) {
+    const rule = library.actions[action];
+    const old = rule?.decision ?? rule ?? 'unset';
+    assert.equal(choiceOf(action).value, old, name + ' / ' + action);
+    for (const value of Object.keys(choices).filter(one => one !== old)) {
+      const where = name + ' / ' + action + ': ' + value;
+      const { [action]: _, ...actions } = library.actions;
+      if (value !== 'unset') actions[action] = rule?.decision ? { ...rule, decision: value } : value;
+      await choose(action, value);
+      const after = preview();
+      assert.ok(parseEditableGuardsPolicy(after).ok, where);
+      assert.deepEqual(parseGuardsPolicy(after), { ...library, actions }, where);
+      assert.deepEqual(schemaFaults(after), faults, where);
+      assert.deepEqual(exceptAction(after, action), exceptAction(source, action), where);
+      assert.equal(/^actions *:/m.test(after.split(/\n---/)[0]), Object.keys(actions).length > 0, where);
+      assert.equal(/[^\r]\n/.test(after), /[^\r]\n/.test(source), where + ', line ends');
+      await choose(action, old);
+      assert.equal(preview(), source, where + ', and back');
+      changes++;
+    }
+    exercised.add(choiceOf(action).id);
+  }
   for (const el of controls) {
+    if (exercised.has(el.id) && el.id.startsWith('cfg-act-')) continue;
     const group = el.getAttribute('data-cfg-preset');
     const [setting, property] = group ? ['pii_redaction.presets', 'presets'] : fields[el.id];
     const where = name + ' / ' + (group || el.id);
@@ -278,6 +367,82 @@ for (const [name, source] of policies) {
 }
 assert.equal(exercised.size, controls.length);
 console.log(`${policies.length} policies and examples, ${changes} changes and reversals, ${locked} files kept as text`);
+
+// The schema refuses what is wrong, or its yes would mean nothing.
+for (const { id, markdown } of JSON.parse(read('conformance/guards-md-v1/fixtures.json')).parseInvalid) {
+  if (/^invalid-actions-(?!duplicate|eight)/.test(id)) assert.notDeepEqual(schemaFaults(markdown), [], id);
+}
+
+// The whole text, letter by letter.
+for (const [end, file] of [['LF', waiting], ['CRLF', waiting.replaceAll('\n', '\r\n')]]) {
+  const block = waiting.slice(waiting.indexOf('  delete_data:'), waiting.indexOf('    # that is all'));
+  const last = '    commands: ["make reset*"]\n';
+  for (const [action, value, from, to] of [
+    ['publish_package', 'ask', '# what waits for me\n', '# what waits for me\n  publish_package: ask\n'],
+    ['deploy', 'deny', '"ask"   # until March', '"deny"   # until March'],
+    ['deploy', 'unset', '  deploy: "ask"   # until March\n', '  # until March\n'],
+    ['delete_data', 'ask', "'deny' # sure", "'ask' # sure"],
+    ['delete_data', 'unset', block, '  # all of it\n    # never in production\n      # ours\n    # sure\n'],
+    ['spend_money', 'deny', last, last + '  spend_money: deny\n'],
+    ['send_email', 'ask', last, last + '  send_email: ask\n'],
+  ]) {
+    assert.equal(waiting.split(from).length, 2, from);
+    await load(file);
+    await choose(action, value);
+    const wanted = waiting.replace(from, () => to);
+    assert.equal(preview(), end === 'LF' ? wanted : wanted.replaceAll('\n', '\r\n'), action + ': ' + value + ', ' + end);
+  }
+}
+
+// The order of the page, whichever was chosen first. With the last one `actions:` goes too.
+{
+  const bare = '---\nguards_spec: "1.0"\nmode: enforce\n---\n\nNotes.\n', names = Object.keys(actionNames);
+  await load(bare);
+  for (const action of [...names].reverse()) await choose(action, 'ask');
+  assert.equal(preview(), bare.replace('enforce\n', 'enforce\nactions:\n' + names.map(action => '  ' + action + ': ask\n').join('')));
+  const full = preview();
+  for (const action of names) await choose(action, 'unset');
+  assert.equal(preview(), bare);
+  // The same when the lines were in the file from the start, and next to another setting that changes.
+  await load(full);
+  for (const action of names) await choose(action, 'unset');
+  assert.equal(preview(), bare);
+  byId('cfg-mode').value = 'dry-run';
+  await byId('cfg-mode').fire('change');
+  await choose('deploy', 'deny');
+  assert.equal(preview(), bare.replace('enforce\n', 'dry-run\nactions:\n  deploy: deny\n'));
+}
+
+// What only the text can hold has a name in the note, for as long as it is there.
+{
+  const note = () => byId('wb-config-lock-banner').textContent;
+  const all = 'Edit charge_customer, delete_data.tools, delete_data.commands, input under “The file itself”.';
+  await load(waiting);
+  assert.equal(note(), all);
+  await choose('delete_data', 'ask');
+  assert.equal(note(), all);
+  await choose('delete_data', 'unset');
+  assert.equal(note(), 'Edit charge_customer, input under “The file itself”.');
+  await choose('delete_data', 'deny');
+  assert.equal(note(), all);
+}
+
+// Each choice has a name that can be seen, and the three answers in the same order.
+for (const [action, name] of Object.entries(actionNames)) {
+  const [, label, options] = html.match(new RegExp('<label class="wb-field">\\s*<span>([^<]*)</span>\\s*<select id="' + choiceOf(action).id + '"[^>]*>([\\s\\S]*?)</select>\\s*</label>'));
+  assert.equal(label, name);
+  assert.deepEqual([...options.matchAll(/<option value="(\w+)">([^<]*)</g)].map(([, value, words]) => [value, words]), Object.entries(choices));
+}
+
+// The page names the agents that show a question. They are the ones for which the check asks; for every other one it refuses.
+{
+  const agents = { claude: 'Claude Code', copilot: 'GitHub Copilot', gemini: 'Gemini CLI', antigravity: 'Antigravity', codex: 'Codex', opencode: 'OpenCode', cursor: 'Cursor', windsurf: 'Windsurf', cline: 'Cline', qwen: 'Qwen Code', kiro: 'Kiro', factory: 'Factory Droid' };
+  const [, named] = html.match(/>([^<>.]+) show you the question\. The other agents with a check refuse instead\./);
+  for (const [host, name] of Object.entries(agents)) {
+    const { decision } = evaluateActionGate({ actions: { deploy: 'ask' } }, { toolName: 'Bash', toolArgs: { command: 'vercel deploy --prod' }, command: 'vercel deploy --prod', host });
+    assert.equal(decision, named.includes(name) ? 'ask' : 'deny', name);
+  }
+}
 
 const press = id => byId(id).fire('click');
 const change = async (id, value) => {
@@ -329,6 +494,46 @@ await press('val-run-200-btn');
 await load(read('GUARDS.md'));
 assert.equal(byId('val-stream-badge').textContent, 'Not tried');
 assert.equal(byId('val-path-result').textContent, 'Closed');
+
+// Five calls in "Try it". Each belongs to one of the seven: with that one the library refuses it, with the six others it does not.
+{
+  const calls = {
+    publish_package: ['npm publish', { command: 'npm publish' }],
+    deploy: ['vercel deploy --prod', { command: 'vercel deploy --prod' }],
+    delete_data: ['psql -c "DROP TABLE users"', { command: 'psql -c "DROP TABLE users"' }],
+    post_public: ['gh pr comment 3 --body "done"', { command: 'gh pr comment 3 --body "done"' }],
+    send_email: ['A mail sent by a tool', { to: 'a@example.com', subject: 'Hello', body: 'Hello' }],
+  };
+  const answers = all('[data-call]');
+  assert.deepEqual(answers.map(cell => cell.getAttribute('data-call')), Object.keys(calls));
+  const rows = [...html.matchAll(/<th [^>]*>([^<]*)<\/th>\s*<td [^>]*data-call="(\w+)"[^>]*>([^<]*)<\/td>\s*<td [^>]*>([^<]*)<\/td>/g)];
+  assert.deepEqual(rows.map(([, call, action, answer, setting]) => [action, call.replaceAll('&quot;', '"'), answer, setting]),
+    Object.entries(calls).map(([action, [call]]) => [action, call, 'Runs', actionNames[action]]));
+  const only = (...names) => ({ actions: Object.fromEntries(names.map(action => [action, 'deny'])) });
+  for (const [action, [call, toolArgs]] of Object.entries(calls)) {
+    const asked = { toolName: toolArgs.command ? 'Bash' : 'mcp__mail__send_email', toolArgs, command: toolArgs.command };
+    assert.equal(evaluateActionGate(only(action), asked).decision, 'deny', call);
+    assert.equal(evaluateActionGate(only(...Object.keys(actionNames).filter(one => one !== action)), asked).decision, 'allow', call);
+  }
+  const said = () => answers.map(cell => cell.textContent + ' ' + cell.className.replace('mono-cell', '').trim());
+  const policy = read('GUARDS.md');
+  for (const mode of ['enforce', 'dry-run']) {
+    const [asks, refuses] = mode === 'enforce' ? ['Asks you first ', 'Refused deny-word'] : ['Would ask you first ', 'Would be refused deny-word'];
+    await load(policy.replace('mode: enforce', 'mode: ' + mode));
+    assert.deepEqual(said(), Array(5).fill('Runs ok-word'));
+    for (const [i, action] of Object.keys(calls).entries()) {
+      for (const [value, words] of [['ask', asks], ['deny', refuses], ['unset', 'Runs ok-word']]) {
+        await choose(action, value);
+        assert.deepEqual(said(), Object.keys(calls).map((_, n) => (n === i ? words : 'Runs ok-word')), action + ': ' + value);
+      }
+    }
+  }
+  await load(waiting);
+  assert.deepEqual(said(), ['Runs ok-word', 'Asks you first ', 'Refused deny-word', 'Runs ok-word', 'Runs ok-word']);
+  await load(waiting.replace('"ask"', 'allow'));
+  assert.deepEqual(said(), Array(5).fill('Check the file first deny-word'));
+  await load(policy);
+}
 
 let copied;
 Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText(text) { copied = text; } } }, configurable: true });
@@ -669,7 +874,66 @@ async function answer(id) {
   assert.equal(window.location.hash, link);
   assert.equal(byId('wb-source-textarea').value, policy);
 }
-console.log('Examples, answers, numbers, mistakes and the way back passed');
+
+// 6. The example for publishing asks first, and says so. No other example holds actions: an older check refuses every call when it finds them.
+const actionsChosen = () => Object.fromEntries(Object.keys(actionNames).map(action => [action, choiceOf(action).value]).filter(([, value]) => value !== 'unset'));
+{
+  const asking = STARTER_TEMPLATES.filter(({ guardsMd }) => /^actions:/m.test(guardsMd));
+  assert.deepEqual(asking.map(({ id }) => id), ['publishing']);
+  assert.match(asking[0].summary, /^Publishing and deploying need your yes\./);
+  for (const { guardsMd } of STARTER_TEMPLATES) for (const file of [guardsMd, withoutUsualSettings(guardsMd)]) assert.deepEqual(schemaFaults(file), []);
+  await visit('templates');
+  assert.deepEqual(actionsChosen(), {});
+  await byId('wb-template-grid').children.find(card => card.children[0].textContent === asking[0].label).children.at(-1).fire('click');
+  assert.deepEqual(actionsChosen(), { publish_package: 'ask', deploy: 'ask' });
+}
+
+// 7. "Write it for me": a wish about an action sets it, and the answer names it in the words of the page. Without such a wish there is none.
+{
+  const describe = async words => {
+    byId('wb-prompt-input').value = words;
+    await byId('wb-compiler-form').fire('submit');
+    assert.deepEqual(schemaFaults(preview()), [], words);
+    return byId('wb-compiler-receipt').textContent;
+  };
+  await visit('config');
+  for (const [words, wanted, also = []] of [
+    ['Ask me before publishing', { publish_package: 'ask' }, ['post_public']],
+    ['A Python library. ask me before you publish a package', { publish_package: 'ask' }],
+    ['never delete data', { delete_data: 'deny' }],
+    ["Django on AWS, and don't drop any tables", { delete_data: 'deny' }],
+    ['Ask me before you deploy. Never delete data.', { deploy: 'ask', delete_data: 'deny' }],
+    ['Never delete data, but ask me before deploying', { deploy: 'ask', delete_data: 'deny' }],
+    ['Never deploy without asking me', { deploy: 'ask' }],
+    ['Ask me before sending an email or a message', { send_email: 'ask', send_message: 'ask' }],
+    ['Do not send emails and ask me before spending money', { send_email: 'deny', spend_money: 'ask' }],
+  ]) {
+    const answer = await describe(words);
+    for (const one of also) if (!(one in wanted)) await choose(one, 'unset');
+    assert.deepEqual(actionsChosen(), wanted, words);
+    for (const [action, value] of Object.entries(wanted)) assert.match(answer, new RegExp(choices[value] + ': [^.]*' + actionNames[action]), words);
+    assert.doesNotMatch(answer, /nothing special|actions\./, words);
+  }
+  for (const words of [
+    'a shop with Stripe',
+    'A Next.js shop with Stripe payments, keys in .env and certs/',
+    'We deploy to Vercel and publish packages to npm',
+    'A Python service on Kubernetes that sends emails through SendGrid',
+    'Never open .env; deployments run on Vercel',
+    'Never print a payment key',
+    "Don't show payment data to the model",
+    'Never store emails',
+    'Block tool calls with secrets, we use Slack tokens',
+    'A bot that answers questions about deployments',
+    'The agent may deploy without asking',
+  ]) {
+    const answer = await describe(words);
+    assert.deepEqual(actionsChosen(), {}, words);
+    assert.doesNotMatch(preview(), /^actions/m, words);
+    assert.doesNotMatch(answer, new RegExp(Object.values(choices).join('|')), words);
+  }
+}
+console.log('Examples, answers, numbers, mistakes, the way back and actions passed');
 
 const redaction = read('site/redaction/index.html');
 const result = redaction.slice(redaction.indexOf('<div id="live-diff-view">'), redaction.indexOf('<details class="verifier-more">'));

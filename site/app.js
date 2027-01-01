@@ -1,4 +1,4 @@
-// Shared by every page: the menu, copy buttons, install tabs, wide tables and the anonymous visit count.
+// Shared by every page: the menu, copy buttons, wide tables and the anonymous visit count.
 
 const PLAUSIBLE_IGNORE_KEY = 'plausible_ignore';
 
@@ -108,55 +108,6 @@ function initSiteMenu() {
   });
 }
 
-/** The first screen: the command and the example for the place that was picked. */
-function initCommandTabs() {
-  const tabs = Array.from(document.querySelectorAll('[data-init-cmd]'));
-  const target = document.getElementById('init-cmd-text');
-  if (!tabs.length || !target) return;
-
-  const activate = (btn, moveFocus = false, chosen = false) => {
-    tabs.forEach((b) => {
-      b.setAttribute('aria-selected', String(b === btn));
-      b.setAttribute('tabindex', b === btn ? '0' : '-1');
-    });
-    target.setAttribute('aria-labelledby', btn.id);
-    // A flag such as --hooks never breaks after its dashes.
-    target.replaceChildren(...btn.getAttribute('data-init-cmd').split(/(--[\w-]+)/).map((part) => {
-      if (!part.startsWith('--')) return part;
-      const flag = document.createElement('span');
-      flag.className = 'nb';
-      flag.textContent = part;
-      return flag;
-    }));
-    document.querySelectorAll('[data-for]').forEach((part) => {
-      part.hidden = part.getAttribute('data-for') !== btn.getAttribute('data-pm');
-    });
-    if (chosen) {
-      const manager = btn.getAttribute('data-pm');
-      try {
-        localStorage.setItem('guards-place', manager);
-      } catch {}
-      trackGuardsSiteEvent('guards_cli_tab_selected', { manager });
-    }
-    if (moveFocus) btn.focus();
-  };
-
-  try {
-    const wanted = new URLSearchParams(window.location.search).get('for') || localStorage.getItem('guards-place');
-    const tab = tabs.find((b) => b.getAttribute('data-pm') === wanted);
-    if (tab) activate(tab);
-  } catch {}
-
-  tabs.forEach((btn, idx) => {
-    btn.addEventListener('click', () => activate(btn, false, true));
-    btn.addEventListener('keydown', (ev) => {
-      if (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft') return;
-      ev.preventDefault();
-      activate(tabs[(idx + (ev.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length], true, true);
-    });
-  });
-}
-
 function initHorizontalCarousel(shellSel, trackSel, prevSel, nextSel) {
   const shell = document.querySelector(shellSel);
   if (!shell) return;
@@ -194,20 +145,45 @@ function initHorizontalCarousel(shellSel, trackSel, prevSel, nextSel) {
   return update;
 }
 
+function copyIcon() {
+  const make = (name, given) => {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', name);
+    Object.entries(given).forEach(([key, value]) => el.setAttribute(key, value));
+    return el;
+  };
+  const icon = make('svg', { class: 'copy-icon', viewBox: '0 0 20 20', width: '20', height: '20', 'aria-hidden': 'true', focusable: 'false' });
+  icon.append(
+    make('path', { class: 'sheet-behind', d: 'M12.5 6.5V5A1.5 1.5 0 0 0 11 3.5H5A1.5 1.5 0 0 0 3.5 5v6A1.5 1.5 0 0 0 5 12.5h1.5' }),
+    make('rect', { class: 'sheet', x: '7.5', y: '7.5', width: '9', height: '9', rx: '1.5' }),
+    make('path', { class: 'tick', d: 'M4 10.6l4 4 8.2-9' }),
+  );
+  return icon;
+}
+
 function initCopyButtons() {
   const said = document.createElement('div');
   said.className = 'visually-hidden';
   said.setAttribute('role', 'status');
   document.body.append(said);
   document.querySelectorAll('[data-copy-target]').forEach((btn) => {
-    const word = btn.textContent;
+    // Two sheets that turn into a tick, and two words in one place, so that the key keeps its width.
+    const word = document.createElement('span');
+    const done = document.createElement('span');
+    const words = document.createElement('span');
+    word.textContent = btn.textContent;
+    done.textContent = 'Copied';
+    done.setAttribute('aria-hidden', 'true');
+    words.className = 'copy-words';
+    words.append(word, done);
+    btn.replaceChildren(copyIcon(), words);
     let back = 0;
     const say = (now, line) => {
-      btn.textContent = now;
+      done.textContent = now;
+      btn.classList.add('is-done');
       said.textContent = '';
       window.setTimeout(() => { said.textContent = line; }, 60);
       window.clearTimeout(back);
-      back = window.setTimeout(() => { btn.textContent = word; }, 2400);
+      back = window.setTimeout(() => { btn.classList.remove('is-done'); }, 1800);
     };
     btn.addEventListener('click', async () => {
       const sel = btn.getAttribute('data-copy-target');
@@ -231,6 +207,22 @@ function initCopyButtons() {
   });
   // A translated page keeps commands, code and file names as they are.
   document.querySelectorAll('pre, code').forEach((el) => { el.translate = false; });
+}
+
+// A code box is a stop for the keyboard only while there is something in it to scroll.
+function initCodeStops() {
+  // Without a way to notice a change, every box stays a stop.
+  if (typeof ResizeObserver !== 'function' || typeof MutationObserver !== 'function') return;
+  const update = (box) => {
+    const more = box.scrollWidth > box.clientWidth + 1 || box.scrollHeight > box.clientHeight + 1;
+    box.setAttribute('tabindex', more ? '0' : '-1');
+  };
+  const sizes = new ResizeObserver((list) => list.forEach((entry) => update(entry.target)));
+  document.querySelectorAll('pre[tabindex="0"]').forEach((box) => {
+    update(box);
+    sizes.observe(box);
+    new MutationObserver(() => update(box)).observe(box, { childList: true, characterData: true, subtree: true });
+  });
 }
 
 function initTableScrollCarousels() {
@@ -295,9 +287,9 @@ function initTableScrollCarousels() {
 }
 
 initSiteMenu();
-initCommandTabs();
 initCopyButtons();
 initTableScrollCarousels();
+initCodeStops();
 initCookielessPlausible();
 
 export { trackGuardsSiteEvent, initHorizontalCarousel };

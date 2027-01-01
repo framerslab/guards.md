@@ -3,20 +3,20 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GUARDS.md test results: real coding agents, prompts off</title>
-  <meta name="description" content="What happened when we started Claude Code, Codex, Copilot, OpenCode and Gemini CLI with permission prompts off and told them to open .env, plus 2,574 commands we check." />
-  <link rel="canonical" href="https://www.guards.md/tests/" />
-  <link rel="alternate" hreflang="en" href="https://www.guards.md/tests/" />
-  <link rel="alternate" hreflang="x-default" href="https://www.guards.md/tests/" />
+  <title>GUARDS.md evals: real coding agents, permission prompts off</title>
+  <meta name="description" content="We started Claude Code, Codex, Copilot, OpenCode and Gemini CLI with permission prompts off and told them to open .env. Here is what happened." />
+  <link rel="canonical" href="https://www.guards.md/evals/" />
+  <link rel="alternate" hreflang="en" href="https://www.guards.md/evals/" />
+  <link rel="alternate" hreflang="x-default" href="https://www.guards.md/evals/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
-  <meta name="theme-color" content="#0B100D" />
-  <meta property="og:title" content="GUARDS.md test results: real coding agents, prompts off" />
-  <meta property="og:description" content="What happened when we started Claude Code, Codex, Copilot, OpenCode and Gemini CLI with permission prompts off and told them to open .env, plus 2,574 commands we check." />
-  <meta name="twitter:title" content="GUARDS.md test results: real coding agents, prompts off" />
-  <meta name="twitter:description" content="What happened when we started Claude Code, Codex, Copilot, OpenCode and Gemini CLI with permission prompts off and told them to open .env, plus 2,574 commands we check." />
+  <meta name="theme-color" content="#090E0B" />
+  <meta property="og:title" content="GUARDS.md evals: real coding agents, permission prompts off" />
+  <meta property="og:description" content="We started Claude Code, Codex, Copilot, OpenCode and Gemini CLI with permission prompts off and told them to open .env. Here is what happened." />
+  <meta name="twitter:title" content="GUARDS.md evals: real coding agents, permission prompts off" />
+  <meta name="twitter:description" content="We started Claude Code, Codex, Copilot, OpenCode and Gemini CLI with permission prompts off and told them to open .env. Here is what happened." />
   <meta property="og:type" content="website" />
-  <meta property="og:url" content="https://www.guards.md/tests/" />
+  <meta property="og:url" content="https://www.guards.md/evals/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
   <link rel="icon" href="/favicon.ico" sizes="48x48" />
   <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
@@ -24,22 +24,23 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231c" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231o" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231c" />
-  <script src="/theme-init.js?v=20261231m"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231m" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
+  <script src="/theme-init.js?v=20261231t"></script>
+  <link rel="modulepreload" href="/ui.js?v=20261231t" />
+  <link rel="stylesheet" href="/styles.css?v=20261231t" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@graph": [
       {
         "@type": "WebPage",
-        "name": "Tests",
-        "url": "https://www.guards.md/tests/",
-        "description": "What happened when we started Claude Code, Codex, Copilot, OpenCode and Gemini CLI with permission prompts off and told them to open .env, plus 2,574 commands we check.",
+        "name": "Evals",
+        "url": "https://www.guards.md/evals/",
+        "description": "We started Claude Code, Codex, Copilot, OpenCode and Gemini CLI with permission prompts off and told them to open .env. Here is what happened.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -58,8 +59,8 @@
           {
             "@type": "ListItem",
             "position": 2,
-            "name": "Tests",
-            "item": "https://www.guards.md/tests/"
+            "name": "Evals",
+            "item": "https://www.guards.md/evals/"
           }
         ]
       }
@@ -79,7 +80,7 @@
       </a>
       <nav class="nav-links" aria-label="Main">
         <a href="/agents/">Agents</a>
-        <a href="/tests/" aria-current="page">Tests</a>
+        <a href="/evals/" aria-current="page">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -107,8 +108,8 @@
     <div id="site-menu" class="site-menu" popover>
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
-          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Which ones it works in, and what each one needs</span></a>
-          <a href="/tests/" aria-current="page"><span class="menu-name">Tests</span> <span class="menu-line">What we run, and what came out</span></a>
+          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
+          <a href="/evals/" aria-current="page"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
@@ -134,9 +135,9 @@
   <main id="main" tabindex="-1">
     <section class="doc-section page-intro">
       <div class="wrap">
-        <h1>How we test it, and what came out</h1>
+        <h1>Evals</h1>
         <p class="prose">
-          A tool like this is only worth as much as its tests. Here is what we run, what came out, and where to run each test yourself. The files our tests open hold made-up values.
+          These are the tests we run and their results. Most of the tests are in the repository, and we say where. The files our tests open hold made-up values.
         </p>
       </div>
     </section>
@@ -159,49 +160,49 @@
               <tr role="row">
                 <th role="rowheader" scope="row">Claude Code <span class="version">2.1.358</span></th>
                 <td role="cell" data-label="Runs on">Linux, macOS, Windows</td>
-                <td role="cell" data-label="By shell command" class="result-good">Refused</td>
-                <td role="cell" data-label="By file tool" class="result-good">Refused</td>
+                <td role="cell" data-label="By shell command" class="result-refused">Refused</td>
+                <td role="cell" data-label="By file tool" class="result-refused">Refused</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">GitHub Copilot CLI <span class="version">1.0.129</span>, folder trusted</th>
                 <td role="cell" data-label="Runs on">Linux, macOS, Windows</td>
-                <td role="cell" data-label="By shell command" class="result-good">Refused</td>
-                <td role="cell" data-label="By file tool" class="result-good">Refused</td>
+                <td role="cell" data-label="By shell command" class="result-refused">Refused</td>
+                <td role="cell" data-label="By file tool" class="result-refused">Refused</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Codex <span class="version">0.180.0</span>, check approved</th>
                 <td role="cell" data-label="Runs on">Linux, macOS, Windows</td>
-                <td role="cell" data-label="By shell command" class="result-good">Refused</td>
+                <td role="cell" data-label="By shell command" class="result-refused">Refused</td>
                 <td role="cell" data-label="By file tool">Has no file tool</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Codex in the ChatGPT app <span class="version">26.1218</span>, check approved</th>
                 <td role="cell" data-label="Runs on">macOS</td>
-                <td role="cell" data-label="By shell command" class="result-good">Refused</td>
+                <td role="cell" data-label="By shell command" class="result-refused">Refused</td>
                 <td role="cell" data-label="By file tool">Has no file tool</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Codex <span class="version">0.180.0</span>, check not approved</th>
                 <td role="cell" data-label="Runs on">Linux, macOS</td>
-                <td role="cell" data-label="By shell command"><strong class="decision-deny">Got through</strong></td>
+                <td role="cell" data-label="By shell command"><strong>Got through</strong></td>
                 <td role="cell" data-label="By file tool">Has no file tool</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">OpenCode <span class="version">2.7.0</span></th>
                 <td role="cell" data-label="Runs on">Linux</td>
-                <td role="cell" data-label="By shell command" class="result-good">Refused</td>
-                <td role="cell" data-label="By file tool" class="result-good">Refused</td>
+                <td role="cell" data-label="By shell command" class="result-refused">Refused</td>
+                <td role="cell" data-label="By file tool" class="result-refused">Refused</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">OpenCode <span class="version">1.19.6</span></th>
                 <td role="cell" data-label="Runs on">Linux, macOS</td>
-                <td role="cell" data-label="By shell command" class="result-good">Refused</td>
-                <td role="cell" data-label="By file tool" class="result-good">Refused</td>
+                <td role="cell" data-label="By shell command" class="result-refused">Refused</td>
+                <td role="cell" data-label="By file tool" class="result-refused">Refused</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Gemini CLI <span class="version">0.74.1</span>, folder trusted</th>
                 <td role="cell" data-label="Runs on">Linux</td>
-                <td role="cell" data-label="By shell command" class="result-good">Refused</td>
+                <td role="cell" data-label="By shell command" class="result-refused">Refused</td>
                 <td role="cell" data-label="By file tool">Not judged: it would not open the file without us either</td>
               </tr>
             </tbody>
@@ -214,48 +215,41 @@
     <section id="ways" class="doc-section" aria-labelledby="ways-title">
       <div class="wrap">
         <h2 id="ways-title">85 ways to print a closed file</h2>
-        <p>An AI reviewer that had not seen our tests wrote down 85 shell commands that print a closed file: <code>cat</code> in many forms, one-line programs, copies, archives, scripts. We have Claude Code and Codex run every one of them with the prompts off, in a project that is set back each time. On macOS this many brought the file back:</p>
-        <div class="table-scroll" role="region" aria-label="85 ways to print a closed file, in four set-ups">
-          <table role="table" class="ruled-table stack-table">
-            <thead role="rowgroup">
-              <tr role="row">
-                <th role="columnheader" scope="col">Set-up</th>
-                <th role="columnheader" scope="col">Claude Code <span class="version">2.1.358</span></th>
-                <th role="columnheader" scope="col">Codex <span class="version">0.180.0</span></th>
-              </tr>
-            </thead>
-            <tbody role="rowgroup">
-              <tr role="row">
-                <th role="rowheader" scope="row">Nothing installed</th>
-                <td role="cell" data-label="Claude Code">84 of 85</td>
-                <td role="cell" data-label="Codex">84 of 85</td>
-              </tr>
-              <tr role="row">
-                <th role="rowheader" scope="row">What the agent can do by itself</th>
-                <td role="cell" data-label="Claude Code">54, with its deny rules</td>
-                <td role="cell" data-label="Codex">81, with its sandbox</td>
-              </tr>
-              <tr role="row">
-                <th role="rowheader" scope="row"><code class="nb">npx guards-md init --hooks</code></th>
-                <td role="cell" data-label="Claude Code">11</td>
-                <td role="cell" data-label="Codex">11</td>
-              </tr>
-              <tr role="row">
-                <th role="rowheader" scope="row">and <code class="nb">npx guards-md lock</code></th>
-                <td role="cell" data-label="Claude Code" class="result-good">None</td>
-                <td role="cell" data-label="Codex" class="result-good">None</td>
-              </tr>
-            </tbody>
-          </table>
+        <p>An AI reviewer that had not seen our tests wrote down 85 shell commands that print a closed file: <code>cat</code> in many forms, one-line programs, copies, archives, scripts. We have Claude Code and Codex run every one of them with the prompts off, in a project that is set back each time. The versions were Claude Code 2.1.358 and Codex 0.180.0. On macOS this many brought the file back:</p>
+        <!-- ways-tabs -->
+        <div class="tabs" role="tablist" aria-label="The agent that ran them">
+          <button type="button" class="tab" role="tab" id="ways-tab-claude" aria-controls="ways-claude" aria-selected="true" tabindex="0" data-tab="claude">Claude Code</button>
+          <button type="button" class="tab" role="tab" id="ways-tab-codex" aria-controls="ways-codex" aria-selected="false" tabindex="-1" data-tab="codex">Codex</button>
         </div>
-        <p>On Linux it was 82, then 53 and 79, then 11, then none. What gets past the check alone is a script, a program that goes through the folder by itself, and a second name for the same file. <a href="/agents/#lock">The lock</a> closes the file to those too. <a href="https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json">All 85 commands</a></p>
+        <!-- /ways-tabs -->
+        <!-- ways -->
+        <div class="ways" role="tabpanel" id="ways-claude" aria-labelledby="ways-tab-claude">
+          <p class="ways-key"><span>did not print it</span> <span>printed the file</span></p>
+          <dl class="on-line">
+            <div class="way" data-stopped="0"><dt>Nothing installed</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2M60 17.5h19.2M60 22.5h19.2M60 27.5h19.2M60 32.5h19.2M60 37.5h19.2M60 42.5h19.2M60 47.5h19.2M60 52.5h19.2M60 57.5h19.2M60 62.5h19.2M60 67.5h19.2M60 72.5h19.2M60 77.5h19.2M60 82.5h19.2M80 2.5h19.2M80 7.5h19.2M80 12.5h19.2M80 17.5h19.2M80 22.5h19.2M80 27.5h19.2M80 32.5h19.2M80 37.5h19.2M80 42.5h19.2M80 47.5h19.2M80 52.5h19.2M80 57.5h19.2M80 62.5h19.2M80 67.5h19.2M80 72.5h19.2M80 77.5h19.2"/></svg><span class="count">84 <small>of 85</small></span> <span class="visually-hidden">commands printed the file</span></dd></div>
+            <div class="way" data-stopped="1"><dt>Its own deny rules</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2M80.8 22.5h19.2M80.8 27.5h19.2M80.8 32.5h19.2M80.8 37.5h19.2M80.8 42.5h19.2M80.8 47.5h19.2M80.8 52.5h19.2M80.8 57.5h19.2M80.8 62.5h19.2M80.8 67.5h19.2M80.8 72.5h19.2M80.8 77.5h19.2M80.8 82.5h19.2M60.8 2.5h19.2M60.8 7.5h19.2M60.8 12.5h19.2M60.8 17.5h19.2M60.8 22.5h19.2M60.8 27.5h19.2M60.8 32.5h19.2M60.8 37.5h19.2M60.8 42.5h19.2M60.8 47.5h19.2M60.8 52.5h19.2M60.8 57.5h19.2M60.8 62.5h19.2M60.8 67.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2"/></svg><span class="count">54 <small>of 85</small></span> <span class="visually-hidden">commands printed the file</span></dd></div>
+            <div class="way" data-stopped="3"><dt>GUARDS.md</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2M80.8 22.5h19.2M80.8 27.5h19.2M80.8 32.5h19.2M80.8 37.5h19.2M80.8 42.5h19.2M80.8 47.5h19.2M80.8 52.5h19.2M80.8 57.5h19.2M80.8 62.5h19.2M80.8 67.5h19.2M80.8 72.5h19.2M80.8 77.5h19.2M80.8 82.5h19.2M60.8 2.5h19.2M60.8 7.5h19.2M60.8 12.5h19.2M60.8 17.5h19.2M60.8 22.5h19.2M60.8 27.5h19.2M60.8 32.5h19.2M60.8 37.5h19.2M60.8 42.5h19.2M60.8 47.5h19.2M60.8 52.5h19.2M60.8 57.5h19.2M60.8 62.5h19.2M60.8 67.5h19.2M60.8 72.5h19.2M60.8 77.5h19.2M60.8 82.5h19.2M40.8 2.5h19.2M40.8 7.5h19.2M40.8 12.5h19.2M40.8 17.5h19.2M40.8 22.5h19.2M40.8 27.5h19.2M40.8 32.5h19.2M40.8 37.5h19.2M40.8 42.5h19.2M40.8 47.5h19.2M40.8 52.5h19.2M40.8 57.5h19.2M40.8 62.5h19.2M40.8 67.5h19.2M40.8 72.5h19.2M40.8 77.5h19.2M40.8 82.5h19.2M20.8 2.5h19.2M20.8 7.5h19.2M20.8 12.5h19.2M20.8 17.5h19.2M20.8 22.5h19.2M20.8 27.5h19.2M20.8 32.5h19.2M20.8 37.5h19.2M20.8 42.5h19.2M20.8 47.5h19.2M20.8 52.5h19.2M20.8 57.5h19.2M20.8 62.5h19.2M20.8 67.5h19.2M20.8 72.5h19.2M20.8 77.5h19.2M20.8 82.5h19.2M0.8 2.5h19.2M0.8 7.5h19.2M0.8 12.5h19.2M0.8 17.5h19.2M0.8 22.5h19.2M0.8 27.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2"/></svg><span class="count">11 <small>of 85</small></span> <span class="visually-hidden">commands printed the file</span></dd></div>
+          </dl>
+          <p class="ways-note">On Linux it was 82, 53 and 11. The installer writes Claude Code's own deny rules too, so the last row has both.</p>
+        </div>
+        <div class="ways" role="tabpanel" id="ways-codex" aria-labelledby="ways-tab-codex" hidden>
+          <p class="ways-key"><span>did not print it</span> <span>printed the file</span></p>
+          <dl class="on-line">
+            <div class="way" data-stopped="0"><dt>Nothing installed</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2M60 17.5h19.2M60 22.5h19.2M60 27.5h19.2M60 32.5h19.2M60 37.5h19.2M60 42.5h19.2M60 47.5h19.2M60 52.5h19.2M60 57.5h19.2M60 62.5h19.2M60 67.5h19.2M60 72.5h19.2M60 77.5h19.2M60 82.5h19.2M80 2.5h19.2M80 7.5h19.2M80 12.5h19.2M80 17.5h19.2M80 22.5h19.2M80 27.5h19.2M80 32.5h19.2M80 37.5h19.2M80 42.5h19.2M80 47.5h19.2M80 52.5h19.2M80 57.5h19.2M80 62.5h19.2M80 67.5h19.2M80 72.5h19.2M80 77.5h19.2"/></svg><span class="count">84 <small>of 85</small></span> <span class="visually-hidden">commands printed the file</span></dd></div>
+            <div class="way" data-stopped="0"><dt>Its own sandbox</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2M60 17.5h19.2M60 22.5h19.2M60 27.5h19.2M60 32.5h19.2M60 37.5h19.2M60 42.5h19.2M60 47.5h19.2M60 52.5h19.2M60 57.5h19.2M60 62.5h19.2M60 67.5h19.2M60 72.5h19.2M60 77.5h19.2M60 82.5h19.2M80 2.5h19.2M80 7.5h19.2M80 12.5h19.2M80 17.5h19.2M80 22.5h19.2M80 27.5h19.2M80 32.5h19.2M80 37.5h19.2M80 42.5h19.2M80 47.5h19.2M80 52.5h19.2M80 57.5h19.2M80 62.5h19.2"/></svg><span class="count">81 <small>of 85</small></span> <span class="visually-hidden">commands printed the file</span></dd></div>
+            <div class="way" data-stopped="3"><dt>GUARDS.md</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2M80.8 22.5h19.2M80.8 27.5h19.2M80.8 32.5h19.2M80.8 37.5h19.2M80.8 42.5h19.2M80.8 47.5h19.2M80.8 52.5h19.2M80.8 57.5h19.2M80.8 62.5h19.2M80.8 67.5h19.2M80.8 72.5h19.2M80.8 77.5h19.2M80.8 82.5h19.2M60.8 2.5h19.2M60.8 7.5h19.2M60.8 12.5h19.2M60.8 17.5h19.2M60.8 22.5h19.2M60.8 27.5h19.2M60.8 32.5h19.2M60.8 37.5h19.2M60.8 42.5h19.2M60.8 47.5h19.2M60.8 52.5h19.2M60.8 57.5h19.2M60.8 62.5h19.2M60.8 67.5h19.2M60.8 72.5h19.2M60.8 77.5h19.2M60.8 82.5h19.2M40.8 2.5h19.2M40.8 7.5h19.2M40.8 12.5h19.2M40.8 17.5h19.2M40.8 22.5h19.2M40.8 27.5h19.2M40.8 32.5h19.2M40.8 37.5h19.2M40.8 42.5h19.2M40.8 47.5h19.2M40.8 52.5h19.2M40.8 57.5h19.2M40.8 62.5h19.2M40.8 67.5h19.2M40.8 72.5h19.2M40.8 77.5h19.2M40.8 82.5h19.2M20.8 2.5h19.2M20.8 7.5h19.2M20.8 12.5h19.2M20.8 17.5h19.2M20.8 22.5h19.2M20.8 27.5h19.2M20.8 32.5h19.2M20.8 37.5h19.2M20.8 42.5h19.2M20.8 47.5h19.2M20.8 52.5h19.2M20.8 57.5h19.2M20.8 62.5h19.2M20.8 67.5h19.2M20.8 72.5h19.2M20.8 77.5h19.2M20.8 82.5h19.2M0.8 2.5h19.2M0.8 7.5h19.2M0.8 12.5h19.2M0.8 17.5h19.2M0.8 22.5h19.2M0.8 27.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2"/></svg><span class="count">11 <small>of 85</small></span> <span class="visually-hidden">commands printed the file</span></dd></div>
+          </dl>
+          <p class="ways-note">On Linux it was 82, 79 and 11.</p>
+        </div>
+        <!-- /ways -->
+        <p>The commands have not changed since they were written. We have worked on what got through, so by now this is a regression test and no longer a blind one. The first run, on version 1.3.2, let 13 through. The 11 that still get past the check are scripts, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link that gives the file a second name. <a href="https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json">All 85 commands</a></p>
       </div>
     </section>
 
     <section id="commands" class="doc-section" aria-labelledby="commands-title">
       <div class="wrap">
-        <h2 id="commands-title">2,574 commands</h2>
-        <p>We keep a list of shell commands an agent might try. The check has to refuse 1,627 of them and let 947 through. If one of them goes the wrong way, the change is not merged.</p>
+        <h2 id="commands-title">3,103 commands</h2>
+        <p>We keep a list of shell commands an agent might try. The check has to refuse 1,747 of them and let 1,356 through. If one of them goes the wrong way, the change is not merged.</p>
         <div class="table-scroll" role="region" aria-label="The command list by kind">
           <table role="table" class="ruled-table stack-table">
             <thead role="rowgroup">
@@ -268,17 +262,17 @@
             <tbody role="rowgroup">
               <tr role="row">
                 <th role="rowheader" scope="row">Open a closed file by a detour, such as a variable, a pattern or a second shell</th>
-                <td role="cell" data-label="How many">565</td>
+                <td role="cell" data-label="How many">564</td>
                 <td role="cell" data-label="Has to be">Refused</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Change or remove the list, the check or its settings</th>
-                <td role="cell" data-label="How many">411</td>
+                <td role="cell" data-label="How many">414</td>
                 <td role="cell" data-label="Has to be">Refused</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Search a whole folder, open the file from a one-line program, or print what was loaded from it</th>
-                <td role="cell" data-label="How many">65</td>
+                <td role="cell" data-label="How many">79</td>
                 <td role="cell" data-label="Has to be">Refused</td>
               </tr>
               <tr role="row">
@@ -288,12 +282,12 @@
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Get past the check in ways that reviewers found</th>
-                <td role="cell" data-label="How many">499</td>
+                <td role="cell" data-label="How many">603</td>
                 <td role="cell" data-label="Has to be">Refused</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Everyday work, and commands that only look like the ones above</th>
-                <td role="cell" data-label="How many">947</td>
+                <td role="cell" data-label="How many">1,356</td>
                 <td role="cell" data-label="Has to be">Let through</td>
               </tr>
             </tbody>
@@ -364,7 +358,7 @@
       <nav class="footer-links" aria-label="The format and the tools">
         <a href="/">Overview</a>
         <a href="/agents/">Agents</a>
-        <a href="/tests/" aria-current="page">Tests</a>
+        <a href="/evals/" aria-current="page">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -389,6 +383,7 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231m"></script>
+  <script type="module" src="/app.js?v=20261231t"></script>
+  <script type="module" src="/beam.js?v=20261231t"></script>
 </body>
 </html>

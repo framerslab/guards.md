@@ -6,7 +6,7 @@
 npx guards-md init --hooks
 ```
 
-That writes `GUARDS.md` and sets up Claude Code, Codex and OpenCode. From then on a small check looks at every file the agent opens and every command it runs, and refuses the ones that touch the list. It also works with permission prompts turned off.
+That writes `GUARDS.md` and sets up Claude Code, Codex and OpenCode, and the other agents it finds on your computer, such as Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline. From then on a small check looks at every file the agent opens and every command it runs, and refuses the ones that touch the list. It also works with permission prompts turned off.
 
 ```text
 $ cat .env
@@ -39,7 +39,7 @@ The same package can take secrets out of a model's answer while it is being writ
 ## More
 
 - [What each agent needs](https://www.guards.md/agents/)
-- [How we test it, and what came out](https://www.guards.md/tests/)
+- [Evals: the tests and their results](https://www.guards.md/evals/)
 - [Questions and answers](https://www.guards.md/faq/)
 - [The file format](https://www.guards.md/spec/)
 - [Source code](https://github.com/framerslab/guards.md), Apache-2.0

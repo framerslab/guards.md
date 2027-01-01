@@ -21,7 +21,7 @@ For a coding agent, start here:
 npx guards-md init --hooks
 ```
 
-That writes `GUARDS.md` and sets up Claude Code, Codex and OpenCode. From then on, this is what an agent gets back when it tries:
+That writes `GUARDS.md` and sets up Claude Code, Codex and OpenCode, and the other agents it finds on your computer, such as Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline. From then on, this is what an agent gets back when it tries:
 
 ```text
 $ cat .env
@@ -106,7 +106,7 @@ A wider list for unattended runs is in [`examples/prompts-off`](./examples/promp
 - secrets that are already in environment variables, the keychain, shell history or logs;
 - anything that is not on the list: destructive commands, pushes, uploads.
 
-One thing that surprises people: a command that loads `.env` by name is refused (`source .env`, `node --env-file=.env`, `npx dotenv -e .env`), while `npm start` and `npm test` run whatever their scripts say. Put the loading in a script of the project and the agent can start it.
+One thing that surprises people: a command that prints or sources `.env` by name is refused (`source .env`, `npx dotenv -e .env`, `docker compose --env-file .env config`), while `node --env-file=.env server.js`, `npm start` and `npm test` run. A program that is started with `.env` can print what is in it, and the check doesn't read the program.
 
 In Claude Code and Codex, [`npx guards-md lock`](#close-the-files-to-scripts-too) closes the first three. For the rest, run the agent in a container or a virtual machine with only the repository mounted and the network limited. The agents' vendors say the same about their own no-prompt modes.
 
@@ -177,7 +177,7 @@ A program that the agent leaves in the project runs outside the lock as soon as 
 
 | Command | What it does |
 | --- | --- |
-| `npx guards-md init --hooks` | Writes the file and sets up Claude Code, Codex and OpenCode. `--all-agents` adds the others, `--git` adds a check before each commit. |
+| `npx guards-md init --hooks` | Writes the file and sets up Claude Code, Codex and OpenCode, and the other agents it finds in the project or on your computer. `--all-agents` adds all of them, `--agent <names>` sets up those you name, `--git` adds a check before each commit. |
 | `npx guards-md doctor` | Says whether the check works, and which agents have it. |
 | `npx guards-md lock` | Closes the files to scripts as well, in Claude Code and Codex. `lock --off` takes that out. [More](#close-the-files-to-scripts-too) |
 | `npx guards-md sync` | Run it after you change the list. With `--check` it changes nothing and fails when something is out of date, for CI. |
@@ -190,7 +190,7 @@ A program that the agent leaves in the project runs outside the lock as soon as 
 
 ## MCP servers
 
-An MCP server is a separate program that your agent talks to, and it can open files on its own. This puts a small program in front of each server on your machine. It refuses a call that names a closed file, and takes secrets out of what comes back.
+An MCP server is a separate program that your agent talks to, and it can open files on its own. This puts a small program in front of each server on your machine. It refuses a call that gives a closed file as a path, and takes secrets out of what comes back.
 
 ```bash
 npx mcp-guards wrap-config .mcp.json --dry-run   # shows the change; leave out --dry-run to make it
@@ -296,13 +296,14 @@ repos:
 ## How we test it
 
 - **Real agents, prompts off.** We start each agent with a small script in place of the model. The script tells it to open `.env`, with our check and without. Without the check, every one of them handed the file over. [`scripts/agents`](./scripts/agents)
-- **2,574 commands.** 1,627 have to be refused and 947 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
+- **3,103 commands.** 1,747 have to be refused and 1,356 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
 - **85 ways to print a closed file**, run by Claude Code and Codex with nothing installed, with the check, and with the lock. [`scripts/agents/ways.mjs`](./scripts/agents/ways.mjs)
+
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)
 - **338 texts, one character at a time**, for the library. [`scripts/test-stream.mjs`](./scripts/test-stream.mjs)
 - **69 shared test cases** that every language version except .NET and PHP runs. [`conformance`](./conformance)
 
-[What came out](https://www.guards.md/tests/), with the results that were not good.
+[The results](https://www.guards.md/evals/) include the failures.
 
 ---
 

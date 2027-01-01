@@ -10,7 +10,7 @@
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/spec/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
-  <meta name="theme-color" content="#0B100D" />
+  <meta name="theme-color" content="#090E0B" />
   <meta property="og:title" content="GUARDS.md 1.0 spec: the file format, line by line" />
   <meta property="og:description" content="The exact definition of GUARDS.md: which settings exist, what each one does, how files in subfolders combine, and what a program that reads it has to do." />
   <meta name="twitter:title" content="GUARDS.md 1.0 spec: the file format, line by line" />
@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231c" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231o" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231c" />
-  <script src="/theme-init.js?v=20261231m"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231m" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
+  <script src="/theme-init.js?v=20261231t"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231t" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -44,7 +44,7 @@
         "url": "https://www.guards.md/spec/",
         "datePublished": "2026-12-27",
         "dateModified": "2026-12-29",
-        "image": "https://www.guards.md/og-image.png?v=20261231c",
+        "image": "https://www.guards.md/og-image.png?v=20261231o",
         "author": {
           "@type": "Organization",
           "name": "Framers Lab, Inc.",
@@ -79,7 +79,7 @@
       </a>
       <nav class="nav-links" aria-label="Main">
         <a href="/agents/">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/" aria-current="page">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -107,8 +107,8 @@
     <div id="site-menu" class="site-menu" popover>
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
-          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Which ones it works in, and what each one needs</span></a>
-          <a href="/tests/"><span class="menu-name">Tests</span> <span class="menu-line">What we run, and what came out</span></a>
+          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
           <a href="/spec/" aria-current="page"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
@@ -143,7 +143,7 @@
             <span>The smallest file that does something</span>
             <button type="button" class="bar-btn" data-copy-target="#spec-short" aria-label="Copy: The smallest file that does something">Copy</button>
           </div>
-          <pre id="spec-short" class="code-body" tabindex="0" aria-label="The smallest file that does something">---
+          <pre role="group" id="spec-short" class="code-body" tabindex="0" aria-label="The smallest file that does something">---
 guards_spec: "1.0"
 mode: enforce
 pii_redaction:
@@ -171,12 +171,12 @@ pii_redaction:
     <section id="all-settings" class="doc-section" aria-labelledby="all-settings-title">
       <div class="wrap">
         <h2 id="all-settings-title">A file with every kind of setting</h2>
-        <div class="code-frame">
+        <div class="code-frame is-wide">
           <div class="code-head">
             <span>GUARDS.md</span>
             <button type="button" class="bar-btn" data-copy-target="#spec-example-code" aria-label="Copy: GUARDS.md">Copy</button>
           </div>
-          <pre id="spec-example-code" class="code-body" tabindex="0" aria-label="GUARDS.md">---
+          <pre role="group" id="spec-example-code" class="code-body" tabindex="0" aria-label="GUARDS.md">---
 guards_spec: "1.0"
 mode: enforce
 boundaries:                        # only used by apps with the library
@@ -238,7 +238,7 @@ Never print a value from a file that `deny_paths` matches.</pre>
           records), provided that trusted host code owns the step order, permissions, call limits,
           timeouts, and enforcement actions.
         </p>
-        <div class="code-frame">
+        <div class="code-frame is-wide">
           <pre class="code-body">Conformant guardrail (host code owns the steps):
   event -&gt; local rules -&gt; [LLM judge (default 1 call, no tools): pass | flag | block] -&gt; fixed rule -&gt; action + receipt
 
@@ -555,7 +555,7 @@ Agent loop (model owns the steps):
         <h2>11. Known limits and v1.1 drafts</h2>
         <ul class="plain-list">
           <li>Built-in pattern detectors match 36 structured formats and do not detect free-text person names, company names, clinical diagnoses, or unlabeled custom tokens. Add <code>.guards/custom-detectors.json</code>, <code>denylist</code> entries, or a local named-entity recognition classifier (<code>customGuards</code>) where needed.</li>
-          <li>Coding-agent hooks gate file tools, shell commands that name a denied file or search a folder that holds one, and one-line programs that name one. They cannot see inside a script that an agent writes to a file and then runs, and they let a command copy or pack a whole folder; unrestricted shell execution still requires an OS or container sandbox. For Claude Code and Codex, <code>npx guards-md lock</code> hands <code>deny_paths</code> to the sandbox each of them has, so that the operating system refuses those files to every program the agent starts. It covers the paths of the project and prints what it leaves open.</li>
+          <li>Coding-agent hooks gate file tools, shell commands that name a denied file or search a folder that holds one, and one-line programs that name one. They cannot see inside a script that an agent writes to a file and then runs, and they let a command copy or pack a whole folder; unrestricted shell execution still requires an OS or container sandbox.</li>
           <li>Guardrails are technical controls and do not by themselves establish HIPAA, PCI-DSS, GDPR, or SOC 2 compliance.</li>
           <li><strong>Draft v1.1 rule-pack RFCs:</strong> Proposals for declarative <code>guards.lock</code> YAML rule packs (<code>self-protect</code>, <code>destructive-ops</code>, <code>mcp-pin</code>, <code>egress-allowlist</code>, <code>taint-flow</code>, <code>done-proof</code>, <code>tenant-bind</code>, <code>loop-budget</code>) are tracked in <a href="https://github.com/framerslab/guards.md/issues">github.com/framerslab/guards.md/issues</a>; teams enforce them in middleware hooks today.</li>
         </ul>
@@ -582,7 +582,7 @@ Agent loop (model owns the steps):
       <nav class="footer-links" aria-label="The format and the tools">
         <a href="/">Overview</a>
         <a href="/agents/">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/" aria-current="page">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -607,6 +607,6 @@ Agent loop (model owns the steps):
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231m"></script>
+  <script type="module" src="/app.js?v=20261231t"></script>
 </body>
 </html>

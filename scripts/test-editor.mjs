@@ -10,9 +10,13 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const html = read('site/editor/index.html');
 
+// Every text written into the page, in order, and whether its panel was open at that moment.
+const written = [];
 class Element {
-  constructor(tag, attributes = '') {
+  constructor(tag, attributes = '', words = '', panel = '') {
     this.tagName = tag.toUpperCase();
+    if (words.trim()) this.words = words.trim();
+    this.panel = panel;
     this.attributes = Object.fromEntries([...attributes.matchAll(/([\w-]+)(?:="([^"]*)")?/g)].map(([, key, value]) => [key, value ?? '']));
     this.id = this.attributes.id;
     this.type = this.attributes.type;
@@ -25,6 +29,11 @@ class Element {
   }
   getAttribute(key) { return this.attributes[key]; }
   setAttribute(key, value) { this.attributes[key] = String(value); }
+  removeAttribute(key) { delete this.attributes[key]; }
+  get validity() {
+    if (this.type !== 'number' || this.value === '') return { valid: true };
+    return { valid: Number(this.value) >= this.attributes.min && Number(this.value) <= this.attributes.max };
+  }
   addEventListener(name, fn) { (this.listeners[name] ??= []).push(fn); }
   async fire(name, options = {}) {
     const event = { target: this, currentTarget: this, preventDefault() {}, stopPropagation() {}, ...options };
@@ -32,10 +41,16 @@ class Element {
   }
   showModal() { this.open = true; }
   close() { this.open = false; }
+  click() { this.fire('click'); }
+  closest() { return null; }
   focus() { document.activeElement = this; }
   scrollIntoView() {}
   get textContent() { return this.words ?? this.children.map((child) => (typeof child === 'string' ? child : child.textContent)).join(''); }
-  set textContent(value) { this.words = String(value); this.children = []; }
+  set textContent(value) {
+    this.words = String(value);
+    this.children = [];
+    written.push([this, this.words, !byId(this.panel)?.hidden]);
+  }
   append(...children) {
     if (this.words) this.children = [this.words];
     this.words = undefined;
@@ -45,22 +60,39 @@ class Element {
   replaceChildren(...children) { this.words = undefined; this.children = children; }
   querySelector() { return null; }
 }
-const page = source => [...source.matchAll(/<(\w+)\s+([^>]+)>/g)].map(([, tag, attributes]) => new Element(tag, attributes));
+// An element stands in the last panel that opened before it. The status bar comes after the panels.
+const page = source => [...source.matchAll(/<(\w+)\s+([^>]+)>([^<]*)/g)].map(({ 0: { length }, index, 1: tag, 2: attributes, 3: words }) =>
+  new Element(tag, attributes, words, source.slice(0, index + length).match(/id="(?:wb-panel-\w+|wb-status-bar)"/g)?.at(-1).slice(4, -1)));
 let elements = page(html);
 const byId = id => elements.find(el => el.id === id);
 const all = selector => elements.filter(el => selector.includes('[') && selector.slice(selector.indexOf('[') + 1, -1) in el.attributes);
 const controls = elements.filter(el => el.id?.startsWith('cfg-') || el.getAttribute('data-cfg-preset'));
 // The stream preview is independent of these checks. Avoid running it for each keystroke.
-globalThis.document = { body: new Element('body'), getElementById: id => id === 'val-naive-pre' ? null : byId(id), querySelectorAll: all, querySelector: () => null, createElement: tag => new Element(tag) };
+globalThis.document = { body: new Element('body'), getElementById: id => id === 'val-naive-pre' ? null : byId(id), querySelectorAll: all, querySelector: () => null, createElement: tag => new Element(tag), createElementNS: (space, tag) => new Element(tag) };
 const preferences = new Map();
 Object.defineProperty(globalThis, 'localStorage', {
   value: { getItem: key => preferences.get(key), setItem: (key, value) => preferences.set(key, value) },
   configurable: true,
 });
+// Time stands still until a test waits.
+let now = 0, timers = [], count = 0;
+async function wait(ms) {
+  const end = now + ms;
+  for (;;) {
+    const [next] = timers.filter(timer => timer.at <= end).sort((a, b) => a.at - b.at);
+    if (!next) break;
+    window.clearTimeout(next.id);
+    now = next.at;
+    await next.fn();
+  }
+  now = end;
+}
 globalThis.window = {
   location: new URL('https://www.guards.md/editor/'),
   history: { replaceState(_, __, url) { window.location.href = new URL(url, window.location).href; } },
-  requestAnimationFrame(fn) { fn(); }, setTimeout() {},
+  requestAnimationFrame(fn) { fn(); },
+  setTimeout(fn, ms = 0) { timers.push({ id: ++count, at: now + ms, fn }); return count; },
+  clearTimeout(id) { timers = timers.filter(timer => timer.id !== id); },
 };
 const load = async (text, name = 'GUARDS.md') => {
   const picker = byId('wb-load-file');
@@ -369,6 +401,276 @@ for (const [index, [hash, expected]] of [
 }
 console.log('Visible files, optional files, old links, keyboard focus and test results passed');
 
+// What a screen reader is told: the words written into a live element on the screen, also when they are the ones that stood there.
+const isLive = el => ['status', 'alert'].includes(el.getAttribute('role')) || el.getAttribute('aria-live');
+const heard = () => written.splice(0).filter(([el, words, open]) => words && open && isLive(el)).map(([el, words]) => el.id + ': ' + words);
+let visits = 0;
+async function visit(tab, address = '') {
+  elements = page(html);
+  timers = [];
+  window.location.href = 'https://www.guards.md/editor/' + address;
+  await import('../site/editor/editor.js?visit=' + ++visits);
+  if (tab) await press('wb-tab-' + tab);
+  heard();
+}
+async function answer(id) {
+  await press(id);
+  await wait(100);
+  return heard();
+}
+
+// 1. "Use this one" says what it loaded and leaves the reader on the tab that opens.
+{
+  await visit('templates');
+  const buttons = byId('wb-template-grid').children.map(card => card.children.at(-1));
+  const names = buttons.map(button => button.getAttribute('aria-label'));
+  assert.deepEqual(names, STARTER_TEMPLATES.map(({ label }) => 'Use this one: ' + label));
+  assert.ok(buttons.every((button, i) => names[i].startsWith(button.textContent)));
+  await buttons[1].fire('click');
+  assert.equal(document.activeElement, byId('wb-tab-config'));
+  assert.equal(byId('wb-panel-config').hidden, false);
+  await wait(100);
+  assert.deepEqual(heard(), ['wb-said: The example “Payments” is loaded.']);
+}
+
+// 2. Each answer is read out once, by an element that stands in the page from the start.
+{
+  await visit('validate');
+  for (const id of ['wb-said', 'wb-file-state', 'wb-config-lock-banner', 'byog-add-status', 'val-path-result']) {
+    assert.equal(byId(id)?.getAttribute('role'), 'status', id);
+    assert.ok(!byId(id).hidden, id);
+  }
+  assert.equal(byId('val-path-input').getAttribute('aria-describedby'), 'val-path-result');
+  for (const path of ['R', 'RE', 'README', 'README.md']) await change('val-path-input', path);
+  assert.deepEqual(heard(), ['val-path-result: Open']);
+  assert.match((await answer('val-run-200-btn')).join('|'), /^wb-said: 200 of 200 [^|]*\.$/);
+  await press('wb-tab-config');
+  // The same words are read again after a second press.
+  for (const again of [false, true]) {
+    assert.match((await answer('byog-add-btn')).join('|'), /^byog-add-status: That does not work: [^|]+$/, 'again: ' + again);
+  }
+  byId('byog-id').value = 'ACME_KEY';
+  byId('byog-prefix').value = 'acme_live_';
+  assert.deepEqual(await answer('byog-add-btn'), ['byog-add-status: Added ACME_KEY (acme_live_*)']);
+  for (const id of ['wb-copy-btn', 'wb-preview-copy']) {
+    for (const again of [false, true]) assert.deepEqual(await answer(id), ['wb-said: Copied custom-detectors.json.'], 'again: ' + again);
+    assert.equal(byId(id).textContent, 'Copied');
+    await wait(3000);
+    assert.equal(byId(id).textContent, 'Copy', 'two quick presses do not leave the key on Copied');
+    await press(id);
+    await wait(1500);
+    await press(id);
+    await wait(1500);
+    assert.equal(byId(id).textContent, 'Copied', 'the time runs from the last press');
+    await wait(3000);
+    assert.equal(byId(id).textContent, 'Copy');
+    heard();
+  }
+  const { clipboard } = navigator, { writeText } = clipboard;
+  clipboard.writeText = () => { throw new Error('not allowed'); };
+  assert.deepEqual(await answer('wb-copy-btn'), ['wb-said: Could not copy. Allow clipboard access and try again.']);
+  clipboard.writeText = writeText;
+  await press('wb-share-btn');
+  assert.deepEqual(await answer('wb-share-copy'), ['wb-said: The link is copied.']);
+  await wait(3000);
+  assert.equal(byId('wb-share-btn').textContent, 'Share');
+  await load('Some notes', 'AGENTS.md');
+  await wait(100);
+  assert.deepEqual(heard(), ['wb-said: Opened AGENTS.md.']);
+  await load('---\nmode: no\n---');
+  await wait(100);
+  heard();
+  assert.deepEqual(await answer('val-run-200-btn'), ['wb-said: Correct the mistake first.']);
+}
+
+// 3. A number outside its range is named beside its field. The file stays as it was.
+{
+  for (const field of all('[min]')) {
+    const range = field.getAttribute('min') + ' to ' + field.getAttribute('max');
+    const label = html.split('id="' + field.id + '"')[0].match(/<span>([^<]*)<\/span>\s*<input $/)[1];
+    assert.ok(label.endsWith('(' + range + ')'), label);
+    assert.ok(byId('note-' + field.id)?.textContent.includes(' from ' + range + '. This change has not been saved.'), field.id);
+  }
+  await visit('config');
+  const file = preview(), banner = byId('wb-config-lock-banner');
+  for (const [id, wrong, right, line] of [['cfg-holdback', '9999', '512', 'holdback_chars: 512'], ['cfg-prem-conf', '05', '0.5', 'min_confidence: 0.5']]) {
+    const field = byId(id), note = byId('note-' + id), before = preview();
+    const type = async (word, rest = 0) => {
+      for (let i = 1; i <= word.length; i += 1) {
+        await change(id, word.slice(0, i));
+        await wait(rest);
+      }
+    };
+    const unmarked = () => note.hidden && !banner.textContent && !field.getAttribute('aria-invalid') && !field.getAttribute('aria-describedby');
+    // 9, 99 and 999 on the way to 9999 leave nothing behind, and nobody is told anything while the keys go.
+    await type(wrong);
+    await wait(699);
+    assert.equal(preview(), before, id);
+    assert.ok(unmarked(), id);
+    assert.deepEqual(heard(), []);
+    await wait(1);
+    assert.deepEqual(heard(), ['wb-config-lock-banner: ' + note.textContent]);
+    assert.ok(!note.hidden);
+    assert.equal(field.getAttribute('aria-invalid'), 'true');
+    assert.equal(field.getAttribute('aria-describedby'), note.id);
+    assert.equal(field.value, wrong);
+    // Another setting is saved meanwhile. The words stay until the number is right.
+    byId('cfg-mode').value = 'dry-run';
+    await byId('cfg-mode').fire('change');
+    assert.ok(preview().includes('mode: dry-run') && !note.hidden && banner.textContent === note.textContent);
+    byId('cfg-mode').value = 'enforce';
+    await byId('cfg-mode').fire('change');
+    heard();
+    await type(right);
+    assert.ok(preview().includes(line), id);
+    assert.ok(unmarked(), id);
+    await wait(2000);
+    assert.deepEqual(heard(), [], 'a right number is not talked about');
+    // Leaving the field does not wait, and an empty field is no number.
+    await field.fire('change');
+    const saved = preview();
+    for (const value of [wrong, '']) {
+      field.value = value;
+      await field.fire('change');
+      assert.ok(!note.hidden && field.getAttribute('aria-invalid') === 'true', id + ' ' + value);
+      assert.equal(preview(), saved);
+    }
+    // Nor does 999 stay behind when each key takes a person two seconds.
+    await type(wrong, 2000);
+    assert.equal(preview(), saved, id);
+    // Another file brings right numbers with it.
+    await load(file);
+    assert.ok(unmarked(), id);
+    await wait(100);
+    heard();
+  }
+}
+
+// 4. A mistake is named once, when the keys rest, and the text points to it.
+{
+  await visit('source');
+  const text = byId('wb-source-textarea'), under = byId('wb-source-error'), good = text.value;
+  const type = async (...words) => {
+    for (const word of words) {
+      await change('wb-source-textarea', good.replace('mode:', word + '\nmode:'));
+      await wait(100);
+    }
+  };
+  const mistake = 'There is a mistake in GUARDS.md: Line 3: unknown key "modx".';
+  await type('m', 'mo', 'mod', 'modx', 'modx:');
+  await wait(599);
+  assert.deepEqual(heard(), []);
+  assert.ok(under.hidden && !text.getAttribute('aria-invalid'));
+  await wait(1);
+  assert.deepEqual(heard(), ['wb-file-state: ' + mistake]);
+  assert.ok(!under.hidden && under.textContent === mistake);
+  assert.equal(text.getAttribute('aria-invalid'), 'true');
+  assert.equal(text.getAttribute('aria-describedby'), under.id);
+  await type('modx: a', 'modx: ab');
+  await wait(2000);
+  assert.deepEqual(heard(), [], 'the mistake that is there already is not read again');
+  await change('wb-source-textarea', good);
+  assert.deepEqual(heard(), ['wb-file-state: No mistakes in this file. Everything on this page runs in your browser.']);
+  assert.ok(under.hidden && !text.getAttribute('aria-invalid') && !text.getAttribute('aria-describedby'));
+  // With a mistake in two files, the one on the screen is named.
+  await type('modx');
+  await wait(700);
+  heard();
+  await press('wb-src-tab-byog');
+  assert.ok(under.hidden && !text.getAttribute('aria-invalid'));
+  await change('wb-source-textarea', '{');
+  await wait(700);
+  assert.match(heard().join('|'), /^wb-file-state: There is a mistake in your own patterns: [^|]+$/);
+  assert.equal(text.getAttribute('aria-invalid'), 'true');
+  await press('wb-src-tab-agents');
+  assert.ok(under.hidden && !text.getAttribute('aria-invalid'));
+  assert.deepEqual(heard(), ['wb-file-state: There is a mistake in GUARDS.md: Line 3: invalid top-level YAML syntax.']);
+}
+
+// 5. One press does not lose what a person wrote: it is kept until the next edit.
+{
+  const again = () => byId('wb-reset-btn');
+  const examples = () => byId('wb-template-grid').children.map(card => card.children.at(-1));
+  const describe = async () => {
+    byId('wb-prompt-input').value = 'a shop with Stripe';
+    await byId('wb-compiler-form').fire('submit');
+  };
+  const files = async () => {
+    const texts = {};
+    for (const tab of all('[data-src-file]')) {
+      if (tab.hidden) continue;
+      await tab.fire('click');
+      texts[tab.getAttribute('data-src-file')] = byId('wb-source-textarea').value;
+    }
+    return texts;
+  };
+  const undo = 'Until your next change, “Undo” brings your file back.';
+  const undoThere = 'Until your next change, “Undo” under “The file itself” brings your file back.';
+  await visit('source');
+  const start = await files();
+  assert.deepEqual(await answer('wb-reset-btn'), ['wb-said: Started again.']);
+  await examples()[2].fire('click');
+  await describe();
+  assert.equal(again().textContent, 'Start again', 'nothing was changed, so there is nothing to bring back');
+
+  for (const [name, replace, line] of [
+    ['Start again', () => press('wb-reset-btn'), 'Started again. ' + undo],
+    ['Use this one', () => examples()[2].fire('click'), 'The example “Medical records” is loaded. ' + undoThere],
+    ['Write it for me', describe, undo],
+    ['Write it for me, twice', async () => { await describe(); await describe(); }, undo],
+    ['two examples in a row', async () => { await examples()[2].fire('click'); await examples()[3].fire('click'); }, 'The example “Customer support” is loaded. ' + undoThere],
+  ]) {
+    await visit('source');
+    await load('My agents', 'AGENTS.md');
+    await load('My notes', 'CLAUDE.md');
+    await load(patterns, 'custom-detectors.json');
+    await load(start.guards.replace('mode: enforce', 'mode: dry-run'));
+    const mine = await files();
+    assert.equal(Object.keys(mine).length, 4);
+    await press('wb-src-tab-agents');
+    await wait(100);
+    heard();
+    await replace();
+    await wait(100);
+    assert.equal(heard().filter(words => words.startsWith('wb-said')).join('|'), 'wb-said: ' + line, name);
+    assert.equal(again().textContent, 'Undo', name);
+    assert.notEqual((await files()).guards, mine.guards, name);
+    assert.deepEqual((await answer('wb-reset-btn')).filter(words => words.startsWith('wb-said')), ['wb-said: Your file is back.'], name);
+    assert.equal(byId('wb-source-textarea').value, 'My agents', name + ': the file that was on the screen');
+    assert.deepEqual(await files(), mine, name);
+    assert.equal(again().textContent, 'Start again', name);
+    assert.ok(byId('wb-compiler-receipt').hidden, name + ': "Written below" is over');
+    // An edit ends the offer, and the words about it go.
+    await replace();
+    await wait(100);
+    await press('wb-src-tab-guards');
+    await change('wb-source-textarea', byId('wb-source-textarea').value + '\nMore.');
+    assert.equal(again().textContent, 'Start again', name);
+    assert.equal(byId('wb-said').textContent, '', name);
+  }
+  // "Write it for me" leaves AGENTS.md alone. What was written there counts afterwards as well.
+  await visit('source');
+  await press('wb-src-tab-agents');
+  await change('wb-source-textarea', 'My agents');
+  await describe();
+  const made = byId('wb-source-textarea').value;
+  await change('wb-source-textarea', made + '.');
+  await change('wb-source-textarea', made);
+  await press('wb-reset-btn');
+  assert.equal(again().textContent, 'Undo');
+  await press('wb-reset-btn');
+  assert.equal((await files()).agents, 'My agents');
+  // A shared link is in the address again too.
+  const link = '#state=' + encode(JSON.stringify({ g: policy, a: notes }));
+  await visit('', link);
+  await press('wb-reset-btn');
+  assert.equal(window.location.hash, '');
+  await press('wb-reset-btn');
+  assert.equal(window.location.hash, link);
+  assert.equal(byId('wb-source-textarea').value, policy);
+}
+console.log('Examples, answers, numbers, mistakes and the way back passed');
+
 const redaction = read('site/redaction/index.html');
 const result = redaction.slice(redaction.indexOf('<div id="live-diff-view">'), redaction.indexOf('<details class="verifier-more">'));
 assert.equal(result.split('<div').length, result.split('</div>').length, 'the editor stands beside the result, not in it');
@@ -400,21 +702,42 @@ await press('run-custom-btn');
 assert.ok(!byId('cut-200-btn').disabled && byId('live-diff-view').getAttribute('data-old') === 'false');
 await change('input-editor', 'Updated text');
 assert.ok(byId('live-diff-view').getAttribute('data-old') === 'true' && byId('receipt-drawer').hidden);
+// A mistake marks the rules. "Reset default policy" goes away with it, so the reader stands in the rules afterwards.
+{
+  const rules = byId('policy-editor'), reset = new Element('button');
+  byId('recorded-trace-view').querySelector = () => reset;
+  const marks = () => [rules.getAttribute('aria-invalid'), rules.getAttribute('aria-describedby')];
+  await change('policy-editor', policy.replace('mode:', 'modx:'));
+  heard();
+  await change('policy-editor', policy.replace('mode:', 'mody:'));
+  assert.deepEqual(heard(), [], 'the same line is not read again with every key');
+  assert.deepEqual(marks(), [undefined, undefined]);
+  await press('run-custom-btn');
+  assert.deepEqual(marks(), ['true', 'policy-error']);
+  assert.match(byId('policy-error').textContent, /mody/);
+  await reset.fire('click');
+  assert.equal(document.activeElement, rules);
+  assert.deepEqual(marks(), [undefined, undefined]);
+  await change('policy-editor', 'no');
+  await press('run-custom-btn');
+  await change('policy-editor', 'not');
+  assert.deepEqual(marks(), [undefined, undefined]);
+}
 console.log('Language tabs and results on the redaction page passed');
 
 elements = page(read('site/index.html'));
-window.location.search = '?for=mcp';
-const { initCommandTabs } = await import('../site/ui.js');
-const choices = [];
-initCommandTabs((_, data) => choices.push(data.manager));
-assert.equal(byId('init-cmd-text').textContent, 'npx mcp-guards wrap-config .mcp.json');
-await byId('cmd-tab-mcp').fire('keydown', { key: 'End' });
-assert.equal(document.activeElement, byId('cmd-tab-app'));
-assert.equal(byId('init-cmd-text').textContent, 'npm install guards-sdk');
-await byId('cmd-tab-app').fire('keydown', { key: 'Home' });
-assert.equal(document.activeElement, byId('cmd-tab-agents'));
-assert.equal(byId('init-cmd-text').textContent, 'npx guards-md init --hooks');
-assert.deepEqual(choices, ['app', 'agents']);
-assert.equal(preferences.get('guards-place'), 'agents');
-for (const part of all('[data-for]')) assert.equal(part.hidden, part.getAttribute('data-for') !== 'agents');
-console.log('Install tab helper passed with the home page buttons');
+const { bindTabs } = await import('../site/ui.js');
+const chosen = [];
+const storyTabs = ['files', 'rules', 'git', 'mcp', 'app'].map((id) => byId(`story-tab-${id}`));
+bindTabs(storyTabs, 'data-tab', (name, _, byHand) => chosen.push([name, byHand]));
+await storyTabs[0].fire('keydown', { key: 'End' });
+assert.equal(document.activeElement, storyTabs[4]);
+await storyTabs[4].fire('keydown', { key: 'ArrowRight' });
+assert.equal(document.activeElement, storyTabs[0]);
+await storyTabs[0].fire('keydown', { key: 'ArrowRight' });
+await storyTabs[3].fire('click');
+assert.deepEqual(chosen, [['app', true], ['files', true], ['rules', true], ['mcp', true]]);
+assert.deepEqual(storyTabs.map((tab) => tab.getAttribute('aria-selected')), ['false', 'false', 'false', 'true', 'false']);
+assert.deepEqual(storyTabs.map((tab) => tab.getAttribute('tabindex')), ['-1', '-1', '-1', '0', '-1']);
+for (const tab of storyTabs) assert.ok(byId(tab.getAttribute('aria-controls')), `No panel for ${tab.id}`);
+console.log('The tabs of the home page work with the keyboard');

@@ -26,12 +26,18 @@ var policy = GuardsEngine.ParsePolicy("""
         - "**/.env"
     ---
     """);
-var chunks = new[] { "sk-" + "proj-" + "9K8mN7pQ6rS5tU4v", "W3xY2zA1bC0dE9fG8hJ7kL6m" };
-Console.WriteLine(string.Concat(GuardsEngine.GuardStream(chunks, policy)));
+var chunks = new[]
+{
+    "sk-" + "proj-" + "9K8mN7pQ6rS5tU4v",
+    "W3xY2zA1bC0dE9fG8hJ7kL6m",
+};
+var safe = GuardsEngine.GuardStream(chunks, policy);
+Console.WriteLine(string.Concat(safe));
 
 foreach (var path in new[] { ".env", "src/index.ts" })
 {
-    bool blocked = GuardsEngine.MatchDenyPath(path, policy.PiiRedaction.DenyPaths);
+    var closed = policy.PiiRedaction.DenyPaths;
+    bool blocked = GuardsEngine.MatchDenyPath(path, closed);
     Console.WriteLine(path + ": " + (blocked ? "blocked" : "allowed"));
 }
 ```

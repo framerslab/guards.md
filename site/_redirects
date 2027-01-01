@@ -3,3 +3,5 @@ https://guards.md/* https://www.guards.md/:splat 301
 /agents.md /AGENTS.md 200
 /guards / 301
 /guards/ / 301
+/tests /evals/ 301
+/tests/ /evals/ 301

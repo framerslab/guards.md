@@ -10,7 +10,7 @@
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/self-host/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
-  <meta name="theme-color" content="#0B100D" />
+  <meta name="theme-color" content="#090E0B" />
   <meta property="og:title" content="Run GUARDS.md yourself: site, editor, web API and MCP server" />
   <meta property="og:description" content="Host the GUARDS.md site, editor, web API and MCP server on your own machines, use your own package list, and check everything without a network." />
   <meta name="twitter:title" content="Run GUARDS.md yourself: site, editor, web API and MCP server" />
@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231c" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231o" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231c" />
-  <script src="/theme-init.js?v=20261231m"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231m" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
+  <script src="/theme-init.js?v=20261231t"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231t" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -79,7 +79,7 @@
       </a>
       <nav class="nav-links" aria-label="Main">
         <a href="/agents/">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -107,8 +107,8 @@
     <div id="site-menu" class="site-menu" popover>
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
-          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Which ones it works in, and what each one needs</span></a>
-          <a href="/tests/"><span class="menu-name">Tests</span> <span class="menu-line">What we run, and what came out</span></a>
+          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
@@ -150,7 +150,7 @@
             <span>Serve the site on your computer</span>
             <button type="button" class="bar-btn" data-copy-target="#sh-site" aria-label="Copy: Serve the site on your computer">Copy</button>
           </div>
-          <pre id="sh-site" class="code-body" tabindex="0" aria-label="Serve the site on your computer">git clone --depth 1 https://github.com/framerslab/guards.md.git
+          <pre role="group" id="sh-site" class="code-body" tabindex="0" aria-label="Serve the site on your computer">git clone --depth 1 https://github.com/framerslab/guards.md.git
 cd guards.md/site
 python3 -m http.server 8080 --bind 127.0.0.1</pre>
         </div>
@@ -160,7 +160,7 @@ python3 -m http.server 8080 --bind 127.0.0.1</pre>
             <span>With the web API, on Cloudflare Pages</span>
             <button type="button" class="bar-btn" data-copy-target="#sh-cf" aria-label="Copy: With the web API, on Cloudflare Pages">Copy</button>
           </div>
-          <pre id="sh-cf" class="code-body" tabindex="0" aria-label="With the web API, on Cloudflare Pages">npx wrangler pages deploy . --project-name guards-md-internal</pre>
+          <pre role="group" id="sh-cf" class="code-body" tabindex="0" aria-label="With the web API, on Cloudflare Pages">npx wrangler pages deploy . <span class="nb">--project-name guards-md-internal</span></pre>
         </div>
         <p>A copy on your own address sends no visit counts to us.</p>
       </div>
@@ -175,7 +175,7 @@ python3 -m http.server 8080 --bind 127.0.0.1</pre>
             <span>Start the MCP server</span>
             <button type="button" class="bar-btn" data-copy-target="#sh-mcp" aria-label="Copy: Start the MCP server">Copy</button>
           </div>
-          <pre id="sh-mcp" class="code-body" tabindex="0" aria-label="Start the MCP server">npx mcp-guards --server --dir .</pre>
+          <pre role="group" id="sh-mcp" class="code-body" tabindex="0" aria-label="Start the MCP server">npx mcp-guards <span class="nb">--server</span> <span class="nb">--dir</span> .</pre>
         </div>
         <p>The same in a container without a network. Run this at the top of a copy of the repository:</p>
         <div class="code-frame">
@@ -183,7 +183,7 @@ python3 -m http.server 8080 --bind 127.0.0.1</pre>
             <span>Without a network, in Docker</span>
             <button type="button" class="bar-btn" data-copy-target="#sh-docker" aria-label="Copy: Without a network, in Docker">Copy</button>
           </div>
-          <pre id="sh-docker" class="code-body" tabindex="0" aria-label="Without a network, in Docker">docker run --rm -i --network none --read-only --cap-drop ALL \
+          <pre role="group" id="sh-docker" class="code-body" tabindex="0" aria-label="Without a network, in Docker">docker run --rm -i --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges \
   -v "$PWD:/workspace:ro" -w /workspace \
   node:22-alpine node packages/guards-cli/guards-md.mjs mcp-server --dir /workspace</pre>
@@ -201,7 +201,7 @@ python3 -m http.server 8080 --bind 127.0.0.1</pre>
             <span>Use your own catalog.json</span>
             <button type="button" class="bar-btn" data-copy-target="#sh-cat" aria-label="Copy: Use your own catalog.json">Copy</button>
           </div>
-          <pre id="sh-cat" class="code-body" tabindex="0" aria-label="Use your own catalog.json">npx guards-md catalog --catalog ./internal/catalog.json
+          <pre role="group" id="sh-cat" class="code-body" tabindex="0" aria-label="Use your own catalog.json">npx guards-md catalog --catalog ./internal/catalog.json
 
 # or for every call on this machine
 export GUARDS_CATALOG_URL="https://packages.example.com/guards/catalog.json"</pre>
@@ -218,7 +218,7 @@ export GUARDS_CATALOG_URL="https://packages.example.com/guards/catalog.json"</pr
             <span>A check of your own, in JavaScript</span>
             <button type="button" class="bar-btn" data-copy-target="#sh-own" aria-label="Copy: A check of your own, in JavaScript">Copy</button>
           </div>
-          <pre id="sh-own" class="code-body" tabindex="0" aria-label="A check of your own, in JavaScript">import { readFileSync } from 'node:fs';
+          <pre role="group" id="sh-own" class="code-body" tabindex="0" aria-label="A check of your own, in JavaScript">import { readFileSync } from 'node:fs';
 import { createGuardPipeline, parseGuardsPolicy } from 'guards-sdk';
 import { removeNames } from './your-local-model.mjs';
 
@@ -247,7 +247,7 @@ export const guards = createGuardPipeline({
             <span>Check your files, and the tool itself</span>
             <button type="button" class="bar-btn" data-copy-target="#sh-off" aria-label="Copy: Check your files, and the tool itself">Copy</button>
           </div>
-          <pre id="sh-off" class="code-body" tabindex="0" aria-label="Check your files, and the tool itself">npx guards-md check .              # every GUARDS.md in this repository
+          <pre role="group" id="sh-off" class="code-body" tabindex="0" aria-label="Check your files, and the tool itself">npx guards-md check .              # every GUARDS.md in this repository
 npx guards-md verify-conformance   # the 69 shared test cases</pre>
         </div>
       </div>
@@ -259,7 +259,7 @@ npx guards-md verify-conformance   # the 69 shared test cases</pre>
       <nav class="footer-links" aria-label="The format and the tools">
         <a href="/">Overview</a>
         <a href="/agents/">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -284,6 +284,6 @@ npx guards-md verify-conformance   # the 69 shared test cases</pre>
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231m"></script>
+  <script type="module" src="/app.js?v=20261231t"></script>
 </body>
 </html>

@@ -10,7 +10,7 @@
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/redaction/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
-  <meta name="theme-color" content="#0B100D" />
+  <meta name="theme-color" content="#090E0B" />
   <meta property="og:title" content="Take API keys and passwords out of a streamed LLM reply" />
   <meta property="og:description" content="A key can arrive in two halves when a model writes its answer piece by piece. See how the GUARDS.md library catches it, try it in your browser, and add it to your app." />
   <meta name="twitter:title" content="Take API keys and passwords out of a streamed LLM reply" />
@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231c" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231o" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231c" />
-  <script src="/theme-init.js?v=20261231m"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231m" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
+  <script src="/theme-init.js?v=20261231t"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231t" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -79,7 +79,7 @@
       </a>
       <nav class="nav-links" aria-label="Main">
         <a href="/agents/">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -107,8 +107,8 @@
     <div id="site-menu" class="site-menu" popover>
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
-          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Which ones it works in, and what each one needs</span></a>
-          <a href="/tests/"><span class="menu-name">Tests</span> <span class="menu-line">What we run, and what came out</span></a>
+          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
@@ -244,7 +244,7 @@
           <div id="receipt-drawer" class="receipt-panel" hidden>
             <div class="code-head">
               <span>The result as JSON, without the secrets</span>
-              <button type="button" class="bar-btn" data-copy-target="#receipt-json" aria-label="Copy: The result as JSON, without the secrets">Copy</button>
+              <button type="button" class="bar-btn" data-copy-target="#receipt-json" aria-label="Copy the result as JSON">Copy</button>
             </div>
             <pre id="receipt-json" class="code-body" role="region" aria-label="The result as JSON" tabindex="0"></pre>
           </div>
@@ -264,33 +264,10 @@
           <button type="button" class="nav-arrow" data-stack-next aria-label="Scroll examples right">›</button>
         </div>
         <p id="stack-summary" class="prose-muted">Takes secrets out of the reply on your server, before it reaches the browser, and out of what the user typed.</p>
-        <div class="code-frame">
+        <div class="code-frame is-wide">
           <div class="code-head">
             <span id="stack-filename">openai-guarded-loop.ts (needs openai and guards-sdk)</span>
-            <button type="button" class="bar-btn" data-copy-target="#stack-code" aria-label="Copy: The result as JSON, without the secrets
-              Copy
-            
-            
-          
-        
-
-        
-      
-    
-
-    
-      
-        Use it in your app
-        Put a GUARDS.md beside your code, install the library for your language, and wrap the stream.
-        
-          ‹
-          
-          ›
-        
-        Takes secrets out of the reply on your server, before it reaches the browser, and out of what the user typed.
-        
-          
-            openai-guarded-loop.ts (needs openai and guards-sdk)">Copy</button>
+            <button type="button" class="bar-btn" data-copy-target="#stack-code" aria-label="Copy the example">Copy</button>
           </div>
           <pre id="stack-code" class="code-body" role="tabpanel" aria-labelledby="stack-filename" tabindex="0">import { readFileSync } from &#x27;node:fs&#x27;;
 import OpenAI from &#x27;openai&#x27;;
@@ -353,7 +330,7 @@ export async function* streamGuardedReply(userPrompt: string) {
       <nav class="footer-links" aria-label="The format and the tools">
         <a href="/">Overview</a>
         <a href="/agents/">Agents</a>
-        <a href="/tests/">Tests</a>
+        <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -378,7 +355,7 @@ export async function* streamGuardedReply(userPrompt: string) {
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231m"></script>
-  <script type="module" src="/demo.js?v=20261231m"></script>
+  <script type="module" src="/app.js?v=20261231t"></script>
+  <script type="module" src="/demo.js?v=20261231t"></script>
 </body>
 </html>

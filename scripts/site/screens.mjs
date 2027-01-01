@@ -127,6 +127,8 @@ const look = async () => {
     const { theme, page } = job;
     const context = await browser.createBrowserContext();
     const tab = await context.newPage();
+    // At rest: the examples on the home page only play for readers who allow motion.
+    await tab.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
     tab.on('pageerror', (e) => say(`${tab.url().replace(base, '')} ${theme}`, `script error ${e.message}`));
     tab.on('console', (m) => { if (m.type() === 'error' && !/favicon|api\/event/.test(m.text())) say(`${tab.url().replace(base, '')} ${theme}`, `console ${m.text().slice(0, 160)}`); });
     await tab.evaluateOnNewDocument((t) => { localStorage.setItem('guards-theme', t); localStorage.setItem('plausible_ignore', 'true'); }, theme);
@@ -165,6 +167,18 @@ const look = async () => {
   }
 };
 await Promise.all(Array.from({ length: 4 }, look));
+// The examples on the home page play for readers who allow motion: the second one has to come, and a pause has to show everything.
+if (pages.includes('/')) {
+  const tab = await browser.newPage();
+  tab.on('pageerror', (e) => say('/ playing', `script error ${e.message}`));
+  await tab.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'no-preference' }]);
+  await tab.setViewport({ width: 1440, height: 900 });
+  await tab.goto(`${base}/`, { waitUntil: 'load' });
+  await tab.waitForSelector('.stage .tab:nth-child(2)[aria-selected="true"]', { timeout: 40000 }).catch(() => say('/ playing', 'the second example never came'));
+  await tab.click('.play');
+  if (await tab.$('.call[data-at]')) say('/ playing', 'a call stays hidden after a pause');
+}
+
 await browser.close();
 server.close();
 console.log(`${looked} views of ${pages.length} pages, ${problems.length} problems`);

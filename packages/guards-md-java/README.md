@@ -47,10 +47,13 @@ public class Example {
             """);
         var guard = new StreamRedactor(policy);
         String first = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4v";
-        System.out.println(guard.push(first) + guard.push("W3xY2zA1bC0dE9fG8hJ7kL6m") + guard.flush());
+        String second = "W3xY2zA1bC0dE9fG8hJ7kL6m";
+        String safe = guard.push(first) + guard.push(second);
+        System.out.println(safe + guard.flush());
 
         for (String path : new String[]{".env", "src/index.ts"}) {
-            boolean blocked = Guards.matchDenyPath(path, policy.piiRedaction().denyPaths());
+            var closed = policy.piiRedaction().denyPaths();
+            boolean blocked = Guards.matchDenyPath(path, closed);
             System.out.println(path + ": " + (blocked ? "blocked" : "allowed"));
         }
     }

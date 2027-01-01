@@ -8,35 +8,29 @@
   @font-face { font-family: "Card Sans"; src: url("/fonts/atkinson-hyperlegible-next.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
   @font-face { font-family: "Card Mono"; src: url("/fonts/atkinson-hyperlegible-mono.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
   * { margin: 0; box-sizing: border-box; }
-  body { position: relative; width: 1200px; height: 630px; overflow: hidden; background: #0B100D; color: #F3F9F4; -webkit-font-smoothing: antialiased; }
-  svg { position: absolute; inset: 0; }
-  h1 { position: absolute; top: 84px; left: 66px; font: 600 104px/1 "Card Mono"; letter-spacing: -0.065em; }
-  p { position: absolute; top: 236px; left: 72px; width: 660px; font: 600 62px/1.13 "Card Sans"; letter-spacing: -0.028em; }
-  ul { position: absolute; bottom: 74px; left: 72px; display: flex; gap: 40px; padding: 0; list-style: none; font: 600 29px/1 "Card Sans"; color: #9EF59B; white-space: nowrap; }
+  body { --at: 745px; position: relative; width: 1200px; height: 630px; overflow: hidden; background: #090E0B; color: #F3F9F4; -webkit-font-smoothing: antialiased; }
+  .mark { position: absolute; top: 58px; left: 64px; width: 46px; height: 46px; fill: #8FE88C; }
+  .name { position: absolute; top: 60px; left: 126px; font: 560 36px/42px "Card Mono"; letter-spacing: -0.03em; }
+  h1 { position: absolute; top: 146px; left: 62px; width: 660px; font: 560 74px/1.08 "Card Sans"; letter-spacing: -0.034em; }
+  .beam { position: absolute; top: 0; bottom: 0; left: calc(var(--at) - 150px); width: 300px; opacity: .85;
+    background: linear-gradient(#CFEFDD, #CFEFDD) center / 3px 100% no-repeat,
+      linear-gradient(to right, rgb(92 190 140 / 0), rgb(92 190 140 / .03) 24%, rgb(92 190 140 / .09) 38%, rgb(92 190 140 / .2) 45%, rgb(92 190 140 / .44) 48.6%, rgb(92 190 140 / .64) 50%, rgb(92 190 140 / .44) 51.4%, rgb(92 190 140 / .2) 55%, rgb(92 190 140 / .09) 62%, rgb(92 190 140 / .03) 76%, rgb(92 190 140 / 0));
+    -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / .1), rgb(0 0 0 / .7) 40%, #000 62%, #000 90%, rgb(0 0 0 / .3)); }
+  .row { position: absolute; left: 64px; right: 0; height: 60px; font: 480 32px/60px "Card Mono"; }
+  .row i { position: absolute; top: 5px; height: 50px; background: linear-gradient(to right, transparent, #CFEFDD) center / 100% 2px no-repeat, radial-gradient(ellipse 100% 50% at 100% 50%, rgb(92 190 140 / .36), transparent 72%); }
+  .row.no i { background: linear-gradient(to right, transparent, #CFEFDD 60%, #FF7E64) center / 100% 2px no-repeat, radial-gradient(ellipse 100% 50% at 100% 50%, rgb(255 126 100 / .34), transparent 72%); }
+  .row b { position: absolute; left: calc(var(--at) - 64px + 62px); font-weight: 480; color: #CAD6CE; }
+  .row.no b { color: #FFB9A9; }
+  .row.no::after { position: absolute; top: -34px; left: calc(var(--at) - 64px - 80px); width: 160px; height: 128px; background: linear-gradient(to bottom, transparent, #FF7E64 30%, #FFE2DA 50%, #FF7E64 70%, transparent) center / 3px 100% no-repeat, radial-gradient(closest-side, rgb(255 126 100 / .62), rgb(255 126 100 / .24) 26%, rgb(255 126 100 / .08) 58%, transparent); content: ""; }
+  .row u { position: absolute; top: 5px; left: calc(var(--at) - 64px); width: 46px; height: 50px; background: linear-gradient(to right, #CFEFDD, transparent) center / 100% 2px no-repeat; }
 </style>
 </head>
 <body>
-  <svg width="1200" height="630" viewBox="0 0 1200 630">
-    <g fill="#2C7A45">
-      <polygon points="967.0,91.0 967.0,170.5 997.0,194.5 997.0,115.0"/>
-      <polygon points="781.5,170.5 781.5,356.0 811.5,380.0 811.5,194.5"/>
-      <polygon points="1126.0,250.0 1126.0,515.0 1156.0,539.0 1156.0,274.0"/>
-      <polygon points="967.0,250.0 967.0,356.0 997.0,380.0 997.0,274.0"/>
-    </g>
-    <g fill="#174D2B">
-      <polygon points="967.0,170.5 781.5,170.5 811.5,194.5 997.0,194.5"/>
-      <polygon points="781.5,356.0 702.0,356.0 732.0,380.0 811.5,380.0"/>
-      <polygon points="1126.0,515.0 861.0,515.0 891.0,539.0 1156.0,539.0"/>
-      <polygon points="967.0,356.0 861.0,356.0 891.0,380.0 997.0,380.0"/>
-    </g>
-    <g fill="#9EF59B">
-      <polygon points="702.0,91.0 967.0,91.0 967.0,170.5 781.5,170.5 781.5,356.0 702.0,356.0"/>
-      <polygon points="1046.5,250.0 1126.0,250.0 1126.0,515.0 861.0,515.0 861.0,435.5 1046.5,435.5"/>
-      <polygon points="861.0,250.0 967.0,250.0 967.0,356.0 861.0,356.0"/>
-    </g>
-  </svg>
-  <h1>GUARDS.md</h1>
-  <p>A simple, open<br />format for AI agent guardrails</p>
-  <ul><li>Coding agents</li><li>MCP servers</li><li>Your own app</li></ul>
+  <span class="beam"></span>
+  <svg class="mark" viewBox="0 0 20 20"><path d="M2 2h10v3H5v7H2V2ZM15 8h3v10H8v-3h7V8ZM8 8h4v4H8V8Z" /></svg>
+  <p class="name">GUARDS.md</p>
+  <h1>A simple, open format for AI agent guardrails</h1>
+  <div class="row" style="top: 420px">npm test<i style="left: 190px; width: 491px"></i><u></u><b>runs</b></div>
+  <div class="row no" style="top: 506px">cat .env<i style="left: 190px; width: 491px"></i><b>refused</b></div>
 </body>
 </html>

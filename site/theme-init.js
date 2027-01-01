@@ -7,8 +7,8 @@
   var root = document.documentElement;
 
   var COLORS = {
-    dark: '#0B100D',
-    light: '#FAFCFA',
+    dark: '#090E0B',
+    light: '#F8FAF8',
   };
 
   function hasPrivacySignal() {
@@ -57,7 +57,8 @@
         }
       }
     } catch (e) {}
-    return 'dark';
+    // Pale letters on a dark ground blur for many people, so a light system gets the light look.
+    return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   }
 
   function updateMeta(theme) {
@@ -245,6 +246,14 @@
     document.addEventListener('DOMContentLoaded', onReady, { once: true });
   } else {
     onReady();
+  }
+
+  // The system changed its look while the page is open. A choice made on this site still wins.
+  if (typeof window.matchMedia === 'function') {
+    var systemLight = window.matchMedia('(prefers-color-scheme: light)');
+    if (typeof systemLight.addEventListener === 'function') {
+      systemLight.addEventListener('change', function () { applyTheme(readTheme(), false); });
+    }
   }
 
   window.addEventListener('storage', function (ev) {

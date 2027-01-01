@@ -40,9 +40,8 @@ public class Example {
         var policy = Guards.parsePolicy("""
             ---
             guards_spec: "1.0"
-            pii_redaction:
-              deny_paths:
-                - "**/.env"
+            deny_paths:
+              - ".env"
             ---
             """);
         var guard = new StreamRedactor(policy);
@@ -68,6 +67,10 @@ src/index.ts: allowed
 
 For reactive `java.util.concurrent.Flow` pipelines, call `redactor.asFlowProcessor()` or instantiate `new GuardsFlowProcessor(policy)`.
 
+## Subfolders
+
+Parse both files, then call `Guards.mergePolicies(parent, child, "apps/pay")`. The third argument is the child folder relative to the repository root. A child can add paths only within that folder. A setting reserved for the root throws a GuardsParseException.
+
 ## Details for people who port it
 
 - Unicode code-point windowing: `holdbackChars` (`256`), `maxTokenChars` (`2048`), `maxBlockChars` (`4096`), and the `96`-code-point left context count Unicode code points rather than UTF-16 `char` units, and `StreamRedactor.push` buffers trailing high surrogates so emoji and supplementary code points never split across chunk boundaries.
@@ -78,7 +81,7 @@ For reactive `java.util.concurrent.Flow` pipelines, call `redactor.asFlowProcess
 The jar is also a small program:
 
 ```bash
-# Run the 69 test cases that every language version shares
+# Run the 134 test cases that every language version shares
 java -jar guards-md-1.4.0.jar verify-conformance
 
 # Look for mistakes in every GUARDS.md of the repository

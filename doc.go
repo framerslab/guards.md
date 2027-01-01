@@ -25,9 +25,8 @@
 //	func main() {
 //	    policy, err := guards.ParsePolicy(`---
 //	guards_spec: "1.0"
-//	pii_redaction:
-//	  deny_paths:
-//	    - "**/.env"
+//	deny_paths:
+//	  - ".env"
 //	---
 //	`)
 //	    if err != nil {
@@ -53,7 +52,11 @@
 //	.env: blocked
 //	src/index.ts: allowed
 //
-// Run the 69 cross-language conformance checks from a checkout of the repository:
+// To add paths from apps/pay/GUARDS.md, parse both files and call
+// MergePolicies(parent, child, "apps/pay"). The folder is relative to the
+// configured root. Refuse the call if parsing or merging returns an error.
+//
+// Run the 134 cross-language conformance checks from a checkout of the repository:
 //
 //	go run ./cmd/guards-md verify-conformance
 package guards

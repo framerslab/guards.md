@@ -37,13 +37,30 @@ class ConformanceTest {
     void bundledAndCanonicalFixturesPassAll65Checks() throws IOException {
         Conformance.Result bundled = Conformance.verifyBundled();
         assertTrue(bundled.ok(), () -> "Bundled failures: " + bundled.failures());
-        assertEquals(69, bundled.checksPassed());
+        assertEquals(134, bundled.checksPassed());
 
         try (InputStream fis = Files.newInputStream(CANONICAL_FIXTURES)) {
             Conformance.Result external = Conformance.verify(fis);
             assertTrue(external.ok(), () -> "Canonical failures: " + external.failures());
-            assertEquals(69, external.checksPassed());
+            assertEquals(134, external.checksPassed());
         }
+    }
+
+    @Test
+    void childPathsKeepTheirScopeAndErrorsKeepTheirLines() {
+        String header = "---\nguards_spec: 1.0\n";
+        var parent = Guards.parsePolicy(header + "deny_paths: []\n---");
+        var child = Guards.parsePolicy(header + "pii_redaction:\n  deny_paths: [second, first]\n"
+                + "deny_paths: [first]\n---");
+        var result = Guards.mergePolicies(parent, child, "apps/pay");
+        assertEquals(List.of("apps/pay/**/first", "apps/pay/**/second"),
+                result.piiRedaction().denyPaths());
+        var bad = assertThrows(GuardsParseException.class,
+                () -> Guards.parsePolicy(header + "redaction:\n  deny_paths: [x]\n---"));
+        assertEquals(4, bad.lineNumber().orElseThrow());
+        var pattern = assertThrows(GuardsParseException.class,
+                () -> Guards.parsePolicy(header + "deny_paths:\n  - ok\n  - a/./b\n---"));
+        assertEquals(5, pattern.lineNumber().orElseThrow());
     }
 
     @Test
@@ -374,7 +391,7 @@ class ConformanceTest {
         GuardsPolicy p2 =
                 Guards.parsePolicy(
                         "---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: redact\n---\n");
-        assertEquals("block", Guards.mergePolicies(p1, p2).boundaries().toolCall());
+        assertThrows(GuardsParseException.class, () -> Guards.mergePolicies(p1, p2, "apps/pay"));
 
         // Quoted boolean fails closed
         assertThrows(
@@ -511,7 +528,7 @@ class ConformanceTest {
         // verify-conformance
         CliRunResult confRes = runCli("verify-conformance");
         assertEquals(0, confRes.exitCode(), confRes.err());
-        assertTrue(confRes.out().contains("CONFORMANCE PASS: 69 checks"));
+        assertTrue(confRes.out().contains("CONFORMANCE PASS: 134 checks"));
         assertEquals("1.4.0", Cli.VERSION);
 
         // Unknown flags fail closed
@@ -519,7 +536,7 @@ class ConformanceTest {
         assertEquals(1, runCli("redact", "--unknown").exitCode());
         assertEquals(1, runCli("check", "--unknown").exitCode());
 
-        // Ancestor policy inheritance in CLI redact --dir child
+        // The configured folder is the root, even inside another repository.
         Path rootRepo = tempDir.resolve("nested-repo");
         Path childDir = rootRepo.resolve("services").resolve("billing");
         Files.createDirectories(rootRepo.resolve(".git"));
@@ -532,20 +549,23 @@ class ConformanceTest {
                 childDir.resolve("GUARDS.md"),
                 "---\nguards_spec: \"1.0\"\nmode: enforce\n---\n",
                 StandardCharsets.UTF_8);
-        CliRunResult inheritedRedact =
+        CliRunResult childRedact =
                 runCliWithInput(
                         "leak=company-internal-token\n", "redact", "--dir", childDir.toString());
-        assertEquals(0, inheritedRedact.exitCode(), inheritedRedact.err());
-        assertEquals("leak=[CUSTOM_DENYLIST_REDACTED]\n", inheritedRedact.out());
+        assertEquals(0, childRedact.exitCode(), childRedact.err());
+        assertEquals("leak=company-internal-token\n", childRedact.out());
 
-        // Malformed ancestor GUARDS.md fails closed with exit code 2
+        assertTrue(runCliWithInput("", "check", rootRepo.toString()).exitCode() != 0);
+
+        // A malformed file matters only inside the configured root.
         Files.writeString(
                 rootRepo.resolve("GUARDS.md"),
                 "---\nguards_spec: \"2.0\"\n---\n",
                 StandardCharsets.UTF_8);
         CliRunResult badAncestor =
                 runCliWithInput("hello\n", "redact", "--dir", childDir.toString());
-        assertEquals(2, badAncestor.exitCode());
+        assertEquals(0, badAncestor.exitCode());
+        assertEquals(2, runCliWithInput("hello\n", "redact", "--dir", rootRepo.toString()).exitCode());
     }
 
     @Test

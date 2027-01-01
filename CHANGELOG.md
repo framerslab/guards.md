@@ -4,6 +4,7 @@
 
 **The check knows better which folder a command runs in.** In these lines the last command reached the `.env` at the top of the project, and 1.5.1 let them through:
 
+
 - `cd frontend && npm test`, with `grep -rn KEY .` on the next line, when there is no `frontend`. The search then runs where the line began. The same held for `cat .e*`, `find . -exec cat` and `rm -rf ./.e*`.
 - `cd app && npm run dev & cat .e*`: the `&` takes the `cd` into a shell of its own.
 - `(false) && cd app; cp .env.example .env`, and `cd nosuch/../app; cp .env.example .env`: the `cd` is never reached, or it fails.
@@ -11,14 +12,6 @@
 - `cd src/deep; while [ ! -f package.json ]; do cd ..; done; grep -rn KEY .`: a loop that goes up.
 
 They are refused now. A folder that the line makes itself counts as there, as before: `git clone ... && cd app`, `mkdir -p dist && cd dist`.
-
-**Work in the folders of a project goes through more often.** 1.5.1 refused these for a `.env` at the top that they don't touch:
-
-- `for d in apps/*/; do (cd "$d" && git clean -fdx); done`
-- `cd app && cd .. && cd lib && grep -rn KEY .`
-- `cd app 2>/dev/null; cp .env.example .env`, when `app` has no `.env` yet.
-
-**Small shell scripts made at random are a test of the repository.** The check is asked about each one, and what it lets through is really run in bash and zsh in a folder of its own. Then `.env` has to be as it was, and what stands in it may not be shown or stand in another file. While 1.5.1 and 1.5.2 were made, more than seven million of them found what our written lists had not. The test runs for 45 seconds on Linux, macOS and Windows.
 
 **A search is asked about ignored folders and about the folder above.** `rg -g secrets -g 'secrets/**' KEY .` goes into a folder that git ignores and showed the `.env` in it. Claude Code's search did the same with these two patterns, and the one in VS Code with the second alone. A search that starts above the project, with `..` as its path, showed the project's closed files. Both are refused now, and so is a search of a folder that holds too many files to be looked through: the message asks for the folders you need. What the check says was compared with what ripgrep prints for more than 2,400 searches.
 
@@ -39,9 +32,23 @@ They are refused now. A folder that the line makes itself counts as there, as be
 - **Branches that are named like files.** In `git checkout fix/event.key` and `git diff main fix/event.key` the name is a branch.
 - **A repository beside this one.** `git -C ../other commit --no-verify` is that repository's business, unless it has a GUARDS.md of its own or is a second working folder of this one.
 
+**Work in the folders of a project goes through more often.** 1.5.1 refused these for a `.env` at the top that they don't touch:
+
+- `for d in apps/*/; do (cd "$d" && git clean -fdx); done`
+- `cd app && cd .. && cd lib && grep -rn KEY .`
+- `cd app 2>/dev/null; cp .env.example .env`, when `app` has no `.env` yet.
+
 **A commit of thousands of files is checked in time.** `git cherry-pick` of a commit with 3,500 new files took the check up to ten seconds, and takes less than one now.
 
+**From this version on, an older `guards-md` leaves the check of a newer one alone.** A pinned package, a global install or a CI job with a version in it put its older check over the newer one and said "Synced". `sync`, `init --hooks`, `install-hooks` and `lock` now write nothing then, name both versions and what to run, and end with 1. With `--json` they give `hookVersion`, `programVersion` and `reason`. `doctor` sends you to the newest version too. To put the older check in place all the same, add `--downgrade` to `sync` or `init --hooks`. 1.5.1 and earlier do not know this and write over a newer check as before, so raise the version where you have pinned one.
+
+**Aider: a `read:` of your own no longer takes the check out.** When `.aider.conf.yml` had a `read:` or a `lint-cmd:` of your own, `sync` took out both of ours and then said that all was well. Now only the key you set is left to you, and the other one stays. Where you have to add something by hand, `sync`, `sync --check` and `doctor` say so each time. If you have such a file, `sync` puts the missing key in. A file in braces, as JSON has them, or with a `...` line at its end is left as it is, since a line below that would break it, and you are told what to add.
+
+**`sync --check` fails where it cannot open an agent's folder.** When git ignored `.claude` and nobody was allowed to open it, the answer was PASS. It names the folder now and ends with 1, as `doctor` did.
+
 **The plugin for OpenCode passes `eslint-config-next`**, which asks for a name for what a file exports.
+
+**Small shell scripts made at random are a test of the repository.** The check is asked about each one, and what it lets through is really run in bash and zsh in a folder of its own. Then `.env` has to be as it was, and what stands in it may not be shown or stand in another file. In the night before 1.5.1 more than two million of them found what our written lists had not. It runs for 45 seconds on Linux, macOS and Windows.
 
 ## 1.5.1, 1 January 2027
 

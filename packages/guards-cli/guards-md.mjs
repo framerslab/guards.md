@@ -8771,6 +8771,22 @@ function refuseElsewhere(dir, file) {
   }
 }
 
+// The folder on the way to a file that may not be opened, in words, or ''.
+function shutFolder(file) {
+  const isShut = (folder) => {
+    try {
+      fs.accessSync(folder, fs.constants.X_OK);
+      return false;
+    } catch (err) {
+      return ['EACCES', 'EPERM'].includes(err.code);
+    }
+  };
+  let folder = path.dirname(file);
+  if (!isShut(folder)) return '';
+  while (path.dirname(folder) !== folder && isShut(path.dirname(folder))) folder = path.dirname(folder);
+  return `, since the folder ${fromHome(folder)} cannot be opened`;
+}
+
 // The text of a file, or null when it is not there. Bytes that are not UTF-8 would be lost on the way back.
 function readOwnText(file) {
   let bytes;
@@ -8779,7 +8795,7 @@ function readOwnText(file) {
   } catch (err) {
     if (err.code === 'ENOENT') return null;
     if (err.code === 'EISDIR' || err.code === 'ENOTDIR') throw new LeaveAlone(file, err.code === 'EISDIR' ? 'it is a folder' : 'the folder it belongs in is a file');
-    throw Object.assign(new LeaveAlone(file, `it cannot be read (${err.code || err.message})`), { isUnread: true });
+    throw Object.assign(new LeaveAlone(file, `it cannot be read (${err.code || err.message})${shutFolder(file)}`), { isUnread: true });
   }
   const text = bytes.toString('utf8');
   if (bytes.includes(0) || !Buffer.from(text, 'utf8').equals(bytes)) throw Object.assign(new LeaveAlone(file, 'it is not a text file in UTF-8'), { isOtherText: true });
@@ -9026,6 +9042,25 @@ function versionOfHook(text) {
   const sum = hookSum(text);
   if (sum === hookSum(buildDenyPathsHookScript())) return CLI_VERSION;
   return Object.keys(RELEASED_HOOKS).reverse().find((v) => RELEASED_HOOKS[v] === sum) || '';
+}
+
+// The version in the head of a check that a newer program wrote, or ''. Counted as numbers: 1.10.0 is higher than 1.9.0.
+function newerCheck(text) {
+  const version = HOOK_VERSION.exec((text || '').slice(0, 600))?.[1] || '';
+  const [there, here] = [version, CLI_VERSION].map((v) => v.split('.').map((n) => Number.parseInt(n, 10) || 0));
+  const at = [0, 1, 2].find((i) => (there[i] || 0) !== (here[i] || 0));
+  return at !== undefined && there[at] > (here[at] || 0) ? version : '';
+}
+// An older program would put the older check in place of it, and the settings of its own day. So it ends here, before anything is written.
+function stopAtNewerCheck(dir, command, json = false) {
+  const hookVersion = newerCheck(textOrNone(path.join(dir, HOOK_FILE)));
+  if (!hookVersion) return;
+  const withDir = (line) => (dir === process.cwd() ? line : commandWithPath(line, dir));
+  const reason = `The check in this project is from guards-md ${hookVersion}, and this is ${CLI_VERSION}. Nothing was changed. Run: ${command === 'sync' ? withDir('npx guards-md@latest sync') : `npx guards-md@latest ${command}, with the same options`}`;
+  const text = `${reason}\nTo put the older check in its place instead: ${withDir(`npx guards-md@${CLI_VERSION} sync --downgrade`)}`;
+  if (json) console.log(JSON.stringify({ ok: false, hookVersion, programVersion: CLI_VERSION, reason: text }, null, 2));
+  else console.error(text);
+  process.exit(1);
 }
 
 const firstJson = (text) => {
@@ -10345,8 +10380,13 @@ const ourPlugin = (dir, text) => sameLines(text, pluginFor(dir))
   || createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex') === '47bfb68df49360f6e99ddce7c90a7c6a9ba0d9be0f82d702bc3deba75c402498';
 
 const AIDER_COMMAND = `node ${HOOK_FILE} --agent aider-lint`;
-const AIDER_BLOCK = `${IGNORE_START}\nread:\n  - GUARDS.md\nlint-cmd: "${AIDER_COMMAND}"\n${IGNORE_END}\n`;
-const AIDER_LINES = AIDER_BLOCK.split('\n');
+// The two keys we set there, how each one is known to hold what is ours, and what to say and to do where it does not.
+const AIDER_KEYS = [
+  { key: 'read', lines: 'read:\n  - GUARDS.md\n', has: /GUARDS\.md/, lack: 'no GUARDS.md under read', todo: 'put GUARDS.md under read' },
+  { key: 'lint-cmd', lines: `lint-cmd: "${AIDER_COMMAND}"\n`, has: /deny-paths-hook\.mjs\W+agent\W+aider-lint/, lack: 'no lint-cmd that starts the check', todo: `set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command` },
+];
+const aiderBlock = (keys) => `${IGNORE_START}\n${keys.map((k) => k.lines).join('')}${IGNORE_END}\n`;
+const AIDER_LINES = aiderBlock(AIDER_KEYS).split('\n');
 // What a person put between our marks there. An own entry belongs under our read:, since a second read: would replace the first.
 const isOwnAiderLine = (line) => line.trim() !== '' && !AIDER_LINES.some((l) => l.trim() === line.trim().replaceAll("'", '"'));
 const aiderLines = (text, at) => (at ? text.slice(at.from, at.to).split(/(?<=\n)/) : []);
@@ -10356,22 +10396,38 @@ function withoutAiderBlock(text, at) {
   const entryFollows = (i) => /^\s*- /.test(lines.slice(i + 1).find((l) => isOwnAiderLine(l) && !l.trim().startsWith('#')) || '');
   return text.slice(0, at.from) + lines.filter((l, i) => isOwnAiderLine(l) || (l.trim() === 'read:' && entryFollows(i))).join('') + text.slice(at.to);
 }
-// A second `read:` or `lint-cmd:` key would replace the user's own when Aider reads the file.
-const setsAiderKeys = (text) => /^["']?(?:read|lint-cmd)["']?\s*:/m.test(text);
-// What is gone from the Aider settings of what we put there, and what to do: null where nothing is, and where the person was told at the start what
-// to add to settings of their own.
-function aiderLacks(text) {
+const withoutComments = (text) => text.replace(/(^|\s)#.*$/gm, '$1');
+// What a key says at the top level of a text, with the lines that belong to it, or null. Of two the last one counts.
+const aiderValue = (text, key) => [...text.matchAll(new RegExp(`^["']?${key}["']?[ \\t]*:(?:[ \\t]*\\[[^\\]]*\\])?.*(?:\\r?\\n(?:[ \\t#-].*)?)*`, 'gm'))].map((m) => withoutComments(m[0])).pop() ?? null;
+// Whether a line of ours at the end would break the file: behind the closing brace of settings in braces, as JSON has them, or behind a "..." line.
+const isShutAider = (text, at, theirs) => /^\s*(?:(?:%.*|---)\s+)*\{/.test(withoutComments(theirs)) || /^\.{3}(?:\s|$)/m.test(withoutComments(at ? text.slice(0, at.from) : text));
+// Which of our keys a person sets. A second one would replace the first when Aider reads the file, so that key is theirs, and the other one stays
+// ours. Where lines of their own stand in the block it is left as it is, and of a key that is there twice the last one counts.
+function aiderKeys(text) {
   const at = findBlock(text, IGNORE_START, IGNORE_END);
-  const block = aiderLines(text, at);
+  const block = withoutComments(aiderLines(text, at).join(''));
+  const hasOwn = aiderLines(text, at).some(isOwnAiderLine);
   const theirs = withoutAddedLines(text, at);
-  const hasOwn = block.some(isOwnAiderLine);
-  if (!hasOwn && (theirs.includes('deny-paths-hook.mjs') || setsAiderKeys(theirs))) return null;
-  const lacks = [['GUARDS.md', 'no GUARDS.md under read', 'put GUARDS.md under read'], [AIDER_COMMAND, 'no lint-cmd that starts the check', `set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command`]]
-    .filter(([entry]) => !block.some((l) => !l.trim().startsWith('#') && l.includes(entry)));
+  const isShut = isShutAider(text, at, theirs);
+  const said = ({ key, has }) => (isShut ? withoutComments(theirs) : aiderValue(hasOwn ? text.slice(has.test(block) ? at.from : at.to) : theirs, key));
+  const ours = AIDER_KEYS.filter((k) => said(k) === null);
+  return { at, block, hasOwn, theirs, isShut, ours, open: AIDER_KEYS.filter((k) => !ours.includes(k) && !k.has.test(said(k))) };
+}
+// What a person has to add by hand to a key of their own, or ''. It is no fault, since they decided it, and it is said each time.
+function aiderByHand(text) {
+  const { isShut, open } = aiderKeys(text);
+  if (open.length === 0) return '';
+  const why = isShut ? `A line added at the end of ${AGENT_FILES.aider[0]} would break it, so it is left as it is` : `${AGENT_FILES.aider[0]} already sets ${inWords(open.map((k) => k.key))}, so that is left as it is`;
+  return `${why}. To add the check by hand: ${open.map((k) => k.todo).join(', and ')}.`;
+}
+// What is gone from the Aider settings of what we put there, and what to do: null where nothing is.
+function aiderLacks(text) {
+  const { block, hasOwn, ours } = aiderKeys(text);
+  const lacks = ours.filter((k) => !k.has.test(block));
   if (lacks.length === 0) return null;
   return {
-    reason: `${AGENT_FILES.aider[0]} has ${lacks.map(([, what]) => what).join(' and ')}`,
-    todo: hasOwn ? `There are lines of your own between the marks of guards-md, so do this by hand: ${lacks.map(([, , todo]) => todo).join(', and ')}` : PUT_BACK,
+    reason: `${AGENT_FILES.aider[0]} has ${lacks.map((k) => k.lack).join(' and ')}`,
+    todo: hasOwn ? `There are lines of your own between the marks of guards-md, so do this by hand: ${lacks.map((k) => k.todo).join(', and ')}` : PUT_BACK,
   };
 }
 const GOOSE_LINE = '<!-- guards-md:managed --> Follow deterministic policy rules in GUARDS.md.';
@@ -10555,16 +10611,13 @@ const PLANS = {
   aider(ctx) {
     const file = path.join(ctx.dir, AGENT_FILES.aider[0]);
     const text = readOwnText(file) || '';
-    const at = findBlock(text, IGNORE_START, IGNORE_END);
-    if (aiderLines(text, at).some(isOwnAiderLine)) return { writes: [], lacks: aiderLacks(text) };
-    const theirs = withoutAddedLines(text, at);
-    if (theirs.includes('deny-paths-hook.mjs')) return { writes: at ? [[file, theirs]] : [] };
-    if (setsAiderKeys(theirs)) {
-      return { writes: at ? [[file, theirs]] : [], byHand: [`${ctx.here(file)} already sets read or lint-cmd, so it is left as it is. To add the check by hand: put GUARDS.md under read, and set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command.`] };
-    }
-    const ours = withLineEndsOf(text, AIDER_BLOCK);
-    const next = at && at.to < text.length ? text.slice(0, at.from) + ours + text.slice(at.to) : appendLines(theirs, ours);
-    return { writes: [[file, next]] };
+    const { at, hasOwn, theirs, ours } = aiderKeys(text);
+    const byHand = [aiderByHand(text)].filter(Boolean);
+    if (hasOwn) return { writes: [], lacks: aiderLacks(text), byHand };
+    if (ours.length === 0) return { writes: at ? [[file, theirs]] : [], byHand };
+    const block = withLineEndsOf(text, aiderBlock(ours));
+    const next = at && at.to < text.length ? text.slice(0, at.from) + block + text.slice(at.to) : appendLines(theirs, block);
+    return { writes: [[file, next]], byHand };
   },
   goose(ctx) {
     const file = path.join(ctx.dir, AGENT_FILES.goose[0]);
@@ -10605,6 +10658,7 @@ const KNOWN_INSTALL_FLAGS = new Set([
   '--subfolder',
   '--dry-run',
   '--force',
+  '--downgrade',
   ...ALL_CODING_AGENTS.map((a) => `--${a}`),
 ]);
 
@@ -10739,6 +10793,7 @@ const KNOWN_INIT_FLAGS = new Set([
   '--agents',
   '--tool',
   '--force',
+  '--downgrade',
   '--dry-run',
   '--json',
   ...ALL_CODING_AGENTS.map((a) => `--${a}`),
@@ -10807,7 +10862,7 @@ function cmdInit(args) {
     } else if (a === '--hooks' || a === '--all') {
       linkAgentsMd = true;
       installHooks = true;
-    } else if (a === '--subfolder') {
+    } else if (a === '--subfolder' || a === '--downgrade') {
       hookForwardArgs.push(a);
     } else if (a === '--all-agents' || a === '--git' || (a.startsWith('--') && ALL_CODING_AGENTS.includes(a.slice(2)))) {
       linkAgentsMd = true;
@@ -10835,6 +10890,7 @@ function cmdInit(args) {
   if (installHooks) parseRequestedAgents(hookForwardArgs); // a misspelt agent ends it here, before anything is written
   if (installHooks) refuseHomeFolder(dir);
   if (installHooks) refuseSubfolder(dir, args);
+  if (installHooks && !args.includes('--downgrade')) stopAtNewerCheck(dir, 'init', jsonOut);
   if (installHooks) ownHookOrExit(dir);
 
   if (explicitLinkAgents && noLinkAgents) {
@@ -11058,6 +11114,7 @@ function applyHooksInstallation(args, opts = {}) {
 
   refuseHomeFolder(dir);
   if (!opts.explicitAgents) refuseSubfolder(dir, args);
+  if (!opts.explicitAgents && !args.includes('--downgrade')) stopAtNewerCheck(dir, 'install-hooks');
 
   const policy = opts.policy || readEffectiveRootPolicyOrExit(dir);
   const { denyPaths } = policy.piiRedaction;
@@ -11130,8 +11187,10 @@ function applyHooksInstallation(args, opts = {}) {
         byHand.push(`${here(prettier)} is left as it is: ${err.reason || err.message}. To keep Prettier off the files that guards-md writes, add this line to it by hand: .guards/`);
       }
     } else if (usesPrettier(dir)) byHand.push('This project uses Prettier and has no .prettierignore. Make one with the line .guards/ in it. Otherwise Prettier writes the check anew, and sync writes it back.');
+    const newer = newerCheck(hookNow); // only --downgrade comes this far with one
+    if (newer) warn(`The older check of guards-md ${CLI_VERSION} ${dryRun ? 'would be' : 'is'} in place of the one from ${newer}.`);
     // A check that differs only in the version that wrote it is the same check.
-    if (hookNow === null || hookSum(hookNow) !== hookSum(hookText)) put(hookPath, hookText, 0o755);
+    if (hookNow === null || newer || hookSum(hookNow) !== hookSum(hookText)) put(hookPath, hookText, 0o755);
   }
 
   for (const agent of agents) {
@@ -11268,7 +11327,7 @@ function applyHooksInstallation(args, opts = {}) {
   if (off) inPart.push({ agent: 'claude', file: off, reason: `"disableAllHooks" is true in ${off}, so it runs no hook here` });
   if (skipped.length > 0 || gitSkipped.length > 0 || inPart.length > 0) process.exitCode = 1;
 
-  return { touched, done, hooked, inPart, skipped: [...skipped, ...gitSkipped.map((reason) => ({ agent: 'git', file: '', reason }))], gitDone, gone, guessed: note.guessed };
+  return { touched, done, hooked, inPart, skipped: [...skipped, ...gitSkipped.map((reason) => ({ agent: 'git', file: '', reason }))], gitDone, gone, byHand, guessed: note.guessed };
 }
 
 // A checkout that has the settings and not the check they start, or the other way round, comes about when git keeps only one of them.
@@ -11300,11 +11359,13 @@ function cmdSync(args) {
   let checkOnly = false;
   let dryRun = false;
   let jsonOut = false;
+  let downgrade = false;
 
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i];
     if (a === '--dir' && args[i + 1]) { dir = path.resolve(args[i + 1]); i += 1; }
     else if (a === '--check') checkOnly = true;
+    else if (a === '--downgrade') downgrade = true;
     else if (a === '--dry-run') dryRun = true;
     else if (a === '--json') jsonOut = true;
     else if (a.startsWith('-')) {
@@ -11321,14 +11382,22 @@ function cmdSync(args) {
     console.error(`No GUARDS.md found at ${guardsPath}`);
     process.exit(1);
   }
+  if (!downgrade) stopAtNewerCheck(dir, 'sync', jsonOut);
   const effectiveDry = dryRun || checkOnly;
   const below = gitFolderBelowTop(dir) || '';
   const note = readManagedManifest(dir);
   const git = gitCheckOf(dir, below);
   const standing = (agent) => checkOfAgent(agent, dir, below) !== '';
   // An agent in the note that has lost its hook gets it back, and one that could not be set up gets another try. Only where its settings are not
-  // there, and git keeps them out of every checkout, is there nothing to compare.
-  const isLeftOut = (a) => !fs.existsSync(path.join(dir, AGENT_FILES[a][0])) && gitIgnored(dir, [AGENT_FILES[a][0]]).length > 0;
+  // there, and git keeps them out of every checkout, is there nothing to compare. A folder that may not be opened is not the same as no file.
+  const isGone = (file) => {
+    try {
+      return !fs.statSync(file, { throwIfNoEntry: false });
+    } catch {
+      return false;
+    }
+  };
+  const isLeftOut = (a) => isGone(path.join(dir, AGENT_FILES[a][0])) && gitIgnored(dir, [AGENT_FILES[a][0]]).length > 0;
   const agents = ALL_CODING_AGENTS.filter((a) => standing(a) || ([...note.agents, ...note.notSetUp].includes(a) && !(checkOnly && isLeftOut(a))));
   const installGit = Boolean(git.at?.own) && (git.files.length > 0 || git.dead.length > 0);
 
@@ -11388,7 +11457,7 @@ function cmdSync(args) {
       ok: (checkOnly ? inSync : isWhole) && lockFollows,
       inSync: inSync && lockFollows,
       dryRun: effectiveDry,
-      warnings,
+      warnings: [...warnings, ...result.byHand],
       syncedAgents: result.done,
       skipped: result.skipped,
       unchecked: unchecked.map(({ agent, file, reason }) => ({ agent, file, reason })),
@@ -12012,11 +12081,18 @@ function cmdDoctor(args) {
   const hookInstalled = fs.existsSync(hookPath);
   let hookVersion = '';
   let hookUnread = '';
+  let newer = '';
   try {
-    hookVersion = hookInstalled ? versionOfHook(readOwnText(hookPath)) : '';
+    const text = hookInstalled ? readOwnText(hookPath) : '';
+    newer = newerCheck(text);
+    hookVersion = hookInstalled && !newer ? versionOfHook(text) : '';
   } catch (err) {
     if (err.isUnread) hookUnread = err.reason; // any other file is not one of ours
   }
+
+  // Beside a newer check every step that is named is one for the newest program.
+  const latest = (text) => (newer ? text.replaceAll('npx guards-md ', 'npx guards-md@latest ') : text);
+  const saidOfNewer = newer && `${HOOK_FILE} is from guards-md ${newer}, which is newer than this ${CLI_VERSION}, and doctor starts only a check it knows. Run: npx guards-md@latest doctor`;
 
   const below = gitFolderBelowTop(dir) || '';
   const here = hereIn(dir);
@@ -12027,7 +12103,8 @@ function cmdDoctor(args) {
     const present = relFiles.filter((f) => fs.existsSync(path.join(dir, f)));
     let configured = checkOfAgent(agent, dir, below) !== '';
     let note = '';
-    const lost = configured || [...noted.agents, ...noted.notSetUp].includes(agent) ? lostCheck(agent, dir, below) : null;
+    const isWanted = configured || [...noted.agents, ...noted.notSetUp].includes(agent);
+    const lost = isWanted ? lostCheck(agent, dir, below) : null;
     if (agent === 'claude' && off) configured = false;
     if (AGENTS_WITHOUT_HOOK.includes(agent)) configured = configured && !lost && present.length === relFiles.length;
     if (agent === 'aider' && configured) configured = fs.readFileSync(path.join(dir, relFiles[0]), 'utf8').includes('deny-paths-hook.mjs');
@@ -12039,6 +12116,7 @@ function cmdDoctor(args) {
           : approval === 'changed' ? 'NOT APPROVED any more on this computer: the hook has changed since, and Codex skips it. Open /hooks in codex and approve it again.'
             : `NOT APPROVED yet on this computer, so nothing is checked in Codex. ${CODEX_APPROVAL}`;
     }
+    if (agent === 'aider' && isWanted && !lost) note = aiderByHand(readOwnText(path.join(dir, relFiles[0])));
     if (lost) note = `${lost.inPart ? 'CHECKED IN PART ONLY' : 'NO CHECK'}: ${inFull(lost)}`;
     // Nobody asked for this agent here as far as the note knows, and a person who works with it should know all the same.
     else if (!configured && hookVersion && (HOOK_EVENTS[agent] || agent === 'antigravity') && present.includes(relFiles[0])) {
@@ -12049,7 +12127,7 @@ function cmdDoctor(args) {
         note = `has no check here, and ${relFiles[0]} cannot be used: ${err.reason.replace(/run this again$/, 'run npx guards-md init --hooks')}.`;
       }
     }
-    return { agent, configured, files: present, ...(approval ? { approval } : {}), ...(lost ? { lost: { file: lost.file, reason: lost.reason } } : {}), ...(note ? { note } : {}) };
+    return { agent, configured, files: present, ...(approval ? { approval } : {}), ...(lost ? { lost: { file: lost.file, reason: lost.reason } } : {}), ...(note ? { note: latest(note) } : {}) };
   });
 
   const git = gitCheckOf(dir, below);
@@ -12099,7 +12177,7 @@ function cmdDoctor(args) {
 
   const gitHalf = git.files.length > 0 && git.missing.length > 0;
   const lock = lockState(dir);
-  const saidOfLock = jsonOut ? '' : tellLock(dir, lock);
+  const saidOfLock = jsonOut ? '' : latest(tellLock(dir, lock));
   const starts = agents.filter((a) => a.configured && a.agent !== 'git-hooks' && !AGENTS_WITHOUT_HOOK.includes(a.agent)).map((a) => AGENT_NAMES[a.agent]);
   const isMissing = !hookInstalled && starts.length > 0;
   const ok = tree.ok && !unknown && !isMissing && !agents.some((a) => a.lost) && (!hookInstalled || selfTest.passed) && !gitHalf && lock.left.every((l) => l.policy) && !/^NOT /.test(saidOfLock);
@@ -12109,12 +12187,12 @@ function cmdDoctor(args) {
     policyValid: tree.ok,
     filesChecked: tree.filesChecked,
     errors: tree.errors,
-    warnings: unknown ? [...tree.warnings, unknown] : tree.warnings,
+    warnings: [...tree.warnings, unknown, saidOfNewer].filter(Boolean),
     hookInstalled,
-    ...(hookInstalled ? { hookVersion: hookVersion || 'unknown', programVersion: CLI_VERSION } : {}),
+    ...(hookInstalled ? { hookVersion: newer || hookVersion || 'unknown', programVersion: CLI_VERSION } : {}),
     selfTest,
     agents,
-    lock: (({ agents: on, behind, left, openings = [] }) => ({ on, behind: behind.map((f) => here(f).replace(/\\/g, '/')), left, openings }))(lock),
+    lock: (({ agents: on, behind, left, openings = [] }) => ({ on, behind: behind.map((f) => here(f).replace(/\\/g, '/')), left: left.map((l) => ({ ...l, reason: latest(l.reason) })), openings }))(lock),
   };
 
   if (jsonOut) {
@@ -12129,7 +12207,7 @@ function cmdDoctor(args) {
     if (selfTest.ran) {
       console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}, written by ${hookVersion}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}${selfTest.asked[1] ? `, ${selfTest.asked[1]} was ${selfTest.allowSrcExitCode === 0 ? 'let through' : 'not let through'}.` : '. The list closes every file that doctor knows to ask for, so it did not try an open one.'}`);
     } else {
-      console.log(`  Check:    ${isMissing ? `not installed, and ${inWords(starts)} would start it from ${HOOK_FILE}. ${PUT_BACK}` : !hookInstalled ? 'not installed' : hookVersion ? 'installed, not tried' : hookUnread ? `NOT TRIED. ${here(hookPath)} is left as it is: ${hookUnread}. Once you may read it, run this again.`
+      console.log(`  Check:    ${isMissing ? `not installed, and ${inWords(starts)} would start it from ${HOOK_FILE}. ${PUT_BACK}` : !hookInstalled ? 'not installed' : hookVersion ? 'installed, not tried' : hookUnread ? `NOT TRIED. ${here(hookPath)} is left as it is: ${hookUnread}. Once you may read it, run this again.` : newer ? `NOT TRIED. ${saidOfNewer}`
         : `NOT TRIED. ${here(hookPath)} is not what guards-md ${CLI_VERSION} or an earlier version writes, and doctor starts no other file. ${isOwnFile(dir, 'deny-paths-hook.mjs') ? 'To have it written again' : 'Move it away. To have the check written again'}: npx guards-md sync`}`);
     }
     if (unknown) console.log(`  Note:     ${unknown}`);
@@ -12141,7 +12219,7 @@ function cmdDoctor(args) {
     if (told.length > 0) console.log(`  Told:     ${inWords(told.map((a) => AGENT_NAMES[a]))}. No hook could refuse a call there; ${told.length > 1 ? 'they have' : 'it has'} an ignore file and a line of instructions.`);
     for (const a of agents) if (a.note) console.log(`  ${AGENT_NAMES[a.agent] || 'Git commits'}: ${a.note}`);
     tellStrayGitLines(dir, git);
-    if (checked.length === 0 && !agents.some((a) => a.lost)) console.log('  Nothing is refused yet: no agent has the check. Run npx guards-md init --hooks');
+    if (checked.length === 0 && !agents.some((a) => a.lost)) console.log(latest('  Nothing is refused yet: no agent has the check. Run npx guards-md init --hooks'));
     if (gitFolderBelowTop(dir) && wired.length > 0) console.log(`  This folder is inside the repository at ${gitTopLevel(dir)}. An agent started there is not covered by what is installed here.`);
   }
   process.exitCode = ok ? 0 : 1;
@@ -16186,6 +16264,7 @@ function cmdLock(args, off = false) {
     process.exit(1);
   }
   refuseSubfolder(dir, args);
+  stopAtNewerCheck(dir, 'lock', json);
   const orStop = (work) => {
     try {
       return work();
@@ -16471,16 +16550,16 @@ Usage:
   console.log(`guards-md v${CLI_VERSION} (GUARDS.md 1.0 CLI)
 
 Usage:
-  guards-md init [dir] [--dir <path>] [--from-repo] [--link-agents-md] [--no-link-agents-md] [--link-llms-txt] [--hooks] [--git] [--all-agents] [--agent <csv|auto|all>] [--dry-run] [--json] [--force]
+  guards-md init [dir] [--dir <path>] [--from-repo] [--link-agents-md] [--no-link-agents-md] [--link-llms-txt] [--hooks] [--git] [--all-agents] [--agent <csv|auto|all>] [--dry-run] [--json] [--force] [--downgrade]
   guards-md discover [--dir <path>] [--json]
-  guards-md sync [--dir <path>] [--check] [--dry-run] [--json]
+  guards-md sync [--dir <path>] [--check] [--dry-run] [--json] [--downgrade]
   guards-md uninstall [--dir <path>] [--dry-run]
   guards-md check [dir] [--json]
   guards-md doctor [--dir <path>] [--json]
   guards-md names [dir]
   guards-md lock [dir] [--except "<command>"]... [--no-except] [--agent <claude,codex>] [--free] [--no-free] [--off] [--dry-run] [--json]
   guards-md unlock [dir] [--agent <claude,codex>] [--dry-run] [--json]
-  guards-md install-hooks [dir] [--agent <csv|auto|all>] [--all-agents] [--git] [--dry-run] [--dir <path>]
+  guards-md install-hooks [dir] [--agent <csv|auto|all>] [--all-agents] [--git] [--dry-run] [--downgrade] [--dir <path>]
   guards-md gate [--json|--jsonl] [--dir <path>]
   guards-md pipe [--dir <path>] [--only-secrets] [--block] [--keep-ansi] [--idle-flush-ms <n>]
   guards-md pre-commit [--dir <path>] [--include-pii] [--files <paths...>]

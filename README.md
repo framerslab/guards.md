@@ -200,7 +200,7 @@ On Linux the rows are 83 and 83, 54 and 80, 8 and 7, 11 and 11, and 0. On Window
 | `npx guards-md init --hooks` | Writes the file and sets up Claude Code, Codex and OpenCode, and the other agents it finds in the project or on your computer. `--all-agents` adds all of them, `--agent <names>` sets up those you name, `--git` adds a check before each commit. |
 | `npx guards-md doctor` | Says whether the check works, and which agents have it or have lost it. Ends with 1 when something is not in order. |
 | `npx guards-md lock` | Closes the files to scripts as well, in Claude Code and Codex. `lock --off` takes that out. [More](#close-the-files-to-scripts-too) |
-| `npx guards-md sync` | Run it after you change the list. With `--check` it changes nothing and fails when something is out of date, for CI. |
+| `npx guards-md sync` | Run it after you change the list. With `--check` it changes nothing and fails when something is out of date, for CI. From 1.5.2 on, an older version leaves the check of a newer one alone, unless you add `--downgrade`. |
 | `npx guards-md check .` | Looks for mistakes in every `GUARDS.md` of the repository. |
 | `npx guards-md discover` | Shows which files your `.gitignore`, `AGENTS.md` and `.mcp.json` already treat as secret. `init --from-repo` puts them on the list. |
 | `npx guards-md uninstall` | Takes everything out again and leaves `GUARDS.md` and your own settings. Names what it could not take out, and ends with 1 then. |

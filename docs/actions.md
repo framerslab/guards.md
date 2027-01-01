@@ -347,7 +347,7 @@ Tools:
 | `fastlane` | `…` `release / deploy / beta / deliver / supply / pilot / upload_to_app_store / upload_to_testflight / upload_to_play_store` | nothing |
 | `supabase` | `functions` `deploy / delete` | nothing |
 
-`vercel` alone, `vercel <folder>` and `vercel --prod` deploy. These first words are its other commands and go through: `activity`, `agent`, `alias`, `api`, `bisect`, `blob`, `build`, `buy`, `cache`, `certs`, `contract`, `crons`, `curl`, `dev`, `develop`, `dns`, `domains`, `edge-config`, `env`, `flags`, `git`, `guidance`, `help`, `httpstat`, `i`, `init`, `inspect`, `install`, `integration`, `integration-resource`, `link`, `list`, `login`, `logout`, `logs`, `ls`, `mcp`, `metrics`, `microfrontends`, `open`, `project`, `projects`, `pull`, `redirects`, `remove`, `rm`, `rolling-release`, `rr`, `routes`, `sandbox`, `secrets`, `skills`, `switch`, `target`, `targets`, `team`, `teams`, `telemetry`, `tokens`, `upgrade`, `usage`, `webhooks`, `whoami`.
+`vercel` alone, `vercel <folder>` and `vercel --prod` deploy. These first words are its other commands and go through: `activity`, `agent`, `alias`, `api`, `bisect`, `blob`, `build`, `buy`, `cache`, `certs`, `contract`, `crons`, `curl`, `dev`, `develop`, `dns`, `domains`, `edge-config`, `env`, `flags`, `git`, `guidance`, `help`, `httpstat`, `i`, `init`, `inspect`, `install`, `integration`, `integration-resource`, `link`, `list`, `login`, `logout`, `logs`, `ls`, `mcp`, `metrics`, `microfrontends`, `open`, `project`, `projects`, `pull`, `redirects`, `rolling-release`, `rr`, `routes`, `sandbox`, `secrets`, `skills`, `switch`, `target`, `targets`, `team`, `teams`, `telemetry`, `tokens`, `upgrade`, `usage`, `webhooks`, `whoami`.
 
 Tools:
 

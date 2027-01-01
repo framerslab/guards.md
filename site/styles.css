@@ -508,7 +508,7 @@ blockquote {
   height: 100%;
   min-height: 0;
   align-items: center;
-  gap: 10px;
+  gap: 14px;
 }
 
 .wordmark,
@@ -546,15 +546,16 @@ blockquote {
   min-width: 0;
   align-items: center;
   justify-content: flex-end;
-  gap: 2px;
+  gap: 6px;
   white-space: nowrap;
 }
 
 .nav-links a {
   display: inline-flex;
+  flex: 0 0 auto;
   min-height: var(--target);
   min-width: 44px;
-  padding-inline: 10px;
+  padding-inline: 12px;
   align-items: center;
   justify-content: center;
   color: var(--muted);
@@ -3538,9 +3539,9 @@ input[type="radio"] {
   }
 }
 
-/* From here down the six links do not fit beside the name: the menu button takes over. */
+/* From here down the eight links do not fit comfortably beside the name: the menu button takes over. */
 
-@media (max-width: 47.5em) {
+@media (max-width: 62em) {
   @supports selector(:popover-open) {
     .nav-links {
       display: none;
@@ -3567,6 +3568,14 @@ input[type="radio"] {
 
   .footer-links a {
     min-height: 44px;
+  }
+}
+
+@media (min-width: 35em) and (max-width: 62em) {
+  .menu-main {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 24px;
   }
 }
 
@@ -4197,10 +4206,33 @@ td .copy-row {
   }
 }
 
-/* Compact 8-item desktop header nav so Docs..Catalog..FAQ stays on one crisp row */
-@media (max-width: 72em) {
+/* Between 993 px and 1184 px, keep all 8 nav items breathing comfortably by making the GitHub CTA an icon keycap */
+@media (min-width: 62.0625em) and (max-width: 74em) {
+  .header-inner {
+    gap: 10px;
+  }
+
+  .nav-links {
+    gap: 4px;
+  }
+
   .nav-links a {
-    padding-inline: 7px;
+    padding-inline: 10px;
+  }
+
+  .site-header .github-cta {
+    width: var(--target);
+    min-width: var(--target);
+    padding-inline: 0;
+  }
+
+  .site-header .github-cta span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 
@@ -4384,6 +4416,12 @@ td .copy-row {
   font-weight: 650;
 }
 
+/* A column is never narrower than its longest word. */
+
+.docs-shell .ruled-table :is(th, td, .cell) {
+  overflow-wrap: break-word;
+}
+
 @media (min-width: 78em) {
   .docs-shell {
     display: grid;
@@ -4421,22 +4459,64 @@ td .copy-row {
   }
 }
 
-/* The catalog: the name and the kind take what they need, the command has the rest and goes on in a second line. */
+/* The catalog: the name and the kind take what they need, the command has the rest. It keeps its line, and its box moves sideways. */
 
 .cat-table {
   table-layout: fixed;
 }
 
-.cat-table th:nth-child(1) { width: 17%; }
-.cat-table th:nth-child(2) { width: 15%; }
-.cat-table th:nth-child(3) { width: 32%; }
+.cat-table th:nth-child(1) { width: 20%; }
+.cat-table th:nth-child(2) { width: 14%; }
+.cat-table th:nth-child(3) { width: 31%; }
 
 .cat-table :is(th, td) {
-  overflow-wrap: anywhere;
   vertical-align: top;
 }
 
-.cat-table .copy-row code {
+.cat-cmd {
+  display: flex;
+  gap: 10px;
+  align-items: center;
   min-width: 0;
-  white-space: pre-wrap;
+}
+
+.cat-cmd pre {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-radius: var(--radius);
+  background: var(--surface);
+  font: var(--code-regular) var(--code-size)/1.5 var(--mono);
+  white-space: pre;
+  scrollbar-width: thin;
+  scrollbar-color: var(--control) transparent;
+}
+
+.cat-cmd .bar-btn {
+  flex: none;
+}
+
+@media (max-width: 60em) {
+  .cat-pills {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    padding-block: 2px 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .cat-pills > * {
+    flex: none;
+  }
+
+  .stack-table.cat-table tbody td:has(.cat-cmd) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cat-search-wrap {
+    flex: 1 1 100%;
+    max-width: none;
+  }
 }

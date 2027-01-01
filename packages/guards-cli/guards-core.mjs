@@ -5897,6 +5897,42 @@ function startedOneWay(words, way, program) {
 
 // The commands a one-line program hands to a shell or starts itself: execSync('npm publish'), subprocess.run(['npm', 'publish']).
 function commandsInCode(code) {
+  const masked = new Uint8Array(code.length);
+  for (let i = 0; i < code.length;) {
+    const ch = code[i];
+    const next = code[i + 1];
+    if (ch === '/' && next === '/') {
+      const end = code.indexOf('\n', i + 2);
+      const stop = end === -1 ? code.length : end;
+      masked.fill(1, i, stop);
+      i = stop;
+    } else if (ch === '/' && next === '*') {
+      const end = code.indexOf('*/', i + 2);
+      const stop = end === -1 ? code.length : end + 2;
+      masked.fill(1, i, stop);
+      i = stop;
+    } else if (ch === '#' && (i === 0 || code[i - 1] !== '$')) {
+      const end = code.indexOf('\n', i + 1);
+      const stop = end === -1 ? code.length : end;
+      masked.fill(1, i, stop);
+      i = stop;
+    } else if (ch === '"' || ch === "'" || ch === '`') {
+      const triple = (ch === '"' || ch === "'") && next === ch && code[i + 2] === ch;
+      let j = i + (triple ? 3 : 1);
+      while (j < code.length) {
+        if (code[j] === '\\') { j += 2; continue; }
+        if (triple ? (code[j] === ch && code[j + 1] === ch && code[j + 2] === ch) : code[j] === ch) {
+          j += triple ? 3 : 1;
+          break;
+        }
+        j += 1;
+      }
+      masked.fill(1, i, Math.min(j, code.length));
+      i = j;
+    } else {
+      i += 1;
+    }
+  }
   const quotedAt = (at) => {
     const quote = code[at];
     if (quote !== '"' && quote !== "'" && quote !== '`') return null;
@@ -5906,6 +5942,7 @@ function commandsInCode(code) {
   };
   const found = [];
   for (const call of code.matchAll(/\b(?:(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|popen|Popen|run|call|check_call|check_output|getoutput|shell_exec|passthru)\s{0,9}\(|(?:system|exec)\b\s{0,9}\(?|\$(?=`)|%x(?=["'`]))\s{0,9}/g)) {
+    if (masked[call.index]) continue;
     let at = call.index + call[0].length;
     const first = quotedAt(at);
     if (first) at = first.end;
@@ -5938,7 +5975,7 @@ const POWERSHELL_RE = /powershell|pwsh/i;
 const joinedLines = (text) => text.replace(/`\r?\n/g, ' ');
 
 // What a command starts itself, each as the words of a command or as a text for a shell.
-function startedBy({ program, key, words, handed, code }) {
+function startedBy({ program, key, words, handed, code, inlineCode }) {
   if (CONTAINER_RE.test(program)) {
     const { own } = commandOf(words); // docker exec -it db …, kubectl exec pod -- …
     return own.length < words.length ? [{ words: own }] : [];
@@ -5973,7 +6010,8 @@ function startedBy({ program, key, words, handed, code }) {
       return text ? [{ text, isInput: true }] : [];
     }
   }
-  const started = code().flatMap(commandsInCode).map((text) => ({ text, isInput: true })); // what was handed over is the program itself
+  const isFromInput = inlineCode ? inlineCode().length === 0 : true;
+  const started = code().flatMap(commandsInCode).map((text) => ({ text, isInput: isFromInput })); // what was handed over is the program itself only when stdin held it
   if (started.length > 0) return started;
   if (SCRIPT_RUNTIME_RE.test(program)) {
     const at = words.findIndex((word, i) => i > 0 && word.text[0] !== '-');
@@ -6021,11 +6059,17 @@ function printedBy(words, handed) {
   let flags = 0;
   while (/^-[neE]+$/.test(texts[flags] || '')) flags += 1;
   const said = texts.slice(flags).join(' ');
-  return texts.slice(0, flags).some((flag) => flag.includes('e')) ? readEscapes(said) : said;
+  const out = texts.slice(0, flags).some((flag) => flag.includes('e')) ? readEscapes(said) : said;
+  return texts.slice(0, flags).some((flag) => flag.includes('n')) ? out : `${out}\n`;
 }
 
-// A file by the name a line gives it: ./push.sh and push.sh are one.
-const writtenName = (text) => String(text ?? '').replace(/^(?:\.\/)+/, '');
+// A file by the name a line gives it: ./push.sh and push.sh are one, resolved against `dir` so subfolders stay distinct.
+const writtenName = (text, dir = '', run = null) => {
+  const clean = String(text ?? '').replace(/^(?:\.\/)+/, '');
+  if (!clean) return '';
+  if (run && run.folder) return run.folder(dir, clean);
+  return clean.startsWith('/') ? normalizePosixPath(clean) : normalizePosixPath(dir ? `${dir}/${clean}` : clean);
+};
 
 /** The script that a shell is told to run: bash -euo pipefail release.sh. '' with -c, -n (which only reads it) and -s, or without one. */
 export function scriptOfShell(words) {
@@ -6065,11 +6109,12 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
     fed,
     line: lazily(() => lineOf(words)),
     args: lazily(() => argumentsOf(words, programSpec(program))),
+    inlineCode: lazily(() => (!SCRIPT_RUNTIME_RE.test(program) && it.key !== 'python' && !/^(?:perl|ruby|php)$/.test(program) ? [] : inlineOf({ head: program, own: shortFlags(words) }).texts)),
     code: lazily(() => {
       if (!SCRIPT_RUNTIME_RE.test(program) && it.key !== 'python' && !/^(?:perl|ruby|php)$/.test(program)) return [];
-      const own = shortFlags(words);
-      const texts = inlineOf({ head: program, own }).texts;
+      const texts = it.inlineCode();
       if (texts.length > 0) return texts;
+      const own = shortFlags(words);
       return own.slice(1).every((word) => word.text[0] === '-') ? [handed()].filter(Boolean) : []; // python3 - <<EOF
     }),
     request: lazily(() => requestOf(it)),
@@ -6082,24 +6127,34 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
   const goesTo = [...to.map((word) => [word.text, word.more]), ...(program === 'tee' ? it.args().plain.map((text) => [text, false]) : [])];
   if (goesTo.length > 0) {
     const text = program === 'tee' ? handed() : printedBy(words, handed);
-    for (const [name, isMore] of text ? goesTo : []) run.written.set(writtenName(name), `${isMore ? run.written.get(writtenName(name)) ?? '' : ''}${text}\n`);
+    for (const [name, isMore] of text !== null && text !== undefined ? goesTo : []) {
+      const key = writtenName(name, dir, run);
+      if (key) run.written.set(key, `${isMore ? run.written.get(key) ?? '' : ''}${text}`);
+    }
   }
   // git -c alias.p=push p, and git config alias.p push && git p
   if (program === 'git') {
     run.gitNames ??= new Map();
+    const localGitNames = new Map();
     const { plain, flags } = it.args();
     for (const [flag, value] of flags) {
       const set = flag === '-c' ? /^alias\.([\w-]+)=([\s\S]+)$/.exec(value || '') : null;
-      if (set) run.gitNames.set(set[1], set[2]);
+      if (set) localGitNames.set(set[1], set[2]);
     }
     const named = plain[0] === 'config' ? plain.find((word) => word.startsWith('alias.')) : '';
     if (named && plain[plain.indexOf(named) + 1]) run.gitNames.set(named.slice(6), plain[plain.indexOf(named) + 1]);
-    const text = run.gitNames.get(plain[0]) ?? run.gitAlias?.(plain[0]);
+    const text = (localGitNames.has(plain[0]) ? localGitNames.get(plain[0]) : run.gitNames.get(plain[0])) ?? run.gitAlias?.(plain[0]);
     if (text && level < ACTION_STARTS_MAX) {
       const rest = words.slice(words.findIndex((word) => word.text === plain[0]) + 1).map((word) => quotedForShell(word.text)).join(' ');
+      const had = run.gitNames.has(plain[0]);
+      const prev = run.gitNames.get(plain[0]);
       run.gitNames.set(plain[0], ''); // an alias is not looked up in itself
-      readActionCommands(text[0] === '!' ? `${text.slice(1)} ${rest}` : `git ${text} ${rest}`, run, { depth: depth + 1, vars: new Map(vars), given: handed, dir, via, isAway });
-      run.gitNames.set(plain[0], text);
+      try {
+        readActionCommands(text[0] === '!' ? `${text.slice(1)} ${rest}` : `git ${text} ${rest}`, run, { depth: depth + 1, vars: new Map(vars), given: handed, dir, via, isAway });
+      } finally {
+        if (had) run.gitNames.set(plain[0], prev);
+        else run.gitNames.delete(plain[0]);
+      }
     }
   }
   if (program === 'alias') for (const word of words.slice(1)) { const set = /^([\w.:-]+)=([\s\S]+)$/.exec(word.text); if (set) run.aliases.set(set[1], set[2]); }
@@ -6112,7 +6167,7 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
   // A file that the same line writes and runs: cat > release.sh <<EOF … EOF; sh release.sh. Of a program only the commands that it starts are read.
   const isShellRun = /^(?:(?:ba|z|da|k|a)?sh|source|\.)$/.test(program);
   const isProgramRun = SCRIPT_RUNTIME_RE.test(program) || it.key === 'python' || /^(?:perl|ruby|php)$/.test(program);
-  const file = run.written.size === 0 ? '' : writtenName(isShellRun ? scriptOfShell(words) : isProgramRun ? it.args().plain.find((text) => text !== 'run') : words[0].text);
+  const file = run.written.size === 0 ? '' : writtenName(isShellRun ? scriptOfShell(words) : isProgramRun ? it.args().plain.find((text) => text !== 'run') : words[0].text, dir, run);
   const script = file ? run.written.get(file) : undefined;
   if (script) {
     run.written.set(file, ''); // it may run itself
@@ -6177,7 +6232,7 @@ function readActionCommands(text, run, { depth = 0, vars = new Map(), given = ()
       else vars.delete(/^\w*/.exec(word.text)[0]);
     }
     const fed = c.piped ? before.get(c.pipe) : undefined;
-    const typed = c.stdin.length > 0 ? c.stdin.flatMap(filled).map((word) => word.text).join('\n') : null;
+    const typed = c.stdin.length > 0 ? c.stdin.flatMap(filled).map((word) => (word.body ? word.text : `${word.text}\n`)).join('') : null;
     const handed = lazily(() => typed ?? (c.piped ? (fed ? fed() : null) : given()));
     const own = withoutFront(words);
     const prints = lazily(() => printedBy(own, handed));

@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101m" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101n" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101m" />
-  <script src="/theme-init.js?v=20270101m"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101m" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101n" />
+  <script src="/theme-init.js?v=20270101n"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101n" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -217,7 +217,7 @@
         <span>Install the hook</span>
         <button type="button" class="bar-btn" data-copy-target="#agent-init-cmd" aria-label="Copy the command that sets up coding agents">Copy</button>
       </div>
-      <pre id="agent-init-cmd" class="code-body" tabindex="0" role="group" aria-label="Install the hook">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
+      <pre id="agent-init-cmd" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Install the hook">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
     </div>
     <div class="code-frame">
       <div class="code-head">
@@ -249,7 +249,7 @@ Remove it:        npx guards-md uninstall</pre>
   <div class="wrap">
     <h2 id="agent-rules-title">Set rules for actions, files and sensitive data</h2>
     <p class="prose">The starter file closes sensitive files but allows pushes and package releases. To restrict actions, set <code>guards_spec</code> to <code>"1.1"</code> in the root <code>GUARDS.md</code> and keep the paths you already protect.</p>
-    <p class="prose">If you installed an older hook, <a href="#keep-update">update it first</a>. Put the rules between the two <code>---</code> lines. Text below them is for people and agents to read.</p>
+    <p class="prose">If you installed an older hook, <a href="#keep-update">update it first</a>. Put the rules between the two <code class="nb">---</code> lines. Text below them is for people and agents to read.</p>
     <div class="code-frame">
       <div class="code-head">
         <span>GUARDS.md</span>
@@ -338,13 +338,13 @@ boundaries:
         </tbody>
       </table>
     </div>
-    <p class="prose">For example, <code>publish_package: deny</code> blocks <code>npm publish</code> even inside <code>npm run release</code>, while <code>npm publish <span class="nb">--dry-run</span></code> passes. See <a href="https://github.com/framerslab/guards.md/blob/master/docs/actions.md">which commands each rule covers</a> and <a href="/spec/">how to write custom rules</a>.</p>
+    <p class="prose">For example, <code>publish_<wbr>package: deny</code> blocks <code>npm publish</code> even inside <code>npm run release</code>, while <code>npm publish <span class="nb">--dry-run</span></code> passes. See <a href="https://github.com/framerslab/guards.md/blob/master/docs/actions.md">which commands each rule covers</a> and <a href="/spec/">how to write custom rules</a>.</p>
     <div class="code-frame">
       <div class="code-head">
         <span>Update agent settings after editing GUARDS.md</span>
         <button type="button" class="bar-btn" data-copy-target="#agent-sync-cmd" aria-label="Copy the sync command">Copy</button>
       </div>
-      <pre id="agent-sync-cmd" class="code-body" tabindex="0" role="group" aria-label="Update agent settings after editing GUARDS.md">npx <span class="nb">guards-md</span> sync</pre>
+      <pre id="agent-sync-cmd" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Update agent settings after editing GUARDS.md">npx <span class="nb">guards-md</span> sync</pre>
     </div>
     <div class="code-frame">
       <div class="code-head">
@@ -369,7 +369,7 @@ After making a folder that matches a pattern, run npx guards-md sync to update t
         <span>Check the installation</span>
         <button type="button" class="bar-btn" data-copy-target="#agent-doctor-cmd" aria-label="Copy the doctor command">Copy</button>
       </div>
-      <pre id="agent-doctor-cmd" class="code-body" tabindex="0" role="group" aria-label="Check the installation">npx <span class="nb">guards-md</span> doctor</pre>
+      <pre id="agent-doctor-cmd" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Check the installation">npx <span class="nb">guards-md</span> doctor</pre>
     </div>
     <div class="code-frame">
       <div class="code-head">
@@ -406,7 +406,7 @@ GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")</pre>
         <span>Enable the sandbox lock</span>
         <button type="button" class="bar-btn" data-copy-target="#agent-lock-cmd" aria-label="Copy the lock command">Copy</button>
       </div>
-      <pre id="agent-lock-cmd" class="code-body" tabindex="0" role="group" aria-label="Enable the sandbox lock">npx <span class="nb">guards-md</span> lock</pre>
+      <pre id="agent-lock-cmd" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Enable the sandbox lock">npx <span class="nb">guards-md</span> lock</pre>
     </div>
     <div class="code-frame">
       <div class="code-head">
@@ -434,7 +434,7 @@ GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")</pre>
         <span>Preview without changing .mcp.json</span>
         <button type="button" class="bar-btn" data-copy-target="#use-mcp-preview" aria-label="Copy the MCP preview command">Copy</button>
       </div>
-      <pre id="use-mcp-preview" class="code-body" tabindex="0" role="group" aria-label="Preview without changing .mcp.json">npx <span class="nb">mcp-guards</span> <span class="nb">wrap-config</span> .mcp.json <span class="nb">--dry-run</span></pre>
+      <pre id="use-mcp-preview" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Preview without changing .mcp.json">npx <span class="nb">mcp-guards</span> <span class="nb">wrap-config</span> .mcp.json <span class="nb">--dry-run</span></pre>
     </div>
     <p class="prose">Check the names on the <code>Would be wrapped</code> line. The preview hides values under <code>env</code> and <code>headers</code> but keeps them in the file. Servers listed only by URL have no local command to wrap.</p>
     <div class="code-frame">
@@ -442,7 +442,7 @@ GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")</pre>
         <span>Apply the changes</span>
         <button type="button" class="bar-btn" data-copy-target="#use-mcp-apply" aria-label="Copy the command to wrap local MCP servers">Copy</button>
       </div>
-      <pre id="use-mcp-apply" class="code-body" tabindex="0" role="group" aria-label="Apply the changes">npx <span class="nb">mcp-guards</span> <span class="nb">wrap-config</span> .mcp.json</pre>
+      <pre id="use-mcp-apply" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Apply the changes">npx <span class="nb">mcp-guards</span> <span class="nb">wrap-config</span> .mcp.json</pre>
     </div>
     <p class="prose">The <code>Wrapped in</code> line lists the servers that changed. Here’s the entry for a server that started with <code>node files.mjs</code>. Its original command follows <code>--</code> in <code>args</code>.</p>
     <div class="code-frame">
@@ -491,7 +491,7 @@ Contact [EMAIL]</pre>
         <span>Restore the original commands in .mcp.json</span>
         <button type="button" class="bar-btn" data-copy-target="#use-mcp-off" aria-label="Copy the command to remove the MCP wrapper">Copy</button>
       </div>
-      <pre id="use-mcp-off" class="code-body" tabindex="0" role="group" aria-label="Restore the original commands in .mcp.json">npx <span class="nb">mcp-guards</span> <span class="nb">wrap-config</span> .mcp.json <span class="nb">--off</span></pre>
+      <pre id="use-mcp-off" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Restore the original commands in .mcp.json">npx <span class="nb">mcp-guards</span> <span class="nb">wrap-config</span> .mcp.json <span class="nb">--off</span></pre>
     </div>
   </div>
 </section>
@@ -506,7 +506,7 @@ Contact [EMAIL]</pre>
         <span>Install the JavaScript library</span>
         <button type="button" class="bar-btn" data-copy-target="#use-js-install" aria-label="Copy the JavaScript install command">Copy</button>
       </div>
-      <pre id="use-js-install" class="code-body" tabindex="0" role="group" aria-label="Install the JavaScript library">npm install <span class="nb">guards-sdk</span></pre>
+      <pre id="use-js-install" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Install the JavaScript library">npm install <span class="nb">guards-sdk</span></pre>
     </div>
     <div class="code-frame">
       <div class="code-head">
@@ -573,7 +573,7 @@ GUARDS_ACTION_DENIED</pre>
         <span>Install the Python library</span>
         <button type="button" class="bar-btn" data-copy-target="#use-python-install" aria-label="Copy the Python install command">Copy</button>
       </div>
-      <pre id="use-python-install" class="code-body" tabindex="0" role="group" aria-label="Install the Python library">pip install <span class="nb">guards-md</span></pre>
+      <pre id="use-python-install" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Install the Python library">pip install <span class="nb">guards-md</span></pre>
     </div>
     <div class="code-frame">
       <div class="code-head">
@@ -615,7 +615,7 @@ ledger.csv: blocked</pre>
         <span>Install the Go library</span>
         <button type="button" class="bar-btn" data-copy-target="#use-go-install" aria-label="Copy the Go install command">Copy</button>
       </div>
-      <pre id="use-go-install" class="code-body" tabindex="0" role="group" aria-label="Install the Go library">go get <span class="nb">guards.md@latest</span></pre>
+      <pre id="use-go-install" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Install the Go library">go get <span class="nb">guards.md@latest</span></pre>
     </div>
     <div class="code-frame">
       <div class="code-head">
@@ -672,7 +672,7 @@ ledger.csv: blocked</pre>
         <span>Run on each computer from the repository root</span>
         <button type="button" class="bar-btn" data-copy-target="#keep-doctor" aria-label="Copy the command to check the installation">Copy</button>
       </div>
-      <pre id="keep-doctor" class="code-body" tabindex="0" role="group" aria-label="Run on each computer from the repository root">npx <span class="nb">guards-md</span> doctor</pre>
+      <pre id="keep-doctor" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Run on each computer from the repository root">npx <span class="nb">guards-md</span> doctor</pre>
     </div>
     <p class="prose">Look for <code>Check:    works</code> and your agent under <code>Set up</code>. Each Codex user must approve the hook on their computer. The app and command line share that approval.</p>
   </div>
@@ -710,7 +710,7 @@ jobs:
         <span>Validate the rules in every GUARDS.md</span>
         <button type="button" class="bar-btn" data-copy-target="#keep-checks" aria-label="Copy the command to validate the rules">Copy</button>
       </div>
-      <pre id="keep-checks" class="code-body" tabindex="0" role="group" aria-label="Validate the rules in every GUARDS.md">npx <span class="nb">guards-md</span> check .</pre>
+      <pre id="keep-checks" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Validate the rules in every GUARDS.md">npx <span class="nb">guards-md</span> check .</pre>
     </div>
     <p class="prose">With one valid file, look for <code>PASS: Verified 1 GUARDS.md file(s)</code>. The next command checks whether the installed hooks and settings match that policy.</p>
     <div class="code-frame">
@@ -718,7 +718,7 @@ jobs:
         <span>Compare installed settings with GUARDS.md</span>
         <button type="button" class="bar-btn" data-copy-target="#keep-sync-check" aria-label="Copy the command to check for outdated settings">Copy</button>
       </div>
-      <pre id="keep-sync-check" class="code-body" tabindex="0" role="group" aria-label="Compare installed settings with GUARDS.md">npx <span class="nb">guards-md</span> sync <span class="nb">--check</span></pre>
+      <pre id="keep-sync-check" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Compare installed settings with GUARDS.md">npx <span class="nb">guards-md</span> sync <span class="nb">--check</span></pre>
     </div>
     <p class="prose">The command prints <code>GUARDS.md sync check PASS</code> when the settings match. If it lists files out of sync, run <code>npx <span class="nb">guards-md</span> sync</code> and commit the changes.</p>
     <p class="prose">To stop commits that contain a secret or a closed file, install the Git hooks once per clone or use the <a href="#keep-pre-commit"><span class="nb">pre-commit</span> configuration</a> below.</p>
@@ -727,7 +727,7 @@ jobs:
         <span>Install Git hooks in this clone</span>
         <button type="button" class="bar-btn" data-copy-target="#keep-git" aria-label="Copy the command to install Git hooks">Copy</button>
       </div>
-      <pre id="keep-git" class="code-body" tabindex="0" role="group" aria-label="Install Git hooks in this clone">npx <span class="nb">guards-md</span> <span class="nb">install-hooks</span> <span class="nb">--agent</span> git</pre>
+      <pre id="keep-git" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Install Git hooks in this clone">npx <span class="nb">guards-md</span> <span class="nb">install-hooks</span> <span class="nb">--agent</span> git</pre>
     </div>
     <p class="prose">The installer prints <code>GUARDS.md is set up for git commits.</code> Skip this install if you used <code class="nb">--git</code> with <code>init <span class="nb">--hooks</span></code>.</p>
     <div class="code-frame">
@@ -736,7 +736,7 @@ jobs:
         <button type="button" class="bar-btn" data-copy-target="#keep-pre-commit" aria-label="Copy the pre-commit configuration">Copy</button>
       </div>
       <pre id="keep-pre-commit" class="code-body keeps-lines" tabindex="0" role="group" aria-label=".pre-commit-config.yaml">repos:
-  - repo: https://github.com/<wbr>framerslab/<wbr>guards.md
+  - repo: https://github.com/framerslab/guards.md
     rev: v1.6.2
     hooks:
       - id: <span class="nb">guards-md-check</span>
@@ -757,7 +757,7 @@ jobs:
         <span>Update from the repository root</span>
         <button type="button" class="bar-btn" data-copy-target="#keep-sync" aria-label="Copy the command to update the hooks">Copy</button>
       </div>
-      <pre id="keep-sync" class="code-body" tabindex="0" role="group" aria-label="Update from the repository root">npx <span class="nb">guards-md@latest</span> sync</pre>
+      <pre id="keep-sync" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Update from the repository root">npx <span class="nb">guards-md@latest</span> sync</pre>
     </div>
     <p class="prose">Commit the files listed under <code>Synced</code>. If the command that starts the hook changed, each Codex user must approve it again in <code>/hooks</code>.</p>
   </div>
@@ -772,7 +772,7 @@ jobs:
         <span>Uninstall the hooks and wrappers</span>
         <button type="button" class="bar-btn" data-copy-target="#keep-uninstall" aria-label="Copy the uninstall command">Copy</button>
       </div>
-      <pre id="keep-uninstall" class="code-body" tabindex="0" role="group" aria-label="Uninstall the hooks and wrappers">npx <span class="nb">guards-md</span> uninstall</pre>
+      <pre id="keep-uninstall" class="code-body keeps-lines" tabindex="0" role="group" aria-label="Uninstall the hooks and wrappers">npx <span class="nb">guards-md</span> uninstall</pre>
     </div>
     <p class="prose">Look for <code>GUARDS.md itself is kept.</code> If the command exits with code 1, review the items it couldn’t remove.</p>
   </div>
@@ -825,7 +825,7 @@ jobs:
           <tr role="row">
             <th role="rowheader" scope="row">The agent can still publish a package.</th>
             <td role="cell" data-label="Why"><span class="cell">Check for a missing publishing rule.</span></td>
-            <td role="cell" data-label="What to do"><span class="cell">With <code>guards_spec: "1.1"</code>, add <code>publish_package: deny</code> under <code>actions</code>.</span></td>
+            <td role="cell" data-label="What to do"><span class="cell">With <code>guards_spec: "1.1"</code>, add <code>publish_<wbr>package: deny</code> under <code>actions</code>.</span></td>
           </tr>
           <tr role="row">
             <th role="rowheader" scope="row"><code>Lock:     off</code></th>
@@ -884,7 +884,7 @@ jobs:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101m"></script>
-  <script type="module" src="/docs-nav.js?v=20270101m"></script>
+  <script type="module" src="/app.js?v=20270101n"></script>
+  <script type="module" src="/docs-nav.js?v=20270101n"></script>
 </body>
 </html>

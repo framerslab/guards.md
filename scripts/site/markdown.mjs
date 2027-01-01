@@ -4,16 +4,21 @@ export const escape = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;'
 // The name GitHub gives a heading, so that a link to a place in the file leads to the same place on the page.
 export const slug = (title) => title.toLowerCase().replace(/[`*]/g, '').replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-');
 
+// A flag and a word with hyphens stay whole. A longer name may go on after a slash, a dot or an underscore, and a very long one after any part.
+export function code(text) {
+  if (text.length <= 16 || /^-\S*$/.test(text)) return `<code class="nb">${escape(text)}</code>`;
+  const shown = text.split(/(\s+)/).map((word) => {
+    const flag = /^(--?[\w-]+=?)(.*)$/.exec(word);
+    if (flag) return `<span class="nb">${escape(flag[1])}</span>${flag[2] ? `<wbr>${escape(flag[2])}` : ''}`;
+    const parts = escape(word).split(/(?<=[/_]|\.(?=[a-z]))(?=\S{2})/);
+    return parts.map((part) => (/\w-\S/.test(part) && part.length <= 26 ? `<span class="nb">${part}</span>` : /^[a-z]{18,}$/i.test(part) ? part.replace(/.{9}(?=.{6})/g, '$&<wbr>') : part)).join('<wbr>');
+  }).join('');
+  return `<code>${shown}</code>`;
+}
+
 // link(href) says where a link of the file leads on the site. prefix starts the ids of the code boxes.
 export function markdown({ link = (href) => href, prefix, label = 'Example', names = { yaml: 'GUARDS.md', sh: 'Command', bash: 'Command', json: 'JSON', text: 'What the agent sees' } }) {
   let frames = 0;
-
-  // A flag or a short name stays whole. A longer one may break after a slash, a dot or an underscore.
-  function code(text) {
-    const shown = escape(text);
-    if (text.length <= 16 || /^-/.test(text) || /^[a-z]+(?:-[a-z]+)+$/.test(text)) return `<code class="nb">${shown}</code>`;
-    return `<code>${shown.split(' ').map((word) => (/^--?\w/.test(word) ? `<span class="nb">${word}</span>` : word.replace(/([/_]|\.(?=[a-z]))(?=[^<]{2})/g, '$1<wbr>'))).join(' ')}</code>`;
-  }
 
   function inline(text) {
     const out = [];

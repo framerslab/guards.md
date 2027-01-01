@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231y" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231z" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231y" />
-  <script src="/theme-init.js?v=20261231y"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231y" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231z" />
+  <script src="/theme-init.js?v=20261231z"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231z" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -302,11 +302,16 @@ pii_redaction:
                 <td role="cell" data-label="Claude Code 2.1.358">11 of 85</td>
                 <td role="cell" data-label="Codex 0.180.0">11 of 85</td>
               </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">GUARDS.md, with its list in the agent's sandbox too</th>
+                <td role="cell" data-label="Claude Code 2.1.358">0 of 85</td>
+                <td role="cell" data-label="Codex 0.180.0">0 of 85</td>
+              </tr>
             </tbody>
           </table>
         </div>
-        <p>Codex ran with <code>codex exec <span class="nb">--sandbox</span> <span class="nb">workspace-write</span></code> and without a permission profile that denies the file. Such a profile closes more, and <a href="/ignore-files/#codex">we show one that we tried</a>. In Claude Code the last row has the deny rules as well, because our installer writes them.</p>
-        <p>On Linux the numbers were 83, 54 and 11 for Claude Code, and 83, 80 and 11 for Codex. We have worked on the check since the first run, which let 13 through, so this is a regression test by now. The 11 are scripts that the agent runs, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link. <a href="/evals/#ways">All results</a></p>
+        <p>Codex ran with <code>codex exec <span class="nb">--sandbox</span> <span class="nb">workspace-write</span></code> and without a permission profile that denies the file. Such a profile closes more, and <a href="/ignore-files/#codex">we show one that we tried</a>. In Claude Code the third row has a few deny rules as well, because our installer writes them. The last row is after <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a>.</p>
+        <p>On Linux the numbers were 83, 54, 11 and 0 for Claude Code, and 83, 80, 11 and 0 for Codex. We have worked on the check since the first run, which let 13 through, so this is a regression test by now. The 11 are scripts that the agent runs, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link. <a href="/evals/#ways">All results</a></p>
       </div>
     </section>
 
@@ -368,7 +373,7 @@ pii_redaction:
       <div class="wrap">
         <h2 id="guards-md-title">What GUARDS.md covers</h2>
         <p>GUARDS.md is the third kind in the table, and part of the fifth. In a coding agent it refuses closed files. In front of MCP servers it refuses calls for closed files and takes secrets out of what comes back. In your own app, a library takes keys, passwords and personal data out of a reply while it is being written.</p>
-        <p>It doesn't stop a script that the agent writes and then runs. It doesn't stop deleting, pushing or uploading, and it can't take back a secret that is already in the environment or in a log. A sandbox or a container is for that. <a href="/yolo-mode/">YOLO mode</a> has more about runs without prompts.</p>
+        <p>The check doesn't stop a script that the agent writes and then runs. In Claude Code and Codex, <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> closes the files to scripts as well. Neither is made to stop deleting, pushing or uploading, and neither can take back a secret that is already in the environment or in a log. A sandbox or a container is for that. <a href="/yolo-mode/">YOLO mode</a> has more about runs without prompts.</p>
       </div>
     </section>
 
@@ -416,6 +421,6 @@ pii_redaction:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231y"></script>
+  <script type="module" src="/app.js?v=20261231z"></script>
 </body>
 </html>

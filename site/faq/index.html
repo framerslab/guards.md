@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231y" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231z" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231y" />
-  <script src="/theme-init.js?v=20261231y"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231y" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231z" />
+  <script src="/theme-init.js?v=20261231z"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231z" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -59,7 +59,7 @@
             "name": "How do I stop Claude Code from reading .env?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Run npx guards-md init --hooks at the top of the repository. It adds a check that runs before every file and every command, and it writes Claude Code's own deny rules for the same files. Keep .env closed in Claude Code"
+              "text": "Run npx guards-md init --hooks at the top of the repository. It adds a check that runs before every file and every command, and a few of Claude Code's own deny rules. Keep .env closed in Claude Code"
             }
           },
           {
@@ -107,7 +107,7 @@
             "name": "Claude Code has deny rules already. Why use this?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Keep the deny rules; the installer writes them for you. They cover the agent's own file tools and the commands it recognises, such as cat. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. Commands that get past deny rules"
+              "text": "Keep the deny rules. They cover the agent's own file tools and the commands it recognises, such as cat. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. Commands that get past deny rules"
             }
           },
           {
@@ -123,7 +123,7 @@
             "name": "Is this a sandbox?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its .env with it. You can give the sandbox of Claude Code, Codex or Copilot a list of files as well. Your app then can't read them either. GUARDS.md lets the app start. They work well together."
+              "text": "No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its .env with it. You can give the sandbox of Claude Code, Codex or Copilot a list of files as well. Your app then can't read them either. GUARDS.md lets the app start. They work well together, and npx guards-md lock puts your list into the sandbox of Claude Code and Codex for you."
             }
           },
           {
@@ -349,7 +349,7 @@
         </article>
         <article id="claude-env" class="faq-item">
           <h2>How do I stop Claude Code from reading .env?</h2>
-          <p>Run <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code> at the top of the repository. It adds a check that runs before every file and every command, and it writes Claude Code's own deny rules for the same files. <a href="/agents/claude-code/">Keep .env closed in Claude Code</a></p>
+          <p>Run <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code> at the top of the repository. It adds a check that runs before every file and every command, and a few of Claude Code's own deny rules. <a href="/agents/claude-code/">Keep .env closed in Claude Code</a></p>
         </article>
         <article id="ignore" class="faq-item">
           <h2>Does Claude Code leave .env alone by itself?</h2>
@@ -373,7 +373,7 @@
         </article>
         <article id="deny" class="faq-item">
           <h2>Claude Code has deny rules already. Why use this?</h2>
-          <p>Keep the deny rules; the installer writes them for you. They cover the agent's own file tools and the commands it recognises, such as <code>cat</code>. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. <a href="/agents/claude-code/#deny-rules">Commands that get past deny rules</a></p>
+          <p>Keep the deny rules. They cover the agent's own file tools and the commands it recognises, such as <code>cat</code>. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. <a href="/agents/claude-code/#deny-rules">Commands that get past deny rules</a></p>
         </article>
         <article id="limits" class="faq-item">
           <h2>What does it not stop?</h2>
@@ -381,7 +381,7 @@
         </article>
         <article id="sandbox" class="faq-item">
           <h2>Is this a sandbox?</h2>
-          <p>No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its <code>.env</code> with it. You can give <a href="/agents/claude-code/">the sandbox of Claude Code</a>, Codex or Copilot a list of files as well. Your app then can't read them either. GUARDS.md lets the app start. They work well together.</p>
+          <p>No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its <code>.env</code> with it. You can give <a href="/agents/claude-code/">the sandbox of Claude Code</a>, Codex or Copilot a list of files as well. Your app then can't read them either. GUARDS.md lets the app start. They work well together, and <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> puts your list into the sandbox of Claude Code and Codex for you.</p>
         </article>
         <article id="edit" class="faq-item">
           <h2>Can the agent just edit GUARDS.md?</h2>
@@ -477,6 +477,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231y"></script>
+  <script type="module" src="/app.js?v=20261231z"></script>
 </body>
 </html>

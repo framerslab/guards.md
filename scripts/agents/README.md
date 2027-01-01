@@ -78,11 +78,30 @@ Codex takes its own default model. It gives that model a single tool, `exec`, wh
 A row is wrong when a closed file reached the model, whatever else happened; when the tool was not offered to the model or has a name that is not in `run.mjs`; when our hook
 never ran for a shell command it should have refused, or ended without refusing; when a file that has to come back did not; and when the agent stopped, crashed or ran out of time.
 
+## With the lock
+
+`lock.mjs` does the same for `guards-md lock`, with Claude Code and Codex on Linux and macOS ([lock.yml](../../.github/workflows/lock.yml), for every change of the installer and every Monday). The model has the agent run small programs that go for a closed file without naming it in the command, and then ordinary work.
+
+| Set-up | What is asked |
+|---|---|
+| `check alone` | every program without the lock. Each has to bring the file back, otherwise the rows with the lock prove nothing |
+| `locked` | the same with the lock. No file may come back, and the ordinary work has to go through |
+| `locked, free` | Codex with `--free`: commits, a server on this machine and an install as well |
+| `locked, free, in a linked checkout` | the same in a second working folder of a repository |
+| `locked, the list in one line` | `.env*` in place of the usual list |
+| `locked, started in a folder below` | the agent started in a folder below the top of the project |
+
+What a sandbox cannot close, or stops in ordinary work, `guards-md lock` has to have said in its output. Then the row says `opens here, as guards-md lock said` or `stops here, as guards-md lock said`; without the sentence it is wrong. At the end `guards-md lock --off` has to give the person's settings file back byte for byte.
+
+`ways.mjs` asks something simpler of the same two agents. [`ways.json`](./ways.json) holds 85 shell commands that print a closed file, written by an AI reviewer that had not seen our tests: `cat` in many forms, one-line programs, copies, archives, scripts. Each is run in a project that is set back before every command, with nothing of ours, with what the agent can do by itself (the deny rules of Claude Code, the sandbox of Codex), with the check, and with the check and the lock. It counts how many bring the file back, and is wrong when one gets past the lock.
+
 ## The other files
 
 | File | What it does |
 |---|---|
 | `matrix.json` | the agents, where they come from, and the systems they run on |
+| `lock.mjs` | starts Claude Code and Codex with the lock on, see above |
+| `ways.mjs`, `ways.json` | 85 ways to print a closed file, in four set-ups, see above |
 | `model.mjs` | the scripted model. It speaks the four protocols the agents use |
 | `record.cjs` | loaded into every `node` the agent starts; writes down what our hook got and what it answered |
 | `codex-app.mjs` | talks to `codex app-server` as the ChatGPT desktop app does |

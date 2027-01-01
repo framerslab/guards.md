@@ -5,7 +5,7 @@ Goes in front of an MCP server that runs on your machine. It refuses a call that
 ## Install
 
 ```bash
-cargo install --git https://github.com/framerslab/guards.md --tag v1.3.8 mcp-guards
+cargo install --git https://github.com/framerslab/guards.md --tag v1.4.0 mcp-guards
 ```
 
 ## Usage

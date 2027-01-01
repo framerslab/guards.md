@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.4.0, 31 December 2026
+
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change.
+
+**New: `npx guards-md lock`** closes the files on your list to scripts too, in Claude Code and Codex.
+
+The check reads the commands an agent asks for, so a script that the agent writes and then runs could still open `.env`. Claude Code and Codex both come with a sandbox. `lock` puts your list into it, and the operating system then refuses those files to every command these two agents run and to everything such a command starts.
+
+- It is off until you run it. `init` does not turn it on.
+- It looks through the project first and prints what will stop working and what stays open, each with the line that changes it.
+- `--except "npm run dev"` lets one command through in Claude Code. `--free` opens commits, the network and the package caches in Codex.
+- `.env.example` and other templates stay open, and so do the public certificates that `pip` and others bring along. A second name for a listed file is shut, and so is what a listed link leads to, and the copies that VS Code, Cursor and Claude Code keep of your files.
+- It names what it can't close: a listed file that is committed, since `git show` prints git's own copy, and, on a Mac, a file that opens in a copy of its whole folder.
+- No command can make, change, move or delete a listed file. Where a package comes with a `.env` of its own, or a Python virtualenv is called `.env`, it says so beforehand.
+- With the lock on, the check refuses a `git switch`, a merge or a rebase that would change files of the agent or of the editor which the sandbox keeps as they are. Git would leave the old file there and say that it worked, or stop half way.
+- If your own Codex settings choose a permission profile, the lock is built on it, so your rules go on counting.
+- `sync` keeps it in line with the list, `doctor` says whether it is on and in order, `lock --off` and `uninstall` give the settings files back as they were.
+- Where it cannot work it writes nothing and says why: Claude Code on Windows itself, Linux without `bubblewrap` and `socat`, a settings file that is in git, more single files than a sandbox takes.
+
+It does not cover MCP servers and hooks, which run outside the sandbox, and Codex with `--yolo`. [What to know before you turn it on](./README.md#close-the-files-to-scripts-too)
+
+We had Claude Code and Codex run 85 commands that print a closed file, with the prompts off. On a Mac all 85 do with nothing installed, 11 with the check, 8 in either agent's own sandbox when it is set up by hand, and none with the check and the lock ([the list](./scripts/agents/ways.json), [the test](./scripts/agents/ways.mjs)).
+
+**`npx guards-md uninstall` takes out more.** MCP servers that `mcp-guards wrap-config` had put behind it start as before again, and `npx mcp-guards wrap-config .mcp.json --off` does the same by itself. It names what stays: `GUARDS.md`, and `guards-sdk` if you added it to your app.
+
+**The check stays on in branches that are older than it.** In Claude Code, changing to such a branch was refused, and after `gh pr checkout` of an older pull request every call was refused until a person went back in a terminal. The check now goes on there from a copy in the git folder. `npx guards-md@latest sync` writes the new start line.
+
+**One program that edits several files goes through when it keeps the project's folder in a variable.** It is refused where it names the policy, the check or the agents' settings, or takes the folder as a whole.
+
+**`doctor` says whether Codex has approved the check.** Codex runs a project's check only after you approve it in `/hooks`. Until then nothing is checked there, and `init` and `doctor` now say so for this computer.
+
+**Fewer deny rules in `.claude/settings.json`.** Of the rules for reading, `sync` keeps the one for `.env` at the top. Claude Code hands each of them to its sandbox, and there the others slowed every command down in a large project. The check refuses those reads as before.
+
+**`mcp-guards` passes no batch on.** A client could put several messages into one array, and the calls in it reached the server unread, as did a call without an id. MCP dropped batches in June 2025 and current clients send none. Each message of a batch now gets an error, and what a server sends in one is looked through.
+
+**When git is slow,** `git show` of a commit is refused and can be tried again. Before, the check then looked only at the files that are there now.
+
 ## 1.3.8, 31 December 2026
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change.

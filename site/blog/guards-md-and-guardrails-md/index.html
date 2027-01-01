@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231y" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231z" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231y" />
-  <script src="/theme-init.js?v=20261231y"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231y" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231z" />
+  <script src="/theme-init.js?v=20261231z"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231z" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -220,54 +220,54 @@ rules:
             <thead role="rowgroup">
               <tr role="row">
                 <th role="columnheader" scope="col">Question</th>
-                <th role="columnheader" scope="col">GUARDS.md 1.3.8</th>
+                <th role="columnheader" scope="col">GUARDS.md 1.4.0</th>
                 <th role="columnheader" scope="col">GUARDRAILS.md 1.1.0</th>
               </tr>
             </thead>
             <tbody role="rowgroup">
               <tr role="row">
                 <th role="rowheader" scope="row">Made by</th>
-                <td role="cell" data-label="GUARDS.md 1.3.8">Framers Lab</td>
+                <td role="cell" data-label="GUARDS.md 1.4.0">Framers Lab</td>
                 <td role="cell" data-label="GUARDRAILS.md 1.1.0">Nico Lumma, NMA.vc</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Licence</th>
-                <td role="cell" data-label="GUARDS.md 1.3.8">Apache-2.0</td>
+                <td role="cell" data-label="GUARDS.md 1.4.0">Apache-2.0</td>
                 <td role="cell" data-label="GUARDRAILS.md 1.1.0">Apache-2.0</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">What you write</th>
-                <td role="cell" data-label="GUARDS.md 1.3.8">Closed files, and what happens to secrets in texts</td>
+                <td role="cell" data-label="GUARDS.md 1.4.0">Closed files, and what happens to secrets in texts</td>
                 <td role="cell" data-label="GUARDRAILS.md 1.1.0">Rules for actions: reading, writing, the shell, MCP calls, starting other agents</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Can it ask a person?</th>
-                <td role="cell" data-label="GUARDS.md 1.3.8">It refuses or lets through</td>
+                <td role="cell" data-label="GUARDS.md 1.4.0">It refuses or lets through</td>
                 <td role="cell" data-label="GUARDRAILS.md 1.1.0">Yes, where the agent supports it. Otherwise it refuses</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Shell commands</th>
-                <td role="cell" data-label="GUARDS.md 1.3.8">Each command is read for closed files. The others pass the check</td>
+                <td role="cell" data-label="GUARDS.md 1.4.0">Each command is read for closed files. The others pass the check</td>
                 <td role="cell" data-label="GUARDRAILS.md 1.1.0">One rule for the shell as a whole. The starter file denies it</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Agents its makers have started</th>
-                <td role="cell" data-label="GUARDS.md 1.3.8">Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot CLI and Antigravity CLI</td>
+                <td role="cell" data-label="GUARDS.md 1.4.0">Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot CLI and Antigravity CLI</td>
                 <td role="cell" data-label="GUARDRAILS.md 1.1.0">Claude Code, Codex, pi and OpenCode</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">In Codex</th>
-                <td role="cell" data-label="GUARDS.md 1.3.8">A check that you approve once</td>
+                <td role="cell" data-label="GUARDS.md 1.4.0">A check that you approve once</td>
                 <td role="cell" data-label="GUARDRAILS.md 1.1.0">A check, and a native permission profile made from the read rules</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Runs on</th>
-                <td role="cell" data-label="GUARDS.md 1.3.8">Linux, macOS and Windows, with Node 18 or newer</td>
+                <td role="cell" data-label="GUARDS.md 1.4.0">Linux, macOS and Windows, with Node 18 or newer</td>
                 <td role="cell" data-label="GUARDRAILS.md 1.1.0">macOS on Apple Silicon and Linux x64</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Outside coding agents</th>
-                <td role="cell" data-label="GUARDS.md 1.3.8">MCP servers, and a library for streamed replies in eight languages</td>
+                <td role="cell" data-label="GUARDS.md 1.4.0">MCP servers, and a library for streamed replies in eight languages</td>
                 <td role="cell" data-label="GUARDRAILS.md 1.1.0">Its specification also has actions such as payments and messages, for programs that build on it</td>
               </tr>
             </tbody>
@@ -281,7 +281,7 @@ rules:
       <div class="wrap">
         <h2 id="open-title">What each one leaves open</h2>
         <p>With GUARDS.md the agent can use its shell, and the check reads the command. It doesn't look into a script that the agent writes and then runs. Of 85 commands that print a closed file, 11 still printed it in Claude Code 2.1.358 and in Codex 0.180.0 on a Mac. <a href="/evals/#ways">Those commands</a></p>
-        <p>GUARDRAILS.md has <a href="https://guardrails.md/threat-model/">a page on its limits</a>. If you allow the shell and only the read rule is left in Claude Code, a variable or a script gets past it. Its starter file denies the shell. In Codex its permission profile blocked existing <code class="nb">.env</code> files for scripts and Python as well, on macOS and Linux. That is something our check doesn't do. On Linux, a command could still read a new <code class="nb">.env</code> that it had made itself.</p>
+        <p>GUARDRAILS.md has <a href="https://guardrails.md/threat-model/">a page on its limits</a>. If you allow the shell and only the read rule is left in Claude Code, a variable or a script gets past it. Its starter file denies the shell. In Codex its permission profile blocked existing <code class="nb">.env</code> files for scripts and Python as well, on macOS and Linux. Our check alone doesn't do that. <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> does, in Claude Code and Codex, on both systems. On Linux, a command could still read a new <code class="nb">.env</code> that it had made itself.</p>
         <p>You can use such a Codex profile without either project. <a href="/ignore-files/#codex">We show one to paste</a>.</p>
       </div>
     </section>
@@ -348,6 +348,6 @@ rules:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231y"></script>
+  <script type="module" src="/app.js?v=20261231z"></script>
 </body>
 </html>

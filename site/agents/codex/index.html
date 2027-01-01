@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231y" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231z" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231y" />
-  <script src="/theme-init.js?v=20261231y"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231y" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231z" />
+  <script src="/theme-init.js?v=20261231z"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231z" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -278,17 +278,22 @@ glob_scan_max_depth = 3
               <tr role="row">
                 <th role="rowheader" scope="row">The profile above</th>
                 <td role="cell" data-label="On a Mac">8</td>
-                <td role="cell" data-label="On Linux">Not run</td>
+                <td role="cell" data-label="On Linux">7</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">The profile and GUARDS.md</th>
                 <td role="cell" data-label="On a Mac">3</td>
                 <td role="cell" data-label="On Linux">Not run</td>
               </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">GUARDS.md after <code class="nb">npx guards-md lock</code></th>
+                <td role="cell" data-label="On a Mac">0</td>
+                <td role="cell" data-label="On Linux">0</td>
+              </tr>
             </tbody>
           </table>
         </div>
-        <p>The 8 and the 3 all found the value through a hard link in our test project. Without that link, none of the 85 got past the profile. <a href="/evals/#ways">How we run this test</a></p>
+        <p>The 8, the 7 and the 3 all found the value through a hard link in our test project. Without that link, none of the 85 got past the profile. <a href="/evals/#ways">How we run this test</a></p>
       </div>
     </section>
 
@@ -334,7 +339,7 @@ glob_scan_max_depth = 3
         </ol>
         <p>Until the hook is approved, Codex <a href="https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks">skips it</a>, and <code>.env</code> can be read. <code class="nb">codex exec</code> doesn't tell you. An update of the check can make Codex ask again. The ChatGPT app <a href="/agents/#chatgpt-app">shares the approval</a>.</p>
         <p>On a build machine nobody can approve a hook. The flag <code><span class="nb">--dangerously-</span><span class="nb">bypass-hook-trust</span></code> runs every enabled hook without an approval. OpenAI means it for <a href="https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks">one-off automation whose hooks were checked outside Codex</a>. Use it only if you have read and trust every hook that is enabled there. Otherwise an administrator can set up <a href="https://learn.chatgpt.com/docs/hooks">managed hooks</a>, which Codex trusts without asking.</p>
-        <p>The check doesn't look into a script that Codex writes and then runs. The profile does stop that, so use both when you don't need <code class="nb">--yolo</code>.</p>
+        <p>The check doesn't look into a script that Codex writes and then runs. <code class="nb">npx guards-md lock</code> writes a profile from your list, which does stop that, so use both when you don't need <code class="nb">--yolo</code>. <a href="/agents/#lock">What the lock changes</a></p>
       </div>
     </section>
 
@@ -389,6 +394,6 @@ glob_scan_max_depth = 3
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231y"></script>
+  <script type="module" src="/app.js?v=20261231z"></script>
 </body>
 </html>

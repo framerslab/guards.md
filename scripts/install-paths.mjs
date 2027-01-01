@@ -2,7 +2,7 @@
 // Follow guards-md through a project's life, from a package or the local checkout.
 // install, block, configure, repeat, remove. Prints one JSON object; exit 1 when a step that must hold does not.
 //
-//   node scripts/install-paths.mjs --path npx --version 1.3.8
+//   node scripts/install-paths.mjs --path npx --version 1.4.0
 //   node scripts/install-paths.mjs --path local
 //   node scripts/install-paths.mjs --list
 //

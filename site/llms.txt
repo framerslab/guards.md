@@ -21,7 +21,7 @@ In a coding agent the check refuses a closed file before the agent opens it, als
 ## Look closer
 
 - [AI agent guardrails](https://www.guards.md/guardrails/): the kinds there are, who decides in each, and what each one leaves open
-- [Evals](https://www.guards.md/evals/): of 85 commands that print a closed file, 11 got past GUARDS.md in Claude Code on a Mac; with Claude Code's own deny rules it was 55, and with nothing all 85
+- [Evals](https://www.guards.md/evals/): of 85 commands that print a closed file, 11 got past GUARDS.md in Claude Code on a Mac; with `npx guards-md lock` as well it was none, with Claude Code's own deny rules 55, and with nothing all 85
 - [Specification](https://www.guards.md/spec/): the file format, line by line
 - [Schema](https://www.guards.md/schemas/guards-md-v1.schema.json)
 - [An example file](https://www.guards.md/GUARDS.md)

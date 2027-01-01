@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231y" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231z" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231y" />
-  <script src="/theme-init.js?v=20261231y"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231y" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231z" />
+  <script src="/theme-init.js?v=20261231z"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231z" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -418,7 +418,8 @@ pii_redaction:
           <pre role="group" id="ig-cmd" class="code-body" tabindex="0" aria-label="Set up the check">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
         </div>
         <p>That sets up a check in Claude Code, Codex and OpenCode, and in Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline when they are on your computer. It runs before each call and looks at shell commands too. <code class="nb">cat .env</code> and <code class="nb">grep -r KEY .</code> are refused, and <code class="nb">cat .env.example</code> runs. In Codex you approve the check once in <code class="nb">/hooks</code>. In Cline it is a hook for the editor extension, and you switch hooks on in its settings. Cline's command line <a href="https://docs.cline.bot/customization/clineignore">looks for hooks in another folder</a>. <a href="/agents/">What each agent needs</a> also says which ones we have started ourselves. Cursor and Cline are not among them yet.</p>
-        <p>Of the same 85 commands, 11 still printed the file, in Claude Code 2.1.358 and in Codex 0.180.0 on a Mac. They are scripts that the agent runs, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link. In Codex the profile above is a separate setting, so you can have both.</p>
+        <p>Of the same 85 commands, 11 still printed the file, in Claude Code 2.1.358 and in Codex 0.180.0 on a Mac. They are scripts that the agent runs, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link. </p>
+        <p>In Claude Code and Codex, <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> puts the same list into the agent's own sandbox. Then none of the 85 printed the file.</p>
       </div>
     </section>
 
@@ -467,6 +468,6 @@ pii_redaction:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231y"></script>
+  <script type="module" src="/app.js?v=20261231z"></script>
 </body>
 </html>

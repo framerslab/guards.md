@@ -650,6 +650,7 @@ The link itself contains the text of this file and any others you tick.
 Start from one of these and change what you need.
 
 - **Coding agents** — Closes .env files, private keys and package tokens.
+- **Publishing and deploying** — The agent can publish with your logins and cannot read them. Closes .npmrc, .aws, .ssh and other places where tools keep a token.
 - **Payments** — For an app that handles cards and bank accounts. Takes card and account numbers out of prompts and answers.
 - **Medical records** — For an app that handles patient records. Takes out record numbers, birth dates and addresses. For names in sentences you need a model as well.
 - **Customer support** — The model sees a stand-in for an email address or a phone number. Only the tools you name get the real one.

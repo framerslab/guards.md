@@ -51,10 +51,10 @@ const languages = [
     get: 'One header for C++17 and newer, without other libraries. It has a C interface too.',
     save: 'Save as example.cpp beside guards.hpp, run <span class="nb">c++ -std=c++17</span> -I. example.cpp && ./a.out', runtime: 'C++17 or newer',
     links: [[`${code}/tree/master/packages/guards-cpp`, 'Source code for C++, with the lines for CMake and the C interface']] },
-  { id: 'elixir', name: 'Elixir', from: ['packages/guards-ex/README.md', 'elixir'], install: '{:guards_md, "~> 1.5"}',
-    get: 'A line for <code>deps</code> in mix.exs. For Elixir 1.15 and newer, without other packages.',
+  { id: 'elixir', name: 'Elixir', from: ['packages/guards-ex/README.md', 'elixir'], install: `{:guards_md, github: "framerslab/guards.md", tag: "v${version}", sparse: "packages/guards-ex"}`,
+    get: 'A line for <code>deps</code> in mix.exs, for Elixir 1.15 and newer, without other packages. Not on Hex yet, so Mix takes it from the repository.',
     save: 'Save as example.exs, run mix run example.exs', runtime: 'Elixir 1.15 or newer on OTP 26 or newer',
-    links: [['https://hex.pm/packages/guards_md', 'guards_md on Hex'], [`${code}/tree/master/packages/guards-ex`, 'Source code for Elixir, with the commands for Mix']] },
+    links: [[`${code}/tree/master/packages/guards-ex`, 'Source code for Elixir, with the commands for Mix']] },
 ];
 
 const escape = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');

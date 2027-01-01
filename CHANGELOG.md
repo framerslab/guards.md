@@ -38,7 +38,7 @@ A subfolder used to be able to tighten `mode` or `boundaries`. Now the reader ig
 
 **Every reader gives the same answer.** For a file written loosely, one language refused what another read: `deny_paths:[]` without a blank, a no-break space behind an entry, two quoted entries without a comma. Each such point has one answer now. The shared test cases went from 69 to 226, and with every change the readers of eight languages also answer the same [45,041 made-up lines](./conformance/agree/README.md) on Linux, macOS and Windows, and a program compares the answers. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text run the cases for running answers. The two converter cases test the tool alone. Programs test the calls they cover separately.
 
-**There is a library for Elixir,** [`guards_md`](./packages/guards-ex/README.md) on Hex. It reads the file, says whether a path is closed, and takes keys and personal data out of a text or of an answer that arrives in pieces.
+**There is a library for Elixir,** [`guards_md`](./packages/guards-ex/README.md). It is not on Hex yet, so Mix takes it from the repository. It reads the file, says whether a path is closed, and takes keys and personal data out of a text or of an answer that arrives in pieces.
 
 ## 1.4.0, 31 December 2026
 

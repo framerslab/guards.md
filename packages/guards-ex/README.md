@@ -6,7 +6,12 @@ Elixir 1.15 and newer with OTP 26 or newer. It has no runtime dependencies.
 
 ## Install
 
-Add `{:guards_md, "~> 1.5"}` to `deps` in `mix.exs` and run `mix deps.get`.
+Add this line to `deps` in `mix.exs` and run `mix deps.get`. The package is not on
+Hex yet, so Mix takes it from the repository.
+
+```
+{:guards_md, github: "framerslab/guards.md", tag: "v1.5.0", sparse: "packages/guards-ex"}
+```
 
 ## Usage
 

@@ -460,6 +460,25 @@ await group(async () => {
   }
 });
 
+await group(async () => {
+  const p = place('empty-settings');
+  const own = {
+    '.zed/settings.json': { private_files: null, theme: 'One Dark' },
+    '.qwen/settings.json': { hooks: { PreToolUse: null } },
+    '.claude/settings.json': { hooks: [], permissions: {} },
+    '.codex/hooks.json': { hooks: null },
+    '.factory/hooks.json': { PreToolUse: [] },
+    '.gemini/settings.json': { hooks: { BeforeTool: [], AfterTool: null } },
+  };
+  for (const [file, value] of Object.entries(own)) p.put(file, JSON.stringify(value));
+  for (let n = 0; n < 2; n += 1) {
+    const r = p.cli(p.dir, 'init', '--agent', 'zed,qwen,claude,codex,factory,gemini');
+    is('empty settings can be filled', r.exit === 0 && p.json('.zed/settings.json').private_files?.length && p.json('.qwen/settings.json').hooks.PreToolUse?.length, r.out);
+  }
+  p.cli(p.dir, 'uninstall');
+  for (const [file, value] of Object.entries(own)) is(file + ' gets its empty settings back', JSON.stringify(p.json(file)) === JSON.stringify(value), JSON.stringify(p.json(file)));
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);
 process.exit(wrong ? 1 : 0);

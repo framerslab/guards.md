@@ -7577,15 +7577,16 @@ function planSettings(ctx, agent, change, made = {}) {
   const opened = openSettings(file, agentComments(agent));
   const at = (holder, key, kind) => settingAt(opened, holder, key, kind);
   const wanted = change(structuredClone(opened.text === null ? made : opened.value), at, (h) => whoseHook(h, agent, ctx.dir, ctx.below));
-  const were = emptyParts(opened.value);
-  const filled = opened.text !== null && !opened.root ? [''] : were.filter((p) => !emptyParts(wanted).includes(p));
+  const remaining = new Map(emptyParts(wanted));
+  const filled = opened.text !== null && !opened.root ? [''] : emptyParts(opened.value).filter(([p, kind]) => remaining.get(p) !== kind);
   return { writes: [[file, settingsText(opened, wanted)]], settings: wanted, wereEmpty: filled.length > 0 ? { [AGENT_FILES[agent][0]]: filled } : {} };
 }
 
-// The empty lists and objects in a settings file, two levels deep, as 'permissions.deny'.
+// Keep the kind too: a null or an empty list may have become an object during installation.
 const emptyParts = (value, before = '') => Object.entries(value).flatMap(([k, v]) => {
-  if (!v || typeof v !== 'object') return [];
-  if (Object.keys(v).length === 0) return [before + k];
+  if (v === null) return [[before + k, 'null']];
+  if (typeof v !== 'object') return [];
+  if (Object.keys(v).length === 0) return [[before + k, Array.isArray(v) ? 'list' : 'object']];
   return Array.isArray(v) || before ? [] : emptyParts(v, `${k}.`);
 });
 
@@ -8321,7 +8322,11 @@ function applyHooksInstallation(args, opts = {}) {
       for (const [file, text, mode] of writes) put(file, text, mode);
       for (const plan of plans) {
         Object.assign(next, plan.note);
-        Object.assign(next.wereEmpty, plan.wereEmpty);
+        for (const [rel, filled] of Object.entries(plan.wereEmpty || {})) {
+          const saved = next.wereEmpty[rel] || [];
+          const known = new Set(saved.map((part) => Array.isArray(part) ? part[0] : part));
+          next.wereEmpty[rel] = [...saved, ...filled.filter((part) => !known.has(Array.isArray(part) ? part[0] : part))];
+        }
         byHand.push(...(plan.byHand || []));
         gone.push(...(plan.gone || []));
       }
@@ -8823,19 +8828,26 @@ function cmdUninstall(args) {
 
 // Takes out the lists and objects that are empty now and were not before, unless the user had them empty at the start.
 function pruneEmptied(next, before, keep = []) {
-  const were = new Set([...emptyParts(before), ...keep]);
+  // Older records hold only the name. Keep that part as it is when it empties.
+  const were = new Map(keep.map((part) => Array.isArray(part) ? part : [part, 'keep']));
+  const untouched = new Map(emptyParts(before));
   for (;;) {
-    const emptied = emptyParts(next).filter((p) => !were.has(p));
-    if (emptied.length === 0) return;
-    for (const p of emptied) {
-      if (Object.hasOwn(next, p)) {
-        delete next[p];
-        continue;
-      }
+    let removed = false;
+    for (const [p, kind] of emptyParts(next)) {
+      const original = were.get(p);
+      if (original === 'keep' || original === kind || (!original && untouched.has(p))) continue;
       const [outer, ...inner] = p.split('.');
-      if (inner.length === 0) delete next[outer];
-      else if (next[outer] && typeof next[outer] === 'object') delete next[outer][inner.join('.')];
+      const holder = Object.hasOwn(next, p) ? next : next[outer];
+      const key = holder === next ? p : inner.join('.');
+      if (original === 'null') holder[key] = null;
+      else if (original === 'list') holder[key] = [];
+      else if (original === 'object') holder[key] = {};
+      else if (!original) {
+        delete holder[key];
+        removed = true;
+      }
     }
+    if (!removed) return;
   }
 }
 

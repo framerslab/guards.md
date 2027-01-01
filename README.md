@@ -58,7 +58,7 @@ Commit them, so that everybody who works in the repository gets the same check. 
 - **Be asked before an agent publishes, deploys or deletes data:** see [Approvals](#approvals)
 - **Add rules for the next hours only:** see [Rules for one session](#rules-for-one-session)
 - **Open your tokens to the agent:** `npx guards-md init --hooks --preset yolo` writes a `GUARDS.md` with an empty list. The agent may read `.env`, keys and logins and use them directly, and what it reads goes to the model it runs on. The check still refuses edits of `GUARDS.md`, and with `--git` a commit that holds a key
-- **Keep them closed and let it publish:** `--preset publishing` closes the files where tools keep a login as well, and asks you before the agent publishes or deploys
+- **Keep them closed and let it publish:** `--preset publishing` also closes the files where tools keep a login and asks before the agent runs a publishing or deployment command it recognises. Scripts such as `npm run deploy`, targets such as `make deploy` and commands passed to `ssh` run without asking.
 - **Look without refusing:** set `mode: dry-run` in `GUARDS.md`. Every call goes through, and the check only prints what it would have refused.
 - **Remove it:** `npx guards-md uninstall` takes out everything but `GUARDS.md`, and your own settings are as they were.
 - **Git hooks as well:** `npx guards-md init --hooks --git` also stops a commit that holds a denied file. A hooks folder outside the repository (a global `core.hooksPath`) is left alone, and the command prints the line to add by hand.

@@ -5709,6 +5709,7 @@ function runHookRuntime(deps) {
   const isMailKey = (value) => /^[a-z]{4}(?: [a-z]{4}){3}$/.test(value) && !isMadeUp(value) && value.split(' ').some((word) => !/[aeiouy]/.test(word) || /[^aeiouy]{3}/.test(word));
   // ${process.env.DB_PASSWORD}, {settings.password}, $PASSWORD, %s, <password>: what is filled in later.
   const FILLED_RE = /\$\{[^}]*\}?|#\{[^}]*\}?|\$\([^)]*\)?|\{[^{}]*\}|%\(\w+\)s|%[sd]|<[\w .-]+>|(?<!\w)\$[A-Za-z_]\w*/g;
+  const withoutFilled = (value, instead = '') => value.split(FILLED_RE).join(instead);
   const isShort = (value) => /\.{3}|\u2026|([xX*\u2022])\1{3}|([0#_.-])\2{7}|^(.)\3{5,}$/.test(value); // sk-ant-api03-..., sk_test_xxxxxxxx: a key shown in part, or none
   // A name or a word with a year or a few digits behind it, Alice123! or Summer2024!, in a test, an example or a call to this machine.
   const WEAK_RE = /^[A-Za-z]{2,14}(?:[-_.]?[A-Za-z]{2,14}){0,3}[-_.@#]?\d{1,4}[!?.@#$%*]{0,3}$/;
@@ -5718,7 +5719,7 @@ function runHookRuntime(deps) {
     const quoted = /["'`]$/.test(before);
     const isEnv = !quoted && /(?:^|[^\w.])[A-Z][A-Z0-9_]*["']?\s*[:=]\s*$/.test(before); // DB_PASSWORD=…, where a value is no code
     if (isMadeUp(value) || isShort(value) || /^(?:django-insecure-|ENC\[|\{cipher\}|op:\/\/|arn:)/.test(value)) return true;
-    const rest = value.replace(FILLED_RE, ''); // "password#{i}"
+    const rest = withoutFilled(value); // "password#{i}"
     if (rest !== value && (rest.length < 4 || isMadeUp(rest))) return true;
     if (isMailKey(value)) return false;
     if (isTest && !isRandom(value) && (WEAK_RE.test(value) || (value.length < 13 && (value.match(/\d+/g) || []).length < 2 && /123|abc|aaa|[a-z]*[aeiou][a-z]+/i.test(value)))) return true;
@@ -5758,9 +5759,9 @@ function runHookRuntime(deps) {
       if (old && value.length > 7 && old.includes(value)) return false; // it stands on the disk already: a line that is renamed or moved
       if (hit.category === 'PASSWORD' && DEFAULT_PASSWORD_RE.test(value)) return false;
       if (hit.category === 'DATABASE_URI') {
-        const uri = /^[a-z+]+:\/\/([^:@/]+):([^@]+)@([^/?#\s]+)/i.exec(value.replace(FILLED_RE, '{}'));
+        const uri = /^[a-z+]+:\/\/([^:@/]+):([^@]+)@([^/?#\s]+)/i.exec(withoutFilled(value, '{}'));
         if (!uri || uri[1] === uri[2] || DEFAULT_PASSWORD_RE.test(uri[2]) || LOCAL_HOST_RE.test(uri[3])) return !uri;
-        if (uri[2].replace(FILLED_RE, '').length < 4 || isShort(uri[2])) return false; // put together from names
+        if (withoutFilled(uri[2]).length < 4 || isShort(uri[2])) return false; // put together from names
         // db, postgres:5432: another container of the same compose file. A server in the world has a dot in its name, and there only a placeholder is none.
         const isNear = !uri[3].replace(/:\d+$/, '').includes('.') || /(?:^|[.@])example\.(?:com|org|net)(?::\d+)?$/i.test(uri[3]);
         return !(isNear ? isMadeUp(uri[2]) || WEAK_RE.test(uri[2]) || (!/\d/.test(uri[2]) && !isRandom(uri[2])) : isMadeUp(uri[2]) && !/\d/.test(uri[2]));

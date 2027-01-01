@@ -10433,14 +10433,15 @@ const aiderValue = (text, key) => [...text.matchAll(new RegExp(`^\uFEFF?["']?${k
 // Whether a line of ours at the end would break the file: behind the closing brace of settings in braces, as JSON has them, or behind a "..." line.
 const isShutAider = (text, at, theirs) => /^\s*(?:(?:%.*|---)\s+)*\{/.test(withoutComments(theirs)) || /^\.{3}(?:\s|$)/m.test(withoutComments(at ? text.slice(0, at.from) : text));
 // Which of our keys a person sets. A second one would replace the first when Aider reads the file, so that key is theirs, and the other one stays
-// ours. Where lines of their own stand in the block it is left as it is, and of a key that is there twice the last one counts.
+// ours. Where lines of their own stand in the block it is left as it is, and of a key that is there twice the last one counts. One in the block
+// that has lost what is ours is no key of theirs, so then only what stands below the block counts.
 function aiderKeys(text) {
   const at = findBlock(text, IGNORE_START, IGNORE_END);
   const block = withoutComments(aiderLines(text, at).join(''));
   const hasOwn = aiderLines(text, at).some(isOwnAiderLine);
   const theirs = withoutAddedLines(text, at);
   const isShut = isShutAider(text, at, theirs);
-  const said = ({ key }) => (isShut ? withoutComments(theirs) : aiderValue(hasOwn ? text : theirs, key));
+  const said = ({ key, has }) => (isShut ? withoutComments(theirs) : aiderValue(hasOwn ? text.slice(has.test(block) || aiderValue(block, key) === null ? 0 : at.to) : theirs, key));
   const ours = AIDER_KEYS.filter((k) => said(k) === null);
   return { at, block, hasOwn, theirs, isShut, ours, open: AIDER_KEYS.filter((k) => !ours.includes(k) && !k.has.test(said(k))) };
 }

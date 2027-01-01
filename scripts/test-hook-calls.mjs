@@ -60,7 +60,7 @@ let wrong = 0;
 let total = 0;
 const cases = [];
 const shell = (command, want) => cases.push({ command, want });
-function ask({ command, want, tool = 'Bash', dir = project, input = { command }, agent = 'claude', payload, env }) {
+function ask({ command, want, tool = 'Bash', dir = project, input = { command }, agent = 'claude', payload, env, says }) {
   return new Promise((resolve) => {
     const child = execFile(process.execPath, [path.join(dir, '.guards/deny-paths-hook.mjs'), '--agent', agent, '--event', 'pre'], {
       cwd: dir,
@@ -71,9 +71,9 @@ function ask({ command, want, tool = 'Bash', dir = project, input = { command },
       // Antigravity lets a call through after any exit code but 0: its hook refuses in what it prints.
       const got = agent === 'antigravity' ? (status !== 0 ? `exit ${status}` : JSON.parse(stdout).decision === 'deny' ? 'refused' : 'allowed') : status === 0 && /"(?:decision|permissionDecision)":"deny"/.test(stdout) ? 'refused' : status === 2 ? 'refused' : status === 0 ? 'allowed' : `exit ${status}`;
       total += 1;
-      if (got !== want) {
+      if (got !== want || (says && !says.test(stdout + stderr))) {
         wrong += 1;
-        console.error(`WRONG: ${got}, wanted ${want}: ${JSON.stringify(command || payload || { tool, input })} ${(stderr || stdout).trim()}`);
+        console.error(`WRONG: ${got}, wanted ${want}${says ? ` with ${says}` : ''}: ${JSON.stringify(command || payload || { tool, input })} ${(stderr || stdout).trim()}`);
       }
       resolve();
     });
@@ -112,18 +112,30 @@ const askAll = (list) => Promise.all(Array.from({ length: 8 }, async () => {
 await askAll(cases);
 await askAll(code);
 
-// An agent that gets no answer runs the call, or waits. What is made to keep this check busy is refused in time.
+// An agent that gets no answer runs the call, or waits. What is made to keep this check busy gets its answer in time, and it is no.
 {
   const long = `${'a'.repeat(40)}b`;
+  const busy = `cat ${'*a'.repeat(12)}c`;
   put(long, 'x\n');
+  const bin = path.join(path.dirname(project), 'bin'); // a git that never ends
+  if (process.platform !== 'win32') {
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\ntrap "" TERM\nsleep 60\n', { mode: 0o755 });
+    spawnSync('mkfifo', [path.join(project, '.gitmodules')]); // and a file that never comes
+  }
+  for (let i = 0; i < 160; i += 1) put(`packages/p${i}/index.js`, 'x\n');
   await askAll([
-    `cat ${'*'.repeat(60)}v; cat .env`,
-    `cat ${'*a'.repeat(12)}c; cat .env`,
-    `x=${long}; echo \${x//${'*a'.repeat(20)}c/y}; cat .env`,
-    `${'echo a; '.repeat(60_000)}cat .env`,
-  ].map((command) => ({ command, want: 'refused' })));
-  await ask({ command: `ls ${'*'.repeat(60)}v src/***.js`, want: 'allowed' });
-  fs.rmSync(path.join(project, long));
+    { command: busy, want: 'refused', says: /more than 10 seconds/ },
+    { command: busy, want: 'refused', says: /more than 10 seconds/, agent: 'copilot', payload: { toolName: 'bash', toolArgs: JSON.stringify({ command: busy }), cwd: project } },
+    { command: `${'echo a; '.repeat(60_000)}cat .env`, want: 'refused' },
+    { command: `x=${long}; echo \${x//${'*a'.repeat(20)}c/y}; cat .env`, want: 'refused' },
+    { command: `cat ${'*'.repeat(60)}v; cat .env`, want: 'refused' },
+    { command: `ls ${'*'.repeat(60)}v src/***.js`, want: 'allowed' },
+    { command: 'rg x src', want: 'allowed' },
+    { command: "rg -g '*.js' x packages/*; git checkout -- packages/*", want: 'allowed' },
+    ...(process.platform === 'win32' ? [] : [{ command: 'rg x src; rg x clean; rg x linked; rg x many; cat .env', want: 'refused', env: { PATH: `${bin}:${process.env.PATH}` } }]),
+  ]);
+  for (const one of [long, 'packages', '.gitmodules']) fs.rmSync(path.join(project, one), { recursive: true, force: true });
 }
 
 // What an edit takes out, or a patch only shows, stands on the disk already.

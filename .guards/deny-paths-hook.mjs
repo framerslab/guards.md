@@ -4239,14 +4239,27 @@ function compilePolicyFromPrompt(rawPrompt, options = {}) {
 
 function runHookRuntime(deps) {
   const {
-    fs: hFs,
     path: hPath,
     fileURLToPath: hFileUrlToPath,
-    execFileSync: hExecFileSync,
     runInNewContext: hRunInNewContext,
     StringDecoder: HStringDecoder,
     importMetaUrl,
   } = deps;
+  // A named pipe or a device can keep its reader waiting for ever, and no limit of time ends that.
+  const hFs = Object.create(deps.fs, {
+    readFileSync: {
+      value: (file, ...rest) => {
+        if (typeof file === 'string' && !deps.fs.statSync(file).isFile()) throw Object.assign(new Error(`${file} is not a file`), { code: 'EISDIR' });
+        return deps.fs.readFileSync(file, ...rest);
+      },
+    },
+  });
+  // A program that is asked ends with the time there is for the call. JavaScript waits for it, whatever the limit says.
+  let callUntil = Infinity;
+  const hExecFileSync = (program, args, options) => {
+    const left = Math.max(1, callUntil - Date.now());
+    return deps.execFileSync(program, args, left === Infinity ? options : { ...options, timeout: Math.min(options.timeout || left, left), killSignal: 'SIGKILL' });
+  };
 
   const HOOK_DIR = hPath.dirname(hFileUrlToPath(importMetaUrl));
   const INSTALLED_REPO_ROOT = hPath.resolve(HOOK_DIR, '..');
@@ -5553,9 +5566,17 @@ function runHookRuntime(deps) {
       hRunInNewContext('out = work()', box, { timeout: Math.max(1, Math.ceil(ms)) });
     } catch (err) {
       if (!err || err.code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw err;
+      if (Date.now() >= callUntil) refuseLate(); // two limits that run out in the same moment count as one, and the call's own would be lost
       return undefined;
     }
     return box.out;
+  }
+  // The answer when the time for the call is over.
+  function refuseLate() {
+    const said = `GUARDS.md hook: this ${toolName || 'call'} call takes more than ${CALL_TIME_MAX_MS / 1000} seconds to check`;
+    if (rootPolicy.mode !== 'dry-run') emitProtocolDeny(`${said} (failing closed). Ask for it in shorter pieces`);
+    process.stderr.write(`[dry-run] ${said}, so it was not judged\n`);
+    emitProtocolAllow();
   }
 
   // The place of the first text a search pattern matches, -1 for none. A text that could not be read (null) counts as one that does.
@@ -6207,10 +6228,10 @@ function runHookRuntime(deps) {
   }
 
   // The files git lists under a folder, or null when it is in no repository. A repository inside it is listed too.
-  function listedByGit(absRoot, args, depth = 0) {
+  function listedByGit(absRoot, args, depth = 0, folders = []) {
     let raw;
     try {
-      raw = hExecFileSync('git', ['-c', 'safe.directory=*', '-c', 'core.fsmonitor=false', '-C', absRoot, 'ls-files', '-z', ...args], {
+      raw = hExecFileSync('git', ['-c', 'safe.directory=*', '-c', 'core.fsmonitor=false', ...(folders.length > 0 ? ['--literal-pathspecs'] : []), '-C', absRoot, 'ls-files', '-z', ...args, ...(folders.length > 0 ? ['--', ...folders] : [])], {
         encoding: 'utf8',
         maxBuffer: 256 * 1024 * 1024,
         stdio: ['ignore', 'pipe', 'ignore'],
@@ -6223,7 +6244,7 @@ function runHookRuntime(deps) {
     const inner = [];
     try {
       const modules = hFs.readFileSync(hPath.join(absRoot, '.gitmodules'), 'utf8');
-      for (const m of modules.matchAll(/^\s*path\s*=\s*(.+?)\s*$/gm)) inner.push(`${m[1]}/`);
+      for (const m of modules.matchAll(/^\s*path\s*=\s*(.+?)\s*$/gm)) if (folders.length === 0 || folders.some((one) => m[1].startsWith(`${one}/`))) inner.push(`${m[1]}/`);
     } catch {
       // no submodules
     }
@@ -6235,12 +6256,49 @@ function runHookRuntime(deps) {
     return files;
   }
 
+  const LISTED = ['--cached', '--others', '--exclude-standard'];
+  const IGNORED = ['--others', '--ignored', '--exclude-standard', '--directory']; // a folder that is ignored whole stands there as one entry
+
+  // What listedByGit says of many folders, in one go: git takes some 40 ms to start, and packages/* can be hundreds of folders. It gives
+  // none for a repository of its own and for a folder git lists nothing in. Those are asked one by one.
+  function listedInEach(cwd, folders, ignoredToo) {
+    const each = new Map();
+    const near = folders.filter((abs) => !hFs.existsSync(hPath.join(abs, '.git'))).map((abs) => hPath.relative(cwd, abs).replace(/\\/g, '/')).filter((rel) => rel !== '' && !/^(?:\.\.(?:\/|$)|\/|[A-Za-z]:)/.test(rel));
+    if (near.length < 4) return each;
+    const sorted = (args) => {
+      const held = new Map(near.map((rel) => [rel, []]));
+      for (let i = 0; i < near.length; i += 200) {
+        const all = listedByGit(cwd, args, 0, near.slice(i, i + 200));
+        if (!all) return null;
+        for (const file of all) for (let at = file.lastIndexOf('/', file.length - 2); at > 0; at = file.lastIndexOf('/', at - 1)) held.get(file.slice(0, at))?.push(file.slice(at + 1));
+      }
+      return held;
+    };
+    const listed = sorted(LISTED);
+    const ignored = listed && ignoredToo ? sorted(IGNORED) : null;
+    for (const rel of near) if (!listed || listed.get(rel).length > 0) each.set(hPath.resolve(cwd, rel), { listed: listed && listed.get(rel), ignored: (ignored && ignored.get(rel)) || [] });
+    return each;
+  }
+
   // What git says, as fields, or null when it says nothing. That there is no such revision, or no repository, is an answer (`missing` for
   // exit 1 of rev-parse -q and config --get). When it did not answer in time, or said too much, gitSlow says so. Never over the network.
   let gitUntil;
   const gitRoots = new Map(); // folder -> the top of its repository: asked once a call
   let gitSlow = false;
+  const gitSaid = new Map(); // git checkout -- packages/* asks for the same file once for every folder
   function askGit(absRoot, args, short = false, missing = null) {
+    const question = [absRoot, short, ...args].join('\0');
+    if (!gitSaid.has(question)) {
+      const before = gitSlow;
+      gitSlow = false;
+      gitSaid.set(question, { said: askGitNow(absRoot, args, short, 'missing'), slow: gitSlow });
+      gitSlow = before;
+    }
+    const { said, slow } = gitSaid.get(question);
+    if (slow) gitSlow = true;
+    return said === 'missing' ? missing : said && [...said];
+  }
+  function askGitNow(absRoot, args, short, missing) {
     if (short) gitUntil ??= Date.now() + 2600;
     const timeout = short ? Math.min(gitUntil - Date.now(), short === true ? 2600 : short) : 6000;
     if (timeout <= 0) {
@@ -6484,7 +6542,7 @@ function runHookRuntime(deps) {
   function rgTypeGlobs(type) {
     if (typeList === null) {
       try {
-        typeList = hExecFileSync('rg', ['--no-config', '--type-list'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+        typeList = hExecFileSync('rg', ['--no-config', '--type-list'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 });
       } catch {
         typeList = '';
       }
@@ -8538,14 +8596,15 @@ function runHookRuntime(deps) {
             return !taking && isType(rel.slice(rel.lastIndexOf('/') + 1)) && (hidden || !rel.split('/').some((part) => part.startsWith('.')));
           };
           const places = roots.length > 0 ? roots.flatMap((w) => pathsOf(w, cwd)) : ['.'];
+          const together = everything || (lists && !handed.read) ? new Map() : listedInEach(cwd, places.map((root) => hPath.resolve(cwd, root)).filter(isFolder), taking);
           for (const root of places) {
             const abs = hPath.resolve(cwd, root);
             if (lists && !handed.read) continue;
             let files = null;
             if (!everything && isFolder(abs)) {
-              const listed = listedByGit(abs, ['--cached', '--others', '--exclude-standard']);
+              const { listed, ignored } = together.get(abs) || { listed: listedByGit(abs, LISTED) };
               // A glob that names an ignored file brings it back.
-              const back = listed && taking ? listedByGit(abs, ['--others', '--ignored', '--exclude-standard', '--directory']) || [] : [];
+              const back = listed && taking ? ignored || listedByGit(abs, IGNORED) || [] : [];
               files = listed && !(roots.length > 0 && listed.length === 0) ? beside(abs, [...listed, ...back]) : null;
             }
             searchFolder(head, root, cwd, {
@@ -10066,11 +10125,8 @@ function runHookRuntime(deps) {
     }
     return true;
   };
-  if (!atMost(CALL_TIME_MAX_MS, judgeCall)) {
-    const said = `GUARDS.md hook: this ${toolName || 'call'} call takes more than ${CALL_TIME_MAX_MS / 1000} seconds to check (failing closed). Ask for it in shorter pieces`;
-    if (rootPolicy.mode !== 'dry-run') emitProtocolDeny(said);
-    process.stderr.write(`[dry-run] ${said}\n`);
-  }
+  callUntil = Date.now() + CALL_TIME_MAX_MS;
+  if (!atMost(CALL_TIME_MAX_MS, judgeCall)) refuseLate();
 
   emitProtocolAllow();
 }

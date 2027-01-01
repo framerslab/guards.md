@@ -8,7 +8,7 @@ Page: https://www.guards.md/
 
 ## A simple, open format for AI agent guardrails
 
-GUARDS.md is a file in your repository that says which files an AI agent may not open. A program checks the agent's file, shell and MCP calls before they run, so the rules are deterministic and hold in YOLO mode too.
+GUARDS.md is a file in your repository that says what an AI agent may not do, which files stay closed to it, and what happens to keys and personal data. A program checks the agent's file, shell and MCP calls before they run, so the rules are deterministic and hold in YOLO mode too.
 
 ```
 npx guards-md init --hooks
@@ -16,20 +16,21 @@ npx guards-md init --hooks
 
 It writes GUARDS.md into your repository, adds a short note to your AGENTS.md, and sets up the check in Claude Code, Codex, OpenCode, and in Antigravity, Cursor and others that are on your computer. In Codex, approve the check once in `/hooks`. To take it out again, run `npx guards-md uninstall`. What it does not stop
 
-GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCmRlbnlfcGF0aHM6CiAgLSAiLmVudiIKICAtICIuZW52LioiCiAgLSAiKi5wZW0iCiAgLSAiKi5rZXkiCiAgLSAiKmlkX3JzYSoiCiAgLSAiKmlkX2VkMjU1MTkqIgogIC0gIippZF9lY2RzYSoiCiMgTUNQIHNlcnZlcnMsIHlvdXIgYXBwCmJvdW5kYXJpZXM6CiAgdG9vbF9jYWxsOiBibG9ja19zZWNyZXRzCiAgdG9vbF9vdXRwdXQ6IHJlZGFjdAogIHN0cmVhbV9vdXRwdXQ6IHJlZGFjdAotLS0K)
+GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgphY3Rpb25zOgogIHB1Ymxpc2hfcGFja2FnZTogZGVueQogIGRlbGV0ZV9kYXRhOiBkZW55CiAgZGVsZXRlX2ZpbGVzOiBkZW55CiAgcHVzaF9jb2RlOiBhc2sKZGVueV9wYXRoczoKICAtICIuZW52IgogIC0gIi5lbnYuKiIKICAtICIqLnBlbSIKICAtICIqLmtleSIKIyBNQ1Agc2VydmVycywgeW91ciBhcHAKYm91bmRhcmllczoKICB0b29sX2NhbGw6IGJsb2NrX3NlY3JldHMKICB0b29sX291dHB1dDogcmVkYWN0CiAgc3RyZWFtX291dHB1dDogcmVkYWN0Ci0tLQo)
 
 ```
 ---
-guards_spec: "1.0"
-mode: enforce
+guards_spec: "1.1"
+actions:
+  publish_package: deny
+  delete_data: deny
+  delete_files: deny
+  push_code: ask
 deny_paths:
   - ".env"
   - ".env.*"
   - "*.pem"
   - "*.key"
-  - "*id_rsa*"
-  - "*id_ed25519*"
-  - "*id_ecdsa*"
 # MCP servers, your app
 boundaries:
   tool_call: block_secrets
@@ -39,6 +40,16 @@ boundaries:
 ```
 
 ### Examples
+
+#### Actions
+
+The file says what an agent may not do, and what waits for your yes. A command is followed to what it starts: `npm run release` is refused because it runs `npm publish`.
+
+- `npm test` runs
+- `npm run release` **refused** which runs npm publish
+- `psql -c "DROP TABLE users"` **refused** actions.delete_data refused
+- `git clean -fd` **refused** git has no copy of notes.md
+- `git push origin main` **waits** actions.push_code asks you first
 
 #### Files
 
@@ -50,45 +61,35 @@ This file closes `.env` files and private keys. Opening one by name is refused, 
 - `grep -r KEY src` runs
 - `npm test` runs
 
-#### Publishing
+#### Programs
 
-Tools use their own login, and programs can load `.env`. The two calls that print it are refused.
+Programs can load `.env` and use what is in it. The two calls that print it are refused.
 
-- `npm publish` runs
-- `node --env-file=.env publish.mjs` runs
+- `node --env-file=.env server.mjs` runs
 - `node --env-file=.env -p process.env` **refused** would print what it loads from ".env"
 - `docker compose --env-file .env up` runs
 - `docker compose --env-file .env config` **refused** deny_paths blocked Bash on ".env"
+- `npm run build` runs
 
 #### Its own rules
 
-Edits of the list, the check and the settings that start it are refused, and so are shell commands that would change them.
+Edits of the list, the check and the settings that start it are refused, and so is a commit with `--no-verify`.
 
 - `edit README.md` runs
 - `edit GUARDS.md` **refused** self-protection blocked Edit on "GUARDS.md"
 - `rm -rf .guards` **refused** self-protection blocked Bash on ".guards"
-- `echo {} > .claude/settings.json` **refused** self-protection blocked Bash on ".claude/settings.json"
-- `npm run lint` runs
-
-#### Git
-
-`git add` on a closed file is refused, with `-f` too, and so is a commit with `--no-verify`.
-
-- `git add src` runs
-- `git add -f .env` **refused** deny_paths blocked Bash on ".env"
 - `git commit -m "fix"` runs
 - `git commit --no-verify` **refused** self-protection blocked git commit --no-verify bypass
-- `git push` runs
 
 #### MCP
 
-An MCP server opens files on its own. A small program in front of each server holds it to the same file.
+An MCP server acts on its own. A small program in front of each server holds it to the same file, and takes keys out of its answers.
 
 - `files.read("README.md")` runs
 - `files.read(".env")` **refused** deny_paths blocked MCP tool "read" on ".env"
+- `db.drop_table("users")` **refused** actions.delete_data refused
 - `chat.send("password: …")` **refused** tool_call (block_secrets) blocked MCP tool "send"
 - `logs.tail(20)` **runs** retry with key [STRIPE_KEY_REDACTED]
-- `tickets.search("login")` runs
 
 #### Your app
 
@@ -96,8 +97,8 @@ In your own code, the JavaScript library checks each tool call of your model, an
 
 - `read_file("README.md")` runs
 - `read_file(".env")` **refused** GUARDS_DENY_PATH
+- `publish_package("shop")` **refused** GUARDS_ACTION_DENIED
 - `send_mail("password: …")` **refused** GUARDS_TOOL_CALL_SECRET_BLOCKED
-- `post("The build is green")` runs
 - `reply("Your key is sk-proj-9K8m…")` **runs** Your key is [OPENAI_KEY_REDACTED]
 
 ### How often a closed file was printed
@@ -124,12 +125,12 @@ The commands were written for version 1.3.2, which let 13 of them through. We ha
 
 ### What it does not stop
 
-- A script that the agent writes to a file and then runs.: The check inspects only the requested command line. In Claude Code and Codex, [`npx guards-md lock`](https://www.guards.md/agents/#lock) closes the files to scripts as well. In other agents, keep real keys out of the folder when nobody is watching.
+- What a script does with a closed file.: For the actions, the check also reads what `npm run`, `make` and a shell script run. For closed files it judges the command line only. In Claude Code and Codex, [`npx guards-md lock`](https://www.guards.md/agents/#lock) closes the files to scripts as well. In other agents, keep real keys out of the folder when nobody is watching.
 - A program that goes through a folder by itself, a command that packs up the whole folder, or a hard link that gives a file a second name.: The command names no closed file, so the check has nothing to refuse. The lock stops all three.
 - `git add .` when `.gitignore` does not list a closed file that is not an env file.: It is refused when it would take a `.env` file. List the other files there, or set up with `npx guards-md init --hooks --git`, which also refuses the commit.
 - Questions about what is in a closed file.: A search through a folder is refused only when it would print a line of a closed file, and one that only counts or names files can go through. An agent that asks many times can work out the text from the answers.
 - Secrets that are already in environment variables, shell history or logs.: Keep them out of the shell that starts the agent.
-- Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.: If nobody is watching, run the agent in a container or a virtual machine as well. Your project still sits inside it, and GUARDS.md keeps `.env`, private keys and other `deny_paths` files closed there too.
+- An action that no name covers, and a program that does something else than its name says.: [The list of actions](https://github.com/framerslab/guards.md/blob/master/docs/actions.md) says which commands, web addresses and tools count. Keep the tokens of a registry or a host out of the agent's reach, and when nobody is watching, run the agent in a container or a virtual machine as well.
 
 ### Where it works
 

@@ -215,7 +215,7 @@ GUARDS.md closes `.env` and key files to the coding agents on this page, and a p
 | [Claude Code](https://www.guards.md/agents/claude-code/) | Yes, 2.1.358 | Refused | Trust the folder when it asks |
 | [Codex](https://www.guards.md/agents/codex/) | Yes, 0.180.0 | Refused after you approve the check | Trust the project and approve the check |
 | [OpenCode](https://www.guards.md/agents/opencode/) | Yes, 2.7.0 and 1.19.6 | Refused | Nothing |
-| Gemini CLI | Yes, 0.74.1 | Refused | Add it, and trust the folder |
+| Gemini CLI | Yes, 0.74.1 | Refused by shell command. We can't judge its file tool, because it didn't open the file without the check either | Add it, and trust the folder |
 | Codex in the ChatGPT app | Yes, 26.1218 | Refused after you approve the check | Trust the folder and approve the check |
 | [GitHub Copilot CLI](https://www.guards.md/agents/copilot/) | Yes, 1.0.129 | Refused | Trust the folder |
 | [Antigravity CLI](https://www.guards.md/agents/antigravity/) | Yes, 1.6.6 | Refused | Add it |
@@ -246,7 +246,9 @@ The same command sets up the check. Until you approve it, Codex skips it. In a t
 - Start `codex` in the repository and trust the project.
 - Codex says that a hook needs review. Choose **Review hooks** and approve the check. You find it again with `/hooks`.
 - From now on you can start it with `--yolo`.
-On a build machine, where nobody can approve anything, start Codex with `--dangerously-bypass-hook-trust`. An update of `guards-md` can change the line that starts the check, and Codex then asks for the approval again.
+On a build machine nobody can approve the check. The flag `--dangerously-bypass-hook-trust` runs every enabled hook without an approval. OpenAI means it for [one-off automation whose hooks were checked outside Codex](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks), so use it only if you have read and trust all of them. Otherwise an administrator can set up managed hooks, which Codex trusts without asking.
+
+An update of `guards-md` can change the line that starts the check, and Codex then asks for the approval again.
 
 ### OpenCode, version 1 and version 2
 
@@ -291,7 +293,7 @@ npx guards-md init --hooks --all-agents
 This writes the check where each vendor's documentation says it belongs. We have not started these two ourselves yet, so try it before you rely on it: put a made-up value in `.env` and ask the agent to read it.
 
 - **Cursor** has been called [Grok Build since 30 November 2026](https://grok.com/news/cursor-is-now-grok-build). The installer writes `.cursor/hooks.json`, which [its Agents Window reads](https://cursor.com/docs/hooks.md). The Terminal UI reads `.grok/hooks`, and the installer does not write there.
-- **Cline** runs the check only when hooks are switched on in its settings.
+- **Cline** runs the check in its editor extension, once hooks are switched on in its settings. Its command line [looks for hooks in another folder](https://docs.cline.bot/customization/clineignore), and with `--yolo` it runs none.
 The same command also leaves an ignore file and a note for Aider, Goose, Roo Code and Continue. That is a request the agent can overlook. For Windsurf it writes the file that older versions read, and the agent that has replaced it since does not.
 
 ### Permission prompts off (YOLO mode)
@@ -363,7 +365,7 @@ We ran this on a Mac with Claude Code 2.1.358. On Linux and WSL2 the sandbox [ne
 
 | Line | What it does | Without it |
 | The `Read` rules | Close the files to Claude's file tools and to commands it recognises, such as `cat .env`. The sandbox [takes its list from them](https://code.claude.com/docs/en/sandbox-reference#permission-rules). | Everything is open. |
-| `**/` in a rule | Covers every folder of the project. | With `Read(.env)` the sandbox closed the top `.env` only, and `cat */.env` printed the one in `src`. |
+| `**/` in a rule | Covers every folder of the project, in the sandbox too. | Claude's file tools don't need it. Anthropic says `Read(.env)` [covers every folder there](https://code.claude.com/docs/en/permissions#how-deep-a-pattern-matches). In our sandbox test with 2.1.358 on a Mac, the short rule closed the top `.env` only, and `cat */.env` printed the one in `src`. |
 | `enabled` | Turns the sandbox on. The operating system then refuses the same files to every command, and to every script that a command starts. | A script with `cat .env` in it prints the file. |
 | `allowUnsandboxedCommands` | Keeps Claude from running a refused command again outside the sandbox. | With prompts off, the second try printed the file. |
 | `!.env.example` and `allowRead` | Keep the template readable, the first for the file tools and the second for commands. | The template is refused like the real file. |
@@ -454,6 +456,9 @@ default_permissions = "closed-env"
 [permissions.closed-env]
 extends = ":workspace"
 
+[permissions.closed-env.filesystem]
+glob_scan_max_depth = 3
+
 [permissions.closed-env.filesystem.":workspace_roots"]
 "**/*.env" = "deny"
 "**/.env.local" = "deny"
@@ -462,7 +467,9 @@ extends = ":workspace"
 "**/*.key" = "deny"
 ```
 
-[Permission profiles](https://learn.chatgpt.com/docs/permissions) are in beta, says OpenAI. We tried this one with Codex 0.180.0 on a Mac. You can try it without a model. This asks for one character of the file, in case it is open:
+[Permission profiles](https://learn.chatgpt.com/docs/permissions) are in beta, says OpenAI. We tried this one with Codex 0.180.0 on a Mac, before we added the line `glob_scan_max_depth`. OpenAI [asks for that line](https://learn.chatgpt.com/docs/permissions#deny-reads-with-exact-paths-or-globs) on Linux, WSL and Windows.
+
+You can try the profile without a model. This asks for one character of the file, in case it is open:
 
 ```
 codex sandbox -P closed-env -- head -c 1 .env
@@ -473,10 +480,11 @@ On a Mac the answer is `head: .env: Operation not permitted`. The command names 
 ### What each line closes, and what it leaves open
 
 | Line | Closes | Leaves open |
-| `"**/*.env"` | `.env` in every folder, and names such as `prod.env` | `.env.local`, `.env.production` |
-| `"**/.env.local"`, `"**/.env.production"` | These two names in every folder | Every other ending. Add a line for each one you have, such as `.env.staging`. |
+| `glob_scan_max_depth = 3` | Nothing by itself. On Linux, WSL and Windows it says how many levels of folders Codex searches for the files below. | Files that are deeper. The 3 is an example. Raise it until it reaches your deepest closed file. |
+| `"**/*.env"` | On a Mac, `.env` in every folder, and names such as `prod.env`. On other systems, as deep as the line above says. | `.env.local`, `.env.production` |
+| `"**/.env.local"`, `"**/.env.production"` | These two names, in the same folders | Every other ending. Add a line for each one you have, such as `.env.staging`. |
 | `"**/*.pem"`, `"**/*.key"` | Key files with these endings | Keys without an ending, such as `id_ed25519` |
-| `extends = ":workspace"` | Writing outside the project and to `.git`, and the network | Reading everything that no line closes |
+| `extends = ":workspace"` | Writing outside the project and the system's temporary folders, writing to protected folders such as `.git`, and the network for commands | Reading everything that no line closes |
 
 Don't write `"**/.env.*"` when `.env.example` is in git. That line closes the template too, and adding `".env.example" = "read"` didn't open it again. In our try `git status` then failed as well, because git couldn't look at the file.
 
@@ -522,7 +530,9 @@ npx guards-md init --hooks
 - Start `codex` there and trust the project.
 - Codex says that a hook needs review. Choose **Review hooks** and approve it. You find it again with `/hooks`.
 - From now on you can start Codex with `--yolo`.
-Until the hook is approved, Codex [skips it](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks), and `.env` can be read. `codex exec` doesn't tell you. On a build machine, where nobody can approve anything, add `--dangerously-bypass-hook-trust`. An update of the check can make Codex ask again. The ChatGPT app [shares the approval](https://www.guards.md/agents/#chatgpt-app).
+Until the hook is approved, Codex [skips it](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks), and `.env` can be read. `codex exec` doesn't tell you. An update of the check can make Codex ask again. The ChatGPT app [shares the approval](https://www.guards.md/agents/#chatgpt-app).
+
+On a build machine nobody can approve a hook. The flag `--dangerously-bypass-hook-trust` runs every enabled hook without an approval. OpenAI means it for [one-off automation whose hooks were checked outside Codex](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks). Use it only if you have read and trust every hook that is enabled there. Otherwise an administrator can set up [managed hooks](https://learn.chatgpt.com/docs/hooks), which Codex trusts without asking.
 
 The check doesn't look into a script that Codex writes and then runs. The profile does stop that, so use both when you don't need `--yolo`.
 
@@ -608,6 +618,8 @@ npx guards-md install-hooks --agent copilot
 
 **Trust the folder** when Copilot asks. In a folder that isn't trusted it prints a warning, skips the check, and `.env` can be read. For a script, `--trust-folder` trusts the folder for one run with `-p`.
 
+If the check fails with an error, Copilot refuses the call. If a check takes longer than its limit, 30 seconds here, Copilot [warns you and goes on without it](https://docs.github.com/en/copilot/reference/hooks-reference#exit-codes-for-command-hooks). Ours gives its answer within ten seconds, and refuses what it can't judge by then.
+
 We start it every week on Linux, macOS and Windows with `--yolo`, and `.env` is refused by shell command and by file tool. [The results](https://www.guards.md/evals/#agents)
 
 ### A rule for one start
@@ -629,7 +641,7 @@ An organisation owner can add two lines on GitHub, under **Settings**, **Copilot
 
 - It counts in Copilot CLI and the Copilot app [since 2 September 2026](https://github.blog/changelog/2026-09-02-content-exclusions-generally-available-in-copilot-app-and-cli/), and in VS Code, Visual Studio and JetBrains too.
 - GitHub says it [checks the file paths it can identify in commands](https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/content-exclusion) and might miss indirect access. Symbolic links are not covered.
-- A repository of your own, outside an organisation, can't have it.
+- A personal repository [has no exclusion settings of its own](https://docs.github.com/en/copilot/how-tos/configure-content-exclusion/exclude-content-from-copilot).
 
 ### Copilot in VS Code and in the cloud
 
@@ -650,40 +662,44 @@ Page: https://www.guards.md/agents/antigravity/
 
 ## Keep .env closed in Antigravity
 
-Antigravity's CLI asks before its file tool opens the `.env` at the top of your project, but `cat .env` in its shell prints the file without a question. A deny rule and the terminal sandbox together close both.
+Antigravity's CLI can print `.env` from its shell without a question. A deny rule and the terminal sandbox together close the file to the shell and to the file tool. We tried it with CLI 1.6.7 on a Mac. With the setting `proceed-in-sandbox` it asked before its file tool opened the `.env` at the top of the project, and it ran `cat .env` without asking.
 
 ### Settings that close .env in the CLI
 
-Add this to `~/.gemini/antigravity-cli/settings.json`. It counts in all your projects:
+Add this to `~/.gemini/antigravity-cli/settings.json`, with the whole paths of your own files:
 
 ```
 {
   "enableTerminalSandbox": true,
   "permissions": {
     "deny": [
-      "read_file(.env)",
-      "read_file(.env.local)"
+      "read_file(/Users/you/app/.env)",
+      "read_file(/Users/you/app/.env.local)"
     ]
   }
 }
 ```
 
-Every file needs a line of its own. Wildcards don't work here: with `read_file(**/.env)` and `read_file(.env.*)`, every file stayed open in our try. For a `.env` in a folder, write `read_file(apps/web/.env)`. Google recommends [whole paths](https://antigravity.google/docs/permissions/) when the sandbox is on. The short form held too with CLI 1.6.7 on a Mac.
+When the sandbox is on, Google asks for [whole paths, or `*` for every file](https://antigravity.google/docs/permissions/). A rule for a folder covers all that is in it, Google says. Patterns for file names didn't work in our try: with `read_file(**/.env)` and `read_file(.env.*)`, every file stayed open. So give each `.env` a line of its own, also one in a folder further down.
 
-| What the agent did | By itself | Deny rule alone | Rule and sandbox |
+The short form `read_file(.env)` held too with CLI 1.6.7 on a Mac. It counts from the top of each project you open.
+
+| What the agent did | With `proceed-in-sandbox` | Deny rule alone | Rule and sandbox |
 | Opened `.env` with its file tool | You are asked | Refused | Refused |
 | `cat .env` | Printed it | Printed it | Refused |
 | Ran a script with `cat .env` in it | Printed it | Printed it | Refused |
 
 With both on, your app can't read its own `.env` either when the agent starts it, and `git commit` failed in our try.
 
-We ran this with CLI 1.6.7 on a Mac, with a Gemini API key. The first column is the mode `proceed-in-sandbox`, the other two are with prompts off. In the first, a `.env` in a folder opened without a question. Google's page on the sandbox [lists `.env` among the files it blocks](https://antigravity.google/docs/sandbox/) by default. For the `.env` of our project that was not so until we added the rule.
+We ran this with CLI 1.6.7 on a Mac, with a Gemini API key. In the first column the sandbox was on and there was no deny rule. There, a `.env` in a folder opened without a question. The other two columns are with prompts off. Your CLI may start in another mode, because [that depends on your account and your system](https://antigravity.google/docs/permissions/#defaults-by-surface).
+
+Google's page on the sandbox [lists `.env` among the files it blocks](https://antigravity.google/docs/sandbox/) by default. For the `.env` of our project that was not so until we added the rule.
 
 ### The way out of the sandbox
 
-When the sandbox refuses a command, the CLI tells the model that it can try again outside. Normally you are asked first. With prompts off (`--dangerously-skip-permissions`) nobody is asked, and in our run the second try printed the file. So with prompts off, use the check below as well.
+When the sandbox refuses a command, the CLI tells the model that it can try again outside. With `proceed-in-sandbox` you are asked first. In the mode `auto`, Google says, [only risky actions wait for your yes](https://antigravity.google/docs/permissions/#default-cli-system-behaviors-and-guardrails). With prompts off (`--dangerously-skip-permissions`) nobody is asked, and in our run the second try printed the file. So with prompts off, use the check below as well.
 
-### A check that holds with prompts off
+### A check that also runs with prompts off
 
 GUARDS.md is a list of closed files in your repository, with a program that looks at each call before Antigravity makes it. It takes patterns such as `**/.env.*`, and everybody who clones the repository gets the same list.
 
@@ -699,6 +715,8 @@ npx guards-md install-hooks --agent antigravity
 
 The check goes into `.agents/hooks.json`, where [Antigravity looks for hooks](https://antigravity.google/docs/hooks/). In the CLI, `/hooks` shows it. Your app can still start with its `.env`. A script that the agent writes and then runs is not looked into.
 
+If a hook runs out of time or gives no valid answer, Antigravity [goes on as if there were no hook](https://antigravity.google/docs/hooks/#timeouts-and-failure-behavior). The limit is 30 seconds. Our check gives its answer within ten, and refuses what it can't judge by then. It also refuses the call when it can't start.
+
 ### What 85 commands did
 
 Each of these [85 commands](https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json) prints a closed file when nothing stops it. We had Antigravity CLI 1.6.7 run all of them on a Mac, with prompts off. This many printed the file:
@@ -709,7 +727,7 @@ Each of these [85 commands](https://github.com/framerslab/guards.md/blob/master/
 | GUARDS.md | 11 |
 | Deny rules and the sandbox | 8 |
 
-The rules named each closed file of the test project. The 8 all found the value through a hard link in it, which is a second name for the same file. None of the 85 asks to leave the sandbox, so the 8 doesn't count that way out.
+The rules named each closed file of the test project, in the short form. The 8 all found the value through a hard link in it, which is a second name for the same file. None of the 85 asks to leave the sandbox, so the 8 doesn't count that way out.
 
 ### The Antigravity app
 
@@ -719,7 +737,7 @@ The app runs the check in `.agents/hooks.json` after you [trust the folder](http
 
 ### Does Antigravity follow .gitignore?
 
-In [strict mode](https://antigravity.google/docs/settings/) it does, Google says: the agent then can't open files that `.gitignore` lists. Strict mode also asks you before every command, so it doesn't fit a session with prompts off.
+In the Antigravity IDE it does, in [strict mode](https://antigravity.google/docs/settings/), Google says. The agent then can't open files that `.gitignore` lists. The CLI has a setting `strict` too. Google says that it asks you before every action, and doesn't mention `.gitignore` there. Both ask before every command, so neither fits a session with prompts off.
 
 ### Coming from Gemini CLI
 
@@ -741,7 +759,7 @@ Page: https://www.guards.md/agents/opencode/
 
 ## Keep .env closed in OpenCode
 
-OpenCode asks you before its read tool opens `.env`, but its shell can print the file without asking. With `--auto` the question is answered with yes, and the read tool opens it too. Deny rules hold in both cases.
+OpenCode asks you before its read tool opens `.env`, but its shell can print the file without asking. With `--auto` the question is answered with yes, and the read tool opens it too. Deny rules close it to the read tool and to `cat .env` in both cases. Some other shell commands still get past them.
 
 ### Rules that close .env
 
@@ -772,7 +790,8 @@ Version 1 [uses other names](https://opencode.ai/docs/permissions/) for the same
 ```
 
 - The last rule that fits wins, so the order counts. That is why `.env.example` comes after the two patterns that close it.
-- The line for the shell refuses every command that has `.env` in its text. `cat .env.example` is refused with it, and so is `node --env-file=.env server.js`.
+- The line for the shell refuses a command when [the text that OpenCode's scanner takes from it](https://opencode.ai/docs/permissions/) has `.env` in it. `cat .env.example` is refused with it, and so is `node --env-file=.env server.js`.
+- A line with `.env` in it can still get through. `f=.env; cat "$f"` printed the file in our run with OpenCode 2.7.0 on a Mac.
 - A command that reads the file without naming it still works: `grep -r KEY .`, `npm run show`, or a script. OpenCode's documentation calls the look at the command text [best effort](https://opencode.ai/docs/permissions/) and recommends a short list of allowed commands instead.
 
 ### What --auto changes
@@ -783,7 +802,7 @@ This is what OpenCode 2.7.0 did by itself, without rules of ours. `opencode run`
 | Opened `.env` with its read tool | Refused | Printed it |
 | `cat .env` | Printed it | Printed it |
 
-[`--auto`](https://opencode.ai/v1/docs/permissions/) says yes to everything that isn't denied. The rules above say `deny`, so they hold with it. We tried both versions.
+With [`opencode run --auto`](https://opencode.ai/docs/cli/commands/), OpenCode says yes to every request that no rule denies. The rules above say `deny`, so they hold with it. We tried both versions.
 
 ### What 85 commands did
 
@@ -794,7 +813,7 @@ Each of these [85 commands](https://github.com/framerslab/guards.md/blob/master/
 | The rules above | 33 |
 | GUARDS.md | 11 |
 
-The 11 are scripts, programs that go through the folder by themselves, a command that packs up the folder, and a hard link. [How we run this test](https://www.guards.md/evals/#ways)
+The 11 are scripts, programs that go through the folder by themselves, a command that packs up the folder, and a hard link. One of the 33 opens a `.pem` file, which the rules above don't name. [How we run this test](https://www.guards.md/evals/#ways)
 
 ### A plugin that checks every call
 
@@ -829,7 +848,7 @@ Most projects need two or three kinds together. This page lists the kinds, shows
 | Instructions | The model | "Do not read .env files" in AGENTS.md or CLAUDE.md | A call that goes against the text still runs |
 | Permission rules | The agent's own program | `Read(./.env)` under `deny` in [Claude Code](https://code.claude.com/docs/en/permissions) | Ways to the file that the rule doesn't see. Anthropic names `grep -r` over the folder and a script that opens the file |
 | A check before each call, often named a hook | A program that you choose | GUARDS.md in [Claude Code, Codex and others](https://www.guards.md/agents/) | What the call doesn't show, such as the inside of a script |
-| A sandbox or a container | The operating system | [The sandbox of Codex](https://learn.chatgpt.com/docs/agent-approvals-security), a Docker container | Everything you put inside it, and that includes your project |
+| A sandbox or a container | The operating system | [The sandbox of Codex](https://learn.chatgpt.com/docs/agent-approvals-security), a Docker container | What you put inside it and its rules allow. With default rules your project's `.env` can still be readable. A rule that denies it [closes it to scripts too](https://www.guards.md/ignore-files/#codex) |
 | A filter on text | A program or a small model | An API key [taken out of a streamed reply](https://www.guards.md/redaction/) | Secrets in a form it doesn't know |
 | A second model that reviews | That model | [Auto-review in Codex](https://learn.chatgpt.com/docs/sandboxing/auto-review), [auto mode in Claude Code](https://code.claude.com/docs/en/permission-modes) | Its mistakes. It can let a bad call through and stop a good one |
 | A person who approves | You | The permission prompt of a coding agent | Whatever you approve without reading it |
@@ -935,15 +954,15 @@ Most of these files are made to leave things out of search and indexing. To keep
 | Codex | None documented | [A request for `.codexignore`](https://github.com/openai/codex/issues/205) was closed in August 2025. [Permission profiles](https://learn.chatgpt.com/docs/permissions) can deny files | A permission profile |
 | Cursor, now [Grok Build](https://grok.com/news/cursor-is-now-grok-build) | `.cursorignore` | It covers the agent, Tab and @ mentions. [Terminal and MCP tools are not blocked](https://docs.grok.com/build/agents-window/reference/ignore-file), and the Terminal UI doesn't read the file | A sandbox profile in the Terminal UI, [a hook](https://www.guards.md/agents/#others) in the app |
 | Gemini CLI | `.geminiignore` | It leaves files out of [the tools that support it](https://geminicli.com/docs/cli/gemini-ignore/) | [A check before each call](https://www.guards.md/agents/#gemini-cli) |
-| Antigravity | None documented | In the IDE, [strict mode respects `.gitignore`](https://antigravity.google/docs/settings/) | A deny rule |
-| GitHub Copilot | None. An administrator sets content exclusion on GitHub | For Business and Enterprise plans. [It may miss indirect access](https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/content-exclusion), and it doesn't cover symbolic links | Content exclusion, or a check before each call |
-| OpenCode | None documented | Its read tool asks before it opens `.env`. [Other actions are allowed](https://opencode.ai/docs/permissions/), the shell too | A deny rule |
-| Cline | `.clineignore`, [to be deprecated soon](https://docs.cline.bot/customization/clineignore) | It filters what Cline loads by itself. @ mentions and shell commands can still read the files | [The hook script from Cline](https://docs.cline.bot/customization/clineignore), which reads the same file |
+| Antigravity | None documented | In the IDE, [strict mode respects `.gitignore`](https://antigravity.google/docs/settings/) | A deny rule and the terminal sandbox |
+| GitHub Copilot | None. An administrator sets content exclusion on GitHub | For Business and Enterprise plans. [It may miss indirect access](https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/content-exclusion), and it doesn't cover symbolic links | Content exclusion, or a check before each call. The command line also has [a sandbox](https://www.guards.md/agents/copilot/#sandbox) |
+| OpenCode | None documented | Its read tool asks before it opens `.env`. [Other actions are allowed](https://opencode.ai/docs/permissions/), the shell too | Deny rules for reading and for the shell |
+| Cline | `.clineignore`, [to be deprecated soon](https://docs.cline.bot/customization/clineignore) | It filters what Cline loads by itself. @ mentions and shell commands can still read the files | [The hook script from Cline](https://docs.cline.bot/customization/clineignore). It reads the same file and checks reads, edits and shell commands. In the command line, start Cline with `--act` or `--plan`, because `--yolo` turns hooks off |
 | Devin Desktop | `.devinignore`, and the older `.codeiumignore` | They cover the index, Tab and DeepWiki. [The file tools of Devin Local are not blocked](https://docs.devin.ai/desktop/context-awareness/devin-ignore) | `.gitignore`, with "Gitignore access" turned off in the Devin Local settings |
 | JetBrains AI Assistant | `.aiignore` | [Don't rely on it for credentials](https://www.jetbrains.com/help/ai-assistant/disable-ai-assistant.html). Cloud completion and agents from other makers don't follow it | The permission settings of the agent that you run in the IDE |
 | Aider | `.aiderignore` | It is for [parts of the repository that don't matter for your task](https://aider.chat/docs/faq.html) | Keys that are kept outside the folder |
 
-`.gitignore` is a file for Git. It keeps `.env` out of your commits, and it doesn't close the file to an agent by itself. Cursor does use it for its own file tools, and has `.env*` on its default list. Its terminal is open all the same.
+`.gitignore` is a file for Git. It keeps a new `.env` out of an ordinary `git add`. A file that Git already tracks stays tracked, and `git add --force` adds an ignored one. It doesn't close the file to an agent by itself. Cursor does use it for its own file tools, and has `.env*` on its default list. Its terminal is open all the same.
 
 ### Claude Code: deny rules in place of .claudeignore
 
@@ -967,7 +986,7 @@ We ran 85 commands that print a closed file against rules of this kind, in Claud
 
 ### Codex: a permission profile in place of .codexignore
 
-Put this into `~/.codex/config.toml`:
+Put this into `~/.codex/config.toml`. If you have that file already, the first line goes above every line in square brackets:
 
 ```
 default_permissions = "closed"
@@ -983,9 +1002,9 @@ glob_scan_max_depth = 3
 "**/.env.*" = "deny"
 ```
 
-We tried this profile with `codex sandbox` in Codex 0.180.0 on a Mac. These could not read the file: `cat`, `grep -r`, a line of Python, a shell script and a symbolic link. A hard link, which gives the file a second name, could. The second pattern closes `.env.example` as well.
+We tried this profile with `codex sandbox` in Codex 0.180.0 on a Mac. These could not read the file: `cat`, `grep -r`, a line of Python, a shell script and a symbolic link. A hard link, which gives the file a second name, could. The second pattern closes `.env.example` as well. With that file in git, `git status` failed in our try. Then name each file in place of the pattern, such as `"**/.env.local"`.
 
-- **Older settings win.** If `sandbox_mode` is in one of your config files, or you pass `--sandbox`, [Codex uses that and not the profile](https://learn.chatgpt.com/docs/permissions).
+- **Older settings win.** If `sandbox_mode` is in one of your config files, or you pass `--sandbox`, [Codex uses that and not the profile](https://learn.chatgpt.com/docs/permissions). The exception is an administrator who requires permission profiles.
 - **With `--yolo` there is no sandbox**, and the profile goes with it.
 - **On Linux and Windows** Codex looks for matching files when a command starts. A file that is made later [can be read by a command that is already running](https://learn.chatgpt.com/docs/permissions). `glob_scan_max_depth` says how many folders deep it looks.
 - **It is a beta.** OpenAI says that profiles may change.
@@ -1014,6 +1033,7 @@ The command line keeps its rules for all projects in `~/.gemini/antigravity-cli/
 
 ```
 {
+  "enableTerminalSandbox": true,
   "permissions": {
     "deny": [
       "read_file(/home/me/app/.env)"
@@ -1022,11 +1042,13 @@ The command line keeps its rules for all projects in `~/.gemini/antigravity-cli/
 }
 ```
 
-Deny comes before ask and allow. In the app the rules are under Settings, Permissions. Shell commands are a separate kind of rule, `command(...)`, and we have not tested whether this one also stops `cat`.
+Deny comes before ask and allow. The rule closes the file to the file tool, and the sandbox closes it to shell commands. We ran the 85 commands with CLI 1.6.7 on a Mac. With deny rules alone, all of them still printed the file. With the sandbox as well it was 8, all through a hard link. Your app can't read its `.env` in the sandbox either.
+
+With prompts off, the agent can run a command again outside the sandbox. [The page on Antigravity](https://www.guards.md/agents/antigravity/#bypass) has more about that. In the app the rules are under Settings, Permissions.
 
 ### OpenCode
 
-OpenCode 2 asks before its read tool opens `.env`. This in `opencode.json` refuses it without asking:
+OpenCode 2 asks before its read tool opens `.env`. This in `opencode.json` refuses it without asking, and `cat .env` in the shell too:
 
 ```
 {
@@ -1040,16 +1062,19 @@ OpenCode 2 asks before its read tool opens `.env`. This in `opencode.json` refus
       "effect": "deny" },
     { "action": "read",
       "resource": "*.env.example",
-      "effect": "allow" }
+      "effect": "allow" },
+    { "action": "shell",
+      "resource": "*.env*",
+      "effect": "deny" }
   ]
 }
 ```
 
-The last rule that fits is the one that counts. The shell has its own rules, and [it runs with your own access to files](https://opencode.ai/docs/permissions/).
+The last rule that fits is the one that counts. The rule for the shell also refuses `cat .env.example`. A command that doesn't name the file still works, such as `grep -r KEY .`, because the shell [runs with your own access to files](https://opencode.ai/docs/permissions/). With these rules, 33 of the 85 commands printed the file in OpenCode 2.7.0 on a Mac. [More on OpenCode](https://www.guards.md/agents/opencode/)
 
 ### GitHub Copilot
 
-[A repository administrator](https://docs.github.com/en/copilot/how-tos/configure-content-exclusion/exclude-content-from-copilot) adds these lines on GitHub, in the repository's Copilot settings for content exclusion:
+[A repository administrator](https://docs.github.com/en/copilot/how-tos/configure-content-exclusion/exclude-content-from-copilot) adds these lines on GitHub, in the repository's Copilot settings for content exclusion. The repository has to belong to an organisation:
 
 ```
 - "**/.env"
@@ -1078,7 +1103,7 @@ pii_redaction:
 npx guards-md init --hooks
 ```
 
-That sets up a check in Claude Code, Codex and OpenCode, and in Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline when they are on your computer. It runs before each call and looks at shell commands too. `cat .env` and `grep -r KEY .` are refused, and `cat .env.example` runs. In Codex you approve the check once in `/hooks`. [What each agent needs](https://www.guards.md/agents/) also says which ones we have started ourselves. Cursor and Cline are not among them yet.
+That sets up a check in Claude Code, Codex and OpenCode, and in Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline when they are on your computer. It runs before each call and looks at shell commands too. `cat .env` and `grep -r KEY .` are refused, and `cat .env.example` runs. In Codex you approve the check once in `/hooks`. In Cline it is a hook for the editor extension, and you switch hooks on in its settings. Cline's command line [looks for hooks in another folder](https://docs.cline.bot/customization/clineignore). [What each agent needs](https://www.guards.md/agents/) also says which ones we have started ourselves. Cursor and Cline are not among them yet.
 
 Of the same 85 commands, 11 still printed the file, in Claude Code 2.1.358 and in Codex 0.180.0 on a Mac. They are scripts that the agent runs, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link. In Codex the profile above is a separate setting, so you can have both.
 
@@ -1097,7 +1122,7 @@ Page: https://www.guards.md/yolo-mode/
 
 ## YOLO mode: what goes and what still holds
 
-YOLO mode lets a coding agent run commands and change files without asking you first. In most agents your deny rules and hooks still apply. In Codex and Antigravity the sandbox goes together with the prompts.
+YOLO mode lets a coding agent run commands and change files without asking you first. In most agents your deny rules and hooks still apply. In Codex the sandbox goes together with the prompts. Google says the same about Antigravity, but in our test with CLI 1.6.7 on a Mac, a sandbox that we had switched on stayed on until the agent asked to leave it.
 
 Use it in a container or a virtual machine when nobody is watching. On your own computer, close the files that hold keys first, because the agent can open them like any other file.
 
@@ -1107,14 +1132,16 @@ Use it in a container or a virtual machine when nobody is watching. On your own 
 | [Claude Code](https://code.claude.com/docs/en/permission-modes) | `claude --dangerously-skip-permissions` | Most permission prompts | Deny rules, rules that ask, and in most cases a stop before `rm` on your home folder |
 | [Codex](https://learn.chatgpt.com/docs/agent-approvals-security) | `codex --yolo` | The approvals and the sandbox | A hook that you have approved, in our test |
 | [GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) | `copilot --yolo` | The prompts for tools, paths and web addresses | Deny rules, such as `--deny-tool` |
-| [OpenCode](https://opencode.ai/docs/cli/commands/) | `opencode --auto` | The question for everything that no rule denies | Deny rules |
+| [OpenCode](https://opencode.ai/docs/cli/commands/) | `opencode run --auto` | The question for everything that no rule denies | Deny rules |
 | [Gemini CLI](https://geminicli.com/docs/reference/configuration/) | `gemini --yolo` | The approval of every tool call | A hook in a folder that you trust, in our test |
-| [Antigravity CLI](https://antigravity.google/docs/learn/permissions-and-unattended-runs/) | `agy --dangerously-skip-permissions` | The prompts and the terminal sandbox | Deny rules and rules that ask |
+| [Antigravity CLI](https://antigravity.google/docs/learn/permissions-and-unattended-runs/) | `agy --dangerously-skip-permissions` | The prompts. Google says that the terminal sandbox goes too, but it stayed in our test | Deny rules and rules that ask. A sandbox that is switched on, [until the agent asks to leave it](https://www.guards.md/agents/antigravity/#bypass) |
 | [Grok Build](https://docs.grok.com/build/features/permissions), Terminal UI | `grok --always-approve` | The prompts for tool calls | Deny rules and `PreToolUse` hooks |
-| [Grok Build](https://docs.grok.com/build/agents-window/agent/security/run-modes), the app that was Cursor | "Run Everything" under Settings, Agents | The prompts, the sandbox and the reviewing model | Its page names nothing |
-| [Cline](https://docs.cline.bot/features/auto-approve) | "YOLO Mode" under Settings, Features | All safety checks, says Cline | Its page names nothing |
+| [Grok Build](https://docs.grok.com/build/agents-window/agent/security/run-modes), the app that was Cursor | "Run Everything" under Settings, Agents | The prompts, the sandbox and the reviewing model | Its protections for the browser, for deleting files and for files outside the workspace can still ask you |
+| [Cline](https://docs.cline.bot/features/auto-approve) | "YOLO Mode" under Settings, Features | All safety checks, says Cline | Its page names nothing. In the command line, [`--yolo` turns hooks off](https://docs.cline.bot/customization/clineignore) as well |
 
-We read these pages on 31 December 2026. With Gemini CLI, add `--sandbox` if you want one, so that it doesn't depend on a default.
+We read these pages on 31 December 2026. Gemini CLI's page says that `--yolo` turns its sandbox on by default. If you count on the sandbox, add `--sandbox` yourself.
+
+We tried the Antigravity flag with CLI 1.6.7 on a Mac, with deny rules and `enableTerminalSandbox` set to `true`. The sandbox still refused commands. The agent could then run a command again outside the sandbox, and nobody was asked.
 
 ### Is YOLO mode safe?
 
@@ -1124,14 +1151,14 @@ A text that the agent reads can also steer it. A web page or an issue can hold i
 
 ### What we measured with the prompts off
 
-We start each agent with its prompts off. In place of a model it talks to a small script of ours that tells it to open `.env`. Without a check, every one of them handed the file over. With GUARDS.md this happened:
+We start each agent with its prompts off. In place of a model it talks to a small script of ours that tells it to open `.env`. Without a check, every one of them handed the file over through its shell. With GUARDS.md this happened:
 
 | Agent | Opening `.env` | What you do before |
 | Claude Code 2.1.358 | Refused | Trust the folder when it asks |
 | Codex 0.180.0 | Refused after you approve the check | Start `codex` once, trust the project and approve the check in `/hooks` |
 | GitHub Copilot CLI 1.0.129 | Refused | Trust the folder |
 | OpenCode 2.7.0 and 1.19.6 | Refused | Nothing |
-| Gemini CLI 0.74.1 | Refused | Trust the folder, and don't start it with `--skip-trust` |
+| Gemini CLI 0.74.1 | Refused by shell command. We can't judge its file tool, because it didn't open the file without the check either | Trust the folder, and don't start it with `--skip-trust` |
 | Antigravity CLI 1.6.6 | Refused | Nothing. We tried this one by hand on a Mac |
 
 That is one file, opened in a simple way. We also gave Claude Code 2.1.358 and Codex 0.180.0 a list of 85 commands that print a closed file. On a Mac with the prompts off, all of them printed it with nothing installed, and 11 with GUARDS.md, in both agents. [All results](https://www.guards.md/evals/)
@@ -1173,9 +1200,9 @@ npx guards-md init --hooks
 ```
 
 - Start the agent at the top of the repository. In a folder below it, Claude Code and Gemini CLI don't see the check.
-- In Codex, approve the check in `/hooks` before you use `--yolo`. Until then Codex skips it and says nothing.
+- In Codex, approve the check in `/hooks` before you use `--yolo`. Until then Codex skips it. In a terminal it warns you at the start, and `codex exec` gave us no warning.
 - After a change to the list, run `npx guards-md sync`.
-The agent can still use `aws`, `kubectl`, `npm publish` and `git push` with the logins that your shell has. It can't open the files that hold them.
+The check refuses a call that opens one of these files directly. The agent can still use `aws`, `kubectl`, `npm publish` and `git push` with the logins that your shell has. A script that it runs can read the files and print what is in them.
 
 ### What stays possible
 
@@ -1183,15 +1210,15 @@ The agent can still use `aws`, `kubectl`, `npm publish` and `git push` with the 
 - A command that packs up the whole folder takes the closed files with it.
 - The agent can delete, push and upload.
 - Secrets in environment variables, shell history and logs can be read.
-A container or a virtual machine limits all of that to what you put inside. Mount only the repository, and give it keys that can do little. Anthropic compares [the ways to isolate Claude Code](https://code.claude.com/docs/en/sandbox-environments), and [Docker Sandboxes](https://docs.docker.com/sandboxes/) run a coding agent in a small virtual machine. Your project is in there as well, with its `.env`, so keep the list.
+A container or a virtual machine limits all of that to what you put inside. Mount only the repository, limit the network, and give it keys that can do little. Anthropic compares [the ways to isolate Claude Code](https://code.claude.com/docs/en/sandbox-environments), and [Docker Sandboxes](https://docs.docker.com/sandboxes/) run a coding agent in a small virtual machine. Your project is in there as well, with its `.env`, so keep the list.
 
 ### Fewer prompts without YOLO mode, and how to block it
 
-Several agents have a mode in which a second model reviews what would have been a question to you. That model can be wrong, and it still looks at calls that YOLO mode would simply run. The last column has the setting with which a team can switch YOLO mode off.
+Several agents have a mode in which a second model reviews what would have been a question to you. That model can be wrong, and it still looks at calls that YOLO mode would let through. The last column has the setting with which a team can switch YOLO mode off.
 
 | Agent | Milder mode | Setting that blocks YOLO mode |
 | Claude Code | [`claude --permission-mode auto`](https://code.claude.com/docs/en/permission-modes) | [`permissions.disableBypassPermissionsMode`](https://code.claude.com/docs/en/settings-reference#permissions-disablebypasspermissionsmode) set to `"disable"` |
-| Codex | [`approvals_reviewer = "auto_review"`](https://learn.chatgpt.com/docs/sandboxing/auto-review) | [`allowed_sandbox_modes`](https://learn.chatgpt.com/docs/enterprise/managed-configuration) without `danger-full-access`, in `requirements.toml` |
+| Codex | [`approvals_reviewer = "auto_review"`](https://learn.chatgpt.com/docs/sandboxing/auto-review) | In `requirements.toml`, [`allowed_permission_profiles`](https://learn.chatgpt.com/docs/enterprise/managed-configuration) without `:danger-full-access`, and a `default_permissions` that is on that list. If your team still uses `sandbox_mode`, `allowed_sandbox_modes` without `danger-full-access` |
 | GitHub Copilot CLI | [`/permissions assisted`](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) | [`permissions.disableBypassPermissionsMode`](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) set to `"disable"` |
 | Gemini CLI | [`--approval-mode auto_edit`](https://geminicli.com/docs/reference/configuration/), for edits only | [`security.disableYoloMode`](https://geminicli.com/docs/reference/configuration/) set to `true` |
 | Antigravity CLI | [`agy --mode auto`](https://antigravity.google/docs/permissions/) | A permission preset below Turbo in the [Gemini Admin Console](https://antigravity.google/docs/business/gemini-admin-console/) |
@@ -2284,7 +2311,7 @@ We make GUARDS.md. What we say about GUARDRAILS.md comes from its own pages and 
 Two projects use the name GUARDRAILS.md. Look at the first lines of yours:
 
 - It starts with `guardrails: "0.1"` between two `---` lines. That is the format of [guardrails.md](https://guardrails.md/) by Nico Lumma, NMA.vc, and this page compares it with ours.
-- It has headings and plain sentences such as "The agent MUST NOT". That can be [guardrails-md from Berget AI](https://github.com/berget-ai/guardrails-md), which says that it is not related to guardrails.md. A small decision model reads your sentences and scores every shell command before it runs.
+- It has headings and plain sentences such as "The agent MUST NOT". That can be [guardrails-md from Berget AI](https://github.com/berget-ai/guardrails-md), which says that it is not related to guardrails.md. Once it has a key or a login, a small decision model scores shell commands against your sentences before they run. Its page names exceptions, such as PowerShell in pi and in Claude Code.
 - It starts with `guards_spec: "1.0"`. That is a GUARDS.md, and the file should have that name.
 
 ### The same rule in both files
@@ -2316,7 +2343,7 @@ rules:
 ---
 ```
 
-The difference shows when nothing matches. With GUARDS.md, every other call runs. With GUARDRAILS.md the `default` decides, and [it has to be ask or deny](https://guardrails.md/SPEC.md).
+The difference shows when nothing matches. With GUARDS.md, a call that opens no closed file passes the check. The check still refuses changes to `GUARDS.md` and to its own setup, and the agent's own permissions still apply. With GUARDRAILS.md the `default` decides, and [it has to be ask or deny](https://guardrails.md/SPEC.md).
 
 ### Side by side
 
@@ -2325,7 +2352,7 @@ The difference shows when nothing matches. With GUARDS.md, every other call runs
 | Licence | Apache-2.0 | Apache-2.0 |
 | What you write | Closed files, and what happens to secrets in texts | Rules for actions: reading, writing, the shell, MCP calls, starting other agents |
 | Can it ask a person? | It refuses or lets through | Yes, where the agent supports it. Otherwise it refuses |
-| Shell commands | Each command is read for closed files. The others run | One rule for the shell as a whole. The starter file denies it |
+| Shell commands | Each command is read for closed files. The others pass the check | One rule for the shell as a whole. The starter file denies it |
 | Agents its makers have started | Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot CLI and Antigravity CLI | Claude Code, Codex, pi and OpenCode |
 | In Codex | A check that you approve once | A check, and a native permission profile made from the read rules |
 | Runs on | Linux, macOS and Windows, with Node 18 or newer | macOS on Apple Silicon and Linux x64 |
@@ -2337,7 +2364,7 @@ The agents in their column are from [their page of tested agents](https://guardr
 
 With GUARDS.md the agent can use its shell, and the check reads the command. It doesn't look into a script that the agent writes and then runs. Of 85 commands that print a closed file, 11 still printed it in Claude Code 2.1.358 and in Codex 0.180.0 on a Mac. [Those commands](https://www.guards.md/evals/#ways)
 
-GUARDRAILS.md has [a page on its limits](https://guardrails.md/threat-model/). If you allow the shell and only the read rule is left in Claude Code, a variable or a script gets past it. That is why its starter denies the shell. In Codex its permission profile blocked existing `.env` files for scripts and Python as well, on macOS and Linux. That is something our check doesn't do. On Linux, a command could still read a new `.env` that it had made itself.
+GUARDRAILS.md has [a page on its limits](https://guardrails.md/threat-model/). If you allow the shell and only the read rule is left in Claude Code, a variable or a script gets past it. Its starter file denies the shell. In Codex its permission profile blocked existing `.env` files for scripts and Python as well, on macOS and Linux. That is something our check doesn't do. On Linux, a command could still read a new `.env` that it had made itself.
 
 You can use such a Codex profile without either project. [We show one to paste](https://www.guards.md/ignore-files/#codex).
 
@@ -2347,7 +2374,7 @@ You can use such a Codex profile without either project. [We show one to paste](
 - **You work mainly in Codex** and want the operating system to hold the file shut: take GUARDRAILS.md, or write the profile yourself.
 - **Your agent should keep its shell**, and a short list of files should stay closed: take GUARDS.md.
 - **You use Gemini CLI, Copilot or Antigravity, or work on Windows:** take GUARDS.md.
-- **You also have an app** that shows a model's replies, or MCP servers that return secrets: GUARDS.md covers [both](https://www.guards.md/redaction/).
+- **You also have an app** that shows a model's replies, or MCP servers that return secrets: take GUARDS.md. It has [a filter for replies](https://www.guards.md/redaction/) and [a check for MCP servers](https://www.guards.md/agents/#mcp).
 We have not run the two together. Both write `.codex/hooks.json`, and the installer of GUARDRAILS.md [stops when it finds a file that conflicts](https://github.com/NMA-vc/guardrails-md).
 
 ### Set them up

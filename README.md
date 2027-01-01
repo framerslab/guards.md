@@ -109,7 +109,7 @@ Across [85 shell commands designed to print a closed file](./scripts/agents/ways
 | --- | --- |
 | `npx guards-md init --hooks` | Create `GUARDS.md` and install hooks (`--all-agents` for all supported configs, `--git` to block denied files in commits, `--dry-run` to preview). |
 | `npx guards-md lock` | Add `deny_paths` to Claude Code and Codex OS sandboxes (`lock --off` removes it). |
-| `npx guards-md sync` | Propagate `GUARDS.md` edits to agent configs (`--check` exits 1 in CI if out of sync; from 1.6.0 on, preserves newer hook formats unless `--downgrade` is passed). |
+| `npx guards-md sync` | Propagate `GUARDS.md` edits to agent configs (`--check` exits 1 in CI if out of sync; from 1.5.3 on, preserves newer hook formats unless `--downgrade` is passed). |
 | `npx guards-md doctor` | Verify installed hooks and sandbox lock status (exits 1 if broken). |
 | `npx guards-md check .` | Validate every `GUARDS.md` in the repository against the schema. |
 | `npx guards-md names` | Print variable names from `.env` and `.env.*` without exposing values. |

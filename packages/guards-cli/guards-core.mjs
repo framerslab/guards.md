@@ -2444,16 +2444,15 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
         return [...prefixFrames, formatSseFrame(nonDataLines, parsed)];
       }
     }
-    if (
-      parsed.type === 'response.completed'
-      || parsed.type === 'response.output_item.done'
-      || parsed.type === 'response.content_part.done'
-    ) {
-      prefixFrames.push(...flushMatchingChannels('responses:'));
-      if (parsed.response) parsed.response = scrubAssembledValue(parsed.response, scanOpts, shouldBlock, observeOnly, aggregateStats);
-      if (parsed.item) parsed.item = scrubAssembledValue(parsed.item, scanOpts, shouldBlock, observeOnly, aggregateStats);
-      if (parsed.part) parsed.part = scrubAssembledValue(parsed.part, scanOpts, shouldBlock, observeOnly, aggregateStats);
-      return [...prefixFrames, formatSseFrame(nonDataLines, parsed)];
+    // Many events of this API repeat what has been written so far: each that ends something, whether it is done, cut off or failed, and
+    // those that start or go on with the instructions in them.
+    const whole = ['response', 'item', 'part'].filter((field) => parsed[field] && typeof parsed[field] === 'object');
+    const ends = /^response\.(?:completed|incomplete|failed|cancelled|output_item\.done|content_part\.done)$/.test(parsed.type || '');
+    if (ends || (whole.length > 0 && !Array.isArray(parsed.candidates))) {
+      if (ends) prefixFrames.push(...flushMatchingChannels('responses:'));
+      const before = aggregateStats.redactionCount;
+      for (const field of whole) parsed[field] = scrubAssembledValue(parsed[field], scanOpts, shouldBlock, observeOnly, aggregateStats);
+      return [...prefixFrames, aggregateStats.redactionCount === before ? originalFrame() : formatSseFrame(nonDataLines, parsed)];
     }
 
     // 4. Gemini SSE (candidates[].content.parts[].text)

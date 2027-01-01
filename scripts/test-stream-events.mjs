@@ -422,3 +422,20 @@ test('A private key is taken out in every form it is written in, also without it
     [`First comes ${FIRST} alone. ${'word '.repeat(60)}${key} b`, `First comes ${FIRST} alone. ${'word '.repeat(60)}${gone} b`],
   ]) sameInPieces(text, expected);
 });
+
+test('Responses: every event that repeats the text is looked through, also when the answer was cut off or failed', async () => {
+  const text = cut.join('');
+  const response = { status: 'x', instructions: `say ${whole}`, output: [{ type: 'message', content: [{ type: 'output_text', text }] }] };
+  for (const last of [
+    ...['completed', 'incomplete', 'failed', 'cancelled'].map((name) => ({ type: `response.${name}`, response })),
+    { type: 'response.output_item.done', item: response.output[0] }, { type: 'response.content_part.done', part: response.output[0].content[0] },
+  ]) {
+    const out = await readEvents([
+      { type: 'response.created', response }, { type: 'response.in_progress', response }, { type: 'response.output_item.added', item: { type: 'message', content: [] } },
+      { type: 'response.content_part.added', part: { type: 'output_text', text: whole } }, ...cut.map((delta) => ({ type: 'response.output_text.delta', item_id: 'a', delta })), last,
+    ]);
+    assert.ok(!JSON.stringify(out).includes(half[1].slice(0, 15)) && !JSON.stringify(out).includes(half[1].slice(15)), `${last.type}: ${JSON.stringify(out)}`);
+    assert.equal(out.filter((e) => e.delta !== undefined).map((e) => e.delta).join(''), 'note [GITHUB_PAT_REDACTED] end');
+    assert.equal(out.at(-1).type, last.type);
+  }
+});

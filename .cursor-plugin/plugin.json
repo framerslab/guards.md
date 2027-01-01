@@ -1,8 +1,8 @@
 {
   "name": "guards-md",
-  "displayName": "GUARDS.md Guardrails & MCP Firewall",
+  "displayName": "GUARDS.md",
   "version": "1.4.0",
-  "description": "AI agent guardrails in one file: set up a GUARDS.md in a repository, check it, and keep the agent to it.",
+  "description": "GUARDS.md, an open format for AI agent guardrails: write the file, look for mistakes in it, and ask whether a path such as .env is closed. The check that refuses an agent's calls is set up with npx guards-md init --hooks.",
   "author": {
     "name": "Framers Lab, Inc.",
     "email": "team@frame.dev",
@@ -15,7 +15,6 @@
     "guards.md",
     "guardrails",
     "mcp",
-    "mcp-firewall",
     "pii-redaction",
     "secret-scanning",
     "agents.md"

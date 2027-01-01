@@ -1,51 +1,40 @@
 ---
 name: guards-md
-description: Set up, validate, sync, and enforce deterministic GUARDS.md 1.0 repository guardrails, file-tool hooks and ignore files for 12 coding agents, git pre-commit checks, and stdio MCP firewall proxies.
+description: Set up GUARDS.md, which closes .env files, keys and other files with secrets to coding agents such as Claude Code, Codex, OpenCode and GitHub Copilot. Use it to write the file, set up its check, change the list of closed files, or find out why a call was refused.
 ---
 
-# GUARDS.md Skill
+# GUARDS.md
 
-Use this skill when configuring, auditing, or integrating deterministic `GUARDS.md` 1.0 policy files, coding-agent file-tool hooks, MCP server wrappers, or CI validation checks.
+`GUARDS.md` stands at the top of a repository. Its `deny_paths` list says which files a coding agent may not open. A check, which the agent starts before each file, shell and MCP call, refuses the calls that name one of them.
 
-## Core Rule
+The list and the settings that start the check belong to a person. Do not edit `GUARDS.md`, `.guards/` or the agents' settings unless a person asks for it. When the check refuses something, say what it refused and stop.
 
-`AGENTS.md` provides advisory instructions to coding agents. `GUARDS.md` defines deterministic policy frontmatter enforced outside the model control loop by hooks, streaming SDK middleware, and CI.
+## Set it up
 
-Never weaken or edit `GUARDS.md`, `guards.lock`, or `.guards/` hook configurations unless a human maintainer explicitly requested that change.
+Run these at the top of the repository:
 
-## Standard Workflow
+```bash
+npx guards-md discover        # shows which files .gitignore, AGENTS.md and .mcp.json already treat as secret
+npx guards-md init --hooks    # writes GUARDS.md and sets up the agents
+npx guards-md doctor          # says whether the check works, and which agents have it
+```
 
-1. **Discover existing repository signals (read-only):**
-   ```bash
-   npx guards-md discover --json
-   ```
-   Reviews `.gitignore` credential globs, negative-read rules in `AGENTS.md` / `CLAUDE.md` / `.cursorrules`, active coding-agent directories, and unwrapped `.mcp.json` stdio servers without reading secret files.
+In Codex a person has to approve the check: start `codex` in the folder, trust the project, and open `/hooks`. Until then Codex skips it.
 
-2. **Initialize `GUARDS.md` and wire coding-agent hooks:**
-   ```bash
-   # Write GUARDS.md only (non-destructive default)
-   npx guards-md init --from-repo
+## Change the list
 
-   # Wire hooks for detected coding agents or all 12 supported agents
-   npx guards-md install-hooks --agent auto
-   ```
+```bash
+npx guards-md sync            # after a change of deny_paths
+npx guards-md check .         # looks for mistakes in every GUARDS.md
+npx guards-md sync --check    # for CI: changes nothing and fails when something is out of date
+```
 
-3. **Verify policy tree and run hook self-tests:**
-   ```bash
-   npx guards-md check . --json
-   npx guards-md doctor --json
-   ```
+## MCP servers
 
-4. **Wrap stdio MCP servers with deterministic path and output redaction:**
-   ```bash
-   npx mcp-guards wrap-config .mcp.json --dry-run
-   ```
+```bash
+npx mcp-guards wrap-config .mcp.json --dry-run    # shows the change; leave out --dry-run to make it
+```
 
-5. **Keep installed hooks synchronized after `GUARDS.md` updates:**
-   ```bash
-   # Write refreshed hook permissions, ignore blocks, and fences from GUARDS.md
-   npx guards-md sync
+## What the check does not stop
 
-   # Check for drift in CI without modifying files (exits 1 if out of sync)
-   npx guards-md sync --check
-   ```
+A script that an agent writes to a file and then runs, and a command that copies the whole folder. In Claude Code and Codex, `npx guards-md lock` puts the list into the sandbox these two agents have, and the operating system then refuses the files to scripts as well. If nobody is watching the agent, run it in a container or a virtual machine as well.

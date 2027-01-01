@@ -9,7 +9,7 @@ The file can also name actions under `actions`: publishing, deploying, deleting 
 ## Use it
 
 - [Overview](https://www.guards.md/): what it is, how to set it up, and what it does not stop
-- [Agents](https://www.guards.md/agents/): how to keep .env closed in Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot CLI and Antigravity, which we have started ourselves, and in Cursor (now Grok Build), Cline, Qwen Code, Kiro and Factory Droid, which get the same check but which we have not started. Zed, JetBrains AI Assistant, Augment, Roo Code, Continue, Goose and Aider get only an ignore list or a setting
+- [Agents](https://www.guards.md/agents/): how to keep .env closed in Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot CLI and Antigravity, which we have started ourselves, and in Cursor (now Grok Build), Cline, Qwen Code, Kiro, Factory Droid and older versions of Windsurf, which get the same check but which we have not started. Zed, JetBrains AI Assistant, Augment, Roo Code, Continue, Goose and Aider get only an ignore list or a setting
 - [Be asked first](https://www.guards.md/agents/#ask-first): the lines for GUARDS.md, what each of the seven names covers, which agents ask, and what is not recognised
 - [Rules for one session](https://www.guards.md/agents/#session): rules on top of GUARDS.md for eight hours, written as a sentence
 - [Claude Code](https://www.guards.md/agents/claude-code/): deny rules and the sandbox to paste, which commands get past deny rules alone, and the check

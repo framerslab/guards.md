@@ -165,7 +165,7 @@ We start each agent with its permission prompts off, also called [YOLO mode](htt
 | [OpenCode](https://www.guards.md/agents/opencode/) 2.7.0 and 1.19.6 | `--auto` | Refused | Nothing to do. Version 1 takes two to three minutes on its first start. |
 | [Gemini CLI](https://www.guards.md/agents/#gemini-cli) 0.74.1 | `--yolo` | Refused | Add it with `--agent gemini` and trust the folder. |
 
-It also held in GitHub Copilot, in Antigravity and in the ChatGPT app's Codex. Cursor (now called Grok Build), Cline, Qwen Code, Kiro and Factory Droid get the same check, but we have not started those ourselves yet. Zed, JetBrains AI Assistant, Augment, Roo Code, Continue, Goose and Aider get only their own ignore list or setting.
+It also held in GitHub Copilot, in Antigravity and in the ChatGPT app's Codex. Cursor (now called Grok Build), Cline, Qwen Code, Kiro, Factory Droid and older versions of Windsurf get the same check, but we have not started those ourselves yet. Zed, JetBrains AI Assistant, Augment, Roo Code, Continue, Goose and Aider get only their own ignore list or setting.
 
 Start your agent at the top of the repository: from a folder below, Claude Code and Gemini CLI do not see the check. [How to keep .env closed in each agent](https://www.guards.md/agents/)
 

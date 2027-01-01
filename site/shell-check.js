@@ -5686,6 +5686,7 @@ function runHookRuntime(deps) {
   const FOLDER_TIME_MAX_MS = 2500;
   const CALL_TIME_MAX_MS = 10_000; // GitHub Copilot waits 15 to 30 seconds for an answer, Antigravity 30
   const STRING_MAX = 4096;
+  const VALUE_MAX = 2_000_000; // x="$x$x", 24 times over, is 134 MB, and taking that apart ends Node without an answer
   const UNKNOWN = '__UNKNOWN__'; // what a variable nobody set stands for
 
   const GNU_RE = /^g((?:cat|cp|mv|rm|ln|dd|tee|sed|awk|cut|od|nl|tac|head|tail|sort|uniq|touch|chmod|chown|chgrp|install|truncate|shred|unlink|find|[ef]?grep|ls|stat|wc|du|xargs|base64|paste|tar|env|timeout|nice|realpath|readlink|mkdir))$/;
@@ -6057,7 +6058,7 @@ function runHookRuntime(deps) {
   }
 
   // {a,b} opened up: every word the shell makes of one. {} and {a} stand for themselves.
-  function openBraces(pattern, budget = { left: 20000 }) {
+  function openBraces(pattern, budget = { left: 20000, size: 20 * VALUE_MAX }) {
     for (let i = 0; i < pattern.length; i += 1) {
       if (pattern[i] === '\\') {
         i += 1;
@@ -6069,7 +6070,8 @@ function runHookRuntime(deps) {
         const [from, to] = row[1] ? [row[1].charCodeAt(0), row[2].charCodeAt(0)] : [Number(row[3]), Number(row[4])];
         const all = Array.from({ length: Math.min(Math.abs(to - from) + 1, 300) }, (_x, n) => from + (to < from ? -n : n)).map((n) => (row[1] ? String.fromCharCode(n) : String(n)));
         budget.left -= all.length;
-        if (budget.left < 0) throw { tooMuch: 'too many { } alternatives to read' };
+        budget.size -= all.length * pattern.length;
+        if (budget.left < 0 || budget.size < 0) throw { tooMuch: 'too many { } alternatives to read' };
         return all.flatMap((one) => openBraces(pattern.slice(0, i) + one + pattern.slice(i + row[0].length), budget));
       }
       const cuts = [i];
@@ -6082,7 +6084,8 @@ function runHookRuntime(deps) {
           if (cuts.length === 1) break;
           cuts.push(j);
           budget.left -= cuts.length;
-          if (budget.left < 0) throw { tooMuch: 'too many { } alternatives to read' };
+          budget.size -= cuts.length * pattern.length;
+          if (budget.left < 0 || budget.size < 0) throw { tooMuch: 'too many { } alternatives to read' };
           return cuts.slice(0, -1).flatMap((cut, k) => openBraces(pattern.slice(0, i) + pattern.slice(cut + 1, cuts[k + 1]) + pattern.slice(j + 1), budget));
         }
       }
@@ -6221,7 +6224,13 @@ function runHookRuntime(deps) {
   }
 
   // The files git lists under a folder, or null when it is in no repository. A repository inside it is listed too.
+  const listings = new Map(); // rg a; rg b: the same list is asked for once
   function listedByGit(absRoot, args, depth = 0, folders = []) {
+    const question = [absRoot, depth, ...args, '', ...folders].join('\0');
+    if (!listings.has(question)) listings.set(question, listedNow(absRoot, args, depth, folders));
+    return listings.get(question);
+  }
+  function listedNow(absRoot, args, depth, folders) {
     let raw;
     try {
       raw = hExecFileSync('git', ['-c', 'safe.directory=*', '-c', 'core.fsmonitor=false', ...(folders.length > 0 ? ['--literal-pathspecs'] : []), '-C', absRoot, 'ls-files', '-z', ...args, ...(folders.length > 0 ? ['--', ...folders] : [])], {
@@ -7354,6 +7363,7 @@ function runHookRuntime(deps) {
       const last = mates.filter((one) => one.pipe === c.pipe && one.n < c.n).pop();
       const fed = c.stdin.length > 0 ? c.stdin.map((w) => textOf(w, cwd)).join('') : last && passed.get(last);
       if (text === undefined && typeof fed === 'string' && !fed.includes(UNKNOWN)) text = decodedBy(head, texts, fed);
+      if (text !== undefined && text.length > VALUE_MAX) throw { tooMuch: 'a value that grows too long to read' };
       passed.set(c, text);
       for (const w of c.to) {
         const abs = hPath.resolve(cwd, textOf(w, cwd));
@@ -7386,6 +7396,7 @@ function runHookRuntime(deps) {
           ? valuesOf(ref, cwd).map((value) => (ref.quoted || whole ? [value, escapeGlob(value)] : [value.replace(/\s+/g, GAP), value.replace(/\s+/g, GAP)]))
           : [[texts[i], globs[i] === undefined ? '' : globs[i]]];
         made = made.flatMap(([text, glob]) => parts.map(([t, g]) => [text + t, glob + g])).slice(0, VALUES_MAX);
+        if (made.some(([text, glob]) => text.length + glob.length > 2 * VALUE_MAX)) throw { tooMuch: 'a value that grows too long to read' };
       }
       const here = !word.quoted && /^~\+(?=\/|$)/.test(word.text); // ~+ is the folder it is in
       const home = here ? cwd : !word.quoted && /^~(?=\/|$)/.test(word.text) && process.env.HOME;
@@ -10008,7 +10019,8 @@ function runHookRuntime(deps) {
   if (event === 'post') {
     if (rootPolicy.boundaries.toolOutput === 'block' && rootPolicy.mode === 'enforce' && toolOutput !== null) {
       const serializedOut = stripAnsiSgr(typeof toolOutput === 'string' ? toolOutput : JSON.stringify(toolOutput));
-      const hits = scanDeterministic(serializedOut, policyToScanOptions(rootPolicy));
+      callUntil = Date.now() + CALL_TIME_MAX_MS;
+      const hits = atMost(CALL_TIME_MAX_MS, () => scanDeterministic(serializedOut, policyToScanOptions(rootPolicy)));
       if (hits.length > 0) {
         const cats = Array.from(new Set(hits.map((h) => h.category))).join(', ');
         emitProtocolDeny(`GUARDS.md boundaries.tool_output blocked ${toolName} response (${cats})`);

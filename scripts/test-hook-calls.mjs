@@ -130,6 +130,10 @@ await askAll(code);
     { command: `${'echo a; '.repeat(60_000)}cat .env`, want: 'refused' },
     { command: `x=${long}; echo \${x//${'*a'.repeat(20)}c/y}; cat .env`, want: 'refused' },
     { command: `cat ${'*'.repeat(60)}v; cat .env`, want: 'refused' },
+    // A value that doubles itself, and braces that do: memory ran out, and the check ended without an answer.
+    { command: `cat .env; x=aaaaaaaa; ${'x="$x$x"; '.repeat(24)}y=\${x//a/b}`, want: 'refused' },
+    { command: `x="{a,b}"; ${'x="$x$x"; '.repeat(20)}echo $x; cat .env`, want: 'refused' },
+    { command: `echo aaaaaaaa > f; ${'cat f f > g; cat g g > f; '.repeat(13)}x=$(cat f); y=\${x//a/b}; cat .env`, want: 'refused' },
     { command: `ls ${'*'.repeat(60)}v src/***.js`, want: 'allowed' },
     { command: 'rg x src', want: 'allowed' },
     { command: "rg -g '*.js' x packages/*; git checkout -- packages/*", want: 'allowed' },

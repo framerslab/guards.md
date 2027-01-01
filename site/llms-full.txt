@@ -187,7 +187,7 @@ GUARDS.md, a few lines in AGENTS.md, the check in `.guards/`, and the settings t
 
 #### Will it slow my agent down?
 
-On GitHub's Linux, macOS and Windows machines it adds 40 to 150 milliseconds to a call. On a busy laptop we have seen about a second.
+On GitHub's Linux, macOS and Windows machines it adds 40 to 150 milliseconds to a call. On a busy laptop it was usually under a second.
 
 #### Does it send anything anywhere?
 
@@ -1118,7 +1118,7 @@ Run `npx guards-md uninstall`. It removes what it wrote and leaves GUARDS.md and
 
 ### Will it slow my agent down?
 
-It adds 40 to 150 milliseconds to a call on GitHub's Linux, macOS and Windows machines. On a busy laptop we have seen about a second. A call it can't judge in ten seconds is refused.
+It adds 40 to 150 milliseconds to a call on GitHub's Linux, macOS and Windows machines. On a busy laptop it was usually under a second, and six in the slowest of 1,357 calls. A call it can't judge in ten seconds is refused.
 
 ### Does it send anything anywhere?
 

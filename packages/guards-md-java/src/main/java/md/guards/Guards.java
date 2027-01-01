@@ -16,7 +16,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Primary static API for parsing, merging, and enforcing {@code GUARDS.md} 1.0 policies
+ * Primary static API for parsing, merging, and enforcing {@code GUARDS.md} 1.0 and 1.1 policies
  * and redacting secrets and structured PII across Java, Scala, and Kotlin runtimes.
  */
 public final class Guards {
@@ -102,6 +102,7 @@ public final class Guards {
             Set.of(
                     "$schema",
                     "guards_spec",
+                    "actions",
                     "issuer",
                     "standard",
                     "license",
@@ -158,7 +159,7 @@ public final class Guards {
     }
 
     /**
-     * Strictly parses a {@code GUARDS.md} 1.0 document and validates its YAML frontmatter.
+     * Strictly parses a {@code GUARDS.md} 1.0 or 1.1 document and validates its YAML frontmatter.
      *
      * <p>Fails closed by throwing {@link GuardsParseException} on missing or unclosed frontmatter
      * delimiters, unsupported {@code guards_spec} versions, duplicate or unknown keys, prototype
@@ -188,7 +189,11 @@ public final class Guards {
         }
         boolean unclosed = endIdx < 0;
         if (unclosed) endIdx = lines.length;
-        int tokenLimit = headerSettings(lines, endIdx);
+        Header header = headerSettings(lines, endIdx);
+        if (header == null) throw new GuardsParseException("Add guards_spec: \"1.0\"", 1);
+        int tokenLimit = header.limit();
+        Map<String, GuardsPolicy.ActionRule> actions = Map.of();
+        ActionBuilder action = null;
         Map<String, Integer> at = new LinkedHashMap<>();
         boolean redaction = false, antiGaslighting = false;
         String section = null, pendingKey = null, owner = "";
@@ -255,10 +260,15 @@ public final class Guards {
             if (colon <= 0)
                 throw new GuardsParseException("Write a key followed by a colon and a space", line);
             String rawKey = spaces(text.substring(0, colon));
-            String key = indent == 4 ? parseText(rawKey, line, false) : unquoteString(rawKey, line);
+            String key = indent == 4 || (indent == 2 && "actions".equals(section))
+                    ? parseText(rawKey, line, false) : unquoteString(rawKey, line);
             if (key.isEmpty() || FORBIDDEN_KEYS.contains(key))
                 throw new GuardsParseException("Forbidden key " + key, line);
             String rest = spaces(text.substring(colon + 1));
+            if (indent <= 2 && action != null) {
+                actions.put(action.name, action.build());
+                action = null;
+            }
             if (indent == 0) {
                 section = null;
                 if (key.equals("redaction")) {
@@ -270,6 +280,41 @@ public final class Guards {
                 }
             }
             if (indent <= 2) inTools = false;
+            if ("actions".equals(section)) {
+                if (indent == 2) {
+                    if (actions.containsKey(key))
+                        throw new GuardsParseException("Write each action only once", line);
+                    action = new ActionBuilder(key, rest, line);
+                } else if (indent == 4 && action != null && action.mapping) {
+                    if (!action.fields.add(key))
+                        throw new GuardsParseException("Write " + key + " only once per action", line);
+                    if (key.equals("decision")) {
+                        action.setDecision(rest, line);
+                    } else if (key.equals("commands") || key.equals("tools")) {
+                        owner = key;
+                        listLabel = "actions." + action.name + "." + key;
+                        List<String> items;
+                        if (rest.isEmpty()) {
+                            pendingKey = listLabel;
+                            pendingIndent = indent;
+                            pendingLine = line;
+                            listIndent = 6;
+                            items = new ArrayList<>();
+                            active = items;
+                        } else {
+                            items = expectStrList(parseScalar(rest, line, false), listLabel, line);
+                            for (String item : items) checkEntry(owner, listLabel, item, tokenLimit, line);
+                        }
+                        if (key.equals("commands")) action.commands = items;
+                        else action.tools = items;
+                    } else {
+                        throw new GuardsParseException("Use only decision, commands or tools under an action", line);
+                    }
+                } else {
+                    throw new GuardsParseException("Indent each action and its settings by two spaces", line);
+                }
+                continue;
+            }
             if (indent > 4 || (indent == 4 && !inTools) || (indent == 2 && section == null))
                 throw new GuardsParseException("Unexpected indentation", line);
             Set<String> allowed = indent == 0 ? VALID_TOP_KEYS : switch (section) {
@@ -290,11 +335,15 @@ public final class Guards {
                 pendingLine = line;
                 pendingIndent = indent;
             }
-            if (Set.of("boundaries", "pii_redaction", "premise_guard",
+            if (field.equals("actions") && !header.version().equals("1.1"))
+                throw new GuardsParseException("actions needs guards_spec: \"1.1\"", line);
+            if (Set.of("actions", "boundaries", "pii_redaction", "premise_guard",
                     "pii_redaction.vault_allow_tools").contains(field)) {
                 if (rest.isEmpty()) {
-                    if (indent == 0) section = key;
-                    else inTools = true;
+                    if (indent == 0) {
+                        section = key;
+                        if (key.equals("actions")) actions = new LinkedHashMap<>();
+                    } else inTools = true;
                 } else if (!rest.equals("{}")) {
                     throw new GuardsParseException("Expected a mapping for " + label, line);
                 }
@@ -326,8 +375,8 @@ public final class Guards {
             }
             if (rest.isEmpty()) throw missingValue(key, line);
             if (field.equals("guards_spec")) {
-                if (!unquoteString(rest, line).equals("1.0"))
-                    throw new GuardsParseException("Expected guards_spec 1.0", line);
+                if (!Set.of("1.0", "1.1").contains(unquoteString(rest, line)))
+                    throw new GuardsParseException("Write guards_spec as 1.0 or 1.1", line);
                 continue;
             }
             if (Set.of("$schema", "issuer", "standard", "license").contains(field)) {
@@ -389,6 +438,7 @@ public final class Guards {
             }
         }
         if (pendingKey != null) throw missingValue(pendingKey, pendingLine);
+        if (action != null) actions.put(action.name, action.build());
         if (unclosed) throw new GuardsParseException("End the settings with --- on its own line", lines.length);
         if (top != null || legacy != null) {
             List<String> paths = new ArrayList<>();
@@ -404,7 +454,7 @@ public final class Guards {
             declarations.put(key, entry.getValue());
         }
         return new GuardsPolicy(
-                "1.0",
+                header.version(),
                 issuer,
                 standard,
                 license,
@@ -428,7 +478,42 @@ public final class Guards {
                         pAllowlist,
                         pDenylist),
                 new GuardsPolicy.PremiseGuard(
-                        pgEnabled, pgCueGate, pgMinConfidence, pgRevisions, pgFailOpen), declarations);
+                        pgEnabled, pgCueGate, pgMinConfidence, pgRevisions, pgFailOpen), declarations, actions);
+    }
+
+    private static final class ActionBuilder {
+        private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9_]{0,63}");
+        private static final Set<String> BUILT_INS = Set.of("publish_package", "push_code", "deploy",
+                "delete_data", "delete_files", "spend_money", "post_public", "send_email", "send_message");
+        final String name;
+        final int line;
+        final boolean mapping;
+        final Set<String> fields = new LinkedHashSet<>();
+        String decision;
+        List<String> commands = List.of(), tools = List.of();
+
+        ActionBuilder(String name, String raw, int line) {
+            if (!NAME.matcher(name).matches())
+                throw new GuardsParseException("Start the action name with a lowercase letter and use up to 64 lowercase letters, digits or underscores", line);
+            this.name = name;
+            this.line = line;
+            mapping = raw.isEmpty();
+            if (!mapping) setDecision(raw, line);
+        }
+
+        void setDecision(String raw, int at) {
+            decision = unquoteString(raw, at);
+            if (!decision.equals("ask") && !decision.equals("deny"))
+                throw new GuardsParseException("Choose ask or deny for this action", at);
+        }
+
+        GuardsPolicy.ActionRule build() {
+            if (decision == null)
+                throw new GuardsParseException("Give " + name + " a decision of ask or deny", line);
+            if (!BUILT_INS.contains(name) && commands.isEmpty() && tools.isEmpty())
+                throw new GuardsParseException("Give " + name + " at least one command or tool pattern", line);
+            return new GuardsPolicy.ActionRule(decision, commands, tools);
+        }
     }
 
     private static GuardsParseException missingValue(String key, int line) {
@@ -446,14 +531,25 @@ public final class Guards {
      */
     public static GuardsPolicy parsePolicy(Path path) throws IOException, GuardsParseException {
         Objects.requireNonNull(path, "path");
-        return parsePolicy(readPolicyText(path));
+        return parsePolicy(readPolicyText(path, true));
     }
 
     static String readPolicyText(Path path) throws IOException {
+        return readPolicyText(path, false);
+    }
+
+    private static String readPolicyText(Path path, boolean root) throws IOException {
         ByteBuffer bytes = ByteBuffer.wrap(Files.readAllBytes(path));
         try {
             return StandardCharsets.UTF_8.newDecoder().decode(bytes).toString();
         } catch (CharacterCodingException e) {
+            // Only version lookup can precede the decoding error.
+            if (root) {
+                String text = new String(bytes.array(), StandardCharsets.UTF_8);
+                if (text.startsWith("\uFEFF")) text = text.substring(1);
+                String[] lines = text.replace("\r\n", "\n").split("\n", -1);
+                if (lines[0].equals("---")) headerSettings(lines, lines.length);
+            }
             int line = 1;
             for (int i = 0; i < bytes.position(); i++) if (bytes.get(i) == '\n') line++;
             throw new GuardsParseException("Save the file as UTF-8", line);
@@ -633,7 +729,7 @@ public final class Guards {
         return new GuardsPolicy(
                 parent.guardsSpec(), parent.issuer(), parent.standard(), parent.license(),
                 parent.mode(), parent.preset(), parent.allowSubdirRelax(), parent.boundaries(),
-                merged, parent.premiseGuard(), parent.declaredLines());
+                merged, parent.premiseGuard(), parent.declaredLines(), parent.actions());
     }
 
     /**
@@ -951,6 +1047,9 @@ public final class Guards {
     }
 
     private static void checkEntry(String owner, String label, String item, int limit, int line) {
+        if ((owner.equals("commands") || owner.equals("tools"))
+                && item.chars().allMatch(c -> c == '*' || c == ' '))
+            throw new GuardsParseException("Add a character other than a star or space to the pattern", line);
         if (owner.equals("presets") && !VALID_PRESETS.contains(item))
             throw new GuardsParseException("Unknown preset in " + label, line);
         if (owner.equals("categories") && !ALL_CATEGORIES.contains(item))
@@ -1057,10 +1156,14 @@ public final class Guards {
     }
 
     // A denylist may precede its limit. Only unsupported versions take priority here.
-    private static int headerSettings(String[] lines, int end) {
+    private record Header(String version, int limit) {}
+
+    private static Header headerSettings(String[] lines, int end) {
+        String spec = "1.0";
         boolean found = false, redaction = false;
         int limit = 0;
         for (int i = 1; i < end; i++) {
+            if (lines[i].equals("---")) break;
             Setting setting = scanLine(lines[i], 0);
             if (setting.text().isEmpty()) continue;
             int indent = countLeadingSpaces(lines[i]);
@@ -1081,9 +1184,10 @@ public final class Guards {
                 } catch (GuardsParseException e) {
                     continue;
                 }
-                if (!version.equals("1.0")) {
+                spec = version;
+                if (!version.equals("1.0") && !version.equals("1.1")) {
                     throw new GuardsParseException("this file is written for " + version
-                            + ", and this program reads 1.0. Update the program", i + 1);
+                            + ", and this program reads 1.0 and 1.1. Update the program", i + 1);
                 }
             } else if (indent == 2 && redaction && limit == 0 && key.equals("max_token_chars")
                     && isPlainAsciiNumber(raw)) {
@@ -1095,8 +1199,7 @@ public final class Guards {
                 }
             }
         }
-        if (!found) throw new GuardsParseException("Add guards_spec: \"1.0\"", 1);
-        return limit == 0 ? 2048 : limit;
+        return found ? new Header(spec, limit == 0 ? 2048 : limit) : null;
     }
 
     private static String escapeDoubleQuotedYaml(String s) {

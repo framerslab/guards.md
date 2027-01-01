@@ -49,7 +49,7 @@ foreach ([
     [$header . "# \xff\n---", 3],
     [$header . "---\n# \xff", 4],
     ["\xff\xfe" . implode("\0", str_split($header . "---")) . "\0", 1],
-    ["---\nguards_spec: 1.1\n---\n\xff", 2],
+    ["---\nguards_spec: 1.2\n---\n\xff", 2],
     ["---\nunknown: 1\n---", 1],
     [$header . "mode: bad\nunknown: 1\n", 3],
     [$header . "redaction:\n  denylist:\n    - " . str_repeat('é', 65) . "\n  max_token_chars: 64\n---", 5],
@@ -63,12 +63,24 @@ foreach ([
     }
 }
 try {
-    Guards::parsePolicy("---\nunknown: 1\n\"guards_spec\": 1.1\n---");
+    Guards::parsePolicy("---\nunknown: 1\n\"guards_spec\": 1.2\n---");
     throw new RuntimeException('Expected a version error');
 } catch (GuardsPolicyParseException $e) {
-    assertSameValue('GUARDS.md line 3: this file is written for 1.1, and this program reads 1.0. Update the program',
+    assertSameValue('GUARDS.md line 3: this file is written for 1.2, and this program reads 1.0 and 1.1. Update the program',
         $e->getMessage(), 'version first');
 }
+
+$rules = "---\n\"actions\":\n  deploy: ask\nguards_spec: ";
+try {
+    Guards::parsePolicy($rules . "1.0\n---");
+    throw new RuntimeException('Expected a version error for actions');
+} catch (GuardsPolicyParseException $e) {
+    assertSameValue('GUARDS.md line 2: actions needs guards_spec: "1.1"', $e->getMessage(), 'actions before version');
+}
+$parent = Guards::parsePolicy($rules . "1.1\n---");
+$child = "---\nguards_spec: 1.0\nactions: broken\n---";
+assertSameValue($parent, Guards::mergePolicies($parent, $child, 'app'), 'only root actions apply');
+
 foreach (['/', './', '././a', '!x', ' '] as $pat) {
     try {
         Guards::matchDenyPath('a', ['a', $pat]);
@@ -464,7 +476,7 @@ function assertPolicyFields(array $expected, array $actual, string $label): void
 {
     foreach ($expected as $key => $value) {
         assertTrue(array_key_exists($key, $actual), "{$label}.{$key}");
-        if (is_array($value) && !array_is_list($value)) {
+        if ($key !== 'actions' && is_array($value) && !array_is_list($value)) {
             assertPolicyFields($value, $actual[$key], "{$label}.{$key}");
         } else {
             assertTrue($value === $actual[$key], "{$label}.{$key}");

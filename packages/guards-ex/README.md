@@ -4,13 +4,17 @@ Read a [GUARDS.md](https://www.guards.md/) file, check a path, or remove keys,
 passwords and personal data from a reply as it arrives. The library runs on
 Elixir 1.15 and newer with OTP 26 or newer. It has no runtime dependencies.
 
+[Set it up step by step](https://www.guards.md/docs/)
+
+The library passes `actions` (1.1) to your program. It does not stop commands itself.
+
 ## Install
 
 Add this line to `deps` in `mix.exs` and run `mix deps.get`. The package is not on
 Hex yet, so Mix takes it from the repository.
 
 ```
-{:guards_md, github: "framerslab/guards.md", tag: "v1.6.0", sparse: "packages/guards-ex"}
+{:guards_md, github: "framerslab/guards.md", tag: "v1.6.1", sparse: "packages/guards-ex"}
 ```
 
 ## Usage
@@ -78,7 +82,7 @@ pieces = ["Send to ana@", "corp.test"]
 "Send to [EMAIL]" = GuardsMd.stream(pieces, policy) |> Enum.join()
 ```
 
-Both functions default to `GuardsMd.default_policy()`. They apply the 1.6.0
+Both functions default to `GuardsMd.default_policy()`. They apply the 1.6.1
 detectors to the text you pass in. No detector finds every key or address.
 The application chooses where to check text. The library stores no vault.
 

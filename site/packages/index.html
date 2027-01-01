@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Open source AI guardrails library: Python, JavaScript, Go</title>
-  <meta name="description" content="Take API keys, passwords and personal data out of text and streamed LLM replies, and check file paths. Ten languages, Apache-2.0, no account." />
+  <meta name="description" content="Check file paths and redact secrets in prompts and streamed replies in ten languages. In JavaScript and TypeScript, guards-sdk also checks action rules." />
   <link rel="canonical" href="https://www.guards.md/packages/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/packages/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/packages/" />
@@ -12,25 +12,25 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
   <meta property="og:title" content="Open source AI guardrails library: Python, JavaScript, Go" />
-  <meta property="og:description" content="Take API keys, passwords and personal data out of text and streamed LLM replies, and check file paths. Ten languages, Apache-2.0, no account." />
+  <meta property="og:description" content="Check file paths and redact secrets in prompts and streamed replies in ten languages. In JavaScript and TypeScript, guards-sdk also checks action rules." />
   <meta name="twitter:title" content="Open source AI guardrails library: Python, JavaScript, Go" />
-  <meta name="twitter:description" content="Take API keys, passwords and personal data out of text and streamed LLM replies, and check file paths. Ten languages, Apache-2.0, no account." />
+  <meta name="twitter:description" content="Check file paths and redact secrets in prompts and streamed replies in ten languages. In JavaScript and TypeScript, guards-sdk also checks action rules." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/packages/" />
-  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
-  <link rel="icon" href="/favicon.ico" sizes="48x48" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/icon-serp-96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48 96x96" />
   <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101g" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101j" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101g" />
-  <script src="/theme-init.js?v=20270101g"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101g" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101j" />
+  <script src="/theme-init.js?v=20270101j"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101j" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -39,7 +39,7 @@
         "@type": "WebPage",
         "name": "AI guardrails libraries for ten languages",
         "url": "https://www.guards.md/packages/",
-        "description": "Take API keys, passwords and personal data out of text and streamed LLM replies, and check file paths. Ten languages, Apache-2.0, no account.",
+        "description": "Check file paths and redact secrets in prompts and streamed replies in ten languages. In JavaScript and TypeScript, guards-sdk also checks action rules.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -223,11 +223,13 @@
         <span class="wordmark-text">GUARDS.md</span>
       </a>
       <nav class="nav-links" aria-label="Main">
+        <a href="/docs/">Docs</a>
         <a href="/agents/">Agents</a>
         <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/" aria-current="page">Packages</a>
+        <a href="/catalog/">Catalog</a>
         <a href="/faq/">FAQ</a>
       </nav>
       <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
@@ -252,11 +254,13 @@
     <div id="site-menu" class="site-menu" popover>
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
+          <a href="/docs/"><span class="menu-name">Docs</span> <span class="menu-line">Set it up, step by step</span></a>
           <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
           <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/" aria-current="page"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/catalog/"><span class="menu-name">Catalog</span> <span class="menu-line">Open-source plugins, tools and PR submissions</span></a>
           <a href="/faq/"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
         </nav>
         <nav class="menu-more" aria-label="More pages">
@@ -281,10 +285,13 @@
       <div class="wrap">
         <h1>AI guardrails libraries for ten languages</h1>
         <p class="prose">
-          Check what an AI model may read and send from your own program, in JavaScript, TypeScript, Python, Go, Rust, Java, C#, Ruby, PHP, C++ or Elixir. Each library reads a GUARDS.md file, says whether a path is closed, and takes API keys, passwords and personal data out of text and out of streamed model replies.
+          All ten libraries read GUARDS.md to check file paths and redact API keys, passwords and personal data in prompts and streamed replies.
         </p>
         <p class="prose">
-          To set up a coding agent you need no library, only this command from npm:
+          In version 1.6.1, <a href="#javascript"><code>guards-sdk</code> for JavaScript and TypeScript</a> can also check <a href="/spec/">action rules</a> before your app calls a tool. The other nine libraries do not apply those rules yet. The coding agent hook and the <a href="/agents/#mcp"><code>mcp-guards</code> wrapper on npm</a> check actions directly.
+        </p>
+        <p class="prose">
+          To install the hook in a coding agent, run this command from the root of your repository.
         </p>
         <div class="code-frame">
           <div class="code-head">
@@ -322,17 +329,17 @@
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#go">Go</a></th>
-                <td role="cell" data-label="Install"><div class="copy-row"><code id="go-install">go get guards.md@v1.6.0</code><button type="button" class="copy-key" data-copy-target="#go-install" aria-label="Copy the install command for Go">Copy</button></div></td>
+                <td role="cell" data-label="Install"><div class="copy-row"><code id="go-install">go get guards.md@v1.6.1</code><button type="button" class="copy-key" data-copy-target="#go-install" aria-label="Copy the install command for Go">Copy</button></div></td>
                 <td role="cell" data-label="Good to know"><span class="cell">For Go 1.22 and newer, without dependencies. As a command: <code>go run guards.md/<wbr>cmd/<wbr><span class="nb">guards-md@latest</span></code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#rust">Rust</a></th>
-                <td role="cell" data-label="Install"><div class="copy-row"><code id="rust-install">cargo add <span class="nb">--git</span> https://github.com/<wbr>framerslab/<wbr>guards.md <span class="nb">--tag</span> v1.6.0 guards</code><button type="button" class="copy-key" data-copy-target="#rust-install" aria-label="Copy the install command for Rust">Copy</button></div></td>
+                <td role="cell" data-label="Install"><div class="copy-row"><code id="rust-install">cargo add <span class="nb">--git</span> https://github.com/<wbr>framerslab/<wbr>guards.md <span class="nb">--tag</span> v1.6.1 guards</code><button type="button" class="copy-key" data-copy-target="#rust-install" aria-label="Copy the install command for Rust">Copy</button></div></td>
                 <td role="cell" data-label="Good to know"><span class="cell">For Rust 1.74 and newer. Its only dependency is regex-lite. Not on crates.io yet, so cargo takes it from the repository.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#java">Java, Kotlin, Scala</a></th>
-                <td role="cell" data-label="Install"><div class="copy-row"><code id="java-install">curl <span class="nb">-LO</span> https://github.com/<wbr>framerslab/<wbr>guards.md/<wbr>releases/<wbr>download/<wbr>v1.6.0/<wbr><span class="nb">guards-md-1.6.0.jar</span></code><button type="button" class="copy-key" data-copy-target="#java-install" aria-label="Copy the install command for Java, Kotlin and Scala">Copy</button></div></td>
+                <td role="cell" data-label="Install"><div class="copy-row"><code id="java-install">curl <span class="nb">-LO</span> https://github.com/<wbr>framerslab/<wbr>guards.md/<wbr>releases/<wbr>download/<wbr>v1.6.1/<wbr><span class="nb">guards-md-1.6.1.jar</span></code><button type="button" class="copy-key" data-copy-target="#java-install" aria-label="Copy the install command for Java, Kotlin and Scala">Copy</button></div></td>
                 <td role="cell" data-label="Good to know"><span class="cell">One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries. Not on Maven Central yet.</span></td>
               </tr>
               <tr role="row">
@@ -347,7 +354,7 @@
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#php">PHP</a></th>
-                <td role="cell" data-label="Install"><div class="copy-row"><code id="php-install">curl <span class="nb">-fsSL</span> <span class="nb">--create-dirs</span> <span class="nb">-o</span> src/<wbr>Guards.php https://raw.<wbr>githubusercontent.<wbr>com/<wbr>framerslab/<wbr>guards.md/<wbr>v1.6.0/<wbr>packages/<wbr><span class="nb">guards-php</span>/<wbr>src/<wbr>Guards.php</code><button type="button" class="copy-key" data-copy-target="#php-install" aria-label="Copy the install command for PHP">Copy</button></div></td>
+                <td role="cell" data-label="Install"><div class="copy-row"><code id="php-install">curl <span class="nb">-fsSL</span> <span class="nb">--create-dirs</span> <span class="nb">-o</span> src/<wbr>Guards.php https://raw.<wbr>githubusercontent.<wbr>com/<wbr>framerslab/<wbr>guards.md/<wbr>v1.6.1/<wbr>packages/<wbr><span class="nb">guards-php</span>/<wbr>src/<wbr>Guards.php</code><button type="button" class="copy-key" data-copy-target="#php-install" aria-label="Copy the install command for PHP">Copy</button></div></td>
                 <td role="cell" data-label="Good to know"><span class="cell">One file for PHP 8.1 and newer. Not on Packagist yet, so this puts it into your project.</span></td>
               </tr>
               <tr role="row">
@@ -357,14 +364,14 @@
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#elixir">Elixir</a></th>
-                <td role="cell" data-label="Install"><div class="copy-row"><code id="elixir-install">{:guards_md, github: "framerslab/<wbr>guards.md", tag: "v1.6.0", sparse: "packages/<wbr><span class="nb">guards-ex</span>"}</code><button type="button" class="copy-key" data-copy-target="#elixir-install" aria-label="Copy the install command for Elixir">Copy</button></div></td>
+                <td role="cell" data-label="Install"><div class="copy-row"><code id="elixir-install">{:guards_md, github: "framerslab/<wbr>guards.md", tag: "v1.6.1", sparse: "packages/<wbr><span class="nb">guards-ex</span>"}</code><button type="button" class="copy-key" data-copy-target="#elixir-install" aria-label="Copy the install command for Elixir">Copy</button></div></td>
                 <td role="cell" data-label="Good to know"><span class="cell">A line for <code>deps</code> in mix.exs, for Elixir 1.15 and newer, without other packages. Not on Hex yet, so Mix takes it from the repository.</span></td>
               </tr>
               <!-- /install -->
             </tbody>
           </table>
         </div>
-        <p>None of them needs an account, and all of them are under Apache-2.0. With every change they run the same <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json">228 shared test cases</a> on <a href="https://github.com/framerslab/guards.md/actions/workflows/systems.yml">Linux, macOS and Windows</a>.</p>
+        <p>None of them needs an account, and all of them are under Apache-2.0. With every change they run the same <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json">268 shared test cases</a> on <a href="https://github.com/framerslab/guards.md/actions/workflows/systems.yml">Linux, macOS and Windows</a>.</p>
       </div>
     </section>
 
@@ -545,7 +552,7 @@ deny_paths:
           </div>
           <div class="code-frame">
             <div class="code-head">
-              <span>Save as Example.java beside the jar, run java -cp <span class="nb">guards-md-1.6.0.jar</span> Example.java</span>
+              <span>Save as Example.java beside the jar, run java -cp <span class="nb">guards-md-1.6.1.jar</span> Example.java</span>
               <button type="button" class="bar-btn" data-copy-target="#java-example" aria-label="Copy the example for Java, Kotlin and Scala">Copy</button>
             </div>
             <pre id="java-example" class="code-body" tabindex="0" role="group" aria-label="Example for Java, Kotlin and Scala">import md.guards.Guards;
@@ -788,7 +795,7 @@ end</pre>
               <tr role="row">
                 <th role="rowheader" scope="row">MCP servers</th>
                 <td role="cell" data-label="How"><div class="copy-row"><code id="run-mcp-servers">npx <span class="nb">mcp-guards</span> <span class="nb">wrap-config</span> .mcp.json</code><button type="button" class="copy-key" data-copy-target="#run-mcp-servers" aria-label="Copy the line for MCP servers">Copy</button></div></td>
-                <td role="cell" data-label="Good to know"><span class="cell">Puts the list in front of the MCP servers on your machine. <a href="/agents/#mcp">How it works with MCP servers</a></span></td>
+                <td role="cell" data-label="Good to know"><span class="cell">Checks actions and file paths before calls to local MCP servers and redacts secrets in replies. <a href="/agents/#mcp">How it works with MCP servers</a></span></td>
               </tr>
             </tbody>
           </table>
@@ -900,9 +907,11 @@ end</pre>
         <a href="/">Overview</a>
         <a href="/agents/">Agents</a>
         <a href="/evals/">Evals</a>
+        <a href="/docs/">Docs</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/" aria-current="page">Packages</a>
+        <a href="/catalog/">Catalog</a>
         <a href="/redaction/">Secrets in streamed replies</a>
         <a href="/self-host/">Run it yourself</a>
         <a href="/GUARDS.md">Example file</a>
@@ -924,6 +933,6 @@ end</pre>
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101g"></script>
+  <script type="module" src="/app.js?v=20270101j"></script>
 </body>
 </html>

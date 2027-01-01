@@ -81,7 +81,7 @@ defmodule GuardsMd.Conformance do
 
   defp subset?(actual, expected) when is_map(actual) and is_map(expected) do
     Enum.all?(expected, fn
-      {"vaultAllowTools", tools} -> actual["vaultAllowTools"] == tools
+      {key, value} when key in ["vaultAllowTools", "actions"] -> actual[key] == value
       {key, value} -> Map.has_key?(actual, key) and subset?(actual[key], value)
     end)
   end

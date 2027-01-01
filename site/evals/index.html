@@ -3,35 +3,35 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Evals: Claude Code and Codex .env tests, stream checks and latency</title>
-  <meta name="description" content="Across 85 shell commands with prompts off on macOS, 85 printed a closed file with nothing installed, 55 with Claude Code deny rules, 11 with GUARDS.md, and 0 with guards-md lock (+4 to 27 ms)." />
+  <title>GUARDS.md tests for file access and redaction in streamed replies</title>
+  <meta name="description" content="We counted how often Claude Code and Codex printed a private file. We also checked for secrets in replies streamed one character at a time." />
   <link rel="canonical" href="https://www.guards.md/evals/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/evals/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/evals/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
-  <meta property="og:title" content="Evals: Claude Code and Codex .env tests, stream checks and latency" />
-  <meta property="og:description" content="Across 85 shell commands with prompts off on macOS, 85 printed a closed file with nothing installed, 55 with Claude Code deny rules, 11 with GUARDS.md, and 0 with guards-md lock (+4 to 27 ms)." />
-  <meta name="twitter:title" content="Evals: Claude Code and Codex .env tests, stream checks and latency" />
-  <meta name="twitter:description" content="Across 85 shell commands with prompts off on macOS, 85 printed a closed file with nothing installed, 55 with Claude Code deny rules, 11 with GUARDS.md, and 0 with guards-md lock (+4 to 27 ms)." />
+  <meta property="og:title" content="GUARDS.md tests for file access and redaction in streamed replies" />
+  <meta property="og:description" content="We counted how often Claude Code and Codex printed a private file. We also checked for secrets in replies streamed one character at a time." />
+  <meta name="twitter:title" content="GUARDS.md tests for file access and redaction in streamed replies" />
+  <meta name="twitter:description" content="We counted how often Claude Code and Codex printed a private file. We also checked for secrets in replies streamed one character at a time." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/evals/" />
-  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
-  <link rel="icon" href="/favicon.ico" sizes="48x48" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/icon-serp-96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48 96x96" />
   <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101g" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101j" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101g" />
-  <script src="/theme-init.js?v=20270101g"></script>
-  <link rel="modulepreload" href="/ui.js?v=20270101g" />
-  <link rel="stylesheet" href="/styles.css?v=20270101g" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101j" />
+  <script src="/theme-init.js?v=20270101j"></script>
+  <link rel="modulepreload" href="/ui.js?v=20270101j" />
+  <link rel="stylesheet" href="/styles.css?v=20270101j" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -41,7 +41,7 @@
         "name": "Evals: tests and results",
         "dateModified": "2027-01-01",
         "url": "https://www.guards.md/evals/",
-        "description": "On a Mac with prompts off, all of 85 commands printed a closed file with nothing installed, 55 with Claude Code's own deny rules, 11 with GUARDS.md.",
+        "description": "We counted how often Claude Code and Codex printed a private file. We also checked for secrets in replies streamed one character at a time.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -80,11 +80,13 @@
         <span class="wordmark-text">GUARDS.md</span>
       </a>
       <nav class="nav-links" aria-label="Main">
+        <a href="/docs/">Docs</a>
         <a href="/agents/">Agents</a>
         <a href="/evals/" aria-current="page">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
         <a href="/faq/">FAQ</a>
       </nav>
       <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
@@ -109,11 +111,13 @@
     <div id="site-menu" class="site-menu" popover>
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
+          <a href="/docs/"><span class="menu-name">Docs</span> <span class="menu-line">Set it up, step by step</span></a>
           <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
           <a href="/evals/" aria-current="page"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/catalog/"><span class="menu-name">Catalog</span> <span class="menu-line">Open-source plugins, tools and PR submissions</span></a>
           <a href="/faq/"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
         </nav>
         <nav class="menu-more" aria-label="More pages">
@@ -138,10 +142,10 @@
       <div class="wrap">
         <h1>Evals: tests and results</h1>
         <p class="prose">
-          We have Claude Code and Codex run a list of shell commands that print a closed file, with the prompts off, and count how many of them print it. The chart below has the counts with nothing installed, with each agent's own rules or sandbox, with GUARDS.md, and with GUARDS.md after <code class="nb">npx guards-md lock</code>.
+          We test whether agents can read private files and whether secrets get through in streamed replies. We haven’t measured how often the action rules stop a command. For the file test, we run 85 shell commands in Claude Code and Codex with permission prompts off and count how many print the file. The chart below has the counts with nothing installed, with each agent's own rules or sandbox, with GUARDS.md, and with GUARDS.md after <code class="nb">npx guards-md lock</code>.
         </p>
         <p class="prose">
-          Below are the <a href="#latency">latency and overhead comparisons</a>, real coding agents started with permission prompts off, the 3,692 command checks run on every commit, installer timing across five package managers, split-chunk streaming redaction, 10-language conformance, and conversation-history checks. GitHub runs the automated suites on Linux, macOS and Windows runners, using synthetic credentials in every fixture.
+          Below are the <a href="#latency">latency and overhead comparisons</a>, real coding agents started with permission prompts off, the <a href="#commands">shell and file checks</a> run on every commit, installer timing across five package managers, split-chunk streaming redaction, 10-language conformance, and conversation-history checks. GitHub runs the automated suites on Linux, macOS and Windows runners, using synthetic credentials in every fixture.
         </p>
       </div>
     </section>
@@ -396,7 +400,7 @@
             </tbody>
           </table>
         </div>
-        <p><a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">The whole list</a> is in the repository, and <code>node scripts/<wbr><span class="nb">test-hook-calls.mjs</span></code> runs it, <a href="https://github.com/framerslab/guards.md/actions/workflows/systems.yml">on Linux, macOS and Windows</a> with every change. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work on a Mac, version 1.6.0 refused 11. Five of them read a real <code>.env</code> file, one would have skipped the check before a commit, two searched folders that were too large to look through in time, and three were harmless.</p>
+        <p><a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">The whole list</a> is in the repository, and <code>node scripts/<wbr><span class="nb">test-hook-calls.mjs</span></code> runs it, <a href="https://github.com/framerslab/guards.md/actions/workflows/systems.yml">on Linux, macOS and Windows</a> with every change. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work on a Mac, version 1.6.1 refused 11. Five of them read a real <code>.env</code> file, one would have skipped the check before a commit, two searched folders that were too large to look through in time, and three were harmless.</p>
       </div>
     </section>
 
@@ -470,9 +474,11 @@
         <a href="/">Overview</a>
         <a href="/agents/">Agents</a>
         <a href="/evals/" aria-current="page">Evals</a>
+        <a href="/docs/">Docs</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
         <a href="/redaction/">Secrets in streamed replies</a>
         <a href="/self-host/">Run it yourself</a>
         <a href="/GUARDS.md">Example file</a>
@@ -494,7 +500,7 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101g"></script>
-  <script type="module" src="/beam.js?v=20270101g"></script>
+  <script type="module" src="/app.js?v=20270101j"></script>
+  <script type="module" src="/beam.js?v=20270101j"></script>
 </body>
 </html>

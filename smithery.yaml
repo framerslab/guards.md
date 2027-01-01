@@ -11,6 +11,6 @@ startCommand:
     (config) => ({
       command: 'npx',
       args: config && config.directory
-        ? ['-y', 'guards-md@1.6.0', 'mcp-server', '--dir', config.directory]
-        : ['-y', 'guards-md@1.6.0', 'mcp-server']
+        ? ['-y', 'guards-md@1.6.1', 'mcp-server', '--dir', config.directory]
+        : ['-y', 'guards-md@1.6.1', 'mcp-server']
     })

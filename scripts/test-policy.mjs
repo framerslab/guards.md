@@ -85,8 +85,8 @@ test('a direct match validates every pattern and accepts byte paths', () => {
 });
 
 test('the version comes first, then the earliest bad line', () => {
-  assert.throws(() => parseGuardsPolicy('---\nno: 1\n"guards_spec": 1.1\n---'), {
-    message: 'GUARDS.md line 3: this file is written for 1.1, and this program reads 1.0. Update the program',
+  assert.throws(() => parseGuardsPolicy('---\nno: 1\n"guards_spec": 1.2\n---'), {
+    message: 'GUARDS.md line 3: this file is written for 1.2, and this program reads 1.0 and 1.1. Update the program',
   });
   for (const [input, line] of [
     ['---\nmode: dry-run\n---', 1], [doc('mode: dry-run\0'), 3], [doc('issuer: x # a\rb'), 3],

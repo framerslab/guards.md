@@ -81,6 +81,7 @@ const FORBIDDEN_KEYS: &[&str] = &["__proto__", "prototype", "constructor"];
 const VALID_TOP_KEYS: &[&str] = &[
     "$schema",
     "guards_spec",
+    "actions",
     "issuer",
     "standard",
     "license",
@@ -246,6 +247,13 @@ pub struct PremiseGuard {
     pub fail_open: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActionRule {
+    pub decision: String,
+    pub commands: Vec<String>,
+    pub tools: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Policy {
     pub guards_spec: String,
@@ -260,12 +268,17 @@ pub struct Policy {
     pub premise_guard: PremiseGuard,
     /// True when the file explicitly declared deny_paths, even if empty.
     pub has_paths: bool,
+    /// Names in the order they appear in the file.
+    pub action_order: Vec<String>,
+    pub actions: BTreeMap<String, ActionRule>,
 }
 
 impl Default for Policy {
     fn default() -> Self {
         Self {
             has_paths: false,
+            action_order: Vec::new(),
+            actions: BTreeMap::new(),
             guards_spec: "1.0".to_string(),
             issuer: "Framers Lab, Inc.".to_string(),
             standard: "GUARDS.md 1.0".to_string(),
@@ -465,6 +478,17 @@ impl Policy {
             "guardsSpec".to_string(),
             JsonValue::Str(self.guards_spec.clone()),
         );
+        let mut actions = BTreeMap::new();
+        for (name, rule) in &self.actions {
+            let mut fields = BTreeMap::new();
+            fields.insert("decision".into(), JsonValue::Str(rule.decision.clone()));
+            for (key, entries) in [("commands", &rule.commands), ("tools", &rule.tools)] {
+                let list = entries.iter().cloned().map(JsonValue::Str).collect();
+                fields.insert(key.into(), JsonValue::Array(list));
+            }
+            actions.insert(name.clone(), JsonValue::Object(fields));
+        }
+        root.insert("actions".into(), JsonValue::Object(actions));
         root.insert("issuer".to_string(), JsonValue::Str(self.issuer.clone()));
         root.insert(
             "standard".to_string(),
@@ -880,11 +904,24 @@ pub fn decode_policy(bytes: &[u8]) -> Result<&str, ParseError> {
 }
 
 pub fn parse_policy_bytes(bytes: &[u8]) -> Result<Policy, ParseError> {
-    parse_policy(decode_policy(bytes)?)
+    match decode_policy(bytes) {
+        Ok(text) => parse_policy(text),
+        Err(error) => {
+            // Only version lookup can precede the decoding error.
+            let text = String::from_utf8_lossy(bytes);
+            let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+            let normalized = text.replace("\r\n", "\n");
+            let lines: Vec<_> = normalized.split('\n').collect();
+            if lines[0] == "---" {
+                let _ = header_settings(&lines, &mut Policy::default())?;
+            }
+            Err(error)
+        }
+    }
 }
 
 // A denylist can precede its limit. Only versions take precedence over earlier errors.
-fn header_settings(lines: &[&str]) -> Result<usize, ParseError> {
+fn header_settings(lines: &[&str], policy: &mut Policy) -> Result<Option<usize>, ParseError> {
     let mut found = false;
     let mut redaction = false;
     let mut limit = None;
@@ -919,10 +956,12 @@ fn header_settings(lines: &[&str]) -> Result<usize, ParseError> {
             let Ok(version) = unquote_string(value, i + 1) else {
                 continue;
             };
-            if version != "1.0" && scan_line(value, Some(i + 1)).is_ok() {
+            if version == "1.0" || version == "1.1" {
+                policy.guards_spec = version;
+            } else if scan_line(value, Some(i + 1)).is_ok() {
                 return Err(ParseError::new(
                     format!(
-                        "this file is written for {version}, and this program reads 1.0. \
+                        "this file is written for {version}, and this program reads 1.0 and 1.1. \
                          Update the program"
                     ),
                     Some(i + 1),
@@ -933,10 +972,7 @@ fn header_settings(lines: &[&str]) -> Result<usize, ParseError> {
             limit = parsed.filter(|n| !value.starts_with('+') && (64..=16384).contains(n));
         }
     }
-    if !found {
-        return Err(ParseError::new("Add guards_spec: \"1.0\"", Some(1)));
-    }
-    Ok(limit.unwrap_or(2048))
+    Ok(found.then_some(limit.unwrap_or(2048)))
 }
 
 fn set_scalar(
@@ -950,7 +986,7 @@ fn set_scalar(
     let invalid = || ParseError::new(format!("Invalid value for {label}"), at);
     if key == "guards_spec" {
         return match unquote_string(raw, line)?.as_str() {
-            "1.0" => Ok(()),
+            "1.0" | "1.1" => Ok(()),
             _ => Err(invalid()),
         };
     }
@@ -1037,6 +1073,9 @@ fn set_scalar(
 
 fn check_entry(owner: &str, item: &str, limit: usize, line: usize) -> Result<(), ParseError> {
     let message = match owner {
+        "commands" | "tools" if item.trim_matches(['*', ' ']).is_empty() => {
+            "Add a character other than a star or space to the pattern"
+        }
         "presets" if !VALID_PRESETS.contains(&item) => "Unknown PII preset",
         "categories" if !is_valid_category(item) => "Unknown PII category",
         "denylist" if item.chars().count() > limit => "Entry exceeds max_token_chars",
@@ -1103,6 +1142,105 @@ fn unique_paths(mut paths: Vec<String>) -> Vec<String> {
     paths
 }
 
+fn action_decision(raw: &str, line: usize) -> Result<String, ParseError> {
+    let decision = unquote_string(raw, line)?;
+    if decision != "ask" && decision != "deny" {
+        return Err(ParseError::new(
+            "Choose ask or deny for this action",
+            Some(line),
+        ));
+    }
+    Ok(decision)
+}
+
+fn read_action(
+    lines: &[&str],
+    index: &mut usize,
+    name: &str,
+    value: &str,
+    limit: usize,
+) -> Result<ActionRule, ParseError> {
+    let start = Some(*index);
+    if name.len() > 64
+        || !name.starts_with(|c: char| c.is_ascii_lowercase())
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+    {
+        return Err(ParseError::new(
+            "Start the action name with a lowercase letter and use up to 64 lowercase letters, digits or underscores",
+            start,
+        ));
+    }
+    let mut rule = ActionRule::default();
+    if !value.is_empty() {
+        rule.decision = action_decision(value, *index)?;
+    } else {
+        let mut seen = HashSet::new();
+        while let Some(&raw) = lines.get(*index) {
+            let line = *index + 1;
+            let at = Some(line);
+            let (text, colon) = scan_line(raw, at)?;
+            if text.is_empty() {
+                *index += 1;
+                continue;
+            }
+            let indent = raw.len() - raw.trim_start_matches(' ').len();
+            if indent <= 2 {
+                break;
+            }
+            if indent != 4 {
+                return Err(ParseError::new("Indent action settings four spaces", at));
+            }
+            let Some(colon) = colon else {
+                return Err(ParseError::new("Write a key followed by a colon", at));
+            };
+            *index += 1;
+            let key = parse_text(text[..colon].trim_end_matches(' '), line, false)?;
+            let rest = text[colon + 1..].trim_start_matches(' ');
+            if !seen.insert(key.clone()) {
+                return Err(ParseError::new(format!("Write {key} only once"), at));
+            }
+            match key.as_str() {
+                "decision" => rule.decision = action_decision(rest, line)?,
+                "commands" => rule.commands = read_list(lines, index, 4, &key, rest, limit)?,
+                "tools" => rule.tools = read_list(lines, index, 4, &key, rest, limit)?,
+                _ => {
+                    return Err(ParseError::new(
+                        "Use only decision, commands or tools under an action",
+                        at,
+                    ))
+                }
+            }
+        }
+    }
+    if rule.decision.is_empty() {
+        return Err(ParseError::new(
+            format!("Give {name} a decision of ask or deny"),
+            start,
+        ));
+    }
+    let built_in = matches!(
+        name,
+        "publish_package"
+            | "push_code"
+            | "deploy"
+            | "delete_data"
+            | "delete_files"
+            | "spend_money"
+            | "post_public"
+            | "send_email"
+            | "send_message"
+    );
+    if !built_in && rule.commands.is_empty() && rule.tools.is_empty() {
+        return Err(ParseError::new(
+            format!("Give {name} at least one command or tool pattern"),
+            start,
+        ));
+    }
+    Ok(rule)
+}
+
 pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
     let markdown = markdown.strip_prefix('\u{feff}').unwrap_or(markdown);
     let normalized = markdown.replace("\r\n", "\n");
@@ -1110,8 +1248,9 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
     if lines[0] != "---" {
         return Err(ParseError::new("Start the file with ---", Some(1)));
     }
-    let limit = header_settings(&lines)?;
     let mut policy = Policy::default();
+    let limit = header_settings(&lines, &mut policy)?
+        .ok_or_else(|| ParseError::new("Add guards_spec: \"1.0\"", Some(1)))?;
     let mut seen = HashSet::new();
     let mut section = String::new();
     let mut tools = false;
@@ -1146,7 +1285,7 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
             return Err(ParseError::new("Write a key followed by a colon", at));
         };
         let raw_key = text[..colon].trim_end_matches(' ');
-        let mut key = if indent == 4 {
+        let mut key = if indent == 4 || (indent == 2 && section == "actions") {
             parse_text(raw_key, line, false)?
         } else {
             unquote_string(raw_key, line)?
@@ -1157,6 +1296,15 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
         let value = text[colon + 1..].trim_start_matches(' ');
         if indent <= 2 {
             tools = false;
+        }
+        if indent == 2 && section == "actions" {
+            if policy.actions.contains_key(&key) {
+                return Err(ParseError::new("Write each action only once", at));
+            }
+            let rule = read_action(&lines, &mut index, &key, value, limit)?;
+            policy.action_order.push(key.clone());
+            policy.actions.insert(key, rule);
+            continue;
         }
         let allowed: &[&str] = match indent {
             0 => {
@@ -1206,7 +1354,13 @@ pub fn parse_policy(markdown: &str) -> Result<Policy, ParseError> {
             return Err(ParseError::new("Move redaction.deny_paths to the top", at));
         }
         let name = key.as_str();
-        let section_key = matches!(name, "boundaries" | "pii_redaction" | "premise_guard");
+        if field == "actions" && policy.guards_spec != "1.1" {
+            return Err(ParseError::new("actions needs guards_spec: \"1.1\"", at));
+        }
+        let section_key = matches!(
+            name,
+            "actions" | "boundaries" | "pii_redaction" | "premise_guard"
+        );
         let mapping = (indent == 0 && section_key) || field == "pii_redaction.vault_allow_tools";
         let list = matches!(
             key.as_str(),
@@ -1935,18 +2089,12 @@ pub fn validate_policy_tree(target_dir: &Path) -> PolicyTreeReport {
                 continue;
             }
         };
-        let raw = match decode_policy(&bytes) {
-            Ok(text) => text,
-            Err(err) => {
-                errors.push(format!("{rel}: {err}"));
-                continue;
-            }
-        };
         let cur_dir = fpath.parent().unwrap_or(target_dir);
         let result = if cur_dir == target_dir {
-            parse_policy(raw)
+            parse_policy_bytes(&bytes)
         } else {
-            read_subfolder(raw).and_then(|(paths, extra)| {
+            let child = decode_policy(&bytes).and_then(read_subfolder);
+            child.and_then(|(paths, extra)| {
                 if extra {
                     notices.push(format!(
                         "{rel}: only its deny_paths are read (a GUARDS.md below the top \

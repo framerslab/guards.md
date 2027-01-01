@@ -50,12 +50,12 @@ defmodule GuardsMdTest do
 
     e =
       assert_raise ParseError, fn ->
-        GuardsMd.parse!("---\nunknown: 1\n'guards_spec': 1.1\n---\n" <> <<255>>)
+        GuardsMd.parse!("---\nunknown: 1\n'guards_spec': 1.2\n---\n" <> <<255>>)
       end
 
     assert Exception.message(e) ==
-             "GUARDS.md line 3: this file is written for 1.1, " <>
-               "and this program reads 1.0. Update the program"
+             "GUARDS.md line 3: this file is written for 1.2, " <>
+               "and this program reads 1.0 and 1.1. Update the program"
   end
 
   @tag :tmp_dir
@@ -91,6 +91,17 @@ defmodule GuardsMdTest do
     refute GuardsMd.closed?(["a/**/b/"], "a/x/y/b")
     refute GuardsMd.closed?(["a/*"], "a/index.d.ts")
     assert GuardsMd.closed?(["a/*.d.ts"], "a/index.d.ts")
+  end
+
+  test "actions may precede the version and only the root sets them" do
+    rules = "---\n\"actions\":\n  send_email: deny\n  deploy: ask\nguards_spec: "
+    error = assert_raise ParseError, fn -> GuardsMd.parse!(rules <> "1.0\n---") end
+    assert Exception.message(error) == ~s(GUARDS.md line 2: actions needs guards_spec: "1.1")
+
+    parent = GuardsMd.parse!(rules <> "1.1\n---")
+    assert parent.action_order == ["send_email", "deploy"]
+    child = "---\nguards_spec: 1.0\nactions: broken\n---"
+    assert GuardsMd.merge!(parent, child, "app") == parent
   end
 
   test "only explicit paths from children count" do

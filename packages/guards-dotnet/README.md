@@ -2,12 +2,16 @@
 
 Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is still writing it. For .NET 8, without other packages.
 
+[Set it up step by step](https://www.guards.md/docs/)
+
+The library passes `actions` (1.1) to your program. It does not stop commands on its own.
+
 To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 
 ## Install
 
 ```bash
-dotnet add package Guards.Md --version 1.6.0
+dotnet add package Guards.Md --version 1.6.1
 ```
 
 ## Usage
@@ -53,5 +57,5 @@ Parse the root file, then call `GuardsEngine.MergeSubfolder(parent, childMarkdow
 
 ## Shared checks
 
-From the repository root, run the 228 shared cases and the .NET regression tests with
+From the repository root, run the 268 shared cases and the .NET regression tests with
 `dotnet run --project packages/guards-dotnet/Guards.Md.Tests`.

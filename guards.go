@@ -8,7 +8,7 @@ import (
 )
 
 // Version is the released semantic version of the guards.md Go module and CLI.
-const Version = "1.6.0"
+const Version = "1.6.1"
 
 // CanonicalGuardsMD is the starter GUARDS.md 1.0 policy document.
 const CanonicalGuardsMD = core.CanonicalGuardsMD
@@ -71,10 +71,13 @@ type PremiseGuard struct {
 	FailOpen bool `json:"failOpen"`
 }
 
-// Policy represents a parsed and validated GUARDS.md 1.0 policy document.
+// ActionRule describes a rule for the calling program to apply.
+type ActionRule = core.ActionRule
+
+// Policy represents a parsed and validated GUARDS.md policy document.
 type Policy struct {
 	source core.PolicySource
-	// GuardsSpec is the GUARDS.md specification version ("1.0").
+	// GuardsSpec is the GUARDS.md specification version ("1.0" or "1.1").
 	GuardsSpec string `json:"guardsSpec"`
 	// Issuer identifies the specification issuer.
 	Issuer string `json:"issuer"`
@@ -94,6 +97,9 @@ type Policy struct {
 	PIIRedaction PIIRedaction `json:"piiRedaction"`
 	// PremiseGuard holds memory_write premise verification settings.
 	PremiseGuard PremiseGuard `json:"premiseGuard"`
+	// ActionOrder lists the names in Actions in file order.
+	ActionOrder []string              `json:"-"`
+	Actions     map[string]ActionRule `json:"actions"`
 }
 
 // ParseError reports a syntax, schema, or constraint failure in GUARDS.md frontmatter.
@@ -137,7 +143,7 @@ func DefaultPolicy() *Policy {
 	return fromCorePolicy(core.DefaultPolicy())
 }
 
-// ParsePolicy parses and validates GUARDS.md YAML frontmatter strictly according to GUARDS.md 1.0.
+// ParsePolicy parses and validates GUARDS.md YAML frontmatter for GUARDS.md 1.0 and 1.1.
 func ParsePolicy(markdown string) (*Policy, error) {
 	cp, err := core.ParsePolicy(markdown)
 	if err != nil {
@@ -298,6 +304,8 @@ func toCorePolicy(p *Policy) *core.Policy {
 	}
 	return &core.Policy{
 		Source:           p.source,
+		ActionOrder:      p.ActionOrder,
+		Actions:          p.Actions,
 		GuardsSpec:       p.GuardsSpec,
 		Issuer:           p.Issuer,
 		Standard:         p.Standard,
@@ -344,6 +352,8 @@ func fromCorePolicy(p *core.Policy) *Policy {
 	cp := core.ClonePolicy(p)
 	return &Policy{
 		source:           cp.Source,
+		ActionOrder:      cp.ActionOrder,
+		Actions:          cp.Actions,
 		GuardsSpec:       cp.GuardsSpec,
 		Issuer:           cp.Issuer,
 		Standard:         cp.Standard,

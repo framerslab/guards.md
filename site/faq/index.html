@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>GUARDS.md questions: setup, updates, limits and removal</title>
-  <meta name="description" content="How to change the list, update or remove the check, what it does not stop, how it runs on Windows, and what it costs." />
+  <meta name="description" content="Learn how GUARDS.md checks actions and file access, redacts sensitive data, and works on Windows. Find setup steps, limits and costs." />
   <link rel="canonical" href="https://www.guards.md/faq/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/faq/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/faq/" />
@@ -12,25 +12,25 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
   <meta property="og:title" content="GUARDS.md questions: setup, updates, limits and removal" />
-  <meta property="og:description" content="How to change the list, update or remove the check, what it does not stop, how it runs on Windows, and what it costs." />
+  <meta property="og:description" content="Learn how GUARDS.md checks actions and file access, redacts sensitive data, and works on Windows. Find setup steps, limits and costs." />
   <meta name="twitter:title" content="GUARDS.md questions: setup, updates, limits and removal" />
-  <meta name="twitter:description" content="How to change the list, update or remove the check, what it does not stop, how it runs on Windows, and what it costs." />
+  <meta name="twitter:description" content="Learn how GUARDS.md checks actions and file access, redacts sensitive data, and works on Windows. Find setup steps, limits and costs." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/faq/" />
-  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
-  <link rel="icon" href="/favicon.ico" sizes="48x48" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/icon-serp-96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48 96x96" />
   <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101g" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101j" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101g" />
-  <script src="/theme-init.js?v=20270101g"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101g" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101j" />
+  <script src="/theme-init.js?v=20270101j"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101j" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -39,7 +39,7 @@
         "@type": "FAQPage",
         "name": "FAQ",
         "url": "https://www.guards.md/faq/",
-        "description": "How to change the list, update or remove the check, what it does not stop, how it runs on Windows, and what it costs.",
+        "description": "Learn how GUARDS.md checks actions and file access, redacts sensitive data, and works on Windows. Find setup steps, limits and costs.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -51,7 +51,7 @@
             "name": "What is GUARDS.md?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "A simple, open format for AI agent guardrails. One file at the top of your repository says what an AI agent may read, send and save: which files stay closed, and what happens to keys and personal data. A program checks the rules in coding agents, in front of MCP servers, and in your own app."
+              "text": "GUARDS.md is an open format for AI agent guardrails. You decide which actions to block and which need your approval. For example, a hook can block spending and ask before a coding agent deletes data, posts publicly or sends email. You also specify which files the agent can’t open and what sensitive data your app and the MCP wrapper should redact."
             }
           },
           {
@@ -99,7 +99,7 @@
             "name": "What about auto mode in Claude Code?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "In auto mode a second model looks at each action and decides. Anthropic lists reading .env and sending credentials to their matching API under what it allows by default, and printing a live credential into the transcript or a file under what it blocks. GUARDS.md is a fixed list: the check refuses a listed file in every mode. We have not measured auto mode. Our 85 commands ran with the prompts off."
+              "text": "In auto mode a second model looks at each action and decides. Anthropic lists reading .env and sending credentials to their matching API under what it allows by default, and printing a live credential into the transcript or a file under what it blocks. The GUARDS.md hook refuses access to listed files in every mode. We have not measured auto mode. Our 85 commands ran with the prompts off."
             }
           },
           {
@@ -123,7 +123,7 @@
             "name": "Claude Code has deny rules already. Why use this?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Keep the deny rules. They cover the agent's own file tools and the commands it recognises, such as cat. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. Commands that get past deny rules"
+              "text": "Keep the deny rules. They cover the agent's own file tools and the commands it recognises, such as cat. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. You can use the same file rules across coding agents with GUARDS.md. Commands that get past deny rules"
             }
           },
           {
@@ -304,11 +304,13 @@
         <span class="wordmark-text">GUARDS.md</span>
       </a>
       <nav class="nav-links" aria-label="Main">
+        <a href="/docs/">Docs</a>
         <a href="/agents/">Agents</a>
         <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
         <a href="/faq/" aria-current="page">FAQ</a>
       </nav>
       <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
@@ -333,11 +335,13 @@
     <div id="site-menu" class="site-menu" popover>
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
+          <a href="/docs/"><span class="menu-name">Docs</span> <span class="menu-line">Set it up, step by step</span></a>
           <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
           <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/catalog/"><span class="menu-name">Catalog</span> <span class="menu-line">Open-source plugins, tools and PR submissions</span></a>
           <a href="/faq/" aria-current="page"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
         </nav>
         <nav class="menu-more" aria-label="More pages">
@@ -369,7 +373,7 @@
       <div class="wrap faq-list">
         <article id="what" class="faq-item">
           <h2>What is GUARDS.md?</h2>
-          <p>A simple, open format for AI agent guardrails. One file at the top of your repository says what an AI agent may read, send and save: which files stay closed, and what happens to keys and personal data. A program checks the rules in coding agents, in front of MCP servers, and in your own app.</p>
+          <p>GUARDS.md is an open format for AI agent guardrails. You decide which actions to block and which need your approval. For example, a hook can block spending and ask before a coding agent deletes data, posts publicly or sends email. You also specify which files the agent can’t open and what sensitive data your app and the MCP wrapper should redact.</p>
         </article>
         <article id="by-itself" class="faq-item">
           <h2>Do agents read GUARDS.md by themselves?</h2>
@@ -393,7 +397,7 @@
         </article>
         <article id="auto-mode" class="faq-item">
           <h2>What about auto mode in Claude Code?</h2>
-          <p>In auto mode a second model looks at each action and decides. <a href="https://code.claude.com/docs/en/permission-modes">Anthropic lists</a> reading <code>.env</code> and sending credentials to their matching API under what it allows by default, and printing a live credential into the transcript or a file under what it blocks. GUARDS.md is a fixed list: the check refuses a listed file in every mode. We have not measured auto mode. Our 85 commands ran with the prompts off.</p>
+          <p>In auto mode a second model looks at each action and decides. <a href="https://code.claude.com/docs/en/permission-modes">Anthropic lists</a> reading <code>.env</code> and sending credentials to their matching API under what it allows by default, and printing a live credential into the transcript or a file under what it blocks. The GUARDS.md hook refuses access to listed files in every mode. We have not measured auto mode. Our 85 commands ran with the prompts off.</p>
         </article>
         <article id="publish" class="faq-item">
           <h2>Can my agent publish and deploy?</h2>
@@ -405,7 +409,7 @@
         </article>
         <article id="deny" class="faq-item">
           <h2>Claude Code has deny rules already. Why use this?</h2>
-          <p>Keep the deny rules. They cover the agent's own file tools and the commands it recognises, such as <code>cat</code>. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. <a href="/agents/claude-code/#deny-rules">Commands that get past deny rules</a></p>
+          <p>Keep the deny rules. They cover the agent's own file tools and the commands it recognises, such as <code>cat</code>. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. You can use the same file rules across coding agents with GUARDS.md. <a href="/agents/claude-code/#deny-rules">Commands that get past deny rules</a></p>
         </article>
         <article id="denylist" class="faq-item">
           <h2>Why not just a denylist?</h2>
@@ -489,9 +493,11 @@
         <a href="/">Overview</a>
         <a href="/agents/">Agents</a>
         <a href="/evals/">Evals</a>
+        <a href="/docs/">Docs</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
         <a href="/redaction/">Secrets in streamed replies</a>
         <a href="/self-host/">Run it yourself</a>
         <a href="/GUARDS.md">Example file</a>
@@ -513,6 +519,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101g"></script>
+  <script type="module" src="/app.js?v=20270101j"></script>
 </body>
 </html>

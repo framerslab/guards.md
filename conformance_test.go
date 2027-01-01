@@ -93,7 +93,7 @@ func checkSubset(t *testing.T, actual any, expected any, label string) {
 		if !isMap {
 			t.Fatalf("%s: expected map, got %T", label, actual)
 		}
-		if strings.HasSuffix(label, ".vaultAllowTools") && !reflect.DeepEqual(actMap, expMap) {
+		if (strings.HasSuffix(label, ".vaultAllowTools") || strings.HasSuffix(label, ".actions")) && !reflect.DeepEqual(actMap, expMap) {
 			t.Fatalf("%s: expected %v, got %v", label, expMap, actMap)
 		}
 		for k, v := range expMap {
@@ -202,8 +202,8 @@ func TestPolicyRedaction(t *testing.T) {
 }
 
 func TestRootGuardsMDParses(t *testing.T) {
-	if guards.Version != "1.6.0" {
-		t.Fatalf("expected guards.Version 1.6.0, got %q", guards.Version)
+	if guards.Version != "1.6.1" {
+		t.Fatalf("expected guards.Version 1.6.1, got %q", guards.Version)
 	}
 	raw, err := os.ReadFile("GUARDS.md")
 	if err != nil {
@@ -328,6 +328,24 @@ func TestPathSyntaxAndScope(t *testing.T) {
 			!guards.MatchDenyPath(name, []string{"folder/"}) {
 			t.Errorf("unexpected suffix handling for %s", suffix)
 		}
+	}
+}
+
+func TestActionsBeforeVersion(t *testing.T) {
+	const start = "---\nactions:\n  send_message: ask\n  deploy: deny\nguards_spec: "
+	if _, err := guards.ParsePolicy(start + "1.0\n---"); err == nil || err.Error() != `GUARDS.md line 2: actions needs guards_spec: "1.1"` {
+		t.Fatalf("wrong version error: %v", err)
+	}
+	root, err := guards.ParsePolicy(start + "1.1\n---")
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err := guards.MergeSubfolder(root, "---\nguards_spec: 1.0\nactions: bad\n---", "pkg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if merged.GuardsSpec != "1.1" || !reflect.DeepEqual(merged.ActionOrder, []string{"send_message", "deploy"}) || !reflect.DeepEqual(merged.Actions, root.Actions) {
+		t.Fatal("subfolder changed the root rules")
 	}
 }
 
@@ -1297,7 +1315,8 @@ func TestReaderAgreement(t *testing.T) {
 		{header + "mode: wrong\nunknown: true\n---", 3},
 		{header + "redaction:\n  presets:\n    - pii\n    - unknown\n---", 6},
 		{header + "redaction:\n  denylist:\n    - " + strings.Repeat("é", 65) + "\n  max_token_chars: 64\n---", 5},
-		{"---\nunknown: bad\nguards_spec: 1.1\n---", 3},
+		{"---\nunknown: bad\nguards_spec: 1.2\n---", 3},
+		{"---\n# \xff\nguards_spec: 1.2\n---", 3},
 		{"---\nunknown: bad\n---", 1},
 		{header + "issuer: \"a\tb\"\n---\n# Règles", 0},
 	} {
@@ -1312,7 +1331,7 @@ func TestReaderAgreement(t *testing.T) {
 			}
 		} else if !errors.As(err, &pe) || pe.Line != c.line {
 			t.Errorf("%q: expected line %d, got %v", c.text, c.line, err)
-		} else if strings.Contains(c.text, "1.1") && pe.Error() != "GUARDS.md line 3: this file is written for 1.1, and this program reads 1.0. Update the program" {
+		} else if strings.Contains(c.text, "1.2") && pe.Error() != "GUARDS.md line 3: this file is written for 1.2, and this program reads 1.0 and 1.1. Update the program" {
 			t.Error(pe)
 		}
 	}

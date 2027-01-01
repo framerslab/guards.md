@@ -17,20 +17,20 @@
   <meta name="twitter:description" content="Who makes GUARDS.md, what is free, where the format stands today, and how anyone can propose a change to it." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/about/" />
-  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
-  <link rel="icon" href="/favicon.ico" sizes="48x48" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/icon-serp-96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48 96x96" />
   <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101g" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101j" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101g" />
-  <script src="/theme-init.js?v=20270101g"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101g" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101j" />
+  <script src="/theme-init.js?v=20270101j"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101j" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -88,11 +88,13 @@
         <span class="wordmark-text">GUARDS.md</span>
       </a>
       <nav class="nav-links" aria-label="Main">
+        <a href="/docs/">Docs</a>
         <a href="/agents/">Agents</a>
         <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
         <a href="/faq/">FAQ</a>
       </nav>
       <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
@@ -117,11 +119,13 @@
     <div id="site-menu" class="site-menu" popover>
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
+          <a href="/docs/"><span class="menu-name">Docs</span> <span class="menu-line">Set it up, step by step</span></a>
           <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
           <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/catalog/"><span class="menu-name">Catalog</span> <span class="menu-line">Open-source plugins, tools and PR submissions</span></a>
           <a href="/faq/"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
         </nav>
         <nav class="menu-more" aria-label="More pages">
@@ -146,7 +150,10 @@
       <div class="wrap">
         <h1>About GUARDS.md</h1>
         <p class="prose">
-          <code>GUARDS.md</code> is an open repository file format for AI agent guardrails (<a href="/blog/announcing-guards-md/">announcement note</a>). <a href="https://frame.dev">Framers Lab</a> in Los Angeles maintains the initial specification and reference packages under Apache-2.0 (<a href="/terms/">terms</a>), with zero accounts, telemetry lock-in, or paid tiers (<a href="/self-host/">self-host guide</a>).
+          GUARDS.md is an open format for AI agent guardrails. One file in your repository says what an agent may not do (publish, push, deploy, delete, spend, send), which files stay closed, and what happens to keys and personal data in prompts, answers and MCP replies. It works in coding agents, with MCP servers and in your own app.
+        </p>
+        <p class="prose">
+          <a href="https://frame.dev">Framers Lab</a> in Los Angeles maintains the specification and reference packages under <a href="/terms/">Apache-2.0</a>. You can <a href="/self-host/">run them yourself</a> without an account or a paid plan. Read <a href="/blog/announcing-guards-md/">why we built GUARDS.md</a>.
         </p>
       </div>
     </section>
@@ -154,7 +161,7 @@
     <section id="format-today" class="doc-section" aria-labelledby="format-today-title">
       <div class="wrap">
         <h2 id="format-today-title">Current stewardship and multi-party governance</h2>
-        <p>Today our installer translates <code>GUARDS.md</code> into each coding agent's hook and sandbox configuration, while our ten language libraries enforce the same rules in MCP proxies and applications. If you maintain a coding agent or runtime and want native <code>GUARDS.md</code> support without generated wrappers, <a href="https://github.com/framerslab/guards.md/issues">open an issue</a> or <a href="/contact/">contact us</a>.</p>
+        <p>All ten <a href="/packages/">language libraries</a> check file paths and redact sensitive data. In version 1.6.1, the coding agent hook, the <code>mcp-guards</code> wrapper on npm and the JavaScript library <code>guards-sdk</code> also apply <a href="/spec/">action rules</a>. If you maintain a coding agent or runtime and want native <code>GUARDS.md</code> support without generated wrappers, <a href="https://github.com/framerslab/guards.md/issues">open an issue</a> or <a href="/contact/">contact us</a>.</p>
         <p>We call <code>GUARDS.md</code> an open format while it has a single steward. Once at least three independent implementations pass the shared conformance suite, specification decisions move from Framers Lab to a multi-party steering group of authorized maintainer organizations, and stewardship transfers to a neutral foundation or standards body.</p>
       </div>
     </section>
@@ -184,9 +191,11 @@
         <a href="/">Overview</a>
         <a href="/agents/">Agents</a>
         <a href="/evals/">Evals</a>
+        <a href="/docs/">Docs</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
         <a href="/redaction/">Secrets in streamed replies</a>
         <a href="/self-host/">Run it yourself</a>
         <a href="/GUARDS.md">Example file</a>
@@ -208,6 +217,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101g"></script>
+  <script type="module" src="/app.js?v=20270101j"></script>
 </body>
 </html>

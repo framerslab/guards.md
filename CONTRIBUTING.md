@@ -18,7 +18,9 @@ The installer and the check are in one file without dependencies, [`packages/gua
 
 [SPEC.md](./SPEC.md) describes version 1.0. Open an issue before you write a change to it, and say what a `GUARDS.md` would look like with it and what a program does that does not know it yet.
 
-A library in another language reads GUARDS.md 1.0 when it passes the shared cases in [`conformance`](./conformance/guards-md-v1/fixtures.json). Open an issue or a pull request to have it named in the README.
+A library in another language reads GUARDS.md 1.0 when it passes the [shared cases](./conformance/guards-md-v1/fixtures.json) for reading, for patterns and for subfolders. One that checks texts passes the cases for running answers as well, and one that closes files shows with tests of its own what it does at a call ([section 6](./SPEC.md#6-saying-that-a-program-follows-this)). The two cases of the converter belong to a tool of ours. Open an issue or a pull request to have your library named in the README.
+
+[`conformance/agree`](./conformance/agree/README.md) goes further: every reader answers the same 45,041 made-up lines, and a program compares the answers. Add a small answering program for your language there, and it is compared on Linux, macOS and Windows with every change.
 
 ## Other tests
 

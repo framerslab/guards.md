@@ -1,21 +1,20 @@
-import { bindTabs } from '../ui.js?v=20270101a';
-import { PAUSE, bindSettings, mark, write } from './settings.js?v=20270101a';
+import { decodeFile, matchDenyPath, parseEditableGuardsPolicy } from './policy.js?v=20270101b';
+import { bindTabs } from '../ui.js?v=20270101b';
+import { PAUSE, bindSettings, mark, write } from './settings.js?v=20270101b';
 import {
   buildDemoPresets,
-  matchDenyPath,
-  parseEditableGuardsPolicy,
   runAgentosGuardStream,
   runRandomCutEquivalence,
   scanCustomDetectors,
   scanDeterministic,
   validateCustomDetectorsConfig,
-} from '../tier0-engine.js?v=20270101a';
+} from '../tier0-engine.js?v=20270101b';
 import {
   EARLY_AGENTS_MD_SAMPLE,
   STARTER_TEMPLATES,
   compilePolicyFromPrompt,
   withoutUsualSettings,
-} from '../guards-compiler.js?v=20270101a';
+} from '../guards-compiler.js?v=20270101b';
 
 function initCarousel(shellSel, trackSel, prevSel, nextSel) {
   const shell = document.querySelector(shellSel);
@@ -134,7 +133,7 @@ function decodeBase64Url(b64) {
   const bin = atob(norm + pad);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-  return new TextDecoder().decode(bytes);
+  return decodeFile(bytes);
 }
 
 const defaultTpl = STARTER_TEMPLATES[0];
@@ -649,7 +648,14 @@ if (loadInput) {
   loadInput.addEventListener('change', async () => {
     const file = loadInput.files && loadInput.files[0];
     if (!file) return;
-    const text = await file.text();
+    let text;
+    try {
+      text = decodeFile(new Uint8Array(await file.arrayBuffer()));
+    } catch (error) {
+      loadInput.value = '';
+      say(error.line ? `Line ${error.line}. Save the file as UTF-8 and try again.` : 'Could not open this file.');
+      return;
+    }
     const name = file.name.toLowerCase();
     let kind = 'guards';
     if (name.endsWith('.json')) {

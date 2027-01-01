@@ -4,6 +4,8 @@
  * plus declarative linear-time BYOG custom detectors (.guards/custom-detectors.json).
  */
 
+import { codePointLen, holdbackCut, reachesLimit } from './editor/reader.js?v=20270101b';
+
 /** Built-in Tier-0 deterministic detector specifications across secrets, financial, clinical, and PII groups. */
 export const TIER0_CATEGORIES = [
   // Stage 1: 19 Coding-Agent & Cloud Secrets (Pre-Immunity, Non-Vaultable)
@@ -321,7 +323,7 @@ const IMMUNE_PATTERNS = [
 ];
 
 const RULES = [
-  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----(?:[\s\S]{1,16384}?-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|[\s\S]{0,16384}$)/g },
+  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|$)/g },
   { category: 'ANTHROPIC_KEY', isSecret: true, stage: 'pre', re: /\bsk-ant-(?:api\d{2}|admin\d{2}|oat\d{2}|sid\d{2})-[A-Za-z0-9_-]{24,160}\b/g },
   { category: 'OPENAI_KEY', isSecret: true, stage: 'pre', re: /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{24,200}\b|\bsk-[A-Za-z0-9]{40,64}\b/g, validate: (m) => !SYNTHETIC_PLACEHOLDER_RE.test(m) },
   { category: 'GITHUB_PAT', isSecret: true, stage: 'pre', re: /\b(?:gh[pousr]_[A-Za-z0-9]{30,80}|github_pat_[A-Za-z0-9_]{30,120})\b/g },
@@ -337,7 +339,7 @@ const RULES = [
   { category: 'DIGITALOCEAN_TOKEN', isSecret: true, stage: 'pre', re: /\bdop_v1_[0-9a-f]{64}\b/g },
   { category: 'TWILIO_KEY', isSecret: true, stage: 'pre', re: /\bSK[0-9a-f]{32}\b/g, validate: (_m, full, start) => /\btwilio\b/i.test(full.slice(Math.max(0, start - 48), start + 48)) },
   { category: 'DATABASE_URI', isSecret: true, stage: 'pre', re: /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|https?):\/\/[^\s:'"/@]{1,64}:[^\s'"/@]{8,128}@[^\s"'`<>]{3,200}/gi },
-  { category: 'JWT_BEARER', isSecret: true, stage: 'pre', re: /\beyJ[A-Za-z0-9_-]{10,512}\.eyJ[A-Za-z0-9_-]{10,1024}\.[A-Za-z0-9_-]{16,512}\b/g },
+  { category: 'JWT_BEARER', isSecret: true, stage: 'pre', re: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,512}\.eyJ[A-Za-z0-9_-]{6,1024}\.[A-Za-z0-9_-]{16,512}(?![A-Za-z0-9_-])/g },
   { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120})\b/g },
   { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,256}={0,2})(?![A-Za-z0-9._~+/=-])/g, valueGroup: 1, validate: isValidEnvSecretValue },
   {
@@ -719,10 +721,7 @@ function scanDenylistLiterals(text, denylist) {
 function scanTextInternal(text, opts = {}) {
   if (!text) return [];
   let allowedCategories = null;
-  if (Array.isArray(opts.categories) && opts.categories.length > 0) {
-    allowedCategories = new Set(opts.categories);
-    if (allowedCategories.has('ENV_SECRET_ASSIGNMENT')) allowedCategories.add('PASSWORD');
-  } else if (opts.categories instanceof Set && opts.categories.size > 0) {
+  if (Array.isArray(opts.categories) || opts.categories instanceof Set) {
     allowedCategories = new Set(opts.categories);
     if (allowedCategories.has('ENV_SECRET_ASSIGNMENT')) allowedCategories.add('PASSWORD');
   }
@@ -894,467 +893,7 @@ export function hasSignificantLeak(secret, output) {
   return longestSurvivingRun(secret, output) >= threshold;
 }
 
-function normalizeCandidatePosixPath(rawPath) {
-  const raw = String(rawPath || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
-  if (!raw) return '';
-  const segments = raw.split('/');
-  const stack = [];
-  for (let i = 0; i < segments.length; i += 1) {
-    const seg = segments[i];
-    if (!seg || seg === '.') continue;
-    if (seg === '..') {
-      if (stack.length > 0 && stack[stack.length - 1] !== '..') stack.pop();
-      else stack.push('..');
-    } else {
-      stack.push(seg);
-    }
-  }
-  return stack.join('/');
-}
-
-function tokenizeLinearGlob(rawGlob) {
-  const norm = String(rawGlob || '')
-    .replace(/\\/g, '/')
-    .replace(/^(?:\.\/)+/, '')
-    .replace(/\*{3,}/g, '**')
-    .toLowerCase();
-  const tokens = [];
-  let i = 0;
-  while (i < norm.length) {
-    if (norm.startsWith('**/', i)) {
-      if (tokens.length === 0 || tokens[tokens.length - 1].kind !== 'ANY_DIRS') {
-        tokens.push({ kind: 'ANY_DIRS' });
-      }
-      i += 3;
-    } else if (norm.startsWith('**', i)) {
-      if (tokens.length === 0 || tokens[tokens.length - 1].kind !== 'ANY_CHARS') {
-        tokens.push({ kind: 'ANY_CHARS' });
-      }
-      i += 2;
-    } else if (norm[i] === '*') {
-      if (tokens.length === 0 || tokens[tokens.length - 1].kind !== 'STAR_SEG') {
-        tokens.push({ kind: 'STAR_SEG' });
-      }
-      i += 1;
-    } else if (norm[i] === '?') {
-      tokens.push({ kind: 'QMARK_SEG' });
-      i += 1;
-    } else {
-      tokens.push({ kind: 'CHAR', ch: norm[i] });
-      i += 1;
-    }
-  }
-  return tokens;
-}
-
-function matchLinearGlobTokens(tokens, lowerTarget) {
-  const n = lowerTarget.length;
-  let dp = new Uint8Array(n + 1);
-  dp[0] = 1;
-  for (let t = 0; t < tokens.length; t += 1) {
-    const tok = tokens[t];
-    const next = new Uint8Array(n + 1);
-    if (tok.kind === 'CHAR') {
-      const ch = tok.ch;
-      for (let j = 0; j < n; j += 1) {
-        if (dp[j] && lowerTarget[j] === ch) next[j + 1] = 1;
-      }
-    } else if (tok.kind === 'QMARK_SEG') {
-      for (let j = 0; j < n; j += 1) {
-        if (dp[j] && lowerTarget[j] !== '/') next[j + 1] = 1;
-      }
-    } else if (tok.kind === 'STAR_SEG') {
-      for (let j = 0; j <= n; j += 1) {
-        if (dp[j]) next[j] = 1;
-        if (next[j] && j < n && lowerTarget[j] !== '/') next[j + 1] = 1;
-      }
-    } else if (tok.kind === 'ANY_CHARS') {
-      let seen = 0;
-      for (let j = 0; j <= n; j += 1) {
-        if (dp[j]) seen = 1;
-        next[j] = seen;
-      }
-    } else if (tok.kind === 'ANY_DIRS') {
-      let seen = 0;
-      for (let j = 0; j <= n; j += 1) {
-        if (dp[j]) {
-          next[j] = 1;
-          seen = 1;
-        }
-        if (seen && j < n && lowerTarget[j] === '/') {
-          next[j + 1] = 1;
-        }
-      }
-    }
-    dp = next;
-  }
-  return dp[n] === 1;
-}
-
-// A pattern reads as in .gitignore: a name alone counts in every folder, a slash in front or inside ties it to the top, and one at
-// the end means the folder with everything in it. A single name at the top keeps its slash in front, so that reading the result
-// again changes nothing.
-function normalizeDenyPattern(pattern) {
-  let path = pattern.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '/');
-  const folder = path.length > 1 && path.endsWith('/');
-  if (path && !(folder ? path.slice(0, -1) : path).includes('/')) path = `**/${path}`;
-  if (folder) path += '**';
-  path = path.replace(/^\/+/, '');
-  return path.includes('/') ? path : `/${path}`;
-}
-
-/** Evaluate case-insensitive GUARDS.md deny_paths globs in guaranteed O(P * S) linear time with zero regex backtracking. */
-export function matchDenyPath(candidatePath, denyPaths = ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*', '**/*id_ed25519*', '**/*id_ecdsa*']) {
-  const clean = normalizeCandidatePosixPath(candidatePath);
-  if (!clean) return false;
-  const lowerClean = clean.toLowerCase();
-  for (const pat of denyPaths) {
-    if (!pat) continue;
-    if (matchLinearGlobTokens(tokenizeLinearGlob(normalizeDenyPattern(String(pat)).replace(/^\//, '')), lowerClean)) return true;
-  }
-  return false;
-}
-
-function stripYamlQuotes(raw) {
-  const t = String(raw || '').trim();
-  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
-    return t.slice(1, -1);
-  }
-  return t;
-}
-
-function parseInlineBracketList(valRaw) {
-  const am = /^\[(.*)\]$/.exec(String(valRaw || '').trim());
-  if (!am) return null;
-  if (!am[1].trim()) return [];
-  return am[1]
-    .split(',')
-    .map((s) => stripYamlQuotes(s.trim()))
-    .filter((s) => s.length > 0);
-}
-
-/** Parse and fail-closed validate GUARDS.md 1.0 YAML frontmatter for the visual editor and stateless API. */
-// What YAML reads as a number, a yes or no, or a list, and not as a name (the same line as in the library).
-const NON_STRING_PATTERN = /^(?:true|false|null|~|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.inf|\.nan)$|^[\[{]|^[^"'].*:(?:[ \t]|$)/i;
-
-export function parseEditableGuardsPolicy(rawText) {
-  const fullStr = String(rawText || '');
-  const trimmed = fullStr.trim();
-  const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n([\s\S]*))?$/.exec(trimmed);
-  if (!fmMatch) return { ok: false, error: 'Missing YAML frontmatter delimited by --- lines.' };
-  const settings = {
-    guardsSpec: '1.0',
-    mode: 'enforce',
-    preset: 'coding-agent',
-    allowSubdirRelax: false,
-    boundaries: {
-      input: 'redact',
-      tool_call: 'block_secrets',
-      tool_output: 'redact',
-      stream_output: 'redact',
-      memory_write: 'verify_and_redact',
-    },
-    streamOutput: 'redact',
-    piiEnabled: true,
-    premiseEnabled: true,
-    holdbackChars: 256,
-    maxTokenChars: 2048,
-    maxBlockChars: 4096,
-    style: 'placeholder',
-    presets: ['secrets', 'pii', 'financial', 'clinical'],
-    categories: null,
-    codeDiffImmunity: true,
-    vaultEnabled: false,
-    vaultAllowTools: {},
-    denyPaths: ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*', '**/*id_ed25519*', '**/*id_ecdsa*'],
-    allowlist: [],
-    denylist: [],
-    premiseGuard: {
-      enabled: true,
-      cue_gate: true,
-      min_confidence: 0.7,
-      revisions: 'allow',
-      fail_open: true,
-    },
-    markdownBody: (fmMatch[2] || '').trim(),
-  };
-  const validTop = new Set(['$schema', 'guards_spec', 'issuer', 'standard', 'license', 'mode', 'preset', 'allow_subdir_relax', 'boundaries', 'pii_redaction', 'premise_guard', 'anti_gaslighting']);
-  const validB = new Set(['input', 'tool_call', 'tool_output', 'stream_output', 'memory_write']);
-  const validStream = new Set(['off', 'flag', 'redact', 'block']);
-  const validToolCall = new Set(['off', 'flag', 'block_secrets', 'redact', 'block']);
-  const validMemoryWrite = new Set(['off', 'flag', 'redact', 'verify_and_redact', 'block']);
-  const validStyles = new Set(['placeholder', 'indexed-placeholder', 'mask', 'hash', 'category-tag']);
-  const blockSections = new Set(['boundaries', 'pii_redaction', 'premise_guard', 'anti_gaslighting']);
-  const validPii = new Set(['enabled', 'presets', 'categories', 'style', 'code_diff_immunity', 'holdback_chars', 'max_token_chars', 'max_block_chars', 'vault_enabled', 'vault_allow_tools', 'deny_paths', 'allowlist', 'denylist']);
-  const validPrem = new Set(['enabled', 'cue_gate', 'min_confidence', 'revisions', 'fail_open']);
-  const validPresets = new Set(['secrets', 'pii', 'financial', 'clinical']);
-  const validPresetNames = new Set(['coding-agent', 'support-vault', 'clinical-building-block', 'custom']);
-  const validCategories = new Set([...TIER0_CATEGORIES.map((c) => c.id), 'CUSTOM_DENYLIST']);
-  const forbiddenKeys = new Set(['__proto__', 'prototype', 'constructor']);
-
-  const seenTop = new Set();
-  const seenSection = new Map();
-  let sawSpec = false;
-  let section = '';
-  let activeListKey = '';
-  let activeVaultTool = '';
-  let resetDenyPaths = false;
-
-  const lines = fmMatch[1].split(/\r?\n/);
-  for (let i = 0; i < lines.length; i += 1) {
-    const rawLine = lines[i];
-    const commentStripped = rawLine.replace(/(^|\s)#.*$/, '$1').trimEnd();
-    if (!commentStripped.trim()) continue;
-    const indent = commentStripped.length - commentStripped.trimStart().length;
-    if (commentStripped.slice(0, indent).includes('\t')) return { ok: false, error: `Line ${i + 2}: indent with spaces, not with tabs.` };
-    if (indent % 2 !== 0 || indent > 6) {
-      return { ok: false, error: `Line ${i + 2}: indentation must be a multiple of 2 spaces (at most 6).` };
-    }
-    const content = commentStripped.trim();
-    if (indent === 0) {
-      activeListKey = '';
-      activeVaultTool = '';
-      const m = /^(\$schema|[a-zA-Z0-9_]+)\s*:\s*(.*)$/.exec(content);
-      if (!m) return { ok: false, error: `Line ${i + 2}: invalid top-level YAML syntax.` };
-      const [, key, valRaw] = m;
-      if (forbiddenKeys.has(key)) return { ok: false, error: `Line ${i + 2}: forbidden key "${key}".` };
-      if (!validTop.has(key)) return { ok: false, error: `Line ${i + 2}: unknown key "${key}".` };
-      if (seenTop.has(key)) return { ok: false, error: `Line ${i + 2}: duplicate key "${key}".` };
-      if (
-        (key === 'premise_guard' && seenTop.has('anti_gaslighting')) ||
-        (key === 'anti_gaslighting' && seenTop.has('premise_guard'))
-      ) {
-        return { ok: false, error: `Line ${i + 2}: cannot declare both "premise_guard" and "anti_gaslighting" in the same GUARDS.md.` };
-      }
-      seenTop.add(key);
-      if (blockSections.has(key)) {
-        if (valRaw.trim() !== '') {
-          return { ok: false, error: `Line ${i + 2}: "${key}" must be a block mapping (inline mappings are not supported).` };
-        }
-        section = key;
-        seenSection.set(section, new Set());
-        continue;
-      }
-      section = '';
-      const trimmedVal = valRaw.trim();
-      const val = stripYamlQuotes(trimmedVal);
-      if (key === '$schema') {
-        if (!val) return { ok: false, error: `Line ${i + 2}: $schema must be a non-empty URI.` };
-      } else if (key === 'guards_spec') {
-        if (val !== '1.0') return { ok: false, error: `Line ${i + 2}: guards_spec must equal "1.0".` };
-        sawSpec = true;
-      } else if (key === 'mode') {
-        if (val !== 'enforce' && val !== 'dry-run') return { ok: false, error: `Line ${i + 2}: mode must be "enforce" or "dry-run".` };
-        settings.mode = val;
-      } else if (key === 'preset') {
-        if (!validPresetNames.has(val)) return { ok: false, error: `Line ${i + 2}: unknown preset "${val}".` };
-        settings.preset = val;
-      } else if (key === 'allow_subdir_relax') {
-        if (trimmedVal !== 'true' && trimmedVal !== 'false') return { ok: false, error: `Line ${i + 2}: allow_subdir_relax must be unquoted true or false.` };
-        settings.allowSubdirRelax = trimmedVal === 'true';
-      } else if (key === 'issuer' || key === 'standard' || key === 'license') {
-        if (!val) return { ok: false, error: `Line ${i + 2}: ${key} must be a non-empty string.` };
-      }
-      continue;
-    }
-
-    if (!section) return { ok: false, error: `Line ${i + 2}: unexpected indented line outside a section.` };
-
-    if (indent === 4) {
-      if (content.startsWith('- ')) {
-        const itemVal = stripYamlQuotes(content.slice(2).trim());
-        if (section === 'pii_redaction' && activeListKey === 'deny_paths') {
-          if (NON_STRING_PATTERN.test(content.slice(2).trim())) return { ok: false, error: `Line ${i + 2}: put this name in quotes, or it is read as a number, a list or a yes or no.` };
-          if (!resetDenyPaths) { settings.denyPaths = []; resetDenyPaths = true; }
-          if (itemVal) settings.denyPaths.push(itemVal);
-          continue;
-        }
-        if (section === 'pii_redaction' && activeListKey === 'denylist') {
-          if (itemVal) settings.denylist.push(itemVal);
-          continue;
-        }
-        if (section === 'pii_redaction' && activeListKey === 'allowlist') {
-          if (itemVal) settings.allowlist.push(itemVal);
-          continue;
-        }
-        if (section === 'pii_redaction' && activeListKey === 'presets') {
-          if (!validPresets.has(itemVal)) return { ok: false, error: `Line ${i + 2}: unknown preset "${itemVal}".` };
-          settings.presets.push(itemVal);
-          continue;
-        }
-        if (section === 'pii_redaction' && activeListKey === 'categories') {
-          if (!validCategories.has(itemVal)) return { ok: false, error: `Line ${i + 2}: unknown category "${itemVal}".` };
-          if (!Array.isArray(settings.categories)) settings.categories = [];
-          settings.categories.push(itemVal);
-          continue;
-        }
-        return { ok: false, error: `Line ${i + 2}: unexpected list item.` };
-      }
-      if (section === 'pii_redaction' && activeListKey === 'vault_allow_tools') {
-        const tm = /^["']?([a-zA-Z0-9_.-]+)["']?\s*:\s*(.*)$/.exec(content);
-        if (!tm) return { ok: false, error: `Line ${i + 2}: invalid vault_allow_tools entry.` };
-        const [, toolKey, toolValRaw] = tm;
-        if (forbiddenKeys.has(toolKey)) return { ok: false, error: `Line ${i + 2}: forbidden key "${toolKey}".` };
-        if (toolValRaw.trim() === '') {
-          activeVaultTool = toolKey;
-          settings.vaultAllowTools[toolKey] = [];
-          continue;
-        }
-        const inlineArgs = parseInlineBracketList(toolValRaw);
-        if (!inlineArgs) return { ok: false, error: `Line ${i + 2}: vault_allow_tools.${toolKey} must map to an argument list.` };
-        activeVaultTool = '';
-        settings.vaultAllowTools[toolKey] = inlineArgs;
-        continue;
-      }
-      return { ok: false, error: `Line ${i + 2}: unexpected 4-space indentation.` };
-    }
-
-    if (indent === 6) {
-      if (section === 'pii_redaction' && activeListKey === 'vault_allow_tools' && activeVaultTool && content.startsWith('- ')) {
-        const argVal = stripYamlQuotes(content.slice(2).trim());
-        if (argVal) settings.vaultAllowTools[activeVaultTool].push(argVal);
-        continue;
-      }
-      return { ok: false, error: `Line ${i + 2}: unexpected 6-space indentation.` };
-    }
-
-    // indent === 2
-    activeListKey = '';
-    activeVaultTool = '';
-    if (content.startsWith('- ')) {
-      return { ok: false, error: `Line ${i + 2}: list items under a nested key must be indented 4 spaces.` };
-    }
-    const m = /^([a-zA-Z0-9_]+)\s*:\s*(.*)$/.exec(content);
-    if (!m) return { ok: false, error: `Line ${i + 2}: invalid nested YAML syntax.` };
-    const [, key, valRaw] = m;
-    if (forbiddenKeys.has(key)) return { ok: false, error: `Line ${i + 2}: forbidden key "${key}".` };
-    const trimmedVal = valRaw.trim();
-    const val = stripYamlQuotes(trimmedVal);
-    const secSet = seenSection.get(section);
-    if (secSet) {
-      if (secSet.has(key)) return { ok: false, error: `Line ${i + 2}: duplicate key "${section}.${key}".` };
-      secSet.add(key);
-    }
-
-    if (section === 'boundaries') {
-      if (!validB.has(key)) return { ok: false, error: `Line ${i + 2}: unknown boundary key "${key}".` };
-      if (key === 'stream_output') {
-        if (!validStream.has(val)) return { ok: false, error: `Line ${i + 2}: stream_output must be off, flag, redact, or block.` };
-        settings.streamOutput = val;
-        settings.boundaries.stream_output = val;
-      } else if (key === 'tool_call') {
-        if (!validToolCall.has(val)) return { ok: false, error: `Line ${i + 2}: tool_call must be off, flag, block_secrets, redact, or block.` };
-        settings.boundaries.tool_call = val;
-      } else if (key === 'memory_write') {
-        if (!validMemoryWrite.has(val)) return { ok: false, error: `Line ${i + 2}: memory_write must be off, flag, redact, verify_and_redact, or block.` };
-        settings.boundaries.memory_write = val;
-      } else if (!validStream.has(val)) {
-        return { ok: false, error: `Line ${i + 2}: ${key} must be off, flag, redact, or block.` };
-      } else {
-        settings.boundaries[key] = val;
-      }
-    } else if (section === 'pii_redaction') {
-      if (!validPii.has(key)) return { ok: false, error: `Line ${i + 2}: unknown pii_redaction key "${key}".` };
-      if (key === 'enabled') {
-        if (trimmedVal !== 'true' && trimmedVal !== 'false') return { ok: false, error: `Line ${i + 2}: pii_redaction.enabled must be unquoted true or false.` };
-        settings.piiEnabled = trimmedVal === 'true';
-      } else if (key === 'vault_enabled') {
-        if (trimmedVal !== 'true' && trimmedVal !== 'false') return { ok: false, error: `Line ${i + 2}: pii_redaction.vault_enabled must be unquoted true or false.` };
-        settings.vaultEnabled = trimmedVal === 'true';
-      } else if (key === 'style') {
-        if (!validStyles.has(val)) return { ok: false, error: `Line ${i + 2}: unknown pii_redaction.style "${val}".` };
-        settings.style = val;
-      } else if (key === 'holdback_chars') {
-        const n = Number(val);
-        if (!Number.isInteger(n) || n < 64 || n > 1024) return { ok: false, error: `Line ${i + 2}: holdback_chars must be an integer between 64 and 1024.` };
-        settings.holdbackChars = n;
-      } else if (key === 'max_token_chars') {
-        const n = Number(val);
-        if (!Number.isInteger(n) || n < 64 || n > 16384) return { ok: false, error: `Line ${i + 2}: max_token_chars must be an integer between 64 and 16384.` };
-        settings.maxTokenChars = n;
-      } else if (key === 'max_block_chars') {
-        const n = Number(val);
-        if (!Number.isInteger(n) || n < 256 || n > 65536) return { ok: false, error: `Line ${i + 2}: max_block_chars must be an integer between 256 and 65536.` };
-        settings.maxBlockChars = n;
-      } else if (key === 'code_diff_immunity') {
-        if (trimmedVal !== 'true' && trimmedVal !== 'false') return { ok: false, error: `Line ${i + 2}: code_diff_immunity must be unquoted true or false.` };
-        settings.codeDiffImmunity = trimmedVal === 'true';
-      } else if (key === 'presets') {
-        if (trimmedVal === '') {
-          settings.presets = [];
-          activeListKey = 'presets';
-        } else {
-          const parsed = parseInlineBracketList(trimmedVal);
-          if (!parsed) return { ok: false, error: `Line ${i + 2}: presets must be a bracket list like [secrets, pii].` };
-          for (const p of parsed) if (!validPresets.has(p)) return { ok: false, error: `Line ${i + 2}: unknown preset "${p}".` };
-          settings.presets = parsed;
-        }
-      } else if (key === 'categories') {
-        if (trimmedVal === '') {
-          settings.categories = [];
-          activeListKey = 'categories';
-        } else {
-          const parsed = parseInlineBracketList(trimmedVal);
-          if (!parsed) return { ok: false, error: `Line ${i + 2}: categories must be a bracket list like ["EMAIL", "OPENAI_KEY"].` };
-          for (const cat of parsed) if (!validCategories.has(cat)) return { ok: false, error: `Line ${i + 2}: unknown category "${cat}".` };
-          settings.categories = parsed;
-        }
-      } else if (key === 'deny_paths' || key === 'denylist' || key === 'allowlist') {
-        if (trimmedVal === '') {
-          if (key === 'deny_paths' && !resetDenyPaths) { settings.denyPaths = []; resetDenyPaths = true; }
-          activeListKey = key;
-        } else {
-          const parsed = parseInlineBracketList(trimmedVal);
-          if (!parsed) return { ok: false, error: `Line ${i + 2}: ${key} must be a list.` };
-          if (key === 'deny_paths' && trimmedVal.slice(1, -1).split(',').some((one) => NON_STRING_PATTERN.test(one.trim()))) {
-            return { ok: false, error: `Line ${i + 2}: put each name in quotes, or it is read as a number, a list or a yes or no.` };
-          }
-          if (key === 'deny_paths') { settings.denyPaths = parsed; resetDenyPaths = true; }
-          else if (key === 'denylist') settings.denylist = parsed;
-          else settings.allowlist = parsed;
-        }
-      } else if (key === 'vault_allow_tools') {
-        if (trimmedVal === '{}') {
-          settings.vaultAllowTools = {};
-        } else if (trimmedVal === '') {
-          activeListKey = 'vault_allow_tools';
-        } else {
-          return { ok: false, error: `Line ${i + 2}: vault_allow_tools must be a tool-to-arguments map (not an inline list).` };
-        }
-      }
-    } else if (section === 'premise_guard' || section === 'anti_gaslighting') {
-      if (!validPrem.has(key)) return { ok: false, error: `Line ${i + 2}: unknown ${section} key "${key}".` };
-      if (key === 'enabled' || key === 'cue_gate' || key === 'fail_open') {
-        if (trimmedVal !== 'true' && trimmedVal !== 'false') {
-          return { ok: false, error: `Line ${i + 2}: ${section}.${key} must be unquoted true or false.` };
-        }
-        const b = trimmedVal === 'true';
-        settings.premiseGuard[key] = b;
-        if (key === 'enabled') settings.premiseEnabled = b;
-      } else if (key === 'revisions') {
-        if (val !== 'allow' && val !== 'deny') {
-          return { ok: false, error: `Line ${i + 2}: ${section}.revisions must be "allow" or "deny".` };
-        }
-        settings.premiseGuard.revisions = val;
-      } else if (key === 'min_confidence') {
-        const n = Number(val);
-        if (!Number.isFinite(n) || n < 0 || n > 1) {
-          return { ok: false, error: `Line ${i + 2}: ${section}.min_confidence must be between 0 and 1.` };
-        }
-        settings.premiseGuard.min_confidence = n;
-      }
-    } else {
-      return { ok: false, error: `Line ${i + 2}: unexpected nested key under "${section}".` };
-    }
-  }
-  if (!sawSpec) return { ok: false, error: 'Missing required guards_spec: "1.0".' };
-  for (const d of settings.denylist) {
-    if (d.length > settings.maxTokenChars) {
-      return { ok: false, error: `denylist entry exceeds max_token_chars (${settings.maxTokenChars}).` };
-    }
-  }
-  return { ok: true, policy: settings };
-}
+export { matchDenyPath, parseEditableGuardsPolicy } from './editor/policy.js';
 
 /** Partition text into fixed-width or deterministic pseudo-random SSE chunks for split-stream verification. */
 export function partitionText(text, mode, seed = 20261226) {
@@ -1437,23 +976,29 @@ function getOversizedTokenDrainRe(hit, winText) {
   return DRAIN_GENERIC_TOKEN_RE;
 }
 
+// A sign-in token cannot be recognised until its third part has 16 characters.
+// Hold its possible prefix across cuts, up to the detector's own limits.
+const PARTIAL_JWT = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{0,512}(?:\.[A-Za-z0-9_-]{0,1027}(?:\.[A-Za-z0-9_-]{0,15})?)?$/;
+
 const MULTI_PART_ANCHORS = [
   /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----[\s\S]*$/,
-  /\beyJ[A-Za-z0-9_-]{4,1024}(?:\.[A-Za-z0-9_-]{0,1024}){0,2}$/,
+  PARTIAL_JWT,
   /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^\s"'`<>]{0,256}$/i,
   /\b(?:sk-proj-|sk-ant-|github_pat_|gh[pousr]_|AKIA|ASIA|AIza|sk_live_|rk_live_|whsec_|xox[abprs]-|npm_|SG\.|hf_|dckr_pat_|dop_v1_)[A-Za-z0-9._-]{0,256}$/,
   /(?:(?<![A-Za-z0-9_.?&-])["']?(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(?:password|passwd|passphrase|pwd)|(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}|(?:^|(?<=[ \t\r\n'"(`]))(?:--(?!no[-_.]|without[-_.]|skip[-_.]|disable[-_.]|enable[-_.]|prompt[-_.]|ask[-_.])(?:[A-Za-z0-9]+[-_.]){0,4}(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})|-D[A-Za-z0-9_.-]{1,48}\.(?:password|passwd|passphrase|pwd)=))(?:"[^"\r\n]{0,256}|'[^'\r\n]{0,256})$/i,
   /(?<=[ \t])-p(?:"[^"\r\n]{0,128}|'[^'\r\n]{0,128})$/,
 ];
 
-function findOpenPemIndex(text) {
-  PEM_BEGIN_RE.lastIndex = 0;
-  let lastOpen = -1;
-  let m;
-  while ((m = PEM_BEGIN_RE.exec(text)) !== null) {
-    if (!PEM_END_RE.test(text.slice(m.index + m[0].length))) lastOpen = m.index;
+// Once a block starts, another header inside it is just part of the block.
+function findOpenPemIndex(text, from) {
+  PEM_BEGIN_RE.lastIndex = from;
+  let begin;
+  while ((begin = PEM_BEGIN_RE.exec(text))) {
+    const end = PEM_END_RE.exec(text.slice(PEM_BEGIN_RE.lastIndex));
+    if (!end) return begin.index;
+    PEM_BEGIN_RE.lastIndex += end.index + end[0].length;
   }
-  return lastOpen;
+  return -1;
 }
 
 function computeSafeCutIndex(
@@ -1464,25 +1009,25 @@ function computeSafeCutIndex(
   maxTokenChars = STREAM_MAX_TOKEN_CHARS,
   maxBlockChars = STREAM_MAX_BLOCK_CHARS,
 ) {
-  const defaultSafe = Math.max(0, pendingLen - holdbackChars);
+  const pending = windowText.slice(leftLen);
+  const defaultSafe = holdbackCut(pending, holdbackChars);
   if (defaultSafe === 0) return 0;
   let safeCut = defaultSafe;
   for (let i = 0; i < MULTI_PART_ANCHORS.length; i += 1) {
     const anchor = MULTI_PART_ANCHORS[i];
-    const anchorCap = i === 0 ? maxBlockChars : i >= 4 ? Math.max(maxTokenChars, 336) : maxTokenChars;
+    const anchorCap = i === 0 ? maxBlockChars : i === 1 ? Infinity : i >= 4 ? Math.max(maxTokenChars, 336) : maxTokenChars;
     const m = anchor.exec(windowText);
     if (m && typeof m.index === 'number') {
       const pendingAnchorStart = Math.max(0, m.index - leftLen);
-      if (pendingAnchorStart < safeCut && pendingLen - pendingAnchorStart <= anchorCap) {
+      if (pendingAnchorStart < safeCut && !reachesLimit(pending, pendingAnchorStart, pendingLen, anchorCap + 1)) {
         safeCut = pendingAnchorStart;
       }
     }
   }
-  const pending = windowText.slice(leftLen);
   if (safeCut > 0 && safeCut < pendingLen && !/\s/.test(pending[safeCut - 1]) && !/\s/.test(pending[safeCut])) {
     let probe = safeCut;
-    while (probe > 0 && !/\s/.test(pending[probe - 1]) && safeCut - probe < maxTokenChars) probe -= 1;
-    if (safeCut - probe < maxTokenChars) safeCut = probe;
+    while (probe > 0 && !/\s/.test(pending[probe - 1]) && safeCut - probe < 2 * maxTokenChars) probe -= 1;
+    if (!reachesLimit(pending, probe, safeCut, maxTokenChars)) safeCut = probe;
   }
   if (safeCut > 0 && safeCut < pendingLen) {
     const code = pending.charCodeAt(safeCut - 1);
@@ -1510,7 +1055,11 @@ function evaluateDemoToolCalls(text, hasVaultedEntries, allowToolKeys = DEFAULT_
 
 /** Run bounded-lookahead streaming redaction alongside single-pass and naive per-chunk baselines over the same chunk partition. */
 export function runAgentosGuardStream(rawText, splitMode, options = {}) {
-  const holdbackChars = Math.max(64, options.holdbackChars ?? STREAM_HOLDBACK_CHARS);
+  // A literal may include spaces, so the token lookbehind alone cannot protect it.
+  let holdbackChars = Math.max(64, options.holdbackChars ?? STREAM_HOLDBACK_CHARS);
+  for (const term of options.denylist ?? []) {
+    if (term.length > holdbackChars) holdbackChars = Math.max(holdbackChars, codePointLen(term));
+  }
   const maxTokenChars = Math.max(holdbackChars, options.maxTokenChars ?? STREAM_MAX_TOKEN_CHARS);
   const maxBlockChars = Math.max(maxTokenChars, options.maxBlockChars ?? STREAM_MAX_BLOCK_CHARS);
   const scanOpts = {
@@ -1525,8 +1074,14 @@ export function runAgentosGuardStream(rawText, splitMode, options = {}) {
   const policyMode = options.mode ?? 'enforce';
   const streamOutput = options.streamOutput ?? 'redact';
   const piiEnabled = options.piiEnabled !== false;
+  const categories = options.categories == null ? null : new Set(options.categories);
+  const pemAllowed = piiEnabled && (categories ? categories.has('PEM_PRIVATE_KEY') : !options.presets || options.presets.includes('secrets'));
   const shouldRedact = policyMode === 'enforce' && piiEnabled && (streamOutput === 'redact' || streamOutput === 'block');
-  const chunks = partitionText(rawText, splitMode, options.seed);
+  const chunks = Array.isArray(rawText) ? rawText : partitionText(rawText, splitMode, options.seed);
+  if (Array.isArray(rawText)) {
+    rawText = chunks.join('');
+    splitMode = 'provided';
+  }
   const naiveOutput = !shouldRedact ? rawText : runNaivePerChunkRegex(chunks, scanOpts);
   const singlePassOutput = !shouldRedact ? rawText : redactOnePass(rawText, scanOpts);
   const naiveFirstEmitChar = chunks.length > 0 ? chunks[0].length : 0;
@@ -1624,14 +1179,16 @@ export function runAgentosGuardStream(rawText, splitMode, options = {}) {
       drainingTokenRe = null;
     }
     pending += incoming;
-    if (pending.length > maxHoldbackChars) maxHoldbackChars = pending.length;
+    if (pending.length > maxHoldbackChars) {
+      const length = /[\uD800-\uDBFF]/.test(pending) ? codePointLen(pending) : pending.length;
+      maxHoldbackChars = Math.max(maxHoldbackChars, length);
+    }
     const windowText = leftContext + pending;
     const leftLen = leftContext.length;
-    const openPemWinIdx = findOpenPemIndex(windowText);
-    const pemAllowed = piiEnabled && (!options.presets || options.presets.includes('secrets'));
+    const openPemWinIdx = findOpenPemIndex(windowText, leftLen);
     if (pemAllowed && openPemWinIdx >= leftLen) {
       const relPemStart = openPemWinIdx - leftLen;
-      if (pending.length - relPemStart >= maxBlockChars) {
+      if (reachesLimit(pending, relPemStart, pending.length, maxBlockChars)) {
         if (relPemStart > 0) emitSegment(relPemStart, false);
         const placeholder = placeholderFor({ category: 'PEM_PRIVATE_KEY', isSecret: true, value: 'PEM_PRIVATE_KEY' });
         const pemOut = shouldRedact ? placeholder : pending;
@@ -1654,7 +1211,7 @@ export function runAgentosGuardStream(rawText, splitMode, options = {}) {
         (th.category !== 'CUSTOM_DENYLIST' || Boolean(th.isPrefix)) &&
         !th.isLiteral;
       if (!canGrowFurther) continue;
-      if (th.start >= leftLen && th.end === windowText.length && windowText.length - th.start >= maxTokenChars) {
+      if (th.start >= leftLen && th.end === windowText.length && reachesLimit(windowText, th.start, windowText.length, maxTokenChars)) {
         if (th.start > leftLen) emitSegment(th.start - leftLen, false);
         const placeholder = placeholderFor(th);
         const tokOut = shouldRedact ? placeholder : pending;
@@ -1687,7 +1244,9 @@ export function runAgentosGuardStream(rawText, splitMode, options = {}) {
   }
   const priorClaimCueMatched = priorClaimCuePhrase !== null;
   const premiseCheckRequired = Boolean(options.enablePremiseGateDemo && priorClaimCueMatched);
-  const allowMemoryWrite = !premiseCheckRequired;
+  const wouldBlockMemoryWrite = premiseCheckRequired ||
+    (piiEnabled && options.boundaries?.memory_write === 'block' && detections.length > 0);
+  const allowMemoryWrite = policyMode === 'dry-run' || !wouldBlockMemoryWrite;
   const secretSubs = options.expectedSecretSubstrings ?? [];
   const diffSubs = options.preservedDiffSubstrings ?? [];
   const effectiveCheckList = secretSubs.length > 0 ? secretSubs : scanTextInternal(rawText, scanOpts).map((h) => h.value);
@@ -1719,6 +1278,7 @@ export function runAgentosGuardStream(rawText, splitMode, options = {}) {
     priorClaimCueMatched,
     priorClaimCuePhrase,
     premiseCheckRequired,
+    wouldBlockMemoryWrite,
     allowMemoryWrite,
     sessionNonce,
     vaultDecisions,
@@ -1733,7 +1293,7 @@ export function runAgentosGuardStream(rawText, splitMode, options = {}) {
       firstEmitChar: guardedFirstEmitChar ?? rawText.length,
       holdbackChars,
       leftContextChars: STREAM_LEFT_CONTEXT_CHARS,
-      maxBlockChars: STREAM_MAX_BLOCK_CHARS,
+      maxBlockChars,
       overflowDrains,
       processingMs: elapsedMs,
       detectionsTotal: detections.length,
@@ -1764,6 +1324,8 @@ export function runRandomCutEquivalence(text, trials = 200, policyOpts = {}) {
   for (let i = 0; i < trials; i += 1) {
     const res = runAgentosGuardStream(text, 'random', {
       holdbackChars: policyOpts.holdbackChars ?? STREAM_HOLDBACK_CHARS,
+      maxTokenChars: policyOpts.maxTokenChars,
+      maxBlockChars: policyOpts.maxBlockChars,
       style: policyOpts.style,
       presets: policyOpts.presets,
       categories: policyOpts.categories,

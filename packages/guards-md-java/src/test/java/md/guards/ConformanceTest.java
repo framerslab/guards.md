@@ -34,16 +34,116 @@ class ConformanceTest {
     private static final Path ROOT_GUARDS_MD = REPO_ROOT.resolve("GUARDS.md");
 
     @Test
-    void bundledAndCanonicalFixturesPassAll65Checks() throws IOException {
+    void readerAgreement(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve("GUARDS.md");
+        String head = "---\nguards_spec: 1.0\n";
+        for (String input : List.of(head + "deny_paths: []\0\n---", head + "# é\n---",
+                head + "---\n# é", "ÿþ-\0-\0-\0", head + "mode: bad\nunknown: bad\n---")) {
+            Files.write(file, input.getBytes(StandardCharsets.ISO_8859_1));
+            var error = assertThrows(GuardsParseException.class, () -> Guards.parsePolicy(file));
+            int expected = input.startsWith("ÿ") ? 1 : input.startsWith(head + "---") ? 4 : 3;
+            assertEquals(expected, error.lineNumber().orElseThrow());
+        }
+        Files.writeString(file, head + "---\n# Règles", StandardCharsets.UTF_8);
+        Guards.parsePolicy(file);
+        var error = assertThrows(GuardsParseException.class,
+                () -> Guards.parsePolicy("---\nunknown: bad\nguards_spec: 1.1\n---"));
+        assertEquals("GUARDS.md line 3: this file is written for 1.1, and this program reads 1.0. Update the program",
+                error.getMessage());
+        assertThrows(GuardsParseException.class, () -> Guards.matchDenyPath("x", List.of("x", "/")));
+        byte[] path = "café/.env".getBytes(StandardCharsets.ISO_8859_1);
+        assertTrue(Guards.matchDenyPathBytes(path, List.of("**/.env")));
+        assertFalse(Guards.matchDenyPathBytes(path, List.of("caf�/.env")));
+    }
+
+    @Test
+    void bundledAndCanonicalFixturesPassAllChecks() throws IOException {
         Conformance.Result bundled = Conformance.verifyBundled();
         assertTrue(bundled.ok(), () -> "Bundled failures: " + bundled.failures());
-        assertEquals(69, bundled.checksPassed());
+        var cases = (Map<?, ?>) Json.parse(Files.readString(CANONICAL_FIXTURES));
+        int count = cases.values().stream().mapToInt(v -> v instanceof List<?> l ? l.size() : 0).sum();
+        assertEquals(count, bundled.checksPassed());
 
         try (InputStream fis = Files.newInputStream(CANONICAL_FIXTURES)) {
             Conformance.Result external = Conformance.verify(fis);
             assertTrue(external.ok(), () -> "Canonical failures: " + external.failures());
-            assertEquals(69, external.checksPassed());
+            assertEquals(count, external.checksPassed());
         }
+    }
+
+    @Test
+    void rootJoinAndLegacyNames() {
+        String header = "---\nguards_spec: 1.0\n";
+        var parent = Guards.parsePolicy(header + "deny_paths: [Docs/x]\nboundaries:\n"
+                + "  memory_write: verify_and_redact\nissuer: \"  Example Lab  \"\n---");
+        var canonical = Guards.parsePolicy(header + "boundaries:\n  memory_write: redact\n---");
+        assertEquals(canonical.boundaries(), parent.boundaries());
+        assertEquals("  Example Lab  ", parent.issuer());
+        assertEquals(parent, Guards.mergePolicies(parent, canonical));
+        var child = Guards.parsePolicy(header + "mode: dry-run\ndeny_paths: [*.csv, /docs/X]\n---");
+        var merged = Guards.mergePolicies(parent, child);
+        assertEquals("enforce", merged.mode());
+        assertEquals(List.of("Docs/x", "**/*.csv"), merged.piiRedaction().denyPaths());
+        var tools = Guards.parsePolicy(header + "redaction:\n  vault_allow_tools:\n"
+                + "    O'Brien: [x, x]\n    '1':\n      - y\n      - y\n---");
+        assertEquals(Map.of("O'Brien", List.of("x"), "1", List.of("y")),
+                tools.piiRedaction().vaultAllowTools());
+        for (String key : List.of("true", "1", "' '", "0x10")) {
+            assertThrows(GuardsParseException.class, () -> Guards.parsePolicy(
+                    header + "redaction:\n  vault_allow_tools:\n    " + key + ": [x]\n---"));
+        }
+        for (String section : List.of("redaction", "pii_redaction")) {
+            var error = assertThrows(GuardsParseException.class, () -> Guards.parsePolicy(
+                    header + section + ":\n  enabled: wrong\n---"));
+            assertTrue(error.getMessage().contains(section + ".enabled"));
+            if (section.equals("redaction")) assertFalse(error.getMessage().contains("pii_redaction"));
+        }
+        for (String mode : List.of("dry-run", "enforce")) {
+            var policy = Guards.parsePolicy(header + "mode: " + mode
+                    + "\nboundaries:\n  memory_write: block\n---");
+            assertEquals("block", policy.boundaries().memoryWrite());
+        }
+    }
+
+    @Test
+    void astralDenylistAtEveryCut() {
+        String word = "📗".repeat(33), pad = " ".repeat(80);
+        var policy = Guards.parsePolicy("---\nguards_spec: 1.0\nredaction:\n"
+                + "  holdback_chars: 64\n  max_token_chars: 64\n  denylist: [" + word + "]\n---");
+        for (int cut = 0; cut <= word.length(); cut++) {
+            var chunks = List.of(pad + word.substring(0, cut), word.substring(cut) + pad);
+            assertEquals(pad + "[CUSTOM_DENYLIST_REDACTED]" + pad,
+                    String.join("", Guards.redactStream(chunks, policy)));
+        }
+    }
+
+    @Test
+    void childPathsKeepTheirScopeAndErrorsKeepTheirLines() {
+        String header = "---\nguards_spec: 1.0\n";
+        var parent = Guards.parsePolicy(header + "deny_paths: []\n---");
+        assertEquals(parent, Guards.mergeSubfolder(parent, "# No settings", "apps/pay"));
+        var nested = "---\nactions:\n  deny_paths: bad\npii_redaction:\n  other:\n"
+                + "    deny_paths: [!ignored]\n  deny_paths: [x]\n---";
+        assertEquals(List.of("apps/pay/**/x"),
+                Guards.mergeSubfolder(parent, nested, "apps/pay").piiRedaction().denyPaths());
+        var duplicate = assertThrows(GuardsParseException.class, () -> Guards.mergeSubfolder(
+                parent, "---\ndeny_paths: []\ndeny_paths: []\n---", "apps/pay"));
+        assertEquals(3, duplicate.lineNumber().orElseThrow());
+        var child = Guards.parsePolicy(header + "pii_redaction:\n  deny_paths: [second, first]\n"
+                + "deny_paths: [first]\n---");
+        var result = Guards.mergePolicies(parent, child, "apps/pay");
+        assertEquals(List.of("apps/pay/**/first", "apps/pay/**/second"),
+                result.piiRedaction().denyPaths());
+        assertThrows(GuardsParseException.class, () -> Guards.parsePolicy(
+                "---\nguards_spec: 1.0\npii_redaction:\n  deny_paths: [a//b]\n---"));
+        assertTrue(Guards.matchDenyPath("apps/pay/first/x.pub", List.of("apps/pay/**/first")));
+        assertThrows(GuardsParseException.class, () -> Guards.parsePolicy(header + "issuer: @name\n---"));
+        var bad = assertThrows(GuardsParseException.class,
+                () -> Guards.parsePolicy(header + "redaction:\n  deny_paths: [x]\n---"));
+        assertEquals(4, bad.lineNumber().orElseThrow());
+        var pattern = assertThrows(GuardsParseException.class,
+                () -> Guards.parsePolicy(header + "deny_paths:\n  - ok\n  - a/./b\n---"));
+        assertEquals(5, pattern.lineNumber().orElseThrow());
     }
 
     @Test
@@ -374,7 +474,7 @@ class ConformanceTest {
         GuardsPolicy p2 =
                 Guards.parsePolicy(
                         "---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: redact\n---\n");
-        assertEquals("block", Guards.mergePolicies(p1, p2).boundaries().toolCall());
+        assertEquals(p1, Guards.mergePolicies(p1, p2, "apps/pay"));
 
         // Quoted boolean fails closed
         assertThrows(
@@ -511,15 +611,15 @@ class ConformanceTest {
         // verify-conformance
         CliRunResult confRes = runCli("verify-conformance");
         assertEquals(0, confRes.exitCode(), confRes.err());
-        assertTrue(confRes.out().contains("CONFORMANCE PASS: 69 checks"));
-        assertEquals("1.4.0", Cli.VERSION);
+        assertTrue(confRes.out().contains("CONFORMANCE PASS: " + Conformance.verifyBundled().checksPassed() + " checks"));
+        assertEquals("1.5.0", Cli.VERSION);
 
         // Unknown flags fail closed
         assertEquals(1, runCli("verify-conformance", "--unknown").exitCode());
         assertEquals(1, runCli("redact", "--unknown").exitCode());
         assertEquals(1, runCli("check", "--unknown").exitCode());
 
-        // Ancestor policy inheritance in CLI redact --dir child
+        // The configured folder is the root, even inside another repository.
         Path rootRepo = tempDir.resolve("nested-repo");
         Path childDir = rootRepo.resolve("services").resolve("billing");
         Files.createDirectories(rootRepo.resolve(".git"));
@@ -532,20 +632,31 @@ class ConformanceTest {
                 childDir.resolve("GUARDS.md"),
                 "---\nguards_spec: \"1.0\"\nmode: enforce\n---\n",
                 StandardCharsets.UTF_8);
-        CliRunResult inheritedRedact =
+        CliRunResult childRedact =
                 runCliWithInput(
                         "leak=company-internal-token\n", "redact", "--dir", childDir.toString());
-        assertEquals(0, inheritedRedact.exitCode(), inheritedRedact.err());
-        assertEquals("leak=[CUSTOM_DENYLIST_REDACTED]\n", inheritedRedact.out());
+        assertEquals(0, childRedact.exitCode(), childRedact.err());
+        assertEquals("leak=company-internal-token\n", childRedact.out());
 
-        // Malformed ancestor GUARDS.md fails closed with exit code 2
+        var report = runCliWithInput("", "check", rootRepo.toString());
+        assertEquals(0, report.exitCode(), report.err());
+        assertTrue(report.out().contains("services/billing/GUARDS.md: only its deny_paths are read"));
+        Files.writeString(childDir.resolve("GUARDS.md"), "---\nmode: wrong\ndeny_paths: [a//b]\n---");
+        var invalid = runCliWithInput("", "check", rootRepo.toString());
+        assertEquals(1, invalid.exitCode());
+        assertTrue(invalid.err().contains("services/billing/GUARDS.md"));
+        assertTrue(invalid.err().contains("line 3"));
+        Files.writeString(childDir.resolve("GUARDS.md"), "---\nguards_spec: 1.0\n---");
+
+        // A malformed file matters only inside the configured root.
         Files.writeString(
                 rootRepo.resolve("GUARDS.md"),
                 "---\nguards_spec: \"2.0\"\n---\n",
                 StandardCharsets.UTF_8);
         CliRunResult badAncestor =
                 runCliWithInput("hello\n", "redact", "--dir", childDir.toString());
-        assertEquals(2, badAncestor.exitCode());
+        assertEquals(0, badAncestor.exitCode());
+        assertEquals(2, runCliWithInput("hello\n", "redact", "--dir", rootRepo.toString()).exitCode());
     }
 
     @Test
@@ -557,6 +668,10 @@ class ConformanceTest {
                         + "M".repeat(20000)
                         + "\n-----END PRIVATE KEY-----";
         assertEquals("pre [PEM_PRIVATE_KEY_REDACTED] post", Guards.redact("pre " + largePem + " post"));
+        StreamRedactor partial = new StreamRedactor();
+        assertEquals("[PEM_PRIVATE_KEY_REDACTED] after",
+                partial.push(largePem.substring(0, 2500))
+                        + partial.push(largePem.substring(2500)) + partial.push(" after") + partial.flush());
         StreamRedactor pemSr = new StreamRedactor();
         assertEquals(
                 "pre [PEM_PRIVATE_KEY_REDACTED] post",
@@ -578,16 +693,13 @@ class ConformanceTest {
                 "\u0130[CUSTOM_DENYLIST_REDACTED]",
                 Guards.redact("\u0130secret", unicodeDenyPol));
 
-        // 4. YAML double-quoted Unicode escapes and fail-closed unknown escapes
-        GuardsPolicy escapedYamlPol =
-                Guards.parsePolicy(
-                        "---\nguards_spec: \"1.0\"\npii_redaction:\n  denylist: [\"S\\u0045CRET\"]\n---\n");
-        assertEquals("[CUSTOM_DENYLIST_REDACTED]", Guards.redact("SECRET", escapedYamlPol));
-        assertThrows(
-                GuardsParseException.class,
-                () ->
-                        Guards.parsePolicy(
-                                "---\nguards_spec: \"1.0\"\npii_redaction:\n  denylist: [\"bad\\qescape\"]\n---\n"));
+        // 4. Only a quote and a backslash are escaped in a double-quoted string.
+        GuardsPolicy escapedYamlPol = Guards.parsePolicy(
+                "---\nguards_spec: \"1.0\"\nredaction:\n"
+                        + "  denylist: [\"S\\u0045CRET\", \"bad\\qescape\", \"a\\nb\"]\n---\n");
+        assertEquals(List.of("S\\u0045CRET", "bad\\qescape", "a\\nb"),
+                escapedYamlPol.piiRedaction().denylist());
+        assertEquals("[CUSTOM_DENYLIST_REDACTED]", Guards.redact("S\\u0045CRET", escapedYamlPol));
 
         // 5. Split 19-char true-color ANSI SGR sequence across chunk boundary
         StreamRedactor ansiSr = new StreamRedactor(Guards.defaultPolicy(), true);
@@ -674,6 +786,7 @@ class ConformanceTest {
                         "clone ssh://git@github.com/framerslab/guards.md.git and git@github.com:framerslab/guards.md.git"));
 
         // 13. Filesystem Path overload of matchDenyPath resolves symlinks to denied targets
+        assertFalse(Guards.matchDenyPath(tempDir.resolve("public.example"), tempDir, List.of("*")));
         Path secretEnv = tempDir.resolve(".env.production");
         Files.writeString(secretEnv, "SECRET=1\n", StandardCharsets.UTF_8);
         Path publicLink = tempDir.resolve("innocent.txt");
@@ -837,6 +950,8 @@ class ConformanceTest {
                                 + "pii_redaction:\n"
                                 + "  categories: [\"ENV_SECRET_ASSIGNMENT\"]\n"
                                 + "---\n");
+        assertEquals(List.of("ENV_SECRET_ASSIGNMENT"), legacyCatPol.piiRedaction().categories());
+        assertTrue(legacyCatPol.piiRedaction().effectiveCategories().contains("PASSWORD"));
         assertEquals(
                 "DB_PASSWORD=[PASSWORD_REDACTED]",
                 Guards.redact("DB_PASSWORD=prod.db.secret.2024", legacyCatPol));

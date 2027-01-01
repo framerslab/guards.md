@@ -136,6 +136,9 @@ _VALID_TOP_KEYS = frozenset(
         "mode",
         "preset",
         "allow_subdir_relax",
+        "deny_paths",
+        "redaction",
+        "anti_gaslighting",
         "boundaries",
         "pii_redaction",
         "premise_guard",
@@ -180,7 +183,7 @@ MEMORY_WRITE_BOUNDARY_RANK: Dict[str, int] = {
     "off": 0,
     "flag": 1,
     "redact": 2,
-    "verify_and_redact": 3,
+    "verify_and_redact": 2,
     "block": 4,
 }
 
@@ -188,10 +191,11 @@ MEMORY_WRITE_BOUNDARY_RANK: Dict[str, int] = {
 class GuardsPolicyParseError(ValueError):
     """Raised when GUARDS.md frontmatter is malformed, duplicated, or unsupported."""
 
-    def __init__(self, message: str, line: Optional[int] = None) -> None:
+    def __init__(self, message: str, line: Optional[int] = None, folder: str = "") -> None:
         self.line = line
+        self.reason = message
         prefix = f"GUARDS.md line {line}: " if line is not None else "GUARDS.md: "
-        super().__init__(f"{prefix}{message}")
+        super().__init__(f"{folder + '/' if folder else ''}{prefix}{message}")
 
 
 def create_default_guards_policy() -> Dict[str, Any]:
@@ -209,11 +213,11 @@ def create_default_guards_policy() -> Dict[str, Any]:
             "toolCall": "block_secrets",
             "toolOutput": "redact",
             "streamOutput": "redact",
-            "memoryWrite": "verify_and_redact",
+            "memoryWrite": "redact",
         },
         "piiRedaction": {
             "enabled": True,
-            "presets": ["pii", "financial", "clinical", "secrets"],
+            "presets": ["secrets", "pii", "financial", "clinical"],
             "style": "placeholder",
             "codeDiffImmunity": True,
             "holdbackChars": 256,
@@ -235,91 +239,159 @@ def create_default_guards_policy() -> Dict[str, Any]:
     }
 
 
-def _strip_inline_comment(raw: str) -> str:
-    in_single = False
-    in_double = False
+_BAD_BLANK = re.compile(r"[\x00-\x1f\x7f-\x9f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]")
+
+
+def _scan_line(raw: str, line: Optional[int] = None) -> Tuple[str, int]:
+    """Find both separators outside quotes. Keep the colon index relative to raw."""
+    quote = ""
+    colon = -1
+    start = True
+    flow = False
     i = 0
+    if line and "\r" in raw:
+        raise GuardsPolicyParseError("Use LF or CR LF for line endings", line)
     while i < len(raw):
         ch = raw[i]
-        if in_double and ch == "\\" and i + 1 < len(raw):
-            i += 2
-            continue
-        if ch == "'" and not in_double:
-            in_single = not in_single
-        elif ch == '"' and not in_single:
-            in_double = not in_double
-        elif ch == "#" and not in_single and not in_double and (i == 0 or raw[i - 1].isspace()):
-            return raw[:i].strip()
+        if quote:
+            if quote == '"' and ch == "\\":
+                i += 1
+            elif ch == quote:
+                if ch == "'" and raw.startswith("''", i):
+                    i += 1
+                else:
+                    quote = ""
+        elif start and ch in ("'", '"'):
+            quote = ch
+            start = False
+        elif ch == "#" and (i == 0 or raw[i - 1] == " "):
+            if line and _BAD_BLANK.search(raw, i):
+                raise GuardsPolicyParseError("Use only spaces outside quotes", line)
+            break
+        elif start and ch == "[":
+            flow = True
+        elif flow and ch == ",":
+            start = True
+        elif not flow and colon < 0 and ch == ":" and (i + 1 == len(raw) or raw[i + 1] == " "):
+            colon = i
+            start = True
+        elif line and _BAD_BLANK.match(ch):
+            raise GuardsPolicyParseError("Use only spaces outside quotes", line)
+        elif ch != " ":
+            start = start and ch == "-" and raw.startswith("- ", i)
         i += 1
-    return raw.strip()
+    return raw[:i].rstrip(" "), colon
+
+
+def _strip_inline_comment(raw: str, line: Optional[int] = None) -> str:
+    return _scan_line(raw, line)[0].lstrip(" ")
 
 
 def _unquote_string(val: str, line_num: int) -> str:
     if val.startswith('"'):
-        if not val.endswith('"') or len(val) < 2:
+        if not re.fullmatch(r'"(?:[^"\\]|\\.)*"', val):
             raise GuardsPolicyParseError("Unterminated double-quoted string", line_num)
         return val[1:-1].replace('\\"', '"').replace("\\\\", "\\")
     if val.startswith("'"):
-        if not val.endswith("'") or len(val) < 2:
+        if not re.fullmatch(r"'(?:[^']|'')*'", val):
             raise GuardsPolicyParseError("Unterminated single-quoted string", line_num)
         return val[1:-1].replace("''", "'")
     return val
 
 
 _NON_STRING_PATTERN = re.compile(
-    r"""^(?:true|false|null|~|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.inf|\.nan)$|^[\[{]|^[^"'].*:(?:[ \t]|$)""",
-    re.IGNORECASE,
+    r"^(?:true|false|null|~|[?-]|"
+    r"[+-]?(?:(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[+-]?[0-9]+)?|\.inf)|"
+    r"""\.nan|(?-i:0x)[0-9a-f]+|(?-i:0o)[0-7]+)$|^[\[{%]|^[^"'].*:(?: |$)""",
+    re.IGNORECASE | re.ASCII,
 )
 
 
 def _parse_list_string(raw: str, line_num: int, key: str) -> str:
-    if key == "deny_paths" and (not raw or _NON_STRING_PATTERN.match(raw)):
-        raise GuardsPolicyParseError("Each deny_paths entry must be a string", line_num)
-    return _unquote_string(raw, line_num)
+    if not raw.startswith(("'", '"')) and _BAD_BLANK.search(raw):
+        raise GuardsPolicyParseError("Use only spaces outside quotes", line_num)
+    value = _unquote_string(raw, line_num)
+    if not value.strip(" "):
+        raise GuardsPolicyParseError("Remove the empty entry or write [] for an empty list", line_num)
+    if (_NON_STRING_PATTERN.match(raw) or raw.startswith(("&", "|", ">", "@", "`", "- ", "? "))
+            or (key != "deny_paths" and raw.startswith("*"))):
+        raise GuardsPolicyParseError(f"Put quotes around each text entry in {key or 'the list'}", line_num)
+    if key == "deny_paths":
+        _validate_pattern(value, line_num)
+    elif key == "categories" and value not in ALL_PII_CATEGORIES:
+        raise GuardsPolicyParseError(f'Unknown category "{value}"', line_num)
+    elif key == "presets" and value not in VALID_PRESETS:
+        raise GuardsPolicyParseError(f'Unknown preset "{value}"', line_num)
+    elif raw.startswith("!"):
+        raise GuardsPolicyParseError("Put quotes around text starting with !", line_num)
+    return value
 
 
-def _parse_scalar(raw: str, line_num: int, key: str = "") -> Any:
-    cleaned = _strip_inline_comment(raw)
+def _validate_pattern(value: str, line: Optional[int] = None) -> None:
+    if not value.strip(" "):
+        raise GuardsPolicyParseError("Write a non-empty pattern", line)
+    if value.startswith("!"):
+        raise GuardsPolicyParseError("Remove ! and list only files to close", line)
+    if "{" in value or "}" in value:
+        raise GuardsPolicyParseError("Write separate entries instead of braces", line)
+    if "\\" in value:
+        raise GuardsPolicyParseError("Use / between folders", line)
+    if value in ("/", "./") or "//" in value:
+        raise GuardsPolicyParseError("Write a name between slashes and after a leading slash", line)
+    for part in value.removeprefix("./").split("/"):
+        if part in (".", ".."):
+            raise GuardsPolicyParseError("Remove . and .. except for an initial ./", line)
+        if "**" in part and part != "**":
+            raise GuardsPolicyParseError("Use * within a name and ** as a whole path part", line)
+
+
+def _parse_scalar(cleaned: str, line_num: int, key: str = "") -> Any:
+    """Parse a value after the line scanner has removed any comment."""
     if cleaned.startswith("[") and cleaned.endswith("]"):
-        inner = cleaned[1:-1].strip()
+        inner = cleaned[1:-1].strip(" ")
         if not inner:
             return []
         items: List[str] = []
-        current: List[str] = []
-        in_single = False
-        in_double = False
-        i = 0
+        start = i = 0
+        quote = ""
         while i < len(inner):
             ch = inner[i]
-            if in_double and ch == "\\" and i + 1 < len(inner):
-                current.append(ch)
-                current.append(inner[i + 1])
-                i += 2
-                continue
-            if ch == "'" and not in_double:
-                in_single = not in_single
-                current.append(ch)
-            elif ch == '"' and not in_single:
-                in_double = not in_double
-                current.append(ch)
-            elif ch == "," and not in_single and not in_double:
-                items.append(_parse_list_string("".join(current).strip(), line_num, key))
-                current = []
-            else:
-                current.append(ch)
+            if quote:
+                if quote == '"' and ch == "\\":
+                    i += 1
+                elif ch == quote:
+                    if ch == "'" and inner.startswith("''", i):
+                        i += 1
+                    else:
+                        quote = ""
+            elif ch == ",":
+                items.append(_parse_list_string(inner[start:i].strip(" "), line_num, key))
+                start = i + 1
+            elif i == start:
+                if ch == " ":
+                    start += 1
+                elif ch in ("'", '"'):
+                    quote = ch
             i += 1
-        if in_single or in_double:
-            raise GuardsPolicyParseError("Unterminated quote inside inline array", line_num)
-        tail = "".join(current).strip()
-        if tail:
-            items.append(_parse_list_string(tail, line_num, key))
+        items.append(_parse_list_string(inner[start:].strip(" "), line_num, key))
         return items
-    if cleaned == "true":
+    if cleaned in ("-", "?") or cleaned.startswith(("*", "&", "!", "|", ">", "{", "[", "@", "%", "`", "- ", "? ")):
+        raise GuardsPolicyParseError("Put quotes around this text", line_num)
+    word = cleaned.translate(_ASCII_FOLD)
+    if word in ("null", "~"):
+        return None
+    if word == "true":
         return True
-    if cleaned == "false":
+    if word == "false":
         return False
-    if re.fullmatch(r"-?\d+(?:\.\d+)?", cleaned):
-        return float(cleaned) if "." in cleaned else int(cleaned)
+    if re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", cleaned):
+        if "." in cleaned:
+            return float(cleaned)
+        # Avoid the runtime's decimal conversion limit on oversized integers.
+        digits = cleaned.lstrip("-").lstrip("0") or "0"
+        if len(digits) > 5:
+            raise GuardsPolicyParseError("Number outside the supported range", line_num)
+        return int(digits) * (-1 if cleaned.startswith("-") else 1)
     return _unquote_string(cleaned, line_num)
 
 
@@ -329,278 +401,235 @@ def _expect_bool(val: Any, key: str, line_num: int) -> bool:
     return val
 
 
-def _expect_pos_int(val: Any, key: str, line_num: int) -> int:
-    if isinstance(val, bool) or not isinstance(val, int) or val < 1:
-        raise GuardsPolicyParseError(f"Expected positive integer for {key}", line_num)
-    return val
+class _ParsedPolicy(dict):
+    # Remember declarations separately so default values never count as child rules.
+    source_lines: Dict[str, int]
+
+    def copy(self) -> "_ParsedPolicy":
+        result = _ParsedPolicy(self)
+        result.source_lines = self.source_lines.copy()
+        return result
 
 
-def _expect_str_list(val: Any, key: str, line_num: int) -> List[str]:
-    if not isinstance(val, list) or any(not isinstance(item, str) for item in val):
-        raise GuardsPolicyParseError(f"Expected string array for {key}", line_num)
-    return list(val)
+def _header_settings(lines: List[str], *, require_version: bool = True) -> int:
+    """Check the version first and find the limit even if denylist comes first."""
+    found = False
+    redaction = False
+    limit = None
+    for number, raw in enumerate(lines[1:], 2):
+        if raw == "---":
+            break
+        if not raw or raw.lstrip(" ").startswith("#"):
+            continue
+        if not raw.startswith(" "):
+            redaction = bool(re.fullmatch(r"""(["']?)(?:pii_)?redaction\1 *: *(?: #.*)?""", raw))
+            spec = re.match(r"""(["']?)guards_spec\1 *:(?= |$)""", raw)
+            if spec:
+                found = True
+                value = _strip_inline_comment(raw[spec.end():])
+                try:
+                    version = _unquote_string(value, number)
+                except GuardsPolicyParseError:
+                    continue  # Report malformed quotes in file order.
+                if value and value[0] not in "[{*&|>@%`" and version != "1.0" and not _BAD_BLANK.search(value):
+                    raise GuardsPolicyParseError(
+                        f"this file is written for {version}, and this program reads 1.0. Update the program", number
+                    )
+        elif redaction and limit is None:
+            match = re.fullmatch(r"""  (["']?)max_token_chars\1 *: +0*([0-9]{1,5}) *(?: #.*)?""", raw)
+            if match and 64 <= int(match[2]) <= 16384:
+                limit = int(match[2])
+    if require_version and not found:
+        raise GuardsPolicyParseError('Add guards_spec: "1.0"', 1)
+    return limit or 2048
+
+
+def _check_denylist(term: str, limit: int, number: int) -> None:
+    if len(term) > limit:
+        raise GuardsPolicyParseError(f"denylist entry exceeds max_token_chars ({limit})", number)
+
+
+def _set_scalar(policy: Dict[str, Any], section: str, key: str, raw: str, line: int) -> None:
+    """Validate each field as encountered so a later syntax error cannot mask it."""
+    if key in ("issuer", "standard", "license", "$schema") and not section:
+        text = _parse_list_string(raw, line, key)
+        if key != "$schema":
+            policy[key] = text
+        return
+    if key == "guards_spec" and not section:
+        if _unquote_string(raw, line) != "1.0":
+            raise GuardsPolicyParseError("Expected guards_spec 1.0", line)
+        return
+    value = _parse_scalar(raw, line, key)
+    name, *parts = key.split("_")
+    field = name + "".join(part.capitalize() for part in parts)
+    if not section:
+        if key == "allow_subdir_relax":
+            value = _expect_bool(value, key, line)
+        elif key == "mode" and value not in ("enforce", "dry-run"):
+            raise GuardsPolicyParseError("Invalid mode", line)
+        elif key == "preset" and value not in ("coding-agent", "support-vault", "clinical-building-block", "custom"):
+            raise GuardsPolicyParseError("Invalid preset", line)
+        target = policy
+    elif section == "boundaries":
+        actions = {"tool_call": TOOL_CALL_BOUNDARY_RANK, "memory_write": MEMORY_WRITE_BOUNDARY_RANK}
+        if not isinstance(value, str) or value not in actions.get(key, TEXT_BOUNDARY_RANK):
+            raise GuardsPolicyParseError(f"Invalid boundaries.{key} action", line)
+        if key == "memory_write" and value == "verify_and_redact":
+            value = "redact"
+        target = policy["boundaries"]
+    elif section in ("redaction", "pii_redaction"):
+        target = policy["piiRedaction"]
+        ranges = {"holdback_chars": (64, 1024), "max_token_chars": (64, 16384), "max_block_chars": (256, 65536)}
+        if key in ranges:
+            low, high = ranges[key]
+            if type(value) is not int or not low <= value <= high:
+                raise GuardsPolicyParseError(f"{section}.{key} must be in [{low}, {high}]", line)
+        elif key == "style":
+            if not isinstance(value, str) or value not in VALID_STYLES:
+                raise GuardsPolicyParseError(f"{section}.style is unknown", line)
+        else:
+            value = _expect_bool(value, f"{section}.{key}", line)
+    else:
+        target = policy["premiseGuard"]
+        if key == "min_confidence":
+            if type(value) not in (float, int) or not 0 <= value <= 1:
+                raise GuardsPolicyParseError("premise_guard.min_confidence must be in [0, 1]", line)
+            value = float(value)
+        elif key == "revisions":
+            if value not in ("allow", "deny"):
+                raise GuardsPolicyParseError("Invalid premise_guard.revisions", line)
+        else:
+            value = _expect_bool(value, key, line)
+    target[field] = value
+
+
+_SECTION_KEYS = {
+    "boundaries": _VALID_BOUNDARY_KEYS,
+    "redaction": _VALID_PII_KEYS,
+    "pii_redaction": _VALID_PII_KEYS,
+    "premise_guard": _VALID_PREMISE_KEYS,
+    "anti_gaslighting": _VALID_PREMISE_KEYS,
+}
 
 
 def parse_guards_policy(markdown: str) -> Dict[str, Any]:
     """Parse GUARDS.md YAML frontmatter strictly according to GUARDS.md 1.0."""
-    lines = markdown.replace("\r\n", "\n").split("\n")
-    if not lines or lines[0].strip() != "---":
-        raise GuardsPolicyParseError('Missing opening YAML frontmatter delimiter "---"', 1)
+    lines = markdown.removeprefix("\ufeff").replace("\r\n", "\n").split("\n")
+    if lines[0] != "---":
+        raise GuardsPolicyParseError("Start the file with --- on its own line", 1)
+    limit = _header_settings(lines)
+    try:
+        return _parse_header(lines, limit)
+    except GuardsPolicyParseError as exc:
+        # Preserve the spelling of the section even for errors in nested lists.
+        if exc.line and lines[exc.line - 1].startswith(" "):
+            for i in range(exc.line - 2, 0, -1):
+                if not lines[i] or lines[i].startswith((" ", "#")):
+                    continue
+                section = re.match(r"""(["']?)((?:pii_)?redaction)\1 *:""", lines[i])
+                if section and not exc.reason.startswith(section[2]):
+                    raise GuardsPolicyParseError(f"{section[2]}: {exc.reason}", exc.line) from exc
+                break
+        raise
 
-    end_idx = -1
-    for i in range(1, len(lines)):
-        if lines[i].strip() == "---":
-            end_idx = i
+
+def _parse_header(lines: List[str], limit: int) -> Dict[str, Any]:
+    policy = _ParsedPolicy(create_default_guards_policy())
+    source = policy.source_lines = {}
+    paths: Dict[str, List[str]] = {}
+    # Each open level holds a map (no list) or the list being filled.
+    stack: List[Tuple[str, Optional[List[str]]]] = [("", None)]
+    pending = None
+    closed = False
+    for number, raw in enumerate(lines[1:], 2):
+        if raw == "---":
+            closed = True
             break
-    if end_idx == -1:
-        raise GuardsPolicyParseError('Missing closing YAML frontmatter delimiter "---"')
-
-    root: Dict[str, Any] = {}
-    seen_paths = set()
-    current_section: Optional[str] = None
-    current_submap: Optional[str] = None
-    current_list_target: Optional[Tuple[Dict[str, Any], str]] = None
-
-    for i in range(1, end_idx):
-        line_num = i + 1
-        raw_line = lines[i]
-        trimmed = raw_line.strip()
-        if not trimmed or trimmed.startswith("#"):
+        text, colon = _scan_line(raw, number)
+        if not text:
             continue
-
-        indent = len(raw_line) - len(raw_line.lstrip(" "))
-        if raw_line[indent:].startswith("\t") or indent % 2 != 0:
-            raise GuardsPolicyParseError("Indentation must use multiples of 2 spaces", line_num)
-
-        if trimmed.startswith("- "):
-            if current_list_target is None:
-                raise GuardsPolicyParseError("Unexpected list item without a parent key", line_num)
-            parent_map, target_key = current_list_target
-            arr = parent_map.get(target_key)
-            if not isinstance(arr, list):
-                raise GuardsPolicyParseError(f'Cannot append list item to non-array "{target_key}"', line_num)
-            if current_submap is None and target_key == "deny_paths":
-                item_val = _parse_list_string(_strip_inline_comment(trimmed[2:]), line_num, target_key)
-            else:
-                item_val = _parse_scalar(trimmed[2:], line_num)
-            if not isinstance(item_val, str):
-                raise GuardsPolicyParseError("Block list items must be strings", line_num)
-            arr.append(item_val)
+        indent = len(text) - len(text.lstrip(" "))
+        depth = indent // 2
+        content = text[indent:]
+        item = content == "-" or content.startswith("- ")
+        if pending and indent <= 2 * (len(stack) - 2) and not item:
+            raise GuardsPolicyParseError(f"Give {pending} a value or an indented entry", source[pending])
+        pending = None
+        if indent % 2 or depth >= len(stack):
+            raise GuardsPolicyParseError("Indent each level by two spaces", number)
+        del stack[depth + 1:]
+        prefix, entries = stack[-1]
+        if item:
+            if entries is None:
+                raise GuardsPolicyParseError("Indent list entries two spaces below their key", number)
+            owner = prefix.split(".")[-1] if depth <= 2 else ""
+            entry = _parse_list_string(content[1:].strip(" "), number, owner)
+            if owner == "denylist":
+                _check_denylist(entry, limit, number)
+            entries.append(entry)
             continue
-
-        current_list_target = None
-        colon_idx = trimmed.find(":")
-        if colon_idx <= 0:
-            raise GuardsPolicyParseError(f'Malformed key-value line "{trimmed}"', line_num)
-
-        key = _unquote_string(trimmed[:colon_idx].strip(), line_num)
-        if key in FORBIDDEN_KEYS:
-            raise GuardsPolicyParseError(f'Forbidden key "{key}"', line_num)
-        rest = _strip_inline_comment(trimmed[colon_idx + 1 :])
-
-        if indent == 0:
-            current_section = None
-            current_submap = None
-            if key in seen_paths:
-                raise GuardsPolicyParseError(f'Duplicate key "{key}"', line_num)
-            seen_paths.add(key)
+        if entries is not None:
+            raise GuardsPolicyParseError("Use - before each list entry", number)
+        if colon < 0:
+            raise GuardsPolicyParseError("Write a key followed by a colon and a space", number)
+        raw_key = text[:colon].strip(" ")
+        key = _parse_list_string(raw_key, number, "vault_allow_tools") if depth == 2 else _unquote_string(raw_key, number)
+        if not key or key in FORBIDDEN_KEYS:
+            raise GuardsPolicyParseError(f'Forbidden key "{key}"', number)
+        if depth < 2 and key not in (_VALID_TOP_KEYS if not depth else _SECTION_KEYS[prefix]):
+            raise GuardsPolicyParseError(f'Unknown {prefix or "top-level"} key "{key}"', number)
+        path = f"{prefix}.{key}" if prefix else key
+        if path in source:
+            raise GuardsPolicyParseError(f'Duplicate key "{key}"', number)
+        source[path] = number
+        if "redaction" in source and "pii_redaction" in source:
+            raise GuardsPolicyParseError("Use only one of redaction and pii_redaction", number)
+        if "premise_guard" in source and "anti_gaslighting" in source:
+            raise GuardsPolicyParseError("Use only one of premise_guard and anti_gaslighting", number)
+        if path == "redaction.deny_paths":
+            raise GuardsPolicyParseError("Write deny_paths at the top level", number)
+        rest = text[colon + 1:].strip(" ")
+        if not rest:
+            pending = path
+        if (not depth and key in _SECTION_KEYS) or (depth == 1 and key == "vault_allow_tools"):
             if not rest:
-                root[key] = {}
-                current_section = key
+                stack.append((path, None))
+            elif rest != "{}":
+                raise GuardsPolicyParseError(f"{path} must be a mapping", number)
+        elif depth == 2 or key in ("deny_paths", "presets", "categories", "allowlist", "denylist"):
+            owner = "" if depth == 2 else key
+            values = _parse_scalar(rest, number, owner) if rest else []
+            if not isinstance(values, list):
+                raise GuardsPolicyParseError(f"Write {path} as a list or []", number)
+            if depth == 2:
+                policy["piiRedaction"]["vaultAllowTools"][key] = values
+            elif key == "deny_paths":
+                paths[prefix] = values
             else:
-                root[key] = _unquote_string(rest, line_num) if key == "guards_spec" else _parse_scalar(rest, line_num)
-        elif indent == 2:
-            if current_section is None:
-                raise GuardsPolicyParseError(f'Indented key "{key}" has no parent section', line_num)
-            current_submap = None
-            parent_obj = root[current_section]
-            path_key = f"{current_section}.{key}"
-            if path_key in seen_paths:
-                raise GuardsPolicyParseError(f'Duplicate key "{path_key}"', line_num)
-            seen_paths.add(path_key)
+                if key == "denylist":
+                    for term in values:
+                        _check_denylist(term, limit, number)
+                policy["piiRedaction"][key] = values
             if not rest:
-                if key == "vault_allow_tools":
-                    parent_obj[key] = {}
-                    current_submap = key
-                else:
-                    parent_obj[key] = []
-                    current_list_target = (parent_obj, key)
-            elif rest == "{}":
-                parent_obj[key] = {}
-            else:
-                parent_obj[key] = _parse_scalar(rest, line_num, key)
-        elif indent == 4:
-            if current_section is None or current_submap is None:
-                raise GuardsPolicyParseError(f'Deeply indented key "{key}" has no nested map parent', line_num)
-            sub_obj = root[current_section][current_submap]
-            tool_key = _unquote_string(key, line_num)
-            if tool_key in FORBIDDEN_KEYS:
-                raise GuardsPolicyParseError(f'Forbidden tool key "{tool_key}"', line_num)
-            path_key = f"{current_section}.{current_submap}.{tool_key}"
-            if path_key in seen_paths:
-                raise GuardsPolicyParseError(f'Duplicate key "{path_key}"', line_num)
-            seen_paths.add(path_key)
-            if not rest:
-                sub_obj[tool_key] = []
-                current_list_target = (sub_obj, tool_key)
-            else:
-                sub_obj[tool_key] = _parse_scalar(rest, line_num)
+                stack.append((path, values))
+        elif not rest:
+            raise GuardsPolicyParseError(f"Give {path} a value", number)
         else:
-            raise GuardsPolicyParseError("Maximum nesting depth (4 spaces) exceeded", line_num)
-
-    for top_key in root:
-        if top_key not in _VALID_TOP_KEYS:
-            raise GuardsPolicyParseError(f'Unknown top-level key "{top_key}"')
-
-    if "$schema" in root:
-        if not isinstance(root["$schema"], str) or not root["$schema"].strip():
-            raise GuardsPolicyParseError("Expected non-empty string for $schema")
-
-    policy = create_default_guards_policy()
-
-    if "guards_spec" not in root:
-        raise GuardsPolicyParseError('Missing required guards_spec: "1.0"')
-    if str(root["guards_spec"]) != "1.0":
-        raise GuardsPolicyParseError(
-            f'Unsupported guards_spec version "{root["guards_spec"]}" (expected "1.0")'
-        )
-    if isinstance(root.get("issuer"), str) and root["issuer"].strip():
-        policy["issuer"] = root["issuer"].strip()
-    if isinstance(root.get("standard"), str) and root["standard"].strip():
-        policy["standard"] = root["standard"].strip()
-    if isinstance(root.get("license"), str) and root["license"].strip():
-        policy["license"] = root["license"].strip()
-    if "mode" in root:
-        if root["mode"] not in ("enforce", "dry-run"):
-            raise GuardsPolicyParseError(f'Invalid mode "{root["mode"]}"')
-        policy["mode"] = root["mode"]
-    if "preset" in root:
-        if root["preset"] not in ("coding-agent", "support-vault", "clinical-building-block", "custom"):
-            raise GuardsPolicyParseError(f'Invalid preset "{root["preset"]}"')
-        policy["preset"] = root["preset"]
-    if "allow_subdir_relax" in root:
-        policy["allowSubdirRelax"] = _expect_bool(root["allow_subdir_relax"], "allow_subdir_relax", 1)
-
-    if "boundaries" in root:
-        boundaries = root["boundaries"]
-        if not isinstance(boundaries, dict):
-            raise GuardsPolicyParseError("boundaries must be a mapping")
-        for b_key in boundaries:
-            if b_key not in _VALID_BOUNDARY_KEYS:
-                raise GuardsPolicyParseError(f'Unknown boundaries key "{b_key}"')
-        for field, target, rank_map in (
-            ("input", "input", TEXT_BOUNDARY_RANK),
-            ("tool_call", "toolCall", TOOL_CALL_BOUNDARY_RANK),
-            ("tool_output", "toolOutput", TEXT_BOUNDARY_RANK),
-            ("stream_output", "streamOutput", TEXT_BOUNDARY_RANK),
-            ("memory_write", "memoryWrite", MEMORY_WRITE_BOUNDARY_RANK),
-        ):
-            if field in boundaries:
-                val = boundaries[field]
-                if not isinstance(val, str) or val not in rank_map:
-                    raise GuardsPolicyParseError(f'Invalid boundaries.{field} action "{val}"')
-                policy["boundaries"][target] = val
-
-    if "pii_redaction" in root:
-        pii = root["pii_redaction"]
-        if not isinstance(pii, dict):
-            raise GuardsPolicyParseError("pii_redaction must be a mapping")
-        for p_key in pii:
-            if p_key not in _VALID_PII_KEYS:
-                raise GuardsPolicyParseError(f'Unknown pii_redaction key "{p_key}"')
-        pr = policy["piiRedaction"]
-        if "enabled" in pii:
-            pr["enabled"] = _expect_bool(pii["enabled"], "pii_redaction.enabled", 1)
-        if "presets" in pii:
-            items = _expect_str_list(pii["presets"], "pii_redaction.presets", 1)
-            for item in items:
-                if item not in VALID_PRESETS:
-                    raise GuardsPolicyParseError(f'Unknown PII preset "{item}"')
-            pr["presets"] = items
-        if "categories" in pii:
-            items = _expect_str_list(pii["categories"], "pii_redaction.categories", 1)
-            for item in items:
-                if item not in ALL_PII_CATEGORIES:
-                    raise GuardsPolicyParseError(f'Unknown PII category "{item}"')
-            pr["categories"] = items
-        if "style" in pii:
-            if not isinstance(pii["style"], str) or pii["style"] not in VALID_STYLES:
-                raise GuardsPolicyParseError(f'Unknown redaction style "{pii["style"]}"')
-            pr["style"] = pii["style"]
-        if "code_diff_immunity" in pii:
-            pr["codeDiffImmunity"] = _expect_bool(pii["code_diff_immunity"], "pii_redaction.code_diff_immunity", 1)
-        if "holdback_chars" in pii:
-            hb = _expect_pos_int(pii["holdback_chars"], "pii_redaction.holdback_chars", 1)
-            if hb < 64 or hb > 1024:
-                raise GuardsPolicyParseError("pii_redaction.holdback_chars must be in [64, 1024]")
-            pr["holdbackChars"] = hb
-        if "max_token_chars" in pii:
-            mt = _expect_pos_int(pii["max_token_chars"], "pii_redaction.max_token_chars", 1)
-            if mt < 64 or mt > 16384:
-                raise GuardsPolicyParseError("pii_redaction.max_token_chars must be in [64, 16384]")
-            pr["maxTokenChars"] = mt
-        if "max_block_chars" in pii:
-            mb = _expect_pos_int(pii["max_block_chars"], "pii_redaction.max_block_chars", 1)
-            if mb < 256 or mb > 65536:
-                raise GuardsPolicyParseError("pii_redaction.max_block_chars must be in [256, 65536]")
-            pr["maxBlockChars"] = mb
-        if "vault_enabled" in pii:
-            pr["vaultEnabled"] = _expect_bool(pii["vault_enabled"], "pii_redaction.vault_enabled", 1)
-        if "vault_allow_tools" in pii:
-            vat = pii["vault_allow_tools"]
-            if isinstance(vat, list):
-                if len(vat) > 0:
-                    raise GuardsPolicyParseError(
-                        "pii_redaction.vault_allow_tools must map tool names to explicit argument-key arrays"
-                    )
-                pr["vaultAllowTools"] = {}
-            elif isinstance(vat, dict):
-                allow_map: Dict[str, List[str]] = {}
-                for tool_name, keys_val in vat.items():
-                    allow_map[tool_name] = _expect_str_list(
-                        keys_val, f"pii_redaction.vault_allow_tools.{tool_name}", 1
-                    )
-                pr["vaultAllowTools"] = allow_map
-            else:
-                raise GuardsPolicyParseError("Invalid pii_redaction.vault_allow_tools map")
-        if "deny_paths" in pii:
-            patterns = _expect_str_list(pii["deny_paths"], "pii_redaction.deny_paths", 1)
-            pr["denyPaths"] = [_normalize_deny_pattern(pattern) for pattern in patterns]
-        if "allowlist" in pii:
-            pr["allowlist"] = _expect_str_list(pii["allowlist"], "pii_redaction.allowlist", 1)
-        if "denylist" in pii:
-            dl = _expect_str_list(pii["denylist"], "pii_redaction.denylist", 1)
-            for term in dl:
-                if len(term) > pr["maxTokenChars"]:
-                    raise GuardsPolicyParseError(
-                        f"pii_redaction.denylist literal length ({len(term)}) exceeds max_token_chars ({pr['maxTokenChars']})"
-                    )
-            pr["denylist"] = dl
-
-    if "premise_guard" in root:
-        pg = root["premise_guard"]
-        if not isinstance(pg, dict):
-            raise GuardsPolicyParseError("premise_guard must be a mapping")
-        for pg_key in pg:
-            if pg_key not in _VALID_PREMISE_KEYS:
-                raise GuardsPolicyParseError(f'Unknown premise_guard key "{pg_key}"')
-        pout = policy["premiseGuard"]
-        if "enabled" in pg:
-            pout["enabled"] = _expect_bool(pg["enabled"], "premise_guard.enabled", 1)
-        if "cue_gate" in pg:
-            pout["cueGate"] = _expect_bool(pg["cue_gate"], "premise_guard.cue_gate", 1)
-        if "min_confidence" in pg:
-            mc = pg["min_confidence"]
-            if isinstance(mc, bool) or not isinstance(mc, (int, float)) or mc < 0 or mc > 1:
-                raise GuardsPolicyParseError("premise_guard.min_confidence must be in [0, 1]")
-            pout["minConfidence"] = float(mc)
-        if "revisions" in pg:
-            if pg["revisions"] not in ("allow", "deny"):
-                raise GuardsPolicyParseError(f'Invalid premise_guard.revisions "{pg["revisions"]}"')
-            pout["revisions"] = pg["revisions"]
-        if "fail_open" in pg:
-            pout["failOpen"] = _expect_bool(pg["fail_open"], "premise_guard.fail_open", 1)
-
+            _set_scalar(policy, prefix, key, rest, number)
+    if pending:
+        raise GuardsPolicyParseError(f"Give {pending} a value or an indented entry", source[pending])
+    if not closed:
+        raise GuardsPolicyParseError("End the rules with --- on its own line", len(lines))
+    pii = policy["piiRedaction"]
+    for key in ("categories", "presets", "denylist", "allowlist"):
+        if key in pii and len(pii[key]) > 1:
+            pii[key] = list(dict.fromkeys(pii[key]))
+    for tool, args in pii["vaultAllowTools"].items():
+        pii["vaultAllowTools"][tool] = list(dict.fromkeys(args))
+    if paths:
+        combined = paths.get("", []) + paths.get("pii_redaction", [])
+        pii["denyPaths"] = _unique_paths(map(_normalize_deny_pattern, combined))
     return policy
 
 
@@ -647,91 +676,109 @@ def _expand_categories(pii_policy: Dict[str, Any]) -> List[str]:
     return out
 
 
-def merge_guards_policies(parent: Dict[str, Any], child: Dict[str, Any]) -> Dict[str, Any]:
-    """Merge parent and subdirectory policies with strict monotonic tightening."""
-    allow_relax = bool(parent.get("allowSubdirRelax") and child.get("allowSubdirRelax"))
-    if parent.get("allowSubdirRelax"):
-        merged = copy.deepcopy(child)
-        merged["allowSubdirRelax"] = allow_relax
-        return merged
-
-    pb = parent["boundaries"]
-    cb = child["boundaries"]
-    pp = parent["piiRedaction"]
-    cp = child["piiRedaction"]
-    pg_p = parent["premiseGuard"]
-    pg_c = child["premiseGuard"]
-
-    def stricter(a: str, b: str, rank: Dict[str, int]) -> str:
-        return a if rank[a] >= rank[b] else b
-
-    def stricter_tool_call(a: str, b: str) -> str:
-        if (a == "block_secrets" and b == "redact") or (a == "redact" and b == "block_secrets"):
-            return "block"
-        return stricter(a, b, TOOL_CALL_BOUNDARY_RANK)
-
-    parent_allow_set = set(pp.get("allowlist", []))
-    merged_allowlist = [x for x in cp.get("allowlist", []) if x in parent_allow_set]
-
-    vault_allow: Dict[str, List[str]] = {}
-    p_vat = pp.get("vaultAllowTools", {})
-    c_vat = cp.get("vaultAllowTools", {})
-    for tool_name, p_keys in p_vat.items():
-        if tool_name not in c_vat:
+def _subfolder_paths(markdown: str) -> Tuple[List[str], bool]:
+    """Skip unrelated sections by indentation, including syntax from newer versions."""
+    lines = markdown.removeprefix("\ufeff").replace("\r\n", "\n").split("\n")
+    if lines[0] != "---":
+        return [], False
+    lists: Dict[int, List[str]] = {}
+    legacy = extra = False
+    active = None
+    for number, raw in enumerate(lines[1:], 2):
+        if "\r" in raw:
+            raise GuardsPolicyParseError("Use LF or CR LF for line endings", number)
+        text = raw.lstrip(" ")
+        if not text or text.startswith("#"):
             continue
-        c_set = set(c_vat[tool_name])
-        inter = [k for k in p_keys if k in c_set]
-        if inter:
-            vault_allow[tool_name] = inter
+        indent = len(raw) - len(text)
+        if active is not None:
+            level, start, block = active
+            if indent > level or text == "-" or text.startswith("- "):
+                item = _strip_inline_comment(text, number)
+                if not block or indent != level + 2 or not item.startswith("- "):
+                    raise GuardsPolicyParseError("Indent each deny_paths entry two spaces and use -", number)
+                lists[level].append(_parse_list_string(item[2:].strip(" "), number, "deny_paths"))
+                continue
+            if block and not lists[level]:
+                raise GuardsPolicyParseError("Give deny_paths a list or []", start)
+            active = None
+        if raw == "---":
+            paths = lists.get(0, []) + lists.get(2, [])
+            return [_normalize_deny_pattern(path) for path in paths], extra
+        if indent == 0:
+            legacy = False
+        elif indent != 2 or not legacy:
+            continue
+        match = re.match(r"""^(["']?)(deny_paths|pii_redaction|guards_spec|\$schema)\1 *:""", text)
+        if not match:
+            if re.match(r"""[\s\x00-\x1f\x7f-\x9f]*(["']?)deny_paths\1[\s\x00-\x1f\x7f-\x9f]*:""", text):
+                raise GuardsPolicyParseError("Use only spaces around deny_paths", number)
+            extra = True
+            continue
+        key = match[2]
+        if key == "pii_redaction" and indent == 0:
+            legacy = not _strip_inline_comment(text[match.end():])
+            extra |= not legacy
+        elif key == "deny_paths":
+            tail = text[match.end():]
+            if tail and not tail.startswith(" "):
+                if _scan_line(text)[1] >= 0:  # A different key, e.g. deny_paths:other.
+                    extra = True
+                    continue
+                raise GuardsPolicyParseError("Use a space after deny_paths:", number)
+            if indent in lists:
+                raise GuardsPolicyParseError("Write deny_paths once at this level using spaces", number)
+            value = _strip_inline_comment(tail, number)
+            if value and not value.startswith("["):
+                raise GuardsPolicyParseError("Give deny_paths a list or []", number)
+            lists[indent] = _parse_scalar(value, number, key) if value else []
+            active = (indent, number, not value)
+        elif indent or key not in ("guards_spec", "$schema"):
+            extra = True
+    raise GuardsPolicyParseError("End the rules with --- on its own line", len(lines))
 
-    merged_pii: Dict[str, Any] = {
-        "enabled": bool(pp["enabled"] or cp["enabled"]),
-        "presets": _union_preserve(pp["presets"], cp["presets"]),
-        "style": pp["style"],
-        "codeDiffImmunity": bool(pp["codeDiffImmunity"] and cp["codeDiffImmunity"]),
-        "holdbackChars": max(pp["holdbackChars"], cp["holdbackChars"]),
-        "maxTokenChars": max(pp["maxTokenChars"], cp["maxTokenChars"]),
-        "maxBlockChars": max(pp["maxBlockChars"], cp["maxBlockChars"]),
-        "vaultEnabled": bool(pp["vaultEnabled"] and cp["vaultEnabled"]),
-        "vaultAllowTools": vault_allow,
-        "denyPaths": _union_preserve(pp["denyPaths"], cp["denyPaths"]),
-        "allowlist": merged_allowlist,
-        "denylist": _union_preserve(pp["denylist"], cp["denylist"]),
-    }
-    if "categories" in pp or "categories" in cp:
-        merged_pii["categories"] = _union_preserve(_expand_categories(pp), _expand_categories(cp))
 
-    return {
-        "guardsSpec": "1.0",
-        "issuer": parent["issuer"],
-        "standard": parent["standard"],
-        "license": parent["license"],
-        "mode": "enforce" if (parent["mode"] == "enforce" or child["mode"] == "enforce") else "dry-run",
-        "preset": "custom" if child["preset"] == "custom" else parent["preset"],
-        "allowSubdirRelax": False,
-        "boundaries": {
-            "input": stricter(pb["input"], cb["input"], TEXT_BOUNDARY_RANK),
-            "toolCall": stricter_tool_call(pb["toolCall"], cb["toolCall"]),
-            "toolOutput": stricter(pb["toolOutput"], cb["toolOutput"], TEXT_BOUNDARY_RANK),
-            "streamOutput": stricter(pb["streamOutput"], cb["streamOutput"], TEXT_BOUNDARY_RANK),
-            "memoryWrite": stricter(pb["memoryWrite"], cb["memoryWrite"], MEMORY_WRITE_BOUNDARY_RANK),
-        },
-        "piiRedaction": merged_pii,
-        "premiseGuard": {
-            "enabled": bool(pg_p["enabled"] or pg_c["enabled"]),
-            "cueGate": bool(pg_p["cueGate"] and pg_c["cueGate"]),
-            "minConfidence": min(pg_p["minConfidence"], pg_c["minConfidence"]),
-            "revisions": "deny" if (pg_p["revisions"] == "deny" or pg_c["revisions"] == "deny") else "allow",
-            "failOpen": bool(pg_p["failOpen"] and pg_c["failOpen"]),
-        },
-    }
+def merge_guards_policies(
+    parent: Dict[str, Any], child: Union[str, Dict[str, Any]], child_folder: str = "",
+    *, notices: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Add only the child's declared patterns, relative to the configured root."""
+    parts = child_folder.replace("\\", "/").split("/")
+    if ".." in parts:
+        raise GuardsPolicyParseError("Use a child folder without ..", folder=child_folder)
+    folder = "/".join(part for part in parts if part not in ("", "."))
+    if folder.startswith("!") or any(c in folder for c in "*?{}"):
+        raise GuardsPolicyParseError("Use a literal folder without * ? { } or a leading !", folder=folder)
+    if isinstance(child, str):
+        try:
+            paths, extra = _subfolder_paths(child)
+        except GuardsPolicyParseError as exc:
+            raise GuardsPolicyParseError(exc.reason, exc.line, folder) from exc
+        if extra and notices is not None:
+            notices.append(f"{folder}/GUARDS.md: only its deny_paths are read "
+                           "(a GUARDS.md below the top adds closed files and sets nothing else)")
+    elif isinstance(child, dict) and isinstance(source := getattr(child, "source_lines", None), dict):
+        declared = "deny_paths" in source or "pii_redaction.deny_paths" in source
+        paths = child["piiRedaction"]["denyPaths"] if declared else []
+    else:
+        raise GuardsPolicyParseError("Pass the child GUARDS.md text or a parsed policy")
+    result = copy.deepcopy(parent)
+    if paths:
+        scoped = [f"{folder}/{pattern.lstrip('/')}" for pattern in paths] if folder else paths
+        result["piiRedaction"]["denyPaths"] = _unique_paths(parent["piiRedaction"]["denyPaths"] + scoped)
+    return result
+
+
+def _merge_request_policy(parent: Dict[str, Any], child: Union[str, Dict[str, Any]]) -> Dict[str, Any]:
+    return merge_guards_policies(parent, child)
 
 
 def _strip_leading_dot_slash(path: str) -> str:
     norm = path.replace("\\", "/")
-    while norm.startswith("./"):
-        norm = norm[2:]
-    return norm
+    start = 0
+    while norm.startswith("./", start):
+        start += 2
+    return norm[start:]
 
 
 # A pattern reads as in .gitignore: a name alone counts in every folder, a slash in front or inside ties it to the top, and one at
@@ -746,62 +793,88 @@ def _normalize_deny_pattern(pattern: str) -> str:
         path = "**/" + path
     if folder:
         path += "**"
-    path = path.lstrip("/")
-    return path if "/" in path else "/" + path
+    return path.lstrip("/") if folder else path
 
 
-def _glob_to_regex(pattern: str) -> re.Pattern[str]:
-    norm = _normalize_deny_pattern(pattern).removeprefix("/")
-    parts: List[str] = ["^"]
-    i = 0
-    n = len(norm)
-    while i < n:
-        if norm[i : i + 3] == "**/":
-            parts.append("(?:.*/)?")
-            i += 3
-        elif norm[i : i + 2] == "**":
-            parts.append(".*")
-            i += 2
-        elif norm[i] == "*":
-            parts.append("[^/]*")
+_ASCII_FOLD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def _unique_paths(patterns: Iterable[str]) -> List[str]:
+    # Normalized bare names already have **/ so a leading slash is redundant here.
+    first: Dict[str, str] = {}
+    for pattern in patterns:
+        first.setdefault(pattern.lstrip("/").translate(_ASCII_FOLD), pattern)
+    return list(first.values())
+
+
+def _matches_name(pattern: str, name: str) -> bool:
+    if re.search(r"[\udc80-\udcff]", name):
+        # Compare both operands as bytes for this one undecodable name.
+        name = name.encode("utf-8", "surrogateescape").decode("latin1")
+        pattern = pattern.encode("utf-8", "surrogateescape").decode("latin1")
+    # Only the most recent star needs to grow if the next character fails.
+    i = j = retry = 0
+    star = -1
+    while j < len(name):
+        if i < len(pattern) and pattern[i] == "*":
+            star, retry = i, j
             i += 1
-        elif norm[i] == "?":
-            parts.append("[^/]")
+        elif i < len(pattern) and pattern[i] in ("?", name[j]):
             i += 1
+            j += 1
+        elif star >= 0:
+            retry += 1
+            i, j = star + 1, retry
         else:
-            parts.append(re.escape(norm[i]))
-            i += 1
-    parts.append(r"\Z")  # a file name may hold a line break
-    return re.compile("".join(parts), re.IGNORECASE | re.DOTALL)
+            return False
+    return all(ch == "*" for ch in pattern[i:])
 
 
-def load_policy_for_dir(directory: Union[str, os.PathLike[str]] = ".") -> Dict[str, Any]:
-    """Load and monotonically merge GUARDS.md files from the repository root down to ``directory``."""
+def _matches_path(pattern: str, names: Sequence[str], ending: str) -> bool:
+    # Each row says which path prefixes match the pattern so far.
+    parts = pattern.removeprefix("/").split("/")
+    row = [True] + [False] * len(names)
+    for index, part in enumerate(parts):
+        if part == "**":
+            if index == len(parts) - 1:
+                # A folder rule needs at least one name below the folder.
+                return any(row[:-1])
+            for j in range(1, len(row)):
+                row[j] = row[j] or row[j - 1]
+        else:
+            row = [False] + [row[j] and _matches_name(part, name) for j, name in enumerate(names)]
+    # A matching ancestor closes the file regardless of its ending.
+    return any(row[1:-1]) or (row[-1] and pattern.endswith(ending))
+
+
+def load_policy_for_dir(directory: Union[str, os.PathLike[str]] = ".", *, root: Optional[Path] = None) -> Dict[str, Any]:
+    """Load from the configured root, or the nearest repository when called directly."""
     target = Path(directory).resolve()
-    chain: List[Path] = [target]
-    cur = target
-    while cur.parent != cur and not (cur / ".git").exists():
-        cur = cur.parent
-        chain.append(cur)
-    chain.reverse()
-    eff: Optional[Dict[str, Any]] = None
-    for d in chain:
-        cand = d / "GUARDS.md"
-        if cand.is_file():
-            parsed = parse_guards_policy(cand.read_text(encoding="utf-8"))
-            eff = merge_guards_policies(eff, parsed) if eff is not None else parsed
-    return eff if eff is not None else create_default_guards_policy()
+    if root is None:
+        root = next((d for d in (target, *target.parents) if (d / ".git").exists()), target)
+    root = Path(root).resolve()
+    return _load_policy_chain(root, target.relative_to(root).parts)
 
 
-def match_deny_path(file_path: str, patterns: Sequence[str]) -> bool:
+_SHOWN_ENDINGS = (".example", ".sample", ".template", ".defaults", ".dist", ".schema", ".d.ts", ".pub")
+
+
+def match_deny_path(file_path: Union[str, bytes], patterns: Sequence[str]) -> bool:
     """Return True if a repository-relative or absolute file path matches any deny_paths glob."""
+    for pattern in patterns:
+        _validate_pattern(pattern)
+    if isinstance(file_path, bytes):
+        file_path = file_path.decode("utf-8", "surrogateescape")
     norm = posixpath.normpath(_strip_leading_dot_slash(file_path))
-    while norm.startswith("./"):
-        norm = norm[2:]
-    while norm.startswith("/"):
-        norm = norm[1:]
-    for pat in patterns:
-        if _glob_to_regex(pat).match(norm):
+    if not file_path or norm in (".", "/", "//"):
+        return False
+    names = norm.lstrip("/").translate(_ASCII_FOLD).split("/")
+    ending = ""
+    if patterns is not _PY_SELF_PROTECTED_GLOBS:
+        ending = next((suffix for suffix in _SHOWN_ENDINGS if names[-1].endswith(suffix)), "")
+    for pattern in patterns:
+        pat = _normalize_deny_pattern(pattern).translate(_ASCII_FOLD)
+        if _matches_path(pat, names, ending):
             return True
     return False
 
@@ -1175,9 +1248,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "PEM_PRIVATE_KEY",
         True,
         "pre",
-        re.compile(
-            r"-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----(?:[\s\S]{1,16384}?-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|[\s\S]{0,16384}$)"
-        ),
+        re.compile(_PEM_BEGIN_RE.pattern + r".*?(?:" + _PEM_END_RE.pattern + r"|\Z)", re.DOTALL),
         None,
         None,
     ),
@@ -1721,9 +1792,8 @@ def redact_one_pass(
 class StreamRedactor:
     """Stateful bounded-lookahead streaming redactor (`push(chunk) -> flush()`).
 
-    Fails closed into drain mode if an unterminated PEM block exceeds ``max_block_chars`` or an
-    unbounded JWT/URI/password token exceeds ``max_token_chars`` so memory stays strictly bounded
-    and no partial secret bytes leak.
+    Once an open PEM block fills the holdback, discard its body through the footer.
+    Long JWT, URI and password tokens have their own limits and delimiters.
     """
 
     def __init__(
@@ -1769,11 +1839,11 @@ class StreamRedactor:
         longest_allowed = max(map(len, pii_cfg.get("allowlist", ())), default=0)
         longest_denied = max(map(len, pii_cfg.get("denylist", ())), default=0)
         self._eff_holdback = max(
-            32, resolved_holdback, longest_denied, min(longest_allowed, resolved_max_token)
+            50 if self._pem_active else 32, resolved_holdback, longest_denied, min(longest_allowed, resolved_max_token)
         )
         self._eff_left = max(96, left_context_chars)
         self._eff_max_token = max(self._eff_holdback, resolved_max_token)
-        self._eff_max_block = max(self._eff_max_token, resolved_max_block)
+        self._eff_max_block = min(self._eff_holdback, resolved_max_block)
         self._left_context = ""
         self._buf = ""
         self._drain_mode: Optional[str] = None
@@ -1884,10 +1954,11 @@ class StreamRedactor:
 
         open_pem_start = -1
         if self._pem_active:
-            for pm in _PEM_BEGIN_RE.finditer(win):
-                if pm.start() >= base and not _PEM_END_RE.search(win[pm.end() :]):
+            for pm in _PEM_BEGIN_RE.finditer(win, base):
+                if not _PEM_END_RE.search(win, pm.end()):
                     open_pem_start = pm.start()
                     safe_cut = min(safe_cut, pm.start() - base)
+                    break
 
         if open_pem_start >= base and (len(win) - open_pem_start) > self._eff_max_block:
             emitted: List[str] = []
@@ -1898,7 +1969,7 @@ class StreamRedactor:
                     emitted.append(piece)
             emitted.append(self._drained("PEM_PRIVATE_KEY", "PEM_PRIVATE_KEY"))
             self._drain_mode = "pem"
-            self._drain_tail = win[-64:]
+            self._drain_tail = win[max(open_pem_start, len(win) - 64):]
             self._left_context = (self._left_context + self._buf[:prefix_len])[-self._eff_left:]
             self._buf = ""
             return "".join(emitted)
@@ -1908,7 +1979,8 @@ class StreamRedactor:
             if m.end == len(win):
                 if m.category == "CUSTOM_DENYLIST" and not m.is_prefix:
                     continue
-                if m.end - m.start >= self._eff_max_token:
+                # A PEM block ends at its footer, never at a token separator.
+                if m.category != "PEM_PRIVATE_KEY" and m.end - m.start >= self._eff_max_token:
                     oversized_hit = m
                     break
                 safe_cut = min(safe_cut, m.start - base)
@@ -2178,7 +2250,7 @@ def convert_guardrails_md(source_markdown: str) -> str:
                         in_deny = True
                         deny_indent = indent
                     else:
-                        parsed = _parse_scalar(rest, line_num)
+                        parsed = _parse_scalar(rest, line_num, "deny_paths")
                         if isinstance(parsed, list) and all(isinstance(x, str) for x in parsed):
                             extra_deny.extend(parsed)
                         elif isinstance(parsed, str) and parsed:
@@ -2189,19 +2261,14 @@ def convert_guardrails_md(source_markdown: str) -> str:
                             )
                         in_deny = False
                 elif in_deny and t.startswith("- "):
-                    val = _parse_scalar(t[2:].strip(), line_num)
-                    if not isinstance(val, str):
-                        raise GuardsPolicyParseError(
-                            "Invalid deny_paths item in source policy", line_num
-                        )
-                    extra_deny.append(val)
+                    extra_deny.append(_parse_list_string(clean_line[2:].strip(), line_num, "deny_paths"))
                 elif indent == 0 and clean_line == "rules:":
                     in_deny = False
                     in_rules = True
                     rule_item_indent = -1
                 elif in_rules:
                     if in_rule_resources and indent >= resources_indent and t.startswith("- "):
-                        val = _parse_scalar(t[2:].strip(), line_num)
+                        val = _parse_scalar(clean_line[2:].strip(), line_num)
                         if not isinstance(val, str):
                             raise GuardsPolicyParseError(
                                 "Invalid rule resource item in source policy", line_num
@@ -2238,11 +2305,12 @@ def convert_guardrails_md(source_markdown: str) -> str:
             flush_rule()
 
     deny_paths = _union_preserve(
-        ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"],
-        extra_deny,
+        [".env", ".env.*", "*.pem", "*.key", "*id_rsa*", "*id_ed25519*", "*id_ecdsa*"],
+        [pattern.removeprefix("**/") if "/" not in pattern[3:] and pattern.startswith("**/") else pattern
+         for pattern in extra_deny],
     )
     deny_block = "\n".join(
-        '    - "' + str(p).replace("\\", "\\\\").replace('"', '\\"') + '"'
+        '  - "' + str(p).replace("\\", "\\\\").replace('"', '\\"') + '"'
         for p in deny_paths
     )
     if not body:
@@ -2259,10 +2327,10 @@ def convert_guardrails_md(source_markdown: str) -> str:
         "  tool_call: block_secrets\n"
         "  tool_output: redact\n"
         "  stream_output: redact\n"
-        "  memory_write: verify_and_redact\n"
-        "pii_redaction:\n"
+        "  memory_write: redact\n"
+        "redaction:\n"
         "  presets: [secrets, pii, financial, clinical]\n"
-        "  deny_paths:\n"
+        "deny_paths:\n"
         f"{deny_block}\n"
         "---\n\n"
         f"{body}\n"
@@ -2273,15 +2341,14 @@ CANONICAL_GUARDS_MD = (
     "---\n"
     'guards_spec: "1.0"\n'
     "mode: enforce\n"
-    "pii_redaction:\n"
-    "  deny_paths:\n"
-    '    - "**/.env"\n'
-    '    - "**/.env.*"\n'
-    '    - "**/*.pem"\n'
-    '    - "**/*.key"\n'
-    '    - "**/*id_rsa*"\n'
-    '    - "**/*id_ed25519*"\n'
-    '    - "**/*id_ecdsa*"\n'
+    "deny_paths:\n"
+    '  - ".env"\n'
+    '  - ".env.*"\n'
+    '  - "*.pem"\n'
+    '  - "*.key"\n'
+    '  - "*id_rsa*"\n'
+    '  - "*id_ed25519*"\n'
+    '  - "*id_ecdsa*"\n'
     "---\n\n"
     "# Guardrails for this repository\n\n"
     "The files under `deny_paths` stay closed to coding agents. People can edit the list.\n\n"
@@ -2316,27 +2383,27 @@ def _validate_policy_tree(target_dir: Path) -> Dict[str, Any]:
             "rootDir": str(target_dir),
             "filesChecked": 0,
             "errors": ["No GUARDS.md found"],
+            "notices": [],
             "policies": [],
             "rootPolicy": None,
         }
-    parsed_by_dir: Dict[Path, Dict[str, Any]] = {}
+    parsed_by_dir: Dict[Path, Dict[str, Any]] = {target_dir: create_default_guards_policy()}
     errors: List[str] = []
+    notices: List[str] = []
     policies: List[Dict[str, Any]] = []
 
     for fpath in files:
         rel = os.path.relpath(str(fpath), str(target_dir)).replace("\\", "/")
         try:
-            parsed = parse_guards_policy(fpath.read_text(encoding="utf-8"))
+            markdown = _read_policy_text(fpath, fpath.parent.relative_to(target_dir))
             cur_dir = fpath.parent
-            effective = parsed
-            parent_dir = cur_dir.parent
-            while parent_dir != cur_dir and (
-                parent_dir == target_dir or str(parent_dir).startswith(str(target_dir) + os.sep)
-            ):
-                if parent_dir in parsed_by_dir:
-                    effective = merge_guards_policies(parsed_by_dir[parent_dir], parsed)
-                    break
-                parent_dir = parent_dir.parent
+            if cur_dir == target_dir:
+                effective = parse_guards_policy(markdown)
+            else:
+                parent = next(d for d in cur_dir.parents if d in parsed_by_dir)
+                effective = merge_guards_policies(
+                    parsed_by_dir[parent], markdown, cur_dir.relative_to(target_dir).as_posix(), notices=notices
+                )
             parsed_by_dir[cur_dir] = effective
             policies.append(
                 {
@@ -2347,6 +2414,8 @@ def _validate_policy_tree(target_dir: Path) -> Dict[str, Any]:
                     "vaultEnabled": effective["piiRedaction"]["vaultEnabled"],
                 }
             )
+        except GuardsPolicyParseError as exc:
+            errors.append(str(exc))
         except Exception as exc:
             errors.append(f"{rel}: {exc}")
 
@@ -2355,6 +2424,7 @@ def _validate_policy_tree(target_dir: Path) -> Dict[str, Any]:
         "rootDir": str(target_dir),
         "filesChecked": len(files),
         "errors": errors,
+        "notices": notices,
         "policies": policies,
         "rootPolicy": parsed_by_dir.get(target_dir, create_default_guards_policy()),
     }
@@ -2691,8 +2761,12 @@ def _cmd_py_check(args: Sequence[str]) -> int:
         "rootDir": res["rootDir"],
         "filesChecked": res["filesChecked"],
         "errors": res["errors"],
+        "notices": res["notices"],
         "policies": res["policies"],
     }
+    if not json_out:
+        for notice in res["notices"]:
+            print(notice)
     if json_out:
         print(json.dumps(payload, indent=2))
     elif res["ok"]:
@@ -2767,20 +2841,38 @@ def unescape_git_diff_path(raw_header: str, strip_b_prefix: bool = False) -> str
 
 
 def _collect_effective_policy_for_rel(root_dir: Path, rel_path: str) -> Dict[str, Any]:
-    clean = _strip_dot_slash(rel_path)
-    parts = [p for p in clean.split("/") if p]
-    dirs = [root_dir]
-    cur = root_dir
-    for seg in parts[:-1]:
-        cur = cur / seg
-        dirs.append(cur)
-    eff: Optional[Dict[str, Any]] = None
-    for d in dirs:
-        cand = d / "GUARDS.md"
-        if cand.exists():
-            parsed = parse_guards_policy(cand.read_text(encoding="utf-8"))
-            eff = merge_guards_policies(eff, parsed) if eff is not None else parsed
-    return eff if eff is not None else create_default_guards_policy()
+    clean = posixpath.normpath(_strip_dot_slash(rel_path))
+    if clean == ".." or clean.startswith("../"):
+        raise GuardsPolicyParseError("Use a path inside the configured folder")
+    return _load_policy_chain(root_dir, clean.split("/")[:-1])
+
+
+def _read_policy_text(path: Path, folder: Path = Path(".")) -> str:
+    data = path.read_bytes()
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        line = data.count(b"\n", 0, exc.start) + 1
+        if not folder.parts:
+            # Look only for a readable version declaration. Never parse lossy text.
+            lines = data.decode("utf-8", "replace").removeprefix("\ufeff").replace("\r\n", "\n").split("\n")
+            if lines[0] == "---":
+                _header_settings(["" if "\ufffd" in row else row for row in lines], require_version=False)
+        raise GuardsPolicyParseError("Save the file as UTF-8", line, "/".join(folder.parts)) from None
+
+
+def _load_policy_chain(root_dir: Path, folders: Sequence[str]) -> Dict[str, Any]:
+    eff = create_default_guards_policy()
+    current = root_dir
+    for part in ("", *folders):
+        current = current / part
+        candidate = current / "GUARDS.md"
+        if candidate.exists() or candidate.is_symlink():
+            markdown = _read_policy_text(candidate, current.relative_to(root_dir))
+            eff = parse_guards_policy(markdown) if current == root_dir else merge_guards_policies(
+                eff, markdown, current.relative_to(root_dir).as_posix()
+            )
+    return eff
 
 
 def _cmd_py_pipe(args: Sequence[str]) -> int:
@@ -2796,9 +2888,9 @@ def _cmd_py_pipe(args: Sequence[str]) -> int:
             return 1
     guards_path = target_dir / "GUARDS.md"
     policy = create_default_guards_policy()
-    if guards_path.exists():
+    if guards_path.exists() or guards_path.is_symlink():
         try:
-            policy = parse_guards_policy(guards_path.read_text(encoding="utf-8"))
+            policy = parse_guards_policy(_read_policy_text(guards_path))
         except Exception as exc:
             sys.stderr.write(f"Malformed GUARDS.md: {exc}\n")
             return 2
@@ -2873,13 +2965,7 @@ def _cmd_py_pre_commit(args: Sequence[str]) -> int:
             sys.stderr.write(f'Unknown option "{a}" for pre-commit\n')
             return 1
 
-    if _discover_guards_files(target_dir):
-        tree = _validate_policy_tree(target_dir)
-        if not tree["ok"]:
-            for err in tree["errors"]:
-                sys.stderr.write(f"GUARDS.md error: {err}\n")
-            return 2
-
+    # Load only the ancestors of each checked path. A broken sibling affects its own folder.
     root_real = os.path.realpath(str(target_dir))
     root_real_path = Path(root_real)
     root_policy = _collect_effective_policy_for_rel(root_real_path, "")
@@ -3195,10 +3281,16 @@ def _cmd_py_verify_conformance(args: Sequence[str]) -> int:
             raise AssertionError(f"{c['id']}: expected GuardsPolicyParseError")
         passed += 1
     for c in fixtures["mergeMonotonic"]:
-        merged = merge_guards_policies(
-            parse_guards_policy(c["parentMarkdown"]),
-            parse_guards_policy(c["childMarkdown"]),
-        )
+        parent = parse_guards_policy(c["parentMarkdown"])
+        try:
+            merged = merge_guards_policies(parent, c["childMarkdown"], c["childFolder"])
+        except GuardsPolicyParseError:
+            if not c.get("expectedError"):
+                raise
+            passed += 1
+            continue
+        if c.get("expectedError"):
+            raise AssertionError(f"{c['id']}: expected a child policy error")
         if "expected" in c:
             _assert_subset(merged, c["expected"], c["id"])
         for cat in c.get("expectedContainsCategories", []):
@@ -3221,6 +3313,9 @@ def _cmd_py_verify_conformance(args: Sequence[str]) -> int:
         parsed = parse_guards_policy(conv)
         if parsed["mode"] != c["expectedMode"] or c["expectedBodyContains"] not in conv:
             raise AssertionError(f"{c['id']} convert mismatch")
+        for pattern in c.get("expectedDenyPathsContain", []):
+            if pattern not in parsed["piiRedaction"]["denyPaths"]:
+                raise AssertionError(f"{c['id']}: missing converted path")
         passed += 1
     print(f"CONFORMANCE PASS: {passed} checks verified against {fixtures_path}")
     return 0
@@ -3271,7 +3366,7 @@ def _compile_policy_from_prompt_py(prompt: str, template: Optional[str] = None) 
         m.group(1)
         for m in re.finditer(r"\b([a-z][a-z0-9]{1,23}_(?:live|test|prod|sec|key|tok)_)", raw_prompt, flags=re.I)
     })
-    deny_paths = ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]
+    deny_paths = [".env", ".env.*", "*.pem", "*.key", "*id_rsa*", "*id_ed25519*", "*id_ecdsa*"]
     for extra in re.findall(r"(?:\*\*/|\./|[a-zA-Z0-9_.-]+/)[a-zA-Z0-9_.*-]+", raw_prompt):
         if extra not in deny_paths and len(deny_paths) < 24:
             deny_paths.append(extra)
@@ -3279,22 +3374,21 @@ def _compile_policy_from_prompt_py(prompt: str, template: Optional[str] = None) 
         "  denylist:\n" + "\n".join(f'    - "{p}"' for p in prefixes) + "\n"
         if prefixes else ""
     )
-    deny_yaml = "\n".join(f'    - "{p}"' for p in deny_paths)
+    deny_yaml = "\n".join(f'  - "{p}"' for p in deny_paths)
     md = (
         "---\n"
         'guards_spec: "1.0"\n'
         "mode: enforce\n"
-        f"preset: {preset}\n"
         "boundaries:\n"
         "  input: redact\n"
         "  tool_call: block_secrets\n"
         "  tool_output: redact\n"
         "  stream_output: redact\n"
-        "  memory_write: verify_and_redact\n"
-        "pii_redaction:\n"
+        "  memory_write: redact\n"
+        "redaction:\n"
         "  presets: [secrets, pii, financial, clinical]\n"
         f"{denylist_yaml}"
-        "  deny_paths:\n"
+        "deny_paths:\n"
         f"{deny_yaml}\n"
         "---\n\n"
         "# Guardrails for this repository\n\n"
@@ -3437,7 +3531,7 @@ def _cmd_py_mcp_server(args: Sequence[str], server_name: str = "guards-md") -> i
                 "type": "object",
                 "properties": {
                     "text": {"type": "string"},
-                    "markdown": {"type": "string"},
+                    "markdown": {"type": "string", "description": "Only deny_paths is read. Text settings come from the project."},
                     "chunkSize": {"type": "string", "enum": ["4-char", "16-char", "64-char", "full"]},
                 },
                 "required": ["text"],
@@ -3451,7 +3545,7 @@ def _cmd_py_mcp_server(args: Sequence[str], server_name: str = "guards-md") -> i
                 "type": "object",
                 "properties": {
                     "path": {"type": "string"},
-                    "markdown": {"type": "string"},
+                    "markdown": {"type": "string", "description": "Adds only deny_paths for this call."},
                     "write": {"type": "boolean"},
                 },
                 "required": ["path"],
@@ -3506,7 +3600,7 @@ def _cmd_py_mcp_server(args: Sequence[str], server_name: str = "guards-md") -> i
                     "result": {
                         "protocolVersion": req_ver or "2024-11-05",
                         "capabilities": {"tools": {"listChanged": False}},
-                        "serverInfo": {"name": server_name, "version": "1.4.0"},
+                        "serverInfo": {"name": server_name, "version": "1.5.0"},
                     },
                 }, framing)
             continue
@@ -3575,10 +3669,10 @@ def _cmd_py_mcp_server(args: Sequence[str], server_name: str = "guards-md") -> i
 
                 if t_name in ("guards_redact", "guards_redact_sample"):
                     text = str(t_args.get("text") or "")
-                    repo_pol = load_policy_for_dir(target_dir)
+                    repo_pol = load_policy_for_dir(target_dir, root=target_dir)
                     base_pol = {**repo_pol, "allowSubdirRelax": False}
                     md_arg = t_args.get("markdown")
-                    pol = merge_guards_policies(base_pol, parse_guards_policy(md_arg)) if isinstance(md_arg, str) and md_arg.strip() else base_pol
+                    pol = _merge_request_policy(base_pol, md_arg) if isinstance(md_arg, str) and md_arg.strip() else base_pol
                     chunk_mode = t_args.get("chunkSize") if t_args.get("chunkSize") in ("4-char", "16-char", "64-char", "full") else "full"
                     if chunk_mode != "full":
                         step = 4 if chunk_mode == "4-char" else (64 if chunk_mode == "64-char" else 16)
@@ -3597,7 +3691,7 @@ def _cmd_py_mcp_server(args: Sequence[str], server_name: str = "guards-md") -> i
                 if t_name == "guards_check_path":
                     raw_path = str(t_args.get("path") or "")
                     is_write = bool(t_args.get("write"))
-                    repo_pol = load_policy_for_dir(target_dir)
+                    repo_pol = load_policy_for_dir(target_dir, root=target_dir)
                     eff_pol: Dict[str, Any] = {**repo_pol, "allowSubdirRelax": False}
 
                     slashed = raw_path.replace("\\", "/")
@@ -3623,23 +3717,27 @@ def _cmd_py_mcp_server(args: Sequence[str], server_name: str = "guards-md") -> i
                         if not cand_p.is_absolute() and (os.path.lexists(raw_join) or os.path.lexists(str(abs_lexical))):
                             escaped_via_symlink = True
 
+                    # A root-anchored rule starts at the project, even when the
+                    # absolute path to the project shares its first component.
+                    policy_paths = []
                     for probe_target, probe_root in ((abs_lexical, lex_dir), (real_target, real_root)):
                         try:
-                            probe_target.relative_to(probe_root)
+                            relative = probe_target.relative_to(probe_root)
                         except ValueError:
+                            policy_paths.append(probe_target.as_posix())
                             continue
-                        cur_parent = probe_target.parent
-                        while not cur_parent.is_dir() and cur_parent != probe_root and cur_parent.parent != cur_parent:
-                            cur_parent = cur_parent.parent
-                        if cur_parent.is_dir():
-                            sub_pol = load_policy_for_dir(cur_parent)
-                            eff_pol = {**merge_guards_policies(eff_pol, sub_pol), "allowSubdirRelax": False}
+                        policy_paths.append(relative.as_posix())
+                        sub_pol = _collect_effective_policy_for_rel(probe_root, relative.as_posix())
+                        paths = eff_pol["piiRedaction"]
+                        paths["denyPaths"] = _unique_paths(paths["denyPaths"] + sub_pol["piiRedaction"]["denyPaths"])
 
                     md_arg = t_args.get("markdown")
-                    pol = merge_guards_policies(eff_pol, parse_guards_policy(md_arg)) if isinstance(md_arg, str) and md_arg.strip() else eff_pol
+                    pol = _merge_request_policy(eff_pol, md_arg) if isinstance(md_arg, str) and md_arg.strip() else eff_pol
 
                     self_blocked = is_write and any(match_deny_path(c, _PY_SELF_PROTECTED_GLOBS) for c in candidates)
-                    deny_blocked = escaped_via_symlink or any(match_deny_path(c, pol["piiRedaction"]["denyPaths"]) for c in candidates)
+                    deny_blocked = escaped_via_symlink or any(
+                        match_deny_path(c, pol["piiRedaction"]["denyPaths"]) for c in policy_paths
+                    )
                     denied = self_blocked or deny_blocked
                     reason = "GUARDS_SELF_PROTECTED_PATH" if self_blocked else ("GUARDS_DENY_PATH" if deny_blocked else None)
                     out = {"allowed": not denied, "denied": denied, "path": raw_path, "reason": reason}
@@ -3670,26 +3768,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if bin_base.startswith("create-"):
         if args and args[0] in ("-h", "--help"):
-            print(f"{bin_base} v1.4.0 (GUARDS.md 1.0 Python project initializer)\n\nUsage:\n  {bin_base} [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]")
+            print(f"{bin_base} v1.5.0 (GUARDS.md 1.0 Python project initializer)\n\nUsage:\n  {bin_base} [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]")
             return 0
         if args and args[0] in ("-v", "--version"):
-            print("1.4.0")
+            print("1.5.0")
             return 0
         forward = args[1:] if args and args[0] == "init" else args
         return _cmd_py_init(forward)
 
     if "mcp" in bin_base:
         if args and args[0] in ("-v", "--version"):
-            print("1.4.0")
+            print("1.5.0")
             return 0
         if (args and args[0] in ("-h", "--help")) or (not args and sys.stdin.isatty()):
-            print(f"{bin_base} v1.4.0 (GUARDS.md 1.0 Python stdio MCP server)\n\nUsage:\n  {bin_base} [--server] [--dir <path>]")
+            print(f"{bin_base} v1.5.0 (GUARDS.md 1.0 Python stdio MCP server)\n\nUsage:\n  {bin_base} [--server] [--dir <path>]")
             return 0
         return _cmd_py_mcp_server(args, server_name=bin_base)
 
     if not args or args[0] in ("-h", "--help"):
         print(
-            "guards-md v1.4.0 (Python standard-library CLI)\n\n"
+            "guards-md v1.5.0 (Python standard-library CLI)\n\n"
             "Usage:\n"
             "  guards-md init [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]\n"
             "  guards-md check [dir] [--json]\n"
@@ -3702,7 +3800,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     cmd, rest = args[0], args[1:]
     if cmd in ("-v", "--version"):
-        print("1.4.0")
+        print("1.5.0")
         return 0
     if cmd == "init":
         return _cmd_py_init(rest)
@@ -3711,7 +3809,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if cmd in ("pipe", "stream-redact"):
         return _cmd_py_pipe(rest)
     if cmd == "pre-commit":
-        return _cmd_py_pre_commit(rest)
+        try:
+            return _cmd_py_pre_commit(rest)
+        except (GuardsPolicyParseError, OSError, UnicodeError) as exc:
+            sys.stderr.write(f"guards-md pre-commit: {exc}\n")
+            return 2
     if cmd in ("mcp-server", "--server"):
         return _cmd_py_mcp_server(rest)
     if cmd == "convert-guardrails":

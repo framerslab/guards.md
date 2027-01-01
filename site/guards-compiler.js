@@ -9,6 +9,7 @@ import {
   scanDeterministic,
   validateCustomDetectorsConfig,
 } from './tier0-engine.js';
+import { createDefaultGuardsPolicy, parseGuardsPolicy, renderDenyPaths } from './editor/reader.js?v=20270101b';
 import { COMPILER_MODEL_VERSION, scoreFacetsInt8 } from './guards-compiler-weights.js';
 
 /** Canonical fenced GUARDS.md link block inserted near the top of existing AGENTS.md files. */
@@ -50,15 +51,7 @@ export const EARLY_AGENTS_MD_DIFF = `--- a/AGENTS.md
 +
  ## Working in this repository`;
 
-const BASE_DENY_PATHS = [
-  '**/.env',
-  '**/.env.*',
-  '**/*.pem',
-  '**/*.key',
-  '**/*id_rsa*',
-  '**/*id_ed25519*',
-  '**/*id_ecdsa*',
-];
+const BASE_DENY_PATHS = createDefaultGuardsPolicy().piiRedaction.denyPaths;
 
 const STACK_PATH_PACKS = {
   terraform_paths: ['**/*.tfvars', '**/*.tfstate', '**/*.tfstate.*'],
@@ -82,31 +75,24 @@ export const STARTER_TEMPLATES = [
     guardsMd: `---
 guards_spec: "1.0"
 mode: enforce
-preset: coding-agent
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - ".npmrc"
 boundaries:
   input: redact
   tool_call: block_secrets
   tool_output: redact
   stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
+  memory_write: redact
+redaction:
   presets: [secrets, pii, financial, clinical]
   code_diff_immunity: true
   holdback_chars: 256
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*id_ed25519*"
-    - "**/.npmrc"
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.7
-  revisions: allow
-  fail_open: true
 ---
 
 # Guardrails for this repository
@@ -131,41 +117,34 @@ The files under \`deny_paths\` stay closed to coding agents. People can edit the
     guardsMd: `---
 guards_spec: "1.0"
 mode: enforce
-preset: coding-agent
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "**/.ssh/**"
+  - ".npmrc"
+  - ".pypirc"
+  - ".netrc"
+  - ".git-credentials"
+  - "**/.cargo/credentials*"
+  - "**/.gem/credentials"
+  - "**/.config/gh/**"
+  - "**/.config/gcloud/**"
+  - "**/.aws/**"
+  - "**/.docker/config.json"
+  - "**/.kube/config"
+  - "*.tfstate"
 boundaries:
   input: redact
   tool_call: block_secrets
   tool_output: redact
   stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
+  memory_write: redact
+redaction:
   presets: [secrets, pii, financial, clinical]
   code_diff_immunity: true
   holdback_chars: 256
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/.ssh/**"
-    - "**/.npmrc"
-    - "**/.pypirc"
-    - "**/.netrc"
-    - "**/.git-credentials"
-    - "**/.cargo/credentials*"
-    - "**/.gem/credentials"
-    - "**/.config/gh/**"
-    - "**/.config/gcloud/**"
-    - "**/.aws/**"
-    - "**/.docker/config.json"
-    - "**/.kube/config"
-    - "**/*.tfstate"
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.7
-  revisions: allow
-  fail_open: true
 ---
 
 # Guardrails for this repository
@@ -191,11 +170,10 @@ The files under \`deny_paths\` stay closed to coding agents. People can edit the
     guardsMd: `---
 guards_spec: "1.0"
 mode: enforce
+deny_paths: []
 boundaries:
   tool_call: off
   tool_output: off
-pii_redaction:
-  deny_paths: []
 ---
 
 # Guardrails for this repository
@@ -221,32 +199,25 @@ Tokens and passwords are open to the agent here. It may read them and use them d
     guardsMd: `---
 guards_spec: "1.0"
 mode: enforce
-preset: custom
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*.p12"
+  - "*.jks"
 boundaries:
   input: redact
   tool_call: block
   tool_output: redact
   stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
+  memory_write: redact
+redaction:
   presets: [secrets, financial, pii]
   code_diff_immunity: true
   holdback_chars: 256
   vault_enabled: false
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*.p12"
-    - "**/*.jks"
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.65
-  revisions: deny
-  fail_open: false
 ---
 
 # Guardrails for an app that handles payments
@@ -281,34 +252,27 @@ This lowers the risk of a mistake. It does not make the app comply with PCI by i
     guardsMd: `---
 guards_spec: "1.0"
 mode: enforce
-preset: clinical-building-block
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*.sql"
+  - "*.sqlite*"
+  - "*.hl7"
+  - "*fhir*.json"
 boundaries:
   input: redact
   tool_call: block
   tool_output: redact
   stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
+  memory_write: redact
+redaction:
   presets: [secrets, clinical, pii, financial]
   code_diff_immunity: true
   holdback_chars: 256
   vault_enabled: false
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*.sql"
-    - "**/*.sqlite*"
-    - "**/*.hl7"
-    - "**/*fhir*.json"
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.6
-  revisions: deny
-  fail_open: false
 ---
 
 # Guardrails for an app that handles patient records
@@ -355,14 +319,19 @@ This does not make the app comply with HIPAA by itself.`,
     guardsMd: `---
 guards_spec: "1.0"
 mode: enforce
-preset: support-vault
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
 boundaries:
   input: redact
   tool_call: block_secrets
   tool_output: redact
   stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
+  memory_write: redact
+redaction:
   presets: [secrets, pii, financial, clinical]
   style: indexed-placeholder
   code_diff_immunity: true
@@ -371,18 +340,6 @@ pii_redaction:
   vault_allow_tools:
     billing.lookupCustomer: [email]
     crm.findTicket: [email, phone]
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.7
-  revisions: allow
-  fail_open: true
 ---
 
 # Guardrails for a customer support assistant
@@ -405,33 +362,26 @@ Passwords and keys are taken out for good. Nobody gets them back.`,
     guardsMd: `---
 guards_spec: "1.0"
 mode: enforce
-preset: custom
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "internal-tokens.json"
 boundaries:
   input: redact
   tool_call: block_secrets
   tool_output: redact
   stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
+  memory_write: redact
+redaction:
   presets: [secrets, pii, financial, clinical]
   code_diff_immunity: true
   holdback_chars: 256
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/internal-tokens.json"
   denylist:
     - "acme_pat_"
     - "INTERNAL-CONFIDENTIAL"
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.7
-  revisions: allow
-  fail_open: true
 ---
 
 # Guardrails with patterns of our own
@@ -474,35 +424,27 @@ The patterns for our own tokens are in \`.guards/custom-detectors.json\`.`,
     guardsMd: `---
 guards_spec: "1.0"
 mode: enforce
-preset: custom
-allow_subdir_relax: false
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*.tfvars"
+  - "*.tfstate*"
+  - "kubeconfig*"
 boundaries:
   input: redact
   tool_call: block
   tool_output: redact
   stream_output: redact
   memory_write: block
-pii_redaction:
+redaction:
   presets: [secrets, pii, financial, clinical]
   code_diff_immunity: true
   holdback_chars: 256
   vault_enabled: false
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*id_ed25519*"
-    - "**/*.tfvars"
-    - "**/*.tfstate*"
-    - "**/kubeconfig*"
-premise_guard:
-  enabled: true
-  cue_gate: false
-  min_confidence: 0.6
-  revisions: deny
-  fail_open: false
 ---
 
 # Guardrails for machines without a network
@@ -524,7 +466,6 @@ function yamlQuote(str) {
 
 const TEXT_BOUNDARY_RANK = { off: 0, flag: 1, redact: 2, block: 3 };
 const TOOL_CALL_BOUNDARY_RANK = { off: 0, flag: 1, block_secrets: 2, redact: 3, block: 4 };
-const MEMORY_WRITE_BOUNDARY_RANK = { off: 0, flag: 1, redact: 2, verify_and_redact: 3, block: 4 };
 
 function pickStricterBoundary(a, b, rankMap) {
   const ra = rankMap[a] ?? 0;
@@ -544,52 +485,44 @@ export function withoutUsualSettings(markdown) {
   const end = markdown.indexOf('\n---', 3);
   if (end < 0) return markdown;
   const settings = markdown.slice(0, end + 1)
-    .replace(/^preset: coding-agent\n/m, '')
-    .replace('boundaries:\n  input: redact\n  tool_call: block_secrets\n  tool_output: redact\n  stream_output: redact\n  memory_write: verify_and_redact\n', '')
+    .replace('boundaries:\n  input: redact\n  tool_call: block_secrets\n  tool_output: redact\n  stream_output: redact\n  memory_write: redact\n', '')
     .replace('  presets: [secrets, pii, financial, clinical]\n', '')
     .replace('  code_diff_immunity: true\n', '')
     .replace('  holdback_chars: 256\n', '')
-    .replace('premise_guard:\n  enabled: true\n  cue_gate: true\n  min_confidence: 0.7\n  revisions: allow\n  fail_open: true\n', '');
+    .replace(/^redaction:\n(?! )/m, '');
   return settings + markdown.slice(end + 1);
 }
 
 /** Serialize an editable policy object and Markdown body into canonical GUARDS.md 1.0 YAML frontmatter + prose. */
 export function serializeGuardsPolicy(policy, markdownBody) {
-  const b = policy.boundaries || {
-    input: 'redact',
-    tool_call: 'block_secrets',
-    tool_output: 'redact',
-    stream_output: policy.streamOutput || 'redact',
-    memory_write: 'verify_and_redact',
-  };
+  const b = policy.boundaries || {};
+  const paths = Array.isArray(policy.denyPaths) ? policy.denyPaths : BASE_DENY_PATHS;
+  // The editor already has the author's spellings. Shortening **/!draft would
+  // turn a valid name into an exception, and JSON escapes would change tabs.
+  const pathBlock = policy.guardsSpec && paths.length
+    ? ['deny_paths:', ...paths.map(path => `  - ${yamlQuote(path)}`)].join('\n')
+    : renderDenyPaths(paths);
   const lines = [
     '---',
     'guards_spec: "1.0"',
     `mode: ${policy.mode === 'dry-run' ? 'dry-run' : 'enforce'}`,
-  ];
-  if (policy.preset && policy.preset !== 'coding-agent') {
-    lines.push(`preset: ${policy.preset}`);
-  }
-  if (policy.allowSubdirRelax === true) {
-    lines.push('allow_subdir_relax: true');
-  }
-  lines.push(
+    pathBlock,
     'boundaries:',
     `  input: ${b.input || 'redact'}`,
     `  tool_call: ${b.tool_call || 'block_secrets'}`,
     `  tool_output: ${b.tool_output || 'redact'}`,
-    `  stream_output: ${b.stream_output || 'redact'}`,
-    `  memory_write: ${b.memory_write || 'verify_and_redact'}`,
-    'pii_redaction:',
-  );
+    `  stream_output: ${b.stream_output || policy.streamOutput || 'redact'}`,
+    `  memory_write: ${b.memory_write === 'verify_and_redact' ? 'redact' : b.memory_write || 'redact'}`,
+    'redaction:',
+  ];
   if (policy.piiEnabled === false) {
     lines.push('  enabled: false');
   }
-  const presets = Array.isArray(policy.presets) && policy.presets.length > 0
+  const presets = Array.isArray(policy.presets)
     ? policy.presets
     : ['secrets', 'pii', 'financial', 'clinical'];
   lines.push(`  presets: [${presets.join(', ')}]`);
-  if (Array.isArray(policy.categories) && policy.categories.length > 0) {
+  if (Array.isArray(policy.categories)) {
     lines.push(`  categories: [${policy.categories.map(yamlQuote).join(', ')}]`);
   }
   if (policy.style && policy.style !== 'placeholder') {
@@ -603,24 +536,13 @@ export function serializeGuardsPolicy(policy, markdownBody) {
   if (Number.isInteger(policy.maxBlockChars) && policy.maxBlockChars !== 4096) {
     lines.push(`  max_block_chars: ${policy.maxBlockChars}`);
   }
-  if (policy.vaultEnabled === true) {
-    lines.push('  vault_enabled: true');
-    const vt = policy.vaultAllowTools && typeof policy.vaultAllowTools === 'object' ? policy.vaultAllowTools : {};
-    const toolKeys = Object.keys(vt);
-    if (toolKeys.length > 0) {
-      lines.push('  vault_allow_tools:');
-      for (const tk of toolKeys) {
-        const args = Array.isArray(vt[tk]) ? vt[tk] : [];
-        lines.push(`    ${tk}: [${args.join(', ')}]`);
-      }
+  if (policy.vaultEnabled === true) lines.push('  vault_enabled: true');
+  const tools = Object.entries(policy.vaultAllowTools || {});
+  if (tools.length) {
+    lines.push('  vault_allow_tools:');
+    for (const [tool, args] of tools) {
+      lines.push(`    ${yamlQuote(tool)}: [${args.map(yamlQuote).join(', ')}]`);
     }
-  }
-  const denyPaths = Array.isArray(policy.denyPaths) && policy.denyPaths.length > 0
-    ? policy.denyPaths
-    : BASE_DENY_PATHS;
-  lines.push('  deny_paths:');
-  for (const dp of denyPaths) {
-    lines.push(`    - ${yamlQuote(dp)}`);
   }
   if (Array.isArray(policy.denylist) && policy.denylist.length > 0) {
     lines.push('  denylist:');
@@ -634,22 +556,7 @@ export function serializeGuardsPolicy(policy, markdownBody) {
       lines.push(`    - ${yamlQuote(al)}`);
     }
   }
-  const pg = policy.premiseGuard || {
-    enabled: policy.premiseEnabled !== false,
-    cue_gate: true,
-    min_confidence: 0.7,
-    revisions: 'allow',
-    fail_open: true,
-  };
-  lines.push(
-    'premise_guard:',
-    `  enabled: ${pg.enabled !== false}`,
-    `  cue_gate: ${pg.cue_gate !== false}`,
-    `  min_confidence: ${typeof pg.min_confidence === 'number' ? pg.min_confidence : 0.7}`,
-    `  revisions: ${pg.revisions === 'deny' ? 'deny' : 'allow'}`,
-    `  fail_open: ${pg.fail_open !== false}`,
-    '---',
-  );
+  lines.push('---');
 
   const body = (markdownBody && String(markdownBody).trim()) || `# Guardrails for this repository
 
@@ -666,8 +573,12 @@ function sanitizeExtractedGlob(raw) {
   if (/^(?:node\.js|next\.js|vue\.js|nuxt\.js|guards\.md|agents\.md|llms\.txt|v\d+\.\d+)/i.test(clean)) {
     return null;
   }
-  const norm = clean.replace(/^\/+/, '');
-  return norm.startsWith('**/') ? norm : `**/${norm}`;
+  // Use the reader's rules for the slash at either end and for empty parts.
+  try {
+    return parseGuardsPolicy(`---\nguards_spec: 1.0\ndeny_paths: [${yamlQuote(clean)}]\n---`).piiRedaction.denyPaths[0];
+  } catch {
+    return null;
+  }
 }
 
 /** Compile a plain-English stack and risk description offline into a verified GUARDS.md 1.0 policy under a monotonic tightening lattice. */
@@ -725,9 +636,10 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
   // Step 1: Deterministic structural extraction (M1) on scrubbed text.
   const extraGlobs = new Set([
     ...BASE_DENY_PATHS,
-    ...(tplPolicy && Array.isArray(tplPolicy.denyPaths) ? tplPolicy.denyPaths : []),
+    // Compare the short names in starters with the full patterns in the path packs.
+    ...(tplPolicy?.denyPaths || []).map((p) => p.includes('/') ? p : '**/' + p),
   ]);
-  const globMatches = scrubbedPrompt.match(/(?:^|[\s'"`(])((?:\*\*\/|\*\.|\.[a-z0-9]{2,16}|[a-z0-9_-]+\/[a-z0-9_*.-]+)[a-z0-9_*./-]*)/gi) || [];
+  const globMatches = scrubbedPrompt.match(/(?:^|[\s'"`(])((?:\*\*\/|\*\.|\.[a-z0-9]{2,16}|\/?[a-z0-9_-]+\/)[a-z0-9_*./?-]*)/gi) || [];
   for (const gm of globMatches) {
     const g = sanitizeExtractedGlob(gm);
     if (g && extraGlobs.size < 32) extraGlobs.add(g);
@@ -768,13 +680,9 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
     }
   }
 
-  // Step 3: Monotonic tightening lattice above template baseline and protective floor P_floor.
-  let preset = tplPolicy ? (tplPolicy.preset || 'coding-agent') : 'coding-agent';
+  // Keep the stronger of the starter's settings and the ones the prompt calls for.
   if (activeFacetIds.has('clinical')) {
-    preset = preset === 'coding-agent' || preset === 'clinical-building-block' ? 'clinical-building-block' : 'custom';
     suggestions.push('For names and diagnoses in sentences you need a local model as well, such as Presidio or GLiNER.');
-  } else if (activeFacetIds.has('financial') || extractedPrefixes.length > 0 || activeFacetIds.has('tool_call_block')) {
-    preset = 'custom';
   }
 
   const baseVaultEnabled = Boolean(
@@ -786,7 +694,6 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
   );
 
   if (!baseVaultEnabled && (activeFacetIds.has('support_vault_advisory') || candidateTools.length > 0)) {
-    const toolHint = candidateTools.length > 0 ? candidateTools.join(', ') : 'crm.lookupCustomer';
     suggestions.push(`Only the tools you name in the file get real values back; none do by default.`);
   }
 
@@ -795,7 +702,7 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
     tool_call: 'block_secrets',
     tool_output: 'redact',
     stream_output: 'redact',
-    memory_write: 'verify_and_redact',
+    memory_write: 'redact',
   };
   const facetToolCall =
     activeFacetIds.has('tool_call_block') || activeFacetIds.has('clinical') || activeFacetIds.has('financial')
@@ -805,43 +712,14 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
   const facetMemoryWrite =
     activeFacetIds.has('tool_call_block') && activeFacetIds.has('fail_closed_premise')
       ? 'block'
-      : 'verify_and_redact';
+      : 'redact';
 
   const boundaries = {
     input: pickStricterBoundary(baseBoundaries.input || 'redact', 'redact', TEXT_BOUNDARY_RANK),
     tool_call: pickStricterToolCall(baseBoundaries.tool_call || 'block_secrets', facetToolCall),
     tool_output: pickStricterBoundary(baseBoundaries.tool_output || 'redact', 'redact', TEXT_BOUNDARY_RANK),
     stream_output: pickStricterBoundary(baseBoundaries.stream_output || 'redact', facetStreamOutput, TEXT_BOUNDARY_RANK),
-    memory_write: pickStricterBoundary(baseBoundaries.memory_write || 'verify_and_redact', facetMemoryWrite, MEMORY_WRITE_BOUNDARY_RANK),
-  };
-
-  const basePrem = tplPolicy?.premiseGuard || {
-    enabled: true,
-    cue_gate: true,
-    min_confidence: 0.7,
-    revisions: 'allow',
-    fail_open: true,
-  };
-  const facetMinConf =
-    activeFacetIds.has('clinical') || activeFacetIds.has('strict_premise') ? 0.6 :
-    activeFacetIds.has('financial') ? 0.65 : 0.7;
-  const facetRevisions =
-    activeFacetIds.has('deny_revisions') || activeFacetIds.has('clinical') || activeFacetIds.has('financial')
-      ? 'deny'
-      : 'allow';
-  const facetFailOpen = !(
-    activeFacetIds.has('fail_closed_premise') ||
-    activeFacetIds.has('clinical') ||
-    activeFacetIds.has('financial')
-  );
-
-  // Prompt compilation is tighten-only and always keeps premise_guard enabled.
-  const premiseGuard = {
-    enabled: true,
-    cue_gate: Boolean(basePrem.cue_gate !== false && !activeFacetIds.has('fail_closed_premise')),
-    min_confidence: Math.min(typeof basePrem.min_confidence === 'number' ? basePrem.min_confidence : 0.7, facetMinConf),
-    revisions: basePrem.revisions === 'deny' || facetRevisions === 'deny' ? 'deny' : 'allow',
-    fail_open: Boolean(basePrem.fail_open !== false && facetFailOpen),
+    memory_write: pickStricterBoundary(baseBoundaries.memory_write || 'redact', facetMemoryWrite, TEXT_BOUNDARY_RANK),
   };
 
   const mergedPresetsSet = new Set([
@@ -861,8 +739,6 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
 
   const policyObj = {
     mode: 'enforce',
-    preset,
-    allowSubdirRelax: false,
     boundaries,
     piiEnabled: true,
     presets: Array.from(mergedPresetsSet),
@@ -873,7 +749,6 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
     vaultAllowTools: baseVaultEnabled && tplPolicy?.vaultAllowTools ? tplPolicy.vaultAllowTools : {},
     denyPaths: Array.from(extraGlobs),
     denylist: mergedDenylist,
-    premiseGuard,
   };
 
   const bodyLines = [
@@ -892,6 +767,9 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
   const verified = parseEditableGuardsPolicy(markdown);
   if (!verified.ok) {
     return { ok: false, error: `Compiler self-verification failed: ${verified.error}` };
+  }
+  if (verified.warnings.length) {
+    return { ok: false, error: `Compiler self-verification failed: ${verified.warnings[0]}` };
   }
 
   let tplDetectors = [];

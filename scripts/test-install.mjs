@@ -186,9 +186,14 @@ await group(async () => {
   // What an agent runs before each tool, on a machine without Node and in a checkout without the hook file.
   const p = place('teammate');
   p.cli(p.dir, 'init', '--hooks');
-  const line = (file) => p.json(file).hooks.PreToolUse[0].hooks[0].command;
-  const ask = (command, env, input = '{"tool_name":"Read","tool_input":{"file_path":"README.md"}}') => {
-    const r = spawnSync('/bin/sh', ['-c', command], { cwd: p.dir, env: { CLAUDE_PROJECT_DIR: p.dir, ...env }, input, encoding: 'utf8' });
+  const windows = process.platform === 'win32';
+  const line = (file) => p.json(file).hooks.PreToolUse[0].hooks[0];
+  // On Windows Claude Code starts a hook in Git's bash, and Codex starts the line that is written for Windows.
+  const bash = windows ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : '/bin/sh';
+  const system = windows ? { SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, PATHEXT: process.env.PATHEXT } : {};
+  const ask = (hook, env, input = '{"tool_name":"Read","tool_input":{"file_path":"README.md"}}') => {
+    const own = windows && hook.commandWindows;
+    const r = spawnSync(own ? process.env.ComSpec : bash, own ? ['/d', '/s', '/c', `"${own}"`] : ['-c', hook.command], { cwd: p.dir, env: { ...system, CLAUDE_PROJECT_DIR: p.dir, ...env }, input, encoding: 'utf8', windowsVerbatimArguments: Boolean(own) });
     return { exit: r.status, said: r.stderr };
   };
   const empty = path.join(p.home, 'no-node');
@@ -197,7 +202,7 @@ await group(async () => {
     const here = ask(line(file), { PATH: process.env.PATH });
     is(`${agent}: with Node and the hook file an ordinary call goes through`, here.exit === 0, here.said);
     const noNode = ask(line(file), { PATH: empty });
-    is(`${agent}: without Node the hook fails, which refuses the call, and says that node is missing`, noNode.exit !== 0 && /node.*not found/.test(noNode.said) && p.json(file).hooks.PreToolUse[0].hooks[0].onFailure === 'block', `${noNode.exit} ${noNode.said}`);
+    is(`${agent}: without Node the hook fails, which refuses the call, and says that node is missing`, noNode.exit !== 0 && /node.*(?:not found|not recognized)/.test(noNode.said) && p.json(file).hooks.PreToolUse[0].hooks[0].onFailure === 'block', `${noNode.exit} ${noNode.said}`);
   }
   fs.renameSync(path.join(p.dir, '.guards/deny-paths-hook.mjs'), path.join(p.dir, '.guards/away.mjs'));
   const gone = ask(line('.claude/settings.json'), { PATH: process.env.PATH });
@@ -347,7 +352,7 @@ await group(async () => {
   const p = place('scoped-template');
   p.cli(p.dir, 'init');
   const file = path.join(p.dir, 'GUARDS.md');
-  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('    - "**/.env.*"\n', '    - "services/api/.env.*"\n'));
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('  - ".env.*"\n', '  - "services/api/.env.*"\n'));
   p.cli(p.dir, 'install-hooks', '--agent', 'claude');
   const deny = p.json('.claude/settings.json').permissions.deny;
   is('a pattern for one folder that also matches .env.example is a native rule, and .env.example is opened again', deny.includes('Edit(services/api/.env.*)') && deny.includes('Edit(!.env.example)'), deny.filter((x) => /services|!/.test(x)).join(' '));
@@ -394,7 +399,7 @@ await group(async () => {
   p.cli(p.dir, 'init', '--hooks');
   const policy = fs.readFileSync(path.join(p.dir, 'GUARDS.md'), 'utf8');
   const note = fs.readFileSync(path.join(p.dir, 'AGENTS.md'), 'utf8');
-  is('the policy it writes holds the list and no setting that a coding agent does not use', /deny_paths:\n {4}- "\*\*\/\.env"\n/.test(policy) && !/boundaries:|presets:/.test(policy), policy);
+  is('the policy it writes holds the list and no setting that a coding agent does not use', /^deny_paths:\n  - "\.env"\n/m.test(policy) && !/boundaries:|presets:/.test(policy), policy);
   is('the only address in either file is the format\'s', [...`${policy}${note}`.matchAll(/https?:\/\/[^\s)]+/g)].every((m) => m[0] === 'https://www.guards.md/spec/'), `${policy}${note}`);
   is('and the short policy passes the check', p.cli(p.dir, 'check', '.').exit === 0);
 });
@@ -403,7 +408,7 @@ await group(async () => {
   // What a person reads after the install: names, not ids; paths from the project; every file that has to be committed.
   const p = place('what-it-says');
   const first = p.cli(p.dir, 'init', '--hooks').out;
-  is('it names the agents and the files closed to them', /^GUARDS\.md is set up for Claude Code, Codex and OpenCode\.\nClosed to them: \*\*\/\.env,/.test(first), first);
+  is('it names the agents and the files closed to them', /^GUARDS\.md is set up for Claude Code, Codex and OpenCode\.\nClosed to them: \.env, \.env\.\*,/.test(first), first);
   const listed = ['GUARDS.md', 'AGENTS.md', '.guards/ (the check itself, and a note of what was installed)', '.claude/settings.json', '.codex/hooks.json', '.opencode/plugins/guards-md-deny-paths.js', '.opencode/package.json'];
   const plain = first.replaceAll('\\', '/');
   is('it lists what it wrote, by path from the project', listed.every((f) => plain.includes(`\n  - ${f}\n`)), first);

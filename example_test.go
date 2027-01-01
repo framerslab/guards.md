@@ -16,7 +16,7 @@ func ExampleRedact() {
 }
 
 func ExampleParsePolicy() {
-	doc := "---\nguards_spec: \"1.0\"\nmode: enforce\npii_redaction:\n  deny_paths: [\"**/.env.*\"]\n---\n"
+	doc := "---\nguards_spec: \"1.0\"\nmode: enforce\ndeny_paths: [\".env.*\"]\n---\n"
 	policy, err := guards.ParsePolicy(doc)
 	if err != nil {
 		panic(err)

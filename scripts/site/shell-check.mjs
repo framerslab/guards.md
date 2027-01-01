@@ -58,13 +58,41 @@ const policy = Buffer.from(link[1], 'base64url').toString();
 const quoted = policy.replace(/[\\`]|\$\{/g, '\\$&');
 const withPolicy = swap(page, read(page), 'the place for the GUARDS.md', /(?<=\/\/ <first-screen>.*\n)[\s\S]*?(?=\/\/ <\/first-screen>\n)/, `const policy = \`${quoted}\`;\n`);
 
+// Keep the editor's standalone reader identical to the library without shipping the hook or scanner.
+const core = read('packages/guards-cli/guards-core.mjs');
+function section(start, end) {
+  const from = core.indexOf(start);
+  const to = core.indexOf(end, from);
+  if (from < 0 || to < 0) stop(`Cannot find the reader between ${start} and ${end}`);
+  return core.slice(from, to);
+}
+const reader = [
+  '// Copied from packages/guards-cli/guards-core.mjs by scripts/site/shell-check.mjs.\n',
+  section('export const SECRET_CATEGORIES', 'export const SELF_PROTECTED_PATTERNS'),
+  section('export class GuardsPolicyParseError', 'export class GuardsBlockedError'),
+  section('export function createDefaultGuardsPolicy', 'export function expandCategories'),
+  section('function normalizeDenyPattern', 'export function globToRegex'),
+  section('export function normalizePosixPath', '// ---------------------------------------------------------------------------'),
+  section('function sliceLeftCodePoints', 'function isValidPasswordKey'),
+  section('function reachesLimit', 'export function createStreamProcessor'),
+  'export { codePointLen, holdbackCut, reachesLimit, stripInlineComment };\n\n',
+  section('export function renderDenyPaths', '/** Convert a legacy'),
+  `// Show the spelling the author chose. Only a missing list gets the defaults.
+export function writtenPatterns(policy) {
+  const source = policySources.get(policy);
+  if (source.keys.has('deny_paths') || source.keys.has('pii_redaction.deny_paths')) return source.patterns;
+  return policy.piiRedaction.denyPaths.map((p) => p.slice(3));
+}
+`,
+].join('');
+
 const isCheck = process.argv.includes('--check');
 const wrong = [];
-for (const [name, text] of [['site/shell-check.js', forBrowser], [page, withPolicy]]) {
+for (const [name, text] of [['site/shell-check.js', forBrowser], [page, withPolicy], ['site/editor/reader.js', reader]]) {
   const file = path.join(root, name);
   if (fs.existsSync(file) && fs.readFileSync(file).equals(Buffer.from(text))) continue;
   wrong.push(name);
   if (!isCheck) fs.writeFileSync(file, text);
 }
 if (isCheck && wrong.length > 0) stop(`${wrong.join(' and ')}: not what scripts/site/shell-check.mjs writes. Run node scripts/site/shell-check.mjs`);
-console.log(isCheck ? `The website has the check of guards-md ${version}, and the GUARDS.md of its first screen` : `${wrong.length} of 2 files written, from guards-md ${version}`);
+console.log(isCheck ? `The website has the check of guards-md ${version}, and the GUARDS.md of its first screen` : `${wrong.length} of 3 files written, from guards-md ${version}`);

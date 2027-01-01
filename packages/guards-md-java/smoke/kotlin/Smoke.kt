@@ -11,6 +11,12 @@ fun main() {
     check(Guards.matchDenyPath(".ENV.production", denyPaths)) { "Expected .ENV.production denied" }
     check(!Guards.matchDenyPath("src/Main.kt", denyPaths)) { "Expected src/Main.kt allowed" }
 
+    val child = Guards.parsePolicy("---\nguards_spec: 1.0\ndeny_paths: [ledger.csv]\n---")
+    val scoped = Guards.mergePolicies(policy, child, "apps/pay").piiRedaction().denyPaths()
+    check(Guards.matchDenyPath("apps/pay/archive/ledger.csv", scoped))
+    check(!Guards.matchDenyPath("apps/sales/ledger.csv", scoped))
+    check(!Guards.matchDenyPath(".env.example", scoped))
+
     val key = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
     val onePass = Guards.redact("key=$key")
     check(onePass == "key=[OPENAI_KEY_REDACTED]") { "Unexpected one-pass output: $onePass" }
@@ -25,7 +31,7 @@ fun main() {
     check(streamed == "Auth [OPENAI_KEY_REDACTED] ok") { "Unexpected stream output: $streamed" }
 
     val conf = Conformance.verifyBundled()
-    check(conf.ok() && conf.checksPassed() == 69) { "Conformance failed: ${conf.failures()}" }
+    check(conf.ok()) { "Conformance failed: ${conf.failures()}" }
 
-    println("Kotlin smoke PASS (${KotlinVersion.CURRENT}): 69 conformance checks verified")
+    println("Kotlin smoke PASS (${KotlinVersion.CURRENT}): ${conf.checksPassed()} conformance checks verified")
 }

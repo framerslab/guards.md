@@ -51,26 +51,13 @@ inline Json policy_json(const guards::Policy& policy) {
   premise.set("revisions", text(policy.premise_guard.revisions));
   premise.set("failOpen", Json::of(policy.premise_guard.fail_open));
 
-  // A built-in action without lists is written in its short form.
-  const std::vector<std::string> known = {"send_email",      "send_message", "post_public", "deploy",
-                                          "publish_package", "spend_money",  "delete_data"};
-  Json actions = Json::object();
-  for (const auto& [name, rule] : policy.actions) {
-    const bool is_short = rule.tools.empty() && rule.commands.empty() && rule.review.empty() &&
-                          std::find(known.begin(), known.end(), name) != known.end();
-    Json object = Json::object();
-    object.set("decision", text(rule.decision)).set("tools", Json::of(rule.tools));
-    object.set("commands", Json::of(rule.commands)).set("review", Json::of(rule.review));
-    actions.set(name, is_short ? text(rule.decision) : object);
-  }
-
   Json out = Json::object();
   out.set("guardsSpec", text(policy.guards_spec)).set("issuer", text(policy.issuer));
   out.set("standard", text(policy.standard)).set("license", text(policy.license));
   out.set("mode", text(policy.mode)).set("preset", text(policy.preset));
   out.set("allowSubdirRelax", Json::of(policy.allow_subdir_relax));
   out.set("boundaries", boundaries_json(policy.boundaries)).set("piiRedaction", pii);
-  out.set("premiseGuard", premise).set("actions", actions);
+  out.set("premiseGuard", premise);
   return out;
 }
 
@@ -108,12 +95,16 @@ inline std::string stream_in_pieces(std::string_view text, const std::function<s
 }
 
 struct Report {
+  std::size_t expected = 0;
   std::size_t passed = 0;
   std::vector<std::string> failures;
 };
 
 inline Report verify_conformance(const Json& fixtures) {
   Report report;
+  for (const Json& group : fixtures.list) {
+    if (group.kind == Json::Kind::list) report.expected += group.list.size();
+  }
   // Runs one case. It passes when `run` gives back nothing.
   const auto check = [&report](const std::string& id, const std::function<std::string()>& run) {
     std::string wrong;
@@ -151,8 +142,16 @@ inline Report verify_conformance(const Json& fixtures) {
   for (const Json& c : fixtures.at("mergeMonotonic").list) {
     const std::string& id = c.at("id").text;
     check(id, [&]() -> std::string {
-      const guards::Policy merged = guards::merge_policies(guards::parse_policy(c.at("parentMarkdown").text),
-                                                           guards::parse_policy(c.at("childMarkdown").text));
+      const guards::Policy parent = guards::parse_policy(c.at("parentMarkdown").text);
+      const Json* const error = c.find("expectedError");
+      const bool refused = error != nullptr && error->truth;
+      guards::Policy merged;
+      try {
+        merged = guards::merge_policies(parent, c.at("childMarkdown").text, c.at("childFolder").text);
+      } catch (const guards::ParseError& wrong) {
+        return refused ? "" : id + ": " + wrong.what();
+      }
+      if (refused) return id + ": expected a ParseError, got a policy";
       if (const Json* const expected = c.find("expected")) {
         const std::string wrong = difference(policy_json(merged), *expected, id);
         if (!wrong.empty()) return wrong;
@@ -221,6 +220,10 @@ inline Report verify_conformance(const Json& fixtures) {
       }
       return "";
     });
+  }
+  const auto ran = report.passed + report.failures.size();
+  if (ran != report.expected) {
+    report.failures.push_back("Ran " + std::to_string(ran) + " of " + std::to_string(report.expected) + " cases");
   }
   return report;
 }

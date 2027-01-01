@@ -1,0 +1,198 @@
+name: Linux, macOS and Windows
+
+# Every language and every test of the check on GitHub's own Linux, macOS and Windows machines. The ten readers also answer the same
+# 45,041 made-up lines on each system, and the last job compares all 30 sets of answers. See conformance/agree/README.md.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '27 9 * * 2'
+  push:
+    branches: [master]
+  pull_request:
+    paths:
+      - 'packages/**'
+      - 'internal/**'
+      - 'cmd/**'
+      - '*.go'
+      - 'conformance/**'
+      - 'scripts/test-*.mjs'
+      - 'scripts/hook-calls.json'
+      - 'scripts/powershell-calls.json'
+      - '.github/workflows/systems.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: systems-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lines:
+    name: The lines that every reader answers
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: mkdir lines && python3 conformance/agree/lines.py lines && python3 conformance/agree/probes.py lines
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lines
+          path: lines
+          retention-days: 14
+
+  language:
+    name: ${{ matrix.language }} on ${{ matrix.os }}
+    needs: lines
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 9
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        language: [javascript, python, ruby, elixir, php, go, rust, java, dotnet, cpp]
+    steps:
+      - name: Files as they are, with no line ends changed by Git
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        if: matrix.language == 'python'
+        with:
+          python-version: '3.13'
+      - uses: ruby/setup-ruby@v1
+        if: matrix.language == 'ruby'
+        with:
+          ruby-version: '3.3'
+      - uses: erlef/setup-beam@v1
+        id: beam
+        if: matrix.language == 'elixir'
+        continue-on-error: ${{ runner.os == 'macOS' }}
+        with:
+          elixir-version: '1.18'
+          otp-version: '27'
+      - name: Use Homebrew if the macOS image has no setup-beam build
+        if: matrix.language == 'elixir' && runner.os == 'macOS' && steps.beam.outcome == 'failure'
+        run: brew install elixir
+      - uses: shivammathur/setup-php@v2
+        if: matrix.language == 'php'
+        with:
+          php-version: '8.3'
+      - uses: actions/setup-go@v5
+        if: matrix.language == 'go'
+        with:
+          go-version: stable
+          cache: false
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.language == 'rust'
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-java@v4
+        if: matrix.language == 'java'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-dotnet@v4
+        if: matrix.language == 'dotnet'
+        with:
+          dotnet-version: '8.0.x'
+      - name: Check the CMake tools on the runner
+        if: matrix.language == 'cpp'
+        run: cmake --version && ctest --version
+      - name: The package's own tests and the shared cases
+        run: bash conformance/agree/tests.sh ${{ matrix.language }}
+      - name: The package as Hex takes it
+        if: matrix.language == 'elixir' && runner.os == 'Linux'
+        working-directory: packages/guards-ex
+        run: mix local.hex --force && mix deps.get && mix hex.build && mix docs
+      - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: lines
+          path: lines
+      - name: Its answer to every line
+        if: ${{ !cancelled() }}
+        run: bash conformance/agree/run.sh ${{ matrix.language }} lines answers
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: answers-${{ matrix.language }}-${{ matrix.os }}
+          path: answers
+          retention-days: 14
+          if-no-files-found: error
+
+  elixir-oldest:
+    name: Elixir, the oldest supported
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: '1.15'
+          otp-version: '26'
+      - run: bash conformance/agree/tests.sh elixir
+
+  agree:
+    name: All readers give the same answers
+    needs: language
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: lines
+          path: lines
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: answers-*
+          path: answers
+      - name: Compare them line by line
+        run: |
+          for folder in answers/answers-*; do mv "$folder" "answers/${folder#answers/answers-}"; done
+          READERS="$(for l in javascript python ruby elixir php go rust java dotnet cpp; do for s in ubuntu macos windows; do echo "$l-$s-latest"; done; done)"
+          export READERS; code=0; python3 conformance/agree/compare.py lines answers > said.txt || code=$?
+          cat said.txt; cat said.txt >> "$GITHUB_STEP_SUMMARY"; exit $code
+
+  check:
+    name: ${{ matrix.test }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        # The list of commands, the installer, what it does to a project's own files, the Git hooks, the lock, files in subfolders,
+        # and streamed answers.
+        test: [hook-calls, windows-paths, install, own-files, git-hooks, lock, policy, stream, stream-events, output, mcp-wrap]
+    steps:
+      - name: Files as they are, with no line ends changed by Git
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/test-${{ matrix.test }}.mjs

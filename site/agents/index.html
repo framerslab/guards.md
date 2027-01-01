@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101a" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101b" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101a" />
-  <script src="/theme-init.js?v=20270101a"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101a" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101b" />
+  <script src="/theme-init.js?v=20270101b"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101b" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -253,7 +253,7 @@
           <li><strong>Your app can't read its <code>.env</code> either</strong> when the agent starts it. The command says what in your project stops working, such as <code class="nb">npm run dev</code> in a Next.js project, and gives the line that lets it through in Claude Code.</li>
           <li><strong>In Codex, start with <code class="nb">codex -a never</code></strong> in place of <code class="nb">--yolo</code>. It asks nothing either, and <code class="nb">--yolo</code> would switch the sandbox off. Commits, the network and package installs need <code class="nb">npx guards-md lock --free</code>.</li>
           <li><strong>It names what it can't close:</strong> a file on your list that is committed, since <code>git show</code> prints git's own copy, and on a Mac a file that opens in a copy of its whole folder.</li>
-          <li><strong>It works on Linux and macOS.</strong> On Linux, Claude Code's sandbox needs <code>bubblewrap</code> and <code>socat</code>. On Windows, Claude Code needs WSL2.</li>
+          <li><strong>It works on Linux and macOS, and for Codex on Windows.</strong> On Linux, Claude Code's sandbox needs <code>bubblewrap</code> and <code>socat</code>. On Windows, Codex needs the sandbox it calls <a href="https://learn.chatgpt.com/docs/windows/windows-sandbox">elevated</a>, and Claude Code needs WSL2.</li>
           <li><strong>Each person runs it once,</strong> since the settings it writes are for one computer. <code class="nb">npx guards-md lock --off</code> takes it out again, and both files are as they were before.</li>
         </ul>
         <p><a href="https://github.com/framerslab/guards.md#close-the-files-to-scripts-too">What else to know before you turn it on</a></p>
@@ -411,6 +411,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101a"></script>
+  <script type="module" src="/app.js?v=20270101b"></script>
 </body>
 </html>

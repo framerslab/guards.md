@@ -5,14 +5,14 @@
 const policy = `---
 guards_spec: "1.0"
 mode: enforce
-pii_redaction:
-  deny_paths:
-    - ".env*"
-    - "*.pem"
-    - "*.key"
-    - "*id_rsa*"
-    - "*id_ed25519*"
-    - "*id_ecdsa*"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
 # MCP servers, your app
 boundaries:
   tool_call: block_secrets
@@ -88,7 +88,7 @@ function pass({ id, command }, ms) {
 
 function start() {
   try {
-    worker = new Worker(new URL('./shell-check-worker.js?v=20270101a', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./shell-check-worker.js?v=20270101b', import.meta.url), { type: 'module' });
   } catch { // a browser without workers
     answer(none(newest.id));
     return;

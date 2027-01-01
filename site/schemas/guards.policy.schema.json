@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://www.guards.md/schemas/guards.policy.schema.json",
   "title": "GUARDS.md 1.0 Policy Frontmatter",
-  "description": "Strict schema for GUARDS.md 1.0 YAML frontmatter and JSON policy configurations. Unknown keys fail closed.",
+  "description": "Settings between the two --- lines of a GUARDS.md 1.0 file. Unknown keys are errors.",
   "type": "object",
   "required": ["guards_spec"],
   "additionalProperties": false,
@@ -13,9 +13,8 @@
       "description": "JSON Schema URI for editor validation."
     },
     "guards_spec": {
-      "type": "string",
       "const": "1.0",
-      "description": "GUARDS.md specification version."
+      "description": "Preserve the version as text before validation. The file accepts quoted or unquoted 1.0. Parsing it as a JSON number loses the distinction between 1, 1.0 and 1.00."
     },
     "issuer": {
       "type": "string",
@@ -47,7 +46,7 @@
     "allow_subdir_relax": {
       "type": "boolean",
       "default": false,
-      "description": "When false, child directory GUARDS.md files can only tighten ancestor rules."
+      "description": "Older setting with no effect. A subfolder can only add closed files."
     },
     "boundaries": {
       "type": "object",
@@ -62,7 +61,7 @@
         "tool_call": {
           "type": "string",
           "enum": ["off", "flag", "block_secrets", "redact", "block"],
-          "description": "Action applied to tool call arguments and file paths before execution."
+          "description": "Action for text in tool arguments. Closed files stay closed even with off or flag."
         },
         "tool_output": {
           "type": "string",
@@ -77,13 +76,23 @@
         "memory_write": {
           "type": "string",
           "enum": ["off", "flag", "redact", "verify_and_redact", "block"],
-          "description": "Action applied before durable memory or vector store persistence."
+          "default": "redact",
+          "description": "What happens to text saved for later. Older files can use verify_and_redact."
         }
       }
     },
-    "pii_redaction": {
+    "deny_paths": {
+      "type": "array",
+      "description": "Braces are invalid anywhere in a pattern. A matching folder closes everything inside it. End a pattern with / to match folders only. An empty list closes nothing.",
+      "default": [".env", ".env.*", "*.pem", "*.key", "*id_rsa*", "*id_ed25519*", "*id_ecdsa*"],
+      "items": {
+        "type": "string",
+        "pattern": "^(?! *$)(?![!])(?!.*//)(?!\\.?/$)(?!\\.{1,2}$)(?!\\.\\./)(?!.*\\/\\.{1,2}(?:\\/|$))(?!.*(?:[^/]\\*\\*|\\*\\*[^/]))[^{}\\\\\\r\\n]+$"
+      }
+    },
+    "redaction": {
       "type": "object",
-      "description": "Tier-0 deterministic secret, PII, financial, clinical, and deny_paths configuration.",
+      "description": "What to look for in text and how to replace it.",
       "additionalProperties": false,
       "properties": {
         "enabled": {
@@ -93,13 +102,12 @@
         },
         "presets": {
           "type": "array",
-          "uniqueItems": true,
           "items": { "type": "string", "enum": ["secrets", "pii", "financial", "clinical"] },
+          "default": ["secrets", "pii", "financial", "clinical"],
           "description": "Active detector presets from the 36 built-in Tier-0 categories."
         },
         "categories": {
           "type": "array",
-          "uniqueItems": true,
           "items": {
             "type": "string",
             "enum": [
@@ -183,27 +191,46 @@
         },
         "vault_allow_tools": {
           "type": "object",
+          "propertyNames": {
+            "pattern": "[^ ]",
+            "not": { "enum": ["__proto__", "constructor", "prototype"] }
+          },
           "description": "Explicit mapping of tool names to argument keys allowed to receive de-tokenized PII.",
           "additionalProperties": {
             "type": "array",
-            "items": { "type": "string" }
+            "items": { "type": "string", "pattern": "[^ ]" }
           }
-        },
-        "deny_paths": {
-          "type": "array",
-          "items": { "type": "string" },
-          "description": "Case-insensitive glob patterns blocked across file tools, MCP servers, and git hooks."
         },
         "allowlist": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": { "type": "string", "pattern": "[^ ]" },
           "description": "Exact literal values exempted from redaction."
         },
         "denylist": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": { "type": "string", "pattern": "[^ ]" },
           "description": "Custom literal substrings or prefix tokens matched as CUSTOM_DENYLIST."
         }
+      }
+    },
+    "pii_redaction": {
+      "type": "object",
+      "description": "Older name for redaction. Its deny_paths list adds to the list at the top.",
+      "additionalProperties": false,
+      "properties": {
+        "deny_paths": { "$ref": "#/properties/deny_paths" },
+        "enabled": { "$ref": "#/properties/redaction/properties/enabled" },
+        "presets": { "$ref": "#/properties/redaction/properties/presets" },
+        "categories": { "$ref": "#/properties/redaction/properties/categories" },
+        "style": { "$ref": "#/properties/redaction/properties/style" },
+        "code_diff_immunity": { "$ref": "#/properties/redaction/properties/code_diff_immunity" },
+        "holdback_chars": { "$ref": "#/properties/redaction/properties/holdback_chars" },
+        "max_token_chars": { "$ref": "#/properties/redaction/properties/max_token_chars" },
+        "max_block_chars": { "$ref": "#/properties/redaction/properties/max_block_chars" },
+        "vault_enabled": { "$ref": "#/properties/redaction/properties/vault_enabled" },
+        "vault_allow_tools": { "$ref": "#/properties/redaction/properties/vault_allow_tools" },
+        "allowlist": { "$ref": "#/properties/redaction/properties/allowlist" },
+        "denylist": { "$ref": "#/properties/redaction/properties/denylist" }
       }
     },
     "premise_guard": {
@@ -278,6 +305,9 @@
     }
   },
   "not": {
-    "required": ["premise_guard", "anti_gaslighting"]
+    "anyOf": [
+      { "required": ["premise_guard", "anti_gaslighting"] },
+      { "required": ["redaction", "pii_redaction"] }
+    ]
   }
 }

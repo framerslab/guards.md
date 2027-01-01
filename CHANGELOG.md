@@ -1,5 +1,49 @@
 # Changelog
 
+## 1.5.0, 1 January 2027
+
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change, before you write a file in the new form. The check of 1.4.0 and older does not know it and refuses every call until the file is changed back.
+
+**If you stream answers through the Python or Go library, update now.** Up to 1.4.0 a part of a 4096-bit private key came through when the answer arrived in pieces, 18 of its 50 lines in our test. In one piece it was always taken out. Now it is taken out whole in every language.
+
+**GUARDS.md 1.0 is final.** If you have a file from December, check its patterns and move any settings you rely on in subfolders to the file at the top. [Section 8](./SPEC.md#8-files-from-before-10-was-final) lists the changes.
+
+**`deny_paths` stands at the top of the file.** It stood under `pii_redaction`, as if a `.env` were personal data. `init` writes the new form, with short patterns:
+
+```yaml
+---
+guards_spec: "1.0"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+---
+```
+
+**`pii_redaction` is called `redaction`,** since it is about keys and passwords as much as about personal data. The reader still accepts the old name. If both places contain `deny_paths`, it reads the list at the top first and adds any new entries from `pii_redaction`. Use only one of `redaction` and `pii_redaction` in a file.
+
+**A subfolder can only add closed files.** Only its `deny_paths` counts, including the list under `pii_redaction`. For example, `/config/x` in `apps/pay/GUARDS.md` closes `apps/pay/config/x`. A file with just the version adds nothing. It used to add the seven defaults and set `mode: enforce`.
+
+A subfolder used to be able to tighten `mode` or `boundaries`. Now the reader ignores every other setting there, even in a dependency with its own complete file. The top file sets `mode`, `boundaries` and `redaction`, and `allow_subdir_relax: true` opens nothing. If the reader cannot read a subfolder's list, it closes only that folder.
+
+**A closed file is closed whatever `boundaries` say.** With `tool_call: off` or `flag` the library let a call to a closed file through. Only `mode: dry-run` does that now.
+
+**A pattern that fits a folder closes everything in it, as in `.gitignore`.** `secrets` and `.ssh` closed only a file of that name, and nothing in a folder called so. `secrets/` still matches folders only. A pattern such as `.env.*` now leaves `.env.example` open. To close it too, name it or add `*.example`.
+
+**A folder on the list can't be taken whole.** With `secrets/` on the list, `cat secrets/a.txt` was refused, but `tar cf x.tar secrets`, `cp -r secrets public`, `rm -rf secrets` and an upload of the folder went through. Now they are refused as well. A folder that a build makes again, such as `node_modules/`, can still be deleted.
+
+**Patterns that would close nothing are errors.** `!keep.env`, `{a,b}.txt`, a backslash, `a//b` and `a**b` looked like rules and matched no file. The message says what to write instead. The reader also refuses files it used to read loosely, including `mode:dry-run` without a space, a key with no value and an empty list entry.
+
+**Saving text.** The default for `memory_write` changed from `verify_and_redact` to `redact`. Both spellings now mean `redact`. The check that `premise_guard` used to request when saving text is now a library setting. Readers still accept that key and its alias `anti_gaslighting`, along with `issuer`, `standard`, `license` and `preset`. New files leave them out.
+
+**The specification is rewritten in plain words,** and the page on the site is made from [`SPEC.md`](./SPEC.md). It says how the format grows: a new key needs a new version number, and a program that meets a newer file says so and stops.
+
+**Every reader gives the same answer.** For a file written loosely, one language refused what another read: `deny_paths:[]` without a blank, a no-break space behind an entry, two quoted entries without a comma. Each such point has one answer now. The shared test cases went from 69 to 226, and with every change to one of them the readers of all ten languages also answer the same [45,041 made-up lines](./conformance/agree/README.md) on Linux, macOS and Windows, and a program compares the answers. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text run the cases for running answers. The two converter cases test the tool alone. Programs test the calls they cover separately.
+
+**On Windows the check knows PowerShell and `cmd`.** Codex and Gemini CLI run PowerShell there. The check now follows names that are put together (`Join-Path`, `'.e' + 'nv'`), `Invoke-Expression`, `Start-Process`, text that is piped into another program, and loops over files in `cmd`. A file that an agent writes with a here-string is no longer refused because of the braces or the quoted names in it, and neither are searches, comparisons and messages that only mention `.env`. With 1.4.0, 44 of our own test calls went the wrong way on Windows, most of them programs that keep the project's folder in a variable. Those are mended. We now run the test calls, the installer, the git hooks, the lock and the MCP proxy on Linux, macOS and Windows with every change to them.
+
+**There is a library for Elixir,** [`guards_md`](./packages/guards-ex/README.md). It is not on Hex yet, so Mix takes it from the repository. It reads the file, says whether a path is closed, and takes keys and personal data out of a text or of an answer that arrives in pieces.
+
 ## 1.4.0, 31 December 2026
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. If `mcp-guards` stands in front of your MCP servers, run `npx mcp-guards@latest wrap-config .mcp.json` too. Earlier versions passed several calls in one message on to the server unread.

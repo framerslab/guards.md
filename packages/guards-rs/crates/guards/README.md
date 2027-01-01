@@ -7,7 +7,7 @@ To set up a coding agent, use `npx guards-md init --hooks`; this package is for 
 ## Install
 
 ```bash
-cargo add --git https://github.com/framerslab/guards.md --tag v1.4.0 guards
+cargo add --git https://github.com/framerslab/guards.md --tag v1.5.0 guards
 ```
 
 ## Example
@@ -18,9 +18,8 @@ use guards::{match_deny_path, parse_policy, StreamOptions, StreamRedactor};
 fn main() {
     let policy = parse_policy(r#"---
 guards_spec: "1.0"
-pii_redaction:
-  deny_paths:
-    - "**/.env"
+deny_paths:
+  - ".env"
 ---
 "#).unwrap();
     let mut guard = StreamRedactor::new(StreamOptions::from_policy(&policy));
@@ -43,16 +42,20 @@ pii_redaction:
 src/index.ts: allowed
 ```
 
+## Subfolders
+
+Parse the root file, then call `merge_subfolder(&parent, child_markdown, "apps/pay")`. Pass the original text of the subfolder file and its folder relative to the root. Only its explicit path lists count. Handle the returned Result before applying the policy.
+
 ## Test it
 
-The 69 test cases that every language version shares are in the crate:
+The 226 test cases that every language version shares are in the crate:
 
 ```rust
 use guards::{verify_conformance, EMBEDDED_FIXTURES_JSON};
 
 let report = verify_conformance(EMBEDDED_FIXTURES_JSON);
 assert!(report.is_ok());
-assert_eq!(report.passed, 69);
+assert_eq!(report.passed, 195);
 ```
 
 ```bash

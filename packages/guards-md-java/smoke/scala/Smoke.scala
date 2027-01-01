@@ -10,6 +10,12 @@ object Smoke {
     assert(Guards.matchDenyPath(".ENV.production", denyPaths), "Expected .ENV.production denied")
     assert(!Guards.matchDenyPath("src/Main.scala", denyPaths), "Expected src/Main.scala allowed")
 
+    val child = Guards.parsePolicy("---\nguards_spec: 1.0\ndeny_paths: [ledger.csv]\n---")
+    val scoped = Guards.mergePolicies(policy, child, "apps/pay").piiRedaction().denyPaths()
+    assert(Guards.matchDenyPath("apps/pay/archive/ledger.csv", scoped))
+    assert(!Guards.matchDenyPath("apps/sales/ledger.csv", scoped))
+    assert(!Guards.matchDenyPath(".env.example", scoped))
+
     val key = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
     val onePass = Guards.redact("key=" + key)
     assert(onePass == "key=[OPENAI_KEY_REDACTED]", s"Unexpected one-pass output: $onePass")
@@ -26,8 +32,8 @@ object Smoke {
     assert(sb.toString == "Auth [OPENAI_KEY_REDACTED] ok", s"Unexpected stream output: ${sb.toString}")
 
     val conf = Conformance.verifyBundled()
-    assert(conf.ok() && conf.checksPassed() == 69, s"Conformance failed: ${conf.failures()}")
+    assert(conf.ok(), s"Conformance failed: ${conf.failures()}")
 
-    println(s"Scala smoke PASS (${scala.util.Properties.versionNumberString}): 69 conformance checks verified")
+    println(s"Scala smoke PASS (${scala.util.Properties.versionNumberString}): ${conf.checksPassed()} conformance checks verified")
   }
 }

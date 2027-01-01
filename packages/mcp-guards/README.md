@@ -19,6 +19,8 @@ It can also be a server itself, so that your agent can write a `GUARDS.md`, chec
 npx mcp-guards --server
 ```
 
+In `guards_check_path` and `guards_redact`, a request’s optional `markdown` can add closed paths. The project’s own file controls redaction and all other settings.
+
 - [What GUARDS.md is](https://www.guards.md/)
 - [MCP servers and coding agents](https://www.guards.md/agents/#mcp)
 - [Source code](https://github.com/framerslab/guards.md), Apache-2.0

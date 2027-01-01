@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Verify guards.md@v1.4.0 module on master prior to tag release'
+        description: 'Verify guards.md@v1.5.0 module on master prior to tag release'
         required: false
         default: false
         type: boolean
@@ -67,26 +67,26 @@ jobs:
         shell: bash
         run: go test ./... -race -count=1
 
-      - name: Verify 69 cross-language conformance checks and CLI commands
+      - name: Verify the shared cases and the CLI commands
         shell: bash
         run: |
           VER="$(go run ./cmd/guards-md version | tr -d '\r')"
-          test "$VER" = "1.4.0"
-          test "$(go run ./cmd/guardrails-md version | tr -d '\r')" = "1.4.0"
-          test "$(go run ./cmd/guards.md version | tr -d '\r')" = "1.4.0"
-          test "$(go run ./cmd/guardrails.md version | tr -d '\r')" = "1.4.0"
-          test "$(go run ./cmd/guardsmd version | tr -d '\r')" = "1.4.0"
-          test "$(go run ./cmd/guardrailsmd version | tr -d '\r')" = "1.4.0"
-          test "$(go run ./cmd/mcp-guards --version | tr -d '\r')" = "1.4.0"
-          test "$(go run ./cmd/mcp-guardrails --version | tr -d '\r')" = "1.4.0"
-          test "$(go run ./cmd/mcp.guards --version | tr -d '\r')" = "1.4.0"
-          test "$(go run ./cmd/mcp.guardrails --version | tr -d '\r')" = "1.4.0"
+          test "$VER" = "1.5.0"
+          test "$(go run ./cmd/guardrails-md version | tr -d '\r')" = "1.5.0"
+          test "$(go run ./cmd/guards.md version | tr -d '\r')" = "1.5.0"
+          test "$(go run ./cmd/guardrails.md version | tr -d '\r')" = "1.5.0"
+          test "$(go run ./cmd/guardsmd version | tr -d '\r')" = "1.5.0"
+          test "$(go run ./cmd/guardrailsmd version | tr -d '\r')" = "1.5.0"
+          test "$(go run ./cmd/mcp-guards --version | tr -d '\r')" = "1.5.0"
+          test "$(go run ./cmd/mcp-guardrails --version | tr -d '\r')" = "1.5.0"
+          test "$(go run ./cmd/mcp.guards --version | tr -d '\r')" = "1.5.0"
+          test "$(go run ./cmd/mcp.guardrails --version | tr -d '\r')" = "1.5.0"
           GO_MCP_OUT="$(printf '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}\n{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"guards_check_path","arguments":{"path":".env.production"}}}\n' | go run ./cmd/mcp-guards)"
           echo "$GO_MCP_OUT" | grep -q '"denied":true'
 
           OUT="$(go run ./cmd/guards-md verify-conformance)"
           echo "$OUT"
-          echo "$OUT" | grep -q "CONFORMANCE PASS: 69 checks verified against"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: $(node conformance/count.mjs) checks verified against"
 
           go run ./cmd/guards-md check . --json
 
@@ -109,8 +109,22 @@ jobs:
           mkdir -p "$TMP_DIR/child"
           printf -- '---\nguards_spec: "1.0"\npii_redaction:\n  enabled: true\n---\n' > "$TMP_DIR/GUARDS.md"
           printf -- '---\nguards_spec: "1.0"\npii_redaction:\n  enabled: false\n---\n' > "$TMP_DIR/child/GUARDS.md"
-          CHILD_OUT="$(printf 'key=%s\n' "$TOK" | go run ./cmd/guards-md redact --dir "$TMP_DIR/child" | tr -d '\r')"
-          test "$CHILD_OUT" = "key=[OPENAI_KEY_REDACTED]"
+          # A file below the top may be the whole GUARDS.md of a project of its own: its list counts, and nothing else of it.
+          SAID="$(go run ./cmd/guards-md check "$TMP_DIR" 2>&1)" || { echo "$SAID"; exit 1; }
+          echo "$SAID" | grep -q "only its deny_paths are read"
+          printf -- '---\nguards_spec: "1.0"\ndeny_paths: ["!ledger.csv"]\n---\n' > "$TMP_DIR/child/GUARDS.md"
+          if go run ./cmd/guards-md check "$TMP_DIR"; then
+            echo "Expected a list that cannot be read to be refused"
+            exit 1
+          fi
+          printf -- '---\nguards_spec: "1.0"\ndeny_paths: [ledger.csv]\n---\n' > "$TMP_DIR/child/GUARDS.md"
+          go run ./cmd/guards-md check "$TMP_DIR"
+
+          # The absolute checkout prefix must not count as a closed folder.
+          printf -- '---\nguards_spec: "1.0"\ndeny_paths: ["*"]\n---\n' > "$TMP_DIR/GUARDS.md"
+          REQUEST='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"guards_check_path","arguments":{"path":"public.example"}}}'
+          GO_MCP_OUT="$(printf '%s\n' "$REQUEST" | go run ./cmd/mcp-guards --dir "$TMP_DIR")"
+          echo "$GO_MCP_OUT" | grep -q '"denied":false'
 
           printf '{}\n' > "$TMP_DIR/empty.json"
           set +e
@@ -120,12 +134,12 @@ jobs:
           test "$RC_EMPTY_FIX" -eq 1
           rm -rf "$TMP_DIR"
 
-      - name: Check Go module zip constraints for guards.md@v1.4.0
+      - name: Check Go module zip constraints for guards.md@v1.5.0
         shell: bash
         run: cd .github/tools/modcheck && go run . ../../..
 
   publish-verify:
-    name: Verify master branch module readiness for tag v1.4.0
+    name: Verify master branch module readiness for tag v1.5.0
     if: github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == 'refs/heads/master'
     needs: [go-conformance]
     runs-on: ubuntu-latest
@@ -135,7 +149,7 @@ jobs:
         with:
           go-version: 'stable'
           cache: false
-      - name: Verify zero-dependency go.mod, 69 conformance checks, and module zip
+      - name: Verify zero-dependency go.mod, the shared cases, and module zip
         run: |
           if grep -E '^[[:space:]]*require' go.mod; then
             echo "FAIL: root go.mod must have zero external dependencies"
@@ -143,6 +157,6 @@ jobs:
           fi
           OUT="$(go run ./cmd/guards-md verify-conformance)"
           echo "$OUT"
-          echo "$OUT" | grep -q "CONFORMANCE PASS: 69 checks verified against"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: $(node conformance/count.mjs) checks verified against"
           cd .github/tools/modcheck && go run . ../../..
-          echo "Go module guards.md@v1.4.0 verified on master (coordinator pushes tag v1.4.0 and warms proxy.golang.org)."
+          echo "Go module guards.md@v1.5.0 verified on master (coordinator pushes tag v1.5.0 and warms proxy.golang.org)."

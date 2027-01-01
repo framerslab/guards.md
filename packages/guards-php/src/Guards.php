@@ -10,12 +10,15 @@ namespace GuardsMd;
 final class GuardsPolicyParseException extends \RuntimeException
 {
     public readonly int $policyLine;
+    public readonly string $reason;
 
-    public function __construct(string $message, int $policyLine = 0, ?\Throwable $previous = null)
+    public function __construct(string $message, int $policyLine = 0, ?\Throwable $previous = null, string $folder = '')
     {
         $this->policyLine = $policyLine;
+        $this->reason = $message;
         $prefix = $policyLine > 0 ? "GUARDS.md line {$policyLine}: " : 'GUARDS.md: ';
-        parent::__construct($prefix . $message, 0, $previous);
+        $path = $folder === '' ? '' : $folder . '/';
+        parent::__construct($path . $prefix . $message, 0, $previous);
     }
 }
 
@@ -25,11 +28,12 @@ final class GuardsPolicyParseException extends \RuntimeException
  */
 final class Guards
 {
-    public const VERSION = '1.4.0';
+    public const VERSION = '1.5.0';
 
     private const VALID_TOP_KEYS = [
         '$schema', 'guards_spec', 'issuer', 'standard', 'license', 'mode', 'preset',
         'allow_subdir_relax', 'boundaries', 'pii_redaction', 'premise_guard',
+        'deny_paths', 'redaction', 'anti_gaslighting',
     ];
 
     private const FORBIDDEN_KEYS = ['__proto__', 'prototype', 'constructor'];
@@ -70,7 +74,7 @@ final class Guards
 
     private const TEXT_RANK = ['off' => 0, 'flag' => 1, 'redact' => 2, 'block' => 3];
     private const TOOL_CALL_RANK = ['off' => 0, 'flag' => 1, 'block_secrets' => 2, 'redact' => 3, 'block' => 4];
-    private const MEMORY_WRITE_RANK = ['off' => 0, 'flag' => 1, 'redact' => 2, 'verify_and_redact' => 3, 'block' => 4];
+    private const MEMORY_WRITE_RANK = ['off' => 0, 'flag' => 1, 'redact' => 2, 'verify_and_redact' => 2, 'block' => 4];
 
     private const PASSWORD_REJECT_LOWER = [
         'your_password' => true, 'your-password' => true, 'yourpassword' => true,
@@ -95,6 +99,7 @@ final class Guards
 
     private const PENDING_QUOTED_PWD_RE = '~["\']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["\']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}(?:"[^"\r\n]{0,256}|\'[^\'\r\n]{0,256})\z~i';
     private const PENDING_CLI_PWD_RE = '~--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})(?:"[^"\r\n]{0,256}|\'[^\'\r\n]{0,256})\z~i';
+    private const PENDING_MYSQL_PWD_RE = '~(?<=[ \t])-p(?:"[^"\r\n]{0,128}|\'[^\'\r\n]{0,128})\z~';
     private const PENDING_URI_RE = '~(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^ \t\r\n\'"]{0,256}\z~i';
     private const PENDING_JWT_RE = '~(?:^|[ \t\r\n\'"(=,:])(eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2})\z~';
     private const ROUTING_CUE_RE = '~(?:routing|aba|rtn|ach|wire|bank)~i';
@@ -130,7 +135,7 @@ final class Guards
                 'toolCall' => 'block_secrets',
                 'toolOutput' => 'redact',
                 'streamOutput' => 'redact',
-                'memoryWrite' => 'verify_and_redact',
+                'memoryWrite' => 'redact',
             ],
             'piiRedaction' => [
                 'enabled' => true,
@@ -170,33 +175,38 @@ final class Guards
      */
     public static function parsePolicy(string $markdown): array
     {
-        $norm = $markdown;
-        if (str_starts_with($norm, "\xEF\xBB\xBF")) {
-            $norm = substr($norm, 3);
+        $lines = self::policyLines($markdown, true);
+        try {
+            return self::parseHeader($lines);
+        } catch (GuardsPolicyParseException $e) {
+            // Keep the section name the file uses, including for nested lists.
+            if ($e->policyLine > 0 && str_starts_with($lines[$e->policyLine - 1], ' ')) {
+                for ($i = $e->policyLine - 2; $i > 0; $i--) {
+                    if ($lines[$i] === '' || $lines[$i][0] === ' ' || $lines[$i][0] === '#') {
+                        continue;
+                    }
+                    if (preg_match('/^(["\']?)((?:pii_)?redaction)\1 *:/', $lines[$i], $match)
+                        && !str_contains($e->reason, $match[2])) {
+                        throw new GuardsPolicyParseException("{$match[2]}: {$e->reason}", $e->policyLine, $e);
+                    }
+                    break;
+                }
+            }
+            throw $e;
         }
-        $norm = str_replace(["\r\n", "\r"], "\n", $norm);
-        $lines = explode("\n", $norm);
+    }
 
-        if ($lines === [] || trim($lines[0]) !== '---') {
+    private static function parseHeader(array $lines): array
+    {
+        if ($lines[0] !== '---') {
             throw new GuardsPolicyParseException("Missing opening YAML frontmatter delimiter '---'", 1);
         }
-
-        $closeIdx = -1;
-        $lineCount = count($lines);
-        for ($i = 1; $i < $lineCount; $i++) {
-            if (trim($lines[$i]) === '---') {
-                $closeIdx = $i;
-                break;
-            }
-        }
-        if ($closeIdx < 0) {
-            throw new GuardsPolicyParseException("Unclosed YAML frontmatter delimiter '---'", $lineCount);
-        }
-
+        [$closeIdx, $limit] = self::headerSettings($lines);
         $policy = self::defaultPolicy();
-        $sawGuardsSpec = false;
         $seenTop = [];
         $seenNested = [];
+        $topPaths = null;
+        $pending = null;
 
         $currentSection = null;
         $activeListOwner = null;
@@ -207,28 +217,36 @@ final class Guards
         for ($i = 1; $i < $closeIdx; $i++) {
             $lineNo = $i + 1;
             $rawLine = $lines[$i];
-            $stripped = self::stripInlineComment($rawLine);
-            if (trim($stripped) === '') {
+            $stripped = self::stripInlineComment($rawLine, $lineNo);
+            $trimmed = trim($stripped, ' ');
+            if ($trimmed === '') {
                 continue;
             }
-
             $indent = self::countLeadingSpaces($rawLine, $lineNo);
-            $trimmed = trim($stripped);
 
-            if ($trimmed === '-' || str_starts_with($trimmed, '- ')) {
-                $itemRaw = strlen($trimmed) > 1 ? trim(substr($trimmed, 1)) : '';
-                if ($indent >= 6 && $inVaultAllowTools && $currentVaultTool !== null) {
-                    $val = self::parseYamlString($itemRaw, $lineNo);
+            $item = $trimmed === '-' || str_starts_with($trimmed, '- ');
+            if ($pending !== null && $indent <= $pending[0] && !$item) {
+                throw new GuardsPolicyParseException("Give {$pending[1]} a value or an indented entry", $pending[2]);
+            }
+            $pending = null;
+            if ($item) {
+                $itemRaw = strlen($trimmed) > 1 ? trim(substr($trimmed, 1), ' ') : '';
+                if ($indent === 6 && $inVaultAllowTools && $currentVaultTool !== null) {
+                    $val = self::parseListString($itemRaw, $lineNo, '');
                     $policy['piiRedaction']['vaultAllowTools'][$currentVaultTool][] = $val;
                     continue;
                 }
-                if ($indent >= 4 && $activeListOwner !== null && $activeListField !== null) {
+                if ($indent === 2 && $currentSection === null && $activeListOwner === 'deny_paths') {
+                    $topPaths[] = self::parseListString($itemRaw, $lineNo, 'deny_paths');
+                    continue;
+                }
+                if ($indent === 4 && $activeListOwner !== null && $activeListField !== null) {
                     $val = self::parseListString($itemRaw, $lineNo, $activeListOwner);
-                    self::validateListElement($activeListOwner, $val, $lineNo);
+                    self::validateListElement($activeListOwner, $val, $lineNo, $limit);
                     $policy['piiRedaction'][$activeListField][] = $val;
                     continue;
                 }
-                throw new GuardsPolicyParseException("Unexpected YAML list item '{$trimmed}'", $lineNo);
+                throw new GuardsPolicyParseException('Indent list entries two spaces below their key', $lineNo);
             }
 
             $colonIdx = self::findKeyColon($trimmed);
@@ -236,11 +254,14 @@ final class Guards
                 throw new GuardsPolicyParseException("Malformed YAML entry '{$trimmed}'", $lineNo);
             }
 
-            $rawKey = trim(substr($trimmed, 0, $colonIdx));
-            $key = self::unquoteKeyIfNeeded($rawKey, $lineNo);
-            $rawVal = trim(substr($trimmed, $colonIdx + 1));
+            $rawKey = trim(substr($trimmed, 0, $colonIdx), ' ');
+            $key = $indent === 4 && $inVaultAllowTools
+                ? self::parseListString($rawKey, $lineNo, '')
+                : self::unquoteKeyIfNeeded($rawKey, $lineNo);
+            $rawVal = trim(substr($trimmed, $colonIdx + 1), ' ');
+            $pending = $rawVal === '' ? [$indent, $key, $lineNo] : null;
 
-            if (in_array($key, self::FORBIDDEN_KEYS, true)) {
+            if ($key === '' || in_array($key, self::FORBIDDEN_KEYS, true)) {
                 throw new GuardsPolicyParseException("Forbidden key '{$key}'", $lineNo);
             }
 
@@ -257,28 +278,39 @@ final class Guards
                 if (isset($seenTop[$key])) {
                     throw new GuardsPolicyParseException("Duplicate top-level key '{$key}'", $lineNo);
                 }
-                $seenTop[$key] = true;
+                $seenTop[$key] = $lineNo;
+                if (isset($seenTop['redaction'], $seenTop['pii_redaction'])) {
+                    throw new GuardsPolicyParseException('Use only one of redaction and pii_redaction', $lineNo);
+                }
+                if (isset($seenTop['premise_guard'], $seenTop['anti_gaslighting'])) {
+                    throw new GuardsPolicyParseException('Use only one of premise_guard and anti_gaslighting', $lineNo);
+                }
 
                 switch ($key) {
+                    case 'deny_paths':
+                        $topPaths = $rawVal === '' ? [] : self::parseInlineList($rawVal, $lineNo, $key);
+                        if ($rawVal === '') {
+                            $activeListOwner = $key;
+                        }
+                        break;
                     case '$schema':
-                        self::parseYamlString($rawVal, $lineNo);
+                        self::parseListString($rawVal, $lineNo, '');
                         break;
                     case 'guards_spec':
                         $spec = self::parseYamlString($rawVal, $lineNo);
                         if ($spec !== '1.0') {
-                            throw new GuardsPolicyParseException("Unsupported guards_spec '{$spec}' (expected '1.0')", $lineNo);
+                            throw new GuardsPolicyParseException("this file is written for {$spec}, and this program reads 1.0. Update the program", $lineNo);
                         }
                         $policy['guardsSpec'] = $spec;
-                        $sawGuardsSpec = true;
                         break;
                     case 'issuer':
-                        $policy['issuer'] = self::parseYamlString($rawVal, $lineNo);
+                        $policy['issuer'] = self::parseListString($rawVal, $lineNo, '');
                         break;
                     case 'standard':
-                        $policy['standard'] = self::parseYamlString($rawVal, $lineNo);
+                        $policy['standard'] = self::parseListString($rawVal, $lineNo, '');
                         break;
                     case 'license':
-                        $policy['license'] = self::parseYamlString($rawVal, $lineNo);
+                        $policy['license'] = self::parseListString($rawVal, $lineNo, '');
                         break;
                     case 'mode':
                         $mode = self::parseYamlString($rawVal, $lineNo);
@@ -288,18 +320,24 @@ final class Guards
                         $policy['mode'] = $mode;
                         break;
                     case 'preset':
-                        $policy['preset'] = self::parseYamlString($rawVal, $lineNo);
+                        $preset = self::parseListString($rawVal, $lineNo, '');
+                        if (!in_array($preset, ['coding-agent', 'support-vault', 'clinical-building-block', 'custom'], true)) {
+                            throw new GuardsPolicyParseException("Unknown preset '{$preset}'", $lineNo);
+                        }
+                        $policy['preset'] = $preset;
                         break;
                     case 'allow_subdir_relax':
                         $policy['allowSubdirRelax'] = self::parseYamlBool($rawVal, $key, $lineNo);
                         break;
                     case 'boundaries':
+                    case 'redaction':
+                    case 'anti_gaslighting':
                     case 'pii_redaction':
                     case 'premise_guard':
                         if ($rawVal !== '' && $rawVal !== '{}') {
                             throw new GuardsPolicyParseException("Section '{$key}' must be a mapping", $lineNo);
                         }
-                        $currentSection = $key;
+                        $currentSection = $rawVal === '' ? $key : null;
                         $seenNested[$key] = [];
                         break;
                 }
@@ -310,8 +348,8 @@ final class Guards
                 throw new GuardsPolicyParseException("Unexpected indented key '{$key}' outside section", $lineNo);
             }
 
-            if ($indent >= 4 && $currentSection === 'pii_redaction' && $inVaultAllowTools) {
-                $currentVaultTool = $key;
+            if ($indent === 4 && $inVaultAllowTools) {
+                $currentVaultTool = $rawVal === '' ? $key : null;
                 if (array_key_exists($key, $policy['piiRedaction']['vaultAllowTools'])) {
                     throw new GuardsPolicyParseException("Duplicate vault_allow_tools entry '{$key}'", $lineNo);
                 }
@@ -333,7 +371,7 @@ final class Guards
             if (isset($seenNested[$currentSection][$key])) {
                 throw new GuardsPolicyParseException("Duplicate key '{$key}' in '{$currentSection}'", $lineNo);
             }
-            $seenNested[$currentSection][$key] = true;
+            $seenNested[$currentSection][$key] = $lineNo;
 
             if ($currentSection === 'boundaries') {
                 if (!in_array($key, self::VALID_BOUNDARY_KEYS, true)) {
@@ -341,9 +379,12 @@ final class Guards
                 }
                 $action = self::parseYamlString($rawVal, $lineNo);
                 self::applyBoundaryAction($policy['boundaries'], $key, $action, $lineNo);
-            } elseif ($currentSection === 'pii_redaction') {
+            } elseif ($currentSection === 'pii_redaction' || $currentSection === 'redaction') {
+                if ($key === 'deny_paths' && $currentSection === 'redaction') {
+                    throw new GuardsPolicyParseException('Write deny_paths at the top level', $lineNo);
+                }
                 if (!in_array($key, self::VALID_PII_KEYS, true)) {
-                    throw new GuardsPolicyParseException("Unknown pii_redaction key '{$key}'", $lineNo);
+                    throw new GuardsPolicyParseException("Unknown {$currentSection} key '{$key}'", $lineNo);
                 }
                 switch ($key) {
                     case 'enabled':
@@ -355,28 +396,28 @@ final class Guards
                     case 'style':
                         $style = self::parseYamlString($rawVal, $lineNo);
                         if (!in_array($style, self::VALID_STYLES, true)) {
-                            throw new GuardsPolicyParseException("Invalid pii_redaction.style '{$style}'", $lineNo);
+                            throw new GuardsPolicyParseException("Invalid {$currentSection}.style '{$style}'", $lineNo);
                         }
                         $policy['piiRedaction']['style'] = $style;
                         break;
                     case 'holdback_chars':
-                        $hb = self::parseYamlInt($rawVal, $key, $lineNo);
+                        $hb = self::parseYamlInt($rawVal, "{$currentSection}.{$key}", $lineNo);
                         if ($hb < 64 || $hb > 1024) {
-                            throw new GuardsPolicyParseException("holdback_chars {$hb} out of range [64, 1024]", $lineNo);
+                            throw new GuardsPolicyParseException("{$currentSection}.holdback_chars {$hb} out of range [64, 1024]", $lineNo);
                         }
                         $policy['piiRedaction']['holdbackChars'] = $hb;
                         break;
                     case 'max_token_chars':
-                        $mt = self::parseYamlInt($rawVal, $key, $lineNo);
+                        $mt = self::parseYamlInt($rawVal, "{$currentSection}.{$key}", $lineNo);
                         if ($mt < 64 || $mt > 16384) {
-                            throw new GuardsPolicyParseException("max_token_chars {$mt} out of range [64, 16384]", $lineNo);
+                            throw new GuardsPolicyParseException("{$currentSection}.max_token_chars {$mt} out of range [64, 16384]", $lineNo);
                         }
                         $policy['piiRedaction']['maxTokenChars'] = $mt;
                         break;
                     case 'max_block_chars':
-                        $mb = self::parseYamlInt($rawVal, $key, $lineNo);
+                        $mb = self::parseYamlInt($rawVal, "{$currentSection}.{$key}", $lineNo);
                         if ($mb < 256 || $mb > 65536) {
-                            throw new GuardsPolicyParseException("max_block_chars {$mb} out of range [256, 65536]", $lineNo);
+                            throw new GuardsPolicyParseException("{$currentSection}.max_block_chars {$mb} out of range [256, 65536]", $lineNo);
                         }
                         $policy['piiRedaction']['maxBlockChars'] = $mb;
                         break;
@@ -406,13 +447,13 @@ final class Guards
                         } else {
                             $parsedList = self::parseInlineList($rawVal, $lineNo, $key);
                             foreach ($parsedList as $item) {
-                                self::validateListElement($key, $item, $lineNo);
+                                self::validateListElement($key, $item, $lineNo, $limit);
                             }
                             $policy['piiRedaction'][$field] = $parsedList;
                         }
                         break;
                 }
-            } elseif ($currentSection === 'premise_guard') {
+            } elseif ($currentSection === 'premise_guard' || $currentSection === 'anti_gaslighting') {
                 if (!in_array($key, self::VALID_PREMISE_KEYS, true)) {
                     throw new GuardsPolicyParseException("Unknown premise_guard key '{$key}'", $lineNo);
                 }
@@ -424,7 +465,7 @@ final class Guards
                         $policy['premiseGuard']['cueGate'] = self::parseYamlBool($rawVal, $key, $lineNo);
                         break;
                     case 'min_confidence':
-                        if (preg_match('~\A[0-9]+(?:\.[0-9]+)?\z~', $rawVal) !== 1) {
+                        if (preg_match('~\A-?[0-9]+(?:\.[0-9]+)?\z~', $rawVal) !== 1) {
                             throw new GuardsPolicyParseException("Invalid premise_guard.min_confidence '{$rawVal}'", $lineNo);
                         }
                         $mc = (float) $rawVal;
@@ -447,112 +488,196 @@ final class Guards
             }
         }
 
-        if (!$sawGuardsSpec) {
-            throw new GuardsPolicyParseException("Missing required 'guards_spec: \"1.0\"' field in frontmatter", 1);
+        if ($pending !== null) {
+            throw new GuardsPolicyParseException("Give {$pending[1]} a value or an indented entry", $pending[2]);
+        }
+        if ($closeIdx === count($lines)) {
+            throw new GuardsPolicyParseException("Unclosed YAML frontmatter delimiter '---'", $closeIdx);
         }
 
+        // Keep line numbers so a merge can distinguish omitted values from explicit defaults.
+        foreach ($seenNested['pii_redaction'] ?? [] as $key => $line) {
+            unset($seenTop['pii_redaction']);
+            $seenTop["pii_redaction.{$key}"] = $line;
+        }
+        $policy['_sourceLines'] = $seenTop;
+        foreach (['presets', 'categories', 'allowlist', 'denylist'] as $field) {
+            $items = $policy['piiRedaction'][$field] ?? [];
+            if (count($items) > 1) {
+                $policy['piiRedaction'][$field] = array_values(array_unique($items));
+            }
+        }
+        foreach ($policy['piiRedaction']['vaultAllowTools'] as $tool => $args) {
+            $policy['piiRedaction']['vaultAllowTools'][$tool] = array_values(array_unique($args));
+        }
+        $legacy = isset($seenTop['pii_redaction.deny_paths']);
+        if ($topPaths !== null || $legacy) {
+            $nested = $legacy ? $policy['piiRedaction']['denyPaths'] : [];
+            $policy['piiRedaction']['denyPaths'] = self::uniquePaths($topPaths ?? [], $nested);
+        }
         return $policy;
     }
 
     /**
-     * @param array<string, mixed> $parent
-     * @param array<string, mixed> $child
-     * @return array<string, mixed>
+     * Read only the two lists. Skip other sections by indentation.
+     *
+     * @return list<string>
      */
-    public static function mergePolicies(array $parent, array $child): array
+    private static function subfolderPaths(string $markdown): array
     {
-        $p = array_replace_recursive(self::defaultPolicy(), $parent);
-        $c = array_replace_recursive(self::defaultPolicy(), $child);
-        if (array_key_exists('denyPaths', $parent['piiRedaction'] ?? [])) {
-            $p['piiRedaction']['denyPaths'] = $parent['piiRedaction']['denyPaths'];
+        $lines = self::policyLines($markdown);
+        if ($lines[0] !== '---') {
+            return [];
         }
-        if (array_key_exists('presets', $parent['piiRedaction'] ?? [])) {
-            $p['piiRedaction']['presets'] = $parent['piiRedaction']['presets'];
-        }
-        if (array_key_exists('denyPaths', $child['piiRedaction'] ?? [])) {
-            $c['piiRedaction']['denyPaths'] = $child['piiRedaction']['denyPaths'];
-        }
-        if (array_key_exists('presets', $child['piiRedaction'] ?? [])) {
-            $c['piiRedaction']['presets'] = $child['piiRedaction']['presets'];
-        }
-
-        if (!empty($p['allowSubdirRelax'])) {
-            $relaxed = $c;
-            $relaxed['allowSubdirRelax'] = !empty($p['allowSubdirRelax']) && !empty($c['allowSubdirRelax']);
-            return $relaxed;
-        }
-
-        $pPr = $p['piiRedaction'];
-        $cPr = $c['piiRedaction'];
-
-        $parentAllow = array_fill_keys($pPr['allowlist'] ?? [], true);
-        $mergedAllow = [];
-        foreach (($cPr['allowlist'] ?? []) as $item) {
-            if (isset($parentAllow[$item]) && !in_array($item, $mergedAllow, true)) {
-                $mergedAllow[] = $item;
+        $lists = [];
+        $legacy = false;
+        $active = null;
+        $count = count($lines);
+        for ($i = 1; $i < $count; $i++) {
+            $line = $i + 1;
+            $raw = $lines[$i];
+            if (str_contains($raw, "\r")) {
+                throw new GuardsPolicyParseException('Use LF or CR LF for line endings', $line);
             }
-        }
-
-        $mergedVault = [];
-        foreach (($pPr['vaultAllowTools'] ?? []) as $tool => $pFields) {
-            if (!isset($cPr['vaultAllowTools'][$tool])) {
+            $text = ltrim($raw, ' ');
+            if ($text === '' || $text[0] === '#') {
                 continue;
             }
-            $cFields = $cPr['vaultAllowTools'][$tool];
-            $inter = array_values(array_filter($pFields, static fn(string $f): bool => in_array($f, $cFields, true)));
-            if ($inter !== []) {
-                $mergedVault[$tool] = $inter;
+            $indent = strlen($raw) - strlen($text);
+            if ($active !== null) {
+                [$level, $start, $block] = $active;
+                if ($indent > $level || $text === '-' || str_starts_with($text, '- ')) {
+                    $item = trim(self::stripInlineComment($text, $line), ' ');
+                    if (!$block || $indent !== $level + 2 || !str_starts_with($item, '- ')) {
+                        throw new GuardsPolicyParseException('Indent each deny_paths entry two spaces and use -', $line);
+                    }
+                    $lists[$level][] = self::parseListString(trim(substr($item, 2), ' '), $line, 'deny_paths');
+                    continue;
+                }
+                if ($block && $lists[$level] === []) {
+                    throw new GuardsPolicyParseException('Give deny_paths a list or []', $start);
+                }
+                $active = null;
+            }
+            if ($raw === '---') {
+                return array_merge($lists[0] ?? [], $lists[2] ?? []);
+            }
+            if ($indent === 0) {
+                $legacy = false;
+            } elseif ($indent !== 2 || !$legacy) {
+                continue;
+            }
+            if (!preg_match('/^(["\']?)(deny_paths|pii_redaction)\1 *:/', $text, $match)) {
+                if (preg_match('/^[\p{Cc}\p{Z}]*(["\']?)deny_paths\1[\p{Cc}\p{Z}]*:/u', $text)) {
+                    throw new GuardsPolicyParseException('Use only spaces around deny_paths', $line);
+                }
+                continue;
+            }
+            $tail = substr($text, strlen($match[0]));
+            if ($match[2] === 'pii_redaction') {
+                if ($indent === 0) {
+                    $legacy = trim(self::stripInlineComment($tail), ' ') === '';
+                }
+                continue;
+            }
+            if ($tail !== '' && $tail[0] !== ' ') {
+                if (self::findKeyColon($text) >= 0) {
+                    continue;
+                }
+                throw new GuardsPolicyParseException('Use a space after deny_paths:', $line);
+            }
+            if (isset($lists[$indent])) {
+                throw new GuardsPolicyParseException('Write deny_paths once at this level using spaces', $line);
+            }
+            $value = trim(self::stripInlineComment($tail, $line), ' ');
+            $lists[$indent] = $value === '' ? [] : self::parseInlineList($value, $line, 'deny_paths');
+            $active = [$indent, $line, $value === ''];
+        }
+        throw new GuardsPolicyParseException("Unclosed YAML frontmatter delimiter '---'", $count);
+    }
+
+    /**
+     * @param array<string, mixed> $parent
+     * @param string|array<string, mixed> $child
+     * @return array<string, mixed>
+     */
+    public static function mergePolicies(array $parent, string|array $child, string $childFolder = ''): array
+    {
+        if (strpbrk($childFolder, '*?{}') !== false) {
+            throw new GuardsPolicyParseException('Use a literal folder without * ? { }', 0, null, $childFolder);
+        }
+        if (in_array('..', explode('/', str_replace('\\', '/', $childFolder)), true)) {
+            throw new GuardsPolicyParseException('Use a child folder without ..', 0, null, $childFolder);
+        }
+        $folder = self::normalizePosixPath($childFolder);
+        if (str_starts_with($folder, '!')) {
+            throw new GuardsPolicyParseException('Remove the leading ! from the folder', 0, null, $folder);
+        }
+        if (is_string($child)) {
+            try {
+                $paths = self::subfolderPaths($child);
+            } catch (GuardsPolicyParseException $e) {
+                throw new GuardsPolicyParseException($e->reason, $e->policyLine, $e, $folder);
+            }
+        } elseif (isset($child['_sourceLines'])) {
+            $source = $child['_sourceLines'];
+            $declared = isset($source['deny_paths']) || isset($source['pii_redaction.deny_paths']);
+            $paths = $declared ? $child['piiRedaction']['denyPaths'] : [];
+        } else {
+            throw new GuardsPolicyParseException('Pass the child GUARDS.md text or a parsed policy');
+        }
+        if ($paths !== []) {
+            $scoped = [];
+            foreach ($paths as $pattern) {
+                $scoped[] = $folder === '' ? $pattern : $folder . '/' . ltrim($pattern, '/');
+            }
+            $parent['piiRedaction']['denyPaths'] = self::uniquePaths($parent['piiRedaction']['denyPaths'], $scoped);
+        }
+        return $parent;
+    }
+
+    /** Keep the prose and bring over the mode and closed paths from GUARDRAILS.md. */
+    public static function convertGuardrails(string $source): string
+    {
+        $body = str_replace(["\r\n", "\r"], "\n", $source);
+        $mode = 'enforce';
+        $paths = self::defaultPolicy()['piiRedaction']['denyPaths'];
+        if (str_starts_with($body, "---\n")) {
+            $lines = explode("\n", $body);
+            $inPaths = false;
+            foreach (array_slice($lines, 1, null, true) as $index => $line) {
+                if ($line === '---') {
+                    $body = implode("\n", array_slice($lines, $index + 1));
+                    break;
+                }
+                $text = trim(self::stripInlineComment($line));
+                if ($text === '') {
+                    continue;
+                }
+                if ($inPaths && str_starts_with($text, '- ')) {
+                    $paths[] = self::parseListString(trim(substr($text, 2)), $index + 1, 'deny_paths');
+                    continue;
+                }
+                $inPaths = $text === 'deny_paths:';
+                if (str_starts_with($text, 'mode:')) {
+                    $mode = self::parseYamlString(trim(substr($text, 5)), $index + 1);
+                } elseif (!$inPaths && str_starts_with($text, 'deny_paths:')) {
+                    $extra = self::parseInlineList(trim(substr($text, 11)), $index + 1, 'deny_paths');
+                    $paths = self::uniquePaths($paths, $extra);
+                }
             }
         }
-
-        $mergedCategories = null;
-        if (($pPr['categories'] ?? null) !== null || ($cPr['categories'] ?? null) !== null) {
-            $mergedCategories = self::unionPreserve(self::expandCategories($pPr), self::expandCategories($cPr));
+        if (!in_array($mode, ['enforce', 'dry-run'], true)) {
+            throw new GuardsPolicyParseException('Use enforce or dry-run for mode');
         }
-
-        $pB = $p['boundaries'];
-        $cB = $c['boundaries'];
-        $pPg = $p['premiseGuard'];
-        $cPg = $c['premiseGuard'];
-
-        return [
-            'guardsSpec' => '1.0',
-            'issuer' => $p['issuer'],
-            'standard' => $p['standard'],
-            'license' => $p['license'],
-            'mode' => ($p['mode'] === 'enforce' || $c['mode'] === 'enforce') ? 'enforce' : 'dry-run',
-            'preset' => $c['preset'] === 'custom' ? 'custom' : $p['preset'],
-            'allowSubdirRelax' => false,
-            'boundaries' => [
-                'input' => self::stricterAction($pB['input'], $cB['input'], self::TEXT_RANK),
-                'toolCall' => self::stricterToolCall($pB['toolCall'], $cB['toolCall']),
-                'toolOutput' => self::stricterAction($pB['toolOutput'], $cB['toolOutput'], self::TEXT_RANK),
-                'streamOutput' => self::stricterAction($pB['streamOutput'], $cB['streamOutput'], self::TEXT_RANK),
-                'memoryWrite' => self::stricterAction($pB['memoryWrite'], $cB['memoryWrite'], self::MEMORY_WRITE_RANK),
-            ],
-            'piiRedaction' => [
-                'enabled' => !empty($pPr['enabled']) || !empty($cPr['enabled']),
-                'presets' => self::unionPreserve($pPr['presets'] ?? [], $cPr['presets'] ?? []),
-                'categories' => $mergedCategories,
-                'style' => $pPr['style'],
-                'codeDiffImmunity' => !empty($pPr['codeDiffImmunity']) && !empty($cPr['codeDiffImmunity']),
-                'holdbackChars' => max((int) $pPr['holdbackChars'], (int) $cPr['holdbackChars']),
-                'maxTokenChars' => max((int) $pPr['maxTokenChars'], (int) $cPr['maxTokenChars']),
-                'maxBlockChars' => max((int) $pPr['maxBlockChars'], (int) $cPr['maxBlockChars']),
-                'vaultEnabled' => !empty($pPr['vaultEnabled']) && !empty($cPr['vaultEnabled']),
-                'vaultAllowTools' => $mergedVault,
-                'denyPaths' => self::unionPreserve($pPr['denyPaths'] ?? [], $cPr['denyPaths'] ?? []),
-                'allowlist' => $mergedAllow,
-                'denylist' => self::unionPreserve($pPr['denylist'] ?? [], $cPr['denylist'] ?? []),
-            ],
-            'premiseGuard' => [
-                'enabled' => !empty($pPg['enabled']) || !empty($cPg['enabled']),
-                'cueGate' => !empty($pPg['cueGate']) && !empty($cPg['cueGate']),
-                'minConfidence' => min((float) $pPg['minConfidence'], (float) $cPg['minConfidence']),
-                'revisions' => ($pPg['revisions'] === 'deny' || $cPg['revisions'] === 'deny') ? 'deny' : 'allow',
-                'failOpen' => !empty($pPg['failOpen']) && !empty($cPg['failOpen']),
-            ],
-        ];
+        $result = "---\nguards_spec: \"1.0\"\nmode: {$mode}\ndeny_paths:\n";
+        foreach (array_unique($paths) as $pattern) {
+            $short = preg_replace('~^\*\*/(?=[^/]+$)~', '', $pattern);
+            $result .= "  - '" . str_replace("'", "''", $short) . "'\n";
+        }
+        $result .= "---\n\n" . trim($body) . "\n";
+        self::parsePolicy($result);
+        return $result;
     }
 
     /**
@@ -560,6 +685,9 @@ final class Guards
      */
     public static function matchDenyPath(string $path, array $patterns): bool
     {
+        foreach ($patterns as $pattern) {
+            self::validatePattern($pattern, 0);
+        }
         if ($path === '' || $patterns === []) {
             return false;
         }
@@ -567,12 +695,18 @@ final class Guards
         if ($norm === '') {
             return false;
         }
-        foreach ($patterns as $pat) {
-            if (!is_string($pat) || trim($pat) === '') {
-                continue;
+        $ending = '';
+        $lower = self::foldAscii($norm);
+        $names = explode('/', $lower);
+        foreach (['.example', '.sample', '.template', '.defaults', '.dist', '.schema', '.d.ts', '.pub'] as $suffix) {
+            if (str_ends_with($lower, $suffix)) {
+                $ending = $suffix;
+                break;
             }
-            $re = self::globToRegex($pat);
-            if (preg_match($re, $norm) === 1) {
+        }
+        foreach ($patterns as $pat) {
+            $pattern = self::foldAscii(self::normalizeDenyPattern($pat));
+            if (self::matchesPath($pattern, $names, $ending)) {
                 return true;
             }
         }
@@ -644,7 +778,7 @@ final class Guards
             if (!is_string($term)) {
                 continue;
             }
-            $tLen = strlen($term);
+            $tLen = self::codePointLength($term);
             $ceiling = min(65536, max($configuredMaxTok, $tLen));
             if ($tLen > $hb && $tLen <= $ceiling) {
                 $hb = $tLen;
@@ -652,12 +786,13 @@ final class Guards
         }
         // An allowed value can still grow into a denied identifier.
         foreach (($pr['allowlist'] ?? []) as $term) {
-            $hb = max($hb, min($configuredMaxTok, strlen($term)));
+            $hb = max($hb, min($configuredMaxTok, self::codePointLength($term)));
         }
         $holdback = max(64, $hb);
         $maxToken = max($holdback, $configuredMaxTok);
         $maxBlockRaw = (int) ($pr['maxBlockChars'] ?? 4096);
-        $maxBlock = max($maxToken, $maxBlockRaw > 0 ? $maxBlockRaw : 4096);
+        // An open key block can be discarded as soon as it fills the holdback.
+        $maxBlock = min($holdback, $maxBlockRaw > 0 ? $maxBlockRaw : 4096);
         $leftLimit = 96;
         $style = (string) ($pr['style'] ?? 'placeholder');
         $counts = [];
@@ -710,7 +845,8 @@ final class Guards
             }
 
             $buf .= $chunk;
-            if (strlen($buf) <= $holdback) {
+            $safeCut = self::tailStart($buf, $holdback);
+            if ($safeCut === 0) {
                 continue;
             }
 
@@ -725,11 +861,6 @@ final class Guards
                 }
             }
 
-            $safeCut = max(0, strlen($buf) - $holdback);
-            while ($safeCut > 0 && $safeCut < strlen($buf) && (ord($buf[$safeCut]) & 0xC0) === 0x80) {
-                $safeCut--;
-            }
-
             if ($pemActive) {
                 $oversizedEmitted = false;
                 $pemPos = 0;
@@ -737,7 +868,7 @@ final class Guards
                     $bStart = $pm[0][1];
                     $bEnd = $bStart + strlen($pm[0][0]);
                     if ($bStart >= $base && preg_match(self::PEM_END_RE, $window, $unused, 0, $bEnd) !== 1) {
-                        if (strlen($window) - $bStart > $maxBlock) {
+                        if (strlen($window) - $bStart > $maxBlock && self::codePointLength(substr($window, $bStart)) > $maxBlock) {
                             $prefixLen = $bStart - $base;
                             $emitted = '';
                             if ($prefixLen > 0) {
@@ -757,6 +888,7 @@ final class Guards
                             break;
                         }
                         $safeCut = min($safeCut, $bStart - $base);
+                        break;
                     }
                     $pemPos = $bEnd;
                 }
@@ -768,7 +900,9 @@ final class Guards
             $oversizedPrefixEmitted = false;
             foreach ($bufMatches as $m) {
                 if ($m['end'] === strlen($window)) {
-                    if ($m['category'] === 'CUSTOM_DENYLIST' && !empty($m['prefix']) && ($m['end'] - $m['start']) >= $maxToken) {
+                    if ($m['category'] === 'CUSTOM_DENYLIST' && !empty($m['prefix'])
+                        && $m['end'] - $m['start'] >= $maxToken
+                        && self::codePointLength(substr($window, $m['start'])) >= $maxToken) {
                         $prefixLen = $m['start'] - $base;
                         $emitted = '';
                         if ($prefixLen > 0) {
@@ -801,6 +935,10 @@ final class Guards
                     }
                 }
             }
+            if (preg_match(self::PENDING_MYSQL_PWD_RE, $window, $pm, PREG_OFFSET_CAPTURE) === 1
+                && $pm[0][1] >= $base && self::hasMysqlContext($window, $pm[0][1])) {
+                $safeCut = min($safeCut, $pm[0][1] - $base);
+            }
             if (preg_match(self::PENDING_JWT_RE, $window, $pJwt, PREG_OFFSET_CAPTURE) === 1) {
                 $jIdx = $pJwt[1][1];
                 if ($jIdx >= $base && strlen($pJwt[1][0]) <= $maxToken) {
@@ -810,18 +948,25 @@ final class Guards
 
             if ($safeCut > 0 && $safeCut < strlen($buf) && !self::isStreamSpace($buf[$safeCut - 1]) && !self::isStreamSpace($buf[$safeCut])) {
                 $tokStart = $safeCut;
-                while ($tokStart > 0 && !self::isStreamSpace($buf[$tokStart - 1]) && ($safeCut - $tokStart < $maxToken)) {
+                $tokenChars = 0;
+                while ($tokStart > 0 && !self::isStreamSpace($buf[$tokStart - 1]) && $tokenChars < $maxToken) {
                     $tokStart--;
+                    if ((ord($buf[$tokStart]) & 0xC0) !== 0x80) {
+                        $tokenChars++;
+                    }
                 }
-                if (($safeCut - $tokStart <= 64) && ($tokStart === 0 || self::isStreamSpace($buf[$tokStart - 1]))) {
+                if ($tokenChars <= 64 && ($tokStart === 0 || self::isStreamSpace($buf[$tokStart - 1]))) {
                     $safeCut = $tokStart;
                 } else {
                     $tokEnd = $safeCut;
                     $bufLen = strlen($buf);
-                    while ($tokEnd < $bufLen && !self::isStreamSpace($buf[$tokEnd]) && ($tokEnd - $tokStart < $maxToken)) {
+                    while ($tokEnd < $bufLen && !self::isStreamSpace($buf[$tokEnd]) && $tokenChars < $maxToken) {
+                        if ((ord($buf[$tokEnd]) & 0xC0) !== 0x80) {
+                            $tokenChars++;
+                        }
                         $tokEnd++;
                     }
-                    if ($tokEnd === $bufLen && ($tokEnd - $tokStart < $maxToken) && ($tokStart === 0 || self::isStreamSpace($buf[$tokStart - 1]))) {
+                    if ($tokEnd === $bufLen && $tokenChars < $maxToken && ($tokStart === 0 || self::isStreamSpace($buf[$tokStart - 1]))) {
                         $tokenSlice = substr($buf, $tokStart, $tokEnd - $tokStart);
                         if (str_contains($tokenSlice, '@') || str_contains($tokenSlice, '://')) {
                             $safeCut = $tokStart;
@@ -961,29 +1106,18 @@ final class Guards
             while (preg_match(self::PEM_BEGIN_RE, $text, $bm, PREG_OFFSET_CAPTURE, $pos) === 1) {
                 $bStart = $bm[0][1];
                 $bEnd = $bStart + strlen($bm[0][0]);
-                $matchEnd = null;
-                if (preg_match(self::PEM_END_RE, $text, $em, PREG_OFFSET_CAPTURE, $bEnd) === 1) {
-                    $eStart = $em[0][1];
-                    if ($eStart - $bEnd >= 1 && $eStart - $bEnd <= 16384) {
-                        $matchEnd = $eStart + strlen($em[0][0]);
-                    }
-                } elseif (strlen($text) - $bEnd <= 16384) {
-                    $matchEnd = strlen($text);
+                $matchEnd = preg_match(self::PEM_END_RE, $text, $em, PREG_OFFSET_CAPTURE, $bEnd) === 1
+                    ? $em[0][1] + strlen($em[0][0])
+                    : strlen($text);
+                if (!isset($allowSet[substr($text, $bStart, $matchEnd - $bStart)])) {
+                    $candidates[] = [
+                        'category' => 'PEM_PRIVATE_KEY',
+                        'secret' => true,
+                        'start' => $bStart,
+                        'end' => $matchEnd,
+                    ];
                 }
-                if ($matchEnd !== null) {
-                    $val = substr($text, $bStart, $matchEnd - $bStart);
-                    if (!isset($allowSet[$val])) {
-                        $candidates[] = [
-                            'category' => 'PEM_PRIVATE_KEY',
-                            'secret' => true,
-                            'start' => $bStart,
-                            'end' => $matchEnd,
-                        ];
-                    }
-                    $pos = $matchEnd > $pos ? $matchEnd : $bEnd;
-                } else {
-                    $pos = $bEnd;
-                }
+                $pos = $matchEnd;
             }
         }
 
@@ -1158,6 +1292,14 @@ final class Guards
                 're' => '~(?:^|(?<=[ \t\r\n\'"(]))(--(?:password|passwd|passphrase|pwd))(?:=|[ \t]{1,8})(?:"([^"\r\n]{6,256})"|\'([^\'\r\n]{6,256})\'|([^ \t\r\n\'"`;|&<>]{6,256}))~i',
                 'group' => -1,
                 'check' => 'pwd_val',
+            ],
+            [
+                'category' => 'PASSWORD',
+                'secret' => true,
+                'post' => false,
+                're' => '~(?<=[ \t])(-p)(?:"([^"\r\n]{8,128})"|\'([^\'\r\n]{8,128})\'|([^ \t\r\n\x0b\x0c\'"\x60;|&<>-][^ \t\r\n\x0b\x0c\'"\x60;|&<>]{7,127}))~',
+                'group' => -1,
+                'check' => 'pwd_mysql',
             ],
             [
                 'category' => 'PASSWORD',
@@ -1349,6 +1491,8 @@ final class Guards
                     $valid = self::isValidEnvSecretValue($val);
                 } elseif ($check === 'pwd_kv') {
                     $valid = self::isValidPasswordKv($m[1][0], $val, $text, $m[1][1] + strlen($m[1][0]), $vStart);
+                } elseif ($check === 'pwd_mysql') {
+                    $valid = self::hasMysqlContext($text, $m0Start) && self::isValidPasswordValue($val);
                 } elseif ($check === 'pwd_val') {
                     $valid = self::isValidPasswordValue($val);
                 } elseif ($check === 'iban') {
@@ -1603,6 +1747,14 @@ final class Guards
         return preg_match(self::ROUTING_CUE_RE, substr($fullText, $cueStart, $startIdx - $cueStart)) === 1;
     }
 
+    // The attached -p value is a password only in a MySQL client command.
+    private static function hasMysqlContext(string $text, int $flagStart): bool
+    {
+        $start = max(0, $flagStart - 64);
+        $left = substr($text, $start, $flagStart - $start);
+        return preg_match('~\b(?:mysql|mysqldump|mysqladmin|mariadb)\b~i', $left) === 1;
+    }
+
     private static function isValidPasswordKv(string $key, string $val, string $fullText, int $keyEnd, int $valStart): bool
     {
         if ($key === '' || $key === 'PWD' || $key === 'OLDPWD') {
@@ -1743,6 +1895,32 @@ final class Guards
         return [$bytes, ''];
     }
 
+    // All match offsets are bytes. Only complete UTF-8 chunks reach the stream window.
+    private static function codePointLength(string $text): int
+    {
+        return strlen($text) - preg_match_all('/[\x80-\xbf]/', $text);
+    }
+
+    private static function tailStart(string $text, int $chars): int
+    {
+        $end = strlen($text);
+        $cut = $end - $chars;
+        if ($cut <= 0) {
+            return 0;
+        }
+        // In ASCII the byte offset is already exact.
+        if (!preg_match('/[\x80-\xbf]/', $text, $unused, 0, $cut)) {
+            return $cut;
+        }
+        while ($end > 0 && $chars > 0) {
+            $end--;
+            if ((ord($text[$end]) & 0xC0) !== 0x80) {
+                $chars--;
+            }
+        }
+        return $end;
+    }
+
     private static function trimLeftContextUtf8(string $combinedLeft, int $maxBytes): string
     {
         $len = strlen($combinedLeft);
@@ -1785,10 +1963,11 @@ final class Guards
     {
         $norm = str_replace('\\', '/', $pattern);
         if (str_starts_with($norm, './')) {
-            while (str_starts_with($norm, './')) {
-                $norm = substr($norm, 2);
+            $start = 2;
+            while (substr($norm, $start, 2) === './') {
+                $start += 2;
             }
-            $norm = '/' . $norm;
+            $norm = '/' . substr($norm, $start);
         }
         $folder = strlen($norm) > 1 && str_ends_with($norm, '/');
         if ($norm !== '' && !str_contains($folder ? substr($norm, 0, -1) : $norm, '/')) {
@@ -1797,36 +1976,79 @@ final class Guards
         if ($folder) {
             $norm .= '**';
         }
-        $norm = ltrim($norm, '/');
-        return str_contains($norm, '/') ? $norm : '/' . $norm;
+        return $folder ? ltrim($norm, '/') : $norm;
     }
 
-    private static function globToRegex(string $pattern): string
+    private static function foldAscii(string $text): string
     {
-        $norm = ltrim(self::normalizeDenyPattern(trim($pattern)), '/');
-        $buf = '~^';
-        $i = 0;
-        $n = strlen($norm);
-        while ($i < $n) {
-            if ($i + 3 <= $n && substr($norm, $i, 3) === '**/') {
-                $buf .= '(?:.*/)?';
-                $i += 3;
-            } elseif ($i + 2 <= $n && substr($norm, $i, 2) === '**') {
-                $buf .= '.*';
-                $i += 2;
-            } elseif ($norm[$i] === '*') {
-                $buf .= '[^/]*';
+        return strtr($text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz');
+    }
+
+    /** @param list<string> $pattern */
+    private static function matchesName(array $pattern, string $name): bool
+    {
+        // Split UTF-8 characters so ? consumes one character even without mbstring.
+        $chars = preg_split('//u', $name, -1, PREG_SPLIT_NO_EMPTY);
+        if ($chars === false) {
+            // A name containing undecodable bytes uses bytes for both operands.
+            $chars = str_split($name);
+            $pattern = str_split(implode('', $pattern));
+        }
+        $i = $j = $retry = 0;
+        $star = -1;
+        while ($j < count($chars)) {
+            $ch = $pattern[$i] ?? null;
+            if ($ch === '*') {
+                $star = $i++;
+                $retry = $j;
+            } elseif ($ch === '?' || $ch === $chars[$j]) {
                 $i++;
-            } elseif ($norm[$i] === '?') {
-                $buf .= '[^/]';
-                $i++;
+                $j++;
+            } elseif ($star >= 0) {
+                // Only the most recent star needs to grow on a mismatch.
+                $i = $star + 1;
+                $j = ++$retry;
             } else {
-                $buf .= preg_quote($norm[$i], '~');
-                $i++;
+                return false;
             }
         }
-        $buf .= '$~is';
-        return $buf;
+        while (($pattern[$i] ?? null) === '*') {
+            $i++;
+        }
+        return $i === count($pattern);
+    }
+
+    /** @param list<string> $names */
+    private static function matchesPath(string $pattern, array $names, string $ending): bool
+    {
+        // Each row says which path prefixes match the pattern so far.
+        $parts = explode('/', ltrim($pattern, '/'));
+        $size = count($names);
+        $row = array_fill(0, $size + 1, false);
+        $row[0] = true;
+        foreach ($parts as $index => $part) {
+            if ($part === '**') {
+                if ($index === count($parts) - 1) {
+                    // A folder rule needs at least one name below the folder.
+                    return in_array(true, array_slice($row, 0, $size), true);
+                }
+                for ($j = 1; $j <= $size; $j++) {
+                    $row[$j] = $row[$j] || $row[$j - 1];
+                }
+                continue;
+            }
+            $chars = preg_split('//u', $part, -1, PREG_SPLIT_NO_EMPTY);
+            if ($chars === false) {
+                throw new \InvalidArgumentException('Use UTF-8 in patterns');
+            }
+            for ($j = $size; $j > 0; $j--) {
+                $row[$j] = $row[$j - 1] && self::matchesName($chars, $names[$j - 1]);
+            }
+            $row[0] = false;
+        }
+        // A matching ancestor closes the file regardless of its ending.
+        return in_array(true, array_slice($row, 1, -1), true)
+            || ($row[$size] && str_ends_with($pattern, $ending));
     }
 
     /**
@@ -1834,31 +2056,14 @@ final class Guards
      * @param array<int, string> $b
      * @return array<int, string>
      */
-    private static function unionPreserve(array $a, array $b): array
+    private static function uniquePaths(array $a, array $b): array
     {
-        $out = [];
+        // Bare names already have **/ in the normalized list.
+        $first = [];
         foreach (array_merge($a, $b) as $item) {
-            if (!in_array($item, $out, true)) {
-                $out[] = $item;
-            }
+            $first[self::foldAscii(ltrim($item, '/'))] ??= $item;
         }
-        return $out;
-    }
-
-    /**
-     * @param array<string, int> $rank
-     */
-    private static function stricterAction(string $a, string $b, array $rank): string
-    {
-        return ($rank[$a] ?? 0) >= ($rank[$b] ?? 0) ? $a : $b;
-    }
-
-    private static function stricterToolCall(string $a, string $b): string
-    {
-        if (($a === 'block_secrets' && $b === 'redact') || ($a === 'redact' && $b === 'block_secrets')) {
-            return 'block';
-        }
-        return self::stricterAction($a, $b, self::TOOL_CALL_RANK);
+        return array_values($first);
     }
 
     /**
@@ -1895,7 +2100,7 @@ final class Guards
                 if (!isset(self::MEMORY_WRITE_RANK[$action])) {
                     throw new GuardsPolicyParseException("Invalid boundaries.memory_write action '{$action}'", $lineNo);
                 }
-                $boundaries['memoryWrite'] = $action;
+                $boundaries['memoryWrite'] = $action === 'verify_and_redact' ? 'redact' : $action;
                 break;
         }
     }
@@ -1914,16 +2119,87 @@ final class Guards
         );
     }
 
-    private static function validateListElement(string $key, string $value, int $lineNo): void
+    /** @return list<string> */
+    private static function policyLines(string $markdown, bool $root = false): array
     {
+        if (str_starts_with($markdown, "\xEF\xBB\xBF")) {
+            $markdown = substr($markdown, 3);
+        }
+        $lines = explode("\n", str_replace("\r\n", "\n", $markdown));
+        if (preg_match('//u', $markdown) !== 1) {
+            if ($root && $lines[0] === '---') {
+                self::headerSettings($lines, false);
+            }
+            foreach ($lines as $i => $line) {
+                if (preg_match('//u', $line) !== 1) {
+                    throw new GuardsPolicyParseException('Save the file as UTF-8', $i + 1);
+                }
+            }
+        }
+        return $lines;
+    }
+
+    /**
+     * Check the version first and find the limit even if denylist comes first.
+     * @param list<string> $lines
+     * @return array{int, int}
+     */
+    private static function headerSettings(array $lines, bool $requireVersion = true): array
+    {
+        $closeIdx = count($lines);
+        $found = $redaction = false;
+        $limit = null;
+        for ($i = 1; $i < $closeIdx; $i++) {
+            $raw = $lines[$i];
+            if ($raw === '---') {
+                $closeIdx = $i;
+                break;
+            }
+            if (preg_match('/^ *(?:#|$)/D', $raw)) {
+                continue;
+            }
+            if ($raw[0] !== ' ') {
+                $redaction = preg_match('/^(["\']?)(?:pii_)?redaction\1 *: *(?: #.*)?$/D', $raw) === 1;
+                if (!preg_match('/^(["\']?)guards_spec\1 *:(?= |$)/D', $raw, $match)) {
+                    continue;
+                }
+                $found = true;
+                $value = trim(self::stripInlineComment(substr($raw, strlen($match[0]))), ' ');
+                if ($value === '' || preg_match('//u', $value) !== 1 || self::hasBadBlank($value)) {
+                    continue;
+                }
+                try {
+                    $spec = self::parseYamlString($value, $i + 1);
+                } catch (GuardsPolicyParseException) {
+                    continue; // Report malformed quotes in file order.
+                }
+                if ($spec !== '1.0') {
+                    throw new GuardsPolicyParseException(
+                        "this file is written for {$spec}, and this program reads 1.0. Update the program", $i + 1
+                    );
+                }
+            } elseif ($redaction && $limit === null
+                && preg_match('/^  (["\']?)max_token_chars\1 *: +0*([0-9]{1,5}) *(?: #.*)?$/D', $raw, $match)
+                && (int) $match[2] >= 64 && (int) $match[2] <= 16384) {
+                $limit = (int) $match[2];
+            }
+        }
+        if ($requireVersion && !$found) {
+            throw new GuardsPolicyParseException('Add guards_spec: "1.0"', 1);
+        }
+        return [$closeIdx, $limit ?? 2048];
+    }
+
+    private static function validateListElement(string $key, string $value, int $lineNo, int $limit): void
+    {
+        if ($key === 'denylist' && self::codePointLength($value) > $limit) {
+            throw new GuardsPolicyParseException("denylist entry exceeds max_token_chars ({$limit})", $lineNo);
+        }
         if ($key === 'presets' && !in_array($value, self::VALID_PRESETS, true)) {
-            throw new GuardsPolicyParseException("Unknown pii_redaction preset '{$value}'", $lineNo);
+            throw new GuardsPolicyParseException("Unknown preset '{$value}'", $lineNo);
         }
         if ($key === 'categories' && !in_array($value, self::allCategories(), true)) {
-            throw new GuardsPolicyParseException("Unknown pii_redaction category '{$value}'", $lineNo);
-        }
-        if ($key === 'deny_paths' && trim($value) === '') {
-            throw new GuardsPolicyParseException('deny_paths entries must not be empty', $lineNo);
+            throw new GuardsPolicyParseException("Unknown category '{$value}'", $lineNo);
         }
     }
 
@@ -1944,38 +2220,54 @@ final class Guards
         return $count;
     }
 
-    private static function stripInlineComment(string $raw): string
+    private static function hasBadBlank(string $text): bool
     {
-        $inSingle = false;
-        $inDouble = false;
+        return preg_match('/[\p{Cc}\p{Z}]/u', str_replace(' ', '', $text)) === 1;
+    }
+
+    private static function stripInlineComment(string $raw, int $line = 0): string
+    {
+        if ($line && str_contains($raw, "\r")) {
+            throw new GuardsPolicyParseException('Use LF or CR LF for line endings', $line);
+        }
+        $quote = '';
+        $atStart = true;
+        $flow = $afterColon = false;
+        $start = 0;
         $len = strlen($raw);
         for ($i = 0; $i < $len; $i++) {
             $c = $raw[$i];
-            if ($inSingle) {
-                if ($c === "'") {
-                    if ($i + 1 < $len && $raw[$i + 1] === "'") {
-                        $i++;
-                    } else {
-                        $inSingle = false;
-                    }
-                }
-            } elseif ($inDouble) {
-                if ($c === '\\') {
+            if ($quote !== '') {
+                if ($quote === '"' && $c === '\\') {
                     $i++;
-                } elseif ($c === '"') {
-                    $inDouble = false;
+                } elseif ($c === "'" && $quote === "'" && ($raw[$i + 1] ?? '') === "'") {
+                    $i++;
+                } elseif ($c === $quote) {
+                    $quote = '';
+                    $start = $i + 1;
                 }
-            } else {
-                if ($c === "'") {
-                    $inSingle = true;
-                } elseif ($c === '"') {
-                    $inDouble = true;
-                } elseif ($c === '#' && ($i === 0 || $raw[$i - 1] === ' ' || $raw[$i - 1] === "\t")) {
-                    return rtrim(substr($raw, 0, $i));
+            } elseif ($atStart && ($c === "'" || $c === '"')) {
+                if ($line && self::hasBadBlank(substr($raw, $start, $i - $start))) {
+                    throw new GuardsPolicyParseException('Use only spaces outside quotes', $line);
                 }
+                $quote = $c;
+                $atStart = false;
+            } elseif ($c === '#' && ($i === 0 || $raw[$i - 1] === ' ')) {
+                break;
+            } elseif ($atStart && $c === '[') {
+                $flow = true;
+            } elseif ($flow && $c === ',') {
+                $atStart = true;
+            } elseif (!$flow && !$afterColon && $c === ':' && ($raw[$i + 1] ?? '') === ' ') {
+                $afterColon = $atStart = true;
+            } elseif ($c !== ' ') {
+                $atStart = $atStart && $c === '-' && ($raw[$i + 1] ?? '') === ' ';
             }
         }
-        return rtrim($raw);
+        if ($line && $quote === '' && self::hasBadBlank(substr($raw, $start))) {
+            throw new GuardsPolicyParseException('Use only spaces outside quotes', $line);
+        }
+        return rtrim(substr($raw, 0, $i), ' ');
     }
 
     private static function findKeyColon(string $line): int
@@ -2000,11 +2292,11 @@ final class Guards
                     $inDouble = false;
                 }
             } else {
-                if ($c === "'") {
+                if ($i === 0 && $c === "'") {
                     $inSingle = true;
-                } elseif ($c === '"') {
+                } elseif ($i === 0 && $c === '"') {
                     $inDouble = true;
-                } elseif ($c === ':' && ($i + 1 === $len || $line[$i + 1] === ' ' || $line[$i + 1] === "\t")) {
+                } elseif ($c === ':' && ($i + 1 === $len || $line[$i + 1] === ' ')) {
                     return $i;
                 }
             }
@@ -2014,11 +2306,7 @@ final class Guards
 
     private static function unquoteKeyIfNeeded(string $rawKey, int $lineNo): string
     {
-        if (
-            strlen($rawKey) >= 2
-            && ((str_starts_with($rawKey, '"') && str_ends_with($rawKey, '"'))
-                || (str_starts_with($rawKey, "'") && str_ends_with($rawKey, "'")))
-        ) {
+        if (str_starts_with($rawKey, '"') || str_starts_with($rawKey, "'")) {
             return self::parseYamlString($rawKey, $lineNo);
         }
         return $rawKey;
@@ -2026,6 +2314,7 @@ final class Guards
 
     private static function parseYamlBool(string $raw, string $key, int $lineNo): bool
     {
+        $raw = self::foldAscii($raw);
         if ($raw === 'true') {
             return true;
         }
@@ -2043,13 +2332,13 @@ final class Guards
         return (int) $raw;
     }
 
-    private static function parseYamlString(string $raw, int $lineNo): string
+    private static function parseYamlString(string $raw, int $lineNo, bool $allowStar = false): string
     {
         if ($raw === '') {
-            throw new GuardsPolicyParseException('Expected string value, got empty', $lineNo);
+            throw new GuardsPolicyParseException('Write a text value after the key', $lineNo);
         }
-        if (str_starts_with($raw, '[')) {
-            throw new GuardsPolicyParseException('Expected scalar string, got list', $lineNo);
+        if (str_contains('[{&|>@%`', $raw[0]) || (!$allowStar && $raw[0] === '*')) {
+            throw new GuardsPolicyParseException('Put quotes around this text', $lineNo);
         }
         if (str_starts_with($raw, '"')) {
             if (strlen($raw) < 2 || !str_ends_with($raw, '"')) {
@@ -2059,6 +2348,9 @@ final class Guards
             $limit = strlen($raw) - 1;
             for ($i = 1; $i < $limit; $i++) {
                 $c = $raw[$i];
+                if ($c === '"') {
+                    throw new GuardsPolicyParseException('Separate quoted entries with a comma', $lineNo);
+                }
                 if ($c === '\\') {
                     if ($i + 1 >= $limit) {
                         throw new GuardsPolicyParseException('Invalid trailing backslash', $lineNo);
@@ -2067,11 +2359,7 @@ final class Guards
                     $out .= match ($raw[$i]) {
                         '"' => '"',
                         '\\' => '\\',
-                        'n' => "\n",
-                        'r' => "\r",
-                        't' => "\t",
-                        '/' => '/',
-                        default => $raw[$i],
+                        default => '\\' . $raw[$i],
                     };
                 } else {
                     $out .= $c;
@@ -2083,20 +2371,67 @@ final class Guards
             if (strlen($raw) < 2 || !str_ends_with($raw, "'")) {
                 throw new GuardsPolicyParseException('Unterminated single-quoted string', $lineNo);
             }
-            return str_replace("''", "'", substr($raw, 1, -1));
+            $inner = substr($raw, 1, -1);
+            if (str_contains(str_replace("''", '', $inner), "'")) {
+                throw new GuardsPolicyParseException('Double a quote inside single quotes', $lineNo);
+            }
+            return str_replace("''", "'", $inner);
         }
         return $raw;
     }
 
     private static function parseListString(string $raw, int $lineNo, string $key): string
     {
+        if (!str_starts_with($raw, "'") && !str_starts_with($raw, '"') && self::hasBadBlank($raw)) {
+            throw new GuardsPolicyParseException('Use only spaces outside quotes', $lineNo);
+        }
+        if ($raw === '' || $raw === '-' || $raw === '?' || str_starts_with($raw, '- ') || str_starts_with($raw, '? ')) {
+            throw new GuardsPolicyParseException('Remove empty entries and put quotes around special text', $lineNo);
+        }
+        if (preg_match('/^(?:true|false|null|~|[+-]?(?:(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[+-]?[0-9]+)?|\.inf)|\.nan)$|^[^"\'].*:(?: |$)/D', self::foldAscii($raw))
+            || preg_match('/^(?:0x[0-9a-fA-F]+|0o[0-7]+)$/D', $raw)) {
+            throw new GuardsPolicyParseException('Put quotes around each text entry', $lineNo);
+        }
+        $value = self::parseYamlString($raw, $lineNo, $key === 'deny_paths');
+        if (trim($value, ' ') === '') {
+            throw new GuardsPolicyParseException('Remove the empty entry or write [] for an empty list', $lineNo);
+        }
         if ($key !== 'deny_paths') {
-            return self::parseYamlString($raw, $lineNo);
+            if (str_starts_with($raw, '!')) {
+                throw new GuardsPolicyParseException('Put quotes around text starting with !', $lineNo);
+            }
+            return $value;
         }
-        if (preg_match('/^(?:true|false|null|~|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.inf|\.nan)$|^[\[{]|^[^"\'].*:(?:[ \t]|$)/iD', $raw)) {
-            throw new GuardsPolicyParseException('Each deny_paths entry must be a string', $lineNo);
+        self::validatePattern($value, $lineNo);
+        return self::normalizeDenyPattern($value);
+    }
+
+    private static function validatePattern(string $value, int $lineNo): void
+    {
+        if (trim($value, ' ') === '' || preg_match('//u', $value) !== 1) {
+            throw new GuardsPolicyParseException('Write a non-empty UTF-8 pattern', $lineNo);
         }
-        return self::normalizeDenyPattern(self::parseYamlString($raw, $lineNo));
+        if (str_starts_with($value, '!')) {
+            throw new GuardsPolicyParseException('Remove ! and list only files to close', $lineNo);
+        }
+        if (str_contains($value, '{') || str_contains($value, '}')) {
+            throw new GuardsPolicyParseException('Write separate entries instead of braces', $lineNo);
+        }
+        if (str_contains($value, '\\')) {
+            throw new GuardsPolicyParseException('Use / between folders', $lineNo);
+        }
+        if ($value === '/' || $value === './' || str_contains($value, '//')) {
+            throw new GuardsPolicyParseException('Write a name between slashes and after a leading slash', $lineNo);
+        }
+        $path = str_starts_with($value, './') ? substr($value, 2) : $value;
+        foreach (explode('/', $path) as $part) {
+            if ($part === '.' || $part === '..') {
+                throw new GuardsPolicyParseException('Remove . and .. except for an initial ./', $lineNo);
+            }
+            if ($part !== '**' && str_contains($part, '**')) {
+                throw new GuardsPolicyParseException('Use * within a name and ** as a whole path part', $lineNo);
+            }
+        }
     }
 
     /**
@@ -2107,7 +2442,7 @@ final class Guards
         if (strlen($raw) < 2 || !str_starts_with($raw, '[') || !str_ends_with($raw, ']')) {
             throw new GuardsPolicyParseException("Expected YAML inline list '[...]', got '{$raw}'", $lineNo);
         }
-        $inner = trim(substr($raw, 1, -1));
+        $inner = trim(substr($raw, 1, -1), ' ');
         if ($inner === '') {
             return [];
         }
@@ -2122,10 +2457,8 @@ final class Guards
                 if ($inSingle || $inDouble) {
                     throw new GuardsPolicyParseException('Unterminated quote inside inline list', $lineNo);
                 }
-                $part = trim(substr($inner, $tokenStart, $i - $tokenStart));
-                if ($part !== '') {
-                    $result[] = self::parseListString($part, $lineNo, $key);
-                }
+                $part = trim(substr($inner, $tokenStart, $i - $tokenStart), ' ');
+                $result[] = self::parseListString($part, $lineNo, $key);
                 break;
             }
             $c = $inner[$i];
@@ -2144,12 +2477,14 @@ final class Guards
                     $inDouble = false;
                 }
             } else {
-                if ($c === "'") {
+                if ($i === $tokenStart && $c === ' ') {
+                    $tokenStart++;
+                } elseif ($i === $tokenStart && $c === "'") {
                     $inSingle = true;
-                } elseif ($c === '"') {
+                } elseif ($i === $tokenStart && $c === '"') {
                     $inDouble = true;
                 } elseif ($c === ',') {
-                    $part = trim(substr($inner, $tokenStart, $i - $tokenStart));
+                    $part = trim(substr($inner, $tokenStart, $i - $tokenStart), ' ');
                     if ($part === '') {
                         throw new GuardsPolicyParseException('Empty element in inline list', $lineNo);
                     }

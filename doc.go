@@ -4,7 +4,7 @@
 //
 // GUARDS.md is a simple, open format for AI agent guardrails: https://www.guards.md/
 //
-//	go get guards.md@v1.4.0
+//	go get guards.md@v1.5.0
 //
 // This package is for your own program. To set up a coding agent, run
 // npx guards-md init --hooks, which needs Node 18 or newer. To write a GUARDS.md
@@ -29,9 +29,8 @@
 //	func main() {
 //	    policy, err := guards.ParsePolicy(`---
 //	guards_spec: "1.0"
-//	pii_redaction:
-//	  deny_paths:
-//	    - "**/.env"
+//	deny_paths:
+//	  - ".env"
 //	---
 //	`)
 //	    if err != nil {
@@ -57,7 +56,11 @@
 //	.env: blocked
 //	src/index.ts: allowed
 //
-// Run the 69 cross-language conformance checks from a checkout of the repository:
+// To add paths from apps/pay/GUARDS.md, parse the root and call
+// MergeSubfolder(parent, childMarkdown, "apps/pay"). The folder is relative to the
+// configured root. Refuse the call if parsing or merging returns an error.
+//
+// Run the 226 cross-language conformance checks from a checkout of the repository:
 //
 //	go run ./cmd/guards-md verify-conformance
 package guards

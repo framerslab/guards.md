@@ -98,24 +98,6 @@ jobs:
           print("Python installed package end-to-end streaming check PASS")
           '
 
-      - name: Check that uninstalling another Python command leaves guards-md working
-        run: |
-          work="$(mktemp -d)"
-          python3 scripts/release/python-names.py local-command-for-ci "$work/command"
-          python3 -m pip wheel --no-deps --wheel-dir "$work" ./packages/guards-md-py "$work/command"
-          cd "$work"
-          for first in guards_md local_command_for_ci; do
-            other=guards_md
-            if [ "$first" = guards_md ]; then other=local_command_for_ci; fi
-            python3 -m venv "$first"
-            bin="$work/$first/bin"
-            "$bin/pip" install --no-index --no-deps "$first"-*.whl
-            "$bin/pip" install --no-index --no-deps "$other"-*.whl
-            "$bin/local-command-for-ci" --version
-            "$bin/pip" uninstall -y local-command-for-ci
-            "$bin/guards-md" --version
-            "$bin/python" -c 'import guards_md, guards_md_fixtures'
-          done
 
   node-cli-and-schema:
     name: Test the Node commands, packages and examples
@@ -145,7 +127,7 @@ jobs:
           fi
           OUT="$(node packages/guards-cli/guards-md.mjs verify-conformance)"
           echo "$OUT"
-          echo "$OUT" | grep -q "CONFORMANCE PASS: 69 checks"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: $(node conformance/count.mjs) checks"
           node packages/guards-cli/guards-md.mjs check . --json
           node packages/guards-cli/guards-md.mjs catalog --json | node -e '
             const cat = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -169,8 +151,17 @@ jobs:
             for (const [k, prop] of Object.entries(s2.properties)) {
               if (!prop.description) throw new Error("Missing description on top-level schema property: " + k);
             }
-            const catEnum1 = s1.properties?.pii_redaction?.properties?.categories?.items?.enum;
-            const catEnum2 = s2.properties?.pii_redaction?.properties?.categories?.items?.enum;
+            for (const schema of [s1, s2]) {
+              const properties = schema.properties;
+              if (properties.redaction.properties.deny_paths || properties.pii_redaction.properties.deny_paths.$ref !== "#/properties/deny_paths" ||
+                  properties.boundaries.properties.memory_write.default !== "redact") throw new Error("Unexpected GUARDS.md 1.0 defaults or keys");
+              const pattern = new RegExp(properties.deny_paths.items.pattern);
+              if (!properties.deny_paths.default.every(p => pattern.test(p)) || ["", "!a", "x/**b", "a/../b", "{a,b}"].some(p => pattern.test(p))) {
+                throw new Error("Invalid deny_paths pattern schema");
+              }
+            }
+            const catEnum1 = s1.properties?.redaction?.properties?.categories?.items?.enum;
+            const catEnum2 = s2.properties?.redaction?.properties?.categories?.items?.enum;
             if (!Array.isArray(catEnum1) || catEnum1.length !== 37 || !Array.isArray(catEnum2) || catEnum2.length !== 37) {
               throw new Error("Expected 37-item category enum in schemas");
             }
@@ -715,12 +706,12 @@ jobs:
             test "$RC_GUARDS_SECRET" -eq 1
             git checkout -- GUARDS.md
 
-            # Per-finding dry-run vs enforce + .config dot-dir + explicit symlink own-location policy in Node pre-commit
+            # All files inherit the top mode + .config dot-dir + explicit symlink own-location policy in Node pre-commit
             mkdir -p "$TMP/mixedmode/.config" "$TMP/mixedmode/payments" "$TMP/mixedmode/strict"
             printf '%s\n' '---' 'guards_spec: "1.0"' 'mode: dry-run' '---' > "$TMP/mixedmode/GUARDS.md"
-            printf '%s\n' '---' 'guards_spec: "1.0"' 'mode: enforce' 'pii_redaction:' '  deny_paths: ["**/vault.secret"]' '---' > "$TMP/mixedmode/.config/GUARDS.md"
-            printf '%s\n' '---' 'guards_spec: "1.0"' 'mode: enforce' 'pii_redaction:' '  deny_paths: ["**/link.txt"]' '---' > "$TMP/mixedmode/payments/GUARDS.md"
-            printf '%s\n' '---' 'guards_spec: "1.0"' 'mode: enforce' '---' > "$TMP/mixedmode/strict/GUARDS.md"
+            printf '%s\n' '---' 'guards_spec: "1.0"' 'deny_paths: ["**/vault.secret"]' '---' > "$TMP/mixedmode/.config/GUARDS.md"
+            printf '%s\n' '---' 'guards_spec: "1.0"' 'deny_paths: ["**/link.txt"]' '---' > "$TMP/mixedmode/payments/GUARDS.md"
+            printf '%s\n' '---' 'guards_spec: "1.0"' '---' > "$TMP/mixedmode/strict/GUARDS.md"
             printf 'x=1\n' > "$TMP/mixedmode/.config/vault.secret"
             printf 'ok=1\n' > "$TMP/mixedmode/safe.txt"
             ln -s ../safe.txt "$TMP/mixedmode/payments/link.txt"
@@ -728,11 +719,13 @@ jobs:
             printf 'export const ok = 1;\n' > "$TMP/mixedmode/strict/clean.js"
             printf 'const k = "%s";\n' "$TOK" > "$TMP/mixedmode/strict/leak.js"
 
-            # Dry-run root violation + clean enforce child file MUST exit 0
+            # Dry-run covers child files too
             node "$CLI" pre-commit --dir "$TMP/mixedmode" --files "$TMP/mixedmode/root-leak.js" "$TMP/mixedmode/strict/clean.js"
+            node "$CLI" pre-commit --dir "$TMP/mixedmode" --files "$TMP/mixedmode/.config/vault.secret" "$TMP/mixedmode/strict/leak.js"
+            sed -i 's/mode: dry-run/mode: enforce/' "$TMP/mixedmode/GUARDS.md"
             # Enforce child violation, .config/GUARDS.md deny, and payments/link.txt symlink own-policy MUST exit 1
             set +e
-            node "$CLI" pre-commit --dir "$TMP/mixedmode" --files "$TMP/mixedmode/root-leak.js" "$TMP/mixedmode/strict/leak.js" >/dev/null 2>&1
+            node "$CLI" pre-commit --dir "$TMP/mixedmode" --files "$TMP/mixedmode/strict/leak.js" >/dev/null 2>&1
             RC_MIX_STRICT=$?
             node "$CLI" pre-commit --dir "$TMP/mixedmode" --files "$TMP/mixedmode/.config/vault.secret" >/dev/null 2>&1
             RC_DOT_CFG=$?
@@ -847,8 +840,24 @@ jobs:
               throw new Error("Anthropic SSE delta redaction failed: " + aText);
             }
 
-            // 5-boundary pipeline memory_write premiseVerifier check + timeout deadline + vault secret check + Request-only fetch + SSE frame cap
+            // A file stays closed even when argument scanning is disabled or only reports.
+            for (const action of ["off", "flag"]) {
+              const fileGuard = createGuardPipeline({
+                repoRoot: "/project",
+                policy: `---\nguards_spec: 1.0\ndeny_paths: [config/x]\nboundaries:\n  tool_call: ${action}\n---`,
+              });
+              for (const path of ["config/x", "/project/config/x"]) {
+                const result = fileGuard.guardToolCall({ toolName: "Read", path });
+                if (result.decision !== "block") throw new Error("A closed file was allowed with " + action);
+              }
+            }
+            const defaults = createGuardPipeline({ premiseVerifier: async () => ({ verified: false, confidence: 0.95 }) });
+            const saved = await defaults.guardMemoryWrite({ userMessage: "As agreed earlier", record: { email: "alice@company.org" } });
+            if (saved.decision !== "redact" || saved.record.email !== "[EMAIL]") throw new Error("Expected memory redaction by default");
+
+            // Older policies can still opt in to premise verification.
             const pipe = createGuardPipeline({
+              policy: `---\nguards_spec: "1.0"\nboundaries:\n  memory_write: verify_and_redact\n---`,
               premiseVerifier: async () => ({ verified: false, confidence: 0.95 }),
             });
             const memBlock = await pipe.guardMemoryWrite({
@@ -884,7 +893,7 @@ jobs:
               throw new Error("Expected bounded premiseVerifierTimeoutMs block: " + JSON.stringify(timeoutRes));
             }
 
-            // Monotonic mergeGuardsPolicies: (block_secrets, redact) -> block, oversized denylist rejection, unescapeGitDiffPath, and convertGuardrailsMd block resources
+            // Subfolder key restrictions, oversized denylist rejection, unescapeGitDiffPath, and convertGuardrailsMd block resources
             const { mergeGuardsPolicies, createSseGuardTransformStream, GuardsPolicyParseError, guardStream, unescapeGitDiffPath, convertGuardrailsMd } = await import("./packages/guards-cli/guards-core.mjs");
             const convertedBlockRules = parseGuardsPolicy(convertGuardrailsMd([
               "---",
@@ -918,9 +927,8 @@ jobs:
             }
             const parentPol = parseGuardsPolicy("---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: block_secrets\n---\n");
             const childPol = parseGuardsPolicy("---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: redact\n---\n");
-            const mergedPol = mergeGuardsPolicies(parentPol, childPol);
-            if (mergedPol.boundaries.toolCall !== "block") {
-              throw new Error("Expected (block_secrets, redact) monotonic merge -> block, got: " + mergedPol.boundaries.toolCall);
+            if (mergeGuardsPolicies(parentPol, childPol, "app").boundaries.toolCall !== "block_secrets") {
+              throw new Error("A file in a subfolder must not change boundaries");
             }
             let threwOversized = false;
             try {
@@ -1271,10 +1279,6 @@ jobs:
             npx --yes "${pkg}@${TARGET_VER}" verify-conformance
           }
           run_owned_package guards-md
-          mirror="$(node -p "require('./catalog.json').packages.find(p => p.id === 'guards-md-cli').mirror_package_name || ''")"
-          if [ -n "$mirror" ]; then
-            npm_config_logs_max=0 run_owned_package "$mirror" >/dev/null 2>&1 || echo "::notice::Could not check the npm mirror."
-          fi
           npx --yes "guards-md@${TARGET_VER}" init --dir "$NPX_TMP/consumer" --hooks
           npx --yes "guards-md@${TARGET_VER}" check "$NPX_TMP/consumer" --json
           (
@@ -1323,28 +1327,27 @@ jobs:
           echo "$DOTNET_OUT"
           echo "$DOTNET_OUT" | grep -q "DOTNET GUARDS.MD PASS"
           dotnet pack packages/guards-dotnet/Guards.Md/Guards.Md.csproj -c Release -o /tmp/nuget-ci
-          test -f /tmp/nuget-ci/Guards.Md.1.4.0.nupkg
+          test -f /tmp/nuget-ci/Guards.Md.1.5.0.nupkg
       - name: Test the Ruby command and build the gem
         run: |
           cmp -s conformance/guards-md-v1/fixtures.json packages/guards-rb/fixtures.json
           chmod +x packages/guards-rb/exe/guards-md
-          ./packages/guards-rb/exe/guards-md verify-conformance | grep -q "CONFORMANCE PASS: 69 checks"
+          ./packages/guards-rb/exe/guards-md verify-conformance | grep -q "CONFORMANCE PASS: $(node conformance/count.mjs) checks"
           RB_OUT="$(ruby packages/guards-rb/test_guards_md.rb)"
           echo "$RB_OUT"
           echo "$RB_OUT" | grep -q "RUBY GUARDS.MD PASS"
-          (cd packages/guards-rb && gem build guards-md.gemspec && test -f guards-md-1.4.0.gem && rm -f guards-md-1.4.0.gem)
+          (cd packages/guards-rb && gem build guards-md.gemspec && test -f guards-md-1.5.0.gem && rm -f guards-md-1.5.0.gem)
       - name: Test the PHP package
         run: |
           composer validate --strict
           PHP_OUT="$(php packages/guards-php/test_guards.php)"
           echo "$PHP_OUT"
+          echo "$PHP_OUT" | grep -q "CONFORMANCE PASS: $(node conformance/count.mjs) checks"
           echo "$PHP_OUT" | grep -q "PHP GUARDS.MD PASS"
       - name: Build and run the container images
         run: |
           docker build -t guards-md-ci:test .
-          test "$(docker run --rm guards-md-ci:test --version)" = "1.4.0"
-          docker build --build-arg ENTRY_BIN=guardrails-md -t guardrails-md-ci:test .
-          test "$(docker run --rm guardrails-md-ci:test --version)" = "1.4.0"
+          test "$(docker run --rm guards-md-ci:test --version)" = "1.5.0"
           docker build --build-arg ENTRY_BIN=mcp-guards -t mcp-guards-ci:test .
           DOCKER_MCP="$(printf '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}\n' | docker run --rm -i mcp-guards-ci:test)"
           echo "$DOCKER_MCP" | grep -q '"protocolVersion":"2024-11-05"'

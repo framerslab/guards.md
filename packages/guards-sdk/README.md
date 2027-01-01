@@ -17,9 +17,8 @@ import {
 
 const policy = parseGuardsPolicy(`---
 guards_spec: "1.0"
-pii_redaction:
-  deny_paths:
-    - "**/.env"
+deny_paths:
+  - ".env"
 ---`);
 const guard = createGuardPipeline({ policy });
 const chunks = [
@@ -41,6 +40,10 @@ for (const path of ['.env', 'src/index.ts']) {
 .env: blocked
 src/index.ts: allowed
 ```
+
+Use `parseGuardsFile(markdown)` for a project’s `GUARDS.md`. The SDK also accepts a JSON policy string through `parseGuardsPolicy`, `createGuardPipeline` and `createGuardedFetch`.
+
+To add a subfolder’s rules, pass its text directly to `mergeGuardsPolicies(parent, markdown, 'apps/pay')`. Only its `deny_paths` count. Omitting the folder adds those paths at the project root. The second argument can also be a parsed policy.
 
 To use the same filter with OpenAI and Anthropic, install the clients and set `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in your environment. Each client uses the guarded fetch function for its requests and streamed replies. In a streamed reply it reads the answer, what the model thinks aloud and a refusal. It leaves the arguments of a tool call as they are: check those with `guardToolCall` once they are whole.
 

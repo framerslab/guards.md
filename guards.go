@@ -2,14 +2,13 @@ package guards
 
 import (
 	"errors"
-	"fmt"
 	"io"
 
 	"guards.md/internal/core"
 )
 
 // Version is the released semantic version of the guards.md Go module and CLI.
-const Version = "1.4.0"
+const Version = "1.5.0"
 
 // CanonicalGuardsMD is the starter GUARDS.md 1.0 policy document.
 const CanonicalGuardsMD = core.CanonicalGuardsMD
@@ -24,7 +23,7 @@ type Boundaries struct {
 	ToolOutput string `json:"toolOutput"`
 	// StreamOutput controls token stream handling ("off", "flag", "redact", "block").
 	StreamOutput string `json:"streamOutput"`
-	// MemoryWrite controls persistent memory writes ("off", "flag", "redact", "verify_and_redact", "block").
+	// MemoryWrite is "off", "flag", "redact" or "block". The reader maps "verify_and_redact" to "redact".
 	MemoryWrite string `json:"memoryWrite"`
 }
 
@@ -50,7 +49,7 @@ type PIIRedaction struct {
 	VaultEnabled bool `json:"vaultEnabled"`
 	// VaultAllowTools maps tool names to allowlisted argument field paths.
 	VaultAllowTools map[string][]string `json:"vaultAllowTools"`
-	// DenyPaths lists case-insensitive repository glob patterns blocked from agent file access.
+	// DenyPaths lists file and folder patterns. Only ASCII letters ignore case.
 	DenyPaths []string `json:"denyPaths"`
 	// Allowlist lists exact literal strings exempted from redaction.
 	Allowlist []string `json:"allowlist"`
@@ -74,6 +73,7 @@ type PremiseGuard struct {
 
 // Policy represents a parsed and validated GUARDS.md 1.0 policy document.
 type Policy struct {
+	source core.PolicySource
 	// GuardsSpec is the GUARDS.md specification version ("1.0").
 	GuardsSpec string `json:"guardsSpec"`
 	// Issuer identifies the specification issuer.
@@ -86,7 +86,7 @@ type Policy struct {
 	Mode string `json:"mode"`
 	// Preset identifies the policy preset name.
 	Preset string `json:"preset"`
-	// AllowSubdirRelax controls whether child directories may relax parent rules.
+	// AllowSubdirRelax retains the old setting for compatibility. It has no effect.
 	AllowSubdirRelax bool `json:"allowSubdirRelax"`
 	// Boundaries holds per-boundary actions.
 	Boundaries Boundaries `json:"boundaries"`
@@ -97,20 +97,7 @@ type Policy struct {
 }
 
 // ParseError reports a syntax, schema, or constraint failure in GUARDS.md frontmatter.
-type ParseError struct {
-	// Message describes the validation error.
-	Message string
-	// Line is the 1-based line number in GUARDS.md, or 0 when document-wide.
-	Line int
-}
-
-// Error formats the parse error with GUARDS.md line context when available.
-func (e *ParseError) Error() string {
-	if e.Line > 0 {
-		return fmt.Sprintf("GUARDS.md line %d: %s", e.Line, e.Message)
-	}
-	return fmt.Sprintf("GUARDS.md: %s", e.Message)
-}
+type ParseError = core.ParseError
 
 // StreamOptions configures bounded-lookahead streaming redaction.
 type StreamOptions struct {
@@ -159,13 +146,43 @@ func ParsePolicy(markdown string) (*Policy, error) {
 	return fromCorePolicy(cp), nil
 }
 
-// MergePolicies merges parent and child subdirectory policies with strict monotonic tightening.
-func MergePolicies(parent, child *Policy) *Policy {
-	merged := core.MergePolicies(toCorePolicy(parent), toCorePolicy(child))
-	return fromCorePolicy(merged)
+// MergeSubfolder adds only the paths declared in a subfolder GUARDS.md.
+// Supply its original Markdown so settings for other readers are skipped.
+func MergeSubfolder(parent *Policy, markdown, childFolder string) (*Policy, error) {
+	merged, err := core.MergeSubfolder(toCorePolicy(parent), markdown, childFolder)
+	if err != nil {
+		return nil, wrapCoreError(err)
+	}
+	return fromCorePolicy(merged), nil
 }
 
-// MatchDenyPath reports whether path matches any case-insensitive deny_paths glob pattern.
+// MergePolicies adds the explicit child paths at the parent root.
+func MergePolicies(parent, child *Policy) *Policy {
+	merged, _ := MergePoliciesInFolder(parent, child, "")
+	return merged
+}
+
+// MergePoliciesInFolder adds a parsed child's explicit paths relative to childFolder,
+// measured from the configured root. Only the root can set other policy options.
+func MergePoliciesInFolder(parent, child *Policy, childFolder string) (*Policy, error) {
+	merged, err := core.MergePolicies(toCorePolicy(parent), toCorePolicy(child), childFolder)
+	if err != nil {
+		return nil, wrapCoreError(err)
+	}
+	return fromCorePolicy(merged), nil
+}
+
+// LoadPolicy reads only the configured root and uses defaults if its file is absent.
+func LoadPolicy(dir string) (*Policy, error) {
+	p, err := core.LoadEffectivePolicy(dir)
+	if err != nil {
+		return nil, wrapCoreError(err)
+	}
+	return fromCorePolicy(p), nil
+}
+
+// MatchDenyPath checks the path and its leading folders, ignoring ASCII letter case.
+// It panics with *ParseError if any pattern is invalid.
 func MatchDenyPath(path string, patterns []string) bool {
 	return core.MatchDenyPath(path, patterns)
 }
@@ -280,6 +297,7 @@ func toCorePolicy(p *Policy) *core.Policy {
 		copy(cats, p.PIIRedaction.Categories)
 	}
 	return &core.Policy{
+		Source:           p.source,
 		GuardsSpec:       p.GuardsSpec,
 		Issuer:           p.Issuer,
 		Standard:         p.Standard,
@@ -325,6 +343,7 @@ func fromCorePolicy(p *core.Policy) *Policy {
 	}
 	cp := core.ClonePolicy(p)
 	return &Policy{
+		source:           cp.Source,
 		GuardsSpec:       cp.GuardsSpec,
 		Issuer:           cp.Issuer,
 		Standard:         cp.Standard,

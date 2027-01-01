@@ -7,7 +7,7 @@ To set up a coding agent, use `npx guards-md init --hooks`; this package is for 
 ## Install
 
 ```bash
-dotnet add package Guards.Md --version 1.4.0
+dotnet add package Guards.Md --version 1.5.0
 ```
 
 ## Usage
@@ -21,9 +21,8 @@ using Guards.Md;
 var policy = GuardsEngine.ParsePolicy("""
     ---
     guards_spec: "1.0"
-    pii_redaction:
-      deny_paths:
-        - "**/.env"
+    deny_paths:
+      - ".env"
     ---
     """);
 var chunks = new[]
@@ -47,3 +46,12 @@ foreach (var path in new[] { ".env", "src/index.ts" })
 .env: blocked
 src/index.ts: allowed
 ```
+
+## Subfolders
+
+Parse the root file, then call `GuardsEngine.MergeSubfolder(parent, childMarkdown, "apps/pay")`. Pass the original text of the subfolder file and its folder relative to the root. Only its explicit path lists count. An unreadable list throws a GuardsPolicyParseException.
+
+## Shared checks
+
+From the repository root, run the 226 shared cases and the .NET regression tests with
+`dotnet run --project packages/guards-dotnet/Guards.Md.Tests`.

@@ -34,6 +34,65 @@ def split_chunks(text, size)
   chunks
 end
 
+Dir.mktmpdir do |dir|
+  file = File.join(dir, "GUARDS.md")
+  header = "---\nguards_spec: 1.0\n"
+  File.binwrite(file, header + "issuer: Règles\n---")
+  assert_equal("Règles", GuardsMd::CLI.send(:load_repo_policy, dir)["issuer"], "UTF-8 loader")
+  [
+    [header + "mode: enforce\0\n---", 3],
+    [header + "#\rdeny_paths: []\n---", 3],
+    [header + "# \xff\n---", 3],
+    [header + "---\n# \xff", 4],
+    [(header + "---").encode("UTF-16"), 1],
+    ["---\nguards_spec: 1.1\n---\n\xff", 2],
+    ["---\nunknown: 1\n---", 1],
+    [header + "mode: bad\nunknown: 1\n", 3],
+    [header + "redaction:\n  denylist:\n    - " + "é"*65 + "\n  max_token_chars: 64\n---", 5],
+    [header + "redaction:\n  denylist:\n    - " + "x"*2049 + "\n---", 5]
+  ].each do |bytes, line|
+    File.binwrite(file, bytes)
+    begin
+      GuardsMd::CLI.send(:load_repo_policy, dir)
+      raise "Expected a parse error on line #{line}"
+    rescue GuardsMd::ParseError => e
+      assert_equal(line, e.line, "first error")
+    end
+  end
+end
+begin
+  GuardsMd.parse_policy("---\nunknown: 1\n\"guards_spec\": 1.1\n---")
+  raise "Expected a version error"
+rescue GuardsMd::ParseError => e
+  assert_equal("GUARDS.md line 3: this file is written for 1.1, and this program reads 1.0. Update the program",
+               e.message, "version first")
+end
+["/", "./", "././a", "!x", " "].each do |pat|
+  begin
+    GuardsMd.match_deny_path?("a", ["a", pat])
+    raise "Expected a pattern error"
+  rescue GuardsMd::ParseError
+    # Expected even if an earlier pattern matched.
+  end
+end
+assert_true(GuardsMd.match_deny_path?("caf\xe9/.env", ["**/.env"]), "binary path")
+assert_true(!GuardsMd.match_deny_path?("caf\xe9/notes.txt", ["**/.env"]), "other binary path")
+assert_true(GuardsMd.match_deny_path?("caf\xe9/.env", ["caf?/.env"]), "one raw byte")
+parent = GuardsMd.parse_policy("---\nguards_spec: 1.0\nissuer: \"a\tb\0\"\ndeny_paths: []\nredaction:\n  enabled: FaLsE\n---")
+assert_equal("a\tb\0", parent["issuer"], "quoted controls")
+assert_equal(false, parent["piiRedaction"]["enabled"], "ASCII boolean")
+child = "---\ndeny_paths:other: ignored\ndeny_paths: [x]\n---"
+assert_equal(["**/x"], GuardsMd.merge_policies(parent, child, "./")["piiRedaction"]["denyPaths"], "child keys")
+["deny_paths:[]", "deny_paths: [x]\0", "deny_paths:\n  - x\u2003",
+ "\tdeny_paths: [x]", "deny_paths\u00a0: [x]", "deny_paths:\n  - don't\u2003"].each do |bad|
+  begin
+    GuardsMd.merge_policies(parent, "---\n#{bad}\n---", "sub")
+    raise "Expected a child parse error"
+  rescue GuardsMd::ParseError => e
+    assert_true(e.message.start_with?("sub/GUARDS.md line "), "child error location")
+  end
+end
+
 canonical_md = <<~MD
   ---
   guards_spec: "1.0"
@@ -65,6 +124,62 @@ assert_equal("enforce", parsed[:mode], "mode symbol access")
 assert_equal("block_secrets", parsed["boundaries"]["toolCall"], "toolCall")
 assert_equal(256, parsed[:pii_redaction][:holdback_chars], "holdback snake symbol access")
 
+assert_equal("redact", parsed["boundaries"]["memoryWrite"], "legacy memory action")
+header = "---\nguards_spec: 1.0\n"
+%w[+1 +0.5 .5 1. 1e3 1E-1 0x10 0o7 .inf -.Inf .NaN - ? %x *x].each do |word|
+  assert_raises_parse(header + "issuer: #{word}\n---", word)
+end
+%w[redaction pii_redaction].each do |section|
+  ["style: bad", "categories: [BAD]", "enabled: no", "holdback_chars: 64.0"].each do |bad|
+    begin
+      GuardsMd.parse_policy(header + "#{section}:\n  #{bad}\n---")
+      raise "expected error for #{bad}"
+    rescue GuardsMd::ParseError => e
+      assert_true(e.message.match?(/\b#{section}\b/), "section in #{e.message}")
+    end
+  end
+end
+term = "📗" * 33
+md = header + "issuer: \"  Example Lab  \"\nredaction:\n  holdback_chars: 64\n  max_token_chars: 64\n"
+policy = GuardsMd.parse_policy(md + "  denylist: [#{term}]\n  categories: [ENV_SECRET_ASSIGNMENT]\n---")
+assert_equal("  Example Lab  ", policy["issuer"], "issuer spaces")
+assert_equal(["ENV_SECRET_ASSIGNMENT"], policy["piiRedaction"]["categories"], "declared categories")
+assert_equal("DB_PASSWORD=[PASSWORD_REDACTED]", GuardsMd.redact_one_pass("DB_PASSWORD=prod.db.secret.2024", policy: policy), "password")
+assert_raises_parse(md + "  denylist: [#{"📗" * 65}]\n---", "code point limit")
+pad = "x " * 40
+(0..term.length).each do |i|
+  pieces = [pad + term[0...i], term[i..] + pad]
+  assert_equal(pad + "[CUSTOM_DENYLIST_REDACTED]" + pad, GuardsMd.guard_stream(pieces, policy: policy).to_a.join, "cut #{i}")
+end
+policy = GuardsMd.parse_policy(header + "redaction:\n  denylist: [O'Brien, 'a, b', O'Brien, a\"b, 'it''s #1']\n  vault_allow_tools:\n    O'Brien:\n      - email\n      - email\n---")
+assert_equal(["O'Brien", "a, b", 'a"b', "it's #1"], policy["piiRedaction"]["denylist"], "plain quotes")
+assert_equal({ "O'Brien" => ["email"] }, policy["piiRedaction"]["vaultAllowTools"], "tool list")
+base = GuardsMd.parse_policy(header + "deny_paths: [Docs/a]\n---")
+copy = GuardsMd.parse_policy(header + "deny_paths: [/docs/a, x]\n---").dup
+assert_equal(["Docs/a", "**/x"], GuardsMd.merge_policies(base, copy)["piiRedaction"]["denyPaths"], "two arguments")
+assert_equal(base, GuardsMd.merge_policies(base, policy.dup), "no defaults from copy")
+other = Module.new
+reader = File.join(__dir__, "lib", "guards_md.rb")
+other.module_eval(File.read(reader, encoding: "UTF-8"), reader)
+foreign = other::GuardsMd.parse_policy(header + "deny_paths: [x]\n---")
+assert_equal(["Docs/a", "**/x"], GuardsMd.merge_policies(base, foreign)["piiRedaction"]["denyPaths"], "second reader")
+["!x", "./!x", "a*b", "a?b", "{a", "a}", "a/../b", "a\\..\\b"].each do |folder|
+  begin
+    GuardsMd.merge_policies(base, copy, folder)
+    raise "expected folder error for #{folder}"
+  rescue GuardsMd::ParseError
+  end
+end
+joined = GuardsMd.merge_policies(base, copy, "app/[id]/(shop)")
+assert_true(joined["piiRedaction"]["denyPaths"].include?("app/[id]/(shop)/**/x"), "literal folder")
+windows = GuardsMd.merge_policies(base, copy, "apps\\pay")
+assert_true(windows["piiRedaction"]["denyPaths"].include?("apps/pay/**/x"), "a folder as Windows writes it")
+
+["deny_paths: [*.csv]", "deny_paths:\n  - *.csv # report"].each do |source|
+  converted = GuardsMd.convert_guardrails("---\n#{source}\n---\n")
+  assert_true(GuardsMd.parse_policy(converted)["piiRedaction"]["denyPaths"].include?("**/*.csv"), "converted wildcard")
+end
+
 # Invalid frontmatter errors
 assert_raises_parse("guards_spec: \"1.0\"\n---\n", "missing opening delimiter")
 assert_raises_parse("---\nguards_spec: \"1.0\"\nmode: enforce\n", "unclosed frontmatter")
@@ -72,7 +187,7 @@ assert_raises_parse("---\nguards_spec: \"2.0\"\n---\n", "unsupported version")
 assert_raises_parse("---\nguards_spec: \"1.0\"\nmode: invalid\n---\n", "unknown mode")
 assert_raises_parse("---\nguards_spec: \"1.0\"\npii_redaction:\n  holdback_chars: 16\n---\n", "holdback below 64")
 
-# Monotonic merge_policies
+# An MCP request can add paths only.
 child_md = <<~MD
   ---
   guards_spec: "1.0"
@@ -90,16 +205,33 @@ child_md = <<~MD
   ---
 MD
 
-merged = GuardsMd.merge_policies(parsed, GuardsMd.parse_policy(child_md))
-assert_equal("enforce", merged["mode"], "merged mode")
-assert_equal(false, merged["allowSubdirRelax"], "merged allowSubdirRelax")
-assert_equal("redact", merged["boundaries"]["input"], "merged input boundary")
-assert_equal("block", merged["boundaries"]["toolCall"], "merged toolCall boundary")
-assert_equal(true, merged["piiRedaction"]["enabled"], "merged enabled")
-assert_equal(320, merged["piiRedaction"]["holdbackChars"], "merged holdbackChars")
-assert_true(merged["piiRedaction"]["denyPaths"].include?("**/.env") && merged["piiRedaction"]["denyPaths"].include?("**/*.p12"), "merged denyPaths")
-assert_true(merged["piiRedaction"]["denylist"].include?("ACME-SECRET-") && merged["piiRedaction"]["denylist"].include?("SUBDIR_TOKEN"), "merged denylist")
-assert_equal(["shared-allow"], merged["piiRedaction"]["allowlist"], "merged allowlist intersection")
+scoped = GuardsMd.merge_policies(parsed, GuardsMd.parse_policy(child_md), "apps/pay")
+assert_equal(parsed["mode"], scoped["mode"], "child mode ignored")
+assert_equal(parsed["boundaries"], scoped["boundaries"], "child boundaries ignored")
+assert_equal(parsed["piiRedaction"]["enabled"], scoped["piiRedaction"]["enabled"], "child redaction ignored")
+header = "---\nguards_spec: 1.0\n"
+assert_raises_parse(header + "redaction:\n  deny_paths: []\n---", "paths need the old section or top level")
+assert_raises_parse(header + "deny_paths: [a,]\n---", "empty trailing item")
+assert_raises_parse(header + "boundaries:\n---", "empty map")
+parent = GuardsMd.parse_policy(header + "allow_subdir_relax: true\ndeny_paths: []\n---")
+child = GuardsMd.parse_policy(header + "$schema: schema.json\ndeny_paths: [ledger, /local]\n---")
+scoped = GuardsMd.merge_policies(parent, child, "apps/pay")
+assert_equal(["apps/pay/**/ledger", "apps/pay/local"], scoped["piiRedaction"]["denyPaths"], "scoped paths")
+assert_equal([], parent["piiRedaction"]["denyPaths"], "parent left intact")
+assert_true(GuardsMd.match_deny_path?("dir/x.d.ts", ["dir/"]), "closed folder includes samples")
+assert_true(!GuardsMd.match_deny_path?("dir/x.d.ts", ["dir/*"]), "name wildcard leaves samples open")
+merged = GuardsMd.merge_request_policy(parsed, GuardsMd.parse_policy(child_md))
+assert_equal(parsed["boundaries"], merged["boundaries"], "request leaves boundaries alone")
+assert_equal(parsed["piiRedaction"]["denylist"], merged["piiRedaction"]["denylist"], "request leaves denylist alone")
+assert_true(merged["piiRedaction"]["denyPaths"].include?("**/*.p12"), "request adds a path")
+
+assert_true(GuardsMd.match_deny_path?("a/keys/archive.pub", ["keys"]), "folder closes a sample")
+assert_true(GuardsMd.match_deny_path?("a/long/é/x.pub", ["a/**/?"]), "one character folder")
+assert_true(!GuardsMd.match_deny_path?("a/É", ["a/é"]), "only ASCII folds")
+assert_raises_parse(header + "pii_redaction:\n  deny_paths: [a//b]\n---", "empty path part")
+assert_raises_parse(header + "preset: missing\n---", "unknown preset")
+literal = GuardsMd.parse_policy(header + "redaction:\n" + '  denylist: ["a\nb"]' + "\n---")
+assert_equal(['a\nb'], literal["piiRedaction"]["denylist"], "literal backslash")
 
 # match_deny_path?
 patterns = parsed["piiRedaction"]["denyPaths"]
@@ -198,6 +330,15 @@ tail = "-e29b-41d4-a716-446655440000" + " " * 40
   assert_equal(expected, GuardsMd.guard_stream(input.chars, policy: policy).to_a.join, "#{settings} stream")
 end
 
+body = "-----BEGIN PRIVATE KEY-----\n" + ("A" * 64 + "\n") * 300
+footer = "-----END PRIVATE KEY-----"
+complete = body + footer + " done"
+expected = "[PEM_PRIVATE_KEY_REDACTED] done"
+assert_equal(expected, GuardsMd.redact_one_pass(complete), "long PEM in one pass")
+[[complete], [body, footer[0, 10], footer[10..] + " done"]].each do |pieces|
+  assert_equal(expected, GuardsMd.guard_stream(pieces).to_a.join, "long PEM and split footer")
+end
+
 # Fail-closed oversized (>5000 char) unterminated PEM stream
 oversized_pem = "lead-in -----BEGIN PRIVATE KEY-----\n" + ("M" * 5500)
 drained_pem = GuardsMd.guard_stream(split_chunks(oversized_pem, 64), policy: parsed).to_a.join
@@ -255,11 +396,50 @@ Dir.mktmpdir("guards-rb-test") do |tmp|
   Dir.mkdir(sub_dir)
   File.symlink(tmp, File.join(sub_dir, "cycle_link"))
 
+  File.write(File.join(sub_dir, "GUARDS.md"), "---\nmode: unknown\nactions:\n  deny_paths: false\n" \
+             "pii_redaction:\n  style: [\n  deny_paths: [ledger]\n---")
   out_check = StringIO.new
   err_check = StringIO.new
   rc_check = GuardsMd::CLI.run(["check", tmp], stdout: out_check, stderr: err_check)
   assert_equal(0, rc_check, "CLI check exit code with symlink cycle")
   assert_true(out_check.string.include?("PASS:"), "CLI check PASS output")
+  assert_true(out_check.string.include?("packages/sub/GUARDS.md: only its deny_paths are read"), "child notice")
+
+  md = "---\nguards_spec: 2.0\nmode: unknown\ndeny_paths: [extra]\nredaction:\n  denylist: [hello]\n---"
+  calls = [["guards_check_path", { "path" => "a/extra" }], ["guards_redact", { "text" => "hello" }]]
+  requests = calls.each_with_index.map do |(name, args), index|
+    JSON.generate("jsonrpc" => "2.0", "id" => index, "method" => "tools/call",
+                  "params" => { "name" => name, "arguments" => args.merge("markdown" => md) })
+  end
+  replies = StringIO.new
+  GuardsMd::CLI.run(["mcp-server", "--dir", tmp], stdin: StringIO.new(requests.join("\n")), stdout: replies)
+  results = replies.string.lines.map { |line| JSON.parse(line).dig("result", "structuredContent") }
+  assert_equal(true, results[0]["denied"], "request adds a path")
+  assert_equal("hello", results[1]["redactedText"], "request redaction ignored")
+
+  paths = ["packages/sub/deep/ledger", "packages/other/ledger", File.join(sub_dir, "ledger")]
+  requests = paths.each_with_index.map do |path, index|
+    JSON.generate("jsonrpc" => "2.0", "id" => index, "method" => "tools/call",
+                  "params" => { "name" => "guards_check_path", "arguments" => { "path" => path } })
+  end
+  replies = StringIO.new
+  GuardsMd::CLI.run(["mcp-server", "--dir", tmp], stdin: StringIO.new(requests.join("\n")), stdout: replies)
+  denied = replies.string.lines.map { |line| JSON.parse(line).dig("result", "structuredContent", "denied") }
+  assert_equal([true, false, true], denied, "nested and absolute paths stay scoped to the child")
+
+  File.write(File.join(sub_dir, "GUARDS.md"), "---\ndeny_paths: []\ndeny_paths: [ledger]\n---")
+  rc_check = GuardsMd::CLI.run(["check", tmp], stdout: out_check, stderr: err_check)
+  assert_equal(1, rc_check, "CLI rejects duplicate child lists")
+  assert_true(err_check.string.match?(%r{packages/sub/GUARDS.md.*line 3}), "CLI points to the duplicate list")
+
+  unless File::ALT_SEPARATOR
+    literal = File.join(tmp, 'a\b')
+    Dir.mkdir(literal)
+    File.write(File.join(literal, "GUARDS.md"), "---\ndeny_paths: [ledger]\n---")
+    errors = StringIO.new
+    GuardsMd::CLI.run(["check", tmp], stdout: out_check, stderr: errors)
+    assert_true(!errors.string.include?('a\b/GUARDS.md'), "a folder with a backslash in its name is read")
+  end
 
   empty_fix = File.join(tmp, "empty.json")
   File.write(empty_fix, "{}\n")
@@ -273,6 +453,8 @@ out_vc = StringIO.new
 err_vc = StringIO.new
 rc_vc = GuardsMd::CLI.run(["verify-conformance"], stdout: out_vc, stderr: err_vc)
 assert_equal(0, rc_vc, "CLI verify-conformance exit code (#{err_vc.string})")
-assert_true(out_vc.string.include?("CONFORMANCE PASS: 69 checks"), "CLI verify-conformance 69 checks output")
+fixtures = JSON.parse(File.binread(File.join(__dir__, "fixtures.json")))
+count = fixtures.values.grep(Array).sum(&:length)
+assert_true(out_vc.string.include?("CONFORMANCE PASS: #{count} checks"), "CLI verify-conformance count")
 
 puts "RUBY GUARDS.MD PASS"

@@ -168,6 +168,10 @@ func NewStreamRedactor(opts StreamOptions) *StreamRedactor {
 	effMaxBlock := max(effMaxToken, maxBlk)
 
 	pemActive := scanOpts.Categories == nil || scanOpts.Categories["PEM_PRIVATE_KEY"]
+	if pemActive {
+		// Keep even a split header with a 24-character key type.
+		effHoldback = max(effHoldback, 51)
+	}
 	jwtActive := scanOpts.Categories == nil || scanOpts.Categories["JWT_BEARER"]
 	uriActive := scanOpts.Categories == nil || scanOpts.Categories["DATABASE_URI"]
 	pwdActive := scanOpts.Categories == nil || scanOpts.Categories["PASSWORD"] || scanOpts.Categories["ENV_SECRET_ASSIGNMENT"]
@@ -510,6 +514,23 @@ func (s *StreamRedactor) renderPrefix(prefixLen int, bufMatches []runeMatch, bas
 	return b.String()
 }
 
+// Find the first unclosed block without running token detectors on its body.
+func openPEMStart(buf []rune) int {
+	text := string(buf)
+	for pos := 0; pos < len(text); {
+		begin := pemBeginRe.FindStringIndex(text[pos:])
+		if begin == nil {
+			break
+		}
+		end := pemEndRe.FindStringIndex(text[pos+begin[1]:])
+		if end == nil {
+			return utf8.RuneCountInString(text[:pos+begin[0]])
+		}
+		pos += begin[1] + end[1]
+	}
+	return -1
+}
+
 // Push feeds a text chunk into the sliding-window redactor and returns any safe redacted output ready for emission.
 func (s *StreamRedactor) Push(chunk string) string {
 	if chunk == "" {
@@ -544,6 +565,13 @@ func (s *StreamRedactor) Push(chunk string) string {
 	}
 
 	s.buf = append(s.buf, incomingRunes...)
+	open := -1
+	if s.pemActive {
+		open = openPEMStart(s.buf)
+		if open >= 0 && len(s.buf) <= s.effMaxBlock {
+			return ""
+		}
+	}
 	winStr, winRunes, allMatches, immune := s.scanWindow()
 	base := len(s.leftContext)
 
@@ -556,29 +584,11 @@ func (s *StreamRedactor) Push(chunk string) string {
 
 	safeCut := max(0, len(s.buf)-s.effHoldback)
 
-	openPemStart := -1
-	if s.pemActive {
-		pos := 0
-		for pos < len(winStr) {
-			bLoc := pemBeginRe.FindStringIndex(winStr[pos:])
-			if bLoc == nil {
-				break
-			}
-			bStartByte := pos + bLoc[0]
-			bEndByte := pos + bLoc[1]
-			bStartRune := utf8.RuneCountInString(winStr[:bStartByte])
-			if bStartRune >= base && pemEndRe.FindStringIndex(winStr[bEndByte:]) == nil {
-				openPemStart = bStartRune
-				if bStartRune-base < safeCut {
-					safeCut = bStartRune - base
-				}
-			}
-			pos = bEndByte
-		}
+	if open >= 0 {
+		safeCut = min(safeCut, open)
 	}
-
-	if openPemStart >= base && len(winRunes)-openPemStart > s.effMaxBlock {
-		prefixLen := openPemStart - base
+	if open >= 0 && len(s.buf)-open > s.effMaxBlock {
+		prefixLen := open
 		var out strings.Builder
 		if prefixLen > 0 {
 			out.WriteString(s.renderPrefix(prefixLen, bufMatches, base))
@@ -599,6 +609,10 @@ func (s *StreamRedactor) Push(chunk string) string {
 
 	for _, rm := range bufMatches {
 		if rm.endRune == len(winRunes) {
+			// Only the block limit above may start a PEM drain.
+			if rm.match.Category == "PEM_PRIVATE_KEY" {
+				continue
+			}
 			canGrow := rm.match.Category != "CUSTOM_DENYLIST" || rm.match.IsPrefix
 			if !canGrow {
 				continue

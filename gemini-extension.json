@@ -1,12 +1,12 @@
 {
   "name": "guards-md",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "GUARDS.md, an open format for AI agent guardrails: write the file, look for mistakes in it, and ask whether a path such as .env is closed. The check that refuses an agent's calls is set up with npx guards-md init --hooks.",
   "contextFileName": "GUARDS.md",
   "mcpServers": {
     "guards-md": {
       "command": "npx",
-      "args": ["-y", "guards-md@1.4.0", "mcp-server"]
+      "args": ["-y", "guards-md@1.5.0", "mcp-server"]
     }
   }
 }

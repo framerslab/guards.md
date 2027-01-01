@@ -77,6 +77,8 @@ export interface GuardsPiiRedactionPolicy {
   vaultEnabled: boolean;
   vaultAllowTools: Record<string, string[]>;
   denyPaths: string[];
+  /** The file omitted its list. Its defaults count only at the project root. */
+  usesDefaultDenyPaths?: boolean;
   allowlist: string[];
   denylist: string[];
 }
@@ -259,11 +261,19 @@ export declare class GuardsBlockedError extends Error {
 }
 
 export declare function createDefaultGuardsPolicy(): GuardsPolicy;
-export declare function parseGuardsPolicy(markdownOrJson: string): GuardsPolicy;
-export declare function mergeGuardsPolicies(parent: GuardsPolicy, child: GuardsPolicy): GuardsPolicy;
+export declare function parseGuardsFile(markdown: string, options?: { onWarning?: (warning: string) => void }): GuardsPolicy;
+export declare function parseGuardsPolicy(markdownOrJson: string, options?: { onWarning?: (warning: string) => void }): GuardsPolicy;
+export type GuardsSubfolderPolicy = { piiRedaction: Pick<GuardsPiiRedactionPolicy, 'denyPaths' | 'usesDefaultDenyPaths'> };
+export declare function parseSubfolderPolicy(markdown: string, options?: { onWarning?: (warning: string) => void }): GuardsSubfolderPolicy;
+export declare function mergeGuardsPolicies(parent: GuardsPolicy, child: GuardsSubfolderPolicy | string, childFolder?: string): GuardsPolicy;
+export declare function subfolderDenyPaths(child: GuardsSubfolderPolicy | string, childFolder?: string): string[];
+export declare function combineRootPolicies(parent: GuardsPolicy, child: GuardsPolicy): GuardsPolicy;
+export declare function renderDenyPaths(paths: string[]): string;
+export declare function isShownFile(filePath: string, pattern: string): boolean;
 export declare function unionStrings(a: readonly string[], b: readonly string[]): string[];
 export declare function expandCategories(piiPolicy: GuardsPiiRedactionPolicy): string[];
 export declare function policyToScanOptions(policy?: GuardsPolicy, overrides?: Partial<GuardsScanOptions>): GuardsScanOptions;
+export declare function compilePathGlob(pattern: string, options?: { caseSensitive?: boolean; deny?: boolean }): { test(file: string): boolean };
 export declare function globToRegex(pattern: string): RegExp;
 export declare function unescapeGitDiffPath(rawHeader: string, opts?: { stripBPrefix?: boolean }): string;
 export declare function normalizePosixPath(filePath: string): string;
@@ -275,7 +285,7 @@ export declare function formatTag(
   opts?: GuardsScanOptions,
   counts?: Record<string, number> | null,
 ): string;
-export declare function matchDenyPath(filePath: string, patterns: readonly string[]): boolean;
+export declare function matchDenyPath(filePath: string | Uint8Array, patterns: readonly string[]): boolean;
 export declare function scanDeterministic(text: string, opts?: GuardsScanOptions): GuardsScanHit[];
 export declare function redactOnePass(text: string, opts?: GuardsScanOptions): string;
 export declare function createStreamProcessor(options?: GuardsScanOptions): {

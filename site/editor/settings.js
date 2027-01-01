@@ -1,15 +1,12 @@
+import { stripInlineComment } from './reader.js?v=20270101b';
+
 // Each row names the control, the setting in the file and the value the reader returns.
 const fields = [
   ['cfg-mode', 'mode', 'mode'],
-  ['cfg-preset', 'preset', 'preset'],
-  ['cfg-subdir-relax', 'allow_subdir_relax', 'allowSubdirRelax'],
-  ['cfg-holdback', 'pii_redaction.holdback_chars', 'holdbackChars'],
-  ['cfg-diff-immunity', 'pii_redaction.code_diff_immunity', 'codeDiffImmunity'],
-  ['cfg-deny-paths', 'pii_redaction.deny_paths', 'denyPaths'],
-  ['cfg-denylist', 'pii_redaction.denylist', 'denylist'],
-  ['cfg-prem-conf', 'premise_guard.min_confidence', 'premiseGuard.min_confidence'],
-  ['cfg-prem-rev', 'premise_guard.revisions', 'premiseGuard.revisions'],
-  ['cfg-prem-failopen', 'premise_guard.fail_open', 'premiseGuard.fail_open'],
+  ['cfg-holdback', 'redaction.holdback_chars', 'holdbackChars'],
+  ['cfg-diff-immunity', 'redaction.code_diff_immunity', 'codeDiffImmunity'],
+  ['cfg-deny-paths', 'deny_paths', 'denyPaths'],
+  ['cfg-denylist', 'redaction.denylist', 'denylist'],
 ];
 for (const key of ['input', 'tool_call', 'tool_output', 'stream_output', 'memory_write']) {
   fields.push(['cfg-b-' + key.replace('_', '-'), 'boundaries.' + key, 'boundaries.' + key]);
@@ -35,6 +32,7 @@ export function mark(field, note, wrong) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const quote = item => item.includes('"') || item.includes('\\') ? `'${item}'` : JSON.stringify(item);
+const valueOnLine = text => stripInlineComment(text.replace(/\r?\n$/, ''));
 const lineKey = line => /^ *(\w+)\s*:/.exec(line)?.[1];
 const readSetting = (policy, property) => property.split('.').reduce((obj, key) => obj[key], policy);
 
@@ -49,14 +47,25 @@ function withSetting(policy, property, value) {
 }
 
 // The file has already been read. Only look for a key at its own depth, above the closing line.
-function changeSetting(text, name, value) {
+export function changeSetting(text, name, value) {
   const lines = text.split(/(?<=\n)/);
   const newline = text.includes('\r\n') ? '\r\n' : '\n';
   const start = lines.findIndex(line => line.trim() === '---') + 1;
   const end = lines.findIndex((line, i) => i >= start && line.trim() === '---');
   let [section, child] = name.split('.');
-  if (section === 'premise_guard' && lines.slice(start, end).some(line => lineKey(line) === 'anti_gaslighting')) {
-    section = 'anti_gaslighting';
+  const header = lines.slice(start, end).join('');
+  if (section === 'redaction' && /^pii_redaction *:/m.test(header)) section = 'pii_redaction';
+  if (section === 'deny_paths' && /^  deny_paths *:/m.test(header)) {
+    // When both lists exist the field edits their union. Keep the old section's other settings and comments.
+    if (/^deny_paths *:/m.test(header)) {
+      const top = changeSetting(text, 'pii_redaction.deny_paths', []);
+      return changeSetting(top, 'top.deny_paths', value);
+    }
+    section = 'pii_redaction';
+    child = 'deny_paths';
+  } else if (section === 'top') {
+    section = child;
+    child = undefined;
   }
   let row = lines.findIndex((line, i) => i >= start && i < end && /^\w/.test(line) && lineKey(line) === section);
   const list = Array.isArray(value);
@@ -68,6 +77,7 @@ function changeSetting(text, name, value) {
     row = end + (child ? 1 : 0);
   } else {
     if (child) {
+      lines[row] = lines[row].replace(/: *\{\}/, ':');
       const first = row + 1;
       row = first;
       while (row < end && !/^[^\s#]/.test(lines[row])) {
@@ -83,7 +93,7 @@ function changeSetting(text, name, value) {
     const line = lines[row];
     const colon = line.indexOf(':') + 1;
     const rest = line.slice(colon);
-    const old = rest.replace(/(^|\s)#.*/, '').trim();
+    const old = valueOnLine(rest);
     const offset = old ? rest.indexOf(old) : 0;
     const mark = !list && /^['"]/.test(old) ? old[0] : '';
     const next = old ? mark + replacement + mark : replacement ? ' ' + replacement : '';
@@ -91,28 +101,29 @@ function changeSetting(text, name, value) {
     lines[row] = prefix + next + rest.slice(offset + old.length);
   }
   if (list) {
+    const prefix = child ? '    - ' : '  - ';
     let index = 0;
     let i = row + 1;
     while (i < lines.length) {
       const line = lines[i];
       if (/^\s*(?:#|$)/.test(line)) { i++; continue; }
-      if (!/^    - /.test(line)) break;
-      const item = line.slice(6).replace(/\s+#.*/, '').trim();
+      if (!line.startsWith(prefix)) break;
+      const item = valueOnLine(line.slice(prefix.length));
       const keep = block && index < value.length;
       if (keep) {
         const next = value[index++];
         if (item.replace(/^(['"])(.*)\1$/, '$2') !== next) {
-          lines[i] = line.slice(0, 6) + line.slice(6).replace(item, () => quote(next));
+          lines[i] = prefix + line.slice(prefix.length).replace(item, () => quote(next));
         }
         i++;
       } else {
-        const comment = line.match(/\s+#.*/);
-        if (comment) lines[i++] = '    ' + line.slice(comment.index).trimStart();
+        const comment = line.slice(line.indexOf(item, prefix.length) + item.length).trimStart();
+        if (comment) lines[i++] = prefix.slice(0, -2) + comment;
         else lines.splice(i, 1);
       }
     }
     if (block && index < value.length) {
-      lines.splice(i, 0, value.slice(index).map(item => '    - ' + quote(item) + newline).join(''));
+      lines.splice(i, 0, value.slice(index).map(item => prefix + quote(item) + newline).join(''));
     }
   }
   return lines.join('');
@@ -132,7 +143,7 @@ function textOnlyParts(text, parsed) {
   let section = '';
   for (const [, indent, key] of header.matchAll(/^(  )?([\w$]+) *:/gm)) {
     if (!indent) section = key;
-    if (shown.has(key) || ['guards_spec', 'boundaries', 'pii_redaction', 'premise_guard', 'anti_gaslighting', 'presets'].includes(key)) continue;
+    if (shown.has(key) || ['guards_spec', 'boundaries', 'redaction', 'pii_redaction', 'presets'].includes(key)) continue;
     extra.push(key === 'enabled' ? section + '.' + key : key);
   }
   return extra;
@@ -141,7 +152,7 @@ function textOnlyParts(text, parsed) {
 export function bindSettings(parse, save) {
   const controls = fields.map(([id, name, property]) => ({ el: document.getElementById(id), note: document.getElementById('note-' + id), name, property }));
   const groups = Array.from(document.querySelectorAll('[data-cfg-preset]'));
-  for (const el of groups) controls.push({ el, name: 'pii_redaction.presets', property: 'presets' });
+  for (const el of groups) controls.push({ el, name: 'redaction.presets', property: 'presets' });
   const banner = document.getElementById('wb-config-lock-banner');
   let edits = new Map();
   let original, current, policy, notice;
@@ -153,7 +164,7 @@ export function bindSettings(parse, save) {
     const { el, note, name, property, initial } = control;
     if (el.disabled) return;
     let value;
-    if (name === 'pii_redaction.presets') {
+    if (name === 'redaction.presets') {
       const selected = groups.filter(box => box.checked).map(box => box.getAttribute('data-cfg-preset'));
       value = initial.filter(group => selected.includes(group)).concat(selected.filter(group => !initial.includes(group)));
     } else if (Array.isArray(initial)) {
@@ -219,7 +230,7 @@ export function bindSettings(parse, save) {
       else if (el.type === 'checkbox') el.checked = value;
       else if (Array.isArray(value)) {
         // A line per item cannot describe escaped quotes, spaces at the ends or a comma inside quotes.
-        el.disabled = value.some(item => item !== item.trim() || /\\|''|^["']|["']$/.test(item));
+        el.disabled = value.some(item => item !== item.trim() || /"|\\|''|^["']|["']$/.test(item));
         if (el.disabled) extra.push(control.name.split('.').pop());
         el.value = el.disabled ? '' : value.join('\n');
       } else el.value = String(value);

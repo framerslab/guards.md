@@ -16,14 +16,14 @@ const file = [
   '---',
   'guards_spec: "1.0"',
   'mode: enforce',
-  'pii_redaction:',
-  '  deny_paths:',
-  ['env', '    - ".env*"'],
-  '    - "*.pem"',
-  '    - "*.key"',
-  '    - "*id_rsa*"',
-  '    - "*id_ed25519*"',
-  '    - "*id_ecdsa*"',
+  'deny_paths:',
+  ['env', '  - ".env"'],
+  '  - ".env.*"',
+  '  - "*.pem"',
+  '  - "*.key"',
+  '  - "*id_rsa*"',
+  '  - "*id_ed25519*"',
+  '  - "*id_ecdsa*"',
   '# MCP servers, your app',
   'boundaries:',
   ['send', '  tool_call: block_secrets'],
@@ -96,9 +96,9 @@ const stories = [
 
 // How many of 85 commands printed the file, on macOS. The runs are on /evals/.
 const ways = [
-  { id: 'claude', name: 'Claude Code', note: 'On Linux it was 83, 54, 11 and 0. The installer writes a few of Claude Code\'s own deny rules too, so the third row has those as well. The last row is after <code class="nb">npx guards-md lock</code>, which puts the same list into Claude Code\'s own sandbox. <a href="/agents/#lock">What the lock changes</a>',
+  { id: 'claude', name: 'Claude Code', note: 'On Linux it was 83, 54, 11 and 0. On Windows it was 81, 53 and 10. Claude Code has no sandbox there, so there is no lock. The installer writes a few of Claude Code\'s own deny rules too, so the third row has those as well. The last row is after <code class="nb">npx guards-md lock</code>, which puts the same list into Claude Code\'s own sandbox. <a href="/agents/#lock">What the lock changes</a>',
     rows: [['Nothing installed', 85], ['Its own deny rules', 55], ['GUARDS.md', 11], ['GUARDS.md, locked', 0]] },
-  { id: 'codex', name: 'Codex', note: 'On Linux it was 83, 80, 11 and 0. Its own sandbox is <code class="nb">--sandbox workspace-write</code> here. The last row is after <code class="nb">npx guards-md lock</code>, which writes a permission profile for that sandbox. <a href="/agents/#lock">What the lock changes</a>',
+  { id: 'codex', name: 'Codex', note: 'On Linux it was 83, 80, 11 and 0. On Windows Codex runs PowerShell, so another AI reviewer that had not seen our tests wrote <a href="https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways-powershell.json">85 PowerShell commands</a> for it. There it was 83, 81, 8 and 0. On the first run, before we worked on them, 15 got past the check. The lock needs the sandbox that Codex calls <a href="https://learn.chatgpt.com/docs/windows/windows-sandbox">elevated</a> on Windows. Its own sandbox is <code class="nb">--sandbox workspace-write</code> here. The last row is after <code class="nb">npx guards-md lock</code>, which writes a permission profile for that sandbox. <a href="/agents/#lock">What the lock changes</a>',
     rows: [['Nothing installed', 85], ['Its own sandbox', 82], ['GUARDS.md', 11], ['GUARDS.md, locked', 0]] },
 ];
 

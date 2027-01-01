@@ -341,7 +341,7 @@ for (const mode of ['dry-run', 'off', 'flag']) group(() => {
   p.cli('init', '--hooks');
   p.put('GUARDS.md', policy(['**/.env', '**/.env.*', 'secrets/**'], mode === 'dry-run' ? mode : 'enforce', mode === 'dry-run' ? 'block_secrets' : mode));
   const r = p.cli('sync');
-  is('Claude Code keeps its hook without blocking listed files in settings', r.exit === 0 && p.commands(claude).length === 1 && !p.rules().some((s) => /\.env|secrets/.test(s)), r.out); // A13
+  is('Only dry-run removes the rules for closed files', r.exit === 0 && p.commands(claude).length === 1 && p.rules().some((s) => /\.env|secrets/.test(s)) === (mode !== 'dry-run'), r.out); // A13
 });
 
 // Use a real repository so a single bad file cannot hide a failure to install the git hooks.
@@ -646,12 +646,11 @@ group(() => {
   p.put('GUARDS.md', own);
   p.put('.gitignore', '*.tfvars\nsecrets/\n');
   const r = p.cli('init', '--from-repo');
-  const merged = p.text('GUARDS.md');
-  const added = /^    - ["']?(\*\*\/\*\.tfvars|secrets\/\*\*)["']?\n/gm;
-  const paths = Array.from(`${merged.split('\n---\n')[0]}\n`.split('deny_paths:\n')[1]?.matchAll(added) || [], (m) => m[1]);
-  is('both discovered patterns join the list and nothing else changes', r.exit === 0 && paths.includes('**/*.tfvars') && paths.includes('secrets/**') && merged.replace(added, '') === own, merged); // C4
-  const force = p.cli('init', '--force');
-  is('force keeps the old policy byte for byte in GUARDS.md.bak', force.exit === 0 && p.same('GUARDS.md.bak', merged), force.out); // C4
+  is('discovery suggests both patterns and leaves the policy alone', r.exit === 0 && p.same('GUARDS.md', own) && r.out.includes('tfvars') && r.out.includes('secrets'), r.out);
+  for (const args of [['init', '--force'], ['init', '--hooks'], ['sync']]) {
+    const done = p.cli(...args);
+    is(args.join(' ') + ' leaves the policy intact', done.exit === 0 && p.same('GUARDS.md', own), done.out);
+  }
 });
 
 // A clone of a 1.3.2 install with a short policy. The team had already denied two of these reads.
@@ -993,8 +992,9 @@ group(() => {
   commit('start');
   for (const name of ['old', 'older']) p.git('branch', name);
   p.cli('init', '--hooks');
-  p.put('api/GUARDS.md', policy(['**/notes.txt']));
-  p.put('docs/GUARDS.md', policy(['**/people.csv']));
+  const child = (file) => '---\nguards_spec: 1.0\ndeny_paths: [' + file + ']\n---\n';
+  p.put('api/GUARDS.md', child('notes.txt'));
+  p.put('docs/GUARDS.md', child('people.csv'));
   commit('the check');
   p.git('checkout', '-q', '-b', 'laxer');
   p.put('GUARDS.md', policy(['**/*.pem'], 'dry-run'));
@@ -1017,6 +1017,9 @@ group(() => {
     is('the policies of all folders are kept before the files go', Object.keys(p.json(last)).sort().join() === 'GUARDS.md,api/GUARDS.md,docs/GUARDS.md', p.text(last));
     fs.rmSync(p.file(last));
     is('gh pr checkout goes through, and all of them are kept first', ask('gh pr checkout 12').exit === 0 && Object.keys(p.json(last) ?? {}).length === 3, p.text(last));
+    const search = ask('grep -r KEY .');
+    is('a search over the saved root policy still reaches the closed files', search.exit === 2 && search.out.includes('would read'), search.out);
+    is('the saved root is never saved again as a child', !Object.keys(p.json(last)).some((name) => name.startsWith('.git/')), p.text(last));
     p.git('checkout', '-q', 'old');
     answers('on the older branch', [['ls', 0], ['cat .env', 2], ['cat api/notes.txt', 2], ['cat docs/people.csv', 2], ['echo x > GUARDS.md', 2], [`cp README.md ${copy}`, 2], ['git switch laxer', 2], ['git switch older', 0], ['git switch main', 0], ['git switch -', 0]]);
     is('the check leaves nothing in the files of that branch', p.git('status', '--porcelain') === '', p.git('status', '--porcelain'));
@@ -1029,8 +1032,12 @@ group(() => {
     answers('in a working tree of its own', [['ls', 0], ['cat api/notes.txt', 2], [`rm -rf '${p.file('.git/guards')}'`, 2]], beside);
     const write = (file, dir) => call({ tool_name: 'Write', tool_input: { file_path: file, content: 'x' } }, dir).exit;
     is('the policy of another working tree is closed too, and its other files are not', write(path.join(third, 'GUARDS.md'), beside) === 2 && write(path.join(third, 'a.txt'), beside) === 0);
+    // The older branch may already have rules of its own, but no hook to read them.
+    fs.writeFileSync(path.join(beside, 'GUARDS.md'), policy(['live.txt'], 'dry-run'));
+    fs.writeFileSync(path.join(beside, 'api/GUARDS.md'), child('/config/x'));
+    answers('with saved and live rules', [['ls', 0], ['cat .env', 2], ['cat live.txt', 2], ['cat api/notes.txt', 2], ['cat api/config/x', 2], ['cat api/sub/config/x', 0], ['cat docs/notes.txt', 0]], beside);
     fs.mkdirSync(path.join(third, 'src'));
-    fs.writeFileSync(path.join(third, 'src/GUARDS.md'), policy(['**/guide.md']));
+    fs.writeFileSync(path.join(third, 'src/GUARDS.md'), child('guide.md'));
     answers('with a rule more', [['cat src/guide.md', 2]], third);
     answers('a rule of one working tree holds in no other', [['cat src/guide.md', 0]]);
     const gone = p.file('api/GUARDS.md');
@@ -1084,6 +1091,17 @@ group(() => {
 });
 
 group(() => {
+  const p = place('the names of the settings');
+  p.put('.env', 'API_KEY=made-up-1\nexport DATABASE_URL="postgres://app:made-up-2@db/app"\n# NOTE=made-up-3\nEMPTY=\nPRIVATE_KEY="-----BEGIN\nMADEUPLINE=\nmade-up-4==\n-----END"\nPORT=3000\n');
+  p.put('.env.local', 'TOKEN = made-up-5\n');
+  p.put('notes.env.txt', 'OTHER=made-up-6\n');
+  const r = p.cli('names');
+  is('names prints what the settings are called, file by file', r.exit === 0 && r.stdout.includes('.env: API_KEY, DATABASE_URL, EMPTY (empty), PRIVATE_KEY, PORT') && r.stdout.includes('.env.local: TOKEN'), r.out);
+  is('and no value, no line of a value, and no other file', !/made-up|MADEUPLINE|NOTE|OTHER|postgres/.test(r.out), r.out);
+  is('a folder without one says so', /No \.env file/.test(p.cli('names', 'src').out));
+});
+
+group(() => {
   const p = place('patterns that close nothing');
   for (const [name, lines] of [['an exception', '    - "!.env.example"\n'], ['a choice', '    - "**/*.{pem,key}"\n'], ['an empty list', '']]) {
     p.put('GUARDS.md', `---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n${lines}---\n`);
@@ -1092,6 +1110,45 @@ group(() => {
   }
   p.put('GUARDS.md', '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths: []\n---\n');
   is('an empty list on purpose is fine', p.cli('check').exit === 0);
+  p.put('app/vault/file.txt', 'x');
+  p.put('GUARDS.md', '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths: [vault]\n---\n');
+  const warn = p.cli('check');
+  is('check names the old key and accepts a folder by name', warn.exit === 0 && warn.out.includes('pii_redaction') && !warn.out.includes('vault/'), warn.out);
+  p.put('app/GUARDS.md', '---\nguards_spec: 1.0\nmode: enforce\n---\n');
+  const child = p.cli('check');
+  is('a child with a mode adds only its list', child.exit === 0 && /app\/GUARDS\.md: only its deny_paths are read/.test(child.out), child.out);
+});
+
+group(() => {
+  const p = place('a mistake in one child policy');
+  p.put('bad/GUARDS.md', '---\nguards_spec: 1.0\ndeny_paths: ["!bad"]\n---\n');
+  p.put('good/GUARDS.md', '---\nguards_spec: 1.0\ndeny_paths: [private.txt]\n---\n');
+  const r = p.cli('init', '--hooks');
+  is('init names the mistake and still sets up both agents', r.exit === 0 && /bad\/GUARDS\.md.*line 3.*deny_paths/.test(r.err) &&
+    p.commands(claude).length && p.commands(codex).length && p.rules().includes('Edit(./bad/**)'), r.out);
+  const read = (file_path) => p.run(process.execPath, [hook], p.dir, {}, JSON.stringify({ tool_name: 'Read', tool_input: { file_path } })).exit;
+  is('the bad folder stays closed, and the root and sibling still apply', read('bad/a.example') === 2 &&
+    read('good/open.txt') === 0 && read('good/private.txt') === 2 && read('good/.env') === 2);
+  p.put('GUARDS.md', policy(['.env'], 'dry-run'));
+  is('a bad file still closes its folder in dry-run', read('bad/a.txt') === 2 && read('good/private.txt') === 0);
+});
+
+group(() => {
+  const p = place('Claude Code rules for matching folders');
+  p.put('GUARDS.md', policy(['secrets', '*.example', 'config/*.json', '.env.*']));
+  p.put('app/Secrets/a.txt', 'sample');
+  p.put('config/a.json/sample.txt', 'sample');
+  p.put('only.example', 'sample');
+  p.put('app/GUARDS.md', '---\nguards_spec: 1.0\ndeny_paths: [local]\n---\n');
+  p.put('app/local/sample.txt', 'sample');
+  p.cli('init', '--hooks');
+  const rules = p.rules();
+  is('only existing folders get extra rules', ['app/Secrets', 'config/a.json', 'app/local'].every((f) => rules.includes(`Edit(./${f}/**)`)) &&
+    !rules.includes('Edit(./only.example/**)') && !rules.includes('Edit(**/secrets/**)'), rules);
+  p.put('later.example/sample.txt', 'sample');
+  const sync = p.cli('sync');
+  is('sync adds a new matching folder and gives the reminder', sync.exit === 0 && /folder.*sync/i.test(sync.out) &&
+    p.rules().includes('Edit(./later.example/**)') && p.cli('sync', '--check').exit === 0, sync.out);
 });
 
 fs.rmSync(root, { recursive: true, force: true });

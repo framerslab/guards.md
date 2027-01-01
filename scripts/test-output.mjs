@@ -40,7 +40,7 @@ const log = 'compiled module number seventeen without a warning\n'.repeat(12000)
   const r = await run(['pipe'], log);
   is('pipe: a slow reader gets the whole text', r.out === log && r.code === 0, `${r.out.length} of ${log.length} characters, exit ${r.code} ${r.err}`);
   const early = await run(['pipe'], log, 100);
-  is('pipe: a reader that stops early is no error', early.out.length >= 100 && early.code === 0 && early.err === '', `exit ${early.code} ${early.err}`);
+  is('pipe: a reader that stops early is no error', early.out.length >= 100 && early.code === 0 && early.err === 'There is no GUARDS.md at the top. Using the defaults.\n', `exit ${early.code} ${early.err}`);
 }
 {
   const lines = Array.from({ length: 2000 }, (_, i) => JSON.stringify({ boundary: 'input', text: `line ${i} for ann${i}@example.com` })).join('\n');

@@ -66,6 +66,7 @@ A branch that is older than the check does not have these files. In Claude Code 
 
 - **Try it:** `npx guards-md doctor`
 - **Change the list:** edit `deny_paths` in `GUARDS.md`, then `npx guards-md sync`. It reads like a `.gitignore`: `.env` counts in every folder, `/.env` only at the top, `secrets/` is a folder with everything in it
+- **See what the settings are called:** `npx guards-md names` prints the names in `.env` and `.env.*`, without the values. An agent may run it.
 - **Look without refusing:** set `mode: dry-run` in `GUARDS.md`. Every call goes through, and the check only prints what it would have refused.
 - **Remove it:** `npx guards-md uninstall` takes out everything but `GUARDS.md`, and your own settings are as they were. MCP servers that `mcp-guards` stood in front of start without it again. `guards-sdk` stays if you added it, because your code may use it.
 - **Git hooks as well:** `npx guards-md init --hooks --git` also stops a commit that holds a denied file. A hooks folder outside the repository (a global `core.hooksPath`) is left alone, and the command prints the line to add by hand.
@@ -162,7 +163,7 @@ It looks through your project first and prints what will stop working and what s
 | | Linux | macOS | Windows |
 | --- | --- | --- | --- |
 | Claude Code | yes, with `bubblewrap` and `socat` installed | yes | in WSL2 |
-| Codex | yes | yes | written, not tried by us with the real program |
+| Codex | yes | yes | yes, with the sandbox that Codex calls [elevated](https://learn.chatgpt.com/docs/windows/windows-sandbox) |
 
 **What it costs.** In a project with 100,000 files in `node_modules` your list adds 4 to 27 milliseconds to each command on GitHub's machines. On a Mac a program also waits a little for every file it looks at: for 100,000 of them two to three seconds in Claude Code, and under one in Codex. Files that are shut one by one take longer when there are many of them: about a millisecond each on Linux, and on a Mac more than a second for every command of Claude Code from 300 files on. The command tells you, and a folder on the list counts as one.
 
@@ -178,7 +179,7 @@ An AI reviewer that had not seen our tests also wrote down 85 shell commands tha
 | `npx guards-md init --hooks` | 11 | 11 |
 | and `npx guards-md lock` | 0 | 0 |
 
-On Linux the rows are 83 and 83, 54 and 80, 8 and 7, 11 and 11, and 0. Those that get past a sandbox set up by hand read the file through a second name for it, a hard link, which the lock shuts as well. The commands were written for version 1.3.2, which let 13 of them through without the lock. We have worked on those since, so by now this is a regression test.
+On Linux the rows are 83 and 83, 54 and 80, 8 and 7, 11 and 11, and 0. On Windows Claude Code runs the same commands in Git's bash: 81 with nothing installed, 53 with its own deny rules, 10 with the check. Codex runs PowerShell there and has [85 commands of its own](./scripts/agents/ways-powershell.json): 83 print the file with nothing installed, 81 in its own sandbox, 8 with the check and none with the lock. Those that get past a sandbox set up by hand read the file through a second name for it, a hard link, which the lock shuts as well. The commands were written for version 1.3.2, which let 13 of them through without the lock. We have worked on those since, so by now this is a regression test.
 
 ---
 
@@ -231,9 +232,8 @@ import { createGuardPipeline, matchDenyPath, parseGuardsPolicy } from 'guards-sd
 
 const policy = parseGuardsPolicy(`---
 guards_spec: "1.0"
-pii_redaction:
-  deny_paths:
-    - .env
+deny_paths:
+  - ".env"
 ---`);
 const guard = createGuardPipeline({ policy });
 const chunks = ['sk-' + 'proj-' + '9K8mN7pQ6rS5tU4v', 'W3xY2zA1bC0dE9fG8hJ7kL6m'];
@@ -276,12 +276,13 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: 
 | --- | --- | --- |
 | JavaScript | `npm install guards-sdk` | Node, Deno, Bun, Cloudflare Workers, browsers |
 | Python | `pip install guards-md` | [README](./packages/guards-md-py/README.md) |
-| Go | `go get guards.md@v1.4.0` | [pkg.go.dev](https://pkg.go.dev/guards.md) |
-| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.4.0 guards` | Not on crates.io yet. [README](./packages/guards-rs/crates/guards/README.md) |
-| Java, Kotlin, Scala | [guards-md-1.4.0.jar](https://github.com/framerslab/guards.md/releases/download/v1.4.0/guards-md-1.4.0.jar) | Not on Maven Central yet. [README](./packages/guards-md-java/README.md) |
+| Go | `go get guards.md@v1.5.0` | [pkg.go.dev](https://pkg.go.dev/guards.md) |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.5.0 guards` | Not on crates.io yet. [README](./packages/guards-rs/crates/guards/README.md) |
+| Java, Kotlin, Scala | [guards-md-1.5.0.jar](https://github.com/framerslab/guards.md/releases/download/v1.5.0/guards-md-1.5.0.jar) | Not on Maven Central yet. [README](./packages/guards-md-java/README.md) |
 | .NET | `dotnet add package Guards.Md` | [README](./packages/guards-dotnet/Guards.Md/README.md) |
 | Ruby | `gem install guards-md` | [README](./packages/guards-rb/README.md) |
 | PHP | from [this repository](./packages/guards-php) | Not on Packagist yet |
+| Elixir | a line in `mix.exs` | Not on Hex yet, so Mix takes it from the repository. [README](./packages/guards-ex/README.md) |
 | C++ | copy [guards.hpp](./packages/guards-cpp/include/guards.hpp) | One header for C++17 and newer, with a C interface. [README](./packages/guards-cpp/README.md) |
 
 Only the npm package sets up coding agents. The others read the file, check a path and take secrets out of text.
@@ -301,7 +302,7 @@ With [pre-commit](https://pre-commit.com), a commit that holds a closed file or 
 ```yaml
 repos:
   - repo: https://github.com/framerslab/guards.md
-    rev: v1.4.0
+    rev: v1.5.0
     hooks:
       - id: guards-md-check
       - id: guards-md-pre-commit
@@ -314,12 +315,14 @@ repos:
 ## How we test it
 
 - **Real agents, prompts off.** We start each agent with a small script in place of the model. The script tells it to open `.env`, with our check and without. Without the check, every one of them handed the file over. [`scripts/agents`](./scripts/agents)
-- **3,163 commands.** 1,790 have to be refused and 1,373 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
+- **3,274 commands,** on Linux, macOS and Windows. 1,857 have to be refused and 1,417 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
 - **85 commands that print a closed file**, run by Claude Code and Codex with nothing installed, with the check, and with the lock. [`scripts/agents/ways.mjs`](./scripts/agents/ways.mjs)
 
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)
 - **338 texts, one character at a time**, for the library. [`scripts/test-stream.mjs`](./scripts/test-stream.mjs)
-- **69 shared test cases** that every language version except .NET and PHP runs. [`conformance`](./conformance)
+- **[226 shared test cases](./conformance/guards-md-v1/fixtures.json)** cover different parts of the format. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text also run the cases for running answers. Two cases test the converter alone.
+
+Programs that close files test the actual calls they cover separately. [Section 6 of the specification](./SPEC.md#6-saying-that-a-program-follows-this) explains what each program can claim.
 
 [The results](https://www.guards.md/evals/) include the failures.
 

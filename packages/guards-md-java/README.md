@@ -9,27 +9,27 @@ To set up a coding agent, use `npx guards-md init --hooks`; this package is for 
 It is not on Maven Central yet. Download the jar and put it into your project, for example in `libs/`:
 
 ```bash
-curl -LO https://github.com/framerslab/guards.md/releases/download/v1.4.0/guards-md-1.4.0.jar
+curl -LO https://github.com/framerslab/guards.md/releases/download/v1.5.0/guards-md-1.5.0.jar
 ```
 
 ```kotlin
 // Gradle
 dependencies {
-    implementation(files("libs/guards-md-1.4.0.jar"))
+    implementation(files("libs/guards-md-1.5.0.jar"))
 }
 ```
 
 ```scala
 // sbt
-Compile / unmanagedJars += file("libs/guards-md-1.4.0.jar")
+Compile / unmanagedJars += file("libs/guards-md-1.5.0.jar")
 
 // Scala CLI
-//> using jar libs/guards-md-1.4.0.jar
+//> using jar libs/guards-md-1.5.0.jar
 ```
 
 ## Use it
 
-Save this as `Example.java` next to the jar and run `java -cp guards-md-1.4.0.jar Example.java`.
+Save this as `Example.java` next to the jar and run `java -cp guards-md-1.5.0.jar Example.java`.
 
 ```java
 import md.guards.Guards;
@@ -40,9 +40,8 @@ public class Example {
         var policy = Guards.parsePolicy("""
             ---
             guards_spec: "1.0"
-            pii_redaction:
-              deny_paths:
-                - "**/.env"
+            deny_paths:
+              - ".env"
             ---
             """);
         var guard = new StreamRedactor(policy);
@@ -68,6 +67,10 @@ src/index.ts: allowed
 
 For reactive `java.util.concurrent.Flow` pipelines, call `redactor.asFlowProcessor()` or instantiate `new GuardsFlowProcessor(policy)`.
 
+## Subfolders
+
+Parse the root file, then call `Guards.mergeSubfolder(parent, childMarkdown, "apps/pay")`. Pass the original text of the subfolder file and its folder relative to the root. Only its explicit path lists count. An unreadable list throws a GuardsParseException.
+
 ## Details for people who port it
 
 - Unicode code-point windowing: `holdbackChars` (`256`), `maxTokenChars` (`2048`), `maxBlockChars` (`4096`), and the `96`-code-point left context count Unicode code points rather than UTF-16 `char` units, and `StreamRedactor.push` buffers trailing high surrogates so emoji and supplementary code points never split across chunk boundaries.
@@ -78,12 +81,12 @@ For reactive `java.util.concurrent.Flow` pipelines, call `redactor.asFlowProcess
 The jar is also a small program:
 
 ```bash
-# Run the 69 test cases that every language version shares
-java -jar guards-md-1.4.0.jar verify-conformance
+# Run the 226 test cases that every language version shares
+java -jar guards-md-1.5.0.jar verify-conformance
 
 # Look for mistakes in every GUARDS.md of the repository
-java -jar guards-md-1.4.0.jar check . --json
+java -jar guards-md-1.5.0.jar check . --json
 
 # Take secrets out of what a command prints
-your-command | java -jar guards-md-1.4.0.jar redact
+your-command | java -jar guards-md-1.5.0.jar redact
 ```

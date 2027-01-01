@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseEditableGuardsPolicy } from '../site/tier0-engine.js';
-import { STARTER_TEMPLATES, withoutUsualSettings } from '../site/guards-compiler.js';
+import { parseGuardsFile, stripInlineComment } from '../site/editor/reader.js';
+import { parseEditableGuardsPolicy } from '../site/editor/policy.js';
+import { STARTER_TEMPLATES, compilePolicyFromPrompt, serializeGuardsPolicy, withoutUsualSettings } from '../site/guards-compiler.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
@@ -96,7 +97,7 @@ globalThis.window = {
 };
 const load = async (text, name = 'GUARDS.md') => {
   const picker = byId('wb-load-file');
-  picker.files = [{ name, text: async () => text }];
+  picker.files = [{ name, arrayBuffer: async () => new Blob([text]).arrayBuffer() }];
   await picker.fire('change');
 };
 const preview = () => byId('wb-live-preview').textContent;
@@ -126,9 +127,27 @@ function collect(folder) {
   }
 }
 collect('');
-for (const template of STARTER_TEMPLATES) {
-  policies.push([template.id, template.guardsMd], [template.id + '/short', withoutUsualSettings(template.guardsMd)]);
+function checkNewFile(text) {
+  const header = text.split('\n---')[0];
+  assert.doesNotMatch(header, /^(?:pii_redaction|preset|allow_subdir_relax|premise_guard|anti_gaslighting|issuer|standard|license|  deny_paths):|memory_write: verify_and_redact/m);
+  assert.match(header, /^deny_paths:/m);
+  assert.doesNotMatch(header, /^  - "\*\*\/[^/"]+"$/m);
+  const parsed = parseEditableGuardsPolicy(text);
+  assert.ok(parsed.ok, parsed.error);
+  return parsed.policy;
 }
+for (const template of STARTER_TEMPLATES) {
+  const fresh = withoutUsualSettings(template.guardsMd);
+  assert.deepEqual(checkNewFile(fresh), checkNewFile(template.guardsMd));
+  policies.push([template.id, template.guardsMd], [template.id + '/short', fresh]);
+}
+const compiled = compilePolicyFromPrompt('A small repository with a package file');
+assert.ok(compiled.ok, compiled.error);
+assert.match(compiled.markdown, /^redaction:/m);
+assert.equal(checkNewFile(compiled.markdown).boundaries.memory_write, 'redact');
+const legacy = parseEditableGuardsPolicy('---\nguards_spec: 1.0\nissuer: Example\nboundaries:\n  memory_write: verify_and_redact\npii_redaction:\n  deny_paths: []\n---');
+assert.ok(legacy.ok);
+assert.deepEqual(checkNewFile(serializeGuardsPolicy(legacy.policy)).denyPaths, []);
 for (const file of ['SPEC.md', 'site/demo.js']) {
   const text = read(file).match(/---\r?\nguards_spec:[\s\S]*?\r?\n---/)[0];
   policies.push([file, text]);
@@ -170,15 +189,10 @@ policies.push(['no settings', '---\nguards_spec: "1.0"\n---\n']);
 
 const fields = {
   'cfg-mode': ['mode', 'mode'],
-  'cfg-preset': ['preset', 'preset'],
-  'cfg-subdir-relax': ['allow_subdir_relax', 'allowSubdirRelax'],
-  'cfg-holdback': ['pii_redaction.holdback_chars', 'holdbackChars'],
-  'cfg-diff-immunity': ['pii_redaction.code_diff_immunity', 'codeDiffImmunity'],
-  'cfg-deny-paths': ['pii_redaction.deny_paths', 'denyPaths'],
-  'cfg-denylist': ['pii_redaction.denylist', 'denylist'],
-  'cfg-prem-conf': ['premise_guard.min_confidence', 'premiseGuard.min_confidence'],
-  'cfg-prem-rev': ['premise_guard.revisions', 'premiseGuard.revisions'],
-  'cfg-prem-failopen': ['premise_guard.fail_open', 'premiseGuard.fail_open'],
+  'cfg-holdback': ['redaction.holdback_chars', 'holdbackChars'],
+  'cfg-diff-immunity': ['redaction.code_diff_immunity', 'codeDiffImmunity'],
+  'cfg-deny-paths': ['deny_paths', 'denyPaths'],
+  'cfg-denylist': ['redaction.denylist', 'denylist'],
 };
 for (const key of ['input', 'tool_call', 'tool_output', 'stream_output', 'memory_write']) {
   fields['cfg-b-' + key.replace('_', '-')] = ['boundaries.' + key, 'boundaries.' + key];
@@ -186,21 +200,28 @@ for (const key of ['input', 'tool_call', 'tool_output', 'stream_output', 'memory
 
 // Compare every other line, including all comments, even ones inside the edited list.
 function exceptSetting(text, name, original) {
-  const [parent, child] = name.split('.');
-  const section = parent === 'premise_guard' && /^anti_gaslighting:/m.test(original) ? 'anti_gaslighting' : parent;
+  let [section, child] = name.split('.');
+  if (section === 'redaction' && /^pii_redaction:/m.test(original)) section = 'pii_redaction';
+  if (name === 'deny_paths' && /^  deny_paths:/m.test(original)) [section, child] = ['pii_redaction', 'deny_paths'];
   let inSection = false, inList = false, inBody = false, started = false;
   const comments = [];
   const lines = text.split(/(?<=\n)/).filter(line => {
     if (inBody) return true;
     if (line.trim() === '---') { inBody = started; started = true; return true; }
-    const comment = line.match(/(?:^|\s)(#.*)/)?.[1];
+    const content = stripInlineComment(line.replace(/\r?\n$/, ''));
+    const comment = line.slice(line.indexOf(content) + content.length).trim();
     if (comment) comments.push(comment);
     if (/^\s*(#|$)/.test(line)) return !inList;
-    if (inList && /^    - /.test(line)) return false;
+    if (name === 'deny_paths' && /^  deny_paths:/.test(line)) {
+      inList = true;
+      return false;
+    }
+    if (inList && /^(?:  |    )- /.test(line)) return false;
     const key = line.match(/^ *(\w+) *:/)?.[1];
     if (!line.startsWith(' ')) {
       inSection = key === section;
-      inList = false;
+      inList = key === 'deny_paths' && name === 'deny_paths';
+      if (inList) return false;
       if (inSection && (!child || !original.includes('\n' + section + ':'))) return false;
     } else if (/^  \w/.test(line)) {
       inList = inSection && key === child;
@@ -208,6 +229,11 @@ function exceptSetting(text, name, original) {
     }
     return true;
   });
+  // Adding a first child expands the empty map on the parent's line.
+  if (child) {
+    const index = lines.findIndex(line => line.startsWith(section + ':'));
+    if (index >= 0) lines[index] = lines[index].replace(/: *\{\}/, ':');
+  }
   return [lines.join(''), comments];
 }
 
@@ -224,7 +250,9 @@ for (const [name, source] of policies) {
   if (!before.ok) {
     assert.match(banner.textContent, /Edit .* under “The file itself”/, name);
     assert.ok(!banner.hidden, name);
-    assert.ok(/^(invalid-|convert-)/.test(name) || /vault_allow_tools/.test(before.error), name + ' ' + before.error);
+    // The file picker opens the document on its own, without a parent.
+    if (name.endsWith('/childMarkdown')) assert.throws(() => parseGuardsFile(source), { name: 'GuardsPolicyParseError' });
+    else assert.ok(/^(invalid-|convert-)/.test(name) || /vault_allow_tools/.test(before.error), name + ' ' + before.error);
     assert.ok(controls.every(el => el.disabled), name);
     await byId('cfg-mode').fire('change');
     assert.equal(preview(), source, name);
@@ -233,7 +261,7 @@ for (const [name, source] of policies) {
   }
   for (const el of controls) {
     const group = el.getAttribute('data-cfg-preset');
-    const [setting, property] = group ? ['pii_redaction.presets', 'presets'] : fields[el.id];
+    const [setting, property] = group ? ['redaction.presets', 'presets'] : fields[el.id];
     const where = name + ' / ' + (group || el.id);
     const expected = structuredClone(before.policy);
     const parts = property.split('.');
@@ -256,7 +284,7 @@ for (const [name, source] of policies) {
     else if (el.type === 'number') target[key] = key === 'holdbackChars' ? (current === 128 ? 512 : 128) : (current === 0.5 ? 0.8 : 0.5);
     else {
       const options = html.split('id="' + el.id + '"')[1].split('</select>')[0];
-      target[key] = [...options.matchAll(/<option value="([^"]+)"/g)].map(m => m[1]).find(value => value !== current);
+      target[key] = [...options.matchAll(/<option value="([^"]+)">/g)].map(m => m[1]).find(value => value !== current);
     }
     if (key === 'stream_output') expected.streamOutput = target[key];
     el[attr] = attr === 'checked' ? !old : Array.isArray(current) ? target[key].join('\n') : String(target[key]);
@@ -301,6 +329,8 @@ assert.ok(preview().includes('holdback_chars: 512'));
 await change('cfg-holdback', '256');
 assert.equal(preview(), unusual);
 await load(read('GUARDS.md'));
+await load(new Uint8Array([0xff]));
+assert.equal(preview(), read('GUARDS.md'), 'unreadable bytes leave the open policy alone');
 await change('cfg-deny-paths', '');
 assert.deepEqual(parseEditableGuardsPolicy(preview()).policy.denyPaths, []);
 await press('wb-tab-source');
@@ -314,7 +344,7 @@ await press('byog-add-btn');
 assert.equal(preview(), '{"detectors": [');
 await load(STARTER_TEMPLATES[0].customDetectorsJson, 'custom-detectors.json');
 
-await load(read('GUARDS.md').replace('mode: enforce', 'mode: dry-run'));
+await load(read('GUARDS.md').replace('deny_paths:', 'mode: dry-run\ndeny_paths:'));
 await change('val-path-input', 'folder/.env');
 assert.equal(byId('val-path-result').textContent, 'Would be refused');
 await press('val-run-200-btn');
@@ -387,7 +417,7 @@ for (const row of ['data-wb-tab', 'data-preview-file', 'data-src-file']) {
 }
 
 const encode = text => Buffer.from(text).toString('base64url');
-const policy = read('GUARDS.md');
+const policy = read('GUARDS.md').replace('deny_paths:', 'mode: enforce\ndeny_paths:');
 for (const [index, [hash, expected]] of [
   [new URL(copied).hash, 'Other notes'],
   ['#state=' + encode(JSON.stringify({ g: policy, a: notes, b: '{}' })), policy],
@@ -493,7 +523,7 @@ async function answer(id) {
   }
   await visit('config');
   const file = preview(), banner = byId('wb-config-lock-banner');
-  for (const [id, wrong, right, line] of [['cfg-holdback', '9999', '512', 'holdback_chars: 512'], ['cfg-prem-conf', '05', '0.5', 'min_confidence: 0.5']]) {
+  for (const [id, wrong, right, line] of [['cfg-holdback', '9999', '512', 'holdback_chars: 512']]) {
     const field = byId(id), note = byId('note-' + id), before = preview();
     const type = async (word, rest = 0) => {
       for (let i = 1; i <= word.length; i += 1) {
@@ -556,7 +586,7 @@ async function answer(id) {
       await wait(100);
     }
   };
-  const mistake = 'There is a mistake in GUARDS.md: Line 3: unknown key "modx".';
+  const mistake = 'There is a mistake in GUARDS.md: Line 3: Unknown key "modx"';
   await type('m', 'mo', 'mod', 'modx', 'modx:');
   await wait(599);
   assert.deepEqual(heard(), []);
@@ -584,7 +614,7 @@ async function answer(id) {
   assert.equal(text.getAttribute('aria-invalid'), 'true');
   await press('wb-src-tab-agents');
   assert.ok(under.hidden && !text.getAttribute('aria-invalid'));
-  assert.deepEqual(heard(), ['wb-file-state: There is a mistake in GUARDS.md: Line 3: invalid top-level YAML syntax.']);
+  assert.deepEqual(heard(), ['wb-file-state: There is a mistake in GUARDS.md: Line 3: Write a setting as key: value']);
 }
 
 // 5. One press does not lose what a person wrote: it is kept until the next edit.

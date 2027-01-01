@@ -12,7 +12,7 @@ uvx guards-md init
 pipx run guards-md init
 
 # Or install it
-pip install guards-md==1.4.0
+pip install guards-md==1.5.0
 
 # Write a GUARDS.md, and a note in AGENTS.md if there is one
 guards-md init
@@ -28,7 +28,7 @@ your-command | guards-md pipe
 # Look through what is about to be committed
 guards-md pre-commit
 
-# Run the 69 test cases that every language version shares
+# Run the 226 test cases that every language version shares
 guards-md verify-conformance
 ```
 
@@ -41,9 +41,8 @@ from guards_md import (
 
 policy = parse_guards_policy("""---
 guards_spec: "1.0"
-pii_redaction:
-  deny_paths:
-    - "**/.env"
+deny_paths:
+  - ".env"
 ---
 """)
 chunks = ["sk-" + "proj-" + "9K8mN7pQ6rS5tU4v", "W3xY2zA1bC0dE9fG8hJ7kL6m"]
@@ -60,3 +59,25 @@ for path in [".env", "src/index.ts"]:
 .env: blocked
 src/index.ts: allowed
 ```
+
+An invalid pattern raises `GuardsPolicyParseError` even when you call
+`match_deny_path` directly. You can pass a path as bytes. The matcher compares
+each name that cannot be decoded as UTF-8 byte by byte.
+
+## Subfolders
+
+Parse the root file and pass the child file's Markdown directly to
+`merge_guards_policies(parent, child_markdown, 'apps/pay')`.
+The folder is relative to the project root. A child rule for `ledger.csv` covers
+only `apps/pay` and its subfolders. Omit the folder to add the child's
+patterns at the project root. You can also pass a parsed child or `child.copy()`.
+
+The merge reads `deny_paths` first, then adds any new patterns from
+`pii_redaction.deny_paths`. It ignores all other child settings, including the
+version. Only the root supplies defaults. A child with no front matter or no list
+adds nothing. An unreadable list closes that folder until the file is fixed.
+The merge rejects a folder with `*`, `?`, braces, a backslash, a leading `!`
+or a `..` path component. Brackets and parentheses are literal.
+
+For MCP calls to `guards_check_path` and `guards_redact`, request Markdown
+adds only closed paths for that call. The project controls text redaction.

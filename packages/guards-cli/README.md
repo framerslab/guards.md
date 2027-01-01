@@ -25,7 +25,7 @@ GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
 | `npx guards-md doctor` | Says whether the check works, and which agents have it. |
 | `npx guards-md lock` | Closes the files to scripts as well, in Claude Code and Codex. It prints what will stop working and what stays open. `lock --off` takes it out. |
 | `npx guards-md sync` | Run it after you change the list. With `--check` it changes nothing and fails when something is out of date. |
-| `npx guards-md check .` | Looks for mistakes in every `GUARDS.md` of the repository. |
+| `npx guards-md check .` | Checks the file at the top and the `deny_paths` lists in subfolders. |
 | `npx guards-md discover` | Shows which files your `.gitignore`, `AGENTS.md` and `.mcp.json` already treat as secret. |
 | `npx guards-md uninstall` | Takes everything out again and leaves `GUARDS.md` and your own settings. |
 | `your-command \| npx guards-md pipe` | Takes keys and passwords out of what a command prints. |

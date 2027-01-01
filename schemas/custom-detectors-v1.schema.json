@@ -53,8 +53,7 @@
             "type": "integer",
             "minimum": 4,
             "maximum": 256,
-            "default": 16,
-            "description": "Minimum total matched token length in ASCII characters."
+            "description": "Minimum total length in ASCII characters. If omitted, use the larger of 8 and the prefix length plus 4."
           },
           "max_len": {
             "type": "integer",

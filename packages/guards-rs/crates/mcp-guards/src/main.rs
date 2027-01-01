@@ -10,8 +10,8 @@ use std::thread;
 use std::time::Duration;
 
 use guards::{
-    is_self_protected_path, match_deny_path, normalize_posix_path, parse_policy,
-    redact_with_options, scan, Policy, ScanOptions,
+    is_self_protected_path, match_deny_path, merge_subfolder, normalize_posix_path,
+    parse_policy_bytes, redact_with_options, scan, Policy, ScanOptions,
 };
 use serde_json::{json, Map, Value};
 
@@ -147,12 +147,13 @@ fn resolve_dir(raw: &Path) -> PathBuf {
 
 fn load_effective_root_policy(dir: &Path) -> Result<Policy, String> {
     let guards_path = dir.join("GUARDS.md");
-    if !guards_path.exists() {
+    if matches!(fs::symlink_metadata(&guards_path), Err(e) if e.kind() == ErrorKind::NotFound) {
+        eprintln!("No GUARDS.md found. Using defaults.");
         return Ok(Policy::default());
     }
-    let raw = fs::read_to_string(&guards_path)
+    let raw = fs::read(&guards_path)
         .map_err(|e| format!("Failed to read {}: {e}", guards_path.display()))?;
-    parse_policy(&raw).map_err(|e| e.to_string())
+    parse_policy_bytes(&raw).map_err(|e| e.to_string())
 }
 
 fn percent_decode(input: &str) -> String {
@@ -223,11 +224,10 @@ fn uri_or_path_to_rel_check_paths(dir: &Path, raw_candidate: &str) -> Vec<String
         }
     };
 
-    let raw_norm = cleaned
-        .replace('\\', "/")
-        .trim_start_matches("./")
-        .to_string();
-    push_unique(raw_norm);
+    // Absolute checkout folders are outside the policy's scope.
+    if !cand_path.is_absolute() {
+        push_unique(cleaned.replace('\\', "/"));
+    }
 
     let dir_norm = normalize_posix_path(strip_win_verbatim(&dir.to_string_lossy()));
     let dir_prefix = format!("{}/", dir_norm.to_ascii_lowercase());
@@ -247,6 +247,44 @@ fn uri_or_path_to_rel_check_paths(dir: &Path, raw_candidate: &str) -> Vec<String
         }
     }
     out
+}
+
+// Check both the requested and resolved paths. Never follow a policy search
+// outside the configured directory, even through a directory link.
+fn paths_denied(dir: &Path, root: &Policy, paths: &[String]) -> Result<bool, String> {
+    let mut denied = false;
+    for path in paths {
+        let relative = normalize_posix_path(path);
+        let mut policy = root.clone();
+        let mut folder = PathBuf::new();
+        let parents = relative.rsplit_once('/').map_or("", |(dir, _)| dir);
+        for part in Path::new(parents).components() {
+            let std::path::Component::Normal(part) = part else {
+                break;
+            };
+            folder.push(part);
+            let current = dir.join(&folder);
+            match fs::symlink_metadata(&current) {
+                Ok(info) if info.is_dir() => {}
+                Ok(_) => break,
+                Err(e) if e.kind() == ErrorKind::NotFound => break,
+                Err(e) => return Err(e.to_string()),
+            }
+            let file = current.join("GUARDS.md");
+            if matches!(fs::symlink_metadata(&file), Err(e) if e.kind() == ErrorKind::NotFound) {
+                continue;
+            }
+            let bytes =
+                fs::read(&file).map_err(|e| format!("Failed to read {}: {e}", file.display()))?;
+            let text =
+                guards::decode_policy(&bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+            let scope = folder.to_string_lossy();
+            policy = merge_subfolder(&policy, text, &scope)
+                .map_err(|e| format!("{}: {e}", file.display()))?;
+        }
+        denied |= match_deny_path(&relative, &policy.pii_redaction.deny_paths);
+    }
+    Ok(denied)
 }
 
 fn is_readonly_tool(tool_name: &str) -> bool {
@@ -375,6 +413,9 @@ fn scrub_mcp_value_inner(
     should_redact: bool,
     preserve_protocol_keys: bool,
 ) -> Value {
+    if !scan_opts.enabled {
+        return val.clone();
+    }
     match val {
         Value::String(s) => {
             let hits = scan(s, scan_opts);
@@ -431,7 +472,7 @@ fn scrub_mcp_value_inner(
 
 struct ResourceScrubCtx<'a> {
     dir: &'a Path,
-    deny_paths: &'a [String],
+    policy: &'a Policy,
     scan_opts: &'a ScanOptions,
     should_redact: bool,
     dry_run: bool,
@@ -447,11 +488,16 @@ fn scrub_embedded_resource(
     };
     if let Some(uri) = map.get("uri").and_then(Value::as_str) {
         let candidates = uri_or_path_to_rel_check_paths(ctx.dir, uri);
-        if candidates
-            .iter()
-            .any(|c| match_deny_path(c, ctx.deny_paths))
-        {
-            let safe_uri = sanitize_label(uri, ctx.scan_opts);
+        let denied = match paths_denied(ctx.dir, ctx.policy, &candidates) {
+            Ok(denied) => denied,
+            Err(e) => return (None, Some(format!("Cannot read GUARDS.md: {e}"))),
+        };
+        if denied {
+            let safe_uri = if ctx.scan_opts.enabled {
+                sanitize_label(uri, ctx.scan_opts)
+            } else {
+                "resource".to_string()
+            };
             if ctx.dry_run {
                 eprintln!(
                     "[dry-run] GUARDS.md deny_paths flagged embedded MCP resource \"{safe_uri}\""
@@ -680,6 +726,7 @@ struct ProxyConfig {
     dir_str: String,
     policy: Policy,
     base_scan_opts: ScanOptions,
+    output_scan_opts: ScanOptions,
     dry_run: bool,
     jsonrpc_errors: bool,
 }
@@ -700,18 +747,15 @@ fn process_child_object(
     };
 
     let out_action = cfg.policy.boundaries.tool_output.as_str();
-    if out_action == "off" || !cfg.base_scan_opts.enabled {
-        return msg;
-    }
-
-    let should_redact = out_action == "redact" && !cfg.dry_run;
-    let should_block = out_action == "block" && !cfg.dry_run;
+    let enabled = cfg.output_scan_opts.enabled && !cfg.dry_run;
+    let should_redact = out_action == "redact" && enabled;
+    let should_block = out_action == "block" && enabled;
     let use_rpc_err = req_method.as_deref() == Some("resources/read") || cfg.jsonrpc_errors;
 
     let res_ctx = ResourceScrubCtx {
         dir: &cfg.dir,
-        deny_paths: &cfg.policy.pii_redaction.deny_paths,
-        scan_opts: &cfg.base_scan_opts,
+        policy: &cfg.policy,
+        scan_opts: &cfg.output_scan_opts,
         should_redact,
         dry_run: cfg.dry_run,
     };
@@ -749,7 +793,7 @@ fn process_child_object(
                     } else {
                         next_content.push(scrub_mcp_value_preserving_protocol(
                             &item,
-                            &cfg.base_scan_opts,
+                            &cfg.output_scan_opts,
                             &mut stats,
                             should_redact,
                         ));
@@ -783,7 +827,7 @@ fn process_child_object(
                         k,
                         scrub_mcp_value_preserving_protocol(
                             &val,
-                            &cfg.base_scan_opts,
+                            &cfg.output_scan_opts,
                             &mut stats,
                             should_redact,
                         ),
@@ -791,19 +835,20 @@ fn process_child_object(
                 }
             }
         } else if let Some(res_scalar) = msg.get("result").cloned() {
-            let scrubbed =
-                scrub_mcp_value(&res_scalar, &cfg.base_scan_opts, &mut stats, should_redact);
+            let scrubbed = scrub_mcp_value(
+                &res_scalar,
+                &cfg.output_scan_opts,
+                &mut stats,
+                should_redact,
+            );
             if let Some(top) = msg.as_object_mut() {
                 top.insert("result".to_string(), scrubbed);
             }
         }
 
         if let Some(d_uri) = denied_embedded_uri {
-            if !cfg.dry_run {
-                let reason =
-                    format!("GUARDS.md deny_paths blocked embedded MCP resource \"{d_uri}\"");
-                return make_blocked_reply(&msg_id, &reason, use_rpc_err);
-            }
+            let reason = format!("GUARDS.md blocked embedded MCP resource \"{d_uri}\"");
+            return make_blocked_reply(&msg_id, &reason, use_rpc_err);
         }
 
         if should_block && stats.hit_count > 0 {
@@ -824,7 +869,7 @@ fn process_child_object(
             if let Some(v) = err_obj.get(&k).cloned() {
                 err_obj.insert(
                     k,
-                    scrub_mcp_value(&v, &cfg.base_scan_opts, &mut err_stats, should_redact),
+                    scrub_mcp_value(&v, &cfg.output_scan_opts, &mut err_stats, should_redact),
                 );
             }
         }
@@ -851,7 +896,7 @@ fn process_child_object(
             let mut notif_stats = ScrubStats::new();
             let scrubbed_params = scrub_mcp_value_preserving_protocol(
                 &params_val,
-                &cfg.base_scan_opts,
+                &cfg.output_scan_opts,
                 &mut notif_stats,
                 should_redact,
             );
@@ -923,15 +968,15 @@ fn process_client_object(
                     eprintln!("[dry-run] {reason}");
                 }
 
-                if cfg.policy.boundaries.tool_call != "off"
-                    && check_paths
-                        .iter()
-                        .any(|p| match_deny_path(p, &cfg.policy.pii_redaction.deny_paths))
-                {
+                let denied = match paths_denied(&cfg.dir, &cfg.policy, &check_paths) {
+                    Ok(denied) => denied,
+                    Err(e) => return block_or_drop(&format!("Cannot read GUARDS.md: {e}"), true),
+                };
+                if denied {
                     let reason = format!(
                         "GUARDS.md deny_paths blocked MCP tool \"{tool_name}\" on \"{safe_cand}\""
                     );
-                    if !cfg.dry_run && cfg.policy.boundaries.tool_call != "flag" {
+                    if !cfg.dry_run {
                         return block_or_drop(&reason, cfg.jsonrpc_errors);
                     }
                     eprintln!("[dry-run] {reason}");
@@ -972,14 +1017,14 @@ fn process_client_object(
                 .and_then(Value::as_str)
                 .unwrap_or("");
             let check_paths = uri_or_path_to_rel_check_paths(&cfg.dir, uri);
-            if cfg.policy.boundaries.tool_call != "off"
-                && check_paths
-                    .iter()
-                    .any(|p| match_deny_path(p, &cfg.policy.pii_redaction.deny_paths))
-            {
+            let denied = match paths_denied(&cfg.dir, &cfg.policy, &check_paths) {
+                Ok(denied) => denied,
+                Err(e) => return block_or_drop(&format!("Cannot read GUARDS.md: {e}"), true),
+            };
+            if denied {
                 let safe_uri = sanitize_label(uri, &cfg.base_scan_opts);
                 let reason = format!("GUARDS.md deny_paths blocked MCP resource \"{safe_uri}\"");
-                if !cfg.dry_run && cfg.policy.boundaries.tool_call != "flag" {
+                if !cfg.dry_run {
                     if has_id {
                         return (
                             Some(json!({
@@ -1005,16 +1050,16 @@ fn process_client_object(
             let path_candidates = extract_mcp_path_candidates(&params_val);
             for raw_cand in &path_candidates {
                 let check_paths = uri_or_path_to_rel_check_paths(&cfg.dir, raw_cand);
-                if cfg.policy.boundaries.tool_call != "off"
-                    && check_paths
-                        .iter()
-                        .any(|p| match_deny_path(p, &cfg.policy.pii_redaction.deny_paths))
-                {
+                let denied = match paths_denied(&cfg.dir, &cfg.policy, &check_paths) {
+                    Ok(denied) => denied,
+                    Err(e) => return block_or_drop(&format!("Cannot read GUARDS.md: {e}"), true),
+                };
+                if denied {
                     let safe_cand = sanitize_label(raw_cand, &cfg.base_scan_opts);
                     let reason = format!(
                         "GUARDS.md deny_paths blocked MCP method \"{method}\" on \"{safe_cand}\""
                     );
-                    if !cfg.dry_run && cfg.policy.boundaries.tool_call != "flag" {
+                    if !cfg.dry_run {
                         return block_or_drop(&reason, true);
                     }
                     eprintln!("[dry-run] {reason}");
@@ -1093,6 +1138,9 @@ fn run_proxy(dir: PathBuf, jsonrpc_errors: bool, cmd_args: Vec<String>) -> u8 {
     };
     let dry_run = policy.mode == "dry-run";
     let base_scan_opts = ScanOptions::from_policy(&policy);
+    // Turning text scanning off must leave resource path checks in place.
+    let mut output_scan_opts = base_scan_opts.clone();
+    output_scan_opts.enabled &= policy.boundaries.tool_output != "off";
     let dir_str = dir.to_string_lossy().into_owned();
 
     let cfg = Arc::new(ProxyConfig {
@@ -1100,6 +1148,7 @@ fn run_proxy(dir: PathBuf, jsonrpc_errors: bool, cmd_args: Vec<String>) -> u8 {
         dir_str,
         policy,
         base_scan_opts,
+        output_scan_opts,
         dry_run,
         jsonrpc_errors,
     });
@@ -1355,4 +1404,19 @@ fn main() -> ExitCode {
     }
 
     ExitCode::from(run_proxy(dir, jsonrpc_errors, cmd_args))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn absolute_path_is_checked_from_the_policy_folder() {
+        let dir = resolve_dir(Path::new("."));
+        let file = dir.join("public.example");
+        let paths = uri_or_path_to_rel_check_paths(&dir, &file.to_string_lossy());
+        let text = "---\nguards_spec: 1.0\ndeny_paths: ['*']\n---";
+        let policy = guards::parse_policy(text).unwrap();
+        assert!(!paths_denied(&dir, &policy, &paths).unwrap());
+    }
 }

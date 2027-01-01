@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use guards_md::{
-    convert_guardrails, parse_policy, validate_policy_tree, verify_conformance, Policy,
+    convert_guardrails, parse_policy_bytes, validate_policy_tree, verify_conformance, Policy,
     StreamOptions, StreamRedactor, CANONICAL_GUARDS_MD, EMBEDDED_FIXTURES_JSON,
 };
 
@@ -436,6 +436,11 @@ fn cmd_check(args: &[String]) -> u8 {
     }
 
     let report = validate_policy_tree(&target_dir);
+    if !json_out {
+        for notice in &report.notices {
+            println!("{notice}");
+        }
+    }
     if json_out {
         println!("{}", report.to_json_pretty());
     } else if report.ok {
@@ -463,12 +468,13 @@ fn cmd_check(args: &[String]) -> u8 {
 
 fn load_policy_in_dir(dir: &Path) -> Result<Policy, String> {
     let guards_path = dir.join("GUARDS.md");
-    if !guards_path.exists() {
+    if matches!(fs::symlink_metadata(&guards_path), Err(e) if e.kind() == ErrorKind::NotFound) {
+        eprintln!("No GUARDS.md found. Using defaults.");
         return Ok(Policy::default());
     }
-    let raw = fs::read_to_string(&guards_path)
+    let raw = fs::read(&guards_path)
         .map_err(|e| format!("Failed to read {}: {e}", guards_path.display()))?;
-    parse_policy(&raw).map_err(|e| e.to_string())
+    parse_policy_bytes(&raw).map_err(|e| e.to_string())
 }
 
 fn write_stdout_handling_pipe(out: &mut io::StdoutLock<'_>, text: &str) -> Result<bool, io::Error> {

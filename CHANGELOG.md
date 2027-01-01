@@ -24,6 +24,44 @@ actions:
 
 **The format is 1.1.** `actions` is the one new key, in [section 10 of the specification](./SPEC.md#10-rules-for-actions-11). A file that says `"1.0"` means what it has always meant and needs no change. `actions` in such a file is an error.
 
+## 1.5.3, 1 January 2027
+
+**A search is asked about ignored folders and about the folder above.** `rg -g secrets -g 'secrets/**' KEY .` goes into a folder that git ignores and showed the `.env` in it. Claude Code's search did the same with these two patterns, and the one in VS Code with the second alone. A search that starts above the project, with `..` as its path, showed the project's closed files. Both are refused now, and so is a search of a folder that holds too many files to be looked through: the message asks for the folders you need. What the check says was compared with what ripgrep prints for more than 2,400 searches.
+
+**What `find -exec` names itself is checked.** Only the files that `find` hands over were. With a filter that leaves `.env` out, as in `find . -name a.js -exec cat .env \;`, the command went through, and so did `rm .env` and `sh -c 'cat .env'` in its place, and `fd js -x cat .env`. All are refused now.
+
+**Git commands that throw changes away.** `git reset --hard`, `git checkout -f`, `git switch -f`, `git checkout .` and `git restore .` are refused while a closed file holds a change that stands in no commit, or is staged and in no commit at all: git has no copy of it. `git stash` keeps one and goes through. `git add -p`, `git reset -p` and their like print every change, so they are asked like `git diff`.
+
+**A variable holds what it really holds.** In `f=.env; f=README.md & cat "$f"` the second value is set in another shell, and `.env` was shown. The same held behind a pipe, behind `f\=README.md`, which is no assignment, and for a value from `${d:=sub}` in a command that does not run. Small scripts made at random found these too.
+
+**Options that start a program are read.** `ssh -o 'ProxyCommand=cat .env'`, `rsync -e`, GNU `tar -I`, `man -P`, `GIT_EXTERNAL_DIFF`, `expect` and `:!` in `vim` start a program on your computer, and its command is judged like any other now. `rsync -e "ssh -i ~/.ssh/id_ed25519"` goes through as before.
+
+**More everyday commands go through.**
+
+- **Unstaging.** `git restore --staged .env` takes what was added of the file out of the next commit and leaves the file itself as it is.
+- **The first `.env` of several folders.** `for d in apps/*/; do [ -f "$d/.env" ] || cp "$d/.env.example" "$d/.env"; done`, and the same with `if`. The question has to stand right in front of the copy and name the same file.
+- **What a script is given.** In `python3 manage.py test app.tests.RsaTest.test_rsa_key` and `node i18n.js --key event.key` the last word is a test or a label, as long as no such file is there.
+- **Searches that print nothing of a closed file.** `rg -q KEY .` prints nothing at all, `-w` and `-x` take whole words and whole lines, and with `-S` a capital letter counts.
+- **Branches that are named like files.** In `git checkout fix/event.key` and `git diff main fix/event.key` the name is a branch.
+- **A repository beside this one.** `git -C ../other commit --no-verify` is that repository's business, unless it has a GUARDS.md of its own or is a second working folder of this one.
+
+**A commit of thousands of files is checked in time.** `git cherry-pick` of a commit with 3,500 new files took the check up to ten seconds, and takes less than one now.
+
+**When the check cannot start, more agents refuse.** That happens where an agent finds no Node. Cline on macOS and Linux, and older versions of Windsurf, went on without the check then. Gemini CLI went on when the check ended with an error. All three refuse the call now. Antigravity got its refusal on Windows together with an error code, and it takes no answer that comes with one. Now it comes without. Run `npx guards-md@latest sync` and commit the change. Gemini CLI then names the changed lines once and runs them. Claude Code before 2.1.295 and Codex before 0.173 go on without the check, so update those. So does every Codex whose hook was written by `guards-md` 1.3.2 or earlier. `sync` leaves that hook alone, because you have approved it. Run `npx guards-md@latest init --hooks --agent codex` once, commit `.codex/hooks.json` and approve the hook again. [What each agent does](https://www.guards.md/agents/#without-node)
+
+**The check stays on in branches that are older than it, also outside Claude Code.** A session keeps the line that it read at its start, and on a branch without `.guards` that line found no check. In GitHub Copilot and Antigravity every call was then refused, `git switch` back too, and Gemini CLI went on without the check. Now the line goes on from the copy in the git folder, as Claude Code's does. Cursor's line does the same. In Gemini CLI and Copilot's command line the agent may make that switch itself. Where there is no copy, each call is refused, and the message says what is missing.
+
+- **Codex.** On such a branch it refuses each call, as before, with the words `PreToolUse hook failed`, and you switch back in a terminal. Its line stays as it is, because you read and approve it there.
+- **Cursor and Antigravity.** Cursor loads its hooks again when their file changes, and Antigravity starts them in the folder `.agents`. On a branch without those files they may start no check at all, so there `git switch` to one stays a step for you.
+
+**From this version on, an older `guards-md` leaves the check of a newer one alone.** A pinned package, a global install or a CI job with a version in it put its older check over the newer one and said "Synced". `sync`, `init --hooks`, `install-hooks` and `lock` now write nothing then, name both versions and what to run, and end with 1. With `--json`, all but `install-hooks` give `hookVersion`, `programVersion` and `reason`. `doctor` sends you to the newest version too. To put the older check in place all the same, add `--downgrade` to `sync` or `init --hooks`. 1.5.2 and earlier do not know this and write over a newer check as before, so raise the version where you have pinned one.
+
+**Aider: a `read:` of your own no longer takes the check out.** When `.aider.conf.yml` had a `read:` or a `lint-cmd:` of your own, `sync` took out both of ours and then said that all was well. Now only the key you set is left to you, and the other one stays. Where you have to add something by hand, `sync`, `sync --check` and `doctor` say so each time. If you have such a file, `sync` puts the missing key in. A file in braces, as JSON has them, or with a `...` line at its end is left as it is, since a line below that would break it, and you are told what to add.
+
+**`sync --check` fails where it cannot open an agent's folder.** When git ignored `.claude` and nobody was allowed to open it, the answer was PASS. It names the folder now and ends with 1, as `doctor` did.
+
+**The plugin for OpenCode passes `eslint-config-next`**, which asks for a name for what a file exports.
+
 ## 1.5.2, 1 January 2027
 
 **The check knows better which folder a command runs in.** In these lines the last command reached the `.env` at the top of the project, and 1.5.1 let them through:

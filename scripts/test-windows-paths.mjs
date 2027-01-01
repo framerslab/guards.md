@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Run the installed check in one process. After changing the CLI, run guards-md sync first.
+import './own-git.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

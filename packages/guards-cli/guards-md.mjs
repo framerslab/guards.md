@@ -6795,6 +6795,14 @@ function withoutIgnoreBlock(text) {
 // When the block goes last, its own last line remembers whether we supplied the line end before it.
 // This also works after a plain init, which writes no installation note.
 const withoutLastEnd = (text) => text.replace(/\r?\n$/, '');
+
+const appendLines = (text, block) => text && !text.endsWith('\n') ? text + withLineEndsOf(text, '\n') + withoutLastEnd(block) : text + block;
+const withoutAddedLines = (text, at) => {
+  if (!at) return text;
+  const before = text.slice(0, at.from);
+  return at.to === text.length && !text.endsWith('\n') ? withoutLastEnd(before) : before + text.slice(at.to);
+};
+
 function computeHtmlFencedContent(existingText, block, defaultHeader = '') {
   if (!existingText) {
     return defaultHeader ? `${defaultHeader}\n\n${block}` : block;
@@ -7367,7 +7375,7 @@ function whyNotEditGitHook(file, husky) {
 // The hook with our line in it. It goes first, after the lines that only set the shell up: a user's hook may end in `exit 0` or
 // `exec`, and a check behind that is printed and not obeyed. Where our line stands already it stays, so that a person can move it.
 function putGitHookLine(text, line, whose) {
-  if (!text || !text.trim()) return `#!/usr/bin/env sh\n${line}\n`;
+  if (!text || !text.trim()) return `#!/usr/bin/env sh\n${line}\n${text || ''}`;
   const all = text.split('\n');
   const standing = all.findIndex((l) => l.trimEnd() === line);
   const lines = all.filter((l, i) => i === standing || whose(l) !== 'ours');
@@ -7632,19 +7640,20 @@ const PLANS = {
     const file = path.join(ctx.dir, AGENT_FILES.aider[0]);
     const text = readOwnText(file) || '';
     const at = findBlock(text, IGNORE_START, IGNORE_END);
-    const theirs = at ? `${text.slice(0, at.from)}${text.slice(at.to)}` : text;
+    const theirs = withoutAddedLines(text, at);
     if (theirs.includes('deny-paths-hook.mjs')) return { writes: at ? [[file, theirs]] : [] };
     // A second `read:` or `lint-cmd:` key would replace the user's own when Aider reads the file.
     if (/^(?:read|lint-cmd)\s*:/m.test(theirs)) {
       return { writes: at ? [[file, theirs]] : [], byHand: [`${ctx.here(file)} already sets read or lint-cmd, so it is left as it is. To add the check by hand: put GUARDS.md under read, and set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command.`] };
     }
     const block = withLineEndsOf(text, AIDER_BLOCK);
-    return { writes: [[file, at ? `${text.slice(0, at.from)}${block}${text.slice(at.to)}` : `${text}${text && !text.endsWith('\n') ? '\n' : ''}${block}`]] };
+    const next = at && at.to < text.length ? text.slice(0, at.from) + block + text.slice(at.to) : appendLines(theirs, block);
+    return { writes: [[file, next]] };
   },
   goose(ctx) {
     const file = path.join(ctx.dir, AGENT_FILES.goose[0]);
     const text = readOwnText(file) || '';
-    return { writes: text.includes('GUARDS.md') ? [] : [[file, `${text}${text && !text.endsWith('\n') ? '\n' : ''}${withLineEndsOf(text, `${GOOSE_LINE}\n`)}`]] };
+    return { writes: text.includes('GUARDS.md') ? [] : [[file, appendLines(text, withLineEndsOf(text, GOOSE_LINE + '\n'))]] };
   },
 };
 const OPENCODE_PACKAGE = `${JSON.stringify({ private: true, type: 'module' }, null, 2)}\n`;
@@ -8179,7 +8188,7 @@ function applyHooksInstallation(args, opts = {}) {
       }
       if (!why) {
         const before = readOwnText(file);
-        if (before === '') next.wereEmpty[path.relative(dir, file).split(path.sep).join('/')] = [''];
+        if (before !== null && !before.trim()) next.wereEmpty[path.relative(dir, file).split(path.sep).join('/')] = [''];
         put(file, putGitHookLine(before, line, whose), 0o755);
       }
       gitIn.push(hook.file);
@@ -8507,14 +8516,14 @@ function cmdUninstall(args) {
   attempt(AGENT_FILES.aider[0], (file) => {
     const text = readOwnText(file);
     const at = findBlock(text, IGNORE_START, IGNORE_END);
-    const next = `${at ? `${text.slice(0, at.from)}${text.slice(at.to)}` : text}`.split(/(?<=\n)/).filter((l) => l.trim() !== `lint-cmd: "${AIDER_COMMAND}"`).join('');
+    const next = withoutAddedLines(text, at).split(/(?<=\n)/).filter((l) => l.trim() !== `lint-cmd: "${AIDER_COMMAND}"`).join('');
     if (next !== text) putBack(file, next);
     const own = next.split('\n').find((l) => l.includes('deny-paths-hook.mjs'));
     if (own) theirs(file, own.trim());
   });
   attempt(AGENT_FILES.goose[0], (file) => {
     const text = readOwnText(file);
-    const next = text.split(/(?<=\n)/).filter((l) => l.replace(/\r?\n$/, '') !== GOOSE_LINE).join('');
+    const next = withoutAddedLines(text, findBlock(text, GOOSE_LINE, GOOSE_LINE));
     if (next !== text) putBack(file, next);
   });
   for (const rel of Object.values(AGENT_FILES).flat().filter(isIgnoreFile)) attempt(rel, (file) => {
@@ -8548,9 +8557,10 @@ function cmdUninstall(args) {
         const kept = readOwnText(file).split('\n').filter((l) => whose(l) !== 'ours').join('\n');
         refuseUnwritable(file);
         const rel = path.relative(dir, file).split(path.sep).join('/');
-        const header = sameLines(kept, '#!/usr/bin/env sh\n');
-        if (!dryRun && created.has(rel) && (header || sameLines(kept, '#!/usr/bin/env sh\nset -e\n'))) fs.unlinkSync(file);
-        else if (!dryRun) fs.writeFileSync(file, header && note.wereEmpty[rel]?.includes('') ? '' : kept, 'utf8');
+        // The hooks we create have just a shebang before our line. Even a lone set -e belongs to the user.
+        const original = note.wereEmpty[rel]?.includes('') ? kept.replace(/^#!\/usr\/bin\/env sh\r?\n(?=\s*$)/, '') : kept;
+        if (!dryRun && created.has(rel) && sameLines(kept, '#!/usr/bin/env sh\n')) fs.unlinkSync(file);
+        else if (!dryRun) fs.writeFileSync(file, original, 'utf8');
         removed.push(file);
       } catch (err) {
         if (!(err instanceof LeaveAlone) && !err.code) throw err;

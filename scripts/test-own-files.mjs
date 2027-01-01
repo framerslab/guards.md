@@ -502,7 +502,7 @@ for (const [name, own] of [
   is('the guide returns to its original state', u.exit === 0 && (own === null ? !p.has('AGENTS.md') : p.same('AGENTS.md', own)), p.text('AGENTS.md')); // C1
 });
 
-for (const stub of ['#!/usr/bin/env sh\nset -e\n', '#!/usr/bin/env sh\r\nset -e', '']) group(() => {
+for (const stub of ['#!/usr/bin/env sh\nset -e\n', '#!/usr/bin/env sh\r\nset -e', '', ' \r\n']) group(() => {
   const p = place('empty files and git hooks we already had');
   p.git('init', '-q');
   const empty = ['.aider.conf.yml', '.cursorignore', '.geminiignore', '.goosehints'];
@@ -520,6 +520,21 @@ for (const stub of ['#!/usr/bin/env sh\nset -e\n', '#!/usr/bin/env sh\r\nset -e'
   for (const rel of empty) is(rel + ' is still there and empty', p.same(rel, ''), u.out);
   for (const rel of hooks) is(rel + ' has its original bytes', p.same(rel, stub), p.text(rel));
   is('blank lines stay and new ignore files go', p.same('.rooignore', ' \r\n') && !p.has('.gooseignore') && !p.has('.aiderignore'), u.out);
+});
+
+group(() => {
+  const p = place('our last lines in shared files');
+  p.git('init', '-q');
+  const own = { '.aider.conf.yml': '# Team\r\nmodel: team', '.goosehints': 'Team rules' };
+  for (const [rel, text] of Object.entries(own)) p.put(rel, text);
+  p.cli('init', '--agent', 'aider,goose', '--git');
+  const pre = '.git/hooks/pre-commit';
+  p.put(pre, p.text(pre) + 'set -e\n');
+  const r = p.cli('sync');
+  for (const rel of Object.keys(own)) is('sync keeps the addition in ' + rel, p.text(rel).includes('guards-md'), r.out);
+  p.cli('uninstall');
+  for (const [rel, text] of Object.entries(own)) is('the last line of ' + rel + ' still has no line end', p.same(rel, text), p.text(rel));
+  is('a line added to a new git hook stays', p.same(pre, '#!/usr/bin/env sh\nset -e\n'), p.text(pre));
 });
 
 group(() => {

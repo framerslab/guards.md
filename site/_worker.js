@@ -34,6 +34,7 @@ const OTHER_NAMES = new Set(['guards.md', 'guardrails.tools', 'www.guardrails.to
 
 const MAX_EVENT_BODY_BYTES = 4096;
 const MAX_SAMPLE_BODY_BYTES = 32768;
+const MAX_SAMPLE_PIECES = 1024;
 const MAX_POLICY_BODY_BYTES = 65536;
 
 const GO_VANITY_HTML = `<!doctype html>
@@ -310,6 +311,11 @@ function executeRedactSampleOp(text, markdown, rawCustomDetectors, chunkSize = '
     compiledCustom = cd.detectors;
   }
   const mode = ['4-char', '16-char', '64-char', 'full'].includes(chunkSize) ? chunkSize : '16-char';
+  // Every piece is scanned together with what is held back, so a long text in tiny pieces keeps the Worker busy for seconds.
+  const perPiece = mode === 'full' ? Infinity : Number.parseInt(mode, 10);
+  if (text.length / perPiece > MAX_SAMPLE_PIECES) {
+    return { ok: false, status: 413, error: `Sample text makes more than ${MAX_SAMPLE_PIECES} pieces. In pieces of ${perPiece} it may have ${MAX_SAMPLE_PIECES * perPiece} characters.` };
+  }
   const streamRes = runAgentosGuardStream(text, mode, {
     ...policyOpts,
     customDetectors: compiledCustom,

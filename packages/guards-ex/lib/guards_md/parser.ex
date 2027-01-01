@@ -190,7 +190,9 @@ defmodule GuardsMd.Parser do
   defp require_child(_, _, line), do: fail(line, "Give the key a value or an indented entry")
 
   defp field(section, name, line) do
-    if name in ["", "__proto__", "constructor", "prototype"], do: fail(line, "Forbidden key")
+    if Syntax.trim(name) == "" or name in ["__proto__", "constructor", "prototype"] do
+      fail(line, "Forbidden key")
+    end
 
     case {section, name} do
       {:vault_allow_tools, _} -> name

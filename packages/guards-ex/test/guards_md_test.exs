@@ -21,6 +21,27 @@ defmodule GuardsMdTest do
     assert {:ok, ^count} = Conformance.verify(cases)
   end
 
+  test "a bracket inside a name, a lone colon and a blank key" do
+    for {list, paths} <- [
+          {"[x]]", ["**/x]"]},
+          {"[a]b, c]", ["**/a]b", "**/c"]},
+          {"[a] ] # two", ["**/a]"]},
+          {"[a]#b]", ["**/a]#b"]},
+          {"[app/[id]/key]", ["app/[id]/key"]}
+        ] do
+      assert GuardsMd.parse!(@header <> "deny_paths: #{list}\n---").redaction.deny_paths == paths
+    end
+
+    assert {:ok, _} = GuardsMd.parse(@header <> "issuer: :\n---")
+
+    for bad <- ["issuer: ::", "issuer: a: b", "deny_paths: [[x]", "deny_paths: [a #b]"] do
+      assert {:error, %ParseError{line: 3}} = GuardsMd.parse(@header <> bad <> "\n---")
+    end
+
+    tools = "redaction:\n  vault_allow_tools:\n    \" \": [email]\n---"
+    assert {:error, %ParseError{line: 5}} = GuardsMd.parse(@header <> tools)
+  end
+
   test "reads bytes to the last line and gives an unknown version precedence" do
     assert {:error, %ParseError{line: 4}} = GuardsMd.parse(@header <> "---\n" <> <<255>>)
     assert {:error, %ParseError{line: 3}} = GuardsMd.parse(@header <> <<226, 130>>)

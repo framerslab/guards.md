@@ -74,7 +74,7 @@ defmodule GuardsMd.Syntax do
     if value in ["-", "?"] or String.starts_with?(value, ~w([ { ! & | > @ % `)) or
          String.starts_with?(value, ["- ", "? "]) or
          (not star and String.starts_with?(value, "*")) or
-         String.contains?(value, ": ") or String.ends_with?(value, ":") or
+         Regex.match?(~r/\A.+:(?: |\z)/su, value) or
          lower in ~w(true false null ~ .nan) or Regex.match?(number, lower) or
          Regex.match?(~r/\A(?:0x[0-9a-fA-F]+|0o[0-7]+)\z/, value) do
       fail(line, "Put quotes around this text")
@@ -129,7 +129,7 @@ defmodule GuardsMd.Syntax do
 
         _ ->
           # Brackets inside a name are literal, as in app/[id]/key.
-          {raw, tail} = unquoted(text, line, 0, "")
+          {raw, tail} = unquoted(text, line, "")
           {plain(trim(raw), line, kind == :deny_paths), tail}
       end
 
@@ -148,19 +148,18 @@ defmodule GuardsMd.Syntax do
     end
   end
 
-  defp unquoted("", line, _, _), do: fail(line, "Unclosed list")
-  defp unquoted(" #" <> _, line, _, _), do: fail(line, "Unclosed list before comment")
-  defp unquoted("," <> _ = tail, _, _, acc), do: {acc, tail}
-  defp unquoted("]" <> _ = tail, _, 0, acc), do: {acc, tail}
+  defp unquoted("", line, _), do: fail(line, "Unclosed list")
+  defp unquoted(" #" <> _, line, _), do: fail(line, "Unclosed list before comment")
+  defp unquoted("," <> _ = tail, _, acc), do: {acc, tail}
 
-  defp unquoted(<<c, rest::binary>>, line, depth, acc) do
-    next =
-      case c do
-        ?[ -> depth + 1
-        ?] -> depth - 1
-        _ -> depth
-      end
-
-    unquoted(rest, line, next, <<acc::binary, c>>)
+  # The bracket that closes the list is the last one of the line. One before it is a letter of the name.
+  defp unquoted("]" <> rest = text, line, acc) do
+    if trim(rest) == "" or Regex.match?(~r/\A +#/, rest) do
+      {acc, text}
+    else
+      unquoted(rest, line, <<acc::binary, "]">>)
+    end
   end
+
+  defp unquoted(<<c, rest::binary>>, line, acc), do: unquoted(rest, line, <<acc::binary, c>>)
 end

@@ -8253,6 +8253,7 @@ function withIgnoreBlock(text, denyPaths) {
   return sameLines(text.slice(at.from, at.to), block) ? text : `${text.slice(0, at.from)}${withLineEndsOf(text, block)}${text.slice(at.to)}`;
 }
 
+const hasIgnoreMark = (text) => text.split(/\r?\n/).some((l) => [IGNORE_START, IGNORE_END].includes(l.trimEnd()));
 function withoutIgnoreBlock(text) {
   const at = findBlock(text, IGNORE_START, IGNORE_END);
   return at ? `${text.slice(0, at.from)}${text.slice(at.to)}` : text;
@@ -10189,10 +10190,15 @@ function cmdUninstall(args) {
   if (lock.left.length > 0) process.exitCode = 1;
 
   const put = (file, text) => {
-    refuseElsewhere(dir, file);
-    refuseUnwritable(file);
-    if (!dryRun && text === null) fs.unlinkSync(file);
-    if (!dryRun && text !== null) fs.writeFileSync(file, text, 'utf8');
+    try {
+      refuseElsewhere(dir, file);
+      refuseUnwritable(file);
+      if (!dryRun && text === null) fs.unlinkSync(file);
+      if (!dryRun && text !== null) fs.writeFileSync(file, text, 'utf8');
+    } catch (err) {
+      if (!(err instanceof LeaveAlone) && !err.code) throw err;
+      throw Object.assign(new LeaveAlone(file, err.reason || `it cannot be ${text === null ? 'removed' : 'written'} (${err.code})`), { isOurs: true });
+    }
     removed.push(file);
   };
   // An empty file may have been there before our lines went in. Only remove files we made.
@@ -10202,10 +10208,28 @@ function cmdUninstall(args) {
     if (!left.includes(line)) left.push(line);
   };
   const staysUnread = (file, why) => `${here(file)} stays, because ${why}. Once you may read it, run this again.`;
-  const attempt = (rel, work) => {
+  // What is ours and could not be taken out is named, and the run ends with 1. The note stays too then, for the run that finishes this.
+  let isUnfinished = false;
+  const staysOurs = (file, why) => {
+    say(`${here(file)} could not be cleaned: ${why}.${/run this again$/.test(why) ? '' : ' Put that right, then run this again.'}`);
+    process.exitCode = 1;
+    isUnfinished = true;
+  };
+  const noPair = (file, start, end) => staysOurs(file, `the lines ${start} and ${end} are not there as one pair. Take out by hand what guards-md wrote there, and run this again`);
+  // A file in a folder that nobody may open is not the same as no file.
+  const isThere = (file) => {
+    try {
+      return Boolean(fs.statSync(file));
+    } catch (err) {
+      if (['EACCES', 'EPERM'].includes(err.code)) throw err;
+      return false;
+    }
+  };
+  // `isNoted` says that there is something of ours in the file by the note.
+  const attempt = (rel, work, isNoted = false) => {
     const file = path.join(dir, rel);
     try {
-      if (fs.existsSync(file)) work(file);
+      if (isThere(file)) work(file);
     } catch (err) {
       if (!(err instanceof LeaveAlone) && !err.code) throw err;
       let text;
@@ -10223,11 +10247,10 @@ function cmdUninstall(args) {
         return;
       }
       const starts = text.includes('deny-paths-hook.mjs');
-      // Claude Code's settings hold rules of ours beside the line that starts the check, and other files a block of ours.
-      if (!starts && !text.includes('guards-md:') && !(rel === AGENT_FILES.claude[0] && text.includes('.guards/'))) return;
-      process.exitCode = 1;
-      say(`${here(file)} could not be cleaned: ${err.reason || err.message}.`);
-      if (starts) inUse.push(file);
+      // Claude Code's settings hold rules of ours beside the line that starts the check, other files a block of ours or servers behind mcp-guards.
+      if (!err.isOurs && !isNoted && !starts && !text.includes('guards-md:') && !(rel === AGENT_FILES.claude[0] && text.includes('.guards/')) && !(MCP_FILES.includes(rel) && text.includes('mcp-guards'))) return;
+      staysOurs(file, err.reason || `it cannot be used (${err.code})`);
+      if (starts && path.dirname(rel) !== '.guards') inUse.push(file);
     }
   };
   const keepsOwn = (name, lines) => `${name} keeps ${lines.length === 1 ? 'a line' : `${lines.length} lines`} of your own that stood inside our block: ${lines[0].trim()}${lines.length > 1 ? ' ...' : ''}`;
@@ -10287,7 +10310,7 @@ function cmdUninstall(args) {
     if (!cleaned) return;
     put(file, cleaned.text);
     if (note.guessed) gone.push(...cleaned.gone);
-  });
+  }, note.openCodePermissions.length > 0);
   attempt(AGENT_FILES.cline[0], (file) => {
     const text = readOwnText(file);
     if (ourClineScript(dir, text)) put(file, null);
@@ -10307,6 +10330,7 @@ function cmdUninstall(args) {
     if (kept.length > 0) left.push(keepsOwn(here(file), kept));
     const next = withoutAiderBlock(text, at).split(/(?<=\n)/).filter((l) => l.trim() !== `lint-cmd: "${AIDER_COMMAND}"`).join('');
     if (next !== text) putBack(file, next);
+    if (hasIgnoreMark(next)) noPair(file, IGNORE_START, IGNORE_END);
     const own = next.split('\n').find((l) => l.includes('deny-paths-hook.mjs'));
     if (own) theirs(file, own.trim());
   });
@@ -10318,14 +10342,22 @@ function cmdUninstall(args) {
   for (const rel of Object.values(AGENT_FILES).flat().filter(isIgnoreFile)) attempt(rel, (file) => {
     const text = readOwnText(file);
     const next = withoutIgnoreBlock(text);
-    if (next === text) return;
-    if (fs.lstatSync(file).isSymbolicLink()) left.push(`${rel} is a link to another file, which holds lines between "${IGNORE_START}" and "${IGNORE_END}". Take them out there by hand.`);
-    else putBack(file, next);
+    if (next !== text && fs.lstatSync(file).isSymbolicLink()) {
+      left.push(`${rel} is a link to another file, which holds lines between "${IGNORE_START}" and "${IGNORE_END}". Take them out there by hand.`);
+      process.exitCode = 1;
+      return;
+    }
+    if (next !== text) putBack(file, next);
+    if (hasIgnoreMark(next)) noPair(file, IGNORE_START, IGNORE_END);
   });
   for (const [doc, header] of OWN_DOCS) attempt(doc, (file) => {
     const text = readOwnText(file);
     const next = removeHtmlFence(text, doc);
-    if (next === null) return;
+    if (next === null) {
+      const { starts, ends } = scanAgentsFenceMarkers(splitLines(text).plain);
+      if (starts.length + ends.length > 0) noPair(file, FENCE_START, FENCE_END);
+      return;
+    }
     const { moved } = moveOwnLinesOut(text, doc);
     if (moved.length > 0) left.push(keepsOwn(doc, moved));
     const rest = next.replace(/^\uFEFF/, '').trim();
@@ -10350,10 +10382,10 @@ function cmdUninstall(args) {
   if (others.length > 0 && git.files.length > 0) left.push(`The commit check stays in ${here(git.at.folder)}: ${inWords(others)} still use${others.length > 1 ? '' : 's'} it. It does nothing in a checkout without .guards.`);
   for (const hook of git.at && others.length === 0 ? GIT_HOOKS : []) {
     for (const file of new Set([path.join(git.at.folder, hook.file), path.join(git.at.raw, hook.file)])) {
-      if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) continue;
       const whose = (l) => whoseGitLine(l, hook, dir, below, git.at);
       let raw;
       try {
+        if (!isThere(file) || fs.statSync(file).isDirectory()) continue;
         raw = fs.readFileSync(file, 'utf8');
       } catch (err) {
         left.push(`${here(file)} could not be read (${err.code}). If a line in it ends in "${hook.mark}", take it out by hand; it does nothing once .guards is gone.`);
@@ -10374,7 +10406,9 @@ function cmdUninstall(args) {
         removed.push(file);
       } catch (err) {
         if (!(err instanceof LeaveAlone) && !err.code) throw err;
-        left.push(`${here(file)} keeps the line that ends in "${hook.mark}": ${err.reason || err.message}. It does nothing once .guards is gone; take it out by hand if you want.`);
+        left.push(`${here(file)} keeps the line that ends in "${hook.mark}": ${err.reason || `it cannot be changed (${err.code})`}. It does nothing without the check. Take it out by hand or put that right, then run this again.`);
+        process.exitCode = 1;
+        isUnfinished = true;
       }
     }
   }
@@ -10392,8 +10426,10 @@ function cmdUninstall(args) {
     process.exitCode = 1;
   }
   if (inUse.length + unread.length === 0) {
-    for (const name of Object.keys(OWN_FILES)) attempt(path.join('.guards', name), (file) => {
-      if (note.asWritten[`.guards/${name}`]?.added === RECEIPTS) {
+    // The note is the last of them, since a run that could not finish leaves it for the next one.
+    for (const name of [...Object.keys(OWN_FILES).filter((n) => n !== 'managed.json'), 'managed.json']) attempt(path.join('.guards', name), (file) => {
+      if (name === 'managed.json' && isUnfinished && isOwnFile(dir, name)) left.push(`${here(file)} stays for that run: it says what was there before guards-md.`);
+      else if (note.asWritten[`.guards/${name}`]?.added === RECEIPTS) {
         const text = readOwnText(file);
         const next = withoutAddedLines(text, findBlock(text, RECEIPTS, RECEIPTS));
         if (next !== text) put(file, next);
@@ -10405,16 +10441,19 @@ function cmdUninstall(args) {
     for (const file of git && hadCheck ? [path.join(git.own, 'guards/policies.json'), path.join(git.common, 'guards/deny-paths-hook.mjs')] : []) {
       if (!fs.existsSync(file)) continue;
       const isCopy = file.endsWith('.mjs');
-      if (isCopy && !readOwnText(file).slice(0, 600).includes('generated by guards-md')) continue;
-      if (isCopy && hasOthers) {
-        left.push(`${here(file)} stays: another working tree of this repository may be on a branch that has no other check.`);
-        continue;
-      }
       try {
+        if (isCopy && !readOwnText(file).slice(0, 600).includes('generated by guards-md')) continue;
+        if (isCopy && hasOthers) {
+          left.push(`${here(file)} stays: another working tree of this repository may be on a branch that has no other check.`);
+          continue;
+        }
         if (!dryRun) fs.unlinkSync(file);
         removed.push(file);
       } catch (err) {
-        left.push(`${here(file)} could not be removed: ${err.message}. It does nothing any more.`);
+        if (!(err instanceof LeaveAlone) && !err.code) throw err;
+        if (err instanceof LeaveAlone && !err.isUnread) continue; // a folder, or a file of another kind
+        left.push(`${here(file)} stays: ${err.reason || `it cannot be removed (${err.code})`}. It does nothing any more; delete it by hand.`);
+        process.exitCode = 1;
         continue;
       }
       try {

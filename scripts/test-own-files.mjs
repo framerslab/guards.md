@@ -1258,6 +1258,59 @@ group(() => {
 });
 
 group(() => {
+  // What is ours and could not be taken out is named, and the run ends with 1. With one mark alone nobody can say where our lines end.
+  for (const [rel, own, end] of [['AGENTS.md', '# Team\n', markEnd], ['llms.txt', '# Shop\n', markEnd], ['.cursorignore', 'notes/\n', '# guards-md:end'], ['.aider.conf.yml', 'model: local\n', '# guards-md:end']]) {
+    const p = place(`uninstall with half of our marks in ${rel}`);
+    p.put(rel, own);
+    p.cli('init', '--agent', 'cursor,aider', '--link-llms-txt');
+    p.put(rel, p.text(rel).replace(`${end}\n`, ''));
+    for (const go of [1, 2]) {
+      const r = p.cli('uninstall');
+      is(`run ${go} names the file and says what to do`, r.exit === 1 && r.err.includes(`${rel} could not be cleaned`) && /not there as one pair\. Take out by hand/.test(r.err) && !/Nothing of ours/.test(r.out), r.out);
+    }
+    p.put(rel, own);
+    const last = p.cli('uninstall');
+    is('once that is done, nothing of ours is left', last.exit === 0 && files(p).join() === [rel, 'GUARDS.md'].sort().join(), last.out + files(p));
+  }
+  const p = place('uninstall with servers behind mcp-guards in a file that is no JSON');
+  p.put('.mcp.json', '{"mcpServers":{"notes":{"command":"npx","args":["-y","mcp-guards@1.5.0","--","node","server.js"]}}\n');
+  const r = p.cli('uninstall');
+  is('it is named as well', r.exit === 1 && /\.mcp\.json could not be cleaned: it is not valid JSON/.test(r.err), r.out);
+});
+
+group(() => {
+  if (process.platform === 'win32' || process.getuid() === 0) return; // modes work otherwise there
+  const p = place('uninstall with a file of ours that may not be written');
+  const own = { 'AGENTS.md': '# Team\n', '.mcp.json': '{"mcpServers":{"notes":{"command":"node","args":["server.js"]}}}\n', '.cursorignore': 'notes/\n', [claude]: '{"hooks":null}\n' };
+  const pre = '.git/hooks/pre-commit';
+  p.git('init', '-q');
+  for (const rel of [note, hook, '.guards/.gitignore', '.opencode/package.json', '.mcp.json', '.cursorignore', claude, pre]) {
+    for (const [name, text] of Object.entries(own)) p.put(name, text);
+    p.cli('init', '--hooks', '--git', '--agent', 'claude,opencode,cursor');
+    p.cli('mcp-wrap-config', '.mcp.json');
+    fs.chmodSync(p.file(rel), 0o444);
+    const r = p.cli('uninstall');
+    fs.chmodSync(p.file(rel), 0o644);
+    is(`${rel} is named with its reason, and the run ends with 1`, r.exit === 1 && r.err.includes(rel) && /it cannot be written \(EACCES\)/.test(r.err) && !/node:|^ +at /m.test(r.err), r.out);
+    is('the check is not said to start itself', !r.err.includes(`because ${hook}`), r.err);
+    const again = p.cli('uninstall');
+    is(`once ${rel} may be written, uninstall finishes, and your own files are as they were`, again.exit === 0 && files(p).join() === [...Object.keys(own), 'GUARDS.md'].sort().join()
+      && Object.entries(own).every(([name, text]) => p.same(name, text)) && !p.has(pre), `${again.out}\n${files(p)}`);
+  }
+  p.cli('init', '--agent', 'cursor');
+  const copy = '.git/guards/deny-paths-hook.mjs';
+  p.put(copy, p.bytes(hook));
+  fs.chmodSync(p.file(copy), 0);
+  const r = p.cli('uninstall');
+  is('a copy in the git folder that may not be read is named in one line', r.exit === 1 && r.err.includes(`${copy} stays: it cannot be read (EACCES)`) && !/node:|^ +at /m.test(r.err), r.out);
+  p.cli('init', '--agent', 'cursor');
+  fs.chmodSync(p.file('.cursor'), 0);
+  const shut = p.cli('uninstall');
+  fs.chmodSync(p.file('.cursor'), 0o755);
+  is('a folder that may not be opened is not an empty one, and the check stays for what may start it', shut.exit === 1 && shut.err.includes(`${cursor} could not be read (EACCES)`) && p.has(cursor) && p.has(hook), shut.out);
+});
+
+group(() => {
   const p = place('a mark that was left behind');
   const conf = 'model: local\n# guards-md:start\nauto-commits: false\ntest-cmd: make test\n';
   p.put('.aider.conf.yml', conf);

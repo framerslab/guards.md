@@ -484,6 +484,51 @@ await group(async () => {
   is('doctor says that the check itself is missing', m.exit === 1 && /Check: +MISSING/.test(m.out), m.out);
 });
 
+await group(async () => {
+  // A folder that this user may not open, such as the one a database in Docker keeps its files in. Windows and root have no such folder.
+  if (process.platform === 'win32' || process.getuid() === 0) return;
+  const p = place('folder-of-another-user');
+  p.cli(p.dir, 'init', '--hooks');
+  fs.mkdirSync(path.join(p.dir, 'db/data'), { recursive: true });
+  p.put('web/GUARDS.md', '---\nguards_spec: "1.0"\ndeny_paths: [drafts]\n---\n');
+  fs.chmodSync(path.join(p.dir, 'db/data'), 0);
+  const runs = [['doctor'], ['check'], ['check', '--json'], ['doctor', '--json']].map((args) => [args.join(' '), p.cli(p.dir, ...args)]);
+  fs.chmodSync(path.join(p.dir, 'db/data'), 0o755);
+  for (const [name, r] of runs) is(`${name} passes over a folder that cannot be read, and names it once`, r.exit === 0 && r.out.split('db/data: this folder cannot be read').length === 2 && !/node:/.test(r.out), r.out);
+  is('the rest of the project is read all the same', /Verified 2 GUARDS\.md/.test(runs[1][1].out) && JSON.parse(runs[2][1].out).filesChecked === 2, runs[1][1].out);
+});
+
+await group(async () => {
+  // The folders that the installer makes can be on the list themselves. They count from the first run on.
+  for (const agents of [[], ['--all-agents']]) {
+    const p = place(`list-of-dot-names${agents.join('')}`);
+    p.put('GUARDS.md', '---\nguards_spec: "1.0"\ndeny_paths: [".*"]\n---\n');
+    p.cli(p.dir, 'init', '--hooks', ...agents);
+    const check = p.cli(p.dir, 'sync', '--check');
+    is('a list that closes the folders of the agents is in line after the first run', check.exit === 0, check.out);
+    is('and the second run changes nothing', /Everything was in place already/.test(p.cli(p.dir, 'init', '--hooks', ...agents).out));
+  }
+});
+
+await group(async () => {
+  // doctor asks the check for a closed file and for an open one, whatever the list is.
+  for (const [name, list, says] of [
+    ['the names doctor used to ask for', '["src", "*.txt", "*.sample", "*.md"]', /Check: +works.*Reading src was refused, reading \S+ was let through/],
+    ['every file', '["*"]', /Check: +works.*was refused\. The list closes every file that doctor knows to ask for/],
+  ]) {
+    const p = place(`list-of-${name.replaceAll(' ', '-')}`);
+    p.put('GUARDS.md', `---\nguards_spec: "1.0"\ndeny_paths: ${list}\n---\n`);
+    p.cli(p.dir, 'init', '--hooks');
+    const r = p.cli(p.dir, 'doctor');
+    is(`doctor says that the check works with a list of ${name}`, r.exit === 0 && says.test(r.out), r.out);
+  }
+  const p = place('list-in-src');
+  p.put('src/GUARDS.md', '---\nguards_spec: "1.0"\ndeny_paths: ["*.ts"]\n---\n');
+  p.cli(p.dir, 'init', '--hooks');
+  const r = p.cli(p.dir, 'doctor');
+  is('a list in src counts when doctor looks for an open file there', r.exit === 0 && /reading README\.md was let through/.test(r.out), r.out);
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);
 process.exit(wrong ? 1 : 0);

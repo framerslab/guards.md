@@ -363,11 +363,18 @@ export function discoverRepoSignals(dir = process.cwd()) {
   };
 }
 
-function discoverGuardsFiles(rootDir) {
+function discoverGuardsFiles(rootDir, passedOver = []) {
   const found = [];
   if (!fs.existsSync(rootDir)) return found;
   const walk = (dir) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (err) {
+      // The folder of a database that Docker made belongs to another user. Nobody here can open a file in it either.
+      if (err.code !== 'ENOENT') passedOver.push(`${path.relative(rootDir, dir).split(path.sep).join('/') || '.'}: this folder cannot be read (${err.code}), so it was passed over`);
+    }
+    for (const entry of entries) {
       if (entry.isDirectory()) {
         if (SKIP_POLICY_DIRS.has(entry.name)) continue;
         walk(path.join(dir, entry.name));
@@ -406,8 +413,8 @@ function policyTextAt(fsx, file) {
 }
 
 function validatePolicyTree(targetDir) {
-  const files = discoverGuardsFiles(targetDir);
   const warnings = [];
+  const files = discoverGuardsFiles(targetDir, warnings);
   if (files.length === 0) {
     return {
       ok: false,
@@ -7528,7 +7535,8 @@ const recursiveFolder = (p) => p.startsWith('**/') && p.endsWith('/**');
 
 // A wildcard for each possible folder slows every command in Claude Code.
 // Give it just the outermost folders present now, including those closed by a child.
-function closedFolders(dir, patterns, previous, warn = console.error) {
+// `coming` are files the installer is about to write: a list such as [".*"] closes their folders as well, and they count from the first run on.
+function closedFolders(dir, patterns, previous, warn = console.error, coming = []) {
   const found = new Set();
   const tests = (list) => list.map((pattern) => {
     // The parsed pattern for a folder ends in /**. Keep the leading anchor
@@ -7579,6 +7587,10 @@ function closedFolders(dir, patterns, previous, warn = console.error) {
     }
   };
   walk(dir, root);
+  for (const file of coming) {
+    const closed = file.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/')).find((folder) => root.some((test) => test.test(folder)));
+    if (closed) add(closed);
+  }
   return [...found].sort();
 }
 
@@ -8988,7 +9000,7 @@ function applyHooksInstallation(args, opts = {}) {
   };
   // Diagnose bad children at installation even when this agent uses the hook alone.
   const warn = opts.warnings ? (line) => opts.warnings.push(line) : console.error;
-  const folders = closedFolders(dir, denyPaths, note.claudePermissionsDeny, warn);
+  const folders = closedFolders(dir, denyPaths, note.claudePermissionsDeny, warn, [HOOK_FILE, ...agents.flatMap((a) => AGENT_FILES[a])]);
   if (ctx.enforce) ctx.folders = folders;
 
   const touched = [];
@@ -9815,7 +9827,7 @@ function cmdDoctor(args) {
     const rootDenyList = tree.rootPolicy?.piiRedaction?.denyPaths || [];
     const hasDenyRule = rootDenyList.length > 0;
     const probeDenyPath = hasDenyRule
-      ? (matchDenyPath('.env', rootDenyList) ? '.env' : synthesizePathFromGlob(rootDenyList[0]))
+      ? ['.env', ...rootDenyList.map(synthesizePathFromGlob)].find((file) => matchDenyPath(file, rootDenyList)) || synthesizePathFromGlob(rootDenyList[0])
       : 'GUARDS.md';
     const probeToolName = hasDenyRule ? 'Read' : 'Edit';
 
@@ -9824,19 +9836,20 @@ function cmdDoctor(args) {
       input: JSON.stringify({ tool_name: probeToolName, tool_input: { file_path: probeDenyPath } }),
       encoding: 'utf8',
     });
-    const allowCandidate = ['src/index.ts', '__guards_doctor_probe_ok__.txt', 'example.sample', 'GUARDS.md']
-      .find((file) => !matchDenyPath(file, rootDenyList)) || 'src/index.ts';
-    const allowRun = spawnSync(process.execPath, [hookPath], {
+    // A file that the list leaves open. None of these has to be there. A list such as ["*"] leaves none, and then half of the try has to do.
+    const allowCandidate = ['src/index.ts', 'README.md', 'package.json', 'guards-doctor-try', 'guards-doctor-try.zz', 'guards-doctor/try/open.zz', 'GUARDS.md']
+      .find((file) => !matchDenyPath(file, collectEffectivePolicyForRelPath(dir, file).piiRedaction.denyPaths));
+    const allowRun = allowCandidate && spawnSync(process.execPath, [hookPath], {
       cwd: dir,
       input: JSON.stringify({ tool_name: 'Read', tool_input: { file_path: allowCandidate } }),
       encoding: 'utf8',
     });
-    selfTest.asked = [`${probeToolName === 'Read' ? 'Reading' : 'Editing'} ${probeDenyPath}`, `reading ${allowCandidate}`];
+    selfTest.asked = [`${probeToolName === 'Read' ? 'Reading' : 'Editing'} ${probeDenyPath}`, ...(allowCandidate ? [`reading ${allowCandidate}`] : [])];
     selfTest.denyEnvExitCode = denyRun.status;
-    selfTest.allowSrcExitCode = allowRun.status;
+    selfTest.allowSrcExitCode = allowRun ? allowRun.status : null;
     const isSoftMode = tree.rootPolicy?.mode === 'dry-run';
     const expectedDeny = isSoftMode ? 0 : 2;
-    selfTest.passed = denyRun.status === expectedDeny && allowRun.status === 0;
+    selfTest.passed = denyRun.status === expectedDeny && (!allowRun || allowRun.status === 0);
   }
 
   const gitHalf = git.files.length > 0 && git.missing.length > 0;
@@ -9869,7 +9882,7 @@ function cmdDoctor(args) {
     for (const e of tree.errors) console.log(`            ${e}`);
     for (const warning of tree.warnings) console.log(`            ${warning}`);
     if (selfTest.ran) {
-      console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}, written by ${hookVersion}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}, ${selfTest.asked[1]} was ${selfTest.allowSrcExitCode === 0 ? 'let through' : 'not let through'}.`);
+      console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}, written by ${hookVersion}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}${selfTest.asked[1] ? `, ${selfTest.asked[1]} was ${selfTest.allowSrcExitCode === 0 ? 'let through' : 'not let through'}.` : '. The list closes every file that doctor knows to ask for, so it did not try an open one.'}`);
     } else {
       console.log(`  Check:    ${isMissing ? `MISSING. ${inWords(starts)} should start ${HOOK_FILE}, and it is not there. ${PUT_BACK}` : !hookInstalled ? 'not installed' : hookVersion ? 'installed, not tried' : `NOT TRIED. ${here(hookPath)} is not what guards-md ${CLI_VERSION} or an earlier version writes, and doctor starts no other file. To have it written again: npx guards-md sync`}`);
     }

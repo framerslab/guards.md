@@ -102,7 +102,7 @@ A wider list for unattended runs is in [`examples/prompts-off`](./examples/promp
 - a commit that is only known while the command runs: `git show $(git rev-parse x)` is judged by the files git tracks now;
 - a command that copies or packs the whole folder. The copy cannot be read by name afterwards, but the archive can be sent somewhere;
 - secrets that are already in environment variables, the keychain, shell history or logs;
-- anything that is not on the list: destructive commands, pushes, uploads.
+- anything that is not on the list: destructive commands, pushes, uploads. With [`actions`](#approvals) you can name some of them.
 
 One thing that surprises people: a command that prints or sources `.env` by name is refused (`source .env`, `npx dotenv -e .env`, `docker compose --env-file .env config`), while `node --env-file=.env server.js`, `npm start` and `npm test` run. A program that is started with `.env` can print what is in it, and the check doesn't read the program.
 
@@ -121,7 +121,7 @@ actions:
   delete_data: deny
 ```
 
-`ask` shows you a question before the call runs, and `deny` refuses it. There are names for seven kinds of action: `publish_package`, `deploy`, `delete_data`, `spend_money`, `post_public`, `send_message` and `send_email`. What each one covers is in [the specification](./SPEC.md). For everything else, take a name of your own and list the commands or tools:
+`ask` shows you a question before the call runs, and `deny` refuses it. There are names for seven kinds of action: `publish_package`, `deploy`, `delete_data`, `spend_money`, `post_public`, `send_message` and `send_email`. What each one covers is in [the specification](./SPEC.md#41-rules-for-actions), and [docs/actions.md](./docs/actions.md) lists every command and tool. For everything else, take a name of your own and list the commands or tools:
 
 ```yaml
 actions:
@@ -131,8 +131,9 @@ actions:
 ```
 
 - **Update first.** Run `npx guards-md@latest sync` and commit it, then add `actions`. A check from before 1.5.0 doesn't know the word and refuses every call until it is renewed.
+- **Put them into the `GUARDS.md` at the top of the repository.** In a `GUARDS.md` further down, `actions` has no effect. After you add `tools` to a rule, run `npx guards-md sync`, so that Claude Code and Codex start the check for every tool.
 - Claude Code, GitHub Copilot, Gemini CLI and Antigravity show you the question. The other agents with a check refuse instead and say why. In agents without one, such as Aider and Zed, nothing changes.
-- The check reads the command and the tool call, not what a script does: `npm run release` runs, even when that script publishes.
+- The check reads the command and the tool call, not what a script does: `npm run release` runs, even when that script publishes. A command that [docs/actions.md](./docs/actions.md) does not list runs too.
 
 ## Rules for one session
 
@@ -140,7 +141,7 @@ actions:
 npx guards-md session apply --prompt "Do not deploy, and keep invoices/ closed"
 ```
 
-The sentence becomes rules on top of `GUARDS.md`, for the agents that work in this checkout. They can only add limits. They hold for eight hours, or until you run `npx guards-md session clear`, which the check refuses to an agent.
+The sentence becomes rules on top of `GUARDS.md`. Run in a terminal, the command sets them for every agent session in this checkout. Run from inside Claude Code, it sets them for that session alone. They can only add limits. They hold for eight hours, or until you run `npx guards-md session clear`, which the check refuses to an agent. Agents without a check, such as Aider and Zed, do not read them, and neither do Git hooks. [How they count](./SPEC.md#51-rules-for-one-session)
 
 The sentence is read by its words, in English, without a model. The command prints what it understood and what it did not, so look at that before you rely on it. `npx guards-md session status` shows the rules again, and `npx guards-md session promote` prints the lines that put them into `GUARDS.md` for good.
 
@@ -171,7 +172,7 @@ The sentence is read by its words, in English, without a model. The command prin
 
 ## MCP servers
 
-An MCP server is a separate program that your agent talks to, and it can open files on its own. This puts a small program in front of each server on your machine. It refuses a call that gives a closed file as a path, and takes secrets out of what comes back.
+An MCP server is a separate program that your agent talks to, and it can open files on its own. This puts a small program in front of each server on your machine. It refuses a call that gives a closed file as a path, and takes secrets out of what comes back. A call that [`actions`](#approvals) covers is refused as well, also with `ask`, because there is nobody to ask.
 
 ```bash
 npx mcp-guards wrap-config .mcp.json --dry-run   # shows the change; leave out --dry-run to make it
@@ -290,6 +291,7 @@ repos:
 | Folder | What is in it |
 | --- | --- |
 | [`SPEC.md`](./SPEC.md) | The file format, exactly |
+| [`docs/actions.md`](./docs/actions.md) | Every command, web address and tool that `actions` covers |
 | [`packages/guards-cli`](./packages/guards-cli) | The installer, the check, and the program behind every `npx guards-md` command |
 | [`packages`](./packages) | The libraries, one folder for each language. Go is at the top of the repository, because Go wants it there. |
 | [`examples`](./examples) and [`templates`](./templates) | Files to start from |

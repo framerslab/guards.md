@@ -38,12 +38,12 @@
       {
         "@type": "TechArticle",
         "headline": "GUARDS.md 1.0 Specification",
-        "description": "GUARDS.md 1.0 specification for denied file paths, 36 secret and PII detectors, BYOG custom rules, streaming chunk redaction, memory write checks, and cross-language portability.",
+        "description": "GUARDS.md 1.0 specification for denied file paths, actions that need a person's yes, rules for one session, 36 secret and PII detectors, BYOG custom rules, streaming chunk redaction, memory write checks, and cross-language portability.",
         "version": "1.0",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "url": "https://www.guards.md/spec/",
         "datePublished": "2026-12-27",
-        "dateModified": "2026-12-29",
+        "dateModified": "2026-12-31",
         "image": "https://www.guards.md/og-image.png?v=20261231y",
         "author": {
           "@type": "Organization",
@@ -160,7 +160,9 @@ pii_redaction:
         <ul class="plain-list">
           <li>GUARDS.md sits at the top of a repository. The settings stand between two lines of <code class="nb">---</code>. Everything below them is text for people and agents.</li>
           <li><code>deny_paths</code> lists the files that stay closed. It reads like a <code>.gitignore</code>: <code>*.pem</code> covers every folder, <code>/.env</code> only the one at the top, <code>secrets/</code> a folder with everything in it.</li>
+          <li><code>actions</code> names what an agent has to ask a person about first, or may not do: publish, deploy, send, pay or delete data.</li>
           <li>A GUARDS.md in a subfolder can close more. It cannot open what a file above it has closed, unless that file allows it.</li>
+          <li>Rules for one session stand in a file of their own for some hours. They can only add to GUARDS.md.</li>
           <li>A setting that is unknown or misspelled is an error. A program that reads the file then refuses until somebody corrects it.</li>
           <li>With <code class="nb">mode: dry-run</code> everything goes through, and what would have been refused is reported.</li>
           <li>The other settings are for apps that use the library. They say what happens to secrets in what a user types, in what a tool sends back, in the answer, and in what is saved.</li>
@@ -192,6 +194,9 @@ pii_redaction:
     - "**/.env.*"
     - "**/*.pem"
     - "**/*.key"
+actions:                           # asked about first, or refused
+  publish_package: ask
+  delete_data: deny
 ---
 
 # Guardrails for this repository
@@ -212,8 +217,16 @@ Never print a value from a file that `deny_paths` matches.</pre>
           <li><a href="#host-checks">Host code runs the checks</a></li>
           <li><a href="#model-judge">What a model judge may and may not do</a></li>
           <li><a href="#schema">File format and strict parsing</a></li>
-          <li><a href="#boundaries">The five check points</a></li>
-          <li><a href="#inheritance">Subfolder files can only tighten rules by default</a></li>
+          <li><a href="#boundaries">The five check points</a>
+            <ul>
+              <li><a href="#actions">4.1 Rules for actions</a></li>
+            </ul>
+          </li>
+          <li><a href="#inheritance">Subfolder files can only tighten rules by default</a>
+            <ul>
+              <li><a href="#sessions">5.1 Rules for one session</a></li>
+            </ul>
+          </li>
           <li><a href="#detectors">Built-in detectors and code artifacts left alone</a></li>
           <li><a href="#streaming">Streaming: Same result as scanning the whole response</a></li>
           <li><a href="#vault">Session vault and memory writes</a></li>
@@ -292,11 +305,11 @@ Agent loop (model owns the steps):
         <ul class="plain-list">
           <li>Missing or unclosed <code>---</code> frontmatter delimiters.</li>
           <li>Missing or unsupported <code>guards_spec</code> version (must be <code>1.0</code>, with or without quotes).</li>
-          <li>Indentation that uses tabs or is not a multiple of 2 spaces, or mapping keys indented deeper than 4 spaces (block list items under 4-space tool keys in <code>vault_allow_tools</code> may use 6 spaces).</li>
-          <li>Duplicate keys or unknown top-level or nested keys (a typo such as <code>toolcall: block</code> <strong>MUST</strong> raise a parse error so weaker defaults cannot take effect).</li>
+          <li>Indentation that uses tabs or is not a multiple of 2 spaces, or mapping keys indented deeper than 4 spaces (block list items under 4-space keys in <code>vault_allow_tools</code> and <code>actions</code> may use 6 spaces).</li>
+          <li>Duplicate keys or unknown top-level or nested keys (a typo such as <code>toolcall: block</code> or <code class="nb">send_emial: ask</code> <strong>MUST</strong> raise a parse error so weaker defaults cannot take effect).</li>
           <li>Prototype-pollution keys (<code>__proto__</code>, <code>prototype</code>, <code>constructor</code>) at any nesting level.</li>
           <li>Quoted boolean strings (such as <code>allow_subdir_relax: "true"</code>), out-of-range numeric values, <code>denylist</code> entries longer than <code>max_token_chars</code>, or passing a bare list directly to <code>vault_allow_tools</code> instead of a tool-name map (such as <code>vault_allow_tools: ["billing.lookup"]</code>).</li>
-          <li>Unsupported enum values for <code>mode</code>, <code>preset</code>, <code>pii_redaction</code> fields, <code>premise_guard.revisions</code>, or any boundary action.</li>
+          <li>Unsupported enum values for <code>mode</code>, <code>preset</code>, <code>pii_redaction</code> fields, <code>premise_guard.revisions</code>, <code>actions</code> (only <code>ask</code> and <code>deny</code>), or any boundary action.</li>
           <li>Declaring both <code>premise_guard</code> and its legacy alias <code>anti_gaslighting</code> in the same file.</li>
         </ul>
         <h3>Supported frontmatter fields (v1.0)</h3>
@@ -310,6 +323,7 @@ Agent loop (model owns the steps):
           <li><code>boundaries</code> (optional object): Actions for <code>input</code> (default <code>"redact"</code>), <code>tool_call</code> (default <code>"block_secrets"</code>), <code>tool_output</code> (default <code>"redact"</code>), <code>stream_output</code> (default <code>"redact"</code>), and <code>memory_write</code> (default <code>"verify_and_redact"</code>).</li>
           <li><code>pii_redaction</code> (optional object): <code>enabled</code> (default <code>true</code>), <code>presets</code> (<code>secrets</code>, <code>pii</code>, <code>financial</code>, <code>clinical</code>; default includes all four), <code>categories</code> (explicit subset of the 36 built-in detectors plus <code>CUSTOM_DENYLIST</code>; overrides <code>presets</code> for that file when set), <code>style</code> (<code>placeholder</code> default, <code>indexed-placeholder</code>, <code>mask</code>, <code>hash</code>, <code>category-tag</code>; <code>mask</code> keeps the first three characters and <code>hash</code> writes a short unkeyed hash, from which a short value such as an SSN can be guessed back, so keys, tokens and passwords never get either; entries of your own <code>denylist</code> are hashed), <code>code_diff_immunity</code> (default <code>true</code>), <code>holdback_chars</code> (<code>64..1024</code>, default <code>256</code>), <code>max_token_chars</code> (<code>64..16384</code>, default <code>2048</code>), <code>max_block_chars</code> (<code>256..65536</code>, default <code>4096</code>), <code>vault_enabled</code> (default <code>false</code>), <code>vault_allow_tools</code> (map of tool names to allowed argument keys, default <code>{}</code>), <code>deny_paths</code> (default <code>["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]</code>; patterns read as in <code>.gitignore</code>: a name without a slash counts in every folder, a slash in front or inside ties it to the top of the repository, and a slash at the end means the folder with everything in it; there are no exceptions with <code>!</code>), <code>allowlist</code> (default <code>[]</code>), and <code>denylist</code> (default <code>[]</code>).</li>
           <li><code>premise_guard</code> (optional object; optional mutually-exclusive alias <code>anti_gaslighting</code> in <code>@framers/agentos</code> and <code>www.guards.md</code>): <code>enabled</code> (default <code>true</code>), <code>cue_gate</code> (default <code>true</code>, checking 8 prior-claim phrase groups), <code>min_confidence</code> (<code>0..1</code>, default <code>0.7</code>), <code>revisions</code> (<code>"allow"</code> default or <code>"deny"</code>), and <code>fail_open</code> (default <code>true</code>; when <code>true</code>, verifier timeouts or errors withhold the memory write and let the turn continue; when <code>false</code>, verifier timeouts or errors abort the turn and block the memory write).</li>
+          <li><code>actions</code> (optional object, default <code>{}</code>): Actions that wait for a person's yes, or that an agent may not do. What a program does with them is in <a href="#actions">section 4.1</a>. Each key is one of the seven built-in names <code>send_email</code>, <code>send_message</code>, <code>post_public</code>, <code>deploy</code>, <code>publish_package</code>, <code>spend_money</code> and <code>delete_data</code>, or a name of your own. Upper and lower case differ, so <code>Deploy</code> is a name of your own. The value of a built-in name is <code>"ask"</code> or <code>"deny"</code>, or an object. A name of your own always has an object. The object holds <code>decision</code> (required, <code>"ask"</code> or <code>"deny"</code>) and the lists <code>tools</code>, <code>commands</code> and <code>review</code>, whose entries are non-empty strings. A name of your own needs an entry in <code>tools</code> or in <code>commands</code>. A built-in name with <code>decision</code> alone is the same as its short form. A list stands on one line in <code class="nb">[ ]</code>, or below its key with each entry behind a hyphen, indented by 4 or 6 spaces. An object on one line (<code>{ decision: ask }</code>) is an error.</li>
         </ul>
       </div>
     </section>
@@ -374,6 +388,228 @@ Agent loop (model owns the steps):
       </div>
     </section>
 
+    <section id="actions" class="doc-section">
+      <div class="wrap">
+        <h2>4.1 Rules for actions</h2>
+        <p class="prose">An action is something an agent does outside the files of a project. It sends a mail, publishes a package, deploys, pays, or deletes data. <code>actions</code> names the ones that wait for a person's yes (<code>ask</code>) and the ones that are refused (<code>deny</code>).</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>actions in GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#spec-actions-1" aria-label="Copy: actions in GUARDS.md">Copy</button>
+          </div>
+          <pre role="group" id="spec-actions-1" class="code-body keeps-lines" tabindex="0" aria-label="actions in GUARDS.md">actions:
+  publish_package: ask
+  deploy: ask
+  delete_data: deny</pre>
+        </div>
+        <p class="prose">With these lines <code class="nb">npm publish</code> waits for a yes, <code>psql <span class="nb">-c</span> "DROP TABLE users"</code> is refused, and <code class="nb">npm test</code> runs. "The reference check" below is the one that <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code> sets up.</p>
+        <h3>The seven built-in names</h3>
+        <div class="table-scroll">
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">Name</th>
+                <th scope="col" role="columnheader">What it covers</th>
+                <th scope="col" role="columnheader">Examples</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">send_email</th>
+                <td role="cell" data-label="What it covers"><span class="cell">A mail that goes out, also a reply, a forwarded mail and a draft that is sent</span></td>
+                <td role="cell" data-label="Examples"><span class="cell"><code>mail <span class="nb">-s</span> Hello a@example.com</code>, a POST to <code>https://api.resend.com/<wbr>emails</code>, the tool <code>mcp__gmail__send_email</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">send_message</th>
+                <td role="cell" data-label="What it covers"><span class="cell">A message in a chat, or an SMS</span></td>
+                <td role="cell" data-label="Examples"><span class="cell">a POST to <code>https://hooks.slack.com/<wbr>services/<wbr>...</code>, the tool <code>mcp__slack__post_message</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">post_public</th>
+                <td role="cell" data-label="What it covers"><span class="cell">Something for others to read: a post in a social network, and on GitHub or GitLab an issue, a pull request, a comment, a release, a gist or a public repository</span></td>
+                <td role="cell" data-label="Examples"><span class="cell"><code class="nb">gh pr create</code>, <code>gh issue comment 5 <span class="nb">--body</span> "Fixed"</code>, the tool <code>mcp__linkedin__create_post</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">deploy</th>
+                <td role="cell" data-label="What it covers"><span class="cell">A change to what runs on a host, in a cluster or in the cloud, with many tools also rolling it back or taking it down</span></td>
+                <td role="cell" data-label="Examples"><span class="cell"><code class="nb">vercel --prod</code>, <code>kubectl apply <span class="nb">-f</span> app.yml</code>, <code class="nb">terraform destroy</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">publish_package</th>
+                <td role="cell" data-label="What it covers"><span class="cell">A new version in a package registry or an image registry, or a release on GitHub</span></td>
+                <td role="cell" data-label="Examples"><span class="cell"><code class="nb">npm publish</code>, <code>docker push example/app</code>, <code>gh release create v1.2.0</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">spend_money</th>
+                <td role="cell" data-label="What it covers"><span class="cell">A charge, a refund, a payout, a subscription, a domain, a rented server</span></td>
+                <td role="cell" data-label="Examples"><span class="cell"><code>stripe charges create <span class="nb">--amount=500</span></code>, <code>vercel domains buy example.com</code>, the tool <code>create_refund</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">delete_data</th>
+                <td role="cell" data-label="What it covers"><span class="cell">Databases, tables, rows, buckets, volumes and repositories that are deleted or emptied</span></td>
+                <td role="cell" data-label="Examples"><span class="cell"><code>psql <span class="nb">-c</span> "DROP TABLE users"</code>, <code>aws s3 rm s3://backups <span class="nb">--recursive</span></code>, <code class="nb">docker volume rm data</code></span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="prose">One call can belong to two names. <code>gh release create v1.2.0</code> belongs to <code>publish_package</code> and to <code>post_public</code>.</p>
+        <p class="prose">The table says what each name is about. What counts is in <a href="https://github.com/framerslab/guards.md/blob/master/docs/actions.md">docs/actions.md</a>, which lists every command, web address and tool name that the reference check covers, and how it reads them. An implementation of the built-in names <strong>SHOULD</strong> cover the same ones, and <strong>MUST</strong> say which of them it leaves out.</p>
+        <h3><code>ask</code> and <code>deny</code></h3>
+        <ul class="plain-list">
+          <li><code>deny</code> refuses the call. <code>ask</code> holds the call until a person has answered, and only a yes lets it run.</li>
+          <li>A program that applies <code>actions</code> <strong>MUST</strong> judge each tool call before it runs. <code>boundaries.tool_call: off</code> does not switch <code>actions</code> off.</li>
+          <li>Where nobody can be asked, <code>ask</code> <strong>MUST</strong> refuse the call.</li>
+          <li>There is no <code>allow</code>. A call that no rule covers is not approved by that. The other checks and the agent's own permission prompts decide about it, as they do without <code>actions</code>.</li>
+          <li>When several rules cover a call, a refusal wins over a question. Between equal rules the first one in the file gives the reason. Nobody is asked about a call that another check refuses, for example because it opens a closed file.</li>
+          <li>A call is judged as a whole. When a rule covers one command in a line, the whole line is refused or waits. A question names one rule, also when the line holds two actions, as in <code>npm publish &amp;&amp; vercel <span class="nb">--prod</span></code>, and a yes lets the whole line run.</li>
+          <li>The answer names the action and the command or tool, and a question about a tool also names the fields of the call. An answer <strong>MUST NOT</strong> hold a secret. The reference check takes keys and passwords out and shows at most 120 characters of a command.</li>
+          <li>A yes counts for the one call that was shown. The reference check keeps no yes and asks again the next time.</li>
+          <li>In <code class="nb">mode: dry-run</code> nothing is refused and nobody is asked. The program only reports which rule covers the call.</li>
+        </ul>
+        <h3>What goes through</h3>
+        <ul class="plain-list">
+          <li><strong>Reading:</strong> <code class="nb">gh pr view 5</code>, <code class="nb">kubectl get pods</code>, and a tool whose name begins with a word such as get, list, read or search.</li>
+          <li><strong>Drafts:</strong> <code>gh release create v1.2.0 <span class="nb">--draft</span></code>, and a tool such as <code>create_draft</code>. To send a draft is an action. So is <code class="nb">gh pr create --draft</code>, because others can read that pull request.</li>
+          <li><strong>Plans and dry runs:</strong> <code class="nb">terraform plan</code> and <code class="nb">npm publish --dry-run</code>. A dry run goes through only where the table in docs/actions.md names its flag, and only when the line does not take it back. <code>npm publish <span class="nb">--dry-run=false</span></code> is a real run. <code>vercel deploy <span class="nb">--dry-run</span></code> counts as a deployment, because the table has no such flag for it.</li>
+          <li><strong>What the list leaves out:</strong> a command that is not in docs/actions.md goes through, also when it belongs to a name by its meaning. <code class="nb">npm unpublish</code>, <code class="nb">gh release delete</code> and <code>aws ec2 <span class="nb">terminate-instances</span></code> are such commands.</li>
+          <li><strong>What is not looked into:</strong> a script, a make target or a script in <code>package.json</code> (<code>./release.sh</code>, <code class="nb">make deploy</code>, <code class="nb">npm run release</code>), a <code class="nb">git push</code> or a workflow run that deploys elsewhere, a file with SQL, a command for another computer (<code class="nb">ssh host "npm publish"</code>), and a tool whose name does not say what it does.</li>
+          <li><strong>Files of the project:</strong> <code class="nb">rm -rf dist</code> is not <code>delete_data</code>.</li>
+        </ul>
+        <p class="prose">A rule of your own can name any of these.</p>
+        <h3>How a call is read</h3>
+        <ul class="plain-list">
+          <li>The command line of a call is the text that its tool runs. In a tool that is no shell, it is the text in the field <code>command</code>, <code>CommandLine</code>, <code>command_line</code>, <code>cmd</code> or <code>script</code>. When patch, edit or replace stands in the tool's name, such a field is text and no command. Several command lines in one call are read one by one.</li>
+          <li>Every simple command in a line is judged: behind <code>;</code>, <code>&amp;&amp;</code>, <code>||</code>, <code>|</code> and a new line, in <code class="nb">$( )</code>, backticks, <code class="nb">( )</code> and <code class="nb">{ }</code>, and in <code>if</code> and loops. So is a command that another one starts, for example behind <code>sudo</code>, <code>npx</code>, <code class="nb">sh -c</code>, <code>xargs</code>, <code class="nb">find -exec</code> and <code class="nb">docker exec</code>.</li>
+          <li>A variable is filled in when the same line sets it to a plain text, so <code class="nb">P=publish; npm $P</code> counts. Any other variable is unknown, and <code class="nb">npm $P</code> alone goes through.</li>
+          <li>Text is no command. <code class="nb">echo npm publish</code> goes through. <code>echo "npm publish" | bash</code> counts, because a shell runs the text.</li>
+          <li>A web address counts when the call sends something there. SQL counts when it goes to a database program or to a tool that runs SQL.</li>
+          <li>A tool is known by the words in its name. <code>sendEmail</code>, <code class="nb">send-email</code> and <code>SEND_EMAIL</code> are the same.</li>
+          <li>A line that cannot be read, because its commands stand too deep in one another, <strong>MUST</strong> be refused when the file has any action. The reference check reads up to 12 commands in one another, and up to 24 that start one another.</li>
+        </ul>
+        <h3>Questions about a mail</h3>
+        <ul class="plain-list">
+          <li>The question shows recipient, cc, bcc, subject and the names of the attachments, and it names the other fields. It does not show the text of the mail. With <code>body</code> in <code>review</code> it shows at most its first 120 characters.</li>
+          <li>Under <code class="nb">send_email: ask</code>, a tool call that names a draft by its id <strong>MUST</strong> be refused, also when recipient, subject and body stand beside the id. Nobody can see what that draft says. <a href="https://github.com/framerslab/guards.md/blob/master/docs/actions.md#questions-about-a-mail">docs/actions.md</a> lists the fields that name a draft.</li>
+          <li>A call of a mail tool without a recipient, a subject and a body <strong>MUST</strong> be refused as well. One of the three is enough for the question.</li>
+        </ul>
+        <h3>Rules of your own</h3>
+        <p class="prose">A rule can have three lists. They stand under a name of your own or under a built-in name, where they add to what it covers.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Rules of your own in GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#spec-actions-2" aria-label="Copy: Rules of your own in GUARDS.md">Copy</button>
+          </div>
+          <pre role="group" id="spec-actions-2" class="code-body keeps-lines" tabindex="0" aria-label="Rules of your own in GUARDS.md">actions:
+  deploy:
+    decision: ask
+    commands: ["make deploy"]
+  migrations:
+    decision: ask
+    commands: ["prisma migrate deploy", "drizzle-kit push"]
+  refunds:
+    decision: ask
+    tools: ["mcp__shop__refund_order"]
+    review: ["amount", "customer"]</pre>
+        </div>
+        <p class="prose">A rule covers a call when one pattern in <code>commands</code> or in <code>tools</code> fits. A pattern has to fit the whole text that it is compared with. <code>*</code> stands for any text, also for none, and <code>?</code> for one character. No other character has a special meaning. Upper and lower case are the same.</p>
+        <p class="prose"><strong><code>commands</code></strong> is compared with every simple command of a line and with every command that one of them starts. Quotes are left out on both sides, and words stand one space apart. What a command reads from or writes to with <code>&lt;</code> and <code>&gt;</code> is no part of it. A pattern fits when it fits the command as it is written, the command without a <code>NAME=value</code> in front, or the command with the name of its program without a folder. A pattern that does not end in <code>*</code> also fits when more words follow. A pattern with <code>|</code>, <code>;</code>, <code>&amp;</code>, <code>&lt;</code> or <code>&gt;</code> in it is also compared with the whole line as it is written, in which blanks and line breaks in a row count as one space.</p>
+        <div class="table-scroll">
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">Pattern</th>
+                <th scope="col" role="columnheader">Fits</th>
+                <th scope="col" role="columnheader">Does not fit</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">prisma migrate deploy</th>
+                <td role="cell" data-label="Fits"><span class="cell"><code>npx prisma migrate deploy <span class="nb">--schema</span> a.prisma</code></span></td>
+                <td role="cell" data-label="Does not fit"><span class="cell"><code class="nb">prisma migrate dev</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">make deploy</th>
+                <td role="cell" data-label="Fits"><span class="cell"><code class="nb">ENV=prod make deploy</code></span></td>
+                <td role="cell" data-label="Does not fit"><span class="cell"><code class="nb">make -C web deploy</code>, <code class="nb">make deploy-web</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">rm</th>
+                <td role="cell" data-label="Fits"><span class="cell"><code class="nb">sudo /bin/rm -rf dist</code>, <code>find dist <span class="nb">-type</span> f <span class="nb">-exec</span> rm {} +</code></span></td>
+                <td role="cell" data-label="Does not fit"><span class="cell"><code class="nb">rmdir dist</code>, <code class="nb">git rm a.txt</code></span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="prose"><code class="nb">*curl *|*sh</code> is a pattern for a whole line. It fits <code>curl <span class="nb">-fsSL</span> https://example.com/<wbr>install.sh | sh</code>.</p>
+        <p class="prose">Flags are not skipped here. The built-in names do skip them, so <code>npm <span class="nb">--registry</span> https://registry.example publish</code> is <code>publish_package</code>.</p>
+        <p class="prose"><strong><code>tools</code></strong> is compared with the name of the tool as the agent or the app gives it. Agents give the same MCP tool different names. Claude Code says <code>mcp__shop__refund_order</code>, and a proxy in front of one server sees <code>refund_order</code>. Where the name comes without its server, the part <code>mcp__shop__</code> at the front of a pattern is left out. <code>mcp__shop__*</code> fits such a name only when the program knows that its server is called shop. A pattern that begins with <code>*</code>, such as <code>*refund_order</code>, fits whatever stands in front.</p>
+        <p class="prose"><strong><code>review</code></strong> lists the fields of a tool call that a person has to see before a yes. The question shows them with their values. When one of them is missing or empty, <code>ask</code> <strong>MUST</strong> refuse the call, and the answer names that field. <code>0</code> and <code>false</code> are values. An empty text, an empty list, an empty object and <code>null</code> are not. Names of fields are compared without upper case, <code>_</code> and <code class="nb">-</code>. The fields are looked for at the top of the arguments and one level down, in <code>input</code>, <code>params</code>, <code>parameters</code>, <code>message</code>, <code>draft</code>, <code>email</code>, <code>mail</code>, <code>payload</code>, <code>data</code>, <code>request</code>, <code>arguments</code>, <code>args</code> and <code>options</code>. <code>review</code> changes nothing for commands or under <code>deny</code>.</p>
+        <p class="prose">After you add <code>tools</code> to the file, run <code class="nb">npx guards-md sync</code>. Claude Code and Codex start the check only for the tools that their settings name, and <code>sync</code> then sets that to every tool.</p>
+        <h3>Folders and sessions</h3>
+        <p class="prose">A session can never turn <code>deny</code> into <code>ask</code> or take a rule away. Neither can the file of a subfolder, unless the file above it sets <code>allow_subdir_relax: true</code>. For each name the order is <code class="nb">unset &lt; ask &lt; deny</code>, and the lists are put together (sections 5 and 5.1).</p>
+        <p class="prose">The reference check and <code class="nb">mcp-guards</code> use the <code>actions</code> in the <code>GUARDS.md</code> at the top of the repository and those of a session. They do not use <code>actions</code> from the file of a subfolder, because a command or a tool call belongs to no folder. Put a rule that has to count into the file at the top. Another program <strong>MAY</strong> use the <code>actions</code> of a subfolder for the calls that it can tell belong there.</p>
+        <h3>What each program does with <code>ask</code></h3>
+        <div class="table-scroll">
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">Program</th>
+                <th scope="col" role="columnheader">What <code>ask</code> does</th>
+                <th scope="col" role="columnheader">How it answers</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row">Claude Code</th>
+                <td role="cell" data-label="What ask does"><span class="cell">asks</span></td>
+                <td role="cell" data-label="How it answers"><span class="cell"><code>permissionDecision: "ask"</code> and <code>permissionDecisionReason</code>, at the top level and inside <code>hookSpecificOutput</code> with <code>hookEventName: "PreToolUse"</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">GitHub Copilot</th>
+                <td role="cell" data-label="What ask does"><span class="cell">asks</span></td>
+                <td role="cell" data-label="How it answers"><span class="cell"><code>permissionDecision: "ask"</code> and <code>permissionDecisionReason</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Gemini CLI</th>
+                <td role="cell" data-label="What ask does"><span class="cell">asks</span></td>
+                <td role="cell" data-label="How it answers"><span class="cell"><code class="nb">decision: "ask"</code> and <code>reason</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Antigravity</th>
+                <td role="cell" data-label="What ask does"><span class="cell">asks</span></td>
+                <td role="cell" data-label="How it answers"><span class="cell"><code class="nb">decision: "force_ask"</code> and <code>reason</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Codex, OpenCode, Cursor, Grok Build in the terminal, older versions of Windsurf, Cline, Qwen Code, Kiro, Factory Droid</th>
+                <td role="cell" data-label="What ask does"><span class="cell">refuses</span></td>
+                <td role="cell" data-label="How it answers"><span class="cell">as with <code>deny</code>, and the reason says that nobody can be asked</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">mcp-guards</code> from npm</th>
+                <td role="cell" data-label="What ask does"><span class="cell">refuses</span></td>
+                <td role="cell" data-label="How it answers"><span class="cell">a tool result with <code class="nb">isError: true</code>, or the JSON-RPC error <code class="nb">-32002</code> with <code class="nb">--jsonrpc-errors</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">guards-sdk</code></th>
+                <td role="cell" data-label="What ask does"><span class="cell">hands the question to the app</span></td>
+                <td role="cell" data-label="How it answers"><span class="cell"><code>guardToolCall</code> returns <code class="nb">allowed: false</code>, <code class="nb">actionDecision: "ask"</code>, the question in <code>error</code> and the arguments in <code>args</code>. After a yes the app calls the tool with those <code>args</code>.</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="prose">With <code>GUARDS_NON_INTERACTIVE=1</code> in the environment the check and <code class="nb">guards-sdk</code> refuse instead of asking. Set it where nobody watches.</p>
+        <h3>A file with a mistake</h3>
+        <p class="prose">An unknown name in the short form, <code>allow</code>, an unknown key in a rule, a rule without <code>decision</code> and a name that stands there twice are errors (section 3). A program that applies <code>actions</code> <strong>MUST NOT</strong> go on without the rules in that case. The reference check refuses every call until a person has corrected the file. <code class="nb">mcp-guards</code> does not start, and <code>parseGuardsPolicy</code> throws.</p>
+        <p class="prose">A check from before version 1.5.0 does not know the key <code>actions</code> and refuses every call, until <code class="nb">npx guards-md sync</code> has renewed it.</p>
+        <h3>Programs that do not apply <code>actions</code></h3>
+        <ul class="plain-list">
+          <li>A library that only reads the file <strong>MUST</strong> check <code>actions</code> like every other setting, <strong>MUST</strong> hand the rules over as data, and <strong>MUST</strong> say in its documentation that it stops no call because of them. The libraries for languages other than JavaScript do this.</li>
+          <li>A program that decides about calls itself and does not apply <code>actions</code> <strong>MUST NOT</strong> run with a file that has any. The Rust program <code class="nb">mcp-guards</code> ends with exit code <code>1</code> and names <code class="nb">npx mcp-guards</code>.</li>
+        </ul>
+      </div>
+    </section>
+
     <section id="inheritance" class="doc-section">
       <div class="wrap">
         <h2>5. Subfolder files can only tighten rules by default</h2>
@@ -400,8 +636,103 @@ Agent loop (model owns the steps):
           <li><code>holdback_chars</code>, <code>max_token_chars</code>, and <code>max_block_chars</code>: Maximum of parent and child.</li>
           <li><code>issuer</code>, <code>standard</code>, <code>license</code>, and <code>pii_redaction.style</code>: Kept from parent (<code>preset</code> stays parent unless child sets <code>"custom"</code>).</li>
           <li><code>premise_guard</code> (and legacy alias <code>anti_gaslighting</code> where supported, normalized before merge): <code>enabled</code> (<code>false &lt; true</code>), <code>cue_gate</code> (<code>true &lt; false</code>), <code>min_confidence</code> (minimum of parent and child), <code>revisions</code> (<code>allow &lt; deny</code>), and <code>fail_open</code> (<code>true &lt; false</code>).</li>
+          <li><code>actions</code>: <code>unset &lt; ask &lt; deny</code> for each name, and set union of its <code>tools</code>, <code>commands</code>, and <code>review</code>.</li>
           <li><code>allow_subdir_relax</code>: <code>false</code>.</li>
         </ul>
+      </div>
+    </section>
+
+    <section id="sessions" class="doc-section">
+      <div class="wrap">
+        <h2>5.1 Rules for one session</h2>
+        <p class="prose">A session file adds rules to <code>GUARDS.md</code> for some hours, without a change to that file. It can close more files, refuse more words and add actions. It can never open a file or let a call through that <code>GUARDS.md</code> refuses.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>.guards/sessions/active.json</span>
+            <button type="button" class="bar-btn" data-copy-target="#spec-sessions-1" aria-label="Copy: .guards/sessions/active.json">Copy</button>
+          </div>
+          <pre role="group" id="spec-sessions-1" class="code-body keeps-lines" tabindex="0" aria-label=".guards/sessions/active.json">{
+  "version": "1.0",
+  "sessionId": "active",
+  "createdAt": "2026-12-31T18:00:00.000Z",
+  "expiresAt": "2027-01-01T02:00:00.000Z",
+  "denyPaths": ["**/invoices/**", "**/invoices"],
+  "denylist": [],
+  "actions": { "deploy": "deny" }
+}</pre>
+        </div>
+        <h3>Where the files lie</h3>
+        <ul class="plain-list">
+          <li><code>.guards/<wbr>sessions/<wbr>active.json</code>, in the folder of the <code>GUARDS.md</code> at the top, counts for every agent session in that checkout.</li>
+          <li><code>.guards/sessions/&lt;id&gt;.json</code> counts for the session with that id, together with <code>active.json</code>. Every character of the id that is no ASCII letter, no digit and none of <code>.</code>, <code>_</code> and <code class="nb">-</code> is written as <code>_</code> in the file name. Dots at its front become one <code>_</code>, and the name ends after 120 characters. A file with any other name counts for nobody else.</li>
+          <li>The id comes from the call, in the field <code>session_id</code>, <code>sessionId</code>, <code>conversation_id</code> or <code>conversationId</code> of what the agent hands to its check, and from the environment variables <code>GUARDS_SESSION_ID</code>, <code>CLAUDE_CODE_SESSION_ID</code> and <code>AGY_CONVERSATION_ID</code>. Each id that is there counts. A call without one is held to <code>active.json</code> alone.</li>
+        </ul>
+        <h3>What stands in a file</h3>
+        <p class="prose">A session file is JSON with these keys. Each of them may be left out, and any other key is an error.</p>
+        <div class="table-scroll">
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">Key</th>
+                <th scope="col" role="columnheader">Value</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">version</th>
+                <td role="cell" data-label="Value"><span class="cell"><code>"1.0"</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">sessionId, createdAt</th>
+                <td role="cell" data-label="Value"><span class="cell">Texts for whoever reads the file. Its name alone decides which session it counts for.</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">expiresAt</th>
+                <td role="cell" data-label="Value"><span class="cell">When the rules end, as an ISO 8601 time with its zone. Without it they count until a person ends them.</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">denyPaths</th>
+                <td role="cell" data-label="Value"><span class="cell">A list of patterns, read like <code>deny_paths</code>. The spelling <code>deny_paths</code> means the same. No entry is empty or longer than 2048 characters.</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">denylist</th>
+                <td role="cell" data-label="Value"><span class="cell">A list of words, as in <code>pii_redaction.denylist</code>, with the same limits for an entry. A word longer than <code>max_token_chars</code> in <code>GUARDS.md</code> has no effect.</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row" class="mono-cell">actions</th>
+                <td role="cell" data-label="Value"><span class="cell">Rules as in section 3, written in JSON</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <h3>How the rules count</h3>
+        <ul class="plain-list">
+          <li><code>denyPaths</code> and <code>denylist</code> are added to the lists in <code>GUARDS.md</code>. For <code>actions</code> the order is <code class="nb">unset &lt; ask &lt; deny</code>, as in section 5. Every other setting stays as it is in <code>GUARDS.md</code>, also <code>mode</code> and <code>boundaries</code>. So where <code>GUARDS.md</code> has <code class="nb">tool_call: off</code>, the files and words of a session are not refused, and its actions are.</li>
+          <li>A program that applies session rules <strong>MUST</strong> read the files again at every call. So rules that begin or end while an agent works count from its next call on.</li>
+          <li>After <code>expiresAt</code> a file counts for nothing. <code><span class="nb">guards-md</span> session apply</code> sets eight hours, or what <code class="nb">--ttl-minutes</code> says, from 1 to 43200 (thirty days). To apply again adds rules and never brings the end nearer. Nothing ends when a chat or an agent is closed.</li>
+        </ul>
+        <h3>A file that cannot be used</h3>
+        <p class="prose">A session file that is there and cannot be used <strong>MUST</strong> stop every call of the sessions it counts for, because nobody can tell what it was to refuse. A file cannot be used when one of these is true:</p>
+        <ul class="plain-list">
+          <li>It is not JSON, or it holds no object.</li>
+          <li>It has an unknown key, or a <code>version</code> other than <code>"1.0"</code>.</li>
+          <li><code>expiresAt</code> is no date, a value has the wrong type, or a list has an entry that is empty or too long.</li>
+          <li><code>actions</code> has a mistake in it.</li>
+          <li>It is larger than 64 KB, it is a link, or its folder is a link that leads out of the project.</li>
+        </ul>
+        <p class="prose">A file whose time is over is not judged further.</p>
+        <p class="prose">In <code class="nb">mode: dry-run</code> the calls go through, and the program reports the file. <code>npx <span class="nb">guards-md</span> session clear</code>, run by a person, takes the file away.</p>
+        <h3>Who applies them</h3>
+        <ul class="plain-list">
+          <li>The reference check does, in each agent that has one. So do <code class="nb">mcp-guards</code> from npm and the command <code class="nb">guards-md gate</code>. <code class="nb">mcp-guards</code> learns the id of a session only from the environment.</li>
+          <li><code class="nb">guards-sdk</code> does not read session files by itself. An app can do it with <code>sessionInForce</code> and <code>mergeSessionOverlay</code>.</li>
+          <li>The libraries for other languages, the Rust programs and agents without a check do not read them.</li>
+          <li>Git hooks do not apply them, because a commit may be a person's own.</li>
+          <li>They count in one checkout. <code><span class="nb">guards-md</span> session apply</code> writes <code>sessions/</code> into <code>.guards/.gitignore</code>, so a clone and another worktree do not have them.</li>
+          <li>Only a person ends a session before its time. A program that applies session rules <strong>MUST</strong> refuse a call that writes into a session file or deletes it, as it does for <code>GUARDS.md</code> (section 4). The reference check also refuses <code><span class="nb">guards-md</span> session clear</code> to an agent. It lets <code><span class="nb">guards-md</span> session apply</code> through, which only adds rules. It does not look into a script that the agent writes and then runs.</li>
+          <li>Another program that writes session files <strong>SHOULD</strong> keep them out of git too. It <strong>SHOULD</strong> put a new file in place in one step, because a check that finds half a file stops the call.</li>
+        </ul>
+        <p class="prose">How a sentence such as "Do not deploy, and keep invoices/ closed" becomes rules is not part of this specification. <code><span class="nb">guards-md</span> session apply</code> reads it by its words, in English and without a model, and prints what it did not understand.</p>
       </div>
     </section>
 
@@ -519,7 +850,7 @@ Agent loop (model owns the steps):
           <li><strong>Use explicit ASCII character classes in ported patterns:</strong> Ported detector regular expressions <strong>MUST</strong> use explicit ASCII ranges such as <code>[0-9]</code> and <code>[A-Za-z0-9_]</code> instead of Unicode-sensitive <code>\d</code>, <code>\w</code>, or <code>\b</code>, whose character tables and word-boundary rules differ across ECMAScript, Python, Go RE2, Rust, and JDK 19+ engines.</li>
           <li><strong>Check token edges in host code where lookarounds are absent:</strong> In linear-time regular-expression engines without lookaround assertions (such as Go <code>regexp</code> and Rust <code>regex</code> or <code>regex-lite</code>), implementations <strong>MUST</strong> keep linear-time execution and enforce the same token-boundary checks in host code by inspecting the code point before the match start and after the match end.</li>
           <li><strong>Ship a strict built-in YAML subset parser:</strong> Runtime packages <strong>MUST</strong> parse frontmatter with a dedicated strict subset parser and <strong>MUST NOT</strong> delegate policy parsing to a permissive general-purpose third-party YAML library (which may accept anchors, tags, implicit booleans such as <code>off</code> or <code>no</code>, arbitrary nesting, or duplicate keys). The parser <strong>MUST</strong> fail closed on every invalid fixture in the conformance suite.</li>
-          <li><strong>Pass all 69 conformance checks:</strong> Every implementation <strong>MUST</strong> pass all <code>69</code> test vectors in <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json">conformance/guards-md-v1/fixtures.json</a> (<code>9</code> <code>parseValid</code>, <code>22</code> <code>parseInvalid</code>, <code>3</code> <code>mergeMonotonic</code>, <code>20</code> <code>denyPathCases</code>, <code>13</code> <code>streamingVectors</code>, and <code>2</code> <code>convertGuardrailsCases</code>). Standalone packages published outside the repository tree <strong>SHOULD</strong> bundle a byte-identical copy of <code>fixtures.json</code>, and the package's <code>verify-conformance</code> command or test target <strong>MUST</strong> print a line starting with <code>CONFORMANCE PASS: 69 checks</code> and exit <code>0</code> (or list failures and exit <code>1</code>).</li>
+          <li><strong>Pass all 82 conformance checks:</strong> Every implementation <strong>MUST</strong> pass all <code>82</code> test vectors in <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json">conformance/guards-md-v1/fixtures.json</a> (<code>13</code> <code>parseValid</code>, <code>30</code> <code>parseInvalid</code>, <code>4</code> <code>mergeMonotonic</code>, <code>20</code> <code>denyPathCases</code>, <code>13</code> <code>streamingVectors</code>, and <code>2</code> <code>convertGuardrailsCases</code>). Standalone packages published outside the repository tree <strong>SHOULD</strong> bundle a byte-identical copy of <code>fixtures.json</code>, and the package's <code>verify-conformance</code> command or test target <strong>MUST</strong> print a line starting with <code>CONFORMANCE PASS: 82 checks</code> and exit <code>0</code> (or list failures and exit <code>1</code>).</li>
         </ol>
       </div>
     </section>
@@ -541,10 +872,11 @@ Agent loop (model owns the steps):
           package installs.
         </p>
         <ul class="plain-list">
-          <li><strong>Setup time (human-reviewed):</strong> A maintainer creates <code>GUARDS.md</code>, wires native tool hooks and ignore rules across detected or all 12 supported coding-agent harnesses (<code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code>), converts legacy path lists (<code>npx <span class="nb">guards-md</span> <span class="nb">convert-guardrails</span> "path/<wbr>to/<wbr><span class="nb">legacy-rules.md</span>"</code>), and selects pinned packages (<code><span class="nb">--save-exact</span> <span class="nb">--ignore-scripts</span></code>) from <a href="/catalog.json">catalog.json</a> or a private <code class="nb">--catalog</code> mirror.</li>
+          <li><strong>Setup time (human-reviewed):</strong> A maintainer creates <code>GUARDS.md</code> and sets up the check. <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code> does it for Claude Code, Codex and OpenCode and for the other agents that it finds in the project or on the computer, and <code class="nb">--all-agents</code> for all 20 that it knows. Of these, 13 run a check before each call, and 7 have only an ignore list or a setting of their own. The maintainer can also convert a legacy path list (<code>npx <span class="nb">guards-md</span> <span class="nb">convert-guardrails</span> "path/<wbr>to/<wbr><span class="nb">legacy-rules.md</span>"</code>), and selects pinned packages (<code><span class="nb">--save-exact</span> <span class="nb">--ignore-scripts</span></code>) from <a href="/catalog.json">catalog.json</a> or a private <code class="nb">--catalog</code> mirror.</li>
+          <li><strong>Session rules:</strong> <code>npx <span class="nb">guards-md</span> session apply <span class="nb">--prompt</span> "..."</code> adds rules for a limited time. <code>status</code> shows what is in force, <code>clear</code> ends the rules, and <code>promote</code> prints the lines that put them into <code>GUARDS.md</code> for good and changes nothing itself. The files and how they count are in <a href="#sessions">section 5.1</a>.</li>
           <li id="byog"><strong>Your own patterns:</strong> Teams declare organization-specific linear-time <code>prefix</code> and <code>literal</code> detectors in <code>.guards/<wbr>custom-detectors.json</code> (<a href="/schemas/custom-detectors-v1.schema.json">custom-detectors-v1.schema.json</a>) and register programmatic classifiers via <code>createGuardPipeline({ policy, customDetectors, customGuards })</code>.</li>
           <li><strong>Runtime (programmatic and deterministic):</strong> At application startup, host code parses and compiles <code>GUARDS.md</code> frontmatter once into a fixed check pipeline and runs all five check points on every turn outside prompts.</li>
-          <li><code>npx <span class="nb">guards-md</span> check . <span class="nb">--json</span></code> and <code>npx <span class="nb">guards-md</span> <span class="nb">verify-conformance</span></code>: Validates strict subdirectory inheritance, BYOG detector self-tests, and all 69 conformance vectors in CI.</li>
+          <li><code>npx <span class="nb">guards-md</span> check . <span class="nb">--json</span></code> and <code>npx <span class="nb">guards-md</span> <span class="nb">verify-conformance</span></code>: Validates strict subdirectory inheritance, BYOG detector self-tests, and all 82 conformance vectors in CI.</li>
         </ul>
       </div>
     </section>
@@ -556,6 +888,7 @@ Agent loop (model owns the steps):
         <ul class="plain-list">
           <li>Built-in pattern detectors match 36 structured formats and do not detect free-text person names, company names, clinical diagnoses, or unlabeled custom tokens. Add <code>.guards/<wbr>custom-detectors.json</code>, <code>denylist</code> entries, or a local named-entity recognition classifier (<code>customGuards</code>) where needed.</li>
           <li>Coding-agent hooks gate file tools, shell commands that name a denied file or search a folder that holds one, and one-line programs that name one. They cannot see inside a script that an agent writes to a file and then runs, and they let a command copy or pack a whole folder; unrestricted shell execution still requires an OS or container sandbox.</li>
+          <li><code>actions</code> goes by the command line of a call and by the name of its tool. A script that deploys, and a tool whose name does not say what it does, go through. <a href="https://github.com/framerslab/guards.md/blob/master/docs/actions.md#what-goes-through">docs/actions.md</a> lists what else does.</li>
           <li>Guardrails are technical controls and do not by themselves establish HIPAA, PCI-DSS, GDPR, or SOC 2 compliance.</li>
           <li><strong>Draft v1.1 rule-pack RFCs:</strong> Proposals for declarative <code>guards.lock</code> YAML rule packs (<code>self-protect</code>, <code>destructive-ops</code>, <code>mcp-pin</code>, <code>egress-allowlist</code>, <code>taint-flow</code>, <code>done-proof</code>, <code>tenant-bind</code>, <code>loop-budget</code>) are tracked in <a href="https://github.com/framerslab/guards.md/issues">github.com/framerslab/guards.md/issues</a>; teams enforce them in middleware hooks today.</li>
         </ul>

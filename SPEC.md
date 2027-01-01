@@ -7,7 +7,7 @@
 - **Approved Catalog URL:** `https://www.guards.md/catalog.json`
 - **Repository:** `https://github.com/framerslab/guards.md`
 
-`GUARDS.md` is a Markdown file at the root of a repository that defines which files an AI agent cannot read and what data host code redacts or blocks across prompts, tool calls, tool output, streamed responses, and memory writes.
+`GUARDS.md` is a Markdown file at the root of a repository that defines which files an AI agent cannot read, which actions wait for a person's yes or are refused, and what data host code redacts or blocks across prompts, tool calls, tool output, streamed responses, and memory writes.
 
 ```markdown
 ---
@@ -137,22 +137,21 @@ Parsers **MUST** fail closed on:
   - `min_confidence`: Number `0..1`, default `0.7`.
   - `revisions`: `"allow"` (default) or `"deny"`.
   - `fail_open`: Boolean, default `true` (when `true`, verifier timeouts or errors withhold the memory write and let the turn continue; when `false`, verifier timeouts or errors abort the turn and block the memory write).
-- `actions` (optional object, default `{}`): Human-approval and hard-deny rules for high-impact tool calls and shell commands.
-  - Built-in action preset names: `send_email`, `send_message`, `post_public`, `deploy`, `publish_package`, `spend_money`, and `delete_data`.
-  - Shorthand values on built-in presets: `"ask"` or `"deny"` (`"allow"` is forbidden so a policy never bypasses a host agent's native permission prompt).
-  - Custom or extended action objects under `actions.<name>`: `{ decision: "ask" | "deny", tools?: string[], commands?: string[], review?: string[] }`. Unknown action names **MUST** declare at least one non-empty `tools` or `commands` wildcard array.
-  - Draft, read, status, plan, and `--dry-run` operations remain allowed under built-in presets. Under `send_email: ask`, outbound sends by bare `draftId` / `draft_id` without inline recipient, subject, and body **MUST** fail closed with `deny` so a human reviewer sees the message contents in the prompt.
-  - Interactive hosts emit protocol-native approval prompts (`{"decision":"force_ask","reason":...}` on Antigravity, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":...}}` on Claude Code, `permissionDecision: "ask"` on GitHub Copilot, and `decision: "ask"` on Gemini CLI). When `GUARDS_NON_INTERACTIVE=1` is set or when running on a host without interactive hook prompts (`codex`, `cursor`, `windsurf`, `opencode`, `cline`, `kimi`, `qwen`, `kiro`, `factory`, or `mcp-wrap`), `"ask"` **MUST** fail closed to `"deny"`.
+- `actions` (optional object, default `{}`): Actions that wait for a person's yes, or that an agent may not do. What a program does with them is in [section 4.1](#41-rules-for-actions).
+  - Each key is one of the seven built-in names `send_email`, `send_message`, `post_public`, `deploy`, `publish_package`, `spend_money` and `delete_data`, or a name of your own. Upper and lower case differ, so `Deploy` is a name of your own.
+  - The value of a built-in name is `"ask"` or `"deny"`, or an object. A name of your own always has an object.
+  - The object holds `decision` (required, `"ask"` or `"deny"`) and the lists `tools`, `commands` and `review`, whose entries are non-empty strings. A name of your own needs an entry in `tools` or in `commands`. A built-in name with `decision` alone is the same as its short form.
+  - A list stands on one line in `[ ]`, or below its key with each entry behind `- `, indented by 4 or 6 spaces. An object on one line (`{ decision: ask }`) is an error.
 
 ```yaml
 actions:
-  send_email: ask
+  publish_package: ask
   delete_data: deny
-  charge_customer:
+  refunds:
     decision: ask
-    tools: ["mcp__stripe__create_*", "*charge*"]
-    commands: ["stripe charges create*"]
-    review: ["amount", "currency", "customer"]
+    tools: ["mcp__shop__refund_order"]
+    commands: ["shop refunds create"]
+    review: ["amount", "customer"]
 ```
 
 ---
@@ -168,6 +167,145 @@ actions:
 | `memory_write` | Records and conversation turns before saving to durable memory | `off`, `flag`, `redact`, `verify_and_redact`, `block` | `verify_and_redact` |
 
 Host file-tool checks and coding-agent hooks **MUST** canonicalize existing paths with symlink resolution (`realpath`) before matching `deny_paths` globs case-insensitively so symlinks inside the workspace cannot bypass restrictions. In `enforce` mode, hooks and tool gates **MUST** also block unapproved agent writes to `GUARDS.md`, `guards.lock`, and installed agent hook directories. Coding-agent hooks **SHOULD** also refuse a change to an ignore file (`.gitignore`, `.dockerignore`, `.cursorignore` and the like) that would no longer keep out a file `deny_paths` matches.
+
+---
+
+## 4.1 Rules for actions
+
+An action is something an agent does outside the files of a project. It sends a mail, publishes a package, deploys, pays, or deletes data. `actions` names the ones that wait for a person's yes (`ask`) and the ones that are refused (`deny`).
+
+```yaml
+actions:
+  publish_package: ask
+  deploy: ask
+  delete_data: deny
+```
+
+With these lines `npm publish` waits for a yes, `psql -c "DROP TABLE users"` is refused, and `npm test` runs. "The reference check" below is the one that `npx guards-md init --hooks` sets up.
+
+### The seven built-in names
+
+| Name | What it covers | Examples |
+| --- | --- | --- |
+| `send_email` | A mail that goes out, also a reply, a forwarded mail and a draft that is sent | `mail -s Hello a@example.com`, a POST to `https://api.resend.com/emails`, the tool `mcp__gmail__send_email` |
+| `send_message` | A message in a chat, or an SMS | a POST to `https://hooks.slack.com/services/...`, the tool `mcp__slack__post_message` |
+| `post_public` | Something for others to read: a post in a social network, and on GitHub or GitLab an issue, a pull request, a comment, a release, a gist or a public repository | `gh pr create`, `gh issue comment 5 --body "Fixed"`, the tool `mcp__linkedin__create_post` |
+| `deploy` | A change to what runs on a host, in a cluster or in the cloud, with many tools also rolling it back or taking it down | `vercel --prod`, `kubectl apply -f app.yml`, `terraform destroy` |
+| `publish_package` | A new version in a package registry or an image registry, or a release on GitHub | `npm publish`, `docker push example/app`, `gh release create v1.2.0` |
+| `spend_money` | A charge, a refund, a payout, a subscription, a domain, a rented server | `stripe charges create --amount=500`, `vercel domains buy example.com`, the tool `create_refund` |
+| `delete_data` | Databases, tables, rows, buckets, volumes and repositories that are deleted or emptied | `psql -c "DROP TABLE users"`, `aws s3 rm s3://backups --recursive`, `docker volume rm data` |
+
+One call can belong to two names. `gh release create v1.2.0` belongs to `publish_package` and to `post_public`.
+
+The table says what each name is about. What counts is in [docs/actions.md](./docs/actions.md), which lists every command, web address and tool name that the reference check covers, and how it reads them. An implementation of the built-in names **SHOULD** cover the same ones, and **MUST** say which of them it leaves out.
+
+### `ask` and `deny`
+
+- `deny` refuses the call. `ask` holds the call until a person has answered, and only a yes lets it run.
+- A program that applies `actions` **MUST** judge each tool call before it runs. `boundaries.tool_call: off` does not switch `actions` off.
+- Where nobody can be asked, `ask` **MUST** refuse the call.
+- There is no `allow`. A call that no rule covers is not approved by that. The other checks and the agent's own permission prompts decide about it, as they do without `actions`.
+- When several rules cover a call, a refusal wins over a question. Between equal rules the first one in the file gives the reason. Nobody is asked about a call that another check refuses, for example because it opens a closed file.
+- A call is judged as a whole. When a rule covers one command in a line, the whole line is refused or waits. A question names one rule, also when the line holds two actions, as in `npm publish && vercel --prod`, and a yes lets the whole line run.
+- The answer names the action and the command or tool, and a question about a tool also names the fields of the call. An answer **MUST NOT** hold a secret. The reference check takes keys and passwords out and shows at most 120 characters of a command.
+- A yes counts for the one call that was shown. The reference check keeps no yes and asks again the next time.
+- In `mode: dry-run` nothing is refused and nobody is asked. The program only reports which rule covers the call.
+
+### What goes through
+
+- **Reading:** `gh pr view 5`, `kubectl get pods`, and a tool whose name begins with a word such as get, list, read or search.
+- **Drafts:** `gh release create v1.2.0 --draft`, and a tool such as `create_draft`. To send a draft is an action. So is `gh pr create --draft`, because others can read that pull request.
+- **Plans and dry runs:** `terraform plan` and `npm publish --dry-run`. A dry run goes through only where the table in docs/actions.md names its flag, and only when the line does not take it back. `npm publish --dry-run=false` is a real run. `vercel deploy --dry-run` counts as a deployment, because the table has no such flag for it.
+- **What the list leaves out:** a command that is not in docs/actions.md goes through, also when it belongs to a name by its meaning. `npm unpublish`, `gh release delete` and `aws ec2 terminate-instances` are such commands.
+- **What is not looked into:** a script, a make target or a script in `package.json` (`./release.sh`, `make deploy`, `npm run release`), a `git push` or a workflow run that deploys elsewhere, a file with SQL, a command for another computer (`ssh host "npm publish"`), and a tool whose name does not say what it does.
+- **Files of the project:** `rm -rf dist` is not `delete_data`.
+
+A rule of your own can name any of these.
+
+### How a call is read
+
+- The command line of a call is the text that its tool runs. In a tool that is no shell, it is the text in the field `command`, `CommandLine`, `command_line`, `cmd` or `script`. When patch, edit or replace stands in the tool's name, such a field is text and no command. Several command lines in one call are read one by one.
+- Every simple command in a line is judged: behind `;`, `&&`, `||`, `|` and a new line, in `$( )`, backticks, `( )` and `{ }`, and in `if` and loops. So is a command that another one starts, for example behind `sudo`, `npx`, `sh -c`, `xargs`, `find -exec` and `docker exec`.
+- A variable is filled in when the same line sets it to a plain text, so `P=publish; npm $P` counts. Any other variable is unknown, and `npm $P` alone goes through.
+- Text is no command. `echo npm publish` goes through. `echo "npm publish" | bash` counts, because a shell runs the text.
+- A web address counts when the call sends something there. SQL counts when it goes to a database program or to a tool that runs SQL.
+- A tool is known by the words in its name. `sendEmail`, `send-email` and `SEND_EMAIL` are the same.
+- A line that cannot be read, because its commands stand too deep in one another, **MUST** be refused when the file has any action. The reference check reads up to 12 commands in one another, and up to 24 that start one another.
+
+### Questions about a mail
+
+- The question shows recipient, cc, bcc, subject and the names of the attachments, and it names the other fields. It does not show the text of the mail. With `body` in `review` it shows at most its first 120 characters.
+- Under `send_email: ask`, a tool call that names a draft by its id **MUST** be refused, also when recipient, subject and body stand beside the id. Nobody can see what that draft says. [docs/actions.md](./docs/actions.md#questions-about-a-mail) lists the fields that name a draft.
+- A call of a mail tool without a recipient, a subject and a body **MUST** be refused as well. One of the three is enough for the question.
+
+### Rules of your own
+
+A rule can have three lists. They stand under a name of your own or under a built-in name, where they add to what it covers.
+
+```yaml
+actions:
+  deploy:
+    decision: ask
+    commands: ["make deploy"]
+  migrations:
+    decision: ask
+    commands: ["prisma migrate deploy", "drizzle-kit push"]
+  refunds:
+    decision: ask
+    tools: ["mcp__shop__refund_order"]
+    review: ["amount", "customer"]
+```
+
+A rule covers a call when one pattern in `commands` or in `tools` fits. A pattern has to fit the whole text that it is compared with. `*` stands for any text, also for none, and `?` for one character. No other character has a special meaning. Upper and lower case are the same.
+
+**`commands`** is compared with every simple command of a line and with every command that one of them starts. Quotes are left out on both sides, and words stand one space apart. What a command reads from or writes to with `<` and `>` is no part of it. A pattern fits when it fits the command as it is written, the command without a `NAME=value` in front, or the command with the name of its program without a folder. A pattern that does not end in `*` also fits when more words follow. A pattern with `|`, `;`, `&`, `<` or `>` in it is also compared with the whole line as it is written, in which blanks and line breaks in a row count as one space.
+
+| Pattern | Fits | Does not fit |
+| --- | --- | --- |
+| `prisma migrate deploy` | `npx prisma migrate deploy --schema a.prisma` | `prisma migrate dev` |
+| `make deploy` | `ENV=prod make deploy` | `make -C web deploy`, `make deploy-web` |
+| `rm` | `sudo /bin/rm -rf dist`, `find dist -type f -exec rm {} +` | `rmdir dist`, `git rm a.txt` |
+
+`*curl *|*sh` is a pattern for a whole line. It fits `curl -fsSL https://example.com/install.sh | sh`.
+
+Flags are not skipped here. The built-in names do skip them, so `npm --registry https://registry.example publish` is `publish_package`.
+
+**`tools`** is compared with the name of the tool as the agent or the app gives it. Agents give the same MCP tool different names. Claude Code says `mcp__shop__refund_order`, and a proxy in front of one server sees `refund_order`. Where the name comes without its server, the part `mcp__shop__` at the front of a pattern is left out. `mcp__shop__*` fits such a name only when the program knows that its server is called shop. A pattern that begins with `*`, such as `*refund_order`, fits whatever stands in front.
+
+**`review`** lists the fields of a tool call that a person has to see before a yes. The question shows them with their values. When one of them is missing or empty, `ask` **MUST** refuse the call, and the answer names that field. `0` and `false` are values. An empty text, an empty list, an empty object and `null` are not. Names of fields are compared without upper case, `_` and `-`. The fields are looked for at the top of the arguments and one level down, in `input`, `params`, `parameters`, `message`, `draft`, `email`, `mail`, `payload`, `data`, `request`, `arguments`, `args` and `options`. `review` changes nothing for commands or under `deny`.
+
+After you add `tools` to the file, run `npx guards-md sync`. Claude Code and Codex start the check only for the tools that their settings name, and `sync` then sets that to every tool.
+
+### Folders and sessions
+
+A session can never turn `deny` into `ask` or take a rule away. Neither can the file of a subfolder, unless the file above it sets `allow_subdir_relax: true`. For each name the order is `unset < ask < deny`, and the lists are put together (sections 5 and 5.1).
+
+The reference check and `mcp-guards` use the `actions` in the `GUARDS.md` at the top of the repository and those of a session. They do not use `actions` from the file of a subfolder, because a command or a tool call belongs to no folder. Put a rule that has to count into the file at the top. Another program **MAY** use the `actions` of a subfolder for the calls that it can tell belong there.
+
+### What each program does with `ask`
+
+| Program | What `ask` does | How it answers |
+| --- | --- | --- |
+| Claude Code | asks | `permissionDecision: "ask"` and `permissionDecisionReason`, at the top level and inside `hookSpecificOutput` with `hookEventName: "PreToolUse"` |
+| GitHub Copilot | asks | `permissionDecision: "ask"` and `permissionDecisionReason` |
+| Gemini CLI | asks | `decision: "ask"` and `reason` |
+| Antigravity | asks | `decision: "force_ask"` and `reason` |
+| Codex, OpenCode, Cursor, Grok Build in the terminal, older versions of Windsurf, Cline, Qwen Code, Kiro, Factory Droid | refuses | as with `deny`, and the reason says that nobody can be asked |
+| `mcp-guards` from npm | refuses | a tool result with `isError: true`, or the JSON-RPC error `-32002` with `--jsonrpc-errors` |
+| `guards-sdk` | hands the question to the app | `guardToolCall` returns `allowed: false`, `actionDecision: "ask"`, the question in `error` and the arguments in `args`. After a yes the app calls the tool with those `args`. |
+
+With `GUARDS_NON_INTERACTIVE=1` in the environment the check and `guards-sdk` refuse instead of asking. Set it where nobody watches.
+
+### A file with a mistake
+
+An unknown name in the short form, `allow`, an unknown key in a rule, a rule without `decision` and a name that stands there twice are errors (section 3). A program that applies `actions` **MUST NOT** go on without the rules in that case. The reference check refuses every call until a person has corrected the file. `mcp-guards` does not start, and `parseGuardsPolicy` throws.
+
+A check from before version 1.5.0 does not know the key `actions` and refuses every call, until `npx guards-md sync` has renewed it.
+
+### Programs that do not apply `actions`
+
+- A library that only reads the file **MUST** check `actions` like every other setting, **MUST** hand the rules over as data, and **MUST** say in its documentation that it stops no call because of them. The libraries for languages other than JavaScript do this.
+- A program that decides about calls itself and does not apply `actions` **MUST NOT** run with a file that has any. The Rust program `mcp-guards` ends with exit code `1` and names `npx mcp-guards`.
 
 ---
 
@@ -188,8 +326,77 @@ When `parent.allow_subdir_relax` is `false` (the default), merging **MUST** only
 - `holdback_chars`, `max_token_chars`, `max_block_chars`: Maximum of parent and child
 - `issuer`, `standard`, `license`, `pii_redaction.style`: Kept from parent (`preset` stays parent unless child sets `"custom"`)
 - `premise_guard` (and legacy alias `anti_gaslighting` where supported, normalized before merge): `enabled` (`false < true`), `cue_gate` (`true < false`), `min_confidence` (minimum of parent and child), `revisions` (`allow < deny`), `fail_open` (`true < false`)
-- `actions`: `unset < ask < deny` per action key, with set union of custom `tools`, `commands`, and `review` arrays
+- `actions`: `unset < ask < deny` for each name, and set union of its `tools`, `commands`, and `review`
 - `allow_subdir_relax`: `false`
+
+---
+
+## 5.1 Rules for one session
+
+A session file adds rules to `GUARDS.md` for some hours, without a change to that file. It can close more files, refuse more words and add actions. It can never open a file or let a call through that `GUARDS.md` refuses.
+
+```json
+{
+  "version": "1.0",
+  "sessionId": "active",
+  "createdAt": "2026-12-31T18:00:00.000Z",
+  "expiresAt": "2027-01-01T02:00:00.000Z",
+  "denyPaths": ["**/invoices/**", "**/invoices"],
+  "denylist": [],
+  "actions": { "deploy": "deny" }
+}
+```
+
+### Where the files lie
+
+- `.guards/sessions/active.json`, in the folder of the `GUARDS.md` at the top, counts for every agent session in that checkout.
+- `.guards/sessions/<id>.json` counts for the session with that id, together with `active.json`. Every character of the id that is no ASCII letter, no digit and none of `.`, `_` and `-` is written as `_` in the file name. Dots at its front become one `_`, and the name ends after 120 characters. A file with any other name counts for nobody else.
+- The id comes from the call, in the field `session_id`, `sessionId`, `conversation_id` or `conversationId` of what the agent hands to its check, and from the environment variables `GUARDS_SESSION_ID`, `CLAUDE_CODE_SESSION_ID` and `AGY_CONVERSATION_ID`. Each id that is there counts. A call without one is held to `active.json` alone.
+
+### What stands in a file
+
+A session file is JSON with these keys. Each of them may be left out, and any other key is an error.
+
+| Key | Value |
+| --- | --- |
+| `version` | `"1.0"` |
+| `sessionId`, `createdAt` | Texts for whoever reads the file. Its name alone decides which session it counts for. |
+| `expiresAt` | When the rules end, as an ISO 8601 time with its zone. Without it they count until a person ends them. |
+| `denyPaths` | A list of patterns, read like `deny_paths`. The spelling `deny_paths` means the same. No entry is empty or longer than 2048 characters. |
+| `denylist` | A list of words, as in `pii_redaction.denylist`, with the same limits for an entry. A word longer than `max_token_chars` in `GUARDS.md` has no effect. |
+| `actions` | Rules as in section 3, written in JSON |
+
+### How the rules count
+
+- `denyPaths` and `denylist` are added to the lists in `GUARDS.md`. For `actions` the order is `unset < ask < deny`, as in section 5. Every other setting stays as it is in `GUARDS.md`, also `mode` and `boundaries`. So where `GUARDS.md` has `tool_call: off`, the files and words of a session are not refused, and its actions are.
+- A program that applies session rules **MUST** read the files again at every call. So rules that begin or end while an agent works count from its next call on.
+- After `expiresAt` a file counts for nothing. `guards-md session apply` sets eight hours, or what `--ttl-minutes` says, from 1 to 43200 (thirty days). To apply again adds rules and never brings the end nearer. Nothing ends when a chat or an agent is closed.
+
+### A file that cannot be used
+
+A session file that is there and cannot be used **MUST** stop every call of the sessions it counts for, because nobody can tell what it was to refuse. A file cannot be used when one of these is true:
+
+- It is not JSON, or it holds no object.
+- It has an unknown key, or a `version` other than `"1.0"`.
+- `expiresAt` is no date, a value has the wrong type, or a list has an entry that is empty or too long.
+- `actions` has a mistake in it.
+- It is larger than 64 KB, it is a link, or its folder is a link that leads out of the project.
+
+A file whose time is over is not judged further.
+
+In `mode: dry-run` the calls go through, and the program reports the file. `npx guards-md session clear`, run by a person, takes the file away.
+
+### Who applies them
+
+- The reference check does, in each agent that has one. So do `mcp-guards` from npm and the command `guards-md gate`. `mcp-guards` learns the id of a session only from the environment.
+- `guards-sdk` does not read session files by itself. An app can do it with `sessionInForce` and `mergeSessionOverlay`.
+- The libraries for other languages, the Rust programs and agents without a check do not read them.
+- Git hooks do not apply them, because a commit may be a person's own.
+- They count in one checkout. `guards-md session apply` writes `sessions/` into `.guards/.gitignore`, so a clone and another worktree do not have them.
+- Only a person ends a session before its time. A program that applies session rules **MUST** refuse a call that writes into a session file or deletes it, as it does for `GUARDS.md` (section 4). The reference check also refuses `guards-md session clear` to an agent. It lets `guards-md session apply` through, which only adds rules. It does not look into a script that the agent writes and then runs.
+- Another program that writes session files **SHOULD** keep them out of git too. It **SHOULD** put a new file in place in one step, because a check that finds half a file stops the call.
+
+How a sentence such as "Do not deploy, and keep invoices/ closed" becomes rules is not part of this specification. `guards-md session apply` reads it by its words, in English and without a model, and prints what it did not understand.
 
 ---
 
@@ -241,7 +448,7 @@ New `GUARDS.md` 1.0 ports (such as Go, Rust, Java, C#, or Python) **MUST** follo
 2. **Use explicit ASCII character classes in ported patterns:** Ported detector regular expressions **MUST** use explicit ASCII ranges such as `[0-9]` and `[A-Za-z0-9_]` instead of Unicode-sensitive `\d`, `\w`, or `\b`, whose character tables and word-boundary rules differ across ECMAScript, Python, Go RE2, Rust, and JDK 19+ engines.
 3. **Check token edges in host code where lookarounds are absent:** In linear-time regular-expression engines without lookaround assertions (such as Go `regexp` and Rust `regex` or `regex-lite`), implementations **MUST** keep linear-time execution and enforce the same token-boundary checks in host code by inspecting the code point before the match start and after the match end.
 4. **Ship a strict built-in YAML subset parser:** Runtime packages **MUST** parse frontmatter with a dedicated strict subset parser and **MUST NOT** delegate policy parsing to a permissive general-purpose third-party YAML library (which may accept anchors, tags, implicit booleans such as `off` or `no`, arbitrary nesting, or duplicate keys). The parser **MUST** fail closed on every invalid fixture in the conformance suite.
-5. **Pass all 69 conformance checks:** Every implementation **MUST** pass all `69` test vectors in `conformance/guards-md-v1/fixtures.json` (`9` `parseValid`, `22` `parseInvalid`, `3` `mergeMonotonic`, `20` `denyPathCases`, `13` `streamingVectors`, and `2` `convertGuardrailsCases`). Standalone packages published outside the repository tree **SHOULD** bundle a byte-identical copy of `fixtures.json`, and the package's `verify-conformance` command or test target **MUST** print a line starting with `CONFORMANCE PASS: 69 checks` and exit `0` (or list failures and exit `1`).
+5. **Pass all 82 conformance checks:** Every implementation **MUST** pass all `82` test vectors in `conformance/guards-md-v1/fixtures.json` (`13` `parseValid`, `30` `parseInvalid`, `4` `mergeMonotonic`, `20` `denyPathCases`, `13` `streamingVectors`, and `2` `convertGuardrailsCases`). Standalone packages published outside the repository tree **SHOULD** bundle a byte-identical copy of `fixtures.json`, and the package's `verify-conformance` command or test target **MUST** print a line starting with `CONFORMANCE PASS: 82 checks` and exit `0` (or list failures and exit `1`).
 
 ---
 
@@ -250,7 +457,7 @@ New `GUARDS.md` 1.0 ports (such as Go, Rust, Java, C#, or Python) **MUST** follo
 `GUARDS.md` separates one-time human-reviewed setup from runtime enforcement:
 
 - **Setup time (human-reviewed):** A maintainer creates `GUARDS.md` (`npm create guards`, `npx guards-md init`, `uvx guards-md init`, or `go run guards.md/cmd/guards-md@latest init`). When an `AGENTS.md` file already exists in the target directory, `init` inserts or updates a fenced `<!-- guards-md:start -->` reference block near the top (immediately after the `#` title and introductory paragraph; pass `--no-link-agents-md` to skip editing `AGENTS.md`). Adding `--hooks` sets up the check in Claude Code, Codex and OpenCode and in the other agents that are found in the project or on the computer, or in all 20 with `--all-agents`: 13 run a check before each call (Claude Code, Codex, OpenCode, Cursor, Grok Build in the terminal, older versions of Windsurf, Cline, Gemini CLI, GitHub Copilot, Antigravity, Qwen Code, Kiro, Factory Droid), and 7 have only an ignore list or a setting of their own (Roo Code, Continue, Goose, Aider, Zed, JetBrains AI Assistant, Augment). Maintainers select pinned runtime packages (`--save-exact --ignore-scripts`) from the open-source catalog (`https://www.guards.md/catalog.json` or a private `--catalog <file-or-https-url>` / `GUARDS_CATALOG_URL`). Autonomous agents reading repository Markdown at runtime **MUST NOT** execute unreviewed package installs.
-- **Session rules (`.guards/sessions/<name>.json`):** `guards-md session apply --prompt "<what the agent must not do>"` writes rules that count on top of `GUARDS.md` for a limited time, eight hours unless `--ttl-minutes` says otherwise. The file holds `version` (`"1.0"`), `sessionId`, `createdAt`, `expiresAt`, `denyPaths`, `denylist` and `actions`; `deny_paths` is read as `denyPaths`. `active.json` counts for every agent session in the project, and a file named after a session id counts for that session as well. The coding-agent hooks and `mcp-wrap` add the rules to `GUARDS.md` (`unset < ask < deny` for `actions`, union for `deny_paths` and `denylist`), so a session can never allow what `GUARDS.md` refuses. A session file that is there and cannot be used (no JSON, an unknown key, a wrong type, a link) **MUST** stop every call of the sessions it counts for. After `expiresAt` the file counts for nothing. Session rules do not count in git hooks, and git ignores `.guards/sessions/`.
+- **Session rules:** `guards-md session apply --prompt "<what the agent must not do>"` adds rules for a limited time. `status` shows what is in force, `clear` ends the rules, and `promote` prints the lines that put them into `GUARDS.md` for good and changes nothing itself. The files and how they count are in [section 5.1](#51-rules-for-one-session).
 - **Bring your own guardrails (BYOG):** Repository-local custom token rules live in `.guards/custom-detectors.json` (`https://www.guards.md/schemas/custom-detectors-v1.schema.json`), which declares inert, linear-time `prefix` and `literal` detectors verified against `must_match` and `must_not_match` samples without executable scripts or backtracking regexes. Application code can also register programmatic linear-time `customDetectors` and bounded tighten-only `customGuards` in `createGuardPipeline({ policy, customDetectors, customGuards })`.
 - **Runtime (programmatic and deterministic):** At application startup, host code parses and compiles `GUARDS.md` frontmatter once into a fixed check pipeline (`parseGuardsPolicy` -> `createGuardPipeline` / `guardStream`). On every turn, host code and hooks run all five check points programmatically without relying on prompt instructions.
 
@@ -260,6 +467,7 @@ New `GUARDS.md` 1.0 ports (such as Go, Rust, Java, C#, or Python) **MUST** follo
 
 - Built-in pattern detectors match 36 structured formats and do not detect free-text person names, company names, clinical diagnoses, or unlabeled custom tokens. Add `.guards/custom-detectors.json`, `denylist` entries, or a local named-entity recognition classifier (`customGuards`) where needed.
 - Coding-agent hooks gate file tools, shell commands that name a denied file, search a folder that holds one or hand its name to another command, and one-line programs that name one. They cannot see inside a script that an agent writes to a file and then runs. They do not follow a program that walks a folder by itself (`prettier --write .`, Python's `os.walk`), and they let a command copy or pack a whole folder. A change to an ignore file is judged by what the call shows: a branch switch, a merge or a program that writes the file from a script is not looked into. An agent may edit the files in `.github/workflows` as long as the step that runs this check, its job's `if` and the events that start the workflow stay as they are. Unrestricted shell execution still requires an OS or container sandbox.
+- `actions` goes by the command line of a call and by the name of its tool. A script that deploys, and a tool whose name does not say what it does, go through. [docs/actions.md](./docs/actions.md#what-goes-through) lists what else does.
 - In a shell command, the hooks let a file made to be shown be read (`.env.example`, `.env.sample`, `id_ed25519.pub`) unless a `deny_paths` pattern names that ending.
 - Guardrails are technical controls and do not by themselves establish HIPAA, PCI-DSS, GDPR, or SOC 2 compliance.
 - Declarative `guards.lock` rule packs (`self-protect`, `destructive-ops`, `mcp-pin`, `egress-allowlist`, `taint-flow`, `done-proof`, `tenant-bind`, `loop-budget`) are tracked as **v1.1 draft proposals** in `github.com/framerslab/guards.md/issues`; teams enforce them in middleware hooks today.

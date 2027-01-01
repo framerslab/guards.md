@@ -69,6 +69,7 @@ const toText = (html, page) => {
   const main = without(body, /<(script|style|svg|button|textarea)\b[\s\S]*?<\/\1>/g)
     .replace(/<div class="code-head">[\s\S]*?<\/div>/g, '')
     .replace(/<div id="policy-stale-banner"[\s\S]*?<\/div>/g, '')
+    .replace(/(<li>(?:(?!<\/?li>)[\s\S])*?)<ul>/g, '$1</li><ul>') // the items of a list inside an item are lines of their own
     .replace(/<label class="(?:wb-field|wb-check-row)"[^>]*>([\s\S]*?)<\/label>/g, (_, content) => {
       const label = content.match(/<span>([\s\S]*?)<\/span>/)?.[1];
       const options = [...content.matchAll(/<option[^>]*>([^<]+)<\/option>/g)].map(m => m[1]);

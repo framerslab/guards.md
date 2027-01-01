@@ -1,0 +1,20 @@
+name: My agent is missing
+description: An agent or an editor that the installer does not set up yet.
+labels: ["enhancement"]
+body:
+  - type: input
+    id: agent
+    attributes:
+      label: Agent or editor
+    validations:
+      required: true
+  - type: input
+    id: page
+    attributes:
+      label: Its page about hooks, permissions or ignore files
+      description: If you know one. Without hooks we can often still write its ignore file.
+      placeholder: https://
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else we should know

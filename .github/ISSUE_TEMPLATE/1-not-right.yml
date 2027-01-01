@@ -1,0 +1,24 @@
+name: Something does not work
+description: The check refuses a harmless call, or the installer, the site or a library does something wrong.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: The command or the call, and the answer you got. Please take real keys and names out first.
+      placeholder: |
+        $ grep -rn DATABASE_URL docs/
+        GUARDS.md deny_paths blocked Bash on ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`npx guards-md doctor` prints it, in the line that begins with Check."
+  - type: input
+    id: where
+    attributes:
+      label: Agent and system
+      placeholder: Claude Code 2.1.358 on macOS

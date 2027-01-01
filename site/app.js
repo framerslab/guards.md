@@ -145,20 +145,45 @@ function initHorizontalCarousel(shellSel, trackSel, prevSel, nextSel) {
   return update;
 }
 
+function copyIcon() {
+  const make = (name, given) => {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', name);
+    Object.entries(given).forEach(([key, value]) => el.setAttribute(key, value));
+    return el;
+  };
+  const icon = make('svg', { class: 'copy-icon', viewBox: '0 0 20 20', width: '20', height: '20', 'aria-hidden': 'true', focusable: 'false' });
+  icon.append(
+    make('path', { class: 'sheet-behind', d: 'M12.5 6.5V5A1.5 1.5 0 0 0 11 3.5H5A1.5 1.5 0 0 0 3.5 5v6A1.5 1.5 0 0 0 5 12.5h1.5' }),
+    make('rect', { class: 'sheet', x: '7.5', y: '7.5', width: '9', height: '9', rx: '1.5' }),
+    make('path', { class: 'tick', d: 'M4 10.6l4 4 8.2-9' }),
+  );
+  return icon;
+}
+
 function initCopyButtons() {
   const said = document.createElement('div');
   said.className = 'visually-hidden';
   said.setAttribute('role', 'status');
   document.body.append(said);
   document.querySelectorAll('[data-copy-target]').forEach((btn) => {
-    const word = btn.textContent;
+    // Two sheets that turn into a tick, and two words in one place, so that the key keeps its width.
+    const word = document.createElement('span');
+    const done = document.createElement('span');
+    const words = document.createElement('span');
+    word.textContent = btn.textContent;
+    done.textContent = 'Copied';
+    done.setAttribute('aria-hidden', 'true');
+    words.className = 'copy-words';
+    words.append(word, done);
+    btn.replaceChildren(copyIcon(), words);
     let back = 0;
     const say = (now, line) => {
-      btn.textContent = now;
+      done.textContent = now;
+      btn.classList.add('is-done');
       said.textContent = '';
       window.setTimeout(() => { said.textContent = line; }, 60);
       window.clearTimeout(back);
-      back = window.setTimeout(() => { btn.textContent = word; }, 2400);
+      back = window.setTimeout(() => { btn.classList.remove('is-done'); }, 1800);
     };
     btn.addEventListener('click', async () => {
       const sel = btn.getAttribute('data-copy-target');

@@ -146,7 +146,10 @@
       <div class="wrap">
         <h1>About GUARDS.md</h1>
         <p class="prose">
-          <code>GUARDS.md</code> is an open repository file format for AI agent guardrails (<a href="/blog/announcing-guards-md/">announcement note</a>). <a href="https://frame.dev">Framers Lab</a> in Los Angeles maintains the initial specification and reference packages under Apache-2.0 (<a href="/terms/">terms</a>), with zero accounts, telemetry lock-in, or paid tiers (<a href="/self-host/">self-host guide</a>).
+          GUARDS.md is an open format for AI agent guardrails. One file in your repository says what an agent may not do (publish, push, deploy, delete, spend, send), which files stay closed, and what happens to keys and personal data in prompts, answers and MCP replies. It works in coding agents, with MCP servers and in your own app.
+        </p>
+        <p class="prose">
+          <a href="https://frame.dev">Framers Lab</a> in Los Angeles maintains the specification and reference packages under <a href="/terms/">Apache-2.0</a>. You can <a href="/self-host/">run them yourself</a> without an account or a paid plan. Read <a href="/blog/announcing-guards-md/">why we built GUARDS.md</a>.
         </p>
       </div>
     </section>
@@ -154,7 +157,7 @@
     <section id="format-today" class="doc-section" aria-labelledby="format-today-title">
       <div class="wrap">
         <h2 id="format-today-title">Current stewardship and multi-party governance</h2>
-        <p>Today our installer translates <code>GUARDS.md</code> into each coding agent's hook and sandbox configuration, while our ten language libraries enforce the same rules in MCP proxies and applications. If you maintain a coding agent or runtime and want native <code>GUARDS.md</code> support without generated wrappers, <a href="https://github.com/framerslab/guards.md/issues">open an issue</a> or <a href="/contact/">contact us</a>.</p>
+        <p>All ten <a href="/packages/">language libraries</a> check file paths and redact sensitive data. In version 1.6.0, the coding agent hook, the <code>mcp-guards</code> wrapper on npm and the JavaScript library <code>guards-sdk</code> also apply <a href="/spec/">action rules</a>. If you maintain a coding agent or runtime and want native <code>GUARDS.md</code> support without generated wrappers, <a href="https://github.com/framerslab/guards.md/issues">open an issue</a> or <a href="/contact/">contact us</a>.</p>
         <p>We call <code>GUARDS.md</code> an open format while it has a single steward. Once at least three independent implementations pass the shared conformance suite, specification decisions move from Framers Lab to a multi-party steering group of authorized maintainer organizations, and stewardship transfers to a neutral foundation or standards body.</p>
       </div>
     </section>

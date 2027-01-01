@@ -159,6 +159,7 @@
         <h1>Keep .env closed in Claude Code</h1>
         <p class="prose">Claude Code can open <code>.env</code> like any other file in your project, and with its default settings <a href="https://code.claude.com/docs/en/permissions">it doesn't ask you first</a>. The settings below close it to the file tools, to shell commands and to scripts, also with permission prompts off.</p>
         <p class="prose">If your app has to read its own <code>.env</code> while Claude works, use <a href="#app">the GUARDS.md check</a>. It lets the app start.</p>
+        <p class="prose">The same GUARDS.md can tell the hook to <a href="/spec/">block package releases</a> and your app to redact passwords from replies.</p>
       </div>
     </section>
 

@@ -1,13 +1,15 @@
 # GUARDS.md
 
-> A simple, open format for AI agent guardrails. One file at the top of a repository says what an AI agent may read, send and save: which files stay closed, and what happens to keys and personal data. A program checks the rules in coding agents (`npx guards-md init --hooks`), in front of MCP servers (`npx mcp-guards wrap-config .mcp.json`) and in an app (`npm install guards-sdk`).
+> GUARDS.md is an open format for AI agent guardrails. One file in your repository says what an agent may not do (publish, push, deploy, delete, spend, send), which files stay closed, and what happens to keys and personal data in prompts, answers and MCP replies. It works in coding agents, with MCP servers and in your own app.
 
-In a coding agent the check refuses a closed file before the agent opens it, also with permission prompts turned off. It does not look inside a script that the agent writes and then runs, so an agent that nobody watches should also work in a container or a virtual machine. In Codex the check runs only after a person has approved it in `/hooks`.
+Install the coding agent hook with `npx guards-md init --hooks`, wrap MCP servers with `npx mcp-guards wrap-config .mcp.json` or add `guards-sdk` to your app with `npm install guards-sdk`. All three check action rules when you set `guards_spec: "1.1"` and add `actions`. The other nine language libraries check paths and redact sensitive data but do not apply action rules in 1.6.0.
+
+The hook checks calls before they run, even with permission prompts off. It cannot see inside a script that the agent writes and runs. Give unattended agents a container or a virtual machine. In Codex, approve the hook once in `/hooks`.
 
 ## Use it
 
 - [Overview](https://www.guards.md/): what it is, how to set it up, and what it does not stop
-- [Agents](https://www.guards.md/agents/): how to keep .env closed in Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot CLI and Antigravity, which we have started ourselves, and in Cursor (now Grok Build) and Cline, which we have not
+- [Agents](https://www.guards.md/agents/): how to check actions and file access in each coding agent and redact secrets in MCP replies
 - [Claude Code](https://www.guards.md/agents/claude-code/): deny rules and the sandbox to paste, which commands get past deny rules alone, and the check
 - [Codex](https://www.guards.md/agents/codex/): a permission profile to paste, what each line closes, what switches it off, and the check that also runs with --yolo
 - [GitHub Copilot CLI](https://www.guards.md/agents/copilot/): its sandbox, its deny rules, content exclusion and the check
@@ -21,7 +23,7 @@ In a coding agent the check refuses a closed file before the agent opens it, als
 ## Look closer
 
 - [AI agent guardrails](https://www.guards.md/guardrails/): seven types, who decides in each, and what each one leaves open
-- [Evals](https://www.guards.md/evals/): of 85 commands that print a closed file, 11 got past GUARDS.md in Claude Code on a Mac; with `npx guards-md lock` as well it was none, with Claude Code's own deny rules 55, and with nothing all 85; includes per-call hook, OS sandbox lock, MCP proxy, and stream redaction latency comparisons
+- [Evals](https://www.guards.md/evals/): how often Claude Code and Codex printed a private file in 85 attempts, whether secrets appeared in streamed replies and how long the checks took. We have no measured result for action rules.
 - [Specification](https://www.guards.md/spec/): the file format, line by line
 - [Schema](https://www.guards.md/schemas/guards-md-v1.schema.json)
 - [An example file](https://www.guards.md/GUARDS.md)

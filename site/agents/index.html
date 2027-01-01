@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Stop AI coding agents from reading .env: agent by agent</title>
-  <meta name="description" content="One list of closed files, checked by a program in Claude Code, Codex, OpenCode, GitHub Copilot CLI, Gemini CLI and Antigravity. What each one needs." />
+  <title>How to set up GUARDS.md in each coding agent</title>
+  <meta name="description" content="See which agents can check actions and file access before a call runs, how to enable the check and how to redact secrets in MCP replies." />
   <link rel="canonical" href="https://www.guards.md/agents/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/agents/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/agents/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
-  <meta property="og:title" content="Stop AI coding agents from reading .env: agent by agent" />
-  <meta property="og:description" content="One list of closed files, checked by a program in Claude Code, Codex, OpenCode, GitHub Copilot CLI, Gemini CLI and Antigravity. What each one needs." />
-  <meta name="twitter:title" content="Stop AI coding agents from reading .env: agent by agent" />
-  <meta name="twitter:description" content="One list of closed files, checked by a program in Claude Code, Codex, OpenCode, GitHub Copilot CLI, Gemini CLI and Antigravity. What each one needs." />
+  <meta property="og:title" content="How to set up GUARDS.md in each coding agent" />
+  <meta property="og:description" content="See which agents can check actions and file access before a call runs, how to enable the check and how to redact secrets in MCP replies." />
+  <meta name="twitter:title" content="How to set up GUARDS.md in each coding agent" />
+  <meta name="twitter:description" content="See which agents can check actions and file access before a call runs, how to enable the check and how to redact secrets in MCP replies." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/agents/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -37,10 +37,10 @@
     "@graph": [
       {
         "@type": "WebPage",
-        "name": "Stop AI coding agents from reading .env: agent by agent",
+        "name": "How to set up GUARDS.md in each coding agent",
         "dateModified": "2027-01-01",
         "url": "https://www.guards.md/agents/",
-        "description": "One list of closed files, checked by a program in Claude Code, Codex, OpenCode, GitHub Copilot CLI, Gemini CLI and Antigravity. What each one needs.",
+        "description": "See which agents can check actions and file access before a call runs, how to enable the check and how to redact secrets in MCP replies.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -135,9 +135,9 @@
   <main id="main" tabindex="-1">
     <section class="doc-section page-intro">
       <div class="wrap">
-        <h1>Stop AI coding agents from reading .env: agent by agent</h1>
+        <h1>How to set up GUARDS.md in each coding agent</h1>
         <p class="prose">
-          GUARDS.md closes <code>.env</code> and key files to the coding agents in this table. In nine of them a program checks each file, shell and MCP call before it runs. The others have no place for one, so they get an ignore file and a note. What differs is what you have to do once before the check counts. We say which agents we have started ourselves and which we have not.
+          The GUARDS.md hook can block package releases, require approval for pushes and keep files such as <code>.env</code> closed. Releases and pushes are allowed unless you add a rule. The table shows which coding agents can run the hook, which ones we tried and how to enable it. The results cover file access only.
         </p>
         <div class="table-scroll" role="region" aria-label="Agents at a glance">
           <table role="table" class="ruled-table stack-table">
@@ -345,14 +345,14 @@
       <div class="wrap">
         <h2 id="prompts-off-title">Permission prompts off (YOLO mode)</h2>
         <p>If you work with an agent all day, you have probably turned its permission prompts off. You can keep it that way and still have a short list of files that stay closed. We keep <a href="https://github.com/framerslab/guards.md/tree/master/examples/prompts-off">a longer list for this</a>, with cloud credentials, package tokens and Terraform state as well as <code>.env</code> and keys. <a href="/yolo-mode/">What the flag of each agent turns off</a></p>
-        <p>The list is about files, and it does not make the agent careful. It can still delete, push and upload. When nobody is watching, give it a container or a virtual machine to work in.</p>
+        <p>File rules alone still let an agent delete files, push code and upload data. You can add <a href="/spec/">action rules</a> to limit what it can do. When nobody is watching, give it a container or a virtual machine to work in.</p>
       </div>
     </section>
 
     <section id="publish" class="doc-section" aria-labelledby="publish-title">
       <div class="wrap">
         <h2 id="publish-title">Let an agent publish and deploy</h2>
-        <p>The check looks for closed files in a command. <code>npm publish</code>, <code>gh release create</code> and <code>git push</code> name none, so the check lets them run, and they use your login.</p>
+        <p>By default, the hook lets <code>npm publish</code>, <code>gh release create</code> and <code>git push</code> run with your login. To block releases or require approval for pushes, set <code>guards_spec: "1.1"</code> in GUARDS.md and add <code>publish_package: deny</code> or <code>push_code: ask</code> under <code>actions</code>.</p>
         <ul class="plain-list">
           <li><strong>With the tool's own login.</strong> Log in once yourself, for example with <code>npm login</code> or <code>gh auth login</code>. The agent can then run <code>gh release create</code> or <code>git push</code>. At <code>npm publish</code>, npm may ask for your second factor. In npm 12 the agent can run <code>npm stage publish</code>, which does not ask for it, and you release that version yourself with <code>npm stage approve</code>.</li>
           <li><strong>With the login files closed.</strong> npm keeps its token in <code>~/.npmrc</code>, and the list from the installer does not close that file. The editor has <a href="/editor/?template=publishing">a list for publishing</a> that closes <code>.npmrc</code>, <code>.aws</code>, <code>.ssh</code> and <code>.config/gh</code>. The commands above run with it too.</li>
@@ -374,7 +374,7 @@
           </div>
           <pre role="group" id="mcp-cmd" class="code-body" tabindex="0" aria-label="Wrap the servers in .mcp.json">npx <span class="nb">mcp-guards</span> <span class="nb">wrap-config</span> .mcp.json</pre>
         </div>
-        <p>It refuses a call that gives a closed file as a path, and takes secrets out of what the server sends back. Add <code class="nb">--dry-run</code> to see the changes first.</p>
+        <p>The <code>mcp-guards</code> wrapper checks action rules and file paths before each call and redacts secrets in server replies. It refuses calls that need approval because it has no way to ask you. Add <code class="nb">--dry-run</code> to see the changes first.</p>
       </div>
     </section>
 

@@ -7,7 +7,7 @@
   </picture>
 </p>
 
-**Open guardrails for AI coding agents, MCP servers, and streaming LLM apps.** One `GUARDS.md` file at the root of your repository declares which files stay closed (such as `.env`, private keys, cloud credentials, and database dumps), which irreversible actions (`publish_package`, `deploy`, `delete_data`, `delete_files`, `push_code`) are blocked or require confirmation, and how secrets and personal data are redacted. Deterministic host hooks, OS sandboxes, and zero-dependency libraries enforce the rules outside the model, even when permission prompts are turned off (YOLO mode).
+**GUARDS.md is an open format for AI agent guardrails.** In one file at the root of your repository, you can block `npm publish`, require approval for `git push` and keep private files such as `.env` closed. A hook checks each call before the coding agent runs it, even in YOLO mode. Your app can use the same file to redact API keys, passwords and personal data from prompts and answers. The MCP wrapper does the same for server replies.
 
 ## Quick start
 

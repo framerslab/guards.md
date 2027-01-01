@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.5.1, 1 January 2027
+
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. If `mcp-guards` stands in front of your MCP servers, run `npx mcp-guards@latest wrap-config .mcp.json` too.
+
+**Long sign-in tokens are found in every language.** A token with many groups in it, or signed with a 4096-bit key, came out whole. So did a long value behind `Bearer`, and in JavaScript the end of a long value behind `ACCESS_TOKEN=`. In Python a key that touched a letter outside ASCII, such as a Chinese one, was not found at all. Two new shared cases hold every language to it.
+
+**The JavaScript library and `mcp-guards` find more, and lose less.**
+
+- **Passwords in objects.** `{ password: '...' }` went through in tool calls, tool output, memory records, requests and answers, while the same data as text was caught. A value is now read together with its name, and the names of fields are looked through too.
+- **Closed files in MCP calls.** `mcp-guards` knew 14 argument names. It now refuses a closed file under any name that holds a path, in a list, in a command, in JSON text and in an address such as `file:///.../.env`. A call that only searches for `.env` or writes about it goes through. `guardToolCall` reads arguments that arrive as text and uses the same search.
+- **Everything a server sends.** `mcp-guards` also looks through prompts, log lines, progress, and what a server asks the model or the person. Names of tools, schemas and pictures stay as they are.
+- **Long whole numbers.** `mcp-guards` and the guarded fetch rounded every whole number over 2^53, such as the id of a message, also when there was nothing to take out. They pass as they were written now. Node 18 and 20 cannot do that, so there they are still rounded.
+- **Ordinary text stays.** `256 512 1024` became a phone number, `3 files in Google Drive` a street address, and the address npm writes for a Git dependency lost its host. Three groups of digits with only spaces between them need a word such as `phone` or `call` near them now.
+- **The order of an answer.** A refusal or a thought that came in the same event as the end of an answer was given out end first.
+- **Answers that are cut off.** When an answer of the OpenAI Responses API failed or reached its limit, its last event repeated the whole text unread.
+- **Text about keys.** An answer that mentioned the first line of a private key lost everything behind it. Now only a key is taken out.
+- **More addresses.** `redis://:password@host`, `postgresql+psycopg2://` and short host names, and keys of OpenRouter.
+- **Long lists.** 40,000 lines with an e-mail address took 24 seconds on our machine and take less than one.
+
+**Your own text stays when the tool writes beside it.**
+
+- A line that you add under our heading in `AGENTS.md` or `llms.txt` goes below the block at the next `init`, `sync` or `uninstall`, and the command names it. It used to be deleted. The block says in its first line whose it is. In Python, `init` does the same. In Go, Rust and Java, `init` writes the whole block anew, so put your lines below it.
+- A line that you add inside our block in `.aider.conf.yml`, such as a second entry under `read:`, stays there at `init` and `sync`, and `uninstall` leaves it in the file.
+- `init --force` writes a new `GUARDS.md` and keeps the old one, byte for byte, as `GUARDS.md.bak`. In Python and Ruby it used to be replaced with no copy. In Node it also names the entries of your `deny_paths` that the new one does not have. With `--link-llms-txt`, `--force` is for a generated `llms.txt` alone and leaves `GUARDS.md` as it is.
+- `init --link-llms-txt` leaves an `llms.txt` alone that leads out of the project, is not UTF-8 or holds one of our marks without the other. It says why and ends with exit code 1. `sync` leaves one alone that leads out of the project.
+- `convert-guardrails` refuses an option it does not know and a header that starts loosely or never ends, and names the files that your text closes and `deny_paths` does not.
+- The check is marked as generated in `.guards/.gitattributes`, so that GitHub folds it in a pull request and does not count it among your languages.
+
+**The commands say what is wrong.**
+
+- `doctor` and `sync --check` fail when an agent has lost its check, or could not be set up in the first place. They name the agent and the file. The settings can be deleted, written over or broken, or hold a matcher that leaves out Bash or Read. `doctor` used to say OK.
+- `init` prints first what it could not set up. A comment or a comma too many in a settings file is named with its line. With `--json`, `unchecked` lists the agents that are checked in part only, as `sync` does.
+- A file that may not be read or written is found before the first write. `init` goes on without an `AGENTS.md` like that and says so, and `doctor` and `check` pass over a folder they may not open.
+- `--help` works after every command, an unknown command is named, and `check` and `names` refuse an option they do not know.
+- `lock` leaves a `config.toml` alone that is not TOML, and prints the lines to add when Codex has a permission profile of your own.
+- `uninstall` used to say that a file starts the check when it could not read it. Now it says just that.
+- A `GUARDS.md` that does not start with a bare `---` is told what to take out or put in. 1.4.0 read a file with a space behind that first `---`, and 1.5.0 refuses it: take the space out.
+
 ## 1.5.0, 1 January 2027
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change, before you write a file in the new form. The check of 1.4.0 and older does not know it and refuses every call until the file is changed back.
@@ -43,39 +81,6 @@ A subfolder used to be able to tighten `mode` or `boundaries`. Now the reader ig
 **On Windows the check knows PowerShell and `cmd`.** Codex runs PowerShell there. The check now follows names that are put together (`Join-Path`, `'.e' + 'nv'`), `Invoke-Expression`, `Start-Process`, text that is piped into another program, and loops over files in `cmd`. With 1.4.0, 44 of our own test calls went the wrong way on Windows, most of them programs that keep the project's folder in a variable. Those are mended. With every change we now run the test calls, the installer, the git hooks, the lock and the MCP proxy on Linux, macOS and Windows.
 
 **There is a library for Elixir,** [`guards_md`](./packages/guards-ex/README.md). It is not on Hex yet, so Mix takes it from the repository. It reads the file, says whether a path is closed, and takes keys and personal data out of a text or of an answer that arrives in pieces.
-
-**Your own text stays when the tool writes beside it.**
-
-- A line that you add under our heading in `AGENTS.md` or `llms.txt` goes below the block at the next `init`, `sync` or `uninstall`, and the command names it. It used to be deleted. The block says in its first line whose it is. In Python, `init` does the same. In Go, Rust and Java, `init` writes the whole block anew, so put your lines below it.
-- A line that you add inside our block in `.aider.conf.yml`, such as a second entry under `read:`, stays there at `init` and `sync`, and `uninstall` leaves it in the file.
-- `init --force` writes a new `GUARDS.md` and keeps the old one, byte for byte, as `GUARDS.md.bak`. In Python and Ruby it used to be replaced with no copy. In Node it also names the entries of your `deny_paths` that the new one does not have. With `--link-llms-txt`, `--force` is for a generated `llms.txt` alone and leaves `GUARDS.md` as it is.
-- `init --link-llms-txt` leaves an `llms.txt` alone that leads out of the project, is not UTF-8 or holds one of our marks without the other. It says why and ends with exit code 1. `sync` leaves one alone that leads out of the project.
-- `convert-guardrails` refuses an option it does not know and a header that starts loosely or never ends, and names the files that your text closes and `deny_paths` does not.
-- The check is marked as generated in `.guards/.gitattributes`, so that GitHub folds it in a pull request and does not count it among your languages.
-
-**The commands say what is wrong.**
-
-- `doctor` and `sync --check` fail when an agent has lost its check, or could not be set up in the first place. They name the agent and the file. The settings can be deleted, written over or broken, or hold a matcher that leaves out Bash or Read. `doctor` used to say OK.
-- `init` prints first what it could not set up. A comment or a comma too many in a settings file is named with its line. With `--json`, `unchecked` lists the agents that are checked in part only, as `sync` does.
-- A file that may not be read or written is found before the first write. `init` goes on without an `AGENTS.md` like that and says so, and `doctor` and `check` pass over a folder they may not open.
-- `--help` works after every command, an unknown command is named, and `check` and `names` refuse an option they do not know.
-- `lock` leaves a `config.toml` alone that is not TOML, and prints the lines to add when Codex has a permission profile of your own.
-- `uninstall` used to say that a file starts the check when it could not read it. Now it says just that.
-- A `GUARDS.md` that does not start with a bare `---` is told what to take out or put in. 1.4.0 read a file with a space behind that first `---`, and 1.5.0 refuses it: take the space out.
-
-**The JavaScript library and `mcp-guards` find more, and lose less.**
-
-- **Passwords in objects.** `{ password: '...' }` went through in tool calls, tool output, memory records, requests and answers, while the same data as text was caught. A value is now read together with its name, and the names of fields are looked through too.
-- **Long sign-in tokens.** A token with many groups in it, or signed with a 4096-bit key, came out whole. So did the end of a long value behind `ACCESS_TOKEN=`.
-- **Closed files in MCP calls.** `mcp-guards` knew 14 argument names. It now refuses a closed file under any name that holds a path, in a list, in a command, in JSON text and in an address such as `file:///.../.env`. A call that only searches for `.env` or writes about it goes through. `guardToolCall` reads arguments that arrive as text and uses the same search.
-- **Everything a server sends.** `mcp-guards` also looks through prompts, log lines, progress, and what a server asks the model or the person. Names of tools, schemas and pictures stay as they are.
-- **Long whole numbers.** `mcp-guards` and the guarded fetch rounded every whole number over 2^53, such as the id of a message, also when there was nothing to take out. They pass as they were written now. Node 18 and 20 cannot do that, so there they are still rounded.
-- **Ordinary text stays.** `256 512 1024` became a phone number, `3 files in Google Drive` a street address, and the address npm writes for a Git dependency lost its host. Three groups of digits with only spaces between them need a word such as `phone` or `call` near them now.
-- **The order of an answer.** A refusal or a thought that came in the same event as the end of an answer was given out end first.
-- **Answers that are cut off.** When an answer of the OpenAI Responses API failed or reached its limit, its last event repeated the whole text unread.
-- **Text about keys.** An answer that mentioned the first line of a private key lost everything behind it. Now only a key is taken out.
-- **More addresses.** `redis://:password@host`, `postgresql+psycopg2://` and short host names, and keys of OpenRouter.
-- **Long lists.** 40,000 lines with an e-mail address took 24 seconds on our machine and take less than one.
 
 ## 1.4.0, 31 December 2026
 

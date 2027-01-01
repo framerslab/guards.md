@@ -1335,7 +1335,7 @@ const IMMUNE_PATTERNS = [
   /\bsha(?:256|384|512)-[A-Za-z0-9+/]{43,88}={0,2}\b/g,
   /\b(?:index [0-9a-f]{7,64}\.\.[0-9a-f]{7,64}(?: \d{6})?|commit [0-9a-f]{40})\b/gi,
   /@@ -\d{1,7}(?:,\d{1,7})? \+\d{1,7}(?:,\d{1,7})? @@/g,
-  /(?<![.\d])(?:v|\^|~|@)?\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[A-Za-z0-9.-]{1,32})?(?![.\d])/g,
+  /(?<![.\d])(?:v|\^|~|@)?\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[A-Za-z0-9.-]{1,32})?(?:\+[A-Za-z0-9.-]{1,32})?(?![.\d])/g,
   /(?<![0-9A-Za-z_=-])(?:[0-9a-f]{40}|[0-9a-f]{64})(?![0-9A-Za-z_=@.-])/g,
   /\b(?:127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)|0\.0\.0\.0|192\.0\.2\.(?:25[0-5]|2[0-4]\d|1?\d?\d)|198\.51\.100\.(?:25[0-5]|2[0-4]\d|1?\d?\d)|203\.0\.113\.(?:25[0-5]|2[0-4]\d|1?\d?\d))\b/g,
   new RegExp(`\\b(?:YOUR_API_KEY|YOUR_SECRET_KEY|sk-test-example-0000|${DOC_STRIPE_SAMPLE}|${DOC_AWS_SAMPLE})\\b`, 'g'),
@@ -1469,19 +1469,19 @@ const STREAM_RULES = [
     re: /\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,6}\.[A-Za-z]{2,16}\b/g,
     validate: (m, full, start) => {
       if (/@(?:example\.(?:com|org|net)|localhost|test\.local)$/i.test(m)) return false;
-      if (/^git@/i.test(m) && full.slice(start + m.length, start + m.length + 1) === ':') return false;
-      if (/@[1-4]x\.(?:png|jpg|jpeg|svg|webp|gif)$/i.test(m)) return false;
+      if (/^git@/i.test(m) && (full[start + m.length] === ':' || (full[start + m.length] === '/' && /ssh:\/\/$/i.test(full.slice(Math.max(0, start - 6), start))))) return false;
+      if (/@[1-4]x\.(?:png|jpg|jpeg|svg|webp|gif|avif|heic|ico|bmp|tiff?)$/i.test(m)) return false;
       return true;
     },
   },
-  { category: 'PHONE', isSecret: false, stage: 'post', re: /(?<!\d)(?:\+?1[-.\s]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})[-.\s][2-9]\d{2}[-.\s]\d{4}(?!\d)/g },
+  { category: 'PHONE', isSecret: false, stage: 'post', re: /(?<!\d)(?:\+?1[-.\s]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})[-. \t][2-9]\d{2}[-. \t]\d{4}(?!\d)/g, validate: (m, full, start) => !/^\d{3}[ \t]\d{3}[ \t]\d{4}$/.test(m) || /(?:phone|tel|call|mobile|cell|fax|contact|sms|text|whatsapp|number)\b[^\n]{0,24}$/i.test(full.slice(Math.max(0, start - 40), start)) },
   { category: 'IP_ADDRESS', isSecret: false, stage: 'post', re: /(?<![.\dA-Za-z])(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?![.\dA-Za-z])/g },
-  { category: 'MAC_ADDRESS', isSecret: false, stage: 'post', re: /\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g },
+  { category: 'MAC_ADDRESS', isSecret: false, stage: 'post', re: /\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g, validate: (m, full, start) => !/(?<!\d)(?:19|20)\d{2}-$/.test(full.slice(Math.max(0, start - 6), start)) },
   { category: 'DATE_OF_BIRTH', isSecret: false, stage: 'post', re: /\b(?:dob|date[ \t]{1,4}of[ \t]{1,4}birth|born(?:[ \t]{1,4}on)?)[ \t]{0,4}[:=-]?[ \t]{0,8}(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4})\b/gi, valueGroup: 1 },
   { category: 'PASSPORT', isSecret: false, stage: 'post', re: /\bpassport(?:[ \t]{0,4}(?:no\.?|number|#|id))?[ \t]{0,4}[:=-]?[ \t]{0,8}([A-Z0-9]{6,12})\b/gi, valueGroup: 1, validate: (m) => /\d{4,}/.test(m) },
   { category: 'DRIVERS_LICENSE', isSecret: false, stage: 'post', re: /\b(?:driver'?s?[ \t]{1,4}license|dl(?:[ \t]{0,4}#|[ \t]{0,4}no\.?)?)[ \t]{0,4}[:=-]?[ \t]{0,8}([A-Z0-9-]{6,16})\b/gi, valueGroup: 1, validate: (m) => /\d{4,}/.test(m) },
-  { category: 'STREET_ADDRESS', isSecret: false, stage: 'post', re: /\b\d{1,6}[ \t]{1,4}(?:[A-Za-z0-9.]{1,20}[ \t]{1,4}){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Circle|Cir|Trail|Trl)\.?(?:[ \t]{0,4},?[ \t]{0,4}(?:Apt|Suite|Ste|Unit|#)[ \t]{0,4}[A-Za-z0-9-]{1,10})?\b/g },
-  { category: 'SOCIAL_HANDLE', isSecret: false, stage: 'post', re: /\b(?:https?:\/\/(?:www\.)?(?:x\.com|twitter\.com|instagram\.com|tiktok\.com|linkedin\.com\/in)\/[A-Za-z0-9_.-]{2,40}|u\/[A-Za-z0-9_-]{3,24})\b/g },
+  { category: 'STREET_ADDRESS', isSecret: false, stage: 'post', re: /\b\d{1,6}[ \t]{1,4}(?:[A-Za-z0-9.]{1,20}[ \t]{1,4}){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Circle|Cir|Trail|Trl)\.?(?:[ \t]{0,4},?[ \t]{0,4}(?:Apt|Suite|Ste|Unit|#)[ \t]{0,4}[A-Za-z0-9-]{1,10})?\b/g, validate: (m) => !/\b(?:Drive|Dr|Way|Court|Ct|Terrace|Ter|Circle|Cir|Trail|Trl)\b/.test(m) || !(/[ \t][a-z]/.test(m) || /^\d+[ \t]+[KMGTP]i?B\b/i.test(m) || /\b(?:Google|Hard|USB|Flash|External|Shared|Network)[ \t]+Drive\b/.test(m)) },
+  { category: 'SOCIAL_HANDLE', isSecret: false, stage: 'post', re: /\b(?:https?:\/\/(?:www\.)?(?:x\.com|twitter\.com|instagram\.com|tiktok\.com|linkedin\.com\/in)\/[A-Za-z0-9_.-]{2,40}|(?:(?<![A-Za-z0-9_.-]\/)|(?<=reddit\.com\/))u\/[A-Za-z0-9_-]{3,24})\b/g },
   { category: 'CRYPTO_ADDRESS', isSecret: false, stage: 'post', re: /\b(?:bc1[ac-hj-np-z02-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[a-fA-F0-9]{40})\b/g, validate: (m, full, start) => (m.startsWith('0x') ? /\b(?:eth|ethereum|wallet|address|crypto|usdc|usdt)\b/i.test(full.slice(Math.max(0, start - 48), start + 48)) : true) },
 ];
 
@@ -2132,7 +2132,17 @@ function createGuardTransformStream(options = {}) {
 // SSE Multi-Provider Demultiplexer & Drop-In Guarded Fetch Wrapper
 // ---------------------------------------------------------------------------
 
+// A whole number over 2^53, such as the id of a message in a chat service, is rounded by JSON.parse and then names another
+// record. Node 21 and later keep it as it was written. Node 18 and 20 cannot, so there it is rounded as before.
+function parseJsonExact(text) {
+  if (typeof JSON.rawJSON !== 'function') return JSON.parse(text);
+  return JSON.parse(text, (_key, v, ctx) => (typeof v === 'number' && !Number.isSafeInteger(v) && /^-?\d+$/.test(ctx?.source ?? '') ? JSON.rawJSON(ctx.source) : v));
+}
+// Such a number and a date have no fields to look through: copied field by field, they would come out as {}.
+const keepsAsIs = (v) => v instanceof Date || (typeof JSON.isRawJSON === 'function' && JSON.isRawJSON(v));
+
 function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats, name = '') {
+  if (keepsAsIs(val)) return val;
   const found = (hits) => {
     for (const h of hits) stats.categories.add(h.category);
     stats.redactionCount += hits.length;
@@ -2332,18 +2342,22 @@ function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
 
     let parsed;
     try {
-      parsed = JSON.parse(dataPayload);
+      parsed = parseJsonExact(dataPayload);
     } catch {
       parsed = null;
     }
     if (!parsed || typeof parsed !== 'object') {
       // Plain text, or a value that is no object: looked through as one text of its own.
       const rawFrame = (text) => [...nonDataLines, ...text.split('\n').map((line) => `data: ${line}`)].join('\n');
+      const named = nonDataLines.find((line) => line.startsWith('event:')) ?? '';
+      const before = channels.get('raw');
+      const ended = before && before.named !== named ? flushMatchingChannels('raw') : []; // an event of another name is another text
       const entry = getChannel('raw');
+      entry.named = named;
       entry.makeSyntheticFrame = rawFrame;
       const safe = entry.proc.push(dataPayload); // events are pieces of one text, as a model sends them
       collectChannelStats(entry);
-      return safe ? [rawFrame(safe)] : [];
+      return safe ? [...ended, rawFrame(safe)] : ended;
     }
 
     const originalFrame = () => formatSseFrame(nonDataLines, parsed, frame);
@@ -2373,6 +2387,7 @@ function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
           if (typeof choice.delta?.[field] !== 'string') continue;
           touched = true;
           guardField(`${key}:${field}`, choice.delta, field, frameOf(field));
+          if (hasFinish) choice.delta[field] += flushChannel(getChannel(`${key}:${field}`));
         }
         if (hasFinish) prefixFrames.push(...['reasoning_content', 'reasoning', 'refusal'].flatMap((field) => flushMatchingChannels(`${key}:${field}`)));
         if (multipart) {
@@ -2609,7 +2624,7 @@ function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
           action,
           mode,
           framesProcessed,
-          redactionCount: aggregateStats.redactionCount,
+          redactionCount: action === 'flag' || mode === 'dry-run' ? 0 : aggregateStats.redactionCount,
           categories: Array.from(aggregateStats.categories),
         });
       }
@@ -2654,6 +2669,7 @@ function isLargeBase64Payload(str) {
 }
 
 function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, state) {
+  if (keepsAsIs(node)) return node;
   if (node === null || node === undefined) return node;
   const found = (hits) => {
     for (const h of hits) state.categories.add(h.category);
@@ -2765,7 +2781,7 @@ function createGuardedFetch(options = {}) {
       if (bodyText && bodyText.trimStart().startsWith('{')) {
         let parsedBody = null;
         try {
-          parsedBody = JSON.parse(bodyText);
+          parsedBody = parseJsonExact(bodyText);
         } catch {
           parsedBody = null;
         }
@@ -2845,7 +2861,7 @@ function createGuardedFetch(options = {}) {
       const rawJson = await response.text();
       let parsedRes = null;
       try {
-        parsedRes = JSON.parse(rawJson);
+        parsedRes = parseJsonExact(rawJson);
       } catch {
         parsedRes = null;
       }
@@ -3140,7 +3156,7 @@ function extractCorePatchTargets(rawPatch) {
 }
 
 function scrubStructuredValue(value, scanOpts, allowedKeys, currentPath, stats, redactValues, name = '') {
-  if (value === null || value === undefined) return value;
+  if (value === null || value === undefined || keepsAsIs(value)) return value;
   const found = (hits) => {
     for (const h of hits) stats.categories.add(h.category);
     stats.hitCount += hits.length;
@@ -3475,7 +3491,7 @@ function createGuardPipeline(options = {}) {
       const action = policy.boundaries.toolOutput;
       if (typeof output === 'string' || output === null || output === undefined) {
         const res = evaluateTextBoundary('tool_output', action, output ?? '');
-        return { ...res, output: res.text };
+        return { ...res, output: output === null && res.text === '' ? null : res.text };
       }
       let baseRes;
       if (action === 'off' || !baseScanOpts.enabled) {

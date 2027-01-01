@@ -159,7 +159,7 @@
         <p class="breadcrumb"><a href="/blog/">Engineering notes</a> · <time datetime="2027-01-01">1 January 2027</time></p>
         <h1>Announcing GUARDS.md</h1>
         <p class="prose">We are releasing version 1.5.0 of our tools and libraries for the <code>GUARDS.md</code> 1.0 file format (Apache-2.0, first published 27 December 2026). One file at the top of a repository lists paths that coding agents and wrapped local Model Context Protocol (<code>MCP</code>) servers must keep closed (such as private keys, cloud credentials, TLS certificates, customer exports, and <code>.env</code> files), alongside secret and personal-data formats that applications redact from inputs, tool outputs, and streamed replies.</p>
-        <p class="prose">Each boundary is configured explicitly outside the model. Our coding-agent hook checks tool requests before execution, a separate lock command writes native sandbox profiles for Claude Code and Codex, a stdio proxy filters wrapped local MCP servers, and libraries in ten languages redact supported patterns in applications. All ten (JavaScript and TypeScript, Python, Go, Rust, Java, .NET, Ruby, PHP, C++, and Elixir) run the same <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json">226 shared conformance cases</a> on every change, on Linux, macOS, and Windows, and give the same answers to <a href="https://github.com/framerslab/guards.md/tree/master/conformance/agree">45,041 generated lines</a>. Rust depends only on <code class="nb">regex-lite</code>; the others use the standard library alone.</p>
+        <p class="prose">Each boundary is configured explicitly outside the model. Our coding-agent hook checks tool requests before execution, a separate lock command writes native sandbox profiles for Claude Code and Codex, a stdio proxy filters wrapped local MCP servers, and libraries in ten languages redact supported patterns in applications. All ten (JavaScript and TypeScript, Python, Go, Rust, Java, .NET, Ruby, PHP, C++, and Elixir) run the same <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json">228 shared conformance cases</a> on every change, on Linux, macOS, and Windows, and give the same answers to <a href="https://github.com/framerslab/guards.md/tree/master/conformance/agree">45,041 generated lines</a>. Rust depends only on <code class="nb">regex-lite</code>; the others use the standard library alone.</p>
         <div class="code-frame">
           <div class="code-head">
             <span>Set up the hook and agent sandbox</span>
@@ -470,52 +470,52 @@ brew install framerslab/tap/guards-md   # install guards-md and mcp-guards via H
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="/packages/#javascript">JavaScript, TypeScript</a></th>
                 <td role="cell" data-label="Install or artifact"><span><code class="nb">npm install guards-sdk</code></span></td>
-                <td role="cell" data-label="Notes"><span>Node 18+, Deno, Bun, Cloudflare Workers, and browsers; zero dependencies; 226 shared cases.</span></td>
+                <td role="cell" data-label="Notes"><span>Node 18+, Deno, Bun, Cloudflare Workers, and browsers; zero dependencies; 228 shared cases.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="/packages/#python">Python</a></th>
                 <td role="cell" data-label="Install or artifact"><span><code class="nb">pip install guards-md</code></span></td>
-                <td role="cell" data-label="Notes"><span>Python 3.9+ (tested 3.11 to 3.13); standard library only; 226 shared cases.</span></td>
+                <td role="cell" data-label="Notes"><span>Python 3.9+ (tested 3.11 to 3.13); standard library only; 228 shared cases.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="/packages/#go">Go (Golang)</a></th>
                 <td role="cell" data-label="Install or artifact"><span><code class="nb">go get guards.md@v1.5.0</code></span></td>
-                <td role="cell" data-label="Notes"><span>Go 1.22+; standard library only; 226 shared cases.</span></td>
+                <td role="cell" data-label="Notes"><span>Go 1.22+; standard library only; 228 shared cases.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="/packages/#rust">Rust</a></th>
                 <td role="cell" data-label="Install or artifact"><span><code>cargo add <span class="nb">--git</span> https://github.com/<wbr>framerslab/<wbr>guards.md <span class="nb">--tag</span> v1.5.0 guards</code></span></td>
-                <td role="cell" data-label="Notes"><span>Rust 1.74+; depends only on <code class="nb">regex-lite</code>; git tag until crates.io publish; 226 shared cases.</span></td>
+                <td role="cell" data-label="Notes"><span>Rust 1.74+; depends only on <code class="nb">regex-lite</code>; git tag until crates.io publish; 228 shared cases.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="/packages/#java">Java, Kotlin, Scala</a></th>
                 <td role="cell" data-label="Install or artifact"><span>Release artifact <code class="nb">guards-md-1.5.0.jar</code> (<code>md.guards:<wbr><span class="nb">guards-md</span></code>)</span></td>
-                <td role="cell" data-label="Notes"><span>Java 17+, Kotlin, and Scala 2.13 / 3; standard library only; GitHub release jar until Maven Central; 226 shared cases.</span></td>
+                <td role="cell" data-label="Notes"><span>Java 17+, Kotlin, and Scala 2.13 / 3; standard library only; GitHub release jar until Maven Central; 228 shared cases.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="/packages/#dotnet">.NET, C#</a></th>
                 <td role="cell" data-label="Install or artifact"><span><code class="nb">dotnet add package Guards.Md</code></span></td>
-                <td role="cell" data-label="Notes"><span>.NET 8+; standard library only; dedicated .NET test suite; 226 shared cases.</span></td>
+                <td role="cell" data-label="Notes"><span>.NET 8+; standard library only; dedicated .NET test suite; 228 shared cases.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="/packages/#ruby">Ruby</a></th>
                 <td role="cell" data-label="Install or artifact"><span><code class="nb">gem install guards-md</code></span></td>
-                <td role="cell" data-label="Notes"><span>Ruby 3.1+; standard library only; 226 shared cases.</span></td>
+                <td role="cell" data-label="Notes"><span>Ruby 3.1+; standard library only; 228 shared cases.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="/packages/#php">PHP</a></th>
                 <td role="cell" data-label="Install or artifact"><span>Single file <code>packages/<wbr><span class="nb">guards-php</span>/<wbr>src/<wbr>Guards.php</code> at <code>v1.5.0</code></span></td>
-                <td role="cell" data-label="Notes"><span>PHP 8.1+; standard library only; direct file download until Packagist; dedicated PHP test suite; 226 shared cases.</span></td>
+                <td role="cell" data-label="Notes"><span>PHP 8.1+; standard library only; direct file download until Packagist; dedicated PHP test suite; 228 shared cases.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="/packages/#cpp">C++</a></th>
                 <td role="cell" data-label="Install or artifact"><span>Single header <code>packages/<wbr><span class="nb">guards-cpp</span>/<wbr>include/<wbr>guards.hpp</code></span></td>
-                <td role="cell" data-label="Notes"><span>C++17+ (plus C header <code>guards.h</code>); standard library only; 226 shared cases.</span></td>
+                <td role="cell" data-label="Notes"><span>C++17+ (plus C header <code>guards.h</code>); standard library only; 228 shared cases.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="/packages/#elixir">Elixir</a></th>
                 <td role="cell" data-label="Install or artifact"><span><code>{:guards_md, github: "framerslab/<wbr>guards.md", tag: "v1.5.0", sparse: "packages/<wbr><span class="nb">guards-ex</span>"}</code></span></td>
-                <td role="cell" data-label="Notes"><span>Elixir 1.15+ on OTP 26+; no dependencies; from the repository until Hex; 226 shared cases.</span></td>
+                <td role="cell" data-label="Notes"><span>Elixir 1.15+ on OTP 26+; no dependencies; from the repository until Hex; 228 shared cases.</span></td>
               </tr>
             </tbody>
           </table>
@@ -524,7 +524,7 @@ brew install framerslab/tap/guards-md   # install guards-md and mcp-guards via H
         <div class="an-cta-grid" role="navigation" aria-label="Project links">
           <a class="an-cta-card" href="https://github.com/framerslab/guards.md">
             <span class="an-cta-title">View source and tests on GitHub</span>
-            <span class="an-cta-desc">Apache-2.0 source, 3,274 command tests, 226 shared conformance vectors, and release tags at framerslab/guards.md.</span>
+            <span class="an-cta-desc">Apache-2.0 source, 3,274 command tests, 228 shared conformance vectors, and release tags at framerslab/guards.md.</span>
           </a>
           <a class="an-cta-card" href="/packages/">
             <span class="an-cta-title">Install language packages</span>

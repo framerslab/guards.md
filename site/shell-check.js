@@ -8785,16 +8785,19 @@ function runHookRuntime(deps) {
       return !secretNames.has(foldPath(text));
     };
 
+    let standsIn = []; // the folders that the command which is read now can run in
     // Every value a reference may stand for; UNKNOWN where this text does not say.
     const valuesOf = (ref, cwd) => {
+      const folders = standsIn.includes(cwd) ? standsIn : [cwd];
       if (!ref.name) {
         if (ref.where === 'NEW') return [hPath.join(process.env.TMPDIR || '/tmp', `guards-md-not-made-yet-${ref.sub || 0}`)];
-        if (ref.where) return [ref.where === 'cwd' ? cwd : hPath.join(repoRootRaw, ref.where === 'root' ? '' : ref.where)];
+        if (ref.where === 'cwd') return folders;
+        if (ref.where) return [hPath.join(repoRootRaw, ref.where === 'root' ? '' : ref.where)];
         return [prints.has(ref.sub) ? prints.get(ref.sub) : UNKNOWN];
       }
-      const fixed = new Map([['PWD', cwd], ['HOME', process.env.HOME], ['CLAUDE_PROJECT_DIR', process.env.CLAUDE_PROJECT_DIR || repoRootRaw], ['GUARDS_REPO_ROOT', process.env.GUARDS_REPO_ROOT || repoRootRaw]]);
+      const fixed = new Map([['HOME', process.env.HOME], ['CLAUDE_PROJECT_DIR', process.env.CLAUDE_PROJECT_DIR || repoRootRaw], ['GUARDS_REPO_ROOT', process.env.GUARDS_REPO_ROOT || repoRootRaw]]);
       const outside = Object.prototype.hasOwnProperty.call(process.env, ref.name) ? process.env[ref.name] : '';
-      let values = vars.has(ref.name) ? Array.from(vars.get(ref.name)) : [fixed.get(ref.name) || outside].filter(Boolean); // none: it is not set
+      let values = vars.has(ref.name) ? Array.from(vars.get(ref.name)) : ref.name === 'PWD' ? folders : [fixed.get(ref.name) || outside].filter(Boolean); // none: it is not set
       if (ref.sigil === '#') return ['0'];
       if (ref.sigil === '!') values = values.flatMap((name) => valuesOf({ name, op: '', arg: '' }, cwd));
       const arg = () => textIn(ref.arg, cwd);
@@ -9911,6 +9914,7 @@ function runHookRuntime(deps) {
         return now && more ? Array.from(new Set([...now, ...more])) : null;
       };
       const ever = new Set(); // every folder the line has been in
+      const stoodIn = standsIn;
       let prior;
       // The texts a command is handed on its standard input, as far as they are written here. With `files`, also what
       // stands in a file it is handed: a list of names.
@@ -9952,6 +9956,7 @@ function runHookRuntime(deps) {
         }
         prior = c;
         const here = dirsOf(c.scope);
+        standsIn = here;
         const near = inScope(places, c.scope);
         const cwd = here[0];
         const sets = [];
@@ -10048,7 +10053,7 @@ function runHookRuntime(deps) {
           if (there && isPlain && c.loops.length > 0) there = Array.from(new Set([...there, ...from(there)])); // the next round starts where this one ends
           if (there && (there.length === 0 || there.length > 200)) there = null;
           const isChained = Boolean(there) && isPlain && c.then === '&&' && c.joined !== '||'; // a || cd new && b: b can run without the cd
-          const isQuietSoFar = units.every((v) => /^(?:|cd|echo|printf|true|false|:|test|\[\[?|pwd|ls|cat|head|tail|grep|export|set|touch|exit|return|break|sleep)$/.test(v.head)); // nothing that makes folders
+          const isQuietSoFar = units.every((v) => SILENT_RE.test(v.head) || /^(?:|test|\[\[?|ls|cat|head|tail|grep|wc|stat|file|which|type|touch|builtin|command|exec)$/.test(v.head)); // nothing that makes folders
           // A cd with an & in the line, with < or > or behind command can have moved another shell, or none.
           const isHere = c.sure && !c.piped && c.then !== '|' && !run.isBackgrounded && /^(?:cd|chdir|pushd|popd|set-location)$/i.test(c.words.slice(c.front.length).find((w) => w.text !== 'builtin')?.text) && c.from.length === 0 && c.to.every((w) => w.text === '/dev/null');
           const isSure = Boolean(there) && c.sure && c.front.length === 0 && !c.piped && c.then !== '|' && c.from.length + c.to.length === 0 && !run.isBackgrounded && there.every(isFolder)
@@ -10059,7 +10064,7 @@ function runHookRuntime(deps) {
           else if (made.length > 0) {
             const both = Array.from(new Set([...made, ...here])).slice(0, 20);
             if (isQuietSoFar) wasIn.set(c.scope, wasIn.get(c.scope) || here); // nobody has made it, so the cd fails
-            else if (c.loops.length > 0) wasIn.set(c.scope, wasIn.get(c.scope) || both); // in an if it may not run at all
+            else if (c.loops.length > 0 || c.inCase) wasIn.set(c.scope, wasIn.get(c.scope) || both); // in an if or a case it may not run at all
             dirs.set(c.scope, c.joined === '||' ? both : made);
           }
           else if (madeHere.length > 0 && c.then !== '&') dirs.set(c.scope, Array.from(new Set([...madeHere, ...here])).slice(0, 20));
@@ -10078,6 +10083,8 @@ function runHookRuntime(deps) {
         }
         if (first === 'printf' && others[0] && others[0].text === '-v' && others[1]) keep(others[1].text, [printfText(others.slice(2).map((w) => w.text)), ...others.slice(2).map((w) => w.text)]);
       }
+
+      standsIn = stoodIn;
 
       // Then who takes the names a command prints: xargs behind it, the command around its $( ), and whoever uses the variable
       // they are read into. Each with the greps they pass on the way.

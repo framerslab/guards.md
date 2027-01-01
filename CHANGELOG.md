@@ -4,6 +4,8 @@
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change, before you write a file in the new form. The check of 1.4.0 and older does not know it and refuses every call until the file is changed back.
 
+**If you stream answers through the Python or Go library, update now.** Up to 1.4.0 a part of a 4096-bit private key came through when the answer arrived in pieces, 18 of its 50 lines in our test. In one piece it was always taken out. Now it is taken out whole in every language.
+
 **GUARDS.md 1.0 is final.** If you have a file from December, check its patterns and move any settings you rely on in subfolders to the file at the top. [Section 8](./SPEC.md#8-files-from-before-10-was-final) lists the changes.
 
 **`deny_paths` stands at the top of the file.** It stood under `pii_redaction`, as if a `.env` were personal data. `init` writes the new form, with short patterns:
@@ -27,8 +29,6 @@ A subfolder used to be able to tighten `mode` or `boundaries`. Now the reader ig
 **A closed file is closed whatever `boundaries` say.** With `tool_call: off` or `flag` the library let a call to a closed file through. Only `mode: dry-run` does that now.
 
 **A pattern that fits a folder closes everything in it, as in `.gitignore`.** `secrets` and `.ssh` closed only a file of that name, and nothing in a folder called so. `secrets/` still matches folders only. A pattern such as `.env.*` now leaves `.env.example` open. To close it too, name it or add `*.example`.
-
-**A long private key in a streamed answer is taken out whole** in every language. In some of them a part of a key of more than 2,048 characters came through.
 
 **Patterns that would close nothing are errors.** `!keep.env`, `{a,b}.txt`, a backslash, `a//b` and `a**b` looked like rules and matched no file. The message says what to write instead. The reader also refuses files it used to read loosely, including `mode:dry-run` without a space, a key with no value and an empty list entry.
 

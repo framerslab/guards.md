@@ -5090,10 +5090,10 @@ function runHookRuntime(deps) {
               const takes = handedOn(u);
               for (const file of takes.changed ? patchNames(dir, sub, words) || [] : []) if (takes.changed(file)) look(dir, file, true, leftByTakers(u, file));
             }
-            if (!shows) { // git show --name-only HEAD | xargs cat
+            if (!shows && flags.includes('--name-only')) { // git show --name-only HEAD | xargs cat
               const takes = handedOn(u);
               const from = takes.read ? top() || dir : dir;
-              for (const file of takes.read ? patchNames(dir, sub, words) || [] : []) if (takes.read(file) && exists(from, file)) look(from, file, false);
+              for (const file of takes.read ? patchNames(dir, sub, ['--no-renames', ...words]) || [] : []) if (takes.read(file) && exists(from, file)) look(from, file, false);
             }
             if (!shows && sub !== 'stash') return; // which files, not what is in them
             // git log -L 1,5:src/a.js prints those lines of that file and nothing else.

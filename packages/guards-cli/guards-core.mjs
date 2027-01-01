@@ -5382,7 +5382,7 @@ function readShell(src, out, run, at = 0, inside = false, scope = '', depth = 0,
       kind = { more: ch === '>' && next === '>', fd: numbered === 1 ? undefined : numbered };
       if (next === '(') {
         const made = substitution(src, i);
-        refer(made.ref, true, '');
+        refer({ ...made.ref, isFile: ch === '<' }, true, '');
         i = made.end;
       } else if (src.startsWith('<<<', i)) {
         i += 2;
@@ -5593,8 +5593,9 @@ const lazily = (make) => {
 // Whether a whole text fits a pattern, in which * stands for any text and ? for one character. Upper and lower case are one. Only the
 // last * is ever gone back to, so the work is at most pattern times text.
 function fitsPattern(pattern, text) {
-  const want = pattern.toLowerCase();
-  const have = text.toLowerCase();
+  const isWide = pattern.includes('?') && /[\uD800-\uDBFF]/.test(text); // one character of it takes two places in a string
+  const want = isWide ? Array.from(pattern.toLowerCase()) : pattern.toLowerCase();
+  const have = isWide ? Array.from(text.toLowerCase()) : text.toLowerCase();
   let w = 0;
   let h = 0;
   let star = -1;
@@ -5634,7 +5635,7 @@ const ACTION_PROGRAMS = {
   lerna: { takes: '--concurrency --loglevel --scope --ignore --registry --dist-tag --preid --message -m' },
   'semantic-release': { takes: '-b --branches -r --repository-url -t --tag-format -p --plugins -e --extends' },
   'release-it': { takes: '-c --config -i --increment --preReleaseId' },
-  cargo: { takes: '--manifest-path --registry --index --token -p --package --target --target-dir --config --color -j --jobs -F --features -Z -C', drops: '+*' },
+  cargo: { takes: '--version --vers --manifest-path --registry --index --token -p --package --target --target-dir --config --color -j --jobs -F --features -Z -C', drops: '+*' },
   twine: { takes: '-r --repository --repository-url -i --identity -u --username -p --password -c --comment --config-file --cert --client-cert' },
   uv: { takes: '--index -u --username -p --password -t --token --publish-url --check-url --directory --project --config-file --cache-dir --color --python' },
   poetry: { takes: '-C --directory -P --project -r --repository -u --username -p --password --cert --client-cert' },
@@ -5763,7 +5764,8 @@ function argumentsOf(words, spec = {}) {
 // `line`: the first word is such a line when it has spaces in it. `module`: a flag whose value names the program (python -m twine).
 // `file`: any other first word is a file it reads. `own`: its own commands; any other first word is the name of a program (pnpm wrangler
 // deploy). `package`: that word may carry a version (npx npm@11). `dashes`: the command stands behind --. `asks`: with this flag it starts
-// nothing. `as`: what follows is a command of this program (yarn workspace a npm publish).
+// nothing. `as`: what follows is a command of this program (yarn workspace a npm publish). `behind`: words of its own may stand in front of
+// that flag (nix shell nixpkgs#nodejs -c npm publish).
 const ACTION_STARTERS = {
   sudo: { takes: '-u -g -h -p -C -D -R -T -U -r -t --user --group --host --prompt --chdir --chroot --role --type --other-user --close-from' },
   doas: { takes: '-u -C' },
@@ -5818,10 +5820,22 @@ const ACTION_STARTERS = {
   bunx: { takes: '-p --package', package: true },
   corepack: { own: 'enable disable install use up pack prepare hydrate cache', package: true },
   python: { takes: '-W -X', module: '-m', file: true },
+  nix: { by: 'develop|shell', module: '-c --command', behind: true, takes: '--extra-experimental-features --experimental-features --extra-substituters --substituters -I --inputs-from' },
+  'nix-shell': { text: '--run --command', behind: true },
+  'conda|mamba|micromamba': { by: 'run', takes: '-n --name -p --prefix --cwd' },
+  dotenvx: { by: 'run', takes: '-f --env-file -fv --env-vault-file -e --env', dashes: true },
+  watchexec: { takes: '-e --exts -w --watch -i --ignore -f --filter -d --debounce -s --signal', line: true },
+  lerna: { by: 'exec', takes: '--scope --ignore --concurrency', dashes: true },
+  'ssh-agent': { takes: '-a -t -E -O -P' },
+  screen: { takes: '-S -t -s -c -p -h -T' },
+  entr: { line: true },
+  git: { by: 'submodule foreach', takes: '', line: true },
+  tmux: [{ by: 'send-keys|send', takes: '-t -N', line: true }, { by: 'new-session|new|new-window|neww|split-window|splitw|respawn-pane', takes: '-s -t -n -c -x -y -F -e -l -p', line: true }],
+  hyperfine: { takes: '-r --runs -w --warmup -m --min-runs -M --max-runs -p --prepare -c --cleanup -n --command-name -S --shell -i -u --time-unit --export-json --export-markdown', line: true },
 };
 const actionStarters = byProgram(ACTION_STARTERS);
 // A package whose program has another name.
-const PACKAGE_PROGRAMS = { '@changesets/cli': 'changeset', 'aws-cdk': 'cdk', 'cdktf-cli': 'cdktf', 'firebase-tools': 'firebase', 'netlify-cli': 'netlify', '@railway/cli': 'railway', '@vscode/vsce': 'vsce', '@aws-amplify/cli': 'amplify' };
+const PACKAGE_PROGRAMS = { '@changesets/cli': 'changeset', 'aws-cdk': 'cdk', 'cdktf-cli': 'cdktf', 'firebase-tools': 'firebase', 'netlify-cli': 'netlify', '@railway/cli': 'railway', 'eas-cli': 'eas', '@vscode/vsce': 'vsce', '@aws-amplify/cli': 'amplify' };
 const CONTAINER_RE = /^(?:docker|docker-compose|podman|podman-compose|nerdctl|kubectl|oc)$/;
 const PYTHON_RE = /^(?:python[0-9.]*|pypy[0-9.]*|py)$/;
 const SCRIPT_RUNTIME_RE = /^(?:node(?:js)?|bun|deno|tsx|ts-node)$/;
@@ -5858,6 +5872,18 @@ function startedOneWay(words, way, program) {
     if (!words[i] || !own.split('|').includes(words[i].text)) return null;
     i += 1;
   }
+  if (way.behind) {
+    const at = words.findIndex((word, n) => {
+      if (n < i) return false;
+      const eq = word.text.indexOf('=');
+      const name = eq === -1 ? word.text : word.text.slice(0, eq);
+      return modules.has(word.text) || texts.has(name);
+    });
+    if (at === -1) return null;
+    if (modules.has(words[at].text)) return { words: words.slice(at + 1) };
+    const eq = words[at].text.indexOf('=');
+    return { text: eq === -1 ? words[at + 1]?.text || '' : words[at].text.slice(eq + 1) };
+  }
   const dashes = way.dashes ? words.findIndex((word, n) => n >= i && word.text === '--') : -1;
   if (dashes === -1) pastFlags();
   else i = dashes + 1;
@@ -5879,7 +5905,139 @@ function startedOneWay(words, way, program) {
 }
 
 // The commands a one-line program hands to a shell or starts itself: execSync('npm publish'), subprocess.run(['npm', 'publish']).
-function commandsInCode(code) {
+function commandsInCode(code, hint = '') {
+  const head = code.slice(0, 200);
+  const shortHint = String(hint || '').slice(-200);
+  const isPython = /(?:^|[\\/.\s-])(?:python[0-9.]{0,20}|pypy[0-9.]{0,20}|py)\b|\.py$/i.test(shortHint) || /^#![^\n]{0,180}\b(?:python|pypy)/i.test(head);
+  const isJs = !isPython && (/(?:^|[\\/.\s-])(?:node(?:js)?|bun|deno|tsx|ts-node)\b|\.[cm]?[jt]sx?$/i.test(shortHint)
+    || /^#![^\n]{0,180}\b(?:node(?:js)?|bun|deno|tsx|ts-node)\b/i.test(head)
+    || (!shortHint && /\b(?:execSync|execFileSync|spawnSync|child_process)\b/.test(code)));
+  const masked = new Uint8Array(code.length);
+  const tplStack = [];
+  let braceDepth = 0;
+  let prevSig = '';
+  let prevWord = '';
+  const JS_REGEX_KW = /^(?:return|throw|case|delete|void|typeof|in|of|instanceof|new|yield|await|else|do)$/;
+  const scanTemplate = (start) => {
+    let j = start + 1;
+    while (j < code.length) {
+      if (code[j] === '\\') { j += 2; continue; }
+      if (code[j] === '$' && code[j + 1] === '{') {
+        masked.fill(1, start, j + 2);
+        tplStack.push(braceDepth);
+        prevSig = '{';
+        prevWord = '';
+        return j + 2;
+      }
+      if (code[j] === '`') {
+        masked.fill(1, start, j + 1);
+        prevSig = '`';
+        prevWord = '';
+        return j + 1;
+      }
+      j += 1;
+    }
+    masked.fill(1, start, code.length);
+    return code.length;
+  };
+  for (let i = 0; i < code.length;) {
+    const ch = code[i];
+    const next = code[i + 1];
+    if (!isPython && ch === '/' && next === '/') {
+      let p = i - 1;
+      while (p >= 0 && (code[p] === ' ' || code[p] === '\t')) p -= 1;
+      const end = code.indexOf('\n', i + 2);
+      const stop = end === -1 ? code.length : end;
+      const isFloorDiv = !isJs && (code[i + 2] === '=' || (p >= 0 && /[A-Za-z0-9_)\]]/.test(code[p]) && /^\s{0,20}(?:[+-~]?\s{0,20}(?:\d|\(|\[)|[A-Za-z_]\w{0,99}\s{0,20}(?:[+\-*/%|&^~<>=!)\],:;]|$))/.test(code.slice(i + 2, Math.min(stop, i + 120)))));
+      if (isFloorDiv) {
+        prevSig = '/';
+        prevWord = '';
+        i += 2;
+      } else {
+        masked.fill(1, i, stop);
+        i = stop;
+      }
+    } else if (!isPython && ch === '/' && next === '*') {
+      const end = code.indexOf('*/', i + 2);
+      const stop = end === -1 ? code.length : end + 2;
+      masked.fill(1, i, stop);
+      i = stop;
+    } else if (isJs && ch === '/' && next !== '/' && next !== '*' && (!/[A-Za-z0-9_$)\]`'"]/.test(prevSig) || JS_REGEX_KW.test(prevWord))) {
+      let j = i + 1;
+      let inClass = false;
+      let closed = -1;
+      while (j < code.length && code[j] !== '\n') {
+        if (code[j] === '\\') {
+          if (code[j + 1] === '\n') break;
+          j += 2;
+          continue;
+        }
+        if (code[j] === '[') inClass = true;
+        else if (code[j] === ']') inClass = false;
+        else if (code[j] === '/' && !inClass) { closed = j + 1; break; }
+        j += 1;
+      }
+      if (closed !== -1) {
+        while (closed < code.length && /[A-Za-z]/.test(code[closed])) closed += 1;
+        masked.fill(1, i, closed);
+        prevSig = '/';
+        prevWord = '';
+        i = closed;
+      } else {
+        prevSig = '/';
+        prevWord = '';
+        i += 1;
+      }
+    } else if (ch === '#' && (isJs ? i === 0 && next === '!' : i === 0 || code[i - 1] !== '$')) {
+      const end = code.indexOf('\n', i + 1);
+      const stop = end === -1 ? code.length : end;
+      masked.fill(1, i, stop);
+      i = stop;
+    } else if (ch === '`') {
+      i = scanTemplate(i);
+    } else if (ch === '"' || ch === "'") {
+      const triple = !isJs && next === ch && code[i + 2] === ch;
+      let j = i + (triple ? 3 : 1);
+      while (j < code.length) {
+        if (code[j] === '\\') { j += 2; continue; }
+        if (!triple && code[j] === '\n') break;
+        if (triple ? (code[j] === ch && code[j + 1] === ch && code[j + 2] === ch) : code[j] === ch) {
+          j += triple ? 3 : 1;
+          break;
+        }
+        j += 1;
+      }
+      masked.fill(1, i, Math.min(j, code.length));
+      prevSig = ch;
+      prevWord = '';
+      i = j;
+    } else if (ch === '{') {
+      braceDepth += 1;
+      prevSig = '{';
+      prevWord = '';
+      i += 1;
+    } else if (ch === '}') {
+      if (tplStack.length > 0 && braceDepth === tplStack[tplStack.length - 1]) {
+        tplStack.pop();
+        i = scanTemplate(i);
+      } else {
+        if (braceDepth > 0) braceDepth -= 1;
+        prevSig = '}';
+        prevWord = '';
+        i += 1;
+      }
+    } else {
+      if (!/\s/.test(ch)) {
+        if (/[A-Za-z0-9_$]/.test(ch)) {
+          prevWord = /[A-Za-z0-9_$]/.test(prevSig) ? prevWord + ch : ch;
+        } else {
+          prevWord = '';
+        }
+        prevSig = ch;
+      }
+      i += 1;
+    }
+  }
   const quotedAt = (at) => {
     const quote = code[at];
     if (quote !== '"' && quote !== "'" && quote !== '`') return null;
@@ -5888,7 +6046,8 @@ function commandsInCode(code) {
     return { text: code.slice(at + 1, end).replace(/\\([\s\S])/g, '$1'), end: end + 1 };
   };
   const found = [];
-  for (const call of code.matchAll(/\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|system|popen|Popen|run|call|check_call|check_output|getoutput)\s{0,9}\(\s{0,9}/g)) {
+  for (const call of code.matchAll(/\b(?:(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|popen|Popen|run|call|check_call|check_output|getoutput|shell_exec|passthru)\s{0,9}\(|(?:system|exec)\b\s{0,9}\(?|\$(?=`)|%x(?=["'`]))\s{0,9}/g)) {
+    if (masked[call.index]) continue;
     let at = call.index + call[0].length;
     const first = quotedAt(at);
     if (first) at = first.end;
@@ -5910,6 +6069,13 @@ function commandsInCode(code) {
   return found;
 }
 
+/** The commands that a program of the project starts, by execSync, subprocess.run and the like, as lines of a shell. SQL that it runs is left out. */
+export const commandsOfProgram = (code, hint = '') => {
+  const all = commandsInCode(code, hint).filter((one) => !/^\s{0,40}(?:(?:drop|alter|delete|insert|select|update|create|with|pragma)(?=\s)|(?:begin|commit|vacuum)(?:\s|;|$)|truncate\s{1,20}table\b)/i.test(one));
+  if (all.length > 300) throw { tooMuch: 'too many commands in one script' };
+  return all.join('\n');
+};
+
 // The tests of the shell reader look at a flag as a whole. No flag is longer than this.
 const shortFlags = (words) => (words.some((word) => word.text.length > 1000 && word.text[0] === '-') ? words.map((word) => (word.text[0] === '-' ? { ...word, text: word.text.slice(0, 1000) } : word)) : words);
 
@@ -5918,12 +6084,22 @@ const POWERSHELL_RE = /powershell|pwsh/i;
 const joinedLines = (text) => text.replace(/`\r?\n/g, ' ');
 
 // What a command starts itself, each as the words of a command or as a text for a shell.
-function startedBy({ program, key, words, handed, code }) {
+function startedBy({ program, key, words, handed, code, inlineCode }) {
   if (CONTAINER_RE.test(program)) {
     const { own } = commandOf(words); // docker exec -it db …, kubectl exec pod -- …
     return own.length < words.length ? [{ words: own }] : [];
   }
   if (program === 'eval') return [{ text: words.slice(1).map((word) => word.text).join(' ') }];
+  if (program === 'ssh') { // ssh -p 2222 me@host "cd app && git push"
+    let i = 1;
+    for (; words[i] && /^-./.test(words[i].text); i += 1) if (/^-[46AaCfGgKkMNnqsTtVvXxYy]*[bcDEeFIiJLlmOopQRSWwB]$/.test(words[i].text)) i += 1;
+    return words.length > i + 1 ? [{ text: words.slice(i + 1).map((word) => word.text).join(' ') }] : [];
+  }
+  if (/^(?:foreach-object|foreach|%)$/.test(program) && words.some((word) => word.text === '{')) { // ls | ForEach-Object { npm publish $_ }
+    const from = words.findIndex((word) => word.text === '{') + 1;
+    const end = words.findIndex((word, i) => i > from && word.text === '}');
+    return [{ words: words.slice(from, end === -1 ? undefined : end) }];
+  }
   if (program === 'find') {
     const found = [];
     for (let i = 1; i < words.length; i += 1) {
@@ -5943,7 +6119,8 @@ function startedBy({ program, key, words, handed, code }) {
       return text ? [{ text, isInput: true }] : [];
     }
   }
-  const started = code().flatMap(commandsInCode).map((text) => ({ text }));
+  const isFromInput = inlineCode ? inlineCode().length === 0 : true;
+  const started = code().flatMap((src) => commandsInCode(src, key || program)).map((text) => ({ text, isInput: isFromInput })); // what was handed over is the program itself only when stdin held it
   if (started.length > 0) return started;
   if (SCRIPT_RUNTIME_RE.test(program)) {
     const at = words.findIndex((word, i) => i > 0 && word.text[0] !== '-');
@@ -5980,7 +6157,7 @@ function printedBy(words, handed) {
   if (program === 'printf') {
     // The format is used again for the words that are left, so thousands of them can be taken in parts.
     const at = texts[0] === '--' ? 1 : 0;
-    const takes = ((texts[at] || '').match(/%%|%[-+ 0#]*(?:\d+|\*)?(?:\.(?:\d+|\*)?)?[a-zA-Z]/g) || []).filter((one) => one !== '%%').length;
+    const takes = ((texts[at] || '').match(/%%|%[-+ 0#]*(?:[1-9]\d*|\*)?(?:\.(?:\d+|\*)?)?[a-zA-Z]/g) || []).filter((one) => one !== '%%').length;
     if (texts.length < 1000 || takes === 0) return printfText(texts);
     let said = '';
     for (let i = at + 1; i < texts.length; i += takes * 200) said += printfText([texts[at], ...texts.slice(i, i + takes * 200)]);
@@ -5991,15 +6168,42 @@ function printedBy(words, handed) {
   let flags = 0;
   while (/^-[neE]+$/.test(texts[flags] || '')) flags += 1;
   const said = texts.slice(flags).join(' ');
-  return texts.slice(0, flags).some((flag) => flag.includes('e')) ? readEscapes(said) : said;
+  const out = texts.slice(0, flags).some((flag) => flag.includes('e')) ? readEscapes(said) : said;
+  return texts.slice(0, flags).some((flag) => flag.includes('n')) ? out : `${out}\n`;
+}
+
+// A file by the name a line gives it: ./push.sh and push.sh are one, resolved against `dir` so subfolders stay distinct.
+const writtenName = (text, dir = '', run = null) => {
+  const clean = String(text ?? '').replace(/^(?:\.\/)+/, '');
+  if (!clean) return '';
+  if (run && run.folder) return run.folder(dir, clean);
+  return clean.startsWith('/') ? normalizePosixPath(clean) : normalizePosixPath(dir ? `${dir}/${clean}` : clean);
+};
+
+/** The script that a shell is told to run: bash -euo pipefail release.sh. '' with -c, -n (which only reads it) and -s, or without one. */
+export function scriptOfShell(words) {
+  for (let i = 1; i < words.length; i += 1) {
+    const { text } = words[i];
+    if (text === '--') return words[i + 1]?.text || '';
+    if (/^(?:--(?:rcfile|init-file))$/.test(text)) i += 1;
+    else if (/^[-+](?!-)[A-Za-z]+$/.test(text)) {
+      if (text[0] === '-' && /[cns]/.test(text)) return '';
+      if (/[oO]$/.test(text)) {
+        i += 1;
+        if (words[i]?.text === 'noexec') return '';
+      }
+    } else if (text[0] !== '-' || text === '-') return text === '-' ? '' : text;
+  }
+  return '';
 }
 
 // A command and everything it starts, put into run.found: its program, its words, its plain words and flags, and the text that is handed to it
 // by echo, printf or a here-document. `via` is the command of the line that runs the script it stands in.
-function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = new Map(), dir = '', via = '', isAway = false } = {}) {
+function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = new Map(), dir = '', via = '', isAway = false, from = [], fed = null } = {}) {
   const words = withoutFront(written);
   if (words.length === 0) return;
   if (level > ACTION_STARTS_MAX) throw { tooMuch: 'commands that start one another' };
+  if (run.found.length >= 5000) throw { tooMuch: 'too many commands in one call' };
   const program = actionProgram(words[0]);
   const it = {
     program,
@@ -6011,15 +6215,84 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
     dir,
     via,
     isAway, // in a container or on another computer
+    from,
+    fed,
     line: lazily(() => lineOf(words)),
     args: lazily(() => argumentsOf(words, programSpec(program))),
-    code: lazily(() => (SCRIPT_RUNTIME_RE.test(program) || it.key === 'python' ? inlineOf({ head: program, own: shortFlags(words) }).texts : [])),
+    inlineCode: lazily(() => (!SCRIPT_RUNTIME_RE.test(program) && it.key !== 'python' && !/^(?:perl|ruby|php)$/.test(program) ? [] : inlineOf({ head: program, own: shortFlags(words) }).texts)),
+    code: lazily(() => {
+      if (!SCRIPT_RUNTIME_RE.test(program) && it.key !== 'python' && !/^(?:perl|ruby|php)$/.test(program)) return [];
+      const texts = it.inlineCode();
+      if (texts.length > 0) return texts;
+      const own = shortFlags(words);
+      return own.slice(1).every((word) => word.text[0] === '-') ? [handed()].filter(Boolean) : []; // python3 - <<EOF
+    }),
     request: lazily(() => requestOf(it)),
   };
   run.found.push(it);
   const passes = /^(?:xargs|parallel)$/.test(program) ? () => null : handed; // these two read it themselves
+  // What the line itself writes into a file and then runs, and what it gives a name with alias.
+  run.written ??= new Map();
+  run.aliases ??= new Map();
+  const teeAppend = program === 'tee' && it.args().flags.some(([flag]) => flag === '-a' || flag === '--append');
+  const goesTo = [...to.map((word) => [word.text, word.more]), ...(program === 'tee' ? it.args().plain.map((text) => [text, teeAppend]) : [])];
+  if (goesTo.length > 0) {
+    const text = program === 'tee' ? handed() : printedBy(words, handed);
+    for (const [name, isMore] of text !== null && text !== undefined ? goesTo : []) {
+      const key = writtenName(name, dir, run);
+      if (key) run.written.set(key, `${isMore ? run.written.get(key) ?? '' : ''}${text}`);
+    }
+  }
+  // git -c alias.p=push p, and git config alias.p push && git p
+  if (program === 'git') {
+    run.gitNames ??= new Map();
+    const localGitNames = new Map();
+    const { plain, flags } = it.args();
+    for (const [flag, value] of flags) {
+      const set = flag === '-c' ? /^alias\.([\w-]+)=([\s\S]+)$/.exec(value || '') : null;
+      if (set) localGitNames.set(set[1], set[2]);
+    }
+    const named = plain[0] === 'config' ? plain.find((word) => word.startsWith('alias.')) : '';
+    if (named && plain[plain.indexOf(named) + 1]) run.gitNames.set(named.slice(6), plain[plain.indexOf(named) + 1]);
+    const text = (localGitNames.has(plain[0]) ? localGitNames.get(plain[0]) : run.gitNames.get(plain[0])) ?? run.gitAlias?.(plain[0]);
+    if (text && level < ACTION_STARTS_MAX) {
+      const rest = words.slice(words.findIndex((word) => word.text === plain[0]) + 1).map((word) => quotedForShell(word.text)).join(' ');
+      const had = run.gitNames.has(plain[0]);
+      const prev = run.gitNames.get(plain[0]);
+      run.gitNames.set(plain[0], ''); // an alias is not looked up in itself
+      try {
+        readActionCommands(text[0] === '!' ? `${text.slice(1)} ${rest}` : `git ${text} ${rest}`, run, { depth: depth + 1, vars: new Map(vars), given: handed, dir, via, isAway });
+      } finally {
+        if (had) run.gitNames.set(plain[0], prev);
+        else run.gitNames.delete(plain[0]);
+      }
+    }
+  }
+  if (program === 'alias') for (const word of words.slice(1)) { const set = /^([\w.:-]+)=([\s\S]+)$/.exec(word.text); if (set) run.aliases.set(set[1], set[2]); }
+  else if (!words[0].quoted && run.aliases.has(words[0].text)) {
+    const text = run.aliases.get(words[0].text);
+    run.aliases.delete(words[0].text); // an alias is not looked up in itself
+    readActionCommands(`${text} ${words.slice(1).map((word) => quotedForShell(word.text)).join(' ')}`, run, { depth: depth + 1, vars: new Map(vars), given: handed, dir, via, isAway });
+    run.aliases.set(words[0].text, text);
+  }
+  // A file that the same line writes and runs: cat > release.sh <<EOF … EOF; sh release.sh. Of a program only the commands that it starts are read.
+  const isShellRun = /^(?:(?:ba|z|da|k|a)?sh|source|\.)$/.test(program);
+  const isProgramRun = SCRIPT_RUNTIME_RE.test(program) || it.key === 'python' || /^(?:perl|ruby|php)$/.test(program);
+  const file = run.written.size === 0 ? '' : writtenName(isShellRun ? scriptOfShell(words) : isProgramRun ? it.args().plain.find((text) => text !== 'run') : words[0].text, dir, run);
+  const script = file ? run.written.get(file) : undefined;
+  if (script) {
+    run.written.set(file, ''); // it may run itself
+    const text = isProgramRun || (!isShellRun && /^#!.*\b(?:node|python|perl|ruby|php|deno|bun)/.test(script)) ? commandsOfProgram(script, file || it.key || program) : script;
+    readActionCommands(text, run, { depth: depth + 1, dir, via, isAway });
+    run.written.set(file, script);
+  }
   const away = isAway || CONTAINER_RE.test(program) || program === 'ssh';
   for (const one of startedBy(it)) {
+    if (program === 'xargs' && one.words) { // echo publish | xargs npm
+      const more = (handed() || '').slice(0, 20000).split(/\s+/).filter(Boolean).slice(0, 200).map(madeWord);
+      const at = one.words.findIndex((word) => word.text.includes('{}'));
+      if (more.length > 0) one.words = at === -1 ? [...one.words, ...more] : [...one.words.slice(0, at), ...more, ...one.words.slice(at + 1)];
+    }
     if (one.text === undefined) followCommand(one.words, [], passes, run, { level: level + 1, depth, vars, dir, via, isAway: away });
     else readActionCommands(one.text, run, { depth: depth + 1, vars: new Map(vars), given: one.isInput ? undefined : passes, dir, via, isAway: away });
   }
@@ -6032,7 +6305,8 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
  * of a program that can open files: `scripts` gives the texts of the project that a command runs, `folder` where a cd leads.
  */
 function readActionCommands(text, run, { depth = 0, vars = new Map(), given = () => null, dir = '', via = '', isAway = false } = {}) {
-  if (depth > ACTION_DEPTH_MAX) throw { tooMuch: 'commands inside commands' };
+  run.steps = (run.steps || 0) + 1;
+  if (depth > ACTION_DEPTH_MAX || run.steps > 500) throw { tooMuch: 'commands inside commands' };
   const inside = new Map(); // what the only command of a $( ) prints
   // $x is filled in when this line sets it to a plain text, and $( ) when a single echo, printf or here-document stands in it. What is not
   // known stays a mark.
@@ -6062,11 +6336,15 @@ function readActionCommands(text, run, { depth = 0, vars = new Map(), given = ()
     for (const word of isSet ? words : /^(?:export|declare|typeset|readonly|local)$/.test(words[0]?.text) ? words.slice(1) : []) {
       if (!ASSIGNS_RE.test(word.text)) continue; // export X
       const set = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(word.text);
-      if (set && set[2].length <= 2000 && !set[2].includes('\uE001')) vars.set(set[1], set[2]);
+      const asked = set && /^\uE001\d+\uE002$/.test(set[2]) ? word.refs[Number(/\d+/.exec(set[2])[0])]?.where : '';
+      const known = { NEW: '/tmp/.made', root: run.root, cwd: dir }[asked];
+      if (known) vars.set(set[1], known);
+      else if (set && set[2].length <= 2000 && set[2].replace(/\uE001\d+\uE002/g, '') !== '') vars.set(set[1], set[2].replace(/\uE001\d+\uE002/g, UNKNOWN));
+      else if (set && set[2] === '') vars.set(set[1], '');
       else vars.delete(/^\w*/.exec(word.text)[0]);
     }
     const fed = c.piped ? before.get(c.pipe) : undefined;
-    const typed = c.stdin.length > 0 ? c.stdin.flatMap(filled).map((word) => word.text).join('\n') : null;
+    const typed = c.stdin.length > 0 ? c.stdin.flatMap(filled).map((word) => (word.body ? word.text : `${word.text}\n`)).join('') : null;
     const handed = lazily(() => typed ?? (c.piped ? (fed ? fed() : null) : given()));
     const own = withoutFront(words);
     const prints = lazily(() => printedBy(own, handed));
@@ -6075,6 +6353,10 @@ function readActionCommands(text, run, { depth = 0, vars = new Map(), given = ()
     const here = folderOf(c.scope);
     if (run.folder && own.length === 2 && /^(?:cd|pushd)$/.test(own[0].text) && own[1].refs.length === 0) folders.set(c.scope, run.folder(here, own[1].text));
     followCommand(words, c.to, handed, run, { depth, vars, dir: here, via, isAway });
+    // bash <(echo "npm publish")
+    const file = c.words.flatMap((word) => word.refs).find((ref) => ref.isFile && ref.sub);
+    const made = file && /^(?:(?:ba|z|da|k|a)?sh|source|\.)$/.test(commandOf(own).head.toLowerCase()) ? inside.get(file.sub)?.() : '';
+    if (made) readActionCommands(made, run, { depth: depth + 1, vars: new Map(vars), dir: here, via, isAway });
   }
 }
 
@@ -6101,11 +6383,13 @@ const ACTION_COMMANDS = {
   post_public: {
     gh: ['pr|issue create !--web|-w ~--dry-run', 'pr|issue comment', 'pr review', 'pr|issue close -c|--comment', 'release create ~--draft|-d', 'release edit --draft=false', 'discussion create|comment', 'gist create', 'repo create --public', 'repo edit --visibility=public'],
     glab: ['mr|issue create|note|comment', 'release create', 'snippet create', 'repo create --public'],
+    tea: ['pr|pull|pulls|issue|issues create|c', 'comment', 'release|releases create|c'],
   },
   push_code: {
     git: ['push|send-pack ~--dry-run|-n', 'subtree push', 'lfs push ~--dry-run|-d', 'svn dcommit ~--dry-run|-n'],
-    gh: ['pr merge !--disable-auto', 'repo sync'],
-    glab: ['mr merge|accept'],
+    gh: ['pr merge !--disable-auto', 'pr update-branch', 'repo sync', 'repo create --push'],
+    glab: ['mr merge|accept|rebase'],
+    tea: ['pr|pull|pulls merge|m'],
     jj: ['git push ~--dry-run'],
     'hg|sl': ['push'],
     svn: ['commit|ci|import'],
@@ -6113,10 +6397,10 @@ const ACTION_COMMANDS = {
   },
   deploy: {
     wrangler: ['deploy|delete ~--dry-run', 'publish ~--dry-run', 'pages deploy|publish', 'versions|triggers deploy ~--dry-run', 'rollback'],
-    vercel: ['deploy|promote|rollback|redeploy', '!activity|agent|alias|api|bisect|blob|build|buy|cache|certs|contract|crons|curl|dev|develop|dns|domains|edge-config|env|flags|git|guidance|help|httpstat|i|init|inspect|install|integration|integration-resource|link|list|login|logout|logs|ls|mcp|metrics|microfrontends|open|project|projects|pull|redirects|remove|rm|rolling-release|rr|routes|sandbox|secrets|skills|switch|target|targets|team|teams|telemetry|tokens|upgrade|usage|webhooks|whoami'],
+    vercel: ['deploy|promote|rollback|redeploy|remove|rm', '!activity|agent|alias|api|bisect|blob|build|buy|cache|certs|contract|crons|curl|dev|develop|dns|domains|edge-config|env|flags|git|guidance|help|httpstat|i|init|inspect|install|integration|integration-resource|link|list|login|logout|logs|ls|mcp|metrics|microfrontends|open|project|projects|pull|redirects|remove|rm|rolling-release|rr|routes|sandbox|secrets|skills|switch|target|targets|team|teams|telemetry|tokens|upgrade|usage|webhooks|whoami'],
     'netlify|ntl': ['deploy'],
     'fly|flyctl': ['deploy', 'launch ~--no-deploy', 'apps|app destroy|restart|suspend', 'destroy|restart|suspend', 'scale count|vm|memory', 'machine|machines|m destroy|stop|restart|update'],
-    railway: ['up|deploy|redeploy'],
+    railway: ['up|deploy|redeploy|down'],
     heroku: ['container:release', 'rollback|releases:rollback', 'pipelines:promote', 'ps:scale|ps:restart|ps:stop|restart|scale', 'apps:destroy|destroy|apps:delete'],
     git: ['push heroku|dokku|*git.heroku.com* ~--dry-run|-n'],
     'kubectl|oc': ['apply|create|delete|replace|patch|scale|set !view-last-applied|edit-last-applied|set-last-applied ~--dry-run', 'rollout restart|undo'],
@@ -6166,7 +6450,7 @@ const ACTION_COMMANDS = {
     'docker-compose|podman-compose': ['push'],
     helm: ['push'],
     gh: ['release create ~--draft|-d', 'release upload'],
-    mix: ['hex.publish !--dry-run', 'hex.retire'],
+    mix: ['hex.publish ~--dry-run', 'hex.retire'],
     'dart|flutter': ['pub publish|lish ~--dry-run|-n'],
     pod: ['trunk push|delete|deprecate'],
     luarocks: ['upload'],
@@ -6302,8 +6586,12 @@ const GITHUB_POSTS = ['issues', 'issues/*/comments', 'pulls', 'pulls/*/comments'
 const ACTION_ADDRESSES = {
   send_email: ['api.resend.com/emails', 'api.resend.com/emails/batch', 'api.sendgrid.com/v3/mail/send', 'api.postmarkapp.com/email', 'api.postmarkapp.com/email/*', 'api.mailgun.net/v3/*/messages*', 'api.eu.mailgun.net/v3/*/messages*', '*.googleapis.com/gmail/v1/users/*/messages/send', '*.googleapis.com/gmail/v1/users/*/drafts/send', 'graph.microsoft.com/*/sendmail', 'email.*.amazonaws.com action=send', 'email.*.amazonaws.com/v2/email/outbound-*'],
   send_message: ['hooks.slack.com/services/*', 'hooks.slack.com/workflows/*', 'hooks.slack.com/triggers/*', '?slack.com/api/chat.postmessage', '?slack.com/api/chat.postephemeral', '?slack.com/api/chat.schedulemessage', 'slack.com/api/files.upload', 'slack.com/api/files.completeuploadexternal', 'discord.com/api/webhooks/*', 'discordapp.com/api/webhooks/*', 'discord.com/api/*channels/*/messages', '?api.telegram.org/bot*/send*', '*.webhook.office.com/webhookb2/*', 'outlook.office.com/webhook/*', 'chat.googleapis.com/v1/spaces/*/messages', 'api.twilio.com/2010-04-01/accounts/*/messages*'],
-  push_code: ['pulls/*/merge', 'merges', 'git/refs', 'git/refs/*', 'contents/*', 'merge-upstream'].map((path) => `api.github.com/repos/*/${path}`),
-  post_public: ['api.x.com/2/tweets', 'api.twitter.com/2/tweets', 'api.linkedin.com/rest/posts', 'api.linkedin.com/v2/posts', 'api.linkedin.com/v2/ugcposts', 'api.linkedin.com/v2/shares', '*/xrpc/com.atproto.repo.createrecord', '*/api/v1/statuses', ...GITHUB_POSTS, 'api.github.com/gists', 'api.github.com/user/repos', 'api.github.com/orgs/*/repos', 'api.github.com/graphql addcomment|createissue|createpullrequest|addpullrequestreview|submitpullrequestreview|creatediscussion|adddiscussioncomment|createrepository'],
+  push_code: [
+    ...['pulls/*/merge', 'pulls/*/update-branch', 'merges', 'git/refs', 'git/refs/*', 'contents/*', 'merge-upstream'].map((path) => `api.github.com/repos/*/${path}`),
+    'api.github.com/graphql mergepullrequest|enablepullrequestautomerge|enqueuepullrequest|createcommitonbranch|updatepullrequestbranch|mergebranch|createref|updateref',
+    ...['merge_requests/*/merge', 'merge_requests/*/rebase', 'repository/commits', 'repository/files/*', 'repository/branches', 'repository/tags'].map((path) => `*/api/v4/projects/*/${path}`),
+  ],
+  post_public: [...['issues', 'issues/*/notes', 'merge_requests', 'merge_requests/*/notes', 'merge_requests/*/discussions', 'releases', 'snippets'].map((path) => `*/api/v4/projects/*/${path}`), 'api.x.com/2/tweets', 'api.twitter.com/2/tweets', 'api.linkedin.com/rest/posts', 'api.linkedin.com/v2/posts', 'api.linkedin.com/v2/ugcposts', 'api.linkedin.com/v2/shares', '*/xrpc/com.atproto.repo.createrecord', '*/api/v1/statuses', ...GITHUB_POSTS, 'api.github.com/gists', 'api.github.com/user/repos', 'api.github.com/orgs/*/repos', 'api.github.com/graphql addcomment|createissue|createpullrequest|addpullrequestreview|submitpullrequestreview|creatediscussion|adddiscussioncomment|createrepository'],
   publish_package: ['registry.npmjs.org/*', 'upload.pypi.org/legacy', 'api.github.com/repos/*/releases', 'uploads.github.com/repos/*/releases/*/assets'],
   spend_money: ['charges', 'payment_intents', 'transfers', 'payouts', 'refunds', 'topups', 'payment_links', 'subscriptions', 'invoices', 'checkout/sessions'].map((path) => `api.stripe.com/v1/${path}*`),
 };
@@ -6336,7 +6624,7 @@ function requestOf({ program, words, args, code, handed }) {
     const body = flags.filter(([flag, given]) => given !== null && /^(?:-d|--data(?:-[a-z]+)?|--json|-F|--form(?:-string)?|-T|--upload-file)$/.test(flag));
     const method = valuesOf(flags, ['-X', '--request']).pop();
     const asks = flags.some(([flag]) => /^(?:-G|--get|-I|--head)$/.test(flag));
-    return { places: [...plain, ...valuesOf(flags, ['--url'])], sends: method === undefined ? body.length > 0 && !asks : sendsBy(method), body: body.map(([, given]) => given).join('\n'), mail: flags.some(([flag]) => flag === '--mail-rcpt') };
+    return { method, places: [...plain, ...valuesOf(flags, ['--url'])], sends: method === undefined ? body.length > 0 && !asks : sendsBy(method), body: body.map(([, given]) => given).join('\n'), mail: flags.some(([flag]) => flag === '--mail-rcpt') };
   }
   if (program === 'wget') {
     const { plain, flags } = args();
@@ -6355,7 +6643,23 @@ function requestOf({ program, words, args, code, handed }) {
     const { plain, flags } = argumentsOf(words, { takes: '-X --method -f --raw-field -F --field --input -H --header --hostname -q --jq -t --template -p --preview --cache' });
     const body = valuesOf(flags, ['-f', '--raw-field', '-F', '--field', '--input']);
     const method = valuesOf(flags, ['-X', '--method']).pop();
-    return { places: [`api.github.com/${(plain[1] || '').replace(/^\//, '')}`], sends: method === undefined ? body.length > 0 : sendsBy(method), body: body.join('\n') };
+    return { method, places: [`api.github.com/${(plain[1] || '').replace(/^\//, '')}`], sends: method === undefined ? body.length > 0 : sendsBy(method), body: body.join('\n') };
+  }
+  if (/^(?:invoke-restmethod|invoke-webrequest|irm|iwr)$/.test(program)) {
+    const behind = (flag) => words[words.findIndex((word) => flag.test(word.text)) + 1]?.text;
+    const has = (flag) => words.some((word) => flag.test(word.text));
+    const method = has(/^-m(?:e(?:t(?:h(?:o(?:d)?)?)?)?)?$/i) ? behind(/^-m(?:e(?:t(?:h(?:o(?:d)?)?)?)?)?$/i) : undefined;
+    const VALUED = /^-(?:m(?:e(?:t(?:h(?:o(?:d)?)?)?)?)?|uri?|body|headers?|contenttype|infile|outfile|form|auth(?:entication)?|credential|token|useragent|timeoutsec|maximumredirection|proxy|proxycredential|sessionvariable|websession|certificate(?:thumbprint)?|sslprotocol)$/i;
+    let positional = '';
+    for (let k = 1; k < words.length; k += 1) {
+      if (words[k].text.startsWith('-')) {
+        if (VALUED.test(words[k].text)) k += 1;
+      } else {
+        positional = words[k].text;
+        break;
+      }
+    }
+    return { method, places: [has(/^-uri?$/i) ? behind(/^-uri?$/i) : positional], sends: method === undefined ? has(/^-(?:body|infile|form)$/i) : sendsBy(method), body: has(/^-body$/i) ? behind(/^-body$/i) || '' : '' };
   }
   if (program === 'stripe' && args().plain[0] === 'post') return { places: [`api.stripe.com/${(args().plain[1] || '').replace(/^\//, '')}`], sends: true, body: '' };
   return null;
@@ -6394,13 +6698,13 @@ const ACTION_SQL_CLIENTS = {
 const actionSqlClients = byProgram(ACTION_SQL_CLIENTS);
 // Whether one statement takes data away. Its quoted text is gone, and there is one space between two words.
 const destroysBySql = (said) => {
-  if (/^DELETE ["[\w]/i.test(said)) {
+  if (/^DELETE ["[\w\uE001]/i.test(said)) {
     const at = said.search(/ WHERE\b/i);
     const keeps = at === -1 ? 'true' : said.slice(at + 6, at + 206).replace(/[() ]/g, '').toLowerCase();
     return /^(?:true|1|([\w']+)=\1)$/.test(keeps); // WHERE 1=1 holds nothing back
   }
   if (/^ALTER TABLE /i.test(said)) return /\bDROP (?!NOT NULL|DEFAULT)/i.test(said);
-  return /^(?:DROP|TRUNCATE(?: TABLE)?) ["[\w]/i.test(said);
+  return /^(?:DROP|TRUNCATE(?: TABLE)?) ["[\w\uE001]/i.test(said);
 };
 /**
  * The first statement of a SQL text that takes data away, or ''. Counted are DROP, TRUNCATE, DELETE without a WHERE that holds anything back,
@@ -6452,6 +6756,12 @@ function destroyingSql(sql, mysql = false) {
 // What a command does to data by SQL, in MongoDB's or in Redis's own language: how it is named in the answer, or ''.
 function destroysData(it) {
   const { program, args, line, handed } = it;
+  const request = it.request();
+  if (/^delete$/i.test(request?.method || '') && request.places.some((text) => /^api\.github\.com\/repos\/[^/]+\/[^/]+$|\/api\/v4\/projects\/[^/]+$/.test(placeOfAddress(text).place))) return line();
+  // c.execute('DROP TABLE users') in a one-line program
+  for (const code of it.code()) {
+    for (const call of code.matchAll(/\b(?:execute|executescript|executemany|query|exec|run|raw|unsafe|sql)\s*\(?\s*(['"`]{1,3})([^'"`]{4,2000})\1/gi)) if (destroyingSql(call[2])) return line();
+  }
   const handedOn = (said) => `${said.replace(/\s+/g, ' ').slice(0, 80)} | ${program}`;
   const client = actionSqlClients().get(program);
   if (client) {
@@ -6543,7 +6853,7 @@ const ACTION_TOOLS = {
   post_public: [
     { at: 'social', verbs: 'post tweet publish submit reply comment share create send', not: 'dm dms message messages' },
     { at: 'social', verbs: 'upload', nouns: 'video videos' },
-    { at: 'code', verbs: 'create write submit open post publish', nouns: 'issue issues pull pr merge mr review reviews comment comments note notes gist gists release releases repository repositories repo discussion discussions snippet reply', not: 'branch label labels milestone webhook hook project link sub' },
+    { at: 'code', verbs: 'create write submit open post publish save', nouns: 'issue issues pull pr merge mr review reviews comment comments note notes gist gists release releases repository repositories repo discussion discussions snippet reply', not: 'branch label labels milestone webhook hook project link sub' },
     { at: 'code', verbs: 'add', nouns: 'comment comments reply review note' },
     { at: 'code', verbs: 'reply comment' },
     { at: 'alone', verbs: 'create write submit open post publish add reply comment', nouns: 'issue pull pr discussion release gist repository' },
@@ -6551,9 +6861,11 @@ const ACTION_TOOLS = {
   ],
   push_code: [
     { at: 'code', verbs: 'push' },
-    { at: 'code', verbs: 'merge', not: 'commit_status' },
+    { at: 'code', verbs: 'merge', not: 'status' },
     { at: 'code', verbs: 'create update delete write edit upload', nouns: 'file files', not: 'gist' },
-    { verbs: 'push', nouns: 'git commit commits branch code repository repo origin' },
+    { at: 'code', verbs: 'update merge', nouns: 'branch' },
+    { at: 'code', verbs: 'add create', nouns: 'commit commits', not: 'status comment comments' },
+    { verbs: 'push', nouns: 'git commit commits branch code repository repo origin file files' },
     { verbs: 'merge', nouns: 'pull pr mr' },
   ],
   deploy: [
@@ -6800,11 +7112,11 @@ function deletesByWords(it) {
  *
  * toolName, toolArgs, command: the call as the agent makes it. host: the agent, or 'mcp-guards' in front of one server, whose name is `server`.
  * A program that knows the files gives more: `found`, a list that readCommandWords filled; `scripts` and `folder` as readActionCommands takes
- * them; and `deletes`, which answers what the call would delete for good, or ''.
+ * them; `deletes`, which answers what these commands would delete for good, or ''; and `deletesPath`, which says it of a tool's arguments.
  *
  * Throws { tooMuch } for a line whose commands are nested too deeply to read.
  */
-export function coveringAction(policy, { toolName = '', toolArgs, command, host = '', server = '', found = [], scripts, folder, dir = '', deletes } = {}) {
+export function coveringAction(policy, { toolName = '', toolArgs, command, host = '', server = '', found = [], scripts, folder, dir = '', deletes, deletesPath } = {}) {
   const rules = Object.entries(policy?.actions || {});
   if (rules.length === 0) return null;
   const [name, args] = innerCall(String(toolName || '').trim(), toolArgs);
@@ -6825,7 +7137,7 @@ export function coveringAction(policy, { toolName = '', toolArgs, command, host 
     let isTool = false;
     const isNamed = ACTION_NAMES.includes(action);
     if (action === 'delete_files') {
-      const gone = deletes ? deletes() : '';
+      const gone = deletes ? deletes(run.found) : '';
       const it = deletes ? null : run.found.find(deletesByWords);
       if (gone || it) {
         seen = gone ? gone.seen : it.line();
@@ -6833,7 +7145,11 @@ export function coveringAction(policy, { toolName = '', toolArgs, command, host 
         why = gone ? gone.why || '' : '';
       }
     }
-    if (!seen && isNamed && tool && toolActs(action, tool, args)) isTool = true;
+    if (!seen && isNamed && tool && toolActs(action, tool, args)) {
+      const lost = action === 'delete_files' && deletesPath ? deletesPath(args) : undefined; // '' for a file that git can bring back
+      isTool = lost !== '';
+      why = lost || '';
+    }
     if (!seen && !isTool && isNamed && action !== 'delete_files') {
       const sql = tool && action === 'delete_data' ? destroyingSqlIn(tool, args) : '';
       if (sql) seen = `${name}: ${sql}`;
@@ -6852,10 +7168,17 @@ export function coveringAction(policy, { toolName = '', toolArgs, command, host 
   return best;
 }
 
-/** Commands that another reader took apart already, as words, for coveringAction: each is followed to what it starts. */
-export function readCommandWords(words, found, { to = [], handed = () => null, dir = '', isAway = false, scripts, folder } = {}) {
-  const own = words.map((word) => (typeof word === 'string' ? madeWord(word) : { ...madeWord(word.text), quoted: Boolean(word.quoted) }));
-  followCommand(own, to.map((word) => (typeof word === 'string' ? madeWord(word) : word)), handed, { found, left: 200000, scripts, folder }, { dir, isAway });
+/**
+ * A command that another reader took apart already, as words, for coveringAction: it is followed to what it starts and put into run.found.
+ * `run` is one record for all commands of a call: { found: [], left: 200000, scripts, folder, gitAlias }. `from` are the files it reads on its
+ * standard input, and `fed` the commands in front of it in a pipe.
+ */
+export function readCommandWords(words, run, { to = [], from = [], fed = null, handed = () => null, dir = '', isAway = false } = {}) {
+  // A word that is only a variable nobody knows may be no word, or several.
+  const own = words.map((word) => (typeof word === 'string' ? madeWord(word)
+    : word.text === UNKNOWN && !word.quoted ? { ...madeWord('\uE0010\uE002'), refs: [{ name: word.from?.refs?.[0]?.name ?? '' }], isFromLoop: word.isFromLoop }
+      : { ...madeWord(word.text), quoted: Boolean(word.quoted), isFromLoop: word.isFromLoop }));
+  followCommand(own, to.map((word) => (typeof word === 'string' ? madeWord(word) : word)), handed, run, { dir, isAway, from, fed });
 }
 
 /** Whether one of the commands writes into .git or .claude. In the mode that asks nothing Claude Code may then run the line unasked. */

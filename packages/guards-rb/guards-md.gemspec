@@ -2,7 +2,7 @@
 
 Gem::Specification.new do |spec|
   spec.name = "guards-md"
-  spec.version = "1.6.1"
+  spec.version = "1.6.2"
   spec.authors = ["Framers Lab, Inc."]
   spec.email = ["team@frame.dev"]
 

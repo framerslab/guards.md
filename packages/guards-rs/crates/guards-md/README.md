@@ -10,10 +10,10 @@ It does not set up coding agents. For that, use `npx guards-md init --hooks`.
 
 ```bash
 # The program
-cargo install --git https://github.com/framerslab/guards.md --tag v1.6.1 guards-md
+cargo install --git https://github.com/framerslab/guards.md --tag v1.6.2 guards-md
 
 # Or as a library, the same as the guards crate
-cargo add --git https://github.com/framerslab/guards.md --tag v1.6.1 guards-md
+cargo add --git https://github.com/framerslab/guards.md --tag v1.6.2 guards-md
 ```
 
 ## Use it

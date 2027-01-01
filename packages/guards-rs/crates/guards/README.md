@@ -11,7 +11,7 @@ To set up a coding agent, use `npx guards-md init --hooks`; this package is for 
 ## Install
 
 ```bash
-cargo add --git https://github.com/framerslab/guards.md --tag v1.6.1 guards
+cargo add --git https://github.com/framerslab/guards.md --tag v1.6.2 guards
 ```
 
 ## Example

@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.6.2, 1 January 2027
+
+**Ordinary work goes through again.** With `delete_files` in the file, 1.6.0 and 1.6.1 stopped commands that lose nothing: `find . -name "*.log" -exec rm {} \;`, a loop with `rm -r "$d"` over `dist` and `build`, `rm -rf "$ROOT/dist"` in a build script, a script that removes its own temporary folder, `rm -f .git/index.lock`, `rm -rf notes.txt`, `git clean -X`, and `git clean -fd -e notes` where only `notes` would be lost. `bash -n release.sh` only reads the script, and goes through too. So does `gh pr edit`. And `psql -c "COPY (SELECT * FROM users) TO STDOUT"` was stopped in every version until now, with or without rules for actions.
+
+**The check follows more of what an agent writes:**
+
+- **Scripts in JavaScript, TypeScript, Python, Ruby, Perl and PHP:** `node release.mjs` is refused when the file runs `execSync("npm publish")`, and `python deploy.py` when it runs `subprocess.run(["kubectl", "apply"])`. What a script does by itself, such as a request, still goes through.
+- **A script that the same line writes and starts:** `echo "npm publish" > s.sh && sh s.sh`.
+- **Other names:** an alias of git (`git p`), and an alias or a function of the same line.
+- **Programs that start another one:** `tmux`, `screen`, `nix develop .#ci -c`, `conda run`, `lerna exec`, `xargs` with words from a pipe, and more.
+- **Deletions:** `rm -rf $DIR` without quotes, `find ... | xargs rm`, `rm` of a file with changes that are not committed, and `git reset --hard`, `git switch -f` and `git restore :/` from a folder below the top, which take changes away in the whole project. `git clean -x` is asked about ignored files too.
+- **GitLab and Gitea:** `glab mr rebase`, `tea pr merge`, and the web addresses of GitLab for merges, commits, issues and comments.
+
+**`npx guards-md init --hooks --actions`** writes a file with six rules that ask first: `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files` and `spend_money`. `npx guards-md doctor` says which rules your file has, and in which of your agents a question becomes a refusal. `npx guards-md check` names them too.
+
+**A list of 5,690 calls is a test of the repository.** Each stands there with the answer it has to get, and more than half of them have to go through. 1.6.1 answered 126 of them wrongly. [`scripts/action-calls.json`](./scripts/action-calls.json)
+
+[docs/actions.md](./docs/actions.md) says for every name what counts, and what the check still doesn't see.
+
 ## 1.6.1, 1 January 2027
 
 **All ten languages read `guards_spec: "1.1"`.** The libraries for Python, Go, Rust, Java, .NET, Ruby, PHP, Elixir and C++ refused a file with rules for actions in 1.6.0. Now they read it and hand the rules to your program as `actions`, each with its decision, its commands and its tools. They don't stop a command by themselves: that is done by the check in your coding agent, by `mcp-guards`, and by `guardToolCall` in `guards-sdk`. A file that says `"1.0"` is read as before.

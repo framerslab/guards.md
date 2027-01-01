@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101l" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101n" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101l" />
-  <script src="/theme-init.js?v=20270101l"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101l" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101n" />
+  <script src="/theme-init.js?v=20270101n"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101n" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -44,7 +44,7 @@
         "url": "https://www.guards.md/spec/",
         "datePublished": "2026-12-27",
         "dateModified": "2027-01-01",
-        "image": "https://www.guards.md/og-image.png?v=20270101l",
+        "image": "https://www.guards.md/og-image.png?v=20270101n",
         "author": {
           "@type": "Organization",
           "name": "Framers Lab, Inc.",
@@ -205,7 +205,7 @@
       <div class="wrap">
         <h1>GUARDS.md <span class="nb">1.1 specification</span></h1>
         <p><code class="nb">GUARDS.md</code> is a file in a repository. It says which files an AI agent can't open, which actions are refused or wait for a person, and what happens to keys, passwords and personal data in what the agent sends and gets. A program reads the first part and holds to it, whatever the agent was told. People and the agent read the rest.</p>
-        <p>This is version 1.1. It adds rules for actions, and a file that says <code class="nb">"1.0"</code> keeps working as it is.</p>
+        <p>This is version 1.1. It adds rules for actions, and a file that says <code class="nb">&quot;1.0&quot;</code> keeps working as it is.</p>
         <div class="code-frame">
           <div class="code-head">
             <span>GUARDS.md</span>
@@ -277,7 +277,7 @@ guards_spec: "1.1"
             <tbody role="rowgroup">
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">guards_spec</code></span></th>
-                <td role="cell" data-label="Type"><span class="cell"><code class="nb">"1.0"</code>, <code class="nb">"1.1"</code></span></td>
+                <td role="cell" data-label="Type"><span class="cell"><code class="nb">&quot;1.0&quot;</code>, <code class="nb">&quot;1.1&quot;</code></span></td>
                 <td role="cell" data-label="Default"><span class="cell">required</span></td>
                 <td role="cell" data-label="Meaning"><span class="cell">The version the file is written for</span></td>
               </tr>
@@ -297,7 +297,7 @@ guards_spec: "1.1"
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">actions</code></span></th>
                 <td role="cell" data-label="Type"><span class="cell">map</span></td>
                 <td role="cell" data-label="Default"><span class="cell">none</span></td>
-                <td role="cell" data-label="Meaning"><span class="cell">Needs <code class="nb">"1.1"</code>. What an agent may not do, or only after a person's yes (section 10)</span></td>
+                <td role="cell" data-label="Meaning"><span class="cell">Needs <code class="nb">&quot;1.1&quot;</code>. What an agent may not do, or only after a person's yes (section 10)</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">boundaries</code></span></th>
@@ -334,13 +334,13 @@ guards_spec: "1.1"
           <li>A key is followed by a colon, and then by a space or the end of the line. A colon with anything else behind it belongs to the name, so <code>mcp:lookup: [email]</code> has the key <code class="nb">mcp:lookup</code>, and <code class="nb">mode:dry-run</code> has no key and is an error. A key may stand in quotes. A key that is empty is an error, and so are the keys <code class="nb">__proto__</code>, <code class="nb">constructor</code> and <code class="nb">prototype</code>, wherever a key stands.</li>
           <li>The only blank is the space. Outside quotes a tab, a no-break space and every other blank or control character is an error, and so is a carriage return that no line feed follows.</li>
           <li>A list stands below its key with one <code class="nb">- </code> for each entry, or on one line in <code class="nb">[ ]</code> with commas. An empty list is <code class="nb">[]</code>, and an empty map is <code class="nb">{}</code>. An entry that stands twice in a list counts once.</li>
-          <li>A text may stand in single or double quotes. A quote opens a text only at its start: in <code class="nb">O'Brien</code> the apostrophe is a letter like any other. A text that starts with <code class="nb">*</code>, <code class="nb">[</code>, <code class="nb">{</code>, <code class="nb">!</code>, <code class="nb">&amp;</code>, <code class="nb">|</code>, <code class="nb">&gt;</code>, <code class="nb">@</code>, <code class="nb">%</code> or a backtick must stand in quotes, and so must one that starts with <code class="nb">- </code> or <code class="nb">? </code> or is only <code class="nb">-</code> or <code class="nb">?</code>. An entry of <code class="nb">deny_paths</code> may start with <code class="nb">*</code> without quotes. In double quotes only <code class="nb">\"</code> and <code class="nb">\\</code> are changed, and in single quotes <code class="nb">''</code> stands for one. The quote that closes a text ends it: only a comma, the <code class="nb">]</code> of its list or a comment may follow. Without quotes, <code class="nb">true</code>, <code class="nb">false</code>, <code class="nb">null</code>, <code class="nb">~</code> and numbers are not texts; every other word is, <code class="nb">off</code>, <code class="nb">yes</code> and <code class="nb">no</code> too. <code class="nb">true</code>, <code class="nb">false</code> and <code class="nb">null</code> are meant in small letters or capitals of the letters A to Z, and no other letter counts as one of them. A number is an optional <code class="nb">-</code>, digits from <code class="nb">0</code> to <code class="nb">9</code>, and optionally a point with digits behind it; <code class="nb">-0</code> is 0. The other spellings that YAML reads as a number are errors and never texts: <code class="nb">+1</code>, <code class="nb">.5</code>, <code class="nb">1.</code>, <code class="nb">1e3</code>, <code class="nb">0x10</code> and <code class="nb">0o7</code> (with a small <code class="nb">x</code> and <code class="nb">o</code>), <code class="nb">.inf</code> and <code class="nb">.nan</code>. Where a whole number is wanted, <code class="nb">64.0</code> is an error.</li>
+          <li>A text may stand in single or double quotes. A quote opens a text only at its start: in <code class="nb">O'Brien</code> the apostrophe is a letter like any other. A text that starts with <code class="nb">*</code>, <code class="nb">[</code>, <code class="nb">{</code>, <code class="nb">!</code>, <code class="nb">&amp;</code>, <code class="nb">|</code>, <code class="nb">&gt;</code>, <code class="nb">@</code>, <code class="nb">%</code> or a backtick must stand in quotes, and so must one that starts with <code class="nb">- </code> or <code class="nb">? </code> or is only <code class="nb">-</code> or <code class="nb">?</code>. An entry of <code class="nb">deny_paths</code> may start with <code class="nb">*</code> without quotes. In double quotes only <code class="nb">\&quot;</code> and <code class="nb">\\</code> are changed, and in single quotes <code class="nb">''</code> stands for one. The quote that closes a text ends it: only a comma, the <code class="nb">]</code> of its list or a comment may follow. Without quotes, <code class="nb">true</code>, <code class="nb">false</code>, <code class="nb">null</code>, <code class="nb">~</code> and numbers are not texts; every other word is, <code class="nb">off</code>, <code class="nb">yes</code> and <code class="nb">no</code> too. <code class="nb">true</code>, <code class="nb">false</code> and <code class="nb">null</code> are meant in small letters or capitals of the letters A to Z, and no other letter counts as one of them. A number is an optional <code class="nb">-</code>, digits from <code class="nb">0</code> to <code class="nb">9</code>, and optionally a point with digits behind it; <code class="nb">-0</code> is 0. The other spellings that YAML reads as a number are errors and never texts: <code class="nb">+1</code>, <code class="nb">.5</code>, <code class="nb">1.</code>, <code class="nb">1e3</code>, <code class="nb">0x10</code> and <code class="nb">0o7</code> (with a small <code class="nb">x</code> and <code class="nb">o</code>), <code class="nb">.inf</code> and <code class="nb">.nan</code>. Where a whole number is wanted, <code class="nb">64.0</code> is an error.</li>
           <li><code class="nb">#</code> starts a comment at the beginning of a line or after a space, outside quotes.</li>
         </ul>
         <p>A reader <strong>MUST</strong> refuse the file, and say the line, for: a missing or unclosed <code class="nb">---</code>, a key it doesn't know at any level, a key that stands there twice, a value of the wrong type or outside its list, a key with nothing behind it, an empty entry, wrong indentation, and any other YAML such as anchors, tags and texts over several lines. A misspelt key is an error and never a weaker file. Where a file has more than one error, a reader <strong>SHOULD</strong> name the first from the top; a missing <code class="nb">guards_spec</code> is an error of line 1. A reader gives the same line for the same file every time.</p>
         <h3 id="versions">Versions</h3>
-        <p><code class="nb">guards_spec</code> <strong>MUST</strong> be there and <strong>MUST</strong> be <code class="nb">"1.0"</code> or <code class="nb">"1.1"</code>; <code class="nb">1.0</code> and <code class="nb">1.1</code> without quotes count as the same; <code class="nb">1</code> and <code class="nb">1.00</code> do not. A reader <strong>MUST</strong> refuse a version it doesn't know and say which one it needs, before any other error of that file, for example: <code>GUARDS.<wbr>md line 2: this file is written for 1.2, <wbr>and this program reads 1.0 and 1.1. Update the program</code>.</p>
-        <p>A later 1.x version can add keys, values and kinds. It keeps the meaning of every 1.0 file, and what is new does nothing where it isn't used. A reader refuses a key that is newer than the file's <code class="nb">guards_spec</code>. So a file needs the higher number only when it uses something from that version, and a program that doesn't know a rule never skips it in silence. From 1.1 that is <code class="nb">actions</code>; every other file can go on saying <code class="nb">"1.0"</code>.</p>
+        <p><code class="nb">guards_spec</code> <strong>MUST</strong> be there and <strong>MUST</strong> be <code class="nb">&quot;1.0&quot;</code> or <code class="nb">&quot;1.1&quot;</code>; <code class="nb">1.0</code> and <code class="nb">1.1</code> without quotes count as the same; <code class="nb">1</code> and <code class="nb">1.00</code> do not. A reader <strong>MUST</strong> refuse a version it doesn't know and say which one it needs, before any other error of that file, for example: <code>GUARDS.<wbr>md line 2: this file is written for 1.2, and this program reads 1.0 and 1.1. Update the program</code>.</p>
+        <p>A later 1.x version can add keys, values and kinds. It keeps the meaning of every 1.0 file, and what is new does nothing where it isn't used. A reader refuses a key that is newer than the file's <code class="nb">guards_spec</code>. So a file needs the higher number only when it uses something from that version, and a program that doesn't know a rule never skips it in silence. From 1.1 that is <code class="nb">actions</code>; every other file can go on saying <code class="nb">&quot;1.0&quot;</code>.</p>
         <h3 id="when-the-file-can-t-be-read">When the file can't be read</h3>
         <p>When a <code class="nb">GUARDS.md</code> is there and can't be read, the program <strong>MUST</strong> refuse the calls it covers until a person has corrected the file, in <code class="nb">dry-run</code> too. It <strong>MUST NOT</strong> go on with the defaults or with half of the file. Where there is no <code class="nb">GUARDS.md</code>, a program <strong>MAY</strong> use the defaults, and then says so.</p>
       </div>
@@ -507,7 +507,7 @@ guards_spec: "1.1"
             <tbody role="rowgroup">
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">presets</code></span></th>
-                <td role="cell" data-label="Default"><span class="cell"><code>[secrets, <wbr>pii, <wbr>financial, <wbr>clinical]</code></span></td>
+                <td role="cell" data-label="Default"><span class="cell"><code>[secrets, pii, financial, clinical]</code></span></td>
                 <td role="cell" data-label="Meaning"><span class="cell">The groups that are looked for (appendix A)</span></td>
               </tr>
               <tr role="row">
@@ -528,7 +528,7 @@ guards_spec: "1.1"
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">style</code></span></th>
                 <td role="cell" data-label="Default"><span class="cell"><code class="nb">placeholder</code></span></td>
-                <td role="cell" data-label="Meaning"><span class="cell"><code class="nb">placeholder</code> as above; <code class="nb">indexed-placeholder</code> numbers them (<code class="nb">[EMAIL_1]</code>); <code class="nb">mask</code> keeps the first three characters; <code class="nb">hash</code> writes a short sum, so that equal values stay equal; <code class="nb">category-tag</code> is another name for <code class="nb">placeholder</code>. A short value such as a phone number can be guessed back from <code class="nb">mask</code> and <code class="nb">hash</code>. Keys and passwords always become a placeholder</span></td>
+                <td role="cell" data-label="Meaning"><span class="cell"><code class="nb">placeholder</code> as above; <code><span class="nb">indexed-placeholder</span></code> numbers them (<code class="nb">[EMAIL_1]</code>); <code class="nb">mask</code> keeps the first three characters; <code class="nb">hash</code> writes a short sum, so that equal values stay equal; <code class="nb">category-tag</code> is another name for <code class="nb">placeholder</code>. A short value such as a phone number can be guessed back from <code class="nb">mask</code> and <code class="nb">hash</code>. Keys and passwords always become a placeholder</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">enabled</code></span></th>
@@ -548,7 +548,7 @@ guards_spec: "1.1"
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code>vault_<wbr>allow_<wbr>tools</code></span></th>
                 <td role="cell" data-label="Default"><span class="cell"><code class="nb">{}</code></span></td>
-                <td role="cell" data-label="Meaning"><span class="cell">Tools, and the arguments of each, that get the real value: <code>"billing.<wbr>lookup": ["email"]</code></span></td>
+                <td role="cell" data-label="Meaning"><span class="cell">Tools, and the arguments of each, that get the real value: <code>&quot;billing.<wbr>lookup&quot;: [&quot;email&quot;]</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">holdback_chars</code>, <code class="nb">max_token_chars</code>, <code class="nb">max_block_chars</code></span></th>
@@ -590,7 +590,7 @@ guards_spec: "1.1"
           <li><strong>It checks texts:</strong> it does what section 4 says at the steps it names, and passes the shared cases for running answers.</li>
           <li><strong>It applies rules for actions:</strong> it does what section 10 says for the calls it names, and says what it leaves out.</li>
         </ul>
-        <p>The shared cases are in <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json"><code>conformance/<wbr>guards-md-v1/<wbr>fixtures.<wbr>json</code></a>, in five lists: files that are read (<code class="nb">parseValid</code>), files that are refused (<code class="nb">parseInvalid</code>), a file with one from a subfolder (<code class="nb">mergeMonotonic</code>), a path against patterns (<code class="nb">denyPathCases</code>), and running answers (<code class="nb">streamingVectors</code>). What a case expects is a part of the result, with patterns in their long form (<code class="nb">x</code> as <code class="nb">**/x</code>, <code class="nb">x/</code> as <code class="nb">**/x/**</code>). A sixth list, <code>convertGuardrailsCases</code>, belongs to a tool and not to the format. A program <strong>MUST</strong> pass those for what it says it does. The cases say that a file is refused and not which line is named, and they don't show what sections 3 and 5 ask of a program at a call: a program shows that with tests of its own. Nothing here asks for a certain language, library, installer or service.</p>
+        <p>The shared cases are in <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json"><code>conformance/<wbr><span class="nb">guards-md-v1/</span><wbr>fixtures.<wbr>json</code></a>, in five lists: files that are read (<code class="nb">parseValid</code>), files that are refused (<code class="nb">parseInvalid</code>), a file with one from a subfolder (<code class="nb">mergeMonotonic</code>), a path against patterns (<code class="nb">denyPathCases</code>), and running answers (<code class="nb">streamingVectors</code>). What a case expects is a part of the result, with patterns in their long form (<code class="nb">x</code> as <code class="nb">**/x</code>, <code class="nb">x/</code> as <code class="nb">**/x/**</code>). A sixth list, <code>convertGu<wbr>ardrailsCases</code>, belongs to a tool and not to the format. A program <strong>MUST</strong> pass those for what it says it does. The cases say that a file is refused and not which line is named, and they don't show what sections 3 and 5 ask of a program at a call: a program shows that with tests of its own. Nothing here asks for a certain language, library, installer or service.</p>
       </div>
     </section>
 
@@ -612,7 +612,7 @@ guards_spec: "1.1"
         <p>Versions of this format from December 2026 used other names. A reader <strong>MUST</strong> still read such a file, as follows, and a program that writes files <strong>MUST NOT</strong> use these names:</p>
         <ul class="plain-list">
           <li><code class="nb">pii_redaction</code> is the older name of <code class="nb">redaction</code>. Its <code class="nb">deny_paths</code> counts like the one at the top. With both in one file, both lists count.</li>
-          <li><code class="nb">issuer</code>, <code class="nb">standard</code> and <code class="nb">license</code> are texts. <code class="nb">preset</code> is <code class="nb">coding-agent</code>, <code class="nb">support-vault</code>, <code class="nb">clinical-building-block</code> or <code class="nb">custom</code>. <code>allow_<wbr>subdir_<wbr>relax</code> is <code class="nb">true</code> or <code class="nb">false</code>. <code class="nb">premise_guard</code>, or <code class="nb">anti_gaslighting</code> but never both, is a map with <code class="nb">enabled</code>, <code class="nb">cue_gate</code> and <code class="nb">fail_open</code> (<code class="nb">true</code> or <code class="nb">false</code>), <code class="nb">min_confidence</code> (0 to 1) and <code class="nb">revisions</code> (<code class="nb">allow</code> or <code class="nb">deny</code>). A wrong value in one of them is an error as before. None of them does anything in this format. A library <strong>MAY</strong> use them for its own settings.</li>
+          <li><code class="nb">issuer</code>, <code class="nb">standard</code> and <code class="nb">license</code> are texts. <code class="nb">preset</code> is <code class="nb">coding-agent</code>, <code class="nb">support-vault</code>, <code><span class="nb">clinical-building-block</span></code> or <code class="nb">custom</code>. <code>allow_<wbr>subdir_<wbr>relax</code> is <code class="nb">true</code> or <code class="nb">false</code>. <code class="nb">premise_guard</code>, or <code class="nb">anti_gaslighting</code> but never both, is a map with <code class="nb">enabled</code>, <code class="nb">cue_gate</code> and <code class="nb">fail_open</code> (<code class="nb">true</code> or <code class="nb">false</code>), <code class="nb">min_confidence</code> (0 to 1) and <code class="nb">revisions</code> (<code class="nb">allow</code> or <code class="nb">deny</code>). A wrong value in one of them is an error as before. None of them does anything in this format. A library <strong>MAY</strong> use them for its own settings.</li>
           <li><code>memory_<wbr>write: verify_<wbr>and_<wbr>redact</code> counts as <code class="nb">redact</code>.</li>
         </ul>
         <p><code class="nb">redaction</code> and <code class="nb">pii_redaction</code> in one file is an error.</p>
@@ -638,7 +638,7 @@ guards_spec: "1.1"
     <section id="rules-for-actions-1-1" class="doc-section" aria-labelledby="rules-for-actions-1-1-title">
       <div class="wrap">
         <h2 id="rules-for-actions-1-1-title">10. Rules for actions (1.1)</h2>
-        <p><code class="nb">actions</code> is new in 1.1. It says which actions of an agent are refused, and which wait for a person's yes. An action is something that can't be taken back by editing a file: a package that is published, a deployment, files or data that are gone, money that is spent, a post or a mail that goes out. The rule holds whatever mode the agent runs in, also when it asks for no permission.</p>
+        <p><code class="nb">actions</code> is new in 1.1. It says which actions of an agent are refused, and which wait for a person's yes. An action is something that can't be taken back by editing a file: a package that is published, a deployment, files or data that are gone, money that is spent, a post or a mail that goes out. A rule also holds when the agent's own permission prompts are switched off.</p>
         <div class="code-frame">
           <div class="code-head">
             <span>GUARDS.md</span>
@@ -681,17 +681,17 @@ actions:
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">deploy</code></span></th>
                 <td role="cell" data-label="What it covers"><span class="cell">A change to what runs on a host, in a cluster or in the cloud, rolling it back or taking it down too</span></td>
-                <td role="cell" data-label="Examples"><span class="cell"><code class="nb">vercel --prod</code>, <code>kubectl apply -f app.<wbr>yml</code>, <code>terraform destroy</code></span></td>
+                <td role="cell" data-label="Examples"><span class="cell"><code class="nb">vercel --prod</code>, <code>kubectl apply <span class="nb">-f</span> app.<wbr>yml</code>, <code>terraform destroy</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">delete_data</code></span></th>
                 <td role="cell" data-label="What it covers"><span class="cell">Databases, tables, rows, buckets, volumes and repositories that are deleted or emptied</span></td>
-                <td role="cell" data-label="Examples"><span class="cell"><code>psql -c "DROP TABLE users"</code>, <code>aws s3 rm s3:/<wbr>/<wbr>backups --recursive</code></span></td>
+                <td role="cell" data-label="Examples"><span class="cell"><code>psql <span class="nb">-c</span> &quot;DROP TABLE users&quot;</code>, <code>aws s3 rm s3:/<wbr>/<wbr>backups <span class="nb">--recursive</span></code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">delete_files</code></span></th>
-                <td role="cell" data-label="What it covers"><span class="cell">Files that git can't bring back: anything outside the project except in temporary folders, the project's own folder or its <code class="nb">.git</code>, a folder or a pattern in the project that holds files git neither has nor ignores, and changes that are not committed</span></td>
-                <td role="cell" data-label="Examples"><span class="cell"><code>rm -rf ~/<wbr>Documents</code>, <code class="nb">git clean -fd</code>, <code class="nb">git reset --hard</code></span></td>
+                <td role="cell" data-label="What it covers"><span class="cell">Files and changes that git can't bring back, as listed below</span></td>
+                <td role="cell" data-label="Examples"><span class="cell"><code>rm <span class="nb">-rf</span> ~/<wbr>Documents</code>, <code class="nb">rm -rf .git</code>, <code class="nb">git clean -fd</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">spend_money</code></span></th>
@@ -706,7 +706,7 @@ actions:
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">send_email</code></span></th>
                 <td role="cell" data-label="What it covers"><span class="cell">A mail that goes out</span></td>
-                <td role="cell" data-label="Examples"><span class="cell"><code>mail -s Hello a@example.<wbr>com</code>, the tool <code>mcp_<wbr>_<wbr>gmail_<wbr>_<wbr>send_<wbr>email</code></span></td>
+                <td role="cell" data-label="Examples"><span class="cell"><code>mail <span class="nb">-s</span> Hello a@example.<wbr>com</code>, the tool <code>mcp_<wbr>_<wbr>gmail_<wbr>_<wbr>send_<wbr>email</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">send_message</code></span></th>
@@ -716,33 +716,50 @@ actions:
             </tbody>
           </table>
         </div>
+        <p>One call can belong to two names. <code>gh release create</code> is a release, and something for others to read. <code>terraform destroy</code> changes what runs, and deletes data. Then both rules count, and <code class="nb">deny</code> wins over <code class="nb">ask</code>. When both say the same, the answer names the one that stands first in the file.</p>
+        <p><code class="nb">delete_files</code> covers:</p>
+        <ul class="plain-list">
+          <li>anything outside the project, except in a temporary folder such as <code class="nb">/tmp</code></li>
+          <li>the project's own folder, and its <code class="nb">.git</code></li>
+          <li>a folder or a pattern in the project that holds a file git has no copy of, such as <code class="nb">rm -rf notes</code> and <code class="nb">rm *.csv</code></li>
+          <li>changes that are not committed, such as <code class="nb">git reset --hard</code> while there are some, and <code class="nb">rm src/app.js</code> while that file has some</li>
+        </ul>
+        <p>These aren't covered:</p>
+        <ul class="plain-list">
+          <li>a new file that is deleted by its own name, such as <code class="nb">rm notes.txt</code></li>
+          <li>what a build makes again, such as <code class="nb">dist</code>, <code class="nb">node_modules</code> and <code class="nb">*.log</code>, also where git has it</li>
+          <li>files that git ignores, except with <code class="nb">git clean -x</code></li>
+        </ul>
+        <p>In a project without git every folder and every pattern counts, apart from what a build makes again.</p>
         <p>The list of commands, web addresses and tools that count for each name is in <a href="https://github.com/framerslab/guards.md/blob/master/docs/actions.md">docs/actions.md</a>. It can grow. A program that applies these names <strong>SHOULD</strong> cover what the list holds, and <strong>MUST</strong> say what it leaves out.</p>
         <h3 id="a-rule">A rule</h3>
         <ul class="plain-list">
           <li>Behind one of the nine names stands <code class="nb">ask</code> or <code class="nb">deny</code>, or a map.</li>
           <li>The map has <code class="nb">decision</code> (<code class="nb">ask</code> or <code class="nb">deny</code>, required), <code class="nb">commands</code> and <code class="nb">tools</code> (lists of patterns). Under one of the nine names the patterns add to what the name covers.</li>
           <li>A name of your own takes a map with at least one pattern in <code class="nb">commands</code> or <code class="nb">tools</code>. It starts with a letter from <code class="nb">a</code> to <code class="nb">z</code>; after that come letters from <code class="nb">a</code> to <code class="nb">z</code>, digits and <code class="nb">_</code>, at most 64 characters in all. Any other name is an error, and so is a name of your own with only <code class="nb">ask</code> or <code class="nb">deny</code> behind it. So <code>publish_<wbr>packages: deny</code> is an error and never a rule that does nothing.</li>
-          <li>There is no <code class="nb">allow</code>. <code class="nb">actions: {}</code> has no rule. Without the key nothing in this section applies.</li>
-          <li><code class="nb">actions</code> in a file whose <code class="nb">guards_spec</code> is <code class="nb">"1.0"</code> is an error, and the message <strong>SHOULD</strong> say that it needs <code class="nb">"1.1"</code>.</li>
+          <li>There is no <code class="nb">allow</code>. To let one command of a name through, leave the name out and write patterns of your own for the others, for example <code class="nb">push_to_main</code> with <code>git push origin main*</code>.</li>
+          <li><code class="nb">actions: {}</code> has no rule. Without the key nothing in this section applies.</li>
+          <li>If a later version of this format defines a name of yours, files for earlier versions keep your meaning.</li>
+          <li><code class="nb">actions</code> in a file whose <code class="nb">guards_spec</code> is <code class="nb">&quot;1.0&quot;</code> is an error, and the message <strong>SHOULD</strong> say that it needs <code class="nb">&quot;1.1&quot;</code>.</li>
           <li><code class="nb">actions</code> counts only in the file at the top. Like every other key, a program leaves it alone in a subfolder's file.</li>
         </ul>
         <h3 id="what-a-program-does">What a program does</h3>
         <ul class="plain-list">
-          <li>It <strong>MUST</strong> judge a call before it runs. With <code class="nb">deny</code> it refuses the call. With <code class="nb">ask</code> it holds the call until a person has said yes to this one call, and refuses it when nobody can be asked.</li>
+          <li>It <strong>MUST</strong> judge a call before it runs. With <code class="nb">deny</code> it refuses the call. With <code class="nb">ask</code> it holds the call until a person has said yes to this one call, and refuses it when nobody can be asked. A program knows that from the agent it runs in, or from a setting.</li>
           <li>A call is judged as a whole. When one command in a line is covered, the whole line is refused or held. <code class="nb">deny</code> wins over <code class="nb">ask</code>, and a refusal by any other section of this page wins over both.</li>
-          <li>The answer names the action and what was seen of it, so that the agent can go on with the rest of its work. It <strong>MUST NOT</strong> hold a secret.</li>
-          <li>A dry run or a plan that changes nothing goes through, and so does reading: <code>npm publish --dry-run</code>, <code class="nb">terraform plan</code>, <code class="nb">gh pr view 5</code>.</li>
+          <li>The answer names the action and what was seen of it. Then the agent knows what to leave to a person, and can go on with the rest. The answer <strong>MUST NOT</strong> hold a secret.</li>
+          <li>The nine names let a dry run or a plan that changes nothing through, and reading too: <code>npm publish <span class="nb">--dry-run</span></code>, <code class="nb">terraform plan</code>, <code class="nb">gh pr view 5</code>. A pattern of your own counts wherever it fits, so <code class="nb">npm publish</code> in <code class="nb">commands</code> covers the dry run as well.</li>
           <li>Text is no command: <code class="nb">echo npm publish</code> and a commit message that speaks of it go through.</li>
           <li>Where a command starts a script of the project, such as <code class="nb">npm run release</code>, <code class="nb">make deploy</code> or <code class="nb">./release.sh</code>, a program <strong>SHOULD</strong> read the script and judge the commands in it. It doesn't have to find out which of them will run.</li>
-          <li>In <code class="nb">mode: dry-run</code> the program reports the rule and lets the call pass.</li>
-          <li>What was too much to read <strong>MUST</strong> be refused when the file has a rule.</li>
+          <li>A call that is too long or too deep to read <strong>MUST</strong> be refused when the file has a rule. A program <strong>SHOULD</strong> say where that begins.</li>
+          <li>In <code class="nb">mode: dry-run</code> the program reports what it would have refused or held, and lets the call pass, also one that was too much to read.</li>
           <li>A program <strong>MUST</strong> say what it doesn't look into. A command that a name doesn't cover, and a program that does something else than its name says, go through.</li>
         </ul>
-        <h3 id="patterns">Patterns</h3>
+        <h3 id="patterns-for-commands-and-tools">Patterns for commands and tools</h3>
         <p>A pattern fits the whole text it is compared with. <code class="nb">*</code> stands for any text, also for none, and <code class="nb">?</code> for one character; nothing else has a special meaning. The letters A to Z match in either case.</p>
         <ul class="plain-list">
-          <li><strong><code class="nb">commands</code></strong> is compared with every single command of a line, and with every command that one of them starts, such as behind <code class="nb">sudo</code>, <code class="nb">npx</code> or <code class="nb">sh -c</code>. Quotes are left out, words stand one space apart, and what stands in front of the program (<code class="nb">NAME=value</code>, its folder) may be left out. A pattern that does not end in <code class="nb">*</code> also fits when more words follow: <code class="nb">rm</code> fits <code class="nb">rm -rf dist</code> and not <code class="nb">rmdir dist</code>. A pattern with <code class="nb">|</code>, <code class="nb">;</code>, <code class="nb">&amp;</code>, <code class="nb">&lt;</code> or <code class="nb">&gt;</code> in it is also compared with the whole line, so <code class="nb">curl *|*sh</code> fits <code>curl -fsSL https:/<wbr>/<wbr>example.<wbr>com/<wbr>install.<wbr>sh | sh</code>.</li>
-          <li><strong><code class="nb">tools</code></strong> is compared with the name of the tool as the agent gives it, for example <code>mcp_<wbr>_<wbr>shop_<wbr>_<wbr>refund_<wbr>order</code>. In front of a single server the names come without <code class="nb">mcp__shop__</code>, and then a pattern is compared without it too.</li>
+          <li><strong><code class="nb">commands</code></strong> is compared with every single command of a line, and with every command that one of them starts: behind <code class="nb">sudo</code>, <code class="nb">npx</code> or <code class="nb">sh -c</code>, and in a script of the project that was read. Quotes are left out, words stand one space apart, and what stands in front of the program (<code class="nb">NAME=value</code>, its folder) may be left out. A pattern that does not end in <code class="nb">*</code> also fits when more words follow: <code class="nb">rm</code> fits <code class="nb">rm -rf dist</code> and not <code class="nb">rmdir dist</code>. Flags are words like any other, so <code class="nb">git push</code> fits <code>git push origin main</code> and not <code class="nb">git -C web push</code>. A pattern with <code class="nb">|</code>, <code class="nb">;</code>, <code class="nb">&amp;</code>, <code class="nb">&lt;</code> or <code class="nb">&gt;</code> in it is also compared with the whole line, so <code class="nb">curl *|*sh</code> fits <code>curl <span class="nb">-fsSL</span> https:/<wbr>/<wbr>example.<wbr>com/<wbr>install.<wbr>sh | sh</code>.</li>
+          <li><strong><code class="nb">tools</code></strong> is compared with the name of the tool as the agent gives it, for example <code>mcp_<wbr>_<wbr>shop_<wbr>_<wbr>refund_<wbr>order</code>. Agents write these names in different ways, and <code class="nb">*refund_order</code> fits in all of them. An MCP proxy stands in front of one server and sees its names without <code class="nb">mcp__shop__</code>. There a pattern is compared without it too, whatever the server is called. <code class="nb">mcp__shop__*</code> would then fit every tool, so it counts only where the program can tell that the server is <code class="nb">shop</code>.</li>
         </ul>
         <p>An empty pattern is an error. So is a pattern of only <code class="nb">*</code> and blanks, because it would cover every call.</p>
       </div>
@@ -764,7 +781,7 @@ actions:
     <section id="byog" class="doc-section" aria-labelledby="byog-title">
       <div class="wrap">
         <h2 id="byog-title">Appendix B. Patterns of your own</h2>
-        <p>A repository can add kinds of its own in <code>.<wbr>guards/<wbr>custom-detectors.<wbr>json</code>, for example for the tokens of a company. The file is data and holds no program:</p>
+        <p>A repository can add kinds of its own in <code>.<wbr>guards/<wbr><span class="nb">custom-detectors.</span><wbr>json</code>, for example for the tokens of a company. The file is data and holds no program:</p>
         <div class="code-frame">
           <div class="code-head">
             <span>GUARDS.md</span>
@@ -825,7 +842,7 @@ actions:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101l"></script>
-  <script type="module" src="/docs-nav.js?v=20270101l"></script>
+  <script type="module" src="/app.js?v=20270101n"></script>
+  <script type="module" src="/docs-nav.js?v=20270101n"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 // Shared by every page: the menu, copy buttons, wide tables, syntax highlights and the anonymous visit count.
-import { initSyntaxHighlighting } from './ui.js?v=20270101l';
+import { initSyntaxHighlighting } from './ui.js?v=20270101n';
 
 const PLAUSIBLE_IGNORE_KEY = 'plausible_ignore';
 
@@ -102,7 +102,7 @@ function initSiteMenu() {
   menu.addEventListener('focusout', (ev) => {
     if (isOpen() && ev.relatedTarget && !menu.contains(ev.relatedTarget) && ev.relatedTarget !== button) button.focus();
   });
-  window.matchMedia('(min-width: 47.5625em)').addEventListener('change', (ev) => {
+  window.matchMedia('(min-width: 62.0625em)').addEventListener('change', (ev) => {
     if (ev.matches && isOpen()) menu.hidePopover();
   });
 }
@@ -214,7 +214,7 @@ function initCopyButtons() {
 function initCodeStops() {
   // Without a way to notice a change, every box stays a stop.
   if (typeof ResizeObserver !== 'function' || typeof MutationObserver !== 'function') return;
-  const edge = (box) => box.toggleAttribute('data-goes-on', box.scrollWidth - box.clientWidth - box.scrollLeft > 2);
+  const edge = (box) => box.toggleAttribute('data-goes-on', box.scrollWidth - box.clientWidth - box.scrollLeft > 1);
   const update = (box) => {
     const more = box.scrollWidth > box.clientWidth + 1 || box.scrollHeight > box.clientHeight + 1;
     box.setAttribute('tabindex', more ? '0' : '-1');

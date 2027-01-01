@@ -362,9 +362,15 @@ export declare function coveringAction(policy: GuardsPolicy, call?: {
 /** Commands that another reader took apart already, as words, for `coveringAction` (its `found`): each is followed to what it starts. */
 export declare function readCommandWords(
   words: (string | { text: string; quoted?: boolean })[],
-  found: unknown[],
-  options?: { to?: string[]; handed?: (...args: unknown[]) => unknown; dir?: string; isAway?: boolean; scripts?: unknown; folder?: unknown },
+  run: { found: unknown[]; left: number; root?: string; scripts?: unknown; folder?: unknown; gitAlias?: unknown },
+  options?: { to?: (string | { text: string })[]; from?: string[]; fed?: string[][] | null; handed?: () => string | null; dir?: string; isAway?: boolean },
 ): void;
+
+/** The commands that a program in JavaScript, Python, Ruby, Perl or PHP hands to a shell or starts itself, one on each line. */
+export declare function commandsOfProgram(code: string, hint?: string): string;
+
+/** The script that the words of a shell command run: `release.sh` of `bash -eu release.sh`. Empty with -c, -n and -s, or without one. */
+export declare function scriptOfShell(words: { text: string }[]): string;
 
 /** What to answer when a rule covers a call. Without `canAsk` a rule that asks refuses. */
 export declare function actionAnswer(

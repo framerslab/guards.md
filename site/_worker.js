@@ -25,7 +25,7 @@ import {
   runRandomCutEquivalence,
   validateCustomDetectorsConfig,
 } from './tier0-engine.js';
-import { createDefaultGuardsPolicy, GuardsPolicyParseError, parseSubfolderPolicy } from './editor/reader.js?v=20270101l';
+import { createDefaultGuardsPolicy, GuardsPolicyParseError, parseSubfolderPolicy } from './editor/reader.js?v=20270101n';
 import { compilePolicyFromPrompt } from './guards-compiler.js';
 
 // Names of ours that show this site, other than www.guards.md. A page asked for on one of them is sent to www.guards.md, so that
@@ -56,7 +56,7 @@ const GO_VANITY_HTML = `<!doctype html>
 
 const MCP_INFO_JSON = {
   name: 'guards-md-remote',
-  version: '1.6.1',
+  version: '1.6.2',
   transport: 'streamable-http',
   endpoint: 'https://mcp.guards.md/mcp',
   spec: 'https://www.guards.md/spec/',
@@ -478,7 +478,7 @@ async function handleMcpJsonRpcItem(msg, env, origin) {
       result: {
         protocolVersion: requested,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'guards-md-remote', version: '1.6.1' },
+        serverInfo: { name: 'guards-md-remote', version: '1.6.2' },
       },
     };
   }

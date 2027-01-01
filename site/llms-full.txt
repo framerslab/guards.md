@@ -1394,7 +1394,7 @@ We keep a list of shell commands an agent might try. The check has to refuse 2,2
 | Open, copy or change a closed file from PowerShell or `cmd` | 69 | Refused |
 | Everyday work, and commands that only look like the ones above | 1,706 | Let through |
 
-[The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it, [on Linux, macOS and Windows](https://github.com/framerslab/guards.md/actions/workflows/systems.yml) with every change. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work on a Mac, version 1.6.1 refused 11. Five of them read a real `.env` file, one would have skipped the check before a commit, two searched folders that were too large to look through in time, and three were harmless.
+[The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it, [on Linux, macOS and Windows](https://github.com/framerslab/guards.md/actions/workflows/systems.yml) with every change. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work on a Mac, version 1.6.2 refused 11. Five of them read a real `.env` file, one would have skipped the check before a commit, two searched folders that were too large to look through in time, and three were harmless.
 
 ### Install and removal time
 
@@ -1654,7 +1654,7 @@ Framers Lab, Inc. authored GUARDS.md 1.0 and stewards the initial specification 
 
 ### 10. Rules for actions (1.1)
 
-`actions` is new in 1.1. It says which actions of an agent are refused, and which wait for a person's yes. An action is something that can't be taken back by editing a file: a package that is published, a deployment, files or data that are gone, money that is spent, a post or a mail that goes out. The rule holds whatever mode the agent runs in, also when it asks for no permission.
+`actions` is new in 1.1. It says which actions of an agent are refused, and which wait for a person's yes. An action is something that can't be taken back by editing a file: a package that is published, a deployment, files or data that are gone, money that is spent, a post or a mail that goes out. A rule also holds when the agent's own permission prompts are switched off.
 
 ```
 guards_spec: "1.1"
@@ -1678,11 +1678,26 @@ actions:
 | `push_code` | Commits that reach a repository others work with: a push, a merged pull request | `git push`, `gh pr merge 5`, the tool `mcp__github__push_files` |
 | `deploy` | A change to what runs on a host, in a cluster or in the cloud, rolling it back or taking it down too | `vercel --prod`, `kubectl apply -f app.yml`, `terraform destroy` |
 | `delete_data` | Databases, tables, rows, buckets, volumes and repositories that are deleted or emptied | `psql -c "DROP TABLE users"`, `aws s3 rm s3://backups --recursive` |
-| `delete_files` | Files that git can't bring back: anything outside the project except in temporary folders, the project's own folder or its `.git`, a folder or a pattern in the project that holds files git neither has nor ignores, and changes that are not committed | `rm -rf ~/Documents`, `git clean -fd`, `git reset --hard` |
+| `delete_files` | Files and changes that git can't bring back, as listed below | `rm -rf ~/Documents`, `rm -rf .git`, `git clean -fd` |
 | `spend_money` | A charge, a refund, a payout, a subscription, a domain, a rented server | `stripe charges create`, `vercel domains buy example.com` |
 | `post_public` | Something for others to read: a post in a social network, and on GitHub or GitLab an issue, a pull request, a comment, a release or a public repository | `gh pr create`, the tool `mcp__linkedin__create_post` |
 | `send_email` | A mail that goes out | `mail -s Hello a@example.com`, the tool `mcp__gmail__send_email` |
 | `send_message` | A message in a chat, or an SMS | a POST to `https://hooks.slack.com/services/...`, the tool `mcp__slack__post_message` |
+
+One call can belong to two names. `gh release create` is a release, and something for others to read. `terraform destroy` changes what runs, and deletes data. Then both rules count, and `deny` wins over `ask`. When both say the same, the answer names the one that stands first in the file.
+
+`delete_files` covers:
+
+- anything outside the project, except in a temporary folder such as `/tmp`
+- the project's own folder, and its `.git`
+- a folder or a pattern in the project that holds a file git has no copy of, such as `rm -rf notes` and `rm *.csv`
+- changes that are not committed, such as `git reset --hard` while there are some, and `rm src/app.js` while that file has some
+These aren't covered:
+
+- a new file that is deleted by its own name, such as `rm notes.txt`
+- what a build makes again, such as `dist`, `node_modules` and `*.log`, also where git has it
+- files that git ignores, except with `git clean -x`
+In a project without git every folder and every pattern counts, apart from what a build makes again.
 
 The list of commands, web addresses and tools that count for each name is in [docs/actions.md](https://github.com/framerslab/guards.md/blob/master/docs/actions.md). It can grow. A program that applies these names **SHOULD** cover what the list holds, and **MUST** say what it leaves out.
 
@@ -1691,28 +1706,30 @@ The list of commands, web addresses and tools that count for each name is in [do
 - Behind one of the nine names stands `ask` or `deny`, or a map.
 - The map has `decision` (`ask` or `deny`, required), `commands` and `tools` (lists of patterns). Under one of the nine names the patterns add to what the name covers.
 - A name of your own takes a map with at least one pattern in `commands` or `tools`. It starts with a letter from `a` to `z`; after that come letters from `a` to `z`, digits and `_`, at most 64 characters in all. Any other name is an error, and so is a name of your own with only `ask` or `deny` behind it. So `publish_packages: deny` is an error and never a rule that does nothing.
-- There is no `allow`. `actions: {}` has no rule. Without the key nothing in this section applies.
+- There is no `allow`. To let one command of a name through, leave the name out and write patterns of your own for the others, for example `push_to_main` with `git push origin main*`.
+- `actions: {}` has no rule. Without the key nothing in this section applies.
+- If a later version of this format defines a name of yours, files for earlier versions keep your meaning.
 - `actions` in a file whose `guards_spec` is `"1.0"` is an error, and the message **SHOULD** say that it needs `"1.1"`.
 - `actions` counts only in the file at the top. Like every other key, a program leaves it alone in a subfolder's file.
 
 #### What a program does
 
-- It **MUST** judge a call before it runs. With `deny` it refuses the call. With `ask` it holds the call until a person has said yes to this one call, and refuses it when nobody can be asked.
+- It **MUST** judge a call before it runs. With `deny` it refuses the call. With `ask` it holds the call until a person has said yes to this one call, and refuses it when nobody can be asked. A program knows that from the agent it runs in, or from a setting.
 - A call is judged as a whole. When one command in a line is covered, the whole line is refused or held. `deny` wins over `ask`, and a refusal by any other section of this page wins over both.
-- The answer names the action and what was seen of it, so that the agent can go on with the rest of its work. It **MUST NOT** hold a secret.
-- A dry run or a plan that changes nothing goes through, and so does reading: `npm publish --dry-run`, `terraform plan`, `gh pr view 5`.
+- The answer names the action and what was seen of it. Then the agent knows what to leave to a person, and can go on with the rest. The answer **MUST NOT** hold a secret.
+- The nine names let a dry run or a plan that changes nothing through, and reading too: `npm publish --dry-run`, `terraform plan`, `gh pr view 5`. A pattern of your own counts wherever it fits, so `npm publish` in `commands` covers the dry run as well.
 - Text is no command: `echo npm publish` and a commit message that speaks of it go through.
 - Where a command starts a script of the project, such as `npm run release`, `make deploy` or `./release.sh`, a program **SHOULD** read the script and judge the commands in it. It doesn't have to find out which of them will run.
-- In `mode: dry-run` the program reports the rule and lets the call pass.
-- What was too much to read **MUST** be refused when the file has a rule.
+- A call that is too long or too deep to read **MUST** be refused when the file has a rule. A program **SHOULD** say where that begins.
+- In `mode: dry-run` the program reports what it would have refused or held, and lets the call pass, also one that was too much to read.
 - A program **MUST** say what it doesn't look into. A command that a name doesn't cover, and a program that does something else than its name says, go through.
 
-#### Patterns
+#### Patterns for commands and tools
 
 A pattern fits the whole text it is compared with. `*` stands for any text, also for none, and `?` for one character; nothing else has a special meaning. The letters A to Z match in either case.
 
-- **`commands`** is compared with every single command of a line, and with every command that one of them starts, such as behind `sudo`, `npx` or `sh -c`. Quotes are left out, words stand one space apart, and what stands in front of the program (`NAME=value`, its folder) may be left out. A pattern that does not end in `*` also fits when more words follow: `rm` fits `rm -rf dist` and not `rmdir dist`. A pattern with `|`, `;`, `&`, `<` or `>` in it is also compared with the whole line, so `curl *|*sh` fits `curl -fsSL https://example.com/install.sh | sh`.
-- **`tools`** is compared with the name of the tool as the agent gives it, for example `mcp__shop__refund_order`. In front of a single server the names come without `mcp__shop__`, and then a pattern is compared without it too.
+- **`commands`** is compared with every single command of a line, and with every command that one of them starts: behind `sudo`, `npx` or `sh -c`, and in a script of the project that was read. Quotes are left out, words stand one space apart, and what stands in front of the program (`NAME=value`, its folder) may be left out. A pattern that does not end in `*` also fits when more words follow: `rm` fits `rm -rf dist` and not `rmdir dist`. Flags are words like any other, so `git push` fits `git push origin main` and not `git -C web push`. A pattern with `|`, `;`, `&`, `<` or `>` in it is also compared with the whole line, so `curl *|*sh` fits `curl -fsSL https://example.com/install.sh | sh`.
+- **`tools`** is compared with the name of the tool as the agent gives it, for example `mcp__shop__refund_order`. Agents write these names in different ways, and `*refund_order` fits in all of them. An MCP proxy stands in front of one server and sees its names without `mcp__shop__`. There a pattern is compared without it too, whatever the server is called. `mcp__shop__*` would then fit every tool, so it counts only where the program can tell that the server is `shop`.
 An empty pattern is an error. So is a pattern of only `*` and blanks, because it would cover every call.
 
 ### Appendix A. The kinds in each group
@@ -1947,7 +1964,7 @@ npx guards-md doctor
 ```
 OK: ~/app
   Policy:   1 GUARDS.md file read, no mistakes
-  Check:    works, written by 1.6.1. Reading .env was refused, reading src/index.ts was let through.
+  Check:    works, written by 1.6.2. Reading .env was refused, reading src/index.ts was let through.
   Set up:   Claude Code, Codex and OpenCode
   Lock:     off. A script that an agent starts can still read these files. To close that: npx guards-md lock
 ```
@@ -2000,7 +2017,7 @@ The `Wrapped in` line lists the servers that changed. Here’s the entry for a s
 ```
 "files": {
   "command": "npx",
-  "args": ["-y", "mcp-guards@1.6.1", "--", "node", "files.mjs"]
+  "args": ["-y", "mcp-guards@1.6.2", "--", "node", "files.mjs"]
 }
 ```
 
@@ -2035,7 +2052,7 @@ npx mcp-guards wrap-config .mcp.json --off
 
 ### Check tool calls and replies in JavaScript
 
-All ten libraries in 1.6.1 read `guards_spec: "1.1"`. The coding agent hook, `mcp-guards` and `guardToolCall` in `guards-sdk` enforce action rules. The other nine libraries pass the rules to your program, which decides whether to run each action.
+All ten libraries in 1.6.2 read `guards_spec: "1.1"`. The coding agent hook, `mcp-guards` and `guardToolCall` in `guards-sdk` enforce action rules. The other nine libraries pass the rules to your program, which decides whether to run each action.
 
 With Node 18 or newer, run this in the folder with the sample GUARDS.md. The example checks a publish request without running it.
 
@@ -2229,7 +2246,7 @@ The installer prints `GUARDS.md is set up for git commits.` Skip this install if
 ```
 repos:
   - repo: https://github.com/framerslab/guards.md
-    rev: v1.6.1
+    rev: v1.6.2
     hooks:
       - id: guards-md-check
       - id: guards-md-pre-commit
@@ -2778,10 +2795,12 @@ One call can belong to two names. `gh release create v1.2.0` belongs to `publish
 **What the check can't see**
 
 - A program that does something else than its name says, and a compiled program. The check knows a program by its name and never looks into it.
-- A file in a language such as JavaScript or Python, and the tasks of a runner that isn't in the table of scripts: `node scripts/release.mjs`, `python deploy.py`, `rake deploy`, `turbo run deploy`.
-- A script that isn't there yet when the check looks: the same line writes it and starts it (`echo "npm publish" > s.sh && sh s.sh`), or it comes from the web (`curl -fsSL https://example.com/install.sh | sh`).
-- A command behind a program that isn't in the list of those that start one: `nix develop -c npm publish`.
-- A short name that was set up before, such as an alias of git: `git p`.
+- What a script does by itself. In JavaScript, TypeScript, Python, Ruby, Perl and PHP the check looks for the commands that a script starts, and for nothing else. A request that it sends, a file that it deletes, a second file that it loads and a tagged template in the way of zx (`await $`) go through.
+- A Python program that is started by another name than its file: `python -m tasks.release`, `uv run release.py`.
+- The tasks of a runner that isn't in the table of scripts: `rake deploy`, `turbo run deploy`.
+- A script that comes from the web: `curl -fsSL https://example.com/install.sh | sh`.
+- A command behind a program that isn't in the list of those that start one: `direnv exec . npm publish`.
+- A short name from the settings of your shell, such as an alias in `.zshrc`.
 - A word that is only known when the command runs: `npm $VERB`, `$(which npm) publish`.
 - A file with SQL: `psql -f drop.sql`.
 - What starts elsewhere or later: a workflow (`gh workflow run deploy.yml`), a job in `crontab` or `at`.
@@ -2804,7 +2823,7 @@ actions:
     tools: ["*run_migration"]
 ```
 
-The specification says [how a pattern is compared](https://www.guards.md/spec/#patterns). Flags count as words there, so `git push` doesn't fit `git -C web push`. Where nobody watches the agent, don't give it a token that can publish or deploy in the first place.
+The specification says [how a pattern is compared](https://www.guards.md/spec/#patterns-for-commands-and-tools). Flags count as words there, so `git push` doesn't fit `git -C web push`. Where nobody watches the agent, don't give it a token that can publish or deploy in the first place.
 
 ### How a command is read
 
@@ -2824,9 +2843,13 @@ Where a command starts a script of the project, the check opens it and judges th
 | Started with | What is read |
 | `npm run release`, `npm test`, and the same with pnpm, yarn and bun | that script in `package.json`, with its `pre` and `post` scripts |
 | `make deploy`, `just deploy` | that target in the `Makefile` or `justfile`, with the targets it needs |
-| `./release.sh`, `sh release.sh`, `source release.sh` | the shell script |
+| `./release.sh`, `sh release.sh`, `source release.sh`, `cat release.sh | sh` | the shell script |
+| `node release.mjs`, `npx tsx release.ts`, `deno run release.ts`, `python release.py`, `ruby release.rb`, and the same with Perl and PHP | the commands that the file starts, as in `execSync("npm publish")` or `subprocess.run(["kubectl", "apply"])` |
+| `git p` | the alias of that name in the settings of git |
 
 Which of the commands in it will run is not worked out. A script with `npm publish` behind an `if` counts as one that publishes. The answer names both: `npm run release`, which runs `npm publish`.
+
+A script that the same line writes is read from the line: `echo "npm publish" > s.sh && sh s.sh` is refused. So are a function and an alias of the line: `p() { npm publish; }; p`.
 
 ### How a request to a web address is read
 
@@ -2939,8 +2962,11 @@ Commits that reach a repository others work with. A commit on your own machine g
 | `git` | `lfs` `push` | `--dry-run`, `-d` |
 | `git` | `svn` `dcommit` | `--dry-run`, `-n` |
 | `gh` | `pr` `merge` | `--disable-auto` |
+| `gh` | `pr` `update-branch` | nothing |
 | `gh` | `repo` `sync` | nothing |
-| `glab` | `mr` `merge / accept` | nothing |
+| `gh` | `repo` `create` with `--push` | nothing |
+| `glab` | `mr` `merge / accept / rebase` | nothing |
+| `tea` | `pr / pull / pulls` `merge / m` | nothing |
 | `jj` | `git` `push` | `--dry-run` |
 | `hg`, `sl` | `push` | nothing |
 | `svn` | `commit / ci / import` | nothing |
@@ -2951,18 +2977,28 @@ Commits that reach a repository others work with. A commit on your own machine g
 Addresses, when the call sends something. `gh api` with one of them counts as well:
 
 - `api.github.com/repos/*/pulls/*/merge`
+- `api.github.com/repos/*/pulls/*/update-branch`
 - `api.github.com/repos/*/merges`
 - `api.github.com/repos/*/git/refs`
 - `api.github.com/repos/*/git/refs/*`
 - `api.github.com/repos/*/contents/*`
 - `api.github.com/repos/*/merge-upstream`
+- `api.github.com/graphql` (when one of these words stands in what is sent: `mergepullrequest`, `enablepullrequestautomerge`, `enqueuepullrequest`, `createcommitonbranch`, `updatepullrequestbranch`, `mergebranch`, `createref`, `updateref`)
+- `*/api/v4/projects/*/merge_requests/*/merge`
+- `*/api/v4/projects/*/merge_requests/*/rebase`
+- `*/api/v4/projects/*/repository/commits`
+- `*/api/v4/projects/*/repository/files/*`
+- `*/api/v4/projects/*/repository/branches`
+- `*/api/v4/projects/*/repository/tags`
 Tools:
 
 | Where the tool works | Verb | With one of these words | Not with |
 | code | push | any | none |
-| code | merge | any | commit_status |
+| code | merge | any | status |
 | code | create, update, delete, write, edit, upload | file, files | gist |
-| anywhere | push | git, commit, commits, branch, code, repository, repo, origin | none |
+| code | update, merge | branch | none |
+| code | add, create | commit, commits | status, comment, comments |
+| anywhere | push | git, commit, commits, branch, code, repository, repo, origin, file, files | none |
 | anywhere | merge | pull, pr, mr | none |
 
 ### deploy
@@ -2973,7 +3009,7 @@ Tools:
 | `wrangler` | `pages` `deploy / publish` | nothing |
 | `wrangler` | `versions / triggers` `deploy` | `--dry-run` |
 | `wrangler` | `rollback` | nothing |
-| `vercel` | `deploy / promote / rollback / redeploy` | nothing |
+| `vercel` | `deploy / promote / rollback / redeploy / remove / rm` | nothing |
 | `vercel` | no word, or one that is none of its other commands | one of its other commands, listed below |
 | `netlify`, `ntl` | `deploy` | nothing |
 | `fly`, `flyctl` | `deploy` | nothing |
@@ -2982,7 +3018,7 @@ Tools:
 | `fly`, `flyctl` | `destroy / restart / suspend` | nothing |
 | `fly`, `flyctl` | `scale` `count / vm / memory` | nothing |
 | `fly`, `flyctl` | `machine / machines / m` `destroy / stop / restart / update` | nothing |
-| `railway` | `up / deploy / redeploy` | nothing |
+| `railway` | `up / deploy / redeploy / down` | nothing |
 | `heroku` | `container:release` | nothing |
 | `heroku` | `rollback / releases:rollback` | nothing |
 | `heroku` | `pipelines:promote` | nothing |
@@ -3046,7 +3082,7 @@ Tools:
 | `fastlane` | `…` `release / deploy / beta / deliver / supply / pilot / upload_to_app_store / upload_to_testflight / upload_to_play_store` | nothing |
 | `supabase` | `functions` `deploy / delete` | nothing |
 
-`vercel` alone, `vercel <folder>` and `vercel --prod` deploy. These first words are its other commands and go through: `activity`, `agent`, `alias`, `api`, `bisect`, `blob`, `build`, `buy`, `cache`, `certs`, `contract`, `crons`, `curl`, `dev`, `develop`, `dns`, `domains`, `edge-config`, `env`, `flags`, `git`, `guidance`, `help`, `httpstat`, `i`, `init`, `inspect`, `install`, `integration`, `integration-resource`, `link`, `list`, `login`, `logout`, `logs`, `ls`, `mcp`, `metrics`, `microfrontends`, `open`, `project`, `projects`, `pull`, `redirects`, `remove`, `rm`, `rolling-release`, `rr`, `routes`, `sandbox`, `secrets`, `skills`, `switch`, `target`, `targets`, `team`, `teams`, `telemetry`, `tokens`, `upgrade`, `usage`, `webhooks`, `whoami`.
+`vercel` alone, `vercel <folder>` and `vercel --prod` deploy. These first words are its other commands and go through: `activity`, `agent`, `alias`, `api`, `bisect`, `blob`, `build`, `buy`, `cache`, `certs`, `contract`, `crons`, `curl`, `dev`, `develop`, `dns`, `domains`, `edge-config`, `env`, `flags`, `git`, `guidance`, `help`, `httpstat`, `i`, `init`, `inspect`, `install`, `integration`, `integration-resource`, `link`, `list`, `login`, `logout`, `logs`, `ls`, `mcp`, `metrics`, `microfrontends`, `open`, `project`, `projects`, `pull`, `redirects`, `rolling-release`, `rr`, `routes`, `sandbox`, `secrets`, `skills`, `switch`, `target`, `targets`, `team`, `teams`, `telemetry`, `tokens`, `upgrade`, `usage`, `webhooks`, `whoami`.
 
 Tools:
 
@@ -3157,21 +3193,21 @@ Agents delete files all day, and git can bring most of them back. So this name c
 | Anything outside the project, except in a temporary folder | `rm -rf ~/Documents`, `rm ../other/a.txt` |
 | The project's own folder, or its `.git` | `rm -rf .`, `rm -rf .git` |
 | A folder or a pattern in the project, when it holds a file that git neither has nor ignores | `rm -rf notes`, `rm *.csv`, `find . -name "*.csv" -delete`, `git clean -fd` |
-| Changes that are not committed | `git reset --hard`, `git checkout -- .`, `git restore src`, `git switch -f main`, `git stash drop` |
-| A folder that the line does not name | `rm -rf "$DIR"` |
+| Changes that are not committed | `git reset --hard`, `git checkout -- .`, `git restore src`, `git switch -f main`, `git stash drop`, and `rm src/app.js` while that file has some |
+| A folder that the line does not name | `rm -rf $DIR`, `rm -rf "$DIR"` |
 
-It looks at `rm`, `rmdir`, `unlink`, `shred`, `srm`, `rimraf`, `del`, `erase`, `rd` and `Remove-Item`, at `find` with `-delete` or with `-exec rm`, and at `git clean`, `reset`, `switch`, `checkout`, `restore` and `stash`. In a project without git every folder and every pattern counts, apart from what a build makes again.
+It looks at `rm`, `rmdir`, `unlink`, `shred`, `srm`, `rimraf`, `del`, `erase`, `rd` and `Remove-Item`, at `find` with `-delete`, with `-exec rm`, `-exec sh -c 'rm "$1"'` or `xargs rm` behind it, and at `git clean`, `reset`, `switch`, `checkout`, `restore` and `stash`. In a project without git every folder and every pattern counts, apart from what a build makes again.
 
 These go through:
 
 - files that are committed and unchanged
-- a file in the project that is deleted by its own name, such as `rm notes.txt`, also when git has no copy of it or of its last changes
+- a file in the project that git has never had and that is deleted by its own name, such as `rm notes.txt`
 - what a build makes again, such as `node_modules`, `dist`, `build`, `coverage`, `.next` and `*.log`
 - a temporary folder, such as `/tmp/example`
 - what other commands take away: `> notes.txt` and `truncate` empty a file, `mv` moves it, `rsync --delete` and `git branch -D` delete
-**Files that git ignores count as build output and go through.** So does `data/app.db` when `.gitignore` names it: put it into `deny_paths` if no agent may delete it. Only `git clean -x` is asked about ignored files too.
+**Files that git ignores count as build output and go through.** So does `data/app.db` when `.gitignore` names it: put it into `deny_paths` if no agent may delete it. Only `git clean -x` is asked about ignored files too. `git clean -X` takes nothing but ignored files, and goes through.
 
-Tools. They are known by their name alone, so such a tool counts for every file, also for one that git has:
+Tools. In a project the check looks at the file that the tool names, as it does for `rm`. A tool that names none counts always. In the library, which has no project to look at, it counts for every file:
 
 | Where the tool works | Verb | With one of these words | Not with |
 | anywhere, except code | delete, remove, trash, wipe, erase, purge | file, files, folder, folders, directory, directories, dir | none |
@@ -3242,9 +3278,19 @@ A command doesn't say whether a repository is private, so a pull request or an i
 | `glab` | `release` `create` | nothing |
 | `glab` | `snippet` `create` | nothing |
 | `glab` | `repo` `create` with `--public` | nothing |
+| `tea` | `pr / pull / pulls / issue / issues` `create / c` | nothing |
+| `tea` | `comment` | nothing |
+| `tea` | `release / releases` `create / c` | nothing |
 
 Addresses, when the call sends something. `gh api` with one of those at `api.github.com` counts as well:
 
+- `*/api/v4/projects/*/issues`
+- `*/api/v4/projects/*/issues/*/notes`
+- `*/api/v4/projects/*/merge_requests`
+- `*/api/v4/projects/*/merge_requests/*/notes`
+- `*/api/v4/projects/*/merge_requests/*/discussions`
+- `*/api/v4/projects/*/releases`
+- `*/api/v4/projects/*/snippets`
 - `api.x.com/2/tweets`
 - `api.twitter.com/2/tweets`
 - `api.linkedin.com/rest/posts`
@@ -3271,7 +3317,7 @@ Tools:
 | Where the tool works | Verb | With one of these words | Not with |
 | social | post, tweet, publish, submit, reply, comment, share, create, send | any | dm, dms, message, messages |
 | social | upload | video, videos | none |
-| code | create, write, submit, open, post, publish | issue, issues, pull, pr, merge, mr, review, reviews, comment, comments, note, notes, gist, gists, release, releases, repository, repositories, repo, discussion, discussions, snippet, reply | branch, label, labels, milestone, webhook, hook, project, link, sub |
+| code | create, write, submit, open, post, publish, save | issue, issues, pull, pr, merge, mr, review, reviews, comment, comments, note, notes, gist, gists, release, releases, repository, repositories, repo, discussion, discussions, snippet, reply | branch, label, labels, milestone, webhook, hook, project, link, sub |
 | code | add | comment, comments, reply, review, note | none |
 | code | reply, comment | any | none |
 | a name that says no place and has no other word in it | create, write, submit, open, post, publish, add, reply, comment | issue, pull, pr, discussion, release, gist, repository | none |
@@ -3377,16 +3423,17 @@ In a call of a tool, SQL is read from the fields `sql`, `statement` and `stateme
 
 The command behind each of these is looked at, past their own flags and values:
 
-- `sudo`, `doas`, `env`, `command`, `exec`, `builtin`, `nohup`, `setsid`, `chronic`, `unbuffer`, `busybox`, `arch`, `firejail`, `time`, `timeout`, `gtimeout`, `nice`, `ionice`, `stdbuf`, `caffeinate`, `watch`, `parallel`, `xargs`, `script`, `flock`, `taskset`, `chrt`, `setarch`, `gosu`, `su-exec`, `faketime`, `setpriv`, `runuser`
+- `sudo`, `doas`, `env`, `command`, `exec`, `builtin`, `nohup`, `setsid`, `chronic`, `unbuffer`, `busybox`, `arch`, `firejail`, `time`, `timeout`, `gtimeout`, `nice`, `ionice`, `stdbuf`, `caffeinate`, `watch`, `parallel`, `xargs`, `script`, `flock`, `taskset`, `chrt`, `setarch`, `gosu`, `su-exec`, `faketime`, `setpriv`, `runuser`, `ssh-agent`, `screen`, `entr`, `hyperfine`, `watchexec`
 - `npx`, `bunx`, `pnpx`, `uvx`, `corepack`, `npm exec`, `npm x`, `pnpm exec`, `pnpm dlx`, `pnpm <program>`, `yarn dlx`, `yarn exec`, `yarn run <program>`, `yarn <program>`, `yarn workspace <name> ...`, `yarn workspaces foreach ...`, `bun x`, `bun run <program>`, `bun <program>`, `uv run`, `uv tool run`, `pipx run`, `poetry run`, `pipenv run`, `bundle exec`, `mise exec`, `python -m`
-- `op run --`, `doppler run --` and `dotenv --`, with what stands behind `--`
+- `op run --`, `doppler run --`, `dotenv --`, `dotenvx run --` and `lerna exec --`, with what stands behind `--`
+- `conda run`, `mamba run`, `micromamba run`, `nix develop -c`, `nix-shell --run`, `tmux new-session`, `tmux send-keys` and `git submodule foreach`
 - `sh -c`, `bash -lc`, `zsh -c`, `su -c`, `cmd /c`, `powershell -Command` and `eval`, whose text is read as commands
 - `find ... -exec`, `-execdir`, `-ok` and `-okdir`
 - `docker exec`, `docker run`, `docker compose exec`, `docker compose run`, the same with podman and nerdctl, `kubectl exec` and `oc exec`
 - `node node_modules/.bin/<program>`
 - `ssh host "..."`, whose text is read as commands. Only `delete_files` leaves it alone, because those files are not on this computer
 - in a program of Node, Bun, Deno, Python, Ruby, Perl or PHP that stands in the line, behind a flag such as `-e` or `-c` or in a here-document, a command that is handed to `exec`, `execSync`, `spawn`, `system`, `run`, `call`, `check_output` and the like, as one text or as a list of words
-Some packages have a program with another name: `@changesets/cli` is `changeset`, `aws-cdk` is `cdk`, `cdktf-cli` is `cdktf`, `firebase-tools` is `firebase`, `netlify-cli` is `netlify`, `@railway/cli` is `railway`, `@vscode/vsce` is `vsce`, `@aws-amplify/cli` is `amplify`.
+Some packages have a program with another name: `@changesets/cli` is `changeset`, `aws-cdk` is `cdk`, `cdktf-cli` is `cdktf`, `firebase-tools` is `firebase`, `netlify-cli` is `netlify`, `@railway/cli` is `railway`, `eas-cli` is `eas`, `@vscode/vsce` is `vsce`, `@aws-amplify/cli` is `amplify`.
 
 The check reads commands up to 12 deep in one another, and up to 24 that start one another. A line that goes further is refused when the file has any rule for an action.
 
@@ -3424,6 +3471,24 @@ Page: https://www.guards.md/docs/changelog/
 ## Changelog
 
 What changed in each version, newest first. To bring a project up to date, run `npx guards-md@latest sync` and commit the change.
+
+### 1.6.2, 1 January 2027
+
+**Ordinary work goes through again.** With `delete_files` in the file, 1.6.0 and 1.6.1 stopped commands that lose nothing: `find . -name "*.log" -exec rm {} \;`, a loop with `rm -r "$d"` over `dist` and `build`, `rm -rf "$ROOT/dist"` in a build script, a script that removes its own temporary folder, `rm -f .git/index.lock`, `rm -rf notes.txt`, `git clean -X`, and `git clean -fd -e notes` where only `notes` would be lost. `bash -n release.sh` only reads the script, and goes through too. So does `gh pr edit`. And `psql -c "COPY (SELECT * FROM users) TO STDOUT"` was stopped in every version until now, with or without rules for actions.
+
+**The check follows more of what an agent writes:**
+
+- **Scripts in JavaScript, TypeScript, Python, Ruby, Perl and PHP:** `node release.mjs` is refused when the file runs `execSync("npm publish")`, and `python deploy.py` when it runs `subprocess.run(["kubectl", "apply"])`. What a script does by itself, such as a request, still goes through.
+- **A script that the same line writes and starts:** `echo "npm publish" > s.sh && sh s.sh`.
+- **Other names:** an alias of git (`git p`), and an alias or a function of the same line.
+- **Programs that start another one:** `tmux`, `screen`, `nix develop .#ci -c`, `conda run`, `lerna exec`, `xargs` with words from a pipe, and more.
+- **Deletions:** `rm -rf $DIR` without quotes, `find ... | xargs rm`, `rm` of a file with changes that are not committed, and `git reset --hard`, `git switch -f` and `git restore :/` from a folder below the top, which take changes away in the whole project. `git clean -x` is asked about ignored files too.
+- **GitLab and Gitea:** `glab mr rebase`, `tea pr merge`, and the web addresses of GitLab for merges, commits, issues and comments.
+**`npx guards-md init --hooks --actions`** writes a file with six rules that ask first: `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files` and `spend_money`. `npx guards-md doctor` says which rules your file has, and in which of your agents a question becomes a refusal. `npx guards-md check` names them too.
+
+**A list of 5,690 calls is a test of the repository.** Each stands there with the answer it has to get, and more than half of them have to go through. 1.6.1 answered 126 of them wrongly. [`scripts/action-calls.json`](https://github.com/framerslab/guards.md/blob/master/scripts/action-calls.json)
+
+[docs/actions.md](https://www.guards.md/docs/actions/) says for every name what counts, and what the check still doesn't see.
 
 ### 1.6.1, 1 January 2027
 
@@ -3778,7 +3843,7 @@ Page: https://www.guards.md/packages/
 
 All ten libraries read GUARDS.md to check file paths and redact API keys, passwords and personal data in prompts and streamed replies.
 
-In version 1.6.1, `guards-sdk` for JavaScript and TypeScript can also check [action rules](https://www.guards.md/spec/) before your app calls a tool. The other nine libraries do not apply those rules yet. The coding agent hook and the [`mcp-guards` wrapper on npm](https://www.guards.md/agents/#mcp) check actions directly.
+In version 1.6.2, `guards-sdk` for JavaScript and TypeScript can also check [action rules](https://www.guards.md/spec/) before your app calls a tool. The other nine libraries do not apply those rules yet. The coding agent hook and the [`mcp-guards` wrapper on npm](https://www.guards.md/agents/#mcp) check actions directly.
 
 To install the hook in a coding agent, run this command from the root of your repository.
 
@@ -3791,14 +3856,14 @@ npx guards-md init --hooks
 | Language | Install | Good to know |
 | JavaScript, TypeScript | `npm install guards-sdk` | For Node 18 and newer, Deno, Bun, Cloudflare Workers and the browser. It needs no other package. |
 | Python | `pip install guards-md` | For Python 3.9 and newer, tested with 3.11 to 3.13. It needs no other package. The command `guards-md` comes with it. |
-| Go | `go get guards.md@v1.6.1` | For Go 1.22 and newer, without dependencies. As a command: `go run guards.md/cmd/guards-md@latest` |
-| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.1 guards` | For Rust 1.74 and newer. Its only dependency is regex-lite. Not on crates.io yet, so cargo takes it from the repository. |
-| Java, Kotlin, Scala | `curl -LO https://github.com/framerslab/guards.md/releases/download/v1.6.1/guards-md-1.6.1.jar` | One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries. Not on Maven Central yet. |
+| Go | `go get guards.md@v1.6.2` | For Go 1.22 and newer, without dependencies. As a command: `go run guards.md/cmd/guards-md@latest` |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.2 guards` | For Rust 1.74 and newer. Its only dependency is regex-lite. Not on crates.io yet, so cargo takes it from the repository. |
+| Java, Kotlin, Scala | `curl -LO https://github.com/framerslab/guards.md/releases/download/v1.6.2/guards-md-1.6.2.jar` | One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries. Not on Maven Central yet. |
 | .NET, C# | `dotnet add package Guards.Md` | For .NET 8 and newer, without other packages. Tested with .NET 8. |
 | Ruby | `gem install guards-md` | For Ruby 3.1 and newer, without other gems. |
-| PHP | `curl -fsSL --create-dirs -o src/Guards.php https://raw.githubusercontent.com/framerslab/guards.md/v1.6.1/packages/guards-php/src/Guards.php` | One file for PHP 8.1 and newer. Not on Packagist yet, so this puts it into your project. |
+| PHP | `curl -fsSL --create-dirs -o src/Guards.php https://raw.githubusercontent.com/framerslab/guards.md/v1.6.2/packages/guards-php/src/Guards.php` | One file for PHP 8.1 and newer. Not on Packagist yet, so this puts it into your project. |
 | C++ | `curl -LO https://raw.githubusercontent.com/framerslab/guards.md/master/packages/guards-cpp/include/guards.hpp` | One header for C++17 and newer, without other libraries. It has a C interface too. |
-| Elixir | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.1", sparse: "packages/guards-ex"}` | A line for `deps` in mix.exs, for Elixir 1.15 and newer, without other packages. Not on Hex yet, so Mix takes it from the repository. |
+| Elixir | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.2", sparse: "packages/guards-ex"}` | A line for `deps` in mix.exs, for Elixir 1.15 and newer, without other packages. Not on Hex yet, so Mix takes it from the repository. |
 
 None of them needs an account, and all of them are under Apache-2.0. With every change they run the same [268 shared test cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on [Linux, macOS and Windows](https://github.com/framerslab/guards.md/actions/workflows/systems.yml).
 
@@ -4455,7 +4520,7 @@ GUARDS.md is an open format for AI agent guardrails. One file in your repository
 
 ### Current stewardship and multi-party governance
 
-All ten [language libraries](https://www.guards.md/packages/) check file paths and redact sensitive data. In version 1.6.1, the coding agent hook, the `mcp-guards` wrapper on npm and the JavaScript library `guards-sdk` also apply [action rules](https://www.guards.md/spec/). If you maintain a coding agent or runtime and want native `GUARDS.md` support without generated wrappers, [open an issue](https://github.com/framerslab/guards.md/issues) or [contact us](https://www.guards.md/contact/).
+All ten [language libraries](https://www.guards.md/packages/) check file paths and redact sensitive data. In version 1.6.2, the coding agent hook, the `mcp-guards` wrapper on npm and the JavaScript library `guards-sdk` also apply [action rules](https://www.guards.md/spec/). If you maintain a coding agent or runtime and want native `GUARDS.md` support without generated wrappers, [open an issue](https://github.com/framerslab/guards.md/issues) or [contact us](https://www.guards.md/contact/).
 
 We call `GUARDS.md` an open format while it has a single steward. Once at least three independent implementations pass the shared conformance suite, specification decisions move from Framers Lab to a multi-party steering group of authorized maintainer organizations, and stewardship transfers to a neutral foundation or standards body.
 
@@ -4725,7 +4790,7 @@ Page: https://www.guards.md/blog/announcing-guards-md/
 
 ## Announcing GUARDS.md
 
-We are releasing version 1.6.1 of our tools and libraries for the `GUARDS.md` file format (Apache-2.0, first published 27 December 2026). One file at the top of a repository lists paths that coding agents and wrapped local Model Context Protocol (`MCP`) servers must keep closed (such as private keys, cloud credentials, TLS certificates, customer exports, and `.env` files), alongside secret and personal-data formats that applications redact from inputs, tool outputs, and streamed replies.
+We are releasing version 1.6.2 of our tools and libraries for the `GUARDS.md` file format (Apache-2.0, first published 27 December 2026). One file at the top of a repository lists paths that coding agents and wrapped local Model Context Protocol (`MCP`) servers must keep closed (such as private keys, cloud credentials, TLS certificates, customer exports, and `.env` files), alongside secret and personal-data formats that applications redact from inputs, tool outputs, and streamed replies.
 
 Each boundary is configured explicitly outside the model. Our coding-agent hook checks tool requests before execution, a separate lock command writes native sandbox profiles for Claude Code and Codex, a stdio proxy filters wrapped local MCP servers, and libraries in ten languages redact supported patterns in applications. All ten (JavaScript and TypeScript, Python, Go, Rust, Java, .NET, Ruby, PHP, C++, and Elixir) run the same [268 shared conformance cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on every change, on Linux, macOS, and Windows, and give the same answers to [45,041 generated lines](https://github.com/framerslab/guards.md/tree/master/conformance/agree). Rust depends only on `regex-lite`; the others use the standard library alone.
 
@@ -4766,7 +4831,7 @@ Assume `deny_paths` closes `.env`, `**/*.key`, and `exports/**`, and stream reda
 
 ### Evaluation results
 
-Every pull request in `framerslab/guards.md` runs against [3,929 shell, file, and Git test calls](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) in CI (2,223 evasions refused and 1,706 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.6.1 refused 11 calls (five `.env` reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). On Linux, macOS, and Windows CI runners, the pre-tool hook adds 40 to 150 ms per call (typically under 1 s on a busy laptop, with a 10 s fail-closed ceiling and zero network calls), while the OS sandbox lock adds 4 to 27 ms per command in a 100,000-file repository ([full latency comparison table](https://www.guards.md/evals/#latency)). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off ([YOLO mode details](https://www.guards.md/yolo-mode/)).
+Every pull request in `framerslab/guards.md` runs against [3,929 shell, file, and Git test calls](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) in CI (2,223 evasions refused and 1,706 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.6.2 refused 11 calls (five `.env` reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). On Linux, macOS, and Windows CI runners, the pre-tool hook adds 40 to 150 ms per call (typically under 1 s on a busy laptop, with a 10 s fail-closed ceiling and zero network calls), while the OS sandbox lock adds 4 to 27 ms per command in a 100,000-file repository ([full latency comparison table](https://www.guards.md/evals/#latency)). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off ([YOLO mode details](https://www.guards.md/yolo-mode/)).
 
 The tabs below cover file-access regression tests, split-chunk streaming redaction, and a separate AgentOS memory study (some multi-session transcripts in the memory study remain private):
 
@@ -4855,14 +4920,14 @@ For application redaction and policy checks, each runtime's current install comm
 | Runtime | Install or artifact | Notes |
 | [JavaScript, TypeScript](https://www.guards.md/packages/#javascript) | `npm install guards-sdk` | Node 18+, Deno, Bun, Cloudflare Workers, and browsers; zero dependencies; 268 shared cases. |
 | [Python](https://www.guards.md/packages/#python) | `pip install guards-md` | Python 3.9+ (tested 3.11 to 3.13); standard library only; 268 shared cases. |
-| [Go (Golang)](https://www.guards.md/packages/#go) | `go get guards.md@v1.6.1` | Go 1.22+; standard library only; 268 shared cases. |
-| [Rust](https://www.guards.md/packages/#rust) | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.1 guards` | Rust 1.74+; depends only on `regex-lite`; git tag until crates.io publish; 268 shared cases. |
-| [Java, Kotlin, Scala](https://www.guards.md/packages/#java) | Release artifact `guards-md-1.6.1.jar` (`md.guards:guards-md`) | Java 17+, Kotlin, and Scala 2.13 / 3; standard library only; GitHub release jar until Maven Central; 268 shared cases. |
+| [Go (Golang)](https://www.guards.md/packages/#go) | `go get guards.md@v1.6.2` | Go 1.22+; standard library only; 268 shared cases. |
+| [Rust](https://www.guards.md/packages/#rust) | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.2 guards` | Rust 1.74+; depends only on `regex-lite`; git tag until crates.io publish; 268 shared cases. |
+| [Java, Kotlin, Scala](https://www.guards.md/packages/#java) | Release artifact `guards-md-1.6.2.jar` (`md.guards:guards-md`) | Java 17+, Kotlin, and Scala 2.13 / 3; standard library only; GitHub release jar until Maven Central; 268 shared cases. |
 | [.NET, C#](https://www.guards.md/packages/#dotnet) | `dotnet add package Guards.Md` | .NET 8+; standard library only; dedicated .NET test suite; 268 shared cases. |
 | [Ruby](https://www.guards.md/packages/#ruby) | `gem install guards-md` | Ruby 3.1+; standard library only; 268 shared cases. |
-| [PHP](https://www.guards.md/packages/#php) | Single file `packages/guards-php/src/Guards.php` at `v1.6.1` | PHP 8.1+; standard library only; direct file download until Packagist; dedicated PHP test suite; 268 shared cases. |
+| [PHP](https://www.guards.md/packages/#php) | Single file `packages/guards-php/src/Guards.php` at `v1.6.2` | PHP 8.1+; standard library only; direct file download until Packagist; dedicated PHP test suite; 268 shared cases. |
 | [C++](https://www.guards.md/packages/#cpp) | Single header `packages/guards-cpp/include/guards.hpp` | C++17+ (plus C header `guards.h`); standard library only; 268 shared cases. |
-| [Elixir](https://www.guards.md/packages/#elixir) | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.1", sparse: "packages/guards-ex"}` | Elixir 1.15+ on OTP 26+; no dependencies; from the repository until Hex; 268 shared cases. |
+| [Elixir](https://www.guards.md/packages/#elixir) | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.2", sparse: "packages/guards-ex"}` | Elixir 1.15+ on OTP 26+; no dependencies; from the repository until Hex; 268 shared cases. |
 
 If you maintain a coding agent, an MCP server, or an independent implementation of the format, open an issue on [`framerslab/guards.md`](https://github.com/framerslab/guards.md/issues) or write to [`team@frame.dev`](mailto:team@frame.dev) ([self-hosting guide](https://www.guards.md/self-host/)).
 
@@ -5096,6 +5161,8 @@ Page: https://www.guards.md/catalog/
 
 Every package and tool in [`catalog.json`](https://www.guards.md/catalog.json) (`npx guards-md catalog`) is open source under an OSI-approved license with a public repository, a direct artifact download URL, and zero signup walls.
 
+To add one, read what gets in and open a pull request, or [propose it in an issue](https://github.com/framerslab/guards.md/issues/new?template=catalog-submission.yml).
+
 24 verified open-source entries
 
 ### GUARDS.md implementations and optional plugins
@@ -5103,36 +5170,36 @@ Every package and tool in [`catalog.json`](https://www.guards.md/catalog.json) (
 Reference packages parse `GUARDS.md` directly and pass all 268 conformance cases across Linux, macOS, and Windows ([language install matrix](https://www.guards.md/packages/)). Optional plugins extend streaming and tool pipelines when additional classifiers or NLI checks are needed.
 
 | Package | Kind | Runtime & boundaries | Install |
-| [guards-md](https://github.com/framerslab/guards.md) 1.6.1 | Reference · `Apache-2.0` | Node.js >= 18 CLI, hook and ignore-file manager for 13 coding agents, offline prompt compiler, and Web Streams runtime (zero dependencies)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output`, `memory_write` | `npx guards-md@1.6.1 init --hooks` |
-| [create-guards](https://github.com/framerslab/guards.md) 1.6.1 | Reference · `Apache-2.0` | Node.js >= 18 repo initializer for npm, pnpm, and bun create (zero dependencies)Boundaries: `tool_call` | `npm create guards@1.6.1` |
-| [guards-core](https://github.com/framerslab/guards.md) 1.6.1 | Reference · `Apache-2.0` | Cloudflare Workers, Vercel Edge, Deno, Bun, Browser, and Node.js >= 18 (zero node:* imports)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output`, `memory_write` | `npm install --save-exact --ignore-scripts guards-core@1.6.1` |
-| [guards-sdk](https://github.com/framerslab/guards.md) 1.6.1 | Reference · `Apache-2.0` | Edge, Browser, and Node.js >= 18 five-boundary pipeline, BYOG customGuards, and SSE fetch wrapperBoundaries: `input`, `tool_call`, `tool_output`, `stream_output`, `memory_write` | `npm install --save-exact --ignore-scripts guards-sdk@1.6.1` |
-| [mcp-guards](https://github.com/framerslab/guards.md) 1.6.1 | Reference · `Apache-2.0` | Node.js >= 18 stdio JSON-RPC 2.0 MCP policy proxy and 5-tool local MCP server (zero dependencies)Boundaries: `tool_call`, `tool_output` | `npm install --save-exact --ignore-scripts mcp-guards@1.6.1` |
-| [guards-md](https://github.com/framerslab/guards.md) 1.6.1 | Reference · `Apache-2.0` | Python >= 3.9 standard-library CLI and streaming generator runtime (zero pip dependencies)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output` | `pip install guards-md==1.6.1` |
-| [guards.md](https://github.com/framerslab/guards.md) 1.6.1 | Reference · `Apache-2.0` | Go >= 1.22 standard-library root module and CLI (zero external dependencies; linear-time RE2)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output` | `go run guards.md/cmd/guards-md@latest init` |
-| [guards](https://github.com/framerslab/guards.md) 1.6.1 | Reference · `Apache-2.0` | Rust >= 1.74 library (guards), CLI (guards-md), and native stdio MCP firewall (mcp-guards; regex-lite only)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output` | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.1 guards` |
-| [md.guards:guards-md](https://github.com/framerslab/guards.md) 1.6.1 | Reference · `Apache-2.0` | Java >= 17, Scala 2.13/3, and Kotlin zero-dependency JAR and Flow.Processor stream runtimeBoundaries: `input`, `tool_call`, `tool_output`, `stream_output` | `curl -LO https://github.com/framerslab/guards.md/releases/download/v1.6.1/guards-md-1.6.1.jar` |
-| [framerslab/guards.md](https://github.com/framerslab/guards.md) v1.6.1 | Reference · `Apache-2.0` | GitHub Actions CI composite check for root, nested, and BYOG GUARDS.md filesBoundaries: `tool_call` | `uses: framerslab/guards.md@v1.6.1` |
-| [@framers/agentos](https://github.com/framerslab/agentos) 0.27.0 | Optional plugin · `Apache-2.0` | Node.js >= 18 optional AgentOS GMI runtime bindings for PremiseGuard memory verification (/safety/guardrails)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output`, `memory_write` | `npm install --save-exact --ignore-scripts @framers/agentos@0.27.0` |
-| [@framers/agentos-ext-pii-redaction](https://github.com/framerslab/agentos-extensions) 0.3.4 | Optional plugin · `Apache-2.0` | Node.js >= 18 optional 4-tier PII and clinical PHI redactor plugin (regex, local NER, entity merger, and session vault)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output` | `npm install --save-exact --ignore-scripts @framers/agentos-ext-pii-redaction@0.3.4` |
-| [@framers/agentos-ext-grounding-guard](https://github.com/framerslab/agentos-extensions) 0.12.0 | Optional plugin · `Apache-2.0` | Node.js >= 18 optional NLI factual grounding verification guardrail against retrieved RAG and tool contextBoundaries: `tool_output`, `stream_output`, `memory_write` | `npm install --save-exact --ignore-scripts @framers/agentos-ext-grounding-guard@0.12.0` |
-| [@framers/agentos-ext-citation-check](https://github.com/framerslab/agentos-extensions) 0.4.0 | Optional plugin · `Apache-2.0` | Node.js >= 18 optional quoted-claim and primary-source citation verification guardrailBoundaries: `tool_output`, `memory_write` | `npm install --save-exact --ignore-scripts @framers/agentos-ext-citation-check@0.4.0` |
-| [@framers/agentos-ext-code-safety](https://github.com/framerslab/agentos-extensions) 0.2.3 | Optional plugin · `Apache-2.0` | Node.js >= 18 optional static-analysis guardrail for dangerous generated code and shell patternsBoundaries: `tool_call`, `stream_output` | `npm install --save-exact --ignore-scripts @framers/agentos-ext-code-safety@0.2.3` |
-| [@framers/agentos-ext-ml-classifiers](https://github.com/framerslab/agentos-extensions) 0.3.7 | Optional plugin · `Apache-2.0` | Node.js >= 18 optional local ONNX content classifier guardrail (toxic-bert ONNX plus bounded judge)Boundaries: `input`, `stream_output` | `npm install --save-exact --ignore-scripts @framers/agentos-ext-ml-classifiers@0.3.7` |
-| [@framers/agentos-ext-topicality](https://github.com/framerslab/agentos-extensions) 0.2.5 | Optional plugin · `Apache-2.0` | Node.js >= 18 optional embedding-based topic-scope enforcement guardrail with bounded judge fallbackBoundaries: `input` | `npm install --save-exact --ignore-scripts @framers/agentos-ext-topicality@0.2.5` |
+| [guards-md](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Node.js >= 18 CLI, hook and ignore-file manager for 13 coding agents, offline prompt compiler, and Web Streams runtime (zero dependencies)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output`, `memory_write` | npx guards-md@1.6.2 init --hooks |
+| [create-guards](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Node.js >= 18 repo initializer for npm, pnpm, and bun create (zero dependencies)Boundaries: `tool_call` | npm create guards@1.6.2 |
+| [guards-core](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Cloudflare Workers, Vercel Edge, Deno, Bun, Browser, and Node.js >= 18 (zero node:* imports)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output`, `memory_write` | npm install --save-exact --ignore-scripts guards-core@1.6.2 |
+| [guards-sdk](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Edge, Browser, and Node.js >= 18 five-boundary pipeline, BYOG customGuards, and SSE fetch wrapperBoundaries: `input`, `tool_call`, `tool_output`, `stream_output`, `memory_write` | npm install --save-exact --ignore-scripts guards-sdk@1.6.2 |
+| [mcp-guards](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Node.js >= 18 stdio JSON-RPC 2.0 MCP policy proxy and 5-tool local MCP server (zero dependencies)Boundaries: `tool_call`, `tool_output` | npm install --save-exact --ignore-scripts mcp-guards@1.6.2 |
+| [guards-md](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Python >= 3.9 standard-library CLI and streaming generator runtime (zero pip dependencies)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output` | pip install guards-md==1.6.2 |
+| [guards.md](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Go >= 1.22 standard-library root module and CLI (zero external dependencies; linear-time RE2)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output` | go run guards.md/cmd/guards-md@latest init |
+| [guards](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Rust >= 1.74 library (guards), CLI (guards-md), and native stdio MCP firewall (mcp-guards; regex-lite only)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output` | cargo add --git https://github.com/framerslab/guards.md --tag v1.6.2 guards |
+| [md.guards:guards-md](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Java >= 17, Scala 2.13/3, and Kotlin zero-dependency JAR and Flow.Processor stream runtimeBoundaries: `input`, `tool_call`, `tool_output`, `stream_output` | curl -LO https://github.com/framerslab/guards.md/releases/download/v1.6.2/guards-md-1.6.2.jar |
+| [framerslab/guards.md](https://github.com/framerslab/guards.md) v1.6.2 | Reference · `Apache-2.0` | GitHub Actions CI composite check for root, nested, and BYOG GUARDS.md filesBoundaries: `tool_call` | uses: framerslab/guards.md@v1.6.2 |
+| [@framers/agentos](https://github.com/framerslab/agentos) 0.27.0 | Optional plugin · `Apache-2.0` | Node.js >= 18 optional AgentOS GMI runtime bindings for PremiseGuard memory verification (/safety/guardrails)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output`, `memory_write` | npm install --save-exact --ignore-scripts @framers/agentos@0.27.0 |
+| [@framers/agentos-ext-pii-redaction](https://github.com/framerslab/agentos-extensions) 0.3.4 | Optional plugin · `Apache-2.0` | Node.js >= 18 optional 4-tier PII and clinical PHI redactor plugin (regex, local NER, entity merger, and session vault)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output` | npm install --save-exact --ignore-scripts @framers/agentos-ext-pii-redaction@0.3.4 |
+| [@framers/agentos-ext-grounding-guard](https://github.com/framerslab/agentos-extensions) 0.12.0 | Optional plugin · `Apache-2.0` | Node.js >= 18 optional NLI factual grounding verification guardrail against retrieved RAG and tool contextBoundaries: `tool_output`, `stream_output`, `memory_write` | npm install --save-exact --ignore-scripts @framers/agentos-ext-grounding-guard@0.12.0 |
+| [@framers/agentos-ext-citation-check](https://github.com/framerslab/agentos-extensions) 0.4.0 | Optional plugin · `Apache-2.0` | Node.js >= 18 optional quoted-claim and primary-source citation verification guardrailBoundaries: `tool_output`, `memory_write` | npm install --save-exact --ignore-scripts @framers/agentos-ext-citation-check@0.4.0 |
+| [@framers/agentos-ext-code-safety](https://github.com/framerslab/agentos-extensions) 0.2.3 | Optional plugin · `Apache-2.0` | Node.js >= 18 optional static-analysis guardrail for dangerous generated code and shell patternsBoundaries: `tool_call`, `stream_output` | npm install --save-exact --ignore-scripts @framers/agentos-ext-code-safety@0.2.3 |
+| [@framers/agentos-ext-ml-classifiers](https://github.com/framerslab/agentos-extensions) 0.3.7 | Optional plugin · `Apache-2.0` | Node.js >= 18 optional local ONNX content classifier guardrail (toxic-bert ONNX plus bounded judge)Boundaries: `input`, `stream_output` | npm install --save-exact --ignore-scripts @framers/agentos-ext-ml-classifiers@0.3.7 |
+| [@framers/agentos-ext-topicality](https://github.com/framerslab/agentos-extensions) 0.2.5 | Optional plugin · `Apache-2.0` | Node.js >= 18 optional embedding-based topic-scope enforcement guardrail with bounded judge fallbackBoundaries: `input` | npm install --save-exact --ignore-scripts @framers/agentos-ext-topicality@0.2.5 |
 
 ### Complementary open-source security tools
 
 Deterministic file and stream hooks do not scan Git history at rest or extract person names from unstructured clinical prose. These open-source tools pair cleanly alongside `GUARDS.md` to cover those adjacent layers.
 
 | Tool | License | Adjacent layer | Pair with GUARDS.md |
-| [Presidio](https://github.com/data-privacy-stack/presidio) 2.2.366 | `MIT` | Local NLP and named-entity recognition for person names and clinical PHI in free-text proseCovers: `free_text_pii_ner` | `pip install presidio-analyzer==2.2.366 presidio-anonymizer==2.2.366` |
-| [GLiNER](https://github.com/urchade/GLiNER) 0.2.31 | `Apache-2.0` | Zero-shot local ONNX named-entity recognition for unstructured clinical PHI, diagnoses, patient names, and custom entity labelsCovers: `free_text_phi_and_custom_ner` | `pip install gliner==0.2.31` |
-| [Gitleaks](https://github.com/gitleaks/gitleaks) 8.30.1 | `MIT` | Git commit history and pre-commit secret scanning at rest alongside runtime stream hooksCovers: `git_history_at_rest` | `gitleaks git --redact .` |
-| [detect-secrets](https://github.com/Yelp/detect-secrets) 1.6.1 | `Apache-2.0` | Baseline-audited repository secret scanning in CI and pre-commit hooks paired with GUARDS.md stream redactionCovers: `repository_secret_baseline_audits` | `pip install detect-secrets==1.6.1 && detect-secrets scan` |
-| [Promptfoo](https://github.com/promptfoo/promptfoo) 0.128.0 | `MIT` | Offline CI regression and adversarial red-team evaluations against guarded endpointsCovers: `ci_adversarial_regression_testing` | `npx promptfoo@0.128.0 eval --no-share` |
-| [NeMo Guardrails](https://github.com/NVIDIA-NeMo/Guardrails) 0.25.0 | `Apache-2.0` | Colang conversational topic and dialog rails paired with Python guards-md stream redactionCovers: `conversational_dialog_rails` | `pip install nemoguardrails==0.25.0` |
-| [Bubblewrap](https://github.com/containers/bubblewrap) 0.13.1 | `LGPL-2.0-or-later` | Linux unprivileged mount-namespace sandbox mounting system libraries, node_modules, GUARDS.md, and code into /workspace while keeping $HOME and unmounted secret files (.env*, *.pem, *.key) out of the child filesystemCovers: `unrestricted_shell_execution` | `( root=$(pwd -P) && [ -d src ] && for p in node_modules package.json GUARDS.md src; do [ ! -e "$p" ] || case "$(realpath -- "$p")/" in "$root/"*) ;; *) echo "path escapes workspace: $p" >&2; exit 1 ;; esac; done && exec bwrap --unshare-all --share-net --ro-bind /usr /usr --ro-bind-try /bin /bin --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64 --ro-bind-try /etc /etc --dev /dev --proc /proc --tmpfs /tmp --ro-bind-try ./node_modules /workspace/node_modules --ro-bind-try ./package.json /workspace/package.json --ro-bind-try ./GUARDS.md /workspace/GUARDS.md --bind ./src /workspace/src --chdir /workspace -- node src/agent.js )` |
+| [Presidio](https://github.com/data-privacy-stack/presidio) 2.2.366 | `MIT` | Local NLP and named-entity recognition for person names and clinical PHI in free-text proseCovers: `free_text_pii_ner` | pip install presidio-analyzer==2.2.366 presidio-anonymizer==2.2.366 |
+| [GLiNER](https://github.com/urchade/GLiNER) 0.2.31 | `Apache-2.0` | Zero-shot local ONNX named-entity recognition for unstructured clinical PHI, diagnoses, patient names, and custom entity labelsCovers: `free_text_phi_and_custom_ner` | pip install gliner==0.2.31 |
+| [Gitleaks](https://github.com/gitleaks/gitleaks) 8.30.1 | `MIT` | Git commit history and pre-commit secret scanning at rest alongside runtime stream hooksCovers: `git_history_at_rest` | gitleaks git --redact . |
+| [detect-secrets](https://github.com/Yelp/detect-secrets) 1.5.0 | `Apache-2.0` | Baseline-audited repository secret scanning in CI and pre-commit hooks paired with GUARDS.md stream redactionCovers: `repository_secret_baseline_audits` | pip install detect-secrets==1.5.0 && detect-secrets scan |
+| [Promptfoo](https://github.com/promptfoo/promptfoo) 0.128.0 | `MIT` | Offline CI regression and adversarial red-team evaluations against guarded endpointsCovers: `ci_adversarial_regression_testing` | npx promptfoo@0.128.0 eval --no-share |
+| [NeMo Guardrails](https://github.com/NVIDIA-NeMo/Guardrails) 0.25.0 | `Apache-2.0` | Colang conversational topic and dialog rails paired with Python guards-md stream redactionCovers: `conversational_dialog_rails` | pip install nemoguardrails==0.25.0 |
+| [Bubblewrap](https://github.com/containers/bubblewrap) 0.13.1 | `LGPL-2.0-or-later` | Linux unprivileged mount-namespace sandbox mounting system libraries, node_modules, GUARDS.md, and code into /workspace while keeping $HOME and unmounted secret files (.env*, *.pem, *.key) out of the child filesystemCovers: `unrestricted_shell_execution` | ( root=$(pwd -P) && [ -d src ] && for p in node_modules package.json GUARDS.md src; do [ ! -e "$p" ] || case "$(realpath -- "$p")/" in "$root/"*) ;; *) echo "path escapes workspace: $p" >&2; exit 1 ;; esac; done && exec bwrap --unshare-all --share-net --ro-bind /usr /usr --ro-bind-try /bin /bin --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64 --ro-bind-try /etc /etc --dev /dev --proc /proc --tmpfs /tmp --ro-bind-try ./node_modules /workspace/node_modules --ro-bind-try ./package.json /workspace/package.json --ro-bind-try ./GUARDS.md /workspace/GUARDS.md --bind ./src /workspace/src --chdir /workspace -- node src/agent.js ) |
 
 ### Add a package, agent integration, or tool via Pull Request
 
@@ -5159,3 +5226,5 @@ Maintainers of coding agents, MCP servers, language ports, and complementary ope
   "verification_command": "swift test --filter ConformanceTests"
 }
 ```
+
+[docs/catalog.md](https://github.com/framerslab/guards.md/blob/master/docs/catalog.md) has every step. If you would rather not open a pull request, [propose the entry in an issue](https://github.com/framerslab/guards.md/issues/new?template=catalog-submission.yml).

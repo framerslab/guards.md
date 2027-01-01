@@ -121,7 +121,7 @@ function made(address, { title, description, headline, main }) {
 const section = (id, title, body) => `    <section id="${id}" class="doc-section" aria-labelledby="${id}-title">\n      <div class="wrap">\n        <h2 id="${id}-title">${title}</h2>\n${body}\n      </div>\n    </section>`;
 const opening = (title, body) => `    <section class="doc-section page-intro">\n      <div class="wrap">\n        <h1>${title}</h1>\n${body}\n      </div>\n    </section>`;
 const places = { 'SPEC.md': '/spec/', 'docs/actions.md': '/docs/actions/', 'CHANGELOG.md': '/docs/changelog/' };
-const SPEC_PLACES = { '10-rules-for-actions-11': 'rules-for-actions-1-1', 'patterns-1': 'patterns' };
+const SPEC_PLACES = { '10-rules-for-actions-11': 'rules-for-actions-1-1' };
 const specPage = read('site/spec/index.html');
 function link(from) {
   return (href) => {

@@ -313,7 +313,7 @@ repos:
 
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)
 - **338 texts, one character at a time**, for the library. [`scripts/test-stream.mjs`](./scripts/test-stream.mjs)
-- **134 shared test cases** that every language version except .NET and PHP runs. [`conformance`](./conformance)
+- **162 shared test cases** that every language version except .NET and PHP runs. [`conformance`](./conformance)
 
 [The results](https://www.guards.md/evals/) include the failures.
 

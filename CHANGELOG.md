@@ -22,11 +22,15 @@ deny_paths:
 
 **A closed file is closed whatever `boundaries` say.** With `tool_call: off` or `flag` the library let a call to a closed file through. Only `mode: dry-run` does that now.
 
-**Patterns that would close nothing are errors.** `!keep.env`, `{a,b}.txt`, a backslash and `a**b` looked like rules and matched no file. The message says what to write instead. A key with nothing behind it and an empty entry are errors too.
+**A pattern that fits a folder closes everything in it, as in `.gitignore`.** `secrets` and `.ssh` closed only a file of that name, and nothing in a folder called so. `secrets/` works as before.
+
+**A long private key in a streamed answer is taken out whole** in every language. In some of them a part of a key of more than 2,048 characters came through.
+
+**Patterns that would close nothing are errors.** `!keep.env`, `{a,b}.txt`, a backslash, `a//b` and `a**b` looked like rules and matched no file. The message says what to write instead. A key with nothing behind it and an empty entry are errors too.
 
 **Smaller.** `issuer`, `standard`, `license`, `preset`, `allow_subdir_relax` and `premise_guard` are no part of the format any more. Files that hold them are still read. The default of `memory_write` is `redact`.
 
-**The specification is a third as long,** and the page on the site is made from [`SPEC.md`](./SPEC.md). It says how the format grows: a new key needs a new version number, and a program that meets a newer file says so and stops. All eight languages read the new form, and the shared test cases went from 69 to 134.
+**The specification is a third as long,** and the page on the site is made from [`SPEC.md`](./SPEC.md). It says how the format grows: a new key needs a new version number, and a program that meets a newer file says so and stops. All eight languages read the new form, and the shared test cases went from 69 to 162.
 
 ## 1.4.0, 31 December 2026
 

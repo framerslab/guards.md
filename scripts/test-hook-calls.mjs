@@ -230,6 +230,13 @@ for (const [file, want] of [['README.md', 'allowed'], ['lib/.env/g', 'refused']]
 // compose would read, and for these calls an env file that no ignore file keeps out.
 {
   put('apps/api/.env.local', 'KEY=made-up\n');
+  // A folder that nobody may look into, as the volume of a database in Docker is: nothing in it can be read, and nothing is wrong with the project.
+  const locked = path.join(project, 'volumes/pg');
+  const canLock = process.platform !== 'win32' && process.getuid() !== 0;
+  if (canLock) {
+    fs.mkdirSync(locked, { recursive: true });
+    fs.chmodSync(locked, 0o000);
+  }
   const py = (...lines) => `python3 - <<'EOF'\n${lines.join('\n')}\nEOF`;
   const allowed = [
     py('from pathlib import Path', 'import json', "names = sorted(str(f) for f in Path('clean').rglob('*.md'))", "Path('index.json').write_text(json.dumps(names))"),
@@ -240,6 +247,12 @@ for (const [file, want] of [['README.md', 'allowed'], ['lib/.env/g', 'refused']]
     'node --env-file=.env server.js -p 3000',
     'npx guards-md uninstall --help',
     'npx guards-md names',
+    // A program whose strings hold slashes and prose: no file can have a name that long. And a search pattern is no path.
+    py(`text = '/docs/${'a row of the table, '.repeat(40)}/x/'`, 'print(len(text))'),
+    `bash -c 'FILES="${'apps/web/src/app/page.tsx'.repeat(20)}"; echo "$FILES" | wc -c'`,
+    "python3 find.py '\\.env\\.example'",
+    "node scripts/find.js '\\.env\\.local'",
+    "for p in '\\.env\\.example' x; do python3 find.py \"$p\"; done",
     'for f in src/index.js; do cp "$f" "${f%.js}.bak.js"; done',
     'for f in src/*.js; do t=$(mktemp); tr -d "\\r" < "$f" > "$t" && mv "$t" "$f"; done',
     'grep -rl KEY .',
@@ -333,7 +346,12 @@ for (const [file, want] of [['README.md', 'allowed'], ['lib/.env/g', 'refused']]
     `node -p "require('vite').loadEnv('', '.', '')"`,
     `node -e "const {loadEnv}=require('vite'); const e=loadEnv('', '.', ''); console.log(e)"`,
   ];
+  if (canLock) allowed.push('ls volumes/pg', 'cat volumes/pg/PG_VERSION', 'du -sh volumes');
   await askAll([...allowed.map((command) => ({ command, want: 'allowed' })), ...refused.map((command) => ({ command, want: 'refused' }))]);
+  if (canLock) {
+    fs.chmodSync(locked, 0o755);
+    fs.rmSync(path.join(project, 'volumes'), { recursive: true });
+  }
   fs.rmSync(path.join(project, 'apps/api'), { recursive: true });
 }
 

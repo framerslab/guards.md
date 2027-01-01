@@ -840,10 +840,10 @@ function runHookRuntime(deps) {
   };
   function entryAt(file) {
     try {
-      return hFs.lstatSync(file);
+      return hFs.lstatSync(file, { throwIfNoEntry: false }); // asked of every folder of a search: an error for each that holds none takes time
     } catch (err) {
-      if (err.code === 'ENOENT' || err.code === 'ENOTDIR' ||
-          (err.code === 'ERR_INVALID_ARG_VALUE' && file.includes('\0'))) return undefined;
+      // No such name can be there, or nobody may look: then no file of that folder can be opened either.
+      if (/^(?:ENOENT|ENOTDIR|ENAMETOOLONG|ELOOP|EINVAL|EACCES|EPERM|ERR_INVALID_ARG_VALUE)$/.test(err.code)) return undefined;
       throw err;
     }
   }
@@ -3969,13 +3969,13 @@ function runHookRuntime(deps) {
       if (!changes && /^[\w.-]+:\d+(?:\/|$)/.test(text) && !exists(cwd, text)) return; // localhost:3000/.env is an address
       const at = (file, only) => {
         if (windows) file = windowsPath(file);
-        if (!changes && /[*?]/.test(file) && !exists(cwd, file)) return; // a pattern in quotes that opened to nothing
+        if (!changes && (windows ? /[*?]/ : /[*?\\]/).test(file) && !exists(cwd, file)) return; // a pattern in quotes that opened to nothing: '*.pem', '\.env\.example'
         if (!/^(?:\.{1,2}\/?)?$/.test(file) && (!only || exists(cwd, file))) look(cwd, file, changes, left);
       };
       for (const file of pathsOf(word, cwd)) at(file, must);
       const parts = /\s/.test(text) ? [] : text.split(windows ? /[=;,<@]|(?<!^[a-z]):/i : /[=:;,<@]/);
       for (const part of parts.length > 1 ? parts : []) at(part, there || (!changes && isOnlyWord(part)));
-      if (!windows && word.raw && word.raw.includes('\\')) at(word.raw.replace(/\\/g, '/'), must);
+      if (!windows && word.raw && word.raw.includes('\\')) at(word.raw.replace(/\\/g, '/'), must || !changes); // certs\server.pem where it is there: '\.env\.example' is a pattern
       if (word.given && word.given.includes('\\') && /\$\{?pwd\}?/i.test(word.given)) at(word.given.replace(/\$\{?pwd\}?/gi, cwd).replace(/\\/g, '/'), true); // $PWD\.env
     };
     // The words of a command that can be files: no flags, not what is left out, and which of them it writes.

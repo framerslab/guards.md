@@ -3023,29 +3023,38 @@ export function pathSpellings(raw) {
 
 // .en{v,x} names two files, and .en{v..x} three. The three signs stand for { , } that are not in quotes.
 const BRACE = { '{': '\uE000', ',': '\uE001', '}': '\uE002' };
-function eachOfBraces(word) {
-  let room = 1000;
-  const plain = (one) => one.replaceAll(BRACE['{'], '{').replaceAll(BRACE[','], ',').replaceAll(BRACE['}'], '}');
+const withBraces = (word) => word.replaceAll(BRACE['{'], '{').replaceAll(BRACE[','], ',').replaceAll(BRACE['}'], '}');
+// `room.names` is how many names all the braces of one call may give. {a..z}{a..z} alone gives 676. After that a star takes the place of the braces, and
+// the proxy looks which files fit.
+function eachOfBraces(word, room) {
   const each = (one) => {
-    const held = room > 0 && /\uE000([^\uE000\uE002]*)\uE002/.exec(one);
-    if (!held) return [plain(one)];
+    const held = /\uE000([^\uE000\uE002]*)\uE002/.exec(one);
+    if (!held) return [withBraces(one)];
     const range = /^(.)\.\.(.)$/.exec(held[1]);
     const from = range && range[1].charCodeAt(0);
-    const choices = range ? Array.from({ length: Math.abs(range[2].charCodeAt(0) - from) + 1 }, (_, i) => String.fromCharCode(from + (range[2] > range[1] ? i : -i))).slice(0, 100) : held[1].split(BRACE[',']);
-    room -= choices.length;
-    return choices.flatMap((choice) => each(one.slice(0, held.index) + choice + one.slice(held.index + held[0].length)));
+    const choices = range ? Array.from({ length: Math.min(100, Math.abs(range[2].charCodeAt(0) - from) + 1) }, (_, i) => String.fromCharCode(from + (range[2] > range[1] ? i : -i))) : held[1].split(BRACE[',']);
+    const put = (choice) => each(one.slice(0, held.index) + choice + one.slice(held.index + held[0].length));
+    if (choices.length > room.names) return put('*');
+    room.names -= choices.length;
+    return choices.flatMap(put);
   };
   if (!word.includes(BRACE['{'])) return [word];
-  return word.length > 4096 ? [plain(word)] : each(word); // no path is that long
+  return word.length > 4096 ? [withBraces(word)] : each(word); // no path is that long
 }
+
+// A shell reads ` and $( in single quotes, and behind a backslash, as text: git commit -m 'docs: `cat .env`'. These two signs stand for them there.
+const AS_TEXT = { '`': '\uE003', $: '\uE004' };
+const markText = (text) => text.replaceAll('`', AS_TEXT['`']).replaceAll('$(', `${AS_TEXT.$}(`);
+const asWritten = (word) => word.replaceAll(AS_TEXT['`'], '`').replaceAll(AS_TEXT.$, '$');
 
 // What $'...' holds: \x2e and \056 are a full stop.
 function withoutEscapes(text) {
   return text.replace(/\\(?:x([0-9a-f]{1,2})|u([0-9a-f]{1,4})|([0-7]{1,3})|([^]))/gi, (_all, hex, wide, octal, sign) => (sign ? { n: '\n', t: '\t', r: '\r' }[sign] ?? sign : String.fromCharCode(parseInt(hex ?? wide ?? octal, octal ? 8 : 16))));
 }
 
-// The words of a command as a shell would take them apart, one list for each command in it. `toFile` says behind which of <, > and << a word stands.
-function shellCommands(text, keepBackslash) {
+// The words of a command as a shell would take them apart, one list for each command in it. `toFile` says behind which of <, > and << a word stands,
+// `inside` holds the commands in the word's own $( ) and ` `.
+function shellCommands(text, keepBackslash, room) {
   const commands = [];
   let words = [];
   let word = null;
@@ -3053,8 +3062,11 @@ function shellCommands(text, keepBackslash) {
   let toFile = false;
   let braces = 0;
   const end = () => {
-    if (word !== null) for (const one of eachOfBraces(word)) words.push({ word: one, toFile });
-    if (word !== null) toFile = false;
+    if (word !== null) {
+      const inside = commandsInside(word).map((one) => asWritten(withBraces(one)));
+      eachOfBraces(word, room).forEach((one, i) => words.push({ word: asWritten(one), toFile, inside: i === 0 ? inside : [] }));
+      toFile = false;
+    }
     word = null;
     braces = 0;
   };
@@ -3068,15 +3080,19 @@ function shellCommands(text, keepBackslash) {
     const ch = text[i];
     if (quote) {
       if (ch === quote) quote = '';
-      else if (ch === '\\' && quote === '"' && !keepBackslash && /["\\$`]/.test(text[i + 1] || '')) word += text[i += 1];
+      else if (quote === "'") word += ch === '`' || (ch === '$' && text[i + 1] === '(') ? AS_TEXT[ch] : ch;
+      else if (ch === '\\' && /[$`]/.test(text[i + 1] || '')) word += (keepBackslash ? ch : '') + AS_TEXT[text[i += 1]];
+      else if (ch === '\\' && !keepBackslash && /["\\]/.test(text[i + 1] || '')) word += text[i += 1];
       else word += ch;
     } else if (ch === '$' && /["']/.test(text[i + 1] || '')) { // $'...' and $"..." are quotes too
       const held = /^\$'((?:[^'\\]|\\[^])*)'/.exec(text.slice(i, i + 4096));
-      word = (word ?? '') + (held ? withoutEscapes(held[1]) : '');
+      word = (word ?? '') + (held ? markText(withoutEscapes(held[1])) : '');
       if (held) i += held[0].length - 1;
     } else if (ch === '"' || ch === "'") {
       quote = ch;
       word ??= '';
+    } else if (ch === '\\' && /[$`]/.test(text[i + 1] || '')) {
+      word = (word ?? '') + (keepBackslash ? ch : '') + AS_TEXT[text[i += 1]];
     } else if (ch === '\\' && !keepBackslash) {
       i += 1;
       if (i < text.length && text[i] !== '\n') word = (word ?? '') + text[i];
@@ -3116,7 +3132,30 @@ const WRAPS_RE = /^(?:sudo|doas|env|time|nohup|command|exec|nice|ionice|timeout|
 const RUNS_TEXT_RE = /^(?:watch|ssh|su|doas|tmux|screen|script|parallel|nodemon|concurrently|entr|flock)$/;
 const SMALL_PROGRAM_RE = /^(?:python[\d.]*|pypy3?|node|deno|bun|ruby|perl|php)$/;
 const OPEN_CALL_RE = /(?:\bopen|\breadFileSync|\breadFile|\bcreateReadStream|\bfile_get_contents|\bfile|\b(?:File|IO)\.(?:read|open|readlines|foreach|binread))\s*\(?\s*(["'`])([^"'`\\\n]{1,1024})\1|\bPath\(\s*(["'])([^"'\\\n]{1,1024})\3\s*\)\s*\.\s*(?:read_text|read_bytes|open)\b/g;
-const openedIn = (program) => Array.from(program.matchAll(OPEN_CALL_RE), (held) => held[2] ?? held[4]);
+const RUNS_STRING_RE = /\b(?:exec|eval|compile|system|popen|run|call|check_output|spawn\w*|Function|sh|bash)\s*\(?\s*\[?\s*(?:(["'])[^"']*\1\s*,\s*)*[rbfu]{0,2}$/i;
+// Whether what stands at `at` is only said there: text = "open('.env')", or # never open('.env')
+function isSaid(program, at) {
+  const line = program.slice(Math.max(program.lastIndexOf('\n', at - 1) + 1, at - 400), at);
+  if (/^\s*(?:#|\/\/)/.test(line)) return true;
+  let quote = '';
+  let from = 0;
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] === '\\') i += 1;
+    else if (quote ? line[i] === quote : /["'`]/.test(line[i])) {
+      from = i;
+      quote = quote ? '' : line[i];
+    }
+  }
+  return quote !== '' && !RUNS_STRING_RE.test(line.slice(0, from));
+}
+function openedIn(program) {
+  const found = new Set();
+  for (const held of program.matchAll(OPEN_CALL_RE)) {
+    const one = held[2] ?? held[4];
+    if (!found.has(one) && !isSaid(program, held.index)) found.add(one);
+  }
+  return found;
+}
 
 // What is written with <<EOF is text, except when a shell or a small program reads it. `read` gets the line that starts it and the text, and gives back
 // what of it is a command.
@@ -3151,10 +3190,19 @@ function commandsInside(word) {
   return found;
 }
 
+// curl -d @.env, --data-binary=@.env and -F 'file=@.env;type=text/plain' send the file. In an address =@ says nothing.
+const sentIn = (word, before) => {
+  const value = /^(?:-[a-zA-Z]*[dF]|--(?:data(?:-binary|-ascii|-urlencode)?|json|form))$/.test(before) ? word : /^(?:-[a-zA-Z]*[dF](?=@|\w+=[@<])|--(?:data(?:-binary|-ascii|-urlencode)?|json|form)=)([^]+)$/.exec(word)?.[1];
+  return value && /(?:^|=)[@<]([^;]+)/.exec(value)?.[1];
+};
+
 // The files that a command plainly opens: the words that cat, grep, cp and their like are given, and open('...') in a one-line program. It does not
 // follow a command any further, as the check for coding agents does, so that a word which only looks like a file stops nobody's work.
-function commandFiles(text, found = [], depth = 0) {
+function commandFiles(text, found = [], depth = 0, room = { names: 2000, seen: new Set() }) {
   const push = (word, folder = '') => {
+    const key = `${folder}\0${word}`;
+    if (room.seen.has(key)) return;
+    room.seen.add(key);
     const paths = pathSpellings(word);
     found.push({ named: word, paths: folder ? [...paths, ...paths.map((one) => `${folder}/${one}`)] : paths, inCommand: true, pattern: /[*?[]/.test(word) });
   };
@@ -3166,7 +3214,7 @@ function commandFiles(text, found = [], depth = 0) {
   });
   for (const keepBackslash of shown.includes('\\') ? [false, true] : [false]) {
     let folder = '';
-    for (const words of shellCommands(shown, keepBackslash)) {
+    for (const words of shellCommands(shown, keepBackslash, room)) {
       const nameOf = (i) => (words[i]?.word || '').replace(/^.*[\\/](?=.)/, '').toLowerCase();
       const isKnown = (i) => Object.hasOwn(OPENS, nameOf(i)) || SMALL_PROGRAM_RE.test(nameOf(i)) || SHELL_NAME_RE.test(nameOf(i));
       let at = 0;
@@ -3177,17 +3225,20 @@ function commandFiles(text, found = [], depth = 0) {
       }
       let name = nameOf(at);
       const given = words.slice(at + 1);
-      if (name === 'cd' && given[0] && !/^(?:[~$-]|\/|[a-z]:)/i.test(given[0].word)) folder = folder ? `${folder}/${given[0].word}` : given[0].word;
-      if (depth < 4) for (const { word } of words) for (const inner of commandsInside(word)) commandFiles(inner, found, depth + 1);
+      if (name === 'cd' && given[0] && !/^(?:[~$-]|\/|[a-z]:)/i.test(given[0].word)) {
+        const next = folder ? `${folder}/${given[0].word}` : given[0].word;
+        folder = next.length > 1024 ? '' : next; // no project is that deep
+      }
+      if (depth < 4) for (const { inside } of words) for (const inner of inside) commandFiles(inner, found, depth + 1, room);
       if (SMALL_PROGRAM_RE.test(name)) for (const { word } of given) openedIn(word).forEach((one) => push(one, folder));
       if (depth < 4) {
         given.forEach(({ word }, i) => {
-          if (/\s/.test(word) && (RUNS_TEXT_RE.test(name) || (SHELL_NAME_RE.test(name) && (name === 'eval' || /^(?:-[a-z]*c|--?command|\/c)$/i.test(given[i - 1]?.word || ''))))) commandFiles(word, found, depth + 1);
+          if (/\s/.test(word) && (RUNS_TEXT_RE.test(name) || (SHELL_NAME_RE.test(name) && (name === 'eval' || /^(?:-[a-z]*c|--?command|\/c)$/i.test(given[i - 1]?.word || ''))))) commandFiles(word, found, depth + 1, room);
         });
       }
       if (/^(?:curl|wget)$/.test(name)) { // only what they send
         given.forEach(({ word }, i) => {
-          const sent = /^--(?:upload|post|body)-file=([^]+)$/.exec(word)?.[1] ?? (/^(?:-T|--(?:upload|post|body)-file)$/.test(given[i - 1]?.word || '') ? word : /(?:^|=)@([^;]+)/.exec(word)?.[1] ?? (/^file:/i.test(word) ? word : ''));
+          const sent = /^--(?:upload|post|body)-file=([^]+)$/.exec(word)?.[1] ?? (/^(?:-T|--(?:upload|post|body)-file)$/.test(given[i - 1]?.word || '') ? word : sentIn(word, given[i - 1]?.word || '') ?? (/^file:/i.test(word) ? word : ''));
           if (sent) push(sent, folder);
         });
         continue;

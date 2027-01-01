@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231z" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101a" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231z" />
-  <script src="/theme-init.js?v=20261231z"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231z" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101a" />
+  <script src="/theme-init.js?v=20270101a"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101a" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -332,14 +332,14 @@
           <li><strong>Cursor</strong> has been called <a href="https://grok.com/news/cursor-is-now-grok-build">Grok Build since 30 November 2026</a>. The installer writes <code>.cursor/hooks.json</code>, which <a href="https://cursor.com/docs/hooks.md">its Agents Window reads</a>. The Terminal UI reads <code>.grok/hooks</code>, and the installer does not write there.</li>
           <li><strong>Cline</strong> runs the check in its editor extension, once hooks are switched on in its settings. Its command line <a href="https://docs.cline.bot/customization/clineignore">looks for hooks in another folder</a>, and with <code class="nb">--yolo</code> it runs none.</li>
         </ul>
-        <p>The same command also leaves an ignore file and a note for Aider, Goose, Roo Code and Continue. That is a request the agent can overlook. For Windsurf it writes the file that older versions read, and the agent that has replaced it since does not.</p>
+        <p>The same command also leaves an ignore file and a note for Aider, Goose, Roo Code and Continue. That is a request the agent can overlook. <a href="/ignore-files/">The page on ignore files</a> has what the makers of eleven tools say about theirs. For Windsurf it writes the file that older versions read, and the agent that has replaced it since does not.</p>
       </div>
     </section>
 
     <section id="prompts-off" class="doc-section" aria-labelledby="prompts-off-title">
       <div class="wrap">
         <h2 id="prompts-off-title">Permission prompts off (YOLO mode)</h2>
-        <p>If you work with an agent all day, you have probably turned its permission prompts off. You can keep it that way and still have a short list of files that stay closed. We keep <a href="https://github.com/framerslab/guards.md/tree/master/examples/prompts-off">a longer list for this</a>, with cloud credentials, package tokens and Terraform state as well as <code>.env</code> and keys.</p>
+        <p>If you work with an agent all day, you have probably turned its permission prompts off. You can keep it that way and still have a short list of files that stay closed. We keep <a href="https://github.com/framerslab/guards.md/tree/master/examples/prompts-off">a longer list for this</a>, with cloud credentials, package tokens and Terraform state as well as <code>.env</code> and keys. <a href="/yolo-mode/">What the flag of each agent turns off</a></p>
         <p>The list is about files, and it does not make the agent careful. It can still delete, push and upload. When nobody is watching, give it a container or a virtual machine to work in.</p>
       </div>
     </section>
@@ -411,6 +411,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231z"></script>
+  <script type="module" src="/app.js?v=20270101a"></script>
 </body>
 </html>

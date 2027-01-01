@@ -1,5 +1,5 @@
-import { bindTabs } from '../ui.js?v=20261231z';
-import { PAUSE, bindSettings, mark, write } from './settings.js?v=20261231z';
+import { bindTabs } from '../ui.js?v=20270101a';
+import { PAUSE, bindSettings, mark, write } from './settings.js?v=20270101a';
 import {
   buildDemoPresets,
   matchDenyPath,
@@ -9,13 +9,13 @@ import {
   scanCustomDetectors,
   scanDeterministic,
   validateCustomDetectorsConfig,
-} from '../tier0-engine.js?v=20261231z';
+} from '../tier0-engine.js?v=20270101a';
 import {
   EARLY_AGENTS_MD_SAMPLE,
   STARTER_TEMPLATES,
   compilePolicyFromPrompt,
   withoutUsualSettings,
-} from '../guards-compiler.js?v=20261231z';
+} from '../guards-compiler.js?v=20270101a';
 
 function initCarousel(shellSel, trackSel, prevSel, nextSel) {
   const shell = document.querySelector(shellSel);

@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231z" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101a" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231z" />
-  <script src="/theme-init.js?v=20261231z"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231z" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101a" />
+  <script src="/theme-init.js?v=20270101a"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101a" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -187,6 +187,7 @@ glob_scan_max_depth = 3
 "**/*.key" = "deny"</pre>
         </div>
         <p><a href="https://learn.chatgpt.com/docs/permissions">Permission profiles</a> are in beta, says OpenAI. We tried this one with Codex 0.180.0 on a Mac, before we added the line <code class="nb">glob_scan_max_depth</code>. OpenAI <a href="https://learn.chatgpt.com/docs/permissions#deny-reads-with-exact-paths-or-globs">asks for that line</a> on Linux, WSL and Windows.</p>
+        <p>We have not tried the profile on Windows. <a href="https://github.com/openai/codex/issues/65402">A report to OpenAI from December 2026</a> says that deny entries did not stop a read there, with the <code class="nb">elevated</code> sandbox of Codex 0.169.0. It was open when we looked on 31 December 2026. On Windows, <a href="/ignore-files/#try">test the profile with a made-up value</a> before you rely on it.</p>
         <p>You can try the profile without a model. This asks for one character of the file, in case it is open:</p>
         <div class="code-frame">
           <div class="code-head">
@@ -301,7 +302,7 @@ glob_scan_max_depth = 3
       <div class="wrap">
         <h2 id="off-title">What switches the profile off</h2>
         <ul class="plain-list">
-          <li><code class="nb">--yolo</code>, which is short for <code><span class="nb">--dangerously-</span><span class="nb">bypass-approvals-</span><span class="nb">and-sandbox</span></code>. With it, <code class="nb">cat .env</code> printed the file. To work without questions and keep the sandbox, start Codex with <a href="https://learn.chatgpt.com/docs/agent-approvals-security#run-without-approval-prompts"><code class="nb">codex -a never</code></a>.</li>
+          <li><code class="nb">--yolo</code>, which is short for <code><span class="nb">--dangerously-</span><span class="nb">bypass-approvals-</span><span class="nb">and-sandbox</span></code>. With it, <code class="nb">cat .env</code> printed the file. To work without questions and keep the sandbox, start Codex with <a href="https://learn.chatgpt.com/docs/agent-approvals-security#run-without-approval-prompts"><code class="nb">codex -a never</code></a>. <a href="/yolo-mode/">The same flag in other agents</a></li>
           <li><code class="nb">--sandbox</code> on the command line, <code class="nb">workspace-write</code> included. That is the older kind of setting. In our try it dropped the profile, and the screen looked the same.</li>
           <li><code class="nb">sandbox_mode</code> in a config file. OpenAI says <a href="https://learn.chatgpt.com/docs/permissions">the two kinds of setting don't mix</a>, so take that line out.</li>
           <li>A command that you allow to run outside the sandbox, and MCP servers. <a href="https://learn.chatgpt.com/docs/permissions#what-profiles-control">The profile covers neither.</a></li>
@@ -346,7 +347,22 @@ glob_scan_max_depth = 3
     <section id="codexignore" class="doc-section" aria-labelledby="codexignore-title">
       <div class="wrap">
         <h2 id="codexignore-title">Is there a .codexignore?</h2>
-        <p>OpenAI's documentation describes none. <a href="https://github.com/openai/codex/issues/205">The request for one</a> is closed, and so is <a href="https://github.com/openai/codex/issues/2847">the longer one about sensitive files</a>. The profile above is the documented way. A line in <code>AGENTS.md</code> is read by the model, and no program enforces it.</p>
+        <p>OpenAI's documentation describes none. <a href="https://github.com/openai/codex/issues/205">The request for one</a> is closed, and so is <a href="https://github.com/openai/codex/issues/2847">the longer one about sensitive files</a>. The profile above is the documented way. A line in <code>AGENTS.md</code> is read by the model, and no program enforces it. <a href="/ignore-files/">Which ignore file other agents read</a></p>
+      </div>
+    </section>
+
+    <section id="already-read" class="doc-section" aria-labelledby="already-read-title">
+      <div class="wrap">
+        <h2 id="already-read-title">If Codex has already read your .env</h2>
+        <p>Make new keys at the services they belong to, and delete the old ones there. What Codex read was sent to the model. By default Codex also <a href="https://learn.chatgpt.com/docs/config-file/config-advanced">saves transcripts of your sessions</a> under <code>~/.codex</code>. This lists the files there that hold the name of a key, here <code class="nb">STRIPE_SECRET_KEY</code>:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Find the transcripts</span>
+            <button type="button" class="bar-btn" data-copy-target="#cx-find" aria-label="Copy: Find the transcripts">Copy</button>
+          </div>
+          <pre role="group" id="cx-find" class="code-body" tabindex="0" aria-label="Find the transcripts">grep <span class="nb">-rl</span> <span class="nb">STRIPE_SECRET_KEY</span> <span class="nb">~/.codex</span></pre>
+        </div>
+        <p>Inside a session, <a href="https://learn.chatgpt.com/docs/developer-commands"><code class="nb">/delete</code></a> deletes that session's transcript for good, OpenAI says. Run the search again afterwards.</p>
       </div>
     </section>
 
@@ -394,6 +410,6 @@ glob_scan_max_depth = 3
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231z"></script>
+  <script type="module" src="/app.js?v=20270101a"></script>
 </body>
 </html>

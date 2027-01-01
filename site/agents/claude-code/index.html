@@ -355,7 +355,7 @@
         </div>
         <ul class="plain-list">
           <li>It writes deny rules for the same files, and a hook that runs before every command and every file tool.</li>
-          <li><code class="nb">npm start</code> and <code>node <span class="nb">--env-file=.env</span> server.js</code> run. <code class="nb">cat .env</code>, a <code class="nb">grep -r</code> that would show a line of it, and a one-line program that opens it are refused.</li>
+          <li><code class="nb">npm start</code> and <code>node <span class="nb">--env-file=.env</span> server.js</code> run, as long as the sandbox above is off. <code class="nb">cat .env</code>, a <code class="nb">grep -r</code> that would show a line of it, and a one-line program that opens it are refused.</li>
           <li>A script that Claude writes and then runs is not looked into. That is what the sandbox is good at, and the two work together.</li>
           <li>It works on Windows too.</li>
         </ul>

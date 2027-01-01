@@ -1291,7 +1291,7 @@ We start the current release of each agent with its prompts off. In place of a r
 | GitHub Copilot CLI 1.0.129, folder trusted | Linux, macOS, Windows | Refused | Refused |
 | Codex 0.180.0, check approved | Linux, macOS, Windows | Refused | Has no file tool |
 | Codex in the ChatGPT app 26.1218, check approved | macOS | Refused | Has no file tool |
-| Codex 0.180.0, check not approved | Linux, macOS | **Got through** | Has no file tool |
+| Codex 0.180.0, before you approve the check | Linux, macOS, Windows | Not checked yet, so the file came back. Codex starts a project's check only after [your yes in `/hooks`](https://www.guards.md/agents/codex/#check) | Has no file tool |
 | OpenCode 2.7.0 | Linux | Refused | Refused |
 | OpenCode 1.19.6 | Linux, macOS | Refused | Refused |
 | Gemini CLI 0.74.1, folder trusted | Linux | Refused | Not judged: it would not open the file without us either |

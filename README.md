@@ -7,7 +7,7 @@
   </picture>
 </p>
 
-**A simple, open format for AI agent guardrails.** One file in your repository says what an AI agent may read, send and save. A program checks every call against it, before the call runs, so the guardrails are deterministic and still apply in YOLO mode.
+**A simple, open format for AI agent guardrails.** One file in your repository says what an AI agent may read, send and save. A program checks the agent's file, shell and MCP calls against it before they run, so the guardrails are deterministic and still apply in YOLO mode.
 
 | Where | Set it up | What it does |
 | --- | --- | --- |
@@ -75,7 +75,7 @@ We start the current release of each agent with its prompts off, against a scrip
 | Agent | Tested version | Prompts off with | `.env` by shell | `.env` by file tool | What is left to you |
 | --- | --- | --- | --- | --- | --- |
 | Claude Code | 2.1.358 | `--dangerously-skip-permissions` | refused | refused | Trust the folder when it asks. |
-| Codex | 0.180.0 | `--dangerously-bypass-approvals-and-sandbox` (`--yolo`) | refused after you approve the check | has none | Start `codex` in the folder once, trust the project, and approve the check in `/hooks`. Until then Codex skips it and says nothing. |
+| Codex | 0.180.0 | `--dangerously-bypass-approvals-and-sandbox` (`--yolo`) | refused after you approve the check | has none | Start `codex` in the folder once, trust the project, and approve the check in `/hooks`. Until then Codex skips it. In a terminal it asks you for a review, and `codex exec` says nothing. |
 | Codex in the ChatGPT app | 26.1218 | full access | refused after you approve the check | has none | "Trust folder", then **Review hooks** above the message box, or Settings > Hooks. An approval given in the CLI counts here too, and the other way round. |
 | GitHub Copilot CLI | 1.0.129 | `--yolo` | refused | refused | Trust the folder. Without that, Copilot skips the check and prints a warning. |
 | OpenCode 2 | 2.7.0 | `--auto` | refused | refused | Nothing. |
@@ -106,7 +106,7 @@ For those, run the agent in a container or a virtual machine with only the repos
 
 ## Next to AGENTS.md
 
-`AGENTS.md` tells a coding agent how to work in your project: how to build it, how to run the tests, which style to follow. The agent reads it and does its best. `GUARDS.md` sets the limits, and a program holds them on every call, whether the agent has read the file or not. `llms.txt` is for visitors of a website and says where the documentation is.
+`AGENTS.md` tells a coding agent how to work in your project: how to build it, how to run the tests, which style to follow. The agent reads it and does its best. `GUARDS.md` sets the limits, and a program holds them, whether the agent has read the file or not. `llms.txt` is for visitors of a website and says where the documentation is.
 
 `AGENTS.md` and `GUARDS.md` both sit at the top of the repository. The installer adds a short note to `AGENTS.md` that points at `GUARDS.md`.
 

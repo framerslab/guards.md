@@ -7,13 +7,21 @@ In a coding agent the check refuses a closed file before the agent opens it, als
 ## Use it
 
 - [Overview](https://www.guards.md/): what it is, how to set it up, and what it does not stop
-- [Agents](https://www.guards.md/agents/): Claude Code, Codex, OpenCode, Gemini CLI, Cursor, GitHub Copilot and Cline, and what each one needs
+- [Agents](https://www.guards.md/agents/): how to keep .env closed in Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot CLI and Antigravity, which we have started ourselves, and in Cursor (now Grok Build) and Cline, which we have not
+- [Claude Code](https://www.guards.md/agents/claude-code/): deny rules and the sandbox to paste, which commands get past deny rules alone, and the check
+- [Codex](https://www.guards.md/agents/codex/): a permission profile to paste, what each line closes, what switches it off, and the check that also runs with --yolo
+- [GitHub Copilot CLI](https://www.guards.md/agents/copilot/): its sandbox, its deny rules, content exclusion and the check
+- [Antigravity](https://www.guards.md/agents/antigravity/): what a deny rule closes, why it needs the sandbox, and the check
+- [OpenCode](https://www.guards.md/agents/opencode/): rules for versions 1 and 2, what --auto changes, and the plugin
+- [Ignore files](https://www.guards.md/ignore-files/): what .claudeignore, .cursorignore, .geminiignore and others cover in eleven coding agents, and the setting that closes .env in each
+- [YOLO mode](https://www.guards.md/yolo-mode/): what the flag of each agent turns off, what still holds, and a list of files to keep closed
 - [Questions and answers](https://www.guards.md/faq/)
 - [Editor](https://www.guards.md/editor/): write and check a GUARDS.md in the browser
 
 ## Look closer
 
-- [Evals](https://www.guards.md/evals/): what happened when we started each agent with its prompts off
+- [AI agent guardrails](https://www.guards.md/guardrails/): the kinds there are, who decides in each, and what each one leaves open
+- [Evals](https://www.guards.md/evals/): of 85 commands that print a closed file, 11 got past GUARDS.md in Claude Code on a Mac; with Claude Code's own deny rules it was 55, and with nothing all 85
 - [Specification](https://www.guards.md/spec/): the file format, line by line
 - [Schema](https://www.guards.md/schemas/guards-md-v1.schema.json)
 - [An example file](https://www.guards.md/GUARDS.md)
@@ -30,3 +38,4 @@ In a coding agent the check refuses a closed file before the agent opens it, als
 - [The text of all pages](https://www.guards.md/llms-full.txt)
 - [Packages as data](https://www.guards.md/catalog.json)
 - [AGENTS.md, GUARDS.md and llms.txt: which file does what](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/)
+- [GUARDS.md and GUARDRAILS.md](https://www.guards.md/blog/guards-md-and-guardrails-md/): two open formats from different makers, side by side

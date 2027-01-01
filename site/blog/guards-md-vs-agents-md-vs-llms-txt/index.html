@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>AGENTS.md, GUARDS.md and llms.txt: which file does what</title>
+  <title>AGENTS.md guardrails: what to put there and in GUARDS.md</title>
   <meta name="description" content="AGENTS.md tells an agent how to work. GUARDS.md holds the guardrails: which files stay closed, checked by a program. llms.txt says where the documentation is." />
   <link rel="canonical" href="https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/" />
@@ -11,9 +11,9 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
-  <meta property="og:title" content="AGENTS.md, GUARDS.md and llms.txt: which file does what" />
+  <meta property="og:title" content="AGENTS.md guardrails: what to put there and in GUARDS.md" />
   <meta property="og:description" content="AGENTS.md tells an agent how to work. GUARDS.md holds the guardrails: which files stay closed, checked by a program. llms.txt says where the documentation is." />
-  <meta name="twitter:title" content="AGENTS.md, GUARDS.md and llms.txt: which file does what" />
+  <meta name="twitter:title" content="AGENTS.md guardrails: what to put there and in GUARDS.md" />
   <meta name="twitter:description" content="AGENTS.md tells an agent how to work. GUARDS.md holds the guardrails: which files stay closed, checked by a program. llms.txt says where the documentation is." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/" />
@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231x" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231y" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231x" />
-  <script src="/theme-init.js?v=20261231x"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231x" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231y" />
+  <script src="/theme-init.js?v=20261231y"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231y" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -47,7 +47,7 @@
         },
         "headline": "AGENTS.md, GUARDS.md and llms.txt: which file does what",
         "datePublished": "2026-12-30",
-        "dateModified": "2026-12-31",
+        "dateModified": "2027-01-01",
         "author": {
           "@type": "Organization",
           "name": "Framers Lab, Inc.",
@@ -151,7 +151,7 @@
       <div class="wrap">
         <p class="breadcrumb"><a href="/blog/">Engineering notes</a> · <time datetime="2026-12-30">30 December 2026</time></p>
         <h1>AGENTS.md, GUARDS.md and llms.txt: which file does what</h1>
-        <p class="prose">A repository can hold three files for AI tools, and their names look alike. They have different readers and do different jobs. Here is what each one is for, with one project as the example. AGENTS.md is advice that a model reads. The guardrails are in GUARDS.md, and a program checks them.</p>
+        <p class="prose">AGENTS.md is read by the model, which follows it as well as it can. GUARDS.md is read by a program, which checks the agent's file, shell and MCP calls before they run. Put working instructions in the first and closed files in the second. This note shows both in one project, and llms.txt as the third.</p>
       </div>
     </section>
 
@@ -249,7 +249,7 @@ echo "exit $?"</pre>
       <div class="wrap">
         <h2 id="which-title">Which ones do you need?</h2>
         <p>Start with <code>AGENTS.md</code> if you use a coding agent at all. Add <code>GUARDS.md</code> when there is something in the folder that the agent should not see, which is true for most projects with a <code>.env</code> file. Add <code>llms.txt</code> when you publish documentation that other people's tools should find.</p>
-        <p><a href="/">Set up GUARDS.md</a> · <a href="/evals/">What we tested</a></p>
+        <p><a href="/">Set up GUARDS.md</a> · <a href="/evals/">What we tested</a> · <a href="/guardrails/">The kinds of guardrails for AI agents</a> · <a href="/blog/guards-md-and-guardrails-md/">GUARDS.md and GUARDRAILS.md side by side</a></p>
       </div>
     </section>
     </article>
@@ -285,6 +285,6 @@ echo "exit $?"</pre>
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231x"></script>
+  <script type="module" src="/app.js?v=20261231y"></script>
 </body>
 </html>

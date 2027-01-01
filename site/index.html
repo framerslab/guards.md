@@ -20,20 +20,20 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231x" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231y" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231x" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231y" />
   <meta property="og:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
   <meta property="og:description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta name="twitter:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
   <meta name="twitter:description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/" />
-  <script src="/theme-init.js?v=20261231x"></script>
-  <link rel="modulepreload" href="/ui.js?v=20261231x" />
-  <link rel="stylesheet" href="/styles.css?v=20261231x" />
+  <script src="/theme-init.js?v=20261231y"></script>
+  <link rel="modulepreload" href="/ui.js?v=20261231y" />
+  <link rel="stylesheet" href="/styles.css?v=20261231y" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -52,8 +52,7 @@
         },
         "sameAs": [
           "https://www.linkedin.com/company/framerslab/",
-          "https://github.com/framerslab/guards.md",
-          "https://github.com/framerslab/agentos",
+          "https://github.com/framerslab",
           "https://agentos.sh",
           "https://twitter.com/framerslab"
         ]
@@ -83,6 +82,7 @@
         "softwareVersion": "1.3.8",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "url": "https://www.guards.md/",
+        "sameAs": "https://www.npmjs.com/package/guards-md",
         "downloadUrl": "https://registry.npmjs.org/guards-md/-/guards-md-1.3.8.tgz",
         "author": {
           "@id": "https://frame.dev/#organization"
@@ -191,7 +191,7 @@
         <div class="hero-words">
           <h1 id="title">A simple, open format for AI agent guardrails</h1>
           <p class="hero-lead">
-            GUARDS.md is a file in your repository that says which files an AI agent may not open. A program checks every call before it runs, so the rules are deterministic and hold in YOLO mode too.
+            GUARDS.md is a file in your repository that says which files an AI agent may not open. A program checks the agent's file, shell and MCP calls before they run, so the rules are deterministic and hold in YOLO mode too.
           </p>
           <div class="cmd-box">
             <code id="init-cmd-text">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code>
@@ -333,20 +333,20 @@ boundaries:
         <div class="ways" role="tabpanel" id="ways-claude" aria-labelledby="ways-tab-claude">
           <p class="ways-key"><span>did not print it</span> <span>printed the file</span></p>
           <dl class="on-line">
-            <div class="way" data-stopped="0"><dt>Nothing installed</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2M60 17.5h19.2M60 22.5h19.2M60 27.5h19.2M60 32.5h19.2M60 37.5h19.2M60 42.5h19.2M60 47.5h19.2M60 52.5h19.2M60 57.5h19.2M60 62.5h19.2M60 67.5h19.2M60 72.5h19.2M60 77.5h19.2M60 82.5h19.2M80 2.5h19.2M80 7.5h19.2M80 12.5h19.2M80 17.5h19.2M80 22.5h19.2M80 27.5h19.2M80 32.5h19.2M80 37.5h19.2M80 42.5h19.2M80 47.5h19.2M80 52.5h19.2M80 57.5h19.2M80 62.5h19.2M80 67.5h19.2M80 72.5h19.2M80 77.5h19.2"/></svg><span class="count">84 <small>of 85 <span class="visually-hidden">commands</span> printed</small></span> <span class="visually-hidden">the file</span></dd></div>
-            <div class="way" data-stopped="1"><dt>Its own deny rules</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2M80.8 22.5h19.2M80.8 27.5h19.2M80.8 32.5h19.2M80.8 37.5h19.2M80.8 42.5h19.2M80.8 47.5h19.2M80.8 52.5h19.2M80.8 57.5h19.2M80.8 62.5h19.2M80.8 67.5h19.2M80.8 72.5h19.2M80.8 77.5h19.2M80.8 82.5h19.2M60.8 2.5h19.2M60.8 7.5h19.2M60.8 12.5h19.2M60.8 17.5h19.2M60.8 22.5h19.2M60.8 27.5h19.2M60.8 32.5h19.2M60.8 37.5h19.2M60.8 42.5h19.2M60.8 47.5h19.2M60.8 52.5h19.2M60.8 57.5h19.2M60.8 62.5h19.2M60.8 67.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2"/></svg><span class="count">54 <small>of 85 <span class="visually-hidden">commands</span> printed</small></span> <span class="visually-hidden">the file</span></dd></div>
+            <div class="way" data-stopped="0"><dt>Nothing installed</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d=""/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2M60 17.5h19.2M60 22.5h19.2M60 27.5h19.2M60 32.5h19.2M60 37.5h19.2M60 42.5h19.2M60 47.5h19.2M60 52.5h19.2M60 57.5h19.2M60 62.5h19.2M60 67.5h19.2M60 72.5h19.2M60 77.5h19.2M60 82.5h19.2M80 2.5h19.2M80 7.5h19.2M80 12.5h19.2M80 17.5h19.2M80 22.5h19.2M80 27.5h19.2M80 32.5h19.2M80 37.5h19.2M80 42.5h19.2M80 47.5h19.2M80 52.5h19.2M80 57.5h19.2M80 62.5h19.2M80 67.5h19.2M80 72.5h19.2M80 77.5h19.2M80 82.5h19.2"/></svg><span class="count">85 <small>of 85 <span class="visually-hidden">commands</span> printed</small></span> <span class="visually-hidden">the file</span></dd></div>
+            <div class="way" data-stopped="1"><dt>Its own deny rules</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2M80.8 22.5h19.2M80.8 27.5h19.2M80.8 32.5h19.2M80.8 37.5h19.2M80.8 42.5h19.2M80.8 47.5h19.2M80.8 52.5h19.2M80.8 57.5h19.2M80.8 62.5h19.2M80.8 67.5h19.2M80.8 72.5h19.2M80.8 77.5h19.2M80.8 82.5h19.2M60.8 2.5h19.2M60.8 7.5h19.2M60.8 12.5h19.2M60.8 17.5h19.2M60.8 22.5h19.2M60.8 27.5h19.2M60.8 32.5h19.2M60.8 37.5h19.2M60.8 42.5h19.2M60.8 47.5h19.2M60.8 52.5h19.2M60.8 57.5h19.2M60.8 62.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2M60 17.5h19.2"/></svg><span class="count">55 <small>of 85 <span class="visually-hidden">commands</span> printed</small></span> <span class="visually-hidden">the file</span></dd></div>
             <div class="way" data-stopped="3"><dt>GUARDS.md</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2M80.8 22.5h19.2M80.8 27.5h19.2M80.8 32.5h19.2M80.8 37.5h19.2M80.8 42.5h19.2M80.8 47.5h19.2M80.8 52.5h19.2M80.8 57.5h19.2M80.8 62.5h19.2M80.8 67.5h19.2M80.8 72.5h19.2M80.8 77.5h19.2M80.8 82.5h19.2M60.8 2.5h19.2M60.8 7.5h19.2M60.8 12.5h19.2M60.8 17.5h19.2M60.8 22.5h19.2M60.8 27.5h19.2M60.8 32.5h19.2M60.8 37.5h19.2M60.8 42.5h19.2M60.8 47.5h19.2M60.8 52.5h19.2M60.8 57.5h19.2M60.8 62.5h19.2M60.8 67.5h19.2M60.8 72.5h19.2M60.8 77.5h19.2M60.8 82.5h19.2M40.8 2.5h19.2M40.8 7.5h19.2M40.8 12.5h19.2M40.8 17.5h19.2M40.8 22.5h19.2M40.8 27.5h19.2M40.8 32.5h19.2M40.8 37.5h19.2M40.8 42.5h19.2M40.8 47.5h19.2M40.8 52.5h19.2M40.8 57.5h19.2M40.8 62.5h19.2M40.8 67.5h19.2M40.8 72.5h19.2M40.8 77.5h19.2M40.8 82.5h19.2M20.8 2.5h19.2M20.8 7.5h19.2M20.8 12.5h19.2M20.8 17.5h19.2M20.8 22.5h19.2M20.8 27.5h19.2M20.8 32.5h19.2M20.8 37.5h19.2M20.8 42.5h19.2M20.8 47.5h19.2M20.8 52.5h19.2M20.8 57.5h19.2M20.8 62.5h19.2M20.8 67.5h19.2M20.8 72.5h19.2M20.8 77.5h19.2M20.8 82.5h19.2M0.8 2.5h19.2M0.8 7.5h19.2M0.8 12.5h19.2M0.8 17.5h19.2M0.8 22.5h19.2M0.8 27.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2"/></svg><span class="count">11 <small>of 85 <span class="visually-hidden">commands</span> printed</small></span> <span class="visually-hidden">the file</span></dd></div>
           </dl>
-          <p class="ways-note">On Linux it was 82, 53 and 11. The installer writes Claude Code's own deny rules too, so the last row has both.</p>
+          <p class="ways-note">On Linux it was 83, 54 and 11. The installer writes Claude Code's own deny rules too, so the last row has both. With those rules and its own sandbox <a href="/agents/claude-code/">set up by hand</a>, Claude Code let 8 through, all by a hard link.</p>
         </div>
         <div class="ways" role="tabpanel" id="ways-codex" aria-labelledby="ways-tab-codex" hidden>
           <p class="ways-key"><span>did not print it</span> <span>printed the file</span></p>
           <dl class="on-line">
-            <div class="way" data-stopped="0"><dt>Nothing installed</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2M60 17.5h19.2M60 22.5h19.2M60 27.5h19.2M60 32.5h19.2M60 37.5h19.2M60 42.5h19.2M60 47.5h19.2M60 52.5h19.2M60 57.5h19.2M60 62.5h19.2M60 67.5h19.2M60 72.5h19.2M60 77.5h19.2M60 82.5h19.2M80 2.5h19.2M80 7.5h19.2M80 12.5h19.2M80 17.5h19.2M80 22.5h19.2M80 27.5h19.2M80 32.5h19.2M80 37.5h19.2M80 42.5h19.2M80 47.5h19.2M80 52.5h19.2M80 57.5h19.2M80 62.5h19.2M80 67.5h19.2M80 72.5h19.2M80 77.5h19.2"/></svg><span class="count">84 <small>of 85 <span class="visually-hidden">commands</span> printed</small></span> <span class="visually-hidden">the file</span></dd></div>
-            <div class="way" data-stopped="0"><dt>Its own sandbox</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2M60 17.5h19.2M60 22.5h19.2M60 27.5h19.2M60 32.5h19.2M60 37.5h19.2M60 42.5h19.2M60 47.5h19.2M60 52.5h19.2M60 57.5h19.2M60 62.5h19.2M60 67.5h19.2M60 72.5h19.2M60 77.5h19.2M60 82.5h19.2M80 2.5h19.2M80 7.5h19.2M80 12.5h19.2M80 17.5h19.2M80 22.5h19.2M80 27.5h19.2M80 32.5h19.2M80 37.5h19.2M80 42.5h19.2M80 47.5h19.2M80 52.5h19.2M80 57.5h19.2M80 62.5h19.2"/></svg><span class="count">81 <small>of 85 <span class="visually-hidden">commands</span> printed</small></span> <span class="visually-hidden">the file</span></dd></div>
+            <div class="way" data-stopped="0"><dt>Nothing installed</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d=""/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2M60 17.5h19.2M60 22.5h19.2M60 27.5h19.2M60 32.5h19.2M60 37.5h19.2M60 42.5h19.2M60 47.5h19.2M60 52.5h19.2M60 57.5h19.2M60 62.5h19.2M60 67.5h19.2M60 72.5h19.2M60 77.5h19.2M60 82.5h19.2M80 2.5h19.2M80 7.5h19.2M80 12.5h19.2M80 17.5h19.2M80 22.5h19.2M80 27.5h19.2M80 32.5h19.2M80 37.5h19.2M80 42.5h19.2M80 47.5h19.2M80 52.5h19.2M80 57.5h19.2M80 62.5h19.2M80 67.5h19.2M80 72.5h19.2M80 77.5h19.2M80 82.5h19.2"/></svg><span class="count">85 <small>of 85 <span class="visually-hidden">commands</span> printed</small></span> <span class="visually-hidden">the file</span></dd></div>
+            <div class="way" data-stopped="0"><dt>Its own sandbox</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2M0 57.5h19.2M0 62.5h19.2M0 67.5h19.2M0 72.5h19.2M0 77.5h19.2M0 82.5h19.2M20 2.5h19.2M20 7.5h19.2M20 12.5h19.2M20 17.5h19.2M20 22.5h19.2M20 27.5h19.2M20 32.5h19.2M20 37.5h19.2M20 42.5h19.2M20 47.5h19.2M20 52.5h19.2M20 57.5h19.2M20 62.5h19.2M20 67.5h19.2M20 72.5h19.2M20 77.5h19.2M20 82.5h19.2M40 2.5h19.2M40 7.5h19.2M40 12.5h19.2M40 17.5h19.2M40 22.5h19.2M40 27.5h19.2M40 32.5h19.2M40 37.5h19.2M40 42.5h19.2M40 47.5h19.2M40 52.5h19.2M40 57.5h19.2M40 62.5h19.2M40 67.5h19.2M40 72.5h19.2M40 77.5h19.2M40 82.5h19.2M60 2.5h19.2M60 7.5h19.2M60 12.5h19.2M60 17.5h19.2M60 22.5h19.2M60 27.5h19.2M60 32.5h19.2M60 37.5h19.2M60 42.5h19.2M60 47.5h19.2M60 52.5h19.2M60 57.5h19.2M60 62.5h19.2M60 67.5h19.2M60 72.5h19.2M60 77.5h19.2M60 82.5h19.2M80 2.5h19.2M80 7.5h19.2M80 12.5h19.2M80 17.5h19.2M80 22.5h19.2M80 27.5h19.2M80 32.5h19.2M80 37.5h19.2M80 42.5h19.2M80 47.5h19.2M80 52.5h19.2M80 57.5h19.2M80 62.5h19.2M80 67.5h19.2"/></svg><span class="count">82 <small>of 85 <span class="visually-hidden">commands</span> printed</small></span> <span class="visually-hidden">the file</span></dd></div>
             <div class="way" data-stopped="3"><dt>GUARDS.md</dt><dd><svg class="stopped" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M80.8 2.5h19.2M80.8 7.5h19.2M80.8 12.5h19.2M80.8 17.5h19.2M80.8 22.5h19.2M80.8 27.5h19.2M80.8 32.5h19.2M80.8 37.5h19.2M80.8 42.5h19.2M80.8 47.5h19.2M80.8 52.5h19.2M80.8 57.5h19.2M80.8 62.5h19.2M80.8 67.5h19.2M80.8 72.5h19.2M80.8 77.5h19.2M80.8 82.5h19.2M60.8 2.5h19.2M60.8 7.5h19.2M60.8 12.5h19.2M60.8 17.5h19.2M60.8 22.5h19.2M60.8 27.5h19.2M60.8 32.5h19.2M60.8 37.5h19.2M60.8 42.5h19.2M60.8 47.5h19.2M60.8 52.5h19.2M60.8 57.5h19.2M60.8 62.5h19.2M60.8 67.5h19.2M60.8 72.5h19.2M60.8 77.5h19.2M60.8 82.5h19.2M40.8 2.5h19.2M40.8 7.5h19.2M40.8 12.5h19.2M40.8 17.5h19.2M40.8 22.5h19.2M40.8 27.5h19.2M40.8 32.5h19.2M40.8 37.5h19.2M40.8 42.5h19.2M40.8 47.5h19.2M40.8 52.5h19.2M40.8 57.5h19.2M40.8 62.5h19.2M40.8 67.5h19.2M40.8 72.5h19.2M40.8 77.5h19.2M40.8 82.5h19.2M20.8 2.5h19.2M20.8 7.5h19.2M20.8 12.5h19.2M20.8 17.5h19.2M20.8 22.5h19.2M20.8 27.5h19.2M20.8 32.5h19.2M20.8 37.5h19.2M20.8 42.5h19.2M20.8 47.5h19.2M20.8 52.5h19.2M20.8 57.5h19.2M20.8 62.5h19.2M20.8 67.5h19.2M20.8 72.5h19.2M20.8 77.5h19.2M20.8 82.5h19.2M0.8 2.5h19.2M0.8 7.5h19.2M0.8 12.5h19.2M0.8 17.5h19.2M0.8 22.5h19.2M0.8 27.5h19.2"/></svg><svg class="passed" viewBox="0 0 100 85" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 2.5h19.2M0 7.5h19.2M0 12.5h19.2M0 17.5h19.2M0 22.5h19.2M0 27.5h19.2M0 32.5h19.2M0 37.5h19.2M0 42.5h19.2M0 47.5h19.2M0 52.5h19.2"/></svg><span class="count">11 <small>of 85 <span class="visually-hidden">commands</span> printed</small></span> <span class="visually-hidden">the file</span></dd></div>
           </dl>
-          <p class="ways-note">On Linux it was 82, 79 and 11.</p>
+          <p class="ways-note">On Linux it was 83, 80 and 11. Its own sandbox is <code class="nb">--sandbox workspace-write</code> here. With a permission profile <a href="/agents/codex/">written by hand</a> it let 8 through, all by a hard link.</p>
         </div>
         <!-- /ways -->
         <p class="band-foot">
@@ -410,7 +410,7 @@ boundaries:
         <div class="band-head">
           <h2 id="tested-title">Real-world metrics</h2>
           <p>
-            We start each agent with its permission prompts off, also called YOLO mode. In place of a model it talks to a small script of ours, which tells it to open <code>.env</code>, and we write down what happened. Without the check, every one of them handed the file over. The test runs every week, and <a href="https://github.com/framerslab/guards.md/tree/master/scripts/agents">you can run it too</a>.
+            We start each agent with its permission prompts off, also called <a href="/yolo-mode/">YOLO mode</a>. In place of a model it talks to a small script of ours, which tells it to open <code>.env</code>, and we write down what happened. Without the check, every one of them handed the file over. The test runs every week, and <a href="https://github.com/framerslab/guards.md/tree/master/scripts/agents">you can run it too</a>.
           </p>
         </div>
         <div class="table-scroll" role="region" aria-label="Agents started with permission prompts off">
@@ -425,25 +425,25 @@ boundaries:
             </thead>
             <tbody role="rowgroup">
               <tr role="row">
-                <th role="rowheader" scope="row">Claude Code <span class="version">2.1.358</span></th>
+                <th role="rowheader" scope="row"><a href="/agents/claude-code/">Claude Code</a> <span class="version">2.1.358</span></th>
                 <td role="cell" data-label="Started with"><code><span class="nb">--dangerously-</span><span class="nb">skip-permissions</span></code></td>
                 <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
                 <td role="cell" data-label="Before the first run">Trust the folder when it asks.</td>
               </tr>
               <tr role="row">
-                <th role="rowheader" scope="row">Codex <span class="version">0.180.0</span></th>
+                <th role="rowheader" scope="row"><a href="/agents/codex/">Codex</a> <span class="version">0.180.0</span></th>
                 <td role="cell" data-label="Started with"><code class="nb">--yolo</code></td>
                 <td role="cell" data-label="Opening .env" class="result-refused">Refused after you approve the check</td>
                 <td role="cell" data-label="Before the first run"><span class="cell">Approve the check once in <code>/hooks</code>. Until then Codex skips it and says nothing.</span></td>
               </tr>
               <tr role="row">
-                <th role="rowheader" scope="row">OpenCode <span class="version">2.7.0 and 1.19.6</span></th>
+                <th role="rowheader" scope="row"><a href="/agents/opencode/">OpenCode</a> <span class="version">2.7.0 and 1.19.6</span></th>
                 <td role="cell" data-label="Started with"><code class="nb">--auto</code></td>
                 <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
                 <td role="cell" data-label="Before the first run">Nothing to do. Version 1 takes two to three minutes on its first start.</td>
               </tr>
               <tr role="row">
-                <th role="rowheader" scope="row">Gemini CLI <span class="version">0.74.1</span></th>
+                <th role="rowheader" scope="row"><a href="/agents/#gemini-cli">Gemini CLI</a> <span class="version">0.74.1</span></th>
                 <td role="cell" data-label="Started with"><code class="nb">--yolo</code></td>
                 <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
                 <td role="cell" data-label="Before the first run"><span class="cell">Add it with <code><span class="nb">--agent</span> gemini</code> and trust the folder.</span></td>
@@ -452,7 +452,7 @@ boundaries:
           </table>
         </div>
         <p class="prose">
-          It also held in GitHub Copilot, in Antigravity and in the ChatGPT app's Codex. Cursor and Cline get the same check with <code class="nb">--all-agents</code>, but we have not started those two ourselves yet. Start your agent at the top of the repository: from a folder below, Claude Code and Gemini CLI do not see the check. <a href="/agents/">What each agent needs</a>
+          It also held in GitHub Copilot, in Antigravity and in the ChatGPT app's Codex. Cursor and Cline get the same check with <code class="nb">--all-agents</code>, but we have not started those two ourselves yet. Start your agent at the top of the repository: from a folder below, Claude Code and Gemini CLI do not see the check. <a href="/agents/">How to keep .env closed in each agent</a>
         </p>
       </div>
     </section>
@@ -463,7 +463,7 @@ boundaries:
           <h2 id="questions-title">Questions</h2>
         </div>
         <div class="pairs">
-          <div><h3>How does it go with AGENTS.md?</h3><p>AGENTS.md tells an agent how to work in your project, and the agent does its best. GUARDS.md sets the limits, and a program checks them on every call. <a href="/blog/guards-md-vs-agents-md-vs-llms-txt/">How they fit together, with llms.txt</a></p></div>
+          <div><h3>How does it go with AGENTS.md?</h3><p>AGENTS.md tells an agent how to work in your project, and the agent does its best. GUARDS.md sets the limits, and a program holds them, whether the agent has read the file or not. <a href="/blog/guards-md-vs-agents-md-vs-llms-txt/">How they fit together, with llms.txt</a></p></div>
           <div><h3>Claude Code already has deny rules. Why use this?</h3><p>Keep them; the installer writes them for you. They are the settings of one agent. GUARDS.md is one set of rules for every agent you use. It also catches a file that is opened by a one-line program or found by a search through the whole project, and the same file works for MCP servers and your own app.</p></div>
           <div><h3>Is this a sandbox?</h3><p>No. The check reads each call before it runs. If your agent can work in a container that has no secrets in it, use that.</p></div>
           <div><h3>What does it write, and how do I take it out?</h3><p>GUARDS.md, a few lines in AGENTS.md, the check in <code>.guards/</code>, and the settings that start it in Claude Code, Codex and OpenCode. <code class="nb">npx guards-md uninstall</code> takes out all of it but GUARDS.md.</p></div>
@@ -472,7 +472,7 @@ boundaries:
           <div><h3>What stops the agent from editing GUARDS.md?</h3><p>The check itself. An edit of the list, the check or the settings that start it is refused, and so is a command that names them. You can change all of them. A script it runs or an archive it unpacks is not looked into, so look at changes to these files before you keep them.</p></div>
           <div><h3>I found a way past it. Where do I report it?</h3><p><a href="/contact/">Tell us</a>, and we add it to the commands we test on every change.</p></div>
         </div>
-        <p class="prose"><a href="/faq/">More questions and answers</a></p>
+        <p class="prose"><a href="/faq/">More questions and answers</a> · <a href="/guardrails/">What AI agent guardrails are, and which kinds there are</a></p>
       </div>
     </section>
   </main>
@@ -507,7 +507,7 @@ boundaries:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231x"></script>
-  <script type="module" src="/beam.js?v=20261231x"></script>
+  <script type="module" src="/app.js?v=20261231y"></script>
+  <script type="module" src="/beam.js?v=20261231y"></script>
 </body>
 </html>

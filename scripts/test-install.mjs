@@ -529,6 +529,16 @@ await group(async () => {
   q.cli(q.dir, 'init', '--agent', 'codex');
   const d = q.cli(q.dir, 'doctor');
   is('an agent that nobody asked for is named and is no failure', d.exit === 0 && /Claude Code: has no check here/.test(d.out) && q.cli(q.dir, 'sync', '--check').exit === 0, d.out);
+  // 1.5.0 and older kept no note of an agent that they left out. doctor names its settings file, and what it says to do has to work.
+  const o = place('left-out-by-an-earlier-version');
+  o.put(settings, '{"model":"opus",}\n');
+  o.cli(o.dir, 'init', '--hooks');
+  const { notSetUp, ...older } = o.json('.guards/managed.json');
+  o.put('.guards/managed.json', JSON.stringify(older));
+  const named = o.cli(o.dir, 'doctor');
+  is('doctor names the settings that an earlier version passed over, and init --hooks', notSetUp.join() === 'claude' && /Claude Code: has no check here, and \.claude\/settings\.json cannot be used: it has a comma too many in line 1, .*run npx guards-md init --hooks\./.test(named.out), named.out);
+  o.put(settings, '{"model":"opus"}\n');
+  is('which sets that agent up once the comma is out', o.cli(o.dir, 'init', '--hooks').exit === 0 && JSON.stringify(o.json(settings)).includes('deny-paths-hook') && o.cli(o.dir, 'doctor').exit === 0);
   // The settings are there, and the check they start is not.
   const n = place('no-check');
   n.cli(n.dir, 'init', '--hooks');

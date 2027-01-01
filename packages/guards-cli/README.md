@@ -27,7 +27,7 @@ GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
 | `npx guards-md sync` | Run it after you change the list. With `--check` it changes nothing and fails when something is out of date. |
 | `npx guards-md check .` | Checks the file at the top and the `deny_paths` lists in subfolders. |
 | `npx guards-md discover` | Shows which files your `.gitignore`, `AGENTS.md` and `.mcp.json` already treat as secret. |
-| `npx guards-md uninstall` | Takes everything out again and leaves `GUARDS.md` and your own settings. |
+| `npx guards-md uninstall` | Takes everything out again and leaves `GUARDS.md` and your own settings. Names what it could not take out, and ends with 1 then. |
 | `your-command \| npx guards-md pipe` | Takes keys and passwords out of what a command prints. |
 
 Needs Node 18 or newer and no other package. `npx guards-md --help` lists every option.

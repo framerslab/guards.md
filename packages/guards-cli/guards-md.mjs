@@ -7033,6 +7033,10 @@ const sameLines = (a, b) => a !== null && a.replace(/\r\n/g, '\n') === b.replace
 // program that does not allow them has been through JSON.parse first.
 function parseJsonPlaces(text) {
   let i = text.startsWith('\uFEFF') ? 1 : 0;
+  let extra = ''; // the first thing in it that plain JSON does not have
+  const note = (what, at) => {
+    extra ||= `${what} in line ${text.slice(0, at).split('\n').length}`;
+  };
   const fail = () => {
     throw new SyntaxError(`${i < text.length ? `unexpected ${JSON.stringify(text[i])}` : 'it ends too early'} in line ${text.slice(0, i).split('\n').length}`);
   };
@@ -7041,6 +7045,7 @@ function parseJsonPlaces(text) {
       while (/[\s]/.test(text[i] || '')) i += 1;
       const end = text.startsWith('//', i) ? text.indexOf('\n', i) : text.startsWith('/*', i) ? text.indexOf('*/', i + 2) + 2 : 0;
       if (end === 0) return;
+      note('a comment', i);
       i = end < 2 ? text.length : end;
     }
   };
@@ -7075,8 +7080,10 @@ function parseJsonPlaces(text) {
       parts.push({ key, at, end: node.end, node });
       skip();
       if (text[i] === ',') {
+        const at = i;
         i += 1;
         skip();
+        if (text[i] === (isObject ? '}' : ']')) note('a comma too many', at);
       } else if (text[i] !== (isObject ? '}' : ']')) fail();
     }
     i += 1;
@@ -7086,7 +7093,7 @@ function parseJsonPlaces(text) {
   const root = value();
   skip();
   if (i < text.length) fail();
-  return root;
+  return { ...root, extra };
 }
 
 // `text` changed so that it says `wanted`. What stays the same keeps its bytes: indentation, line ends, lists on one line.
@@ -7179,11 +7186,12 @@ function openSettings(file, comments = false) {
   if (text === null || !text.replace(/^\uFEFF/, '').trim()) return { file, text, value: {} };
   let root;
   try {
-    if (!comments) JSON.parse(text.replace(/^\uFEFF/, ''));
     root = parseJsonPlaces(text);
+    if (!comments && !root.extra) JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch (err) {
     throw new LeaveAlone(file, `it is not valid JSON (${err.message})`);
   }
+  if (!comments && root.extra) throw new LeaveAlone(file, `it has ${root.extra}, which plain JSON does not allow. Take it out and run this again`);
   if (!root.isObject) throw new LeaveAlone(file, 'it does not hold a JSON object');
   return { file, text, root, comments, value: root.value };
 }
@@ -9110,6 +9118,8 @@ function applyHooksInstallation(args, opts = {}) {
   if (gitIn.length === 1) said.push(gitIn[0] === 'pre-commit' ? 'Git is only half set up: the files of a commit are checked, its message is not.' : 'Git is only half set up: the message of a commit is checked, its files are not.');
   for (const part of inPart) said.push(`${AGENT_NAMES[part.agent]} is checked in part only: ${inFull(part)}`);
   if (off) said.push(`Claude Code runs no hook in this folder: "disableAllHooks" is true in ${off}. Take that out, and the check runs.`);
+  // What could not be set up comes first, so that it does not stand below all that went well.
+  for (const line of [...said, ...gitSkipped]) console.error(line);
   if (!opts.silent) {
     const named = (list) => list.map((a) => AGENT_NAMES[a]);
     const toldOnly = named(done.filter((a) => AGENTS_WITHOUT_HOOK.includes(a)));
@@ -9121,8 +9131,10 @@ function applyHooksInstallation(args, opts = {}) {
     const list = `${closing.slice(0, 4).join(', ')}${closing.length > 4 ? ` and ${closing.length - 4} more` : ''}. The list is deny_paths in GUARDS.md.`;
     const written = [...new Set([...(opts.alsoWritten || []), ...touched].map(here)
       .map((f) => (f.split(path.sep)[0] === '.guards' ? '.guards/ (the check itself, and a note of what was installed)' : f)))];
+    if (said.length + gitSkipped.length > 0) console.log('');
+    const without = [...skipped.map((s) => AGENT_NAMES[s.agent]), ...(installGit && !gitDone ? ['git commits'] : [])];
     if (names.length > 0 || toldOnly.length === 0) {
-      console.log(`${dryRun ? '[dry-run] ' : ''}GUARDS.md is set up for ${inWords(names) || 'no agent'}.`);
+      console.log(`${dryRun ? '[dry-run] ' : ''}GUARDS.md is set up for ${inWords(names) || 'no agent'}${names.length > 0 && without.length > 0 ? `, and not for ${inWords(without)}` : ''}.`);
       if (names.length > 0) {
         if (ctx.closed.length > 0) console.log(`Closed to ${names.length > 1 ? 'them' : 'it'}: ${list}`);
         else console.log(denyPaths.length ? 'Nothing is closed at the moment: GUARDS.md sets mode: dry-run.' : 'GUARDS.md lists no files to close.');
@@ -9152,7 +9164,7 @@ function applyHooksInstallation(args, opts = {}) {
     ]);
     if (agents.length > 0) console.log('\nCheck it:         npx guards-md doctor\nChange the list:  edit GUARDS.md, then npx guards-md sync\nRemove it:        npx guards-md uninstall');
   }
-  for (const line of [...said, ...byHand, ...gitSkipped]) console.error(line);
+  for (const line of byHand) console.error(line);
   if (off) inPart.push({ agent: 'claude', file: off, reason: `"disableAllHooks" is true in ${off}, so it runs no hook here` });
   if (skipped.length > 0 || gitSkipped.length > 0 || inPart.length > 0) process.exitCode = 1;
 

@@ -584,6 +584,31 @@ await group(async () => {
   }
 });
 
+await group(async () => {
+  // A comment or a comma too many is the usual reason why settings cannot be read. The person reads that first, and in plain words.
+  for (const [what, text, says] of [
+    ['a comment', '{\n  // team\n  "model": "opus"\n}\n', /^Claude Code is not set up\. \.claude.settings\.json is left as it is: it has a comment in line 2, .*Take it out and run this again\.$/m],
+    ['a comma too many', '{\n  "model": "opus",\n}\n', /: it has a comma too many in line 2, .*Take it out and run this again\.$/m],
+  ]) {
+    const p = place(`settings-with-${what.replaceAll(' ', '-')}`);
+    p.put('.claude/settings.json', text);
+    const r = p.cli(p.dir, 'init', '--hooks');
+    is(`${what} is named with its line and what to do`, r.exit === 1 && says.test(r.out) && !/position \d|Expected/.test(r.out), r.out);
+    is('the agent that was left out stands in the first line on what was set up', /^GUARDS\.md is set up for Codex and OpenCode, and not for Claude Code\.$/m.test(r.out), r.out);
+    is('doctor says what to do as well', /Take it out and run npx guards-md sync\./.test(p.cli(p.dir, 'doctor').out));
+    is('the file is as it was', fs.readFileSync(path.join(p.dir, '.claude/settings.json'), 'utf8') === text);
+  }
+  const p = place('failures-first');
+  p.put('.claude/settings.json', '{ // team\n}\n');
+  const env = { ...process.env, PATH: PLAIN_PATH, HOME: p.home, USERPROFILE: p.home, GIT_CONFIG_GLOBAL: path.join(p.home, 'none') };
+  // Both outputs into one file, in the order a terminal shows them.
+  const shown = path.join(p.home, 'shown.txt');
+  const to = fs.openSync(shown, 'w');
+  spawnSync(process.execPath, [CLI, 'init', '--hooks'], { cwd: p.dir, env, stdio: ['ignore', to, to] });
+  fs.closeSync(to);
+  is('what could not be set up is the first thing a person reads', fs.readFileSync(shown, 'utf8').startsWith('Claude Code is not set up.'), fs.readFileSync(shown, 'utf8'));
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);
 process.exit(wrong ? 1 : 0);

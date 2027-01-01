@@ -236,11 +236,13 @@ export interface GuardsGateResult<T = unknown> {
   reasonCode: string | null;
   categories: string[];
   text?: string;
+  /** The arguments to call the tool with. After a question they are the ones to use when the person says yes. */
   args?: T;
   output?: T | null;
   record?: T | null;
   draftReply?: string;
   matchedPath?: string;
+  /** Set when `actions` has a rule for the call. 'ask': show `error` and `args` to a person and call the tool only after a yes. */
   actionDecision?: GuardsActionDecision;
   premiseResult?: GuardsPremiseVerdict;
   error?: string;

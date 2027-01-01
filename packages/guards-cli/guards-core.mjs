@@ -3089,38 +3089,10 @@ export function createGuardPipeline(options = {}) {
         }
       }
 
-      if (actionGate && actionGate.matched && actionGate.decision === 'ask') {
-        if (dryRun) {
-          return {
-            ok: true,
-            allowed: true,
-            decision: 'flag',
-            boundary: 'tool_call',
-            reasonCode: actionGate.reasonCode,
-            categories: unionStrings(baseRes.categories, [actionGate.action]),
-            args: baseRes.args,
-            actionDecision: 'ask',
-            error: actionGate.reason,
-          };
-        }
-        return {
-          ok: false,
-          allowed: false,
-          decision: 'block',
-          boundary: 'tool_call',
-          reasonCode: 'GUARDS_ACTION_APPROVAL_REQUIRED',
-          categories: unionStrings(baseRes.categories, [actionGate.action]),
-          args: baseRes.args,
-          actionDecision: 'ask',
-          error: actionGate.reason,
-        };
-      }
-
-      if (!hasCustomGuardsFor('tool_call')) {
-        return baseRes;
-      }
-      const cg = applyCustomGuardsOnStructured('tool_call', baseRes, baseRes.args);
-      if (cg.decision === 'block') {
+      // The app's own guards come before the question: what they refuse nobody has to be asked about, and what they change is what runs
+      // after a yes.
+      const cg = hasCustomGuardsFor('tool_call') ? applyCustomGuardsOnStructured('tool_call', baseRes, baseRes.args) : null;
+      if (cg && cg.decision === 'block') {
         return {
           ok: false,
           allowed: false,
@@ -3131,6 +3103,23 @@ export function createGuardPipeline(options = {}) {
           args,
         };
       }
+      const nextArgs = cg && cg.decision === 'redact' ? cg.value : baseRes.args;
+
+      if (actionGate && actionGate.matched && actionGate.decision === 'ask') {
+        return {
+          ok: dryRun,
+          allowed: dryRun,
+          decision: dryRun ? 'flag' : 'block',
+          boundary: 'tool_call',
+          reasonCode: dryRun ? actionGate.reasonCode : 'GUARDS_ACTION_APPROVAL_REQUIRED',
+          categories: unionStrings((cg || baseRes).categories, [actionGate.action]),
+          args: nextArgs,
+          actionDecision: 'ask',
+          error: actionGate.reason,
+        };
+      }
+
+      if (!cg) return baseRes;
       return {
         ok: cg.ok,
         allowed: cg.allowed,
@@ -3138,7 +3127,7 @@ export function createGuardPipeline(options = {}) {
         boundary: 'tool_call',
         reasonCode: cg.reasonCode,
         categories: cg.categories,
-        args: cg.decision === 'redact' ? cg.value : baseRes.args,
+        args: nextArgs,
       };
     },
 

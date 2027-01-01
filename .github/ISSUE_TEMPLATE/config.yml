@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A way past the check
+    url: https://github.com/framerslab/guards.md/security/advisories/new
+    about: Please tell us in private first. The ones we know are in the README, under "Running with prompts off".
+  - name: What each agent needs
+    url: https://www.guards.md/agents/
+    about: In Codex a person has to approve the check, and some agents have to trust the folder first.
+  - name: Questions and answers
+    url: https://www.guards.md/faq/
+    about: What it stops, what it does not stop, and how to take it out again.

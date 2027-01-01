@@ -17,7 +17,9 @@ def write_project(name, destination):
     destination.mkdir(parents=True, exist_ok=False)
     shutil.copyfile(root / "LICENSE", destination / "LICENSE")
     (destination / "README.md").write_text(
-        f"# {name}\n\nThis package installs guards-md {version} and adds the `{name}` command.\n",
+        f"# {name}\n\nThis package installs [guards-md](https://pypi.org/project/guards-md/) {version} and adds the `{name}` command.\n\n"
+        "[GUARDS.md](https://www.guards.md/) is a simple, open format for AI agent guardrails. "
+        "The source is at https://github.com/framerslab/guards.md.\n",
         encoding="utf-8",
     )
     (destination / "pyproject.toml").write_text(
@@ -28,13 +30,20 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "{name}"
 version = "{version}"
+description = "Installs guards-md, which reads a GUARDS.md file, the open format for AI agent guardrails, and adds the {name} command."
 readme = "README.md"
 requires-python = ">=3.9"
-license = {{ file = "LICENSE" }}
+license = {{ text = "Apache-2.0" }}
+authors = [{{ name = "Framers Lab, Inc.", email = "team@frame.dev" }}]
 dependencies = ["guards-md=={version}"]
 
 [project.scripts]
 "{name}" = "guards_md:main"
+
+[project.urls]
+Homepage = "https://www.guards.md/"
+Repository = "https://github.com/framerslab/guards.md"
+Issues = "https://github.com/framerslab/guards.md/issues"
 
 [tool.setuptools]
 py-modules = []

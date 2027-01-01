@@ -1,7 +1,7 @@
 {
   "name": "guards-sdk",
   "version": "1.4.0",
-  "description": "AI agent guardrails for your own app: takes keys, passwords and personal data out of prompts and out of a model's answer while it is being written.",
+  "description": "PII and secret redaction for LLM apps: takes API keys, passwords and personal data out of prompts, and out of a model's answer while it streams. For OpenAI, Anthropic and the Vercel AI SDK, in Node, Deno, Bun, Cloudflare Workers and browsers.",
   "license": "Apache-2.0",
   "author": "Framers Lab, Inc. <team@frame.dev> (https://frame.dev)",
   "homepage": "https://www.guards.md/",
@@ -38,13 +38,18 @@
   },
   "keywords": [
     "guards-sdk",
-    "guardrails",
     "guards.md",
+    "guardrails",
+    "pii",
+    "pii-redaction",
+    "redaction",
+    "secrets",
+    "llm",
     "streaming",
+    "sse",
     "openai",
     "anthropic",
     "vercel-ai-sdk",
-    "sse",
-    "pii-redaction"
+    "cloudflare-workers"
   ]
 }

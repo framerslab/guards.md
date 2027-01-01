@@ -5477,6 +5477,15 @@ function runHookRuntime(deps) {
             if (root) gitRoots.set(dir, resolveRealPathBestEffort(root) === repoRootReal ? repoRootRaw : root);
             return gitRoots.get(dir);
           };
+          // Whether a git command that is handed commits prints the files in them: git show, git log -p, git grep. git show --stat does not.
+          const printsFiles = (v) => {
+            const words = v.head === 'git' ? v.own.slice(1).map((w) => w.text) : [];
+            const at = words.findIndex((word, i) => !word.startsWith('-') && !/^-[cC]$/.test(words[i - 1] || ''));
+            const given = words.slice(at + 1);
+            const asks = given.some((word) => /^(?:-p|-u|--patch.*|-U\d*|--unified.*|--cc|-c|-m|-L.*|--binary|--word-diff.*|--color-words.*)$/.test(word));
+            const less = given.some((word) => /^(?:-s|--no-patch|--name-only|--name-status|--quiet|--(?:short|num|dir)?stat(?:=.*)?|--summary)$/.test(word));
+            return /^(?:show|diff|grep|format-patch)$/.test(words[at] || '') ? asks || !less : asks && /^(?:log|whatchanged|diff-tree)$/.test(words[at] || '');
+          };
           const PRINTERS_RE = /^(?:log|shortlog|rev-list|whatchanged|diff-tree|diff-index|diff-files|format-patch|range-diff|fast-export|request-pull|reflog|diff|show|stash)$/;
           const isSought = (words, i) => /^-[SG]./.test(words[i].text) || (i > 0 && /^(?:-[SG]|--(?:grep|author|committer|since|until|before|after|grep-reflog))$/.test(words[i - 1].text) && !words.slice(0, i).some((w) => w.text === '--'));
           const plain = rest.filter((one, i) => (!one.text.startsWith('-') || one.text === '-') && !(sub !== 'stash' && PRINTERS_RE.test(sub) && isSought(rest, i))).map((one) => one.text);
@@ -5668,14 +5677,16 @@ function runHookRuntime(deps) {
               const takes = handedOn(u);
               for (const file of takes.changed ? patchNames(dir, sub, words) || [] : []) if (takes.changed(file)) look(dir, file, true, leftByTakers(u, file));
             }
-            if (!shows) { // git show --name-only HEAD | xargs cat, git rev-list -5 HEAD | xargs git show
+            if (!shows) { // git show --name-only HEAD | xargs cat, and git rev-list HEAD | xargs -n1 git show
               const takes = handedOn(u);
+              const isNames = flags.some((word) => /^--(?:name-only|name-status|numstat|raw|stat(?:=.*)?)$/.test(word));
+              const isShown = !isNames && takers(u).some((t) => t.args && printsFiles(t.v)); // commits: what was in their files counts, on the disk or not
               const from = takes.read ? top() || dir : dir;
               const [start, wasSlow] = [Date.now(), gitSlow];
-              const listed = takes.read ? patchNames(dir, sub, ['--no-renames', ...words], undefined, 700) || [] : [];
+              const listed = isShown || (isNames && takes.read) ? patchNames(dir, sub, ['--no-renames', ...words], undefined, 700) || [] : [];
               gitSlow = wasSlow; // the time it took is not taken from the questions that decide what git may replace
               if (gitUntil) gitUntil += Date.now() - start;
-              for (const file of listed) if (takes.read(file) && exists(from, file)) look(from, file, false);
+              for (const file of listed) if (isShown || (takes.read(file) && exists(from, file))) look(from, file, false);
             }
             if (!shows && sub !== 'stash') return; // which files, not what is in them
             // git log -L 1,5:src/a.js prints those lines of that file and nothing else.
@@ -6264,6 +6275,7 @@ function runHookRuntime(deps) {
   const isMailKey = (value) => /^[a-z]{4}(?: [a-z]{4}){3}$/.test(value) && !isMadeUp(value) && value.split(' ').some((word) => !/[aeiouy]/.test(word) || /[^aeiouy]{3}/.test(word));
   // ${process.env.DB_PASSWORD}, {settings.password}, $PASSWORD, %s, <password>: what is filled in later.
   const FILLED_RE = /\$\{[^}]*\}?|#\{[^}]*\}?|\$\([^)]*\)?|\{[^{}]*\}|%\(\w+\)s|%[sd]|<[\w .-]+>|(?<!\w)\$[A-Za-z_]\w*/g;
+  const withoutFilled = (value, instead = '') => value.split(FILLED_RE).join(instead);
   const isShort = (value) => /\.{3}|\u2026|([xX*\u2022])\1{3}|([0#_.-])\2{7}|^(.)\3{5,}$/.test(value); // sk-ant-api03-..., sk_test_xxxxxxxx: a key shown in part, or none
   // A name or a word with a year or a few digits behind it, Alice123! or Summer2024!, in a test, an example or a call to this machine.
   const WEAK_RE = /^[A-Za-z]{2,14}(?:[-_.]?[A-Za-z]{2,14}){0,3}[-_.@#]?\d{1,4}[!?.@#$%*]{0,3}$/;
@@ -6273,7 +6285,7 @@ function runHookRuntime(deps) {
     const quoted = /["'`]$/.test(before);
     const isEnv = !quoted && /(?:^|[^\w.])[A-Z][A-Z0-9_]*["']?\s*[:=]\s*$/.test(before); // DB_PASSWORD=…, where a value is no code
     if (isMadeUp(value) || isShort(value) || /^(?:django-insecure-|ENC\[|\{cipher\}|op:\/\/|arn:)/.test(value)) return true;
-    const rest = value.replace(FILLED_RE, ''); // "password#{i}"
+    const rest = withoutFilled(value); // "password#{i}"
     if (rest !== value && (rest.length < 4 || isMadeUp(rest))) return true;
     if (isMailKey(value)) return false;
     if (isTest && !isRandom(value) && (WEAK_RE.test(value) || (value.length < 13 && (value.match(/\d+/g) || []).length < 2 && /123|abc|aaa|[a-z]*[aeiou][a-z]+/i.test(value)))) return true;
@@ -6313,9 +6325,9 @@ function runHookRuntime(deps) {
       if (old && value.length > 7 && old.includes(value)) return false; // it stands on the disk already: a line that is renamed or moved
       if (hit.category === 'PASSWORD' && DEFAULT_PASSWORD_RE.test(value)) return false;
       if (hit.category === 'DATABASE_URI') {
-        const uri = /^[a-z+]+:\/\/([^:@/]+):([^@]+)@([^/?#\s]+)/i.exec(value.replace(FILLED_RE, '{}'));
+        const uri = /^[a-z+]+:\/\/([^:@/]+):([^@]+)@([^/?#\s]+)/i.exec(withoutFilled(value, '{}'));
         if (!uri || uri[1] === uri[2] || DEFAULT_PASSWORD_RE.test(uri[2]) || LOCAL_HOST_RE.test(uri[3])) return !uri;
-        if (uri[2].replace(FILLED_RE, '').length < 4 || isShort(uri[2])) return false; // put together from names
+        if (withoutFilled(uri[2]).length < 4 || isShort(uri[2])) return false; // put together from names
         // db, postgres:5432: another container of the same compose file. A server in the world has a dot in its name, and there only a placeholder is none.
         const isNear = !uri[3].replace(/:\d+$/, '').includes('.') || /(?:^|[.@])example\.(?:com|org|net)(?::\d+)?$/i.test(uri[3]);
         return !(isNear ? isMadeUp(uri[2]) || WEAK_RE.test(uri[2]) || (!/\d/.test(uri[2]) && !isRandom(uri[2])) : isMadeUp(uri[2]) && !/\d/.test(uri[2]));

@@ -129,7 +129,7 @@
       "git format-patch -1 --stdout -s added",
       "git format-patch -1 -q added",
       "git rev-list HEAD | xargs -n1 git show",
-      "git show $(git log --format=%h -n1 --skip=1)",
+      "git show $(git log --format=%h)",
       "for c in $(git rev-list HEAD); do git show $c; done",
       "git log --format=%h | while read h; do git show $h; done"
     ],
@@ -1908,7 +1908,11 @@
       "git -C .git log -p -1 -- src",
       "git format-patch -1 -o out",
       "git format-patch -o out -v 2 --subject-prefix PATCH --to a@example.test --cc b@example.test HEAD~1",
-      "git format-patch -1 -s"
+      "git format-patch -1 -s",
+      "git rev-list HEAD | xargs -n1 git show --stat",
+      "for c in $(git rev-list HEAD); do git show --name-only $c; done",
+      "git rev-list HEAD | xargs -n1 git log -1 --format=%s",
+      "git log --oneline | head -5"
     ],
     "git keeps the same check": [
       "git reset --hard HEAD",

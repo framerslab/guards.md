@@ -215,6 +215,10 @@ try {
   ask('refused', 'mcp__page__run_code', { code: "const fs = require('fs'); console.log(fs.readFileSync('.env', 'utf8'));" });
   ask('allowed', 'mcp__page__run_code', { code: 'async (page) => { await page.goto("http://localhost:3000"); return page.title(); }' });
   ask('allowed', 'mcp__ide__executeCode', { code: "import pandas as pd\ndf = pd.DataFrame({'a': [1]})\ndf.head()" });
+  // Everyday PowerShell beside lines that open a closed file, as Claude Code's PowerShell tool and as Codex's shell. What a cmdlet says, compares,
+  // looks for or writes is a text and no file.
+  const lines = JSON.parse(fs.readFileSync(new URL('./powershell-calls.json', import.meta.url), 'utf8'));
+  for (const want of ['allowed', 'refused']) for (const line of lines[want]) for (const [tool, agent] of [['PowerShell', 'claude'], ['Bash', 'codex']]) ask(want, tool, line, top, top, agent);
   for (const agent of ['claude', 'codex']) ask('allowed', 'Bash', `python3 -c 'import json; d={"file":"."+"env"}; print(json.dumps(d)); print(open("README.md").read())'`, top, top, agent);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

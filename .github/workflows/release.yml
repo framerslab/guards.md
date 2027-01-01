@@ -355,9 +355,8 @@ jobs:
               OWN_RC=$?
               set -e
               if [ "$OWN_RC" -eq 1 ]; then
-                echo "${pkg_name} exists under a third-party maintainer; skipping safely."
-                printf "%s\t%s\tskipped-third-party\n" "$pkg_name" "$VER" >> "$RESULTS_FILE"
-                exit 0
+                echo "ERROR: ${pkg_name} is under another maintainer."
+                exit 4
               fi
               if [ "$OWN_RC" -ne 0 ] && [ "$OWN_RC" -ne 2 ]; then
                 echo "ERROR: Registry metadata lookup failed for ${pkg_name}."
@@ -472,6 +471,7 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: packages/guards-md-py/dist/
+          skip-existing: true
       - name: Publish guards-md with an API token
         if: ${{ steps.auth.outputs.method == 'token' }}
         id: token
@@ -479,16 +479,19 @@ jobs:
         env:
           TWINE_USERNAME: __token__
           TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
-        run: twine upload --non-interactive packages/guards-md-py/dist/*
-      - name: Check the exact PyPI version if the upload failed
+        run: twine upload --non-interactive --skip-existing packages/guards-md-py/dist/*
+      - name: Check that PyPI has every file if the upload failed
         if: ${{ steps.token.outcome == 'failure' || steps.trusted.outcome == 'failure' }}
         env:
           VER: ${{ needs.ready.outputs.version }}
         run: |
           if curl -fsS "https://pypi.org/pypi/guards-md/$VER/json" |
-            python -c 'import json, sys
+            python -c 'import json, os, sys
           release = json.load(sys.stdin)
-          sys.exit(0 if release["info"]["version"] == sys.argv[1] and release["urls"] else 1)' "$VER"; then
+          there = {file["filename"] for file in release["urls"]}
+          missing = [name for name in os.listdir("packages/guards-md-py/dist") if name not in there]
+          print("missing:", missing)
+          sys.exit(0 if release["info"]["version"] == sys.argv[1] and not missing else 1)' "$VER"; then
             echo "guards-md $VER already there"
           else
             echo "::error::Missing on PyPI: guards-md $VER"

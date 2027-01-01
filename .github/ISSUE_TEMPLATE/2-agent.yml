@@ -12,7 +12,7 @@ body:
     id: page
     attributes:
       label: Its page about hooks, permissions or ignore files
-      description: If you know one. Without hooks we can often still write its ignore file.
+      description: If you know one. Without hooks we can often write its ignore file.
       placeholder: https://
   - type: textarea
     id: more

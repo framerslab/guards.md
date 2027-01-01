@@ -32,7 +32,7 @@ npx guards-md sync --check    # for CI: changes nothing and fails when something
 ## MCP servers
 
 ```bash
-npx mcp-guards wrap-config .mcp.json --dry-run    # shows the change; leave out --dry-run to make it
+npx mcp-guards wrap-config .mcp.json --dry-run    # shows the change. Leave out --dry-run to make it
 ```
 
 ## What the check does not stop

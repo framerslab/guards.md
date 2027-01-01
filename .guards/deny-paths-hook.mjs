@@ -10015,6 +10015,9 @@ function runHookRuntime(deps) {
       const moves = [];
       const branches = [];
       const loopsOf = (c) => (c.owner ? [...loopsOf(c.owner), ...c.loops] : c.loops); // what stands in $( ) is where the command around it is
+      // ! cd app, and command cd app, which zsh takes for a program: where these say that they worked, the line has not moved.
+      const isLoose = (c) => c.front.includes('!') || c.words[c.front.length]?.text === 'command';
+      const isAskedAlone = (c) => !isLoose(c) && /^(?:if|elif|while)$/.test(c.front[c.front.length - 1]) && /^[;\n]$/.test(c.then); // if cd app; then
       const move = (map, c, there, canFail, isElsewhere, atOr = []) => {
         const here = inScope(map, c.scope);
         const { end, or } = listOf(c);
@@ -10022,8 +10025,8 @@ function runHookRuntime(deps) {
         let it = moves.find((one) => one.map === map && one.scope === c.scope && one.end === end);
         const isFirst = !it;
         if (isFirst) moves.push(it = { map, scope: c.scope, end, was: [], worked: [], atOr: [] });
-        // if cd app; then: that cd is all that is asked. So behind the then it has worked, and the line has not moved for an else and what follows the fi.
-        if (/^(?:if|elif|while)$/.test(c.front[c.front.length - 1]) && /^[;\n]$/.test(c.then) && !isElsewhere) {
+        // Behind the then it has worked, and for an else and what follows the fi the line has not moved.
+        if (isAskedAlone(c) && !isElsewhere) {
           for (const one of branches) if (one.map === map && one.scope === c.scope && one.id === c.loops[c.loops.length - 1]) Object.assign(one, { was: join(one.was, here), isAskedByCd: true });
           put(map, c.scope, there);
           return;
@@ -10034,8 +10037,8 @@ function runHookRuntime(deps) {
         it.or = or;
         it.isNext = c.then === '||';
         it.leaves = or >= 0 && or + 1 === end && commands[or].scope === c.scope && leaves(commands[or]) !== undefined; // (exit 1) leaves the brackets alone
-        const isOnlyThen = c.then === '&&' && c.joined !== '||' && !c.piped && !c.front.includes('!') && !/^(?:command|!)$/.test(c.words[c.front.length]?.text);
-        if (c.then === '||') it.worked = join(it.worked, there, c.front.includes('!') ? here : []);
+        const isOnlyThen = c.then === '&&' && c.joined !== '||' && !c.piped && !isLoose(c);
+        if (c.then === '||') it.worked = join(it.worked, there, isLoose(c) ? here : []);
         put(map, c.scope, isOnlyThen || !(canFail || isElsewhere) ? there : join(there, here));
       };
       // for n in a b; do d=$n; cd "$d": in the loop n is a or b, and d has a value behind d=, where both can be empty elsewhere.
@@ -10399,13 +10402,14 @@ function runHookRuntime(deps) {
           const isElsewhere = c.piped || c.then === '|' || listOf(c).mark === '&' || c.inCase;
           const isPlain = (run.shell === 'sh' ? (back ? /^(?:cd|popd)$/ : /^(?:cd|pushd)$/) : /^(?:cd|chdir|pushd|set-location)$/i).test(c.words.slice(c.front.length).find((w) => w.text !== 'builtin')?.text) && !c.front.includes('!') && c.from.length === 0 && c.to.every((w) => w.text === '/dev/null') && !c.copied
             && (run.shell !== 'sh' || (written.length <= 1 && !written.some((w) => /^-./.test(w.text))));
-          const canFail = /^(?:&&|\|\|)$/.test(c.joined) || !isPlain || !isStraight || (isBack && !back);
+          const isDoubtful = c.joined === '||' || !isPlain || !isStraight || (isBack && !back);
+          const canFail = isDoubtful || c.joined === '&&';
           // [ -d "$d" ] || continue; cd "$d": of several folders those that are not there are left out by the line itself.
           const isAsked = found.size > 0 && missing.size > 0 && written.length === 1 && commands.slice(0, numbers.get(c)).some((one) => one.words.some((w, i) => w.raw === written[0].raw && one.words[i - 1]?.text === '-d'));
           const [goals, gone] = [found, isAsked ? [] : missing].map((list) => nearest(Array.from(list), 20));
           if (goals.length > 0) vars.set('OLDPWD', new Set([...(canFail || isElsewhere || c.scope !== '' || c.loops.length > 0 ? vars.get('OLDPWD') || [] : []), ...here]));
           const { end, or } = listOf(c);
-          const isLeft = c.then === '||' && or + 1 === end && commands[or].scope === c.scope && leaves(commands[or]) !== undefined; // cd app || continue
+          const isLeft = isAskedAlone(c) || (c.then === '||' && !isLoose(c) && or + 1 === end && commands[or].scope === c.scope && leaves(commands[or]) !== undefined); // cd app || continue
           const trace = { c, dirs: here, places: near, isSure: goals.length > 0 && !isElsewhere && !/^(?:&&|\|\|)$/.test(c.joined) && (isLeft || (gone.length === 0 && !canFail)) };
           lastCds.set(c.scope, trace);
           if (head === 'pushd' && !isBack) pushed.push(trace);
@@ -10417,7 +10421,7 @@ function runHookRuntime(deps) {
           const usual = back ? back.firm.map((dir) => ({ dir, isThere: true })) : isBack ? [] : leads(inScope(firm, c.scope)).filter((one) => !one.isUnknown && !one.isEmpty);
           const [firmGoals, firmGone] = [true, false].map((isThere) => Array.from(new Set(usual.filter((one) => one.isThere === isThere).map((one) => one.dir))));
           trace.firm = inScope(firm, c.scope);
-          if (firmGoals.length > 0) move(firm, c, firmGoals, canFail || (!isAsked && firmGone.length > 0), isElsewhere);
+          if (firmGoals.length > 0) move(firm, c, firmGoals, isDoubtful || (!isAsked && firmGone.length > 0), isElsewhere); // npm ci && cd ..: it is not read again for npm ci failing
           else if (isBack) move(firm, c, goals, true, isElsewhere);
           else if (firmGone.length > 0 && (isAway || canBeMade(firmGone, words(cwd)))) move(firm, c, firmGone, c.joined === '||', isElsewhere);
           move(places, c, spots, canFail || !spots || !areThere || !isCalm(), isElsewhere);
@@ -12102,7 +12106,11 @@ function runHookRuntime(deps) {
 
       // What whatNeverRuns asks about one command. The words have to be the program itself: not sudo test, docker exec web test or ./test.
       const unitsOf = new Map();
-      for (const v of units) unitsOf.set(v.c, unitsOf.has(v.c) ? null : v); // null: one command that stands for several
+      const wordsOfUnit = (v) => v.own.map((w) => w.text).join('\n');
+      for (const v of units) {
+        const one = unitsOf.get(v.c); // the same words in another round of a loop are one command in both folders, other words are null: it stands for several
+        unitsOf.set(v.c, !unitsOf.has(v.c) ? v : one && wordsOfUnit(one) === wordsOfUnit(v) ? { ...one, dirs: join(one.dirs, v.dirs), near: join(one.near, v.near) } : null);
+      }
       const isNowhere = (w) => w.text === '/dev/null';
       const ownWords = (c) => {
         const u = unitsOf.get(c);

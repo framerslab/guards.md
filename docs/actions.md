@@ -104,7 +104,7 @@ Also:
 
 - `curl` with `--mail-rcpt`, or a call that sends to an address with `smtp://` or `smtps://`.
 - A one-line Python program that uses `smtplib` and calls `.sendmail(` or `.send_message(`.
-- A script that is run and whose file is called `send-draft` or `send_drafts` with any ending (`node send-draft.mjs`), or `gmail-drafts` and gets the word `send`. Only the name is looked at, and the script is not opened.
+- A script that is run and whose file is called `send-draft` (`node send-draft.mjs`), or `gmail-drafts` when the word `send` follows. The names may have `_` in place of `-`, one draft or several, and any ending. Only the name is looked at, and the script is not opened.
 
 Tools:
 
@@ -499,7 +499,7 @@ A call names a draft when `draft`, `drafts`, `draftId`, `draftIds`, `draftUid` o
 
 The flags and words of these were read in the installed program on 31 December 2026: npm 12.2.2, pnpm 10.27, bun 1.3.13, deno 2.9.8, uv 0.12.13, gh 2.83.2, wrangler 4.177.0, docker, terraform 1.15.8, aws 2.35.14, gcloud 555.0.0, gsutil, redis-cli 8.4.0 and gem.
 
-The check reads the following as the tables say, but we wrote them from memory and have not compared them with the program or its documentation:
+The check reads every other program on this page as its table says, but we have not compared those rows, or the web addresses, with the programs and services themselves. These come from memory, and we are least sure of them:
 
 - what the dry run of helm, kubectl, cargo, poetry, jsr, semantic-release, release-it, np (`--preview`), firebase and gradle does, and `fly launch --no-deploy`
 - `gh discussion`, which gh 2.83.2 does not have

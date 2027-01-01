@@ -24,6 +24,14 @@
 - Search patterns that ripgrep reads in another way than JavaScript, such as `\p{L}`.
 - A rule with a folder in it, such as `config/prod.yml`, holds in `.claude/worktrees/<name>/` too.
 
+**What you wrote is kept.** These cases lost it before:
+
+- `sync` and `uninstall` dropped lines you had added to the rule files for Roo Code and Continue, to the OpenCode plugin or the Cline script. Such a file is now left alone, and the command says so.
+- `uninstall` deleted files that were there before and empty, such as `.cursorignore` and `.goosehints`, and a git hook with nothing in it but its first lines.
+- `uninstall` added a line end to an `AGENTS.md` that had none.
+
+**Advice you can follow as it is printed:** paths with a blank in them are in quotes, a second folder on the command line is refused, `doctor` finds the check from a folder below the top, and outside a git repository nothing tells you to commit. `compile --out <file> --json` writes the file.
+
 **Faster:** `git log -p | head -50` no longer walks the whole history, a new branch takes fewer git processes, and thousands of line ends behind a command cost nothing. `git log -p` over a history that is too long to look through in a moment is refused, with the way to write it.
 
 ## 1.3.6, 31 December 2026

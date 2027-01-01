@@ -6256,7 +6256,7 @@ function runHookRuntime(deps) {
 
   // Ask only for the names of the files whose lines a command would print. Never pass an output file or a program. An option that is not
   // known here is left out: those that change which files are printed are listed.
-  function patchNames(dir, sub, words, relative) {
+  function patchNames(dir, sub, words, relative, most = 0) {
     const dash = words.indexOf('--');
     const paths = dash < 0 ? [] : words.slice(dash);
     const flags = dash < 0 ? words : words.slice(0, dash);
@@ -6315,7 +6315,7 @@ function runHookRuntime(deps) {
     // A lone revision means "since then" to format-patch, except with a count or --root.
     if (sub === 'format-patch' && refs.length === 1 && !args[refs[0]].includes('..') && !args.some((a) => /^(?:-n?\d+|--max-count=|--root$)/.test(a))) args[refs[0]] += '..HEAD';
     // A rename can show both files. --name-only loses the old name and --no-renames changes --diff-filter.
-    const raw = askGit(dir, [...args, ...paths], args[0] === 'log' ? 1500 : true); // a history too long to walk in this time is asked for in parts
+    const raw = askGit(dir, [...args, ...paths], most || (args[0] === 'log' ? 1500 : true)); // a history too long to walk in this time is asked for in parts
     if (!raw) return null;
     const names = new Set();
     for (let i = 0; i < raw.length;) {
@@ -8842,10 +8842,14 @@ function runHookRuntime(deps) {
               const takes = handedOn(u);
               for (const file of takes.changed ? patchNames(dir, sub, words) || [] : []) if (takes.changed(file)) look(dir, file, true, leftByTakers(u, file));
             }
-            if (!shows) { // git show --name-only HEAD | xargs cat
+            if (!shows && flags.includes('--name-only')) { // git show --name-only HEAD | xargs cat
               const takes = handedOn(u);
               const from = takes.read ? top() || dir : dir;
-              for (const file of takes.read ? patchNames(dir, sub, words) || [] : []) if (takes.read(file) && exists(from, file)) look(from, file, false);
+              const [start, wasSlow] = [Date.now(), gitSlow];
+              const listed = takes.read ? patchNames(dir, sub, ['--no-renames', ...words], undefined, 700) || [] : [];
+              gitSlow = wasSlow; // the time it took is not taken from the questions that decide what git may replace
+              if (gitUntil) gitUntil += Date.now() - start;
+              for (const file of listed) if (takes.read(file) && exists(from, file)) look(from, file, false);
             }
             if (!shows && sub !== 'stash') return; // which files, not what is in them
             // git log -L 1,5:src/a.js prints those lines of that file and nothing else.

@@ -92,10 +92,10 @@ const stories = [
 
 // How many of 85 commands printed the file, on macOS. The runs are on /evals/.
 const ways = [
-  { id: 'claude', name: 'Claude Code', note: 'On Linux it was 82, 53 and 11. The installer writes Claude Code\'s own deny rules too, so the last row has both.',
-    rows: [['Nothing installed', 84], ['Its own deny rules', 54], ['GUARDS.md', 11]] },
-  { id: 'codex', name: 'Codex', note: 'On Linux it was 82, 79 and 11.',
-    rows: [['Nothing installed', 84], ['Its own sandbox', 81], ['GUARDS.md', 11]] },
+  { id: 'claude', name: 'Claude Code', note: 'On Linux it was 83, 54 and 11. The installer writes Claude Code\'s own deny rules too, so the last row has both. With those rules and its own sandbox <a href="/agents/claude-code/">set up by hand</a>, Claude Code let 8 through, all by a hard link.',
+    rows: [['Nothing installed', 85], ['Its own deny rules', 55], ['GUARDS.md', 11]] },
+  { id: 'codex', name: 'Codex', note: 'On Linux it was 83, 80 and 11. Its own sandbox is <code class="nb">--sandbox workspace-write</code> here. With a permission profile <a href="/agents/codex/">written by hand</a> it let 8 through, all by a hard link.',
+    rows: [['Nothing installed', 85], ['Its own sandbox', 82], ['GUARDS.md', 11]] },
 ];
 
 const text = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');

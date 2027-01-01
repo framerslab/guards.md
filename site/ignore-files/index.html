@@ -29,8 +29,8 @@
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
-  <script src="/theme-init.js?v=20261231t"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231t" />
+  <script src="/theme-init.js?v=20261231v"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231v" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -261,7 +261,7 @@
 }</pre>
         </div>
         <p>The last line keeps <code class="nb">.env.example</code> open. The rules hold in every permission mode. They cover the file tools and commands such as <code class="nb">cat</code>. <a href="https://code.claude.com/docs/en/permissions">Anthropic names two gaps</a>: a command that reads files without naming them, such as <code>grep -r pattern .</code>, and a Python or Node script that opens the file itself.</p>
-        <p>We ran 85 commands that print a closed file against rules of this kind, in Claude Code 2.1.358 on a Mac. 54 of them still printed it. Without the rules it was 84. <a href="/evals/#ways">The test and its commands</a></p>
+        <p>We ran 85 commands that print a closed file against rules of this kind, in Claude Code 2.1.358 on a Mac. 55 of them still printed it. Without the rules it was all of them. <a href="/evals/#ways">The test and its commands</a></p>
       </div>
     </section>
 
@@ -462,6 +462,6 @@ pii_redaction:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231t"></script>
+  <script type="module" src="/app.js?v=20261231v"></script>
 </body>
 </html>

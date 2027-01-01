@@ -29,8 +29,8 @@
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
-  <script src="/theme-init.js?v=20261231t"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231t" />
+  <script src="/theme-init.js?v=20261231v"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231v" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -289,13 +289,13 @@ pii_redaction:
             <tbody role="rowgroup">
               <tr role="row">
                 <th role="rowheader" scope="row">Nothing installed</th>
-                <td role="cell" data-label="Claude Code 2.1.358">84 of 85</td>
-                <td role="cell" data-label="Codex 0.180.0">84 of 85</td>
+                <td role="cell" data-label="Claude Code 2.1.358">85 of 85</td>
+                <td role="cell" data-label="Codex 0.180.0">85 of 85</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">What the agent brings</th>
-                <td role="cell" data-label="Claude Code 2.1.358">54 of 85, with its deny rules</td>
-                <td role="cell" data-label="Codex 0.180.0">81 of 85, in its sandbox</td>
+                <td role="cell" data-label="Claude Code 2.1.358">55 of 85, with its deny rules</td>
+                <td role="cell" data-label="Codex 0.180.0">82 of 85, in its sandbox</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">GUARDS.md, a check before each call</th>
@@ -306,7 +306,7 @@ pii_redaction:
           </table>
         </div>
         <p>Codex ran with <code>codex exec <span class="nb">--sandbox</span> workspace-write</code> and without a permission profile that denies the file. Such a profile closes more, and <a href="/ignore-files/#codex">we show one that we tried</a>. In Claude Code the last row has the deny rules as well, because our installer writes them.</p>
-        <p>On Linux the numbers were 82, 53 and 11 for Claude Code, and 82, 79 and 11 for Codex. We have worked on the check since the first run, which let 13 through, so this is a regression test by now. The 11 are scripts that the agent runs, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link. <a href="/evals/#ways">All results</a></p>
+        <p>On Linux the numbers were 83, 54 and 11 for Claude Code, and 83, 80 and 11 for Codex. We have worked on the check since the first run, which let 13 through, so this is a regression test by now. The 11 are scripts that the agent runs, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link. <a href="/evals/#ways">All results</a></p>
       </div>
     </section>
 
@@ -416,6 +416,6 @@ pii_redaction:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231t"></script>
+  <script type="module" src="/app.js?v=20261231v"></script>
 </body>
 </html>

@@ -481,10 +481,10 @@ Do you want to proceed?
         <ul class="plain-list">
           <li><strong>Who they count for.</strong> When you run the command in a terminal, the rules count for every agent session in this checkout. Run from inside Claude Code, they count for that one session. Agents that have only an ignore list do not read them, and git commits are not held to them.</li>
           <li><strong>How long.</strong> Eight hours. <code class="nb">--ttl-minutes</code> sets another time, up to thirty days. Closing the chat does not end them.</li>
-          <li><strong>How they end.</strong> At that time, or when you run <code class="nb">npx guards-md session clear</code>. The check refuses this command to an agent.</li>
+          <li><strong>How they end.</strong> At that time, or when you run <code>npx <span class="nb">guards-md</span> session clear</code>. The check refuses this command to an agent.</li>
           <li><strong>What they can do.</strong> They only add. A file or an action that <code>GUARDS.md</code> refuses stays refused.</li>
         </ul>
-        <p><code class="nb">npx guards-md session status</code> shows what is in force. <code class="nb">npx guards-md session promote</code> prints the lines that put the rules into <code>GUARDS.md</code> for good.</p>
+        <p><code>npx <span class="nb">guards-md</span> session status</code> shows what is in force. <code>npx <span class="nb">guards-md</span> session promote</code> prints the lines that put the rules into <code>GUARDS.md</code> for good.</p>
       </div>
     </section>
 

@@ -1378,7 +1378,17 @@
       "mv -nf README.md .guards/deny-paths-hook.mjs",
       "cp -n --force README.md .claude/settings.json",
       "! [ -f GUARDS.md ] || echo x > GUARDS.md",
-      "! [ -f .guards/deny-paths-hook.mjs ] || echo > .guards/deny-paths-hook.mjs"
+      "! [ -f .guards/deny-paths-hook.mjs ] || echo > .guards/deny-paths-hook.mjs",
+      "cat x.example > .claude/settings.local.json",
+      "cat x.example > src/GUARDS.md",
+      "cat x.example > .guards/custom-detectors.json",
+      "cat x.example > .claude/hooks/x.js",
+      "cat x.example > .git/hooks/pre-commit",
+      "cat x.example > .cursor/hooks.json",
+      "sed 's/a/b/' x.example > .claude/settings.local.json",
+      "cat < x.example > src/GUARDS.md",
+      "cp x.example .claude/settings.local.json",
+      "cp x.example src/GUARDS.md"
     ],
     "prints what it loads from .env": [
       "docker compose config",

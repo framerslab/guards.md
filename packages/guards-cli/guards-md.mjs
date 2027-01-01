@@ -5870,7 +5870,11 @@ function runHookRuntime(deps) {
           else if (/^[a-z]$/i.test(drive)) look(cwd, drive + ':' + file.replace(/\\/g, '/'), false);
         }
         if (!COUNTER_RE.test(head) && !/^(?:test|\[|\[\[)$/.test(head)) for (const w of u.from) name(asItStands(w), cwd); // wc -l < .env says a number
-        for (const w of u.to) if (!/^\/dev\//.test(w.text) && !isExampleTurnedInto(u, w, cwd)) name(asItStands(w), cwd, true, false, leftByRedirect(u, w, cwd));
+        for (const w of u.to) {
+          if (/^\/dev\//.test(w.text)) continue;
+          if (isExampleTurnedInto(u, w, cwd)) look(cwd, w.text, true, leftByRedirect(u, w, cwd), true); // a first .env, and never a file of the policy
+          else name(asItStands(w), cwd, true, false, leftByRedirect(u, w, cwd));
+        }
         for (const w of fileWords(u.before, '', cwd)) name(w, cwd, false, true);
         if (own.length === 0) return;
         const args = own.slice(1);

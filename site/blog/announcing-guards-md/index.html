@@ -257,7 +257,7 @@ npx guards-md@latest lock            # adds deny_paths to Claude Code and Codex 
     <section id="evals" class="doc-section" aria-labelledby="evals-title">
       <div class="wrap">
         <h2 id="evals-title">Evaluation results</h2>
-        <p>Every pull request in <code>framerslab/<wbr>guards.md</code> runs against <a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">3,553 shell, file, and Git test calls</a> in CI (1,991 evasions refused and 1,562 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.5.1 refused 11 calls (five <code>.env</code> reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off (<a href="/yolo-mode/">YOLO mode details</a>).</p>
+        <p>Every pull request in <code>framerslab/<wbr>guards.md</code> runs against <a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">3,563 shell, file, and Git test calls</a> in CI (2,001 evasions refused and 1,562 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.5.1 refused 11 calls (five <code>.env</code> reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off (<a href="/yolo-mode/">YOLO mode details</a>).</p>
         <p>The tabs below cover file-access regression tests, split-chunk streaming redaction, and a separate AgentOS memory study (some multi-session transcripts in the memory study remain private):</p>
 
         <figure class="an-figure" data-an-bench-fig aria-labelledby="an-fig2-title">
@@ -524,7 +524,7 @@ brew install framerslab/tap/guards-md   # install guards-md and mcp-guards via H
         <div class="an-cta-grid" role="navigation" aria-label="Project links">
           <a class="an-cta-card" href="https://github.com/framerslab/guards.md">
             <span class="an-cta-title">View source and tests on GitHub</span>
-            <span class="an-cta-desc">Apache-2.0 source, 3,553 command tests, 228 shared conformance vectors, and release tags at framerslab/guards.md.</span>
+            <span class="an-cta-desc">Apache-2.0 source, 3,563 command tests, 228 shared conformance vectors, and release tags at framerslab/guards.md.</span>
           </a>
           <a class="an-cta-card" href="/packages/">
             <span class="an-cta-title">Install language packages</span>

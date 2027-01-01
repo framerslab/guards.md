@@ -3175,15 +3175,31 @@ function isSaid(program, at, remark) {
   }
   return quote !== '' && !RUNS_STRING_RE.test(line.slice(0, from));
 }
+// Where the texts stand that Python writes over several lines, between three quotes.
+function longTexts(program) {
+  const found = [];
+  const next = new Map(['"""', "'''"].map((quote) => [quote, program.indexOf(quote)]));
+  for (;;) {
+    const [first] = [...next].filter(([, at]) => at >= 0).sort((a, b) => a[1] - b[1]);
+    if (!first) return found;
+    const [quote, start] = first;
+    const end = program.indexOf(quote, start + 3) + 3;
+    if (end < 3) next.set(quote, -1); // it never ends
+    else {
+      found.push({ start, end });
+      for (const [one, at] of next) if (at >= 0 && at < end) next.set(one, program.indexOf(one, end));
+    }
+  }
+}
 function openedIn(program, reader) {
   const found = new Set();
   const remark = /^(?:node|deno|bun)$/.test(reader) ? '//' : '#';
-  const texts = [...program.matchAll(/("""|''')[^]*?\1/g)].filter(({ index }) => !RUNS_STRING_RE.test(program.slice(Math.max(0, index - 200), index)));
-  let t = 0; // Python writes a text over several lines between three quotes
+  const texts = longTexts(program).filter(({ start }) => !RUNS_STRING_RE.test(program.slice(Math.max(0, start - 200), start)));
+  let t = 0;
   for (const held of program.matchAll(OPEN_CALL_RE)) {
     const one = held[2] ?? held[4];
-    while (t < texts.length && texts[t].index + texts[t][0].length <= held.index) t += 1;
-    if (!found.has(one) && !(t < texts.length && texts[t].index < held.index) && !isSaid(program, held.index, remark)) found.add(one);
+    while (t < texts.length && texts[t].end <= held.index) t += 1;
+    if (!found.has(one) && !(t < texts.length && texts[t].start < held.index) && !isSaid(program, held.index, remark)) found.add(one);
   }
   return found;
 }

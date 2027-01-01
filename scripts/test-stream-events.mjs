@@ -212,9 +212,39 @@ test('Old addresses of the site lead to the new ones', async () => {
     ['https://www.guards.md/tests', 'https://www.guards.md/evals/'],
     ['https://guards.md/tests/?ref=npm', 'https://www.guards.md/evals/?ref=npm'],
     ['https://www.guards.md/verifier', 'https://www.guards.md/editor/#validate'],
+    ['https://guardrails.tools/', 'https://www.guards.md/'],
+    ['https://www.guardrails.tools/faq/?ref=x', 'https://www.guards.md/faq/?ref=x'],
+    ['https://guards-md.pages.dev/agents/', 'https://www.guards.md/agents/'],
+    ['https://guardrails.tools/styles.css?v=1', 'https://www.guards.md/styles.css?v=1'],
+    ['https://guardrails.tools/tests/', 'https://www.guards.md/evals/'],
+    ['https://www.guardrails.tools/verifier', 'https://www.guards.md/editor/#validate'],
   ]) {
     const answer = await worker.fetch(new Request(from), { ASSETS: { fetch: () => new Response('') } }, { waitUntil() {} });
     assert.equal(answer.status, 301, from);
     assert.equal(answer.headers.get('location'), to);
   }
+});
+
+test('A preview, a copy on another address and the MCP server answer where they are', async () => {
+  const env = { ASSETS: { fetch: () => new Response('page', { headers: { 'Content-Type': 'text/html' } }) } };
+  for (const address of [
+    'https://www.guards.md/agents/',
+    'https://site-words.guards-md.pages.dev/agents/',
+    'https://0a1b2c3d.guards-md.pages.dev/',
+    'https://guards.example.com/faq/',
+  ]) {
+    const answer = await worker.fetch(new Request(address), env, { waitUntil() {} });
+    assert.equal(answer.status, 200, address);
+    assert.equal(await answer.text(), 'page', address);
+  }
+  const ping = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) };
+  for (const address of ['https://mcp.guards.md/mcp', 'https://www.guards.md/mcp', 'https://guardrails.tools/mcp', 'https://guards-md.pages.dev/mcp']) {
+    const answer = await worker.fetch(new Request(address, ping), env, { waitUntil() {} });
+    assert.equal(answer.status, 200, address);
+    assert.deepEqual(await answer.json(), { jsonrpc: '2.0', id: 1, result: {} }, address);
+  }
+  const check = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: '.env', denyPaths: ['.env'] }) };
+  const answer = await worker.fetch(new Request('https://guardrails.tools/api/v1/check-path', check), env, { waitUntil() {} });
+  assert.equal(answer.status, 200);
+  assert.equal((await answer.json()).denied, true);
 });

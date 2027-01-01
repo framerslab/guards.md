@@ -8453,6 +8453,24 @@ function versionOfHook(text) {
   return Object.keys(RELEASED_HOOKS).reverse().find((v) => RELEASED_HOOKS[v] === sum) || '';
 }
 
+// The version in the head of a check that a newer program wrote, or ''. Counted as numbers: 1.10.0 is higher than 1.9.0.
+function newerCheck(text) {
+  const version = HOOK_VERSION.exec((text || '').slice(0, 600))?.[1] || '';
+  const [there, here] = [version, CLI_VERSION].map((v) => v.split('.').map((n) => Number.parseInt(n, 10) || 0));
+  const at = [0, 1, 2].find((i) => (there[i] || 0) !== (here[i] || 0));
+  return at !== undefined && there[at] > (here[at] || 0) ? version : '';
+}
+// An older program would put the older check in place of it, and the settings of its own day. So it ends here, before anything is written.
+function stopAtNewerCheck(dir, command, json = false) {
+  const hookVersion = newerCheck(textOrNone(path.join(dir, HOOK_FILE)));
+  if (!hookVersion) return;
+  const withDir = (line) => (dir === process.cwd() ? line : commandWithPath(line, dir));
+  const reason = `The check in this project is from guards-md ${hookVersion}, and this is ${CLI_VERSION}. Nothing was changed. Run: ${command === 'sync' ? withDir('npx guards-md@latest sync') : `npx guards-md@latest ${command}, with the same options`}`;
+  if (json) console.log(JSON.stringify({ ok: false, hookVersion, programVersion: CLI_VERSION, reason }, null, 2));
+  else console.error(`${reason}\nTo put the older check in its place instead: ${withDir(`npx guards-md@${CLI_VERSION} sync --downgrade`)}`);
+  process.exit(1);
+}
+
 const firstJson = (text) => {
   try {
     return JSON.parse(text);
@@ -10028,6 +10046,7 @@ const KNOWN_INSTALL_FLAGS = new Set([
   '--subfolder',
   '--dry-run',
   '--force',
+  '--downgrade',
   ...ALL_CODING_AGENTS.map((a) => `--${a}`),
 ]);
 
@@ -10162,6 +10181,7 @@ const KNOWN_INIT_FLAGS = new Set([
   '--agents',
   '--tool',
   '--force',
+  '--downgrade',
   '--dry-run',
   '--json',
   ...ALL_CODING_AGENTS.map((a) => `--${a}`),
@@ -10230,7 +10250,7 @@ function cmdInit(args) {
     } else if (a === '--hooks' || a === '--all') {
       linkAgentsMd = true;
       installHooks = true;
-    } else if (a === '--subfolder') {
+    } else if (a === '--subfolder' || a === '--downgrade') {
       hookForwardArgs.push(a);
     } else if (a === '--all-agents' || a === '--git' || (a.startsWith('--') && ALL_CODING_AGENTS.includes(a.slice(2)))) {
       linkAgentsMd = true;
@@ -10258,6 +10278,7 @@ function cmdInit(args) {
   if (installHooks) parseRequestedAgents(hookForwardArgs); // a misspelt agent ends it here, before anything is written
   if (installHooks) refuseHomeFolder(dir);
   if (installHooks) refuseSubfolder(dir, args);
+  if (installHooks && !args.includes('--downgrade')) stopAtNewerCheck(dir, 'init', jsonOut);
   if (installHooks) ownHookOrExit(dir);
 
   if (explicitLinkAgents && noLinkAgents) {
@@ -10481,6 +10502,7 @@ function applyHooksInstallation(args, opts = {}) {
 
   refuseHomeFolder(dir);
   if (!opts.explicitAgents) refuseSubfolder(dir, args);
+  if (!opts.explicitAgents && !args.includes('--downgrade')) stopAtNewerCheck(dir, 'install-hooks');
 
   const policy = opts.policy || readEffectiveRootPolicyOrExit(dir);
   const { denyPaths } = policy.piiRedaction;
@@ -10553,8 +10575,10 @@ function applyHooksInstallation(args, opts = {}) {
         byHand.push(`${here(prettier)} is left as it is: ${err.reason || err.message}. To keep Prettier off the files that guards-md writes, add this line to it by hand: .guards/`);
       }
     } else if (usesPrettier(dir)) byHand.push('This project uses Prettier and has no .prettierignore. Make one with the line .guards/ in it. Otherwise Prettier writes the check anew, and sync writes it back.');
+    const newer = newerCheck(hookNow); // only --downgrade comes this far with one
+    if (newer) warn(`The older check of guards-md ${CLI_VERSION} ${dryRun ? 'would be' : 'is'} in place of the one from ${newer}.`);
     // A check that differs only in the version that wrote it is the same check.
-    if (hookNow === null || hookSum(hookNow) !== hookSum(hookText)) put(hookPath, hookText, 0o755);
+    if (hookNow === null || newer || hookSum(hookNow) !== hookSum(hookText)) put(hookPath, hookText, 0o755);
   }
 
   for (const agent of agents) {
@@ -10723,11 +10747,13 @@ function cmdSync(args) {
   let checkOnly = false;
   let dryRun = false;
   let jsonOut = false;
+  let downgrade = false;
 
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i];
     if (a === '--dir' && args[i + 1]) { dir = path.resolve(args[i + 1]); i += 1; }
     else if (a === '--check') checkOnly = true;
+    else if (a === '--downgrade') downgrade = true;
     else if (a === '--dry-run') dryRun = true;
     else if (a === '--json') jsonOut = true;
     else if (a.startsWith('-')) {
@@ -10744,6 +10770,7 @@ function cmdSync(args) {
     console.error(`No GUARDS.md found at ${guardsPath}`);
     process.exit(1);
   }
+  if (!downgrade) stopAtNewerCheck(dir, 'sync', jsonOut);
   const effectiveDry = dryRun || checkOnly;
   const below = gitFolderBelowTop(dir) || '';
   const note = readManagedManifest(dir);
@@ -11435,11 +11462,18 @@ function cmdDoctor(args) {
   const hookInstalled = fs.existsSync(hookPath);
   let hookVersion = '';
   let hookUnread = '';
+  let newer = '';
   try {
-    hookVersion = hookInstalled ? versionOfHook(readOwnText(hookPath)) : '';
+    const text = hookInstalled ? readOwnText(hookPath) : '';
+    newer = newerCheck(text);
+    hookVersion = hookInstalled && !newer ? versionOfHook(text) : '';
   } catch (err) {
     if (err.isUnread) hookUnread = err.reason; // any other file is not one of ours
   }
+
+  // Beside a newer check every step that is named is one for the newest program.
+  const latest = (text) => (newer ? text.replaceAll('npx guards-md ', 'npx guards-md@latest ') : text);
+  const saidOfNewer = newer && `${HOOK_FILE} is from guards-md ${newer}, which is newer than this ${CLI_VERSION}, and doctor starts only a check it knows. Run: npx guards-md@latest doctor`;
 
   const below = gitFolderBelowTop(dir) || '';
   const here = hereIn(dir);
@@ -11472,7 +11506,7 @@ function cmdDoctor(args) {
         note = `has no check here, and ${relFiles[0]} cannot be used: ${err.reason.replace(/run this again$/, 'run npx guards-md init --hooks')}.`;
       }
     }
-    return { agent, configured, files: present, ...(approval ? { approval } : {}), ...(lost ? { lost: { file: lost.file, reason: lost.reason } } : {}), ...(note ? { note } : {}) };
+    return { agent, configured, files: present, ...(approval ? { approval } : {}), ...(lost ? { lost: { file: lost.file, reason: lost.reason } } : {}), ...(note ? { note: latest(note) } : {}) };
   });
 
   const git = gitCheckOf(dir, below);
@@ -11522,7 +11556,7 @@ function cmdDoctor(args) {
 
   const gitHalf = git.files.length > 0 && git.missing.length > 0;
   const lock = lockState(dir);
-  const saidOfLock = jsonOut ? '' : tellLock(dir, lock);
+  const saidOfLock = jsonOut ? '' : latest(tellLock(dir, lock));
   const starts = agents.filter((a) => a.configured && a.agent !== 'git-hooks' && !AGENTS_WITHOUT_HOOK.includes(a.agent)).map((a) => AGENT_NAMES[a.agent]);
   const isMissing = !hookInstalled && starts.length > 0;
   const ok = tree.ok && !unknown && !isMissing && !agents.some((a) => a.lost) && (!hookInstalled || selfTest.passed) && !gitHalf && lock.left.every((l) => l.policy) && !/^NOT /.test(saidOfLock);
@@ -11532,9 +11566,9 @@ function cmdDoctor(args) {
     policyValid: tree.ok,
     filesChecked: tree.filesChecked,
     errors: tree.errors,
-    warnings: unknown ? [...tree.warnings, unknown] : tree.warnings,
+    warnings: [...tree.warnings, unknown, saidOfNewer].filter(Boolean),
     hookInstalled,
-    ...(hookInstalled ? { hookVersion: hookVersion || 'unknown', programVersion: CLI_VERSION } : {}),
+    ...(hookInstalled ? { hookVersion: newer || hookVersion || 'unknown', programVersion: CLI_VERSION } : {}),
     selfTest,
     agents,
     lock: (({ agents: on, behind, left, openings = [] }) => ({ on, behind: behind.map((f) => here(f).replace(/\\/g, '/')), left, openings }))(lock),
@@ -11552,7 +11586,7 @@ function cmdDoctor(args) {
     if (selfTest.ran) {
       console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}, written by ${hookVersion}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}${selfTest.asked[1] ? `, ${selfTest.asked[1]} was ${selfTest.allowSrcExitCode === 0 ? 'let through' : 'not let through'}.` : '. The list closes every file that doctor knows to ask for, so it did not try an open one.'}`);
     } else {
-      console.log(`  Check:    ${isMissing ? `not installed, and ${inWords(starts)} would start it from ${HOOK_FILE}. ${PUT_BACK}` : !hookInstalled ? 'not installed' : hookVersion ? 'installed, not tried' : hookUnread ? `NOT TRIED. ${here(hookPath)} is left as it is: ${hookUnread}. Once you may read it, run this again.`
+      console.log(`  Check:    ${isMissing ? `not installed, and ${inWords(starts)} would start it from ${HOOK_FILE}. ${PUT_BACK}` : !hookInstalled ? 'not installed' : hookVersion ? 'installed, not tried' : hookUnread ? `NOT TRIED. ${here(hookPath)} is left as it is: ${hookUnread}. Once you may read it, run this again.` : newer ? `NOT TRIED. ${saidOfNewer}`
         : `NOT TRIED. ${here(hookPath)} is not what guards-md ${CLI_VERSION} or an earlier version writes, and doctor starts no other file. ${isOwnFile(dir, 'deny-paths-hook.mjs') ? 'To have it written again' : 'Move it away. To have the check written again'}: npx guards-md sync`}`);
     }
     if (unknown) console.log(`  Note:     ${unknown}`);
@@ -11564,7 +11598,7 @@ function cmdDoctor(args) {
     if (told.length > 0) console.log(`  Told:     ${inWords(told.map((a) => AGENT_NAMES[a]))}. No hook could refuse a call there; ${told.length > 1 ? 'they have' : 'it has'} an ignore file and a line of instructions.`);
     for (const a of agents) if (a.note) console.log(`  ${AGENT_NAMES[a.agent] || 'Git commits'}: ${a.note}`);
     tellStrayGitLines(dir, git);
-    if (checked.length === 0 && !agents.some((a) => a.lost)) console.log('  Nothing is refused yet: no agent has the check. Run npx guards-md init --hooks');
+    if (checked.length === 0 && !agents.some((a) => a.lost)) console.log(latest('  Nothing is refused yet: no agent has the check. Run npx guards-md init --hooks'));
     if (gitFolderBelowTop(dir) && wired.length > 0) console.log(`  This folder is inside the repository at ${gitTopLevel(dir)}. An agent started there is not covered by what is installed here.`);
   }
   process.exitCode = ok ? 0 : 1;
@@ -15609,6 +15643,7 @@ function cmdLock(args, off = false) {
     process.exit(1);
   }
   refuseSubfolder(dir, args);
+  stopAtNewerCheck(dir, 'lock', json);
   const orStop = (work) => {
     try {
       return work();
@@ -15894,16 +15929,16 @@ Usage:
   console.log(`guards-md v${CLI_VERSION} (GUARDS.md 1.0 CLI)
 
 Usage:
-  guards-md init [dir] [--dir <path>] [--from-repo] [--link-agents-md] [--no-link-agents-md] [--link-llms-txt] [--hooks] [--git] [--all-agents] [--agent <csv|auto|all>] [--dry-run] [--json] [--force]
+  guards-md init [dir] [--dir <path>] [--from-repo] [--link-agents-md] [--no-link-agents-md] [--link-llms-txt] [--hooks] [--git] [--all-agents] [--agent <csv|auto|all>] [--dry-run] [--json] [--force] [--downgrade]
   guards-md discover [--dir <path>] [--json]
-  guards-md sync [--dir <path>] [--check] [--dry-run] [--json]
+  guards-md sync [--dir <path>] [--check] [--dry-run] [--json] [--downgrade]
   guards-md uninstall [--dir <path>] [--dry-run]
   guards-md check [dir] [--json]
   guards-md doctor [--dir <path>] [--json]
   guards-md names [dir]
   guards-md lock [dir] [--except "<command>"]... [--no-except] [--agent <claude,codex>] [--free] [--no-free] [--off] [--dry-run] [--json]
   guards-md unlock [dir] [--agent <claude,codex>] [--dry-run] [--json]
-  guards-md install-hooks [dir] [--agent <csv|auto|all>] [--all-agents] [--git] [--dry-run] [--dir <path>]
+  guards-md install-hooks [dir] [--agent <csv|auto|all>] [--all-agents] [--git] [--dry-run] [--downgrade] [--dir <path>]
   guards-md gate [--json|--jsonl] [--dir <path>]
   guards-md pipe [--dir <path>] [--only-secrets] [--block] [--keep-ansi] [--idle-flush-ms <n>]
   guards-md pre-commit [--dir <path>] [--include-pii] [--files <paths...>]

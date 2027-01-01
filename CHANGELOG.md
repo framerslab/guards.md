@@ -44,6 +44,9 @@ A subfolder used to be able to tighten `mode` or `boundaries`. Now the reader ig
 - **Long sign-in tokens.** A token with many groups in it, or signed with a 4096-bit key, came out whole. So did the end of a long value behind `ACCESS_TOKEN=`.
 - **Closed files in MCP calls.** `mcp-guards` knew 14 argument names. It now refuses a closed file under any name that holds a path, in a list, in a command, in JSON text and in an address such as `file:///.../.env`. A call that only searches for `.env` or writes about it goes through. `guardToolCall` reads arguments that arrive as text and uses the same search.
 - **Everything a server sends.** `mcp-guards` also looks through prompts, log lines, progress, and what a server asks the model or the person. Names of tools, schemas and pictures stay as they are.
+- **Long whole numbers.** `mcp-guards` and the guarded fetch rounded every whole number over 2^53, such as the id of a message, also when there was nothing to take out. They pass as they were written now. Node 18 and 20 cannot do that, so there they are still rounded.
+- **Ordinary text stays.** `256 512 1024` became a phone number, `3 files in Google Drive` a street address, and the address npm writes for a Git dependency lost its host. Three groups of digits with only spaces between them need a word such as `phone` or `call` near them now.
+- **The order of an answer.** A refusal or a thought that came in the same event as the end of an answer was given out end first.
 - **Answers that are cut off.** When an answer of the OpenAI Responses API failed or reached its limit, its last event repeated the whole text unread.
 - **Text about keys.** An answer that mentioned the first line of a private key lost everything behind it. Now only a key is taken out.
 - **More addresses.** `redis://:password@host`, `postgresql+psycopg2://` and short host names, and keys of OpenRouter.

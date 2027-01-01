@@ -122,7 +122,7 @@ In `mode: enforce` a program that applies the list **MUST** refuse
 
 It looks at the name that was asked for and at the file this leads to, with links followed. What `boundaries` say doesn't matter here: `tool_call: off` opens no closed file.
 
-A program **MAY** let a closed file be used when nothing of it comes back to the agent, such as an app that loads its own `.env`. It **MAY** let an agent make a closed file that isn't there yet from an example. And it can only judge what it sees: a program **MUST** say what it doesn't look into, for example the inside of a script that a command starts.
+A program **MAY** let a closed file be used when nothing of it comes back to the agent, such as an app that loads its own `.env`. It **MAY** let an agent make a closed file that isn't there yet from an example, and delete a folder that a build makes again, such as `node_modules/`. And it can only judge what it sees: a program **MUST** say what it doesn't look into, for example the inside of a script that a command starts.
 
 ### Subfolders
 

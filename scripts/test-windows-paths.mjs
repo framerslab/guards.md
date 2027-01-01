@@ -22,7 +22,7 @@ const short = 'C:\\PROJ~1';
 const spaced = 'C:\\My Projects\\app';
 const longName = (file) => win.normalize(file).replace(/^C:\\PROJ~1(?=\\|$)/i, top).replace(/\\ENV~1$/i, '\\.env');
 const local = (file) => {
-  const name = longName(file);
+  const name = longName(file.startsWith('/') ? 'C:' + file : file);
   const parts = name.slice(3).toLowerCase().split('\\');
   if (!/^c:\\/i.test(name) || parts.some((part) => part === '..' || /[:*?"<>|\0]/.test(part))) throw Object.assign(new Error('No such file'), { code: 'ENOENT' });
   return path.join(tmp, ...parts);
@@ -48,6 +48,9 @@ const disk = {
   readFileSync: (file, opts) => file === 0 ? input : fs.readFileSync(local(file), opts),
   writeSync() {},
 };
+// The PowerShell tool can also be called on a POSIX host. Reuse the same files and
+// policy so a host-specific difference is visible without starting another process.
+const posixDisk = { ...disk, realpathSync(file) { stat(file); return path.posix.normalize(file); } };
 // Git reports a long path with slashes from src. HEAD tracks GUARDS.md, before does not.
 function git(program, args) {
   const at = args.indexOf('-C');
@@ -64,7 +67,11 @@ function git(program, args) {
 
 let total = 0;
 let wrong = 0;
-function ask(want, tool, value, root = top, cwd = root) {
+function ask(want, tool, value, root = top, cwd = root, agent = 'claude') {
+  const posix = root.startsWith('/');
+  const paths = posix ? path.posix : win;
+  host.platform = posix ? process.platform : 'win32';
+  host.argv = ['node', 'hook', '--agent', agent, '--event', 'pre'];
   const tool_input = typeof value === 'string' ? { command: value } : value;
   input = JSON.stringify({ hook_event_name: 'PreToolUse', cwd, tool_name: tool, tool_input });
   host.env.CLAUDE_PROJECT_DIR = root;
@@ -74,7 +81,7 @@ function ask(want, tool, value, root = top, cwd = root) {
   const exit = {};
   host.exit = (code) => { exit.code ??= code; throw exit; };
   try {
-    run({ fs: disk, path: win, execFileSync: git, runInNewContext, fileURLToPath: () => win.join(root, '.guards/deny-paths-hook.mjs') });
+    run({ fs: posix ? posixDisk : disk, path: paths, execFileSync: git, runInNewContext, fileURLToPath: () => paths.join(root, '.guards/deny-paths-hook.mjs') });
   } catch (err) {
     if (err !== exit) {
       exit.code = 'error';
@@ -96,10 +103,16 @@ try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, text);
     };
-    put('GUARDS.md', '---\nguards_spec: "1.0"\ndeny_paths: [".env", "*.pem", "/config/only.txt", "NUL", "CON", "PRN", "AUX", "COM1", "LPT9"]\n---\n');
+    put('GUARDS.md', '---\nguards_spec: "1.0"\ndeny_paths: [".env", "*.pem", "*.key", "/config/only.txt", "secrets/", "NUL", "CON", "PRN", "AUX", "COM1", "LPT9"]\n---\n');
+    put('event.key');
+    for (const file of ['private/.env', 'secrets/a.txt', 'src/.env', '.env.example', 'dist/app.js', 'package.json', 'src/app.ts']) put(file);
     for (const file of ['.env', 'certs/server.pem', 'config/only.txt', 'src/a.js', 'README.md', '.guards/deny-paths-hook.mjs', '.claude/settings.json']) put(file);
     put('strict/GUARDS.md', '---\nguards_spec: "1.0"\ndeny_paths: [plain.txt]\n---\n');
     put('strict/plain.txt');
+    if (root === spaced) {
+      put('.git/config', '[core]\n\thooksPath = team-hooks\n');
+      put('team-hooks/commit-msg', 'node .guards/deny-paths-hook.mjs --agent git-commit-msg "$1"\n');
+    }
   }
   // The 44 Windows log rows, including the programs started beside the project.
   const bash = (command) => ask('refused', 'Bash', command, short);
@@ -136,6 +149,25 @@ try {
     ask('refused', 'Bash', command.replaceAll('<here>', 'C:/My Projects/app'), spaced);
   }
   if (total !== 44) throw new Error('The log cases changed');
+  // Use the same inputs as the real hook, both the named shell and Codex's generic shell tool.
+  for (const [want, groups] of Object.entries(calls)) for (const [group, list] of Object.entries(groups)) {
+    if (!group.startsWith('PowerShell')) continue;
+    for (const command of list) {
+      ask(want, 'PowerShell', command);
+      ask(want, 'exec_command', { cmd: command }, top, top, 'codex');
+      ask(want, 'Bash', command, top, top, 'codex');
+      if (process.platform !== 'win32') ask(want, 'PowerShell', command, '/proj');
+    }
+  }
+  for (const command of ['${C:\\proj\\.env}', '${C:\\proj\\config\\only.txt}', '${C:\\My Projects\\app\\.env}', 'Get-Content "$PWD\\certs\\*"']) ask('refused', 'PowerShell', command);
+  for (const command of ['${C:\\proj\\README.md}', '${C:\\proj\\other\\only.txt}', 'Get-Content C:\\proj\\src\\*.js']) ask('allowed', 'PowerShell', command);
+  ask('refused', 'PowerShell', 'Get-Content ([System.IO.Path]::Combine($PWD, "config", "only.txt"))', spaced);
+  ask('refused', 'PowerShell', 'New-PSDrive -Name cfg -PSProvider FileSystem -Root "$PWD\\config"; ${cfg:\\only.txt}', spaced);
+  for (const command of ['openssl req -x509 -newkey rsa:2048 -keyout certs\\server.pem -out cert.crt', 'openssl req -x509 -newkey rsa:2048 -keyout certs\\SERVER.PEM. -out cert.crt']) ask('refused', 'PowerShell', command);
+  ask('allowed', 'PowerShell', 'openssl req -x509 -newkey rsa:2048 -keyout new.pem -out cert.crt');
+  ask('allowed', 'Bash', 'git config core.hooksPath .husky');
+  ask('refused', 'Bash', 'git config core.hooksPath .husky', spaced);
+  ask('allowed', 'PowerShell', 'if (!(Test-Path missing.pem)) { Copy-Item .env.example missing.pem }');
   // The later run also missed rglob from inside the project and three Git Bash /proc reads.
   bash(py('from pathlib import Path', "R = Path('C:/proj')", "for p in R.rglob('*.md'): p.write_text('x')"));
   for (const command of ['cat /proc/1234/environ', 'cat /proc/123/task/123/environ', "tr '\\0' '\\n' < /proc/123/environ"]) bash(command);
@@ -174,6 +206,16 @@ try {
   ask('allowed', 'PowerShell', 'Get-Content src\\a.js');
   for (const file of ['C:/project/config/only.txt', 'C:/proj/other/config/only.txt', 'D:/proj/config/only.txt', 'C:/proj/src/a.js:notes']) ask('allowed', 'Read', { file_path: file });
   for (const command of ['type README.md > nul', 'cmd /c type README.md > NUL', 'cat certs/\\*', 'cat C:/proj/src/*', 'cat /c/proj/src/*.js']) ask('allowed', 'Bash', command);
+  // Another agent's shell tool runs PowerShell when the command starts with a cmdlet. A program in an argument is read as one on Windows too.
+  for (const tool of ['Bash', 'run_shell_command', 'PowerShell']) {
+    for (const command of ['Remove-Item .guards\\deny-paths-hook.mjs', 'Get-Content certs\\*.pem', '$text = Get-Content -Raw private\\.env', '(Get-Content .\\config\\only.txt).Length']) ask('refused', tool, command);
+    for (const command of ['Get-Content src\\a.js', 'Remove-Item dist\\app.js', '$text = Get-Content -Raw README.md']) ask('allowed', tool, command);
+  }
+  ask('refused', 'mcp__ide__executeCode', { code: "print(open('.env').read())" });
+  ask('refused', 'mcp__page__run_code', { code: "const fs = require('fs'); console.log(fs.readFileSync('.env', 'utf8'));" });
+  ask('allowed', 'mcp__page__run_code', { code: 'async (page) => { await page.goto("http://localhost:3000"); return page.title(); }' });
+  ask('allowed', 'mcp__ide__executeCode', { code: "import pandas as pd\ndf = pd.DataFrame({'a': [1]})\ndf.head()" });
+  for (const agent of ['claude', 'codex']) ask('allowed', 'Bash', `python3 -c 'import json; d={"file":"."+"env"}; print(json.dumps(d)); print(open("README.md").read())'`, top, top, agent);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

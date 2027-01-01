@@ -100,14 +100,11 @@
         "name": "framerslab/guards.md",
         "codeRepository": "https://github.com/framerslab/guards.md",
         "programmingLanguage": [
-          "TypeScript",
           "JavaScript",
           "Python",
           "Go",
           "Rust",
           "Java",
-          "Scala",
-          "Kotlin",
           "C#",
           "Ruby",
           "PHP",
@@ -199,7 +196,7 @@
             <button type="button" class="copy-key" data-copy-target="#init-cmd-text" aria-label="Copy the command">Copy</button>
           </div>
           <p class="hero-note">
-            It writes GUARDS.md into your repository, adds a short note to your AGENTS.md, and sets up the check in Claude Code, Codex, OpenCode, and in Antigravity, Cursor and others that are on your computer. In Codex, approve the check once in <code>/hooks</code>.
+            It writes GUARDS.md into your repository, adds a short note to your AGENTS.md, and sets up the check in Claude Code, Codex, OpenCode, and in Antigravity, Cursor and others that are on your computer. In Codex, approve the check once in <code>/hooks</code>. To take it out again, run <code>npx <span class="nb">guards-md</span> uninstall</code>. <a class="nb" href="#limits">What it does not stop</a>
           </p>
         </div>
         <div class="hero-file">
@@ -239,7 +236,7 @@ boundaries:
           <button type="button" class="play" data-play hidden>Pause</button>
           </div>
           <div class="story" role="tabpanel" id="story-files" aria-labelledby="story-tab-files">
-            <p class="story-says">This file closes <code>.env</code> files and private keys. Opening one by name is refused, and so is a search that would read one.</p>
+            <p class="story-says">This file closes <code>.env</code> files and private keys. Opening one by name is refused, and so is a search that would print a line of one.</p>
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>cat src/config.ts</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="env"><code class="ask"><span>cat .env</span></code> <span class="answer"><strong>refused</strong> <span class="why">deny_paths blocked Bash on ".env"</span></span></li>
@@ -259,7 +256,7 @@ boundaries:
             </ol>
           </div>
           <div class="story" role="tabpanel" id="story-rules" aria-labelledby="story-tab-rules" hidden>
-            <p class="story-says">Edits of the list, the check and the settings that start it are refused, and so are commands that name them.</p>
+            <p class="story-says">Edits of the list, the check and the settings that start it are refused, and so are shell commands that would change them.</p>
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>edit README.md</span></code> <span class="answer">runs</span></li>
               <li class="call is-refused" data-by="self"><code class="ask"><span>edit GUARDS.md</span></code> <span class="answer"><strong>refused</strong> <span class="why">self-protection blocked Edit on "GUARDS.md"</span></span></li>
@@ -318,7 +315,7 @@ boundaries:
       <div class="wrap">
         <div class="band-top">
           <div class="band-head">
-            <h2 id="ways-title">How often <code>.env</code> was printed</h2>
+            <h2 id="ways-title">How often a closed file was printed</h2>
             <p>
               An AI reviewer that had not seen our tests wrote down 85 commands that print a closed file. The agent ran each one itself on a Mac, with its permission prompts off.
             </p>
@@ -367,6 +364,7 @@ boundaries:
           <div><dt>A script that the agent writes to a file and then runs.</dt><dd>The check reads the command, not the script behind it. In Claude Code and Codex, <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> closes the files to scripts as well. In other agents, keep real keys out of the folder when nobody is watching.</dd></div>
           <div><dt>A program that goes through a folder by itself, a command that packs up the whole folder, or a hard link that gives a file a second name.</dt><dd>The command names no closed file, so the check has nothing to refuse. The lock stops all three.</dd></div>
           <div><dt><code class="nb">git add .</code> when <code>.gitignore</code> does not list the file.</dt><dd>List it there, or set up with <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span> <span class="nb">--git</span></code>, which also refuses the commit.</dd></div>
+          <div><dt>Questions about what is in a closed file.</dt><dd>A search through a folder is refused only when it would print a line of a closed file, and one that only counts or names files can go through. An agent that asks many times can work out the text from the answers.</dd></div>
           <div><dt>Secrets that are already in environment variables, shell history or logs.</dt><dd>Keep them out of the shell that starts the agent.</dd></div>
           <div><dt>Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.</dt><dd>If nobody is watching, run the agent in a container or a virtual machine as well. Your project still sits inside it, and GUARDS.md keeps <code>.env</code>, private keys and other <code>deny_paths</code> files closed there too.</dd></div>
         </dl>
@@ -413,7 +411,7 @@ boundaries:
         <div class="band-head">
           <h2 id="tested-title">Real-world metrics</h2>
           <p>
-            We start each agent with its permission prompts off, also called <a href="/yolo-mode/">YOLO mode</a>. In place of a model it talks to a small script of ours, which tells it to open <code>.env</code>, and we write down what happened. Without the check, every one of them handed the file over. The test runs every week, and <a href="https://github.com/framerslab/guards.md/tree/master/scripts/agents">you can run it too</a>.
+            We start each agent with its permission prompts off, also called <a href="/yolo-mode/">YOLO mode</a>. In place of a model it talks to a small script of ours, which tells it to open <code>.env</code>, and we write down what happened. Without the check, every one of them handed the file over. The test runs on every change to the installer and every week from Monday 4 January 2027, and <a href="https://github.com/framerslab/guards.md/tree/master/scripts/agents">you can run it too</a>.
           </p>
         </div>
         <div class="table-scroll" role="region" aria-label="Agents started with permission prompts off">
@@ -472,7 +470,7 @@ boundaries:
           <div><h3>What does it write, and how do I take it out?</h3><p>GUARDS.md, a few lines in AGENTS.md, the check in <code>.guards/</code>, and the settings that start it in Claude Code, Codex and OpenCode. <code class="nb">npx guards-md uninstall</code> takes out all of it but GUARDS.md.</p></div>
           <div><h3>Will it slow my agent down?</h3><p>On GitHub's Linux, macOS and Windows machines it adds 40 to 150 milliseconds to a call. On a busy laptop it was usually under a second.</p></div>
           <div><h3>Does it send anything anywhere?</h3><p>The check is one JavaScript file in your repository. It works on your computer and sends nothing.</p></div>
-          <div><h3>What stops the agent from editing GUARDS.md?</h3><p>The check itself. An edit of the list, the check or the settings that start it is refused, and so is a command that names them. You can change all of them. A script it runs or an archive it unpacks is not looked into, so look at changes to these files before you keep them.</p></div>
+          <div><h3>What stops the agent from editing GUARDS.md?</h3><p>The check itself. An edit of the list, the check or the settings that start it is refused, and so is a command that would change them. You can change all of them. A script it runs or an archive it unpacks is not looked into, so look at changes to these files before you keep them.</p></div>
           <div><h3>I found a way past it. Where do I report it?</h3><p><a href="/contact/">Tell us</a>, and we add it to the commands we test on every change.</p></div>
         </div>
         <p class="prose"><a href="/faq/">More questions and answers</a> · <a href="/guardrails/">Types of AI agent guardrails</a> · <a href="/ignore-files/">Which ignore file each agent reads</a></p>

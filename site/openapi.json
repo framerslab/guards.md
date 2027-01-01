@@ -111,7 +111,8 @@
                   "chunkSize": {
                     "type": "string",
                     "enum": ["4-char", "16-char", "64-char", "full"],
-                    "default": "16-char"
+                    "default": "16-char",
+                    "description": "How long each piece of the text is. At most 1,024 pieces: 4,096 characters in pieces of 4, 16,384 in pieces of 16."
                   }
                 }
               }
@@ -152,7 +153,8 @@
                   "chunkSize": {
                     "type": "string",
                     "enum": ["4-char", "16-char", "64-char", "full"],
-                    "default": "16-char"
+                    "default": "16-char",
+                    "description": "How long each piece of the text is. At most 1,024 pieces: 4,096 characters in pieces of 4, 16,384 in pieces of 16."
                   }
                 }
               }

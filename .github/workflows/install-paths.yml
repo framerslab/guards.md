@@ -140,7 +140,10 @@ jobs:
           node -e '
             const html = require("fs").readFileSync("site/index.html", "utf8");
             const un = (s) => s.replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&quot;/g, "\"").replace(/&amp;/g, "&");
-            for (const m of html.matchAll(/data-pm="([^"]+)" data-init-cmd="([^"]+)"/g)) console.log(m[1] + "\t" + un(m[2]));
+            for (const [pm, id] of [["npm", "place-agents"], ["mcp", "place-mcp"], ["app", "place-app"]]) {
+              const m = new RegExp("id=\"" + id + "\"[^>]*>([^]*?)</code>").exec(html);
+              if (m) console.log(pm + "\t" + un(m[1].replace(/<[^>]+>/g, "")).replace(/ +/g, " ").trim());
+            }
           ' > commands.tsv || exit 1
           if [ "$(wc -l < commands.tsv)" -lt 3 ]; then
             echo 'Expected at least three install commands on the home page.'

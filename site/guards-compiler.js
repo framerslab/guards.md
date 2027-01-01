@@ -124,6 +124,69 @@ The files under \`deny_paths\` stay closed to coding agents. People can edit the
 }`,
   },
   {
+    id: 'publishing',
+    label: 'Publishing and deploying',
+    shortLabel: 'Publishing',
+    summary: 'Publishing and deploying need your yes. The agent can use your logins and cannot read them. Closes .npmrc, .aws, .ssh and other places where tools keep a token.',
+    guardsMd: `---
+guards_spec: "1.0"
+mode: enforce
+preset: coding-agent
+boundaries:
+  input: redact
+  tool_call: block_secrets
+  tool_output: redact
+  stream_output: redact
+  memory_write: verify_and_redact
+pii_redaction:
+  presets: [secrets, pii, financial, clinical]
+  code_diff_immunity: true
+  holdback_chars: 256
+  deny_paths:
+    - "**/.env"
+    - "**/.env.*"
+    - "**/*.pem"
+    - "**/*.key"
+    - "**/.ssh/**"
+    - "**/.npmrc"
+    - "**/.pypirc"
+    - "**/.netrc"
+    - "**/.cargo/credentials*"
+    - "**/.gem/credentials"
+    - "**/.config/gh/**"
+    - "**/.config/gcloud/**"
+    - "**/.aws/**"
+    - "**/.docker/config.json"
+    - "**/.kube/config"
+    - "**/*.tfstate"
+premise_guard:
+  enabled: true
+  cue_gate: true
+  min_confidence: 0.7
+  revisions: allow
+  fail_open: true
+actions:
+  publish_package: ask
+  deploy: ask
+---
+
+# Guardrails for this repository
+
+The files under \`deny_paths\` stay closed to coding agents. People can edit the list.
+
+- Ask a person before you publish a package or deploy.
+- Publish with the tool itself, for example \`npm publish\` or \`gh release create\`. It reads its own login.
+- Never print a token, and never run a command that shows one, such as \`gh auth token\`.
+`,
+    agentsMd: EARLY_AGENTS_MD_SAMPLE,
+    agentsDiff: EARLY_AGENTS_MD_DIFF,
+    customDetectorsJson: `{
+  "$schema": "https://www.guards.md/schemas/custom-detectors-v1.schema.json",
+  "custom_detectors_spec": "1.0",
+  "detectors": []
+}`,
+  },
+  {
     id: 'fintech-pci',
     label: 'Payments',
     shortLabel: 'Payments',
@@ -448,14 +511,28 @@ export const BUILTIN_ACTION_KEYS = [
 ];
 
 const ACTION_PROMPT_MATCHERS = [
-  ['send_email', /\b(?:send(?:ing)?\s+(?:an?\s+|any\s+)?(?:emails?|mails?)|emails?|gmail|sendgrid|resend|smtp)\b/i],
-  ['send_message', /\b(?:send(?:ing)?\s+(?:an?\s+|any\s+)?(?:messages?|dms?|sms|texts?)|slack|discord|teams\s+messages?|sms|webhook\s+messages?)\b/i],
-  ['post_public', /\b(?:post(?:ing)?\s+(?:in\s+)?public(?:ly)?|public\s+posts?|tweets?|x\.com|linkedin|social\s+posts?|public\s+comments?|github\s+comments?)\b/i],
-  ['deploy', /\b(?:deploys?|deploying|deployments?|release\s+to\s+prod(?:uction)?|production\s+releases?)\b/i],
-  ['publish_package', /\b(?:publish(?:ing)?(?:\s+packages?)?|npm\s+publish|cargo\s+publish|twine\s+upload|pypi\s+upload)\b/i],
-  ['spend_money', /\b(?:spend(?:ing)?(?:\s+money)?|charg(?:e|ing)\s+cards?|payments?|purchas(?:e|ing)|transfer(?:ring)?\s+funds?|stripe\s+charges?)\b/i],
-  ['delete_data', /\b(?:delet(?:e|ing)\s+(?:any\s+)?(?:data|records?|rows?|tables?|databases?|prod(?:uction)?)|drop(?:ping)?\s+tables?|truncat(?:e|ing)|wipe|destroy(?:ing)?\s+(?:data|databases?|tables?))\b/i],
+  ['send_email', /\b(?:send(?:s|ing)?\s+(?:an?\s+|any\s+)?(?:emails?|mails?)|emails?|gmail|sendgrid|resend|smtp)\b/gi],
+  ['send_message', /\b(?:(?:send|post|writ)(?:e|s|ing)?\s+(?:an?\s+|any\s+)?(?:(?:slack\s+|discord\s+|teams\s+|chat\s+)?messages?|dms?|sms|texts?|(?:anything\s+)?(?:in|to|on)\s+(?:slack|discord|teams))|messages?|slack|discord|sms)\b/gi],
+  ['post_public', /\b(?:(?:post|comment)(?:s|ing)?\s+(?:anything\s+)?(?:(?:in\s+)?public(?:ly)?|(?:on|to)\s+(?:x|twitter|linkedin|reddit|github|social\s+media))|public\s+(?:posts?|comments?)|tweet(?:s|ing)?|linkedin|social\s+posts?|github\s+comments?)\b/gi],
+  ['deploy', /\b(?:deploy(?:s|ed|ing|ments?)?|(?:release|push)(?:s|ing)?\s+to\s+prod(?:uction)?|production\s+releases?)\b/gi],
+  ['publish_package', /\b(?:publish(?:es|ed|ing)?(?:\s+(?:an?\s+|any\s+|the\s+|our\s+)?packages?)?|(?:push|upload|release)(?:s|ing)?\s+to\s+(?:npm|pypi)|npm\s+publish|cargo\s+publish|twine\s+upload|pypi\s+upload)\b/gi],
+  ['spend_money', /\b(?:spend(?:s|ing)?(?:\s+(?:any\s+)?money)?|charg(?:e|es|ing)(?:\s+(?:an?\s+|any\s+)?(?:cards?|customers?))?|payments?|purchas(?:e|es|ing)|buy(?:s|ing)?|transfer(?:ring)?\s+funds?|stripe\s+charges?)\b/gi],
+  ['delete_data', /\b(?:(?:delet|destroy|dropp?|wip|truncat|eras)(?:e|es|ing)?\s+(?:any\s+|the\s+|our\s+)?(?:prod(?:uction)?\s+)?(?:data|records?|rows?|tables?|databases?|buckets?)|(?:delet|destroy|wip)(?:e|ing)?\s+prod(?:uction)?)\b/gi],
 ];
+
+// A wish stands beside what it is about: "ask me before you publish or deploy", "deploys need my approval". No other words than these may stand
+// between them, so that "never print a payment key" is no wish about payments.
+const BETWEEN = new Set('a agent agents all always an and any anything are be ever is it just let no nor or our the we you your'.split(' '));
+const WISHES = {
+  before: [
+    ['ask', /\b(?:(?:ask(?:ed)?(?:\s+(?:me|us))?(?:\s+first)?|check\s+with\s+(?:me|us)|confirm(?:\s+with\s+(?:me|us))?)\s+before|approval\s+(?:before|for))\b/gi],
+    ['deny', /(?:^no|(?<!\b(?:it|they|we)\s)\b(?:do\s+not|don['’]?t|never|refuse(?:\s+to)?|block|deny|forbid|prohibit|disallow))\b/gi],
+  ],
+  behind: [
+    ['ask', /\b(?:needs?|requires?)\s+(?:an?\s+|my\s+|human\s+)?approval\b/gi],
+    ['deny', /\b(?:blocked|forbidden|prohibited|disallowed|not\s+allowed)\b/gi],
+  ],
+};
 
 function pickStricterAction(a = 'unset', b = 'unset') {
   return (ACTION_DECISION_RANK[a] ?? 0) >= (ACTION_DECISION_RANK[b] ?? 0) ? a : b;
@@ -464,26 +541,35 @@ function pickStricterAction(a = 'unset', b = 'unset') {
 function extractActionsFromPrompt(scrubbedPrompt) {
   const actions = Object.fromEntries(BUILTIN_ACTION_KEYS.map((k) => [k, 'unset']));
   let sawRelaxAttempt = false;
-  const clauses = String(scrubbedPrompt || '').split(
-    /[.!?;]+|\r?\n|,\s+(?=(?:and\s+)?(?:do\s+not|don['’]?t|never|no\s+|ask\b|require\b|confirm\b|check\s+with|block\b|deny\b|forbid\b|prohibit\b|allow\b|permit\b|enable\b|unblock\b|keep\b))|\s+\band\s+(?=(?:do\s+not|don['’]?t|never|ask\b|require\b|confirm\b|block\b|deny\b|forbid\b|prohibit\b|allow\b|permit\b|keep\b))/i,
-  );
+  // With one blank between two words, every pattern below reads the text once.
+  const clauses = String(scrubbedPrompt || '').split('\n').flatMap((line) => line.replace(/\s+/g, ' ').split(
+    /[.!?;]+|,\s+(?=(?:and\s+)?(?:do\s+not|don['’]?t|never|no\s+|ask\b|require\b|confirm\b|check\s+with|block\b|deny\b|forbid\b|prohibit\b|allow\b|permit\b|enable\b|unblock\b|keep\b))|\s+(?:and|but)\s+(?=(?:do\s+not|don['’]?t|never|ask\b|require\b|confirm\b|check\s+with|block\b|deny\b|forbid\b|prohibit\b|allow\b|permit\b|keep\b))/i,
+  ));
   for (const rawClause of clauses) {
-    const clause = rawClause.trim();
-    if (!clause) continue;
-    const hasWithoutAsking = /\b(?:without\s+(?:asking|my\s+approval|approval|confirming|checking)|unless\s+(?:i|you|we)\s+(?:approve|ask|confirm)|before\s+asking)\b/i.test(clause);
-    const hasAskCue = hasWithoutAsking || /\b(?:ask(?:\s+me|\s+first|\s+every\s+time|\s+before)?|require\s+(?:my\s+|human\s+)?approval|human\s+approval|confirm\s+(?:with\s+me\s+)?before|check\s+with\s+me|hold\s+for\s+approval)\b/i.test(clause);
-    const hasDenyCue = !hasWithoutAsking && /\b(?:do\s+not|don['’]?t|never|block(?:ed)?|deny|forbid(?:den)?|prohibit(?:ed)?|disallow(?:ed)?|refuse|stop|no\s+(?:emails?|deploys?|deployments?|publishing|deletes?|deleting))\b/i.test(clause);
-    const hasRelaxCue = !hasAskCue && !hasDenyCue && /\b(?:allow|permit|enable|unblock|reopen|let\s+through)\b/i.test(clause);
-    if (!hasAskCue && !hasDenyCue && !hasRelaxCue) continue;
-    for (const [actKey, actRe] of ACTION_PROMPT_MATCHERS) {
-      if (!actRe.test(clause)) continue;
-      if (hasRelaxCue) {
-        sawRelaxAttempt = true;
-      } else {
-        const decision = hasDenyCue ? 'deny' : 'ask';
-        actions[actKey] = pickStricterAction(actions[actKey], decision);
+    // Each action and each wish becomes one word. A payment key and deployment files are things, no actions.
+    let text = rawClause.replace(/[=+]/g, ' ').trim().replace(/^(?:and|but)\s+/i, '');
+    for (const [key, re] of ACTION_PROMPT_MATCHERS) text = text.replace(re, ` =${key} `);
+    text = text.replace(/=\w+\s+(?:(?:client|customer|patient|personal|private|user)\s+)?(?:address|config|credential|data|detail|file|info|key|log|number|password|script|secret|template|token)\w*/gi, ' thing ');
+    if (!text.includes('=')) continue;
+    // "Never deploy without asking" asks.
+    const mayAsk = /\b(?:without\s+(?:asking|my\s+approval|approval|confirming|checking)|unless\s+(?:i|you|we)\s+(?:approve|ask|confirm)|before\s+asking)\b/i.test(text);
+    let found = false;
+    for (const [side, wishes] of Object.entries(WISHES)) {
+      let marked = text;
+      for (const [decision, re] of wishes) marked = marked.replace(re, ` +${decision} `);
+      const words = marked.toLowerCase().split(/[\s,:]+/).filter(Boolean);
+      if (side === 'behind') words.reverse();
+      let wish = '';
+      for (const word of words) {
+        if (word[0] === '+') wish = word.slice(1);
+        else if (word[0] === '=' && wish) {
+          const key = word.slice(1);
+          actions[key] = pickStricterAction(actions[key], mayAsk ? 'ask' : wish);
+          found = true;
+        } else if (word[0] !== '=' && !BETWEEN.has(word)) wish = '';
       }
     }
+    if (!found && /\b(?:allow|permit|enable|unblock|reopen|let\s+through)\b/i.test(text)) sawRelaxAttempt = true;
   }
   return { actions, sawRelaxAttempt };
 }

@@ -207,14 +207,77 @@
                   </label>
                 </div>
               </div>
+              <div class="wb-field-group" role="group" aria-labelledby="wb-yes-title">
+                <h2 id="wb-yes-title" class="wb-group-title">What needs your yes</h2>
+                <p class="prose-muted">An agent asks you before it does one of these, or is refused.</p>
+                <div class="wb-row-2 wb-yes">
+                  <label class="wb-field">
+                    <span>Publish a package</span>
+                    <select id="cfg-act-publish-package" class="wb-select">
+                      <option value="unset">Let it through</option>
+                      <option value="ask">Ask me first</option>
+                      <option value="deny">Refuse it</option>
+                    </select>
+                  </label>
+                  <label class="wb-field">
+                    <span>Deploy</span>
+                    <select id="cfg-act-deploy" class="wb-select">
+                      <option value="unset">Let it through</option>
+                      <option value="ask">Ask me first</option>
+                      <option value="deny">Refuse it</option>
+                    </select>
+                  </label>
+                  <label class="wb-field">
+                    <span>Delete data in a database or a bucket</span>
+                    <select id="cfg-act-delete-data" class="wb-select">
+                      <option value="unset">Let it through</option>
+                      <option value="ask">Ask me first</option>
+                      <option value="deny">Refuse it</option>
+                    </select>
+                  </label>
+                  <label class="wb-field">
+                    <span>Spend money</span>
+                    <select id="cfg-act-spend-money" class="wb-select">
+                      <option value="unset">Let it through</option>
+                      <option value="ask">Ask me first</option>
+                      <option value="deny">Refuse it</option>
+                    </select>
+                  </label>
+                  <label class="wb-field">
+                    <span>Post in public</span>
+                    <select id="cfg-act-post-public" class="wb-select">
+                      <option value="unset">Let it through</option>
+                      <option value="ask">Ask me first</option>
+                      <option value="deny">Refuse it</option>
+                    </select>
+                  </label>
+                  <label class="wb-field">
+                    <span>Send a chat message</span>
+                    <select id="cfg-act-send-message" class="wb-select">
+                      <option value="unset">Let it through</option>
+                      <option value="ask">Ask me first</option>
+                      <option value="deny">Refuse it</option>
+                    </select>
+                  </label>
+                  <label class="wb-field">
+                    <span>Send an email</span>
+                    <select id="cfg-act-send-email" class="wb-select">
+                      <option value="unset">Let it through</option>
+                      <option value="ask">Ask me first</option>
+                      <option value="deny">Refuse it</option>
+                    </select>
+                  </label>
+                </div>
+                <p class="prose-muted">Claude Code, GitHub Copilot, Gemini CLI and Antigravity show you the question. The other agents with a check refuse instead. In agents without one, such as Aider and Zed, nothing changes. This needs guards-md 1.5.0: run <code class="nb">npx guards-md@latest sync</code> before you add it, because an older check refuses every call when it finds <code>actions</code>.</p>
+              </div>
               <div class="wb-field-group">
                 <h2 class="wb-group-title">What the check does</h2>
                 <div class="wb-row-1">
                   <label class="wb-field">
-                    <span>When an agent tries to open one</span>
+                    <span>When an agent tries to open a closed file</span>
                     <select id="cfg-mode" class="wb-select">
                       <option value="enforce">Refuse it</option>
-                      <option value="dry-run">Let it through and only report it</option>
+                      <option value="dry-run">Let everything through and only report it</option>
                     </select>
                   </label>
                 </div>
@@ -421,7 +484,7 @@
 
         <!-- TAB 4: VALIDATOR & SPLIT-STREAM TEST -->
         <div id="wb-panel-validate" class="wb-panel" role="tabpanel" aria-labelledby="wb-tab-validate" hidden>
-          <p class="prose-muted">See whether the file is valid, whether a path is closed, and what happens to a text with a secret in it.</p>
+          <p class="prose-muted">See whether the file is valid, whether a path is closed, which calls wait for your yes, and what happens to a text with a secret in it.</p>
 
           <div class="table-carousel" data-wb-valtable-carousel>
             <div class="table-scroll">
@@ -458,6 +521,48 @@
             <label class="wb-prompt-label" for="val-path-input">Is this path closed?</label>
             <input id="val-path-input" class="wb-prompt-input" type="text" spellcheck="false" autocomplete="off" value="packages/api/.env.production" aria-describedby="val-path-result" />
             <span id="val-path-result" class="mono-cell deny-word" role="status">Closed</span>
+          </div>
+
+          <p class="prose-muted">Five calls, and what the settings under “What needs your yes” say to them. Nothing is run.</p>
+          <div class="table-carousel" data-wb-valtable-carousel>
+            <div class="table-scroll">
+              <table role="table" class="ruled-table stack-table">
+                <thead role="rowgroup">
+                  <tr role="row">
+                    <th role="columnheader" scope="col">Call</th>
+                    <th role="columnheader" scope="col">Status</th>
+                    <th role="columnheader" scope="col">Setting</th>
+                  </tr>
+                </thead>
+                <tbody role="rowgroup">
+                  <tr role="row">
+                    <th role="rowheader" scope="row" class="mono-cell">npm publish</th>
+                    <td role="cell" data-label="Status" data-call="publish_package" class="mono-cell ok-word">Runs</td>
+                    <td role="cell" data-label="Setting">Publish a package</td>
+                  </tr>
+                  <tr role="row">
+                    <th role="rowheader" scope="row" class="mono-cell">vercel deploy --prod</th>
+                    <td role="cell" data-label="Status" data-call="deploy" class="mono-cell ok-word">Runs</td>
+                    <td role="cell" data-label="Setting">Deploy</td>
+                  </tr>
+                  <tr role="row">
+                    <th role="rowheader" scope="row" class="mono-cell">psql -c &quot;DROP TABLE users&quot;</th>
+                    <td role="cell" data-label="Status" data-call="delete_data" class="mono-cell ok-word">Runs</td>
+                    <td role="cell" data-label="Setting">Delete data in a database or a bucket</td>
+                  </tr>
+                  <tr role="row">
+                    <th role="rowheader" scope="row" class="mono-cell">gh pr comment 3 --body &quot;done&quot;</th>
+                    <td role="cell" data-label="Status" data-call="post_public" class="mono-cell ok-word">Runs</td>
+                    <td role="cell" data-label="Setting">Post in public</td>
+                  </tr>
+                  <tr role="row">
+                    <th role="rowheader" scope="row" class="mono-cell">A mail sent by a tool</th>
+                    <td role="cell" data-label="Status" data-call="send_email" class="mono-cell ok-word">Runs</td>
+                    <td role="cell" data-label="Setting">Send an email</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
 
           <div class="diff-toolbar">

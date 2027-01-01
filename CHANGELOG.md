@@ -7,13 +7,15 @@
 **Approvals.** `GUARDS.md` can name actions that need a person's yes (`ask`) or are refused (`deny`):
 
 - Names for seven kinds of action: `publish_package`, `deploy`, `delete_data`, `spend_money`, `post_public`, `send_message` and `send_email`. For everything else, a name of your own with its commands and tools.
-- Claude Code, GitHub Copilot, Gemini CLI and Antigravity show the question. The other agents refuse instead and say why.
+- Claude Code, GitHub Copilot, Gemini CLI and Antigravity show the question. The other agents with a check refuse instead and say why. In agents without one, such as Aider and Zed, nothing changes.
 - The check applies them, and so do `guards-sdk` and `mcp-guards` from npm. The libraries for the other languages read `actions` and hand it to your program. The Rust program `mcp-guards` does not start with a GUARDS.md that has them.
 - A script, a make target or an npm script is not looked into: `npm run release` runs, even when it publishes.
 
 **Rules for one session.** `npx guards-md session apply --prompt "Do not deploy, and never send an email"` adds limits for eight hours, or until a person ends them. They can add to GUARDS.md and never take anything away from it.
 
 **More agents.** Qwen Code, Kiro, Factory Droid and the terminal version of Grok Build (called Cursor until 30 November 2026) get the check. Zed, JetBrains AI Assistant and Augment get their own ignore list. We have not started these ourselves yet.
+
+**The editor on www.guards.md** has a choice for each kind of action, and an example for publishing and deploying.
 
 **C++.** One header file, with an interface for C: [`packages/guards-cpp`](./packages/guards-cpp).
 

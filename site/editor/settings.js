@@ -1,3 +1,17 @@
+// What can need a person's yes, in the order of the page.
+export const ACTIONS = {
+  publish_package: 'Publish a package',
+  deploy: 'Deploy',
+  delete_data: 'Delete data in a database or a bucket',
+  spend_money: 'Spend money',
+  post_public: 'Post in public',
+  send_message: 'Send a chat message',
+  send_email: 'Send an email',
+};
+
+// An action is one word, or a decision with lists of its own.
+export const decisionOf = rule => rule.decision ?? rule;
+
 // Each row names the control, the setting in the file and the value the reader returns.
 const fields = [
   ['cfg-mode', 'mode', 'mode'],
@@ -13,6 +27,9 @@ const fields = [
 ];
 for (const key of ['input', 'tool_call', 'tool_output', 'stream_output', 'memory_write']) {
   fields.push(['cfg-b-' + key.replace('_', '-'), 'boundaries.' + key, 'boundaries.' + key]);
+}
+for (const key of Object.keys(ACTIONS)) {
+  fields.push(['cfg-act-' + key.replaceAll('_', '-'), 'actions.' + key, 'actions.' + key]);
 }
 
 // While a person types, half a word or half a number counts as a mistake. It is named when the keys have rested this long, in milliseconds.
@@ -118,6 +135,54 @@ function changeSetting(text, name, value) {
   return lines.join('');
 }
 
+// The comment on a line, as a line of its own, or nothing. A # in quotes starts none.
+function commentOn(line) {
+  const at = line.replace(/"[^"]*"|'[^']*'/g, quoted => quoted.replaceAll('#', '-')).search(/(?<!\S)#/);
+  return at < 0 ? [] : [line.match(/^\s*/)[0] + line.slice(at)];
+}
+
+// The lines of an action: the one with its name, and the last that says something about it.
+function placeOf(section, name) {
+  const first = section.findIndex(line => /^  \w/.test(line) && lineKey(line) === name);
+  let last = first;
+  for (let i = first + 1; first > 0 && i < section.length && !/^  \w/.test(section[i]); i++) {
+    if (!/^\s*(?:#|$)/.test(section[i])) last = i;
+  }
+  return { first, last };
+}
+
+// A new action goes below the nearest one that stands before it on the page. When an action goes, its comments stay.
+function changeActions(text, changes) {
+  const names = Object.keys(ACTIONS);
+  if (!names.some(name => changes.has('actions.' + name))) return text;
+  const lines = text.split(/(?<=\n)/);
+  const newline = text.includes('\r\n') ? '\r\n' : '\n';
+  const start = lines.findIndex(line => line.trim() === '---') + 1;
+  const end = lines.findIndex((line, i) => i >= start && line.trim() === '---');
+  const top = lines.findIndex((line, i) => i >= start && i < end && /^\w/.test(line) && lineKey(line) === 'actions');
+  const at = top < 0 ? end : top;
+  let below = at;
+  if (top >= 0) do below++; while (/^[\s#]/.test(lines[below]));
+  const section = top < 0 ? ['actions:' + newline] : lines.slice(at, below);
+  for (const [i, name] of names.entries()) {
+    const decision = changes.get('actions.' + name);
+    if (!decision) continue;
+    const { first, last } = placeOf(section, name);
+    if (first < 0) {
+      const above = names.slice(0, i).map(other => placeOf(section, other).last).filter(row => row > 0).pop() ?? 0;
+      section.splice(above + 1, 0, '  ' + name + ': ' + decision + newline);
+    } else if (decision === 'unset') {
+      section.splice(first, last - first + 1, ...section.slice(first, last + 1).flatMap(commentOn));
+    } else {
+      const row = section.findIndex((line, j) => j >= first && /^(?:  \w+|    decision)\s*:\s*['"]?(?:ask|deny)/.test(line));
+      section[row] = section[row].replace(/(:\s*['"]?)(?:ask|deny)/, '$1' + decision);
+    }
+  }
+  if (!section.some(line => /^  \w/.test(line))) section.splice(0, 1, ...commentOn(section[0]));
+  lines.splice(at, below - at, ...section);
+  return lines.join('');
+}
+
 function textOnlyParts(text, parsed) {
   if (!parsed.ok) {
     const line = /^Line (\d+)/.exec(parsed.error)?.[1];
@@ -129,10 +194,18 @@ function textOnlyParts(text, parsed) {
   const header = text.trim().split(/\r?\n---(?:\r?\n|$)/)[0];
   const extra = [];
   const shown = new Set(fields.map(([, name]) => name.split('.').pop()));
-  let section = '';
-  for (const [, indent, key] of header.matchAll(/^(  )?([\w$]+) *:/gm)) {
+  let section = '', action = '';
+  for (const [, indent = '', key] of header.matchAll(/^(  |    )?([\w$]+) *:/gm)) {
     if (!indent) section = key;
-    if (shown.has(key) || ['guards_spec', 'boundaries', 'pii_redaction', 'premise_guard', 'anti_gaslighting', 'presets'].includes(key)) continue;
+    else if (section === 'actions') {
+      // An action with a name of its own, and the lists of one of ours.
+      if (indent.length === 2) action = key;
+      const isOurs = Object.hasOwn(ACTIONS, action);
+      if (indent.length === 2 && !isOurs) extra.push(key);
+      if (indent.length === 4 && isOurs && key !== 'decision') extra.push(action + '.' + key);
+      continue;
+    } else if (indent.length === 4) continue;
+    if (shown.has(key) || ['guards_spec', 'boundaries', 'pii_redaction', 'premise_guard', 'anti_gaslighting', 'presets', 'actions'].includes(key)) continue;
     extra.push(key === 'enabled' ? section + '.' + key : key);
   }
   return extra;
@@ -145,7 +218,12 @@ export function bindSettings(parse, save) {
   const banner = document.getElementById('wb-config-lock-banner');
   let edits = new Map();
   let original, current, policy, notice;
+  let closed = []; // the lists that no field can show
   const show = message => write(banner, message);
+  const nameTextOnly = (text, parsed) => {
+    const extra = textOnlyParts(text, parsed).concat(closed);
+    notice = extra.length ? 'Edit ' + extra.join(', ') + ' under “The file itself”.' : '';
+  };
   // A number that was not saved stays named until it is right.
   const remind = () => show(controls.filter(({ note }) => note && !note.hidden).map(({ note }) => note.textContent).join(' ') || notice);
 
@@ -179,13 +257,17 @@ export function bindSettings(parse, save) {
     if (same(value, initial)) changes.delete(name);
     else changes.set(name, value);
     let next = original;
-    for (const [field, setting] of changes) next = changeSetting(next, field, setting);
+    for (const [field, setting] of changes) if (!field.startsWith('actions.')) next = changeSetting(next, field, setting);
+    next = changeActions(next, changes);
     const result = parse(next);
-    if (!result.ok || !same(result.policy, withSetting(policy, property, value))) {
+    // An action with lists keeps them when its decision changes.
+    const wanted = control.rule?.decision && value !== 'unset' ? { ...control.rule, decision: value } : value;
+    if (!result.ok || !same(result.policy, withSetting(policy, property, wanted))) {
       show('Edit ' + name.split('.').pop() + ' under “The file itself”. This change has not been saved.');
       return;
     }
     edits = changes;
+    nameTextOnly(next, result);
     remind();
     if (next === current) return;
     current = next;
@@ -202,7 +284,7 @@ export function bindSettings(parse, save) {
     policy = parsed.policy;
     current = original = text;
     edits.clear();
-    const extra = textOnlyParts(text, parsed);
+    closed = [];
     for (const control of controls) {
       const { el, note, property } = control;
       window.clearTimeout(control.timer);
@@ -213,18 +295,19 @@ export function bindSettings(parse, save) {
         else el.value = '';
         continue;
       }
-      const value = readSetting(parsed.policy, property);
+      control.rule = readSetting(parsed.policy, property);
+      const value = property.startsWith('actions.') ? decisionOf(control.rule) : control.rule;
       control.initial = control.saved = value;
       if (property === 'presets') el.checked = value.includes(el.getAttribute('data-cfg-preset'));
       else if (el.type === 'checkbox') el.checked = value;
       else if (Array.isArray(value)) {
         // A line per item cannot describe escaped quotes, spaces at the ends or a comma inside quotes.
         el.disabled = value.some(item => item !== item.trim() || /\\|''|^["']|["']$/.test(item));
-        if (el.disabled) extra.push(control.name.split('.').pop());
+        if (el.disabled) closed.push(control.name.split('.').pop());
         el.value = el.disabled ? '' : value.join('\n');
       } else el.value = String(value);
     }
-    notice = extra.length ? 'Edit ' + extra.join(', ') + ' under “The file itself”.' : '';
+    nameTextOnly(text, parsed);
     show(notice);
   };
 }

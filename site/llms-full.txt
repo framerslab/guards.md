@@ -281,6 +281,14 @@ If you work with an agent all day, you have probably turned its permission promp
 
 The list is about files, and it does not make the agent careful. It can still delete, push and upload. When nobody is watching, give it a container or a virtual machine to work in.
 
+### Let an agent publish and deploy
+
+The list keeps the agent from reading a token. The tools that need the token still get it, so the agent can publish with your account without reading it.
+
+- **With the tool's own login.** Log in once yourself, for example with `npm login` or `gh auth login`. The agent can then run `npm publish`, `gh release create` or `git push`. The [longer list](https://github.com/framerslab/guards.md/tree/master/examples/prompts-off) also closes files where tools keep their logins, such as `.npmrc` and `.aws`, and all of these still run.
+- **With a token in .env.** `node --env-file=.env publish.mjs` and `docker compose --env-file .env up` run, and so does a script in `package.json` that loads the file. `source .env` is refused, because any command after it could print the values.
+The list does not cover a token that is already in the agent's environment, where `printenv` shows it, or one that a tool prints when asked, as `gh auth token` does. An agent that can change `publish.mjs` can also make it print the token. If a token must never get out, publish from your build server.
+
 ### Guardrails for MCP servers
 
 An MCP server is a separate program that your agent talks to, and it can open files on its own. If your servers run on your machine, this command puts a small program in front of each one:
@@ -631,6 +639,7 @@ The link itself contains the text of this file and any others you tick.
 Start from one of these and change what you need.
 
 - **Coding agents** — Closes .env files, private keys and package tokens.
+- **Publishing and deploying** — Publishing and deploying need your yes. The agent can use your logins and cannot read them. Closes .npmrc, .aws, .ssh and other places where tools keep a token.
 - **Payments** — For an app that handles cards and bank accounts. Takes card and account numbers out of prompts and answers.
 - **Medical records** — For an app that handles patient records. Takes out record numbers, birth dates and addresses. For names in sentences you need a model as well.
 - **Customer support** — The model sees a stand-in for an email address or a phone number. Only the tools you name get the real one.
@@ -643,9 +652,22 @@ Start from one of these and change what you need.
 
 - One pattern on each line. `**/.env` means every `.env`, in every folder.
 
+### What needs your yes
+
+An agent asks you before it does one of these, or is refused.
+
+- Publish a package — Let it through / Ask me first / Refuse it
+- Deploy — Let it through / Ask me first / Refuse it
+- Delete data in a database or a bucket — Let it through / Ask me first / Refuse it
+- Spend money — Let it through / Ask me first / Refuse it
+- Post in public — Let it through / Ask me first / Refuse it
+- Send a chat message — Let it through / Ask me first / Refuse it
+- Send an email — Let it through / Ask me first / Refuse it
+Claude Code, GitHub Copilot, Gemini CLI and Antigravity show you the question. The other agents with a check refuse instead. In agents without one, such as Aider and Zed, nothing changes. This needs guards-md 1.5.0: run `npx guards-md@latest sync` before you add it, because an older check refuses every call when it finds `actions`.
+
 ### What the check does
 
-- When an agent tries to open one — Refuse it / Let it through and only report it
+- When an agent tries to open a closed file — Refuse it / Let everything through and only report it
 
 ### Settings for apps that use the library
 
@@ -689,7 +711,9 @@ This is the file as it will be saved. A misspelled setting shows up below when y
 
 ### Try it
 
-See whether the file is valid, whether a path is closed, and what happens to a text with a secret in it.
+See whether the file is valid, whether a path is closed, which calls wait for your yes, and what happens to a text with a secret in it.
+
+Five calls, and what the settings under “What needs your yes” say to them. Nothing is run.
 
 - **A text to try**, with made-up values
 
@@ -1054,6 +1078,10 @@ The same command sets up Codex and OpenCode. Codex needs you to approve the chec
 ### Does it still work in YOLO mode?
 
 Yes, in the agents we have tested. Turning permission prompts off does not turn the check off. In Codex it works once you have approved it. [Test results](https://www.guards.md/evals/#agents)
+
+### Can my agent still publish and deploy?
+
+Yes. `npm publish`, `git push` and cloud tools use their own login and run as before. A program may also start with `.env`, as in `node --env-file=.env publish.mjs`. A command that would print the file is refused. [How to set it up](https://www.guards.md/agents/#publish)
 
 ### Claude Code has deny rules already. Why use this?
 

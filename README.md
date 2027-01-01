@@ -129,7 +129,7 @@ actions:
 ```
 
 - **Update first.** Run `npx guards-md@latest sync` and commit it, then add `actions`. A check from before 1.5.0 doesn't know the word and refuses every call until it is renewed.
-- Claude Code, GitHub Copilot, Gemini CLI and Antigravity show you the question. The other agents refuse instead and say why.
+- Claude Code, GitHub Copilot, Gemini CLI and Antigravity show you the question. The other agents with a check refuse instead and say why. In agents without one, such as Aider and Zed, nothing changes.
 - The check reads the command and the tool call, not what a script does: `npm run release` runs, even when that script publishes.
 
 ## Rules for one session

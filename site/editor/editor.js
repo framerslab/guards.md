@@ -1,5 +1,5 @@
 import { bindTabs } from '../ui.js?v=20261231t';
-import { PAUSE, bindSettings, mark, write } from './settings.js?v=20261231t';
+import { ACTIONS, PAUSE, bindSettings, decisionOf, mark, write } from './settings.js?v=20261231t';
 import {
   buildDemoPresets,
   matchDenyPath,
@@ -247,6 +247,7 @@ const valStreamBadge = document.getElementById('val-stream-badge');
 const valStreamDetail = document.getElementById('val-stream-detail');
 const valPathInput = document.getElementById('val-path-input');
 const valPathResult = document.getElementById('val-path-result');
+const valCallCells = Array.from(document.querySelectorAll('[data-call]'));
 const valSampleInput = document.getElementById('val-sample-input');
 const valDiffSummary = document.getElementById('val-diff-summary');
 const valNaivePre = document.getElementById('val-naive-pre');
@@ -289,6 +290,18 @@ function renderValidatorTab(parsedPolicy, byogParsed) {
     write(valPathResult, !parsedPolicy.ok ? 'Check the file first' : !denied ? 'Open'
       : parsedPolicy.policy.mode === 'dry-run' ? 'Would be refused' : 'Closed');
     valPathResult.className = `mono-cell ${!parsedPolicy.ok || denied ? 'deny-word' : 'ok-word'}`;
+  }
+
+  // Each call gets the answer of the action it belongs to.
+  const onlyReports = parsedPolicy.ok && parsedPolicy.policy.mode === 'dry-run';
+  for (const cell of valCallCells) {
+    const [words, look] = !parsedPolicy.ok ? ['Check the file first', 'deny-word'] : {
+      unset: ['Runs', 'ok-word'],
+      ask: [onlyReports ? 'Would ask you first' : 'Asks you first', ''],
+      deny: [onlyReports ? 'Would be refused' : 'Refused', 'deny-word'],
+    }[decisionOf(parsedPolicy.policy.actions[cell.getAttribute('data-call')])];
+    cell.textContent = words;
+    cell.className = `mono-cell ${look}`.trim();
   }
 
   if (!valNaivePre || !valGuardedPre) return;
@@ -565,9 +578,17 @@ if (compilerForm && promptInput) {
     );
     replaceFiles([withoutUsualSettings(res.markdown), agentsSource, patterns, claudeSource]);
     showFile('guards');
-    const facetSummary = res.facets.length > 0 ? res.facets.map((f) => f.label).join(', ') : 'nothing special, so this is the usual list';
-    const sugSummary = res.suggestions.length > 0 ? ` ${res.suggestions[0]}` : '';
-    compilerReceipt.textContent = `Written below. It recognised: ${facetSummary}.${sugSummary}`;
+    // The actions are named in the words of the form below.
+    const { actions } = parseEditableGuardsPolicy(guardsSource).policy;
+    const wishes = [['ask', 'Ask me first'], ['deny', 'Refuse it']].map(([decision, words]) => {
+      const names = Object.keys(ACTIONS).filter((key) => decisionOf(actions[key]) === decision).map((key) => ACTIONS[key]);
+      return names.length > 0 && `${words}: ${names.join(', ')}.`;
+    }).filter(Boolean);
+    const facets = res.facets.filter((f) => !f.id.startsWith('action_')).map((f) => f.label);
+    const found = facets.length > 0 ? `Written below. It recognised: ${facets.join(', ')}.`
+      : wishes.length > 0 ? 'Written below, with the usual list of files.'
+        : 'Written below. It recognised: nothing special, so this is the usual list.';
+    compilerReceipt.textContent = [found, ...wishes, ...res.suggestions.slice(0, 1)].join(' ');
     compilerReceipt.hidden = false;
     refreshAll(true);
     sayReplaced(''); // the line above has said the rest

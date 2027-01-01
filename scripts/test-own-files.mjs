@@ -724,6 +724,17 @@ group(() => {
 });
 
 group(() => {
+  const p = place('commit advice');
+  for (const args of [[], ['--hooks']]) {
+    const r = p.cli('init', ...args);
+    is('no commit is possible outside git', r.exit === 0 && /nothing can be committed yet/i.test(r.out) && !r.out.includes('Commit these files'), r.out);
+  }
+  p.git('init', '-q');
+  const r = p.cli('init', '--agent', 'roo');
+  is('the advice changes inside git', r.out.includes('Commit these files') && !/nothing can be committed yet/i.test(r.out), r.out);
+});
+
+group(() => {
   const p = place('a named folder');
   p.mkdir('../caller');
   const init = p.run(process.execPath, [CLI, 'init', '../my app'], p.file('../caller'));

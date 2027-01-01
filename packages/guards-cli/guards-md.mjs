@@ -7834,6 +7834,8 @@ function withMoreDenyPaths(text, patterns) {
   }
 }
 
+const outsideGit = 'This folder is outside a Git repository, so nothing can be committed yet.';
+
 function cmdInit(args) {
   let dir = process.cwd();
   let linkAgentsMd = false;
@@ -8039,6 +8041,7 @@ function cmdInit(args) {
 
   if (!installHooks) {
     if (plannedWrites.length > 0) console.log(`Wrote ${inWords(plannedWrites.map((p) => path.relative(dir, p)))} in ${dir}`);
+    if (plannedWrites.length > 0 && gitFolderBelowTop(dir) === null) console.log(outsideGit);
     if (signals.hookInstalled) console.log('\nThe check is installed already. To bring the agents up to date with the list:\n  npx guards-md sync');
     else console.log('\nNothing is refused yet. This adds the check to your coding agents:\n  npx guards-md install-hooks\nThen see that it works:\n  npx guards-md doctor');
   }
@@ -8222,7 +8225,7 @@ function applyHooksInstallation(args, opts = {}) {
     say(`${dryRun ? 'Would be written' : 'Written'} in ${dir}:`, written);
     const codexChanged = touched.includes(path.join(dir, AGENT_FILES.codex[0])) && note.agents.includes('codex');
     say('Do this next:', [
-      ...(written.length > 0 ? ['Commit these files. Until then git clean or git stash -u, run by anybody, takes them away. If a settings file was there before and is only for you, look through it first.'] : []),
+      ...(written.length > 0 ? [ctx.inGit ? 'Commit these files. Until then git clean or git stash -u, run by anybody, takes them away. If a settings file was there before and is only for you, look through it first.' : outsideGit] : []),
       ...(gitIn.length > 0 && gitAt.inCommon ? [`The commit check is in this clone only (${here(gitAt.folder)}), and a clone does not bring it along. Whoever clones the repository runs this there once: npx guards-md install-hooks --agent git`] : []),
       ...oneSideIgnored(ctx, done),
       ...(fs.existsSync(path.join(dir, 'GUARDS.md')) || dryRun ? [] : ['There is no GUARDS.md here yet, so the built-in list counts. To write one: npx guards-md init']),

@@ -444,6 +444,22 @@ await group(async () => {
   is('uninstall names the setting it left alone', r.exit === 0 && /private_files.*\.zed\/settings\.json/.test(r.out), r.out);
 });
 
+await group(async () => {
+  for (const [name, own] of [
+    ['list', '{\n  "theme": "One Dark",\n  "private_files": [\n    // Add local invoice paths here\n  ]\n}\n'],
+    ['object', '{\r\n  /* Add local invoice paths here */\r\n}\r\n'],
+  ]) {
+    const p = place('empty-' + name);
+    const file = '.zed/settings.json';
+    p.put(file, own);
+    p.cli(p.dir, 'init', '--agent', 'zed');
+    const installed = fs.readFileSync(path.join(p.dir, file), 'utf8');
+    is('install keeps the comment in the empty ' + name, installed.includes('Add local invoice paths here') && installed.includes('**/.env'), installed);
+    p.cli(p.dir, 'uninstall');
+    is('uninstall restores the commented ' + name, fs.readFileSync(path.join(p.dir, file), 'utf8') === own);
+  }
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);
 process.exit(wrong ? 1 : 0);

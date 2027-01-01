@@ -6338,7 +6338,13 @@ function editJsonText(text, root, wanted) {
       // A short list on one line stays on one line.
       const short = inOneLine && kept.length > 0 && fresh.every((f) => !f.includes('\n')) && node.end - node.start + fresh.join(', ').length < 140;
       if (kept.length === 0) {
-        edits.push([open, close, fresh.length > 0 ? `${line}${fresh.join(`,${line}`)}${eol}${indentAt(node.start)}` : '']);
+        // Keep the space for notes in an otherwise empty list or object, including when our last entry goes away.
+        const before = text.slice(open, gone[0]?.at ?? close);
+        const after = gone.length ? text.slice(gone[gone.length - 1].end, close) : before;
+        const head = gone.length && before.includes('/') ? before : '';
+        const tail = after.includes('/') ? after.replace(/^([ \t]*),/, '$1') : '';
+        const inside = fresh.length ? `${line}${fresh.join(`,${line}`)}${tail ? '' : eol + indentAt(node.start)}` : '';
+        edits.push([open, close, head + inside + tail]);
       } else if (g > 0 && g === gaps.length - 1 && !short && (gone.length === 0) !== (fresh.length === 0) && noteBehind(kept[g - 1].end)) {
         // The last setting has a comment behind it. That stays on its line, and ours go below it.
         const at = kept[g - 1].end;

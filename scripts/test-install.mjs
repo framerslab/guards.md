@@ -443,6 +443,7 @@ await group(async () => {
 await group(async () => {
   // doctor and sync --check after Claude Code could not be set up, or has lost its check.
   const settings = '.claude/settings.json';
+  const names = (out) => out.replaceAll('\\', '/').includes(settings);
   const change = (p, work) => fs.writeFileSync(path.join(p.dir, settings), work(fs.readFileSync(path.join(p.dir, settings), 'utf8')));
   const matcher = (to) => (text) => text.replace(/"matcher": ".*"/, `"matcher": ${JSON.stringify(to)}`);
   for (const [name, work, why] of [
@@ -458,7 +459,7 @@ await group(async () => {
     work(p);
     for (const args of [['doctor'], ['sync', '--check']]) {
       const r = p.cli(p.dir, ...args);
-      is(`${args.join(' ')} names Claude Code, the file and the reason when the settings are ${name}`, r.exit === 1 && /Claude Code/.test(r.out) && r.out.includes(settings) && why.test(r.out) && !/^OK|PASS/m.test(r.out), r.out);
+      is(`${args.join(' ')} names Claude Code, the file and the reason when the settings are ${name}`, r.exit === 1 && /Claude Code/.test(r.out) && names(r.out) && why.test(r.out) && !/^OK|PASS/m.test(r.out), r.out);
       const j = jsonIn(p.cli(p.dir, ...args, '--json').out);
       is(`${args.join(' ')} --json says so too when the settings are ${name}`, j.ok === false && /claude/.test(JSON.stringify(args[0] === 'doctor' ? j.agents.filter((a) => a.lost) : [...(j.unchecked || []), ...j.skipped])), JSON.stringify(j));
     }
@@ -469,7 +470,7 @@ await group(async () => {
   is('init ends with 1 when Claude Code could not be set up', p.cli(p.dir, 'init', '--hooks').exit === 1);
   for (const args of [['doctor'], ['sync', '--check'], ['sync']]) {
     const r = p.cli(p.dir, ...args);
-    is(`${args.join(' ')} does not call the rest the whole`, r.exit === 1 && /Claude Code/.test(r.out) && r.out.includes(settings) && !/^OK|PASS/m.test(r.out), r.out);
+    is(`${args.join(' ')} does not call the rest the whole`, r.exit === 1 && /Claude Code/.test(r.out) && names(r.out) && !/^OK|PASS/m.test(r.out), r.out);
   }
   p.put(settings, '{\n  "model": "opus"\n}\n');
   is('once the file is right, sync sets Claude Code up', p.cli(p.dir, 'sync').exit === 0 && p.cli(p.dir, 'doctor').exit === 0 && p.cli(p.dir, 'sync', '--check').exit === 0 && !p.json('.guards/managed.json').notSetUp);
@@ -484,7 +485,7 @@ await group(async () => {
   n.cli(n.dir, 'init', '--hooks');
   fs.rmSync(path.join(n.dir, '.guards'), { recursive: true });
   const m = n.cli(n.dir, 'doctor');
-  is('doctor says that the check itself is missing', m.exit === 1 && /Check: +MISSING/.test(m.out), m.out);
+  is('doctor says that the check itself is missing', m.exit === 1 && /Check: +not installed, and Claude Code, Codex and OpenCode would start it/.test(m.out), m.out);
 });
 
 await group(async () => {
@@ -655,7 +656,7 @@ await group(async () => {
   const api = path.join(p.dir, 'packages/my api');
   fs.mkdirSync(api, { recursive: true });
   const first = p.cli(api, 'init');
-  is('plain init below the top names the command that works, with the top in it', first.exit === 0 && !/install-hooks/.test(first.out) && first.out.includes('npx guards-md init --hooks ') && first.out.includes(p.dir), first.out);
+  is('plain init below the top names the command that works, with the top in it', first.exit === 0 && !/install-hooks/.test(first.out) && /npx guards-md init --hooks .*app["']?$/m.test(first.out), first.out);
   is('that command does work', p.cli(api, 'init', '--hooks', p.dir).exit === 0);
   const then = p.cli(api, 'init');
   is('and once the check is there, it names sync at the top', /The check at the top of this repository reads this file as well/.test(then.out) && then.out.includes('npx guards-md sync ') && p.cli(api, 'sync', p.dir).exit === 0, then.out);

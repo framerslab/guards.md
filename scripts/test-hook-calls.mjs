@@ -1080,8 +1080,7 @@ print(len(note))
 EOF`, want: 'allowed', dir: made });
 await ask({ command: `bash -c 'files="${'docs/a b/'.repeat(80)}"; echo $files'`, want: 'allowed', dir: made });
 if (process.platform !== 'win32' && process.getuid() !== 0) {
-  const shut = path.join(made, 'data', 'pg'); fs.mkdirSync(shut, { recursive: true }); fs.writeFileSync(path.join(shut, 'PG_VERSION'), '16
-'); fs.chmodSync(shut, 0);
+  const shut = path.join(made, 'data', 'pg'); fs.mkdirSync(shut, { recursive: true }); fs.writeFileSync(path.join(shut, 'PG_VERSION'), '16\n'); fs.chmodSync(shut, 0);
   await ask({ command: 'cat data/pg/PG_VERSION', want: 'allowed', dir: made });
   await ask({ command: 'cat data/pg/.env', want: 'refused', dir: made });
   await ask({ command: 'cat .env', want: 'refused', dir: made });

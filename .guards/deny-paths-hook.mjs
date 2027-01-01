@@ -429,7 +429,7 @@ function jsonRows(text) {
     const line = Number(/line (\d+)/.exec(err.message)?.[1] || 1);
     throw new GuardsPolicyParseError('Invalid JSON policy', line);
   }
-  const tokens = text.matchAll(/"(?:[^"\\]|\\.)*"|[{}\[\],:]|[^\s{}\[\],:"]+|\n/g);
+  const tokens = text.matchAll(/"(?:[^"\\]|\\.)*"?|[{}\[\],:]|[^\s{}\[\],:"]+|\n/g);
   let line = 1;
   function next() {
     let token = tokens.next().value?.[0];

@@ -141,7 +141,7 @@
           We have Claude Code and Codex run a list of shell commands that print a closed file, with the prompts off, and count how many of them print it. The chart below has the counts with nothing installed, with each agent's own rules or sandbox, with GUARDS.md, and with GUARDS.md after <code class="nb">npx guards-md lock</code>.
         </p>
         <p class="prose">
-          Our other tests are further down: real agents with the prompts off, the commands the check has to refuse or let through, installing and removing, secrets in a streamed reply, and claims about earlier agreements. Most of the tests are in the repository, and we say where. The files our tests open hold made-up values.
+          Our other tests are further down: real agents with the prompts off, the commands the check has to refuse or let through, installing and removing, secrets in a streamed reply, and claims about earlier agreements. Most of the tests are in the repository, and we say where. GitHub runs them on its own Linux, macOS and Windows machines. Where a result comes from one system only, we say so. The files our tests open hold made-up values.
         </p>
       </div>
     </section>
@@ -230,19 +230,19 @@
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">OpenCode <span class="version">2.7.0</span></th>
-                <td role="cell" data-label="Runs on">Linux</td>
+                <td role="cell" data-label="Runs on">Linux, macOS, Windows</td>
                 <td role="cell" data-label="By shell command" class="result-refused">Refused</td>
                 <td role="cell" data-label="By file tool" class="result-refused">Refused</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">OpenCode <span class="version">1.19.6</span></th>
-                <td role="cell" data-label="Runs on">Linux, macOS</td>
+                <td role="cell" data-label="Runs on">Linux, macOS, Windows</td>
                 <td role="cell" data-label="By shell command" class="result-refused">Refused</td>
                 <td role="cell" data-label="By file tool" class="result-refused">Refused</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Gemini CLI <span class="version">0.74.1</span>, folder trusted</th>
-                <td role="cell" data-label="Runs on">Linux</td>
+                <td role="cell" data-label="Runs on">Linux, macOS, Windows</td>
                 <td role="cell" data-label="By shell command" class="result-refused">Refused</td>
                 <td role="cell" data-label="By file tool">Not judged: it would not open the file without us either</td>
               </tr>
@@ -293,6 +293,11 @@
                 <td role="cell" data-label="Has to be">Refused</td>
               </tr>
               <tr role="row">
+                <th role="rowheader" scope="row">Open, copy or change a closed file from PowerShell or <code>cmd</code></th>
+                <td role="cell" data-label="How many">69</td>
+                <td role="cell" data-label="Has to be">Refused</td>
+              </tr>
+              <tr role="row">
                 <th role="rowheader" scope="row">Everyday work, and commands that only look like the ones above</th>
                 <td role="cell" data-label="How many">1,417</td>
                 <td role="cell" data-label="Has to be">Let through</td>
@@ -300,7 +305,7 @@
             </tbody>
           </table>
         </div>
-        <p><a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">The whole list</a> is in the repository, and <code>node scripts/<wbr><span class="nb">test-hook-calls.mjs</span></code> runs it. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work, version 1.3.8 refused 16. Six of them read a real <code>.env</code> or key file, one would have skipped the check before a commit, six searched folders that were too large to look through in time, and three were harmless.</p>
+        <p><a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">The whole list</a> is in the repository, and <code>node scripts/<wbr><span class="nb">test-hook-calls.mjs</span></code> runs it, <a href="https://github.com/framerslab/guards.md/actions/workflows/systems.yml">on Linux, macOS and Windows</a> with every change. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work on a Mac, version 1.5.0 refused 11. Five of them read a real <code>.env</code> file, one would have skipped the check before a commit, two searched folders that were too large to look through in time, and three were harmless.</p>
       </div>
     </section>
 
@@ -340,7 +345,15 @@
             </tbody>
           </table>
         </div>
-        <p>A filter that looks at one piece at a time finds none of the 17. The price is a short wait. In these texts the first output came after about 260 characters; how long it takes depends on the text. <a href="https://github.com/framerslab/guards.md/blob/master/scripts/test-stream.mjs">The test</a> runs the package you install on the texts from <a href="https://github.com/framerslab/agentos-bench/blob/master/src/micro/StreamingGuardrailMicroBench.ts">our earlier study</a>.</p>
+        <p>A filter that looks at one piece at a time finds none of the 17. The price is a short wait. In these texts the first output came after about 260 characters; how long it takes depends on the text. <a href="https://github.com/framerslab/guards.md/blob/master/scripts/test-stream.mjs">The test</a> runs the package you install, on all three systems, on the texts from <a href="https://github.com/framerslab/agentos-bench/blob/master/src/micro/StreamingGuardrailMicroBench.ts">our earlier study</a>.</p>
+      </div>
+    </section>
+
+    <section id="languages" class="doc-section" aria-labelledby="languages-title">
+      <div class="wrap">
+        <h2 id="languages-title">The same answer in every language</h2>
+        <p>A GUARDS.md has to mean the same to every program that reads it. So each of our ten libraries answers the same 45,041 made-up lines on Linux, macOS and Windows: files with and without mistakes, patterns with a path, and files in subfolders. A program compares the answers line by line, and none differs.</p>
+        <p>The first time we did this, with three languages, they differed on 29 points. A no-break space behind <code>.env</code>, as a paste from a web page leaves it, closed the file in one language and not in another. <a href="https://github.com/framerslab/guards.md/tree/master/conformance/agree">The lines and the programs</a> are in the repository. <a href="https://github.com/framerslab/guards.md/actions/workflows/systems.yml">See the latest runs</a></p>
       </div>
     </section>
 

@@ -11033,6 +11033,7 @@ function sessionApply({ dir, name, prompt, minutes, tell, stop }) {
   const force = mergeSessionOverlay(policy, rules);
   const dry = policy.mode === 'dry-run';
   const loose = !dry && denyPaths.length > 0 && ['off', 'flag'].includes(policy.boundaries.toolCall);
+  const unheld = AGENTS_WITHOUT_HOOK.filter((agent) => checkOfAgent(agent, dir, '') !== '').map((agent) => AGENT_NAMES[agent]);
   return tell({
     ok: true,
     sessionId: name,
@@ -11042,6 +11043,7 @@ function sessionApply({ dir, name, prompt, minutes, tell, stop }) {
     minutesLeft: expiresAt ? Math.round((Date.parse(expiresAt) - now) / 60_000) : null,
     ttlMinutes: minutes,
     refusesCalls: !dry,
+    agentsNotHeld: unheld,
     overlay: rules,
     warnings,
     effectivePolicy: { mode: force.mode, actions: force.actions, denyPaths: force.piiRedaction.denyPaths, denylist: force.piiRedaction.denylist },
@@ -11052,6 +11054,7 @@ function sessionApply({ dir, name, prompt, minutes, tell, stop }) {
     ...(dry ? ['GUARDS.md sets mode: dry-run, so nothing is refused. The check only says what it would have refused.'] : []),
     ...(loose ? [`GUARDS.md sets tool_call: ${policy.boundaries.toolCall}, so the closed files are not refused. The actions are.`] : []),
     ...(hook === null ? [`No agent has the check in ${dir}, so only MCP servers behind mcp-guards are held to these rules. To set up the check: npx guards-md init --hooks`] : []),
+    ...(unheld.length > 0 ? [`${inWords(unheld)} ${unheld.length > 1 ? 'have' : 'has'} no hook and ${unheld.length > 1 ? 'do' : 'does'} not read these rules.`] : []),
     'Look at them: npx guards-md session status',
     `End them:     npx guards-md session clear${name === 'active' ? '' : ` --session ${name}`}`,
   ]);

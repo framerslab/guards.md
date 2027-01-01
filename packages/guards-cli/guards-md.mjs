@@ -6792,6 +6792,9 @@ function withoutIgnoreBlock(text) {
 // The block in AGENTS.md and llms.txt
 // ---------------------------------------------------------------------------
 
+// When the block goes last, its own last line remembers whether we supplied the line end before it.
+// This also works after a plain init, which writes no installation note.
+const withoutLastEnd = (text) => text.replace(/\r?\n$/, '');
 function computeHtmlFencedContent(existingText, block, defaultHeader = '') {
   if (!existingText) {
     return defaultHeader ? `${defaultHeader}\n\n${block}` : block;
@@ -6801,13 +6804,14 @@ function computeHtmlFencedContent(existingText, block, defaultHeader = '') {
   if (sIdx !== -1 && eIdx !== -1 && eIdx > sIdx) {
     const from = existingText.slice(0, sIdx);
     const old = existingText.slice(sIdx, eIdx + FENCE_END.length);
-    return sameLines(`${old}\n`, block) ? existingText : `${from}${block}${existingText.slice(eIdx + FENCE_END.length).replace(/^\r?\n/, '')}`;
+    if (sameLines(old + '\n', block)) return existingText;
+    const after = existingText.slice(eIdx + FENCE_END.length);
+    return from + (after ? block : withoutLastEnd(block)) + after.replace(/^\r?\n/, '');
   }
   if (existingText.includes('GUARDS.md')) {
     return existingText;
   }
-  const sep = existingText.endsWith('\n') ? '\n' : '\n\n';
-  return `${existingText}${sep}${block}`;
+  return existingText + (existingText.endsWith('\n') ? '\n' + block : '\n\n' + withoutLastEnd(block));
 }
 
 function scanAgentsFenceMarkers(lines) {
@@ -6905,6 +6909,7 @@ export function insertOrUpdateEarlyFence(existingText, block = AGENTS_MD_LINK_BL
     if (fenced === blockLines.join('\n')) return text;
     // Early versions put the block at the end of the file, where an agent may not read it.
     const atTheEnd = h2Lines.some((h) => h < s) && fenced.includes('Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md)');
+    if (e === lines.length - 1 && !text.endsWith('\n') && !atTheEnd) return lines.slice(0, s).join('') + withoutLastEnd(made);
     if (!atTheEnd) return `${lines.slice(0, s).join('')}${made}${lines.slice(e + 1).join('')}`;
     text = removeHtmlFence(text);
     ({ lines, plain } = splitLines(text));
@@ -6930,8 +6935,9 @@ export function insertOrUpdateEarlyFence(existingText, block = AGENTS_MD_LINK_BL
     }
   }
   if (idx < lines.length) return `${lines.slice(0, idx).join('')}${made}${eol}${lines.slice(idx).join('')}`;
+  if (text && !text.endsWith('\n')) return text + eol + eol + withoutLastEnd(made);
   const said = plain.some((l) => l.trim() !== '');
-  return `${text}${text === '' || text.endsWith('\n') || !said ? '' : eol}${said ? eol : ''}${made}`;
+  return text + (said ? eol : '') + made;
 }
 
 // A text without our block, or null when it holds none.
@@ -6941,6 +6947,7 @@ function removeHtmlFence(text) {
   if (starts.length !== 1 || ends.length !== 1 || ends[0] < starts[0]) return null;
   let [s] = starts;
   let e = ends[0] + 1;
+  if (e === lines.length && !text.endsWith('\n') && s > 1 && plain[s - 1] === '') return withoutLastEnd(lines.slice(0, s - 1).join(''));
   if (plain.slice(e).some((l) => l.trim() !== '')) {
     if (plain[e].trim() === '') e += 1;
   } else if (s > 0 && plain[s - 1].trim() === '' && plain.slice(0, s).some((l) => l.trim() !== '')) s -= 1;

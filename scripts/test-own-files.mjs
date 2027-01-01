@@ -484,12 +484,20 @@ for (const [name, own] of [
   ['a list under the heading', '# Guide\n- First\n- Second'],
   ['mixed line ends', '# Guide\n\nFirst\r\nSecond\n'],
   ['a heading alone', '# AGENTS.md\n'],
+  ['a heading without a line end', '# Team'],
+  ['a paragraph without a line end', '# Team\r\n\r\nKeep these two spaces  '],
+  ['only spaces', '  '],
   ['no guide yet', null],
 ]) group(() => {
   const p = place(name);
   if (own !== null) p.put('AGENTS.md', own);
   const r = own === null ? p.cli('init', '--hooks') : p.cli('init');
   is('init adds the policy to the guide', r.exit === 0 && p.text('AGENTS.md').includes('GUARDS.md'), r.out); // C1
+  if (own && !own.endsWith('\n')) {
+    const installed = p.bytes('AGENTS.md');
+    p.cli('sync');
+    is('sync keeps the last line as it is', p.same('AGENTS.md', installed) && !p.text('AGENTS.md').endsWith('\n'), p.text('AGENTS.md'));
+  }
   const u = p.cli('uninstall');
   is('the guide returns to its original state', u.exit === 0 && (own === null ? !p.has('AGENTS.md') : p.same('AGENTS.md', own)), p.text('AGENTS.md')); // C1
 });

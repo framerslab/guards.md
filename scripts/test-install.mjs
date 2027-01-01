@@ -17,11 +17,14 @@ const is = (what, ok, detail = '') => {
   wrong += 1;
   console.error(`WRONG: ${what}${detail ? `\n    ${String(detail).trim().slice(0, 900).replace(/\n/g, '\n    ')}` : ''}`);
 };
+// Without the folders that hold another agent's program, so that a case finds only the agents it put there.
+const PLAIN_PATH = (process.env.PATH || '').split(path.delimiter).filter((folder) => !['agy', 'antigravity', 'copilot', 'cursor', 'cursor-agent', 'gemini']
+  .some((name) => ['', '.cmd', '.exe'].some((end) => fs.existsSync(path.join(folder, name + end))))).join(path.delimiter);
 const place = (name) => {
   const home = path.join(root, name);
   const dir = path.join(home, 'code/app');
   fs.mkdirSync(dir, { recursive: true });
-  const env = { ...process.env, HOME: home, USERPROFILE: home, GIT_CONFIG_GLOBAL: path.join(home, 'none') };
+  const env = { ...process.env, PATH: PLAIN_PATH, HOME: home, USERPROFILE: home, GIT_CONFIG_GLOBAL: path.join(home, 'none') };
   const cli = (cwd, ...args) => {
     const r = spawnSync(process.execPath, [CLI, ...args], { cwd, env, encoding: 'utf8' });
     return { exit: r.status, out: `${r.stdout}${r.stderr}` };

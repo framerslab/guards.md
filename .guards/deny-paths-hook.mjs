@@ -6854,7 +6854,10 @@ function runHookRuntime(deps) {
   // What JavaScript reads in another way than grep and rg do: \p{L}, \x{3D}, [[:^space:]], [a-z&&[^b]], a{,3}. Whether a line fits such a
   // pattern is not known here, so it counts as one that does.
   const FOREIGN_RE = /\\(?![bBdDsSwWnrtfv0-9\W_]|x[\da-fA-F]{2}|u[\da-fA-F]{4})|\\['`]|\[:(?!(?:alpha|alnum|digit|space|upper|lower|punct|word|xdigit):\])|\[[^\]]*(?:\[(?!:)|&&|~~|--)|\{,/;
-  const isForeign = (pattern, isGrep = false) => FOREIGN_RE.test(pattern) || (isGrep && /\\[dD]|\[[^\]]*\\/.test(pattern)); // to grep [\s] is a backslash or an s
+  const isForeign = (given, isGrep = false) => {
+    const pattern = given.replace(/\\[\\[\]]/g, '_'); // \[ is a bracket and opens no class
+    return FOREIGN_RE.test(pattern) || (isGrep && /\\[dD]|\[[^\]]*\\/.test(pattern)); // to grep [\s] is a backslash or an s
+  };
   function checkSearch(repoRootReal, baseCwd, toolName, input) {
     const tool = plainTool(toolName);
     if (!/^(?:grep|rg|ripgrep|grep_search|search_files?|search_file_content|search_in_files?|read_many_files)$/.test(tool) || !input || typeof input !== 'object') return;
@@ -7508,6 +7511,7 @@ function runHookRuntime(deps) {
   // What git says, as fields, or null when it says nothing. That there is no such revision, or no repository, is an answer (`missing` for
   // exit 1 of rev-parse -q and config --get). When it did not answer in time, or said too much, gitSlow says so. Never over the network.
   let gitUntil;
+  const gitRoots = new Map(); // folder -> the top of its repository: asked once a call
   let gitSlow = false;
   function askGit(absRoot, args, short = false, missing = null) {
     if (short) gitUntil ??= Date.now() + 2600;
@@ -7904,7 +7908,7 @@ function runHookRuntime(deps) {
   // program only lists, stores or compares it: SKIP = {'.git', '.env'} is asked, for f in ['.env']: goes through it.
   function readProgram(text, python, readString) {
     const runs = /\b(?:eval|exec\w*|system|popen|spawn\w*|run|call|check_\w+|getoutput|getstatusoutput|sh|shell)\s*\(\s*\[?\s*[rbfu]{0,2}$/i;
-    const blocks = Array.from(text.matchAll(python ? /("""|''')[\s\S]*?\1/g : /`(?:[^`\\]|\\[\s\S])*`/g)).filter((m) => m[0].includes('\n'));
+    const blocks = Array.from(text.matchAll(python ? /("""|''')[\s\S]*?\1/g : /`(?:[^`\\]|\\[\s\S])*`/g)).filter((m) => m[0].includes('\n') || (python && /\.write(?:_text)?\(\s*$/.test(text.slice(Math.max(0, m.index - 40), m.index))));
     const isRun = (m) => runs.test(text.slice(Math.max(0, m.index - 40), m.index));
     const stored = blocks.filter((m) => !isRun(m));
     const isStored = (at) => stored.some((m) => m.index < at && at < m.index + m[0].length && (python || !/\$\{[^}]*$/.test(text.slice(m.index, at))));
@@ -8646,7 +8650,7 @@ function runHookRuntime(deps) {
         };
         let verb = next(box + 1);
         if (words[verb] === 'compose') verb = next(verb + 1);
-        if (/^(?:config|convert)$/.test(words[verb] || '')) return true;
+        if (/^(?:config|convert)$/.test(words[verb] || '')) return !words.slice(verb + 1).some((word) => /^(?:-q|--quiet)$/.test(word));
         own = /^(?:run|exec|create)$/.test(words[verb] || '') ? words.slice(next(verb + 1) + 1) : [];
       }
       return own.some((text) => /(?:^|[^\w.-])(?:env|printenv|environ)(?![\w.-])|(?:process|Deno|Bun|meta)\.env\b|\benviron|getenv|\bENV\b|\bprocess\b(?!\.\w)/.test(text) || (/\s/.test(text) && /\$\{?[A-Za-z_]/.test(text)) || /^(?:export|set|declare|config|convert)$/.test(text))
@@ -9942,8 +9946,10 @@ function runHookRuntime(deps) {
           const pathspecs = (words) => words.filter((w) => !w.text.startsWith('-')).map((w) => w.text.replace(/^\.\/|\/+$/g, '')).filter((t) => t && t !== '.');
           const git = (...args1) => askGit(dir, args1, true);
           const top = () => {
+            if (gitRoots.has(dir)) return gitRoots.get(dir);
             const root = exists(dir, '.git') ? dir : git('rev-parse', '--show-toplevel')?.[0]?.trimEnd();
-            return root && resolveRealPathBestEffort(root) === repoRootReal ? repoRootRaw : root;
+            if (root) gitRoots.set(dir, resolveRealPathBestEffort(root) === repoRootReal ? repoRootRaw : root);
+            return gitRoots.get(dir);
           };
           const PRINTERS_RE = /^(?:log|shortlog|rev-list|whatchanged|diff-tree|diff-index|diff-files|format-patch|range-diff|fast-export|request-pull|reflog|diff|show|stash)$/;
           const isSought = (words, i) => /^-[SG]./.test(words[i].text) || (i > 0 && /^(?:-[SG]|--(?:grep|author|committer|since|until|before|after|grep-reflog))$/.test(words[i - 1].text) && !words.slice(0, i).some((w) => w.text === '--'));
@@ -10034,7 +10040,7 @@ function runHookRuntime(deps) {
           if (sub === 'bisect' && /^(?:start|good|bad|old|new)$/.test(plain[0] || '')) for (const ref of plain.slice(1).filter((one) => resolveCommit(one)?.length)) checkTree(ref, [], [], true);
           const onto = sub === 'rebase' ? rest.map((w, i) => (/^--onto$/.test(w.text) ? rest[i + 1]?.text : /^--onto=(.+)$/.exec(w.text)?.[1])).find(Boolean) : undefined;
           if (onto && (onto.includes(UNKNOWN) || resolveCommit(onto)?.length)) checkTree(onto, [], [], true);
-          if ((sub === 'read-tree' && on(/^(?:-[a-z]*u[a-z]*|--reset)$/)) || (sub === 'sparse-checkout' && /^(?:set|add|init|reapply)$/.test(plain[0] || ''))) {
+          if ((sub === 'read-tree' && !on(/^(?:-n|--dry-run)$/) && on(/^(?:-[a-z]*u[a-z]*|--reset)$/)) || (sub === 'sparse-checkout' && /^(?:set|add|init|reapply)$/.test(plain[0] || ''))) {
             const kept = isHere && checkTree(UNKNOWN, [], [], 'list');
             if (kept?.length) refuseChange(`git ${sub} could take away "${kept[0]}" ${HUMAN}. Do it in a folder of its own: git worktree add ../x`);
           }
@@ -10136,7 +10142,7 @@ function runHookRuntime(deps) {
               const takes = handedOn(u);
               for (const file of takes.changed ? patchNames(dir, sub, words) || [] : []) if (takes.changed(file)) look(dir, file, true, leftByTakers(u, file));
             }
-            if (!shows && flags.includes('--name-only')) { // git show --name-only HEAD | xargs cat
+            if (!shows) { // git show --name-only HEAD | xargs cat, git rev-list -5 HEAD | xargs git show
               const takes = handedOn(u);
               const from = takes.read ? top() || dir : dir;
               const [start, wasSlow] = [Date.now(), gitSlow];
@@ -10164,7 +10170,8 @@ function runHookRuntime(deps) {
             const only = sub === 'log' && asked.length > 0 && !flags.some((word) => /^(?:-[MC].*|--(?:follow|full-diff|find-.*|stdin)(?:=.*)?)$/.test(word)) && asked.every((one) => !hasPattern(one) && !one.startsWith(':') && !one.includes(UNKNOWN) && exists(dir, one) && !isFolder(hPath.resolve(dir, one)));
             const wasSlow = gitSlow;
             gitSlow = false;
-            let names = !prints ? null : only && top() && !relative ? asked.map((one) => hPath.relative(resolveRealPathBestEffort(top()), resolveRealPathBestEffort(hPath.resolve(dir, one))).replace(/\\/g, '/')) : patchNames(dir, sub, bound, relative);
+            const logRoot = prints && only && !relative ? top() : null;
+            let names = !prints ? null : logRoot ? asked.map((one) => hPath.relative(resolveRealPathBestEffort(logRoot), resolveRealPathBestEffort(hPath.resolve(dir, one))).replace(/\\/g, '/')) : patchNames(dir, sub, bound, relative);
             const tooLong = gitSlow && /^(?:log|whatchanged)$/.test(sub) && !words.some((w) => /^(?:-n.*|-\d+|--max-count.*)$|\.\./.test(w)); // how much is printed has no end that is known
             gitSlow = wasSlow || gitSlow;
             const secret = shows && !names && wanted.find((t) => hasPattern(t) && SECRET_NAME_RE.test(t) && !isTemplate(t, ''));
@@ -10367,6 +10374,7 @@ function runHookRuntime(deps) {
           // gh pr, gh issue, gh search, gh api: their words are titles and queries. A file stands behind a flag.
           args.forEach((w, i) => {
             if (i > 0 && /^(?:-F|--body-file|--input|--notes-file|--template|--field|-f|--raw-field)$/.test(args[i - 1].text)) name(w, cwd, false, true);
+            else if (args[0].text === 'api' && /^(?:--(?:raw-)?field=|-[Ff])/.test(w.text) && !w.text.includes('=@')) return; // a text, and only @ makes it a file
             else if (/^(?:--(?:body-file|input|notes-file|template|field|raw-field)=|-[Ff]=?)./.test(w.text)) name({ ...w, text: w.text.replace(/^(?:--[\w-]+=|-[Ff]=?)/, ''), glob: '', raw: '' }, cwd, false, true);
           });
           return;
@@ -10685,8 +10693,16 @@ function runHookRuntime(deps) {
   // A local development default is no secret: postgres://postgres:postgres@localhost, POSTGRES_PASSWORD=postgres.
   const DEFAULT_PASSWORD_RE = /^(?:postgres(?:ql)?|mysecretpassword|password\d{0,3}|passw0rd|example|changeme|change-me|root|rootroot|admin|adminadmin|administrator|secret|testtest|test1234|12345678|localdev|development|devpassword|docker|guest)$/i;
   const LOCAL_HOST_RE = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|::1|host\.docker\.internal)(?::\d+)?$/i;
-  // The words people make a password for a test of, longer ones first where one starts with another.
-  const MADE_UP_RE = /^(?:passwords?|passwd|passphrase|passwort|pass|pwd|pw|secrets?|testing|tests?|users?|admin|root|new|old|my|your|valid|invalid|wrong|incorrect|right|correct|bad|good|weak|strong|secured?|super|very|dev|local|demo|example|sample|dummy|fake|mock(?:ed)?|changed?|change|please|replace|this|the|in|production|default|temporary|temp|some|another|other|different|same|short|long|enough|wordpress|hunter|letmein|qwerty(?:uiop)?|abc(?:d(?:ef(?:gh)?)?)?|welcome|hello|foo|bar|baz|keys?|token|api|jwt|access|refresh|auth|session|client|database|db|postgres|mysql|redis|mongo|value|strings?|characters?|chars?|minimum|min|at|least|bits?|here|insert|enter|for|with|placeholder|app|service|ci|confirm|original|updated|me|not|real|is|sa|to|a|be)/;
+  // The words people make a password for a test of. Longer ones are tried first: not before no.
+  const MADE_UP_RE = new RegExp(`^(?:${('passwords? passwd passphrase passwort pass pwd pw secrets? testing tests? users? admin root new old my your valid invalid wrong '
+    + 'incorrect right correct bad good weak strong secured? super very dev local demo example sample dummy fake mock(?:ed)? changed? '
+    + 'change please replace this the in production default temporary temp some another other different same short long enough '
+    + 'wordpress hunter letmein qwerty(?:uiop)? abc(?:d(?:ef(?:gh)?)?)? welcome hello foo bar baz keys? token api jwt access refresh '
+    + 'auth session client database db postgres mysql redis mongo value strings? alice bob john jane doe charlie carol dave eve owner '
+    + 'manager customer teacher student staff guest member editor viewer author operator cypress playwright integration storybook acme '
+    + 'upper(?:case)? lower(?:case)? special numbers? digits? symbols? letters? only just too no sk pk def ghi xyz characters? chars? '
+    + 'minimum min at least bits? here insert enter for with placeholder app service ci confirm original updated me not real is sa to a '
+    + 'be').split(' ').sort((a, b) => b.length - a.length).join('|')})`);
   function isMadeUp(value) {
     if ((value.match(/\d+/g) || []).some((digits) => digits.length > 4 && !'01234567890'.includes(digits))) return false;
     const plain = value.toLowerCase();
@@ -10703,41 +10719,93 @@ function runHookRuntime(deps) {
       return letters * 2 >= text.replace(/\d/g, '').length && letters > 0 || /^(?:0?123456789?0?|87654321)$/.test(text);
     });
   }
+  // The pairs of letters that most words are made of. In qwmztyxrbnvkplqa and DhEeEHHnFvZcUjwf fewer than half of the pairs are among them, in
+  // words, names and messages of most languages many more.
+  const PAIRS = new Set('abacadagaialamanaparasataubabebiblbocacechcickclcocrctcucydadedidodseaecedeeefegelemeneoeperesetevexeyfafifogegigngogrguhahehihohyiaicidieifigiliminioipirisitivkelalelilllolslulymamdmemimompnancndnengninonsntnvocodofogolomonoooporosotouowpapephpiplpoppprptpupwqurarcrdrerirmrnrorrrsrtrurysascseshsisospssstsutatethtitotrtstttutyuaubueulumunurusutvaveviwixt'.match(/../g));
+  function isRandom(value) {
+    if (/[^\x00-\x7f]/.test(value) || (value.length < 41 && /key|token|secret|passw|pwd|auth|cred|hash/i.test(value))) return false; // a name for one
+    let all = 0;
+    let common = 0;
+    for (const part of value.toLowerCase().split(/[^a-z]+/)) {
+      for (let i = 1; i < part.length; i += 1) {
+        all += 1;
+        if (PAIRS.has(part[i - 1] + part[i])) common += 1;
+      }
+    }
+    return all > 6 && common * 2 < all;
+  }
+  // A key as Google hands out for mail programs: four groups of four small letters.
+  const isMailKey = (value) => /^[a-z]{4}(?: [a-z]{4}){3}$/.test(value) && !isMadeUp(value) && value.split(' ').some((word) => !/[aeiouy]/.test(word) || /[^aeiouy]{3}/.test(word));
+  // ${process.env.DB_PASSWORD}, {settings.password}, $PASSWORD, %s, <password>: what is filled in later.
+  const FILLED_RE = /\$\{[^}]*\}?|#\{[^}]*\}?|\$\([^)]*\)?|\{[^{}]*\}|%\(\w+\)s|%[sd]|<[\w .-]+>|(?<!\w)\$[A-Za-z_]\w*/g;
+  const isShort = (value) => /\.{3}|\u2026|([xX*\u2022])\1{3}|([0#_.-])\2{7}|^(.)\3{5,}$/.test(value); // sk-ant-api03-..., sk_test_xxxxxxxx: a key shown in part, or none
+  // A name or a word with a year or a few digits behind it, Alice123! or Summer2024!, in a test, an example or a call to this machine.
+  const WEAK_RE = /^[A-Za-z]{2,14}(?:[-_.]?[A-Za-z]{2,14}){0,3}[-_.@#]?\d{1,4}[!?.@#$%*]{0,3}$/;
+  const TEST_TEXT_RE = /(?:^|[\s"'`/\\(])(?:tests?|__tests__|specs?|e2e|cypress|playwright|fixtures?|factories|mocks?|__mocks__|stories|examples?|samples?|docs?)[/\\]|[\w-](?:\.|_|-)(?:test|tests|spec|cy|e2e|stories|mock|mocks|fixture|factory)\.\w|(?:^|[\s/\\])(?:test_\w|conftest)\w*\.\w|\w(?:Tests?|Spec)\.(?:java|kt|cs|php|swift|scala)\b|\b(?:describe|it|test|expect|assert\w*|beforeEach|setUp)\s*\(|@(?:example|test)\.(?:com|org|net)\b|\blocalhost\b|\b127\.0\.0\.1\b/;
   // Whether a value is code, a message or a made-up one. `before`: the text in front of it.
-  function isPlainText(value, before) {
+  function isPlainText(value, before, isTest = false) {
     const quoted = /["'`]$/.test(before);
     const isEnv = !quoted && /(?:^|[^\w.])[A-Z][A-Z0-9_]*["']?\s*[:=]\s*$/.test(before); // DB_PASSWORD=…, where a value is no code
-    if (isMadeUp(value)) return true;
-    if (/\s/.test(value)) return !value.split(/\s+/).some((word) => /[A-Za-z]/.test(word) && /\d/.test(word) && word.replace(/^\W+|\W+$/g, '').length > 6 && !isMadeUp(word) && !/^[A-Za-z]+[-:/][\w:/.-]*$/.test(word)); // Password must have 8 characters
+    if (isMadeUp(value) || isShort(value) || /^(?:django-insecure-|ENC\[|\{cipher\}|op:\/\/|arn:)/.test(value)) return true;
+    const rest = value.replace(FILLED_RE, ''); // "password#{i}"
+    if (rest !== value && (rest.length < 4 || isMadeUp(rest))) return true;
+    if (isMailKey(value)) return false;
+    if (isTest && !isRandom(value) && (WEAK_RE.test(value) || (value.length < 13 && (value.match(/\d+/g) || []).length < 2 && /123|abc|aaa|[a-z]*[aeiou][a-z]+/i.test(value)))) return true;
+    if (isMadeUp(value.replace(/(?:\$\w+|\\\(\w+\))$/, ''))) return true; // "password$i", "password\(i)"
+    if (quoted && /^[A-Z]{2,}(?:_[A-Z]+)+(?:_\d+)?$/.test(value)) return true; // ERR_AUTH_1003
+    if (/^[A-Za-z0-9+/]{8,}={0,2}$/.test(value) && value.length % 4 === 0) { // cG9zdGdyZXM=, which Kubernetes and Basic want
+      const inside = Buffer.from(value, 'base64').toString('latin1');
+      if (/^[ -~]{4,}$/.test(inside) && inside.split(':').every((one) => isMadeUp(one) || DEFAULT_PASSWORD_RE.test(one))) return true;
+    }
+    const call = quoted ? null : /^(?:await )?([A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*)(?:<[^<>]*>)?\(/.exec(value);
+    if (call && !isRandom(call[1]) && !/\d\w/.test(call[1]) && (call[1].includes('.') || (call[1].length > 3 && /[aeiou]/i.test(call[1])))) return true; // z.string().min(1), config.get(…), generatePassword(12)
+    if (quoted && /^(?:\/\/|css=|xpath=)?(?:input|form|button|div|span|label|textarea|select|\*)(?:[#.[:> ]|$)/.test(value)) return true; // input[name="password"]
+    if (/\s/.test(value)) return !value.split(/\s+/).every((word) => /[A-Za-z]/.test(word) && /\d/.test(word)) && !value.split(/\s+/).some((word) => /[A-Za-z]/.test(word) && /\d/.test(word) && word.replace(/^\W+|\W+$/g, '').length > 6 && !isMadeUp(word) && !/^[A-Za-z]+[-:/][\w:/.-]*$/.test(word)); // Password must have 8 characters
+    if (isRandom(value)) return false;
     if (!/\d/.test(value)) {
       if (/^[./]*[\p{L}\p{M}_]+(?:[-./:|]+[\p{L}\p{M}_]+)*[-|]*[\p{Po}|]*$/u.test(value) || /^[\p{Lo}\p{M}\p{Lm}\p{P}]+$/u.test(value)) return true; // a word, a name, a.path/to-it, a message in any script
       return !isEnv && !quoted && /^[\w$.?!&|<>[\](){}:=/*+-]+$/.test(value); // Optional[str], {accessToken}, values.password!
     }
     const parts = value.split(/[-_.]+/);
-    if (parts.length > 1 && parts.every((part) => /^(?:[A-Za-z]*\d{0,4}|\d{1,6})$/.test(part)) && parts.some((part) => /^(?:your|example|sample|dummy|fake|mock(?:ed)?|test|change|changeme|replace|placeholder|demo|dev|local)\d{0,4}$/i.test(part))) return true; // your-openai-key-2
+    if (parts.length > 1 && parts.every((part) => /^(?:\d?(?:[A-Z]?[a-z]+|[A-Z]+)\d{0,4}|\d{0,6})$/.test(part) && !/^[A-Za-z]{1,2}\d{2,}$/.test(part)) && parts.some((part) => /^(?:your|example|sample|dummy|fake|mock(?:ed)?|test|change|changeme|replace|placeholder|demo|dev|local)\d{0,4}$/i.test(part))) return true; // your-openai-key-2
     if (/[^\x00-\x7f]/.test(value) && /\p{Lo}{2}/u.test(value)) return true; // a message in a script that sets no blanks
     if (/^(?:required|nullable|sometimes|string|min|max|confirmed)(?:[|:][\w,.]+)+$/.test(value)) return true; // Laravel's required|min:8
     if (/^(?:\.{0,2}\/|https?:\/\/)[\w./:-]+$/.test(value) && value.split(/[/.:_-]+/).every((part) => /^[A-Za-z]*\d{0,2}[A-Za-z]{0,8}$/.test(part))) return true; // /api/v1/password
     if (/^[a-z][\w-]*(?:[.:][a-z][A-Za-z_-]*\d{0,2})+$/.test(value) && !/\d.*\d.*\d/.test(value)) return true; // validation:password.min8
     if (quoted || isEnv) return false;
+    const count = (sign) => value.replace(/[-=]>/g, '').split(sign).length;
+    if (count('<') < count('>') || count('[') < count(']')) return false; // Kd83>wQz7LmPx2 is no Vec<u8>
     const steps = value.replace(/[?!](?=\.)/g, '').replace(/^[&*({[!]+/, '').replace(/[)}\]!?>/|:]+$/, '').split(/->|::|[.[\]<>]/); // tokens[0], user2?.token, Vec<u8>
-    if (steps.length > 1 && /^[A-Za-z_$]/.test(steps[0]) && steps.every((step) => /^(?:[A-Za-z_$][\w$]*|\d{0,3})$/.test(step))) return true;
+    if (steps.length > 1 && /^[A-Za-z_$]/.test(steps[0]) && steps.every((step) => /^(?:[A-Za-z_$][\w$]*|\d{0,3})$/.test(step) && !/\d[A-Za-z]+\d/.test(step))) return true;
     return /^[&*({[!]*[A-Za-z_$][\w$]*[)}\]!?]*$/.test(value) && (value.match(/\d+/g) || []).length < 2 && /token|key|secret|passw|pwd|hash|cred|auth/i.test(value); // oauth2AccessToken
   }
   // Which of the scanner's hits in `text` are secrets.
-  const isSecretIn = (text, opts) => (hit) => {
-    const value = text.slice(hit.start, hit.end).replace(/^["']|["']$/g, '');
-    if (hit.category === 'PASSWORD' && DEFAULT_PASSWORD_RE.test(value)) return false;
-    if (hit.category === 'DATABASE_URI') {
-      const uri = /^[a-z+]+:\/\/([^:@/]+):([^@]+)@([^/?#\s]+)/i.exec(value);
-      return !uri || !(uri[1] === uri[2] || DEFAULT_PASSWORD_RE.test(uri[2]) || isMadeUp(uri[2]) || LOCAL_HOST_RE.test(uri[3]));
-    }
-    // A key of a known form has nothing around it to judge by.
-    const before = text.slice(Math.max(0, hit.start - 80), hit.start);
-    if (hit.category === 'API_KEY' ? !/(?:Bearer|Basic)[ \t]+$/.test(before) : hit.category === 'AWS_KEY' ? !/[:=][ \t]*["']?$/.test(before) || /^(?:AKIA|ASIA|ABIA|ACCA)/.test(value) : !/^(?:PASSWORD|ENV_SECRET_ASSIGNMENT)$/.test(hit.category)) return true;
-    const isPlain = hit.category === 'PASSWORD' ? isPlainText(value, before) : !/\d/.test(value) || isPlainText(value, before);
-    // What the value covered in the scanner's answer: a key inside a longer value, a word of the policy's own denylist.
-    return !isPlain || scanDeterministic(value, opts).some((inner) => !/^(?:PASSWORD|ENV_SECRET_ASSIGNMENT)$/.test(inner.category));
+  const isSecretIn = (text, opts, where = '', old = '') => {
+    let isTest; // asked once: the whole text is gone through for it
+    return (hit) => {
+      const value = text.slice(hit.start, hit.end).replace(/^["']|["']$/g, '');
+      if (old && value.length > 7 && old.includes(value)) return false; // it stands on the disk already: a line that is renamed or moved
+      if (hit.category === 'PASSWORD' && DEFAULT_PASSWORD_RE.test(value)) return false;
+      if (hit.category === 'DATABASE_URI') {
+        const uri = /^[a-z+]+:\/\/([^:@/]+):([^@]+)@([^/?#\s]+)/i.exec(value.replace(FILLED_RE, '{}'));
+        if (!uri || uri[1] === uri[2] || DEFAULT_PASSWORD_RE.test(uri[2]) || LOCAL_HOST_RE.test(uri[3])) return !uri;
+        if (uri[2].replace(FILLED_RE, '').length < 4 || isShort(uri[2])) return false; // put together from names
+        // db, postgres:5432: another container of the same compose file. A server in the world has a dot in its name, and there only a placeholder is none.
+        const isNear = !uri[3].replace(/:\d+$/, '').includes('.') || /(?:^|[.@])example\.(?:com|org|net)(?::\d+)?$/i.test(uri[3]);
+        return !(isNear ? isMadeUp(uri[2]) || WEAK_RE.test(uri[2]) || (!/\d/.test(uri[2]) && !isRandom(uri[2])) : isMadeUp(uri[2]) && !/\d/.test(uri[2]));
+      }
+      // The line that begins a key is no key: pem.includes('-----BEGIN PRIVATE KEY-----').
+      if (hit.category === 'PEM_PRIVATE_KEY') return Array.from(value.matchAll(/-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g)).some((m) => { const body = value.slice(m.index + m[0].length, m.index + m[0].length + 400); return /^[\s"'`+,\\nr]*(?:Proc-Type|[A-Za-z0-9+/=]{24})/.test(body) && !isShort(body.slice(0, 60)); });
+      if (hit.category === 'JWT_BEARER' && value.includes('.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lI')) return false; // jwt.io's John Doe
+      if (/^(?:AWS|STRIPE|GCP_API|OPENAI|ANTHROPIC)_KEY$|^(?:GCP_API_KEY|GITHUB_PAT|SLACK_TOKEN)$/.test(hit.category) && (isShort(value) || /EXAMPLE/.test(value))) return false; // Amazon's own samples end in EXAMPLEKEY
+      isTest ??= TEST_TEXT_RE.test(where) || TEST_TEXT_RE.test(text);
+      // A key of a known form has nothing around it to judge by.
+      const before = text.slice(Math.max(0, hit.start - 80), hit.start);
+      if (hit.category === 'API_KEY' ? !/(?:Bearer|Basic)[ \t]+$/.test(before) : hit.category === 'AWS_KEY' ? !/[:=][ \t]*["']?$/.test(before) || /^(?:AKIA|ASIA|ABIA|ACCA)/.test(value) : !/^(?:PASSWORD|ENV_SECRET_ASSIGNMENT)$/.test(hit.category)) return true;
+      const isPlain = isPlainText(value, before, isTest) || (hit.category !== 'PASSWORD' && !/\d/.test(value) && !isRandom(value));
+      // What the value covered in the scanner's answer: a key inside a longer value, a word of the policy's own denylist.
+      return !isPlain || scanDeterministic(value, opts).some((inner) => !/^(?:PASSWORD|ENV_SECRET_ASSIGNMENT)$/.test(inner.category));
+    };
   };
   // Without the text that stands on the disk already: what an edit looks for, and the lines of a patch it only shows or takes out.
   function withoutOld(toolName, input) {
@@ -10751,6 +10819,20 @@ function runHookRuntime(deps) {
       ? Object.fromEntries(Object.entries(value).filter(([key, one]) => typeof one !== 'string' || !/^(?:old_?(?:string|str|text)|search|find|needle|old)$/i.test(key)).map(([key, one]) => [key, typeof one === 'string' && (/^(?:patch|patchText|diff|input)$/.test(key) || (toolName === 'apply_patch' && PATCH_KEYS.includes(key))) ? onlyNew(one) : walk(one)]))
       : value);
     return typeof input === 'string' ? onlyNew(input) : walk(input);
+  }
+
+  function oldTextOf(toolName, input) {
+    const out = [];
+    const walk = (value, key) => {
+      if (Array.isArray(value)) value.forEach((one) => walk(one, key));
+      else if (value && typeof value === 'object') for (const [name, one] of Object.entries(value)) walk(one, name);
+      else if (typeof value === 'string') {
+        if (/^(?:old_?(?:string|str|text)|old)$/i.test(key)) out.push(value);
+        else if (PATCH_RE.test(value) || /^@@/m.test(value)) out.push(...value.split('\n').filter((line) => /^[ -]/.test(line)));
+      }
+    };
+    if (WRITE_TOOL_RE.test(toolName)) walk(typeof input === 'string' ? { input } : input, '');
+    return out.join('\n');
   }
 
   const repoRootRaw = hPath.resolve(
@@ -11146,7 +11228,9 @@ function runHookRuntime(deps) {
     const isMutatingOther = Boolean(toolName) && !onlyLooks(toolName);
     // Nobody here knows this tool, so its arguments are judged by what stands in them: a text that is the name of a file there or a
     // file:// address, a command, a program. What it is asked to say, look for or write is only text.
-    const isTerminal = /shell|bash|terminal|console|repl(?!ace)|stdin|pty|with_process|to_process|command/.test(plainTool(toolName));
+    const isTerminal = /shell|bash|terminal|console|(?:^|_)(?:repl|pty)(?:_|$)|stdin|with_process|to_process|command/.test(plainTool(toolName));
+    const isRunner = isTerminal || /run|exec|eval|interpret|sandbox|notebook|jupyter|python|node|script/.test(plainTool(toolName));
+    const isOnFiles = /file|dir|path|folder|copy|move|rename|upload|attach|disk|(?:^|_)(?:fs|cp|mv)(?:_|$)/.test(plainTool(toolName));
     const readArgs = (value, key, depth) => {
       if (value && typeof value === 'object') {
         if (depth < 6) for (const [name, one] of Object.entries(value)) readArgs(one, Array.isArray(value) ? key : name, depth + 1);
@@ -11155,18 +11239,18 @@ function runHookRuntime(deps) {
       if (typeof value !== 'string' || value === '') return;
       if (/^(?:command|commands|cmd|command_line|commandLine|shell_command|shellCommand)$/.test(key) || (isTerminal && !/apple_?script|osascript/.test(plainTool(toolName)) && /^(?:script|input|chars|text|keys)$/.test(key))) {
         checkShellCommand(repoRootRaw, repoRootReal, workFolder, rootPolicy, toolName, value.replace(/\{enter\}/gi, '\n'));
-      } else if (/^(?:code|script|source_code|sourceCode)$/.test(key)) {
+      } else if (isRunner && /^(?:code|script|source_code|sourceCode)$/.test(key)) { // a linter and a formatter only read it
         const runner = /apple_?script|osascript/.test(plainTool(toolName)) ? 'osascript -e' : /=>|\b(?:const|let|var|function|await)\s|\brequire\s*\(/.test(value) ? 'node -e' : 'python3 -c';
         checkShellCommand(repoRootRaw, repoRootReal, workFolder, rootPolicy, toolName, `${runner} '${value.replace(/'/g, "'\\''")}'`);
       }
-      const address = /^(?:view-source:)?(file:\/\/.+)$/i.exec(value.trim());
+      const address = toolName !== 'Grep' && /^(?:view-source:)?(file:\/\/.+)$/i.exec(value.trim());
       if (address) {
         try {
           maybePaths.push(hFileUrlToPath(address[1]));
         } catch {
           maybePaths.push(address[1].replace(/^file:\/\/[^/]*/i, ''));
         }
-      } else if (value.length < 1024 && !/[\n\r\0]/.test(value) && !/^(?:content|contents|text|body|message|title|subject|summary|header|caption|notes?|reason|question|answer|query|q|pattern|regex|search|prompt|description|instructions?|name|label|comment|glob|includes?|excludes?|(?:include|exclude|file)_?pattern|old_?(?:string|str|text)|new_?(?:string|str|text))$/i.test(key)) {
+      } else if (value.length < 1024 && !/[\n\r\0]/.test(value) && !/^(?:content|contents|text|body|message|title|subject|summary|header|caption|notes?|reason|question|answer|query|q|pattern|regex|search|prompt|description|instructions?|name|label|comment|glob|includes?|excludes?|(?:include|exclude|file)_?pattern|old_?(?:string|str|text)|new_?(?:string|str|text)|search_?(?:text|term|query)|needle|repl|replacement|keywords?|terms?|phrase|code|\w*(?:exclude|ignore|skip|omit)\w*)$/i.test(key) && (isOnFiles || !/^(?:labels?|tags?|names?|entity_?names?|topic|values?|from|to|payload)$/i.test(key))) {
         for (const abs of new Set([hPath.resolve(baseCwd, value), hPath.resolve(workFolder, value)])) if (!maybePaths.includes(value) || workFolder !== baseCwd) {
           if (hFs.existsSync(abs) && !isFolder(abs)) maybePaths.push(abs);
         }
@@ -11190,16 +11274,18 @@ function runHookRuntime(deps) {
     const secretOnlyStrings = [];
     collectScannableStrings(withoutOld(toolName, toolInput), allowedKeys, '', allStrings, secretOnlyStrings);
     const hits = [];
+    const place = ['file_path', 'filePath', 'path', 'target_file', 'notebook_path'].map((key) => (typeof toolInput?.[key] === 'string' ? hPath.relative(repoRootRaw, hPath.resolve(baseCwd, toolInput[key])) : '')).join(' ');
+    const old = oldTextOf(toolName, toolInput);
     const scan = (strings, onlySecrets) => {
       if (!strings.length) return;
       const opts = policyToScanOptions(rootPolicy, { onlySecrets });
       const text = stripAnsiSgr(strings.join('\n'));
-      hits.push(...scanDeterministic(text, opts).filter(isSecretIn(text, opts)));
+      hits.push(...scanDeterministic(text, opts).filter(isSecretIn(text, opts, place, old)));
       // The scanner expects three characters after @. Give a short host such as db an empty path and query.
       const short = text.match(/\b[a-z+]{1,16}:\/\/[^\s:'"/@]{1,64}:[^\s'"/@]{8,128}@[\w-]{1,2}(?=$|[\s"'`<>])/gi)?.filter((url) => !(opts.allowlist || []).includes(url)); // an address the policy allows is allowed as it is written there
       if (short?.length) {
         const urls = short.map((url) => url + '/?').join('\n');
-        hits.push(...scanDeterministic(urls, opts).filter((hit) => hit.category === 'DATABASE_URI').filter(isSecretIn(urls, opts)));
+        hits.push(...scanDeterministic(urls, opts).filter((hit) => hit.category === 'DATABASE_URI').filter(isSecretIn(urls, opts, place, old)));
       }
     };
     scan(allStrings, tcAction === 'block_secrets');

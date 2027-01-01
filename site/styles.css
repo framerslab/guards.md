@@ -4416,6 +4416,7 @@ td .copy-row {
     display: none;
   }
   .docs-mobile-track a {
+    flex: 0 0 auto;
     white-space: nowrap;
   }
 }

@@ -2061,7 +2061,7 @@ Short answers. Each one links to the page with the details.
 
 ### What is GUARDS.md?
 
-A simple, open format for AI agent guardrails. One file at the top of your repository says what an AI agent may read, send and save: which files stay closed, and what happens to keys and personal data. A program checks the rules in coding agents, in front of MCP servers, and in your own app.
+A simple, open format for AI agent guardrails. One file at the top of your repository says what an AI agent may read, send and save: which files stay closed, what it has to ask you first, and what happens to keys and personal data. A program checks the rules in coding agents, in front of MCP servers, and in your own app.
 
 ### How do I stop Claude Code from reading .env?
 
@@ -2073,7 +2073,7 @@ No. In our tests it opened `.env` when it was told to, and so did every other ag
 
 ### What about Codex, Cursor (Grok Build) and the others?
 
-The same command sets up [Codex](https://www.guards.md/agents/codex/) and [OpenCode](https://www.guards.md/agents/opencode/), and also [GitHub Copilot](https://www.guards.md/agents/copilot/), [Antigravity](https://www.guards.md/agents/antigravity/), Gemini CLI, Cursor (now called Grok Build) and Cline when they are on your computer. Codex needs you to approve the check once. So does the Codex in the ChatGPT app. [What each agent needs, and which ones we have tested](https://www.guards.md/agents/)
+The same command sets up [Codex](https://www.guards.md/agents/codex/) and [OpenCode](https://www.guards.md/agents/opencode/), and also [GitHub Copilot](https://www.guards.md/agents/copilot/), [Antigravity](https://www.guards.md/agents/antigravity/), Gemini CLI, Cursor (now called Grok Build), Cline, Qwen Code, Kiro and Factory Droid when they are on your computer. Codex needs you to approve the check once. So does the Codex in the ChatGPT app. Zed, JetBrains AI Assistant, Aider and four others have no check of ours. `--all-agents` writes their own ignore list or setting. [What each agent needs, and which ones we have tested](https://www.guards.md/agents/)
 
 ### Does it still work in YOLO mode?
 
@@ -2081,11 +2081,19 @@ Yes, in the agents we have tested. Turning permission prompts off does not turn 
 
 ### Can my agent publish and deploy?
 
-Yes. `npm publish`, `git push` and cloud tools use their own login, and the check lets them run. A program may load `.env`, as in `node --env-file=.env publish.mjs`. `cat .env` and `node --env-file=.env -p process.env` are refused. A script that is given a token can still print it. [How to set it up](https://www.guards.md/agents/#publish)
+Yes. `npm publish`, `git push` and cloud tools use their own login, and the check lets them run unless GUARDS.md says otherwise. A program may load `.env`, as in `node --env-file=.env publish.mjs`. `cat .env` and `node --env-file=.env -p process.env` are refused. A script that is given a token can still print it. [How to set it up](https://www.guards.md/agents/#publish)
+
+### Can it ask me before the agent publishes or deploys?
+
+Yes, from version 1.5.0 on. Put `publish_package: ask` and `deploy: ask` under `actions:` in GUARDS.md. Claude Code, Antigravity, GitHub Copilot and Gemini CLI then show you a question first. In Claude Code and Gemini CLI we have seen it with permission prompts off too. The other agents with a check refuse the call. A script that deploys is not recognised. There are names for deleting data, spending money and sending mail as well. An older check refuses every call when it finds `actions`, so run `npx guards-md@latest sync` first. [The lines to add, and what each name covers](https://www.guards.md/agents/#ask-first)
+
+### Can I set rules for one session?
+
+Yes. `npx guards-md session apply --prompt "Do not deploy, and keep invoices/ closed"` adds rules on top of GUARDS.md for eight hours. They can only add limits. `npx guards-md session clear` ends them, and the check refuses that command to an agent. [Who the rules count for, and for how long](https://www.guards.md/agents/#session)
 
 ### Can I let the agent use my tokens directly?
 
-Yes. Empty the list in `GUARDS.md`, or start from the example True YOLO mode in the editor. The agent then reads `.env` and keys like any other file, and what it reads goes to the model it runs on. The check still refuses edits of `GUARDS.md`. [Open the example](https://www.guards.md/editor/?template=yolo)
+Yes. Run `npx guards-md init --hooks --preset yolo`. It writes a GUARDS.md with an empty list. If you have one already, add `--force`, and the old file is kept beside it. The agent then reads `.env` and keys like any other file, and what it reads goes to the model it runs on. The check still refuses edits of `GUARDS.md`. [See the file in the editor](https://www.guards.md/editor/?template=yolo)
 
 ### Claude Code has deny rules already. Why use this?
 
@@ -2093,7 +2101,7 @@ Keep the deny rules; the installer writes them for you. They cover the agent's o
 
 ### What does it not stop?
 
-A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. Secrets that are already in environment variables or logs. And anything that is not about files, such as a wrong push. Use a container or a virtual machine as well when nobody is watching.
+A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. Secrets that are already in environment variables or logs. And what your file does not name, such as deleting files or a push to the wrong branch. Use a container or a virtual machine as well when nobody is watching.
 
 ### Is this a sandbox?
 

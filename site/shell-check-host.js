@@ -156,30 +156,41 @@ export function diskOf(files, closed = []) {
     folderAt(top, names).names.set(name, typeof held === 'string' ? { text: held } : held);
   }
 
-  // What stands at a path, and that path without the links in it. A link at its end is followed unless `itself` is asked for.
+  // What stands at a path, and that path without the links in it. A link at its end is followed unless `itself` is asked for. The names are taken one
+  // by one, as a real disk does it: nosuch/.. is nowhere, and README.md/ is no file.
   const find = (file, itself = false, links = 0) => {
-    const names = namesIn(path.resolve(file));
-    let at = top;
-    let real = '/';
+    const whole = file.startsWith('/') ? file : `${process.cwd()}/${file}`;
+    const names = whole.split('/').filter((name) => name !== '');
+    const isFolder = whole.endsWith('/');
+    const way = [top]; // the folders from the top down to here
+    const real = [];
     for (const [i, name] of names.entries()) {
-      if (!at.names) throw failure('ENOTDIR', file);
-      const next = at.names.get(name);
-      if (!next) throw failure('ENOENT', file);
-      if (next.link !== undefined && !(itself && i === names.length - 1)) {
-        if (links === 30) throw failure('ELOOP', file);
-        return find(path.resolve(real, next.link, ...names.slice(i + 1)), itself, links + 1);
+      if (!way.at(-1).names) throw failure('ENOTDIR', file);
+      if (name === '.') continue;
+      if (name === '..') {
+        if (way.length > 1) way.pop();
+        real.pop();
+        continue;
       }
-      at = next;
-      real = path.join(real, name);
+      const next = way.at(-1).names.get(name);
+      if (!next) throw failure('ENOENT', file);
+      if (next.link !== undefined && !(itself && !isFolder && i === names.length - 1)) {
+        if (links === 30) throw failure('ELOOP', file);
+        const from = next.link.startsWith('/') ? next.link : `/${[...real, next.link].join('/')}`;
+        return find([from, ...names.slice(i + 1)].join('/') + (isFolder ? '/' : ''), itself, links + 1);
+      }
+      way.push(next);
+      real.push(name);
     }
-    return { at, real };
+    if (isFolder && !way.at(-1).names) throw failure('ENOTDIR', file);
+    return { at: way.at(-1), real: `/${real.join('/')}` };
   };
   const statOf = (at) => ({ ...stand(at), size: new TextEncoder().encode(at.text ?? '').length });
 
   return {
     statSync: (file) => statOf(find(file).at),
     lstatSync: (file) => statOf(find(file, true).at),
-    realpathSync: (file) => find(file).real,
+    realpathSync: (file) => find(path.resolve(file)).real, // Node takes the .. out first here
     existsSync(file) {
       try {
         return Boolean(find(file));

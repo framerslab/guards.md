@@ -5453,9 +5453,18 @@ function runHookRuntime(deps) {
         return now && more ? Array.from(new Set([...now, ...more])) : null;
       };
       const ever = new Set(); // every folder the line has been in
+      // Commands that can make a folder: cp and mkdir, git clone and its like, and every program that is not known to only read or print.
+      const NAMES_FOLDER_RE = /^(?:cp|mv|ln|mkdir|install|rm|rmdir|touch|chmod|sed|tee)$/;
+      const makesFolders = (v) => (v.head === 'git' ? !/^(?:clean|status|log|diff|show|add|commit|grep|blame|fetch|push|branch|tag|remote|config|rev-parse|ls-files)$/.test(v.own[1]?.text)
+        : NAMES_FOLDER_RE.test(v.head) || (!SILENT_RE.test(v.head) && !/^(?:|test|\[\[?|ls|cat|head|tail|grep|sort|uniq|cut|awk|find|xargs|wc|stat|file|which|type|builtin|command|exec)$/.test(v.head)));
+      const makers = [];
+      let asked = 0; // so many units were looked at for it
       // cd app && npm start & grep x: with an & behind the whole list the cd moves a shell of its own. In cd app; npm start & it does not.
+      const numbers = new Map(commands.map((c, i) => [c, i]));
+      const left = new Map(); // all commands of a list have the same answer
       const isLeftRunning = (c) => {
-        for (let i = commands.indexOf(c); i < commands.length; i += 1) {
+        const list = [];
+        for (let i = numbers.get(c); !left.has(c) && i < commands.length; i += 1) {
           const one = commands[i];
           let mark = one.then;
           if (one.scope !== c.scope && one.scope.startsWith(`${c.scope}.`)) { // in ( ) the last mark is the one behind the bracket
@@ -5464,9 +5473,10 @@ function runHookRuntime(deps) {
             mark = next && `${next.scope}.`.startsWith(`${group}.`) ? undefined : run.closed.get(group);
             if (mark === undefined) continue;
           } else if (one.loops.length - one.front.filter((word) => /^(?:fi|done|\})$/.test(word)).length > c.loops.length) continue;
-          if (!/^(?:&&|\|\|?)$/.test(mark)) return mark === '&';
+          else list.push(one);
+          if (!/^(?:&&|\|\|?)$/.test(mark) || i === commands.length - 1) for (const each of [c, ...list]) left.set(each, mark === '&');
         }
-        return false;
+        return left.get(c) === true;
       };
       const stoodIn = standsIn;
       let prior;
@@ -5607,13 +5617,11 @@ function runHookRuntime(deps) {
           if (there && isPlain && c.loops.length > 0) there = Array.from(new Set([...there, ...from(there)])); // the next round starts where this one ends
           if (there && (there.length === 0 || there.length > 200)) there = null;
           const isChained = Boolean(there) && isPlain && c.then === '&&' && c.joined !== '||'; // a || cd new && b: b can run without the cd
-          // Whether something in front can have made the folder: cp, mkdir and the like when they name it, git clone and its like, and every program that is
-          // not known to only read or print.
-          const isNamed = (v) => v.own.some((w) => w.text.includes(UNKNOWN) || to.some((goal) => w.text.includes(hPath.basename(goal.text))));
-          const canMake = (v) => (/^(?:cp|mv|ln|mkdir|install|rm|rmdir|touch|chmod|sed|tee)$/.test(v.head) ? isNamed(v)
-            : v.head === 'git' ? !/^(?:clean|status|log|diff|show|add|commit|grep|blame|fetch|push|branch|tag|remote|config|rev-parse|ls-files)$/.test(v.own[1]?.text)
-              : !SILENT_RE.test(v.head) && !/^(?:|test|\[\[?|ls|cat|head|tail|grep|sort|uniq|cut|awk|find|xargs|wc|stat|file|which|type|builtin|command|exec)$/.test(v.head));
-          const isQuietSoFar = !units.some(canMake);
+          // Whether nothing in front can have made the folder. cp, mkdir and the like can when they name it.
+          const isQuietSoFar = () => {
+            for (; asked < units.length; asked += 1) if (makesFolders(units[asked])) makers.push(units[asked]);
+            return !makers.some((v) => !NAMES_FOLDER_RE.test(v.head) || v.own.some((w) => w.text.includes(UNKNOWN) || to.some((goal) => w.text.includes(hPath.basename(goal.text)))));
+          };
           // A cd with an & in the line, with < or > or behind command can have moved another shell, or none.
           const isHere = c.sure && !c.piped && c.then !== '|' && !isLeftRunning(c) && /^(?:cd|chdir|pushd|popd|set-location)$/i.test(c.words.slice(c.front.length).find((w) => w.text !== 'builtin')?.text) && c.from.length === 0 && c.to.every((w) => w.text === '/dev/null');
           const isSure = Boolean(there) && c.sure && c.front.length === 0 && !c.piped && c.then !== '|' && c.from.length + c.to.length === 0 && !isLeftRunning(c) && there.every(isFolder)
@@ -5623,7 +5631,7 @@ function runHookRuntime(deps) {
           if (next.length > 0) dirs.set(c.scope, isHere ? next : Array.from(new Set([...next, ...here])).slice(0, 20)); // a folder that is not there leaves the shell where it was
           else if (made.length > 0) {
             const both = Array.from(new Set([...made, ...here])).slice(0, 20);
-            if (isQuietSoFar) wasIn.set(c.scope, wasIn.get(c.scope) || here); // nobody has made it, so the cd fails
+            if (isQuietSoFar()) wasIn.set(c.scope, wasIn.get(c.scope) || here); // nobody has made it, so the cd fails
             else if (c.loops.length > 0 || c.inCase || isLeftRunning(c)) wasIn.set(c.scope, wasIn.get(c.scope) || both); // in an if or a case it may not run at all, and with & in another shell
             dirs.set(c.scope, c.joined === '||' ? both : made);
           }

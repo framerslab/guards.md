@@ -479,6 +479,19 @@ await group(async () => {
   for (const [file, value] of Object.entries(own)) is(file + ' gets its empty settings back', JSON.stringify(p.json(file)) === JSON.stringify(value), JSON.stringify(p.json(file)));
 });
 
+await group(async () => {
+  const p = place('doctor-actions');
+  const rules = '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths: ["drafts/"]\nactions:\n  manual_reads:\n    decision: deny\n    tools: ["Read"]\n---\n';
+  p.put('GUARDS.md', rules);
+  p.cli(p.dir, 'init', '--agent', 'claude');
+  const r = p.cli(p.dir, 'doctor');
+  is('doctor expects the action to refuse its second read', r.exit === 0 && /reading src\/index.ts was refused by actions.manual_reads/.test(r.out), r.out);
+  p.put('GUARDS.md', rules.replace('decision: deny', 'decision: ask'));
+  const ask = p.cli(p.dir, 'doctor', '--json');
+  const test = JSON.parse(ask.out).selfTest;
+  is('doctor recognises a request for approval too', ask.exit === 0 && test.passed && test.probeAction?.name === 'manual_reads', ask.out);
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);
 process.exit(wrong ? 1 : 0);

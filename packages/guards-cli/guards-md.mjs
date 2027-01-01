@@ -9071,9 +9071,21 @@ function cmdDoctor(args) {
     selfTest.asked = [`${probeToolName === 'Read' ? 'Reading' : 'Editing'} ${probeDenyPath}`, `reading ${allowCandidate}`];
     selfTest.denyEnvExitCode = denyRun.status;
     selfTest.allowSrcExitCode = allowRun.status;
-    const isSoftMode = tree.rootPolicy?.mode === 'dry-run' || (hasDenyRule && tree.rootPolicy?.boundaries?.toolCall === 'flag');
-    const expectedDeny = isSoftMode ? 0 : 2;
-    selfTest.passed = denyRun.status === expectedDeny && allowRun.status === 0;
+    // A Read which passes the path check may need approval or be refused by an action.
+    const readAction = (file) => inForce.mode === 'dry-run' ? null
+      : evaluateActionGate(inForce, { toolName: 'Read', toolArgs: { file_path: file }, host: 'claude' });
+    const matches = (run, rule) => {
+      const answer = firstJson(run.stdout);
+      if (!rule?.matched) return run.status === 0 && !answer?.permissionDecision;
+      return run.status === (rule.decision === 'deny' ? 2 : 0) && answer?.permissionDecision === rule.decision
+        && answer.permissionDecisionReason === rule.reason;
+    };
+    const action = readAction(allowCandidate);
+    const firstOk = inForce.mode === 'dry-run' ? denyRun.status === 0
+      : hasDenyRule && inForce.boundaries.toolCall === 'flag' ? matches(denyRun, readAction(probeDenyPath)) : denyRun.status === 2;
+    const secondOk = matches(allowRun, action);
+    if (secondOk && action?.matched) selfTest.probeAction = { name: action.action, decision: action.decision };
+    selfTest.passed = firstOk && secondOk;
   }
 
   const gitHalf = git.files.length > 0 && git.missing.length > 0;
@@ -9100,7 +9112,10 @@ function cmdDoctor(args) {
     console.log(`  Policy:   ${tree.filesChecked} GUARDS.md file${tree.filesChecked === 1 ? '' : 's'} read, ${tree.ok ? 'no mistakes' : 'with mistakes'}`);
     for (const e of tree.errors) console.log(`            ${e}`);
     if (selfTest.ran) {
-      console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}, written by ${hookVersion}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}, ${selfTest.asked[1]} was ${selfTest.allowSrcExitCode === 0 ? 'let through' : 'not let through'}.`);
+      const action = selfTest.probeAction;
+      const second = action ? `${action.decision === 'deny' ? 'was refused by' : 'needs approval under'} actions.${action.name}`
+        : selfTest.allowSrcExitCode === 0 ? 'was let through' : 'was not let through';
+      console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}, written by ${hookVersion}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}, ${selfTest.asked[1]} ${second}.`);
     } else if (session.bad) {
       console.log(`  Check:    ${hookInstalled ? 'refuses every call because of a session file, see below' : 'not installed'}`);
     } else {

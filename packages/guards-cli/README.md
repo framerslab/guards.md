@@ -22,7 +22,7 @@ GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
 | Command | What it does |
 | --- | --- |
 | `npx guards-md init --hooks` | Writes the file and sets up the agents. `--all-agents` adds Cursor, GitHub Copilot, Cline, Gemini CLI and others, `--git` adds a check before each commit. |
-| `npx guards-md doctor` | Says whether the check works, and which agents have it. |
+| `npx guards-md doctor` | Says whether the check works, and which agents have it or have lost it. Ends with 1 when something is not in order. |
 | `npx guards-md lock` | Closes the files to scripts as well, in Claude Code and Codex. It prints what will stop working and what stays open. `lock --off` takes it out. |
 | `npx guards-md sync` | Run it after you change the list. With `--check` it changes nothing and fails when something is out of date. |
 | `npx guards-md check .` | Checks the file at the top and the `deny_paths` lists in subfolders. |

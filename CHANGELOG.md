@@ -36,6 +36,15 @@ A subfolder used to be able to tighten `mode` or `boundaries`. Now the reader ig
 
 **Every reader gives the same answer.** For a file written loosely, one language refused what another read: `deny_paths:[]` without a blank, a no-break space behind an entry, two quoted entries without a comma. Each such point has one answer now. The shared test cases went from 69 to 226, and with every change the readers of eight languages also answer the same [45,041 made-up lines](./conformance/agree/README.md) on Linux, macOS and Windows, and a program compares the answers. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text run the cases for running answers. The two converter cases test the tool alone. Programs test the calls they cover separately.
 
+**The commands say what is wrong.**
+
+- `doctor` and `sync --check` fail when an agent has lost its check, or could not be set up in the first place. They name the agent and the file. The settings can be deleted, written over or broken, or hold a matcher that leaves out Bash or Read. `doctor` used to say OK.
+- `init` prints first what it could not set up. A comment or a comma too many in a settings file is named with its line.
+- A file that may not be read or written is found before the first write. `init` goes on without an `AGENTS.md` like that and says so, and `doctor` and `check` pass over a folder they may not open.
+- `--help` works after every command, an unknown command is named, and `check` and `names` refuse an option they do not know.
+- `lock` leaves a `config.toml` alone that is not TOML, and prints the lines to add when Codex has a permission profile of your own.
+- `uninstall` used to say that a file starts the check when it could not read it. Now it says just that.
+
 ## 1.4.0, 31 December 2026
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change.

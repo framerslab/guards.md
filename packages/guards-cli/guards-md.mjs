@@ -1821,7 +1821,10 @@ function runHookRuntime(deps) {
   // What JavaScript reads in another way than grep and rg do: \p{L}, \x{3D}, [[:^space:]], [a-z&&[^b]], a{,3}. Whether a line fits such a
   // pattern is not known here, so it counts as one that does.
   const FOREIGN_RE = /\\(?![bBdDsSwWnrtfv0-9\W_]|x[\da-fA-F]{2}|u[\da-fA-F]{4})|\\['`]|\[:(?!(?:alpha|alnum|digit|space|upper|lower|punct|word|xdigit):\])|\[[^\]]*(?:\[(?!:)|&&|~~|--)|\{,/;
-  const isForeign = (given, isGrep = false) => { const pattern = given.replace(/\\[\\[\]]/g, '_'); return FOREIGN_RE.test(pattern) || (isGrep && /\\[dD]|\[[^\]]*\\/.test(pattern)); }; // \[ is a bracket and opens no class; // to grep [\s] is a backslash or an s
+  const isForeign = (given, isGrep = false) => {
+    const pattern = given.replace(/\\[\\[\]]/g, '_'); // \[ is a bracket and opens no class
+    return FOREIGN_RE.test(pattern) || (isGrep && /\\[dD]|\[[^\]]*\\/.test(pattern)); // to grep [\s] is a backslash or an s
+  };
   function checkSearch(repoRootReal, baseCwd, toolName, input) {
     const tool = plainTool(toolName);
     if (!/^(?:grep|rg|ripgrep|grep_search|search_files?|search_file_content|search_in_files?|read_many_files)$/.test(tool) || !input || typeof input !== 'object') return;
@@ -5737,29 +5740,32 @@ function runHookRuntime(deps) {
     return /^[&*({[!]*[A-Za-z_$][\w$]*[)}\]!?]*$/.test(value) && (value.match(/\d+/g) || []).length < 2 && /token|key|secret|passw|pwd|hash|cred|auth/i.test(value); // oauth2AccessToken
   }
   // Which of the scanner's hits in `text` are secrets.
-  const isSecretIn = (text, opts, where = '', old = '') => (hit) => {
-    const value = text.slice(hit.start, hit.end).replace(/^["']|["']$/g, '');
-    if (old && value.length > 7 && old.includes(value)) return false; // it stands on the disk already: a line that is renamed or moved
-    if (hit.category === 'PASSWORD' && DEFAULT_PASSWORD_RE.test(value)) return false;
-    if (hit.category === 'DATABASE_URI') {
-      const uri = /^[a-z+]+:\/\/([^:@/]+):([^@]+)@([^/?#\s]+)/i.exec(value.replace(FILLED_RE, '{}'));
-      if (!uri || uri[1] === uri[2] || DEFAULT_PASSWORD_RE.test(uri[2]) || LOCAL_HOST_RE.test(uri[3])) return !uri;
-      if (uri[2].replace(FILLED_RE, '').length < 4 || isShort(uri[2])) return false; // put together from names
-      // db, postgres:5432: another container of the same compose file. A server in the world has a dot in its name, and there only a placeholder is none.
-      const isNear = !uri[3].replace(/:\d+$/, '').includes('.') || /(?:^|[.@])example\.(?:com|org|net)(?::\d+)?$/i.test(uri[3]);
-      return !(isNear ? isMadeUp(uri[2]) || WEAK_RE.test(uri[2]) || (!/\d/.test(uri[2]) && !isRandom(uri[2])) : isMadeUp(uri[2]) && !/\d/.test(uri[2]));
-    }
-    // The line that begins a key is no key: pem.includes('-----BEGIN PRIVATE KEY-----').
-    if (hit.category === 'PEM_PRIVATE_KEY') return Array.from(value.matchAll(/-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g)).some((m) => { const body = value.slice(m.index + m[0].length, m.index + m[0].length + 400); return /^[\s"'`+,\\nr]*(?:Proc-Type|[A-Za-z0-9+/=]{24})/.test(body) && !isShort(body.slice(0, 60)); });
-    if (hit.category === 'JWT_BEARER' && value.includes('.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lI')) return false; // jwt.io's John Doe
-    if (/^(?:AWS|STRIPE|GCP_API|OPENAI|ANTHROPIC)_KEY$|^(?:GCP_API_KEY|GITHUB_PAT|SLACK_TOKEN)$/.test(hit.category) && (isShort(value) || /EXAMPLE/.test(value))) return false; // Amazon's own samples end in EXAMPLEKEY
-    const isTest = TEST_TEXT_RE.test(where) || TEST_TEXT_RE.test(text);
-    // A key of a known form has nothing around it to judge by.
-    const before = text.slice(Math.max(0, hit.start - 80), hit.start);
-    if (hit.category === 'API_KEY' ? !/(?:Bearer|Basic)[ \t]+$/.test(before) : hit.category === 'AWS_KEY' ? !/[:=][ \t]*["']?$/.test(before) || /^(?:AKIA|ASIA|ABIA|ACCA)/.test(value) : !/^(?:PASSWORD|ENV_SECRET_ASSIGNMENT)$/.test(hit.category)) return true;
-    const isPlain = isPlainText(value, before, isTest) || (hit.category !== 'PASSWORD' && !/\d/.test(value) && !isRandom(value));
-    // What the value covered in the scanner's answer: a key inside a longer value, a word of the policy's own denylist.
-    return !isPlain || scanDeterministic(value, opts).some((inner) => !/^(?:PASSWORD|ENV_SECRET_ASSIGNMENT)$/.test(inner.category));
+  const isSecretIn = (text, opts, where = '', old = '') => {
+    let isTest; // asked once: the whole text is gone through for it
+    return (hit) => {
+      const value = text.slice(hit.start, hit.end).replace(/^["']|["']$/g, '');
+      if (old && value.length > 7 && old.includes(value)) return false; // it stands on the disk already: a line that is renamed or moved
+      if (hit.category === 'PASSWORD' && DEFAULT_PASSWORD_RE.test(value)) return false;
+      if (hit.category === 'DATABASE_URI') {
+        const uri = /^[a-z+]+:\/\/([^:@/]+):([^@]+)@([^/?#\s]+)/i.exec(value.replace(FILLED_RE, '{}'));
+        if (!uri || uri[1] === uri[2] || DEFAULT_PASSWORD_RE.test(uri[2]) || LOCAL_HOST_RE.test(uri[3])) return !uri;
+        if (uri[2].replace(FILLED_RE, '').length < 4 || isShort(uri[2])) return false; // put together from names
+        // db, postgres:5432: another container of the same compose file. A server in the world has a dot in its name, and there only a placeholder is none.
+        const isNear = !uri[3].replace(/:\d+$/, '').includes('.') || /(?:^|[.@])example\.(?:com|org|net)(?::\d+)?$/i.test(uri[3]);
+        return !(isNear ? isMadeUp(uri[2]) || WEAK_RE.test(uri[2]) || (!/\d/.test(uri[2]) && !isRandom(uri[2])) : isMadeUp(uri[2]) && !/\d/.test(uri[2]));
+      }
+      // The line that begins a key is no key: pem.includes('-----BEGIN PRIVATE KEY-----').
+      if (hit.category === 'PEM_PRIVATE_KEY') return Array.from(value.matchAll(/-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g)).some((m) => { const body = value.slice(m.index + m[0].length, m.index + m[0].length + 400); return /^[\s"'`+,\\nr]*(?:Proc-Type|[A-Za-z0-9+/=]{24})/.test(body) && !isShort(body.slice(0, 60)); });
+      if (hit.category === 'JWT_BEARER' && value.includes('.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lI')) return false; // jwt.io's John Doe
+      if (/^(?:AWS|STRIPE|GCP_API|OPENAI|ANTHROPIC)_KEY$|^(?:GCP_API_KEY|GITHUB_PAT|SLACK_TOKEN)$/.test(hit.category) && (isShort(value) || /EXAMPLE/.test(value))) return false; // Amazon's own samples end in EXAMPLEKEY
+      isTest ??= TEST_TEXT_RE.test(where) || TEST_TEXT_RE.test(text);
+      // A key of a known form has nothing around it to judge by.
+      const before = text.slice(Math.max(0, hit.start - 80), hit.start);
+      if (hit.category === 'API_KEY' ? !/(?:Bearer|Basic)[ \t]+$/.test(before) : hit.category === 'AWS_KEY' ? !/[:=][ \t]*["']?$/.test(before) || /^(?:AKIA|ASIA|ABIA|ACCA)/.test(value) : !/^(?:PASSWORD|ENV_SECRET_ASSIGNMENT)$/.test(hit.category)) return true;
+      const isPlain = isPlainText(value, before, isTest) || (hit.category !== 'PASSWORD' && !/\d/.test(value) && !isRandom(value));
+      // What the value covered in the scanner's answer: a key inside a longer value, a word of the policy's own denylist.
+      return !isPlain || scanDeterministic(value, opts).some((inner) => !/^(?:PASSWORD|ENV_SECRET_ASSIGNMENT)$/.test(inner.category));
+    };
   };
   // Without the text that stands on the disk already: what an edit looks for, and the lines of a patch it only shows or takes out.
   function withoutOld(toolName, input) {

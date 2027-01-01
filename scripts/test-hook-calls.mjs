@@ -749,6 +749,24 @@ for (const command of [`npm test${'\n'.repeat(99_000)}`, `python3 - <<'EOF'\nx =
   }
 }
 
+// A file with thousands of values that look like passwords: the time grows with its size, not with the number of values times its size.
+{
+  const values = Array.from({ length: 8000 }, (_x, n) => `user${n}: { ${['pass', 'word'].join('')}: 'Kd${(n * 7919 % 99_991).toString(36)}wQ${n}z7LmPx' },`).join('\n');
+  const edited = values.replaceAll('user', 'person');
+  for (const [tool, input, want] of [
+    ['Write', { file_path: 'src/data.js', content: values }, 'refused'],
+    ['Edit', { file_path: 'src/data.js', old_string: values, new_string: edited }, 'allowed'],
+  ]) {
+    const start = Date.now();
+    await ask({ tool, input, want });
+    total += 1;
+    if (Date.now() - start > 8000) {
+      wrong += 1;
+      console.error(`WRONG: ${Date.now() - start} ms for ${tool} with 8,000 values`);
+    }
+  }
+}
+
 // A checkout with Windows line ends (core.autocrlf, the default of Git for Windows) holds the same files as its commits.
 {
   const win = path.join(path.dirname(project), 'crlf');

@@ -8273,37 +8273,55 @@ const withoutAddedLines = (text, at) => {
   return at.to === text.length && !text.endsWith('\n') ? withoutLastEnd(before) : before + text.slice(at.to);
 };
 
-// What stood between our marks in AGENTS.md before this version, in the template on the site too: the SHA-256 of each line, shortened.
-const EARLIER_LINES = new Set([
-  'c690964e8023ff3e', '1a1fcf3648f40c1f', 'c12a232506b0f389', 'ac02a7a4f40eb4a8', 'a68afa4dea5ba5d6', '47cd6e388fb03eb3', 'e9ca3aa1e77fa387', 'af4046c1d4625c11', '975eb88437ff9f0e',
-  '023c700bc18c0a06', '21260b99f7451742', '2a65a3ba9487ddbf', 'a384c048d2523cf4', '84548ab9cf407ee7', '1bbdd5e1a663ad03', 'cde9c14b0e1c7e55', '2a2a09ecc9c81993', '917e67a74b5ac362',
-]);
-const LLMS_LINK = /^- \[GUARDS\.md\]\((\S+)\): (?:The files that stay closed to coding agents in this repository|Deterministic GUARDS\.md 1\.0 boundary, streaming redaction, and deny_paths policy enforced by host hooks and CI)\.$/;
-// A formatter may wrap a line of ours, or write another sign in front of it.
+// What stood between our marks before: a row for each earlier version of the block in that document, the last one first, with the SHA-256 of each
+// line, shortened. The last two rows of AGENTS.md were the template on the site.
+const EARLIER_BLOCKS = {
+  'AGENTS.md': [
+    ['912452e7a8d72e14', 'e3c9458fb881fbb5', 'af4046c1d4625c11', '901a411e44cd9a0a'],
+    ['912452e7a8d72e14', 'ac02a7a4f40eb4a8', 'e9ca3aa1e77fa387', '47cd6e388fb03eb3'],
+    ['912452e7a8d72e14', 'ac02a7a4f40eb4a8', 'a68afa4dea5ba5d6', '47cd6e388fb03eb3'],
+    ['912452e7a8d72e14', 'c690964e8023ff3e', '1a1fcf3648f40c1f', 'c12a232506b0f389'],
+    ['912452e7a8d72e14', '1bbdd5e1a663ad03', 'cde9c14b0e1c7e55', '2a2a09ecc9c81993', '917e67a74b5ac362', '84548ab9cf407ee7'],
+    ['912452e7a8d72e14', '023c700bc18c0a06', '21260b99f7451742', '2a65a3ba9487ddbf', 'a384c048d2523cf4', '84548ab9cf407ee7'],
+  ],
+  'llms.txt': [['cd3474d5d1b22963', '2eda734d7acb66c7']],
+};
+// A formatter may wrap a line of ours, or write another sign in front of it. The address in llms.txt is the person's choice and does not count.
 const asOneLine = (lines) => lines.join(' ').replace(/\s+/g, ' ').trim().replace(/^[*+] /, '- ');
-const lineSum = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
+const lineSum = (lines) => createHash('sha256').update(asOneLine(lines).replace(/^(- \[GUARDS\.md\])\(\S+\)(?=: )/, '$1')).digest('hex').slice(0, 16);
 
-// A block of ours is written anew as a whole. What a person put between its marks goes below the end mark first, and `moved` is that.
-function moveOwnLinesOut(text, block = '') {
+// The parts of a block that start with a line of this version, and how many of their lines it takes up. Each line of ours counts once: of two with
+// the same words the one in front of our next line, or else the first, since a person mostly adds at the end.
+function linesOfVersion(sums, version) {
+  const found = new Map();
+  let next;
+  for (const sum of [...version].reverse()) {
+    const at = [...sums.keys()].filter((i) => !found.has(i) && sums[i].includes(sum));
+    const part = at.filter((i) => i < next).pop() ?? at[0];
+    if (part === undefined) continue;
+    found.set(part, sums[part].indexOf(sum) + 1);
+    next = part;
+  }
+  return found;
+}
+
+// A block of ours is written anew as a whole. What a person put between its marks goes below the end mark first, and `moved` is that. Ours are the
+// lines of one version of this document's block, the one it has the most of. Words that we use in another one are the person's here.
+function moveOwnLinesOut(text, doc, block = '') {
   const { lines, plain } = splitLines(text);
   const { starts, ends } = scanAgentsFenceMarkers(plain);
   if (starts.length !== 1 || ends.length !== 1 || ends[0] < starts[0]) return { text, moved: [] };
-  const known = new Set(`${AGENTS_MD_LINK_BLOCK}${buildLlmsTxtLinkBlock()}${block}`.split(/\r?\n/).map((l) => asOneLine([l])));
   const parts = []; // a heading, an entry or a paragraph, with the lines it goes on over
   for (let i = starts[0] + 1; i < ends[0]; i += 1) {
     const isNew = parts.length === 0 || plain[i].trim() === '' || plain[i - 1].trim() === '' || isStructuralMarkdownLine(plain[i]);
     if (isNew) parts.push([i]);
     else parts[parts.length - 1].push(i);
   }
-  const isOurs = (part) => {
-    const said = asOneLine(part.map((i) => plain[i]));
-    return said !== '' && (known.has(said) || LLMS_LINK.test(said) || EARLIER_LINES.has(lineSum(said)));
-  };
-  const own = parts.flatMap((part) => {
-    let n = part.length;
-    while (n > 0 && !isOurs(part.slice(0, n))) n -= 1;
-    return part.slice(n);
-  });
+  const sums = parts.map((part) => part.map((_, n) => lineSum(part.slice(0, n + 1).map((i) => plain[i]))));
+  const now = [block, doc === 'llms.txt' ? buildLlmsTxtLinkBlock() : AGENTS_MD_LINK_BLOCK]
+    .map((b) => b.split(/\r?\n/).filter((l) => l.trim() !== '' && l !== FENCE_START && l !== FENCE_END).map((l) => lineSum([l])));
+  const ours = [...now, ...EARLIER_BLOCKS[doc]].map((version) => linesOfVersion(sums, version)).reduce((most, one) => (one.size > most.size ? one : most));
+  const own = parts.flatMap((part, i) => part.slice(ours.get(i) || 0));
   while (own.length > 0 && plain[own[0]].trim() === '') own.shift();
   while (own.length > 0 && plain[own[own.length - 1]].trim() === '') own.pop();
   if (own.length === 0) return { text, moved: [] };
@@ -8331,7 +8349,7 @@ function computeHtmlFencedContent(existingText, block, defaultHeader = '') {
     return defaultHeader ? `${defaultHeader}\n\n${block}` : block;
   }
   if (existingText.startsWith('\uFEFF')) return `\uFEFF${computeHtmlFencedContent(existingText.slice(1), block)}`;
-  const { text } = moveOwnLinesOut(existingText, block);
+  const { text } = moveOwnLinesOut(existingText, 'llms.txt', block);
   const { lines, plain } = splitLines(text);
   const { starts, ends } = scanAgentsFenceMarkers(plain);
   if (starts.length > 1 || starts.length !== ends.length || ends[0] < starts[0]) {
@@ -8423,7 +8441,7 @@ export function insertOrUpdateEarlyFence(existingText, block = AGENTS_MD_LINK_BL
   let text = String(existingText ?? '');
   // The mark of an editor in front of the first line stays in front of ours.
   if (text.startsWith('\uFEFF')) return `\uFEFF${insertOrUpdateEarlyFence(text.slice(1), block)}`;
-  ({ text } = moveOwnLinesOut(text, block));
+  ({ text } = moveOwnLinesOut(text, 'AGENTS.md', block));
   const windows = (text.match(/\r\n/g) || []).length;
   const eol = windows > (text.match(/\n/g) || []).length - windows ? '\r\n' : '\n';
   const blockLines = block.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n');
@@ -8448,7 +8466,7 @@ export function insertOrUpdateEarlyFence(existingText, block = AGENTS_MD_LINK_BL
     const atTheEnd = h2Lines.some((h) => h < s) && fenced.includes('Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md)');
     if (e === lines.length - 1 && !text.endsWith('\n') && !atTheEnd) return lines.slice(0, s).join('') + withoutLastEnd(made);
     if (!atTheEnd) return `${lines.slice(0, s).join('')}${made}${lines.slice(e + 1).join('')}`;
-    text = removeHtmlFence(text);
+    text = removeHtmlFence(text, 'AGENTS.md');
     ({ lines, plain } = splitLines(text));
   }
 
@@ -8477,13 +8495,13 @@ export function insertOrUpdateEarlyFence(existingText, block = AGENTS_MD_LINK_BL
   return text + (said ? eol : '') + made;
 }
 
-// A text without our block, or null when it holds none.
-function removeHtmlFence(before) {
+// A document without our block, or null when it holds none.
+function removeHtmlFence(before, doc) {
   if (before.startsWith('\uFEFF')) {
-    const rest = removeHtmlFence(before.slice(1));
+    const rest = removeHtmlFence(before.slice(1), doc);
     return rest === null ? null : `\uFEFF${rest}`;
   }
-  const { text } = moveOwnLinesOut(before);
+  const { text } = moveOwnLinesOut(before, doc);
   const { lines, plain } = splitLines(text);
   const { starts, ends } = scanAgentsFenceMarkers(plain);
   if (starts.length !== 1 || ends.length !== 1 || ends[0] < starts[0]) return null;
@@ -9580,7 +9598,7 @@ function cmdInit(args) {
         agentsText = readOwnText(agentsPath);
         nextAgentsText = insertOrUpdateEarlyFence(agentsText, AGENTS_MD_LINK_BLOCK);
         if (nextAgentsText !== agentsText) refuseUnwritable(agentsPath);
-        const { moved } = moveOwnLinesOut(agentsText);
+        const { moved } = moveOwnLinesOut(agentsText, 'AGENTS.md');
         if (moved.length > 0) notes.push(tellMoved('AGENTS.md', moved, dryRun));
       } else if (linkAgentsMd) nextAgentsText = `# AGENTS.md\n\n${AGENTS_MD_LINK_BLOCK}`;
     } catch (err) {
@@ -9645,7 +9663,7 @@ function cmdInit(args) {
       const nextLlms = computeHtmlFencedContent(existing ?? '', buildLlmsTxtLinkBlock(policyUrl), existing === null ? '# Project Documentation' : '');
       if (nextLlms !== existing) {
         refuseUnwritable(llmsPath);
-        const { moved } = moveOwnLinesOut(existing ?? '');
+        const { moved } = moveOwnLinesOut(existing ?? '', 'llms.txt');
         if (moved.length > 0) notes.push(tellMoved('llms.txt', moved, dryRun));
         write(llmsPath, nextLlms);
         madeLlms = existing === null;
@@ -9970,7 +9988,7 @@ function cmdInstallHooks(args) {
 const OWN_DOCS = [['AGENTS.md', '# AGENTS.md'], ['llms.txt', '# Project Documentation']];
 function isOwnDoc(file, header) {
   try {
-    return removeHtmlFence(readOwnText(file) || '')?.trim() === header;
+    return removeHtmlFence(readOwnText(file) || '', path.basename(file))?.trim() === header;
   } catch {
     return false;
   }
@@ -10037,7 +10055,7 @@ function cmdSync(args) {
   const refresh = (file, change) => {
     try {
       const cur = readOwnText(file);
-      if (cur === null || removeHtmlFence(cur) === null && !(cur.includes(FENCE_START) && file.endsWith('AGENTS.md'))) return;
+      if (cur === null || removeHtmlFence(cur, path.basename(file)) === null && !(cur.includes(FENCE_START) && file.endsWith('AGENTS.md'))) return;
       if (file.endsWith('AGENTS.md')) inspectAgentsMdTargetOrExit(dir, file);
       const next = change(cur);
       if (sameLines(cur, next)) return;
@@ -10045,7 +10063,7 @@ function cmdSync(args) {
       if (!checkOnly) refuseUnwritable(file);
       if (!effectiveDry) fs.writeFileSync(file, next, 'utf8');
       updatedFiles.push(file);
-      const { moved } = moveOwnLinesOut(cur);
+      const { moved } = moveOwnLinesOut(cur, path.basename(file));
       if (moved.length > 0) tell(tellMoved(path.basename(file), moved, effectiveDry));
     } catch (err) {
       tell(err instanceof LeaveAlone ? `${path.basename(file)} is left as it is: ${err.reason}` : err instanceof Error ? err.message : String(err));
@@ -10295,9 +10313,9 @@ function cmdUninstall(args) {
   });
   for (const [doc, header] of OWN_DOCS) attempt(doc, (file) => {
     const text = readOwnText(file);
-    const next = removeHtmlFence(text);
+    const next = removeHtmlFence(text, doc);
     if (next === null) return;
-    const { moved } = moveOwnLinesOut(text);
+    const { moved } = moveOwnLinesOut(text, doc);
     if (moved.length > 0) left.push(keepsOwn(doc, moved));
     const rest = next.replace(/^\uFEFF/, '').trim();
     put(file, (created.has(doc) || note.old) && (rest === '' || rest === header) ? null : next);

@@ -41,7 +41,7 @@ An invalid pattern raises `GuardsMd::ParseError` even when you call
 `match_deny_path?` directly. The matcher compares each name that cannot be
 decoded as UTF-8 byte by byte.
 
-Run the 226 shared cases with `guards-md verify-conformance`.
+Run the 228 shared cases with `guards-md verify-conformance`.
 
 ## Subfolders
 

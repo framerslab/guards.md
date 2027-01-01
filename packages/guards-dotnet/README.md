@@ -53,5 +53,5 @@ Parse the root file, then call `GuardsEngine.MergeSubfolder(parent, childMarkdow
 
 ## Shared checks
 
-From the repository root, run the 226 shared cases and the .NET regression tests with
+From the repository root, run the 228 shared cases and the .NET regression tests with
 `dotnet run --project packages/guards-dotnet/Guards.Md.Tests`.

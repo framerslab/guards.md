@@ -296,6 +296,41 @@ assert_true(one_pass.include?(git_sha), "Git SHA preserved")
 assert_true(one_pass.include?(uuid), "UUID preserved")
 assert_true(one_pass.include?("127.0.0.1"), "Loopback IP preserved")
 
+def test_long_sign_in_tokens_and_keys_in_pieces
+  check = lambda do |text, expected|
+    assert_equal(expected, GuardsMd.redact_one_pass(text), "one pass")
+    [1, 4, 16, 64].each do |size|
+      assert_equal(expected, GuardsMd.guard_stream(split_chunks(text, size)).to_a.join, "pieces of #{size}")
+    end
+  end
+  token = nil
+  [1300, 3000, 9000].each do |length|
+    token = "eyJ" + "Ab3_-Z.eyJ" + "z9P_" * (length / 4) + "." + "V7w_" * 4
+    check.call("[#{token}].", "[[JWT_BEARER_REDACTED]].")
+  end
+  check.call("Bearer #{token}.+/==, ok", "Bearer [JWT_BEARER_REDACTED], ok")
+  check.call("AUTH_TOKEN=#{token}=; ok", "AUTH_TOKEN=[JWT_BEARER_REDACTED]; ok")
+  check.call("eyJ" + "Ab3_-Z.eyJz9P_Q7." + "a" * 683 + ".", "[JWT_BEARER_REDACTED].")
+  check.call("Bearer " + "Xy3_" * 100, "Bearer [API_KEY_REDACTED]")
+  check.call("Basic " + "Q7+/" * 600 + "==; ok", "Basic [API_KEY_REDACTED]; ok")
+  key = "sk-" + "proj-" + "Ab3Z" * 10
+  check.call("密钥是#{key}は#{key}é", "密钥是[OPENAI_KEY_REDACTED]は[OPENAI_KEY_REDACTED]é")
+  check.call("--db-password S3cret" + "Passw0rd", "--db-password [PASSWORD_REDACTED]")
+  check.call("--no-password file" + "name.txt", "--no-password filename.txt")
+  check.call("--skip.password=file" + "name.txt", "--skip.password=filename.txt")
+
+  header = "eyJ" + "eyJ" * 2730 + "-Z"
+  body = ".eyJ" + "z9P_" * 4096
+  signature = "." + "V7w_" * 4
+  assert_equal("[JWT_BEARER_REDACTED]", GuardsMd.redact_one_pass(header + body + signature), "both limits")
+  ["-" + token, header + "x" + body + signature, header + body + "x" + signature].each do |text|
+    assert_equal(text, GuardsMd.redact_one_pass(text), "outside the token rule")
+  end
+  check.call(token.chop, token.chop)
+end
+
+test_long_sign_in_tokens_and_keys_in_pieces
+
 streamed_yield = +""
 GuardsMd.guard_stream(split_chunks(sample, 3), policy: parsed) { |piece| streamed_yield << piece }
 assert_equal(one_pass, streamed_yield, "3-char guard_stream yield equivalence")

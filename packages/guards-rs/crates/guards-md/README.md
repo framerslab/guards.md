@@ -32,7 +32,7 @@ your-command | guards-md redact
 # The same for coloured terminal output
 your-command | guards-md pipe
 
-# Run the 226 test cases that every language version shares
+# Run the 228 test cases that every language version shares
 guards-md verify-conformance
 ```
 

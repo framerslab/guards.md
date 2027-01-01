@@ -1053,9 +1053,7 @@ inline constexpr Part parts[] = {
     {"<aws-sample>", aws_sample},
 };
 
-// Two patterns say {1,64} where the reference has no limit, so that every match comes to an end. The other way round, the
-// second and the third part of a JWT have no limit here: real ones are often longer than the 1,024 and 512 characters that the
-// reference allows, and then it lets them through.
+// Two patterns say {1,64} where the reference has no limit, so that every match comes to an end.
 inline constexpr RuleText rule_texts[] = {
     // Spared. A commit hash that stands alone is found in code, see in_hash().
     {"", Kind::spared, R"~(\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b)~", true, 0,
@@ -1114,18 +1112,18 @@ inline constexpr RuleText rule_texts[] = {
      R"~([^\s'"/@]{8,128}@[^\s"'`<>]{3,200})~",
      true, 0, Check::nothing, "://", no_digits, Look::login, 11, "[A-Za-z+]"},
     {"JWT_BEARER", Kind::secret,
-     R"~((?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,512}\.eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-]))~",
+     R"~((?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,8192}\.eyJ[A-Za-z0-9_-]{6,16384}\.[A-Za-z0-9_-]{16,})~",
      false, 0, Check::nothing, "eyj", no_digits, Look::nothing, 0, ""},
     {"API_KEY", Kind::secret,
      R"~(\b(?:glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120})\b)~",
      false, 0, Check::nothing, "glpat-|gocspx-|xai-|gsk_", no_digits, Look::nothing, 0, ""},
     {"API_KEY", Kind::secret,
-     R"~(\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,256}={0,2})(?![A-Za-z0-9._~+/=-]))~", false, 1, Check::setting,
+     R"~(\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?![A-Za-z0-9._~+/=-]))~", false, 1, Check::setting,
      "bearer |bearer\t|basic |basic\t", no_digits, Look::nothing, 0, ""},
     {"ENV_SECRET_ASSIGNMENT", Kind::secret,
      R"~(["']?\b[A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|)~"
      R"~(PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|)~"
-     R"~(CLIENT_SECRET|client_secret|AccountKey)\b["']?[ \t]{0,16}[:=][ \t]{0,16}["']?([^\s'"`,;]{12,256})["']?)~",
+     R"~(CLIENT_SECRET|client_secret|AccountKey)\b["']?[ \t]{0,16}[:=][ \t]{0,16}["']?([^\s'"`,;]{12,})["']?)~",
      false, 1, Check::setting,
      "api_key|apikey|secret_key|secretkey|secret_access_key|session_secret|webhook_secret|private_key|privatekey|"
      "access_token|accesstoken|auth_token|authtoken|jwt_secret|jwtsecret|signing_secret|client_secret|accountkey",
@@ -1398,8 +1396,6 @@ struct Plan {
   std::string style;
   std::vector<std::string> allowed;  // sorted
   std::vector<OwnWord> words;
-  // For a text in pieces: what is longer than this is cut out without waiting for its end. 0: there is no limit.
-  std::size_t longest = 0;
 
   explicit Plan(const ScanOptions& options) : enabled(options.enabled), style(options.style), allowed(options.allowlist) {
     std::sort(allowed.begin(), allowed.end());
@@ -1501,7 +1497,11 @@ class Scanner {
   std::size_t undecided = none;
   // Starts of what is still going on at the end of the text and has no limit of its own, or `none`.
   std::size_t open_block = none;
+  std::size_t pending_jwt = none;
+  std::size_t token_room = 0;
   std::size_t open_jwt = none;
+  Hit open_value;  // the part after Bearer, Basic or a setting name
+  bool valid_value = false;
   std::size_t open_word = none;
   std::size_t open_word_rule = 0;
 
@@ -1518,7 +1518,10 @@ class Scanner {
     tried_.fill(from);
     tried_[jwt_] = (std::max)(from, first_jwt);
     no_card_ = 0;
-    undecided = open_block = open_jwt = open_word = none;
+    undecided = open_block = pending_jwt = open_jwt = open_word = none;
+    open_value.start = none;
+    valid_value = false;
+    token_room = 0;
     if (!plan.enabled || from >= text.size()) return;
     second_ = false;
     go_through();
@@ -1685,13 +1688,27 @@ class Scanner {
       const std::size_t here = tried;
       const bool fits = matcher_.match(rule.pattern, text_, here);
       if (matcher_.touched && !last_) {
+        if (index == jwt_) {
+          if (fits) {
+            open_jwt = here;
+          } else {
+            hold_jwt(here);
+          }
+        } else if (fits && rule.text->check == Check::setting && matcher_.group[3] == text_.size() &&
+                   (std::string_view(rule.text->category) == "API_KEY" || index == rule_named("ENV_SECRET_ASSIGNMENT"))) {
+          const std::size_t value = matcher_.group[2];
+          const std::string_view token = text_.substr(value);
+          if (value < open_value.start && !plan_->allows(token) && !plan_->allows(text_.substr(here))) {
+            open_value = {value, text_.size(), index, weigh(token), {here, text_.size()}};
+            valid_value = holds(Check::setting, token, value, here, false);
+          }
+        }
         undecided = (std::min)(undecided, here);
         tried = none;
       } else if (!fits || !take(index, rule, here)) {
         ++tried;
       }
     }
-    if (index == jwt_ && plan_->longest > 0) long_jwt(at);
   }
 
   // The pattern of this rule fits at `start`. Notes the hit and where to go on, or says that it is none.
@@ -1758,47 +1775,25 @@ class Scanner {
     return true;
   }
 
-  // Text in pieces: a JWT can be longer than what may be held back. One that is longer than the limit is cut out as it comes.
-  void long_jwt(std::size_t at) {
-    if (text_.substr(at, 3) != "eyJ" || (at > 0 && (is_word(byte_at(text_, at - 1)) || text_[at - 1] == '-'))) return;
-    // The first two parts as the pattern wants them. While the second is shorter, the pattern holds the text back.
+  // The pattern reached the end before it found a complete signature.
+  // More letters of the first or second part cannot settle the question yet.
+  void hold_jwt(std::size_t at) {
+    pending_jwt = at;
     const std::size_t dot = name_end(text_, at);
-    if (dot - at < 9 || dot - at > 515 || text_.substr(dot, 4) != ".eyJ") return;
-    if (name_end(text_, dot + 1) - dot < 10) return;
-    const JwtEnd end = jwt_end(text_, dot + 1, false);
-    if (end.at - at <= plan_->longest) return;
-    if (end.open && !last_) {
-      open_jwt = (std::min)(open_jwt, at);
-    } else {
-      hits.push_back({at, end.at, jwt_, weigh(text_.substr(at, end.at - at)), {at, end.at}});
-      tried_[jwt_] = end.at;
+    if (dot == text_.size() && dot - at <= 8195) {
+      token_room = 8195 - (dot - at);
+    } else if (text_.substr(dot, 4) == ".eyJ" && name_end(text_, dot + 1) == text_.size()) {
+      const std::size_t length = text_.size() - dot - 4;
+      if (length <= 16384) token_room = 16384 - length;
     }
   }
 
- public:
   // Where the name ends in which `at` stands.
   static std::size_t name_end(std::string_view text, std::size_t at) noexcept {
     while (at < text.size() && (is_word(byte_at(text, at)) || text[at] == '-')) ++at;
     return at;
   }
 
-  struct JwtEnd {
-    std::size_t at;
-    bool third;  // it is the end of the third part
-    bool open;   // more text could move it
-  };
-
-  // Where a JWT ends when `at` stands in its second part, or in its third: behind the third part, or behind the second when
-  // there is no third. Any other dot belongs to the text around it, such as the full stop of a sentence.
-  static JwtEnd jwt_end(std::string_view text, std::size_t at, bool third) noexcept {
-    at = name_end(text, at);
-    if (third || at == text.size() || text[at] != '.') return {at, third, at == text.size()};
-    const std::size_t end = name_end(text, at + 1);
-    if (end == at + 1) return {at, false, end == text.size()};
-    return {end, true, end == text.size()};
-  }
-
- private:
   void own_words(const OwnWord& word, std::size_t rule) {
     std::size_t held = 0;  // so many letters of the word stand in front of `at`
     for (std::size_t at = from_; at < text_.size();) {
@@ -2178,6 +2173,22 @@ class Marker {
 // of a secret is taken out too; the reference lets it through. Leaves the hits in order.
 inline void settle(std::vector<Hit>& hits) {
   std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.start < b.start; });
+  // A header or setting can include padding after a sign-in token. Keep the longer end with the sign-in label.
+  constexpr std::size_t jwt = rule_named("JWT_BEARER");
+  for (std::size_t first = 0; first < hits.size();) {
+    std::size_t stop = first;
+    bool token = false;
+    while (stop < hits.size() && hits[stop].start == hits[first].start) {
+      if (hits[stop].rule == jwt) token = true;
+      ++stop;
+    }
+    if (token) {
+      for (std::size_t i = first; i < stop; ++i) {
+        if (hits[i].category() == "API_KEY" || hits[i].category() == "ENV_SECRET_ASSIGNMENT") hits[i].rule = jwt;
+      }
+    }
+    first = stop;
+  }
   std::vector<Hit> kept;
   for (std::size_t n = 0; n < hits.size();) {
     std::size_t stop = n + 1;  // the hits that hang together
@@ -2278,8 +2289,7 @@ inline std::string redact_all(std::string_view text, const Plan& plan) {
 // So it does not matter where the pieces were cut. Three things have no end of their own, and are cut out as they come when
 // they get too long: a private key without a last line, a JWT, and a word of the denylist that takes a name with it.
 struct StreamRedactor::State {
-  // A JWT is dropped as `jwt` up to the end of its second part, and from there on as `word`: a third part has no dot in it.
-  enum class Dropping { nothing, block, jwt, word };
+  enum class Dropping { nothing, block, word, bearer, assignment };
 
   StreamOptions options;
   detail::Plan plan;
@@ -2293,6 +2303,7 @@ struct StreamRedactor::State {
   std::string text;
   std::size_t base = 0;
   std::size_t from = 0;  // matches are looked for from here on: `base`, or further left behind something that was dropped
+  std::size_t token_room = 0;
   std::size_t held = 0;  // the characters from `base` on
   std::string colour;    // the start of a colour code
   std::string bytes;     // the start of a character
@@ -2306,14 +2317,13 @@ struct StreamRedactor::State {
     longest = (std::max)(longest, holdback);
     longest_block = (std::max)({options.max_block_chars, longest, std::size_t{100}});  // an empty block is no longer than that
     left = (std::max)(options.left_context_chars, std::size_t{64});
-    plan.longest = longest;
   }
 
   void reset() {
     text.clear();
     colour.clear();
     bytes.clear();
-    base = held = from = 0;
+    base = held = from = token_room = 0;
     dropping = Dropping::nothing;
     marker.reset();
   }
@@ -2343,6 +2353,12 @@ struct StreamRedactor::State {
     text += next;
     held += detail::count_chars(next);
     if (dropping != Dropping::nothing && !end_of_drop(last)) return {};
+    if (!last && next.size() < token_room &&
+        std::all_of(next.begin(), next.end(), [](unsigned char b) { return detail::is_word(b) || b == '-'; })) {
+      token_room -= next.size();
+      return {};
+    }
+    token_room = 0;
     if (!last && held <= holdback) return {};
     // While the text in front of the last `holdback` characters ends in the first word, nothing can go out.
     if (!last && held <= longest && word_start(far_enough()) == base) return {};
@@ -2350,6 +2366,7 @@ struct StreamRedactor::State {
     scanner.scan(plan, text, from, last, base);  // no JWT begins in what was dropped
     if (from < base) leave_out_what_was_dropped();
     if (!last && drop_what_is_too_long(out)) return out;
+    token_room = scanner.token_room;
     write(out, last ? text.size() : cut());
     return out;
   }
@@ -2395,7 +2412,8 @@ struct StreamRedactor::State {
       hit.match.start = (std::max)(hit.match.start, base);
     }
     for (detail::Span& span : scanner.whole) span.start = (std::max)(span.start, base);
-    for (std::size_t* const start : {&scanner.undecided, &scanner.open_block, &scanner.open_jwt, &scanner.open_word}) {
+    for (std::size_t* const start : {&scanner.undecided, &scanner.open_block, &scanner.open_jwt,
+                                     &scanner.open_value.start, &scanner.open_word}) {
       *start = (std::max)(*start, base);
     }
   }
@@ -2454,13 +2472,17 @@ struct StreamRedactor::State {
       hit.start = scanner.open_block;
       hit.rule = detail::rule_named("PEM_PRIVATE_KEY");
       dropping = Dropping::block;
+    } else if (scanner.pending_jwt != detail::none && scanner.pending_jwt <= scanner.open_value.start) {
+      return false;
+    } else if ((scanner.valid_value || scanner.open_jwt == scanner.open_value.start) &&
+               length(scanner.open_value.start) > longest) {
+      hit = scanner.open_value;
+      dropping = hit.category() == "API_KEY" ? Dropping::bearer : Dropping::assignment;
+      if (scanner.open_jwt == hit.start) hit.rule = detail::rule_named("JWT_BEARER");
     } else if (length(scanner.open_jwt) > longest) {
       hit.start = scanner.open_jwt;
       hit.rule = detail::rule_named("JWT_BEARER");
-      const std::size_t dot = detail::Scanner::name_end(text, hit.start);
-      const detail::Scanner::JwtEnd jwt = detail::Scanner::jwt_end(text, dot + 1, false);
-      hit.end = jwt.at;
-      dropping = jwt.third ? Dropping::word : Dropping::jwt;
+      dropping = Dropping::word;
     } else if (length(scanner.open_word) > longest) {
       hit.start = scanner.open_word;
       hit.rule = scanner.open_word_rule;
@@ -2468,13 +2490,14 @@ struct StreamRedactor::State {
     } else {
       return false;
     }
-    hit.match = {hit.start, hit.end};
+    if (dropping != Dropping::bearer && dropping != Dropping::assignment) hit.match = {hit.start, hit.end};
     hit.weight = detail::weigh(std::string_view(text).substr(hit.start));
     std::vector<detail::Hit>& hits = scanner.hits;
     hits.push_back(hit);
     detail::settle(hits);
+    if (hits.back().start == hit.start && hits.back().category() == "JWT_BEARER") hit.rule = hits.back().rule;
     const bool covered = hits.back().start != hit.start || hits.back().rule != hit.rule;
-    if (covered || scanner.undecided < hit.start) {
+    if (covered || scanner.undecided < hit.match.start) {
       if (!covered) hits.pop_back();
       dropping = Dropping::nothing;  // something that started before is stronger, or can still be
       return false;
@@ -2501,10 +2524,18 @@ struct StreamRedactor::State {
         if (over) end = matcher.end;
       }
     } else {
-      const detail::Scanner::JwtEnd name = detail::Scanner::jwt_end(all, base, dropping == Dropping::word);
-      if (name.third) dropping = Dropping::word;
-      end = name.at;
-      over = end < all.size() && (last || !name.open);
+      end = base;
+      while (end < all.size()) {
+        const std::size_t length = detail::char_length(all, end);
+        const unsigned char b = detail::byte_at(all, end);
+        if (dropping == Dropping::assignment) {
+          if (detail::is_blank(all, end, length) || std::string_view("'\"`,;").find(all[end]) != std::string_view::npos) break;
+        } else if (!detail::is_word(b) && b != '-') {
+          if (dropping != Dropping::bearer || std::string_view(".~+/=").find(all[end]) == std::string_view::npos) break;
+        }
+        end += length;
+      }
+      over = end < all.size() || last;
     }
     if (over) dropping = Dropping::nothing;
     move_to(end);

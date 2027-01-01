@@ -306,6 +306,48 @@ Assert(onePass.Contains(gitSha, StringComparison.Ordinal), "40-char Git SHA pres
 Assert(onePass.Contains(uuid, StringComparison.Ordinal), "UUID preserved");
 Assert(onePass.Contains("127.0.0.1", StringComparison.Ordinal), "Loopback IP preserved");
 
+static void TestLongSignInTokensAndKeysInPieces()
+{
+    static void Check(string text, string expected)
+    {
+        AssertEqual(expected, GuardsEngine.RedactOnePass(text), "one pass");
+        foreach (var size in new[] { 1, 4, 16, 64 })
+        {
+            var output = string.Concat(GuardsEngine.GuardStream(SplitFixed(text, size)));
+            AssertEqual(expected, output, $"pieces of {size}");
+        }
+    }
+
+    var token = "";
+    foreach (var length in new[] { 1300, 3000, 9000 })
+    {
+        token = "eyJ" + "Ab3_-Z.eyJ" + string.Concat(Enumerable.Repeat("z9P_", length / 4)) + "." + new string('V', 16);
+        Check("[" + token + "].", "[[JWT_BEARER_REDACTED]].");
+    }
+    Check("Bearer " + token + ".+/==, ok", "Bearer [JWT_BEARER_REDACTED], ok");
+    Check("AUTH_TOKEN=" + token + "=; ok", "AUTH_TOKEN=[JWT_BEARER_REDACTED]; ok");
+    Check("eyJ" + "Ab3_-Z.eyJz9P_Q7." + new string('a', 683) + ".", "[JWT_BEARER_REDACTED].");
+    Check("Bearer " + string.Concat(Enumerable.Repeat("Xy3_", 100)), "Bearer [API_KEY_REDACTED]");
+    Check("Basic " + string.Concat(Enumerable.Repeat("Q7+/", 600)) + "==; ok", "Basic [API_KEY_REDACTED]; ok");
+    var key = "sk-" + "proj-" + string.Concat(Enumerable.Repeat("Ab3Z", 10));
+    Check("密钥是" + key + "は" + key + "é", "密钥是[OPENAI_KEY_REDACTED]は[OPENAI_KEY_REDACTED]é");
+    Check("--db-password S3cret" + "Passw0rd", "--db-password [PASSWORD_REDACTED]");
+    Check("--no-password file" + "name.txt", "--no-password filename.txt");
+    Check("--skip.password=file" + "name.txt", "--skip.password=filename.txt");
+
+    var header = "eyJ" + string.Concat(Enumerable.Repeat("eyJ", 2730)) + "-Z";
+    var body = ".eyJ" + string.Concat(Enumerable.Repeat("z9P_", 4096));
+    var signature = "." + new string('V', 16);
+    AssertEqual("[JWT_BEARER_REDACTED]", GuardsEngine.RedactOnePass(header + body + signature), "both limits");
+    foreach (var text in new[] { "-" + token, header + "x" + body + signature, header + body + "x" + signature })
+    {
+        AssertEqual(text, GuardsEngine.RedactOnePass(text), "outside the token rule");
+    }
+    Check(token[..^1], token[..^1]);
+}
+
+TestLongSignInTokensAndKeysInPieces();
+
 var streamed3 = string.Concat(GuardsEngine.GuardStream(SplitFixed(sample, 3), parsed));
 AssertEqual(onePass, streamed3, "3-char GuardStream equivalence");
 

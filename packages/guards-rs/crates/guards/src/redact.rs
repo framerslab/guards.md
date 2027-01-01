@@ -130,6 +130,7 @@ enum ValidatorKind {
     NotDocAws,
     NotDocStripe,
     EnvSecret,
+    Jwt,
     PasswordKv,
     PasswordCliLong,
     PasswordMysqlShort,
@@ -180,6 +181,8 @@ struct CompiledEngine {
     screaming_code_ref: Regex,
     pending_pwd_kv: Regex,
     pending_pwd_cli: Regex,
+    after_bearer: Regex,
+    after_secret_name: Regex,
     pending_pwd_mysql: Regex,
     twilio_cue: Regex,
     routing_cue: Regex,
@@ -267,7 +270,7 @@ fn build_engine() -> CompiledEngine {
         "API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|",
         "PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|",
         "JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)",
-        "[\"']?[ \\t]{0,16}[:=][ \\t]{0,16}[\"']?([^\\t\\n\\x0b\\x0c\\r '\"`,;]{12,256})"
+        "[\"']?[ \\t]{0,16}[:=][ \\t]{0,16}[\"']?([^\\t\\n\\x0b\\x0c\\r '\"`,;]{12,})"
     );
 
     let pwd_kv_prefix = concat!(
@@ -280,10 +283,15 @@ fn build_engine() -> CompiledEngine {
     let pwd_kv_uq = format!("{pwd_kv_prefix}([^ \\t\\r\\n\\x0b\\x0c'\"`,;]{{8,256}})");
     let pwd_kv_pend = format!("{pwd_kv_prefix}(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$");
 
-    let pwd_cli_prefix = "(?i)--(?:password|passwd|passphrase|pwd)(?:=|[ \\t]{1,8})";
+    let pwd_cli_prefix = concat!(
+        r"(?i)(?:--(?:[A-Za-z0-9]+[-_.]){0,4}(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})",
+        r"|-D[A-Za-z0-9_.-]{1,48}\.(?:password|passwd|passphrase|pwd)=)",
+    );
     let pwd_cli_dq = format!("{pwd_cli_prefix}\"([^\"\\r\\n]{{8,256}})\"");
     let pwd_cli_sq = format!("{pwd_cli_prefix}'([^'\\r\\n]{{8,256}})'");
-    let pwd_cli_uq = format!("{pwd_cli_prefix}([^ \\t\\r\\n\\x0b\\x0c'\"`;|&<>]{{8,256}})");
+    let pwd_cli_uq = format!(
+        "{pwd_cli_prefix}([^ \\t\\r\\n\\x0b\\x0c'\"`;|&<>-][^ \\t\\r\\n\\x0b\\x0c'\"`;|&<>]{{7,255}})(?:$|[ \\t\\r\\n\\x0b\\x0c'\"`;|&<>])"
+    );
     let pwd_cli_pend = format!("{pwd_cli_prefix}(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$");
 
     let pwd_mysql_dq = "-p\"([^\"\\r\\n]{8,128})\"";
@@ -473,12 +481,12 @@ fn build_engine() -> CompiledEngine {
             is_secret: true,
             stage: Stage::Pre,
             re: must_re(
-                "eyJ[A-Za-z0-9_-]{6,512}\\.eyJ[A-Za-z0-9_-]{6,1024}\\.[A-Za-z0-9_-]{16,512}",
+                r"(?:^|[^A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]{6,}\.eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{16,})",
             ),
-            left: EdgeRule::JwtEdge,
+            left: EdgeRule::None,
             right: EdgeRule::JwtEdge,
-            value_group: None,
-            validator: ValidatorKind::None,
+            value_group: Some(1),
+            validator: ValidatorKind::Jwt,
         },
         DetectorRule {
             category: "API_KEY",
@@ -496,7 +504,7 @@ fn build_engine() -> CompiledEngine {
             category: "API_KEY",
             is_secret: true,
             stage: Stage::Pre,
-            re: must_re("(?:Bearer|Basic)[ \\t]{1,8}([A-Za-z0-9._~+/-]{16,256}={0,2})"),
+            re: must_re("(?:Bearer|Basic)[ \\t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})"),
             left: EdgeRule::Word,
             right: EdgeRule::BearerRight,
             value_group: Some(1),
@@ -810,7 +818,7 @@ fn build_engine() -> CompiledEngine {
         "os\\.getenv|system\\.getenv|std::env|",
         "\\$\\{?[A-Za-z_]|<[A-Za-z_]|https?://|",
         "(?:await|return|typeof|new)[ \\t\\r\\n(]|",
-        "[A-Za-z_$][0-9A-Za-z_$]*(?:\\.[A-Za-z_$][0-9A-Za-z_$]*)+|",
+        "[A-Za-z_$][0-9A-Za-z_$]*(?:\\.[A-Za-z_$][0-9A-Za-z_$]*)+(?:$|[ \\t]*[;,)\\]}])|",
         "[A-Za-z_$][0-9A-Za-z_$.:]*\\()"
     );
 
@@ -841,6 +849,11 @@ fn build_engine() -> CompiledEngine {
         screaming_code_ref: must_re(screaming_ref_pat),
         pending_pwd_kv: must_re(&pwd_kv_pend),
         pending_pwd_cli: must_re(&pwd_cli_pend),
+        after_bearer: must_re(r"(?:^|[^A-Za-z0-9_])(?:Bearer|Basic)[ \t]{1,8}$"),
+        after_secret_name: must_re(concat!(
+            "(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)",
+            r#"["']?[ \t]{0,16}[:=][ \t]{0,16}["']?$"#,
+        )),
         pending_pwd_mysql: must_re(pwd_mysql_pend),
         twilio_cue: must_re("(?i)(?:^|[^0-9A-Za-z_])twilio(?:$|[^0-9A-Za-z_])"),
         routing_cue: must_re(
@@ -873,7 +886,7 @@ fn is_password_key_blocked_left(ch: char) -> bool {
 }
 
 fn is_cli_flag_left_delim(ch: char) -> bool {
-    matches!(ch, ' ' | '\t' | '\r' | '\n' | '\'' | '"' | '(')
+    matches!(ch, ' ' | '\t' | '\r' | '\n' | '\'' | '"' | '(' | '`')
 }
 
 fn prev_char(text: &str, byte_idx: usize) -> Option<char> {
@@ -950,7 +963,12 @@ fn check_left_edge(rule: EdgeRule, text: &str, start: usize, matched: &str) -> b
             }
         }
         EdgeRule::PasswordKeyLeft => !prev.is_some_and(is_password_key_blocked_left),
-        EdgeRule::CliLongFlagLeft => prev.map_or(true, is_cli_flag_left_delim),
+        EdgeRule::CliLongFlagLeft => {
+            let excluded = ["no", "without", "skip", "disable", "enable", "prompt", "ask"];
+            let first = matched.strip_prefix("--").and_then(|s| s.split(['-', '_', '.']).next());
+            prev.map_or(true, is_cli_flag_left_delim)
+                && !first.is_some_and(|word| excluded.iter().any(|p| word.eq_ignore_ascii_case(p)))
+        }
         EdgeRule::SpaceOrTabLeft => matches!(prev, Some(' ' | '\t')),
         EdgeRule::Semver => !matches!(prev, Some(c) if c == '.' || c.is_ascii_digit()),
         EdgeRule::HexHashLeft => {
@@ -1384,6 +1402,12 @@ fn validate_candidate(kind: ValidatorKind, ctx: &MatchCtx<'_>, eng: &CompiledEng
         ValidatorKind::NotDocAws => val != DOC_AWS_SAMPLE,
         ValidatorKind::NotDocStripe => val != DOC_STRIPE_SAMPLE,
         ValidatorKind::EnvSecret => is_valid_env_secret_value(val, eng),
+        ValidatorKind::Jwt => {
+            // Keep the large repetition counts out of the compiled pattern.
+            let mut parts = val.split('.');
+            parts.next().is_some_and(|p| p.len() <= 8195)
+                && parts.next().is_some_and(|p| p.len() <= 16387)
+        }
         ValidatorKind::PasswordKv => validate_password_kv(ctx, eng),
         ValidatorKind::PasswordCliLong => {
             let quoted = matches!(prev_char(full_text, start), Some('"' | '\''));
@@ -1769,6 +1793,19 @@ fn scan_internal(text: &str, options: &ScanOptions) -> (Vec<InternalHit>, Vec<(u
         }
     }
 
+    // The longer match wins, with the sign-in label even if it includes padding.
+    let tokens: HashSet<usize> = candidates.iter()
+        .filter(|h| h.category == "JWT_BEARER")
+        .map(|h| h.start)
+        .collect();
+    for hit in &mut candidates {
+        if matches!(hit.category.as_str(), "API_KEY" | "ENV_SECRET_ASSIGNMENT")
+            && tokens.contains(&hit.start)
+        {
+            hit.category = "JWT_BEARER".to_string();
+        }
+    }
+
     candidates.sort_by(|a, b| {
         let sec_ord = b.is_secret.cmp(&a.is_secret);
         let len_a = a.end - a.start;
@@ -1986,6 +2023,8 @@ enum DrainMode {
     EnvValDouble,
     EnvValSingle,
     Token,
+    Bearer,
+    Assignment,
     CustomIdent,
 }
 
@@ -2019,30 +2058,47 @@ impl DrainMode {
                             | ';'
                     )
             }
-            Self::CustomIdent => !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'),
+            Self::CustomIdent => !is_jwt_char(ch),
+            Self::Bearer => !is_jwt_char(ch) && !matches!(ch, '.' | '~' | '+' | '/' | '='),
+            Self::Assignment => ch.is_ascii_whitespace() || matches!(ch, '\x0b' | '\'' | '"' | '`' | ',' | ';'),
         }
     }
 }
 
 fn is_jwt_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')
+    is_ascii_word(c) || c == '-'
 }
 
-fn find_pending_jwt_start(win: &str) -> Option<usize> {
-    // The second part can also start with eyJ. Keep the whole dotted token.
-    let token = win.rsplit(|c: char| !is_jwt_char(c)).next()?;
-    if !token.starts_with("eyJ") {
-        return None;
+// Only the last three parts can still be a token. Return the start and how
+// many letters can follow before we need to look again.
+fn find_pending_jwt_start(win: &str) -> Option<(usize, usize)> {
+    let mut end = win.len();
+    let mut result = None;
+    for _ in 0..3 {
+        let part = win[..end].rsplit(|c| !is_jwt_char(c)).next()?;
+        let start = end - part.len();
+        if part.starts_with("eyJ") && part.len() <= 8195 {
+            let mut rest = win[end..].split('.').skip(1);
+            let room = match (rest.next(), rest.next()) {
+                (None, _) => Some(8195 - part.len()),
+                (Some("" | "e" | "ey"), None) => Some(0),
+                (Some(p), sig) if p.starts_with("eyJ") && p.len() <= 16387 => match sig {
+                    None => Some(16387 - p.len()),
+                    Some(s) if s.len() <= 15 => Some(0),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(room) = room {
+                result = Some((start, room));
+            }
+        }
+        if start == 0 || win.as_bytes()[start - 1] != b'.' {
+            break;
+        }
+        end = start - 1;
     }
-    let idx = win.len() - token.len();
-    let prev_ok = match prev_char(win, idx) {
-        None => true,
-        Some(c) => c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '(' | '=' | ',' | ':'),
-    };
-    if !prev_ok {
-        return None;
-    }
-    (token.bytes().filter(|&b| b == b'.').count() <= 2).then_some(idx)
+    result
 }
 
 fn find_pending_uri_start(win: &str) -> Option<usize> {
@@ -2230,6 +2286,8 @@ pub struct StreamRedactor {
     scan_options: ScanOptions,
     pem_active: bool,
     jwt_active: bool,
+    token_room: usize,
+    bearer_room: bool,
     uri_active: bool,
     pwd_active: bool,
     left_context: String,
@@ -2286,6 +2344,8 @@ impl StreamRedactor {
             eff_max_block,
             pem_active: cat_check("PEM_PRIVATE_KEY"),
             jwt_active: cat_check("JWT_BEARER"),
+            token_room: 0,
+            bearer_room: false,
             uri_active: cat_check("DATABASE_URI"),
             pwd_active,
             scan_options: options.scan_options,
@@ -2411,6 +2471,14 @@ impl StreamRedactor {
         }
 
         self.buf.push_str(incoming);
+        if incoming.len() < self.token_room
+            && incoming.chars().all(|c| is_jwt_char(c) || (self.bearer_room && ".~+/".contains(c)))
+        {
+            self.token_room -= incoming.len();
+            return String::new();
+        }
+        self.token_room = 0;
+        self.bearer_room = false;
         let win = format!("{}{}", self.left_context, self.buf);
         let base = self.left_context.len();
 
@@ -2458,14 +2526,40 @@ impl StreamRedactor {
             }
         }
 
+        let mut token_start = win.len();
+        if self.jwt_active {
+            if let Some((start, room)) = find_pending_jwt_start(&win) {
+                if start >= base {
+                    token_start = start;
+                    if safe_cut >= start - base {
+                        self.token_room = room;
+                    }
+                    safe_cut = safe_cut.min(start - base);
+                }
+            }
+        }
+
         for h in &buf_hits {
+            if h.start >= token_start {
+                continue;
+            }
             // Only the block limit above may start a PEM drain.
             if h.end == win.len() && h.category != "PEM_PRIVATE_KEY" {
                 let can_grow = h.category != "CUSTOM_DENYLIST" || h.is_prefix;
                 if !can_grow {
                     continue;
                 }
-                if char_count(&win[h.start..]) >= self.eff_max_token {
+                let length = char_count(&win[h.start..]);
+                let left = char_window_around(&win, h.start, 96, 0);
+                let bearer = matches!(h.category.as_str(), "JWT_BEARER" | "API_KEY")
+                    && eng.after_bearer.is_match(left);
+                if length < self.eff_max_token && safe_cut >= h.start - base
+                    && (bearer || h.category == "JWT_BEARER")
+                {
+                    self.token_room = self.eff_max_token - length;
+                    self.bearer_room = bearer;
+                }
+                if length >= self.eff_max_token {
                     let mut emitted = self.emit_buf_prefix(h.start - base, &buf_hits);
                     let matched_slice = self.buf.clone();
                     emitted.push_str(&format_tag(
@@ -2481,7 +2575,11 @@ impl StreamRedactor {
                     self.drain_mode = Some(match h.category.as_str() {
                         "CUSTOM_DENYLIST" => DrainMode::CustomIdent,
                         "DATABASE_URI" => DrainMode::Uri,
-                        "ENV_SECRET_ASSIGNMENT" | "PASSWORD" => match prev_char(&win, h.start) {
+                        _ if bearer => DrainMode::Bearer,
+                        "JWT_BEARER" if eng.after_secret_name.is_match(left) => DrainMode::Assignment,
+                        "JWT_BEARER" => DrainMode::CustomIdent,
+                        "ENV_SECRET_ASSIGNMENT" => DrainMode::Assignment,
+                        "PASSWORD" => match prev_char(&win, h.start) {
                             Some('"') => DrainMode::EnvValDouble,
                             Some('\'') => DrainMode::EnvValSingle,
                             _ => DrainMode::EnvVal,
@@ -2526,27 +2624,6 @@ impl StreamRedactor {
                         let hold = pq.match_start.saturating_sub(base);
                         safe_cut = safe_cut.min(hold);
                     }
-                }
-            }
-        }
-
-        if self.jwt_active {
-            if let Some(jwt_s) = find_pending_jwt_start(&win) {
-                if jwt_s >= base {
-                    if char_count(&win[jwt_s..]) > self.eff_max_token {
-                        let mut emitted = self.emit_buf_prefix(jwt_s - base, &buf_hits);
-                        emitted.push_str(&format_tag(
-                            "JWT_BEARER",
-                            true,
-                            &win[jwt_s..],
-                            &self.scan_options.style,
-                            &mut self.style_counts,
-                        ));
-                        self.drain_mode = Some(DrainMode::Token);
-                        self.buf.clear();
-                        return emitted;
-                    }
-                    safe_cut = safe_cut.min(jwt_s - base);
                 }
             }
         }
@@ -2598,6 +2675,7 @@ impl StreamRedactor {
     }
 
     pub fn flush(&mut self) -> String {
+        self.token_room = 0;
         if !self.ansi_carry.is_empty() {
             let cleaned = strip_ansi_sgr(&self.ansi_carry);
             self.ansi_carry.clear();

@@ -1116,7 +1116,22 @@
       "echo 'x' | python3 - server.pem",
       "python3 <(echo x) server.pem",
       "if [ ! -f .env ]; (true); then cp .env.example .env; fi",
-      "[ -f .env ] && (false) || cp .env.example .env"
+      "[ -f .env ] && (false) || cp .env.example .env",
+      "find . -maxdepth 0 -exec cat .env \\;",
+      "find . -name x -exec cat {} .env +",
+      "find . -name README.md -exec sh -c 'cat .env' \\;",
+      "find . -name README.md -exec rm .env \\;",
+      "find . -name README.md -exec cp .env.example .env \\;",
+      "find . -name README.md -execdir cat .env \\;",
+      "fd README -x cat .env",
+      "python3 show.py key=~/x/server.key",
+      "files=(README.md .env); cat $files[2]",
+      "sh -c '[[ -f .env ]] || cp .env.example .env'",
+      "if [ -f .env.example ] || [ ! -f \"$D/.env\" ]; then cp .env.example \"$D/.env\"; fi",
+      "if [ ! -f \"$D/.env\" ]; then echo a; else cp .env.example \"$D/.env\"; fi",
+      "if [ ! -f \"$D/.env\" ]; then cd src; cp .env.example \"$D/.env\"; fi",
+      "d=src; sh -c 'cat \"$d.env\"'",
+      "d=x; bash -c 'cp README.md \"$d.env\"'"
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",
@@ -2852,7 +2867,12 @@
       "git log -pU5",
       "(cd src && ls) 2>&1 | tail -3",
       "(npm run build) 2>&1 | grep error",
-      "(npm test) 2>/dev/null | tail -20"
+      "(npm test) 2>/dev/null | tail -20",
+      "find . -name '*.js' -not -path '*/node_modules/*' -exec grep -l useState {} +",
+      "find dist -name '*.map' -exec rm {} \\;",
+      "find src -name '*.sh' -exec chmod +x {} \\;",
+      "find src -name '*.js' -exec sh -c 'wc -l \"$1\"' _ {} \\;",
+      "find src -type f -exec sed -i '' 's/a/b/' {} +"
     ],
     "asks about a denied file without reading it": [
       "ls -la .env",
@@ -3720,7 +3740,14 @@
       "X=\"a b\" && [ -f .env ] || cp .env.example .env",
       "export CI=1 NODE_ENV='test' && [ -f .env ] || cp .env.example .env",
       "(cd src); [ -f .env ] || cp .env.example .env",
-      ": \"${DIR:=src}\"; cp .env.example \"$DIR/.env\""
+      ": \"${DIR:=src}\"; cp .env.example \"$DIR/.env\"",
+      "if [ -f \"$D/.env.example\" ] && [ ! -f \"$D/.env\" ]; then cp \"$D/.env.example\" \"$D/.env\"; fi",
+      "if [ ! -f \"$D/.env\" ]; then echo new; cp \"$D/.env.example\" \"$D/.env\"; fi",
+      "for f in many/*/.env.example; do t=\"${f%.example}\"; [ -f \"$t\" ] || cp \"$f\" \"$t\"; done",
+      "(cd \"$D\" && cp -n .env.example .env)",
+      "export D=src; sh -c 'cp .env.example \"$D/.env\"'",
+      "D=src sh -c 'cp .env.example \"$D/.env\"'",
+      "N=3; sh -c 'echo $N'"
     ],
     "a search of the project no line of a listed file fits": [
       "grep -r 'a;b|c' .",

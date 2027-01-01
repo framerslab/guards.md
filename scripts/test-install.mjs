@@ -391,6 +391,7 @@ await group(() => {
   const now = read();
   is('what the plugin exports has a name, as eslint-config-next asks', /\nexport default \w+;\n$/.test(now), now.slice(-200));
   const before = now.replace('const plugin = {', 'export default {').replace('export default plugin;\n', '');
+  is('that is the text of 1.5.1, to the letter', createHash('sha256').update(before).digest('hex') === '92b8e8c1c31373e08fb682879879d9add10d858faf4fbc0bad3ff2635f0c762d', before);
   p.put(plugin, before);
   const r = p.cli(p.dir, 'sync');
   is('sync writes the plugin of 1.5.1 again', read() === now, r.out);

@@ -4382,6 +4382,7 @@ function runHookRuntime(deps) {
     };
 
     let standsIn = []; // the folders that the command which is read now can run in
+    const exported = new Set(); // names that a program started by the line sees, and '*' behind set -a
     let staysSet = false; // whether that command surely runs, and in this shell: then what it sets is set behind it
     // Every value a reference may stand for; UNKNOWN where this text does not say.
     const valuesOf = (ref, cwd) => {
@@ -4546,13 +4547,14 @@ function runHookRuntime(deps) {
       const must = !changes && (there || /[\s"'()|$=;,<]/.test(text));
       if (!changes && /^[\w.-]+:\d+(?:\/|$)/.test(text) && !exists(cwd, text)) return; // localhost:3000/.env is an address
       const at = (given, only) => {
-        const file = (windows ? windowsPath(given) : given).replace(/^file:\/\/(?:localhost)?/i, '');
+        const file = (windows ? windowsPath(given) : given).replace(/^file:\/\/(?:localhost)?/i, '').replace(/^~(?=\/|$)/, process.env.HOME || '~');
         if (!changes && /[*?]/.test(file) && !exists(cwd, file)) return; // a pattern in quotes that opened to nothing
         if (!/^(?:\.{1,2}\/?)?$/.test(file) && (!only || exists(cwd, file))) look(cwd, file, changes, left);
       };
       for (const file of pathsOf(word, cwd)) at(file, must);
       const parts = /\s/.test(text) ? [] : text.split(word.cuts || (windows ? /[=;,<@]|(?<!^[a-z]):/i : /[=:;,<@]/));
       for (const part of parts.length > 1 ? parts : []) at(part, there || (!changes && isOnlyWord(part)));
+      if (/\$\w+\[[^\]\s]+\]/.test(word.given || '')) at(text.replace(/\[[^\]\s]+\]/g, ''), true); // $files[2] is one of them in zsh
       if (!windows && word.raw && word.raw.includes('\\')) at(word.raw.replace(/\\/g, '/'), must);
       if (word.given && word.given.includes('\\') && /\$\{?pwd\}?/i.test(word.given)) at(word.given.replace(/\$\{?pwd\}?/gi, cwd).replace(/\\/g, '/'), true); // $PWD\.env
     };
@@ -5270,6 +5272,7 @@ function runHookRuntime(deps) {
         run.shell = outer;
         vars = before;
       };
+      const asCommand = (texts) => texts.map((text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, "'\\''")}'`)).join(' ');
       const runText = (text, cwd) => {
         const said = text.trim().replace(/^!\s*/, '').replace(/^--?[A-Za-z][\w-]*=(?=\S+\s)/, '');
         const isCommand = () => {
@@ -5630,8 +5633,10 @@ function runHookRuntime(deps) {
           add({ head: first });
           continue;
         }
+        if (first === 'set' && rest.slice(1).some((w) => /^-[a-z]*a|^allexport$/.test(w.text))) exported.add('*');
         if (DECLARES_RE.test(first)) {
           for (const w of rest.slice(1)) assign(w);
+          if (first === 'export' || rest.slice(1).some((w) => /^-[A-Za-z]*x/.test(w.text))) for (const w of rest.slice(1)) exported.add((/^[A-Za-z_]\w*/.exec(w.text) || [''])[0]);
           add({ head: first });
           continue;
         }
@@ -6209,6 +6214,9 @@ function runHookRuntime(deps) {
           if (run !== null) {
             run.given.slice(0, 10).forEach((w, n) => vars.set(String(n), new Set(pathsOf(w, cwd)))); // its $0, $1, $@
             for (const every of ['@', '*']) if (run.given.length > 1) vars.set(every, new Set(run.given.slice(1).flatMap((w) => pathsOf(w, cwd))));
+            // What the line sets and does not hand on is not set in there.
+            const handed = new Set([...exported, ...c.words.map((w) => (/^[A-Za-z_]\w*(?==)/.exec(w.text) || [''])[0])]);
+            if (!handed.has('*')) for (const [name1, values] of vars) if (/^[A-Za-z_]/.test(name1) && !handed.has(name1) && process.env[name1] === undefined) vars.set(name1, new Set([...values, '']));
             inner(run.text, cwd, shell);
           }
           if (run === null && runsInput(u)) for (const text of textsInto(u)) inner(text, cwd, shell);
@@ -6367,6 +6375,13 @@ function runHookRuntime(deps) {
           const rest = first === -1 ? [] : args.slice(first);
           args.forEach((w, i) => {
             if (i > 0 && /^-(?:fprint0?|fls|fprintf)$/.test(args[i - 1].text)) name(w, cwd, true);
+          });
+          // -exec cat .env: what it names beside {} is asked like any other command. In the place of {} stands a file that is open.
+          args.forEach((w, i) => {
+            if (!/^-(?:exec|execdir|ok|okdir)$/.test(w.text)) return;
+            const end = args.findIndex((one, n) => n > i && (one.text === ';' || (one.text === '+' && args[n - 1].text === '{}')));
+            const words = args.slice(i + 1, end === -1 ? undefined : end).map((one) => one.text.replaceAll('{}', '/dev/null'));
+            if (words.length > 1) inner(asCommand(words), cwd);
           });
           const files0 = args.findIndex((w) => w.text === '-files0-from');
           if (files0 !== -1 && args[files0 + 1]) name(args[files0 + 1], cwd);
@@ -6730,6 +6745,22 @@ function runHookRuntime(deps) {
             if (commit) checkHeld([commit + '^', commit], false);
           }
 
+          // What is changed in a closed file and stands in no commit is gone after these. git stash keeps it.
+          const throwsAway = (words) => {
+            const gone1 = askGit(dir, [...differences, ...words]) || [];
+            const hit = gone1.length > 0 && beside(top() || dir, gone1.slice(0, 20000)).map((file) => deniedAt(file)).find(Boolean);
+            if (hit) refuseRead(`${toolName}: git ${sub} would throw away what is changed in "${hit.path}" (matched "${hit.pat}") and stands in no commit. Name the files you mean, or git stash first`, hit.eff);
+          };
+          const losesAll = (sub === 'reset' && on(/^--hard$/)) || (/^(?:checkout|switch)$/.test(sub) && on(/^(?:-f|--force|--discard-changes)$/));
+          if (losesAll) throwsAway(['HEAD', '--']);
+          // add -p, checkout -p, reset -p and their like print every change before they ask about it.
+          const asksAbout = { add: /^(?:-(?!-)[A-Za-z]*[pie][A-Za-z]*|--(?:patch|interactive|edit))$/, commit: /^(?:-[aqvso]*p[A-Za-z]*|--(?:patch|interactive))$/ }[sub === 'stage' ? 'add' : sub] || (/^(?:checkout|reset|restore|stash)$/.test(sub) ? /^(?:-(?!-)[A-Za-z]*p[A-Za-z]*|--patch)$/ : null);
+          if (asksAbout && on(asksAbout)) {
+            const source = rest.map((w, i) => (/^(?:-s|--so[urce]*)$/.test(w.text) ? rest[i + 1]?.text : /^(?:-s|--so[urce]*=)(.+)$/.exec(w.text)?.[1])).find(Boolean);
+            const given = plain.slice(sub === 'stash' && /^(?:push|save)$/.test(plain[0] || '') ? 1 : 0).filter((one) => one !== source);
+            const first = sub === 'stash' ? [] : given.slice(0, 1).filter((one) => !exists(dir, one) && resolveCommit(one)?.length);
+            inner(asCommand(['git', '-C', dir, 'diff', ...(sub === 'reset' || on(/^(?:-S|--staged)$/) ? ['--cached'] : sub === 'stash' ? ['HEAD'] : []), ...first, ...(source ? [source] : []), '--', ...given.slice(first.length)]), cwd);
+          }
           // What is staged but in no commit goes with git stash, git reset --hard and git checkout -f.
           if ((sub === 'reset' && on(/^--hard$/)) || (sub === 'checkout' && on(/^(?:-f|--force)$/)) || putsAway) {
             const adds = units.some((v) => v.head === 'git' && v.c.n < c.n && v.own.some((w) => /^(?:add|stage)$/.test(w.text)));
@@ -6970,6 +7001,10 @@ function runHookRuntime(deps) {
             : (plain.length > 1 && (plain[0].includes(UNKNOWN) || askGit(dir, ['rev-parse', '--verify', '-q', `${plain[0]}^{commit}`]) !== null)) || (listed1.length > 0 && plain.length === 1));
           const from = isRef ? plain[0] : joinedTo ? joinedTo[1] : flagged === -1 ? '' : (rest[flagged + 1] || { text: '' }).text;
           const indexed = sub === 'restore' && on(/^(?:-S|--staged)$/) && !on(/^(?:-W|--worktree)$/);
+          // The same for what git checkout and git restore put back.
+          const putBack = losesAll ? [] : sub === 'restore' && !indexed ? [...plain.slice(flagged === -1 ? 0 : 1), ...listed1] : sub !== 'checkout' || makes ? []
+            : dashes !== -1 ? rest.slice(dashes + 1).map((one) => one.text) : [...plain.slice(isRef || (plain.length === 1 && !exists(dir, plain[0]) && !hasPattern(plain[0])) ? 1 : 0), ...listed1];
+          if (putBack.length > 0) throwsAway([...(from || on(/^(?:-S|--staged)$/) ? ['HEAD'] : []), '--', ...putBack.map((one) => one || '.')]);
           if (sub === 'restore' && !indexed) {
             const paths = [...plain.slice(flagged === -1 ? 0 : 1), ...listed1];
             for (const source of [from || (on(/^(?:-S|--staged)$/) ? 'HEAD' : ''), ...(from ? [] : movedTo)]) checkPaths(source, paths);
@@ -7078,6 +7113,7 @@ function runHookRuntime(deps) {
           // fd -e pem -x cat: every name it finds goes to the command after -x, or to the one behind a pipe.
           const at = args.findIndex((w) => /^(?:-x|-X|--exec|--exec-batch)$/.test(w.text));
           const run = at === -1 ? null : commandOf(args.slice(at + 1));
+          if (at !== -1 && args.length > at + 2) inner(asCommand(args.slice(at + 1).map((w) => w.text.replace(/\{(?:\/|\/\/|\.|\/\.)?\}/g, '/dev/null'))), cwd);
           const handed = run ? { read: does(run, opensNames) && (() => true), changed: does(run, changesFiles) && (() => true) } : handedOn(u);
           if (!handed.read && !handed.changed) return;
           const s = searchArgs(at === -1 ? own : own.slice(0, at + 1), new Set(['-e', '--extension', '-E', '--exclude', '-t', '--type', '-d', '--max-depth', '-S', '--size', '-c', '--color', '-j', '--threads', '--search-path', '--base-directory']), []);
@@ -7361,7 +7397,7 @@ function runHookRuntime(deps) {
           const flat = has(/^(?:-(?!-)[A-Za-z]*T[A-Za-z]*|--no-target-directory)$/);
           const fresh = Boolean(target) && COPIER_RE.test(head) && sources.length === 1 && isMadeFromExample(target, sources, cwd, c);
           // cp -n "$d/.env.example" "$d/.env", and [ -f "$d/.env" ] || cp "$d/.env.example" "$d/.env": where there is one it stays, in any folder.
-          const isFirst = Boolean(target) && head === 'cp' && sources.length === 1 && /^\.env(?:\.[\w.-]+)?$/.test(hPath.basename(target.text)) && isShownFile(hPath.basename(sources[0].text), '')
+          const isFirst = Boolean(target) && head === 'cp' && sources.length === 1 && /^\.env(?:\.[\w.-]+)?$/.test(hPath.basename(target.text)) && (sources[0].text === '' || isShownFile(hPath.basename(sources[0].text), ''))
             && !deniedByName(hPath.basename(sources[0].text)) && linked.size === 0 && (spares || isAskedFirst(u));
           const isThere = isFolder(hPath.resolve(cwd, to || '.')) || /[\\/]$/.test(to || '');
           const remote = /^(?:[\w.-]+@)?[\w.-]+:(?!\\)/.test(to || '') && !exists(cwd, to); // deploy@host:/srv/app
@@ -7514,12 +7550,22 @@ function runHookRuntime(deps) {
         const { c } = u;
         if (/\balias\b|(?:\[|\btest|\bcp)\s*\(\s*\)|\bfunction\s+(?:\[|test\b|cp\b)/.test(cmdStr)) return false; // these words mean something else here
         const earlier = Array.from(new Set(units.filter((v) => v.c.sub === 0 && v.c.n < c.n).map((v) => v.c)));
-        const then = earlier.length > 0 && earlier[earlier.length - 1].words.length === 1 && isMark(earlier[earlier.length - 1].words[0], 'then') ? earlier.pop() : c; // then on a line of its own
+        // then on a line of its own, and then echo new; in front of the copy.
+        if (c.front.some((word) => /^(?:else|elif|fi|done|esac)$/.test(word))) return false;
+        let then = c;
+        while (earlier.length > 0 && !then.front.includes('then')) {
+          const one = earlier[earlier.length - 1];
+          const isThen = one.words.length === 1 && isMark(one.words[0], 'then');
+          if (!isThen && !(one.scope === c.scope && then.joined !== '&&' && then.joined !== '||' && /^[;\n]$/.test(one.then) && /^(?:echo|printf|:)$/.test(ownWords(one).name) && isQuiet(one) && one.front.every((word) => word === 'then'))) break;
+          then = earlier.pop();
+          if (isThen) break;
+        }
+        if (then !== c && !then.front.includes('then') && !isMark(then.words[0], 'then')) return false;
         const asks = earlier.pop();
         if (!asks || run.shell !== 'sh' || asks.scope !== c.scope || !isMark(c.words[c.front.length], 'cp') || u.own[0]?.text !== 'cp' || asks.piped || c.piped || asks.from.length + asks.to.length > 0 || asks.copied || asks.handed) return false;
         const words = asks.words.slice(asks.front.length);
         const kind = ['test', '[', '[['].find((one) => isMark(words[0], one));
-        if (!kind || (kind !== 'test' && !isMark(words[words.length - 1], kind === '[' ? ']' : ']]'))) return false;
+        if (!kind || (kind === '[[' && depth > 0) || (kind !== 'test' && !isMark(words[words.length - 1], kind === '[' ? ']' : ']]'))) return false;
         const given = words.slice(1, kind === 'test' ? undefined : -1);
         const turned = isMark(given[0], '!');
         const [flag, file, ...more] = turned ? given.slice(1) : given;
@@ -7536,7 +7582,13 @@ function runHookRuntime(deps) {
         const isNot = (asks.front.filter((w) => w === '!').length + (turned ? 1 : 0)) % 2 === 1;
         if (c.joined === '||') return !isNot && asks.joined !== '&&'; // a && [ -f x ] || cp: when a fails nobody has asked
         if (c.joined === '&&') return isNot && asks.joined !== '||';
-        return isNot && /^[;\n]$/.test(asks.then) && asks.joined !== '||' && asks.joined !== '&&' && then.front[then.front.length - 1] === 'then' && /^(?:if|elif)$/.test(asks.front.filter((w) => w !== '!').pop() || '');
+        // if a && [ ! -f x ]; then: as the last of a list joined by && it decides alone that the branch does not run.
+        let start = asks;
+        while (start && start.joined === '&&' && !/^(?:if|elif)$/.test(start.front.filter((w) => w !== '!').pop() || '')) {
+          start = earlier.pop();
+          if (start && (start.scope !== c.scope || start.then !== '&&')) return false;
+        }
+        return isNot && /^[;\n]$/.test(asks.then) && Boolean(start) && start.joined !== '||' && (start === asks || asks.joined === '&&') && (then.front.includes('then') || isMark(then.words[0], 'then')) && /^(?:if|elif)$/.test(start.front.filter((w) => w !== '!').pop() || '');
       };
       // cat .env.example > .env and sed 's/KEY=/KEY=x/' .env.example > .env do the same.
       const isExampleTurnedInto = (u, target, cwd) => {

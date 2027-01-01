@@ -7647,7 +7647,7 @@ function planIgnoreFile(ctx, rel) {
   }
   const text = readOwnText(file);
   const next = ctx.closed.length > 0 ? withIgnoreBlock(text, ctx.closed) : withoutIgnoreBlock(text || '');
-  return { writes: text === null && next === '' ? [] : [[file, next === '' ? null : next]] };
+  return { writes: text === null && next === '' ? [] : [[file, next === '' && ctx.note.createdFiles.includes(rel) ? null : next]] };
 }
 
 const KNOWN_INSTALL_FLAGS = new Set([
@@ -8174,7 +8174,11 @@ function applyHooksInstallation(args, opts = {}) {
         gitSkipped.push(`${hook.file} hook not installed. ${here(file)} is left as it is: ${why}. ${add}`);
         continue;
       }
-      if (!why) put(file, putGitHookLine(readOwnText(file), line, whose), 0o755);
+      if (!why) {
+        const before = readOwnText(file);
+        if (before === '') next.wereEmpty[path.relative(dir, file).split(path.sep).join('/')] = [''];
+        put(file, putGitHookLine(before, line, whose), 0o755);
+      }
       gitIn.push(hook.file);
       // With Husky, 1.3.2 put its line into the folder Husky writes itself. Take it out there.
       const old = at.husky ? path.join(at.raw, hook.file) : '';
@@ -8411,6 +8415,8 @@ function cmdUninstall(args) {
     if (!dryRun && text !== null) fs.writeFileSync(file, text, 'utf8');
     removed.push(file);
   };
+  // An empty file may have been there before our lines went in. Only remove files we made.
+  const putBack = (file, text) => put(file, text === '' && created.has(path.relative(dir, file).split(path.sep).join('/')) ? null : text);
   const attempt = (rel, work) => {
     const file = path.join(dir, rel);
     try {
@@ -8499,21 +8505,21 @@ function cmdUninstall(args) {
     const text = readOwnText(file);
     const at = findBlock(text, IGNORE_START, IGNORE_END);
     const next = `${at ? `${text.slice(0, at.from)}${text.slice(at.to)}` : text}`.split(/(?<=\n)/).filter((l) => l.trim() !== `lint-cmd: "${AIDER_COMMAND}"`).join('');
-    if (next !== text) put(file, next.trim() ? next : null);
+    if (next !== text) putBack(file, next);
     const own = next.split('\n').find((l) => l.includes('deny-paths-hook.mjs'));
     if (own) theirs(file, own.trim());
   });
   attempt(AGENT_FILES.goose[0], (file) => {
     const text = readOwnText(file);
     const next = text.split(/(?<=\n)/).filter((l) => l.replace(/\r?\n$/, '') !== GOOSE_LINE).join('');
-    if (next !== text) put(file, next.trim() ? next : null);
+    if (next !== text) putBack(file, next);
   });
   for (const rel of Object.values(AGENT_FILES).flat().filter(isIgnoreFile)) attempt(rel, (file) => {
     const text = readOwnText(file);
     const next = withoutIgnoreBlock(text);
     if (next === text) return;
     if (fs.lstatSync(file).isSymbolicLink()) left.push(`${rel} is a link to another file, which holds lines between "${IGNORE_START}" and "${IGNORE_END}". Take them out there by hand.`);
-    else put(file, next.trim() ? next : null);
+    else putBack(file, next);
   });
   for (const [doc, header] of OWN_DOCS) attempt(doc, (file) => {
     const next = removeHtmlFence(readOwnText(file));
@@ -8538,9 +8544,10 @@ function cmdUninstall(args) {
         if (fs.lstatSync(file).isSymbolicLink()) throw new LeaveAlone(file, 'it is a link to a file that other repositories may use');
         const kept = readOwnText(file).split('\n').filter((l) => whose(l) !== 'ours').join('\n');
         refuseUnwritable(file);
-        // Only a file that holds nothing but the first lines we write ourselves goes; a skeleton of the user's own stays.
-        if (!dryRun && /^#!\/usr\/bin\/env sh\r?\n(?:set -e\r?\n)?\s*$/.test(kept)) fs.unlinkSync(file);
-        else if (!dryRun) fs.writeFileSync(file, kept, 'utf8');
+        const rel = path.relative(dir, file).split(path.sep).join('/');
+        const header = sameLines(kept, '#!/usr/bin/env sh\n');
+        if (!dryRun && created.has(rel) && (header || sameLines(kept, '#!/usr/bin/env sh\nset -e\n'))) fs.unlinkSync(file);
+        else if (!dryRun) fs.writeFileSync(file, header && note.wereEmpty[rel]?.includes('') ? '' : kept, 'utf8');
         removed.push(file);
       } catch (err) {
         if (!(err instanceof LeaveAlone) && !err.code) throw err;

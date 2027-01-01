@@ -494,6 +494,26 @@ for (const [name, own] of [
   is('the guide returns to its original state', u.exit === 0 && (own === null ? !p.has('AGENTS.md') : p.same('AGENTS.md', own)), p.text('AGENTS.md')); // C1
 });
 
+for (const stub of ['#!/usr/bin/env sh\nset -e\n', '#!/usr/bin/env sh\r\nset -e', '']) group(() => {
+  const p = place('empty files and git hooks we already had');
+  p.git('init', '-q');
+  const empty = ['.aider.conf.yml', '.cursorignore', '.geminiignore', '.goosehints'];
+  const hooks = ['.git/hooks/commit-msg', '.git/hooks/pre-commit'];
+  for (const rel of empty) p.put(rel, '');
+  p.put('.rooignore', ' \r\n');
+  for (const rel of hooks) {
+    p.put(rel, stub);
+    fs.chmodSync(p.file(rel), 0o755);
+  }
+  const r = p.cli('init', '--hooks', '--all-agents', '--git');
+  is('the files get our additions', r.exit === 0 && [...empty, ...hooks].every((rel) => p.text(rel).includes('guards-md')), r.out);
+  p.cli('sync');
+  const u = p.cli('uninstall');
+  for (const rel of empty) is(rel + ' is still there and empty', p.same(rel, ''), u.out);
+  for (const rel of hooks) is(rel + ' has its original bytes', p.same(rel, stub), p.text(rel));
+  is('blank lines stay and new ignore files go', p.same('.rooignore', ' \r\n') && !p.has('.gooseignore') && !p.has('.aiderignore'), u.out);
+});
+
 group(() => {
   const p = place('ignore files');
   const own = 'build/\r\n!.env.local';

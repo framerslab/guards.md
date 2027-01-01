@@ -47,6 +47,10 @@ const languages = [
     get: 'One file for PHP 8.1 and newer. Not on Packagist yet, so this puts it into your project.',
     save: 'Save as example.php beside src, run php example.php', runtime: 'PHP 8.1 or newer',
     links: [[`${code}/tree/master/packages/guards-php`, 'Source code for PHP']] },
+  { id: 'cpp', name: 'C++', from: ['packages/guards-cpp/README.md', 'cpp'], install: 'curl -LO https://raw.githubusercontent.com/framerslab/guards.md/master/packages/guards-cpp/include/guards.hpp',
+    get: 'One header for C++17 and newer, without other libraries. It has a C interface too.',
+    save: 'Save as example.cpp beside guards.hpp, run <span class="nb">c++ -std=c++17</span> -I. example.cpp && ./a.out', runtime: 'C++17 or newer',
+    links: [[`${code}/tree/master/packages/guards-cpp`, 'Source code for C++, with the lines for CMake and the C interface']] },
 ];
 
 const escape = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -73,6 +77,7 @@ const holds = [
   ['packages/guards-dotnet/README.md', 'dotnet add package Guards.Md'], ['packages/guards-rb/README.md', 'gem install guards-md'],
   ['packages/guards-md-py/pyproject.toml', 'requires-python = ">=3.9"'], ['go.mod', 'go 1.22'], ['packages/guards-rs/Cargo.toml', 'rust-version = "1.74"'], ['packages/guards-rb/guards-md.gemspec', 'required_ruby_version = ">= 3.1"'],
   ['packages/guards-dotnet/Guards.Md/Guards.Md.csproj', '<TargetFramework>net8.0</TargetFramework>'],
+  ['packages/guards-cpp/README.md', 'curl -LO https://raw.githubusercontent.com/framerslab/guards.md/master/packages/guards-cpp/include/guards.hpp'], ['packages/guards-cpp/CMakeLists.txt', 'cxx_std_17'],
 ];
 for (const [name, words] of holds) if (!read(name).includes(words)) throw new Error(`${name} no longer says "${words}": correct the languages in this script`);
 const cases = Object.values(JSON.parse(read('conformance/guards-md-v1/fixtures.json'))).filter(Array.isArray).reduce((sum, list) => sum + list.length, 0);

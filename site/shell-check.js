@@ -3004,54 +3004,40 @@ function createGuardPipeline(options = {}) {
       const candidates = extractCoreCandidatePaths(toolName, args, explicitPath);
       const isMutating = MUTATING_TOOL_HINT_RE.test(toolName);
 
+      // Under tool_call: flag, and in a dry run, a closed file is only noted. What comes behind it can still refuse the call.
+      let noted = null;
       for (let i = 0; i < candidates.length; i += 1) {
         const candidate = candidates[i];
-        if (isMutating && isSelfProtectedPath(candidate, repoRoot)) {
-          if (dryRun) {
-            return { ok: true, allowed: true, decision: 'flag', boundary: 'tool_call', reasonCode: 'GUARDS_SELF_PROTECTED_PATH', categories: ['SELF_PROTECTED_PATH'], args, matchedPath: candidate };
-          }
-          return { ok: false, allowed: false, decision: 'block', boundary: 'tool_call', reasonCode: 'GUARDS_SELF_PROTECTED_PATH', categories: ['SELF_PROTECTED_PATH'], args, matchedPath: candidate };
-        }
-        if (action !== 'off' && matchDenyPath(candidate, policy.piiRedaction.denyPaths)) {
-          if (action === 'flag' || dryRun) {
-            return { ok: true, allowed: true, decision: 'flag', boundary: 'tool_call', reasonCode: 'GUARDS_DENY_PATH', categories: ['DENY_PATH'], args, matchedPath: candidate };
-          }
-          return { ok: false, allowed: false, decision: 'block', boundary: 'tool_call', reasonCode: 'GUARDS_DENY_PATH', categories: ['DENY_PATH'], args, matchedPath: candidate };
-        }
+        const isOwn = isMutating && isSelfProtectedPath(candidate, repoRoot);
+        if (!isOwn && (action === 'off' || !matchDenyPath(candidate, policy.piiRedaction.denyPaths))) continue;
+        const found = { boundary: 'tool_call', reasonCode: isOwn ? 'GUARDS_SELF_PROTECTED_PATH' : 'GUARDS_DENY_PATH', categories: [isOwn ? 'SELF_PROTECTED_PATH' : 'DENY_PATH'], args, matchedPath: candidate };
+        if (!dryRun && (isOwn || action !== 'flag')) return { ok: false, allowed: false, decision: 'block', ...found };
+        noted = noted || { ok: true, allowed: true, decision: 'flag', ...found };
       }
+      const place = noted ? { matchedPath: noted.matchedPath } : {};
 
       const actionGate = policy.actions && Object.keys(policy.actions).length > 0
         ? evaluateActionGate(policy, { toolName, toolArgs: args })
         : null;
       if (actionGate && actionGate.matched && actionGate.decision === 'deny') {
-        if (dryRun) {
-          return {
-            ok: true,
-            allowed: true,
-            decision: 'flag',
-            boundary: 'tool_call',
-            reasonCode: actionGate.reasonCode,
-            categories: [actionGate.action],
-            args,
-            actionDecision: 'deny',
-            error: actionGate.reason,
-          };
-        }
         return {
-          ok: false,
-          allowed: false,
-          decision: 'block',
+          ok: dryRun,
+          allowed: dryRun,
+          decision: dryRun ? 'flag' : 'block',
           boundary: 'tool_call',
-          reasonCode: actionGate.reasonCode,
-          categories: [actionGate.action],
+          reasonCode: dryRun && noted ? noted.reasonCode : actionGate.reasonCode,
+          categories: unionStrings(noted?.categories, [actionGate.action]),
           args,
           actionDecision: 'deny',
           error: actionGate.reason,
+          ...place,
         };
       }
 
       let baseRes;
-      if (action === 'off' || !baseScanOpts.enabled) {
+      if (noted) {
+        baseRes = noted;
+      } else if (action === 'off' || !baseScanOpts.enabled) {
         baseRes = { ok: true, allowed: true, decision: 'allow', boundary: 'tool_call', reasonCode: null, categories: [], args };
       } else {
         const allowedKeys = policy.piiRedaction.vaultEnabled && Array.isArray(policy.piiRedaction.vaultAllowTools?.[toolName])
@@ -3096,6 +3082,7 @@ function createGuardPipeline(options = {}) {
           reasonCode: cg.reasonCode || 'GUARDS_TOOL_CALL_BLOCKED',
           categories: cg.categories,
           args,
+          ...place,
         };
       }
       const nextArgs = cg && cg.decision === 'redact' ? cg.value : baseRes.args;
@@ -3106,11 +3093,12 @@ function createGuardPipeline(options = {}) {
           allowed: dryRun,
           decision: dryRun ? 'flag' : 'block',
           boundary: 'tool_call',
-          reasonCode: dryRun ? actionGate.reasonCode : 'GUARDS_ACTION_APPROVAL_REQUIRED',
+          reasonCode: !dryRun ? 'GUARDS_ACTION_APPROVAL_REQUIRED' : noted ? noted.reasonCode : actionGate.reasonCode,
           categories: unionStrings((cg || baseRes).categories, [actionGate.action]),
           args: nextArgs,
           actionDecision: 'ask',
           error: actionGate.reason,
+          ...place,
         };
       }
 
@@ -3123,6 +3111,7 @@ function createGuardPipeline(options = {}) {
         reasonCode: cg.reasonCode,
         categories: cg.categories,
         args: nextArgs,
+        ...place,
       };
     },
 

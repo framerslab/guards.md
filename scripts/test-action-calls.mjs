@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // test-action-calls.mjs: what `actions` in a GUARDS.md does with the calls in action-calls.json. The library is asked about all of
-// them, the check that init --hooks installs about those with "hook": true. Exit 1 on a wrong answer.
+// them, the check that init --hooks installs about those with "hook": true. Exit 1 on a wrong answer. --library: the library alone.
 import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -121,6 +121,31 @@ if (process.argv[2] === '--timed') {
   check(fine.actionDecision === 'ask' && fine.allowed === false && fine.args?.to === 'a@example.com', 'library: a question carries the arguments', JSON.stringify(fine));
 }
 
+// With tool_call: flag, and in a dry run, a closed file in a call is only noted. What an action, the app's own guard or the protection of
+// GUARDS.md refuses is refused all the same.
+{
+  const flag = 'boundaries:\n  tool_call: flag\n';
+  const mail = { toolName: 'send_email', args: { to: 'a@example.com', subject: 's', body: 'b', path: '.env' } };
+  const answer = (actions, more, call = mail, customGuards = []) => createGuardPipeline({ policy: parseGuardsPolicy(policyText(actions, more)), customGuards }).guardToolCall(call);
+  const no = answer({ send_email: 'deny' }, flag);
+  check(no.allowed === false && no.actionDecision === 'deny' && no.reasonCode === 'GUARDS_ACTION_DENIED', 'library: a closed file that is only noted lets a refused action through', JSON.stringify(no));
+  const asks = answer({ send_email: 'ask' }, flag);
+  check(asks.allowed === false && asks.actionDecision === 'ask', 'library: a closed file that is only noted lets an action through unasked', JSON.stringify(asks));
+  const own = answer({}, flag, mail, [{ id: 'own', check: () => ({ decision: 'block', reasonCode: 'OUTSIDE' }) }]);
+  check(own.allowed === false && own.reasonCode === 'OUTSIDE', "library: a closed file that is only noted keeps the app's own guard from being asked", JSON.stringify(own));
+  const patch = { toolName: 'apply_patch', args: { patch: '*** Begin Patch\n*** Update File: .env\n+A=1\n*** Update File: GUARDS.md\n+x\n*** End Patch' } };
+  const two = answer({}, flag, patch);
+  check(two.allowed === false && two.reasonCode === 'GUARDS_SELF_PROTECTED_PATH', 'library: a patch to a closed file that is only noted and to GUARDS.md', JSON.stringify(two));
+  const noted = answer({ deploy: 'deny' }, flag);
+  check(noted.allowed === true && noted.decision === 'flag' && noted.reasonCode === 'GUARDS_DENY_PATH' && noted.matchedPath === '.env' && noted.categories.join() === 'DENY_PATH', 'library: a closed file is noted as before', JSON.stringify(noted));
+  const dry = answer({ send_email: 'deny' }, 'mode: dry-run\n');
+  check(dry.allowed === true && dry.decision === 'flag' && dry.reasonCode === 'GUARDS_DENY_PATH' && dry.matchedPath === '.env' && dry.actionDecision === 'deny' && dry.categories.join() === 'DENY_PATH,send_email', 'library: a dry run names the closed file and the action', JSON.stringify(dry));
+}
+if (process.argv[2] === '--library') {
+  console.log(`${total - wrong} of ${total} answers of the library about actions are as they should be`);
+  process.exit(wrong ? 1 : 0);
+}
+
 // ---- The installed check, some calls ------------------------------------------------------------------------------------------
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'guards-actions-'));
 const first = path.join(scratch, 'first');
@@ -198,6 +223,14 @@ await Promise.all(Array.from({ length: 8 }, async () => {
 {
   const { got, reason } = await askCheck(project('dry-run', policyText(rules.publish, 'mode: dry-run\n')), { toolName: 'Bash', args: { command: 'npm publish' } });
   check(got === 'let through' && /\[dry-run\] .*actions\.publish_package.*npm publish/.test(reason), `check: mode dry-run: ${got}`, reason);
+}
+
+// guards-md gate asks the library: a closed file that is only noted in a call does not let a refused action through.
+{
+  const dir = project('gate', policyText(rules.mail, 'boundaries:\n  tool_call: flag\n'));
+  const gate = (args) => spawnSync(process.execPath, [cli, 'gate', '--dir', dir], { encoding: 'utf8', input: JSON.stringify({ tool: 'send_email', args }) });
+  const no = gate({ to: 'a@example.com', subject: 's', body: 'b', path: '.env' });
+  check(no.status === 1 && /"actionDecision":"deny"/.test(no.stdout), `gate: a mail with a closed file that is only noted: exit ${no.status}`, no.stdout + no.stderr);
 }
 
 // Claude Code and Codex start the check for every tool only when an action names tools.

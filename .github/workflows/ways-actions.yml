@@ -9,7 +9,6 @@ on:
     - cron: '17 10 * * 1'
   pull_request:
     paths:
-      - 'packages/guards-cli/**'
       - 'scripts/agents/ways-actions*'
       - 'scripts/agents/stand-in.cjs'
       - 'scripts/agents/model.mjs'

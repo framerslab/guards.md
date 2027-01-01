@@ -7108,7 +7108,10 @@ function runHookRuntime(deps) {
           const text = src.slice(start, Math.min(line, src.length));
           const kept = body.tabs ? text.replace(/^\t+/gm, '') : text;
           body.cmd.stdin.push({ text: kept, glob: escapeGlob(kept), raw: kept, quoted: true, refs: [], body: true, plain: body.plain });
-          if (!body.plain) soft(text, 0, '', false);
+          if (!body.plain) {
+            if (/\$\(|`/.test(text)) run.isAskedInText = true; // whose command that is, is not noted
+            soft(text, 0, '', false);
+          }
           i = Math.max(i, Math.min(eol, src.length));
         }
       } else if (ch === '&' && next === '>') {
@@ -7270,6 +7273,34 @@ function runHookRuntime(deps) {
   }
 
   const hasPattern = (glob) => /[*?[]/.test(glob.replace(/\\[\s\S]/g, ''));
+  const both = (a, b) => (a === false || b === false ? false : a && b ? true : undefined);
+  const opposite = (a) => (a === undefined ? undefined : !a);
+  const isMark = (word, text) => Boolean(word) && !word.quoted && word.text === text;
+  // [[ -f a && ! -f b ]] is one question, which the reading of words has cut at its && and ||. It is put together where each part of it can be one: a
+  // word, an option with a word, or two that are compared. A shell without [[ starts the parts as commands, and there is none of such a name.
+  const isQuestion = (words) => {
+    const [first, second, ...more] = isMark(words[0], '!') ? words.slice(1) : words;
+    return Boolean(first) && (!second || (more.length === 0 ? !first.quoted && /^-[a-zA-Z]$/.test(first.text) : more.length === 1 && /^(?:==?|!=|=~|-(?:eq|ne|lt|le|gt|ge|nt|ot|ef))$/.test(second.text)));
+  };
+  const joinQuestions = (commands) => {
+    const joined = [];
+    for (let i = 0; i < commands.length; i += 1) {
+      const c = commands[i];
+      joined.push(c);
+      if (!isMark(c.words[c.front.length], '[[')) continue;
+      const parts = [c];
+      const last = () => parts[parts.length - 1];
+      const isEnded = () => isMark(last().words[last().words.length - 1], ']]');
+      for (let next = commands[i + 1]; !isEnded() && /^(?:&&|\|\|)$/.test(last().then) && next && next.scope === c.scope && next.sub === c.sub; next = commands[i + parts.length]) parts.push(next);
+      if (parts.length === 1 || !isEnded()) continue;
+      if (!parts.every((part, n) => part.from.length + part.to.length === 0 && isQuestion(part.words.slice(n === 0 ? c.front.length + 1 : 0, part === last() ? -1 : undefined)))) continue;
+      c.words = parts.flatMap((part, n) => [...(n === 0 ? [] : [{ text: parts[n - 1].then, glob: parts[n - 1].then, raw: parts[n - 1].then, quoted: false, refs: [], dots: false }]), ...part.words]);
+      c.then = last().then;
+      if (c.then === '|') c.pipe = last().pipe;
+      i += parts.length - 1;
+    }
+    return joined;
+  };
   /**
    * Which commands of a line never run, as far as that can be told before it runs. The line is read as the shell reads it: lists with &&, ||, ; and
    * &, pipes, { }, ( ), if … elif … else … fi and loops. At the first thing that is not one of these (a case, a function, a keyword out of place) the
@@ -7382,8 +7413,6 @@ function runHookRuntime(deps) {
     let stirred = false; // a file may have changed
     let gone = false; // exit
     let seen = 0;
-    const and = (a, b) => (a === false || b === false ? false : a && b ? true : undefined);
-    const not = (a) => (a === undefined ? undefined : !a);
     const listsOf = (node) => [node.body, node.other, ...(node.parts || []), ...(node.branches || []).flatMap((one) => [one.asks, one.then])].filter(Boolean);
     const leaves = (node) => [...(node.c ? [node.c] : []), ...listsOf(node).flat().flatMap((list) => list.items).flatMap((item) => item.pipe).flatMap(leaves), ...(node.redirect ? [node.redirect] : [])];
     // The commands in $( ) up to here have run as well, but for those of a command that is left out.
@@ -7407,7 +7436,9 @@ function runHookRuntime(deps) {
         pass(node.c, false);
         const value = succeeds(node.c, calm && !stirred);
         if (!isQuiet(node.c)) stirred = true;
-        if (runs && calm && /^(?:exit|return)$/.test(node.c.words[node.c.front.length]?.text)) gone = true;
+        // exit and exit 1. With more behind it, or a redirect, a shell may say what is wrong and go on, as it does at a return outside a function.
+        const [word, status, more] = node.c.words.slice(node.c.front.length);
+        if (runs && calm && isMark(word, 'exit') && !more && (!status || /^\d+$/.test(status.text)) && node.c.from.length + node.c.to.length === 0 && !node.c.copied) gone = true;
         return value;
       }
       let value;
@@ -7418,12 +7449,12 @@ function runHookRuntime(deps) {
       } else if (node.is === 'if') {
         let asked = true; // whether the reading comes to this condition
         for (const { asks, then } of node.branches) {
-          const holds = runLists(asks, and(runs, asked), calm);
-          const end = runLists(then, and(runs, and(asked, holds)), calm);
-          if (and(asked, holds)) value = end;
-          asked = and(asked, not(holds));
+          const holds = runLists(asks, both(runs, asked), calm);
+          const end = runLists(then, both(runs, both(asked, holds)), calm);
+          if (both(asked, holds)) value = end;
+          asked = both(asked, opposite(holds));
         }
-        const end = node.other ? runLists(node.other, and(runs, asked), calm) : true;
+        const end = node.other ? runLists(node.other, both(runs, asked), calm) : true;
         if (asked) value = end;
       } else {
         value = runLists(node.body, runs, calm);
@@ -7439,18 +7470,22 @@ function runHookRuntime(deps) {
     const runList = ({ items, mark }, runs, calm) => {
       const end = leaves(items[items.length - 1].pipe.slice(-1)[0]).pop();
       const isCalm = calm && (mark !== '&' || lastLoud <= places.get(end)); // beside what follows, which can change what it asks
+      const wasGone = gone;
       let value;
       for (const { op, turned, pipe } of items) {
-        const goes = gone ? false : op === '' ? runs : and(runs, op === '&&' ? value : not(value));
+        const goes = gone ? false : op === '' ? runs : both(runs, op === '&&' ? value : opposite(value));
         if (op !== '') before.set(leaves(pipe[0])[0], value);
         if (goes === false) {
           pipe.forEach(leave);
           continue;
         }
-        const ends = pipe.map((node) => run1(node, goes, isCalm && pipe.length === 1));
-        const own = pipe.length > 1 ? undefined : turned ? not(ends[0]) : ends[0]; // a pipe ends as its last command does, or as pipefail says
+        // In a pipe files are asked about only beside commands that change none.
+        const ends = pipe.map((node) => run1(node, goes, isCalm && pipe.every((one) => one === node || leaves(one).every(isQuiet))));
+        if (pipe.length > 1) gone = wasGone; // exit | cat leaves a shell of its own
+        const own = pipe.length > 1 ? undefined : turned ? opposite(ends[0]) : ends[0]; // a pipe ends as its last command does, or as pipefail says
         value = op === '' || value === (op === '&&') ? own : own === (op === '||') ? own : undefined;
       }
+      if (mark === '&') gone = wasGone; // exit & leaves one as well
       return mark === '&' ? true : value; // if this & then: to have been started counts as a success
     };
     const runLists = (lists, runs, calm) => lists.reduce((_value, list) => runList(list, runs, calm), undefined);
@@ -9300,14 +9335,14 @@ function runHookRuntime(deps) {
     const readAll = (text) => {
       const out = [];
       // The same as [ -e file ] || cp template file. Only translate a single guarded
-      // copy to the very path tested, so truthOf can decide whether it runs.
+      // copy to the very path tested, so whatNeverRuns can tell whether it runs.
       if (run.shell === 'pwsh') {
         const guard = /^\s*if\s*\(\s*(?:!|-not)\s*\(\s*Test-Path\s+(['"]?)([\w.\\/-]+)\1\s*\)\s*\)\s*\{\s*((?:copy-item|cp|cpi)\s+(['"]?)[\w.\\/-]+\4\s+(['"]?)([\w.\\/-]+)\5)\s*;?\s*\}\s*$/i.exec(text);
         if (guard && guard[2] === guard[6]) text = `[ -e ${guard[2].replace(/\\/g, '/')} ] || ${guard[3]}`;
         run.isTranslated = Boolean(guard && guard[2] === guard[6]);
       }
       readShell(run.shell === 'cmd' ? cmdLoops(text) : text, out, run);
-      return out;
+      return run.shell === 'sh' ? joinQuestions(out) : out;
     };
     // The command itself: `then`, VAR=value and the like off its front, and past sudo, timeout 5, nice -n 10 or xargs -0.
     const commandOf = (given) => {
@@ -9415,14 +9450,16 @@ function runHookRuntime(deps) {
     };
     // less +/event.key, -p event.key, -t tag; vim +/event.key, -c /event.key, -t tag: what they go to. In vim more than a pattern can stand behind
     // the second slash, and then the word is judged as before.
-    const withoutGoals = (words, isLess) => {
+    const withoutGoals = (words, head) => {
+      const isLess = /^(?:less|more)$/.test(head); // on a Mac more is less, elsewhere its -p takes no value
       const SEARCH_RE = /^\/(?:\\.|[^\\/|])*(?:\/[-+\d]*)?$/;
       const left = [];
       for (let i = 0; i < words.length; i += 1) {
         const { text } = words[i];
         const behind = words[i + 1] ? words[i + 1].text : '';
-        if (isLess ? /^\+\+?\/[^|]*$/.test(text) || /^(?:-[aAcCdeEfFgGiIJKLmMnNqQrRsSuUvVwWX~]*[pt].|--(?:pattern|tag)=)/.test(text) : text.startsWith('+') && SEARCH_RE.test(text.slice(1))) continue;
-        if (isLess ? /^(?:-[aAcCdeEfFgGiIJKLmMnNqQrRsSuUvVwWX~]*[pt]|--(?:pattern|tag))$/.test(text) : text === '-t' || (text === '-c' && SEARCH_RE.test(behind))) {
+        if (text === '--') return [...left, ...words.slice(i)]; // files from here on
+        if (isLess ? /^\+\+?\/[^|]*$/.test(text) || (head === 'less' && /^(?:-[aAcCdeEfFgGiIJKLmMnNqQrRsSuUvVwWX~]*[pt].|--(?:pattern|tag)=)/.test(text)) : text.startsWith('+') && SEARCH_RE.test(text.slice(1))) continue;
+        if (isLess ? head === 'less' && /^(?:-[aAcCdeEfFgGiIJKLmMnNqQrRsSuUvVwWX~]*[pt]|--(?:pattern|tag))$/.test(text) : text === '-t' || (text === '-c' && SEARCH_RE.test(behind))) {
           i += 1;
           continue;
         }
@@ -10752,7 +10789,10 @@ function runHookRuntime(deps) {
           // main...fix/event.key, git config --file team.gitconfig user.key.
           const isValueOf = (i, flags) => i > 0 && flags.test(rest[i - 1].text);
           const settingAt = sub === 'config' ? rest.findIndex((w, i) => !w.text.startsWith('-') && !isValueOf(i, /^(?:-f|--(?:file|blob|type|default|comment|value|url))$/) && !/^(?:get|set|unset|list|edit)$/.test(w.text)) : -1;
-          const isNoPath = (w, i) => i === settingAt
+          // git diff fix/event.key -- src: what stands in front of -- is a branch or a commit.
+          const isInFront = (i) => i < endOfOptions && /^(?:diff|difftool|log|shortlog|whatchanged|rev-list|show|checkout)$/.test(sub) && !rest[i].text.startsWith('-') && !rest[i].text.includes(':')
+            && !on(/^--no-index$/) && !isValueOf(i, GIT_VALUE_NEXT_RE);
+          const isNoPath = (w, i) => i === settingAt || isInFront(i) || (sub === 'config' && (/^--default=/.test(w.text) || isValueOf(i, /^--default$/)))
             || (/^(?:merge|merge-base|rebase)$/.test(sub) && (w.text.startsWith('-') ? /^--onto=/.test(w.text) : !isValueOf(i, /^(?:-F|--file|-x|--exec)$/)))
             || (PRINTERS_RE.test(sub) && options.includes(w) && /^[^-:.\s][^:\s]*[^:\s./]\.\.\.?[^:\s./][^:\s]*$/.test(w.text) && !exists(dir, w.text));
           const plain = rest.filter((one) => (!one.text.startsWith('-') || one.text === '-') && (sub === 'stash' || !sought.has(one))).map((one) => one.text);
@@ -10969,8 +11009,8 @@ function runHookRuntime(deps) {
               } else if (bundle) {
                 letters += bundle[1];
                 patterns.push(bundle[2] || asGiven[++i]?.text || '');
-              } else if (/^--exclude(?:=|$)/.test(text)) patterns.push(text.includes('=') ? text.slice(10) : asGiven[++i]?.text || '');
-              else if (/^--(?:dry-run|force)$/.test(text)) letters += text === '--force' ? 'f' : 'n';
+              } else if (/^--e/.test(text)) patterns.push(text.includes('=') ? text.slice(text.indexOf('=') + 1) : asGiven[++i]?.text || '');
+              else if (/^--[dfiq]/.test(text)) letters += text[2] === 'd' ? 'n' : text[2] === 'f' ? 'f' : ''; // --dry is --dry-run
               else if (/^-(?!-)./.test(text)) letters += text.slice(1);
               else if (!text.startsWith('-')) paths.push(text);
             }
@@ -11054,7 +11094,7 @@ function runHookRuntime(deps) {
             const words = asGiven.map((w) => w.text);
             const flags = words.slice(0, words.includes('--') ? words.indexOf('--') : words.length).reverse();
             const relative = flags.find((word) => /^--(?:no-)?relative(?:=|$)/.test(word));
-            const patch = flags.find((word) => (word === '-u' && sub !== 'stash') || /^(?:-p|-s|--no-patch|--patch(?:-with-(?:raw|stat))?|-L.*|-U\d*|--unified.*|--cc|-c|--dd|--remerge-diff|--diff-merges=(?!off$|none$).+|--binary|--word-diff(?:=.*)?|--color-words(?:=.*)?)$/.test(word));
+            const patch = flags.find((word) => (sub === 'stash' ? /^-[abcmRrstWwz]*p/ : /^-[abcmRrstWwz]*[pu]/).test(word) || /^(?:-s|--no-patch|--patch(?:-with-(?:raw|stat))?|-L.*|-U\d*|--unified.*|--cc|-c|--dd|--remerge-diff|--diff-merges=(?!off$|none$).+|--binary|--word-diff(?:=.*)?|--color-words(?:=.*)?)$/.test(word));
             const namesOnly = flags.some((word) => /^(?:--name-only|--name-status|--quiet)$/.test(word));
             const stats = flags.some((word) => /^(?:--(?:short|num|dir)?stat(?:=.*)?|--summary)$/.test(word));
             const byDefault = /^(?:format-patch|range-diff)$/.test(sub) || (!stats && /^(?:diff|show)$/.test(sub));
@@ -11305,7 +11345,7 @@ function runHookRuntime(deps) {
           return;
         }
 
-        if ((/^(?:diff|colordiff)$/.test(head) && has(/^(?:-q|--brief)$/)) || (head === 'cmp' && has(/^(?:-s|--silent|--quiet)$/)) || /^(?:ssh-add|ssh-copy-id)$/.test(head) || (head === 'openssl' && args[0] && args[0].text === 'verify')) return; // yes or no, or a key that is used: never what is in the file
+        if ((/^(?:diff|colordiff)$/.test(head) && has(/^(?:-[abBEiNrstTwZ]*q[abBEiNrstTwZ]*|--brief)$/)) || (head === 'cmp' && has(/^(?:-s|--silent|--quiet)$/)) || /^(?:ssh-add|ssh-copy-id)$/.test(head) || (head === 'openssl' && args[0] && args[0].text === 'verify')) return; // yes or no, or a key that is used: never what is in the file
         if (/^(?:gh|glab)$/.test(head) && !/^(?:gist|release|secret|variable|codespace|attestation|repo)$/.test(args[0] ? args[0].text : '')) {
           // gh pr, gh issue, gh search, gh api: their words are titles and queries. A file stands behind a flag.
           args.forEach((w, i) => {
@@ -11467,7 +11507,7 @@ function runHookRuntime(deps) {
           if (plain().length > 0 && !alone && !left.some((w) => /^(?:-f|--from-file)$/.test(w.text))) left.splice(left.indexOf(plain()[0]), 1);
           words = [...left, ...read];
         } else if (/^(?:less|more|view|vim?|nvim)$/.test(head)) {
-          words = withoutGoals(words, /^(?:less|more)$/.test(head));
+          words = withoutGoals(words, head);
         } else if (/^(?:sd|rpl)$/.test(head)) {
           words = withoutTexts(words, head);
         } else if (/^(?:g|color)?diff$/.test(head)) {
@@ -11607,11 +11647,12 @@ function runHookRuntime(deps) {
         if (words.length > 1 && /^(?:command|builtin)$/.test(words[0].text) && !words[1].text.startsWith('-')) words = words.slice(1);
         const [first] = words;
         if (!u || !first || first.quoted || first.refs.length > 0 || (u.head !== 'cd' && !(u.own[0] && u.own[0].text === first.text))) return { name: '', args: [] };
-        return { name: first.text.replace(/^(?:\/usr)?\/bin\/(?=(?:test|\[|true|false|echo)$)/, ''), args: words.slice(1) };
+        return { name: first.text, args: words.slice(1) };
       };
       // cd to a folder that is written out: where it leads.
       const folderOf = (c) => {
         const { name: name1, args } = ownWords(c);
+        if (args.length > 1 && /^(?:--|-[LP])$/.test(args[0].text)) args.shift();
         const [to] = args;
         const { dirs } = unitsOf.get(c) || { dirs: [] };
         return name1 === 'cd' && args.length === 1 && to.refs.length === 0 && !/^[-~]/.test(to.text) && !hasPattern(to.glob) && !process.env.CDPATH && dirs.length === 1
@@ -11631,8 +11672,21 @@ function runHookRuntime(deps) {
       // cat .env.example > .env and sed 's/KEY=/KEY=x/' .env.example > .env do the same.
       const isExampleTurnedInto = (u, target, cwd) => {
         const words = u.own.slice(1).filter((w) => !/^-[neEru]+$/.test(w.text));
-        const files = u.head === 'sed' ? words.slice(1) : words;
-        return depth === 0 && /^(?:cat|sed)$/.test(u.head) && ownWords(u.c).name === u.head && u.to.length === 1 && u.from.length === 0 && !u.c.handed && isMadeFromExample(target, files, cwd, u.c);
+        const files = u.head === 'sed' ? words.slice(1) : words.length === 0 ? u.from : words;
+        return depth === 0 && /^(?:cat|sed)$/.test(u.head) && ownWords(u.c).name === u.head && u.to.length === 1 && u.from.length === (files === u.from ? 1 : 0) && !u.c.handed && isMadeFromExample(target, files, cwd, u.c);
+      };
+      // What [!] -e, -f, -s or -d says of one file in this folder now, or undefined for any other question.
+      const fileTest = (dir, args) => {
+        const not = args.length === 3 && args[0].text === '!';
+        const [flag, file] = not ? args.slice(1) : args;
+        if (args.length !== (not ? 3 : 2) || !/^-[efsd]$/.test(flag.text) || !file.text || file.text.includes(UNKNOWN) || file.text.startsWith('~') || hasPattern(file.glob || '') || (windows && /[\\/]$|[^.\\/][\\/]\.\./.test(file.text))) return undefined;
+        try {
+          // The name as it stands: README.md/ and missing/../README.md are not README.md.
+          const stat = hFs.statSync(windows ? hPath.resolve(dir, file.text) : file.text.startsWith('/') ? file.text : `${dir}/${file.text}`);
+          return (flag.text === '-f' ? stat.isFile() : flag.text === '-d' ? stat.isDirectory() : flag.text === '-e' || stat.size > 0) !== not;
+        } catch {
+          return not; // not there
+        }
       };
       // Whether it succeeds: test, [ and [[ with their closing bracket, which ask one file by -e, -f, -s or -d, while the files are as they are now; cd to
       // a folder that is there; true, false, and echo, as long as somebody takes what it says.
@@ -11640,29 +11694,33 @@ function runHookRuntime(deps) {
         const u = unitsOf.get(c);
         const { name: name1, args: words } = ownWords(c);
         if (!u || u.from.length > 0 || !u.to.every(isNowhere) || c.copied || c.handed) return undefined;
-        if (/^(?:echo|true|:|pwd)$/.test(name1)) return true;
-        if (name1 === 'printf') return words.length > 0 && words[0].refs.length === 0 && !/%(?!s|%)/.test(words[0].text) && !words[0].text.startsWith('-') ? true : undefined;
+        if (/^(?:echo|true|:)$/.test(name1) || (name1 === 'pwd' && words.every((w) => /^-[LP]$/.test(w.text)))) return true;
+        if (name1 === 'printf') return words.length > 0 && words[0].refs.length === 0 && !words[0].text.replace(/%[%s]/g, '').includes('%') && !words[0].text.startsWith('-') ? true : undefined;
         if (name1 === 'false') return false;
         if (!areAsNow) return undefined;
-        if (name1 === 'cd') return folderOf(c) && isFolder(folderOf(c)) ? true : undefined;
+        if (name1 === 'cd') return folderOf(c) && !(windows && /[^.\\/][\\/]+\.\./.test(folderOf(c).slice(u.dirs[0].length))) && isFolder(folderOf(c)) ? true : undefined;
         if (!/^(?:test|\[\[?)$/.test(name1) || u.dirs.length !== 1 || !isFolder(u.dirs[0]) || u.own.length !== words.length + 1) return undefined;
         const args = u.own.slice(1);
         if (name1 !== 'test' && (args.pop() || { text: '' }).text !== (name1 === '[' ? ']' : ']]')) return undefined;
-        const not = args.length === 3 && args[0].text === '!';
-        const [flag, file] = not ? args.slice(1) : args;
-        if (args.length !== (not ? 3 : 2) || !/^-[efsd]$/.test(flag.text) || !file.text || file.text.includes(UNKNOWN) || file.text.startsWith('~') || hasPattern(file.glob || '') || (windows && /[\\/]$|[^.\\/][\\/]\.\./.test(file.text))) return undefined;
-        try {
-          // The name as it stands: README.md/ and missing/../README.md are not README.md.
-          const stat = hFs.statSync(windows ? hPath.resolve(u.dirs[0], file.text) : file.text.startsWith('/') ? file.text : `${u.dirs[0]}/${file.text}`);
-          return (flag.text === '-f' ? stat.isFile() : flag.text === '-d' ? stat.isDirectory() : flag.text === '-e' || stat.size > 0) !== not;
-        } catch {
-          return not; // not there
-        }
+        // [[ a && b || c ]]: && binds closer there.
+        let some = false;
+        let every = true;
+        let part = [];
+        const end = (mark) => {
+          every = both(every, fileTest(u.dirs[0], part));
+          part = [];
+          if (mark === '&&') return;
+          some = opposite(both(opposite(some), opposite(every)));
+          every = true;
+        };
+        args.forEach((w, i) => (name1 === '[[' && (isMark(words[i], '&&') || isMark(words[i], '||')) ? end(words[i].text) : part.push(w)));
+        end('');
+        return some;
       };
       const goesByThem = ({ head, own }) => (head === 'git' ? own.slice(1).some((w) => /^(?:add|stage|commit|stash|archive|push)$/.test(w.text)) : head !== '' && !isKnown(head) && !SILENT_RE.test(head));
       const around1 = running;
       // In PowerShell and cmd test, [ and true are nothing, but for a guard that readAll has put in the words of a shell.
-      const line = depth === 0 && (run.shell === 'sh' || isTranslated) ? whatNeverRuns(commands, closed, { isQuiet, succeeds }) : { never: new Set(), before: new Map() };
+      const line = depth === 0 && (run.shell === 'sh' || isTranslated) && !run.isAskedInText ? whatNeverRuns(commands, closed, { isQuiet, succeeds }) : { never: new Set(), before: new Map() };
       const trails = new Map(); // for each scope, the last unit of the command before, and of this one
       units.forEach((u) => {
         const kinds = u.c.loops.map((id) => run.kinds.get(id));

@@ -44,6 +44,7 @@ A subfolder used to be able to tighten `mode` or `boundaries`. Now the reader ig
 - `--help` works after every command, an unknown command is named, and `check` and `names` refuse an option they do not know.
 - `lock` leaves a `config.toml` alone that is not TOML, and prints the lines to add when Codex has a permission profile of your own.
 - `uninstall` used to say that a file starts the check when it could not read it. Now it says just that.
+- A `GUARDS.md` that does not start with a bare `---` is told what to take out or put in. 1.4.0 read a file with a space behind that first `---`, and 1.5.0 refuses it: take the space out.
 
 ## 1.4.0, 31 December 2026
 

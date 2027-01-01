@@ -420,10 +420,19 @@ function policyTextAt(fsx, file) {
   }
 }
 
-// A GUARDS.md that somebody wrote as plain text has no policy in it, and "line 1" alone helps nobody on.
-const whyNoPolicy = (err) => {
+// A GUARDS.md that somebody wrote as plain text has no policy in it, and "line 1" alone helps nobody on. One that does hold a policy must never be
+// sent to init --force: the person's list would be gone from the file.
+const whyNoPolicy = (err, text) => {
   const why = err instanceof Error ? err.message : String(err);
-  return /Start the file with ---/.test(why) ? `${why}. There is no policy in it. This writes a new file and keeps the old one as GUARDS.md.bak: npx guards-md init --force` : why;
+  if (!/Start the file with ---/.test(why)) return why;
+  const lines = text.replace(/^\uFEFF/, '').split(/\r\n?|\n/);
+  const opening = lines.findIndex((l) => l.trim() === '---');
+  const key = lines.findIndex((l) => /^\s*["']?(?:guards_spec|deny_paths)["']?\s*:/.test(l));
+  if (opening < 0 && key < 0) return `${why}. There is no policy in it. This writes a new file and keeps the old one as GUARDS.md.bak: npx guards-md init --force`;
+  if (lines[0] === '---') return `${why}. Save the file with the line ends of Linux or Windows`;
+  if (opening === 0) return `${why}. Take out the space beside the --- in line 1`;
+  if (opening > 0 && (key < 0 || opening < key)) return `${why}. Take out everything above the --- in line ${opening + 1}, blank lines too`;
+  return `${why}. Put a line with --- above the policy, as the first line of the file`;
 };
 
 function validatePolicyTree(targetDir) {
@@ -446,9 +455,10 @@ function validatePolicyTree(targetDir) {
   const policies = [];
   for (const file of files) {
     const rel = path.relative(targetDir, file).replace(/\\/g, '/');
+    let text = '';
     try {
       const warn = (why) => warnings.push(`${rel}: ${why}`);
-      const text = policyTextAt(fs, file);
+      text = policyTextAt(fs, file);
       const dir = path.dirname(file);
       let effective;
       if (dir === targetDir) effective = parseGuardsFile(text, { onWarning: warn });
@@ -469,7 +479,7 @@ function validatePolicyTree(targetDir) {
         vaultEnabled: effective.piiRedaction.vaultEnabled,
       });
     } catch (err) {
-      errors.push(`${rel}: ${rel === 'GUARDS.md' ? whyNoPolicy(err) : err instanceof Error ? err.message : String(err)}`);
+      errors.push(`${rel}: ${rel === 'GUARDS.md' ? whyNoPolicy(err, text) : err instanceof Error ? err.message : String(err)}`);
     }
   }
   return {
@@ -518,13 +528,15 @@ function ownDetectorsOrExit(dir) {
 
 function readEffectiveRootPolicyOrExit(dir, { creating = false } = {}) {
   const guardsPath = path.join(dir, 'GUARDS.md');
+  let text = '';
   try {
     const present = fs.lstatSync(guardsPath, { throwIfNoEntry: false });
     if (!present && !creating) console.error('There is no GUARDS.md at the top. Using the defaults.');
-    const policy = present ? parseGuardsFile(policyTextAt(fs, guardsPath)) : createDefaultGuardsPolicy();
+    if (present) text = policyTextAt(fs, guardsPath);
+    const policy = present ? parseGuardsFile(text) : createDefaultGuardsPolicy();
     return { ...policy, customDetectors: ownDetectorsOrExit(dir) };
   } catch (err) {
-    console.error(`Malformed GUARDS.md at ${guardsPath} (failing closed): ${whyNoPolicy(err)}`);
+    console.error(`Malformed GUARDS.md at ${guardsPath} (failing closed): ${whyNoPolicy(err, text)}`);
     process.exit(2);
   }
 }

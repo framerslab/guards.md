@@ -662,6 +662,30 @@ await group(async () => {
   is('and once the check is there, it names sync at the top', /The check at the top of this repository reads this file as well/.test(then.out) && then.out.includes('npx guards-md sync ') && p.cli(api, 'sync', p.dir).exit === 0, then.out);
 });
 
+await group(async () => {
+  // A policy whose first line is not a bare --- is still the person's list. init --force would take it out of the file, so nobody is sent there.
+  const policy = 'guards_spec: "1.0"\npii_redaction:\n  deny_paths:\n    - "payroll/**"\n';
+  const p = place('a-policy-that-starts-too-late');
+  for (const [what, text, says, mended] of [
+    ['a space behind the first ---', `--- \n${policy}---\n# G\n`, /Take out the space beside the --- in line 1$/m, `---\n${policy}---\n# G\n`],
+    ['a mark at the start, a tab and CRLF', `\uFEFF---\t\n${policy}---\n`.replaceAll('\n', '\r\n'), /Take out the space beside the --- in line 1$/m, `---\n${policy}---\n`.replaceAll('\n', '\r\n')],
+    ['a title above it', `# Ours\n\n---\n${policy}---\n# G\n`, /Take out everything above the --- in line 3, blank lines too$/m, `---\n${policy}---\n# G\n`],
+    ['a blank line above it', `\n---\n${policy}---\n`, /Take out everything above the --- in line 2, blank lines too$/m, `---\n${policy}---\n`],
+    ['a comment and no first ---', `# Ours\n${policy}---\n# G\n`, /Put a line with --- above the policy, as the first line of the file$/m, `---\n# Ours\n${policy}---\n# G\n`],
+    ['no --- at all', policy, /Put a line with --- above the policy, as the first line of the file$/m, `---\n${policy}---\n`],
+    ['the line ends of an old Mac', `---\n${policy}---\n`.replaceAll('\n', '\r'), /Save the file with the line ends of Linux or Windows$/m, `---\n${policy}---\n`],
+  ]) {
+    p.put('GUARDS.md', text);
+    for (const args of [['check'], ['doctor'], ['sync'], ['init', '--hooks']]) {
+      const r = p.cli(p.dir, ...args);
+      is(`${args.join(' ')} says what to mend in a policy with ${what}, and nothing of a new file`, r.exit !== 0 && says.test(r.out) && !/no policy in it|--force/.test(r.out), r.out);
+    }
+    p.put('GUARDS.md', mended);
+    const then = p.cli(p.dir, 'check', '--json');
+    is(`and once that is done the list counts (${what})`, then.exit === 0 && jsonIn(then.out).policies[0].denyPathsCount === 1, then.out);
+  }
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);
 process.exit(wrong ? 1 : 0);

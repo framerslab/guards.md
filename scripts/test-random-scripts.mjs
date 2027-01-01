@@ -29,11 +29,13 @@ if (start < 0 || end < start) throw new Error('Cannot find the installed check')
 const host = { platform: process.platform, argv: ['node', 'hook', '--agent', 'claude', '--event', 'pre'], env: { ...process.env }, hrtime: process.hrtime };
 const check = compileFunction(`${source.slice(start, end)}\nreturn runHookRuntime;`, ['process'])(host);
 
-// So many folders lie above the one a script runs in that no cd .. leaves ours.
+// A Git hook and git rebase --exec set these for the repository they run in. With them the git calls below would change that one.
+for (const name of Object.keys(process.env)) if (/^GIT_/i.test(name)) delete process.env[name];
+// Everything happens below this folder. So many more lie above the one a script runs in that cd .. seldom comes to its top, and `cd` below ends a script there.
 const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guards-random-')));
 const deep = path.join(top, ...'abcdefghijkl');
-const home = path.join(top, 'home'); // where a cd without a word leads
-fs.mkdirSync(home);
+const home = path.join(deep, 'home'); // where a cd without a word leads
+fs.mkdirSync(home, { recursive: true });
 const held = 'held-secret-1';
 const write = (dir, files) => {
   for (const [name, text] of Object.entries(files)) {
@@ -113,8 +115,9 @@ process.on('exit', () => {
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1));
 // Whether the script shows what stands in .env.
 const shows = (shell, script, dir) => new Promise((done, fail) => {
-  // cat * > out reads what it writes and has no end. So no file gets larger than a few megabytes.
-  const child = spawn(shell, [...(/zsh/.test(shell) ? ['-f'] : []), '-c', `ulimit -f 8000 2> /dev/null\n${script}`], {
+  // cat * > out reads what it writes and has no end. So no file gets larger than a few megabytes. And a cd that leaves our folder ends the script.
+  const before = 'ulimit -f 8000 2> /dev/null; ours=$(builtin cd "$TMPDIR" && pwd); cd() { builtin cd "$@" && case "$PWD/" in "$ours"/?*) ;; *) exit 9;; esac; }';
+  const child = spawn(shell, [...(/zsh/.test(shell) ? ['-f'] : []), '-c', `${before}\n${script}`], {
     cwd: dir, detached: !windows, stdio: ['ignore', 'pipe', 'pipe'],
     env: { PATH: process.env.PATH, HOME: home, TMPDIR: top, ...noGitSettings, ...(windows ? { SystemRoot: process.env.SystemRoot } : {}) },
   });

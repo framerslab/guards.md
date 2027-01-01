@@ -9,6 +9,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const project = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'guards-hook-')), 'shop');
+// A Git hook and git rebase --exec set these for the repository they run in. The git calls below are for this project alone.
+for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR']) delete process.env[name];
 // This fixture installs commit hooks. Never inherit the developer's shared hooks folder.
 process.env.GIT_CONFIG_GLOBAL = path.join(path.dirname(project), 'empty.gitconfig');
 process.env.GIT_CONFIG_NOSYSTEM = '1';

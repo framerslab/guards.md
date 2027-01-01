@@ -16,7 +16,7 @@ npx guards-md init --hooks
 
 It writes GUARDS.md into your repository, adds a short note to your AGENTS.md, and sets up the check in Claude Code, Codex, OpenCode, and in Antigravity, Cursor and others that are on your computer. In Codex, approve the check once in `/hooks`.
 
-GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiMgZm9yIE1DUCBzZXJ2ZXJzIGFuZCB5b3VyIGFwcApib3VuZGFyaWVzOgogIHRvb2xfY2FsbDogYmxvY2tfc2VjcmV0cwogIHRvb2xfb3V0cHV0OiByZWRhY3QKICBzdHJlYW1fb3V0cHV0OiByZWRhY3QKLS0tCg)
+GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiMgTUNQIHNlcnZlcnMsIHlvdXIgYXBwCmJvdW5kYXJpZXM6CiAgdG9vbF9jYWxsOiBibG9ja19zZWNyZXRzCiAgdG9vbF9vdXRwdXQ6IHJlZGFjdAogIHN0cmVhbV9vdXRwdXQ6IHJlZGFjdAotLS0K)
 
 ```
 ---
@@ -26,7 +26,7 @@ pii_redaction:
   deny_paths:
     - ".env*"
     - "*.pem"
-# for MCP servers and your app
+# MCP servers, your app
 boundaries:
   tool_call: block_secrets
   tool_output: redact
@@ -45,6 +45,16 @@ This file closes `.env` and `.env.local`. Opening them by name is refused, and s
 - `grep -r KEY .` **refused** a recursive grep over "." would read ".env"
 - `grep -r KEY src` runs
 - `npm test` runs
+
+#### Publishing
+
+Tools still publish with their own login, and programs start with `.env`. Printing it is refused.
+
+- `npm publish` runs
+- `node --env-file=.env publish.mjs` runs
+- `node --env-file=.env -p process.env` **refused** would print what it loads from ".env"
+- `docker compose --env-file .env up` runs
+- `docker compose --env-file .env config` **refused** deny_paths blocked Bash on ".env"
 
 #### Its own rules
 
@@ -66,7 +76,7 @@ Edits of the list, the check and the settings that start it are refused, and so 
 - `git commit --no-verify` **refused** self-protection blocked git commit --no-verify bypass
 - `git push` runs
 
-#### MCP servers
+#### MCP
 
 An MCP server opens files on its own. A small program in front of each server holds it to the same file.
 
@@ -85,6 +95,7 @@ In your own code, the JavaScript library checks each tool call of your model, an
 - `send_mail("password: …")` **refused** GUARDS_TOOL_CALL_SECRET_BLOCKED
 - `post("The build is green")` runs
 - `reply("Your key is sk-proj-9K8m…")` **runs** Your key is [OPENAI_KEY_REDACTED]
+The same check answers here, in your browser. What you type is not sent.
 
 ### How often `.env` was printed
 
@@ -104,7 +115,7 @@ On Linux it was 82, 53 and 11. The installer writes Claude Code's own deny rules
 - GUARDS.md: 11 of 85 commands printed the file
 On Linux it was 82, 79 and 11.
 
-The commands were written for version 1.3.2, which let 13 of them through. We have worked on those since, so this is a regression test by now. On every change we also run a list of 3,103 commands: the check has to refuse 1,747 of them and let 1,356 through. [All evals](https://www.guards.md/evals/)
+The commands were written for version 1.3.2, which let 13 of them through. We have worked on those since, so this is a regression test by now. On every change we also run a list of 3,155 commands: the check has to refuse 1,784 of them and let 1,371 through. [All evals](https://www.guards.md/evals/)
 
 ### What it does not stop
 
@@ -347,17 +358,17 @@ On Linux it was 82, 79 and 11.
 
 The commands have not changed since they were written. We have worked on what got through, so by now this is a regression test and no longer a blind one. The first run, on version 1.3.2, let 13 through. The 11 that still get past the check are scripts, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link that gives the file a second name. [All 85 commands](https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json)
 
-### 3,103 commands
+### 3,155 commands
 
-We keep a list of shell commands an agent might try. The check has to refuse 1,747 of them and let 1,356 through. If one of them goes the wrong way, the change is not merged.
+We keep a list of shell commands an agent might try. The check has to refuse 1,784 of them and let 1,371 through. If one of them goes the wrong way, the change is not merged.
 
 | What the commands do | How many | Has to be |
-| Open a closed file by a detour, such as a variable, a pattern or a second shell | 564 | Refused |
-| Change or remove the list, the check or its settings | 414 | Refused |
-| Search a whole folder, open the file from a one-line program, or print what was loaded from it | 79 | Refused |
+| Open a closed file by a detour, such as a variable, a pattern or a second shell | 568 | Refused |
+| Change or remove the list, the check or its settings | 420 | Refused |
+| Search a whole folder, open the file from a one-line program, or print what was loaded from it | 92 | Refused |
 | Get a closed file past `.gitignore` | 87 | Refused |
-| Get past the check in ways that reviewers found | 603 | Refused |
-| Everyday work, and commands that only look like the ones above | 1,356 | Let through |
+| Get past the check in ways that reviewers found | 617 | Refused |
+| Everyday work, and commands that only look like the ones above | 1,371 | Let through |
 
 [The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work it refused 9. Five read a real `.env` or key file, one would have skipped the check before a commit, one searched a folder too large to look through first, and two were harmless one-line programs.
 
@@ -460,7 +471,7 @@ One rule is about the file next door: `AGENTS.md` **MUST NOT** tell an agent to 
 - Streaming: Same result as scanning the whole response
 - Session vault and memory writes
 - Rules for implementations in other languages
-- Set up once, then enforce on every turn
+- Set up once, then check on every turn
 - Known limits and v1.1 drafts
 - Governance
 
@@ -575,9 +586,9 @@ All conformant `GUARDS.md` runtimes **MUST** work inside streaming agent loops (
 
 | Stage | Check points | Flow API | Execution rules |
 | --- | --- | --- | --- |
-| **Streamed reply chunks** | stream_output | createGuardTransformStream() / guardStream() | Processes chunks via `push(chunk) -> flush()`, keeping 96 characters of emitted left context by default and holding back `holdback_chars` (256) of trailing text, extending up to `max_token_chars` (2048) while a candidate token or multi-part secret prefix touches the end of the buffer. |
-| **Complete messages and tool frames** | input, tool_call, tool_output | guardInput() / guardToolCall() / PreToolUse | Evaluates complete input messages, assembled JSON tool arguments at `content_block_stop` or `function_call_arguments.done`, and tool results synchronously before side effects run. |
-| **When saving memory after a stream** | memory_write | await guardMemoryWrite() at flush() | Scrubs pattern matches locally before calling an optional single-call classifier (`PremiseGuard`) prior to durable storage, adding 0 ms to Time-To-First-Token unless synchronous `stream_output: block` buffering is configured. |
+| Streamed reply chunks | stream_output | createGuardTransformStream() / guardStream() | Processes chunks via `push(chunk) -> flush()`, keeping 96 characters of emitted left context by default and holding back `holdback_chars` (256) of trailing text, extending up to `max_token_chars` (2048) while a candidate token or multi-part secret prefix touches the end of the buffer. |
+| Complete messages and tool frames | input, tool_call, tool_output | guardInput() / guardToolCall() / PreToolUse | Evaluates complete input messages, assembled JSON tool arguments at `content_block_stop` or `function_call_arguments.done`, and tool results synchronously before side effects run. |
+| When saving memory after a stream | memory_write | await guardMemoryWrite() at flush() | Scrubs pattern matches locally before calling an optional single-call classifier (`PremiseGuard`) prior to durable storage, adding 0 ms to Time-To-First-Token unless synchronous `stream_output: block` buffering is configured. |
 
 Across standard response payloads, splitting a UTF-8 or UTF-16 stream at arbitrary chunk boundaries **MUST** produce the same redacted output as scanning the full response in one pass:
 
@@ -1286,7 +1297,7 @@ If your company decides which packages may be used, point the tool at your own l
 ```
 npx guards-md catalog --catalog ./internal/catalog.json
 
-# or for every call on this machine
+# or for this machine
 export GUARDS_CATALOG_URL="https://packages.example.com/guards/catalog.json"
 ```
 
@@ -1318,8 +1329,11 @@ export const guards = createGuardPipeline({
 Both commands work offline once the package is on the machine.
 
 ```
-npx guards-md check .              # every GUARDS.md in this repository
-npx guards-md verify-conformance   # the 69 shared test cases
+# every GUARDS.md here
+npx guards-md check .
+
+# the 69 shared test cases
+npx guards-md verify-conformance
 ```
 
 ---
@@ -1392,12 +1406,12 @@ A repository can hold three files for AI tools, and their names look alike. They
 
 ```
 shop/
-├── AGENTS.md                 how to build and test the shop
-├── GUARDS.md                 .env files and keys stay closed
-├── .guards/                  the check, written by the installer
-├── docs/public/llms.txt      goes on the documentation site
+├── AGENTS.md             how to build and test the shop
+├── GUARDS.md             .env files and keys stay closed
+├── .guards/              the check, written by the installer
+├── docs/public/llms.txt  goes on the documentation site
 └── services/payments/
-    └── GUARDS.md             closes the settlement files as well
+    └── GUARDS.md         closes the settlement files as well
 ```
 
 The second GUARDS.md is for the payments team. It can close more files in its own folder. It cannot open what the file at the top has closed, unless the file at the top allows that.
@@ -1410,7 +1424,8 @@ With GUARDS.md a program looks at the call before the file is opened. This is wh
 
 ```
 { "tool_name": "Read",
-  "tool_input": { "file_path": "services/payments/.env.production" } }
+  "tool_input": {
+    "file_path": "services/payments/.env.production" } }
 ```
 
 And this is what comes back, with an exit code that tells Claude Code not to go on:
@@ -1423,7 +1438,8 @@ You can try that without an agent, in a repository that has the check:
 
 ```
 echo '{"tool_name":"Read","tool_input":{"file_path":".env"}}' \
-  | node .guards/deny-paths-hook.mjs --agent claude; echo "exit $?"
+  | node .guards/deny-paths-hook.mjs --agent claude
+echo "exit $?"
 ```
 
 ### Which ones do you need?
@@ -1472,7 +1488,8 @@ pii_redaction:
   presets: [secrets, pii]
   vault_enabled: true
   vault_allow_tools:
-    lookup_customer: ["email"]   # this tool may get the real email address
+    # may get the real address
+    lookup_customer: ["email"]
   deny_paths:
     - "**/.env"
 ---
@@ -1538,7 +1555,9 @@ We count page views, and clicks on buttons such as Copy, Share and the menu. For
 
 The counter is [Plausible](https://plausible.io/data-policy), on a server of our own at `analytics.manic.agency`, which Manic Agency LLC runs for us. It uses the IP address and the browser to tell visits apart within one day and to work out country, region and city, and then drops both: they are not stored. What stays are counts, without an end date. We do not sell them or give them to anybody.
 
-If your browser sends Global Privacy Control or Do Not Track, nothing is counted. You can also turn it off here:
+If your browser sends Global Privacy Control or Do Not Track, nothing is counted. You can also turn it off here.
+
+Counting in this browser:
 
 ### What our servers see
 

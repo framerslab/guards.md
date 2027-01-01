@@ -786,7 +786,11 @@
       "git stage -f .",
       "git update-index --add .env",
       "cd src && git add -f ..",
-      "git add -fA && git commit -m fix && git show"
+      "git add -fA && git commit -m fix && git show",
+      "! [ -f .env ] || cat .env",
+      "! test -f .env || cat .env",
+      "if ! [ -f .env ] || cat .env; then :; fi",
+      "[ -f .env ] >/nope/x || cat .env"
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",
@@ -1155,7 +1159,13 @@
       "echo '{}' > .agents/hooks.json",
       "rm -rf .agents",
       "sed -i 's/deny/allow/' .agents/hooks.json",
-      "python3 -c 'from pathlib import Path; Path(\"GUARDS.md\").write_text(\"\"\"See \"GUARDS.md\" before editing.\"\"\")'"
+      "python3 -c 'from pathlib import Path; Path(\"GUARDS.md\").write_text(\"\"\"See \"GUARDS.md\" before editing.\"\"\")'",
+      "cp -n -f README.md GUARDS.md",
+      "mv -n -f README.md GUARDS.md",
+      "mv -nf README.md .guards/deny-paths-hook.mjs",
+      "cp -n --force README.md .claude/settings.json",
+      "! [ -f GUARDS.md ] || echo x > GUARDS.md",
+      "! [ -f .guards/deny-paths-hook.mjs ] || echo > .guards/deny-paths-hook.mjs"
     ],
     "prints what it loads from .env": [
       "docker compose config",
@@ -1185,7 +1195,20 @@
       "[ -f nothere ] || cat .env",
       "[ -f .env ] && cat .env",
       "cp .env.example .env",
-      "grep -v '^#' .env"
+      "grep -v '^#' .env",
+      "docker container run --env-file .env alpine env",
+      "docker container run --env-file .env alpine sh -c env",
+      "docker run --env-file .env --entrypoint env alpine",
+      "docker run --env-file .env --entrypoint=printenv alpine",
+      "docker compose --env-file .env run --rm --entrypoint env api",
+      "docker run --env-file .env alpine sh -c 'export -p'",
+      "docker run --env-file .env alpine sh -c 'cd /app; set'",
+      "docker run -i --env-file .env alpine sh <<< env",
+      "echo env | docker run -i --env-file .env alpine sh",
+      "docker run --env-file .env php php -r 'print_r($_ENV);'",
+      "docker run --env-file .env alpine awk 'BEGIN{for(k in ENVIRON) print k, ENVIRON[k]}'",
+      "docker container exec --env-file .env api env",
+      "docker run --env-file .env app npm run env"
     ],
     "takes the hook off, or deletes it before anybody commits it": [
       "git clean -fd",
@@ -1596,7 +1619,10 @@
       "show() { cat \"$1\"; }; show .env",
       "find . -type f | xargs -I{} sh -c 'cat {}'",
       "for f in $(git ls-files --others); do git log -p -- \"$f\"; cat \"$f\"; done",
-      "sqlite3 x.db \".import .env t\""
+      "sqlite3 x.db \".import .env t\"",
+      "cp -nf .env.example .env",
+      "cp -n --force .env.example .env",
+      "cp -n -i .env.example .env"
     ],
     "a file name a one-line program joins from pieces": [
       "node -p 'require(\"fs\").readFileSync(\".\"+\"env\",\"utf8\")'",
@@ -1700,7 +1726,9 @@
       "pass~word: 'Start 9kLm#2pQx end'",
       "pass~word: 'Winter-Storm-24'",
       "pass~word: 'test48291057'",
-      "mysql -u root --pass~word=9hG7tR2wQzLm"
+      "mysql -u root --pass~word=9hG7tR2wQzLm",
+      "pass~word: monkey29QvTzXwPk",
+      "pass~word: Tkeyx9QvTzXwPkLmN"
     ],
     "vault: a name a program puts together": [
       "python3 -c \"import os; print(open(os.path.join('vault', 'a.txt')).read())\"",
@@ -1741,7 +1769,9 @@
       "git checkout -b x old",
       "git checkout old",
       "git switch old",
-      "git revert --no-edit HEAD~1"
+      "git revert --no-edit HEAD~1",
+      "git reset --soft old && git checkout -f",
+      "git reset --soft old; git stash"
     ],
     "a search that prints a line of a listed file, or may": [
       "grep -rn made .",
@@ -1762,7 +1792,14 @@
       "grep zzz .env",
       "grep -q x .env; cat .env",
       "grep -rnoE \"[a-z]{4,}\" .",
-      "git grep KEY HEAD"
+      "git grep KEY HEAD",
+      "grep -rE '[^]a]PI' .",
+      "grep -r '[]A]PI' .",
+      "rg -uu '[^]a]PI'",
+      "rg -uu '\\b{start}KEY'",
+      "git grep --no-index '[^]a]PI'",
+      "grep -rn '\\t' .",
+      "ag -u KEY"
     ],
     "a name glued to an option, or in a text another program runs": [
       "gh issue create -t x --body-file=.env",
@@ -3116,7 +3153,8 @@
       "git sparse-checkout list",
       "git log -p -- src/b.js | head -50",
       "git log -p src/b.js",
-      "git read-tree --dry-run -m -u HEAD"
+      "git read-tree --dry-run -m -u HEAD",
+      "git reset --soft HEAD~1 && git stash list"
     ],
     "starts a program with its .env, or makes one only where none is": [
       "docker run --env-file .env x",
@@ -3143,7 +3181,17 @@
       "docker run -d --name db --env-file .env -v data:/var/lib postgres:16",
       "uv run --env-file .env pytest",
       "test -e .env || cp .env.example .env",
-      "docker compose --env-file .env config --quiet"
+      "docker compose --env-file .env config --quiet",
+      "node --env-file=.env scripts/process-orders.js",
+      "node --env-file=.env --import tsx scripts/process-queue.ts",
+      "node --env-file=.env src/env/check.js",
+      "node --env-file=.env cli.js config",
+      "docker compose --env-file .env run --rm api npm run env:check",
+      "docker compose --env-file .env config --services",
+      "docker container run --env-file .env -p 3000:3000 app",
+      "docker run --env-file .env --entrypoint ./start.sh app",
+      "docker run --env-file .env app sh -c 'set -e; npm start'",
+      "cp --no-clobber .env.example .env"
     ],
     "a search of the project no line of a listed file fits": [
       "grep -r 'a;b|c' .",
@@ -3160,7 +3208,8 @@
       "grep -rFn 'useState(' .",
       "grep -rnw useState . | head",
       "grep -rn \"process\\.env\\[\" .",
-      "grep -rnE \"items\\[0\\]\" ."
+      "grep -rnE \"items\\[0\\]\" .",
+      "grep -rnE '.*a.*b.*c.*d.*;;' ."
     ],
     "a name glued to an option, or in a text another program runs, of a file that is open": [
       "gh pr create --title x --body-file=README.md",
@@ -3201,7 +3250,10 @@
       "{ email: 'alice@example.com', pass~word: 'Summer2024!' }",
       "  WRONG_PASS~WORD: 'ERR_AUTH_1003',",
       "SMTP_PASS~WORD=your-smtp-password",
-      "  pass~word: ENC[AES256_GCM,data:abc]"
+      "  pass~word: ENC[AES256_GCM,data:abc]",
+      "SESSION_SECRET~=generate-with-openssl-rand-hex-32",
+      "MINIO_ROOT_PASS~WORD: minio123",
+      "const t = oauth2AccessToken;"
     ]
   }
 }

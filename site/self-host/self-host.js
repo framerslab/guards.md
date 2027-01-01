@@ -1,7 +1,7 @@
-import '../app.js?v=20261231m';
-import { BUILTIN_ACTION_KEYS, compilePolicyFromPrompt } from '../guards-compiler.js?v=20261231m';
-import { parseEditableGuardsPolicy } from '../tier0-engine.js?v=20261231m';
-import { renderHighlightedPre } from '../syntax-highlight.js?v=20261231m';
+import '../app.js?v=20261231v';
+import { BUILTIN_ACTION_KEYS, compilePolicyFromPrompt } from '../guards-compiler.js?v=20261231v';
+import { parseEditableGuardsPolicy } from '../tier0-engine.js?v=20261231v';
+import { renderHighlightedPre } from '../syntax-highlight.js?v=20261231v';
 
 const PROJECT_GUARDS_MD = `---
 guards_spec: "1.0"

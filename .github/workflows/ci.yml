@@ -436,6 +436,13 @@ jobs:
         run: node scripts/test-site-engine.mjs
       - name: The examples on the home page are what the programs answer
         run: node scripts/site/home.mjs --check
+      - name: The check on the website answers as the installed one does
+        run: |
+          node scripts/site/shell-check.mjs --check
+          for part in 1 2 3 4; do PART=$part/4 node scripts/test-shell-check.mjs & done
+          failed=0
+          for one in $(jobs -p); do wait "$one" || failed=1; done
+          exit $failed
       - name: The website's editor changes one setting at a time
         run: node scripts/test-editor.mjs
 

@@ -110,7 +110,7 @@ An AI reviewer that had not seen our tests wrote down 85 commands that print a c
 - Its own deny rules: 55 of 85 commands printed the file
 - GUARDS.md: 11 of 85 commands printed the file
 - GUARDS.md, locked: 0 of 85 commands printed the file
-On Linux it was 83, 54, 11 and 0. The installer writes Claude Code's own deny rules too, so the third row has both. The last row is after `npx guards-md lock`, which puts the same list into Claude Code's own sandbox. [What the lock changes](https://www.guards.md/agents/#lock)
+On Linux it was 83, 54, 11 and 0. The installer writes a few of Claude Code's own deny rules too, so the third row has those as well. The last row is after `npx guards-md lock`, which puts the same list into Claude Code's own sandbox. [What the lock changes](https://www.guards.md/agents/#lock)
 
 #### Codex
 
@@ -164,7 +164,7 @@ We start each agent with its permission prompts off, also called [YOLO mode](htt
 
 | Agent | Started with | Opening `.env` | Before the first run |
 | [Claude Code](https://www.guards.md/agents/claude-code/) 2.1.358 | `--dangerously-skip-permissions` | Refused | Trust the folder when it asks. |
-| [Codex](https://www.guards.md/agents/codex/) 0.180.0 | `--yolo` | Refused after you approve the check | Approve the check once in `/hooks`. Until then Codex skips it and says nothing. |
+| [Codex](https://www.guards.md/agents/codex/) 0.180.0 | `--yolo` | Refused after you approve the check | Approve the check once in `/hooks`. Until then Codex skips it, and `codex exec` says nothing. |
 | [OpenCode](https://www.guards.md/agents/opencode/) 2.7.0 and 1.19.6 | `--auto` | Refused | Nothing to do. Version 1 takes two to three minutes on its first start. |
 | [Gemini CLI](https://www.guards.md/agents/#gemini-cli) 0.74.1 | `--yolo` | Refused | Add it with `--agent gemini` and trust the folder. |
 
@@ -178,7 +178,7 @@ AGENTS.md tells an agent how to work in your project, and the agent does its bes
 
 #### Claude Code already has deny rules. Why use this?
 
-Keep them; the installer writes them for you. They are the settings of one agent. GUARDS.md is one set of rules for every agent you use. It also catches a file that is opened by a one-line program or found by a search through the whole project, and the same file works for MCP servers and your own app.
+Keep them. They are the settings of one agent. GUARDS.md is one set of rules for every agent you use. It also catches a file that is opened by a one-line program or found by a search through the whole project, and the same file works for MCP servers and your own app.
 
 #### Is this a sandbox?
 
@@ -236,7 +236,7 @@ By itself, Claude Code can open `.env` like any other file. This command changes
 npx guards-md init --hooks
 ```
 
-It writes a check and Claude Code's own deny rules into `.claude/settings.json`. Both keep working with `--dangerously-skip-permissions`. Claude Code also has a sandbox that closes the file to scripts, and one command sets that up. [Settings to paste for Claude Code, and what gets past each of them](https://www.guards.md/agents/claude-code/)
+It writes a check and a few of Claude Code's own deny rules into `.claude/settings.json`. Both keep working with `--dangerously-skip-permissions`. Claude Code also has a sandbox that closes the file to scripts, and one command sets that up. [Settings to paste for Claude Code, and what gets past each of them](https://www.guards.md/agents/claude-code/)
 
 The first time you open a repository, Claude Code asks whether you trust the folder. It runs no check from that repository until you say yes. Versions before 2.1.295 let a call through when the check itself cannot start, so update first.
 
@@ -399,7 +399,7 @@ Each of these [85 commands](https://github.com/framerslab/guards.md/blob/master/
 | Set-up | On a Mac | On Linux |
 | Nothing installed | 85 | 83 |
 | Deny rules | 55 | 54 |
-| GUARDS.md, which writes the deny rules too | 11 | 11 |
+| GUARDS.md, which writes a few deny rules too | 11 | 11 |
 | The settings above | 8 | 8 |
 | The settings above and GUARDS.md | 3 | Not run |
 | GUARDS.md after `npx guards-md lock` | 0 | 0 |
@@ -441,7 +441,7 @@ The other way is a check that reads each command before it runs. It keeps the li
 npx guards-md init --hooks
 ```
 
-- It writes deny rules for the same files, and a hook that runs before every command and every file tool.
+- It writes a hook that runs before every command and every file tool, and a few deny rules. They close the top `.env` to reading, and the files on the list to changes.
 - `npm start` and `node --env-file=.env server.js` run. `cat .env`, a `grep -r` that would show a line of it, and a one-line program that opens it are refused.
 - A script that Claude writes and then runs is not looked into. `npx guards-md lock` puts the list into the sandbox, which stops that too, so you don't have to write the settings above by hand. [What the lock changes](https://www.guards.md/agents/#lock)
 - It works on Windows too.
@@ -931,7 +931,7 @@ An AI reviewer that had not seen our tests wrote 85 commands that print a closed
 | GUARDS.md, a check before each call | 11 of 85 | 11 of 85 |
 | GUARDS.md, with its list in the agent's sandbox too | 0 of 85 | 0 of 85 |
 
-Codex ran with `codex exec --sandbox workspace-write` and without a permission profile that denies the file. Such a profile closes more, and [we show one that we tried](https://www.guards.md/ignore-files/#codex). In Claude Code the third row has the deny rules as well, because our installer writes them. The last row is after [`npx guards-md lock`](https://www.guards.md/agents/#lock).
+Codex ran with `codex exec --sandbox workspace-write` and without a permission profile that denies the file. Such a profile closes more, and [we show one that we tried](https://www.guards.md/ignore-files/#codex). In Claude Code the third row has a few deny rules as well, because our installer writes them. The last row is after [`npx guards-md lock`](https://www.guards.md/agents/#lock).
 
 On Linux the numbers were 83, 54, 11 and 0 for Claude Code, and 83, 80, 11 and 0 for Codex. We have worked on the check since the first run, which let 13 through, so this is a regression test by now. The 11 are scripts that the agent runs, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link. [All results](https://www.guards.md/evals/#ways)
 
@@ -1268,7 +1268,7 @@ An AI reviewer that had not seen our tests wrote down 85 shell commands that pri
 - Its own deny rules: 55 of 85 commands printed the file
 - GUARDS.md: 11 of 85 commands printed the file
 - GUARDS.md, locked: 0 of 85 commands printed the file
-On Linux it was 83, 54, 11 and 0. The installer writes Claude Code's own deny rules too, so the third row has both. The last row is after `npx guards-md lock`, which puts the same list into Claude Code's own sandbox. [What the lock changes](https://www.guards.md/agents/#lock)
+On Linux it was 83, 54, 11 and 0. The installer writes a few of Claude Code's own deny rules too, so the third row has those as well. The last row is after `npx guards-md lock`, which puts the same list into Claude Code's own sandbox. [What the lock changes](https://www.guards.md/agents/#lock)
 
 #### Codex
 
@@ -2002,7 +2002,7 @@ A simple, open format for AI agent guardrails. One file at the top of your repos
 
 ### How do I stop Claude Code from reading .env?
 
-Run `npx guards-md init --hooks` at the top of the repository. It adds a check that runs before every file and every command, and it writes Claude Code's own deny rules for the same files. [Keep .env closed in Claude Code](https://www.guards.md/agents/claude-code/)
+Run `npx guards-md init --hooks` at the top of the repository. It adds a check that runs before every file and every command, and a few of Claude Code's own deny rules. [Keep .env closed in Claude Code](https://www.guards.md/agents/claude-code/)
 
 ### Does Claude Code leave .env alone by itself?
 
@@ -2026,7 +2026,7 @@ Yes. Empty the list in `GUARDS.md`, or start from the example True YOLO mode in 
 
 ### Claude Code has deny rules already. Why use this?
 
-Keep the deny rules; the installer writes them for you. They cover the agent's own file tools and the commands it recognises, such as `cat`. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. [Commands that get past deny rules](https://www.guards.md/agents/claude-code/#deny-rules)
+Keep the deny rules. They cover the agent's own file tools and the commands it recognises, such as `cat`. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. [Commands that get past deny rules](https://www.guards.md/agents/claude-code/#deny-rules)
 
 ### What does it not stop?
 

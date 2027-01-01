@@ -1,6 +1,6 @@
 {
   "name": "guards-md-monorepo",
-  "version": "1.3.7",
+  "version": "1.3.8",
   "private": true,
   "description": "Root workspace package enabling pre-commit Node hooks and repository tooling for GUARDS.md 1.0.",
   "license": "Apache-2.0",

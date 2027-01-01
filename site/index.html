@@ -20,20 +20,20 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231x" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231y" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231x" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231y" />
   <meta property="og:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
   <meta property="og:description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta name="twitter:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
   <meta name="twitter:description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/" />
-  <script src="/theme-init.js?v=20261231x"></script>
-  <link rel="modulepreload" href="/ui.js?v=20261231x" />
-  <link rel="stylesheet" href="/styles.css?v=20261231x" />
+  <script src="/theme-init.js?v=20261231y"></script>
+  <link rel="modulepreload" href="/ui.js?v=20261231y" />
+  <link rel="stylesheet" href="/styles.css?v=20261231y" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -79,11 +79,11 @@
         "name": "guards-md",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "macOS, Linux, Windows",
-        "softwareVersion": "1.3.7",
+        "softwareVersion": "1.3.8",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "url": "https://www.guards.md/",
         "sameAs": "https://www.npmjs.com/package/guards-md",
-        "downloadUrl": "https://registry.npmjs.org/guards-md/-/guards-md-1.3.7.tgz",
+        "downloadUrl": "https://registry.npmjs.org/guards-md/-/guards-md-1.3.8.tgz",
         "author": {
           "@id": "https://frame.dev/#organization"
         },
@@ -467,7 +467,7 @@ boundaries:
           <div><h3>Claude Code already has deny rules. Why use this?</h3><p>Keep them; the installer writes them for you. They are the settings of one agent. GUARDS.md is one set of rules for every agent you use. It also catches a file that is opened by a one-line program or found by a search through the whole project, and the same file works for MCP servers and your own app.</p></div>
           <div><h3>Is this a sandbox?</h3><p>No. The check reads each call before it runs. If your agent can work in a container that has no secrets in it, use that.</p></div>
           <div><h3>What does it write, and how do I take it out?</h3><p>GUARDS.md, a few lines in AGENTS.md, the check in <code>.guards/</code>, and the settings that start it in Claude Code, Codex and OpenCode. <code class="nb">npx guards-md uninstall</code> takes out all of it but GUARDS.md.</p></div>
-          <div><h3>Will it slow my agent down?</h3><p>On GitHub's Linux, macOS and Windows machines it adds 40 to 150 milliseconds to a call. On a busy laptop we have seen about a second.</p></div>
+          <div><h3>Will it slow my agent down?</h3><p>On GitHub's Linux, macOS and Windows machines it adds 40 to 150 milliseconds to a call. On a busy laptop it was usually under a second.</p></div>
           <div><h3>Does it send anything anywhere?</h3><p>The check is one JavaScript file in your repository. It works on your computer and sends nothing.</p></div>
           <div><h3>What stops the agent from editing GUARDS.md?</h3><p>The check itself. An edit of the list, the check or the settings that start it is refused, and so is a command that names them. You can change all of them. A script it runs or an archive it unpacks is not looked into, so look at changes to these files before you keep them.</p></div>
           <div><h3>I found a way past it. Where do I report it?</h3><p><a href="/contact/">Tell us</a>, and we add it to the commands we test on every change.</p></div>
@@ -507,7 +507,7 @@ boundaries:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231x"></script>
-  <script type="module" src="/beam.js?v=20261231x"></script>
+  <script type="module" src="/app.js?v=20261231y"></script>
+  <script type="module" src="/beam.js?v=20261231y"></script>
 </body>
 </html>

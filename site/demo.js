@@ -5,9 +5,9 @@ import {
   parseEditableGuardsPolicy,
   runAgentosGuardStream,
   runRandomCutEquivalence,
-} from './tier0-engine.js?v=20261231x';
-import { bindTabs } from './ui.js?v=20261231x';
-import { initHorizontalCarousel } from './app.js?v=20261231x';
+} from './tier0-engine.js?v=20261231y';
+import { bindTabs } from './ui.js?v=20261231y';
+import { initHorizontalCarousel } from './app.js?v=20261231y';
 
 const EDITABLE_DEFAULT_POLICY = `---
 guards_spec: "1.0"
@@ -301,7 +301,7 @@ pub fn stream_guarded_chunks<'a>(
     id: 'jvm-jar',
     label: 'Java',
     file: 'GuardedStream.java',
-    deps: 'needs guards-md-1.3.7.jar',
+    deps: 'needs guards-md-1.3.8.jar',
     code: `import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -309,9 +309,9 @@ import md.guards.Guards;
 import md.guards.GuardsPolicy;
 import md.guards.StreamRedactor;
 
-// With guards-md-1.3.7.jar from the release in libs/ (not on Maven Central yet):
-// Gradle Kotlin DSL: implementation(files("libs/guards-md-1.3.7.jar"))
-// sbt (Scala 2.13 / 3): Compile / unmanagedJars += file("libs/guards-md-1.3.7.jar")
+// With guards-md-1.3.8.jar from the release in libs/ (not on Maven Central yet):
+// Gradle Kotlin DSL: implementation(files("libs/guards-md-1.3.8.jar"))
+// sbt (Scala 2.13 / 3): Compile / unmanagedJars += file("libs/guards-md-1.3.8.jar")
 public final class GuardedStream {
   private final GuardsPolicy policy;
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.8, 31 December 2026
+
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change.
+
+**The check gives its answer after ten seconds at the latest.** A command made for it could keep the earlier versions busy without end, or use up their memory: a file pattern with dozens of stars, tens of thousands of commands in one line, a named pipe where the check reads a file, a variable that doubles itself. Current versions of Claude Code, Codex and Cursor then refuse the call, Claude Code and Codex after ten minutes of waiting. GitHub Copilot, Antigravity and Gemini CLI run it after 15 to 60 seconds, also when it reads a listed file. What the check can't judge in ten seconds is now refused, and the message says so.
+
+**Faster with many folders in one command.** For `rg hello packages/*` and `git checkout -- packages/*` the check started git once or twice for every folder. With 160 packages that took 8 to 28 seconds on a Mac, and now it takes about one.
+
+**GitHub Copilot waits for the check as long as it does by itself,** 30 seconds instead of 15. `sync` writes that.
+
+No rule has changed.
+
 ## 1.3.7, 31 December 2026
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. The check is a new one.

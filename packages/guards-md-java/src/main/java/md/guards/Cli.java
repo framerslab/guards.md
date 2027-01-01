@@ -7,6 +7,7 @@ import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -552,8 +553,12 @@ public final class Cli {
 
             Files.createDirectories(targetDir);
             if (writeGuards) {
+                Path kept = guardsExists ? keepOldPolicy(guardsPath) : null;
                 Files.writeString(guardsPath, Guards.CANONICAL_GUARDS_MD, StandardCharsets.UTF_8);
-                out.println("Wrote " + guardsPath);
+                out.println(
+                        "Wrote "
+                                + guardsPath
+                                + (kept == null ? "" : ". The old one is kept as " + kept));
             } else {
                 out.println(
                         "GUARDS.md already exists at "
@@ -568,6 +573,25 @@ public final class Cli {
         } catch (IOException ex) {
             err.println("Init error: " + ex.getMessage());
             return 1;
+        }
+    }
+
+    /**
+     * Copies the GUARDS.md that {@code init --force} is about to write over, byte for byte, to
+     * GUARDS.md.bak or the next free name. Returns null when the new file says the same.
+     */
+    private static Path keepOldPolicy(Path guardsPath) throws IOException {
+        String old = new String(Files.readAllBytes(guardsPath), StandardCharsets.UTF_8);
+        if (old.replace("\r\n", "\n").equals(Guards.CANONICAL_GUARDS_MD)) {
+            return null;
+        }
+        Path copy = guardsPath.resolveSibling("GUARDS.md.bak");
+        for (int n = 2; ; n++) {
+            try {
+                return Files.copy(guardsPath, copy);
+            } catch (FileAlreadyExistsException taken) {
+                copy = guardsPath.resolveSibling("GUARDS.md.bak-" + n);
+            }
         }
     }
 

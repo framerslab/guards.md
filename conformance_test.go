@@ -1027,6 +1027,40 @@ func TestPasswordDetectorPositivesAndNegatives(t *testing.T) {
 	}
 }
 
+func TestInitForceKeepsTheOldPolicy(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "GUARDS.md")
+	run := func() string {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if rc := core.RunInitCLI([]string{"--dir", dir, "--force"}, &out, &errOut); rc != 0 {
+			t.Fatalf("init --force ended with %d: %s", rc, errOut.String())
+		}
+		return out.String()
+	}
+	for _, step := range [][2]string{
+		{"GUARDS.md.bak", "# Caf\xe9\r\n"},
+		{"GUARDS.md.bak-2", "\xff\xfe#\x00"},
+	} {
+		name, old := step[0], step[1]
+		if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if said := run(); !strings.Contains(said, name) {
+			t.Fatalf("the copy %s is not named: %s", name, said)
+		}
+		kept, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || string(kept) != old {
+			t.Fatalf("%s holds %q (%v), want %q", name, kept, err, old)
+		}
+	}
+	// The new file over the same file leaves no third copy.
+	run()
+	if _, err := os.Lstat(path + ".bak-3"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a copy of the same file was written: %v", err)
+	}
+}
+
 func TestInsertOrUpdateEarlyFenceAndInitCLI(t *testing.T) {
 	// 1. Bare init in directory without AGENTS.md writes GUARDS.md and leaves AGENTS.md absent.
 	bareDir := t.TempDir()

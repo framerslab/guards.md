@@ -1983,6 +1983,34 @@ func writeFileAtomic(dest string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
+// keepOldPolicy copies the GUARDS.md that init --force is about to write over, byte for byte, to GUARDS.md.bak
+// or the next free name. It returns "" when the new file says the same.
+func keepOldPolicy(path string) (string, error) {
+	old, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	if strings.ReplaceAll(string(old), "\r\n", "\n") == CanonicalGuardsMD {
+		return "", nil
+	}
+	name := path + ".bak"
+	for n := 2; ; n++ {
+		file, openErr := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(openErr, os.ErrExist) {
+			name = fmt.Sprintf("%s.bak-%d", path, n)
+			continue
+		}
+		if openErr != nil {
+			return "", openErr
+		}
+		_, err = file.Write(old)
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		return name, err
+	}
+}
+
 // RunInitCLI executes the `guards-md init` subcommand against args, writing output to stdout and errors to stderr.
 func RunInitCLI(args []string, stdout, stderr io.Writer) int {
 	targetDir, err := os.Getwd()
@@ -2157,11 +2185,23 @@ func RunInitCLI(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if writeGuards {
+		kept := ""
+		if guardsExists {
+			var keepErr error
+			if kept, keepErr = keepOldPolicy(guardsPath); keepErr != nil {
+				fmt.Fprintf(stderr, "Failed to keep a copy of %s, so nothing was written: %v\n", guardsPath, keepErr)
+				return 1
+			}
+		}
 		if wErr := os.WriteFile(guardsPath, []byte(CanonicalGuardsMD), 0o644); wErr != nil {
 			fmt.Fprintf(stderr, "Failed to write %s: %v\n", guardsPath, wErr)
 			return 1
 		}
-		fmt.Fprintf(stdout, "Wrote %s\n", guardsPath)
+		if kept != "" {
+			fmt.Fprintf(stdout, "Wrote %s. The old one is kept as %s\n", guardsPath, kept)
+		} else {
+			fmt.Fprintf(stdout, "Wrote %s\n", guardsPath)
+		}
 	} else {
 		fmt.Fprintf(stdout, "GUARDS.md already exists at %s (pass --force to overwrite)\n", guardsPath)
 	}

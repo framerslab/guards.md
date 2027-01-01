@@ -1,5 +1,6 @@
 package md.guards;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -999,6 +1000,23 @@ class ConformanceTest {
                         Guards.redactStream(
                                 splitFixedCharUnits("DB_PASSWORD=prod.db.secret.2024", 3),
                                 legacyCatPol)));
+    }
+
+    @Test
+    void initForceKeepsTheOldPolicy(@TempDir Path tempDir) throws IOException {
+        Path policy = tempDir.resolve("GUARDS.md");
+        byte[][] old = {{'#', ' ', (byte) 0xe9, '\r', '\n'}, {(byte) 0xff, (byte) 0xfe, '#', 0}};
+        String[] names = {"GUARDS.md.bak", "GUARDS.md.bak-2"};
+        for (int i = 0; i < old.length; i++) {
+            Files.write(policy, old[i]);
+            CliRunResult res = runCli("init", "--dir", tempDir.toString(), "--force");
+            assertEquals(0, res.exitCode(), res.err());
+            assertTrue(res.out().contains(names[i]), res.out());
+            assertArrayEquals(old[i], Files.readAllBytes(tempDir.resolve(names[i])));
+        }
+        // The new file over the same file leaves no third copy.
+        assertEquals(0, runCli("init", "--dir", tempDir.toString(), "--force").exitCode());
+        assertFalse(Files.exists(tempDir.resolve("GUARDS.md.bak-3")));
     }
 
     @Test

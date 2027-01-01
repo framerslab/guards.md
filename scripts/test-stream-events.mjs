@@ -381,6 +381,14 @@ test('guardToolCall takes the arguments as text or as an object, and finds the f
   assert.equal(decide('{"password":"correct-horse-9xyz"}', 'log_in').decision, 'block');
 });
 
+test('A login value that ends in = is taken out, and the sentence goes on', () => {
+  const login = `dXNlcjpwYXNzd29y${'ZDEyMw'}`;
+  for (const value of [`${login}==`, `${login}=`, `${'aB3dE6gH9j'.repeat(300)}==`, `${'aB3dE6gH9j'.repeat(300)}=x/+y`]) {
+    for (const after of ['. Then go on', ', then', '', '\nAccept: */*']) sameInPieces(`Use Authorization: Basic ${value}${after}`, `Use Authorization: Basic [API_KEY_REDACTED]${after}`);
+  }
+  for (const text of ['Basic configuration-options=foo', 'the Bearer of news']) sameInPieces(text, text);
+});
+
 test('A long value behind the name of a secret is taken out to its end', () => {
   for (const [before, after, category] of [
     ['MY_ACCESS_TOKEN=', '\nPORT=3000', 'ENV_SECRET_ASSIGNMENT'], ['API_KEY="', '", next', 'ENV_SECRET_ASSIGNMENT'], ['aws_session_token=', '\nPORT=3000', 'AWS_KEY'], ["AWS_SESSION_TOKEN: '", "'", 'AWS_KEY'],
@@ -497,9 +505,9 @@ test('A long list of addresses takes time in step with its length, and overlaps 
 
 test('Addresses of a database with a password, and keys of OpenRouter', () => {
   const word = `S3cretPassw${'0rd'}`;
-  for (const address of [`redis://:${word}@cache:6379/0`, `redis://:${word}@db`, `postgres://app:${word}@db`, `postgresql+psycopg2://app:${word}@db/app`, `mysql+pymysql://u:${word}@db.internal/app`, `mongodb+srv://u:${word}@c.acme.io/x`]) {
+  for (const address of [`redis://:${word}@cache:6379/0`, `redis://:${word}@db`, `postgres://app:${word}@db`, `redis://:${'correct-horse'}-battery@cache:6379`, `redis://:${'correct'}horse@cache`, `postgresql+psycopg2://app:${word}@db/app`, `mysql+pymysql://u:${word}@db.internal/app`, `mongodb+srv://u:${word}@c.acme.io/x`]) {
     sameInPieces(`URL=${address} next`, 'URL=[DATABASE_URI_REDACTED] next');
   }
   sameInPieces(`key sk-${'or-v1-'}${'0123456789abcdef'.repeat(4)} next`, 'key [API_KEY_REDACTED] next');
-  for (const text of ['redis://cache:6379/0', 'postgres://localhost/app', 'http://localhost:3000/@scope/pkg', 'https://example.com:8443/a@b', 'redis://:@cache', 'redis://:${REDIS_PASSWORD}@redis:6379', 'redis://:changeme123@redis:6379', 'postgresql+asyncpg://{user}:{key_1}@{host}/app']) sameInPieces(text, text);
+  for (const text of ['redis://cache:6379/0', 'postgres://localhost/app', 'http://localhost:3000/@scope/pkg', 'https://example.com:8443/a@b', 'redis://:@cache', 'redis://:${REDIS_PASSWORD}@redis:6379', 'redis://:changeme123@redis:6379', 'redis://:redis-password@cache', 'redis://:your_password_here@cache', 'redis://:REDIS_PASSWORD@cache', 'postgresql+psycopg2://superset:superset@db/x', 'postgresql+asyncpg://{user}:{key_1}@{host}/app']) sameInPieces(text, text);
 });

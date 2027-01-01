@@ -2834,6 +2834,230 @@ export function createGuardedFetch(options = {}) {
 
 const MUTATING_TOOL_HINT_RE = /^(?:Edit|MultiEdit|Write|NotebookEdit|edit|write|write_file|edit_file|apply_patch|write_to_file|replace_in_file|apply_diff|replace|create|str_replace_editor|delete_file|move_file)$/i;
 
+// Which files a tool call names. A tool may call its arguments anything, so the names are compared without case, `_` and `-`.
+// What a field with such a name holds is text: to write, to look for, to say. It is never the name of a file.
+const TEXT_FIELD_RE = /^(?:body|title|subject|summary|header|caption|notes?|reason|question|answer|q|search|instructions?|comment|glob|includes?|needle|repl|replacement|keywords?|terms?|phrase|code|old|new|\w*(?:exclude|ignore|skip|omit)\w*)$|(?:contents?|text|string|str|messages?|query|pattern|regexp?|prompt|description)$/;
+// What a field with such a name holds is a file, a folder or an address.
+const FILE_FIELD_RE = /^(?:path|file)|(?:paths?|files?|filenames?|dirs?|directory|directories|folders?|uris?|urls?|href|location)$|^(?:sources?|src|targets?|destinations?|dest|dst)$/;
+// These count inside a list of files, { files: [{ name: '.env' }] }, or when the tool works on files and a file of that name is there.
+const LOOSE_FIELD_RE = /^(?:names?|labels?|tags?|entitynames?|librarynames?|element|topic|values?|from|to|payload)$/;
+const COMMAND_FIELD_RE = /^(?:commands?|cmds?|commandline|shellcommand|shellscript)$/;
+const FOLDER_FIELD_RE = /^(?:cwd|workdir|workingdir|workingdirectory|dir|dirpath|directory|folder|basepath|basedir|root|rootdir|rootpath|path)$/;
+const TERMINAL_TOOL_RE = /shell|bash|terminal|console|(?:^|_)(?:repl|pty)(?:_|$)|stdin|with_process|to_process|command/;
+const FILE_TOOL_NAME_RE = /file|dir|path|folder|copy|move|rename|upload|attach|disk|(?:^|_)(?:fs|cp|mv)(?:_|$)/;
+const TRANSFER_TOOL_RE = /(?:^|_)(?:move|mv|rename|copy|cp)(?:_|$)/;
+const SHELL_NAME_RE = /^(?:.*\/)?(?:(?:ba|z|da|k)?sh|eval|cmd|cmd\.exe|powershell|pwsh)$/i;
+
+function percentDecoded(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text.replace(/%([0-7][0-9a-f])/gi, (_all, hex) => String.fromCharCode(parseInt(hex, 16)));
+  }
+}
+
+/** The paths that a text may stand for: '.env' for file:.env, x://h/a?file=.env, %2eenv, HEAD:.env and .env:12. Empty for a page on another computer. */
+export function pathSpellings(raw) {
+  const text = String(raw ?? '').trim().replace(/^(["'`])([^]*)\1$/, '$2').trim().replace(/^view-source:/i, '');
+  const found = new Set();
+  const add = (given) => {
+    let one = given.split('\0')[0].replace(/::\$DATA$/i, '');
+    for (let i = 0; i < 3 && one && one.length <= 4096; i += 1) {
+      found.add(one);
+      const next = percentDecoded(one);
+      if (next === one) break;
+      one = next;
+    }
+  };
+  const address = /^([a-z][a-z0-9+.-]+|[a-z](?=:\/\/)):(\/\/)?([^?#]*)(?:\?([^#]*))?(?:#([^]*))?$/i.exec(text); // one letter is a drive: C:\
+  if (!address) {
+    add(text);
+    if (/[?#]/.test(text)) add(text.replace(/[?#][^]*$/, ''));
+    if (text.startsWith('@')) add(text.slice(1));
+    if (/.:\d+(?::\d+)?$/.test(text)) add(text.replace(/(?::\d+)+$/, ''));
+    else if (/^[^:\\/]{2,}:[^:]/.test(text)) add(text.slice(text.lastIndexOf(':') + 1));
+    return Array.from(found);
+  }
+  const [, scheme, slashes, place, query = '', part = ''] = address;
+  if (/^https?$/i.test(scheme)) {
+    if (/^(?:[^/@]*@)?(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1?\])(?::\d+)?(?:\/|$)/i.test(place)) add(place.replace(/^[^/]*\/*/, ''));
+    return Array.from(found);
+  }
+  if (slashes) {
+    const rest = place.replace(/^[^/\\]*/, '');
+    if (/^file$/i.test(scheme)) add(rest.replace(/^\/+(?=[a-z]:)/i, '').replace(/^\/{2,}/, '/'));
+    else add(rest.replace(/^\/+/, ''));
+    if (!place.startsWith('/')) add(place);
+  } else {
+    add(text);
+    add(place);
+    if (place.includes(':')) add(place.slice(place.lastIndexOf(':') + 1));
+  }
+  for (const one of query.split('&')) add(one.slice(one.indexOf('=') + 1).replace(/^file:\/*(?=\/)/i, ''));
+  if (part) add(part);
+  found.delete('');
+  return Array.from(found);
+}
+
+// The words of a command as a shell would take them apart, one list for each command in it. What stands behind < or > is kept by itself.
+function shellCommands(text, keepBackslash) {
+  const commands = [];
+  let words = [];
+  let word = null;
+  let quote = '';
+  let toFile = false;
+  const end = () => {
+    if (word !== null) words.push({ word, toFile });
+    if (word !== null) toFile = false;
+    word = null;
+  };
+  const endCommand = () => {
+    end();
+    toFile = false;
+    if (words.length > 0) commands.push(words);
+    words = [];
+  };
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) quote = '';
+      else if (ch === '\\' && quote === '"' && !keepBackslash && /["\\$`]/.test(text[i + 1] || '')) word += text[i += 1];
+      else word += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      word ??= '';
+    } else if (ch === '\\' && !keepBackslash) {
+      i += 1;
+      if (i < text.length && text[i] !== '\n') word = (word ?? '') + text[i];
+    } else if (ch === '#' && word === null) {
+      while (i + 1 < text.length && text[i + 1] !== '\n') i += 1;
+    } else if (ch === ' ' || ch === '\t' || ch === '\r') end();
+    else if (/[\n;|&()`{}]/.test(ch)) {
+      if (ch === '&' && /[<>]/.test(text[i - 1] || '')) continue; // 2>&1
+      if (/[{}]/.test(ch)) end();
+      else endCommand();
+    } else if (ch === '<' || ch === '>') {
+      end();
+      toFile = true;
+    } else word = (word ?? '') + ch;
+  }
+  endCommand();
+  return commands;
+}
+
+// The words of a command that can be a file: not what echo prints, what grep looks for or what sed puts in the place of something.
+function commandFiles(text, found = [], depth = 0) {
+  // What is written with <<EOF is text, except when a shell reads it.
+  const shown = text.replace(/^([^\n]*)<<-?[ \t]*(["']?)(\w+)\2([^\n]*)\n[^]*?\n[ \t]*\3[ \t]*(?=\n|$)/gm, (all, before, _quote, _word, after) => (/(?:^|[\s;|&/])(?:(?:ba|z|da|k)?sh|xargs)\b/.test(`${before} ${after}`) ? all : `${before} ${after}`));
+  const passesOn = /\bxargs\b|\|\s*(?:ba|z|da|k)?sh\b/.test(shown); // what echo prints is then read as a command
+  for (const keepBackslash of shown.includes('\\') ? [false, true] : [false]) {
+    let folder = '';
+    for (const words of shellCommands(shown, keepBackslash)) {
+      let at = 0;
+      while (at < words.length && (/^\w+=/.test(words[at].word) || /^(?:sudo|env|time|nohup|command|exec|then|do|else|if|while|!)$/.test(words[at].word))) at += 1;
+      const name = (words[at]?.word || '').replace(/^.*[\\/]/, '').toLowerCase();
+      const sub = name === 'git' ? words[at + 1]?.word : '';
+      const says = (name === 'echo' || name === 'printf') && !passesOn;
+      let looksFor = /^(?:[efrz]?grep|rg|ag|ack|jq|yq)$/.test(name) || sub === 'grep';
+      if (looksFor && words.some(({ word }) => /^(?:-[a-z]*[ef]|--(?:regexp|file|files|from-file))(?:=|$)/.test(word))) looksFor = false;
+      words.forEach(({ word, toFile }, i) => {
+        if (word === '' || i < at && !/^\w+=/.test(word)) return;
+        const before = words[i - 1]?.word || '';
+        for (const inner of word.matchAll(/\$\(([^]*?)\)|`([^`]*)`/g)) if (depth < 4) commandFiles(inner[1] ?? inner[2], found, depth + 1);
+        if (/\s/.test(word) && depth < 4 && (SHELL_NAME_RE.test(name) || /^(?:-[a-z]*c|--?command|\/c)$/i.test(before) && !/^(?:git|grep|rg)$/.test(name))) commandFiles(word, found, depth + 1);
+        if (!toFile && i > at) {
+          if (says) return;
+          if (looksFor && !word.startsWith('-') && !(sub && i === at + 1)) {
+            looksFor = false;
+            return;
+          }
+          if (/^(?:sed|perl)$/.test(name) && /^(?:\d+|\$)?[sy]([^\w\s\\])[^]*\1/.test(word)) return;
+          if (sub === 'commit' && /^(?:-[a-z]*m|--message)$/.test(before)) return;
+        }
+        const bare = word.replace(/^--?[\w-]+=|^\w+=/, '');
+        const paths = [word, ...(bare !== word ? [bare] : []), ...(/^-[a-zA-Z]\S/.test(word) ? [word.slice(2)] : [])].flatMap(pathSpellings);
+        found.push({ named: word, paths: folder ? [...paths, ...paths.map((one) => `${folder}/${one}`)] : paths, inCommand: true, pattern: /[*?[]/.test(word) && !/^(?:ls|find|git)$/.test(name) });
+      });
+      if (name === 'cd' && words[at + 1] && !/^(?:[~$-]|\/|[a-z]:)/i.test(words[at + 1].word)) folder = folder ? `${folder}/${words[at + 1].word}` : words[at + 1].word;
+    }
+  }
+  return found;
+}
+
+/**
+ * The files a tool call names: [{ named: as the call writes it, paths: what it may stand for, inCommand }]. `isThere(path)` is asked about short
+ * texts under names that say nothing, such as { args: ['.env'] }. Without it only the names of the fields count.
+ */
+export function filesInCall(toolName, args, isThere = null) {
+  const found = [];
+  const tool = String(toolName || '').replace(/([a-z])([A-Z])/g, '$1_$2').replace(/-/g, '_').toLowerCase();
+  const isTerminal = TERMINAL_TOOL_RE.test(tool) && !/apple_?script|osascript/.test(tool);
+  const isOnFiles = FILE_TOOL_NAME_RE.test(tool);
+  const add = (named, paths) => {
+    if (paths.length > 0) found.push({ named, paths, inCommand: false });
+  };
+  const addAll = (text) => {
+    for (const one of new Set([text, ...text.split(/[\n\r,]+/).slice(0, 1000)])) if (one.trim() && one.length <= 4096) add(one.trim(), pathSpellings(one));
+  };
+  const walk = (value, name, inFiles, depth) => {
+    if (depth > 64) return;
+    const field = name.replace(/[_\-. ]/g, '').toLowerCase();
+    const isCommand = COMMAND_FIELD_RE.test(field) || (isTerminal && /^(?:script|input|chars|text|keys)$/.test(field));
+    const isText = TEXT_FIELD_RE.test(field);
+    const isFile = !isText && (FILE_FIELD_RE.test(field) || (/^(?:from|to)$/.test(field) && TRANSFER_TOOL_RE.test(tool)));
+    if (Array.isArray(value)) {
+      // ["cat", ".env"] is one command, ["cd src", "cat .env"] are two.
+      if (isCommand && field !== 'commands' && value.length > 1 && value.every((one) => typeof one === 'string') && !/\s/.test(value[0])) {
+        commandFiles(value.map((one) => `'${one.replace(/'/g, "'\\''")}'`).join(' '), found);
+      } else for (const one of value) walk(one, name, inFiles, depth + 1);
+      return;
+    }
+    if (value && typeof value === 'object') {
+      for (const [key, one] of Object.entries(value)) {
+        if (isFile && /[./]/.test(key)) add(key, pathSpellings(key)); // { files: { '.env': 'A=1' } }
+        walk(one, key, inFiles || isFile, depth + 1);
+      }
+      return;
+    }
+    if (typeof value !== 'string' || value === '') return;
+    if (/^\s*[[{]/.test(value) && (isCommand || !isText) && value.length <= 4 * 1024 * 1024) {
+      let held = null;
+      try {
+        held = JSON.parse(value);
+      } catch {
+        // it only starts like JSON
+      }
+      if (held && typeof held === 'object') return walk(held, name, inFiles, depth + 1);
+    }
+    if (isCommand || (depth === 0 && isTerminal)) commandFiles(value.replace(/\{enter\}/gi, '\n'), found);
+    else if (isText) return;
+    else if (isFile || depth === 0 || (inFiles && LOOSE_FIELD_RE.test(field))) addAll(value);
+    else if (value.length < 1024 && !/[\n\r\0]/.test(value)) {
+      const paths = pathSpellings(value);
+      if (/^(?:view-source:)?file:/i.test(value.trim())) add(value, paths);
+      else if ((isOnFiles || !LOOSE_FIELD_RE.test(field)) && isThere && paths.some((one) => isThere(one))) add(value, paths);
+    }
+  };
+  if (typeof args === 'string' && /^\s*[[{]/.test(args)) {
+    try {
+      args = JSON.parse(args); // OpenAI sends them as text
+    } catch {
+      // a command, a patch or a path
+    }
+  }
+  const patch = typeof args === 'string' ? args : /patch|diff/.test(tool) ? [args?.patch, args?.input, args?.command, args?.diff, args?.content].find((one) => typeof one === 'string' && one) : '';
+  const patched = /patch|diff/.test(tool) ? extractCorePatchTargets(patch) : [];
+  for (const one of patched) add(one, [one]);
+  if (typeof args !== 'string' || patched.length === 0) walk(args, '', false, 0);
+  // { directory: 'config', filename: 'prod.json' } is one file.
+  const folders = args && typeof args === 'object' ? Object.entries(args).filter(([key, one]) => typeof one === 'string' && one.length <= 1024 && FOLDER_FIELD_RE.test(key.replace(/[_\-. ]/g, '').toLowerCase())).map(([, one]) => one.replace(/^file:\/\//i, '')) : [];
+  for (const one of found) {
+    const inside = one.paths.filter((path) => !/^(?:[\\/~]|[a-z]:)/i.test(path));
+    for (const folder of folders) if (folder !== one.named) one.paths = [...one.paths, ...inside.map((path) => `${folder}/${path}`)];
+  }
+  return found;
+}
+
 function extractCoreCandidatePaths(toolName, args, explicitPath) {
   const out = [];
   if (typeof explicitPath === 'string' && explicitPath) out.push(explicitPath);

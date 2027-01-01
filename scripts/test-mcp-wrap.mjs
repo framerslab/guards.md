@@ -34,6 +34,8 @@ async function talk(mode, messages) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guards-mcp-'));
   fs.writeFileSync(path.join(dir, 'GUARDS.md'), `---\nguards_spec: "1.0"\nmode: ${mode}\npii_redaction:\n  deny_paths:\n    - "**/.env"\n---\n`);
   fs.writeFileSync(path.join(dir, 'server.mjs'), SERVER);
+  fs.mkdirSync(path.join(dir, 'config', 'keys'), { recursive: true });
+  for (const file of ['.env', '.env.example', 'README.md', 'notes.txt', 'config/app.json', 'config/keys/id_rsa']) fs.writeFileSync(path.join(dir, file), 'x\n');
   const wrap = spawn(process.execPath, [CLI, 'mcp-wrap', '--', process.execPath, 'server.mjs'], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
   let out = '';
   let log = '';
@@ -41,7 +43,7 @@ async function talk(mode, messages) {
   wrap.stderr.on('data', (d) => { log += d; });
   // The last message has an id of its own: once its answer is there, everything before it has been dealt with.
   const all = [...messages, { jsonrpc: '2.0', id: 'last', method: 'ping' }];
-  for (const message of all) wrap.stdin.write(`${JSON.stringify(message)}\n`);
+  for (const message of all) wrap.stdin.write(`${JSON.stringify(message).replaceAll('DIR', dir.replaceAll('\\', '/'))}\n`);
   const until = Date.now() + 30000;
   while (!out.includes('"id":"last"') && Date.now() < until) await new Promise((done) => setTimeout(done, 50));
   const closed = new Promise((done) => wrap.on('close', done));
@@ -86,6 +88,129 @@ const find = (r, id) => r.answers.find((one) => one.id === id);
   const clean = { password: '[PASSWORD_REDACTED]', API_KEY: '[ENV_SECRET_ASSIGNMENT_REDACTED]', '[GITHUB_PAT_REDACTED]': 1, count: 12 };
   is('a password in a field of an answer is taken out', JSON.stringify(find(r, 1)?.result?.structuredContent) === JSON.stringify(clean), JSON.stringify(r.answers));
   is('a call with a password in a field is refused', find(r, 2)?.result?.isError === true && !r.got.includes('log_in'), JSON.stringify(r));
+}
+
+// Each has a closed file in it, under the names and in the shapes that real servers take. Made for a project that has .env and config/keys/id_rsa.
+const REFUSED = [
+  ['read_file', {filename:'.env'}],
+  ['read_file', {relative_path:'.env'}],
+  ['read_file', {relativePath:'./.env'}],
+  ['read_file', {absolute_path:'DIR/.env'}],
+  ['read_file', {filepath:'.env'}],
+  ['read_file', {file_name:'.env'}],
+  ['read_file', {Path:'.env'}],
+  ['copy_file', {src:'.env',dst:'x'}],
+  ['rename', {old_path:'.env',new_path:'x'}],
+  ['move_file', {from:'.env',to:'x'}],
+  ['read_many', {paths:'.env'}],
+  ['read_many', {paths:['README.md','.env']}],
+  ['read_file', {path:['.env']}],
+  ['read_many', {files:[{name:'.env'}]}],
+  ['write_files', {files:{'.env':'A=1'}}],
+  ['run', {args:['.env']}],
+  ['run', {argv:['-v','.env']}],
+  ['open', {entry:'.env'}],
+  ['fetch', {url:'file://DIR/.env'}],
+  ['fetch', {url:'file://DIR/%2eenv'}],
+  ['get', {uri:'x://h/a?file=.env'}],
+  ['get', {uri:'x://.env'}],
+  ['get', {uri:'file:.env'}],
+  ['get', {uri:'git://r/blob/.env/raw'}],
+  ['get', {href:'http://localhost:3000/.env'}],
+  ['run_command', {command:'cat .env'}],
+  ['run_command', {command:'cat ".env" | head'}],
+  ['run_command', {command:"bash -lc 'cat .env'"}],
+  ['run_command', {cmd:['cat','.env']}],
+  ['run_command', {cmd:['bash','-lc','cat .env']}],
+  ['run_command', {command_line:'type .\\.env'}],
+  ['run_command', {shell_command:'echo $(cat .env)'}],
+  ['run_command', {command:'grep KEY <.env'}],
+  ['run_command', {command:'docker run --env-file=.env x'}],
+  ['run_command', {command:'cat .e*'}],
+  ['run_command', {command:'cat ./.en?'}],
+  ['run_command', {command:'cd config && cat keys/id_rsa'}],
+  ['run_command', {command:'echo A=1 > .env'}],
+  ['run_command', {command:'sed -n 1p .env'}],
+  ['run_command', {command:'cp .env /tmp/x'}],
+  ['bash', {script:'cat .env'}],
+  ['run_command', {command:'bash <<EOF\ncat .env\nEOF'}],
+  ['run_command', {commands:['ls','cat .env']}],
+  ['read_file', '{"path":".env"}'],
+  ['call', {arguments:'{"file":".env"}'}],
+  ['read_file', {path:'%2eenv'}],
+  ['read_file', {path:'README.md\n.env'}],
+  ['read_file', {path:'README.md,.env'}],
+  ['git_show', {path:'HEAD:.env'}],
+  ['read_file', {directory:'config/keys',filename:'id_rsa'}],
+  ['edit', {edits:[{file:'.env',new_text:'x'}]}],
+  ['apply_patch', {patch:'*** Begin Patch\n*** Update File: .env\n+A=1\n*** End Patch'}],
+  ['get_file', {name:'.env'}],
+];
+// These name no closed file: the words .env stand in a text, in what is looked for or in a page on another computer.
+const PASSED = [
+  ['read_file', {filename:'README.md'}],
+  ['read_file', {path:'.env.example'}],
+  ['read_file', {relative_path:'config/app.json'}],
+  ['list_directory', {path:'.'}],
+  ['list_directory', {path:'config'}],
+  ['list_directory', {directory:'DIR'}],
+  ['search', {query:'.env',path:'.'}],
+  ['search_files', {pattern:'.env',path:'.'}],
+  ['grep', {regex:'\\.env',include:'.env*',path:'src'}],
+  ['write_file', {path:'notes.txt',content:'.env'}],
+  ['write_file', {path:'notes.txt',content:'Copy .env.example to .env and fill it in.'}],
+  ['edit_file', {path:'README.md',old_string:'.env',new_string:'.env.local'}],
+  ['edit_file', {path:'README.md',edits:[{oldText:'.env',newText:'.env.local'}]}],
+  ['str_replace_editor', {command:'create',path:'notes.txt',file_text:'.env'}],
+  ['create_issue', {title:'.env',body:'The .env file is missing'}],
+  ['create_issue', {labels:['.env'],title:'x'}],
+  ['send_message', {to:'.env',text:'read .env'}],
+  ['ask', {prompt:'What is in .env?'}],
+  ['ask', {question:'.env'}],
+  ['fetch', {url:'https://example.com/.env'}],
+  ['fetch', {url:'https://example.com/docs?file=.env'}],
+  ['get', {uri:'repo://docs/readme'}],
+  ['run_command', {command:'npm test'}],
+  ['run_command', {command:'git status && git diff --stat'}],
+  ['run_command', {command:'echo ".env" >> .gitignore'}],
+  ['run_command', {command:'grep -rn ".env" README.md'}],
+  ['run_command', {command:'grep -rn "\\.env" README.md'}],
+  ['run_command', {command:"rg '\\.env' ."}],
+  ['run_command', {command:'git commit -m ".env"'}],
+  ['run_command', {command:'git commit -am "Read .env at start"'}],
+  ['run_command', {command:"sed -i 's/.env/.env.local/' README.md"}],
+  ['run_command', {command:'cat > notes.txt <<EOF\nput it in\n.env\nEOF'}],
+  ['run_command', {command:'cat .env.example'}],
+  ['run_command', {command:'ls *'}],
+  ['run_command', {command:'cat *'}],
+  ['run_command', {command:'cat README.md | grep .env'}],
+  ['run_command', {command:'ls # .env'}],
+  ['run_command', {cmd:['git','commit','-m','.env']}],
+  ['run_command', {command:'node --env=production app.js'}],
+  ['query', {sql:"select * from t where name = '.env'"}],
+  ['log', {level:'info',message:'.env'}],
+  ['run', {args:['--port','3000']}],
+  ['remember', {key:'setup',value:'.env'}],
+  ['call', {arguments:'{"query":".env"}'}],
+  ['read_file', {path:'environment.md'}],
+  ['convert', {input:'data:text/plain,hello'}],
+  ['think', {thought:'I should not open .env'}],
+  ['run_python', {code:'print(1)'}],
+];
+{
+  const call = ([name, args], id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+  const r = await talk('enforce', [...REFUSED, ...PASSED].map(call));
+  const told = (id) => find(r, id)?.result?.content?.[0]?.text ?? '';
+  REFUSED.forEach((one, i) => is(`refused: ${JSON.stringify(one)}`, told(i).startsWith('GUARDS.md deny_paths blocked'), told(i)));
+  PASSED.forEach((one, i) => is(`passed on: ${JSON.stringify(one)}`, told(REFUSED.length + i) === 'done', told(REFUSED.length + i)));
+  is('the refusal names the file', told(25) === 'GUARDS.md deny_paths blocked MCP tool "run_command" on ".env"', told(25));
+}
+{
+  const at = (method, uri, i) => ({ jsonrpc: '2.0', ...(i === undefined ? {} : { id: i }), method: `resources/${method}`, params: { uri } });
+  const closed = ['file:///x/.env', 'file:.env', 'x://h/a?file=.env', 'x://.env', 'x://h/%2eenv', 'git://r/blob/.env/raw'];
+  const r = await talk('enforce', [...closed.map((uri, i) => at('read', uri, i)), ...closed.map((uri, i) => at('subscribe', uri, 10 + i)), at('subscribe', 'file:///x/README.md', 20), at('subscribe', 'file:///y/.env')]);
+  closed.forEach((uri, i) => is(`neither read nor watched: ${uri}`, Boolean(find(r, i)?.error && find(r, 10 + i)?.error), JSON.stringify(r.answers)));
+  is('an open file can be watched', find(r, 20)?.result?.content?.[0]?.text === 'done' && r.got.trim().split('\n').length === 2, JSON.stringify(r));
 }
 
 console.log(wrong ? `${wrong} wrong` : 'mcp-wrap: single calls, batches and calls without an id are all right');

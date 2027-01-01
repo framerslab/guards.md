@@ -28,6 +28,7 @@ import {
   createGuardPipeline,
   createStreamProcessor,
   compilePathGlob,
+  filesInCall,
   guardStreamSync,
   isSelfProtectedPath,
   isShownFile,
@@ -35,6 +36,7 @@ import {
   mergeGuardsPolicies,
   parseGuardsFile,
   parseSubfolderPolicy,
+  pathSpellings,
   policyToScanOptions,
   redactFieldName,
   redactHits,
@@ -10564,70 +10566,52 @@ function rpcIdKey(id) {
   return `${typeof id}:${String(id)}`;
 }
 
-function uriOrPathToRelCheckPaths(dir, rawCandidate) {
-  let cleaned = String(rawCandidate || '').trim();
-  if (!cleaned) return [];
-  if (cleaned.startsWith('file://')) {
+// A path or an address, as the paths it has in this project: as it is written, and where a link leads.
+function uriOrPathToRelCheckPaths(dir, rawCandidate, paths = pathSpellings(rawCandidate)) {
+  const out = new Set();
+  for (const cleaned of paths) {
+    const abs = path.isAbsolute(cleaned) ? path.resolve(cleaned) : path.resolve(dir, cleaned);
+    let real = abs;
     try {
-      const u = new URL(cleaned);
-      cleaned = decodeURIComponent(u.pathname);
+      real = fs.realpathSync(abs);
     } catch {
-      cleaned = cleaned.slice('file://'.length);
+      real = abs;
     }
-  } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(cleaned)) {
-    try {
-      const u = new URL(cleaned);
-      cleaned = decodeURIComponent(u.pathname).replace(/^\/+/, '');
-    } catch {
-      return [cleaned];
+    out.add(cleaned.replace(/\\/g, '/').replace(/^(?:\.\/)+/, ''));
+    for (const target of [abs, real]) {
+      const rel = path.relative(dir, target).replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+      if (rel && !rel.startsWith('../') && rel !== '..') out.add(rel);
+      else out.add(target.replace(/\\/g, '/').replace(/^\/+/, ''));
     }
-  }
-  const abs = path.isAbsolute(cleaned) ? path.resolve(cleaned) : path.resolve(dir, cleaned);
-  let real = abs;
-  try {
-    real = fs.realpathSync(abs);
-  } catch {
-    real = abs;
-  }
-  const out = new Set([cleaned.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '')]);
-  for (const target of [abs, real]) {
-    const rel = path.relative(dir, target).replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
-    if (rel && !rel.startsWith('../') && rel !== '..') out.add(rel);
-    else out.add(target.replace(/\\/g, '/').replace(/^\/+/, ''));
   }
   return Array.from(out);
 }
 
-const MCP_PATH_KEY_SET = new Set([
-  'path', 'file_path', 'filePath', 'uri', 'file', 'target', 'target_file',
-  'targetFile', 'source', 'destination', 'directory', 'notebook_path', 'notebookPath',
-]);
-
 const MCP_READONLY_TOOL_RE = /^(?:read|get|view|list|search|stat|head|tail|inspect|describe|find|grep)(?:_|-|$)/i;
 
-function extractMcpPathCandidates(args) {
-  const out = [];
-  const walk = (node) => {
-    if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node)) {
-      for (const item of node) walk(item);
-      return;
-    }
-    for (const [k, v] of Object.entries(node)) {
-      if (MCP_PATH_KEY_SET.has(k) && typeof v === 'string' && v) {
-        out.push(v);
-      } else if ((k === 'paths' || k === 'files' || k === 'uris') && Array.isArray(v)) {
-        for (const p of v) {
-          if (typeof p === 'string' && p) out.push(p);
-          else if (p && typeof p === 'object') walk(p);
-        }
-      } else if (v && typeof v === 'object') {
-        walk(v);
-      }
+// The files a call names, each with its paths in this project. A text under a name that says nothing counts when such a file is there, and
+// a command with a star in it names the files that fit.
+function mcpFilesInCall(dir, toolName, args) {
+  const isThere = (one) => {
+    try {
+      return !/^[\\/]{2}/.test(one) && !fs.statSync(path.resolve(dir, one)).isDirectory(); // on Windows // is another computer
+    } catch {
+      return false;
     }
   };
-  walk(args);
-  return Array.from(new Set(out));
+  const fitting = (one) => {
+    const at = one.lastIndexOf('/') + 1;
+    const fits = compilePathGlob(`/${one.slice(at).replace(/\[[^\]]*\]/g, '?')}`);
+    try {
+      return fs.readdirSync(path.resolve(dir, one.slice(0, at) || '.')).filter((name) => (name[0] !== '.' || one[at] === '.') && fits.test(name)).map((name) => one.slice(0, at) + name);
+    } catch {
+      return [];
+    }
+  };
+  return filesInCall(toolName, args, isThere).map(({ named, paths, inCommand, pattern }) => {
+    const all = pattern ? [...paths, ...paths.filter((one) => /[*?[]/.test(one.slice(one.lastIndexOf('/') + 1))).flatMap(fitting)] : paths;
+    return { named, inCommand, checkPaths: uriOrPathToRelCheckPaths(dir, '', all) };
+  });
 }
 
 function scrubMcpValue(val, scanOpts, stats, shouldRedact, name = '') {
@@ -10760,7 +10744,7 @@ function cmdMcpWrap(args) {
     }
     const isRequest = typeof msg.method === 'string' && hasJsonRpcId(msg);
     // A call without an id waits for no answer, but a server can still run it. No MCP client sends one.
-    if (!isRequest && !dryRun && (msg.method === 'tools/call' || msg.method === 'resources/read')) {
+    if (!isRequest && !dryRun && (msg.method === 'tools/call' || msg.method === 'resources/read' || msg.method === 'resources/subscribe')) {
       process.stderr.write(`guards-md mcp-wrap: a ${msg.method} without an id was not passed on.\n`);
       return;
     }
@@ -10769,11 +10753,9 @@ function cmdMcpWrap(args) {
       const toolName = String(msg.params?.name || '');
       const toolArgs = msg.params?.arguments ?? {};
       const isReadOnlyTool = MCP_READONLY_TOOL_RE.test(toolName);
-      const pathCandidates = extractMcpPathCandidates(toolArgs);
 
-      for (const rawCand of pathCandidates) {
-        const checkPaths = uriOrPathToRelCheckPaths(dir, rawCand);
-        if (!isReadOnlyTool && checkPaths.some((p) => isSelfProtectedPath(p, dir))) {
+      for (const { named: rawCand, inCommand, checkPaths } of mcpFilesInCall(dir, toolName, toolArgs)) {
+        if (!isReadOnlyTool && !inCommand && checkPaths.some((p) => isSelfProtectedPath(p, dir))) {
           const reason = `GUARDS.md self-protection blocked MCP tool "${toolName}" on "${rawCand}"`;
           if (!dryRun) {
             if (jsonrpcErrors) {
@@ -10822,7 +10804,7 @@ function cmdMcpWrap(args) {
       }
     }
 
-    if (msg.method === 'resources/read' && isRequest) {
+    if ((msg.method === 'resources/read' || msg.method === 'resources/subscribe') && isRequest) {
       const uri = String(msg.params?.uri || '');
       const checkPaths = uriOrPathToRelCheckPaths(dir, uri);
       if (checkPaths.some((p) => matchDenyPath(p, policy.piiRedaction.denyPaths))) {

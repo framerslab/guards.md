@@ -616,8 +616,8 @@ async function answer(id) {
   for (const [name, replace, line] of [
     ['Start again', () => press('wb-reset-btn'), 'Started again. ' + undo],
     ['Use this one', () => examples()[2].fire('click'), 'The example “Medical records” is loaded. ' + undoThere],
-    ['Write it for me', describe, undo],
-    ['Write it for me, twice', async () => { await describe(); await describe(); }, undo],
+    ['Write it', describe, undo],
+    ['Write it, twice', async () => { await describe(); await describe(); }, undo],
     ['two examples in a row', async () => { await examples()[2].fire('click'); await examples()[3].fire('click'); }, 'The example “Customer support” is loaded. ' + undoThere],
   ]) {
     await visit('source');
@@ -648,7 +648,7 @@ async function answer(id) {
     assert.equal(again().textContent, 'Start again', name);
     assert.equal(byId('wb-said').textContent, '', name);
   }
-  // "Write it for me" leaves AGENTS.md alone. What was written there counts afterwards as well.
+  // "Write it" leaves AGENTS.md alone. What was written there counts afterwards as well.
   await visit('source');
   await press('wb-src-tab-agents');
   await change('wb-source-textarea', 'My agents');

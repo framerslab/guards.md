@@ -16,7 +16,7 @@ npx guards-md init --hooks
 
 It writes GUARDS.md into your repository, adds a short note to your AGENTS.md, and sets up the check in Claude Code, Codex, OpenCode, and in Antigravity, Cursor and others that are on your computer. In Codex, approve the check once in `/hooks`.
 
-GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiMgZm9yIE1DUCBzZXJ2ZXJzIGFuZCB5b3VyIGFwcApib3VuZGFyaWVzOgogIHRvb2xfY2FsbDogYmxvY2tfc2VjcmV0cwogIHRvb2xfb3V0cHV0OiByZWRhY3QKICBzdHJlYW1fb3V0cHV0OiByZWRhY3QKLS0tCg)
+GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiMgTUNQIHNlcnZlcnMsIHlvdXIgYXBwCmJvdW5kYXJpZXM6CiAgdG9vbF9jYWxsOiBibG9ja19zZWNyZXRzCiAgdG9vbF9vdXRwdXQ6IHJlZGFjdAogIHN0cmVhbV9vdXRwdXQ6IHJlZGFjdAotLS0K)
 
 ```
 ---
@@ -26,7 +26,7 @@ pii_redaction:
   deny_paths:
     - ".env*"
     - "*.pem"
-# for MCP servers and your app
+# MCP servers, your app
 boundaries:
   tool_call: block_secrets
   tool_output: redact
@@ -351,7 +351,7 @@ We keep a list of shell commands an agent might try. The check has to refuse 1,7
 | Get past the check in ways that reviewers found | 617 | Refused |
 | Everyday work, and commands that only look like the ones above | 1,373 | Let through |
 
-[The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work it refused 9. Five read a real `.env` or key file, one would have skipped the check before a commit, one searched a folder too large to look through first, and two were harmless one-line programs.
+[The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work, version 1.3.7 refused 16. Six of them read a real `.env` or key file, one would have skipped the check before a commit, six searched folders that were too large to look through in time, and three were harmless.
 
 ### Installing and removing
 
@@ -452,7 +452,7 @@ One rule is about the file next door: `AGENTS.md` **MUST NOT** tell an agent to 
 - Streaming: Same result as scanning the whole response
 - Session vault and memory writes
 - Rules for implementations in other languages
-- Set up once, then enforce on every turn
+- Set up once, then check on every turn
 - Known limits and v1.1 drafts
 - Governance
 
@@ -567,9 +567,9 @@ All conformant `GUARDS.md` runtimes **MUST** work inside streaming agent loops (
 
 | Stage | Check points | Flow API | Execution rules |
 | --- | --- | --- | --- |
-| **Streamed reply chunks** | stream_output | createGuardTransformStream() / guardStream() | Processes chunks via `push(chunk) -> flush()`, keeping 96 characters of emitted left context by default and holding back `holdback_chars` (256) of trailing text, extending up to `max_token_chars` (2048) while a candidate token or multi-part secret prefix touches the end of the buffer. |
-| **Complete messages and tool frames** | input, tool_call, tool_output | guardInput() / guardToolCall() / PreToolUse | Evaluates complete input messages, assembled JSON tool arguments at `content_block_stop` or `function_call_arguments.done`, and tool results synchronously before side effects run. |
-| **When saving memory after a stream** | memory_write | await guardMemoryWrite() at flush() | Scrubs pattern matches locally before calling an optional single-call classifier (`PremiseGuard`) prior to durable storage, adding 0 ms to Time-To-First-Token unless synchronous `stream_output: block` buffering is configured. |
+| Streamed reply chunks | stream_output | createGuardTransformStream() / guardStream() | Processes chunks via `push(chunk) -> flush()`, keeping 96 characters of emitted left context by default and holding back `holdback_chars` (256) of trailing text, extending up to `max_token_chars` (2048) while a candidate token or multi-part secret prefix touches the end of the buffer. |
+| Complete messages and tool frames | input, tool_call, tool_output | guardInput() / guardToolCall() / PreToolUse | Evaluates complete input messages, assembled JSON tool arguments at `content_block_stop` or `function_call_arguments.done`, and tool results synchronously before side effects run. |
+| When saving memory after a stream | memory_write | await guardMemoryWrite() at flush() | Scrubs pattern matches locally before calling an optional single-call classifier (`PremiseGuard`) prior to durable storage, adding 0 ms to Time-To-First-Token unless synchronous `stream_output: block` buffering is configured. |
 
 Across standard response payloads, splitting a UTF-8 or UTF-16 stream at arbitrary chunk boundaries **MUST** produce the same redacted output as scanning the full response in one pass:
 
@@ -1258,7 +1258,7 @@ If your company decides which packages may be used, point the tool at your own l
 ```
 npx guards-md catalog --catalog ./internal/catalog.json
 
-# or for every call on this machine
+# or for this machine
 export GUARDS_CATALOG_URL="https://packages.example.com/guards/catalog.json"
 ```
 
@@ -1290,8 +1290,11 @@ export const guards = createGuardPipeline({
 Both commands work offline once the package is on the machine.
 
 ```
-npx guards-md check .              # every GUARDS.md in this repository
-npx guards-md verify-conformance   # the 69 shared test cases
+# every GUARDS.md here
+npx guards-md check .
+
+# the 69 shared test cases
+npx guards-md verify-conformance
 ```
 
 ---
@@ -1364,12 +1367,12 @@ A repository can hold three files for AI tools, and their names look alike. They
 
 ```
 shop/
-├── AGENTS.md                 how to build and test the shop
-├── GUARDS.md                 .env files and keys stay closed
-├── .guards/                  the check, written by the installer
-├── docs/public/llms.txt      goes on the documentation site
+├── AGENTS.md             how to build and test the shop
+├── GUARDS.md             .env files and keys stay closed
+├── .guards/              the check, written by the installer
+├── docs/public/llms.txt  goes on the documentation site
 └── services/payments/
-    └── GUARDS.md             closes the settlement files as well
+    └── GUARDS.md         closes the settlement files as well
 ```
 
 The second GUARDS.md is for the payments team. It can close more files in its own folder. It cannot open what the file at the top has closed, unless the file at the top allows that.
@@ -1382,7 +1385,8 @@ With GUARDS.md a program looks at the call before the file is opened. This is wh
 
 ```
 { "tool_name": "Read",
-  "tool_input": { "file_path": "services/payments/.env.production" } }
+  "tool_input": {
+    "file_path": "services/payments/.env.production" } }
 ```
 
 And this is what comes back, with an exit code that tells Claude Code not to go on:
@@ -1395,7 +1399,8 @@ You can try that without an agent, in a repository that has the check:
 
 ```
 echo '{"tool_name":"Read","tool_input":{"file_path":".env"}}' \
-  | node .guards/deny-paths-hook.mjs --agent claude; echo "exit $?"
+  | node .guards/deny-paths-hook.mjs --agent claude
+echo "exit $?"
 ```
 
 ### Which ones do you need?
@@ -1444,7 +1449,8 @@ pii_redaction:
   presets: [secrets, pii]
   vault_enabled: true
   vault_allow_tools:
-    lookup_customer: ["email"]   # this tool may get the real email address
+    # may get the real address
+    lookup_customer: ["email"]
   deny_paths:
     - "**/.env"
 ---
@@ -1510,7 +1516,9 @@ We count page views, and clicks on buttons such as Copy, Share and the menu. For
 
 The counter is [Plausible](https://plausible.io/data-policy), on a server of our own at `analytics.manic.agency`, which Manic Agency LLC runs for us. It uses the IP address and the browser to tell visits apart within one day and to work out country, region and city, and then drops both: they are not stored. What stays are counts, without an end date. We do not sell them or give them to anybody.
 
-If your browser sends Global Privacy Control or Do Not Track, nothing is counted. You can also turn it off here:
+If your browser sends Global Privacy Control or Do Not Track, nothing is counted. You can also turn it off here.
+
+Counting in this browser:
 
 ### What our servers see
 

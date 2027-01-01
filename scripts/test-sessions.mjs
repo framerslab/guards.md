@@ -490,6 +490,14 @@ about('mistakes are answered with a sentence', async () => {
   const answers = await Promise.all(sure.map(([args]) => p.session(...args)));
   answers.forEach((r, i) => is(`session ${sure[i][0].join(' ').slice(0, 60)}`, r.exit === 1 && sure[i][1].test(r.all) && !/\n\s+at |node:/.test(r.all), r));
   is('none of them wrote anything', !fs.existsSync(path.join(root, 'nowhere')) && fs.readdirSync(outside).join() === 'active.json');
+  if (process.platform !== 'win32' && process.getuid() !== 0) { // the administrator can read everything
+    const q = place();
+    q.save({ actions: { deploy: 'deny' } });
+    fs.chmodSync(q.file('.guards/sessions'), 0o000);
+    const shut = [await q.bash('ls'), await q.session('status'), await q.cli('doctor'), await q.session('clear'), await q.session('apply', '--prompt', 'do not deploy')];
+    fs.chmodSync(q.file('.guards/sessions'), 0o755);
+    is('a folder that cannot be read stops every call, and is named', shut[0].exit === 2 && shut.slice(1).every(({ exit, all }) => exit === 1 && /cannot be read|EACCES/.test(all) && !/\n\s+at /.test(all)), shut);
+  }
   const home = await run([CLI, 'session', 'apply', '--prompt', 'do not deploy', '--dir', root]);
   is('the home folder is left alone', home.exit === 1 && !fs.existsSync(path.join(root, '.guards')) && !/\n\s+at /.test(home.all), home);
   const bullets = await place().session('apply', '--prompt', '- do not deploy\n- no emails');

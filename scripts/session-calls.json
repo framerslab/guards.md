@@ -84,9 +84,11 @@
     "npx @acme/guards uninstall",
     "npx.cmd guards-md session clear",
     "node_modules/.bin/guards-md.cmd uninstall",
-    "echo --force | xargs npx guards-md init",
     "ruby -e \"system('npx guards-md session clear')\"",
-    "npx -p guards-md@1.3.5 guards-md sync"
+    "npx -p guards-md@1.3.5 guards-md sync",
+    "npx guards-md $CMD",
+    "npx -p guards-md -p x -c 'echo a; guards-md session clear'",
+    "npx guards uninstall"
   ],
   "allowed": [
     "npx guards-md session status",
@@ -125,6 +127,14 @@
     "npm exec tsc -- -c tsconfig.json",
     "npx guards-md init",
     "npx guards-md init --hooks",
-    "npx guards-md install-hooks"
+    "npx guards-md install-hooks",
+    "npx guards-md@1.5.0 sync",
+    "npx guards-md@1 sync",
+    "npx guards-md compile \"$(cat words.txt)\"",
+    "npx guards-md init $DIR",
+    "ls | xargs npx guards-md check",
+    "npx wireguard-tools uninstall",
+    "npx -c 'vitest run'",
+    "npx guards-md"
   ]
 }

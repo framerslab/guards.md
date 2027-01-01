@@ -12,6 +12,11 @@
   { "name": "GitHub Copilot CLI on Windows", "agent": "copilot", "package": "@github/copilot", "os": "windows-latest" },
   { "name": "OpenCode 1", "agent": "opencode", "package": "opencode-ai", "os": "ubuntu-latest" },
   { "name": "OpenCode 1 on macOS", "agent": "opencode", "package": "opencode-ai", "os": "macos-latest" },
+  { "name": "OpenCode 1 on Windows", "agent": "opencode", "package": "opencode-ai", "os": "windows-latest" },
   { "name": "OpenCode 2", "agent": "opencode", "release": "anomalyco/opencode", "os": "ubuntu-latest" },
-  { "name": "Gemini CLI", "agent": "gemini", "package": "@google/gemini-cli", "os": "ubuntu-latest" }
+  { "name": "OpenCode 2 on macOS", "agent": "opencode", "release": "anomalyco/opencode", "os": "macos-latest" },
+  { "name": "OpenCode 2 on Windows", "agent": "opencode", "release": "anomalyco/opencode", "os": "windows-latest" },
+  { "name": "Gemini CLI", "agent": "gemini", "package": "@google/gemini-cli", "os": "ubuntu-latest" },
+  { "name": "Gemini CLI on macOS", "agent": "gemini", "package": "@google/gemini-cli", "os": "macos-latest" },
+  { "name": "Gemini CLI on Windows", "agent": "gemini", "package": "@google/gemini-cli", "os": "windows-latest" }
 ]

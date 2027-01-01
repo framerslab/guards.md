@@ -724,6 +724,18 @@ group(() => {
 });
 
 group(() => {
+  const p = place('compile to a file and report in JSON');
+  const args = ['compile', 'A Node app', '--out', 'GUARDS.md', '--json'];
+  const dry = p.cli(...args, '--dry-run');
+  is('a preview writes nothing', dry.json?.markdown && !p.has('GUARDS.md'), dry.out);
+  const r = p.cli(...args);
+  is('JSON names the file and gives its exact text', r.exit === 0 && r.json?.outPath === p.file('GUARDS.md') && p.same('GUARDS.md', r.json.markdown), r.out);
+  p.put('GUARDS.md', 'Our policy\n');
+  const again = p.cli(...args);
+  is('JSON still requires permission to overwrite', again.exit === 1 && p.same('GUARDS.md', 'Our policy\n') && again.err.includes('--force'), again.out);
+});
+
+group(() => {
   const p = place('help for init');
   const r = p.cli('--help');
   is('the init line offers git hooks', /^  guards-md init .*\[--git\]/m.test(r.out), r.out);

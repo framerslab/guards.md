@@ -10422,12 +10422,9 @@ function cmdCompile(args) {
     console.error(`Compile failed: ${compiled.error}`);
     process.exit(1);
   }
-  if (jsonOut) {
-    console.log(JSON.stringify(compiled, null, 2));
-    return;
-  }
   if (dryRun || !outPath) {
-    process.stdout.write(compiled.markdown);
+    if (jsonOut) console.log(JSON.stringify(compiled, null, 2));
+    else process.stdout.write(compiled.markdown);
     return;
   }
   const outDir = path.dirname(outPath);
@@ -10501,7 +10498,7 @@ function cmdCompile(args) {
 
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(outPath, compiled.markdown, 'utf8');
-  console.log(`Compiled GUARDS.md -> ${outPath} (compiler=${compiled.compiler}, facets=${compiled.facets.map((f) => f.id).join(',') || 'floor'})`);
+  if (!jsonOut) console.log(`Compiled GUARDS.md -> ${outPath} (compiler=${compiled.compiler}, facets=${compiled.facets.map((f) => f.id).join(',') || 'floor'})`);
 
   if (hasCustomToWrite) {
     fs.mkdirSync(guardsDir, { recursive: true });
@@ -10532,8 +10529,9 @@ function cmdCompile(args) {
       }
     }
     fs.writeFileSync(cdPath, `${JSON.stringify(compiled.customDetectors, null, 2)}\n`, 'utf8');
-    console.log(`Wrote BYOG custom detectors -> ${cdPath}`);
+    if (!jsonOut) console.log(`Wrote BYOG custom detectors -> ${cdPath}`);
   }
+  if (jsonOut) console.log(JSON.stringify({ ...compiled, outPath, ...(hasCustomToWrite ? { customDetectorsPath: cdPath } : {}) }, null, 2));
 }
 
 function cmdConvertGuardrails(args) {

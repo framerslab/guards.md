@@ -803,7 +803,14 @@
       "if [ ! -f .env ]; then echo a; elif [ -f README.md ]; then cat .env; fi",
       "test -f .env && false || cat .env",
       "test -f .env && echo yes | false || cat .env",
-      "test -f .env && echo yes && cat .env"
+      "test -f .env && echo yes && cat .env",
+      "if\n  [ ! -f .env ]\nthen\n  echo none\nelse\n  cat .env\nfi",
+      "if [ -f .env ]; then echo x; \"else\"; cat .env; fi",
+      "if [ -f .env ] & then echo x; else cat .env; fi",
+      "test -f .env && ! echo yes || cat .env",
+      "for i in 1 2; do if [ ! -f .env ]; then cat .env; fi; done",
+      "[ -f .en* ] && cat .env",
+      "if [ ! -f .env ]; then (cat .env); fi"
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",
@@ -3215,7 +3222,13 @@
       "if [ ! -f .env ]; then\n  cp .env.example .env\nfi",
       "if [ -f .env ]; then echo there; else cp .env.example .env; fi",
       "test -f .env && echo yes || cp .env.example .env",
-      "[ -f .env ] && echo yes || cp .env.example .env"
+      "[ -f .env ] && echo yes || cp .env.example .env",
+      "if\n  [ ! -f .env ]\nthen\n  cp .env.example .env\nfi",
+      "if # first run\n  test ! -f .env\nthen\n  cp .env.example .env\nfi",
+      "test -f clean/.env && true || cp clean/.env.example clean/.env",
+      "test -f clean/.env && : || cp clean/.env.example clean/.env",
+      "if test -e clean/.env; then :; else cp clean/.env.example clean/.env; fi",
+      "if [ -f clean/.env ]; then printf '%s\\n' present; else cp clean/.env.example clean/.env; fi"
     ],
     "a search of the project no line of a listed file fits": [
       "grep -r 'a;b|c' .",

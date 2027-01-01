@@ -2322,7 +2322,7 @@ function runHookRuntime(deps) {
       endWord();
       const some = cmd.words.length + cmd.from.length + cmd.to.length > 0;
       let lead = 0;
-      while (lead < cmd.words.length && RESERVED_RE.test(cmd.words[lead].text)) lead += 1;
+      while (lead < cmd.words.length && !cmd.words[lead].quoted && RESERVED_RE.test(cmd.words[lead].text)) lead += 1;
       const front = cmd.words.slice(0, lead).map((w) => w.text);
       const first = cmd.words[lead] ? cmd.words[lead].text : '';
       if (first === 'case') cases += 1;
@@ -2632,6 +2632,46 @@ function runHookRuntime(deps) {
   }
 
   const hasPattern = (glob) => /[*?[]/.test(glob.replace(/\\[\s\S]/g, ''));
+  /**
+   * if [ ! -f x ]; then … else … fi, where the line starts with it: the commands of the part that never runs, because its one test rules
+   * it out. `truth` says of a command whether it holds, where that can be told. This is said of the plain form alone: one command decides,
+   * ended by ; or a new line, and only simple commands stand between the keywords. With anything else no part is left out.
+   */
+  const ruledOutOf = (commands, truth) => {
+    const none = new Set();
+    const parts = { then: [], else: [] };
+    let part = '';
+    let test = null;
+    for (const c of commands) {
+      const front = c.front.join(' ');
+      const bare = c.words.length === c.front.length && c.from.length + c.to.length + c.stdin.length === 0; // the keyword alone in its line
+      if (part === 'then' || part === 'else') {
+        if (c.sub !== 0) continue; // inside $( ): judged by itself
+        if (front === 'fi') return c.then === '&' || c.scope !== '' ? none : new Set(test === true ? parts.else : test === false ? parts.then : []);
+        if (front === 'else' && part === 'then') part = 'else';
+        else if (front !== '') return none;
+        if (c.scope !== '' || c.list || /^(?:for|foreach|select|case|repeat|\[\[)$/.test(c.words[c.front.length] ? c.words[c.front.length].text : '')) return none;
+        if (!bare) parts[part].push(c);
+      } else if (c.scope !== '' || c.sub !== 0) {
+        return none;
+      } else if (part === '') {
+        if (front !== 'if') return none;
+        part = 'if';
+        if (!bare) [part, test] = ['decided', c];
+      } else if (part === 'if') {
+        if (front !== '') return none;
+        [part, test] = ['decided', c];
+      } else if (front === 'then' && /^[;\n]$/.test(test.then)) {
+        part = 'then';
+        test = truth(test);
+        if (test === undefined || c.list || /^(?:for|foreach|select|case|repeat|\[\[)$/.test(c.words[1] ? c.words[1].text : '')) return none;
+        if (!bare) parts.then.push(c);
+      } else {
+        return none;
+      }
+    }
+    return none;
+  };
 
   // The paths a word with * ? or [ ] in it opens to, looked up folder by folder as a shell does.
   function matchingPaths(cwd, glob, dotted) {
@@ -6245,7 +6285,7 @@ function runHookRuntime(deps) {
           const spares = has(/^(?:-(?!-)[A-Za-z]*n[A-Za-z]*|--no-clobber|--update=none|--ignore-existing)$/) && (head === 'rsync' || (/^(?:cp|mv)$/.test(head) && !has(/^(?:-(?!-)[A-Za-z]*[fi][A-Za-z]*|--force|--interactive(?:=.*)?)$/))); // what is there stays. Of -n, -f and -i the last one counts
           const flat = has(/^(?:-(?!-)[A-Za-z]*T[A-Za-z]*|--no-target-directory)$/);
           // cp .env.example .env: a file that is not there yet, made from one that is meant to be shown.
-          const fresh = Boolean(target) && COPIER_RE.test(head) && sources.length === 1 && isShownFile(sources[0].text, '') && !deniedByName(sources[0].text) && !target.text.includes(UNKNOWN) && !exists(cwd, target.text) && !hasPattern(target.glob || target.text) && linked.size === 0 && units.every((v) => v.c.n >= c.n || v.own.length === 0 || /^(?:cd|pushd|mkdir|echo|test|\[)$/.test(v.head)); // nothing before it in this line can have made the file
+          const fresh = Boolean(target) && COPIER_RE.test(head) && sources.length === 1 && isShownFile(sources[0].text, '') && !deniedByName(sources[0].text) && !target.text.includes(UNKNOWN) && !exists(cwd, target.text) && !hasPattern(target.glob || target.text) && linked.size === 0 && units.every((v) => v.c.n >= c.n || v.own.length === 0 || /^(?:cd|pushd|mkdir|echo|printf|true|:|test|\[)$/.test(v.head)); // nothing before it in this line can have made the file
           const isThere = isFolder(hPath.resolve(cwd, to || '.')) || /[\\/]$/.test(to || '');
           const remote = /^(?:[\w.-]+@)?[\w.-]+:(?!\\)/.test(to || '') && !exists(cwd, to); // deploy@host:/srv/app
           const away = remote || (to || '').includes(UNKNOWN);
@@ -6321,6 +6361,7 @@ function runHookRuntime(deps) {
         const at = u.c.words.findIndex((w) => /^(?:test|\[)$/.test(w.text));
         if (u.c.words.slice(0, at).some((w) => w.text === '!')) return undefined;
         const words = u.own.slice(1).map((w) => w.text).filter((text) => text !== ']');
+        if (u.own.slice(1).some((w) => hasPattern(w.glob || '') || w.text.startsWith('~'))) return undefined; // what it opens to is not known here
         const not = words[0] === '!';
         const [flag, file] = not ? words.slice(1) : words;
         if (!/^-[efs]$/.test(flag || '') || !file || words.length !== (not ? 3 : 2) || file.includes(UNKNOWN)) return undefined;
@@ -6341,44 +6382,25 @@ function runHookRuntime(deps) {
       const around1 = running;
       const first = units.find((v) => v.own.length > 0);
       // What only says something holds: test -f x && echo there || …
-      const says = (v) => Boolean(v) && /^(?:echo|true|:)$/.test(v.head) && v.c.to.length === 0 && v.c.from.length === 0;
-      // if [ ! -f x ]; then … else … fi, for each scope: the part a command stands in, and whether the one test in front of it held.
-      const branches = new Map();
-      const fronts = new Set();
-      units.forEach((u, k) => {
+      const says = (v) => Boolean(v) && /^(?:echo|true|:)$/.test(v.head) && v.c.front.length === 0 && v.c.to.length === 0 && v.c.from.length === 0;
+      const neverRun = depth === 0 ? ruledOutOf(commands, (c) => (first && first.c === c && units.filter((v) => v.c === c).length === 1 ? truthOf(first) : undefined)) : new Set();
+      const trails = new Map(); // for each scope, the last unit of every command so far
+      units.forEach((u) => {
         const kinds = u.c.loops.map((id) => run.kinds.get(id));
-        const before = units.slice(0, k).filter((v) => v.c !== u.c && v.c.scope === u.c.scope).pop();
+        if (!trails.has(u.c.scope)) trails.set(u.c.scope, []);
+        const trail = trails.get(u.c.scope);
+        if (trail.length > 0 && trail[trail.length - 1].c === u.c) trail.pop();
+        const before = trail[trail.length - 1];
         let held = depth === 0 && before === first && /^(?:&&|\|\|)$/.test(u.c.joined) ? truthOf(before) : undefined; // nothing of this line ran before it
-        if (held === undefined && depth === 0 && u.c.joined === '||' && says(before) && before.c.joined === '&&') {
-          const test = units.slice(0, units.indexOf(before)).filter((v) => v.c !== before.c && v.c.scope === before.c.scope).pop();
-          if (test && test === first && truthOf(test) === true) held = true; // the test held and the word after it was said, so what follows || is left
-        }
-        if (!branches.has(u.c.scope)) branches.set(u.c.scope, []);
-        const parts = branches.get(u.c.scope);
-        if (!fronts.has(u.c)) {
-          fronts.add(u.c);
-          for (const w of u.c.front || []) {
-            const top = parts[parts.length - 1];
-            if (w === 'if') parts.push({ test: u, part: 'if', only: true, truth: undefined, more: false });
-            else if (w === 'fi') parts.pop();
-            else if (top && w === 'then') {
-              top.truth = top.part === 'if' && top.only && !top.more && depth === 0 && top.test === first ? truthOf(top.test) : undefined;
-              top.part = 'then';
-            } else if (top && w === 'elif') {
-              top.part = 'elif';
-              top.more = true;
-            } else if (top && w === 'else') top.part = top.more ? 'elif' : 'else';
-          }
-          const top = parts[parts.length - 1];
-          if (top && top.part === 'if' && top.test.c !== u.c) top.only = false; // more than one command decides
-        }
-        const ruledOut = parts.some((one) => (one.part === 'then' && one.truth === false) || (one.part === 'else' && one.truth === true));
+        // test -f x && echo there || …: where the test holds and the word is said, what follows || is left.
+        if (depth === 0 && u.c.joined === '||' && kinds.length === 0 && says(before) && before.c.joined === '&&' && trail[trail.length - 2] === first && truthOf(first) === true) held = true;
+        trail.push(u);
         running = {
           c: u.c,
           prev: before ? before.c : null,
           joined: u.c.joined,
           looped: Boolean(around1 && around1.looped) || kinds.some((kindOf) => /^(?:for|while|until)$/.test(kindOf)),
-          never: Boolean(around1 && around1.never) || (u.c.joined === '||' && held === true) || (u.c.joined === '&&' && held === false) || ruledOut,
+          never: Boolean(around1 && around1.never) || (u.c.joined === '||' && held === true) || (u.c.joined === '&&' && held === false) || neverRun.has(u.c),
           certain: (!around1 || around1.certain) && !u.c.inCase && !kinds.some((kindOf) => /^(?:if|while|until)$/.test(kindOf)) && !(u.c.joined === '||' && held === undefined),
         };
         if (goesByThem(u)) settle();

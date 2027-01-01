@@ -8063,13 +8063,19 @@ function lostCheck(agent, dir, below) {
 }
 
 // What is wrong with the check of an agent that was to be set up here, or null. What it said on the day of the installation does not count: settings
-// are deleted, written over and broken later.
+// are deleted, written over and broken later. Of the agents without a hook only Aider starts the check, after an edit.
 function whatIsLost(agent, dir, below) {
+  if (AGENTS_WITHOUT_HOOK.includes(agent) && agent !== 'aider') return null;
   const [rel] = AGENT_FILES[agent];
   const file = path.join(dir, rel);
   const found = (reason, todo) => ({ agent, file: rel, reason, todo });
   try {
-    if (readOwnText(file) === null) return found(`${rel} is not there`, PUT_BACK);
+    const text = readOwnText(file);
+    if (text === null) return found(`${rel} is not there`, PUT_BACK);
+    if (agent === 'aider') {
+      const lacks = aiderLacks(text);
+      return lacks && { ...found(lacks.reason, lacks.todo), inPart: true };
+    }
     const settings = HOOK_EVENTS[agent] || agent === 'antigravity' ? openSettings(file, agentComments(agent)).value : null;
     if (checkOfAgent(agent, dir, below) === '') return found(`${rel} does not start the check`, PUT_BACK);
     const off = agent === 'claude' ? claudeHooksOff(dir) : '';
@@ -9102,6 +9108,24 @@ function withoutAiderBlock(text, at) {
   const entryFollows = (i) => /^\s*- /.test(lines.slice(i + 1).find((l) => isOwnAiderLine(l) && !l.trim().startsWith('#')) || '');
   return text.slice(0, at.from) + lines.filter((l, i) => isOwnAiderLine(l) || (l.trim() === 'read:' && entryFollows(i))).join('') + text.slice(at.to);
 }
+// A second `read:` or `lint-cmd:` key would replace the user's own when Aider reads the file.
+const setsAiderKeys = (text) => /^["']?(?:read|lint-cmd)["']?\s*:/m.test(text);
+// What is gone from the Aider settings of what we put there, and what to do: null where nothing is, and where the person was told at the start what
+// to add to settings of their own.
+function aiderLacks(text) {
+  const at = findBlock(text, IGNORE_START, IGNORE_END);
+  const block = aiderLines(text, at);
+  const theirs = withoutAddedLines(text, at);
+  const hasOwn = block.some(isOwnAiderLine);
+  if (!hasOwn && (theirs.includes('deny-paths-hook.mjs') || setsAiderKeys(theirs))) return null;
+  const lacks = [['GUARDS.md', 'no GUARDS.md under read', 'put GUARDS.md under read'], [AIDER_COMMAND, 'no lint-cmd that starts the check', `set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command`]]
+    .filter(([entry]) => !block.some((l) => !l.trim().startsWith('#') && l.includes(entry)));
+  if (lacks.length === 0) return null;
+  return {
+    reason: `${AGENT_FILES.aider[0]} has ${lacks.map(([, what]) => what).join(' and ')}`,
+    todo: hasOwn ? `There are lines of your own between the marks of guards-md, so do this by hand: ${lacks.map(([, , todo]) => todo).join(', and ')}` : PUT_BACK,
+  };
+}
 const GOOSE_LINE = '<!-- guards-md:managed --> Follow deterministic policy rules in GUARDS.md.';
 const ROO_RULE = '<!-- guards-md:managed -->\n# GUARDS.md Enforcement\n\nFollow all boundaries and `deny_paths` rules declared in `GUARDS.md`. Never read or print secrets matching `deny_paths`.\n';
 const CONTINUE_RULE = '---\nname: GUARDS.md Policy\nalwaysApply: true\n---\n\n<!-- guards-md:managed -->\nFollow all boundaries and `deny_paths` rules declared in `GUARDS.md`.\n';
@@ -9284,16 +9308,10 @@ const PLANS = {
     const file = path.join(ctx.dir, AGENT_FILES.aider[0]);
     const text = readOwnText(file) || '';
     const at = findBlock(text, IGNORE_START, IGNORE_END);
-    const block = aiderLines(text, at);
-    if (block.some(isOwnAiderLine)) {
-      const works = block.some((l) => l.includes('GUARDS.md')) && block.some((l) => l.includes(AIDER_COMMAND));
-      if (!works) process.exitCode = 1; // it was set up there, and is not any more
-      return { writes: [], byHand: works ? [] : [`${ctx.here(file)} has lines of your own between the marks of guards-md, so it is left as it is. To have the check there: put GUARDS.md under read, and set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command.`] };
-    }
+    if (aiderLines(text, at).some(isOwnAiderLine)) return { writes: [], lacks: aiderLacks(text) };
     const theirs = withoutAddedLines(text, at);
     if (theirs.includes('deny-paths-hook.mjs')) return { writes: at ? [[file, theirs]] : [] };
-    // A second `read:` or `lint-cmd:` key would replace the user's own when Aider reads the file.
-    if (/^["']?(?:read|lint-cmd)["']?\s*:/m.test(theirs)) {
+    if (setsAiderKeys(theirs)) {
       return { writes: at ? [[file, theirs]] : [], byHand: [`${ctx.here(file)} already sets read or lint-cmd, so it is left as it is. To add the check by hand: put GUARDS.md under read, and set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command.`] };
     }
     const ours = withLineEndsOf(text, AIDER_BLOCK);
@@ -9869,7 +9887,7 @@ function applyHooksInstallation(args, opts = {}) {
         }
         byHand.push(...(plan.byHand || []));
         gone.push(...(plan.gone || []));
-        const part = plan.settings && callsNotAsked(agent, plan.settings, (h) => whoseHook(h, agent, dir, ctx.below), AGENT_FILES[agent][0]);
+        const part = plan.lacks || (plan.settings && callsNotAsked(agent, plan.settings, (h) => whoseHook(h, agent, dir, ctx.below), AGENT_FILES[agent][0]));
         if (part) inPart.push({ agent, file: AGENT_FILES[agent][0], ...part });
       }
       done.push(agent);
@@ -10050,7 +10068,7 @@ function cmdSync(args) {
   const installGit = Boolean(git.at?.own) && (git.files.length > 0 || git.dead.length > 0);
 
   const warnings = [];
-  const lost = agents.filter((a) => !AGENTS_WITHOUT_HOOK.includes(a)).map((a) => lostCheck(a, dir, below)).filter(Boolean);
+  const lost = agents.map((a) => lostCheck(a, dir, below)).filter(Boolean);
   const result = applyHooksInstallation([], { dir, dryRun: effectiveDry, silent: true, explicitAgents: agents, installGit, refresh: true, warnings });
   if (!jsonOut) for (const warning of warnings) console.error(warning);
   const updatedFiles = result.touched;
@@ -10744,9 +10762,9 @@ function cmdDoctor(args) {
     const present = relFiles.filter((f) => fs.existsSync(path.join(dir, f)));
     let configured = checkOfAgent(agent, dir, below) !== '';
     let note = '';
-    const lost = !AGENTS_WITHOUT_HOOK.includes(agent) && (configured || [...noted.agents, ...noted.notSetUp].includes(agent)) ? lostCheck(agent, dir, below) : null;
+    const lost = configured || [...noted.agents, ...noted.notSetUp].includes(agent) ? lostCheck(agent, dir, below) : null;
     if (agent === 'claude' && off) configured = false;
-    if (AGENTS_WITHOUT_HOOK.includes(agent)) configured = configured && present.length === relFiles.length;
+    if (AGENTS_WITHOUT_HOOK.includes(agent)) configured = configured && !lost && present.length === relFiles.length;
     if (agent === 'aider' && configured) configured = fs.readFileSync(path.join(dir, relFiles[0]), 'utf8').includes('deny-paths-hook.mjs');
     if (agent === 'claude' && configured && below === '' && gitTopLevel(dir)) note = 'start it at the top of the repository. Started in a folder below, Claude Code does not see the check.';
     const approval = agent === 'codex' && configured ? codexApproval(dir, below) : '';

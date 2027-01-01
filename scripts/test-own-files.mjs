@@ -1474,6 +1474,24 @@ group(() => {
   p.put('.aider.conf.yml', without);
   const r = p.cli('sync', '--check');
   is('a block that has lost our command is no pass, is left alone, and the line to add is printed', r.exit === 1 && p.cli('sync').exit === 1 && p.same('.aider.conf.yml', without) && r.err.includes('set lint-cmd to "node .guards/deny-paths-hook.mjs --agent aider-lint"'), r.out);
+  // What is gone from it is said by sync --check, by its JSON and by doctor in the same words, and each ends with 1.
+  for (const [what, text, reason, byHand] of [
+    ['an entry of ours that became another', clean.replace('- GUARDS.md', '- TEAM.md'), 'has no GUARDS.md under read', true],
+    ['our command that became another', without, 'has no lint-cmd that starts the check', true],
+    ['an entry of ours that is deleted', clean.replace('  - GUARDS.md\n', ''), 'has no GUARDS.md under read', false],
+    ['a block that is deleted', conf, 'has no GUARDS.md under read and no lint-cmd that starts the check', false],
+    ['a file that is deleted', null, 'is not there', false],
+  ]) {
+    if (text === null) fs.rmSync(p.file('.aider.conf.yml'));
+    else p.put('.aider.conf.yml', text);
+    const [check, json, doctor] = [['sync', '--check'], ['sync', '--check', '--json'], ['doctor']].map((args) => p.cli(...args));
+    const says = `.aider.conf.yml ${reason}.`;
+    is(`${what}: sync --check says so and is no pass`, check.exit === 1 && check.out.includes(says) && !/PASS/.test(check.out), check.out);
+    is(`${what}: the JSON says so too`, json.exit === 1 && json.json?.ok === false && json.json.inSync === false && json.json.unchecked.some((u) => u.agent === 'aider' && `${u.reason}.` === says), json.out);
+    is(`${what}: and so does doctor, which does not list Aider with those that are told`, doctor.exit === 1 && /^NOT OK/.test(doctor.out) && doctor.out.includes(says) && !/Told:/.test(doctor.out), doctor.out);
+    const back = p.cli('sync');
+    is(`${what}: sync ${byHand ? 'leaves it to the person' : 'puts it back'}`, back.exit === (byHand ? 1 : 0) && (byHand ? p.same('.aider.conf.yml', text) : p.cli('doctor').exit === 0 && p.text('.aider.conf.yml').includes('- GUARDS.md')), back.out);
+  }
 });
 
 group(() => {

@@ -192,6 +192,9 @@ for (const [tool, input] of [
   ['mcp__jetbrains__search_in_files_by_text', { searchText: '.env', directoryToSearch: 'src' }],
   ['mcp__serena__replace_content', { relative_path: 'README.md', needle: '.env', repl: '.env.example' }],
   ['mcp__memory__open_nodes', { names: ['.env'] }],
+  ['mcp__playwright__browser_click', { element: 'GUARDS.md', ref: 'e1' }],
+  ['mcp__context7__resolve-library-id', { libraryName: 'GUARDS.md', query: 'x' }],
+  ['Skill', { skill: 'review', args: 'GUARDS.md' }],
   ['Grep', { pattern: "process\\.env\\[['\"]", glob: '**/*', output_mode: 'content' }],
   ['Grep', { pattern: '\\[[^\\]]+\\]\\(', glob: '**/*.md', output_mode: 'content' }],
   ['mcp__db__query', { sql: "select * from files where name = '.env'" }],
@@ -746,6 +749,31 @@ for (const command of [`npm test${'\n'.repeat(99_000)}`, `python3 - <<'EOF'\nx =
   if (Date.now() - start > 4000) {
     wrong += 1;
     console.error(`WRONG: ${Date.now() - start} ms for ${command.slice(0, 60)}`);
+  }
+}
+
+// A pattern that takes for ever in one long line is given up after a second, and the search counts as one that prints it. A usual one is answered.
+{
+  const long = path.join(path.dirname(project), 'long');
+  fs.mkdirSync(long);
+  spawnSync('git', ['-C', long, 'init', '-q']);
+  const set = spawnSync(process.execPath, [path.join(repo, 'packages/guards-cli/guards-md.mjs'), 'init', '--hooks', '--dir', long], { encoding: 'utf8' });
+  if (set.status !== 0) throw new Error(`init --hooks failed: ${set.stderr}`);
+  fs.writeFileSync(path.join(long, '.env.local'), `CREDENTIALS={${Array.from({ length: 80 }, (_x, n) => `"k${n}":"value ${n} of it"`).join(',')}}\n`);
+  for (const [command, want] of [
+    ["grep -rnE '\\w+.*:.*\\w+.*;' .", 'refused'],
+    ["grep -rnE '.*.*.*.*.*.*=.*.*.*;' .", 'refused'],
+    ["rg -uu '(\\w+\\W+)+;'", 'refused'],
+    ['grep -rn zebra .', 'allowed'],
+    ["grep -rnE 'import .* from' .", 'allowed'],
+  ]) {
+    const start = Date.now();
+    await ask({ command, want, dir: long });
+    total += 1;
+    if (Date.now() - start > 5000) {
+      wrong += 1;
+      console.error(`WRONG: ${Date.now() - start} ms for ${command} over a long line`);
+    }
   }
 }
 

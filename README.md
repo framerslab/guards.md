@@ -31,6 +31,7 @@ npx guards-md lock
 
 The pre-tool hook inspects requested tool arguments and shell commands (`+40 to 150 ms` on CI runners). `npx guards-md lock` writes `deny_paths` directly into the macOS Seatbelt, Linux Bubblewrap, and Windows Codex elevated sandbox (`+4 to 27 ms` per command in a 100,000-file repo) so multi-line scripts, tests, and directory-walking binaries cannot open closed files either. Start Codex with `codex -a never` when using the lock (`--yolo` disables Codex's sandbox).
 
+- **Setup, step by step:** https://www.guards.md/docs/ · [what it does not stop](https://www.guards.md/docs/#keep-limits)
 - **Specification:** [SPEC.md](./SPEC.md) · https://www.guards.md/spec/
 - **Action rules (`1.1`):** [docs/actions.md](./docs/actions.md) · [Rules for actions](#rules-for-actions)
 - **Browser editor & validator:** https://www.guards.md/editor/
@@ -214,13 +215,6 @@ repos:
 ```
 
 ---
-
-## Regression suite and known limits
-
-- **3,929 test calls in CI** across Linux, macOS, and Windows (2,223 refused, 1,706 allowed in [`scripts/hook-calls.json`](./scripts/hook-calls.json)), plus randomized bash/zsh execution ([`scripts/test-random-scripts.mjs`](./scripts/test-random-scripts.mjs)) and the 85-command closed-file matrix ([`scripts/agents/ways.mjs`](./scripts/agents/ways.mjs)).
-- **Without `npx guards-md lock`:** The pre-tool hook checks command arguments and tool paths. Scripts written to disk and executed, compiled directory walkers, full-folder archives, and hard links require `npx guards-md lock` or container isolation.
-- **Already-loaded secrets:** Values already exported in shell environment variables (`printenv`), OS keychains, shell history, or committed Git objects remain accessible unless isolated in a clean container or VM.
-- **Unstructured prose:** Deterministic detectors catch 37 structured credential and PII formats (`0 / 312` code false positives across [338 streamed texts](./scripts/test-stream.mjs)), whereas free-text person names and clinical notes require pairing with a local NER pass such as Presidio or GLiNER.
 
 ## Governance and specification stewardship
 

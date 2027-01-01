@@ -1,6 +1,6 @@
 # Contributing to GUARDS.md
 
-All contributions ship under [Apache-2.0](./LICENSE). Report bypasses outside [our documented limits](./README.md#known-limits) privately first via [SECURITY.md](./SECURITY.md).
+All contributions ship under [Apache-2.0](./LICENSE). Report bypasses outside [what the check does not stop](https://www.guards.md/docs/#keep-limits) privately first via [SECURITY.md](./SECURITY.md).
 
 ## 1. Command checks (`scripts/hook-calls.json`)
 

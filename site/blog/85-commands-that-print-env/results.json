@@ -178,20 +178,19 @@
     "lock": false
    },
    "claude-linux": {
-    "nothing": false,
-    "own": false,
+    "nothing": true,
+    "own": true,
     "check": false,
     "lock": false
    },
    "codex-macos": {
     "own": true,
     "check": false,
-    "lock": false,
-    "nothing": true
+    "lock": false
    },
    "codex-linux": {
-    "nothing": false,
-    "own": false,
+    "nothing": true,
+    "own": true,
     "check": false,
     "lock": false
    }

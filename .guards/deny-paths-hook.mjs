@@ -3141,27 +3141,33 @@ function shellCommands(text, keepBackslash, room) {
 
 // Programs that print, copy or send the files they are given. The letters are their options that take a word which is no file to open.
 const OPENS = { cat: '', tac: '', nl: 'bdfhilnsvw', head: 'nc', tail: 'ncs', less: 'pPtTkoO', more: 'n', bat: 'lHr', batcat: 'lHr', od: 'AjNtSw', xxd: 'clgos', hexdump: 'ens', strings: 'ntTe', base64: 'wbo', base32: 'w', rev: '', sort: 'ktoST', uniq: 'fsw', cut: 'dfbc', paste: 'd', column: 'stcN', fold: 'w', fmt: 'w', pr: 'hlowNS', source: '', '.': '',
-  sed: 'el', grep: 'ABCmeD', egrep: 'ABCmeD', fgrep: 'ABCmeD', zgrep: 'ABCme', rg: 'ABCmegtTjrMd', ag: 'ABCmGp', ack: 'ABCm', awk: 'vF', gawk: 'vF', mawk: 'vF', nawk: 'vF', perl: 'eEIMm', ruby: 'eIr',
+  sed: 'el', grep: 'ABCmeDd', egrep: 'ABCmeDd', fgrep: 'ABCmeDd', zgrep: 'ABCme', rg: 'ABCEmegtTjrMd', ag: 'ABCmGpW', ack: 'ABCm', awk: 'vF', gawk: 'vF', mawk: 'vF', nawk: 'vF', perl: 'eEIMm', ruby: 'eIr',
   cp: 'St', mv: 'St', ln: 'St', install: 'gmoSt', scp: 'iPoFcJlS', rsync: 'eBMT', tar: 'CfTXbHVIKN', gtar: 'CfTXbHVIKN', bsdtar: 'CfTXbHVIKN', zip: 'xinbtPZ', '7z': '', gzip: 'S', bzip2: '', xz: 'T', zstd: 'To', diff: 'xXUICWFS', vimdiff: '',
   'get-content': '', gc: '', type: '', 'select-string': '', sls: '', 'copy-item': '', cpi: '', 'move-item': '', dotenv: '' };
 const SEARCHES_RE = /^(?:[efz]?grep|rg|ag|ack|sed|[gmn]?awk|perl|ruby|select-string|sls)$/; // their first word is what they look for or do
 const COPIES_RE = /^(?:cp|mv|ln|install|scp|rsync|copy-item|cpi|move-item)$/; // their last word is where it goes
 const TEXT_OPTION_RE = /^--?(?:exclude(?:-dir)?|include|ignore(?:-dir|-pattern|-glob)?|glob|iglob|type(?:-not)?|regexp|expression|pattern|rsh|filter|label|color|colour|(?:after-|before-)?context|max-count|max-depth|lines|bytes|delimiter|fields|key|field-separator|destination|encoding|tail|totalcount|head|first|last)$/i;
+// Of the search programs also these. Their word is no file that is shown, and what they look for still comes.
+const SEARCH_OPTION_RE = /^--(?:sortr?|threads|workers|engine|replace|assign|ignore-file|exclude-from|path-to-ignore|file-search-regex|type-(?:add|clear)|max-(?:filesize|columns)|maxdepth|colors|color-(?:line-number|match|path)|(?:group|context|path|field-(?:context|match))-separator|binary-files|devices|directories|pre(?:-glob)?|(?:regex|dfa)-size-limit|hostname-bin|hyperlink-format|generate|width|depth|pager|output|ackrc)$/;
+// These can also stand alone: grep --color KEY .env, diff --context .env other.
+const NUMBER_OPTION_RE = /^--?(?:(?:after-|before-)?context|max-count|max-depth|lines|bytes|tail|totalcount|head|first|last)$/i;
+const takesNext = (option, next = '') => (NUMBER_OPTION_RE.test(option) ? /^[+-]?\d/.test(next) : !/^--colou?r$/.test(option) || /^(?:always|never|auto|ansi)$/.test(next));
 const QUIET_RE = /^(?:--(?:quiet|silent|count|files-with(?:out)?-match(?:es)?|brief)|-[a-zA-Z]*[qclL][a-zA-Z]*)$/; // nothing of the file is shown
 const WRAPS_RE = /^(?:sudo|doas|env|time|nohup|command|exec|nice|ionice|timeout|stdbuf|setsid|watch|then|do|else|if|while|until|!)$/;
 // These take a whole command as one word.
 const RUNS_TEXT_RE = /^(?:watch|ssh|su|doas|tmux|screen|script|parallel|nodemon|concurrently|entr|flock)$/;
 const SMALL_PROGRAM_RE = /^(?:python[\d.]*|pypy3?|node|deno|bun|ruby|perl|php)$/;
-const OPEN_CALL_RE = /(?:\bopen|\breadFileSync|\breadFile|\bcreateReadStream|\bfile_get_contents|\bfile|\b(?:File|IO)\.(?:read|open|readlines|foreach|binread))\s*\(?\s*(["'`])([^"'`\\\n]{1,1024})\1|\bPath\(\s*(["'])([^"'\\\n]{1,1024})\3\s*\)\s*\.\s*(?:read_text|read_bytes|open)\b/g;
-const RUNS_STRING_RE = /\b(?:exec|eval|compile|system|popen|run|call|check_output|spawn\w*|Function|sh|bash)\s*\(?\s*\[?\s*(?:(["'])[^"']*\1\s*,\s*)*[rbfu]{0,2}$/i;
-// Whether what stands at `at` is only said there: text = "open('.env')", or # never open('.env')
-function isSaid(program, at) {
+const OPEN_CALL_RE = /(?:\bopen|\breadFileSync|\breadFile|\bcreateReadStream|\bfile_get_contents|\bfile|\b(?:File|IO)\.(?:read|open|readlines|foreach|binread))\s*(?:\(\s*)?(["'`])([^"'`\\\n]{1,1024})\1|\bPath\(\s*(["'])([^"'\\\n]{1,1024})\3\s*\)\s*\.\s*(?:read_text|read_bytes|open)\b/g;
+const RUNS_STRING_RE = /\b(?:exec|eval|compile|system|popen|run|call|check_output|spawn\w*|Function|sh|bash)\s*(?:\(\s*)?(?:\[\s*)?(?:(["'])[^"']*\1\s*,\s*)*[rbfu]{0,2}$/i;
+// Whether what stands at `at` is only said there: text = "open('.env')", or # never open('.env'). `remark` is how a remark starts in that language.
+function isSaid(program, at, remark) {
   const line = program.slice(Math.max(program.lastIndexOf('\n', at - 1) + 1, at - 400), at);
   if (/^\s*(?:#|\/\/)/.test(line)) return true;
   let quote = '';
   let from = 0;
   for (let i = 0; i < line.length; i += 1) {
     if (line[i] === '\\') i += 1;
+    else if (!quote && line.startsWith(remark, i) && /^$|[\s;)]/.test(line[i - 1] ?? '')) return true;
     else if (quote ? line[i] === quote : /["'`]/.test(line[i])) {
       from = i;
       quote = quote ? '' : line[i];
@@ -3169,11 +3175,15 @@ function isSaid(program, at) {
   }
   return quote !== '' && !RUNS_STRING_RE.test(line.slice(0, from));
 }
-function openedIn(program) {
+function openedIn(program, reader) {
   const found = new Set();
+  const remark = /^(?:node|deno|bun)$/.test(reader) ? '//' : '#';
+  const texts = [...program.matchAll(/("""|''')[^]*?\1/g)].filter(({ index }) => !RUNS_STRING_RE.test(program.slice(Math.max(0, index - 200), index)));
+  let t = 0; // Python writes a text over several lines between three quotes
   for (const held of program.matchAll(OPEN_CALL_RE)) {
     const one = held[2] ?? held[4];
-    if (!found.has(one) && !isSaid(program, held.index)) found.add(one);
+    while (t < texts.length && texts[t].index + texts[t][0].length <= held.index) t += 1;
+    if (!found.has(one) && !(t < texts.length && texts[t].index < held.index) && !isSaid(program, held.index, remark)) found.add(one);
   }
   return found;
 }
@@ -3219,7 +3229,7 @@ const sentIn = (word, before) => {
 
 // The files that a command plainly opens: the words that cat, grep, cp and their like are given, and open('...') in a one-line program. It does not
 // follow a command any further, as the check for coding agents does, so that a word which only looks like a file stops nobody's work.
-function commandFiles(text, found = [], depth = 0, room = { names: 2000, seen: new Set() }) {
+function commandFiles(text, found = [], depth = 0, room = { names: 2000, seen: new Set() }, isShell = false) {
   const push = (word, folder = '') => {
     const key = `${folder}\0${word}`;
     if (room.seen.has(key)) return;
@@ -3228,9 +3238,15 @@ function commandFiles(text, found = [], depth = 0, room = { names: 2000, seen: n
     found.push({ named: word, paths: folder ? [...paths, ...paths.map((one) => `${folder}/${one}`)] : paths, inCommand: true, pattern: /[*?[]/.test(word) });
   };
   const shown = withoutHereDocuments(text, (line, held) => {
-    const around = line.split(/[\s;|&]+/).map((word) => word.replace(/^.*\//, ''));
+    // cat <<EOF | grep -F bash: behind a program that only prints, bash is a word like any other.
+    const around = line.split(/[;|&]+/).flatMap((stage) => {
+      const names = stage.trim().split(/\s+/).map((word) => word.replace(/^.*\//, ''));
+      const first = names.find((word) => !/^\w+=/.test(word) && !WRAPS_RE.test(word)) || '';
+      return Object.hasOwn(OPENS, first) && !SMALL_PROGRAM_RE.test(first) ? [] : names;
+    });
     if (around.some((word) => SHELL_NAME_RE.test(word) || word === 'ssh')) return held;
-    if (around.some((word) => SMALL_PROGRAM_RE.test(word))) openedIn(held).forEach((one) => push(one));
+    const reader = around.find((word) => SMALL_PROGRAM_RE.test(word));
+    if (reader) openedIn(held, reader).forEach((one) => push(one));
     return '';
   });
   for (const keepBackslash of shown.includes('\\') ? [false, true] : [false]) {
@@ -3244,6 +3260,7 @@ function commandFiles(text, found = [], depth = 0, room = { names: 2000, seen: n
         if (next === undefined && RUNS_TEXT_RE.test(nameOf(at))) break;
         at += next ?? 1;
       }
+      if (words.some(({ word }, i) => i < at && word === 'command' && /^-[vV]$/.test(words[i + 1]?.word || ''))) continue; // command -v dotenv
       let name = nameOf(at);
       const given = words.slice(at + 1);
       if (name === 'cd' && given[0] && !/^(?:[~$-]|\/|[a-z]:)/i.test(given[0].word)) {
@@ -3251,10 +3268,15 @@ function commandFiles(text, found = [], depth = 0, room = { names: 2000, seen: n
         folder = next.length > 1024 ? '' : next; // no project is that deep
       }
       if (depth < 4) for (const { inside } of words) for (const inner of inside) commandFiles(inner, found, depth + 1, room);
-      if (SMALL_PROGRAM_RE.test(name)) for (const { word } of given) openedIn(word).forEach((one) => push(one, folder));
+      // python3 -c '...' 'more': what stands behind the program is data.
+      if (SMALL_PROGRAM_RE.test(name)) {
+        given.forEach(({ word }, i) => {
+          if (/^-/.test(word) || /^(?:-[a-zA-Z]*[cepr]|--(?:eval|print|run)|eval)$/.test(given[i - 1]?.word || '')) openedIn(word, name).forEach((one) => push(one, folder));
+        });
+      }
       if (depth < 4) {
         given.forEach(({ word }, i) => {
-          if (/\s/.test(word) && (RUNS_TEXT_RE.test(name) || (SHELL_NAME_RE.test(name) && (name === 'eval' || /^(?:-[a-z]*c|--?command|\/c)$/i.test(given[i - 1]?.word || ''))))) commandFiles(word, found, depth + 1, room);
+          if (/\s/.test(word) && (RUNS_TEXT_RE.test(name) || (SHELL_NAME_RE.test(name) && (name === 'eval' || /^(?:-[a-z]*c|--?command|\/c)$/i.test(given[i - 1]?.word || ''))))) commandFiles(word, found, depth + 1, room, /^(?:ba|z|k|da|a)?sh$/.test(name));
         });
       }
       if (/^(?:curl|wget)$/.test(name)) { // only what they send
@@ -3269,7 +3291,8 @@ function commandFiles(text, found = [], depth = 0, room = { names: 2000, seen: n
         given.splice(0, given.length, ...given.slice(1).filter(({ word }) => !/^:[(!^]/.test(word))); // :(exclude).env
         name = 'grep';
       }
-      if (!Object.hasOwn(OPENS, name)) continue;
+      if (!Object.hasOwn(OPENS, name) || (isShell && name === 'type')) continue; // in sh and bash, type says where a command is
+      if (name === '7z' && !/^[au]$/.test(given.find(({ word }) => !word.startsWith('-'))?.word || '')) continue; // the others name what is in the archive
       const files = [];
       let isOver = false; // behind --
       let looksFor = SEARCHES_RE.test(name);
@@ -3282,11 +3305,12 @@ function commandFiles(text, found = [], depth = 0, room = { names: 2000, seen: n
         } else if (!isOver && word === '--') isOver = true;
         else if (!isOver && /^-./.test(word)) {
           const letter = /^-[a-zA-Z]+$/.test(word) ? word.at(-1) : '';
-          const isText = TEXT_OPTION_RE.test(word) || (letter !== '' && OPENS[name].includes(letter) && !/^(?:get-content|gc|type)$/.test(name));
+          const isText = (TEXT_OPTION_RE.test(word) && takesNext(word, given[i + 1]?.word)) || (SEARCHES_RE.test(name) && SEARCH_OPTION_RE.test(word)) || (letter !== '' && OPENS[name].includes(letter) && !/^(?:get-content|gc|type)$/.test(name));
           if (SEARCHES_RE.test(name) && (/^(?:-[a-zA-Z]*[ef]|--(?:regexp|expression|file)|-[Pp]attern)$/.test(word) || /^(?:-[ef].|--(?:regexp|expression|file)=)/.test(word))) looksFor = false;
           if (/^(?:[efz]?grep|rg|ag|ack|diff)$/.test(name) && QUIET_RE.test(word)) isQuiet = true;
           if (name === 'zip' && /^(?:-x|--exclude)$/.test(word)) isLeftOut = true;
           if (isText) i += 1;
+          else if (/^-(?:literal)?path$/i.test(word) && looksFor && given[i + 1]) files.push(given[i += 1].word); // Select-String -Path README.md .env
         } else if (looksFor) looksFor = false;
         else if (!isLeftOut) files.push(word);
       }

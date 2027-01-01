@@ -598,6 +598,16 @@ await group(async () => {
   }
   fs.rmSync(path.join(g.dir, '.claude'), { recursive: true });
   is('in a checkout without them sync --check has nothing to compare', g.cli(g.dir, 'sync', '--check').exit === 0);
+  if (process.platform !== 'win32' && process.getuid() !== 0) {
+    g.cli(g.dir, 'sync');
+    fs.chmodSync(path.join(g.dir, '.claude'), 0);
+    const [shut, json] = [[], ['--json']].map((more) => g.cli(g.dir, 'sync', '--check', ...more));
+    fs.chmodSync(path.join(g.dir, '.claude'), 0o755);
+    is('a folder that may not be opened is not one that is missing, and sync --check names it', shut.exit === 1 && /cannot be read \(EACCES\), since the folder .*\.claude cannot be opened/.test(shut.out) && !/PASS/.test(shut.out), shut.out);
+    is('and its JSON says so', json.exit === 1 && jsonIn(json.out).ok === false && jsonIn(json.out).skipped.some((s) => s.agent === 'claude'), json.out);
+    is('once it may be opened, all is in line', g.cli(g.dir, 'sync', '--check').exit === 0);
+    fs.rmSync(path.join(g.dir, '.claude'), { recursive: true });
+  }
   // Whoever names other agents has not asked for this one.
   const q = place('not-asked-for');
   q.put(settings, '{\n  // team\n  "model": "opus"\n}\n');

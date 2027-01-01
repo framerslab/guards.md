@@ -8197,6 +8197,22 @@ function refuseElsewhere(dir, file) {
   }
 }
 
+// The folder on the way to a file that may not be opened, in words, or ''.
+function shutFolder(file) {
+  const isShut = (folder) => {
+    try {
+      fs.accessSync(folder, fs.constants.X_OK);
+      return false;
+    } catch (err) {
+      return ['EACCES', 'EPERM'].includes(err.code);
+    }
+  };
+  let folder = path.dirname(file);
+  if (!isShut(folder)) return '';
+  while (path.dirname(folder) !== folder && isShut(path.dirname(folder))) folder = path.dirname(folder);
+  return `, since the folder ${fromHome(folder)} cannot be opened`;
+}
+
 // The text of a file, or null when it is not there. Bytes that are not UTF-8 would be lost on the way back.
 function readOwnText(file) {
   let bytes;
@@ -8205,7 +8221,7 @@ function readOwnText(file) {
   } catch (err) {
     if (err.code === 'ENOENT') return null;
     if (err.code === 'EISDIR' || err.code === 'ENOTDIR') throw new LeaveAlone(file, err.code === 'EISDIR' ? 'it is a folder' : 'the folder it belongs in is a file');
-    throw Object.assign(new LeaveAlone(file, `it cannot be read (${err.code || err.message})`), { isUnread: true });
+    throw Object.assign(new LeaveAlone(file, `it cannot be read (${err.code || err.message})${shutFolder(file)}`), { isUnread: true });
   }
   const text = bytes.toString('utf8');
   if (bytes.includes(0) || !Buffer.from(text, 'utf8').equals(bytes)) throw Object.assign(new LeaveAlone(file, 'it is not a text file in UTF-8'), { isOtherText: true });
@@ -10777,8 +10793,15 @@ function cmdSync(args) {
   const git = gitCheckOf(dir, below);
   const standing = (agent) => checkOfAgent(agent, dir, below) !== '';
   // An agent in the note that has lost its hook gets it back, and one that could not be set up gets another try. Only where its settings are not
-  // there, and git keeps them out of every checkout, is there nothing to compare.
-  const isLeftOut = (a) => !fs.existsSync(path.join(dir, AGENT_FILES[a][0])) && gitIgnored(dir, [AGENT_FILES[a][0]]).length > 0;
+  // there, and git keeps them out of every checkout, is there nothing to compare. A folder that may not be opened is not the same as no file.
+  const isGone = (file) => {
+    try {
+      return !fs.statSync(file, { throwIfNoEntry: false });
+    } catch {
+      return false;
+    }
+  };
+  const isLeftOut = (a) => isGone(path.join(dir, AGENT_FILES[a][0])) && gitIgnored(dir, [AGENT_FILES[a][0]]).length > 0;
   const agents = ALL_CODING_AGENTS.filter((a) => standing(a) || ([...note.agents, ...note.notSetUp].includes(a) && !(checkOnly && isLeftOut(a))));
   const installGit = Boolean(git.at?.own) && (git.files.length > 0 || git.dead.length > 0);
 

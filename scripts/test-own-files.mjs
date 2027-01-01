@@ -99,13 +99,14 @@ const policy = (patterns, mode = 'enforce', boundary = 'block_secrets') =>
   `---\nguards_spec: "1.0"\nmode: ${mode}\nboundaries:\n  tool_call: "${boundary}"\npii_redaction:\n  deny_paths:\n${patterns.map((s) => '    - "' + s + '"').join('\n')}\n---\n\n# Team rules\n`;
 const claudeLine = `node -e "const d=process.env.CLAUDE_PROJECT_DIR||'.',i=p=>import(url.pathToFileURL(path.resolve(d,p)));guardsCopy=1;i('.guards/deny-paths-hook.mjs').catch(()=>i((''+child_process.execSync('git rev-parse --git-common-dir',{cwd:d,stdio:'pipe'})).trim()+'/guards/deny-paths-hook.mjs')).catch(()=>{console.error('GUARDS.md: no .guards in this branch. In a terminal, git switch to one that has it, or npx guards-md init --hooks');process.exitCode=2})"`;
 const lineOf138 = `node -e "import(url.pathToFileURL((process.env.CLAUDE_PROJECT_DIR||'.')+'/.guards/deny-paths-hook.mjs'))"`;
-const codexLine = (below = '') => `node "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/${below}.guards/deny-paths-hook.mjs" --agent codex --event pre`;
+const codexLine = (below = '') => `${claudeLine.replace("process.env.CLAUDE_PROJECT_DIR||'.'", `process.env.CLAUDE_PROJECT_DIR=(''+child_process.execSync('git rev-parse --show-toplevel||echo .',{stdio:'pipe'})).trim()${below && `+'/${below}'`}`)} .guards/deny-paths-hook.mjs --agent codex --event pre`;
+const codexLineOf151 = 'node "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.guards/deny-paths-hook.mjs" --agent codex --event pre';
 const oldClaude = 'node "${CLAUDE_PROJECT_DIR:-.}/.guards/deny-paths-hook.mjs" --agent claude --event pre';
 const entry = (command, matcher = '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell)$', extra = {}) =>
   ({ matcher, hooks: [{ type: 'command', command, ...extra }] });
 const config = (...entries) => ({ hooks: { PreToolUse: entries } });
 // The approved command and matcher were the same in 1.1.0 and 1.3.2.
-const approved = pretty(config(entry(codexLine(), '^(apply_patch|read_file|write_file|edit_file|view_file|Bash|shell|exec_command)$')));
+const approved = pretty(config(entry(codexLineOf151, '^(apply_patch|read_file|write_file|edit_file|view_file|Bash|shell|exec_command)$')));
 const wired = (p, name) => p.cli('doctor', '--json').json?.agents?.some((a) => a.agent === name && a.configured);
 
 group(() => {
@@ -209,7 +210,7 @@ group(() => {
   is('Claude Code uses the project folder and blocks on failure', h?.command === claudeLine && h.onFailure === 'block', h?.command); // A5
   const c = p.groups(codex)[0]?.hooks[0];
   is('Codex uses the repository top and blocks on failure', c?.command === codexLine() && c.onFailure === 'block', c?.command); // A6
-  is('Codex has a PowerShell command for the same hook', /git rev-parse --show-toplevel/.test(c?.commandWindows) && c.commandWindows.includes('/' + hook) && c.commandWindows.includes('--agent codex --event pre'), c?.commandWindows); // A6
+  is('Codex gets the same line on Windows', c?.commandWindows === codexLine(), c?.commandWindows); // A6
   is('init reports the change to the Codex file', r.out.includes(codex), r.out); // A6
   for (const [agent, line, cwd, env] of [
     ['Claude Code below the top', h?.command, p.file('src'), { CLAUDE_PROJECT_DIR: p.dir }],
@@ -226,7 +227,7 @@ group(() => {
   is('uninstall reports the change to the Codex file', !p.has(codex) && u.out.includes(codex), u.out); // A6
   const sub = p.run(process.execPath, [CLI, 'init', '--agent', 'codex', '--subfolder'], p.file('src'));
   const cmd = p.groups('src/' + codex)[0]?.hooks[0];
-  is('both Codex commands include the subfolder', sub.exit === 0 && cmd?.command === codexLine('src/') && cmd.commandWindows?.includes('/src/' + hook), cmd?.commandWindows || sub.out); // A6
+  is('both Codex commands include the subfolder', sub.exit === 0 && cmd?.command === codexLine('src') && cmd.commandWindows === codexLine('src'), cmd?.commandWindows || sub.out); // A6
 });
 
 group(() => {
@@ -239,6 +240,15 @@ group(() => {
   const r = p.cli('init', '--hooks');
   const h = p.groups(codex)[0]?.hooks[0];
   is('init updates the entry and asks for approval again', r.exit === 0 && h?.command === codexLine() && h.commandWindows && h.onFailure === 'block' && r.out.includes(codex) && /approv/i.test(r.out), r.out); // A6
+  // One that refuses when it fails is as good as today's, and its approval holds for its text.
+  const of151 = pretty(config(entry(codexLineOf151, p.groups(codex)[0]?.matcher, { commandWindows: 'node "$(git rev-parse --show-toplevel)/.guards/deny-paths-hook.mjs" --agent codex --event pre', onFailure: 'block' })));
+  for (const args of [['init', '--hooks'], ['sync']]) {
+    p.put(codex, of151);
+    const kept = p.cli(...args);
+    is(`${args[0]} leaves the entry of 1.5.1 as it is`, kept.exit === 0 && p.same(codex, of151) && wired(p, 'codex'), p.text(codex));
+  }
+  p.cli('uninstall');
+  is('and uninstall takes it out', !p.has(codex), p.text(codex));
 });
 
 group(() => {

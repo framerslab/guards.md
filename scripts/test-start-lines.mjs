@@ -28,9 +28,10 @@ const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) 
 const withNode = { ...env, PATH: [path.dirname(process.execPath), process.env.PATH].join(path.delimiter) };
 const withoutNode = { ...env, PATH: noNode };
 
-const setUp = spawnSync(process.execPath, [CLI, 'init', '--hooks', '--agent', 'gemini,windsurf,cline,copilot,cursor,antigravity', '--dir', dir], { cwd: dir, env: withNode, encoding: 'utf8' });
+const setUp = spawnSync(process.execPath, [CLI, 'init', '--hooks', '--agent', 'codex,gemini,windsurf,cline,copilot,cursor,antigravity', '--dir', dir], { cwd: dir, env: withNode, encoding: 'utf8' });
 if (setUp.status !== 0) throw new Error(`init --hooks failed: ${setUp.stdout}${setUp.stderr}`);
 const json = (rel) => JSON.parse(fs.readFileSync(path.join(dir, rel), 'utf8'));
+const codex = json('.codex/hooks.json').hooks.PreToolUse[0].hooks[0];
 const gemini = json('.gemini/settings.json').hooks;
 const windsurf = json('.windsurf/hooks.json').hooks;
 const copilot = json('.github/hooks/guards-md.json').hooks.preToolUse[0];
@@ -86,8 +87,8 @@ for (const [name, shell] of shells) {
     // $true has no value, so with set -u nothing goes through, also what the check allows. No agent starts its shell that way.
     is(`${name}, set -u; nothing goes through`, codes(shell, `set -u; ${line}`).every((r) => r.code !== 0));
   }
-  // Copilot and Cursor refuse after every failure, so any code but 0 will do.
-  const theirs = { Cursor: cursor.command, ...(shell.kind === 'sh' ? { Copilot: copilot.bash } : shell.kind === 'powershell' ? { Copilot: copilot.powershell } : {}) };
+  // Codex, Copilot and Cursor refuse after every failure, so any code but 0 will do.
+  const theirs = { Codex: shell.kind === 'sh' ? codex.command : codex.commandWindows, Cursor: cursor.command, ...(shell.kind === 'sh' ? { Copilot: copilot.bash } : shell.kind === 'powershell' ? { Copilot: copilot.powershell } : {}) };
   for (const [agent, line] of Object.entries(theirs)) {
     const got = codes(shell, line).map((r) => r.code);
     is(`${agent} in ${name}: 0 when the check says yes, and no 0 otherwise`, got[0] === 0 && got.slice(1).every((code) => code !== 0), `${line}\n${got.join(' ')}`);
@@ -98,10 +99,11 @@ for (const [name, shell] of shells) {
     is(`Antigravity in ${name}: without Node it gets a refusal that names it`, r.code === 0 && /^\{"decision":"deny","reason":"[^"]*Node 18[^"]*"\}\s*$/.test(r.out), `${r.code} ${r.said}`);
   }
 }
-is('Cursor refuses after a failure', cursor.failClosed === true);
+is('Cursor and Codex refuse after a failure', cursor.failClosed === true && codex.onFailure === 'block');
 
 // The check itself, by the same lines: what stands behind its own words must not change its answer.
 fs.writeFileSync(hook, check);
+fs.mkdirSync(path.join(dir, 'src'));
 fs.writeFileSync(path.join(dir, '.env'), 'A=made-up\n');
 fs.writeFileSync(path.join(dir, 'package.json'), '{}\n');
 for (const [name, shell] of shells) {
@@ -115,8 +117,10 @@ for (const [name, shell] of shells) {
 
 // A branch from before the check has no .guards, and a session keeps the lines it has read. They go on from the copy in the git folder.
 spawnSync('git', ['init', '-q'], { cwd: dir, env: withNode });
-// For each agent its line in a kind of shell, how it asks about a command, and the yes and the no in the answer.
+// For each agent its line in a kind of shell, how it asks about a command, and the yes and the no in the answer. Codex starts a hook where a person
+// started Codex, and says yes with nothing but the exit code.
 const asked = {
+  Codex: { line: (kind) => (kind === 'sh' ? codex.command : codex.commandWindows), input: (command) => ({ tool_name: 'Bash', tool_input: { command } }), yes: '', no: 'deny_paths blocked', from: 'src' },
   'Gemini CLI': { line: () => gemini.BeforeTool[0].hooks[0].command, input: (command) => ({ tool_name: 'run_shell_command', tool_input: { command } }), yes: '"decision":"allow"', no: '"decision":"deny"' },
   Cursor: { line: () => cursor.command, input: (command) => ({ tool_name: 'Shell', tool_input: { command } }), yes: '"permission":"allow"', no: '"permission":"deny"' },
   Copilot: { line: (kind) => ({ sh: copilot.bash, powershell: copilot.powershell })[kind], input: (command) => ({ toolName: 'bash', toolArgs: JSON.stringify({ command }) }), yes: '"permissionDecision":"allow"', no: '"permissionDecision":"deny"' },
@@ -132,7 +136,7 @@ const everywhere = (todo) => {
 const answers = (where, list) => everywhere((agent, name, call, words) => {
   for (const [command, answer] of list) {
     const r = call(command);
-    is(`${name}, ${where}: ${command} gets a ${answer}`, r.out.includes(words[answer]) && (answer === 'no' || r.code === 0), `${r.code} ${r.said}`);
+    is(`${name}, ${where}: ${command} gets a ${answer}`, r.said.includes(words[answer]) && (answer === 'yes' ? r.code === 0 : agent !== 'Codex' || r.code !== 0), `${r.code} ${r.said}`);
   }
 });
 answers('with the check', [['ls', 'yes'], ['cat .env', 'no']]); // makes the copy as well

@@ -240,8 +240,10 @@ await group(async () => {
     is(`${agent}: without Node the hook fails, which refuses the call, and says that node is missing`, noNode.exit !== 0 && /node.*(?:not found|not recognized)/.test(noNode.said) && p.json(file).hooks.PreToolUse[0].hooks[0].onFailure === 'block', `${noNode.exit} ${noNode.said}`);
   }
   fs.renameSync(path.join(p.dir, '.guards/deny-paths-hook.mjs'), path.join(p.dir, '.guards/away.mjs'));
-  const gone = ask(line('.claude/settings.json'), { PATH: process.env.PATH });
-  is('without the hook file it refuses as well, and says in one line what is missing', gone.exit === 2 && /^GUARDS\.md: no \.guards in this branch\.[^\n]*\n$/.test(gone.said), `${gone.exit} ${gone.said}`);
+  for (const [agent, file] of [['Claude Code', '.claude/settings.json'], ['Codex', '.codex/hooks.json']]) {
+    const gone = ask(line(file), { PATH: process.env.PATH });
+    is(`${agent}: without the hook file it refuses as well, and says in one line what is missing`, gone.exit === 2 && /^GUARDS\.md: no \.guards in this branch\.[^\n]*\n$/.test(gone.said), `${gone.exit} ${gone.said}`);
+  }
 });
 
 await group(async () => {
@@ -292,7 +294,7 @@ await group(async () => {
   const yes = p.cli(api, 'init', '--hooks', '--subfolder');
   is('with --subfolder it installs', yes.exit === 0 && fs.existsSync(path.join(api, '.claude/settings.json')), yes.out);
   const codex = JSON.parse(fs.readFileSync(path.join(api, '.codex/hooks.json'), 'utf8')).hooks.PreToolUse[0].hooks[0].command;
-  is('and Codex is pointed at the hook in that folder, from the top', codex.includes('/packages/api/.guards/deny-paths-hook.mjs'), codex);
+  is('and Codex is pointed at the hook in that folder, from the top', /git rev-parse --show-toplevel.*\.trim\(\)\+'\/packages\/api',/.test(codex), codex);
   const doctor = p.cli(api, 'doctor');
   is('doctor says that an agent started at the top is not covered', /is not covered by what is installed here/.test(doctor.out), doctor.out);
 });
@@ -440,7 +442,7 @@ await group(async () => {
   fs.mkdirSync(path.join(p.dir, ' api'));
   p.cli(path.join(p.dir, ' api'), 'init', '--agent', 'codex', '--subfolder');
   const codex = JSON.parse(fs.readFileSync(path.join(p.dir, ' api/.codex/hooks.json'), 'utf8')).hooks.PreToolUse[0].hooks[0].command;
-  is('a folder name that starts with a space is kept whole in the Codex command', codex.includes('/ api/.guards/deny-paths-hook.mjs'), codex);
+  is('a folder name that starts with a space is kept whole in the Codex command', codex.includes("+'/ api',"), codex);
   const q = place('no-git');
   q.cli(q.dir, 'init');
   const j = q.cli(q.dir, 'install-hooks', '--agent', 'git');

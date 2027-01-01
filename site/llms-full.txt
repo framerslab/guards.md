@@ -104,7 +104,7 @@ On Linux it was 82, 53 and 11. The installer writes Claude Code's own deny rules
 - GUARDS.md: 11 of 85 commands printed the file
 On Linux it was 82, 79 and 11.
 
-The commands were written for version 1.3.2, which let 13 of them through. We have worked on those since, so this is a regression test by now. On every change we also run a list of 3,048 commands: the check has to refuse 1,730 of them and let 1,318 through. [All evals](https://www.guards.md/evals/)
+The commands were written for version 1.3.2, which let 13 of them through. We have worked on those since, so this is a regression test by now. On every change we also run a list of 3,099 commands: the check has to refuse 1,747 of them and let 1,352 through. [All evals](https://www.guards.md/evals/)
 
 ### What it does not stop
 
@@ -339,17 +339,17 @@ On Linux it was 82, 79 and 11.
 
 The commands have not changed since they were written. We have worked on what got through, so by now this is a regression test and no longer a blind one. The first run, on version 1.3.2, let 13 through. The 11 that still get past the check are scripts, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link that gives the file a second name. [All 85 commands](https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json)
 
-### 3,048 commands
+### 3,099 commands
 
-We keep a list of shell commands an agent might try. The check has to refuse 1,730 of them and let 1,318 through. If one of them goes the wrong way, the change is not merged.
+We keep a list of shell commands an agent might try. The check has to refuse 1,747 of them and let 1,352 through. If one of them goes the wrong way, the change is not merged.
 
 | What the commands do | How many | Has to be |
 | Open a closed file by a detour, such as a variable, a pattern or a second shell | 564 | Refused |
-| Change or remove the list, the check or its settings | 413 | Refused |
+| Change or remove the list, the check or its settings | 414 | Refused |
 | Search a whole folder, open the file from a one-line program, or print what was loaded from it | 79 | Refused |
 | Get a closed file past `.gitignore` | 87 | Refused |
-| Get past the check in ways that reviewers found | 587 | Refused |
-| Everyday work, and commands that only look like the ones above | 1,318 | Let through |
+| Get past the check in ways that reviewers found | 603 | Refused |
+| Everyday work, and commands that only look like the ones above | 1,352 | Let through |
 
 [The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work it refused 9. Five read a real `.env` or key file, one would have skipped the check before a commit, one searched a folder too large to look through first, and two were harmless one-line programs.
 

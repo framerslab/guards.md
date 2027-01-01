@@ -8,7 +8,7 @@
 
 **The check stays out of the way of ordinary work.** These were refused and pass now:
 
-- Sign-in code, its messages, its types and its tests: `errors.password = 'Password is required'`, `{ accessToken: newAccessToken }`, `password: 'Password123!'`, `STRIPE_SECRET_KEY=your_stripe_secret_key`. Keys of a known form and values that are no words are refused as before. A password made of plain words only is no longer seen.
+- Sign-in code, its messages, its types and its tests: `errors.password = 'Password is required'`, `{ accessToken: newAccessToken }`, `password: 'Password123!'`, `STRIPE_SECRET_KEY=your_stripe_secret_key`, `postgres://app:${process.env.DB_PASSWORD}@db/shop`, `sk-ant-...`. Keys of a known form and values that are no words are refused as before. A password made of plain words only is no longer seen, and in a test file a simple one such as `Summer2024!` isn't either.
 - An edit that takes a key out of the code, and a patch that only shows one.
 - `grep -rn word .`, `rg word` and `git grep word` when no line of a listed file fits.
 - Starting a program with its `.env`: `node --env-file=.env server.js`, `docker run --env-file .env app`, `docker compose --env-file .env up`. `docker compose config`, `docker run ... env` and `node -p process.env` are refused.

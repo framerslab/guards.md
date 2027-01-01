@@ -4,8 +4,8 @@
 // 3. Byte-exact recorded replay of createStreamProcessor({ holdbackChars: 256 })
 // Uses CSS data-* attributes and Web Animations API (zero inline style mutations).
 
-import { bindTabs } from '../../ui.js?v=20270101j';
-import { trackGuardsSiteEvent } from '../../app.js?v=20270101j';
+import { bindTabs } from '../../ui.js?v=20270101k';
+import { trackGuardsSiteEvent } from '../../app.js?v=20270101k';
 
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 

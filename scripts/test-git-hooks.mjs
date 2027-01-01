@@ -433,7 +433,9 @@ for (const [kind, reason] of [
     fs.writeFileSync(target, withLine);
     if (kind === 'read only') fs.chmodSync(target, 0o555);
   }
-  check('uninstall', p.cli('uninstall'), withLine);
+  const u = p.cli('uninstall');
+  check('uninstall', u, withLine);
+  is(`uninstall ends with ${kind === 'a folder' ? '0, since nothing of ours was there' : '1, since a line of ours stays'}`, u.exit === (kind === 'a folder' ? 0 : 1), u.out);
 });
 
 for (const command of ['set -e; exec true', 'set -e \\\n  -u']) await group(async () => {

@@ -1313,6 +1313,12 @@ group(() => {
   const shut = p.cli('uninstall');
   fs.chmodSync(p.file('.cursor'), 0o755);
   is('a folder that may not be opened is not an empty one, and the check stays for what may start it', shut.exit === 1 && shut.err.includes(`${cursor} could not be read (EACCES)`) && p.has(cursor) && p.has(hook), shut.out);
+  const q = place('uninstall with our block in the file behind a link');
+  q.cli('init', '--agent', 'cursor');
+  fs.renameSync(q.file('.cursorignore'), q.file('shared.txt'));
+  q.link('shared.txt', '.cursorignore');
+  const l = q.cli('uninstall');
+  is('it is named too, and the run ends with 1', l.exit === 1 && /\.cursorignore is a link to another file, which holds lines between/.test(l.err) && q.text('shared.txt').includes('# guards-md:start'), l.out);
 });
 
 group(() => {

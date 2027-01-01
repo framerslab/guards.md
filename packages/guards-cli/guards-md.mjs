@@ -4160,7 +4160,7 @@ function runHookRuntime(deps) {
   const WRITER_RE = /["'](?:rm|rmdir|mv|cp|sed|tee|dd|truncate|chmod|chown|unlink|shred|trash|del)["']|(?:\b|[._])(?:write\w*|remove\w*|unlink\w*|rename\w*|rm\w*|truncate\w*|delete\w*|move\w*|copy\w*|chmod|dump\w*|save\w*|touch|append\w*|rmtree|put_contents|set-content|out-file)\s*\(|\b(?:unlink|rename|truncate|rmtree|Set-Content|Out-File|Remove-Item)\b|["'][wax]\+?b?["']|["']>>?|>>?\s*["'$]|\bpop\s*\(|\bos\s*\.\s*replace\s*\(|\bPath\s*\([^()]*\)\s*\.\s*replace\s*\(/i;
   // A program that is given the folder of the project, or names it, and writes. It can change a file of ours when it goes through the folder, moves or
   // removes something, starts a command, or gets its names from outside. One that only writes into names of its own is judged by those.
-  const WANDERS_RE = /\b(?:[ir]?glob\w*|iterdir|walk\w*|listdir|scandir|readdir\w*|opendir|find\w*|Dir|shutil|subprocess|child_process|stdin|environ|getenv|fileinput|fromCharCode|base64|b64decode|extract\w*|unpack\w*)\b|\b(?:rmtree|rmdir|move\w*|rename\w*|unlink\w*|rm|rmSync|cp|cpSync|copy\w*|symlink\w*|link\w*|chmod|chown|truncate|input|chr|exec\w*|eval|system|popen|spawn\w*)\s*\(|\bos\s*\.\s*(?:remove|replace|removedirs)\b|\bprocess\.env\b|\bargv\b(?!\s*\[\s*[01]\s*\])|guards|\.(?:claude|codex|opencode|cursor|windsurf|clinerules|gemini|agents|github|git)\b|AGENTS|pre-commit/i;
+  const WANDERS_RE = /\b(?:[ir]?glob\w*|walk\w*|listdir|scandir|readdir\w*|opendir|find(?:Files|Sync|_files)\w*|rmtree|rmdir|move\w*|rename\w*|unlink\w*|rm|rmSync|cp|cpSync|copy\w*|symlink\w*|link\w*|chmod|chown|truncate|input|chr|exec\w*|eval|system|popen|spawn\w*)\s*\(|\b(?:iterdir|shutil|subprocess|child_process|stdin|environ|getenv|fileinput|fromCharCode|base64|b64decode|extract\w*|unpack\w*)\b|\bFind\s*\.\s*find\b|\bDir\s*[.[]|\bos\s*\.\s*(?:remove|replace|removedirs)\b|\bprocess\.env\b|\bargv\b(?!\s*\[\s*[01]\s*\])|guards\.(?:md|lock)|\.guards\b|\.(?:claude|codex|opencode|cursor|windsurf|clinerules|gemini|agents|github|git)\b|AGENTS\.md|pre-commit/;
 
   // A pattern of grep, rg or find as a test of a text, or null when this cannot read it.
   function textTest(patterns, { basic, fixed, fold, whole, isTimed }) {
@@ -6400,7 +6400,7 @@ function runHookRuntime(deps) {
           if (skips && (skips === 'LEFTHOOK' || exists(dir, '.husky')) && !isBeside()) refuseChange(`${skips}=0 switches the commit hooks off, as git commit --no-verify does`);
           const hooks = args.findIndex((w) => /^(?:--config-env=)?core\.hookspath(?:=|$)/i.test(w.text));
           if (sub === 'config' && rest.some((w, i) => /^--?(?:remove|rename)-section$/.test(w.text) && rest[i + 1] && /^core$/i.test(rest[i + 1].text))) refuseChange('git config on the section "core", which holds core.hooksPath');
-          if (hooks !== -1 && (args[hooks].text.includes('=') || (sub === 'config' && (args[hooks + 1] || has(/^--unset/))))) {
+          if (hooks !== -1 && (args[hooks].text.includes('=') || (sub === 'config' && (args[hooks + 1] || has(/^--unset/)) && !on(/^(?:get|--get(?:-all|-regexp)?)$/)))) {
             const local = sub === 'config' && hooks > at && hooks === args.length - 2 && args[hooks + 1].text
               && args.slice(at + 1, hooks).every((w) => /^(?:--local|--replace-all|set)$/.test(w.text))
               && args.slice(0, at).every((w, i) => w.text === '-C' || args[i - 1]?.text === '-C');
@@ -6458,14 +6458,21 @@ function runHookRuntime(deps) {
           // git diff fix/event.key -- src: what stands in front of -- is a branch or a commit.
           const isInFront = (i) => i < endOfOptions && /^(?:diff|difftool|log|shortlog|whatchanged|rev-list|show|checkout)$/.test(sub) && !rest[i].text.startsWith('-') && !rest[i].text.includes(':')
             && !on(/^--no-index$/) && !isValueOf(i, GIT_VALUE_NEXT_RE);
-          const isNoPath = (w, i) => i === settingAt || isInFront(i) || (sub === 'config' && (/^--default=/.test(w.text) || isValueOf(i, /^--default$/)))
+          // git sparse-checkout keeps whole folders and the files at the top, unless it is told otherwise or is older than 2.37.
+          const isCone = () => {
+            const set = askGit(dir, ['config', '--type=bool', '--get', 'core.sparseCheckoutCone'], true, [])?.[0]?.trim();
+            const [, major, minor] = /^git version (\d+)\.(\d+)/.exec(set ? '' : askGit(dir, ['version'], true)?.[0] || '') || [];
+            return set ? set === 'true' : Number(major) > 2 || (major === '2' && Number(minor) >= 37);
+          };
+          const isNoPath = (w, i) => i === settingAt || isInFront(i) || /^(?:check-ref-format|for-each-ref|show-ref|symbolic-ref)$/.test(sub) || (sub === 'config' && (/^--default=/.test(w.text) || isValueOf(i, /^--default$/)))
             || (/^(?:merge|merge-base|rebase)$/.test(sub) && (w.text.startsWith('-') ? /^--onto=/.test(w.text) : !isValueOf(i, /^(?:-F|--file|-x|--exec)$/)))
             || (PRINTERS_RE.test(sub) && options.includes(w) && /^[^-:.\s][^:\s]*[^:\s./]\.\.\.?[^:\s./][^:\s]*$/.test(w.text) && !exists(dir, w.text))
             || isRevision(w, i);
           // git show fix/event.key, git checkout fix/event.key: where no such file is, git takes the word for a branch or a commit, or ends with an error.
           // git checkout puts a file back that is not there any more, so there git is asked.
-          const isRevision = (w, i) => options.includes(w) && /^[^-:*?[\]\s][^:*?[\]\s]*$/.test(w.text) && !w.text.includes(UNKNOWN) && !isValueOf(i, GIT_VALUE_NEXT_RE) && !exists(dir, w.text)
-            && (PRINTERS_RE.test(sub) ? sub !== 'stash' && !on(/^--no-index$/) : /^(?:checkout|switch|cherry-pick|revert|branch|tag)$/.test(sub) && Boolean(resolveCommit(w.text)?.length));
+          const isPrinter = PRINTERS_RE.test(sub) && sub !== 'stash' && !on(/^--no-index$/);
+          const isRevision = (w, i) => (isPrinter || sub === 'checkout') && i < options.length && /^[^-:*?[\]\s][^:*?[\]\s]*$/.test(w.text) && !w.text.includes(UNKNOWN) && !isValueOf(i, GIT_VALUE_NEXT_RE)
+            && !exists(dir, w.text) && (isPrinter || Boolean(resolveCommit(w.text)?.length));
           const plain = rest.filter((one) => (!one.text.startsWith('-') || one.text === '-') && (sub === 'stash' || !sought.has(one))).map((one) => one.text);
           const stash = sub === 'stash' ? plain[0] || 'push' : '';
           const putsAway = /^(?:push|save)$/.test(stash) || (sub === 'stash' && rest[0]?.text === '--');
@@ -6615,7 +6622,7 @@ function runHookRuntime(deps) {
           if ((sub === 'read-tree' && !on(/^(?:-n|--dry-run)$/) && on(/^(?:-[a-z]*u[a-z]*|--reset)$/)) || (sub === 'sparse-checkout' && /^(?:set|init|reapply)$/.test(plain[0] || ''))) {
             const kept = (isHere && checkTree(UNKNOWN, [], [], 'list')) || [];
             // git sparse-checkout set src .guards .claude: the files at the top stay, and so do the folders that are named.
-            const given = plain[0] === 'set' && !on(/^--(?:no-cone|stdin)$/) && !plain.some((one) => one.includes(UNKNOWN) || hasPattern(one)) && (on(/^--cone$/) || git('config', '--get', 'core.sparseCheckoutCone')?.[0]?.trim() === 'true')
+            const given = plain[0] === 'set' && !on(/^--(?:no-cone|stdin)$/) && !plain.some((one) => one.includes(UNKNOWN) || hasPattern(one)) && (on(/^--cone$/) || isCone())
               ? plain.slice(1).map((one) => one.replace(/^\.?\/|\/+$/g, '')) : null;
             const lost = kept.filter((rel) => !given || (rel.includes('/') && !given.some((one) => startsAt(rel, `${one}/`))));
             const folders = Array.from(new Set(kept.filter((rel) => rel.includes('/')).map((rel) => rel.slice(0, rel.indexOf('/')))));
@@ -6876,7 +6883,7 @@ function runHookRuntime(deps) {
           const isRef = sub === 'checkout' && !makes && (dashes !== -1 ? rest.slice(0, dashes).some((one) => !one.text.startsWith('-'))
             : (plain.length > 1 && (plain[0].includes(UNKNOWN) || askGit(dir, ['rev-parse', '--verify', '-q', `${plain[0]}^{commit}`]) !== null)) || (listed1.length > 0 && plain.length === 1));
           const from = isRef ? plain[0] : joinedTo ? joinedTo[1] : flagged === -1 ? '' : (rest[flagged + 1] || { text: '' }).text;
-          const indexed = sub === 'restore' && on(/^(?:-S|--staged)$/) && !on(/^(?:-W|--worktree)$/);
+          const indexed = sub === 'restore' && on(/^(?:-[qWS]*S[qWS]*|--staged)$/) && !on(/^(?:-[qWS]*W[qWS]*|--worktree)$/);
           if (sub === 'restore' && !indexed) {
             const paths = [...plain.slice(flagged === -1 ? 0 : 1), ...listed1];
             for (const source of [from || (on(/^(?:-S|--staged)$/) ? 'HEAD' : ''), ...(from ? [] : movedTo)]) checkPaths(source, paths);
@@ -6956,7 +6963,7 @@ function runHookRuntime(deps) {
           } else {
             for (const w of named) {
               if (sub === 'rm' && !indexOnly) refuseClosed(dir, w.text, true);
-              // git restore --staged .env takes it out of the next commit, and neither shows nor changes the file.
+              // git restore --staged .env gives the next commit what the last one holds of it, and neither shows nor changes the file.
               if (!(indexOnly || (indexed && !IGNORE_FILE_RE.test(`/${w.text}`))) || isOwn(dir, w.text)) name(asGitHasIt(w), dir, changes, false, leftByGit(w.text));
             }
           }

@@ -348,6 +348,23 @@ static void TestLongSignInTokensAndKeysInPieces()
 
 TestLongSignInTokensAndKeysInPieces();
 
+static void TestLongAssignmentInPieces()
+{
+    var parts = new[] { "ACCESS_TOKEN=" + string.Concat(Enumerable.Repeat("Az7_", 600)), "~Final42, done" };
+    var text = string.Concat(parts);
+    const string expected = "ACCESS_TOKEN=[ENV_SECRET_ASSIGNMENT_REDACTED], done";
+    AssertEqual(expected, GuardsEngine.RedactOnePass(text), "one pass");
+    AssertEqual(expected, string.Concat(GuardsEngine.GuardStream(new[] { text })), "one piece");
+    AssertEqual(expected, string.Concat(GuardsEngine.GuardStream(parts)), "cut before tilde");
+    foreach (var size in new[] { 1, 16, 64 })
+    {
+        var output = string.Concat(GuardsEngine.GuardStream(SplitFixed(text, size)));
+        AssertEqual(expected, output, $"pieces of {size}");
+    }
+}
+
+TestLongAssignmentInPieces();
+
 var streamed3 = string.Concat(GuardsEngine.GuardStream(SplitFixed(sample, 3), parsed));
 AssertEqual(onePass, streamed3, "3-char GuardStream equivalence");
 

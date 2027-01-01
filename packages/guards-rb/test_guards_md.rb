@@ -331,6 +331,27 @@ end
 
 test_long_sign_in_tokens_and_keys_in_pieces
 
+def test_long_assignment_in_pieces
+  parts = ["ACCESS_TOKEN=" + "Az7_" * 600, "~Final42, done"]
+  text = parts.join
+  expected = "ACCESS_TOKEN=[ENV_SECRET_ASSIGNMENT_REDACTED], done"
+  assert_equal(expected, GuardsMd.redact_one_pass(text), "one pass")
+  assert_equal(expected, GuardsMd.guard_stream([text]).to_a.join, "one piece")
+  assert_equal(expected, GuardsMd.guard_stream(parts).to_a.join, "cut before tilde")
+  [1, 16, 64].each do |size|
+    assert_equal(expected, GuardsMd.guard_stream(split_chunks(text, size)).to_a.join, "pieces of #{size}")
+  end
+  # Raw bytes, as Net::HTTP returns them, and a space from Japanese text.
+  raw = "Z\u00fcrich ACCESS_TOKEN=#{"Az7_" * 5}~x, ok".b
+  clean = "Z\u00fcrich ACCESS_TOKEN=[ENV_SECRET_ASSIGNMENT_REDACTED], ok".b
+  assert_equal(clean, GuardsMd.redact_one_pass(raw), "raw bytes")
+  assert_equal(clean, GuardsMd.guard_stream([raw]).to_a.join, "raw bytes in a stream")
+  wide = "ACCESS_TOKEN=#{"Az7_" * 5}\u3000next"
+  assert_equal("ACCESS_TOKEN=[ENV_SECRET_ASSIGNMENT_REDACTED]\u3000next", GuardsMd.redact_one_pass(wide), "wide space")
+end
+
+test_long_assignment_in_pieces
+
 streamed_yield = +""
 GuardsMd.guard_stream(split_chunks(sample, 3), policy: parsed) { |piece| streamed_yield << piece }
 assert_equal(one_pass, streamed_yield, "3-char guard_stream yield equivalence")

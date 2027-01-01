@@ -105,7 +105,11 @@ final class Guards
     private const PENDING_JWT_RE = '~(?<![A-Za-z0-9_-])eyJ([A-Za-z0-9_-]{0,8192})(?:\.(?:e|ey|eyJ([A-Za-z0-9_-]{0,16384})(\.[A-Za-z0-9_-]{0,15})?)?)?\z~';
     private const DRAIN_WORD_RE = '~\A[A-Za-z0-9_-]+~';
     private const DRAIN_BEARER_RE = '~\A[A-Za-z0-9._\~+/=-]+~';
-    private const DRAIN_ASSIGNMENT_RE = '~\A[A-Za-z0-9_./+=-]+~';
+    // One character of a value. It ends at white space (Unicode's too), a quote, a comma or a semicolon.
+    // Read byte by byte: with the u flag one broken character anywhere in the text would stop the rule.
+    private const ASSIGNMENT_CHAR = '(?:(?!\xC2\xA0|\xE1\x9A\x80|\xE2\x80[\x80-\x8A\xA8\xA9\xAF]|\xE2\x81\x9F|\xE3\x80\x80|\xEF\xBB\xBF)'
+        . '(?:[^\t-\r \'"`,;\x80-\xFF]|[\xC0-\xFF][\x80-\xBF]*|[\x80-\xBF]))';
+    private const DRAIN_ASSIGNMENT_RE = '~\A' . self::ASSIGNMENT_CHAR . '++~';
     private const ROUTING_CUE_RE = '~(?:routing|aba|rtn|ach|wire|bank)~i';
 
     private const ENV_SECRET_REJECT_LOWER = [
@@ -938,7 +942,7 @@ final class Guards
                             $emitted .= self::renderStreamPrefix($buf, $prefixLen, $bufMatches, $base, $style, $counts);
                             $leftContext = self::trimLeftContextUtf8($leftContext . substr($buf, 0, $prefixLen), $leftLimit);
                         }
-                        $sampleMatched = substr($buf, $prefixLen, min(32, strlen($buf) - $prefixLen));
+                        [$sampleMatched] = self::splitCompleteUtf8(substr($buf, $prefixLen, 32));
                         $leftContext = self::trimLeftContextUtf8($leftContext . $sampleMatched, $leftLimit);
                         $emitted .= self::formatTag($m, substr($window, $m['start'], $m['end'] - $m['start']), $style, $counts);
                         $drain = $m['drain'] ?? self::DRAIN_WORD_RE;
@@ -1291,7 +1295,7 @@ final class Guards
                 'drain' => self::DRAIN_ASSIGNMENT_RE,
                 'secret' => true,
                 'post' => false,
-                're' => '~(?<![A-Za-z0-9_])(?:[A-Z0-9_]{1,40}_)?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET)[ \t]{0,8}=[ \t]{0,8}["\']?([A-Za-z0-9_./+=-]{12,})["\']?~',
+                're' => '~(?<![A-Za-z0-9_])(?:[A-Z0-9_]{1,40}_)?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET)[ \t]{0,8}=[ \t]{0,8}["\']?(' . self::ASSIGNMENT_CHAR . '{12,}+)["\']?~',
                 'group' => 1,
                 'check' => 'env_secret',
             ],

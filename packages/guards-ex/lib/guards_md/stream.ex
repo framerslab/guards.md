@@ -137,12 +137,15 @@ defmodule GuardsMd.Stream do
     base = byte_size(state.left)
     text = state.left <> buf
     cut = if final, do: byte_size(text), else: max(base, tail_start(text, state.hold))
+    open = if not final and cut > base, do: pending(text, state.config.active, base)
 
-    if cut == base do
+    # A partial sign-in token may already look like a complete API key.
+    # Wait for the signature before choosing the label or discarding bytes.
+    if cut == base or match?({^base, "JWT_BEARER", nil}, open) do
       {"", %{state | buf: buf}}
     else
       hits = Enum.filter(Detectors.scan(text, state.config), &(elem(&1, 0) >= base))
-      {cut, drain} = boundary(state, text, hits, base, cut, final)
+      {cut, drain} = boundary(state, text, hits, open, cut, final)
       {out, counts} = Detectors.render(text, hits, base, cut, state.config.style, state.counts)
       left = binary_part(text, 0, cut)
       context = suffix(left, tail_start(left, 144))
@@ -161,10 +164,9 @@ defmodule GuardsMd.Stream do
 
   defp boundary(_, _, _, _, cut, true), do: {cut, nil}
 
-  defp boundary(state, text, hits, base, cut, false) do
+  defp boundary(state, text, hits, open, cut, false) do
     # First protect unfinished structured values, then move a cut out of
     # any complete match. An oversized token needs only its end condition.
-    open = pending(text, state.config.active, base)
     last = byte_size(text)
 
     open =
@@ -179,7 +181,7 @@ defmodule GuardsMd.Stream do
           end
 
         {a, ^last, kind}, acc ->
-          earlier(acc, {a, kind, terminator(kind, text, a)})
+          earlier(acc, {a, kind, match_end(kind, text, a, state.config.active)})
 
         _, acc ->
           acc
@@ -211,11 +213,21 @@ defmodule GuardsMd.Stream do
   defp earlier(current, _), do: current
 
   defp pending(text, active, base) do
+    jwt =
+      ~r"""
+      (?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{0,8192}
+      (?:\.(?:e|ey|eyJ[A-Za-z0-9_-]{0,16384}(?:\.[A-Za-z0-9_-]{0,15})?)?)?\z
+      """x
+
     password =
       ~r"""
       (?:
+        (?<![A-Za-z0-9_.?&-])["']?(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31})?
         (?:password|passwd|passphrase|pwd)["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}
-        |--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})
+        |(?:^|(?<=[ \t\r\n'"(`]))
+        (?:--(?!(?:no|without|skip|disable|enable|prompt|ask)[-_.])
+        (?:[A-Za-z0-9]+[-_.]){0,4}(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})
+        |-D[A-Za-z0-9_.-]{1,48}\.(?:password|passwd|passphrase|pwd)=)
         |(?<=[ \t])-p
       )(?:"([^"\r\n]*)|'([^'\r\n]*))\z
       """uxi
@@ -226,7 +238,7 @@ defmodule GuardsMd.Stream do
       """xi
 
     candidates = [
-      {"JWT_BEARER", ~r/(?<![A-Za-z0-9_-])eyJ[\w-]*(?:\.[\w-]*){0,2}\z/},
+      {"JWT_BEARER", jwt},
       {"SENDGRID_KEY", ~r/(?<!\w)SG\.[\w-]*(?:\.[\w-]*)?\z/},
       {"DATABASE_URI", uri},
       {"EMAIL", ~r/[A-Za-z0-9_][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9.-]{0,448}\z/},
@@ -235,6 +247,9 @@ defmodule GuardsMd.Stream do
 
     Enum.reduce(candidates, nil, fn {kind, re}, acc ->
       case kind in active && Regex.run(re, text, return: :index) do
+        [{at, _}] when at >= base and kind == "JWT_BEARER" ->
+          earlier(acc, {at, kind, nil})
+
         [{at, _}] when at >= base ->
           earlier(acc, {at, kind, terminator(kind, text, at)})
 
@@ -253,10 +268,36 @@ defmodule GuardsMd.Stream do
     end)
   end
 
+  # An enclosing value can extend past the token, even into a later piece.
+  defp match_end(kind, text, at, active) do
+    left = binary_part(text, 0, at)
+    authorization = ~r/(?<![A-Za-z0-9_])(?:Bearer|Basic)[ \t]{1,8}\z/
+
+    assignment =
+      ~r"""
+      (?<![A-Za-z0-9_])(?:[A-Z0-9_]{1,40}_)?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|
+      PRIVATE_KEY|CLIENT_SECRET)[ \t]{0,8}=[ \t]{0,8}["']?\z
+      """x
+
+    cond do
+      not Detectors.secret?(kind) ->
+        nil
+
+      "API_KEY" in active and Regex.match?(authorization, left) ->
+        ~r/[^A-Za-z0-9._~+\/=-]/
+
+      "ENV_SECRET_ASSIGNMENT" in active and Regex.match?(assignment, left) ->
+        terminator("ENV_SECRET_ASSIGNMENT", text, at)
+
+      true ->
+        terminator(kind, text, at)
+    end
+  end
+
   defp terminator("EMAIL", _, _), do: nil
   defp terminator("DATABASE_URI", _, _), do: ~r/[ \t\r\n'"`<>]/
-  defp terminator("ENV_SECRET_ASSIGNMENT", _, _), do: ~r/[^A-Za-z0-9_.\/+=-]/
-  defp terminator(kind, _, _) when kind in ["JWT_BEARER", "SENDGRID_KEY"], do: ~r/[^\w.-]/
+  defp terminator("ENV_SECRET_ASSIGNMENT", _, _), do: ~r/[\t-\r\p{Z}\x{FEFF}'"`,;]/u
+  defp terminator("SENDGRID_KEY", _, _), do: ~r/[^\w.-]/
 
   defp terminator("PASSWORD", text, at) when at > 0 do
     case :binary.at(text, at - 1) do
@@ -266,9 +307,7 @@ defmodule GuardsMd.Stream do
     end
   end
 
-  defp terminator(kind, _, _) do
-    if Detectors.secret?(kind), do: ~r/[^\w-]/
-  end
+  defp terminator(_, _, _), do: ~r/[^A-Za-z0-9_-]/
 
   defp tail_start(text, count) do
     text |> String.to_charlist() |> Enum.drop(-count) |> List.to_string() |> byte_size()

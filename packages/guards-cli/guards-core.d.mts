@@ -289,6 +289,8 @@ export declare function matchDenyPath(filePath: string | Uint8Array, patterns: r
 export declare function scanDeterministic(text: string, opts?: GuardsScanOptions): GuardsScanHit[];
 export declare function redactOnePass(text: string, opts?: GuardsScanOptions): string;
 export declare function scanNamedText(name: string, text: string, opts?: GuardsScanOptions): GuardsScanHit[];
+export declare function pathSpellings(raw: string): string[];
+export declare function filesInCall(toolName: string, args: unknown, isThere?: ((path: string) => boolean) | null): { named: string; paths: string[]; inCommand: boolean }[];
 export declare function redactHits(text: string, hits: GuardsScanHit[], opts?: GuardsScanOptions): string;
 export declare function createStreamProcessor(options?: GuardsScanOptions): {
   push(chunk: string): string;

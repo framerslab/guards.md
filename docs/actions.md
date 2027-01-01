@@ -447,6 +447,8 @@ Agents delete files all day, and git can bring most of them back. So this name c
 | Changes that are not committed | `git reset --hard`, `git checkout -- .`, `git restore src`, `git switch -f main`, `git stash drop` |
 | A folder that the line does not name | `rm -rf "$DIR"` |
 
+It looks at `rm`, `rmdir`, `unlink`, `shred`, `srm`, `rimraf`, `del`, `erase`, `rd` and `Remove-Item`, at `find` with `-delete` or with `-exec rm`, and at `git clean`, `reset`, `switch`, `checkout`, `restore` and `stash`. In a project without git every folder and every pattern counts, apart from what a build makes again.
+
 These go through:
 
 - files that are committed and unchanged

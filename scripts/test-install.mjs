@@ -562,6 +562,28 @@ await group(async () => {
   is('and its JSON says so', jsonIn(q.cli(q.dir, 'sync', '--check', '--json').out).ok === true);
 });
 
+await group(async () => {
+  // Help after any command, and a word that no command knows.
+  const p = place('help-and-unknown-words');
+  for (const command of ['init', 'discover', 'sync', 'uninstall', 'check', 'doctor', 'names', 'lock', 'unlock', 'install-hooks', 'gate', 'pipe', 'pre-commit', 'commit-msg', 'mcp-server', 'mcp-wrap-config', 'compile', 'catalog', 'convert-guardrails', 'verify-conformance']) {
+    const r = p.cli(p.dir, command, command.length % 2 ? '--help' : '-h');
+    is(`${command} prints the help when it is asked for`, r.exit === 0 && /^Usage:/m.test(r.out), r.out);
+  }
+  is('and does nothing else', fs.readdirSync(p.dir).length === 0, fs.readdirSync(p.dir).join(' '));
+  p.put('server.sh', 'echo "got $1" >&2\n');
+  if (process.platform !== 'win32') is('behind mcp-wrap the word belongs to the other program', /got --help/.test(p.cli(p.dir, 'mcp-wrap', '--', 'sh', 'server.sh', '--help').out));
+  const wrong = p.cli(p.dir, 'instal', '--hooks');
+  is('an unknown command is named', wrong.exit === 1 && /Unknown command "instal"/.test(wrong.out), wrong.out);
+  for (const command of ['check', 'names']) {
+    const r = p.cli(p.dir, command, '--jsno');
+    is(`${command} refuses an option it does not know`, r.exit === 1 && r.out.includes(`Unknown option "--jsno" for ${command}`), r.out);
+  }
+  for (const command of ['doctor', 'check', 'sync', 'uninstall', 'discover', 'names', 'install-hooks', 'pipe']) {
+    const r = p.cli(p.dir, command, '--dir', 'nope');
+    is(`${command} says that a folder is not there`, r.exit === 1 && /There is no folder .*nope/.test(r.out), r.out);
+  }
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);
 process.exit(wrong ? 1 : 0);

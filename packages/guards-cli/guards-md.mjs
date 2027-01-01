@@ -9648,7 +9648,8 @@ function loadRepoCustomDetectorsResult(dir) {
 function folderArgs(cmd, args) {
   let seen = false;
   const oneFolder = ['init', 'sync', 'uninstall', 'check', 'doctor'].includes(cmd);
-  return args.map((arg, i) => {
+  const named = [];
+  const folders = args.map((arg, i) => {
     const previous = args[i - 1];
     if (oneFolder && arg === '--dir' && (!args[i + 1] || args[i + 1].startsWith('--'))) {
       console.error('Name a folder after --dir.');
@@ -9661,11 +9662,19 @@ function folderArgs(cmd, args) {
       process.exit(1);
     }
     seen = true;
+    named.push(arg);
     if (!fs.statSync(arg, { throwIfNoEntry: false })?.isFile()) return arg;
     if (path.basename(arg).toLowerCase() === 'guards.md') return path.dirname(arg);
     console.error(`${arg} is a file. guards-md ${cmd} takes the folder that holds GUARDS.md, or nothing when you are in it.`);
     return process.exit(1);
   });
+  if (cmd !== 'init') named.forEach(folderOrExit); // init makes a folder that is missing
+  return folders;
+}
+function folderOrExit(dir) {
+  if (fs.existsSync(dir)) return;
+  console.error(`There is no folder ${path.resolve(dir)}.`);
+  process.exit(1);
 }
 
 function cmdCheck(args) {
@@ -9675,6 +9684,10 @@ function cmdCheck(args) {
     if (args[i] === '--json') jsonOut = true;
     else if (args[i] === '--dir' && args[i + 1]) { targetDir = path.resolve(args[i + 1]); i += 1; }
     else if (!args[i].startsWith('-')) targetDir = path.resolve(args[i]);
+    else {
+      console.error(`Unknown option "${args[i]}" for check`);
+      process.exit(1);
+    }
   }
 
   const res = validatePolicyTree(targetDir);
@@ -9720,7 +9733,13 @@ function synthesizePathFromGlob(globPat) {
 // guards-md names [folder]: the names of the settings in the env files of a folder, without their values. An agent may not open a listed
 // file, and often all it needs to know is what a setting is called and whether it is there.
 function cmdNames(args) {
+  const unknown = args.find((a) => a.startsWith('-') && a !== '--dir');
+  if (unknown) {
+    console.error(`Unknown option "${unknown}" for names`);
+    process.exit(1);
+  }
   const dir = path.resolve(args.find((a) => !a.startsWith('-')) || '.');
+  folderOrExit(dir);
   let files = [];
   try {
     files = fs.readdirSync(dir).filter((name) => /^\.env(?:\.[\w.-]+)?$/.test(name) && fs.statSync(path.join(dir, name)).isFile()).sort();
@@ -14184,11 +14203,16 @@ Usage:
   guards-md verify-conformance [--fixtures <path>]`);
 }
 
+// All but mcp-wrap, whose words belong to the program it starts.
+const COMMANDS_WITH_HELP = new Set(['init', 'discover', 'sync', 'uninstall', 'check', 'doctor', 'names', 'lock', 'unlock', 'gate', 'pipe', 'stream-redact', 'pre-commit', 'commit-msg', 'mcp-server',
+  'mcp-wrap-config', 'wrap-config', 'compile', 'catalog', 'convert-guardrails', 'install-hooks', 'verify-conformance']);
+
 export function runGuardsCli(rawArgs = process.argv.slice(2), rawBin = process.argv[1] || 'guards-md') {
     const binBase = path.basename(rawBin).replace(/\.(?:mjs|cjs|js|cmd|ps1)$/i, '').toLowerCase();
 
+  const asksForHelp = (args) => args.some((a) => a === '--help' || a === '-h');
   if (binBase.startsWith('create-')) {
-    if (rawArgs[0] === '--help' || rawArgs[0] === '-h') {
+    if (asksForHelp(rawArgs)) {
       printHelp(binBase);
       process.exit(0);
     }
@@ -14215,7 +14239,8 @@ export function runGuardsCli(rawArgs = process.argv.slice(2), rawBin = process.a
       return;
     }
     if (rawArgs[0] === 'wrap-config' || rawArgs[0] === 'mcp-wrap-config') {
-      cmdMcpWrapConfig(rawArgs.slice(1));
+      if (asksForHelp(rawArgs)) printHelp(binBase);
+      else cmdMcpWrapConfig(rawArgs.slice(1));
       return;
     }
     if (rawArgs.length === 0) {
@@ -14235,6 +14260,10 @@ export function runGuardsCli(rawArgs = process.argv.slice(2), rawBin = process.a
   }
 
   const [cmd, ...given] = rawArgs;
+  if (cmd === 'help' || (COMMANDS_WITH_HELP.has(cmd) && asksForHelp(given))) {
+    printHelp(binBase);
+    return;
+  }
   const rest = /^(?:init|discover|sync|uninstall|check|doctor|install-hooks|gate|pipe|stream-redact)$/.test(cmd) ? folderArgs(cmd, given) : given;
   switch (cmd) {
     case 'init':
@@ -14311,8 +14340,11 @@ export function runGuardsCli(rawArgs = process.argv.slice(2), rawBin = process.a
       printHelp(binBase);
       break;
     default:
+      if (cmd) {
+        console.error(`Unknown command "${cmd}". The commands are listed by: npx guards-md --help`);
+        process.exit(1);
+      }
       printHelp(binBase);
-      process.exit(cmd ? 1 : 0);
   }
 }
 

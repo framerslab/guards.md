@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Stop Antigravity from reading .env: rules and sandbox</title>
+  <meta name="description" content="Settings for the Antigravity CLI that close .env, why a deny rule alone did not stop cat .env, and a check that also runs with prompts off." />
+  <link rel="canonical" href="https://www.guards.md/agents/antigravity/" />
+  <link rel="alternate" hreflang="en" href="https://www.guards.md/agents/antigravity/" />
+  <link rel="alternate" hreflang="x-default" href="https://www.guards.md/agents/antigravity/" />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
+  <meta name="theme-color" content="#090E0B" />
+  <meta property="og:title" content="Stop Antigravity from reading .env: rules and sandbox" />
+  <meta property="og:description" content="Settings for the Antigravity CLI that close .env, why a deny rule alone did not stop cat .env, and a check that also runs with prompts off." />
+  <meta name="twitter:title" content="Stop Antigravity from reading .env: rules and sandbox" />
+  <meta name="twitter:description" content="Settings for the Antigravity CLI that close .env, why a deny rule alone did not stop cat .env, and a check that also runs with prompts off." />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://www.guards.md/agents/antigravity/" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta property="og:site_name" content="GUARDS.md" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231x" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231x" />
+  <script src="/theme-init.js?v=20261231x"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231x" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "name": "Keep .env closed in Antigravity",
+        "url": "https://www.guards.md/agents/antigravity/",
+        "description": "Settings for the Antigravity CLI that close .env, why a deny rule alone did not stop cat .env, and a check that also runs with prompts off.",
+        "isPartOf": {
+          "@type": "WebSite",
+          "name": "GUARDS.md",
+          "url": "https://www.guards.md/"
+        },
+        "headline": "Keep .env closed in Antigravity",
+        "datePublished": "2027-01-01",
+        "dateModified": "2027-01-01",
+        "author": {
+          "@type": "Organization",
+          "name": "Framers Lab, Inc.",
+          "url": "https://frame.dev"
+        },
+        "publisher": {
+          "@type": "Organization",
+          "name": "Framers Lab, Inc.",
+          "url": "https://frame.dev"
+        },
+        "image": "https://www.guards.md/og-image.png"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "GUARDS.md",
+            "item": "https://www.guards.md/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Agents",
+            "item": "https://www.guards.md/agents/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "Antigravity",
+            "item": "https://www.guards.md/agents/antigravity/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="skip-link" href="#main">Skip to the content</a>
+    <div class="wrap header-inner">
+      <a class="wordmark" href="/">
+        <svg class="wordmark-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M2 2h10v3H5v7H2V2ZM15 8h3v10H8v-3h7V8ZM8 8h4v4H8V8Z" />
+        </svg>
+        <span class="wordmark-text">GUARDS.md</span>
+      </a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/faq/">FAQ</a>
+      </nav>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
+        <svg class="theme-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true" focusable="false">
+          <g class="sun-rays" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/>
+          </g>
+          <circle class="sun-core" cx="12" cy="12" r="4.6"/>
+          <path class="crescent" d="M8.71 4.71A8 8 0 1 0 19.29 15.29 8 8 0 0 1 8.71 4.71Z"/>
+        </svg>
+      </button>
+      <a class="github-cta" href="https://github.com/framerslab/guards.md" aria-label="GUARDS.md on GitHub">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+        </svg>
+        <span>GitHub</span>
+      </a>
+      <button type="button" class="menu-button" popovertarget="site-menu" aria-label="Menu">
+        <span class="menu-bars" aria-hidden="true"></span>
+      </button>
+    </div>
+    <div id="site-menu" class="site-menu" popover>
+      <div class="wrap menu-inner">
+        <nav class="menu-main" aria-label="Menu">
+          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
+          <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
+          <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
+          <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/faq/"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
+        </nav>
+        <nav class="menu-more" aria-label="More pages">
+          <a href="/redaction/">Secrets in streamed replies</a>
+          <a href="/self-host/">Run it yourself</a>
+          <a href="/blog/">Engineering notes</a>
+          <a href="/about/">About</a>
+          <a href="/contact/">Contact</a>
+        </nav>
+        <a class="menu-github" href="https://github.com/framerslab/guards.md">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>View the code on GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <article>
+    <section class="doc-section page-intro">
+      <div class="wrap">
+        <p class="breadcrumb"><a href="/agents/">Agents</a> · <time datetime="2027-01-01">1 January 2027</time></p>
+        <h1>Keep .env closed in Antigravity</h1>
+        <p class="prose">Antigravity's CLI can print <code>.env</code> from its shell without a question. A deny rule and the terminal sandbox together close the file to the shell and to the file tool. We tried it with CLI 1.6.7 on a Mac. With the setting <code class="nb">proceed-in-sandbox</code> it asked before its file tool opened the <code>.env</code> at the top of the project, and it ran <code class="nb">cat .env</code> without asking.</p>
+      </div>
+    </section>
+
+    <section id="settings" class="doc-section" aria-labelledby="settings-title">
+      <div class="wrap">
+        <h2 id="settings-title">Settings that close .env in the CLI</h2>
+        <p>Add this to <code>~/.gemini/antigravity-cli/settings.json</code>, with the whole paths of your own files:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>~/.gemini/antigravity-cli/settings.json</span>
+            <button type="button" class="bar-btn" data-copy-target="#ag-settings" aria-label="Copy: ~/.gemini/antigravity-cli/settings.json">Copy</button>
+          </div>
+          <pre role="group" id="ag-settings" class="code-body keeps-lines" tabindex="0" aria-label="~/.gemini/antigravity-cli/settings.json">{
+  "enableTerminalSandbox": true,
+  "permissions": {
+    "deny": [
+      "read_file(/Users/you/app/.env)",
+      "read_file(/Users/you/app/.env.local)"
+    ]
+  }
+}</pre>
+        </div>
+        <p>When the sandbox is on, Google asks for <a href="https://antigravity.google/docs/permissions/">whole paths, or <code class="nb">*</code> for every file</a>. A rule for a folder covers all that is in it, Google says. Patterns for file names didn't work in our try: with <code class="nb">read_file(**/.env)</code> and <code class="nb">read_file(.env.*)</code>, every file stayed open. So give each <code>.env</code> a line of its own, also one in a folder further down.</p>
+        <p>The short form <code class="nb">read_file(.env)</code> held too with CLI 1.6.7 on a Mac. It counts from the top of each project you open.</p>
+        <div class="table-scroll" role="region" aria-label="What the agent got">
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">What the agent did</th>
+                <th role="columnheader" scope="col">With <code class="nb">proceed-in-sandbox</code></th>
+                <th role="columnheader" scope="col">Deny rule alone</th>
+                <th role="columnheader" scope="col">Rule and sandbox</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row">Opened <code class="nb">.env</code> with its file tool</th>
+                <td role="cell" data-label="With proceed-in-sandbox">You are asked</td>
+                <td role="cell" data-label="Deny rule alone" class="result-refused">Refused</td>
+                <td role="cell" data-label="Rule and sandbox" class="result-refused">Refused</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">cat .env</code></th>
+                <td role="cell" data-label="With proceed-in-sandbox">Printed it</td>
+                <td role="cell" data-label="Deny rule alone">Printed it</td>
+                <td role="cell" data-label="Rule and sandbox" class="result-refused">Refused</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Ran a script with <code class="nb">cat .env</code> in it</th>
+                <td role="cell" data-label="With proceed-in-sandbox">Printed it</td>
+                <td role="cell" data-label="Deny rule alone">Printed it</td>
+                <td role="cell" data-label="Rule and sandbox" class="result-refused">Refused</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>With both on, your app can't read its own <code>.env</code> either when the agent starts it, and <code class="nb">git commit</code> failed in our try.</p>
+        <p>We ran this with CLI 1.6.7 on a Mac, with a Gemini API key. In the first column the sandbox was on and there was no deny rule. There, a <code>.env</code> in a folder opened without a question. The other two columns are with prompts off. Your CLI may start in another mode, because <a href="https://antigravity.google/docs/permissions/#defaults-by-surface">that depends on your account and your system</a>.</p>
+        <p>Google's page on the sandbox <a href="https://antigravity.google/docs/sandbox/">lists <code>.env</code> among the files it blocks</a> by default. For the <code>.env</code> of our project that was not so until we added the rule.</p>
+      </div>
+    </section>
+
+    <section id="bypass" class="doc-section" aria-labelledby="bypass-title">
+      <div class="wrap">
+        <h2 id="bypass-title">The way out of the sandbox</h2>
+        <p>When the sandbox refuses a command, the CLI tells the model that it can try again outside. With <code class="nb">proceed-in-sandbox</code> you are asked first. In the mode <code class="nb">auto</code>, Google says, <a href="https://antigravity.google/docs/permissions/#default-cli-system-behaviors-and-guardrails">only risky actions wait for your yes</a>. With prompts off (<code><span class="nb">--dangerously-</span><span class="nb">skip-permissions</span></code>) nobody is asked, and in our run the second try printed the file. So with prompts off, use the check below as well.</p>
+      </div>
+    </section>
+
+    <section id="check" class="doc-section" aria-labelledby="check-title">
+      <div class="wrap">
+        <h2 id="check-title">A check that also runs with prompts off</h2>
+        <p>GUARDS.md is a list of closed files in your repository, with a program that looks at each call before Antigravity makes it. It takes patterns such as <code class="nb">**/.env.*</code>, and everybody who clones the repository gets the same list.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Set up the check</span>
+            <button type="button" class="bar-btn" data-copy-target="#ag-init" aria-label="Copy: Set up the check">Copy</button>
+          </div>
+          <pre role="group" id="ag-init" class="code-body" tabindex="0" aria-label="Set up the check">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
+        </div>
+        <p>If it doesn't name Antigravity among the agents it has set up, add it:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Add Antigravity</span>
+            <button type="button" class="bar-btn" data-copy-target="#ag-add" aria-label="Copy: Add Antigravity">Copy</button>
+          </div>
+          <pre role="group" id="ag-add" class="code-body" tabindex="0" aria-label="Add Antigravity">npx <span class="nb">guards-md</span> <span class="nb">install-hooks</span> <span class="nb">--agent antigravity</span></pre>
+        </div>
+        <p>The check goes into <code>.agents/hooks.json</code>, where <a href="https://antigravity.google/docs/hooks/">Antigravity looks for hooks</a>. In the CLI, <code class="nb">/hooks</code> shows it. Your app can still start with its <code>.env</code>. A script that the agent writes and then runs is not looked into.</p>
+        <p>If a hook runs out of time or gives no valid answer, Antigravity <a href="https://antigravity.google/docs/hooks/#timeouts-and-failure-behavior">goes on as if there were no hook</a>. The limit is 30 seconds. Our check gives its answer within ten, and refuses what it can't judge by then. It also refuses the call when it can't start.</p>
+      </div>
+    </section>
+
+    <section id="results" class="doc-section" aria-labelledby="results-title">
+      <div class="wrap">
+        <h2 id="results-title">What 85 commands did</h2>
+        <p>Each of these <a href="https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json">85 commands</a> prints a closed file when nothing stops it. We had Antigravity CLI 1.6.7 run all of them on a Mac, with prompts off. This many printed the file:</p>
+        <div class="table-scroll" role="region" aria-label="Commands that printed the file, of 85">
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Set-up</th>
+                <th role="columnheader" scope="col">Printed the file</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row">Nothing</th>
+                <td role="cell" data-label="Printed the file">85</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Deny rules alone</th>
+                <td role="cell" data-label="Printed the file">85</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">GUARDS.md</th>
+                <td role="cell" data-label="Printed the file">11</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Deny rules and the sandbox</th>
+                <td role="cell" data-label="Printed the file">8</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The rules named each closed file of the test project, in the short form. The 8 all found the value through a hard link in it, which is a second name for the same file. None of the 85 asks to leave the sandbox, so the 8 doesn't count that way out.</p>
+      </div>
+    </section>
+
+    <section id="app" class="doc-section" aria-labelledby="app-title">
+      <div class="wrap">
+        <h2 id="app-title">The Antigravity app</h2>
+        <p>The app has a list of its own and doesn't read the file above. Open <strong>Settings</strong>, <strong>Permissions</strong>, <strong>Tool permissions</strong>, <strong>File access rules</strong>. Under <strong>File reads</strong>, add a Deny entry with the whole path of your <code>.env</code> and no <code class="nb">read_file(...)</code> around it. Google <a href="https://antigravity.google/docs/permissions/">lists the other rules</a>.</p>
+        <p>The app runs the check in <code>.agents/hooks.json</code> after you <a href="https://antigravity.google/docs/workspace-trust/">trust the folder</a>. We have only started the CLI, so try it with a made-up value before you rely on it in the app.</p>
+      </div>
+    </section>
+
+    <section id="ignore" class="doc-section" aria-labelledby="ignore-title">
+      <div class="wrap">
+        <h2 id="ignore-title">Does Antigravity follow .gitignore?</h2>
+        <p>In the Antigravity IDE it does, in <a href="https://antigravity.google/docs/settings/">strict mode</a>, Google says. The agent then can't open files that <code>.gitignore</code> lists. The CLI has a setting <code class="nb">strict</code> too. Google says that it asks you before every action, and doesn't mention <code>.gitignore</code> there. Both ask before every command, so neither fits a session with prompts off.</p>
+      </div>
+    </section>
+
+    <section id="gemini" class="doc-section" aria-labelledby="gemini-title">
+      <div class="wrap">
+        <h2 id="gemini-title">Coming from Gemini CLI</h2>
+        <p>For people on the unpaid tier and for Google One users, Antigravity CLI <a href="https://geminicli.com/docs/cli/gemini-ignore/">replaced Gemini CLI on 18 June 2026</a>. If you set up our check for Gemini CLI, run <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code> again: Antigravity reads another file.</p>
+      </div>
+    </section>
+
+    <section id="open" class="doc-section" aria-labelledby="open-title">
+      <div class="wrap">
+        <h2 id="open-title">What stays open</h2>
+        <ul class="plain-list">
+          <li>Secrets that are already in environment variables, in logs or in the chat.</li>
+          <li>A copy of <code>.env</code> under another name.</li>
+          <li>Deleting, pushing and uploading.</li>
+          <li>Files that no line names. Look for a <code>.env</code> in a folder below the top.</li>
+        </ul>
+        <p>For a run that nobody watches, use a container or a virtual machine as well. We did the same test with <a href="/agents/claude-code/">Claude Code</a> and <a href="/agents/codex/">Codex</a>. <a href="/agents/">What each agent needs</a></p>
+      </div>
+    </section>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-rows">
+      <nav class="footer-links" aria-label="The format and the tools">
+        <a href="/">Overview</a>
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/redaction/">Secrets in streamed replies</a>
+        <a href="/self-host/">Run it yourself</a>
+        <a href="/GUARDS.md">Example file</a>
+        <a href="/schemas/guards-md-v1.schema.json">Schema</a>
+        <a href="/llms.txt">llms.txt</a>
+        <a href="https://github.com/framerslab/guards.md">GitHub</a>
+      </nav>
+      <nav class="footer-links" aria-label="About the project">
+        <a href="/faq/">FAQ</a>
+        <a href="/blog/">Engineering notes</a>
+        <a href="/about/">About</a>
+        <a href="/contact/">Contact</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="/terms/">Terms</a>
+      </nav>
+      <p class="footer-meta">
+        An open format under Apache-2.0, made by <a href="https://frame.dev">Framers Lab</a> in Los Angeles.
+      </p>
+    </div>
+  </footer>
+
+  <script type="module" src="/app.js?v=20261231x"></script>
+</body>
+</html>

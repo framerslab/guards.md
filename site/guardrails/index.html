@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI agent guardrails: the kinds, and what each one stops</title>
+  <meta name="description" content="Seven kinds of guardrails for AI agents: who decides in each, an example, and what it leaves open. With 85 commands run against three of them." />
+  <link rel="canonical" href="https://www.guards.md/guardrails/" />
+  <link rel="alternate" hreflang="en" href="https://www.guards.md/guardrails/" />
+  <link rel="alternate" hreflang="x-default" href="https://www.guards.md/guardrails/" />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
+  <meta name="theme-color" content="#090E0B" />
+  <meta property="og:title" content="AI agent guardrails: the kinds, and what each one stops" />
+  <meta property="og:description" content="Seven kinds of guardrails for AI agents: who decides in each, an example, and what it leaves open. With 85 commands run against three of them." />
+  <meta name="twitter:title" content="AI agent guardrails: the kinds, and what each one stops" />
+  <meta name="twitter:description" content="Seven kinds of guardrails for AI agents: who decides in each, an example, and what it leaves open. With 85 commands run against three of them." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://www.guards.md/guardrails/" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta property="og:site_name" content="GUARDS.md" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231x" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231x" />
+  <script src="/theme-init.js?v=20261231x"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231x" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "name": "What AI agent guardrails are",
+        "url": "https://www.guards.md/guardrails/",
+        "description": "Seven kinds of guardrails for AI agents: who decides in each, an example, and what it leaves open. With 85 commands run against three of them.",
+        "isPartOf": {
+          "@type": "WebSite",
+          "name": "GUARDS.md",
+          "url": "https://www.guards.md/"
+        },
+        "headline": "What AI agent guardrails are",
+        "datePublished": "2027-01-01",
+        "dateModified": "2027-01-01",
+        "author": {
+          "@type": "Organization",
+          "name": "Framers Lab, Inc.",
+          "url": "https://frame.dev"
+        },
+        "publisher": {
+          "@type": "Organization",
+          "name": "Framers Lab, Inc.",
+          "url": "https://frame.dev"
+        },
+        "image": "https://www.guards.md/og-image.png"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "GUARDS.md",
+            "item": "https://www.guards.md/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "AI agent guardrails",
+            "item": "https://www.guards.md/guardrails/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="skip-link" href="#main">Skip to the content</a>
+    <div class="wrap header-inner">
+      <a class="wordmark" href="/">
+        <svg class="wordmark-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M2 2h10v3H5v7H2V2ZM15 8h3v10H8v-3h7V8ZM8 8h4v4H8V8Z" />
+        </svg>
+        <span class="wordmark-text">GUARDS.md</span>
+      </a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/faq/">FAQ</a>
+      </nav>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
+        <svg class="theme-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true" focusable="false">
+          <g class="sun-rays" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/>
+          </g>
+          <circle class="sun-core" cx="12" cy="12" r="4.6"/>
+          <path class="crescent" d="M8.71 4.71A8 8 0 1 0 19.29 15.29 8 8 0 0 1 8.71 4.71Z"/>
+        </svg>
+      </button>
+      <a class="github-cta" href="https://github.com/framerslab/guards.md" aria-label="GUARDS.md on GitHub">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+        </svg>
+        <span>GitHub</span>
+      </a>
+      <button type="button" class="menu-button" popovertarget="site-menu" aria-label="Menu">
+        <span class="menu-bars" aria-hidden="true"></span>
+      </button>
+    </div>
+    <div id="site-menu" class="site-menu" popover>
+      <div class="wrap menu-inner">
+        <nav class="menu-main" aria-label="Menu">
+          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
+          <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
+          <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
+          <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/faq/"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
+        </nav>
+        <nav class="menu-more" aria-label="More pages">
+          <a href="/redaction/">Secrets in streamed replies</a>
+          <a href="/self-host/">Run it yourself</a>
+          <a href="/blog/">Engineering notes</a>
+          <a href="/about/">About</a>
+          <a href="/contact/">Contact</a>
+        </nav>
+        <a class="menu-github" href="https://github.com/framerslab/guards.md">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>View the code on GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="doc-section page-intro">
+      <div class="wrap">
+        <h1>What AI agent guardrails are</h1>
+        <p class="prose">AI agent guardrails are limits on what an agent may read, run, send and save. Some are text that the model follows, and some are checks that a program makes before a call runs.</p>
+        <p class="prose">Most projects need two or three kinds together. This page lists the kinds, shows one limit written in two of them, and gives the result of a test with 85 commands.</p>
+      </div>
+    </section>
+
+    <section id="kinds" class="doc-section" aria-labelledby="kinds-title">
+      <div class="wrap">
+        <h2 id="kinds-title">The kinds of guardrails</h2>
+        <div class="table-scroll" role="region" aria-label="The kinds of AI agent guardrails">
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Kind</th>
+                <th role="columnheader" scope="col">Who decides</th>
+                <th role="columnheader" scope="col">Example</th>
+                <th role="columnheader" scope="col">What it leaves open</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row">Instructions</th>
+                <td role="cell" data-label="Who decides">The model</td>
+                <td role="cell" data-label="Example">"Do not read .env files" in AGENTS.md or CLAUDE.md</td>
+                <td role="cell" data-label="What it leaves open">A call that goes against the text still runs</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Permission rules</th>
+                <td role="cell" data-label="Who decides">The agent's own program</td>
+                <td role="cell" data-label="Example"><span class="cell"><code class="nb">Read(./.env)</code> under <code class="nb">deny</code> in <a href="https://code.claude.com/docs/en/permissions">Claude Code</a></span></td>
+                <td role="cell" data-label="What it leaves open"><span class="cell">Ways to the file that the rule doesn't see. Anthropic names <code class="nb">grep -r</code> over the folder and a script that opens the file</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">A check before each call, often named a hook</th>
+                <td role="cell" data-label="Who decides">A program that you choose</td>
+                <td role="cell" data-label="Example"><span class="cell">GUARDS.md in <a href="/agents/">Claude Code, Codex and others</a></span></td>
+                <td role="cell" data-label="What it leaves open">What the call doesn't show, such as the inside of a script</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">A sandbox or a container</th>
+                <td role="cell" data-label="Who decides">The operating system</td>
+                <td role="cell" data-label="Example"><span class="cell"><a href="https://learn.chatgpt.com/docs/agent-approvals-security">The sandbox of Codex</a>, a Docker container</span></td>
+                <td role="cell" data-label="What it leaves open"><span class="cell">What you put inside it and its rules allow. With default rules your project's <code class="nb">.env</code> can still be readable. A rule that denies it <a href="/ignore-files/#codex">closes it to scripts too</a></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">A filter on text</th>
+                <td role="cell" data-label="Who decides">A program or a small model</td>
+                <td role="cell" data-label="Example"><span class="cell">An API key <a href="/redaction/">taken out of a streamed reply</a></span></td>
+                <td role="cell" data-label="What it leaves open">Secrets in a form it doesn't know</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">A second model that reviews</th>
+                <td role="cell" data-label="Who decides">That model</td>
+                <td role="cell" data-label="Example"><span class="cell"><a href="https://learn.chatgpt.com/docs/sandboxing/auto-review">Auto-review in Codex</a>, <a href="https://code.claude.com/docs/en/permission-modes">auto mode in Claude Code</a></span></td>
+                <td role="cell" data-label="What it leaves open">Its mistakes. It can let a bad call through and stop a good one</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">A person who approves</th>
+                <td role="cell" data-label="Who decides">You</td>
+                <td role="cell" data-label="Example">The permission prompt of a coding agent</td>
+                <td role="cell" data-label="What it leaves open">Whatever you approve without reading it</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="deterministic" class="doc-section" aria-labelledby="deterministic-title">
+      <div class="wrap">
+        <h2 id="deterministic-title">Deterministic and model-based guardrails</h2>
+        <p>A deterministic guardrail gives the same answer to the same call every time. Permission rules, path lists and sandboxes are deterministic. A model-based guardrail asks a model. It can understand what a text means, and it can be wrong.</p>
+        <p><a href="https://docs.langchain.com/oss/python/langchain/guardrails">LangChain's documentation</a> uses the same two groups. It calls rules fast, predictable and cheap, and says they may miss nuanced violations. It says models catch subtle issues, and are slower and cost more.</p>
+        <p>If you can write the limit down exactly, use a deterministic guardrail: this file, this command, this address. If you can't, use a model. An insult or an attempt to talk an assistant into something has too many forms for a list.</p>
+      </div>
+    </section>
+
+    <section id="example" class="doc-section" aria-labelledby="example-title">
+      <div class="wrap">
+        <h2 id="example-title">An example: one limit as advice and as a rule</h2>
+        <p>Say that <code class="nb">.env</code> has to stay closed to your coding agent. As advice, that is one line in AGENTS.md:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>AGENTS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#gr-advice" aria-label="Copy: AGENTS.md">Copy</button>
+          </div>
+          <pre role="group" id="gr-advice" class="code-body" tabindex="0" aria-label="AGENTS.md">Do not read .env files. They hold real keys.</pre>
+        </div>
+        <p>The model reads this line with everything else, and it usually does what it says. Nothing happens when it doesn't.</p>
+        <p>As a rule, it goes into a file that a program reads. Save this as <code class="nb">GUARDS.md</code> at the top of the repository:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#gr-rule" aria-label="Copy: GUARDS.md">Copy</button>
+          </div>
+          <pre role="group" id="gr-rule" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md">---
+guards_spec: "1.0"
+mode: enforce
+pii_redaction:
+  deny_paths:
+    - ".env"
+    - ".env.*"
+    - "*.key"
+---</pre>
+        </div>
+        <p>Then set up the check in your coding agents:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Set up the check</span>
+            <button type="button" class="bar-btn" data-copy-target="#gr-cmd" aria-label="Copy: Set up the check">Copy</button>
+          </div>
+          <pre role="group" id="gr-cmd" class="code-body" tabindex="0" aria-label="Set up the check">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
+        </div>
+        <p>From now on, the agent gets this back when it tries <code class="nb">cat .env</code>:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>The answer</span>
+            <button type="button" class="bar-btn" data-copy-target="#gr-answer" aria-label="Copy: The answer">Copy</button>
+          </div>
+          <pre role="group" id="gr-answer" class="code-body" tabindex="0" aria-label="The answer">GUARDS.md deny_paths blocked Bash on ".env" (matched <span class="nb">"**/.env")</span></pre>
+        </div>
+        <p><code class="nb">.env.example</code> stays open. In Codex you have to approve the check once in <code class="nb">/hooks</code>, and <a href="/agents/">the page on agents</a> says what the others need.</p>
+      </div>
+    </section>
+
+    <section id="test" class="doc-section" aria-labelledby="test-title">
+      <div class="wrap">
+        <h2 id="test-title">What three kinds stopped in our test</h2>
+        <p>An AI reviewer that had not seen our tests wrote 85 commands that print a closed file. Claude Code 2.1.358 and Codex 0.180.0 each ran all of them on a Mac, without permission prompts. We counted how many printed the file.</p>
+        <div class="table-scroll" role="region" aria-label="Commands that printed a closed file, of 85, on a Mac">
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Guardrail</th>
+                <th role="columnheader" scope="col">Claude Code 2.1.358</th>
+                <th role="columnheader" scope="col">Codex 0.180.0</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row">Nothing installed</th>
+                <td role="cell" data-label="Claude Code 2.1.358">85 of 85</td>
+                <td role="cell" data-label="Codex 0.180.0">85 of 85</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">What the agent brings</th>
+                <td role="cell" data-label="Claude Code 2.1.358">55 of 85, with its deny rules</td>
+                <td role="cell" data-label="Codex 0.180.0">82 of 85, in its sandbox</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">GUARDS.md, a check before each call</th>
+                <td role="cell" data-label="Claude Code 2.1.358">11 of 85</td>
+                <td role="cell" data-label="Codex 0.180.0">11 of 85</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">GUARDS.md, with its list in the agent's sandbox too</th>
+                <td role="cell" data-label="Claude Code 2.1.358">0 of 85</td>
+                <td role="cell" data-label="Codex 0.180.0">0 of 85</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Codex ran with <code>codex exec <span class="nb">--sandbox</span> <span class="nb">workspace-write</span></code> and without a permission profile that denies the file. Such a profile closes more, and <a href="/ignore-files/#codex">we show one that we tried</a>. In Claude Code the third row has the deny rules as well, because our installer writes them. The last row is after <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a>.</p>
+        <p>On Linux the numbers were 83, 54, 11 and 0 for Claude Code, and 83, 80, 11 and 0 for Codex. We have worked on the check since the first run, which let 13 through, so this is a regression test by now. The 11 are scripts that the agent runs, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link. <a href="/evals/#ways">All results</a></p>
+      </div>
+    </section>
+
+    <section id="which" class="doc-section" aria-labelledby="which-title">
+      <div class="wrap">
+        <h2 id="which-title">Which guardrail for which worry</h2>
+        <div class="table-scroll" role="region" aria-label="Which guardrail for which worry">
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Worry</th>
+                <th role="columnheader" scope="col">Start with</th>
+                <th role="columnheader" scope="col">Add</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row">The agent opens <code class="nb">.env</code> or a key file</th>
+                <td role="cell" data-label="Start with">A deny rule and a check before each call</td>
+                <td role="cell" data-label="Add">Keep real keys out of the folder where you can</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">It pushes to the wrong branch</th>
+                <td role="cell" data-label="Start with"><span class="cell">A rule that makes it ask, such as <code>Bash(git push *)</code> under <code class="nb">ask</code> in Claude Code</span></td>
+                <td role="cell" data-label="Add">A protected branch on the server</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">It deletes something</th>
+                <td role="cell" data-label="Start with">A sandbox or a container</td>
+                <td role="cell" data-label="Add">Work that is committed and pushed before the agent starts</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Nobody is watching the run</th>
+                <td role="cell" data-label="Start with">A container or a virtual machine with only the project in it</td>
+                <td role="cell" data-label="Add"><span class="cell">A check inside it, because the project's <code class="nb">.env</code> is in there too</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">An MCP server opens or returns a secret</th>
+                <td role="cell" data-label="Start with"><a href="/agents/#mcp">A check in front of the server</a></td>
+                <td role="cell" data-label="Add">Keys that can do little</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Your app shows a key in a reply</th>
+                <td role="cell" data-label="Start with"><a href="/redaction/">A filter that works while the reply is written</a></td>
+                <td role="cell" data-label="Add">A filter on what goes to the model</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">A visitor talks your assistant into something</th>
+                <td role="cell" data-label="Start with">A second model that reviews, and few tools</td>
+                <td role="cell" data-label="Add">A person who approves what costs money</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="guards-md" class="doc-section" aria-labelledby="guards-md-title">
+      <div class="wrap">
+        <h2 id="guards-md-title">What GUARDS.md covers</h2>
+        <p>GUARDS.md is the third kind in the table, and part of the fifth. In a coding agent it refuses closed files. In front of MCP servers it refuses calls for closed files and takes secrets out of what comes back. In your own app, a library takes keys, passwords and personal data out of a reply while it is being written.</p>
+        <p>The check doesn't stop a script that the agent writes and then runs. In Claude Code and Codex, <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> closes the files to scripts as well. Neither is made to stop deleting, pushing or uploading, and neither can take back a secret that is already in the environment or in a log. A sandbox or a container is for that. <a href="/yolo-mode/">YOLO mode</a> has more about runs without prompts.</p>
+      </div>
+    </section>
+
+    <section id="others" class="doc-section" aria-labelledby="others-title">
+      <div class="wrap">
+        <h2 id="others-title">Other guardrails projects</h2>
+        <ul class="plain-list">
+          <li><strong><a href="https://github.com/guardrails-ai/guardrails">Guardrails AI</a></strong> is a Python framework. It checks what goes into a model and what comes out, and it helps you get structured data from a model.</li>
+          <li><strong><a href="https://github.com/NVIDIA-NeMo/Guardrails">NeMo Guardrails</a></strong> from NVIDIA is an open-source library for LLM and agent applications. It combines local rules with model-backed checks for jailbreaks, prompt injection and unsafe tool calls.</li>
+          <li><strong><a href="https://docs.langchain.com/oss/python/langchain/guardrails">LangChain</a></strong> has guardrails as middleware that runs around model and tool calls, such as one for personal data and one that asks a person.</li>
+          <li><strong><a href="https://guardrails.md/">GUARDRAILS.md</a></strong> is a policy file for coding agents with allow, ask and deny rules. We have written down <a href="/blog/guards-md-and-guardrails-md/">how it differs from GUARDS.md</a>.</li>
+        </ul>
+        <p>We read these projects' own pages on 31 December 2026.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-rows">
+      <nav class="footer-links" aria-label="The format and the tools">
+        <a href="/">Overview</a>
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/redaction/">Secrets in streamed replies</a>
+        <a href="/self-host/">Run it yourself</a>
+        <a href="/GUARDS.md">Example file</a>
+        <a href="/schemas/guards-md-v1.schema.json">Schema</a>
+        <a href="/llms.txt">llms.txt</a>
+        <a href="https://github.com/framerslab/guards.md">GitHub</a>
+      </nav>
+      <nav class="footer-links" aria-label="About the project">
+        <a href="/faq/">FAQ</a>
+        <a href="/blog/">Engineering notes</a>
+        <a href="/about/">About</a>
+        <a href="/contact/">Contact</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="/terms/">Terms</a>
+      </nav>
+      <p class="footer-meta">
+        An open format under Apache-2.0, made by <a href="https://frame.dev">Framers Lab</a> in Los Angeles.
+      </p>
+    </div>
+  </footer>
+
+  <script type="module" src="/app.js?v=20261231x"></script>
+</body>
+</html>

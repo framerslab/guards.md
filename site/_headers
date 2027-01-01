@@ -109,7 +109,31 @@
 /agents/
   Cache-Control: public, no-cache
 
+/agents/claude-code/
+  Cache-Control: public, no-cache
+
+/agents/codex/
+  Cache-Control: public, no-cache
+
+/agents/copilot/
+  Cache-Control: public, no-cache
+
+/agents/antigravity/
+  Cache-Control: public, no-cache
+
+/agents/opencode/
+  Cache-Control: public, no-cache
+
 /evals/
+  Cache-Control: public, no-cache
+
+/guardrails/
+  Cache-Control: public, no-cache
+
+/ignore-files/
+  Cache-Control: public, no-cache
+
+/yolo-mode/
   Cache-Control: public, no-cache
 
 /packages/

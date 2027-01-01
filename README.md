@@ -7,7 +7,7 @@
   </picture>
 </p>
 
-**A simple, open format for AI agent guardrails.** One file in your repository says what an AI agent may read, send and save. A program checks every call against it, before the call runs, so the guardrails are deterministic and still apply in YOLO mode.
+**A simple, open format for AI agent guardrails.** One file in your repository says what an AI agent may read, send and save. A program checks the agent's file, shell and MCP calls against it before they run, so the guardrails are deterministic and still apply in YOLO mode.
 
 | Where | Set it up | What it does |
 | --- | --- | --- |
@@ -83,7 +83,7 @@ We start the current release of each agent with its prompts off, against a scrip
 | Agent | Tested version | Prompts off with | `.env` by shell | `.env` by file tool | What is left to you |
 | --- | --- | --- | --- | --- | --- |
 | Claude Code | 2.1.358 | `--dangerously-skip-permissions` | refused | refused | Trust the folder when it asks. |
-| Codex | 0.180.0 | `--dangerously-bypass-approvals-and-sandbox` (`--yolo`) | refused after you approve the check | has none | Start `codex` in the folder once, trust the project, and approve the check in `/hooks`. Until then Codex skips it and says nothing. |
+| Codex | 0.180.0 | `--dangerously-bypass-approvals-and-sandbox` (`--yolo`) | refused after you approve the check | has none | Start `codex` in the folder once, trust the project, and approve the check in `/hooks`. Until then Codex skips it. In a terminal it asks you for a review, and `codex exec` says nothing. |
 | Codex in the ChatGPT app | 26.1218 | full access | refused after you approve the check | has none | "Trust folder", then **Review hooks** above the message box, or Settings > Hooks. An approval given in the CLI counts here too, and the other way round. |
 | GitHub Copilot CLI | 1.0.129 | `--yolo` | refused | refused | Trust the folder. Without that, Copilot skips the check and prints a warning. |
 | OpenCode 2 | 2.7.0 | `--auto` | refused | refused | Nothing. |
@@ -158,7 +158,7 @@ It looks through your project first and prints what will stop working and what s
 | Claude Code | yes, with `bubblewrap` and `socat` installed | yes | in WSL2 |
 | Codex | yes | yes | written, not tried by us with the real program |
 
-**What it costs.** In a project with 100,000 files in `node_modules` your list adds 4 to 27 milliseconds to each command on GitHub's machines. Files that are shut one by one take longer when there are many of them: about a millisecond each on Linux, and on a Mac more than a second for every command of Claude Code from 300 files on. The command tells you, and a folder on the list counts as one.
+**What it costs.** In a project with 100,000 files in `node_modules` your list adds 4 to 27 milliseconds to each command on GitHub's machines. On a Mac a program also waits a little for every file it looks at: for 100,000 of them about two seconds in Claude Code, and under one in Codex. Files that are shut one by one take longer when there are many of them: about a millisecond each on Linux, and on a Mac more than a second for every command of Claude Code from 300 files on. The command tells you, and a folder on the list counts as one.
 
 **What we tested.** We start both agents on Linux and macOS with the lock on, every week and on every change of it. They run some 30 small programs that go for a closed file, next to ordinary work such as tests, commits and an install ([`scripts/agents/lock.mjs`](./scripts/agents/lock.mjs)). Without the lock every one of those programs brings its file back. With it, none does, unless the lock said so beforehand.
 
@@ -172,13 +172,13 @@ An AI reviewer that had not seen our tests also wrote down 85 shell commands tha
 | `npx guards-md init --hooks` | 11 | 11 |
 | and `npx guards-md lock` | 0 | 0 |
 
-On Linux the rows are 83 and 83, 54 and 80, 8 and 8, 11 and 11, and 0. The eight that get past a sandbox set up by hand read the file through a second name for it, a hard link, which the lock shuts as well. The commands were written for version 1.3.2, which let 13 of them through without the lock. We have worked on those since, so by now this is a regression test.
+On Linux the rows are 83 and 83, 54 and 80, 8 and 7, 11 and 11, and 0. Those that get past a sandbox set up by hand read the file through a second name for it, a hard link, which the lock shuts as well. The commands were written for version 1.3.2, which let 13 of them through without the lock. We have worked on those since, so by now this is a regression test.
 
 ---
 
 ## Next to AGENTS.md
 
-`AGENTS.md` tells a coding agent how to work in your project: how to build it, how to run the tests, which style to follow. The agent reads it and does its best. `GUARDS.md` sets the limits, and a program holds them on every call, whether the agent has read the file or not. `llms.txt` is for visitors of a website and says where the documentation is.
+`AGENTS.md` tells a coding agent how to work in your project: how to build it, how to run the tests, which style to follow. The agent reads it and does its best. `GUARDS.md` sets the limits, and a program holds them, whether the agent has read the file or not. `llms.txt` is for visitors of a website and says where the documentation is.
 
 `AGENTS.md` and `GUARDS.md` both sit at the top of the repository. The installer adds a short note to `AGENTS.md` that points at `GUARDS.md`.
 

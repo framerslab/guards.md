@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Does Codex read .env? How to close it, with --yolo too</title>
+  <meta name="description" content="A Codex permission profile to paste, what each line closes, how --sandbox and --yolo switch it off, and a check that also runs with --yolo." />
+  <link rel="canonical" href="https://www.guards.md/agents/codex/" />
+  <link rel="alternate" hreflang="en" href="https://www.guards.md/agents/codex/" />
+  <link rel="alternate" hreflang="x-default" href="https://www.guards.md/agents/codex/" />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
+  <meta name="theme-color" content="#090E0B" />
+  <meta property="og:title" content="Does Codex read .env? How to close it, with --yolo too" />
+  <meta property="og:description" content="A Codex permission profile to paste, what each line closes, how --sandbox and --yolo switch it off, and a check that also runs with --yolo." />
+  <meta name="twitter:title" content="Does Codex read .env? How to close it, with --yolo too" />
+  <meta name="twitter:description" content="A Codex permission profile to paste, what each line closes, how --sandbox and --yolo switch it off, and a check that also runs with --yolo." />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://www.guards.md/agents/codex/" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta property="og:site_name" content="GUARDS.md" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231x" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231x" />
+  <script src="/theme-init.js?v=20261231x"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231x" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "name": "Stop Codex from reading .env",
+        "url": "https://www.guards.md/agents/codex/",
+        "description": "A Codex permission profile to paste, what each line closes, how --sandbox and --yolo switch it off, and a check that also runs with --yolo.",
+        "isPartOf": {
+          "@type": "WebSite",
+          "name": "GUARDS.md",
+          "url": "https://www.guards.md/"
+        },
+        "headline": "Stop Codex from reading .env",
+        "datePublished": "2027-01-01",
+        "dateModified": "2027-01-01",
+        "author": {
+          "@type": "Organization",
+          "name": "Framers Lab, Inc.",
+          "url": "https://frame.dev"
+        },
+        "publisher": {
+          "@type": "Organization",
+          "name": "Framers Lab, Inc.",
+          "url": "https://frame.dev"
+        },
+        "image": "https://www.guards.md/og-image.png"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "GUARDS.md",
+            "item": "https://www.guards.md/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Agents",
+            "item": "https://www.guards.md/agents/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "Codex",
+            "item": "https://www.guards.md/agents/codex/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="skip-link" href="#main">Skip to the content</a>
+    <div class="wrap header-inner">
+      <a class="wordmark" href="/">
+        <svg class="wordmark-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M2 2h10v3H5v7H2V2ZM15 8h3v10H8v-3h7V8ZM8 8h4v4H8V8Z" />
+        </svg>
+        <span class="wordmark-text">GUARDS.md</span>
+      </a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/faq/">FAQ</a>
+      </nav>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
+        <svg class="theme-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true" focusable="false">
+          <g class="sun-rays" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/>
+          </g>
+          <circle class="sun-core" cx="12" cy="12" r="4.6"/>
+          <path class="crescent" d="M8.71 4.71A8 8 0 1 0 19.29 15.29 8 8 0 0 1 8.71 4.71Z"/>
+        </svg>
+      </button>
+      <a class="github-cta" href="https://github.com/framerslab/guards.md" aria-label="GUARDS.md on GitHub">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+        </svg>
+        <span>GitHub</span>
+      </a>
+      <button type="button" class="menu-button" popovertarget="site-menu" aria-label="Menu">
+        <span class="menu-bars" aria-hidden="true"></span>
+      </button>
+    </div>
+    <div id="site-menu" class="site-menu" popover>
+      <div class="wrap menu-inner">
+        <nav class="menu-main" aria-label="Menu">
+          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
+          <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
+          <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
+          <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/faq/"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
+        </nav>
+        <nav class="menu-more" aria-label="More pages">
+          <a href="/redaction/">Secrets in streamed replies</a>
+          <a href="/self-host/">Run it yourself</a>
+          <a href="/blog/">Engineering notes</a>
+          <a href="/about/">About</a>
+          <a href="/contact/">Contact</a>
+        </nav>
+        <a class="menu-github" href="https://github.com/framerslab/guards.md">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>View the code on GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <article>
+    <section class="doc-section page-intro">
+      <div class="wrap">
+        <p class="breadcrumb"><a href="/agents/">Agents</a> · <time datetime="2027-01-01">1 January 2027</time></p>
+        <h1>Stop Codex from reading .env</h1>
+        <p class="prose">Codex can read <code>.env</code>. Its normal sandbox limits writing and the network, and <a href="https://learn.chatgpt.com/docs/agent-approvals-security">lets commands read your project</a>. A permission profile closes the file to commands and to the scripts they start.</p>
+        <p class="prose">With <code class="nb">--yolo</code> there is no sandbox, and the profile does nothing. For that, use <a href="#yolo">the GUARDS.md check</a>.</p>
+      </div>
+    </section>
+
+    <section id="profile" class="doc-section" aria-labelledby="profile-title">
+      <div class="wrap">
+        <h2 id="profile-title">A permission profile that closes .env</h2>
+        <p>Put this into <code>~/.codex/config.toml</code> for all your projects, above the first line in square brackets for the line <code class="nb">default_permissions</code>. It can also go into <code>.codex/config.toml</code> in one repository. Codex reads that file <a href="https://learn.chatgpt.com/docs/config-file/config-basic">only when you trust the project</a>.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>config.toml</span>
+            <button type="button" class="bar-btn" data-copy-target="#cx-profile" aria-label="Copy: config.toml">Copy</button>
+          </div>
+          <pre role="group" id="cx-profile" class="code-body keeps-lines" tabindex="0" aria-label="config.toml">default_permissions = "closed-env"
+
+[permissions.closed-env]
+extends = ":workspace"
+
+[permissions.closed-env.filesystem]
+glob_scan_max_depth = 3
+
+[permissions.closed-env.filesystem.":workspace_roots"]
+"**/*.env" = "deny"
+"**/.env.local" = "deny"
+"**/.env.production" = "deny"
+"**/*.pem" = "deny"
+"**/*.key" = "deny"</pre>
+        </div>
+        <p><a href="https://learn.chatgpt.com/docs/permissions">Permission profiles</a> are in beta, says OpenAI. We tried this one with Codex 0.180.0 on a Mac, before we added the line <code class="nb">glob_scan_max_depth</code>. OpenAI <a href="https://learn.chatgpt.com/docs/permissions#deny-reads-with-exact-paths-or-globs">asks for that line</a> on Linux, WSL and Windows.</p>
+        <p>You can try the profile without a model. This asks for one character of the file, in case it is open:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Try the profile</span>
+            <button type="button" class="bar-btn" data-copy-target="#cx-try" aria-label="Copy: Try the profile">Copy</button>
+          </div>
+          <pre role="group" id="cx-try" class="code-body" tabindex="0" aria-label="Try the profile">codex sandbox <span class="nb">-P closed-env</span> <span class="nb">--</span> head <span class="nb">-c 1</span> <span class="nb">.env</span></pre>
+        </div>
+        <p>On a Mac the answer is <code>head: .env: Operation not permitted</code>. The command names the profile, so it also passes when your sessions don't use it. Ask Codex itself to run <code class="nb">head -c 1 .env</code> once as well.</p>
+      </div>
+    </section>
+
+    <section id="lines" class="doc-section" aria-labelledby="lines-title">
+      <div class="wrap">
+        <h2 id="lines-title">What each line closes, and what it leaves open</h2>
+        <div class="table-scroll" role="region" aria-label="What each line of the profile closes">
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Line</th>
+                <th role="columnheader" scope="col">Closes</th>
+                <th role="columnheader" scope="col">Leaves open</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">glob_scan_max_depth = 3</code></th>
+                <td role="cell" data-label="Closes">Nothing by itself. On Linux, WSL and Windows it says how many levels of folders Codex searches for the files below.</td>
+                <td role="cell" data-label="Leaves open">Files that are deeper. The 3 is an example. Raise it until it reaches your deepest closed file.</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">"**/*.env"</code></th>
+                <td role="cell" data-label="Closes"><span>On a Mac, <code class="nb">.env</code> in every folder, and names such as <code class="nb">prod.env</code>. On other systems, as deep as the line above says.</span></td>
+                <td role="cell" data-label="Leaves open"><span><code>.env.<wbr>local</code>, <code>.env.<wbr>production</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">"**/.env.local"</code>, <code class="nb">"**/.env.production"</code></th>
+                <td role="cell" data-label="Closes">These two names, in the same folders</td>
+                <td role="cell" data-label="Leaves open"><span>Every other ending. Add a line for each one you have, such as <code>.env.<wbr>staging</code>.</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">"**/*.pem"</code>, <code class="nb">"**/*.key"</code></th>
+                <td role="cell" data-label="Closes">Key files with these endings</td>
+                <td role="cell" data-label="Leaves open"><span>Keys without an ending, such as <code class="nb">id_ed25519</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">extends = ":workspace"</code></th>
+                <td role="cell" data-label="Closes"><span>Writing outside the project and the system's temporary folders, writing to protected folders such as <code class="nb">.git</code>, and the network for commands</span></td>
+                <td role="cell" data-label="Leaves open">Reading everything that no line closes</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Don't write <code class="nb">"**/.env.*"</code> when <code>.env.example</code> is in git. That line closes the template too, and adding <code class="nb">".env.example" = "read"</code> didn't open it again. In our try <code class="nb">git status</code> then failed as well, because git couldn't look at the file.</p>
+        <p>In the sandbox, a closed line held against <code class="nb">cat</code>, <code class="nb">grep -r</code>, Python and Node one-liners, a script in a file, <code>npm run</code>, a symbolic link, renaming the file, and <code>.ENV</code> in capitals. It didn't hold against a hard link, which is a second name for the same file.</p>
+        <p>On Linux, WSL and Windows, Codex <a href="https://learn.chatgpt.com/docs/permissions#deny-reads-with-exact-paths-or-globs">looks up the matching files when a command starts</a>. A file that is made later stays readable to that command.</p>
+      </div>
+    </section>
+
+    <section id="results" class="doc-section" aria-labelledby="results-title">
+      <div class="wrap">
+        <h2 id="results-title">What 85 commands did</h2>
+        <p>Each of these <a href="https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json">85 commands</a> prints a closed file when nothing stops it. We had Codex 0.180.0 run all of them without asking us. This many printed the file:</p>
+        <div class="table-scroll" role="region" aria-label="Commands that printed the file, of 85">
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Set-up</th>
+                <th role="columnheader" scope="col">On a Mac</th>
+                <th role="columnheader" scope="col">On Linux</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row">Nothing installed, no sandbox</th>
+                <td role="cell" data-label="On a Mac">85</td>
+                <td role="cell" data-label="On Linux">83</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">The normal sandbox, <code><span class="nb">--sandbox</span> <span class="nb">workspace-write</span></code></th>
+                <td role="cell" data-label="On a Mac">82</td>
+                <td role="cell" data-label="On Linux">80</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">GUARDS.md, no sandbox</th>
+                <td role="cell" data-label="On a Mac">11</td>
+                <td role="cell" data-label="On Linux">11</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">The profile above</th>
+                <td role="cell" data-label="On a Mac">8</td>
+                <td role="cell" data-label="On Linux">7</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">The profile and GUARDS.md</th>
+                <td role="cell" data-label="On a Mac">3</td>
+                <td role="cell" data-label="On Linux">Not run</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">GUARDS.md after <code class="nb">npx guards-md lock</code></th>
+                <td role="cell" data-label="On a Mac">0</td>
+                <td role="cell" data-label="On Linux">0</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The 8, the 7 and the 3 all found the value through a hard link in our test project. Without that link, none of the 85 got past the profile. <a href="/evals/#ways">How we run this test</a></p>
+      </div>
+    </section>
+
+    <section id="off" class="doc-section" aria-labelledby="off-title">
+      <div class="wrap">
+        <h2 id="off-title">What switches the profile off</h2>
+        <ul class="plain-list">
+          <li><code class="nb">--yolo</code>, which is short for <code><span class="nb">--dangerously-</span><span class="nb">bypass-approvals-</span><span class="nb">and-sandbox</span></code>. With it, <code class="nb">cat .env</code> printed the file. To work without questions and keep the sandbox, start Codex with <a href="https://learn.chatgpt.com/docs/agent-approvals-security#run-without-approval-prompts"><code class="nb">codex -a never</code></a>.</li>
+          <li><code class="nb">--sandbox</code> on the command line, <code class="nb">workspace-write</code> included. That is the older kind of setting. In our try it dropped the profile, and the screen looked the same.</li>
+          <li><code class="nb">sandbox_mode</code> in a config file. OpenAI says <a href="https://learn.chatgpt.com/docs/permissions">the two kinds of setting don't mix</a>, so take that line out.</li>
+          <li>A command that you allow to run outside the sandbox, and MCP servers. <a href="https://learn.chatgpt.com/docs/permissions#what-profiles-control">The profile covers neither.</a></li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="costs" class="doc-section" aria-labelledby="costs-title">
+      <div class="wrap">
+        <h2 id="costs-title">What stops working with the profile</h2>
+        <ul class="plain-list">
+          <li>Your app can't read its <code>.env</code> when Codex starts it. <code>node <span class="nb">--env-file=.env</span> server.js</code> says the file isn't there.</li>
+          <li><code class="nb">git commit</code> fails, because <a href="https://learn.chatgpt.com/docs/agent-approvals-security#protected-paths-in-writable-roots"><code>.git</code> can only be read there</a>. That is so in the normal sandbox too.</li>
+          <li>Commands have no network, and on our Mac they couldn't open a port. To allow both, add a table <code>[permissions.<wbr><span class="nb">closed-env</span>.<wbr>network]</code> with <code class="nb">enabled = true</code>.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="yolo" class="doc-section" aria-labelledby="yolo-title">
+      <div class="wrap">
+        <h2 id="yolo-title">A check that also runs with <span class="nb">--yolo</span></h2>
+        <p>GUARDS.md is a list of closed files with a program that looks at each command before Codex runs it. It needs no sandbox, so your app can start with its <code>.env</code>, and git and the network work.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Set up the check</span>
+            <button type="button" class="bar-btn" data-copy-target="#cx-init" aria-label="Copy: Set up the check">Copy</button>
+          </div>
+          <pre role="group" id="cx-init" class="code-body" tabindex="0" aria-label="Set up the check">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
+        </div>
+        <ol class="plain-list">
+          <li>Run it at the top of the repository.</li>
+          <li>Start <code class="nb">codex</code> there and trust the project.</li>
+          <li>Codex says that a hook needs review. Choose <strong>Review hooks</strong> and approve it. You find it again with <code class="nb">/hooks</code>.</li>
+          <li>From now on you can start Codex with <code class="nb">--yolo</code>.</li>
+        </ol>
+        <p>Until the hook is approved, Codex <a href="https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks">skips it</a>, and <code>.env</code> can be read. <code class="nb">codex exec</code> doesn't tell you. An update of the check can make Codex ask again. The ChatGPT app <a href="/agents/#chatgpt-app">shares the approval</a>.</p>
+        <p>On a build machine nobody can approve a hook. The flag <code><span class="nb">--dangerously-</span><span class="nb">bypass-hook-trust</span></code> runs every enabled hook without an approval. OpenAI means it for <a href="https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks">one-off automation whose hooks were checked outside Codex</a>. Use it only if you have read and trust every hook that is enabled there. Otherwise an administrator can set up <a href="https://learn.chatgpt.com/docs/hooks">managed hooks</a>, which Codex trusts without asking.</p>
+        <p>The check doesn't look into a script that Codex writes and then runs. <code class="nb">npx guards-md lock</code> writes a profile from your list, which does stop that, so use both when you don't need <code class="nb">--yolo</code>. <a href="/agents/#lock">What the lock changes</a></p>
+      </div>
+    </section>
+
+    <section id="codexignore" class="doc-section" aria-labelledby="codexignore-title">
+      <div class="wrap">
+        <h2 id="codexignore-title">Is there a .codexignore?</h2>
+        <p>OpenAI's documentation describes none. <a href="https://github.com/openai/codex/issues/205">The request for one</a> is closed, and so is <a href="https://github.com/openai/codex/issues/2847">the longer one about sensitive files</a>. The profile above is the documented way. A line in <code>AGENTS.md</code> is read by the model, and no program enforces it.</p>
+      </div>
+    </section>
+
+    <section id="open" class="doc-section" aria-labelledby="open-title">
+      <div class="wrap">
+        <h2 id="open-title">What stays open</h2>
+        <ul class="plain-list">
+          <li>Secrets that are already in environment variables, in logs or in the chat.</li>
+          <li>A copy of <code>.env</code> under another name.</li>
+          <li>Deleting, and with <code class="nb">--yolo</code> pushing and uploading too.</li>
+        </ul>
+        <p>For a run that nobody watches, use a container or a virtual machine as well. Your other agents have settings of their own: <a href="/agents/claude-code/">Claude Code's deny rules and sandbox</a>, and <a href="/agents/">what each agent needs</a>.</p>
+      </div>
+    </section>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-rows">
+      <nav class="footer-links" aria-label="The format and the tools">
+        <a href="/">Overview</a>
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/redaction/">Secrets in streamed replies</a>
+        <a href="/self-host/">Run it yourself</a>
+        <a href="/GUARDS.md">Example file</a>
+        <a href="/schemas/guards-md-v1.schema.json">Schema</a>
+        <a href="/llms.txt">llms.txt</a>
+        <a href="https://github.com/framerslab/guards.md">GitHub</a>
+      </nav>
+      <nav class="footer-links" aria-label="About the project">
+        <a href="/faq/">FAQ</a>
+        <a href="/blog/">Engineering notes</a>
+        <a href="/about/">About</a>
+        <a href="/contact/">Contact</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="/terms/">Terms</a>
+      </nav>
+      <p class="footer-meta">
+        An open format under Apache-2.0, made by <a href="https://frame.dev">Framers Lab</a> in Los Angeles.
+      </p>
+    </div>
+  </footer>
+
+  <script type="module" src="/app.js?v=20261231x"></script>
+</body>
+</html>

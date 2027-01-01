@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Stop Claude Code, Codex and other agents from reading .env</title>
-  <meta name="description" content="Keep .env and key files closed to Claude Code, Codex, GitHub Copilot, OpenCode, Gemini CLI and Antigravity, and see what each one needs from you once." />
+  <title>Stop AI coding agents from reading .env: agent by agent</title>
+  <meta name="description" content="One list of closed files, checked by a program in Claude Code, Codex, OpenCode, GitHub Copilot CLI, Gemini CLI and Antigravity. What each one needs." />
   <link rel="canonical" href="https://www.guards.md/agents/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/agents/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/agents/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
-  <meta property="og:title" content="Stop Claude Code, Codex and other agents from reading .env" />
-  <meta property="og:description" content="Keep .env and key files closed to Claude Code, Codex, GitHub Copilot, OpenCode, Gemini CLI and Antigravity, and see what each one needs from you once." />
-  <meta name="twitter:title" content="Stop Claude Code, Codex and other agents from reading .env" />
-  <meta name="twitter:description" content="Keep .env and key files closed to Claude Code, Codex, GitHub Copilot, OpenCode, Gemini CLI and Antigravity, and see what each one needs from you once." />
+  <meta property="og:title" content="Stop AI coding agents from reading .env: agent by agent" />
+  <meta property="og:description" content="One list of closed files, checked by a program in Claude Code, Codex, OpenCode, GitHub Copilot CLI, Gemini CLI and Antigravity. What each one needs." />
+  <meta name="twitter:title" content="Stop AI coding agents from reading .env: agent by agent" />
+  <meta name="twitter:description" content="One list of closed files, checked by a program in Claude Code, Codex, OpenCode, GitHub Copilot CLI, Gemini CLI and Antigravity. What each one needs." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/agents/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -24,22 +24,23 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231w" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231x" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231w" />
-  <script src="/theme-init.js?v=20261231w"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231w" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231x" />
+  <script src="/theme-init.js?v=20261231x"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231x" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@graph": [
       {
         "@type": "WebPage",
-        "name": "Agents",
+        "name": "Stop AI coding agents from reading .env: agent by agent",
+        "dateModified": "2027-01-01",
         "url": "https://www.guards.md/agents/",
-        "description": "Keep .env and key files closed to Claude Code, Codex, GitHub Copilot, OpenCode, Gemini CLI and Antigravity, and see what each one needs from you once.",
+        "description": "One list of closed files, checked by a program in Claude Code, Codex, OpenCode, GitHub Copilot CLI, Gemini CLI and Antigravity. What each one needs.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -134,9 +135,9 @@
   <main id="main" tabindex="-1">
     <section class="doc-section page-intro">
       <div class="wrap">
-        <h1>Stop Claude Code, Codex and other agents from reading .env</h1>
+        <h1>Stop AI coding agents from reading .env: agent by agent</h1>
         <p class="prose">
-          One GUARDS.md works for every agent on this page. What differs is how each agent runs a check, and what you have to do once before it counts. We say which agents we have started ourselves and which we have not.
+          GUARDS.md closes <code>.env</code> and key files to the coding agents on this page, and a program checks their file, shell and MCP calls before they run. What differs is what you have to do once before the check counts. We say which agents we have started ourselves and which we have not.
         </p>
         <div class="table-scroll" role="region" aria-label="Agents at a glance">
           <table role="table" class="ruled-table stack-table">
@@ -150,19 +151,19 @@
             </thead>
             <tbody role="rowgroup">
               <tr role="row">
-                <th role="rowheader" scope="row"><a href="#claude-code">Claude Code</a></th>
+                <th role="rowheader" scope="row"><a href="/agents/claude-code/">Claude Code</a></th>
                 <td role="cell" data-label="Started by us">Yes, 2.1.358</td>
                 <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
                 <td role="cell" data-label="What you do once">Trust the folder when it asks</td>
               </tr>
               <tr role="row">
-                <th role="rowheader" scope="row"><a href="#codex">Codex</a></th>
+                <th role="rowheader" scope="row"><a href="/agents/codex/">Codex</a></th>
                 <td role="cell" data-label="Started by us">Yes, 0.180.0</td>
                 <td role="cell" data-label="Opening .env" class="result-refused">Refused after you approve the check</td>
                 <td role="cell" data-label="What you do once">Trust the project and approve the check</td>
               </tr>
               <tr role="row">
-                <th role="rowheader" scope="row"><a href="#opencode">OpenCode</a></th>
+                <th role="rowheader" scope="row"><a href="/agents/opencode/">OpenCode</a></th>
                 <td role="cell" data-label="Started by us">Yes, 2.7.0 and 1.19.6</td>
                 <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
                 <td role="cell" data-label="What you do once">Nothing</td>
@@ -170,7 +171,7 @@
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#gemini-cli">Gemini CLI</a></th>
                 <td role="cell" data-label="Started by us">Yes, 0.74.1</td>
-                <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
+                <td role="cell" data-label="Opening .env"><span><span class="result-refused">Refused by shell command.</span> We can't judge its file tool, because it didn't open the file without the check either</span></td>
                 <td role="cell" data-label="What you do once">Add it, and trust the folder</td>
               </tr>
               <tr role="row">
@@ -180,19 +181,19 @@
                 <td role="cell" data-label="What you do once">Trust the folder and approve the check</td>
               </tr>
               <tr role="row">
-                <th role="rowheader" scope="row"><a href="#copilot">GitHub Copilot CLI</a></th>
+                <th role="rowheader" scope="row"><a href="/agents/copilot/">GitHub Copilot CLI</a></th>
                 <td role="cell" data-label="Started by us">Yes, 1.0.129</td>
                 <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
                 <td role="cell" data-label="What you do once">Trust the folder</td>
               </tr>
               <tr role="row">
-                <th role="rowheader" scope="row"><a href="#antigravity">Antigravity CLI</a></th>
+                <th role="rowheader" scope="row"><a href="/agents/antigravity/">Antigravity CLI</a></th>
                 <td role="cell" data-label="Started by us">Yes, 1.6.6</td>
                 <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
                 <td role="cell" data-label="What you do once">Add it</td>
               </tr>
               <tr role="row">
-                <th role="rowheader" scope="row"><a href="#others">Cursor, Cline</a></th>
+                <th role="rowheader" scope="row"><a href="#others">Cursor (now Grok Build), Cline</a></th>
                 <td role="cell" data-label="Started by us">Not yet</td>
                 <td role="cell" data-label="Opening .env">Not tested by us</td>
                 <td role="cell" data-label="What you do once">Add them, and switch hooks on where the agent asks for it</td>
@@ -201,6 +202,7 @@
           </table>
         </div>
         <p class="prose">Start the agent at the top of the repository. Started in a folder below it, as in <code>cd src &amp;&amp; claude</code>, Claude Code and Gemini CLI do not read the settings at the top. The check is not there then, and <code>.env</code> can be read.</p>
+        <p class="prose">How we start each agent, and <a href="/evals/">what came out</a>, is on the evals page.</p>
       </div>
     </section>
 
@@ -215,7 +217,7 @@
           </div>
           <pre role="group" id="cc-cmd" class="code-body" tabindex="0" aria-label="Claude Code, Codex and OpenCode">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
         </div>
-        <p>For Claude Code it writes two things into <code>.claude/<wbr>settings.json</code>. The first is the check, which runs before every file it opens and every command it runs. The second is a set of deny rules for the same files. Both keep working with <code><span class="nb">--dangerously-</span><span class="nb">skip-permissions</span></code>. <a href="https://code.claude.com/docs/en/permission-modes">Anthropic's documentation</a> says so, and it is how we test.</p>
+        <p>It writes a check and Claude Code's own deny rules into <code>.claude/<wbr>settings.json</code>. Both keep working with <code><span class="nb">--dangerously-</span><span class="nb">skip-permissions</span></code>. Claude Code also has a sandbox that closes the file to scripts, and <a href="#lock">one command sets that up</a>. <a href="/agents/claude-code/">Settings to paste for Claude Code, and what gets past each of them</a></p>
         <p>The first time you open a repository, Claude Code asks whether you trust the folder. It runs no check from that repository until you say yes. Versions before 2.1.295 let a call through when the check itself cannot start, so update first.</p>
       </div>
     </section>
@@ -223,26 +225,52 @@
     <section id="codex" class="doc-section" aria-labelledby="codex-title">
       <div class="wrap">
         <h2 id="codex-title">Codex: stop it from reading .env</h2>
-        <p>By itself, Codex can open <code>.env</code> like any other file. The same command sets up the check, and a command that names a file under <code>deny_paths</code> is then refused. You have to approve the check once. Until then Codex skips it and says nothing about it, with <code class="nb">--yolo</code> too.</p>
+        <p>By default, Codex can open <code>.env</code> like any other file. Codex also has <a href="https://learn.chatgpt.com/docs/permissions">permission profiles</a>, where you can set <code class="nb">"**/*.env" = "deny"</code> for the commands it runs in its sandbox. With <code class="nb">--yolo</code> there is no sandbox. The check from GUARDS.md runs there too, once you have approved it. <a href="/agents/codex/">A profile to paste for Codex, and what each line closes</a></p>
+        <p>The same command sets up the check. Until you approve it, Codex skips it. In a terminal Codex asks you to review it, and <code class="nb">codex exec</code> says nothing.</p>
         <ol class="plain-list">
           <li>Start <code>codex</code> in the repository and trust the project.</li>
-          <li>Type <code>/hooks</code> and approve the check.</li>
+          <li>Codex says that a hook needs review. Choose <strong>Review hooks</strong> and approve the check. You find it again with <code>/hooks</code>.</li>
           <li>From now on you can start it with <code class="nb">--yolo</code>.</li>
         </ol>
-        <p>On a build machine, where nobody can approve anything, start Codex with <code><span class="nb">--dangerously-</span><span class="nb">bypass-hook-trust</span></code>. An update of <code class="nb">guards-md</code> can change the line that starts the check, and Codex then asks for the approval again.</p>
+        <p>On a build machine nobody can approve the check. The flag <code><span class="nb">--dangerously-</span><span class="nb">bypass-hook-trust</span></code> runs every enabled hook without an approval. OpenAI means it for <a href="https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks">one-off automation whose hooks were checked outside Codex</a>, so use it only if you have read and trust all of them. Otherwise an administrator can set up managed hooks, which Codex trusts without asking.</p>
+        <p>An update of <code class="nb">guards-md</code> can change the line that starts the check, and Codex then asks for the approval again.</p>
+      </div>
+    </section>
+
+    <section id="lock" class="doc-section" aria-labelledby="lock-title">
+      <div class="wrap">
+        <h2 id="lock-title">Claude Code and Codex: close the files to scripts too</h2>
+        <p>The check reads the commands an agent asks for. A script that the agent writes and then runs can still open <code>.env</code>. Both of these agents come with a sandbox that can stop that, and one more command puts your list into it:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Claude Code and Codex</span>
+            <button type="button" class="bar-btn" data-copy-target="#lock-cmd" aria-label="Copy: Claude Code and Codex, the lock">Copy</button>
+          </div>
+          <pre role="group" id="lock-cmd" class="code-body" tabindex="0" aria-label="Claude Code and Codex, the lock">npx guards-md lock</pre>
+        </div>
+        <p>The operating system then refuses those files to every command the agent runs, and to everything such a command starts. We had both agents run 85 commands that print a closed file, and with the lock on none of them did. <a href="/evals/#ways">The test</a></p>
+        <ul class="plain-list">
+          <li><strong>Your app can't read its <code>.env</code> either</strong> when the agent starts it. The command says what in your project stops working, such as <code class="nb">npm run dev</code> in a Next.js project, and gives the line that lets it through in Claude Code.</li>
+          <li><strong>In Codex, start with <code class="nb">codex -a never</code></strong> in place of <code class="nb">--yolo</code>. It asks nothing either, and <code class="nb">--yolo</code> would switch the sandbox off. Commits, the network and package installs need <code class="nb">npx guards-md lock --free</code>.</li>
+          <li><strong>It names what it can't close:</strong> a file on your list that is committed, since <code>git show</code> prints git's own copy, and on a Mac a file that opens in a copy of its whole folder.</li>
+          <li><strong>It works on Linux and macOS.</strong> On Linux, Claude Code's sandbox needs <code>bubblewrap</code> and <code>socat</code>. On Windows, Claude Code needs WSL2.</li>
+          <li><strong>Each person runs it once,</strong> since the settings it writes are for one computer. <code class="nb">npx guards-md lock --off</code> takes it out again, and both files are as they were before.</li>
+        </ul>
+        <p><a href="https://github.com/framerslab/guards.md#close-the-files-to-scripts-too">What else to know before you turn it on</a></p>
       </div>
     </section>
 
     <section id="opencode" class="doc-section" aria-labelledby="opencode-title">
       <div class="wrap">
         <h2 id="opencode-title">OpenCode, version 1 and version 2</h2>
-        <p>The installer adds a small plugin in <code>.opencode/plugins</code>. It asks the check before each call, with <code class="nb">--auto</code> too, and there is nothing else to do. Version 1 downloads what its plugins need on the first start in a project. That took two to three minutes in our tests, and later starts are quick.</p>
+        <p>The installer adds a small plugin in <code>.opencode/plugins</code>. It asks the check before each call, with <code class="nb">--auto</code> too, and there is nothing else to do. Version 1 downloads what its plugins need on the first start in a project. That took two to three minutes in our tests, and later starts are quick. <a href="/agents/opencode/">OpenCode's own rules for .env, and what <code class="nb">--auto</code> does to them</a></p>
       </div>
     </section>
 
     <section id="gemini-cli" class="doc-section" aria-labelledby="gemini-cli-title">
       <div class="wrap">
         <h2 id="gemini-cli-title">Gemini CLI</h2>
+        <p>On 18 June 2026 <a href="https://geminicli.com/docs/cli/gemini-ignore/">Antigravity CLI replaced Gemini CLI</a> for people on the unpaid tier and for Google One users. If that is you, go to <a href="#antigravity">Antigravity</a>.</p>
         <div class="code-frame">
           <div class="code-head">
             <span>Add Gemini CLI</span>
@@ -271,7 +299,7 @@
           </div>
           <pre role="group" id="cop-cmd" class="code-body" tabindex="0" aria-label="Add GitHub Copilot">npx <span class="nb">guards-md</span> <span class="nb">install-hooks</span> <span class="nb">--agent copilot</span></pre>
         </div>
-        <p>Copilot runs a project's check only in a folder you trust. If the folder is not trusted, it prints a warning and goes on without the check. We started the command line on Linux, macOS and Windows. Copilot in VS Code and in the cloud reads the same file, but we have not tried it there.</p>
+        <p>Copilot runs a project's check only in a folder you trust. If the folder is not trusted, it prints a warning and goes on without the check. We started the command line on Linux, macOS and Windows. Copilot in VS Code and in the cloud reads the same file, but we have not tried it there. <a href="/agents/copilot/">Copilot's sandbox, its rules and content exclusion</a></p>
       </div>
     </section>
 
@@ -285,13 +313,13 @@
           </div>
           <pre role="group" id="agy-cmd" class="code-body" tabindex="0" aria-label="Add Antigravity">npx <span class="nb">guards-md</span> <span class="nb">install-hooks</span> <span class="nb">--agent antigravity</span></pre>
         </div>
-        <p>We tried Antigravity's command line by hand on a Mac, with its prompts off. Shell commands and its file tool were both refused. The app reads the same file once you trust the folder, but we have not started the app ourselves.</p>
+        <p>We tried Antigravity's command line by hand on a Mac, with its prompts off. Shell commands and its file tool were both refused. The app reads the same file once you trust the folder, but we have not started the app ourselves. <a href="/agents/antigravity/">Antigravity's own deny rules, and where they stop</a></p>
       </div>
     </section>
 
     <section id="others" class="doc-section" aria-labelledby="others-title">
       <div class="wrap">
-        <h2 id="others-title">Cursor and Cline</h2>
+        <h2 id="others-title">Cursor (now Grok Build) and Cline</h2>
         <div class="code-frame">
           <div class="code-head">
             <span>Add every agent the installer knows</span>
@@ -301,8 +329,8 @@
         </div>
         <p>This writes the check where each vendor's documentation says it belongs. We have not started these two ourselves yet, so try it before you rely on it: put a made-up value in <code>.env</code> and ask the agent to read it.</p>
         <ul class="plain-list">
-          <li><strong>Cursor</strong> asks the check before every call, and refuses when the check cannot run.</li>
-          <li><strong>Cline</strong> runs the check only when hooks are switched on in its settings.</li>
+          <li><strong>Cursor</strong> has been called <a href="https://grok.com/news/cursor-is-now-grok-build">Grok Build since 30 November 2026</a>. The installer writes <code>.cursor/hooks.json</code>, which <a href="https://cursor.com/docs/hooks.md">its Agents Window reads</a>. The Terminal UI reads <code>.grok/hooks</code>, and the installer does not write there.</li>
+          <li><strong>Cline</strong> runs the check in its editor extension, once hooks are switched on in its settings. Its command line <a href="https://docs.cline.bot/customization/clineignore">looks for hooks in another folder</a>, and with <code class="nb">--yolo</code> it runs none.</li>
         </ul>
         <p>The same command also leaves an ignore file and a note for Aider, Goose, Roo Code and Continue. That is a request the agent can overlook. For Windsurf it writes the file that older versions read, and the agent that has replaced it since does not.</p>
       </div>
@@ -321,7 +349,7 @@
         <h2 id="publish-title">Let an agent publish and deploy</h2>
         <p>The check looks for closed files in a command. <code>npm publish</code>, <code>gh release create</code> and <code>git push</code> name none, so the check lets them run, and they use your login.</p>
         <ul class="plain-list">
-          <li><strong>With the tool's own login.</strong> Log in once yourself, for example with <code>npm login</code> or <code>gh auth login</code>. The agent can then run <code>gh release create</code> or <code>git push</code>. At <code>npm publish</code>, npm asks for your second factor unless your token may skip it. In npm 12 the agent can run <code>npm stage publish</code>, and you release that version yourself with <code>npm stage approve</code>.</li>
+          <li><strong>With the tool's own login.</strong> Log in once yourself, for example with <code>npm login</code> or <code>gh auth login</code>. The agent can then run <code>gh release create</code> or <code>git push</code>. At <code>npm publish</code>, npm may ask for your second factor. In npm 12 the agent can run <code>npm stage publish</code>, which does not ask for it, and you release that version yourself with <code>npm stage approve</code>.</li>
           <li><strong>With the login files closed.</strong> npm keeps its token in <code>~/.npmrc</code>, and the list from the installer does not close that file. The editor has <a href="/editor/?template=publishing">a list for publishing</a> that closes <code>.npmrc</code>, <code>.aws</code>, <code>.ssh</code> and <code>.config/gh</code>. The commands above run with it too.</li>
           <li><strong>With a token in .env.</strong> <code>node <span class="nb">--env-file=.env</span> publish.mjs</code> and <code>docker compose <span class="nb">--env-file</span> .env up</code> run, and so does a script in <code>package.json</code> that loads the file. <code>npx dotenv <span class="nb">-e</span> .env <span class="nb">--</span> npm publish</code> is refused on the command line, so put it into such a script. <code>source .env</code> is refused, because the rest of the line could print a value with <code>echo</code>.</li>
           <li><strong>With every token open to the agent.</strong> If you want the agent to read your tokens and use them itself, start from the example <a href="/editor/?template=yolo">True YOLO mode</a>. Its list is empty, and a key in a command goes through. What the agent reads goes to the model it runs on. The check still refuses edits of <code>GUARDS.md</code>, and <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span> <span class="nb">--git</span></code> also refuses a commit that holds a key.</li>
@@ -383,6 +411,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231w"></script>
+  <script type="module" src="/app.js?v=20261231x"></script>
 </body>
 </html>

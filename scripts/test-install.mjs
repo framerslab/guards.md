@@ -583,6 +583,11 @@ await group(async () => {
     const r = p.cli(p.dir, command, '--dir', 'nope');
     is(`${command} says that a folder is not there`, r.exit === 1 && /There is no folder .*nope/.test(r.out), r.out);
   }
+  // The word behind an option that a command does not have is no folder.
+  for (const [command, option] of [...['uninstall', 'sync', 'doctor', 'check', 'discover'].map((c) => [c, '--agent']), ['gate', '--boundary'], ['pipe', '--colour'], ['install-hooks', '--boundary']]) {
+    const r = p.cli(p.dir, command, option, 'codex');
+    is(`${command} ${option} codex names the option`, r.exit === 1 && r.out.includes(`Unknown option "${option}" for ${command}`) && !/There is no folder/.test(r.out), r.out);
+  }
 });
 
 await group(async () => {

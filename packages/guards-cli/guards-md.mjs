@@ -8671,7 +8671,7 @@ function parseRequestedAgents(args) {
     if (dir !== null) fail(`Two folders were named: ${dir} and ${a === '--dir' ? args[i + 1] : a}`);
     if (a === '--dir') i += 1;
     dir = path.resolve(args[i]);
-    if (!fs.existsSync(dir)) fail(`There is no folder ${dir}`);
+    folderOrExit(dir);
   }
   dir ??= process.cwd();
 
@@ -8739,6 +8739,7 @@ function cmdDiscover(args) {
       dir = path.resolve(a);
     }
   }
+  folderOrExit(dir);
   const signals = discoverRepoSignals(dir);
   if (jsonOut) {
     console.log(JSON.stringify(signals, null, 2));
@@ -9286,6 +9287,7 @@ function cmdSync(args) {
     }
   }
 
+  folderOrExit(dir);
   const guardsPath = path.join(dir, 'GUARDS.md');
   if (!fs.existsSync(guardsPath)) {
     console.error(`No GUARDS.md found at ${guardsPath}`);
@@ -9430,6 +9432,7 @@ function cmdUninstall(args) {
     }
   }
 
+  folderOrExit(dir);
   const here = hereIn(dir);
   const below = gitFolderBelowTop(dir) || '';
   const note = readManagedManifest(dir);
@@ -9749,8 +9752,7 @@ function loadRepoCustomDetectorsResult(dir) {
 function folderArgs(cmd, args) {
   let seen = false;
   const oneFolder = ['init', 'sync', 'uninstall', 'check', 'doctor'].includes(cmd);
-  const named = [];
-  const folders = args.map((arg, i) => {
+  return args.map((arg, i) => {
     const previous = args[i - 1];
     if (oneFolder && arg === '--dir' && (!args[i + 1] || args[i + 1].startsWith('--'))) {
       console.error('Name a folder after --dir.');
@@ -9763,15 +9765,13 @@ function folderArgs(cmd, args) {
       process.exit(1);
     }
     seen = true;
-    named.push(arg);
     if (!fs.statSync(arg, { throwIfNoEntry: false })?.isFile()) return arg;
     if (path.basename(arg).toLowerCase() === 'guards.md') return path.dirname(arg);
     console.error(`${arg} is a file. guards-md ${cmd} takes the folder that holds GUARDS.md, or nothing when you are in it.`);
     return process.exit(1);
   });
-  if (cmd !== 'init') named.forEach(folderOrExit); // init makes a folder that is missing
-  return folders;
 }
+// Each command asks this once it has read its options, so that a word behind an option it does not have is not taken for a folder.
 function folderOrExit(dir) {
   if (fs.existsSync(dir)) return;
   console.error(`There is no folder ${path.resolve(dir)}.`);
@@ -9791,6 +9791,7 @@ function cmdCheck(args) {
     }
   }
 
+  folderOrExit(targetDir);
   const res = validatePolicyTree(targetDir);
   const customRes = loadRepoCustomDetectorsResult(targetDir);
   const allErrors = customRes.ok ? res.errors : [...res.errors, customRes.error];
@@ -9892,6 +9893,7 @@ function cmdDoctor(args) {
     }
   }
 
+  folderOrExit(dir);
   // From a folder without an installation of its own, check the repository that init would have us start in.
   const top = gitFolderBelowTop(dir) ? gitTopLevel(dir) : '';
   if (top && fs.existsSync(path.join(top, HOOK_FILE)) && !fs.existsSync(path.join(dir, HOOK_FILE)) && !fs.existsSync(path.join(dir, '.guards', 'managed.json'))) {
@@ -10171,6 +10173,7 @@ function cmdGate(args) {
       process.exit(1);
     }
   }
+  folderOrExit(dir);
   const policy = readEffectiveRootPolicyOrExit(dir);
   const pipeline = createGuardPipeline({ policy, repoRoot: dir });
   const raw = fs.readFileSync(0, 'utf8').trim();
@@ -10223,6 +10226,7 @@ function cmdPipe(args) {
     }
   }
 
+  folderOrExit(dir);
   const policy = readEffectiveRootPolicyOrExit(dir);
   const customRes = loadRepoCustomDetectorsResult(dir);
   if (!customRes.ok) {

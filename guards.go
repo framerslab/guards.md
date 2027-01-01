@@ -74,6 +74,7 @@ type PremiseGuard struct {
 
 // Policy represents a parsed and validated GUARDS.md 1.0 policy document.
 type Policy struct {
+	source core.PolicySource
 	// GuardsSpec is the GUARDS.md specification version ("1.0").
 	GuardsSpec string `json:"guardsSpec"`
 	// Issuer identifies the specification issuer.
@@ -86,7 +87,7 @@ type Policy struct {
 	Mode string `json:"mode"`
 	// Preset identifies the policy preset name.
 	Preset string `json:"preset"`
-	// AllowSubdirRelax controls whether child directories may relax parent rules.
+	// AllowSubdirRelax retains the old setting for compatibility. It has no effect.
 	AllowSubdirRelax bool `json:"allowSubdirRelax"`
 	// Boundaries holds per-boundary actions.
 	Boundaries Boundaries `json:"boundaries"`
@@ -159,10 +160,23 @@ func ParsePolicy(markdown string) (*Policy, error) {
 	return fromCorePolicy(cp), nil
 }
 
-// MergePolicies merges parent and child subdirectory policies with strict monotonic tightening.
-func MergePolicies(parent, child *Policy) *Policy {
-	merged := core.MergePolicies(toCorePolicy(parent), toCorePolicy(child))
-	return fromCorePolicy(merged)
+// MergePolicies adds a parsed child's explicit paths relative to childFolder,
+// measured from the configured root. Only the root can set other policy options.
+func MergePolicies(parent, child *Policy, childFolder string) (*Policy, error) {
+	merged, err := core.MergePolicies(toCorePolicy(parent), toCorePolicy(child), childFolder)
+	if err != nil {
+		return nil, wrapCoreError(err)
+	}
+	return fromCorePolicy(merged), nil
+}
+
+// LoadPolicy reads only the configured root and uses defaults if its file is absent.
+func LoadPolicy(dir string) (*Policy, error) {
+	p, err := core.LoadEffectivePolicy(dir)
+	if err != nil {
+		return nil, wrapCoreError(err)
+	}
+	return fromCorePolicy(p), nil
 }
 
 // MatchDenyPath reports whether path matches any case-insensitive deny_paths glob pattern.
@@ -280,6 +294,7 @@ func toCorePolicy(p *Policy) *core.Policy {
 		copy(cats, p.PIIRedaction.Categories)
 	}
 	return &core.Policy{
+		Source:           p.source,
 		GuardsSpec:       p.GuardsSpec,
 		Issuer:           p.Issuer,
 		Standard:         p.Standard,
@@ -325,6 +340,7 @@ func fromCorePolicy(p *core.Policy) *Policy {
 	}
 	cp := core.ClonePolicy(p)
 	return &Policy{
+		source:           cp.Source,
 		GuardsSpec:       cp.GuardsSpec,
 		Issuer:           cp.Issuer,
 		Standard:         cp.Standard,

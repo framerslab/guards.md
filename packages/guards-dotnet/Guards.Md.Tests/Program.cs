@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Guards.Md;
 
 static void Assert(bool condition, string message)
@@ -38,6 +39,98 @@ static IEnumerable<string> SplitFixed(string text, int step)
         yield return text.Substring(i, len);
     }
 }
+
+static void CheckSubset(JsonElement actual, JsonElement expected, string label)
+{
+    if (expected.ValueKind == JsonValueKind.Object)
+    {
+        foreach (var property in expected.EnumerateObject())
+        {
+            CheckSubset(actual.GetProperty(property.Name), property.Value, $"{label}.{property.Name}");
+        }
+        return;
+    }
+    if (expected.ValueKind == JsonValueKind.Array)
+    {
+        AssertEqual(expected.GetArrayLength(), actual.GetArrayLength(), label);
+        for (int i = 0; i < expected.GetArrayLength(); i++)
+        {
+            CheckSubset(actual[i], expected[i], $"{label}[{i}]");
+        }
+        return;
+    }
+    Assert(actual.ValueKind == expected.ValueKind && actual.ToString() == expected.ToString(), label);
+}
+
+static void RunConformance()
+{
+    using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures.json")));
+    var fixtures = document.RootElement;
+    var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    int passed = 0;
+    foreach (var c in fixtures.GetProperty("parseValid").EnumerateArray())
+    {
+        var policy = GuardsEngine.ParsePolicy(c.GetProperty("markdown").GetString()!);
+        CheckSubset(JsonSerializer.SerializeToElement(policy, options), c.GetProperty("expected"), c.GetProperty("id").GetString()!);
+        passed++;
+    }
+    foreach (var c in fixtures.GetProperty("parseInvalid").EnumerateArray())
+    {
+        AssertThrowsParse(c.GetProperty("markdown").GetString()!, c.GetProperty("id").GetString()!);
+        passed++;
+    }
+    foreach (var c in fixtures.GetProperty("mergeMonotonic").EnumerateArray())
+    {
+        var parent = GuardsEngine.ParsePolicy(c.GetProperty("parentMarkdown").GetString()!);
+        var child = GuardsEngine.ParsePolicy(c.GetProperty("childMarkdown").GetString()!);
+        var expectError = c.TryGetProperty("expectedError", out var flag) && flag.GetBoolean();
+        var id = c.GetProperty("id").GetString()!;
+        try
+        {
+            var merged = GuardsEngine.MergePolicies(parent, child, c.GetProperty("childFolder").GetString()!);
+            Assert(!expectError, id);
+            CheckSubset(JsonSerializer.SerializeToElement(merged, options), c.GetProperty("expected"), id);
+        }
+        catch (GuardsPolicyParseException) when (expectError) { }
+        passed++;
+    }
+    foreach (var c in fixtures.GetProperty("denyPathCases").EnumerateArray())
+    {
+        var path = c.GetProperty("path").GetString()!;
+        var patterns = c.GetProperty("patterns").Deserialize<string[]>()!;
+        AssertEqual(c.GetProperty("denied").GetBoolean(), GuardsEngine.MatchDenyPath(path, patterns), path);
+        passed++;
+    }
+    foreach (var c in fixtures.GetProperty("streamingVectors").EnumerateArray())
+    {
+        var parts = c.GetProperty("payloadParts").Deserialize<string[]>()!;
+        var expected = c.GetProperty("expected").GetString();
+        var id = c.GetProperty("id").GetString()!;
+        var text = string.Concat(parts);
+        Assert(expected == GuardsEngine.RedactOnePass(text), id);
+        Assert(expected == string.Concat(GuardsEngine.GuardStream(parts)), id);
+        Assert(expected == string.Concat(GuardsEngine.GuardStream(SplitFixed(text, 1))), id);
+        passed++;
+    }
+    foreach (var c in fixtures.GetProperty("convertGuardrailsCases").EnumerateArray())
+    {
+        var result = GuardsEngine.ConvertGuardrails(c.GetProperty("sourceMarkdown").GetString()!);
+        var policy = GuardsEngine.ParsePolicy(result);
+        var id = c.GetProperty("id").GetString()!;
+        AssertEqual(c.GetProperty("expectedMode").GetString(), policy.Mode, id);
+        Assert(result.Contains(c.GetProperty("expectedBodyContains").GetString()!), id);
+        if (c.TryGetProperty("expectedDenyPathsContain", out var required))
+        {
+            foreach (var path in required.EnumerateArray())
+                Assert(policy.PiiRedaction.DenyPaths.Contains(path.GetString()!), id);
+        }
+        passed++;
+    }
+    AssertEqual(134, passed, "conformance count");
+    Console.WriteLine($"CONFORMANCE PASS: {passed} checks");
+}
+
+RunConformance();
 
 // 1. Valid ParsePolicy
 const string canonicalMd = """
@@ -98,17 +191,29 @@ pii_redaction:
 """;
 
 var child = GuardsEngine.ParsePolicy(childMd);
-var merged = GuardsEngine.MergePolicies(parsed, child);
-AssertEqual("enforce", merged.Mode, "Merged Mode");
-AssertEqual(false, merged.AllowSubdirRelax, "Merged AllowSubdirRelax");
-AssertEqual("redact", merged.Boundaries.Input, "Merged Boundaries.Input");
-AssertEqual("block", merged.Boundaries.ToolCall, "Merged Boundaries.ToolCall");
-AssertEqual(true, merged.PiiRedaction.Enabled, "Merged PiiRedaction.Enabled");
-AssertEqual(320, merged.PiiRedaction.HoldbackChars, "Merged HoldbackChars");
-Assert(merged.PiiRedaction.DenyPaths.Contains("**/.env") && merged.PiiRedaction.DenyPaths.Contains("**/*.p12"), "Merged DenyPaths union");
-Assert(merged.PiiRedaction.Denylist.Contains("ACME-SECRET-") && merged.PiiRedaction.Denylist.Contains("SUBDIR_TOKEN"), "Merged Denylist union");
-AssertEqual(1, merged.PiiRedaction.Allowlist.Count, "Merged Allowlist intersection count");
-AssertEqual("shared-allow", merged.PiiRedaction.Allowlist[0], "Merged Allowlist intersection item");
+try
+{
+    GuardsEngine.MergePolicies(parsed, child, "apps/pay");
+    throw new InvalidOperationException("Child settings must be refused");
+}
+catch (GuardsPolicyParseException e)
+{
+    Assert(e.Message.Contains("mode") && e.Line == 3, "child mode error");
+}
+var additions = GuardsEngine.ParsePolicy("---\nguards_spec: 1.0\ndeny_paths: [ledger.csv, /config/x, keys/]\n---\n");
+var merged = GuardsEngine.MergePolicies(parsed, additions, "apps/pay");
+AssertEqual("block_secrets", merged.Boundaries.ToolCall, "Root tool_call");
+Assert(merged.PiiRedaction.DenyPaths.Skip(4).SequenceEqual(new[] {
+    "apps/pay/**/ledger.csv", "apps/pay/config/x", "apps/pay/**/keys/**"
+}), "Child paths only");
+AssertEqual(4, parsed.PiiRedaction.DenyPaths.Count, "Unchanged parent");
+
+const string header = "---\nguards_spec: 1.0\n";
+var both = GuardsEngine.ParsePolicy(header + "pii_redaction:\n  deny_paths: [second, first]\ndeny_paths: [first]\n---");
+Assert(both.PiiRedaction.DenyPaths.SequenceEqual(new[] { "**/first", "**/second" }), "Top paths first");
+AssertThrowsParse(header + "redaction:\n  deny_paths: [x]\n---", "deny_paths under redaction");
+AssertThrowsParse(header + "deny_paths:\n  - ok\n  - a/./b\n---", "dot segment");
+AssertThrowsParse(header + "deny_paths: [x,]\n---", "trailing empty entry");
 
 var folderPolicy = GuardsEngine.ParsePolicy("---\nguards_spec: 1.0\npii_redaction:\n  deny_paths: [secrets/, config/private/, /keys/, ./local/, /.env, \"123\"]\n---\n");
 var folders = folderPolicy.PiiRedaction.DenyPaths;

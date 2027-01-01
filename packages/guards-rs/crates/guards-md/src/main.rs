@@ -463,7 +463,8 @@ fn cmd_check(args: &[String]) -> u8 {
 
 fn load_policy_in_dir(dir: &Path) -> Result<Policy, String> {
     let guards_path = dir.join("GUARDS.md");
-    if !guards_path.exists() {
+    if matches!(fs::symlink_metadata(&guards_path), Err(e) if e.kind() == ErrorKind::NotFound) {
+        eprintln!("No GUARDS.md found. Using defaults.");
         return Ok(Policy::default());
     }
     let raw = fs::read_to_string(&guards_path)

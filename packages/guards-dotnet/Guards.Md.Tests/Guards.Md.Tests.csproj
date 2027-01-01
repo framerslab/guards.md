@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <None Include="../../../conformance/guards-md-v1/fixtures.json" Link="fixtures.json" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\Guards.Md\Guards.Md.csproj" />
   </ItemGroup>
 

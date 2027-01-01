@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Cross-language conformance runner verifying all 69 GUARDS.md 1.0 vectors
+ * Cross-language conformance runner verifying all 134 GUARDS.md 1.0 vectors
  * ({@code parseValid}, {@code parseInvalid}, {@code mergeMonotonic}, {@code denyPathCases},
  * {@code streamingVectors}, and {@code convertGuardrailsCases}).
  */
@@ -82,7 +82,7 @@ public final class Conformance {
             failures.add("Unsupported or missing fixtures specVersion: " + specVer);
         }
 
-        // 1. parseValid (9 checks)
+        // 1. parseValid
         for (Map<String, Object> c : requireSectionMaps(fixtures, "parseValid", failures)) {
             String id = String.valueOf(c.get("id"));
             try {
@@ -94,7 +94,7 @@ public final class Conformance {
             }
         }
 
-        // 2. parseInvalid (22 checks)
+        // 2. parseInvalid
         for (Map<String, Object> c : requireSectionMaps(fixtures, "parseInvalid", failures)) {
             String id = String.valueOf(c.get("id"));
             try {
@@ -107,13 +107,22 @@ public final class Conformance {
             }
         }
 
-        // 3. mergeMonotonic (3 checks)
+        // 3. mergeMonotonic
         for (Map<String, Object> c : requireSectionMaps(fixtures, "mergeMonotonic", failures)) {
             String id = String.valueOf(c.get("id"));
             try {
                 GuardsPolicy parent = Guards.parsePolicy(String.valueOf(c.get("parentMarkdown")));
                 GuardsPolicy child = Guards.parsePolicy(String.valueOf(c.get("childMarkdown")));
-                GuardsPolicy merged = Guards.mergePolicies(parent, child);
+                boolean expectError = Boolean.TRUE.equals(c.get("expectedError"));
+                GuardsPolicy merged;
+                try {
+                    merged = Guards.mergePolicies(parent, child, (String) c.get("childFolder"));
+                } catch (GuardsParseException e) {
+                    if (!expectError) throw e;
+                    passed++;
+                    continue;
+                }
+                if (expectError) throw new AssertionError("Expected a subfolder error");
                 if (c.containsKey("expected")) {
                     assertSubset(merged.toMap(), c.get("expected"), id);
                 }
@@ -134,7 +143,7 @@ public final class Conformance {
             }
         }
 
-        // 4. denyPathCases (20 checks)
+        // 4. denyPathCases
         for (Map<String, Object> c : requireSectionMaps(fixtures, "denyPathCases", failures)) {
             String path = String.valueOf(c.get("path"));
             List<String> patterns = listOfStrings(c.get("patterns"));
@@ -153,7 +162,7 @@ public final class Conformance {
             }
         }
 
-        // 5. streamingVectors (13 checks)
+        // 5. streamingVectors
         for (Map<String, Object> c : requireSectionMaps(fixtures, "streamingVectors", failures)) {
             String id = String.valueOf(c.get("id"));
             List<String> parts = listOfStrings(c.get("payloadParts"));
@@ -184,7 +193,7 @@ public final class Conformance {
             passed++;
         }
 
-        // 6. convertGuardrailsCases (2 checks)
+        // 6. convertGuardrailsCases
         for (Map<String, Object> c :
                 requireSectionMaps(fixtures, "convertGuardrailsCases", failures)) {
             String id = String.valueOf(c.get("id"));

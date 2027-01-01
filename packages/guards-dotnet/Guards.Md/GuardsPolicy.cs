@@ -34,7 +34,7 @@ public sealed class GuardsBoundaries
     public string ToolCall { get; set; } = "block_secrets";
     public string ToolOutput { get; set; } = "redact";
     public string StreamOutput { get; set; } = "redact";
-    public string MemoryWrite { get; set; } = "verify_and_redact";
+    public string MemoryWrite { get; set; } = "redact";
 
     public GuardsBoundaries Clone() => new()
     {
@@ -137,8 +137,14 @@ public sealed class GuardsPolicy
     public GuardsPiiRedaction PiiRedaction { get; set; } = new();
     public GuardsPremiseGuard PremiseGuard { get; set; } = new();
 
+    // Defaults are not declarations when this file is read as a child.
+    internal bool HasPaths { get; set; }
+    internal (string Key, int Line)? RootSetting { get; set; }
+
     public GuardsPolicy Clone() => new()
     {
+        HasPaths = HasPaths,
+        RootSetting = RootSetting,
         GuardsSpec = GuardsSpec,
         Issuer = Issuer,
         Standard = Standard,
@@ -168,7 +174,7 @@ public static class GuardsEngine
     private static readonly HashSet<string> ValidTopKeys = new(StringComparer.Ordinal)
     {
         "$schema", "guards_spec", "issuer", "standard", "license", "mode", "preset",
-        "allow_subdir_relax", "boundaries", "pii_redaction", "premise_guard",
+        "allow_subdir_relax", "boundaries", "pii_redaction", "premise_guard", "deny_paths",
     };
 
     private static readonly HashSet<string> ForbiddenKeys = new(StringComparer.Ordinal)
@@ -352,15 +358,15 @@ public static class GuardsEngine
         normalized = normalized.Replace("\r\n", "\n").Replace('\r', '\n');
 
         var lines = normalized.Split('\n');
-        if (lines.Length == 0 || lines[0].Trim() != "---")
+        if (lines.Length == 0 || lines[0] != "---")
         {
-            throw new GuardsPolicyParseException("Missing opening YAML frontmatter delimiter '---'", 1);
+            throw new GuardsPolicyParseException("Start the file with --- on its own line", 1);
         }
 
         var closeIdx = -1;
         for (var i = 1; i < lines.Length; i++)
         {
-            if (lines[i].Trim() == "---")
+            if (lines[i] == "---")
             {
                 closeIdx = i;
                 break;
@@ -368,11 +374,18 @@ public static class GuardsEngine
         }
         if (closeIdx < 0)
         {
-            throw new GuardsPolicyParseException("Unclosed YAML frontmatter delimiter '---'", lines.Length);
+            throw new GuardsPolicyParseException("End the settings with --- on its own line", lines.Length);
         }
 
         var policy = DefaultPolicy();
         var sawGuardsSpec = false;
+        var redaction = false;
+        List<string>? topPaths = null;
+        List<string>? legacyPaths = null;
+        string? pendingKey = null;
+        int pendingLine = 0, pendingIndent = 0;
+        int listIndent = 0;
+        int denylistLine = 0;
 
         var seenTop = new HashSet<string>(StringComparer.Ordinal);
         var seenNested = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
@@ -387,6 +400,8 @@ public static class GuardsEngine
         {
             var lineNo = i + 1;
             var rawLine = lines[i];
+            if (rawLine.Contains('\t'))
+                throw new GuardsPolicyParseException("Use spaces instead of tabs", lineNo);
             var commentStripped = StripInlineComment(rawLine);
             if (string.IsNullOrWhiteSpace(commentStripped))
             {
@@ -399,26 +414,30 @@ public static class GuardsEngine
             if (trimmed.StartsWith("- ", StringComparison.Ordinal) || trimmed == "-")
             {
                 var itemRaw = trimmed.Length > 1 ? trimmed[1..].Trim() : string.Empty;
-                if (indent >= 6 && inVaultAllowTools && currentVaultTool is not null)
+                pendingKey = null;
+                if (indent == 6 && inVaultAllowTools && currentVaultTool is not null)
                 {
-                    var val = ParseYamlString(itemRaw, lineNo);
+                    var val = ParseListString(itemRaw, lineNo, "");
                     policy.PiiRedaction.VaultAllowTools[currentVaultTool].Add(val);
                     continue;
                 }
-                if (indent >= 4 && activeList is not null && activeListOwner is not null)
+                if (indent == listIndent && activeList is not null && activeListOwner is not null)
                 {
                     var val = ParseListString(itemRaw, lineNo, activeListOwner);
                     ValidateListElement(activeListOwner, val, lineNo);
                     activeList.Add(val);
                     continue;
                 }
-                throw new GuardsPolicyParseException($"Unexpected YAML list item '{trimmed}'", lineNo);
+                throw new GuardsPolicyParseException("Indent each list entry two spaces below its key", lineNo);
             }
 
+            if (pendingKey is not null && indent <= pendingIndent)
+                throw MissingValue(pendingKey, pendingLine);
+            pendingKey = null;
             var colonIdx = FindKeyColon(trimmed);
             if (colonIdx <= 0)
             {
-                throw new GuardsPolicyParseException($"Malformed YAML entry '{trimmed}'", lineNo);
+                throw new GuardsPolicyParseException("Write a key followed by a colon and a value", lineNo);
             }
 
             var rawKey = trimmed[..colonIdx].Trim();
@@ -430,8 +449,29 @@ public static class GuardsEngine
                 throw new GuardsPolicyParseException($"Forbidden key '{key}'", lineNo);
             }
 
+            if (rawVal.Length == 0)
+            {
+                pendingKey = key;
+                pendingLine = lineNo;
+                pendingIndent = indent;
+                listIndent = indent + 2;
+            }
             if (indent == 0)
             {
+                if (key is not ("guards_spec" or "$schema" or "deny_paths" or "pii_redaction"))
+                    policy.RootSetting ??= (key, lineNo);
+                if (key == "redaction")
+                {
+                    redaction = true;
+                    key = "pii_redaction";
+                }
+                else if (key == "anti_gaslighting")
+                {
+                    key = "premise_guard";
+                }
+                if (key == "pii_redaction" && rawVal == "{}")
+                    policy.RootSetting ??= (key, lineNo);
+
                 currentSection = null;
                 activeListOwner = null;
                 activeList = null;
@@ -444,31 +484,35 @@ public static class GuardsEngine
                 }
                 if (!seenTop.Add(key))
                 {
-                    throw new GuardsPolicyParseException($"Duplicate top-level key '{key}'", lineNo);
+                    throw new GuardsPolicyParseException($"Write {key} only once, under one name", lineNo);
                 }
 
                 switch (key)
                 {
+                    case "deny_paths":
+                        topPaths = ParseOrBeginList(rawVal, key, lineNo, out activeList, out activeListOwner);
+                        break;
                     case "$schema":
-                        _ = ParseYamlString(rawVal, lineNo);
+                        if (string.IsNullOrWhiteSpace(ParseListString(rawVal, lineNo, key)))
+                            throw new GuardsPolicyParseException("Give $schema a text value", lineNo);
                         break;
                     case "guards_spec":
                         var spec = ParseYamlString(rawVal, lineNo);
                         if (spec != "1.0")
                         {
-                            throw new GuardsPolicyParseException($"Unsupported guards_spec '{spec}' (expected '1.0')", lineNo);
+                            throw new GuardsPolicyParseException($"This file is written for {spec} and this program reads 1.0. Update it", lineNo);
                         }
                         policy.GuardsSpec = spec;
                         sawGuardsSpec = true;
                         break;
                     case "issuer":
-                        policy.Issuer = ParseYamlString(rawVal, lineNo);
+                        policy.Issuer = ParseListString(rawVal, lineNo, key);
                         break;
                     case "standard":
-                        policy.Standard = ParseYamlString(rawVal, lineNo);
+                        policy.Standard = ParseListString(rawVal, lineNo, key);
                         break;
                     case "license":
-                        policy.License = ParseYamlString(rawVal, lineNo);
+                        policy.License = ParseListString(rawVal, lineNo, key);
                         break;
                     case "mode":
                         var mode = ParseYamlString(rawVal, lineNo);
@@ -479,7 +523,9 @@ public static class GuardsEngine
                         policy.Mode = mode;
                         break;
                     case "preset":
-                        policy.Preset = ParseYamlString(rawVal, lineNo);
+                        policy.Preset = ParseListString(rawVal, lineNo, key);
+                        if (policy.Preset is not ("coding-agent" or "support-vault" or "clinical-building-block" or "custom"))
+                            throw new GuardsPolicyParseException("Choose a supported preset", lineNo);
                         break;
                     case "allow_subdir_relax":
                         policy.AllowSubdirRelax = ParseYamlBool(rawVal, key, lineNo);
@@ -491,7 +537,7 @@ public static class GuardsEngine
                         {
                             throw new GuardsPolicyParseException($"Section '{key}' must be a mapping", lineNo);
                         }
-                        currentSection = key;
+                        currentSection = rawVal.Length == 0 ? key : null;
                         seenNested[key] = new HashSet<string>(StringComparer.Ordinal);
                         break;
                 }
@@ -503,9 +549,9 @@ public static class GuardsEngine
                 throw new GuardsPolicyParseException($"Unexpected indented key '{key}' outside section", lineNo);
             }
 
-            if (indent >= 4 && currentSection == "pii_redaction" && inVaultAllowTools)
+            if (indent == 4 && currentSection == "pii_redaction" && inVaultAllowTools)
             {
-                currentVaultTool = key;
+                currentVaultTool = rawVal.Length == 0 ? key : null;
                 if (policy.PiiRedaction.VaultAllowTools.ContainsKey(key))
                 {
                     throw new GuardsPolicyParseException($"Duplicate vault_allow_tools entry '{key}'", lineNo);
@@ -547,6 +593,9 @@ public static class GuardsEngine
             }
             else if (currentSection == "pii_redaction")
             {
+                if (key == "deny_paths" && redaction)
+                    throw new GuardsPolicyParseException("Move deny_paths to the top of the file", lineNo);
+                if (key != "deny_paths") policy.RootSetting ??= ($"pii_redaction.{key}", lineNo);
                 if (!ValidPiiKeys.Contains(key))
                 {
                     throw new GuardsPolicyParseException($"Unknown pii_redaction key '{key}'", lineNo);
@@ -616,12 +665,13 @@ public static class GuardsEngine
                         policy.PiiRedaction.Categories = ParseOrBeginList(rawVal, key, lineNo, out activeList, out activeListOwner);
                         break;
                     case "deny_paths":
-                        policy.PiiRedaction.DenyPaths = ParseOrBeginList(rawVal, key, lineNo, out activeList, out activeListOwner);
+                        legacyPaths = ParseOrBeginList(rawVal, key, lineNo, out activeList, out activeListOwner);
                         break;
                     case "allowlist":
                         policy.PiiRedaction.Allowlist = ParseOrBeginList(rawVal, key, lineNo, out activeList, out activeListOwner);
                         break;
                     case "denylist":
+                        denylistLine = lineNo;
                         policy.PiiRedaction.Denylist = ParseOrBeginList(rawVal, key, lineNo, out activeList, out activeListOwner);
                         break;
                 }
@@ -641,7 +691,7 @@ public static class GuardsEngine
                         policy.PremiseGuard.CueGate = ParseYamlBool(rawVal, key, lineNo);
                         break;
                     case "min_confidence":
-                        if (!double.TryParse(rawVal, NumberStyles.Float, CultureInfo.InvariantCulture, out var mc) || mc < 0.0 || mc > 1.0)
+                        if (!double.TryParse(rawVal, NumberStyles.Float, CultureInfo.InvariantCulture, out var mc) || !double.IsFinite(mc) || mc < 0.0 || mc > 1.0)
                         {
                             throw new GuardsPolicyParseException($"Invalid premise_guard.min_confidence '{rawVal}'", lineNo);
                         }
@@ -662,107 +712,86 @@ public static class GuardsEngine
             }
         }
 
+        if (pendingKey is not null) throw MissingValue(pendingKey, pendingLine);
         if (!sawGuardsSpec)
-        {
-            throw new GuardsPolicyParseException("Missing required 'guards_spec: \"1.0\"' field in frontmatter", 1);
-        }
+            throw new GuardsPolicyParseException("Add guards_spec: \"1.0\"", closeIdx + 1);
+        if (policy.PiiRedaction.Denylist.Any(s => s.EnumerateRunes().Count() > policy.PiiRedaction.MaxTokenChars))
+            throw new GuardsPolicyParseException("Shorten the denylist entry or increase max_token_chars", denylistLine);
 
+        policy.HasPaths = topPaths is not null || legacyPaths is not null;
+        if (policy.HasPaths)
+        {
+            policy.PiiRedaction.DenyPaths = UnionPreserve(topPaths ?? new List<string>(), legacyPaths ?? new List<string>());
+        }
         return policy;
     }
 
-    public static GuardsPolicy MergePolicies(GuardsPolicy parent, GuardsPolicy child)
+    private static GuardsPolicyParseException MissingValue(string key, int line) =>
+        new($"Give {key} a value. For an empty list write []", line);
+
+    /// <summary>Carry legacy mode, closed paths and prose into a GUARDS.md file.</summary>
+    public static string ConvertGuardrails(string markdown)
     {
-        ArgumentNullException.ThrowIfNull(parent);
-        ArgumentNullException.ThrowIfNull(child);
-
-        if (parent.AllowSubdirRelax)
+        var lines = markdown.TrimStart('\uFEFF').Replace("\r\n", "\n").Split('\n');
+        var end = lines[0] == "---" ? Array.IndexOf(lines, "---", 1) : -1;
+        var mode = "enforce";
+        var paths = DefaultPolicy().PiiRedaction.DenyPaths;
+        var inPaths = false;
+        for (var i = 1; i < end; i++)
         {
-            var relaxed = child.Clone();
-            relaxed.AllowSubdirRelax = parent.AllowSubdirRelax && child.AllowSubdirRelax;
-            return relaxed;
-        }
-
-        var parentAllow = new HashSet<string>(parent.PiiRedaction.Allowlist, StringComparer.Ordinal);
-        var mergedAllowlist = new List<string>();
-        foreach (var item in child.PiiRedaction.Allowlist)
-        {
-            if (parentAllow.Contains(item) && !mergedAllowlist.Contains(item))
+            var text = StripInlineComment(lines[i]).Trim();
+            if (text.Length == 0) continue;
+            if (inPaths && text.StartsWith("- ", StringComparison.Ordinal))
             {
-                mergedAllowlist.Add(item);
-            }
-        }
-
-        var mergedVault = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var kv in parent.PiiRedaction.VaultAllowTools)
-        {
-            if (!child.PiiRedaction.VaultAllowTools.TryGetValue(kv.Key, out var childFields))
-            {
+                paths.Add(ParseYamlString(text[2..].Trim(), i + 1));
                 continue;
             }
-            var childSet = new HashSet<string>(childFields, StringComparer.Ordinal);
-            var inter = new List<string>();
-            foreach (var f in kv.Value)
+            inPaths = false;
+            if (text.StartsWith("mode:", StringComparison.Ordinal))
             {
-                if (childSet.Contains(f))
-                {
-                    inter.Add(f);
-                }
+                var value = ParseYamlString(text[5..].Trim(), i + 1);
+                if (value is "enforce" or "dry-run") mode = value;
             }
-            if (inter.Count > 0)
+            else if (text.StartsWith("deny_paths:", StringComparison.Ordinal))
             {
-                mergedVault[kv.Key] = inter;
+                var rest = text["deny_paths:".Length..].Trim();
+                inPaths = rest.Length == 0;
+                if (!inPaths) paths.AddRange(ParseInlineList(rest, i + 1));
             }
         }
 
-        List<string>? mergedCategories = null;
-        if (parent.PiiRedaction.Categories is not null || child.PiiRedaction.Categories is not null)
+        var output = new StringBuilder("---\nguards_spec: \"1.0\"\nmode: ");
+        output.Append(mode).Append("\ndeny_paths:\n");
+        foreach (var pattern in paths.Select(NormalizeDenyPattern).Distinct(StringComparer.Ordinal))
         {
-            mergedCategories = UnionPreserve(ExpandCategories(parent.PiiRedaction), ExpandCategories(child.PiiRedaction));
+            var name = pattern.StartsWith("**/", StringComparison.Ordinal) && !pattern[3..].Contains('/')
+                ? pattern[3..] : pattern;
+            output.Append("  - \"").Append(name.Replace("\"", "\\\"")).Append("\"\n");
         }
-
-        return new GuardsPolicy
-        {
-            GuardsSpec = "1.0",
-            Issuer = parent.Issuer,
-            Standard = parent.Standard,
-            License = parent.License,
-            Mode = parent.Mode == "enforce" || child.Mode == "enforce" ? "enforce" : "dry-run",
-            Preset = child.Preset == "custom" ? "custom" : parent.Preset,
-            AllowSubdirRelax = false,
-            Boundaries = new GuardsBoundaries
-            {
-                Input = StricterAction(parent.Boundaries.Input, child.Boundaries.Input, TextBoundaryRank),
-                ToolCall = StricterToolCall(parent.Boundaries.ToolCall, child.Boundaries.ToolCall),
-                ToolOutput = StricterAction(parent.Boundaries.ToolOutput, child.Boundaries.ToolOutput, TextBoundaryRank),
-                StreamOutput = StricterAction(parent.Boundaries.StreamOutput, child.Boundaries.StreamOutput, TextBoundaryRank),
-                MemoryWrite = StricterAction(parent.Boundaries.MemoryWrite, child.Boundaries.MemoryWrite, MemoryWriteBoundaryRank),
-            },
-            PiiRedaction = new GuardsPiiRedaction
-            {
-                Enabled = parent.PiiRedaction.Enabled || child.PiiRedaction.Enabled,
-                HoldbackChars = Math.Max(parent.PiiRedaction.HoldbackChars, child.PiiRedaction.HoldbackChars),
-                MaxTokenChars = Math.Max(parent.PiiRedaction.MaxTokenChars, child.PiiRedaction.MaxTokenChars),
-                MaxBlockChars = Math.Max(parent.PiiRedaction.MaxBlockChars, child.PiiRedaction.MaxBlockChars),
-                CodeDiffImmunity = parent.PiiRedaction.CodeDiffImmunity && child.PiiRedaction.CodeDiffImmunity,
-                Style = parent.PiiRedaction.Style,
-                Presets = UnionPreserve(parent.PiiRedaction.Presets, child.PiiRedaction.Presets),
-                Categories = mergedCategories,
-                VaultEnabled = parent.PiiRedaction.VaultEnabled && child.PiiRedaction.VaultEnabled,
-                VaultAllowTools = mergedVault,
-                DenyPaths = UnionPreserve(parent.PiiRedaction.DenyPaths, child.PiiRedaction.DenyPaths),
-                Allowlist = mergedAllowlist,
-                Denylist = UnionPreserve(parent.PiiRedaction.Denylist, child.PiiRedaction.Denylist),
-            },
-            PremiseGuard = new GuardsPremiseGuard
-            {
-                Enabled = parent.PremiseGuard.Enabled || child.PremiseGuard.Enabled,
-                CueGate = parent.PremiseGuard.CueGate && child.PremiseGuard.CueGate,
-                MinConfidence = Math.Min(parent.PremiseGuard.MinConfidence, child.PremiseGuard.MinConfidence),
-                Revisions = parent.PremiseGuard.Revisions == "deny" || child.PremiseGuard.Revisions == "deny" ? "deny" : "allow",
-                FailOpen = parent.PremiseGuard.FailOpen && child.PremiseGuard.FailOpen,
-            },
-        };
+        var body = string.Join("\n", lines.Skip(end + 1)).Trim();
+        var converted = output.Append("---\n\n").Append(body).Append('\n').ToString();
+        ParsePolicy(converted);
+        return converted;
     }
+
+    public static GuardsPolicy MergePolicies(GuardsPolicy parent, GuardsPolicy child, string childFolder)
+    {
+        if (child.RootSetting is { } setting)
+        {
+            throw new GuardsPolicyParseException(
+                $"Put {setting.Key} in the GUARDS.md at the top of the repository", setting.Line);
+        }
+        var merged = parent.Clone();
+        if (!child.HasPaths) return merged;
+        var folder = NormalizePosixPath(childFolder);
+        var additions = child.PiiRedaction.DenyPaths.Select(pattern =>
+            folder.Length == 0 ? pattern : folder + "/" + pattern.TrimStart('/'));
+        merged.PiiRedaction.DenyPaths = UnionPreserve(parent.PiiRedaction.DenyPaths, additions);
+        return merged;
+    }
+
+    private static readonly string[] ExampleEndings =
+        { ".example", ".sample", ".template", ".defaults", ".dist", ".schema", ".d.ts", ".pub" };
 
     public static bool MatchDenyPath(string filePath, IEnumerable<string> patterns)
     {
@@ -775,13 +804,17 @@ public static class GuardsEngine
         {
             return false;
         }
+        var suffix = Array.Find(ExampleEndings, s => norm.EndsWith(s, StringComparison.OrdinalIgnoreCase));
         foreach (var rawPat in patterns)
         {
             if (string.IsNullOrWhiteSpace(rawPat))
             {
                 continue;
             }
-            var regex = GlobToRegex(rawPat);
+            var pattern = NormalizeDenyPattern(rawPat);
+            if (suffix is not null && !pattern.EndsWith("/**", StringComparison.Ordinal)
+                && !pattern.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
+            var regex = GlobToRegex(pattern);
             if (regex.IsMatch(norm))
             {
                 return true;
@@ -2448,9 +2481,7 @@ public static class GuardsEngine
 
     private static string NormalizeDenyPattern(string pattern)
     {
-        // A pattern reads as in .gitignore: a name alone counts in every folder, a slash in front or inside ties it to the top, and one at
-        // the end means the folder with everything in it. A single name at the top keeps its slash in front, so that reading the result
-        // again changes nothing.
+        // Keep the slash on anchored names so another pass preserves their scope.
         var norm = pattern.Replace('\\', '/');
         if (norm.StartsWith("./", StringComparison.Ordinal))
         {
@@ -2459,14 +2490,12 @@ public static class GuardsEngine
         }
         var folder = norm.Length > 1 && norm.EndsWith('/');
         if (norm.Length > 0 && !(folder ? norm[..^1] : norm).Contains('/')) norm = "**/" + norm;
-        if (folder) norm += "**";
-        norm = norm.TrimStart('/');
-        return norm.Contains('/') ? norm : "/" + norm;
+        return folder ? norm.TrimStart('/') + "**" : norm;
     }
 
     private static Regex GlobToRegex(string pattern)
     {
-        var norm = NormalizeDenyPattern(pattern.Trim()).TrimStart('/');
+        var norm = pattern.TrimStart('/');
         var sb = new StringBuilder("^");
         var i = 0;
         var n = norm.Length;
@@ -2489,7 +2518,7 @@ public static class GuardsEngine
             }
             else if (norm[i] == '?')
             {
-                sb.Append("[^/]");
+                sb.Append(@"(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[^/\uD800-\uDFFF])");
                 i++;
             }
             else
@@ -2515,22 +2544,6 @@ public static class GuardsEngine
             if (seen.Add(s)) outList.Add(s);
         }
         return outList;
-    }
-
-    private static string StricterAction(string a, string b, Dictionary<string, int> rank)
-    {
-        var ra = rank.TryGetValue(a, out var va) ? va : 0;
-        var rb = rank.TryGetValue(b, out var vb) ? vb : 0;
-        return ra >= rb ? a : b;
-    }
-
-    private static string StricterToolCall(string a, string b)
-    {
-        if ((a == "block_secrets" && b == "redact") || (a == "redact" && b == "block_secrets"))
-        {
-            return "block";
-        }
-        return StricterAction(a, b, ToolCallBoundaryRank);
     }
 
     private static void ApplyBoundaryAction(GuardsBoundaries b, string key, string action, int lineNo)
@@ -2598,10 +2611,6 @@ public static class GuardsEngine
         if (key == "categories" && !AllCategories.Contains(value))
         {
             throw new GuardsPolicyParseException($"Unknown pii_redaction category '{value}'", lineNo);
-        }
-        if (key == "deny_paths" && string.IsNullOrWhiteSpace(value))
-        {
-            throw new GuardsPolicyParseException("deny_paths entries must not be empty", lineNo);
         }
     }
 
@@ -2797,19 +2806,44 @@ public static class GuardsEngine
 
     private static string ParseListString(string raw, int lineNo, string key)
     {
-        if (key != "deny_paths") return ParseYamlString(raw, lineNo);
-        if (NonStringPattern.IsMatch(raw))
+        if (string.IsNullOrWhiteSpace(raw))
+            throw new GuardsPolicyParseException("Write an entry or use [] for an empty list", lineNo);
+        if (key == "deny_paths")
         {
-            throw new GuardsPolicyParseException("Each deny_paths entry must be a string", lineNo);
+            if (raw.Replace("\\\"", "").Contains('\\'))
+                throw new GuardsPolicyParseException("Use / between folders", lineNo);
+            if (raw.StartsWith('!'))
+                throw new GuardsPolicyParseException("Remove !. Patterns cannot make exceptions", lineNo);
+            if (raw.Contains('{') || raw.Contains('}'))
+                throw new GuardsPolicyParseException("Write separate entries instead of using braces", lineNo);
         }
-        return NormalizeDenyPattern(ParseYamlString(raw, lineNo));
+        if (NonStringPattern.IsMatch(raw) || "*&!|>@".Contains(raw[0]))
+            throw new GuardsPolicyParseException("Put quotes around this entry", lineNo);
+
+        var value = ParseYamlString(raw, lineNo);
+        if (string.IsNullOrWhiteSpace(value))
+            throw new GuardsPolicyParseException("Write an entry or use [] for an empty list", lineNo);
+        if (key != "deny_paths") return value;
+        if (value.StartsWith('!'))
+            throw new GuardsPolicyParseException("Remove !. Patterns cannot make exceptions", lineNo);
+        if (value.Contains('\\'))
+            throw new GuardsPolicyParseException("Use / between folders", lineNo);
+        var path = value.StartsWith("./", StringComparison.Ordinal) ? value[2..] : value;
+        foreach (var part in path.Split('/'))
+        {
+            if (part is "." or "..")
+                throw new GuardsPolicyParseException("Remove . and .. from the path. Only a leading ./ is allowed", lineNo);
+            if (part != "**" && part.Contains("**", StringComparison.Ordinal))
+                throw new GuardsPolicyParseException("Use ** as a whole path part, or * inside a name", lineNo);
+        }
+        return NormalizeDenyPattern(value);
     }
 
     private static List<string> ParseInlineList(string raw, int lineNo, string key = "")
     {
         if (raw.Length < 2 || raw[0] != '[' || raw[^1] != ']')
         {
-            throw new GuardsPolicyParseException($"Expected YAML inline list '[...]', got '{raw}'", lineNo);
+            throw new GuardsPolicyParseException("Write a list, for example [one, two]", lineNo);
         }
         var inner = raw[1..^1].Trim();
         var result = new List<string>();
@@ -2830,10 +2864,7 @@ public static class GuardsEngine
                     throw new GuardsPolicyParseException("Unterminated quote inside inline list", lineNo);
                 }
                 var part = inner[tokenStart..i].Trim();
-                if (part.Length > 0)
-                {
-                    result.Add(ParseListString(part, lineNo, key));
-                }
+                result.Add(ParseListString(part, lineNo, key));
                 break;
             }
             var c = inner[i];

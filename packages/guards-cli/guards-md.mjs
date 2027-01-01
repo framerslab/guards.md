@@ -38,18 +38,14 @@ import {
   normalizeDenyPattern,
   parseGuardsPolicy,
   policyToScanOptions,
-  readSessionFile,
   redactOnePass,
-  sayBadSession,
   scanDeterministic,
-  sessionIdsOf,
-  sessionInForce,
-  sessionName,
   stripAnsiSgr,
   unescapeGitDiffPath,
   unionStrings,
   validateCustomDetectorsConfig,
 } from './guards-core.mjs';
+import { readSessionFile, sayBadSession, sessionIdsOf, sessionInForce, sessionName } from './guards-core.mjs';
 
 const SELF_FILE = (() => {
   const raw = fileURLToPath(import.meta.url);

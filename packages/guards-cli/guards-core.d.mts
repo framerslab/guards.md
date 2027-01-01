@@ -336,13 +336,13 @@ export declare function evaluateActionGate(
     interactive?: boolean;
   },
 ): GuardsActionGateResult;
-/** Reads a prompt in English into session rules. What it did not understand stands in `warnings`. */
 export declare function compileSessionOverlayFromPrompt(rawPrompt: string): {
   ok: boolean;
   error?: string;
   actions?: Record<string, GuardsActionRule>;
   denyPaths?: string[];
   denylist?: string[];
+  /** What the prompt said that is no rule, and what was not understood. */
   warnings?: Array<{ code: string; message: string }>;
 };
 export declare function sessionName(id: string): string;

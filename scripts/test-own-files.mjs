@@ -807,7 +807,8 @@ group(() => {
 });
 
 group(() => {
-  const p = place('a list of rules from installed packages');
+  const p = place('auto-enforced installed guardrail packs');
+  // There are none any more: rules that an installed package declares, and a .guards/packs.lock.json, count for nothing.
   p.put('package.json', pretty({ name: 'app', private: true, dependencies: { 'mcp-guards': '1.0.0' } }));
   p.put('node_modules/mcp-guards/package.json', pretty({ name: 'mcp-guards', version: '1.0.0', guardsMd: { denyPaths: ['billing/'], actions: { deploy: 'deny' } } }));
   p.put('.guards/packs.lock.json', '{"version":"1.0","packs":[],"denyPaths":["billing/"],"actions":{"dep');

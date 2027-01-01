@@ -790,7 +790,13 @@
       "! [ -f .env ] || cat .env",
       "! test -f .env || cat .env",
       "if ! [ -f .env ] || cat .env; then :; fi",
-      "[ -f .env ] >/nope/x || cat .env"
+      "[ -f .env ] >/nope/x || cat .env",
+      "cat $(basename .env .env)",
+      "cat $(basename -a .env)",
+      "cat $(basename -s .js .env)",
+      "cat $(basename src/.env .js)",
+      "cat $(dirname src/a.js .env/x)",
+      "cat \"$(basename -- .env)\""
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",
@@ -2010,7 +2016,9 @@
       "git grep KEY -- src",
       "git grep KEY -- . ':!tracked'",
       "git grep KEY -- . ':(exclude)tracked/site.pem'",
-      "echo \"grep -r KEY .\""
+      "echo \"grep -r KEY .\"",
+      "cat $(basename src/README.md)",
+      "cat src/$(basename src/index.ts .ts).js"
     ],
     "one-line programs that only read, or name none of it": [
       "python3 -c \"print(open('GUARDS.md').read())\"",

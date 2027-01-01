@@ -25,6 +25,8 @@ We had Claude Code and Codex run 85 commands that print a closed file, with the 
 
 **`npx guards-md uninstall` takes out more.** MCP servers that `mcp-guards wrap-config` had put behind it start as before again, and `npx mcp-guards wrap-config .mcp.json --off` does the same by itself. It names what stays: `GUARDS.md`, and `guards-sdk` if you added it to your app.
 
+**Fewer deny rules in `.claude/settings.json`.** Of the rules for reading, `sync` keeps the one for `.env` at the top. Claude Code hands each of them to its sandbox, and there the others slowed every command down in a large project. The check refuses those reads as before.
+
 **When git is slow,** `git show` of a commit is refused and can be tried again. Before, the check then looked only at the files that are there now.
 
 ## 1.3.8, 31 December 2026

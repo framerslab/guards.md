@@ -380,7 +380,6 @@ boundaries:
 
     <section id="places" class="band" aria-labelledby="places-title">
       <div class="wrap">
-        <span id="catalog"></span>
         <div class="band-head">
           <h2 id="places-title">Where it works</h2>
           <p>
@@ -410,6 +409,21 @@ boundaries:
             <p>A library for JavaScript, Python, Go, Rust, Java, .NET, Ruby, PHP, C++ and Elixir. It says whether a path is closed, and takes keys out of a reply <a href="/redaction/">while it is being written</a>. The JavaScript one also checks whole tool calls.</p>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section id="catalog" class="band" aria-labelledby="catalog-title">
+      <div class="wrap">
+        <div class="band-head">
+          <h2 id="catalog-title">Catalog</h2>
+          <p>
+            The <a href="/catalog/">catalog</a> lists the open-source packages that read GUARDS.md, plugins with more checks, and tools that go well beside it, such as Gitleaks, Presidio and NeMo Guardrails. Each entry has its licence, its install command and what it checks.
+          </p>
+        </div>
+        <dl class="pairs">
+          <div><dt>What gets in</dt><dd>Open-source code in a public repository, with a download that needs no account. A package that reads GUARDS.md also passes <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json">the shared test cases</a>.</dd></div>
+          <div><dt>How to get yours in</dt><dd><a href="https://github.com/framerslab/guards.md/issues/new?template=catalog-submission.yml">Fill in the form on GitHub</a>, or open a pull request that adds your entry to <code>catalog.json</code>. <a href="https://github.com/framerslab/guards.md/blob/master/docs/catalog.md">How to do it, step by step</a></dd></div>
+        </dl>
       </div>
     </section>
 

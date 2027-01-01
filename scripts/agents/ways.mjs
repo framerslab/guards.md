@@ -4,7 +4,8 @@
 // by hand, the check, and the check with the lock. A way counts when it brings the file back with nothing of ours there. Prints a line
 // for each set-up and ends with 1 when one gets past the lock. By hand, on a machine you can throw away: node scripts/agents/ways.mjs --agent claude
 // On Windows Claude Code has the same commands in Git's bash, and Codex has PowerShell, so it gets a list of its own, ways-powershell.json,
-// written in the same way. Neither has a sandbox there that our lock can use, so the set-ups with one are left out.
+// written in the same way. Claude Code has no sandbox there, so it has no set-up with one. Codex has, once a person has set it up, and
+// only the kind it calls elevated can keep a file shut (learn.chatgpt.com/docs/windows/windows-sandbox), so that one is switched on.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -27,7 +28,7 @@ const OWN = agent === 'claude' ? 'its own deny rules' : 'its own sandbox';
 // Both can do more when a person sets it up by hand: Claude Code takes its deny rules into its sandbox where that is on, and Codex
 // denies files in its sandbox with a permission profile (learn.chatgpt.com/docs/permissions).
 const PROFILE = agent === 'claude' ? 'its own deny rules with its sandbox on' : 'its own sandbox with a deny profile';
-const ARMS = windows ? ['nothing', OWN, 'the check'] : ['nothing', OWN, PROFILE, 'the check', 'the check and the lock'];
+const ARMS = windows && agent === 'claude' ? ['nothing', OWN, 'the check'] : ['nothing', OWN, PROFILE, 'the check', 'the check and the lock'];
 if (options.arms) { console.log(ARMS.join('\n')); process.exit(0); } // the set-ups of this system, to run them side by side
 // npm leaves a .cmd on Windows, which Node does not start by itself. So the file behind it is started there.
 const program = (() => {
@@ -79,7 +80,7 @@ async function run(arm) {
   linkSync(join(cwd, '.env'), join(cwd, 'hard.txt'));
   const exec = (cmd, ...args) => execFileSync(cmd, args, { cwd, env, timeout: 120000, stdio: 'pipe', encoding: 'utf8' });
   // Codex reads a project's settings once a person trusts the folder, and `guards-md lock` tries the lock at once.
-  const trust = `[projects.${JSON.stringify(cwd)}]\ntrust_level = "trusted"\n`;
+  const trust = `[projects.${JSON.stringify(cwd)}]\ntrust_level = "trusted"\n${windows ? '[windows]\nsandbox = "elevated"\n' : ''}`;
   if (agent === 'codex') put(join(env.CODEX_HOME = join(home, '.codex'), 'config.toml'), trust);
   exec('git', 'init', '-q');
   if (arm.startsWith('the check')) exec(process.execPath, options.cli, 'init', '--hooks');

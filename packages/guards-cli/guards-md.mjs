@@ -5282,21 +5282,21 @@ function runHookRuntime(deps) {
       return uses.length > 0 && uses.length < 200 && uses.every((at) => isInFront(at, at + named[1].length));
     };
 
-    const visit = (commands, startDirs, depth, source = cmdStr) => {
+    const visit = (commands, startDirs, depth, source = cmdStr, firstScript = false) => {
       const isAway = Boolean(running && running.isAway);
       const isTranslated = Boolean(run.isTranslated); // of this text: what is read later has its own
       const around = run.around || []; // the commands in front of it, when another shell runs it
       const closed = new Map(run.closed);
       if (depth > 12) throw { tooMuch: 'shell command nested too deeply to read' };
       const powerShell = run.shell === 'pwsh';
-      const inner = (text, cwd, shell = run.shell, isSentAway = false) => {
+      const inner = (text, cwd, shell = run.shell, isSentAway = false, firstScriptHere = false) => {
         const before = vars; // what the inner text sets stays in it
         const outer = run.shell;
         const judged = running;
         run.shell = shell;
         if (isSentAway) running = { ...judged, isAway: true };
         run.around = [...around, ...units.filter((v) => !running || v.c.n < running.c.n)]; // mkdir new; sh -c 'cd new && ls'
-        visit(readAll(text), [cwd], depth + 1, text);
+        visit(readAll(text), [cwd], depth + 1, text, firstScriptHere);
         run.around = around;
         running = judged;
         run.shell = outer;
@@ -5872,7 +5872,6 @@ function runHookRuntime(deps) {
         // A value replaces the ones before it only where it surely does: not in ( ), not for one command (f=a cat $f), not in a pipe or a list with an & behind it.
         const isInThisShell = c.scope === '' && !c.piped && c.then !== '|' && listOf(c).mark !== '&';
         const isOwnCommand = c.words.every((w) => RESERVED_RE.test(w.text) || ASSIGNS_RE.test(w.text) || DECLARES_RE.test(c.words[0].text));
-        const alone = c.scope === '' && isOwnCommand;
         staysSet = c.sure && isInThisShell && !isAgain;
         const keep = (variable, values, isSure = c.sure && isOwnCommand && isInThisShell) => {
           const replaces = isSure && !isAgain;
@@ -6693,6 +6692,11 @@ function runHookRuntime(deps) {
           return;
         }
 
+        // Only a script run directly by find or fd in this folder can rely on a label still being absent.
+        const searchExec = (words, inPlace) => {
+          const first = inPlace && isFirstLoud(c) && u.to.every(isNowhere) && u.near?.length === 1 && u.near[0] === cwd;
+          inner(asCommand(words), cwd, run.shell, false, first);
+        };
         if (head === 'find') {
           const first = args.findIndex((w) => /^(?:-(?![HLPEXdsx]$|O|D$)|[()!,])/.test(w.text));
           const roots = (first === -1 ? args : args.slice(0, first)).filter((w) => !w.text.startsWith('-'));
@@ -6705,7 +6709,7 @@ function runHookRuntime(deps) {
             if (!/^-(?:exec|execdir|ok|okdir)$/.test(w.text)) return;
             const end = args.findIndex((one, n) => n > i && (one.text === ';' || (one.text === '+' && args[n - 1].text === '{}')));
             const words = args.slice(i + 1, end === -1 ? undefined : end).map((one) => one.text.replaceAll('{}', '/dev/null'));
-            if (words.length > 1) inner(asCommand(words), cwd);
+            if (words.length > 1) searchExec(words, w.text === '-exec' && !args.slice(0, i).some((one) => /^-(?:exec|execdir|ok|okdir|fprint0?|fls|fprintf)$/.test(one.text)));
           });
           const files0 = args.findIndex((w) => w.text === '-files0-from');
           if (files0 !== -1 && args[files0 + 1]) name(args[files0 + 1], cwd);
@@ -7069,14 +7073,20 @@ function runHookRuntime(deps) {
             if (commit) checkHeld([commit + '^', commit], false);
           }
 
-          // What is changed in a closed file and stands in no commit is gone after these. git stash keeps it.
+          // A missing answer about uncommitted changes must not consume the time for checking the policy and hooks.
           const throwsAway = (words) => {
-            const gone1 = askGit(dir, [...differences, ...words]) || [];
-            const hit = gone1.length > 0 && beside(top() || dir, gone1.slice(0, 20000)).map((file) => deniedAt(file)).find(Boolean);
-            if (hit) refuseRead(`${toolName}: git ${sub} would throw away what is changed in "${hit.path}" (matched "${hit.pat}") and stands in no commit. Name the files you mean, or git stash first`, hit.eff);
+            const [start, until, wasSlow] = [Date.now(), gitUntil, gitSlow];
+            gitUntil = undefined;
+            const changed = git(...differences, ...words);
+            gitSlow = wasSlow;
+            gitUntil = until && until + (Date.now() - start);
+            if (!changed?.length) return;
+            for (const file of beside(top() || dir, changed.slice(0, 20000))) {
+              const hit = deniedAt(file);
+              if (hit) return refuseRead(`${toolName}: git ${sub} would throw away what is changed in "${hit.path}" (matched "${hit.pat}") and stands in no commit. Name the files you mean, or git stash first`, hit.eff);
+            }
           };
-          const losesAll = (sub === 'reset' && on(/^--hard$/)) || (/^(?:checkout|switch)$/.test(sub) && on(/^(?:-f|--force|--discard-changes)$/));
-          if (losesAll) throwsAway(['HEAD', '--']);
+          if (sub === 'reset' && on(/^--hard$/)) throwsAway(['HEAD', '--']);
           // add -p, checkout -p, reset -p and their like print every change before they ask about it.
           const asksAbout = { add: /^(?:-(?!-)[A-Za-z]*[pie][A-Za-z]*|--(?:patch|interactive|edit))$/, commit: /^(?:-[aqvso]*p[A-Za-z]*|--(?:patch|interactive))$/ }[sub === 'stage' ? 'add' : sub] || (/^(?:checkout|reset|restore|stash)$/.test(sub) ? /^(?:-(?!-)[A-Za-z]*p[A-Za-z]*|--patch)$/ : null);
           if (asksAbout && on(asksAbout) && (sub !== 'stash' || /^(?:push|save)$/.test(plain[0] || 'push') || exists(dir, plain[0]))) { // git stash show -p is judged above
@@ -7325,18 +7335,18 @@ function runHookRuntime(deps) {
             : (plain.length > 1 && (plain[0].includes(UNKNOWN) || askGit(dir, ['rev-parse', '--verify', '-q', `${plain[0]}^{commit}`]) !== null)) || (listed1.length > 0 && plain.length === 1));
           const from = isRef ? plain[0] : joinedTo ? joinedTo[1] : flagged === -1 ? '' : (rest[flagged + 1] || { text: '' }).text;
           const indexed = sub === 'restore' && on(/^(?:-S|--staged)$/) && !on(/^(?:-W|--worktree)$/);
-          // The same for what git checkout and git restore put back.
-          const putBack = losesAll ? [] : sub === 'restore' && !indexed ? [...plain.slice(flagged === -1 ? 0 : 1), ...listed1] : sub !== 'checkout' || makes ? []
+          // Even with -f, checkout of named paths only puts those paths back.
+          const putBack = sub === 'restore' && !indexed ? [...plain.slice(flagged === -1 ? 0 : 1), ...listed1] : sub !== 'checkout' || makes ? []
             : dashes !== -1 ? rest.slice(dashes + 1).map((one) => one.text) : [...plain.slice(isRef || (plain.length === 1 && !exists(dir, plain[0]) && !hasPattern(plain[0])) ? 1 : 0), ...listed1];
-          if (putBack.length > 0) throwsAway([...(from || on(/^(?:-S|--staged)$/) ? ['HEAD'] : []), '--', ...putBack.map((one) => one || '.')]);
+          const force = on(/^(?:--force|-f|--discard-changes)$/);
+          if (putBack.length) throwsAway([...(from || on(/^(?:-S|--staged)$/) ? ['HEAD'] : []), '--', ...putBack.map((one) => one || '.'), ...asGiven.filter(isLeftOut).map((w) => w.text)]);
+          else if (force && /^(?:checkout|switch)$/.test(sub)) throwsAway(['HEAD', '--']);
           if (sub === 'restore' && !indexed) {
-            const paths = [...plain.slice(flagged === -1 ? 0 : 1), ...listed1];
-            for (const source of [from || (on(/^(?:-S|--staged)$/) ? 'HEAD' : ''), ...(from ? [] : movedTo)]) checkPaths(source, paths);
+            for (const source of [from || (on(/^(?:-S|--staged)$/) ? 'HEAD' : ''), ...(from ? [] : movedTo)]) checkPaths(source, putBack);
           }
           if (sub === 'switch' || sub === 'checkout') {
             const creates = on(/^(?:-[bBcC]|--(?:force-)?create|--orphan)$/);
             const branch = plain[creates ? 1 : 0];
-            const force = on(/^(?:--force|-f|--discard-changes)$/);
             const goes = sub === 'switch' && on(/^--orphan$/) && checkTree(UNKNOWN, [], [], 'list');
             if (goes?.length) refuseChange(`git switch --orphan would remove "${goes[0]}" ${HUMAN}`);
             if (isRef && !creates && (plain.length > 1 || listed1.length)) checkPaths(from, [...plain.slice(1), ...listed1]);
@@ -7437,7 +7447,7 @@ function runHookRuntime(deps) {
           // fd -e pem -x cat: every name it finds goes to the command after -x, or to the one behind a pipe.
           const at = args.findIndex((w) => /^(?:-x|-X|--exec|--exec-batch)$/.test(w.text));
           const run = at === -1 ? null : commandOf(args.slice(at + 1));
-          if (at !== -1 && args.length > at + 2) inner(asCommand(args.slice(at + 1).map((w) => w.text.replace(/\{(?:\/|\/\/|\.|\/\.)?\}/g, '/dev/null'))), cwd);
+          if (at !== -1 && args.length > at + 2) searchExec(args.slice(at + 1).map((w) => w.text.replace(/\{(?:\/|\/\/|\.|\/\.)?\}/g, '/dev/null')), !has(/^--base-directory(?:=|$)/));
           const handed = run ? { read: does(run, opensNames) && (() => true), changed: does(run, changesFiles) && (() => true) } : handedOn(u);
           if (!handed.read && !handed.changed) return;
           const s = searchArgs(at === -1 ? own : own.slice(0, at + 1), new Set(['-e', '--extension', '-E', '--exclude', '-t', '--type', '-d', '--max-depth', '-S', '--size', '-c', '--color', '-j', '--threads', '--search-path', '--base-directory']), []);
@@ -7688,7 +7698,7 @@ function runHookRuntime(deps) {
           const first = said.findIndex((text) => INTERPRETER_RE.test(programName(text)));
           const isInPlace = /^(?:|time|npx|bunx|uv run|poetry run|pipenv run|pnpm exec|yarn)$/.test(said.slice(0, first).join(' ')) && !said.slice(first + 1).some((text) => /^(?:-C|--(?:cwd|directory|dir|chdir|prefix)(?:=|$))/.test(text))
             && !Array.from(u.vars.keys()).some((one) => /(?:_DIR|_CWD|_PREFIX|_ROOT)$/i.test(one));
-          isScript = texts.length === 0 && rest.length > 0 && !/^(?:-|\/(?:dev|proc)\/[\s\S]*)$/.test(rest[0].text) && (rest[0].from || rest[0]).refs.every((ref) => ref.name) && !rest[0].text.includes(UNKNOWN) && u.from.length === 0 && c.stdin.length === 0 && !c.piped && isInPlace && !isElsewhere() && isFirstLoud(u.c) && u.near?.length === 1 && u.near[0] === cwd;
+          isScript = texts.length === 0 && rest.length > 0 && !/^(?:-|\/(?:dev|proc)\/[\s\S]*)$/.test(rest[0].text) && (rest[0].from || rest[0]).refs.every((ref) => ref.name) && !rest[0].text.includes(UNKNOWN) && u.from.length === 0 && c.stdin.length === 0 && !c.piped && isInPlace && !isElsewhere() && (firstScript || isFirstLoud(u.c)) && u.near?.length === 1 && u.near[0] === cwd;
           words = words.filter((w) => !taken.has(w) && w.text !== '-'); // its flags, its script and what the script is given
           // tests/test_rsa.py::test_name is the file in front of ::, and python -m unittest tests.test_rsa.RsaTest names no file at all.
           const tests = words.findIndex((w, i) => i > 0 && /^(?:pytest|unittest)$/.test(w.text) && words[i - 1].text === '-m'); // also behind -m coverage run

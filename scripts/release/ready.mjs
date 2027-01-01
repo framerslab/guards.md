@@ -50,6 +50,7 @@ for (const file of ['pyproject.toml', 'packages/guards-md-py/pyproject.toml', wo
 }
 field('packages/guards-dotnet/Guards.Md/Guards.Md.csproj', /<Version>([^<]+)<\/Version>/);
 field('packages/guards-rb/guards-md.gemspec', /spec\.version\s*=\s*["']([^"']+)["']/);
+field('packages/guards-cpp/include/guards.hpp', /^inline constexpr std::string_view version = "([^"]+)";/m);
 field('packages/guards-md-java/pom.xml', /<artifactId>guards-md<\/artifactId>\s*<version>([^<]+)<\/version>/);
 
 const workspace = places.find(([file]) => file === workspaceFile)[1];

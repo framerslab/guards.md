@@ -22,7 +22,7 @@ In a coding agent the check refuses a closed file before the agent opens it, als
 ## For your own app
 
 - [Secrets in streamed replies](https://www.guards.md/redaction/): take keys and passwords out of a model's answer while it is being written
-- [Packages](https://www.guards.md/packages/): JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP
+- [Packages](https://www.guards.md/packages/): JavaScript, Python, Go, Rust, Java, .NET, Ruby, PHP and C++
 - [Run it yourself](https://www.guards.md/self-host/): the site, the web API and the MCP server
 
 ## Optional

@@ -22,7 +22,8 @@ actions:
 - **`delete_files`** asks git what it has. `rm -rf src/old` goes through when everything in it is committed, and is refused when a file in it is not.
 - **Rules of your own** take patterns for commands and tools: `commands: ["prisma migrate deploy"]`, `tools: ["*refund_order"]`.
 - **Reading, dry runs and plans go through**, and so does a text that only speaks of a command, such as `echo npm publish`.
-- **The check that `npx guards-md init --hooks` sets up applies the rules.** The libraries for the other languages follow.
+- **The check that `npx guards-md init --hooks` sets up applies the rules.** So do `mcp-guards` in front of an MCP server, where `ask` refuses, and `guardToolCall` in `guards-sdk`, which leaves the question to your app.
+- **The libraries for the other languages follow.** In 1.6.0 they read `"1.0"` only, and refuse a file that says `"1.1"`. If a program of yours in Python, Go or another language reads the same `GUARDS.md`, leave `actions` out for now.
 
 **The format is 1.1.** `actions` is the one new key, in [section 10 of the specification](./SPEC.md#10-rules-for-actions-11). A file that says `"1.0"` means what it has always meant and needs no change. `actions` in such a file is an error.
 

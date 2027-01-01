@@ -487,6 +487,26 @@ await group(async () => {
   }
   p.put(settings, '{\n  "model": "opus"\n}\n');
   is('once the file is right, sync sets Claude Code up', p.cli(p.dir, 'sync').exit === 0 && p.cli(p.dir, 'doctor').exit === 0 && p.cli(p.dir, 'sync', '--check').exit === 0 && !p.json('.guards/managed.json').notSetUp);
+  // Where sync would leave the settings alone, doctor gives its reason and not the command alone.
+  if (process.platform !== 'win32') {
+    const l = place('settings-that-lead-out');
+    fs.writeFileSync(path.join(l.home, 'claude.json'), '{}\n');
+    fs.mkdirSync(path.join(l.dir, '.claude'));
+    fs.symlinkSync(path.join(l.home, 'claude.json'), path.join(l.dir, settings));
+    l.cli(l.dir, 'init', '--hooks');
+    const says = [l.cli(l.dir, 'doctor'), l.cli(l.dir, 'sync')];
+    is('doctor and sync both say that the settings lead out of the project', says.every((r) => r.exit === 1 && /it leads to .*claude\.json, outside this project/.test(r.out)) && !/To put the check back/.test(says[0].out), says.map((r) => r.out).join('\n'));
+    if (process.getuid() !== 0) {
+      const c = place('settings-that-may-not-be-written');
+      fs.mkdirSync(path.join(c.dir, '.claude'), { mode: 0o555 });
+      c.cli(c.dir, 'init', '--hooks');
+      const r = c.cli(c.dir, 'doctor');
+      const s = c.cli(c.dir, 'sync');
+      fs.chmodSync(path.join(c.dir, '.claude'), 0o755);
+      is('doctor and sync both say that the settings cannot be written', [r, s].every((x) => x.exit === 1 && /it cannot be written \(EACCES\)/.test(x.out)) && !/To put the check back/.test(r.out), `${r.out}\n${s.out}`);
+      is('once they may be, sync does what doctor says', /Put that right, then run npx guards-md sync$/m.test(r.out) && c.cli(c.dir, 'sync').exit === 0 && c.cli(c.dir, 'doctor').exit === 0);
+    }
+  }
   // Whoever names other agents has not asked for this one.
   const q = place('not-asked-for');
   q.put(settings, '{\n  // team\n  "model": "opus"\n}\n');

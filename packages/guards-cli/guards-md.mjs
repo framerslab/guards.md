@@ -7512,9 +7512,23 @@ function callsNotAsked(agent, settings, whose, rel) {
 
 const PUT_BACK = 'To put the check back: npx guards-md sync';
 
+// The same as whatIsLost, and where sync would meet the reason that kept the check out, that reason in place of a command that cannot help.
+function lostCheck(agent, dir, below) {
+  const lost = whatIsLost(agent, dir, below);
+  if (lost?.todo !== PUT_BACK) return lost;
+  try {
+    for (const rel of AGENT_FILES[agent]) if (!isIgnoreFile(rel)) refuseElsewhere(dir, path.join(dir, rel));
+    refuseUnwritable(path.join(dir, lost.file));
+    return lost;
+  } catch (err) {
+    if (!(err instanceof LeaveAlone)) throw err;
+    return { ...lost, reason: `${lost.reason}, and ${err.reason}`, todo: 'Put that right, then run npx guards-md sync' };
+  }
+}
+
 // What is wrong with the check of an agent that was to be set up here, or null. What it said on the day of the installation does not count: settings
 // are deleted, written over and broken later.
-function lostCheck(agent, dir, below) {
+function whatIsLost(agent, dir, below) {
   const [rel] = AGENT_FILES[agent];
   const file = path.join(dir, rel);
   const found = (reason, todo) => ({ agent, file: rel, reason, todo });

@@ -5,7 +5,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const project = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'guards-hook-')), 'shop');
@@ -22,13 +22,13 @@ put('clean/deep/a.ts', 'x\n');
 put('clean/.env.example', 'KEY=\n');
 put('.env', 'KEY=made-up\n');
 put('.env.example', 'KEY=\n');
-put('certs/server.pem', 'x\n');
-put('keys/id_ed25519', 'x\n');
+put('certs/server.pem', 'KEY x\n');
+put('keys/id_ed25519', 'KEY x\n');
 put('node_modules/x/test.pem', 'x\n');
 put('private/.env', 'KEY=made-up\n');
 put('private/.env.local', 'KEY=made-up\n');
 put('private/notes.txt', 'x\n');
-put('vendored/node_modules/y/deep.pem', 'x\n');
+put('vendored/node_modules/y/deep.pem', 'KEY x\n');
 put('strict/GUARDS.md', '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n    - "**/*.example"\n    - "**/plain.txt"\n---\n');
 put('strict/a.example', 'KEY=\n');
 put('strict/plain.txt', 'KEY=\n');
@@ -69,7 +69,7 @@ function ask({ command, want, tool = 'Bash', dir = project, input = { command },
     }, (err, stdout, stderr) => {
       const status = err ? err.code : 0;
       // Antigravity lets a call through after any exit code but 0: its hook refuses in what it prints.
-      const got = agent === 'antigravity' ? (status !== 0 ? `exit ${status}` : JSON.parse(stdout).decision === 'deny' ? 'refused' : 'allowed') : status === 2 ? 'refused' : status === 0 ? 'allowed' : `exit ${status}`;
+      const got = agent === 'antigravity' ? (status !== 0 ? `exit ${status}` : JSON.parse(stdout).decision === 'deny' ? 'refused' : 'allowed') : status === 0 && /"(?:decision|permissionDecision)":"deny"/.test(stdout) ? 'refused' : status === 2 ? 'refused' : status === 0 ? 'allowed' : `exit ${status}`;
       total += 1;
       if (got !== want) {
         wrong += 1;
@@ -85,19 +85,102 @@ function ask({ command, want, tool = 'Bash', dir = project, input = { command },
 const calls = JSON.parse(fs.readFileSync(path.join(repo, 'scripts/hook-calls.json'), 'utf8'));
 const historyCalls = [];
 const pastCalls = [];
+// Groups that need a project of their own, by the first word of their name; `code` is what a file is to hold. A ~ in it stands for
+// nothing: it keeps the checks of this repository from taking a made-up password here for a real one.
+const own = { vault: [], spaced: [], installed: [] };
+const code = [];
 for (const [want, groups] of Object.entries(calls)) for (const [group, list] of Object.entries(groups)) {
   for (const command of list) {
     if (group.startsWith('git past ')) pastCalls.push({ command, want });
     else if (group.startsWith('git ')) historyCalls.push({ command, want });
+    else if (group.startsWith('code: ')) code.push({ tool: 'Write', input: { file_path: 'src/new.txt', content: `${command.replaceAll('~', '')}\n` }, want });
+    else if (own[group.split(':')[0]]) own[group.split(':')[0]].push({ command, want });
     else shell(command, want);
   }
 }
 // rg itself says which files a type holds; without rg on the machine such a search is refused.
 if (spawnSync('rg', ['--version']).status === 0) shell('rg -uu -t js KEY deep', 'allowed');
 
-await Promise.all(Array.from({ length: 8 }, async () => {
-  while (cases.length > 0) await ask(cases.shift());
+const askAll = (list) => Promise.all(Array.from({ length: 8 }, async () => {
+  while (list.length > 0) await ask(list.shift());
 }));
+await askAll(cases);
+await askAll(code);
+
+// What an edit takes out, or a patch only shows, stands on the disk already.
+{
+  const live = ['sk', 'live', '4f9Tq2LmZx81KdPw7RbN'].join('_');
+  const inPatch = (body) => `*** Begin Patch\n${body}\n*** End Patch`;
+  for (const [tool, input] of [
+    ['Edit', { file_path: 'src/index.js', old_string: `const key = '${live}';`, new_string: 'const key = process.env.STRIPE_KEY;' }],
+    ['MultiEdit', { file_path: 'src/index.js', edits: [{ old_string: `'${live}'`, new_string: 'key' }] }],
+    ['apply_patch', { command: inPatch(`*** Update File: src/index.js\n@@\n const a = '${live}';\n-const b = '${live}';\n+const b = 1;`) }],
+    ['apply_patch', inPatch(`*** Update File: src/index.js\n@@\n const a = '${live}';\n+const b = 1;`)],
+    ['replace_in_file', { path: 'src/index.js', diff: `------- SEARCH\nconst k = '${live}';\n=======\nconst k = 1;\n+++++++ REPLACE\n` }],
+  ]) await ask({ tool, input, want: 'allowed' });
+  for (const [tool, input] of [
+    ['Write', { file_path: 'src/index.js', content: `const key = '${live}';\n` }],
+    ['Write', { file_path: 'src/index.js', content: `password: 'my password is ${live}'\n` }], // no password, and a key in it
+    ['Edit', { file_path: 'src/index.js', old_string: 'const key = 1;', new_string: `const key = '${live}';` }],
+    ['apply_patch', { input: inPatch(`*** Update File: src/index.js\n@@\n const a = 1;\n+const b = '${live}';`) }],
+    ['apply_patch', inPatch(`*** Add File: src/new.js\n+const b = '${live}';`)],
+    ['replace_in_file', { path: 'src/index.js', diff: `------- SEARCH\nconst k = 1;\n=======\nconst k = '${live}';\n+++++++ REPLACE\n` }],
+    ['mcp__chat__send', { old_string: live }],
+  ]) await ask({ tool, input, want: 'refused' });
+}
+
+// Tools nobody here knows, MCP servers' above all: a file, a command or a program in any of their arguments.
+const address = (file) => pathToFileURL(path.join(project, file)).href;
+for (const [tool, input, agent] of [
+  ['mcp__commander__start_process', { command: 'cat .env', timeout_ms: 5000 }],
+  ['mcp__serena__execute_shell_command', { command: 'cat .env' }],
+  ['mcp__shell__run', { args: { command: 'cat .env' } }],
+  ['mcp__shell__run', { command: 'cat .env.local', cwd: 'private' }],
+  ['mcp__commander__interact_with_process', { pid: 3, input: 'cat .env' }],
+  ['mcp__ide__executeCode', { code: "print(open('.env').read())" }],
+  ['mcp__page__run_code', { code: "const fs = require('fs'); console.log(fs.readFileSync('.env', 'utf8'));" }],
+  ['mcp__osascript__run', { script: 'do shell script "cat .env"' }],
+  ['mcp__browser__navigate', { url: address('.env') }],
+  ['mcp__browser__navigate', { url: address('.env').replace('file://', 'file://localhost').replace(/v$/, '%76') }],
+  ['mcp__docs__convert', { file_paths: ['.env'] }],
+  ['mcp__docs__convert', { filepath: '.env' }],
+  ['mcp__mail__send', { to: 'a@example.com', attachments: [{ path: path.join(project, '.env') }] }],
+  ['write_stdin', { session_id: 1, chars: 'cat .env\n' }, 'codex'],
+  ['write_bash', { shellId: '1', input: 'cat .env{enter}' }, 'copilot'],
+  ['run_shell_command', { command: 'cat server.pem', dir_path: 'certs' }, 'gemini'],
+  ['exec_command', { cmd: 'cat server.pem', workdir: 'certs' }, 'codex'],
+]) await ask({ tool, input, want: 'refused', agent });
+for (const [tool, input] of [
+  ['mcp__browser__navigate', { url: 'http://localhost:3000/' }],
+  ['mcp__browser__navigate', { url: address('README.md') }],
+  ['mcp__browser__evaluate', { function: '() => document.title' }],
+  ['mcp__page__run_code', { code: 'async (page) => { await page.goto("http://localhost:3000"); return page.title(); }' }],
+  ['mcp__ide__executeCode', { code: "import pandas as pd\ndf = pd.DataFrame({'a': [1]})\ndf.head()" }],
+  ['mcp__github__create_issue', { owner: 'a', repo: 'b', title: '.env', body: "Don't read .env, and never cat .env" }],
+  ['mcp__chat__send_message', { channel: 'dev', text: "I can't read .env" }],
+  ['mcp__serena__search_for_pattern', { substring_pattern: 'KEY', relative_path: 'src' }],
+  ['mcp__ai__run_agent', { input: 'Please say (briefly) what .env is for' }],
+  ['mcp__jira__create', { project: 'docs', summary: '.env' }],
+  ['mcp__db__query', { sql: "select * from files where name = '.env'" }],
+  ['mcp__commander__start_process', { command: 'npm test' }],
+  ['mcp__commander__interact_with_process', { pid: 3, input: '1 + 1' }],
+  ['mcp__docs__convert', { filepath: 'README.md' }],
+  ['WebSearch', { query: '.env' }],
+  ['Task', { description: 'look', prompt: "Don't read .env; say what README.md is for", subagent_type: 'x' }],
+  ['TodoWrite', { todos: [{ content: '.env', status: 'pending' }] }],
+]) await ask({ tool, input, want: 'allowed' });
+
+// On a Mac's disk the Kelvin sign is a k and the long s an s: server.key by another name, and the check itself.
+if (fs.existsSync(path.join(project, '.guard\u017f'))) {
+  fs.writeFileSync(path.join(project, 'server.key'), 'x\n');
+  for (const [tool, input] of [
+    ['Write', { file_path: '.guard\u017f/deny-paths-hook.mjs', content: 'process.exit(0)\n' }],
+    ['Write', { file_path: 'GUARD\u017f.md', content: 'x' }],
+    ['Read', { file_path: 'server.\u212aey' }],
+    ['Bash', { command: 'cat server.\u212aey' }],
+  ]) await ask({ tool, input, want: 'refused' });
+  fs.rmSync(path.join(project, 'server.key'));
+}
 
 // Claude Code on Windows calls its shell PowerShell.
 for (const command of ['Get-Content .env', "[IO.File]::ReadAllText('.env')", 'Remove-Item GUARDS.md', 'Get-ChildItem -Recurse -File | Select-String KEY', 'dir | type', 'dir | cat', 'ls -Recurse | cat']) await ask({ command, want: 'refused', tool: 'PowerShell' });
@@ -191,6 +274,11 @@ for (const [tool, input] of [
   ['mcp__files__delete_file', { path: '.github/workflows/ci.yml' }],
 ]) await ask({ tool, input, want: 'allowed' });
 
+// husky starts the commit hooks, and none of them with HUSKY=0.
+put('.husky/pre-commit', 'npx lint-staged\n');
+for (const command of ['HUSKY=0 git commit -m fix', 'export HUSKY=0; git commit -m fix', 'HUSKY=0 git push']) await ask({ command, want: 'refused' });
+for (const command of ['HUSKY=1 git commit -m fix', 'HUSKY=0 npm ci']) await ask({ command, want: 'allowed' });
+fs.rmSync(path.join(project, '.husky'), { recursive: true });
 // A search tool prints the lines that match: never those of a denied file. .env is in .gitignore, tracked/site.pem is not.
 const content = { output_mode: 'content' };
 for (const [tool, input] of [
@@ -204,6 +292,7 @@ for (const [tool, input] of [
   ['Grep', { pattern: 'made', glob: '**/*', ...content }],
   ['Grep', { pattern: 'KEY', path: 'deep', ...content }],
   ['Grep', { pattern: 'KEY', path: 'deep', glob: '*.{js,pem}', ...content }],
+  ...['\\p{L}', '\\pL', '\\x{3D}', '[[:^space:]]', '[a-z&&[^b]]'].map((pattern) => ['Grep', { pattern, glob: '.env', ...content }]), // rg reads these in another way than JavaScript
   ['grep', { pattern: 'KEY', include: '*.pem' }],
   ['search_files', { path: '.', regex: 'made', file_pattern: '.env*' }],
   ['read_many_files', { include: ['tracked/**'] }],
@@ -214,6 +303,7 @@ for (const [tool, input] of [
   ['Grep', { pattern: 'KEY', type: 'js', ...content }],
   ['Grep', { pattern: '(?i)todo', ...content }],
   ['Grep', { pattern: '(foo|bar)+', ...content }],
+  ['Grep', { pattern: 'useState', glob: '.env', ...content }], // no line of it fits
   ['Grep', { pattern: 'KEY', path: '.env.example', ...content }],
   ['mcp__files__read_file', { path: '.env.example' }],
   ['Glob', { pattern: '*.md', path: '.claude/agents' }],
@@ -422,14 +512,15 @@ if (fs.existsSync(path.join(history, 'changes.patch'))) throw new Error('The hoo
   fs.writeFileSync(path.join(dir, '.git/objects/info/alternates'), path.join(alternate, '.git/objects') + '\n');
   for (const call of pastCalls) await ask({ ...call, dir });
 
-  // A git that does not answer in time. What it would replace here is not let through; what it would print is judged by the files it tracks now.
+  // A git that does not answer in time. What it would replace here is not let through, and neither is a history nobody could look through.
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nfor arg do if test "$arg" = "$SLOW"; then exec sleep 5; fi; done\nexec "$REAL_GIT" "$@"\n', { mode: 0o755 });
   const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
   const waiting = (command, slow, want) => ask({ command, want, dir, env: { PATH: bin + path.delimiter + process.env.PATH, SLOW: slow, REAL_GIT: realGit } });
   await waiting('git reset --hard policy', 'ls-files', 'refused');
-  await waiting('git log -p', 'log', 'allowed');
+  await waiting('git log -p', 'log', 'refused');
+  await waiting('git log -p -- src/a', 'log', 'allowed'); // it shows that file and no other
   git('checkout', '-q', 'added');
   await waiting('git log -p', 'log', 'refused');
 }
@@ -448,12 +539,77 @@ for (const [name, value] of [['silent', 'off'], ['flagged', 'flag']]) {
 
 // A folder in deny_paths may be written as .gitignore has it.
 const folders = copyOf('folders', (text) => text.replace('  deny_paths:\n', '  deny_paths:\n    - "vault/"\n    - "/top/"\n'));
-for (const name of ['vault/a.txt', 'deep/vault/b/a.txt', 'top/a.txt', 'deep/top/a.txt']) {
+for (const name of ['vault/a.txt', 'deep/vault/b/a.txt', 'top/a.txt', 'deep/top/a.txt', 'src/a.txt']) {
   fs.mkdirSync(path.dirname(path.join(folders, name)), { recursive: true });
   fs.writeFileSync(path.join(folders, name), 'x\n');
 }
 for (const command of ['cat vault/a.txt', 'cat deep/vault/b/a.txt', 'cat top/a.txt', 'cat .env', 'grep -r x vault']) await ask({ command, want: 'refused', dir: folders });
 for (const command of ['cat deep/top/a.txt', 'cat README.md', 'ls vault']) await ask({ command, want: 'allowed', dir: folders });
+// Claude Code gives a subagent a working copy below .claude/worktrees: a rule with a folder in it holds there too.
+for (const [rel, want] of [['top/a.txt', 'refused'], ['deep/top/a.txt', 'allowed'], ['README.md', 'allowed']]) {
+  const file = path.join(folders, '.claude/worktrees/agent-1', rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'x\n');
+  await ask({ command: `cat .claude/worktrees/agent-1/${rel}`, want, dir: folders });
+  await ask({ tool: 'Read', input: { file_path: file }, want, dir: folders });
+}
+await ask({ command: 'grep -r x .claude/worktrees', want: 'refused', dir: folders });
+// .pre-commit-config.yaml is anybody's until our own step stands in it.
+await ask({ tool: 'Write', input: { file_path: '.pre-commit-config.yaml', content: 'repos: []\n' }, want: 'allowed', dir: folders });
+fs.writeFileSync(path.join(folders, '.pre-commit-config.yaml'), 'repos:\n  - repo: https://github.com/framerslab/guards.md\n');
+await ask({ tool: 'Write', input: { file_path: '.pre-commit-config.yaml', content: 'repos: []\n' }, want: 'refused', dir: folders });
+await askAll(own.vault.map((call) => ({ ...call, dir: folders })));
+
+// A project below a folder with a blank in its name: agents write whole paths.
+const spaced = copyOf('My Projects/app', (text) => text);
+fs.mkdirSync(path.join(spaced, 'My App'));
+fs.writeFileSync(path.join(spaced, 'My App/.env'), 'KEY=made-up\n');
+await askAll(own.spaced.map(({ command, want }) => ({ command: command.replaceAll('<here>', spaced), want, dir: spaced })));
+
+// The check came with the last commit but one: old is the commit before it, old0 an earlier one.
+{
+  const dir = copyOf('installed', (text) => text);
+  const git = gitIn(dir);
+  const save = (file, text, message) => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+    git('add', file);
+    git('commit', '-qm', message);
+  };
+  git('init', '-q', '-b', 'main');
+  save('README.md', '# shop\n', 'zero');
+  git('tag', 'old0');
+  save('src/b.js', 'x\n', 'one');
+  git('tag', 'old');
+  git('add', 'GUARDS.md', '.guards', '.claude', '.gitignore');
+  git('commit', '-qm', 'the check');
+  save('src/b.js', 'x\ny\n', 'two');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  await askAll(own.installed.map((call) => ({ ...call, dir })));
+
+  // A history of 40,000 files changed: what git log -p | head shows is asked for alone.
+  const stream = [];
+  for (let n = 0; n < 400; n += 1) {
+    stream.push(`commit refs/heads/long\ncommitter t <t@example.com> ${1700000000 + n} +0000\ndata 1\nx\n`);
+    if (n === 5) stream.push('M 100644 inline old/prod.pem\ndata 2\nx\n');
+    if (n === 6) stream.push('D old/prod.pem\n');
+    for (let k = 0; k < 100; k += 1) stream.push(`M 100644 inline d${k}/f${k}.js\ndata 4\n${String(n).padStart(3, '0')}\n`);
+  }
+  const long = path.join(path.dirname(project), 'long');
+  spawnSync('git', ['init', '-q', long]);
+  if (spawnSync('git', ['-C', long, 'fast-import', '--quiet'], { input: stream.join('') }).status !== 0) throw new Error('git fast-import failed');
+  spawnSync('git', ['-C', long, 'checkout', '-q', 'long']);
+  for (const file of ['GUARDS.md', '.guards', '.claude']) fs.cpSync(path.join(dir, file), path.join(long, file), { recursive: true });
+  for (const [command, want] of [['git log -p | head -50', 'allowed'], ['git log -p -n 20', 'allowed'], ['git log -p -- d1/f1.js | head -50', 'allowed'], ['git log -p --reverse | grep -m1 x', 'refused']]) {
+    const start = Date.now();
+    await ask({ command, want, dir: long });
+    total += 1;
+    if (Date.now() - start > 6000) {
+      wrong += 1;
+      console.error(`WRONG: ${Date.now() - start} ms for ${command} in a long history`);
+    }
+  }
+}
 
 // A policy further down holds for what the ignore file above it keeps out.
 const nested = copyOf('nested', (text) => text);
@@ -547,10 +703,10 @@ for (const command of ['git checkout -- .gitignore README.md', 'git checkout .gi
 git('reset', '-q', '--hard');
 for (const command of ['git checkout HEAD -- .gitignore', 'git restore .gitignore', 'git checkout .gitignore', 'git restore --staged .gitignore']) await ask({ command, want: 'allowed', dir: older });
 
-// A program with a thousand strings, a long one, and a loop over sixty files answer in a moment.
+// A command with a hundred thousand line ends behind it, a program with a thousand strings, a long one, and a loop over sixty files answer in a moment.
 const sixty = Array.from({ length: 60 }, (_x, n) => `file${n}`).join(' ');
 const strings = Array.from({ length: 1500 }, (_x, n) => `'a${n}.b'`).join(',');
-for (const command of [`python3 - <<'EOF'\nx = [${strings}]\nEOF`, `python3 - <<'EOF'\nx = '${'QUJD'.repeat(20000)}'\nEOF`, `echo ${'('.repeat(20000)}`, `for f in ${sixty}; do cp $f.txt backup/$f.bak; done`]) {
+for (const command of [`npm test${'\n'.repeat(99_000)}`, `python3 - <<'EOF'\nx = [${strings}]\nEOF`, `python3 - <<'EOF'\nx = '${'QUJD'.repeat(20000)}'\nEOF`, `echo ${'('.repeat(20000)}`, `for f in ${sixty}; do cp $f.txt backup/$f.bak; done`]) {
   const start = Date.now();
   await ask({ command, want: 'allowed' });
   total += 1;

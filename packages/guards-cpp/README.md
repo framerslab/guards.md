@@ -184,7 +184,7 @@ DB_PASSWORD=[PASSWORD_REDACTED] for [EMAIL]
 
 - It finds the 36 kinds of keys and personal data that the [specification](https://www.guards.md/spec/) names, by their form. It does not find names of people or companies. Put your own words into `denylist`.
 - Two threads can use two objects at once. One object belongs to one thread at a time.
-- The patterns are those of the JavaScript version, and the time grows with the length of the text. In a few places this library takes out more: a card number with its date or another number beside it (`4111 1111 1111 1111 12/28`), a second IBAN behind the first, a JWT with a payload of more than 1,024 characters, a private key block of more than 16,384 characters, and the rest of a secret that another one covers in part.
+- The patterns are those of the JavaScript version, and the time grows with the length of the text. In a few places this library takes out more: a card number with its date or another number beside it (`4111 1111 1111 1111 12/28`), a second IBAN behind the first, everything behind the first line of a private key when its last line is missing, and the rest of a secret that another one covers in part.
 
 ## The program
 

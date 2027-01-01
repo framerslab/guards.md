@@ -409,6 +409,25 @@ void test_small_limits() {
     }
   }
 
+  // Values without a limit of their own end at the same place in pieces as in one.
+  for (const std::string& front : Texts{"aws_session_token = ", "\"SecretAccessKey\": \"", "Authorization: Basic ", "Bearer "}) {
+    for (const std::size_t length : {3U, 12U, 60U}) {
+      for (const std::string& end : Texts{"", " next", "\", more", ", more", "==. Then", "=.x", "/+a", ") and"}) {
+        const std::string text = "see " + front + times(length, "Ab3dEf7hIj") + end;
+        const std::string want = guards::redact(text);
+        for (const std::size_t size : {1U, 7U, 64U, 10000U}) {
+          same(in_pieces(text, size, small(64, 64)), want, "a long value with small limits");
+          same(in_pieces(text, size), want, "a long value");
+        }
+      }
+    }
+  }
+  // Two rules see this one, and until it ends it has the name of the first.
+  for (const std::size_t size : {1U, 7U, 64U}) {
+    const std::string text = "AWS_SECRET_ACCESS_KEY=" + times(60, "Ab3dEf7hIj") + ".x!y next";
+    same(in_pieces(text, size, small(64, 64)), "AWS_SECRET_ACCESS_KEY=[AWS_KEY_REDACTED] next", "a long value behind a name in capitals");
+  }
+
   // A block with nothing in it stays, also when its two lines are longer than the limit.
   const std::string label = "ABCDEFGHIJKLMNOPQRSTUVW PRIVATE KEY-----";
   const std::string empty_block = "x -----BEGIN " + label + "-----END " + label + " y";

@@ -278,6 +278,7 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: 
 | .NET | `dotnet add package Guards.Md` | [README](./packages/guards-dotnet/Guards.Md/README.md) |
 | Ruby | `gem install guards-md` | [README](./packages/guards-rb/README.md) |
 | PHP | from [this repository](./packages/guards-php) | Not on Packagist yet |
+| C++ | copy [guards.hpp](./packages/guards-cpp/include/guards.hpp) | One header for C++17 and newer, with a C interface. [README](./packages/guards-cpp/README.md) |
 
 Only the npm package sets up coding agents. The others read the file, check a path and take secrets out of text.
 

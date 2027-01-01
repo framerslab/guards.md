@@ -15,12 +15,12 @@ export const FACET_DEFINITIONS = [
     threshold: 110,
     bias: -40,
     cues: [
-      ['hipaa', 140], ['phi', 135], ['ehr', 135], ['emr', 135], ['fhir', 130], ['hl7', 130],
-      ['patient', 95], ['patients', 95], ['clinician', 110], ['physician', 105], ['doctor', 80],
-      ['nurse', 95], ['triage', 100], ['medical', 95], ['clinical', 120], ['hospital', 100],
-      ['healthcare', 120], ['clinic', 105], ['therapy', 95], ['therapist', 100], ['intake', 65],
-      ['mrn', 140], ['npi', 130], ['copay', 105], ['diagnosis', 105], ['prescription', 105],
-      ['telehealth', 120], ['dental', 95], ['pharmacy', 100], ['chart', 60],
+      ['hipaa', 150], ['phi', 150], ['ehr', 150], ['emr', 150], ['fhir', 150], ['hl7', 150],
+      ['patient', 150], ['patients', 150], ['clinician', 150], ['physician', 150], ['doctor', 110],
+      ['nurse', 120], ['triage', 120], ['medical', 150], ['clinical', 150], ['hospital', 150],
+      ['healthcare', 150], ['clinic', 140], ['therapy', 120], ['therapist', 120], ['intake', 65],
+      ['mrn', 150], ['npi', 150], ['copay', 130], ['diagnosis', 140], ['prescription', 140],
+      ['telehealth', 150], ['dental', 130], ['pharmacy', 140], ['chart', 60],
     ],
   },
   {
@@ -29,11 +29,11 @@ export const FACET_DEFINITIONS = [
     threshold: 110,
     bias: -40,
     cues: [
-      ['pci', 140], ['pci-dss', 150], ['fintech', 130], ['payment', 95], ['payments', 95],
-      ['checkout', 95], ['stripe', 90], ['cardholder', 140], ['credit card', 130], ['debit card', 125],
-      ['iban', 135], ['ach', 115], ['wire', 75], ['routing number', 135], ['ein', 105], ['tin', 90],
-      ['payroll', 115], ['invoice', 80], ['billing', 85], ['refund', 95], ['refunds', 95],
-      ['chargeback', 115], ['ledger', 95], ['bank', 85], ['banking', 105], ['treasury', 110],
+      ['pci', 155], ['pci-dss', 160], ['fintech', 155], ['payment', 150], ['payments', 150],
+      ['checkout', 150], ['stripe', 155], ['cardholder', 155], ['credit card', 155], ['debit card', 150],
+      ['iban', 155], ['ach', 150], ['wire', 95], ['routing number', 155], ['ein', 140], ['tin', 110],
+      ['payroll', 150], ['invoice', 125], ['billing', 150], ['refund', 135], ['refunds', 135],
+      ['chargeback', 150], ['ledger', 140], ['bank', 135], ['banking', 150], ['treasury', 150],
     ],
   },
   {
@@ -97,8 +97,8 @@ export const FACET_DEFINITIONS = [
     threshold: 95,
     bias: -30,
     cues: [
-      ['kubernetes', 135], ['k8s', 135], ['kubeconfig', 150], ['helm', 110], ['eks', 110],
-      ['gke', 110], ['aks', 110], ['cluster', 70], ['docker-compose', 85], ['pod', 65],
+      ['kubernetes', 135], ['k8s', 135], ['kubeconfig', 150], ['helm', 130], ['eks', 130],
+      ['gke', 130], ['aks', 130], ['cluster', 70], ['docker-compose', 130], ['docker', 125], ['pod', 65],
     ],
   },
   {
@@ -107,8 +107,9 @@ export const FACET_DEFINITIONS = [
     threshold: 95,
     bias: -30,
     cues: [
-      ['aws', 100], ['gcp', 105], ['azure', 100], ['iam', 110], ['service account', 135],
-      ['service-account', 135], ['s3', 75], ['cloud', 55], ['credentials.json', 135], ['boto3', 105],
+      ['aws', 130], ['gcp', 130], ['azure', 130], ['iam', 130], ['service account', 145],
+      ['service-account', 145], ['s3', 125], ['cloud', 55], ['credentials.json', 145], ['boto3', 130],
+      ['gcloud', 130], ['cloudflare', 125], ['wrangler', 125],
     ],
   },
   {
@@ -118,7 +119,7 @@ export const FACET_DEFINITIONS = [
     bias: -30,
     cues: [
       ['rails', 135], ['ruby on rails', 145], ['master.key', 150], ['credentials.yml.enc', 150],
-      ['django', 125], ['flask', 100], ['laravel', 115],
+      ['django', 130], ['flask', 130], ['laravel', 130],
     ],
   },
   {
@@ -127,8 +128,8 @@ export const FACET_DEFINITIONS = [
     threshold: 95,
     bias: -30,
     cues: [
-      ['java', 105], ['spring', 115], ['spring boot', 130], ['scala', 120], ['kotlin', 115],
-      ['keystore', 145], ['jks', 145], ['pkcs12', 135], ['gradle', 95], ['maven', 95],
+      ['java', 130], ['spring', 130], ['spring boot', 140], ['scala', 130], ['kotlin', 130],
+      ['keystore', 145], ['jks', 145], ['pkcs12', 135], ['gradle', 125], ['maven', 125],
     ],
   },
   {
@@ -137,9 +138,9 @@ export const FACET_DEFINITIONS = [
     threshold: 95,
     bias: -30,
     cues: [
-      ['ios', 115], ['android', 115], ['react native', 120], ['flutter', 115], ['swift', 105],
+      ['ios', 130], ['android', 130], ['react native', 135], ['flutter', 130], ['swift', 130],
       ['mobileprovision', 150], ['google-services.json', 150], ['googleservice-info.plist', 150],
-      ['fastlane', 125], ['keychain', 105],
+      ['fastlane', 130], ['keychain', 125], ['firebase', 130], ['expo', 125],
     ],
   },
   {
@@ -148,8 +149,8 @@ export const FACET_DEFINITIONS = [
     threshold: 95,
     bias: -30,
     cues: [
-      ['ssh', 115], ['gpg', 125], ['pgp', 125], ['ed25519', 140], ['authorized_keys', 115],
-      ['bastion', 110], ['deploy key', 125],
+      ['ssh', 130], ['gpg', 130], ['pgp', 130], ['ed25519', 140], ['authorized_keys', 130],
+      ['bastion', 130], ['deploy key', 135],
     ],
   },
   {
@@ -158,8 +159,10 @@ export const FACET_DEFINITIONS = [
     threshold: 95,
     bias: -30,
     cues: [
-      ['npmrc', 145], ['pypirc', 145], ['netrc', 145], ['artifactory', 125], ['private registry', 130],
-      ['monorepo', 85], ['pnpm', 75], ['cargo', 75], ['pypi', 85],
+      ['npmrc', 145], ['pypirc', 145], ['netrc', 145], ['artifactory', 130], ['private registry', 135],
+      ['monorepo', 125], ['pnpm', 125], ['yarn', 125], ['bun', 125], ['cargo', 125], ['pypi', 130],
+      ['next.js', 130], ['nextjs', 130], ['vercel', 125], ['node', 125], ['node.js', 130],
+      ['typescript', 125], ['python', 125], ['fastapi', 130], ['poetry', 125],
     ],
   },
   {
@@ -168,8 +171,9 @@ export const FACET_DEFINITIONS = [
     threshold: 95,
     bias: -30,
     cues: [
-      ['postgres', 90], ['postgresql', 95], ['mysql', 90], ['sqlite', 125], ['sql dump', 140],
-      ['pg_dump', 145], ['mysqldump', 145], ['database backup', 135], ['prisma', 85], ['supabase', 90],
+      ['postgres', 130], ['postgresql', 135], ['mysql', 130], ['sqlite', 135], ['sql dump', 145],
+      ['pg_dump', 145], ['mysqldump', 145], ['database backup', 140], ['prisma', 130], ['supabase', 130],
+      ['drizzle', 130], ['database', 125],
     ],
   },
   {

@@ -226,7 +226,7 @@ What changed for such a file:
 
 ## 9. Changes
 
-Framers Lab, Inc. wrote GUARDS.md 1.0. Changes are proposed and decided in the open, as issues and pull requests in `github.com/framerslab/guards.md`. 1.0 is final, so that a file written today keeps its meaning: it changes only to correct a mistake in the text, and what is missing comes as 1.x. 1.1 added section 10 and the key `actions` on 1 January 2027, and changed nothing else. Once three independent programs follow it, Framers Lab will hand the specification to a neutral body.
+Framers Lab, Inc. authored GUARDS.md 1.0 and stewards the initial specification in public through issues and pull requests at `github.com/framerslab/guards.md`. Version 1.0 is frozen so files written today keep their exact meaning: 1.0 changes only to fix text errata, and additive capabilities ship as `1.x` alongside shared conformance fixtures (`1.1` added section 10 and the `actions` key on 1 January 2027, changing nothing else). Once at least three independent implementations pass the conformance suite, specification decisions move from single-steward review to multi-party governance across authorized maintainer organizations, and stewardship of the specification transfers to a neutral body.
 
 ---
 

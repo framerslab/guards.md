@@ -1,6 +1,6 @@
-import { decodeFile, matchDenyPath, parseEditableGuardsPolicy } from './policy.js?v=20270101f';
-import { bindTabs } from '../ui.js?v=20270101f';
-import { PAUSE, bindSettings, mark, write } from './settings.js?v=20270101f';
+import { decodeFile, matchDenyPath, parseEditableGuardsPolicy } from './policy.js?v=20270101g';
+import { bindTabs, initSyntaxHighlighting } from '../ui.js?v=20270101g';
+import { PAUSE, bindSettings, mark, write } from './settings.js?v=20270101g';
 import {
   buildDemoPresets,
   runAgentosGuardStream,
@@ -8,13 +8,13 @@ import {
   scanCustomDetectors,
   scanDeterministic,
   validateCustomDetectorsConfig,
-} from '../tier0-engine.js?v=20270101f';
+} from '../tier0-engine.js?v=20270101g';
 import {
   EARLY_AGENTS_MD_SAMPLE,
   STARTER_TEMPLATES,
   compilePolicyFromPrompt,
   withoutUsualSettings,
-} from '../guards-compiler.js?v=20270101f';
+} from '../guards-compiler.js?v=20270101g';
 
 function initCarousel(shellSel, trackSel, prevSel, nextSel) {
   const shell = document.querySelector(shellSel);
@@ -214,6 +214,7 @@ const updateWbTabsCarousel = initCarousel('[data-wb-carousel]', '#wb-tablist', '
 const updatePrevFileCarousel = initCarousel('[data-wb-prevfile-carousel]', '[data-wb-prevfile-strip]', '[data-wb-prevfile-prev]', '[data-wb-prevfile-next]');
 
 initTableScrollCarousels();
+initSyntaxHighlighting();
 
 const tabButtons = Array.from(document.querySelectorAll('[data-wb-tab]'));
 const panels = {
@@ -541,13 +542,44 @@ if (sourceTextarea) {
 // Write a starting file from a description.
 const compilerForm = document.getElementById('wb-compiler-form');
 const promptInput = document.getElementById('wb-prompt-input');
+const compileBtn = document.getElementById('wb-compile-btn');
 const compilerReceipt = document.getElementById('wb-compiler-receipt');
+const denyPathsTextarea = document.getElementById('cfg-deny-paths');
+
+function pulseUpdated(el) {
+  if (!el || !el.classList) return;
+  el.classList.remove('is-updated');
+  void el.offsetWidth;
+  el.classList.add('is-updated');
+}
+
 if (compilerForm && promptInput) {
-  promptInput.addEventListener('input', () => { compilerReceipt.hidden = true; });
+  const flashCompileBtn = compileBtn ? briefly(compileBtn) : () => {};
+  promptInput.addEventListener('input', () => {
+    if (compilerReceipt) compilerReceipt.hidden = true;
+    compilerForm.classList.remove('is-attention');
+  });
+  document.querySelectorAll('[data-prompt-example]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const example = chip.getAttribute('data-prompt-example') || '';
+      promptInput.value = example;
+      compilerForm.requestSubmit ? compilerForm.requestSubmit() : compilerForm.dispatchEvent(new Event('submit', { cancelable: true }));
+    });
+  });
   compilerForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
     const text = promptInput.value.trim();
-    if (!text) return;
+    if (!text) {
+      if (compilerReceipt) {
+        compilerReceipt.textContent = 'Describe your stack above (for example: Next.js app with Stripe and AWS) or pick an example stack below.';
+        compilerReceipt.hidden = false;
+      }
+      compilerForm.classList.remove('is-attention');
+      void compilerForm.offsetWidth;
+      compilerForm.classList.add('is-attention');
+      promptInput.focus();
+      return;
+    }
     const res = compilePolicyFromPrompt(text);
     if (!compilerReceipt) return;
     if (!res.ok) {
@@ -564,13 +596,28 @@ if (compilerForm && promptInput) {
       null,
       2,
     );
-    replaceFiles([withoutUsualSettings(res.markdown), agentsSource, patterns, claudeSource]);
+    const nextGuards = withoutUsualSettings(res.markdown);
+    const parsedNext = parseEditableGuardsPolicy(nextGuards);
+    const totalPaths = parsedNext.ok ? parsedNext.policy.denyPaths.length : 7;
+    const addedPaths = Math.max(0, totalPaths - 7);
+    const toolMode = parsedNext.ok ? parsedNext.policy.boundaries.tool_call : 'block_secrets';
+    replaceFiles([nextGuards, agentsSource, patterns, claudeSource]);
+    if (activeTab !== 'config' && activeTab !== 'source') {
+      switchTab('config');
+    }
     showFile('guards');
-    const facetSummary = res.facets.length > 0 ? res.facets.map((f) => f.label).join(', ') : 'nothing special, so this is the usual list';
+    const facetSummary = res.facets.length > 0 ? res.facets.map((f) => f.label).join(', ') : 'baseline repository secrets (.env and private keys)';
+    const addedLabel = addedPaths > 0 ? ` (+${addedPaths} stack patterns added)` : '';
+    const modeLabel = toolMode === 'block' ? ', tool_call: block' : '';
     const sugSummary = res.suggestions.length > 0 ? ` ${res.suggestions[0]}` : '';
-    compilerReceipt.textContent = `Written below. It recognised: ${facetSummary}.${sugSummary}`;
+    compilerReceipt.textContent = `Updated GUARDS.md below: ${totalPaths} closed file patterns${addedLabel}${modeLabel}. Matched: ${facetSummary}.${sugSummary}`;
     compilerReceipt.hidden = false;
+    flashCompileBtn('Written ✓');
     refreshAll(true);
+    pulseUpdated(denyPathsTextarea);
+    pulseUpdated(livePreviewEl);
+    pulseUpdated(sourceTextarea);
+    pulseUpdated(compilerReceipt);
     sayReplaced(''); // the line above has said the rest
   });
 }

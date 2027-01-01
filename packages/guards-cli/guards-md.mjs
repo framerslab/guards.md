@@ -1058,6 +1058,10 @@ function runHookRuntime(deps) {
         const held = heldInFolder(repoRootReal, absOf(raw));
         if (held && policyInFolder(repoRootReal, '').eff.mode !== 'dry-run') emitProtocolDeny(`GUARDS.md self-protection blocked ${toolName} on "${raw}": it holds "${held}" ${HUMAN}`);
       }
+      if (/(?:^|_)(?:delete|remove|move|mv|rename|copy|cp|trash|unlink|erase|rm|rmdir)(?:_|$)/.test(plain)) {
+        const pat = closesFolder(repoRootReal, repoRootReal, absOf(raw));
+        if (pat && policyInFolder(repoRootReal, '').eff.mode !== 'dry-run') emitProtocolDeny(`GUARDS.md deny_paths blocked ${toolName} on "${raw}": the folder is closed with all that is in it (matched "${pat}")`);
+      }
       const flow = workflowAt(repoRootReal, absOf(raw));
       const leaves = flow ? leftByTool(toolName, input, raw, flow.text, read) : undefined;
       if (leaves !== undefined) checkWorkflow(repoRootReal, toolName, flow, [].concat(leaves).slice(0, 1)); // lines are counted from 1
@@ -1095,6 +1099,22 @@ function runHookRuntime(deps) {
     const [mine, its] = [root, hPath.dirname(file)].map((dir) => gitOf(resolveRealPathBestEffort(dir)));
     return Boolean(mine && its) && samePath(resolveRealPathBestEffort(mine.common), resolveRealPathBestEffort(its.common));
   };
+  // Outside the project the system's own folders at the start say nothing of a file: /tmp/x is not in a tmp/ of this project, and on a
+  // Mac /etc/hosts is in truth /private/etc/hosts.
+  const SYSTEM_RE = /^(?:[A-Za-z]:\/)?(?:private\/)?(?:tmp|var|etc|usr|opt|home|Users|root|mnt|media|srv|dev|proc|sys|run|lib\d*|s?bin|Library|System|Applications|Volumes|private|Windows|Program Files[^/]*|ProgramData)\//i;
+  const askedName = (root, file) => (under(root, file) ? toCheckablePath(root, file) : toCheckablePath(root, file).replace(SYSTEM_RE, ''));
+  // secrets/ on the list closes what is in the folder, and its own name does not say so. Moved, copied, packed or removed, the folder
+  // takes all of it along. Gives the pattern that closes it.
+  function closesFolder(repoRootRaw, repoRootReal, abs) {
+    if (!isFolder(abs)) return null;
+    for (const [root, file] of [[repoRootRaw, abs], [repoRootReal, resolveRealPathBestEffort(abs)]]) {
+      const rel = askedName(root, file).replace(/\/+$/, '');
+      if (rel === '') continue;
+      const found = policyInFolder(repoRootReal, under(root, file) ? rel : '').tests.find(({ re }) => fits(re, `${rel}/-`));
+      if (found) return found.pat;
+    }
+    return null;
+  }
   // Check the name the tool asked for and the one it leads to.
   function checkResolvedPath(repoRootRaw, repoRootReal, baseCwd, rawPath, toolName, isMutating) {
     if (device(rawPath)) return;
@@ -1111,8 +1131,9 @@ function runHookRuntime(deps) {
         if (eff.mode !== 'dry-run') emitProtocolDeny(`GUARDS.md self-protection blocked ${toolName} on "${rel}" ${HUMAN}`);
         process.stderr.write(`[dry-run] GUARDS.md self-protection flagged ${toolName} on "${rel}"\n`);
       }
+      const asked = askedName(root, file);
       for (const { pat, re } of tests) {
-        if (!fits(re, rel)) continue;
+        if (!fits(re, asked)) continue;
         const soft = eff.mode === 'dry-run' ? 'dry-run' : '';
         // What an agent wants of an env file is mostly what its settings are called, and those it may have. Said only of a file that is
         // there: a name out of a git revision or an address is no folder to look in.
@@ -2068,10 +2089,12 @@ function runHookRuntime(deps) {
     const pattern = given.replace(/\\[\\[\]]/g, '_'); // \[ is a bracket and opens no class
     return FOREIGN_RE.test(pattern) || (isGrep && /\\[dDnrtfvxu0]|\[[^\]]*\\/.test(pattern)); // to grep [\s] is a backslash or an s, and \t a t
   };
+  // A search that gives back names of files and how often they match, and no line of them, as grep -l and grep -c do.
+  const printsNames = (toolName, input) => Boolean(input) && (input.matchPerLine === false || /^(?:files_with_matches|count)$/.test(input.output_mode || (toolName === 'Grep' && agent === 'claude' ? 'files_with_matches' : '')));
   function checkSearch(repoRootReal, baseCwd, toolName, input) {
     const tool = plainTool(toolName);
     if (!/^(?:grep|rg|ripgrep|grep_search|search_files?|search_file_content|search_in_files?|read_many_files)$/.test(tool) || !input || typeof input !== 'object') return;
-    if (input.matchPerLine === false || /^(?:files_with_matches|count)$/.test(input.output_mode || (toolName === 'Grep' && agent === 'claude' ? 'files_with_matches' : ''))) return; // names and numbers
+    if (printsNames(toolName, input)) return;
     const texts = (...keys) => keys.flatMap((key) => (Array.isArray(input[key]) ? input[key] : [input[key]])).filter((one) => typeof one === 'string' && one !== '');
     const dir = resolveRealPathBestEffort(hPath.resolve(baseCwd, texts('path', 'dir_path', 'directory', 'folder')[0] || '.'));
     if (!isFolder(dir)) return;
@@ -4258,6 +4281,23 @@ function runHookRuntime(deps) {
       }
     };
 
+    // A folder that is closed as a whole, given to a command that takes it along or away.
+    const refuseClosed = (cwd, file) => {
+      if (!file || file.includes(UNKNOWN) || file.includes('\0') || file.length > STRING_MAX) return;
+      const pat = closesFolder(repoRootRaw, repoRootReal, hPath.resolve(cwd, file));
+      if (pat) refuseRead(`${toolName} on "${file}": the folder is closed with all that is in it (matched "${pat}")`);
+    };
+    // A pattern with a place in it, such as /config/prod.json, holds at that place only: in a copy of config the same file would be open.
+    const refuseOpened = (cwd, file, made) => {
+      const from = hPath.resolve(cwd, file);
+      if (!isFolder(from) || !policyInFolder(repoRootReal, '').tests.some(({ pat }) => !/^\*\*\/[^/]+(?:\/\*\*)?$/.test(pat))) return;
+      for (const one of filesUnder(from, (folder) => folder !== 'node_modules' && folder !== '.git', false)) {
+        if (one.tooMany) return;
+        const [before, after] = [hPath.join(from, one.rel), hPath.join(made, one.rel)].map((abs) => deniedByName(askedName(repoRootReal, abs)) || deniedByName(askedName(repoRootRaw, abs)));
+        if (before && !after) refuseRead(`${toolName} on "${file}": it holds "${one.rel}", which is closed there and would be open in the new place`);
+      }
+    };
+
     const readAll = (text) => {
       const out = [];
       readShell(text, out, run);
@@ -5925,12 +5965,17 @@ function runHookRuntime(deps) {
             const target = named[named.length - 1].text;
             for (const w of named.slice(0, -1)) {
               const made = isFolder(hPath.resolve(dir, target)) ? hPath.join(target, hPath.basename(w.text)) : target;
+              refuseClosed(dir, w.text);
+              refuseOpened(dir, w.text, hPath.resolve(dir, made));
               const texts = textsAt(dir, w.text);
               name(w, dir, true, false, () => GONE);
               look(dir, made, true, () => texts);
             }
           } else {
-            for (const w of named) if (!indexOnly || isOwn(dir, w.text)) name(w, dir, changes, false, leftByGit(w.text));
+            for (const w of named) {
+              if (sub === 'rm' && !indexOnly) refuseClosed(dir, w.text);
+              if (!indexOnly || isOwn(dir, w.text)) name(w, dir, changes, false, leftByGit(w.text));
+            }
           }
           if (/^(?:checkout|restore|rm)$/.test(sub) && !indexOnly) {
             // A folder, a pattern of git's own or :/ takes in ignore files that are not named.
@@ -6041,6 +6086,10 @@ function runHookRuntime(deps) {
             : runsInput(u) || (given.rest.length === 0 && !own.some((w, i) => i > 0 && /^-m/.test(w.text)));
           const texts = [...given.texts, ...(isProgram ? textsInto(u) : [])];
           if (given.rest[0] && /[\s;(]/.test(given.rest[0].text) && !exists(cwd, given.rest[0].text)) texts.push(given.rest[0].text); // python3 <(echo "…")
+          // shutil.move('secrets', 'public'), fs.renameSync('secrets', 'public')
+          for (const text of texts) for (const m of text.matchAll(/\b(?:os\.(?:rename|renames|replace|symlink)|shutil\.(?:move|copytree|rmtree|make_archive)|(?:cp|rename|rm|rmdir|symlink)(?:Sync)?|cp_r|rm_rf|mv)\s*\(([^()\n]{1,400})/g)) {
+            for (const [, , file] of m[1].matchAll(/(["'`])([^"'`\n]{1,200})\1/g)) refuseClosed(cwd, file);
+          }
           if (texts.some((text) => WRITER_RE.test(text) || OVERWRITES_RE.test(text))) {
             for (const name1 of u.sets) for (const value of vars.get(name1) || []) if (IGNORE_FILE_RE.test(`/${hPath.basename(value)}`)) record(cwd, value, () => null); // F=.gitignore python3 -c "…os.environ['F']…"
           }
@@ -6200,6 +6249,7 @@ function runHookRuntime(deps) {
           const remote = /^(?:[\w.-]+@)?[\w.-]+:(?!\\)/.test(to || '') && !exists(cwd, to); // deploy@host:/srv/app
           const away = remote || (to || '').includes(UNKNOWN);
           for (const w of sources) {
+            if (!w.text.includes(UNKNOWN)) for (const file of pathsOf(w, cwd)) refuseClosed(cwd, file);
             const texts = w.text.includes(UNKNOWN) ? [null] : textsAt(cwd, w.text);
             const heldBefore = new Map(w.text.includes(UNKNOWN) ? [] : pathsOf(w, cwd).map((file) => [file, textsAt(cwd, file)])); // mv takes it away
             const leaves = (file, one = null) => () => (spares && exists(cwd, file) ? undefined : links && has(/^-(?!-)[A-Za-z]*s|^--symbolic$/) && GITS_OWN_RE.test(file) ? '' : one || texts);
@@ -6208,6 +6258,7 @@ function runHookRuntime(deps) {
               const inside = flat || /(?:^|\/)\.$/.test(file) || (head === 'rsync' && /\/$/.test(file)); // its content, not the folder
               const made = inside || !isThere ? hPath.resolve(cwd, to || '.') : hPath.resolve(cwd, to || '.', hPath.basename(file));
               if (links && !IGNORE_FILE_RE.test(made) && !FLOW_RE.test(made.replace(/\\/g, '/'))) linked.set(pathKey(made), placeOf(cwd, file));
+              refuseOpened(cwd, file, made);
               if (!under(repoRootRaw, made)) continue;
               if (spares && exists(cwd, made)) continue;
               if (!inside || !isFolder(hPath.resolve(cwd, file))) look(cwd, made, true, leaves(made, heldBefore.get(file)), fresh);
@@ -6228,7 +6279,10 @@ function runHookRuntime(deps) {
         const fetches = /^(?:npm|pnpm|yarn|pip3?|go|gem|cargo|brew|bun|deno|docker|podman)$/.test(head) && /^(?:install|add|get|pull|search|info|show|list|view|doc)$/.test(args[0] ? args[0].text : ''); // go get guards.md: a module
         const looksOnly = (fetches || args.some((w) => ONLY_LOOKS_RE.test(w.text)) || own.slice(0, 3).some((w) => LOOKER_RE.test(programName(w.text)))) && !has(/^(?:-w|-i|--write|--fix|--in-?place)$/);
         const touchesOnly = /^(?:chmod|chown|chgrp|touch)$/.test(head); // who may read it and when it was made: nothing of what is in it
+        // tar cf x.tar secrets, rm -r secrets, aws s3 cp secrets s3://x --recursive
+        const takesAll = REMOVER_RE.test(head) || /^(?:(?:bsd)?tar|zip|7z\w*|rar|pax|cpio|robocopy|compress-archive)$/i.test(head) || (!known && own.slice(0, 5).some((w) => /^(?:cp|copy|sync|mv|move|upload[\w-]*|put|push)$/.test(w.text)));
         for (const w of files) {
+          if (takesAll && !into.includes(w.text)) for (const file of pathsOf(w, cwd)) refuseClosed(cwd, file);
           if (touchesOnly && !w.text.includes(UNKNOWN) && pathsOf(w, cwd).every((file) => !isOwn(cwd, file) && !IGNORE_FILE_RE.test(`/${file}`))) continue;
           for (const dir of [cwd, ...into.map((one) => hPath.resolve(cwd, one))]) name(w, dir, changes || w.written, !known, leftBy(u, cwd, w));
           const core = !known && !w.written && !looksOnly && !w.text.includes(UNKNOWN) && pathsOf(w, cwd).find((file) => exists(cwd, file) && isCore(cwd, file));
@@ -6916,7 +6970,7 @@ function runHookRuntime(deps) {
         }
       };
       readArgs(toolInput, '', 0);
-      for (const rawPath of maybePaths) {
+      for (const rawPath of /^grep$/i.test(toolName) && printsNames(toolName, toolInput) ? [] : maybePaths) {
         checkResolvedPath(repoRootRaw, repoRootReal, baseCwd, rawPath, toolName, isMutatingOther);
       }
       if (isMutatingOther) checkToolCall(repoRootReal, baseCwd, toolName, toolInput, maybePaths);

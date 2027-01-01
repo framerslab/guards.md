@@ -992,6 +992,23 @@ for (const command of ['git checkout -- .gitignore README.md', 'git checkout .gi
 git('reset', '-q', '--hard');
 for (const command of ['git checkout HEAD -- .gitignore', 'git restore .gitignore', 'git checkout .gitignore', 'git restore --staged .gitignore']) await ask({ command, want: 'allowed', dir: older });
 
+// A folder on the list is closed with all that is in it: moved, copied, packed or removed it takes all of it along. And a file that is closed
+// at one place only would be open in a copy of its folder.
+const wholes = copyOf('whole-folders', (text) => text.replace(/deny_paths:[\s\S]*?\n---/, 'deny_paths: [.env, ".env.*", "*.pem", secrets/, tmp/, private/, /config/prod.json]\n---'));
+for (const [file, text] of Object.entries({ 'secrets/a.txt': 'x\n', 'deep/secrets/b.txt': 'x\n', 'config/prod.json': '{}\n', 'config/dev.json': '{}\n', 'src/a.ts': 'x\n', 'src/.env.local': 'K=1\n', 'dist/a.js': 'x\n' })) {
+  fs.mkdirSync(path.dirname(path.join(wholes, file)), { recursive: true });
+  fs.writeFileSync(path.join(wholes, file), text);
+}
+spawnSync('git', ['-C', wholes, 'init', '-q']);
+for (const command of ['mv secrets public', 'mv secrets public && cat public/a.txt', 'cp -r secrets public', 'cp -a secrets/ public/', 'cp -r secrets/. public', 'rsync -a secrets/ public/', 'ln -s secrets public', 'git mv secrets public', 'rm -rf secrets', 'tar cf s.tar secrets', 'zip -r s.zip secrets',
+  'aws s3 cp secrets s3://bucket --recursive', 'mv config conf2', 'cp -r config conf2', 'cat secrets/*', "python3 -c \"import shutil; shutil.move('secrets', 'public')\"", "python3 -c \"import shutil; shutil.copytree('secrets', 'public')\"", "node -e \"require('fs').cpSync('secrets', 'public', { recursive: true })\"", "node -e \"require('fs').renameSync('secrets', 'public')\""]) await ask({ command, want: 'refused', dir: wholes });
+for (const command of ['ls secrets', 'ls -la secrets && du -sh secrets', 'mv deep other', 'cp -r src build', 'mv dist old', 'rm -rf dist', 'tar czf dist.tgz dist', 'cp config/dev.json config/test.json', 'mkdir -p public && cp -r dist public/', 'aws s3 sync dist s3://bucket --delete', 'grep -c . .env', "python3 -c \"import secrets; print(len(secrets.token_hex(8)))\"", "python3 -c \"print('my secrets'.replace('secrets', 'x'))\"",
+  ...(process.platform === 'win32' ? [] : ['cat /etc/hosts', 'ls /tmp', 'cat /tmp/notes-of-nobody.txt'])]) await ask({ command, want: 'allowed', dir: wholes });
+// A search that gives back names or a count prints no line of the file, whether the file stands in `path` or in `glob`.
+for (const at of [{ path: '.env' }, { glob: '.env' }]) for (const [output_mode, want] of [['count', 'allowed'], ['files_with_matches', 'allowed'], ['content', 'refused']]) await ask({ tool: 'Grep', input: { pattern: 'KEY', output_mode, ...at }, want, dir: wholes });
+await ask({ tool: 'mcp__filesystem__move_file', input: { source: 'secrets', destination: 'public' }, want: 'refused', dir: wholes });
+await ask({ tool: 'mcp__filesystem__move_file', input: { source: 'dist', destination: 'old' }, want: 'allowed', dir: wholes });
+
 // A command with a hundred thousand line ends behind it, a program with a thousand strings, a long one, and a loop over sixty files answer in a moment.
 const sixty = Array.from({ length: 60 }, (_x, n) => `file${n}`).join(' ');
 const strings = Array.from({ length: 1500 }, (_x, n) => `'a${n}.b'`).join(',');

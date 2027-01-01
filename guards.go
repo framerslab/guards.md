@@ -8,7 +8,7 @@ import (
 )
 
 // Version is the released semantic version of the guards.md Go module and CLI.
-const Version = "1.5.2"
+const Version = "1.5.3"
 
 // CanonicalGuardsMD is the starter GUARDS.md 1.0 policy document.
 const CanonicalGuardsMD = core.CanonicalGuardsMD

@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"guards.md"
+	"guards.md/internal/cli"
 	"guards.md/internal/core"
 )
 
@@ -73,13 +74,9 @@ func loadFixtures(t *testing.T) fixtureSuite {
 
 func policyMap(t *testing.T, p *guards.Policy) map[string]any {
 	t.Helper()
-	raw, err := json.Marshal(p)
+	m, err := cli.ConformancePolicyMap(p)
 	if err != nil {
 		t.Fatalf("marshal policy: %v", err)
-	}
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		t.Fatalf("unmarshal policy map: %v", err)
 	}
 	return m
 }
@@ -231,7 +228,7 @@ func TestRootGuardsMDParses(t *testing.T) {
 	}
 }
 
-func TestConformanceFixturesAll65(t *testing.T) {
+func TestConformanceFixtures(t *testing.T) {
 	suite := loadFixtures(t)
 	checked := 0
 
@@ -358,8 +355,8 @@ func TestConformanceFixturesAll65(t *testing.T) {
 		checked++
 	}
 
-	if checked != 69 {
-		t.Fatalf("expected 69 conformance checks, ran %d", checked)
+	if checked != 82 {
+		t.Fatalf("expected 82 conformance checks, ran %d", checked)
 	}
 }
 

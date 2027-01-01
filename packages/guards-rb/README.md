@@ -1,6 +1,8 @@
 # guards-md for Ruby
 
-Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, parses `actions:` (`ask` or `deny`) rules, and takes keys, passwords and personal data out of text, also while a model is still writing it. For Ruby 3.1 and newer, without other gems.
+Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is still writing it. For Ruby 3.1 and newer, without other gems.
+
+`actions` is read and handed to your program as data. This library does not stop a call.
 
 To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 

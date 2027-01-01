@@ -273,7 +273,7 @@ out_vc = StringIO.new
 err_vc = StringIO.new
 rc_vc = GuardsMd::CLI.run(["verify-conformance"], stdout: out_vc, stderr: err_vc)
 assert_equal(0, rc_vc, "CLI verify-conformance exit code (#{err_vc.string})")
-assert_true(out_vc.string.include?("CONFORMANCE PASS: 69 checks"), "CLI verify-conformance 69 checks output")
+assert_true(out_vc.string.include?("CONFORMANCE PASS: 82 checks"), "CLI verify-conformance 82 checks output")
 
 # actions: parsing, fail-closed validation, and monotonic merge
 assert_equal(7, GuardsMd::BUILTIN_ACTION_NAMES.length, "7 built-in action names")

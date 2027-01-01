@@ -293,11 +293,14 @@ actions:
   rotate_keys:
     decision: ask
     tools:
-      - "kms.rotate_*"
+    - "kms.rotate_*"
     commands: ["vault key rotate*"]
 ---
 MD);
 assertSameValue('ask', $actionsPol['actions']['send_email'], 'actions.send_email');
+assertSameValue(['vercel --prod*'], $actionsPol['actions']['deploy']['commands'], 'actions.deploy.commands');
+assertSameValue(['stripe.create_*'], $actionsPol['actions']['spend_money']['tools'], 'actions.spend_money.tools');
+assertSameValue(['amount', 'currency'], $actionsPol['actions']['spend_money']['review'], 'actions.spend_money.review');
 assertSameValue('deny', $actionsPol['actions']['publish_package'], 'actions.publish_package normalized shorthand');
 assertSameValue('deny', $actionsPol['actions']['delete_data'], 'actions.delete_data');
 assertSameValue(['kms.rotate_*'], $actionsPol['actions']['rotate_keys']['tools'], 'actions.rotate_keys.tools');
@@ -305,6 +308,10 @@ assertSameValue(['vault key rotate*'], $actionsPol['actions']['rotate_keys']['co
 
 foreach ([
     "---\nguards_spec: \"1.0\"\nactions:\n  send_email: allow\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_email: true\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    tools: [\"mail.send\"]\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_email: deny\n  send_email: ask\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n    tools:\n        - \"kms.rotate_*\"\n---\n",
     "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: allow\n---\n",
     "---\nguards_spec: \"1.0\"\nactions:\n  send_emial: ask\n---\n",
     "---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n---\n",
@@ -325,7 +332,7 @@ actions:
   send_email: ask
   spend_money: deny
   rotate_keys:
-    decision: ask
+    decision: deny
     tools: ["kms.rotate_*"]
     review: ["key_id"]
 ---
@@ -338,8 +345,8 @@ actions:
   spend_money: ask
   deploy: ask
   rotate_keys:
-    decision: deny
-    tools: ["kms.rotate_*", "vault.rotate_*"]
+    decision: ask
+    tools: ["vault.rotate_*"]
     commands: ["vault key rotate*"]
     review: ["key_id", "reason"]
 ---

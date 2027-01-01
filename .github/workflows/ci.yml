@@ -142,7 +142,7 @@ jobs:
           fi
           OUT="$(node packages/guards-cli/guards-md.mjs verify-conformance)"
           echo "$OUT"
-          echo "$OUT" | grep -q "CONFORMANCE PASS: 69 checks"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: 82 checks"
           node packages/guards-cli/guards-md.mjs check . --json
           node packages/guards-cli/guards-md.mjs catalog --json | node -e '
             const cat = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -162,6 +162,17 @@ jobs:
             const s2 = JSON.parse(fs.readFileSync("schemas/guards.policy.schema.json", "utf8"));
             if (s1.$schema !== "http://json-schema.org/draft-07/schema#" || !s2.properties.$schema) {
               throw new Error("Schema draft-07 or $schema property missing");
+            }
+            for (const schema of [s1, s2]) {
+              const excluded = schema.properties.actions.propertyNames.not.enum;
+              for (const name of ["__proto__", "prototype", "constructor"]) {
+                if (!excluded.includes(name)) throw new Error("Schema accepts action " + name);
+              }
+              for (const field of ["tools", "commands", "review"]) {
+                const { pattern } = schema.definitions.actionObjectRule.properties[field].items;
+                const valid = new RegExp(pattern);
+                if (valid.test(" \t\n") || !valid.test(" x ")) throw new Error("Bad action list schema for " + field);
+              }
             }
             for (const [k, prop] of Object.entries(s2.properties)) {
               if (!prop.description) throw new Error("Missing description on top-level schema property: " + k);
@@ -1343,7 +1354,7 @@ jobs:
         run: |
           cmp -s conformance/guards-md-v1/fixtures.json packages/guards-rb/fixtures.json
           chmod +x packages/guards-rb/exe/guards-md
-          ./packages/guards-rb/exe/guards-md verify-conformance | grep -q "CONFORMANCE PASS: 69 checks"
+          ./packages/guards-rb/exe/guards-md verify-conformance | grep -q "CONFORMANCE PASS: 82 checks"
           RB_OUT="$(ruby packages/guards-rb/test_guards_md.rb)"
           echo "$RB_OUT"
           echo "$RB_OUT" | grep -q "RUBY GUARDS.MD PASS"

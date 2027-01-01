@@ -269,11 +269,14 @@ actions:
   rotate_keys:
     decision: ask
     tools:
-      - "kms.rotate_*"
+    - "kms.rotate_*"
     commands: ["vault key rotate*"]
 ---
 """);
 AssertEqual("ask", actionsPol.Actions["send_email"].Decision, "actions.send_email");
+Assert(actionsPol.Actions["deploy"].Commands.SequenceEqual(new[] { "vercel --prod*" }), "actions.deploy.commands");
+Assert(actionsPol.Actions["spend_money"].Tools.SequenceEqual(new[] { "stripe.create_*" }), "actions.spend_money.tools");
+Assert(actionsPol.Actions["spend_money"].Review.SequenceEqual(new[] { "amount", "currency" }), "actions.spend_money.review");
 AssertEqual("deny", actionsPol.Actions["delete_data"].Decision, "actions.delete_data");
 Assert(actionsPol.Actions["rotate_keys"].Tools.SequenceEqual(new[] { "kms.rotate_*" }), "actions.rotate_keys.tools");
 Assert(actionsPol.Actions["rotate_keys"].Commands.SequenceEqual(new[] { "vault key rotate*" }), "actions.rotate_keys.commands");
@@ -281,6 +284,10 @@ Assert(actionsPol.Actions["rotate_keys"].Commands.SequenceEqual(new[] { "vault k
 foreach (var badActions in new[]
 {
     "---\nguards_spec: \"1.0\"\nactions:\n  send_email: allow\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_email: true\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    tools: [\"mail.send\"]\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  send_email: deny\n  send_email: ask\n---\n",
+    "---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n    tools:\n        - \"kms.rotate_*\"\n---\n",
     "---\nguards_spec: \"1.0\"\nactions:\n  send_email:\n    decision: allow\n---\n",
     "---\nguards_spec: \"1.0\"\nactions:\n  send_emial: ask\n---\n",
     "---\nguards_spec: \"1.0\"\nactions:\n  rotate_keys:\n    decision: ask\n---\n",
@@ -302,7 +309,7 @@ actions:
   send_email: ask
   spend_money: deny
   rotate_keys:
-    decision: ask
+    decision: deny
     tools: ["kms.rotate_*"]
     review: ["key_id"]
 ---
@@ -315,8 +322,8 @@ actions:
   spend_money: ask
   deploy: ask
   rotate_keys:
-    decision: deny
-    tools: ["kms.rotate_*", "vault.rotate_*"]
+    decision: ask
+    tools: ["vault.rotate_*"]
     commands: ["vault key rotate*"]
     review: ["key_id", "reason"]
 ---

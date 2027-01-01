@@ -34,15 +34,15 @@ class ConformanceTest {
     private static final Path ROOT_GUARDS_MD = REPO_ROOT.resolve("GUARDS.md");
 
     @Test
-    void bundledAndCanonicalFixturesPassAll65Checks() throws IOException {
+    void bundledAndCanonicalFixturesPassAllChecks() throws IOException {
         Conformance.Result bundled = Conformance.verifyBundled();
         assertTrue(bundled.ok(), () -> "Bundled failures: " + bundled.failures());
-        assertEquals(69, bundled.checksPassed());
+        assertEquals(82, bundled.checksPassed());
 
         try (InputStream fis = Files.newInputStream(CANONICAL_FIXTURES)) {
             Conformance.Result external = Conformance.verify(fis);
             assertTrue(external.ok(), () -> "Canonical failures: " + external.failures());
-            assertEquals(69, external.checksPassed());
+            assertEquals(82, external.checksPassed());
         }
     }
 
@@ -511,7 +511,7 @@ class ConformanceTest {
         // verify-conformance
         CliRunResult confRes = runCli("verify-conformance");
         assertEquals(0, confRes.exitCode(), confRes.err());
-        assertTrue(confRes.out().contains("CONFORMANCE PASS: 69 checks"));
+        assertTrue(confRes.out().contains("CONFORMANCE PASS: 82 checks"));
         assertEquals("1.3.7", Cli.VERSION);
 
         // Unknown flags fail closed
@@ -1018,6 +1018,14 @@ class ConformanceTest {
             i += step;
         }
         return out;
+    }
+
+    @Test
+    void acceptsSixSpaceDenyPathsItem() {
+        GuardsPolicy policy =
+                Guards.parsePolicy(
+                        "---\nguards_spec: \"1.0\"\npii_redaction:\n  deny_paths:\n      - \"private/**\"\n---\n");
+        assertEquals(List.of("private/**"), policy.piiRedaction().denyPaths());
     }
 
     @Test

@@ -307,7 +307,9 @@ func resolveDefaultFixturesPath() string {
 	return abs
 }
 
-func policyToGenericMap(p *guards.Policy) (map[string]any, error) {
+// ConformancePolicyMap uses the shared fixtures' short form for built-in
+// actions without lists. Go's public JSON always uses action objects.
+func ConformancePolicyMap(p *guards.Policy) (map[string]any, error) {
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return nil, err
@@ -315,6 +317,13 @@ func policyToGenericMap(p *guards.Policy) (map[string]any, error) {
 	var out map[string]any
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, err
+	}
+	actions, _ := out["actions"].(map[string]any)
+	for _, name := range guards.BuiltinActionNames {
+		rule, ok := p.Actions[name]
+		if ok && len(rule.Tools) == 0 && len(rule.Commands) == 0 && len(rule.Review) == 0 {
+			actions[name] = rule.Decision
+		}
 	}
 	return out, nil
 }
@@ -459,7 +468,7 @@ func cmdVerifyConformance(args []string) int {
 			failures = append(failures, fmt.Sprintf("%s: unexpected parse error: %v", c.ID, parseErr))
 			continue
 		}
-		m, mapErr := policyToGenericMap(parsed)
+		m, mapErr := ConformancePolicyMap(parsed)
 		if mapErr != nil {
 			failures = append(failures, fmt.Sprintf("%s: marshal error: %v", c.ID, mapErr))
 			continue
@@ -491,7 +500,7 @@ func cmdVerifyConformance(args []string) int {
 		merged := guards.MergePolicies(parent, child)
 		failed := false
 		if len(c.Expected) > 0 {
-			m, mapErr := policyToGenericMap(merged)
+			m, mapErr := ConformancePolicyMap(merged)
 			if mapErr != nil {
 				failures = append(failures, fmt.Sprintf("%s: marshal error: %v", c.ID, mapErr))
 				continue

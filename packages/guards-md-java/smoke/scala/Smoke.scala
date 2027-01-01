@@ -26,8 +26,8 @@ object Smoke {
     assert(sb.toString == "Auth [OPENAI_KEY_REDACTED] ok", s"Unexpected stream output: ${sb.toString}")
 
     val conf = Conformance.verifyBundled()
-    assert(conf.ok() && conf.checksPassed() == 69, s"Conformance failed: ${conf.failures()}")
+    assert(conf.ok() && conf.checksPassed() == 82, s"Conformance failed: ${conf.failures()}")
 
-    println(s"Scala smoke PASS (${scala.util.Properties.versionNumberString}): 69 conformance checks verified")
+    println(s"Scala smoke PASS (${scala.util.Properties.versionNumberString}): 82 conformance checks verified")
   }
 }

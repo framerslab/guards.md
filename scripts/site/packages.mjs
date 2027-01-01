@@ -110,7 +110,9 @@ const put = (name, text) => {
   if (!part.test(page)) throw new Error(`site/packages/index.html has no place for ${name}`);
   page = page.replace(part, (_all, start, end) => `${start}${text}\n${end}`);
 };
-if (!page.includes(`>${cases} shared test cases</a>`)) throw new Error(`The page names another number than the ${cases} shared test cases`);
+const countLink = />\d+ shared test cases<\/a>/;
+if (!countLink.test(page)) throw new Error('site/packages/index.html has no link to the shared test cases');
+page = page.replace(countLink, `>${cases} shared test cases</a>`);
 if (!page.includes('<script type="application/ld+json">\n')) throw new Error('site/packages/index.html has no place for the structured data');
 put('install', rows);
 put('prints', `          <pre id="prints" class="code-body" tabindex="0" role="group" aria-label="What every example prints">${escape(prints)}</pre>`);

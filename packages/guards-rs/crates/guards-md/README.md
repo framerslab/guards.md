@@ -32,11 +32,13 @@ your-command | guards-md redact
 # The same for coloured terminal output
 your-command | guards-md pipe
 
-# Run the 69 test cases that every language version shares
+# Run the 82 shared test cases
 guards-md verify-conformance
 ```
 
 ## Library Example
+
+`actions` is read and handed to your program as data. This library does not stop a call.
 
 ```rust
 use guards_md::{parse_policy, redact, ParseError, CANONICAL_GUARDS_MD};

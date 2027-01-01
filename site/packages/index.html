@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Open source AI guardrails library: Python, JavaScript, Go</title>
-  <meta name="description" content="Take API keys, passwords and personal data out of text and streamed LLM replies, and check file paths. Eight languages, Apache-2.0, no account." />
+  <meta name="description" content="Take API keys, passwords and personal data out of text and streamed LLM replies, and check file paths. Nine languages, Apache-2.0, no account." />
   <link rel="canonical" href="https://www.guards.md/packages/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/packages/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/packages/" />
@@ -12,9 +12,9 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
   <meta property="og:title" content="Open source AI guardrails library: Python, JavaScript, Go" />
-  <meta property="og:description" content="Take API keys, passwords and personal data out of text and streamed LLM replies, and check file paths. Eight languages, Apache-2.0, no account." />
+  <meta property="og:description" content="Take API keys, passwords and personal data out of text and streamed LLM replies, and check file paths. Nine languages, Apache-2.0, no account." />
   <meta name="twitter:title" content="Open source AI guardrails library: Python, JavaScript, Go" />
-  <meta name="twitter:description" content="Take API keys, passwords and personal data out of text and streamed LLM replies, and check file paths. Eight languages, Apache-2.0, no account." />
+  <meta name="twitter:description" content="Take API keys, passwords and personal data out of text and streamed LLM replies, and check file paths. Nine languages, Apache-2.0, no account." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/packages/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -37,9 +37,9 @@
     "@graph": [
       {
         "@type": "WebPage",
-        "name": "AI guardrails libraries for eight languages",
+        "name": "AI guardrails libraries for nine languages",
         "url": "https://www.guards.md/packages/",
-        "description": "Take API keys, passwords and personal data out of text and streamed LLM replies, and check file paths. Eight languages, Apache-2.0, no account.",
+        "description": "Take API keys, passwords and personal data out of text and streamed LLM replies, and check file paths. Nine languages, Apache-2.0, no account.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -161,6 +161,19 @@
                 "codeRepository": "https://github.com/framerslab/guards.md",
                 "license": "https://www.apache.org/licenses/LICENSE-2.0"
               }
+            },
+            {
+              "@type": "ListItem",
+              "position": 9,
+              "item": {
+                "@type": "SoftwareSourceCode",
+                "name": "GUARDS.md for C++",
+                "url": "https://www.guards.md/packages/#cpp",
+                "programmingLanguage": "C++",
+                "runtimePlatform": "C++17 or newer",
+                "codeRepository": "https://github.com/framerslab/guards.md",
+                "license": "https://www.apache.org/licenses/LICENSE-2.0"
+              }
             }
           ]
         }
@@ -253,9 +266,9 @@
   <main id="main" tabindex="-1">
     <section class="doc-section page-intro">
       <div class="wrap">
-        <h1>AI guardrails libraries for eight languages</h1>
+        <h1>AI guardrails libraries for nine languages</h1>
         <p class="prose">
-          Check what an AI model may read and send from your own program, in JavaScript, TypeScript, Python, Go, Rust, Java, C#, Ruby or PHP. Each library reads a GUARDS.md file, says whether a path is closed, and takes API keys, passwords and personal data out of text and out of streamed model replies.
+          Check what an AI model may read and send from your own program, in JavaScript, TypeScript, Python, Go, Rust, Java, C#, Ruby, PHP or C++. Each library reads a GUARDS.md file, says whether a path is closed, and takes API keys, passwords and personal data out of text and out of streamed model replies.
         </p>
         <p class="prose">
           To set up a coding agent you need no library, only this command from npm:
@@ -324,18 +337,23 @@
                 <td role="cell" data-label="Install"><div class="copy-row"><code id="php-install">curl <span class="nb">-fsSL</span> <span class="nb">--create-dirs</span> <span class="nb">-o</span> src/<wbr>Guards.php https://raw.<wbr>githubusercontent.<wbr>com/<wbr>framerslab/<wbr>guards.md/<wbr>v1.5.0/<wbr>packages/<wbr><span class="nb">guards-php</span>/<wbr>src/<wbr>Guards.php</code><button type="button" class="copy-key" data-copy-target="#php-install" aria-label="Copy the install command for PHP">Copy</button></div></td>
                 <td role="cell" data-label="Good to know"><span class="cell">One file for PHP 8.1 and newer. Not on Packagist yet, so this puts it into your project.</span></td>
               </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><a href="#cpp">C++</a></th>
+                <td role="cell" data-label="Install"><div class="copy-row"><code id="cpp-install">curl <span class="nb">-LO</span> https://raw.<wbr>githubusercontent.<wbr>com/<wbr>framerslab/<wbr>guards.md/<wbr>master/<wbr>packages/<wbr><span class="nb">guards-cpp</span>/<wbr>include/<wbr>guards.hpp</code><button type="button" class="copy-key" data-copy-target="#cpp-install" aria-label="Copy the install command for C++">Copy</button></div></td>
+                <td role="cell" data-label="Good to know"><span class="cell">One header for C++17 and newer, without other libraries. It has a C interface too.</span></td>
+              </tr>
               <!-- /install -->
             </tbody>
           </table>
         </div>
-        <p>None of them needs an account, and all of them are under Apache-2.0. All eight run the same <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json">163 shared test cases</a> on every change.</p>
+        <p>None of them needs an account, and all of them are under Apache-2.0. The JavaScript, Python, Go, Rust, Java, Ruby and C++ versions run the same <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json">69 shared test cases</a> on every change. The .NET and PHP versions have tests of their own.</p>
       </div>
     </section>
 
     <section id="examples" class="doc-section" aria-labelledby="examples-title">
       <div class="wrap">
         <h2 id="examples-title">The same example in each language</h2>
-        <p>A made-up OpenAI key arrives in two pieces, as it would in a streamed reply, and two file paths are checked. We run all eight on every change, and each one prints this:</p>
+        <p>A made-up OpenAI key arrives in two pieces, as it would in a streamed reply, and two file paths are checked. We run all nine on every change, and each one prints this:</p>
         <div class="code-frame prints">
           <!-- prints: scripts/site/packages.mjs writes this -->
           <pre id="prints" class="code-body" tabindex="0" role="group" aria-label="What every example prints">[OPENAI_KEY_REDACTED]
@@ -647,6 +665,44 @@ foreach (['.env', 'src/index.ts'] as $path) {
     $closed = $policy['piiRedaction']['denyPaths'];
     $blocked = Guards::matchDenyPath($path, $closed);
     echo $path, ': ', ($blocked ? 'blocked' : 'allowed'), PHP_EOL;
+}</pre>
+          </div>
+        </article>
+        <article id="cpp" class="lang" aria-labelledby="cpp-title">
+          <div>
+            <h3 id="cpp-title">C++</h3>
+            <p>One header for C++17 and newer, without other libraries. It has a C interface too.</p>
+            <ul class="lang-links">
+              <li><a href="https://github.com/framerslab/guards.md/tree/master/packages/guards-cpp">Source code for C++, with the lines for CMake and the C interface</a></li>
+            </ul>
+          </div>
+          <div class="code-frame">
+            <div class="code-head">
+              <span>Save as example.cpp beside guards.hpp, run <span class="nb">c++ -std=c++17</span> -I. example.cpp && ./a.out</span>
+              <button type="button" class="bar-btn" data-copy-target="#cpp-example" aria-label="Copy the example for C++">Copy</button>
+            </div>
+            <pre id="cpp-example" class="code-body" tabindex="0" role="group" aria-label="Example for C++">// A made-up key that arrives in two pieces, and two paths.
+#include &lt;guards.hpp&gt;
+
+#include &lt;iostream&gt;
+
+int main() {
+  const guards::Policy policy = guards::parse_policy(R"(---
+guards_spec: "1.0"
+pii_redaction:
+  deny_paths:
+    - "**/.env"
+---
+)");
+
+  guards::StreamRedactor redactor(policy);
+  for (const char* chunk : {"sk-" "proj-" "9K8mN7pQ6rS5tU4v", "W3xY2zA1bC0dE9fG8hJ7kL6m"}) std::cout &lt;&lt; redactor.push(chunk);
+  std::cout &lt;&lt; redactor.flush() &lt;&lt; "\n";
+
+  for (const char* path : {".env", "src/index.ts"}) {
+    const bool blocked = guards::match_deny_path(path, policy.pii_redaction.deny_paths);
+    std::cout &lt;&lt; path &lt;&lt; ": " &lt;&lt; (blocked ? "blocked" : "allowed") &lt;&lt; "\n";
+  }
 }</pre>
           </div>
         </article>

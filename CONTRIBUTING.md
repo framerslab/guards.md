@@ -1,26 +1,33 @@
 # Contributing to GUARDS.md
 
-`GUARDS.md` is maintained by Framers Lab, Inc. under the Apache-2.0 license. We welcome specification RFCs, independent conforming implementations, conformance vectors, and declarative Guardrail Pack proposals.
+## The check refuses too much, or too little
 
-## 1. Conforming Implementations
+The check is tested with a long list of commands, [`scripts/hook-calls.json`](./scripts/hook-calls.json). It has two halves: `refused` holds the ones the check has to stop, `allowed` the ones it has to let through. To add one:
 
-Say which parts of [GUARDS.md 1.0](./SPEC.md#6-saying-that-a-program-follows-this) your program implements and which calls it covers. Run the [shared cases](./conformance/guards-md-v1/fixtures.json) for each part you claim.
+1. Put your command into the right half, in the group that fits.
+2. Run `node scripts/test-hook-calls.mjs` with Node 18 or newer and Git. It makes a project with made-up secrets in it and asks the check about every line.
+3. Open a pull request, also when your line fails and you have no fix. That is a good bug report.
 
-- Readers must pass the cases for reading and refusing files, matching paths and joining subfolder lists.
-- Programs that close files must test the calls they cover against section 3.
-- Programs that check text must name the steps they cover, follow section 4 and pass the cases for running answers.
+If a command prints a listed file and is not among [the limits we list](./README.md#running-with-prompts-off), please tell us [in private](./SECURITY.md) first.
 
-The two converter cases belong to the conversion tool. Include your own tests of how your program handles calls under sections 3 and 5. Open a pull request to list your runtime on [the site](https://www.guards.md/).
+## Your agent is missing
 
-## 2. Proposing a Guardrail Pack (v1.1 Draft)
+The installer and the check are in one file without dependencies, [`packages/guards-cli/guards-md.mjs`](./packages/guards-cli/guards-md.mjs). For a new agent we need the page of its maker that describes its hooks, the file they are set in, and what a refusal looks like. An issue with these is enough. We say that the check holds in an agent only after we have started that agent ourselves, as [`scripts/agents`](./scripts/agents) does.
 
-Guardrail Packs are data-only and can only tighten rules:
+## The format
 
-1. **No remote executable code:** Packs define declarative YAML rules and linear-time patterns. Arbitrary remote JavaScript or Python scripts are excluded by design.
-2. **Tighten-only semantics:** A pack can only tighten root repository policy. It cannot weaken or disable root boundaries.
-3. **Mandatory test vectors:** Include at least 10 must-block cases (`block.jsonl`) and 20 must-allow cases (`allow.jsonl`) verifying clean code diffs remain unaltered.
-4. **Commit-pinned integrity:** Vetted packs pin their SHA-256 digest in `guards.lock` for offline verification.
+[SPEC.md](./SPEC.md) describes version 1.0. Open an issue before you write a change to it, and say what a `GUARDS.md` would look like with it and what a program does that does not know it yet.
 
-## 3. Specification Changes (RFCs)
+A library in another language reads GUARDS.md 1.0 when it passes the [shared cases](./conformance/guards-md-v1/fixtures.json) for reading, for patterns and for subfolders. One that checks texts passes the cases for running answers as well, and one that closes files shows with tests of its own what it does at a call ([section 6](./SPEC.md#6-saying-that-a-program-follows-this)). The two cases of the converter belong to a tool of ours. Open an issue or a pull request to have your library named in the README.
 
-Open an issue describing the threat model, exact rule or schema change, backward-compatibility impact, and proposed conformance fixtures before submitting a specification PR. Breaking changes increment the specification version so `1.0` stays immutable.
+[`conformance/agree`](./conformance/agree/README.md) goes further: every reader answers the same 45,041 made-up lines, and a program compares the answers. Add a small answering program for your language there, and it is compared on Linux, macOS and Windows with every change.
+
+## Other tests
+
+| You changed | Run |
+| --- | --- |
+| the installer | `node scripts/test-install.mjs` and `node scripts/test-own-files.mjs` |
+| the JavaScript library | `node scripts/test-stream.mjs`, with Node 22.18 or newer. It downloads its texts. |
+| the Python package | `python3 -m unittest discover -s packages/guards-md-py -p 'test_*.py'` |
+
+GitHub runs these and the other languages on every pull request. What you send in is published under [Apache-2.0](./LICENSE), like the rest.

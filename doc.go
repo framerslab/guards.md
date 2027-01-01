@@ -1,15 +1,19 @@
-// Package guards implements the zero-dependency Go runtime for the GUARDS.md 1.0
-// open guardrail policy format and bounded-lookahead streaming PII and secret redactor.
+// Package guards reads a GUARDS.md file, says whether a path is closed to an AI
+// agent, and takes keys, passwords and personal data out of text, also while a
+// model is writing it. It needs nothing besides the standard library.
 //
-// Install the module and CLI with the standard Go toolchain, or initialize a repository directly:
+// GUARDS.md is a simple, open format for AI agent guardrails: https://www.guards.md/
 //
 //	go get guards.md@v1.5.0
-//	go install guards.md/cmd/guards-md@v1.5.0
+//
+// This package is for your own program. To set up a coding agent, run
+// npx guards-md init --hooks, which needs Node 18 or newer. To write a GUARDS.md
+// without it:
+//
 //	go run guards.md/cmd/guards-md@latest init
 //
-// Every built-in detector compiles to Go's standard regexp RE2 engine so scanning
-// executes in linear time without catastrophic backtracking, and streaming windows
-// count holdback and token limits in Unicode runes without splitting UTF-8 sequences.
+// The patterns for secrets run on Go's regexp package, whose running time grows
+// linearly with the length of the text.
 //
 // Save this as main.go and run go run main.go in your module.
 //

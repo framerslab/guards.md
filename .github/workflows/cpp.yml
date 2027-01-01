@@ -68,7 +68,8 @@ jobs:
         run: |
           program="$(find build -name guards-md -type f -o -name guards-md.exe -type f | head -n 1)"
           "$program" verify-conformance conformance/guards-md-v1/fixtures.json | tee result.txt
-          grep -q '^CONFORMANCE PASS: 69 checks verified against ' result.txt
+          cases="$(node conformance/count.mjs)"
+          grep -q "^CONFORMANCE PASS: $cases checks verified against " result.txt
           "$program" check .
 
       - name: The same answers as the JavaScript reference

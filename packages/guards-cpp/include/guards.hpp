@@ -17,9 +17,12 @@
 #include <functional>
 #include <initializer_list>
 #include <iterator>
+#include <locale>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -29,25 +32,27 @@
 namespace guards {
 
 // The version of this library. CMakeLists.txt reads it from this line.
-inline constexpr std::string_view version = "1.4.0";
+inline constexpr std::string_view version = "1.5.0";
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The policy: what a GUARDS.md file says
 // ---------------------------------------------------------------------------------------------------------------------
 
-// What is to happen to text at five places: "off", "flag", "redact" or "block". A tool call also knows "block_secrets",
-// and a write to memory "verify_and_redact".
+// What is to happen to text at five places: "off", "flag", "redact" or "block". A tool call also knows "block_secrets".
+// A write to memory also takes "verify_and_redact", an older word for "redact".
 struct Boundaries {
   std::string input = "redact";
   std::string tool_call = "block_secrets";
   std::string tool_output = "redact";
   std::string stream_output = "redact";
-  std::string memory_write = "verify_and_redact";
+  std::string memory_write = "redact";
 };
 
+// `redaction` in the file, and the closed files, `deny_paths`, which stand at the top of the file. A file from before 1.0
+// was final says `pii_redaction` for both, and that name stays here, so that a program written for it goes on working.
 struct PiiRedaction {
   bool enabled = true;
-  std::vector<std::string> presets{"pii", "financial", "clinical", "secrets"};
+  std::vector<std::string> presets{"secrets", "pii", "financial", "clinical"};
   std::optional<std::vector<std::string>> categories;  // when it is there, it counts in place of the presets
   std::string style = "placeholder";
   bool code_diff_immunity = true;
@@ -70,15 +75,22 @@ struct PremiseGuard {
   bool fail_open = true;
 };
 
+// For programs that keep their own rules in a Policy. The file format has no actions key.
 struct ActionRule {
-  std::string decision;  // "ask" or "deny"
+  std::string decision;
   std::vector<std::string> tools;
   std::vector<std::string> commands;
   std::vector<std::string> review;
 };
 
-// This library acts on `pii_redaction` only. It reads and checks `mode`, `boundaries`, `premise_guard` and `actions`, and
-// hands them to your program as data: it does not stop a call by itself.
+struct Written {
+  bool defaults = false;  // the file did not supply a list
+  bool extra = false;     // the file below the top has other settings
+};
+
+// This library acts on `deny_paths` and `redaction` only. It reads and checks `mode` and `boundaries`, and hands them to
+// your program as data: it does not stop a call by itself. issuer, standard, license, preset, allow_subdir_relax and
+// premise_guard come from files from before 1.0 was final. They are read and checked, and do nothing in the format.
 struct Policy {
   std::string guards_spec = "1.0";
   std::string issuer = "Framers Lab, Inc.";
@@ -91,6 +103,7 @@ struct Policy {
   PiiRedaction pii_redaction;
   PremiseGuard premise_guard;
   std::map<std::string, ActionRule> actions;
+  Written written = {};
 
   // The kinds of secrets and personal data that this policy takes out, such as "OPENAI_KEY" and "EMAIL".
   std::vector<std::string> effective_categories() const;
@@ -133,14 +146,26 @@ inline Policy parse_policy(std::string_view markdown);
 // The same without an exception.
 inline ParseResult try_parse_policy(std::string_view markdown) noexcept;
 
-// The policy for a folder that has a GUARDS.md of its own below another one. The lower file can only make rules stricter,
-// unless the upper one says allow_subdir_relax: true.
-inline Policy merge_policies(const Policy& parent, const Policy& child);
+// Reads only the lists of closed files in a file below the top. The other settings are ignored.
+inline Policy parse_subfolder_policy(std::string_view markdown);
 
-// Whether one of the deny_paths patterns closes this path. Capital letters do not count, and "\" is read as "/".
+// Add the lower file's patterns to the upper policy. A folder such as "apps/pay" makes "ledger.csv" count as
+// "apps/pay/**/ledger.csv". Without a folder the list counts from the top. A bad folder or pattern throws ParseError.
+inline Policy merge_policies(const Policy& parent, const Policy& child);
+inline Policy merge_policies(const Policy& parent, const Policy& child, std::string_view child_folder);
+inline Policy merge_policies(const Policy& parent, std::string_view child_markdown, std::string_view child_folder);
+
+// Two policies that both count for one folder, such as a saved one and the one in the file: of each setting the stricter.
+inline Policy combine_policies(const Policy& parent, const Policy& child);
+
+// Whether one of the deny_paths patterns closes this path. A to Z match in either case, every other character matches only
+// itself, and "\" in the path is read as "/". A pattern that fits a folder closes everything in it. A file that is made to
+// be shown, such as .env.example, is closed only by a pattern that ends in its ending, or by one that closes its folder.
+// Throws ParseError for a bad pattern, even after a match. A path outside UTF-8 is compared byte by byte.
 inline bool match_deny_path(std::string_view path, const std::vector<std::string>& patterns);
 
-// Makes a GUARDS.md from an old GUARDRAILS.md: takes over `mode`, `deny_paths` and the text, and nothing else.
+// Makes a GUARDS.md from an old GUARDRAILS.md: takes over `mode`, `deny_paths` and the text, and nothing else. Throws
+// ParseError for a pattern that this format does not know.
 inline std::string convert_guardrails(std::string_view markdown);
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -2563,8 +2588,16 @@ inline constexpr std::string_view clinical_kinds[] = {"NPI", "MRN"};
 inline constexpr std::string_view personal_kinds[] = {
     "SSN", "EMAIL", "PHONE", "IP_ADDRESS", "MAC_ADDRESS", "DATE_OF_BIRTH", "PASSPORT", "DRIVERS_LICENSE", "STREET_ADDRESS",
     "SOCIAL_HANDLE", "CRYPTO_ADDRESS"};
-inline constexpr std::string_view known_actions[] = {"send_email",      "send_message", "post_public", "deploy",
-                                                     "publish_package", "spend_money",  "delete_data"};
+// The keys of each part of the file. A file from before 1.0 was final says pii_redaction for redaction, with deny_paths in
+// it, and can hold seven keys more that do nothing in the format.
+inline constexpr std::string_view top_keys[] = {
+    "$schema", "guards_spec",   "mode",    "deny_paths", "boundaries",         "redaction",     "pii_redaction",
+    "issuer",  "standard",      "license", "preset",     "allow_subdir_relax", "premise_guard", "anti_gaslighting"};
+inline constexpr std::string_view boundary_keys[] = {"input", "tool_call", "tool_output", "stream_output", "memory_write"};
+inline constexpr std::string_view redaction_keys[] = {
+    "enabled",         "presets",         "categories",    "style",             "code_diff_immunity", "holdback_chars",
+    "max_token_chars", "max_block_chars", "vault_enabled", "vault_allow_tools", "allowlist",          "denylist"};
+inline constexpr std::string_view premise_keys[] = {"enabled", "cue_gate", "min_confidence", "revisions", "fail_open"};
 
 using Words = std::initializer_list<std::string_view>;
 
@@ -2573,444 +2606,616 @@ bool one_of(const List& list, std::string_view item) {
   return std::find(std::begin(list), std::end(list), item) != std::end(list);
 }
 
-// What stands in the file, before it is checked. The format is a small part of YAML, and this reader takes nothing else.
-struct Entry;
+// A scalar or a list on one line. Keep a number's spelling until its type has been checked.
 struct Value {
-  enum class Kind { truth, number, text, list, map };
+  enum class Kind { truth, number, text, list };
   Kind kind = Kind::text;
   bool truth = false;
   double number = 0;
-  std::string text;  // also for a number: as it was written
+  std::string text;
   std::vector<std::string> list;
-  std::vector<Entry> map;
-  std::size_t line = 0;
 };
-struct Entry {
-  std::string key;
-  Value value;
-};
-
-inline Value* find(Value& map, std::string_view key) {
-  for (Entry& entry : map.map) {
-    if (entry.key == key) return &entry.value;
-  }
-  return nullptr;
-}
-
-// A value for a message.
-inline std::string shown(const Value& value) {
-  switch (value.kind) {
-    case Value::Kind::truth: return value.truth ? "true" : "false";
-    case Value::Kind::map: return "{}";
-    case Value::Kind::list: {
-      std::string out;
-      for (const std::string& item : value.list) out += (out.empty() ? "" : ",") + item;
-      return out;
-    }
-    case Value::Kind::number:
-    case Value::Kind::text: break;
-  }
-  return value.text;
-}
 
 inline std::string in_quotes(std::string_view text) { return '"' + std::string(text) + '"'; }
 
+inline std::string normal_pattern(std::string_view pattern);
+
+// A file name can contain arbitrary bytes. A policy file has to be UTF-8 throughout.
+inline bool valid_utf8(std::string_view text) {
+  for (std::size_t at = 0; at < text.size();) {
+    const std::size_t length = char_length(text, at);
+    if (length == 1 && byte_at(text, at) >= 0x80) return false;
+    at += length;
+  }
+  return true;
+}
+
+inline std::vector<std::string> unique_paths(const std::vector<std::string>& first, const std::vector<std::string>& second) {
+  std::vector<std::string> out;
+  std::set<std::string> seen;
+  for (const auto* list : {&first, &second}) {
+    for (const std::string& pattern : *list) {
+      std::string normal = normal_pattern(pattern);
+      const std::string key = to_lower(std::string_view(normal).substr(normal.front() == '/' ? 1 : 0));
+      if (seen.insert(key).second) out.push_back(std::move(normal));
+    }
+  }
+  return out;
+}
+
 class PolicyReader {
+  using List = std::vector<std::string>;
+  struct Row {
+    std::string_view raw;
+    std::size_t indent;
+    std::size_t line;
+  };
+  struct Setting {
+    std::string_view text;
+    std::size_t colon;
+  };
+
  public:
   explicit PolicyReader(std::string_view text) {
-    for (std::size_t at = 0; at <= text.size();) {
+    if (starts_with(text, "\xEF\xBB\xBF")) text.remove_prefix(3);
+    std::size_t line = 1;
+    for (std::size_t at = 0; at <= text.size(); ++line) {
       const std::size_t end = (std::min)(text.find('\n', at), text.size());
-      lines_.push_back(text.substr(at, end - at));
+      std::string_view raw = text.substr(at, end - at);
+      if (end < text.size() && ends_with(raw, "\r")) raw.remove_suffix(1);
+      if (!bad_byte_ && !valid_utf8(raw)) bad_byte_ = line;
       at = end + 1;
-    }
-  }
-
-  Policy read() {
-    if (trim(lines_[0]) != "---") throw ParseError("Missing opening YAML frontmatter delimiter \"---\"", 1);
-    std::size_t end = 1;
-    while (end < lines_.size() && trim(lines_[end]) != "---") ++end;
-    if (end == lines_.size()) throw ParseError("Missing closing YAML frontmatter delimiter \"---\"");
-    Value root;
-    root.kind = Value::Kind::map;
-    for (std::size_t n = 1; n < end; ++n) read_line(root, n);
-    return make_policy(root);
-  }
-
-  // Everything in front of a comment.
-  static std::string_view without_comment(std::string_view raw) {
-    bool single = false;
-    bool twice = false;
-    for (std::size_t at = 0; at < raw.size(); ++at) {
-      const char c = raw[at];
-      if (twice && c == '\\' && at + 1 < raw.size()) {
-        ++at;
-      } else if (c == '\'' && !twice) {
-        single = !single;
-      } else if (c == '"' && !single) {
-        twice = !twice;
-      } else if (c == '#' && !single && !twice) {
-        const std::size_t before = at == 0 ? 0 : char_before(raw, at);
-        if (at == 0 || is_blank(raw, before, at - before)) return trim(raw.substr(0, at));
+      if (line == 1) {
+        opened_ = raw == "---";
+      } else if (!opened_ || closed_) {
+        continue;  // Only the encoding of the rest matters.
+      } else if (raw == "---") {
+        closed_ = true;
+      } else {
+        const std::size_t indent = raw.find_first_not_of(' ');
+        if (indent == none) continue;
+        raw.remove_prefix(indent);
+        if (raw[0] == '#' && !bad_blank(raw)) continue;
+        rows_.push_back({raw, indent, line});
       }
     }
-    return trim(raw);
+    last_ = line - 1;
   }
 
-  // true, 12, 0.5, [a, b], or text with or without quotes. `paths`: this is deny_paths, where a pattern has to be a text.
-  static Value scalar(std::string_view raw, std::size_t line, bool paths) {
+  Policy read(bool below = false) {
+    if (opened_ && !below) look_ahead();
+    if (bad_byte_) throw ParseError("Save the file as UTF-8", bad_byte_);
+    if (!opened_ && !below) throw ParseError("Missing opening YAML frontmatter delimiter \"---\"", 1);
+    if (below) {
+      read_lower();
+    } else {
+      if (!has_version_) throw ParseError("Missing required guards_spec: \"1.0\"", 1);
+      read_map("", 0);
+    }
+    if (opened_ && !closed_) throw ParseError("Missing closing YAML frontmatter delimiter \"---\"", last_);
+    policy_.written.defaults = !below && !paths_[0] && !paths_[1];
+    if (!policy_.written.defaults) {
+      const List empty;
+      policy_.pii_redaction.deny_paths = unique_paths(paths_[0] ? *paths_[0] : empty, paths_[1] ? *paths_[1] : empty);
+    }
+    return std::move(policy_);
+  }
+
+  static std::string_view without_comment(std::string_view raw) { return scan_line(spaces(raw), 0).text; }
+
+  // The converter also reads the lists of the older GUARDRAILS.md.
+  static Value scalar(std::string_view raw, std::size_t line, std::string_view list, std::size_t limit = 2048) {
     const std::string_view text = without_comment(raw);
     Value value;
-    value.line = line;
-    if (starts_with(text, "[") && ends_with(text, "]") && text.size() > 1) {
+    if (starts_with(text, "[") && ends_with(text, "]")) {
       value.kind = Value::Kind::list;
-      value.list = items(trim(text.substr(1, text.size() - 2)), line, paths);
+      std::string_view inner = spaces(text.substr(1, text.size() - 2));
+      if (inner.empty()) return value;
+      std::set<std::string> seen;
+      for (;;) {
+        const auto end = quoted_end(inner);
+        if (end == none) throw ParseError("Unterminated quote inside inline array", line);
+        const auto comma = inner.find(',', end);
+        add_item(value.list, seen, spaces(inner.substr(0, comma)), line, list, limit);
+        if (comma == none) break;
+        inner.remove_prefix(comma + 1);
+        while (!inner.empty() && inner.front() == ' ') inner.remove_prefix(1);
+      }
       return value;
     }
-    value.text = std::string(text);
-    if (text == "true" || text == "false") {
+    value.text = unquoted(text, line);
+    const std::string folded = to_lower(text);
+    if (folded == "true" || folded == "false") {
       value.kind = Value::Kind::truth;
-      value.truth = text == "true";
+      value.truth = folded == "true";
     } else if (is_number(text, value.number)) {
       value.kind = Value::Kind::number;
-    } else {
-      value.text = unquoted(text, line);
     }
     return value;
   }
 
+  // These look like rules and would close nothing, so each is a mistake with a line, and never a pattern.
+  static void check_pattern(std::string_view pattern, std::size_t line) {
+    const auto wrong = [line](const char* what_to_write) { return ParseError(std::string("deny_paths: ") + what_to_write, line); };
+    if (spaces(pattern).empty()) throw wrong("write a non-empty pattern");
+    if (starts_with(pattern, "!")) throw wrong("there are no exceptions. List only the files to close");
+    if (pattern.find_first_of("{}") != std::string_view::npos) throw wrong("write one entry for each name, without braces");
+    if (pattern.find('\\') != std::string_view::npos) throw wrong("write / between the names of folders");
+    std::string_view path = pattern;
+    if (starts_with(path, "./")) path.remove_prefix(2);
+    if (path.empty() || path == "/" || pattern.find("//") != std::string_view::npos) {
+      throw wrong("write a name between two slashes, as in config/keys");
+    }
+    for (std::size_t at = 0; at <= path.size();) {
+      const std::size_t end = (std::min)(path.find('/', at), path.size());
+      const std::string_view name = path.substr(at, end - at);
+      if (name != "**" && name.find("**") != std::string_view::npos) {
+        throw wrong("write * inside a name, and ** as a whole folder, as in **/keys");
+      }
+      if (name == "." || name == "..") throw wrong("write the path from this folder on, without . or .. in it");
+      at = end + 1;
+    }
+  }
+
  private:
-  void read_line(Value& root, std::size_t n) {
-    const std::size_t line = n + 1;
-    const std::string_view raw = lines_[n];
-    const std::string_view text = trim(raw);
-    if (text.empty() || text[0] == '#') return;
-    const std::size_t indent = raw.find_first_not_of(' ');
-    if (indent % 2 != 0 || raw.substr(indent, 1) != text.substr(0, 1)) {
-      throw ParseError("Indentation must use multiples of 2 spaces", line);
-    }
-
-    if (starts_with(text, "- ")) {
-      read_item(text.substr(2), indent, line);
-      return;
-    }
-    list_ = nullptr;
-    const std::size_t colon = text.find(':');
-    if (colon == std::string_view::npos || colon == 0) throw ParseError("Malformed key-value line " + in_quotes(text), line);
-    const std::string key = unquoted(trim(text.substr(0, colon)), line);
-    if (one_of(Words{"__proto__", "prototype", "constructor"}, key)) throw ParseError("Forbidden key " + in_quotes(key), line);
-    const std::string_view rest = without_comment(text.substr(colon + 1));
-
-    if (indent == 0) {
-      section_.clear();
-      group_.clear();
-      Value& value = add(root, key, key, line);
-      if (rest.empty()) section_ = key;
-      if (rest.empty() || rest == "{}") {
-        value.kind = Value::Kind::map;
-      } else if (key == "guards_spec") {
-        value.text = unquoted(rest, line);
-      } else {
-        value = scalar(rest, line, false);
-      }
-    } else if (indent == 2) {
-      if (section_.empty()) throw ParseError("Indented key " + in_quotes(key) + " has no parent section", line);
-      group_.clear();
-      Value& value = add(*find(root, section_), key, section_ + "." + key, line);
-      const bool nested = key == "vault_allow_tools" || section_ == "actions";
-      if (rest == "{}" || (rest.empty() && nested)) {
-        value.kind = Value::Kind::map;
-        if (rest.empty()) group_ = key;
-      } else if (rest.empty()) {
-        open_list(value, indent, key == "deny_paths");
-      } else {
-        value = scalar(rest, line, key == "deny_paths");
-      }
-    } else if (indent == 4) {
-      if (section_.empty() || group_.empty()) {
-        throw ParseError("Deeply indented key " + in_quotes(key) + " has no nested map parent", line);
-      }
-      Value& value = add(*find(*find(root, section_), group_), key, section_ + "." + group_ + "." + key, line);
-      if (rest.empty()) {
-        open_list(value, indent, false);
-      } else {
-        value = scalar(rest, line, false);
-      }
-    } else {
-      throw ParseError("Maximum nesting depth (4 spaces) exceeded", line);
-    }
+  static std::string_view spaces(std::string_view text) {
+    const auto first = text.find_first_not_of(' ');
+    if (first == none) return {};
+    return text.substr(first, text.find_last_not_of(' ') - first + 1);
   }
 
-  static Value& add(Value& map, const std::string& key, const std::string& path, std::size_t line) {
-    if (find(map, key) != nullptr) throw ParseError("Duplicate key " + in_quotes(path), line);
-    map.map.push_back({key, Value()});
-    map.map.back().value.line = line;
-    return map.map.back().value;
-  }
-
-  void open_list(Value& value, std::size_t indent, bool paths) {
-    value.kind = Value::Kind::list;
-    list_ = &value;  // the next key puts this back before anything is added in front of it
-    list_indent_ = indent;
-    list_of_paths_ = paths;
-  }
-
-  void read_item(std::string_view text, std::size_t indent, std::size_t line) {
-    if (list_ == nullptr) throw ParseError("Unexpected list item without a parent key", line);
-    if (indent != list_indent_ && indent != list_indent_ + 2) {
-      throw ParseError(section_ == "actions" ? "Action list items must use 4 or 6 spaces" : "Misindented block list item", line);
+  static bool bad_blank(std::string_view text) {
+    for (std::size_t at = 0; at < text.size();) {
+      const std::size_t length = char_length(text, at);
+      const char32_t c = code_point(text, at, length);
+      if (c < 32 || (c >= 127 && c <= 159) || (is_wide_blank(c) && c != 0xFEFF)) return true;
+      at += length;
     }
-    if (list_of_paths_) {
-      list_->list.push_back(item(without_comment(text), line, true));
-      return;
-    }
-    const Value value = scalar(text, line, false);
-    if (value.kind != Value::Kind::text) throw ParseError("Block list items must be strings", line);
-    list_->list.push_back(value.text);
+    return false;
   }
 
-  static std::vector<std::string> items(std::string_view inner, std::size_t line, bool paths) {
-    std::vector<std::string> out;
-    bool single = false;
-    bool twice = false;
-    std::size_t start = 0;
-    for (std::size_t at = 0; at < inner.size(); ++at) {
-      const char c = inner[at];
-      if (twice && c == '\\' && at + 1 < inner.size()) {
+  // Only the beginning of a key, value or entry can open a quote.
+  static std::size_t quoted_end(std::string_view text) {
+    if (text.empty() || (text[0] != '"' && text[0] != '\'')) return 0;
+    for (std::size_t i = 1; i < text.size(); ++i) {
+      if (text[0] == '"' && text[i] == '\\') {
+        ++i;
+      } else if (text[i] == text[0]) {
+        if (text[0] != '\'' || i + 1 == text.size() || text[i + 1] != '\'') return i + 1;
+        ++i;
+      }
+    }
+    return none;
+  }
+
+  static Setting scan_line(std::string_view raw, std::size_t line) {
+    if (line && raw.find('\r') != none) throw ParseError("End each line with LF or CR LF", line);
+    bool start = true, flow = false;
+    std::size_t colon = none;
+    for (std::size_t at = 0; at < raw.size();) {
+      const char c = raw[at];
+      if (c == ' ') {
         ++at;
-      } else if (c == '\'' && !twice) {
-        single = !single;
-      } else if (c == '"' && !single) {
-        twice = !twice;
-      } else if (c == ',' && !single && !twice) {
-        out.push_back(item(trim(inner.substr(start, at - start)), line, paths));
-        start = at + 1;
+        continue;
+      }
+      if (c == '#' && (at == 0 || raw[at - 1] == ' ')) {
+        if (line && bad_blank(raw.substr(at))) throw ParseError("Use only spaces outside quotes", line);
+        raw = raw.substr(0, at);
+        break;
+      }
+      if (start && (c == '"' || c == '\'')) {
+        const auto end = quoted_end(raw.substr(at));
+        if (end == none) break;  // unquoted reports the unfinished text
+        at += end;
+        start = false;
+        continue;
+      }
+      if (start && c == '[') {
+        flow = true;
+      } else if (flow && c == ',') {
+        start = true;
+      } else if (!flow && colon == none && c == ':' && (at + 1 == raw.size() || raw[at + 1] == ' ')) {
+        colon = at;
+        start = true;
+      } else if (!(start && c == '-' && at + 1 < raw.size() && raw[at + 1] == ' ')) {
+        const auto length = char_length(raw, at);
+        if (line && bad_blank(raw.substr(at, length))) {
+          throw ParseError(c == '\t' ? "Write spaces in place of the tab" : "Use only spaces outside quotes", line);
+        }
+        start = false;
+        at += length;
+        continue;
+      }
+      ++at;
+    }
+    return {spaces(raw), colon};
+  }
+
+  // Recognize a fixed key without interpreting the rest of a line that might belong to a newer format.
+  static std::string_view simple_key(std::string_view name) {
+    if (name.size() >= 2 && (name.front() == '\'' || name.front() == '"') && name.front() == name.back()) {
+      return name.substr(1, name.size() - 2);
+    }
+    return name;
+  }
+
+  // Look ahead only for the version and the limit needed to check a denylist in file order.
+  void look_ahead() {
+    bool redaction = false, got_limit = false;
+    for (const Row& row : rows_) {
+      if (row.indent && (row.indent != 2 || !redaction || got_limit)) continue;
+      if (!row.indent) redaction = false;
+      const auto setting = scan_line(row.raw, 0);
+      if (setting.colon == none) continue;
+      const auto name = simple_key(spaces(setting.text.substr(0, setting.colon)));
+      const auto value = spaces(setting.text.substr(setting.colon + 1));
+      if (!row.indent) {
+        redaction = value.empty() && (name == "redaction" || name == "pii_redaction");
+        if (name != "guards_spec") continue;
+        has_version_ = true;
+        if (value.empty() || bad_blank(value) || std::string_view("[{*&!|>@%`").find(value[0]) != none) continue;
+        const auto end = quoted_end(value);
+        if (end && end != value.size()) continue;
+        read_version(value, row.line);
+      } else if (name == "max_token_chars" && value.find_first_not_of("0123456789") == none) {
+        double number = 0;
+        if (is_number(value, number) && number >= 64 && number <= 16384) {
+          limit_ = static_cast<std::size_t>(number);
+          got_limit = true;
+        }
       }
     }
-    if (single || twice) throw ParseError("Unterminated quote inside inline array", line);
-    const std::string_view rest = trim(inner.substr(start));
-    if (!rest.empty()) out.push_back(item(rest, line, paths));
-    return out;
   }
 
-  static std::string item(std::string_view raw, std::size_t line, bool paths) {
-    // In YAML these would be a number, a truth value, a list or a map.
-    static const Pattern no_text(
-        R"~(^(?:(?:true|false|null|~|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|)~"
-        R"~([-+]?\.inf|\.nan)$|[\[{]|[^"'][^\r\n]*:(?:[ \t]|$)))~",
-        true);
-    if (paths && (raw.empty() || Matcher().match(no_text, raw, 0))) {
-      throw ParseError("Each deny_paths entry must be a string", line);
+  static void read_version(std::string_view rest, std::size_t line) {
+    if (rest.empty()) throw ParseError("Write \"1.0\" behind guards_spec:", line);
+    const std::string name = unquoted(rest, line);
+    if (name == "1.0") return;
+    const bool number = !name.empty() && name.find_first_not_of("0123456789.") == std::string::npos &&
+                        name.front() != '.' && name.back() != '.' && name.find("..") == std::string::npos;
+    throw ParseError("this file is written for " + (number ? name : std::string("an unknown version")) +
+                         ", and this program reads 1.0. Update the program", line);
+  }
+
+  // YAML also reads spellings such as +1 and .5 as numbers. Only x and o in the radix prefix are case sensitive.
+  static bool no_text(std::string_view raw) {
+    if (raw.empty() || raw[0] == '"' || raw[0] == '\'') return false;
+    if (raw[0] == '[' || raw[0] == '{' || raw.find(": ") != none || (raw.size() > 1 && raw.back() == ':')) return true;
+    if (starts_with(raw, "0x") && raw.size() > 2 && raw.find_first_not_of("0123456789abcdefABCDEF", 2) == none) return true;
+    if (starts_with(raw, "0o") && raw.size() > 2 && raw.find_first_not_of("01234567", 2) == none) return true;
+    const auto folded = to_lower(raw);
+    if (one_of(Words{"true", "false", "null", "~", ".inf", "-.inf", "+.inf", ".nan"}, folded)) return true;
+    if (raw.find_first_not_of("0123456789+-.eE") != none) return false;
+    static const Pattern numeric(R"(^(?:[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?)$)", false);
+    return Matcher().match(numeric, folded, 0);
+  }
+
+  static bool needs_quotes(std::string_view raw, bool paths) {
+    return (raw[0] == '*' && !paths) || std::string_view("&!|>@`%{").find(raw[0]) != none ||
+           ((raw[0] == '-' || raw[0] == '?') && (raw.size() == 1 || raw[1] == ' '));
+  }
+
+  static void add_item(List& out, std::set<std::string>& seen, std::string_view raw, std::size_t line,
+                       std::string_view key, std::size_t limit) {
+    const std::string place = key.empty() ? std::string() : " in " + std::string(key);
+    const std::string empty = "Remove the empty entry" + place + ", or write [] for a list with nothing in it";
+    if (raw.empty()) throw ParseError(empty, line);
+    if (!key.empty() && (needs_quotes(raw, key == "deny_paths") || no_text(raw))) {
+      if (key == "deny_paths" && (raw[0] == '!' || raw[0] == '{')) check_pattern(raw, line);
+      throw ParseError("Each " + std::string(key) + " entry must be a string. Put quotes around it", line);
     }
-    return unquoted(raw, line);
+    std::string value = unquoted(raw, line);
+    if (spaces(value).empty()) throw ParseError(empty, line);
+    if (key == "deny_paths") check_pattern(value, line);
+    if (key == "presets" && !one_of(Words{"pii", "financial", "clinical", "secrets"}, value)) {
+      throw ParseError("Unknown PII preset " + in_quotes(value), line);
+    }
+    if (key == "categories" && value != own_word && !one_of(secret_kinds, value) && !one_of(financial_kinds, value) &&
+        !one_of(clinical_kinds, value) && !one_of(personal_kinds, value)) {
+      throw ParseError("Unknown PII category " + in_quotes(value), line);
+    }
+    if (key == "denylist" && value.size() > limit) {
+      const auto length = count_chars(value);
+      if (length > limit) {
+        throw ParseError("denylist literal length (" + std::to_string(length) + ") exceeds max_token_chars (" +
+                             std::to_string(limit) + ")", line);
+      }
+    }
+    if (seen.insert(value).second) out.push_back(std::move(value));
   }
 
+  // In double quotes \" and \\ stand for the sign behind the stroke, in single quotes '' stands for one. A quote of the
+  // same kind in the middle ends the text too early, and is a mistake.
   static std::string unquoted(std::string_view text, std::size_t line) {
     if (text.empty() || (text[0] != '"' && text[0] != '\'')) return std::string(text);
     const char quote = text[0];
-    if (text.size() < 2 || text.back() != quote) {
-      throw ParseError(quote == '"' ? "Unterminated double-quoted string" : "Unterminated single-quoted string", line);
-    }
+    const auto unclosed = [quote, line] {
+      return ParseError(quote == '"' ? "Unterminated double-quoted string" : "Unterminated single-quoted string", line);
+    };
+    if (text.size() < 2 || text.back() != quote) throw unclosed();
     const std::string_view inner = text.substr(1, text.size() - 2);
     std::string out;
     for (std::size_t at = 0; at < inner.size(); ++at) {
-      const char next = at + 1 < inner.size() ? inner[at + 1] : '\0';
-      const bool escaped = quote == '"' ? inner[at] == '\\' && (next == '"' || next == '\\') : inner[at] == '\'' && next == '\'';
-      if (escaped) ++at;
+      const bool last = at + 1 == inner.size();
+      if (quote == '"' && inner[at] == '\\') {
+        if (last) throw unclosed();
+        ++at;
+        if (inner[at] != '"' && inner[at] != '\\') out += '\\';
+      } else if (inner[at] == quote) {
+        if (quote == '"' || last || inner[at + 1] != quote) throw unclosed();
+        ++at;
+      }
       out += inner[at];
     }
     return out;
   }
 
-  // Digits with at most one dot between them, and a minus in front when need be. Without the functions of the standard
-  // library, which read a number differently when the program has set another language.
+  // Check the spelling first. Convert fractions in the classic locale so the point always means the same thing.
   static bool is_number(std::string_view text, double& number) {
     const bool minus = starts_with(text, "-");
     if (minus) text.remove_prefix(1);
+    if (text.empty()) return false;
+    const auto dot = text.find_first_not_of("0123456789");
     double out = 0;
-    double scale = 1;
-    bool dot = false;
-    for (std::size_t at = 0; at < text.size(); ++at) {
-      const char c = text[at];
-      if (c == '.' && !dot && at > 0 && at + 1 < text.size()) {
-        dot = true;
-      } else if (is_digit(static_cast<unsigned char>(c))) {
-        out = out * 10 + (c - '0');
-        if (dot) scale *= 10;
+    if (dot == none) {
+      for (const char c : text) out = out * 10 + (c - '0');
+    } else {
+      if (!dot || text[dot] != '.' || dot + 1 == text.size() || text.find_first_not_of("0123456789", dot + 1) != none) return false;
+      std::istringstream input{std::string(text)};
+      input.imbue(std::locale::classic());
+      if (!(input >> out)) return false;
+    }
+    number = minus && out != 0 ? -out : out;
+    return true;
+  }
+
+  static bool dash(std::string_view raw) { return raw == "-" || starts_with(raw, "- "); }
+
+  List read_list(const Row& row, std::string_view rest, const std::string& name, const std::string& field) {
+    if (!rest.empty()) {
+      if (!starts_with(rest, "[") || !ends_with(rest, "]")) throw ParseError("Expected string array for " + field, row.line);
+      return scalar(rest, row.line, name, limit_).list;
+    }
+    List out;
+    std::set<std::string> seen;
+    while (next_ < rows_.size() && dash(rows_[next_].raw)) {
+      const Row& entry = rows_[next_++];
+      if (entry.indent != row.indent + 2) {
+        throw ParseError("Indent the entries of " + name + " by " + std::to_string(row.indent + 2) + " spaces", entry.line);
+      }
+      const auto text = scan_line(entry.raw, entry.line).text;
+      add_item(out, seen, spaces(text.substr(1)), entry.line, name, limit_);
+    }
+    if (out.empty()) {
+      if (next_ < rows_.size()) scan_line(rows_[next_].raw, rows_[next_].line);
+      if (next_ < rows_.size() && rows_[next_].indent > row.indent) {
+        throw ParseError("Use - before each entry of " + name, rows_[next_].line);
+      }
+      throw ParseError("Add entries under " + name + ", or write " + name + ": []", row.line);
+    }
+    return out;
+  }
+
+  void read_paths(const Row& row, std::string_view rest) {
+    auto& list = paths_[row.indent == 0 ? 0 : 1];
+    if (list) throw ParseError("Duplicate key \"deny_paths\"", row.line);
+    list = read_list(row, rest, "deny_paths", "deny_paths");
+    if (next_ < rows_.size() && (rows_[next_].indent > row.indent || dash(rows_[next_].raw))) {
+      throw ParseError("Indent each deny_paths entry two spaces and use -", rows_[next_].line);
+    }
+  }
+
+  // Below the top, skip unrelated settings before trying to read their values.
+  void read_lower() {
+    bool legacy = false;
+    while (next_ < rows_.size()) {
+      const Row& row = rows_[next_++];
+      if (row.raw.find('\r') != none) throw ParseError("End each line with LF or CR LF", row.line);
+      if (!row.indent) legacy = false;
+      else if (!legacy || row.indent != 2) continue;
+      const auto colon = row.raw.find(':');
+      const auto written = spaces(row.raw.substr(0, colon));
+      const auto name = simple_key(written);
+      if (colon != none && !row.indent && name == "pii_redaction") {
+        legacy = without_comment(row.raw.substr(colon + 1)).empty();
+        if (!legacy) policy_.written.extra = true;
+        continue;
+      }
+      if (colon == none || name != "deny_paths") {
+        if (colon != none && bad_blank(written)) {
+          // A tab or control next to the key must not hide the list.
+          auto key = written;
+          while (!key.empty()) {
+            const auto size = char_length(key, 0);
+            if (key.front() != ' ' && !bad_blank(key.substr(0, size))) break;
+            key.remove_prefix(size);
+          }
+          while (!key.empty()) {
+            const auto at = char_before(key, key.size());
+            if (key.back() != ' ' && !bad_blank(key.substr(at))) break;
+            key = key.substr(0, at);
+          }
+          if (simple_key(key) == "deny_paths") throw ParseError("Use spaces around deny_paths", row.line);
+        }
+        if (row.indent || (name != "guards_spec" && name != "$schema")) policy_.written.extra = true;
+        continue;
+      }
+      const auto setting = scan_line(row.raw, row.line);
+      if (setting.colon == none) throw ParseError("Use a space after deny_paths:", row.line);
+      if (setting.colon != colon) {
+        policy_.written.extra = true;
+        continue;
+      }
+      read_paths(row, spaces(setting.text.substr(colon + 1)));
+    }
+  }
+
+  void read_map(const std::string& section, std::size_t indent) {
+    std::set<std::string> seen;
+    const bool tool = section == "vault_allow_tools";
+    const bool redaction = section == "redaction" || section == "pii_redaction";
+    while (next_ < rows_.size() && rows_[next_].indent >= indent) {
+      const Row& row = rows_[next_++];
+      const auto line = row.line;
+      const auto setting = scan_line(row.raw, line);
+      const auto text = setting.text;
+      if (row.indent % 2 != 0) throw ParseError("Indentation must use multiples of 2 spaces", line);
+      if (dash(text)) throw ParseError("Unexpected list item without a parent key", line);
+      if (!setting.colon || setting.colon == none) throw ParseError("Malformed key-value line " + in_quotes(text), line);
+      const auto name = spaces(text.substr(0, setting.colon));
+      if (name.empty() || needs_quotes(name, false) || name[0] == '[' || (tool && no_text(name))) {
+        throw ParseError("Write a plain key, or put its name in quotes", line);
+      }
+      const std::string key = unquoted(name, line);
+      if (row.indent != indent) {
+        if (row.indent == 2) throw ParseError("Indented key " + in_quotes(key) + " has no parent section", line);
+        if (row.indent == 4) throw ParseError("Deeply indented key " + in_quotes(key) + " has no nested map parent", line);
+        throw ParseError("Maximum nesting depth (4 spaces) exceeded", line);
+      }
+      if (spaces(key).empty() || one_of(Words{"__proto__", "prototype", "constructor"}, key)) {
+        throw ParseError("Forbidden key " + in_quotes(key), line);
+      }
+      const std::string field = section.empty() ? key : section + "." + key;
+      if (!seen.insert(key).second) throw ParseError("Duplicate key " + in_quotes(field), line);
+      const auto rest = spaces(text.substr(setting.colon + 1));
+      if (tool) {
+        policy_.pii_redaction.vault_allow_tools[key] = read_list(row, rest, field, field);
+        continue;
+      }
+      const bool known = !indent                   ? one_of(top_keys, key)
+                         : section == "boundaries" ? one_of(boundary_keys, key)
+                         : redaction               ? one_of(redaction_keys, key) || key == "deny_paths"
+                                                   : one_of(premise_keys, key);
+      if (!known) throw ParseError("Unknown " + (indent ? section : "top-level") + " key " + in_quotes(key), line);
+      if (!indent) {
+        if (seen.count("redaction") && seen.count("pii_redaction")) {
+          throw ParseError("Use redaction alone, and put deny_paths at the top: pii_redaction is its older name", line);
+        }
+        if (seen.count("premise_guard") && seen.count("anti_gaslighting")) {
+          throw ParseError("Use one of premise_guard and anti_gaslighting, and remove the other", line);
+        }
+      }
+      if (key == "deny_paths") {
+        if (section == "redaction") throw ParseError("Put deny_paths at the top of the file, outside redaction", line);
+        read_paths(row, rest);
+      } else if (one_of(Words{"presets", "categories", "allowlist", "denylist"}, key)) {
+        auto& p = policy_.pii_redaction;
+        auto list = read_list(row, rest, key, field);
+        if (key == "categories") p.categories = std::move(list);
+        else if (key == "presets") p.presets = std::move(list);
+        else if (key == "allowlist") p.allowlist = std::move(list);
+        else p.denylist = std::move(list);
+      } else if (one_of(Words{"boundaries", "redaction", "pii_redaction", "premise_guard", "anti_gaslighting", "vault_allow_tools"}, key)) {
+        if (rest == "{}") continue;
+        if (!rest.empty()) {
+          if (key == "vault_allow_tools") throw ParseError(field + " must map tool names to explicit argument-key arrays", line);
+          throw ParseError(field + " must be a mapping", line);
+        }
+        if (next_ == rows_.size() || rows_[next_].indent <= indent) {
+          if (next_ < rows_.size()) scan_line(rows_[next_].raw, rows_[next_].line);
+          throw ParseError("Add settings under " + key + ", or remove the key", line);
+        }
+        try {
+          read_map(key, indent + 2);
+        } catch (const ParseError& wrong) {
+          if ((key != "redaction" && key != "pii_redaction") || wrong.message().find(key) != none) throw;
+          throw ParseError(key + ": " + std::string(wrong.message()), wrong.line());
+        }
       } else {
-        return false;
+        read_setting(section, key, rest, line);
       }
     }
-    number = (minus ? -out : out) / scale;
-    return !text.empty();
   }
 
-  // ---- What the file says, checked.
-
-  static void only(const Value& map, Words known, const std::string& message) {
-    for (const Entry& entry : map.map) {
-      if (!one_of(known, entry.key)) throw ParseError(message + in_quotes(entry.key), entry.value.line);
+  void read_setting(const std::string& section, const std::string& key, std::string_view raw, std::size_t line) {
+    if (key == "guards_spec") return read_version(raw, line);
+    if (raw.empty()) throw ParseError("Write a value behind " + key + ":, or remove the key", line);
+    if (needs_quotes(raw, false)) throw ParseError("Write one plain value behind " + key + ":, or put it in quotes", line);
+    const std::string field = section.empty() ? key : section + "." + key;
+    if (one_of(Words{"holdback_chars", "max_token_chars", "max_block_chars"}, key) &&
+        raw.find_first_not_of("0123456789") != none) {
+      throw ParseError("Expected positive integer for " + field, line);
     }
-  }
-  static void want_map(const Value& value, const std::string& name) {
-    if (value.kind != Value::Kind::map) throw ParseError(name + " must be a mapping", value.line);
-  }
-  static void read(Value& map, const std::string& name, const std::string& key, bool& out) {
-    const Value* const value = find(map, key);
-    if (value == nullptr) return;
-    if (value->kind != Value::Kind::truth) throw ParseError("Expected boolean for " + name + key, value->line);
-    out = value->truth;
-  }
-  static void read(Value& map, const std::string& name, const std::string& key, std::vector<std::string>& out) {
-    const Value* const value = find(map, key);
-    if (value == nullptr) return;
-    if (value->kind != Value::Kind::list) throw ParseError("Expected string array for " + name + key, value->line);
-    out = value->list;
-  }
-  static void read(Value& map, const std::string& name, const std::string& key, std::size_t low, std::size_t high,
-                   std::size_t& out) {
-    const Value* const value = find(map, key);
-    if (value == nullptr) return;
-    const double number = value->number;
-    if (value->kind != Value::Kind::number || number < 1 || (number < 1e15 && number != static_cast<double>(static_cast<std::uint64_t>(number)))) {
-      throw ParseError("Expected positive integer for " + name + key, value->line);
-    }
-    if (number < static_cast<double>(low) || number > static_cast<double>(high)) {
-      throw ParseError(name + key + " must be in [" + std::to_string(low) + ", " + std::to_string(high) + "]", value->line);
-    }
-    out = static_cast<std::size_t>(number);
-  }
-  // One word out of a list. The message ends with the word that is wrong.
-  static void read(Value& map, const std::string& key, Words known, const std::string& message, std::string& out) {
-    const Value* const value = find(map, key);
-    if (value == nullptr) return;
-    if (value->kind != Value::Kind::text || !one_of(known, value->text)) {
-      throw ParseError(message + in_quotes(shown(*value)), value->line);
-    }
-    out = value->text;
-  }
-
-  static Policy make_policy(Value& root) {
-    Policy policy;
-    only(root, {"$schema", "guards_spec", "issuer", "standard", "license", "mode", "preset", "allow_subdir_relax",
-                "boundaries", "pii_redaction", "premise_guard", "actions"},
-         "Unknown top-level key ");
-    if (const Value* const schema = find(root, "$schema")) {
-      if (schema->kind != Value::Kind::text || trim(schema->text).empty()) {
-        throw ParseError("Expected non-empty string for $schema", schema->line);
-      }
-    }
-    const Value* const spec = find(root, "guards_spec");
-    if (spec == nullptr) throw ParseError("Missing required guards_spec: \"1.0\"");
-    if (spec->kind != Value::Kind::text || spec->text != "1.0") {
-      throw ParseError("Unsupported guards_spec version " + in_quotes(shown(*spec)) + " (expected \"1.0\")", spec->line);
-    }
-    const std::pair<const char*, std::string*> names[] = {
-        {"issuer", &policy.issuer}, {"standard", &policy.standard}, {"license", &policy.license}};
-    for (const auto& [key, out] : names) {
-      const Value* const value = find(root, key);
-      if (value != nullptr && value->kind == Value::Kind::text && !trim(value->text).empty()) *out = trim(value->text);
-    }
-    read(root, "mode", {"enforce", "dry-run"}, "Invalid mode ", policy.mode);
-    read(root, "preset", {"coding-agent", "support-vault", "clinical-building-block", "custom"}, "Invalid preset ",
-         policy.preset);
-    read(root, "", "allow_subdir_relax", policy.allow_subdir_relax);
-    if (Value* const map = find(root, "boundaries")) check_boundaries(*map, policy.boundaries);
-    if (Value* const map = find(root, "pii_redaction")) check_redaction(*map, policy.pii_redaction);
-    if (Value* const map = find(root, "premise_guard")) check_premise(*map, policy.premise_guard);
-    if (Value* const map = find(root, "actions")) check_actions(*map, policy.actions);
-    return policy;
-  }
-
-  static void check_boundaries(Value& map, Boundaries& out) {
-    want_map(map, "boundaries");
-    only(map, {"input", "tool_call", "tool_output", "stream_output", "memory_write"}, "Unknown boundaries key ");
-    const auto action = [&](const std::string& key, Words known, std::string& place) {
-      read(map, key, known, "Invalid boundaries." + key + " action ", place);
+    const Value value = scalar(raw, line, "");
+    const auto boolean = [&] {
+      if (value.kind != Value::Kind::truth) throw ParseError("Expected boolean for " + field, line);
+      return value.truth;
     };
-    action("input", {"off", "flag", "redact", "block"}, out.input);
-    action("tool_call", {"off", "flag", "block_secrets", "redact", "block"}, out.tool_call);
-    action("tool_output", {"off", "flag", "redact", "block"}, out.tool_output);
-    action("stream_output", {"off", "flag", "redact", "block"}, out.stream_output);
-    action("memory_write", {"off", "flag", "redact", "verify_and_redact", "block"}, out.memory_write);
-  }
-
-  static void check_redaction(Value& map, PiiRedaction& out);
-
-  static void check_premise(Value& map, PremiseGuard& out) {
-    want_map(map, "premise_guard");
-    only(map, {"enabled", "cue_gate", "min_confidence", "revisions", "fail_open"}, "Unknown premise_guard key ");
-    const std::string name = "premise_guard.";
-    read(map, name, "enabled", out.enabled);
-    read(map, name, "cue_gate", out.cue_gate);
-    if (const Value* const value = find(map, "min_confidence")) {
-      if (value->kind != Value::Kind::number || value->number < 0 || value->number > 1) {
-        throw ParseError("premise_guard.min_confidence must be in [0, 1]", value->line);
+    const auto length = [&](std::size_t low, std::size_t high) {
+      if (value.kind != Value::Kind::number || value.number < 1) {
+        throw ParseError("Expected positive integer for " + field, line);
       }
-      out.min_confidence = value->number;
-    }
-    read(map, "revisions", {"allow", "deny"}, "Invalid premise_guard.revisions ", out.revisions);
-    read(map, name, "fail_open", out.fail_open);
-  }
-
-  static void check_actions(Value& map, std::map<std::string, ActionRule>& out) {
-    want_map(map, "actions");
-    for (Entry& entry : map.map) {
-      const std::string& name = entry.key;
-      Value& value = entry.value;
-      const bool known = one_of(known_actions, name);
-      const std::string place = "actions." + name;
-      const std::string expected = " (expected \"ask\" or \"deny\")";
-      if (name.empty()) throw ParseError("Forbidden or empty action key \"\"", value.line);
-      ActionRule rule;
-      if (value.kind == Value::Kind::text) {
-        if (value.text != "ask" && value.text != "deny") {
-          throw ParseError("Invalid action decision " + in_quotes(value.text) + " for " + place + expected, value.line);
-        }
-        if (!known) {
-          throw ParseError("Unknown built-in action " + in_quotes(name) +
-                               "; custom actions must specify { decision, tools } or { decision, commands }",
-                           value.line);
-        }
-        rule.decision = value.text;
-      } else if (value.kind == Value::Kind::map) {
-        for (const Entry& key : value.map) {
-          if (!one_of(Words{"decision", "tools", "commands", "review"}, key.key)) {
-            throw ParseError("Unknown key " + in_quotes(key.key) + " in " + place, key.value.line);
-          }
-        }
-        const Value* const decision = find(value, "decision");
-        if (decision == nullptr) throw ParseError("Invalid decision in " + place + expected, value.line);
-        if (decision->kind != Value::Kind::text || (decision->text != "ask" && decision->text != "deny")) {
-          throw ParseError("Invalid decision " + in_quotes(shown(*decision)) + " in " + place + expected, decision->line);
-        }
-        rule.decision = decision->text;
-        const std::pair<const char*, std::vector<std::string>*> lists[] = {
-            {"tools", &rule.tools}, {"commands", &rule.commands}, {"review", &rule.review}};
-        for (const auto& [key, list] : lists) {
-          read(value, place + ".", key, *list);
-          for (const std::string& pattern : *list) {
-            if (trim(pattern).empty()) {
-              throw ParseError(place + "." + key + " entries must be non-empty strings", find(value, key)->line);
-            }
-          }
-        }
-        if (!known && rule.tools.empty() && rule.commands.empty()) {
-          throw ParseError("Custom action " + in_quotes(name) + " must specify at least one pattern in tools or commands",
-                           value.line);
-        }
-      } else {
-        throw ParseError("Invalid rule for " + place, value.line);
+      if (value.number < static_cast<double>(low) || value.number > static_cast<double>(high)) {
+        throw ParseError(field + " must be in [" + std::to_string(low) + ", " + std::to_string(high) + "]", line);
       }
-      out[name] = std::move(rule);
+      return static_cast<std::size_t>(value.number);
+    };
+    const auto choose = [&](Words known, const std::string& message) {
+      if (value.kind != Value::Kind::text || !one_of(known, value.text)) {
+        throw ParseError(message + in_quotes(value.text), line);
+      }
+      return value.text;
+    };
+    if (section.empty()) {
+      if (key == "mode") policy_.mode = choose({"enforce", "dry-run"}, "Invalid mode ");
+      else if (key == "preset") policy_.preset = choose({"coding-agent", "support-vault", "clinical-building-block", "custom"}, "Invalid preset ");
+      else if (key == "allow_subdir_relax") policy_.allow_subdir_relax = boolean();
+      else {
+        if (value.kind != Value::Kind::text || spaces(value.text).empty() || no_text(raw)) {
+          throw ParseError("Expected non-empty string for " + key, line);
+        }
+        if (key == "issuer") policy_.issuer = value.text;
+        if (key == "license") policy_.license = value.text;
+        if (key == "standard") policy_.standard = value.text;
+      }
+    } else if (section == "boundaries") {
+      auto& b = policy_.boundaries;
+      const std::string message = "Invalid " + field + " action ";
+      if (key == "tool_call") b.tool_call = choose({"off", "flag", "block_secrets", "redact", "block"}, message);
+      else if (key == "memory_write" && value.text == "verify_and_redact") b.memory_write = "redact";
+      else {
+        auto action = choose({"off", "flag", "redact", "block"}, message);
+        if (key == "memory_write") b.memory_write = action;
+        if (key == "input") b.input = action;
+        if (key == "tool_output") b.tool_output = action;
+        if (key == "stream_output") b.stream_output = action;
+      }
+    } else if (section == "redaction" || section == "pii_redaction") {
+      auto& p = policy_.pii_redaction;
+      if (key == "enabled") p.enabled = boolean();
+      if (key == "code_diff_immunity") p.code_diff_immunity = boolean();
+      if (key == "vault_enabled") p.vault_enabled = boolean();
+      if (key == "holdback_chars") p.holdback_chars = length(64, 1024);
+      if (key == "max_token_chars") p.max_token_chars = length(64, 16384);
+      if (key == "max_block_chars") p.max_block_chars = length(256, 65536);
+      if (key == "style") {
+        p.style = choose({"placeholder", "indexed-placeholder", "mask", "hash", "category-tag"}, "Unknown " + section + " style ");
+      }
+    } else {
+      auto& guard = policy_.premise_guard;
+      if (key == "enabled") guard.enabled = boolean();
+      if (key == "cue_gate") guard.cue_gate = boolean();
+      if (key == "fail_open") guard.fail_open = boolean();
+      if (key == "revisions") guard.revisions = choose({"allow", "deny"}, "Invalid " + field + " ");
+      if (key == "min_confidence") {
+        if (value.kind != Value::Kind::number || !(value.number >= 0 && value.number <= 1)) {
+          throw ParseError(field + " must be in [0, 1]", line);
+        }
+        guard.min_confidence = value.number;
+      }
     }
   }
 
-  std::vector<std::string_view> lines_;
-  std::string section_;
-  std::string group_;  // the map inside the section
-  Value* list_ = nullptr;
-  std::size_t list_indent_ = 0;
-  bool list_of_paths_ = false;
+  Policy policy_;
+  std::vector<Row> rows_;
+  std::size_t next_ = 0;
+  std::size_t last_ = 0;
+  std::size_t bad_byte_ = 0;
+  std::size_t limit_ = 2048;
+  bool opened_ = false;
+  bool closed_ = false;
+  bool has_version_ = false;
+  std::optional<List> paths_[2];
 };
 
 // ---- Paths
@@ -3021,20 +3226,35 @@ class PolicyReader {
 inline std::string normal_pattern(std::string_view pattern) {
   std::string path(pattern);
   std::replace(path.begin(), path.end(), '\\', '/');
-  if (starts_with(path, "./")) {
-    while (starts_with(path, "./")) path.erase(0, 2);
-    path.insert(0, 1, '/');
-  }
+  if (starts_with(path, "./")) path.erase(0, 1);
   const bool folder = path.size() > 1 && path.back() == '/';
   const std::string_view name = std::string_view(path).substr(0, path.size() - (folder ? 1 : 0));
   if (!path.empty() && name.find('/') == std::string_view::npos) path.insert(0, "**/");
-  if (folder) path += "**";
+  if (folder) {
+    path += "**";
+  } else if (starts_with(path, "/")) {
+    return path;  // a file at the top keeps its slash
+  }
   path.erase(0, (std::min)(path.find_first_not_of('/'), path.size()));
-  return path.find('/') != std::string::npos ? path : '/' + path;
+  return path == "**" || path.find('/') != std::string::npos ? path : '/' + path;
+}
+
+// A name such as .env.example stays open unless the pattern names its ending or closes the whole folder.
+inline constexpr std::string_view shown_endings[] = {".example", ".sample", ".template", ".defaults",
+                                                     ".dist",    ".schema", ".d.ts",     ".pub"};
+inline bool left_open(std::string_view path, std::string_view normal) {
+  if (normal == "**" || ends_with(normal, "/**")) return false;
+  const auto ends = [](std::string_view text, std::string_view ending) {
+    return text.size() >= ending.size() && to_lower(text.substr(text.size() - ending.size())) == ending;
+  };
+  for (const std::string_view ending : shown_endings) {
+    if (ends(path, ending)) return !ends(normal, ending);
+  }
+  return false;
 }
 
 // "a/./b//../c" becomes "a/c".
-inline std::string normal_path(std::string_view path) {
+inline std::string normal_path(std::string_view path, bool folder = false) {
   std::string all(path);
   std::replace(all.begin(), all.end(), '\\', '/');
   std::vector<std::string_view> names;
@@ -3044,6 +3264,7 @@ inline std::string normal_path(std::string_view path) {
     const std::string_view name = text.substr(at, end - at);
     at = end + 1;
     if (name.empty() || name == ".") continue;
+    if (folder && name == "..") throw ParseError("Use a folder path without ..");
     if (name != "..") {
       names.push_back(name);
     } else if (!names.empty() && names.back() != "..") {
@@ -3057,13 +3278,17 @@ inline std::string normal_path(std::string_view path) {
   return out;
 }
 
-// Goes through the path once and keeps all places in the pattern where it can be, so that no pattern takes long.
-inline bool fits_pattern(std::string_view path, std::string_view pattern) {
+// Goes through the path once and keeps all places in the pattern where it can be, so that no pattern takes long: the time
+// grows with the length of the pattern times the length of the path. A pattern that fits a folder of the path closes the
+// path, as in .gitignore.
+inline bool fits_pattern(std::string_view path, std::string_view pattern, bool bytes) {
   enum class Part { letter, any_letter, name, anything, folders };
   struct Place {
     Part part;
     char32_t letter;
   };
+  // Only A to Z have a second form in a path, on every system.
+  const auto lowered = [](char32_t letter) -> char32_t { return letter < 0x80 ? lower(static_cast<unsigned char>(letter)) : letter; };
   std::string normal = normal_pattern(pattern);
   if (normal[0] == '/') normal.erase(0, 1);
   std::vector<Place> places;
@@ -3081,8 +3306,8 @@ inline bool fits_pattern(std::string_view path, std::string_view pattern) {
     } else if (rest[0] == '?') {
       places.push_back({Part::any_letter, 0});
     } else {
-      length = char_length(normal, at);
-      places.push_back({Part::letter, fold(code_point(normal, at, length))});
+      length = bytes ? 1 : char_length(normal, at);
+      places.push_back({Part::letter, lowered(bytes ? byte_at(normal, at) : code_point(normal, at, length))});
     }
     at += length;
   }
@@ -3099,8 +3324,8 @@ inline bool fits_pattern(std::string_view path, std::string_view pattern) {
   here[0] = true;
   pass(here);
   for (std::size_t at = 0; at < path.size();) {
-    const std::size_t length = char_length(path, at);
-    const char32_t letter = fold(code_point(path, at, length));
+    const std::size_t length = bytes ? 1 : char_length(path, at);
+    const char32_t letter = lowered(bytes ? byte_at(path, at) : code_point(path, at, length));
     std::vector<bool> next(places.size() + 1, false);
     for (std::size_t n = 0; n < places.size(); ++n) {
       const Part part = places[n].part;
@@ -3117,64 +3342,9 @@ inline bool fits_pattern(std::string_view path, std::string_view pattern) {
     here.swap(next);
     pass(here);
     at += length;
+    if (here[places.size()] && at < path.size() && path[at] == '/') return true;  // it fits a folder above the file
   }
-  return here[places.size()];
-}
-
-inline void PolicyReader::check_redaction(Value& map, PiiRedaction& out) {
-  want_map(map, "pii_redaction");
-  only(map, {"enabled", "presets", "categories", "style", "code_diff_immunity", "holdback_chars", "max_token_chars",
-             "max_block_chars", "vault_enabled", "vault_allow_tools", "deny_paths", "allowlist", "denylist"},
-       "Unknown pii_redaction key ");
-  const std::string name = "pii_redaction.";
-  read(map, name, "enabled", out.enabled);
-  read(map, name, "presets", out.presets);
-  for (const std::string& preset : out.presets) {
-    if (!one_of(Words{"pii", "financial", "clinical", "secrets"}, preset)) {
-      throw ParseError("Unknown PII preset " + in_quotes(preset), find(map, "presets")->line);
-    }
-  }
-  if (const Value* const value = find(map, "categories")) {
-    std::vector<std::string> categories;
-    read(map, name, "categories", categories);
-    for (const std::string& category : categories) {
-      if (category != own_word && !one_of(secret_kinds, category) && !one_of(financial_kinds, category) &&
-          !one_of(clinical_kinds, category) && !one_of(personal_kinds, category)) {
-        throw ParseError("Unknown PII category " + in_quotes(category), value->line);
-      }
-    }
-    out.categories = std::move(categories);
-  }
-  read(map, "style", {"placeholder", "indexed-placeholder", "mask", "hash", "category-tag"}, "Unknown redaction style ",
-       out.style);
-  read(map, name, "code_diff_immunity", out.code_diff_immunity);
-  read(map, name, "holdback_chars", 64, 1024, out.holdback_chars);
-  read(map, name, "max_token_chars", 64, 16384, out.max_token_chars);
-  read(map, name, "max_block_chars", 256, 65536, out.max_block_chars);
-  read(map, name, "vault_enabled", out.vault_enabled);
-  if (Value* const value = find(map, "vault_allow_tools")) {
-    if (value->kind == Value::Kind::list && !value->list.empty()) {
-      throw ParseError("pii_redaction.vault_allow_tools must map tool names to explicit argument-key arrays", value->line);
-    }
-    if (value->kind != Value::Kind::list && value->kind != Value::Kind::map) {
-      throw ParseError("Invalid pii_redaction.vault_allow_tools map", value->line);
-    }
-    for (const Entry& tool : value->map) {
-      read(*value, name + "vault_allow_tools.", tool.key, out.vault_allow_tools[tool.key]);
-    }
-  }
-  read(map, name, "deny_paths", out.deny_paths);
-  for (std::string& pattern : out.deny_paths) pattern = normal_pattern(pattern);
-  read(map, name, "allowlist", out.allowlist);
-  read(map, name, "denylist", out.denylist);
-  for (const std::string& word : out.denylist) {
-    const std::size_t length = count_chars(word);
-    if (length > out.max_token_chars) {
-      throw ParseError("pii_redaction.denylist literal length (" + std::to_string(length) + ") exceeds max_token_chars (" +
-                           std::to_string(out.max_token_chars) + ")",
-                       find(map, "denylist")->line);
-    }
-  }
+  return here[places.size()] && !left_open(path, normal);
 }
 
 // ---- Two files together
@@ -3227,6 +3397,8 @@ inline std::vector<std::string> Policy::effective_categories() const {
 
 inline Policy parse_policy(std::string_view markdown) { return detail::PolicyReader(markdown).read(); }
 
+inline Policy parse_subfolder_policy(std::string_view markdown) { return detail::PolicyReader(markdown).read(true); }
+
 inline ParseResult try_parse_policy(std::string_view markdown) noexcept {
   ParseResult result;
   try {
@@ -3243,13 +3415,49 @@ inline ParseResult try_parse_policy(std::string_view markdown) noexcept {
   return result;
 }
 
-inline Policy merge_policies(const Policy& parent, const Policy& child) {
-  if (parent.allow_subdir_relax) {
-    Policy out = child;
-    out.allow_subdir_relax = child.allow_subdir_relax;
-    return out;
+namespace detail {
+
+inline std::string subfolder(std::string_view child_folder) {
+  const std::string folder = normal_path(child_folder, true);
+  if (starts_with(folder, "!") || folder.find_first_of("*?{}") != std::string::npos) {
+    throw ParseError("Use a literal folder name without *, ?, braces or a leading !");
   }
+  return folder;
+}
+
+inline Policy join(const Policy& parent, const Policy& child, const std::string& folder) {
   Policy out = parent;
+  if (child.written.defaults || child.pii_redaction.deny_paths.empty()) return out;
+  std::vector<std::string> below;
+  for (const std::string& pattern : child.pii_redaction.deny_paths) {
+    detail::PolicyReader::check_pattern(pattern, 0);
+    const std::string normal = detail::normal_pattern(pattern);
+    below.push_back(folder.empty() ? normal : folder + '/' + normal.substr(detail::starts_with(normal, "/") ? 1 : 0));
+  }
+  out.pii_redaction.deny_paths = detail::unique_paths(parent.pii_redaction.deny_paths, below);
+  out.written.defaults = false;
+  return out;
+}
+
+}  // namespace detail
+
+inline Policy merge_policies(const Policy& parent, const Policy& child, std::string_view child_folder) {
+  return detail::join(parent, child, detail::subfolder(child_folder));
+}
+
+inline Policy merge_policies(const Policy& parent, std::string_view child_markdown, std::string_view child_folder) {
+  const std::string folder = detail::subfolder(child_folder);
+  return detail::join(parent, parse_subfolder_policy(child_markdown), folder);
+}
+
+inline Policy merge_policies(const Policy& parent, const Policy& child) {
+  return merge_policies(parent, child, "");
+}
+
+inline Policy combine_policies(const Policy& parent, const Policy& child) {
+  Policy out = parent;
+  out.allow_subdir_relax = false;
+  out.written = Written();
   if (child.mode == "enforce") out.mode = "enforce";
   if (child.preset == "custom") out.preset = "custom";
 
@@ -3282,7 +3490,7 @@ inline Policy merge_policies(const Policy& parent, const Policy& child) {
   pii.max_token_chars = (std::max)(pii.max_token_chars, lower.max_token_chars);
   pii.max_block_chars = (std::max)(pii.max_block_chars, lower.max_block_chars);
   pii.vault_enabled = pii.vault_enabled && lower.vault_enabled;
-  pii.deny_paths = detail::together(pii.deny_paths, lower.deny_paths);
+  pii.deny_paths = detail::unique_paths(pii.deny_paths, lower.deny_paths);
   pii.denylist = detail::together(pii.denylist, lower.denylist);
   const auto in_both = [](const std::vector<std::string>& list, const std::vector<std::string>& other) {
     std::vector<std::string> kept;
@@ -3307,27 +3515,23 @@ inline Policy merge_policies(const Policy& parent, const Policy& child) {
   guard.min_confidence = (std::min)(guard.min_confidence, guard_below.min_confidence);
   if (guard_below.revisions == "deny") guard.revisions = "deny";
   guard.fail_open = guard.fail_open && guard_below.fail_open;
-
-  for (const auto& [name, rule] : child.actions) {
-    const auto [place, is_new] = out.actions.emplace(name, rule);
-    if (is_new) continue;
-    ActionRule& ours = place->second;
-    if (rule.decision == "deny") ours.decision = "deny";
-    ours.tools = detail::together(ours.tools, rule.tools);
-    ours.commands = detail::together(ours.commands, rule.commands);
-    ours.review = detail::together(ours.review, rule.review);
-  }
   return out;
 }
 
 inline bool match_deny_path(std::string_view path, const std::vector<std::string>& patterns) {
   const std::string normal = detail::normal_path(path);
-  return std::any_of(patterns.begin(), patterns.end(),
-                     [&](const std::string& pattern) { return detail::fits_pattern(normal, pattern); });
+  const bool bytes = !detail::valid_utf8(path);
+  bool matched = false;
+  for (const auto& pattern : patterns) {
+    detail::PolicyReader::check_pattern(pattern, 0);
+    if (!matched && !normal.empty()) matched = detail::fits_pattern(normal, pattern, bytes);
+  }
+  return matched;
 }
 
 inline std::string convert_guardrails(std::string_view markdown) {
   using detail::PolicyReader;
+  if (detail::starts_with(markdown, "\xEF\xBB\xBF")) markdown.remove_prefix(3);  // a byte order mark
   std::string source;
   for (std::size_t at = 0; at < markdown.size(); ++at) {
     if (markdown.substr(at, 2) != "\r\n") source += markdown[at];
@@ -3335,6 +3539,13 @@ inline std::string convert_guardrails(std::string_view markdown) {
   std::string_view body = source;
   std::string mode = "enforce";
   std::vector<std::string> paths = PiiRedaction().deny_paths;
+  // A pattern of the old file, in the form that this format reads. One that would close nothing is a mistake there too.
+  const auto taken = [&paths](const std::vector<std::string>& patterns, std::size_t line) {
+    for (const std::string& pattern : patterns) {
+      PolicyReader::check_pattern(pattern, line);
+      paths = detail::together(paths, {detail::normal_pattern(pattern)});
+    }
+  };
   const auto after = [](std::string_view line, std::string_view key) { return PolicyReader::without_comment(line.substr(key.size())); };
   if (detail::starts_with(body, "---\n")) {
     std::vector<std::string_view> head;
@@ -3353,29 +3564,28 @@ inline std::string convert_guardrails(std::string_view markdown) {
     for (std::size_t n = 0; n < head.size(); ++n) {
       const std::string_view line = head[n];
       if (detail::starts_with(line, "mode:")) {
-        const detail::Value value = PolicyReader::scalar(after(line, "mode:"), n + 2, false);
+        const detail::Value value = PolicyReader::scalar(after(line, "mode:"), n + 2, "");
         if (value.text == "enforce" || value.text == "dry-run") mode = value.text;
         in_paths = false;
       } else if (detail::starts_with(line, "deny_paths:")) {
-        const detail::Value value = PolicyReader::scalar(after(line, "deny_paths:"), n + 2, false);
+        const detail::Value value = PolicyReader::scalar(after(line, "deny_paths:"), n + 2, "");
         in_paths = value.text.empty() && value.kind == detail::Value::Kind::text;
-        paths = detail::together(paths, value.kind == detail::Value::Kind::list ? value.list : std::vector<std::string>());
+        if (value.kind == detail::Value::Kind::list) taken(value.list, n + 2);
       } else if (in_paths && detail::starts_with(line, "- ")) {
-        const detail::Value value = PolicyReader::scalar(line.substr(2), n + 2, false);
+        const detail::Value value = PolicyReader::scalar(line.substr(2), n + 2, "");
         if (value.kind != detail::Value::Kind::text) throw ParseError("Invalid deny_paths item in source policy", n + 2);
-        paths = detail::together(paths, {value.text});
+        taken({value.text}, n + 2);
       } else if (!line.empty() && line[0] != '#') {
         in_paths = false;
       }
     }
   }
-  std::string out = "---\nguards_spec: \"1.0\"\nmode: " + mode +
-                    "\nboundaries:\n  input: redact\n  tool_call: block_secrets\n  tool_output: redact\n"
-                    "  stream_output: redact\n  memory_write: verify_and_redact\npii_redaction:\n"
-                    "  presets: [secrets, pii, financial, clinical]\n  deny_paths:\n";
+  // The new file says only what differs from the defaults, in the short form: ".env" for "**/.env".
+  std::string out = "---\nguards_spec: \"1.0\"\nmode: " + mode + "\ndeny_paths:\n";
   for (const std::string& path : paths) {
-    out += "    - \"";
-    for (const char c : path) out += c == '\\' || c == '"' ? std::string{'\\', c} : std::string{c};
+    const bool any_folder = detail::starts_with(path, "**/") && path.find('/', 3) == std::string::npos;
+    out += "  - \"";
+    for (const char c : std::string_view(path).substr(any_folder ? 3 : 0)) out += c == '"' ? std::string("\\\"") : std::string{c};
     out += "\"\n";
   }
   body = detail::trim(body);

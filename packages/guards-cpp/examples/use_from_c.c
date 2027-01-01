@@ -5,7 +5,7 @@
 #include <string.h>
 
 int main(void) {
-  const char *markdown = "---\nguards_spec: \"1.0\"\npii_redaction:\n  deny_paths: [\"**/.env\"]\n---\n";
+  const char *markdown = "---\nguards_spec: \"1.0\"\ndeny_paths: [\".env\"]\n---\n";
   const char *text = "DB_PASSWORD=Tr0ub4dor&3!xK#9 for alice@company.rs";
   guards_policy *policy = NULL;
   guards_text out = {NULL, 0};

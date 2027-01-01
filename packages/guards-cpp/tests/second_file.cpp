@@ -8,9 +8,12 @@
 #include <functional>
 #include <initializer_list>
 #include <iterator>
+#include <locale>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>

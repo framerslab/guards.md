@@ -15,16 +15,17 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 // The file on the first screen. A line with a name lights up when a call meets it.
 const file = [
   '---',
-  'guards_spec: "1.0"',
-  'mode: enforce',
+  'guards_spec: "1.1"',
+  'actions:',
+  ['publish', '  publish_package: deny'],
+  ['data', '  delete_data: deny'],
+  ['remove', '  delete_files: deny'],
+  ['push', '  push_code: ask'],
   'deny_paths:',
   ['env', '  - ".env"'],
   '  - ".env.*"',
   '  - "*.pem"',
   '  - "*.key"',
-  '  - "*id_rsa*"',
-  '  - "*id_ed25519*"',
-  '  - "*id_ecdsa*"',
   '# MCP servers, your app',
   'boundaries:',
   ['send', '  tool_call: block_secrets'],
@@ -37,8 +38,17 @@ const policy = file.map(plain).join('\n') + '\n';
 
 // One tab each. A call is [what the agent tries, the answer when it is refused, the line of the file that answers, the text that
 // comes back when something was taken out of it]. "self" is the file itself, which an agent may not change. A call without an
-// answer runs.
+// answer runs. In the place of the answer, { asks } is a call that waits for a person.
 const stories = [
+  { id: 'actions', name: 'Actions', asks: 'agent',
+    says: 'The file says what an agent may not do, and what waits for your yes. A command is followed to what it starts: <code>npm run release</code> is refused because it runs <code>npm publish</code>.',
+    calls: [
+      ['npm test'],
+      ['npm run release', 'which runs `npm publish`', 'publish'],
+      ['psql -c "DROP TABLE users"', 'actions.delete_data refused', 'data'],
+      ['git clean -fd', 'git has no copy of notes.md', 'remove'],
+      ['git push origin main', { asks: 'actions.push_code asks you first' }, 'push'],
+    ] },
   { id: 'files', name: 'Files', asks: 'agent',
     says: 'This file closes <code>.env</code> files and private keys. Opening one by name is refused, and so is a search that would print a line of one.',
     calls: [
@@ -48,49 +58,40 @@ const stories = [
       ['grep -r KEY src'],
       ['npm test'],
     ] },
-  { id: 'publish', name: 'Publishing', asks: 'agent',
-    says: 'Tools use their own login, and programs can load <code>.env</code>. The two calls that print it are refused.',
+  { id: 'programs', name: 'Programs', asks: 'agent',
+    says: 'Programs can load <code>.env</code> and use what is in it. The two calls that print it are refused.',
     calls: [
-      ['npm publish'],
-      ['node --env-file=.env publish.mjs'],
+      ['node --env-file=.env server.mjs'],
       ['node --env-file=.env -p process.env', 'would print what it loads from ".env"', 'env'],
       ['docker compose --env-file .env up'],
       ['docker compose --env-file .env config', 'deny_paths blocked Bash on ".env"', 'env'],
+      ['npm run build'],
     ] },
   { id: 'rules', name: 'Its own rules', asks: 'agent',
-    says: 'Edits of the list, the check and the settings that start it are refused, and so are shell commands that would change them.',
+    says: 'Edits of the list, the check and the settings that start it are refused, and so is a commit with <code class="nb">--no-verify</code>.',
     calls: [
       ['edit README.md'],
       ['edit GUARDS.md', 'self-protection blocked Edit on "GUARDS.md"', 'self'],
       ['rm -rf .guards', 'self-protection blocked Bash on ".guards"', 'self'],
-      ['echo {} > .claude/settings.json', 'self-protection blocked Bash on ".claude/settings.json"', 'self'],
-      ['npm run lint'],
-    ] },
-  { id: 'git', name: 'Git', asks: 'agent',
-    says: '<code>git add</code> on a closed file is refused, with <code>-f</code> too, and so is a commit with <code class="nb">--no-verify</code>.',
-    calls: [
-      ['git add src'],
-      ['git add -f .env', 'deny_paths blocked Bash on ".env"', 'env'],
       ['git commit -m "fix"'],
       ['git commit --no-verify', 'self-protection blocked git commit --no-verify bypass', 'self'],
-      ['git push'],
     ] },
   { id: 'mcp', name: 'MCP', asks: 'mcp',
-    says: 'An MCP server opens files on its own. A small program in front of each server holds it to the same file.',
+    says: 'An MCP server acts on its own. A small program in front of each server holds it to the same file, and takes keys out of its answers.',
     calls: [
       ['files.read("README.md")'],
       ['files.read(".env")', 'deny_paths blocked MCP tool "read" on ".env"', 'env'],
+      ['db.drop_table("users")', 'actions.delete_data refused', 'data'],
       ['chat.send("password: …")', 'tool_call (block_secrets) blocked MCP tool "send"', 'send'],
       ['logs.tail(20)', null, 'output', 'retry with key [STRIPE_KEY_REDACTED]'],
-      ['tickets.search("login")'],
     ] },
   { id: 'app', name: 'Your app', asks: 'library',
     says: 'In your own code, the JavaScript library checks each tool call of your model, and each reply while it is being written.',
     calls: [
       ['read_file("README.md")'],
       ['read_file(".env")', 'GUARDS_DENY_PATH', 'env'],
+      ['publish_package("shop")', 'GUARDS_ACTION_DENIED', 'publish'],
       ['send_mail("password: …")', 'GUARDS_TOOL_CALL_SECRET_BLOCKED', 'send'],
-      ['post("The build is green")'],
       ['reply("Your key is sk-proj-9K8m…")', null, 'stream', 'Your key is [OPENAI_KEY_REDACTED]'],
     ] },
 ];
@@ -110,16 +111,17 @@ const tabs = (kind, label, list) => `<div class="tabs" role="tablist" aria-label
   `  <button type="button" class="tab" role="tab" id="${kind}-tab-${t.id}" aria-controls="${kind}-${t.id}" aria-selected="${i === 0}" tabindex="${i ? -1 : 0}" data-tab="${t.id}">${t.name}</button>`).join('\n') + '\n</div>';
 
 const shown = (lines) => lines.map((line) => {
-  if (Array.isArray(line)) return `<span class="held${/^(output|stream)$/.test(line[0]) ? ' is-clean' : ''}" data-line="${line[0]}"${line[0] === 'env' ? ' data-lit' : ''}>${text(line[1])}</span>`;
+  if (Array.isArray(line)) return `<span class="held${/^(push|output|stream)$/.test(line[0]) ? ' is-clean' : ''}" data-line="${line[0]}"${line[0] === 'publish' ? ' data-lit' : ''}>${text(line[1])}</span>`;
   return /^(---|# )/.test(line) ? `<span class="md-mark">${text(line)}</span>` : text(line);
 }).join('\n');
 const copy = (id, what) => `<button type="button" class="copy-key" data-copy-target="#${id}" aria-label="${what}">Copy</button>`;
 
 const callOf = ([ask, no, line, clean]) => {
   const by = line ? ` data-by="${line}"` : '';
-  const answer = no ? `<strong>refused</strong> <span class="why">${code(no)}</span>`
+  const answer = no?.asks ? `<strong>waits</strong> <span class="why">${code(no.asks)}</span>`
+    : no ? `<strong>refused</strong> <span class="why">${code(no.replaceAll('`', ''))}</span>`
     : clean ? `<strong>runs</strong> <span class="why">${text(clean)}</span>` : 'runs';
-  return `    <li class="call ${no ? 'is-refused' : clean ? 'is-clean' : 'is-run'}"${by}><code class="ask"><span>${code(ask)}</span></code> <span class="answer">${answer}</span></li>`;
+  return `    <li class="call ${no?.asks ? 'is-clean' : no ? 'is-refused' : clean ? 'is-clean' : 'is-run'}"${by}><code class="ask"><span>${code(ask)}</span></code> <span class="answer">${answer}</span></li>`;
 };
 const storyOf = (s, i) => `<div class="story" role="tabpanel" id="story-${s.id}" aria-labelledby="story-tab-${s.id}"${i ? ' hidden' : ''}>
   <p class="story-says">${s.says}</p>
@@ -193,7 +195,8 @@ try {
   put('src/config.ts', 'export const port = 3000;\n');
   put('README.md', '# Example\n');
   put('GUARDS.md', policy); // The file of the page is what all of the programs below read.
-  put('package.json', '{"scripts":{"test":"node -v","build":"node -v","lint":"node -v"}}\n');
+  put('package.json', '{"scripts":{"test":"node -v","build":"node -v","release":"npm run build && npm publish"}}\n');
+  put('.gitignore', '.env*\n');
   const env = { ...process.env, HOME: own, USERPROFILE: own, CLAUDE_PROJECT_DIR: project, GIT_CONFIG_GLOBAL: os.devNull };
   const ran = (command, args, options = {}) => {
     const r = spawnSync(command, args, { cwd: project, encoding: 'utf8', env, timeout: 60000, ...options });
@@ -204,6 +207,10 @@ try {
   const made = ran(process.execPath, [path.join(root, 'packages', 'guards-cli', 'guards-md.mjs'), 'init', '--hooks']);
   if (made.status !== 0) throw new Error(made.stderr || made.stdout);
   if (fs.readFileSync(path.join(project, 'GUARDS.md'), 'utf8') !== policy) throw new Error('The installer changed the example file');
+  // Everything is committed but one note.
+  ran('git', ['add', '-A']);
+  ran('git', ['-c', 'user.name=shop', '-c', 'user.email=shop@example.com', 'commit', '-q', '-m', 'shop']);
+  put('notes.md', 'not committed yet\n');
 
   // What each program answers: { refused } with its words, { runs } with what came back, or { runs: '' }.
   const agent = (ask) => {
@@ -211,7 +218,8 @@ try {
     const call = edit ? { tool_name: 'Edit', tool_input: { file_path: path.join(project, edit), old_string: 'a', new_string: 'b' } } : { tool_name: 'Bash', tool_input: { command: ask } };
     const r = ran(process.execPath, ['.guards/deny-paths-hook.mjs', '--agent', 'claude', '--event', 'pre'], { input: JSON.stringify({ hook_event_name: 'PreToolUse', cwd: project, ...call }) });
     if (r.status !== 0 && r.status !== 2) throw new Error(`The check ended with ${r.status} on: ${ask}\n${r.stderr}`);
-    return r.status === 2 ? { refused: r.stderr } : { runs: '' };
+    const asked = /"permissionDecision":"ask"/.test(r.stdout) && JSON.parse(r.stdout).permissionDecisionReason;
+    return r.status === 2 ? { refused: r.stderr } : asked ? { asks: asked } : { runs: '' };
   };
 
   const { createGuardPipeline, parseGuardsPolicy } = await import(pathToFileURL(path.join(root, 'packages', 'guards-cli', 'guards-core.mjs')));
@@ -267,8 +275,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   for (const story of stories) {
     for (const [ask, no, , clean] of story.calls) {
       const said = story.asks === 'mcp' ? servers.get(ask) : story.asks === 'library' ? await library(ask) : agent(ask);
-      const right = no ? said.refused?.includes(no) : said.runs === (clean ?? '');
-      if (!right) wrong.push(`${story.name}: ${ask}\n  the page: ${no ?? clean ?? 'runs'}\n  the program: ${said.refused ?? (said.runs || 'runs')}`);
+      const right = no?.asks ? said.asks?.includes(no.asks) : no ? said.refused?.includes(no) : said.runs === (clean ?? '');
+      if (!right) wrong.push(`${story.name}: ${ask}\n  the page: ${no?.asks ?? no ?? clean ?? 'runs'}\n  the program: ${said.refused ?? said.asks ?? (said.runs || 'runs')}`);
     }
   }
 } finally {

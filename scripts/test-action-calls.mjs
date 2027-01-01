@@ -69,9 +69,9 @@ for (const row of calls) {
 }
 {
   const many = `${"execSync('true');\n".repeat(300)}execSync('git push');\n`;
-  const covered = coveringAction(policies.push, { toolName: 'Bash', toolArgs: { command: `cat > s.js <<'EOF'\n${many}EOF\nnode s.js` } });
+  const res = pipelines.push.guardToolCall({ toolName: 'Bash', args: { command: `cat > s.js <<'EOF'\n${many}EOF\nnode s.js` } });
   total += 1;
-  if (!covered || covered.decision !== 'deny' || covered.name !== 'unreadable') wrong.push(`commandsOfProgram >300 limit: ${JSON.stringify(covered)}`);
+  if (res.allowed || res.action !== 'unreadable' || res.actionDecision !== 'deny') wrong.push(`commandsOfProgram >300 limit: ${JSON.stringify(res)}`);
 }
 
 // ---- The installed check ----------------------------------------------------------------------------------------------------------

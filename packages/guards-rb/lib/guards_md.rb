@@ -171,10 +171,14 @@ module GuardsMd
   LOOPBACK_IP_RE = /(?<![.0-9A-Za-z])(?:127\.#{IPV4_OCTET}\.#{IPV4_OCTET}\.#{IPV4_OCTET}|0\.0\.0\.0|192\.0\.2\.#{IPV4_OCTET}|198\.51\.100\.#{IPV4_OCTET}|203\.0\.113\.#{IPV4_OCTET})(?![.0-9A-Za-z])/
 
   PENDING_QUOTED_PWD_RE = /["']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}(?:"[^"\r\n]{0,256}|'[^'\r\n]{0,256})\z/i
-  PENDING_CLI_PWD_RE = /--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})(?:"[^"\r\n]{0,256}|'[^'\r\n]{0,256})\z/i
+  PASSWORD_FLAG = /(?:--(?!(?:no|without|skip|disable|enable|prompt|ask)[-_.])(?:[A-Za-z0-9]+[-_.]){0,4}(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})|-D[A-Za-z0-9_.-]{1,48}\.(?:password|passwd|passphrase|pwd)=)/i
+  PENDING_CLI_PWD_RE = /#{PASSWORD_FLAG}(?:"[^"\r\n]{0,256}|'[^'\r\n]{0,256})\z/i
   PENDING_MYSQL_PWD_RE = /(?<=[ \t])-p(?:"[^"\r\n]{0,128}|'[^'\r\n]{0,128})\z/
   PENDING_URI_RE = /(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^ \t\r\n'"]{0,256}\z/i
-  PENDING_JWT_RE = /(?:^|[ \t\r\n'"(=,:])(eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2})\z/
+  PENDING_JWT_RE = /(?<![A-Za-z0-9_-])eyJ([A-Za-z0-9_-]{0,8192})(?:\.(?:e|ey|eyJ([A-Za-z0-9_-]{0,16384})(\.[A-Za-z0-9_-]{0,15})?)?)?\z/
+  DRAIN_WORD_RE = /\A[A-Za-z0-9_-]+/
+  DRAIN_BEARER_RE = /\A[A-Za-z0-9._~+\/=-]+/
+  DRAIN_ASSIGNMENT_RE = /\A[A-Za-z0-9_.\/+=-]+/
   ROUTING_CUE_RE = /(?:routing|aba|rtn|ach|wire|bank)/i
   MYSQL_CUE_RE = /(?:\A|[^A-Za-z0-9_])(?:mysql|mysqldump|mysqladmin|mariadb)(?:\z|[^A-Za-z0-9_])/i
 
@@ -242,8 +246,9 @@ module GuardsMd
       category: "JWT_BEARER",
       secret: true,
       post: false,
-      re: /(?<![A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]{10,512}\.eyJ[A-Za-z0-9_-]{10,1024}\.[A-Za-z0-9_-]{10,512})(?![A-Za-z0-9_-])/,
-      group: 1
+      re: /(?<![A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]{6,8192}\.eyJ[A-Za-z0-9_-]{6,16384}\.[A-Za-z0-9_-]{16,})/,
+      group: 1,
+      drain: DRAIN_WORD_RE
     },
     {
       category: "DATABASE_URI",
@@ -302,10 +307,20 @@ module GuardsMd
       group: 1
     },
     {
-      category: "ENV_SECRET_ASSIGNMENT",
+      category: "API_KEY",
       secret: true,
       post: false,
-      re: /(?<![A-Za-z0-9_])(?:[A-Z0-9_]{1,40}_)?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET)[ \t]{0,8}=[ \t]{0,8}["']?([A-Za-z0-9_.\/+=-]{12,256})["']?/,
+      re: /(?<![A-Za-z0-9_])(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+\/-]{16,}={0,2})(?![A-Za-z0-9._~+\/=-])/,
+      group: 1,
+      drain: DRAIN_BEARER_RE,
+      validate: ->(val, _m, _txt) { GuardsMd.valid_env_secret_value?(val) }
+    },
+    {
+      category: "ENV_SECRET_ASSIGNMENT",
+      drain: DRAIN_ASSIGNMENT_RE,
+      secret: true,
+      post: false,
+      re: /(?<![A-Za-z0-9_])(?:[A-Z0-9_]{1,40}_)?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET)[ \t]{0,8}=[ \t]{0,8}["']?([A-Za-z0-9_.\/+=-]{12,})["']?/,
       group: 1,
       validate: ->(val, _m, _txt) { GuardsMd.valid_env_secret_value?(val) }
     },
@@ -313,7 +328,7 @@ module GuardsMd
       category: "PASSWORD",
       secret: true,
       post: false,
-      re: /(?<![A-Za-z0-9_?&-])["']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}"([^"\r\n]{6,256})"/i,
+      re: /(?<![A-Za-z0-9_.?&-])["']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}"([^"\r\n]{6,256})"/i,
       group: 2,
       validate: ->(val, m, txt) { GuardsMd.valid_password_kv?(m[1], val, m, txt) }
     },
@@ -321,7 +336,7 @@ module GuardsMd
       category: "PASSWORD",
       secret: true,
       post: false,
-      re: /(?<![A-Za-z0-9_?&-])["']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}'([^'\r\n]{6,256})'/i,
+      re: /(?<![A-Za-z0-9_.?&-])["']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}'([^'\r\n]{6,256})'/i,
       group: 2,
       validate: ->(val, m, txt) { GuardsMd.valid_password_kv?(m[1], val, m, txt) }
     },
@@ -329,7 +344,7 @@ module GuardsMd
       category: "PASSWORD",
       secret: true,
       post: false,
-      re: /(?<![A-Za-z0-9_?&-])["']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}([^ \t\r\n'"`,;]{6,256})/i,
+      re: /(?<![A-Za-z0-9_.?&-])["']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}([^ \t\r\n'"`,;]{6,256})/i,
       group: 2,
       validate: ->(val, m, txt) { GuardsMd.valid_password_kv?(m[1], val, m, txt) }
     },
@@ -337,7 +352,7 @@ module GuardsMd
       category: "PASSWORD",
       secret: true,
       post: false,
-      re: /(?:^|(?<=[ \t\r\n'"(]))(--(?:password|passwd|passphrase|pwd))(?:=|[ \t]{1,8})(?:"([^"\r\n]{6,256})"|'([^'\r\n]{6,256})'|([^ \t\r\n'"`;|&<>]{6,256}))/i,
+      re: /(?:^|(?<=[ \t\r\n'"(`]))(#{PASSWORD_FLAG})(?:"([^"\r\n]{8,256})"|'([^'\r\n]{8,256})'|([^ \t\r\n'"`;|&<>-][^ \t\r\n'"`;|&<>]{7,255}(?![^ \t\r\n'"`;|&<>])))/i,
       group: :first_non_nil_from_2,
       validate: ->(val, m, _txt) { GuardsMd.valid_password_value?(val, quoted: !m[2].nil? || !m[3].nil?) }
     },
@@ -919,13 +934,17 @@ module GuardsMd
       max_block = [holdback, pr["maxBlockChars"].to_i.positive? ? pr["maxBlockChars"].to_i : 4096].min
       left_limit = 96
       counts = pr["style"] == "indexed-placeholder" ? Hash.new(0) : nil
-      pem_active = expand_categories(pr).include?("PEM_PRIVATE_KEY")
+      categories = expand_categories(pr)
+      pem_active = categories.include?("PEM_PRIVATE_KEY")
+      jwt_active = categories.include?("JWT_BEARER")
+      token_room = 0
+      bearer_room = false
 
       left_context = +""
       buf = +""
       draining_pem = false
       pem_drain_tail = +""
-      draining_prefix_token = false
+      drain = nil
 
       chunks.each do |raw_chunk|
         next if raw_chunk.nil?
@@ -933,11 +952,11 @@ module GuardsMd
         chunk = raw_chunk.to_s
         next if chunk.empty?
 
-        if draining_prefix_token
-          chunk = chunk.sub(/\A[A-Za-z0-9_-]+/, "")
+        if drain
+          chunk = chunk.sub(drain, "")
           next if chunk.empty?
 
-          draining_prefix_token = false
+          drain = nil
         end
 
         if draining_pem
@@ -956,6 +975,13 @@ module GuardsMd
         end
 
         buf << chunk
+        letters = bearer_room ? /\A[A-Za-z0-9._~+\/-]+\z/ : /\A[A-Za-z0-9_-]+\z/
+        if chunk.length < token_room && letters.match?(chunk)
+          token_room -= chunk.length
+          next
+        end
+        token_room = 0
+        bearer_room = false
         next if buf.length <= holdback
 
         window = left_context + buf
@@ -997,11 +1023,26 @@ module GuardsMd
           next if oversized_emitted
         end
 
+        token_start = window.length
+        if jwt_active && (jwt = PENDING_JWT_RE.match(window)) && jwt.begin(0) >= base
+          token_start = jwt.begin(0)
+          if safe_cut >= token_start - base && !jwt[3]
+            token_room = 16_384 - jwt[2].length if jwt[2]
+            token_room = 8192 - jwt[1].length if jwt.end(1) == window.length
+          end
+          safe_cut = [safe_cut, token_start - base].min
+        end
+
         oversized_prefix_emitted = false
         buf_matches.each do |m|
-          next unless m[:finish] == window.length
+          next unless m[:finish] == window.length && m[:start] < token_start
 
-          if m[:category] == "CUSTOM_DENYLIST" && m[:prefix] && (m[:finish] - m[:start] >= max_token)
+          length = m[:finish] - m[:start]
+          if m[:drain] && length < max_token && safe_cut >= m[:start] - base
+            token_room = max_token - length
+            bearer_room = m[:drain] == DRAIN_BEARER_RE
+          end
+          if (m[:drain] || m[:prefix]) && length >= max_token
             prefix_len = m[:start] - base
             emitted = +""
             if prefix_len.positive?
@@ -1013,7 +1054,7 @@ module GuardsMd
             next_left = left_context + sample_matched
             left_context = next_left.length > left_limit ? next_left[-left_limit, left_limit] : next_left
             emitted << format_tag(m, window[m[:start]...m[:finish]], pr["style"], counts)
-            draining_prefix_token = true
+            drain = m[:drain] || DRAIN_WORD_RE
             buf = +""
             yield emitted unless emitted.empty?
             oversized_prefix_emitted = true
@@ -1026,9 +1067,6 @@ module GuardsMd
         [PENDING_QUOTED_PWD_RE, PENDING_CLI_PWD_RE, PENDING_MYSQL_PWD_RE, PENDING_URI_RE].each do |pending_re|
           pm = pending_re.match(window)
           safe_cut = [safe_cut, pm.begin(0) - base].min if pm && pm.begin(0) >= base
-        end
-        if (p_jwt = PENDING_JWT_RE.match(window)) && p_jwt.begin(1) >= base && (p_jwt.end(1) - p_jwt.begin(1) <= max_token)
-          safe_cut = [safe_cut, p_jwt.begin(1) - base].min
         end
 
         if safe_cut.positive? && safe_cut < buf.length && !stream_space?(buf[safe_cut - 1]) && !stream_space?(buf[safe_cut])
@@ -1072,7 +1110,7 @@ module GuardsMd
         yield piece unless piece.empty?
       end
 
-      return if draining_pem || draining_prefix_token || buf.empty?
+      return if draining_pem || drain || buf.empty?
 
       window = left_context + buf
       base = left_context.length
@@ -1083,7 +1121,7 @@ module GuardsMd
     end
 
     def valid_env_secret_value?(val)
-      return false if val.nil? || val.length < 12 || val.length > 256
+      return false if val.nil? || val.length < 12
       return false if val.start_with?("$")
       return false if ENV_SECRET_REJECT_LOWER[val.downcase]
 
@@ -1126,7 +1164,7 @@ module GuardsMd
     end
 
     def valid_password_kv?(key, val, match_data, full_text)
-      return false if key.nil? || key.empty?
+      return false if key.nil? || key.empty? || key.start_with?("-", ".")
       return false if key == "PWD" || key == "OLDPWD"
 
       lower_key = key.downcase
@@ -1386,7 +1424,7 @@ module GuardsMd
             next
           end
 
-          candidates << { category: cat, secret: rule[:secret], start: v_start, finish: v_end }
+          candidates << { category: cat, secret: rule[:secret], start: v_start, finish: v_end, drain: rule[:drain] }
           pos = v_end > m.begin(0) ? v_end : m.begin(0) + 1
         end
       end
@@ -1412,6 +1450,18 @@ module GuardsMd
       end
 
       return [[], immune] if candidates.empty?
+
+      # Keep the sign-in label and the longer end of the two matches.
+      tokens = {}
+      candidates.each { |m| tokens[m[:start]] = m if m[:category] == "JWT_BEARER" }
+      candidates.delete_if do |m|
+        token = tokens[m[:start]]
+        next false unless token && %w[API_KEY ENV_SECRET_ASSIGNMENT].include?(m[:category])
+
+        token[:finish] = [token[:finish], m[:finish]].max
+        token[:drain] = m[:drain] if m[:drain]
+        true
+      end
 
       sorted = candidates.sort do |a, b|
         if a[:secret] != b[:secret]

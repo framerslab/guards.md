@@ -329,6 +329,42 @@ class ConformanceTest {
     }
 
     @Test
+    void longSignInTokensAndKeysInPieces() {
+        String token = "";
+        for (int length : new int[] {1300, 3000, 9000}) {
+            token = "eyJ" + "Ab3_-Z.eyJ" + "z9P_".repeat(length / 4) + "." + "V7w_".repeat(4);
+            checkPieces("[" + token + "].", "[[JWT_BEARER_REDACTED]].");
+        }
+        checkPieces("Bearer " + token + ".+/==, ok", "Bearer [JWT_BEARER_REDACTED], ok");
+        checkPieces("AUTH_TOKEN=" + token + "=; ok", "AUTH_TOKEN=[JWT_BEARER_REDACTED]; ok");
+        checkPieces("eyJ" + "Ab3_-Z.eyJz9P_Q7." + "a".repeat(683) + ".", "[JWT_BEARER_REDACTED].");
+        checkPieces("Bearer " + "Xy3_".repeat(100), "Bearer [API_KEY_REDACTED]");
+        checkPieces("Basic " + "Q7+/".repeat(600) + "==; ok", "Basic [API_KEY_REDACTED]; ok");
+        String key = "sk-" + "proj-" + "Ab3Z".repeat(10);
+        checkPieces("密钥是" + key + "は" + key + "é", "密钥是[OPENAI_KEY_REDACTED]は[OPENAI_KEY_REDACTED]é");
+        checkPieces("--db-password S3cret" + "Passw0rd", "--db-password [PASSWORD_REDACTED]");
+        checkPieces("--no-password file" + "name.txt", "--no-password filename.txt");
+        checkPieces("--skip.password=file" + "name.txt", "--skip.password=filename.txt");
+
+        String header = "eyJ" + "eyJ".repeat(2730) + "-Z";
+        String body = ".eyJ" + "z9P_".repeat(4096);
+        String signature = "." + "V7w_".repeat(4);
+        assertEquals("[JWT_BEARER_REDACTED]", Guards.redact(header + body + signature));
+        for (String text : List.of("-" + token, header + "x" + body + signature, header + body + "x" + signature)) {
+            assertEquals(text, Guards.redact(text));
+        }
+        String incomplete = token.substring(0, token.length() - 1);
+        checkPieces(incomplete, incomplete);
+    }
+
+    private static void checkPieces(String text, String expected) {
+        assertEquals(expected, Guards.redact(text));
+        for (int size : new int[] {1, 4, 16, 64}) {
+            assertEquals(expected, String.join("", Guards.redactStream(splitFixedCharUnits(text, size))));
+        }
+    }
+
+    @Test
     void pemDrainUriDrainJwtDrainAndOversizedCustomDenylist() {
         String pemBegin = "-----" + "BEGIN PRIVATE KEY" + "-----";
         String pemEnd = "-----" + "END PRIVATE KEY" + "-----";
@@ -355,7 +391,7 @@ class ConformanceTest {
 
         StreamRedactor jwtSr = new StreamRedactor(32, 96, 64, 4096);
         String jwtOut =
-                jwtSr.push("eyJhbGciOiJIUzI1NiJ9." + "a".repeat(80))
+                jwtSr.push("eyJ" + "Ab3_-Z.eyJ" + "a".repeat(80) + "." + "b".repeat(16))
                         + jwtSr.push(";next=ok")
                         + jwtSr.flush();
         assertEquals("[JWT_BEARER_REDACTED];next=ok", jwtOut);
@@ -757,11 +793,12 @@ class ConformanceTest {
                 Guards.redact(overlapInput, overlapPol),
                 overlapSr.push(overlapInput) + overlapSr.flush());
 
-        // 9. Oversized single-chunk pending JWT (>16,385 chars) triggers fail-closed drain
+        // 9. The largest header and payload still need the start of a signature.
         StreamRedactor hugeJwtSr = new StreamRedactor(64, 96, 128, 4096);
         assertEquals(
                 "[JWT_BEARER_REDACTED];ok",
-                hugeJwtSr.push("eyJhbGciOiJIUzI1NiJ9." + "a".repeat(20000))
+                hugeJwtSr.push("eyJ" + "a".repeat(8192) + ".eyJ" + "b".repeat(16384))
+                        + hugeJwtSr.push("." + "c".repeat(32))
                         + hugeJwtSr.push(";ok")
                         + hugeJwtSr.flush());
 

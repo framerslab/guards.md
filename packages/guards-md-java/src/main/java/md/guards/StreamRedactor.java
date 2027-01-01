@@ -28,6 +28,8 @@ public final class StreamRedactor {
         ENV_VAL_DOUBLE,
         ENV_VAL_SINGLE,
         TOKEN,
+        BEARER,
+        ASSIGNMENT,
         CUSTOM_IDENT
     }
 
@@ -49,6 +51,8 @@ public final class StreamRedactor {
     private boolean ansiSgrDrain;
     private String leftContext = "";
     private String buf = "";
+    private int tokenRoom;
+    private boolean bearerRoom;
     private DrainMode drainMode = DrainMode.NONE;
     private String drainTail = "";
 
@@ -295,9 +299,19 @@ public final class StreamRedactor {
             } else {
                 return "";
             }
-        } else if (drainMode == DrainMode.CUSTOM_IDENT) {
+        } else if (drainMode == DrainMode.CUSTOM_IDENT
+                || drainMode == DrainMode.BEARER || drainMode == DrainMode.ASSIGNMENT) {
             int idx = 0;
-            while (idx < incoming.length() && Detectors.isCustomTokenChar(incoming.charAt(idx))) {
+            while (idx < incoming.length()) {
+                char ch = incoming.charAt(idx);
+                boolean keep = switch (drainMode) {
+                    case BEARER -> Detectors.isCustomTokenChar(ch) || ".~+/=".indexOf(ch) >= 0;
+                    case ASSIGNMENT -> " \t\r\n\013\f'\"`,;".indexOf(ch) < 0;
+                    default -> Detectors.isCustomTokenChar(ch);
+                };
+                if (!keep) {
+                    break;
+                }
                 idx++;
             }
             if (idx == incoming.length()) {
@@ -309,6 +323,14 @@ public final class StreamRedactor {
         }
 
         buf = buf + incoming;
+        if (incoming.length() < tokenRoom
+                && incoming.chars().allMatch(c -> Detectors.isCustomTokenChar((char) c)
+                        || (bearerRoom && ".~+/".indexOf(c) >= 0))) {
+            tokenRoom -= incoming.length();
+            return "";
+        }
+        tokenRoom = 0;
+        bearerRoom = false;
         String win = leftContext + buf;
         int base = leftContext.length();
         int bufCp = CodePoints.count(buf);
@@ -354,7 +376,26 @@ public final class StreamRedactor {
             }
         }
 
+        int tokenStart = win.length();
+        if (jwtActive) {
+            Matcher jwt = Detectors.PENDING_JWT_RE.matcher(win);
+            if (jwt.find() && jwt.start() >= base) {
+                tokenStart = jwt.start();
+                if (safeCut >= tokenStart - base && jwt.start(3) < 0) {
+                    if (jwt.start(2) >= 0) {
+                        tokenRoom = 16384 - (jwt.end(2) - jwt.start(2));
+                    } else if (jwt.end(1) == jwt.end()) {
+                        tokenRoom = 8192 - (jwt.end(1) - jwt.start(1));
+                    }
+                }
+                safeCut = Math.min(safeCut, tokenStart - base);
+            }
+        }
+
         for (Detectors.Hit m : bufMatches) {
+            if (m.start() >= tokenStart) {
+                continue;
+            }
             // Only the block limit above may start a PEM drain.
             if (m.end() == win.length() && !"PEM_PRIVATE_KEY".equals(m.category())) {
                 boolean canGrow = !"CUSTOM_DENYLIST".equals(m.category()) || m.isPrefix();
@@ -362,6 +403,14 @@ public final class StreamRedactor {
                     continue;
                 }
                 int matchCp = CodePoints.count(win, m.start(), win.length());
+                String left = win.substring(Math.max(0, m.start() - 96), m.start());
+                boolean bearer = ("JWT_BEARER".equals(m.category()) || "API_KEY".equals(m.category()))
+                        && Detectors.AFTER_BEARER_RE.matcher(left).find();
+                if (matchCp < effMaxToken && safeCut >= m.start() - base
+                        && (bearer || "JWT_BEARER".equals(m.category()))) {
+                    tokenRoom = effMaxToken - matchCp;
+                    bearerRoom = bearer;
+                }
                 if (matchCp >= effMaxToken) {
                     StringBuilder emitted = new StringBuilder();
                     String prefix = buf.substring(0, m.start() - base);
@@ -376,7 +425,18 @@ public final class StreamRedactor {
                             switch (m.category()) {
                                 case "CUSTOM_DENYLIST" -> DrainMode.CUSTOM_IDENT;
                                 case "DATABASE_URI" -> DrainMode.URI;
-                                case "ENV_SECRET_ASSIGNMENT", "PASSWORD" -> {
+                                case "JWT_BEARER", "API_KEY" -> {
+                                    if (bearer) {
+                                        yield DrainMode.BEARER;
+                                    }
+                                    if ("API_KEY".equals(m.category())) {
+                                        yield DrainMode.TOKEN;
+                                    }
+                                    yield Detectors.AFTER_SECRET_RE.matcher(left).find()
+                                            ? DrainMode.ASSIGNMENT : DrainMode.CUSTOM_IDENT;
+                                }
+                                case "ENV_SECRET_ASSIGNMENT" -> DrainMode.ASSIGNMENT;
+                                case "PASSWORD" -> {
                                     char prev = m.start() > 0 ? win.charAt(m.start() - 1) : '\0';
                                     if (prev == '"') {
                                         yield DrainMode.ENV_VAL_DOUBLE;
@@ -438,34 +498,6 @@ public final class StreamRedactor {
                     }
                 } else if (pqCp <= pq.maxCpLen()) {
                     safeCut = Math.min(safeCut, Math.max(0, pq.matchStart() - base));
-                }
-            }
-        }
-
-        if (jwtActive) {
-            Matcher jwtM = Detectors.PENDING_JWT_RE.matcher(win);
-            if (jwtM.find() && jwtM.group(1) != null) {
-                int start = jwtM.start(1);
-                if (start >= base) {
-                    int tokenCp = CodePoints.count(win, start, win.length());
-                    if (tokenCp > effMaxToken) {
-                        StringBuilder emitted = new StringBuilder();
-                        String prefix = buf.substring(0, start - base);
-                        if (!prefix.isEmpty()) {
-                            emitted.append(redactBufferWithLeftContext(leftContext, prefix));
-                        }
-                        Detectors.Hit jwtHit =
-                                new Detectors.Hit("JWT_BEARER", true, start, win.length(), false);
-                        emitted.append(
-                                Detectors.formatTag(
-                                        jwtHit, jwtM.group(1), scanOptions.style(), styleCounts));
-                        drainMode = DrainMode.TOKEN;
-                        drainTail = "";
-                        leftContext = CodePoints.tailCodePoints(leftContext + prefix, effLeft);
-                        buf = "";
-                        return emitted.toString();
-                    }
-                    safeCut = Math.min(safeCut, start - base);
                 }
             }
         }
@@ -579,6 +611,7 @@ public final class StreamRedactor {
      * @return Redacted remainder of the buffered stream, or {@code ""} if empty
      */
     public String flush() {
+        tokenRoom = 0;
         ansiSgrDrain = false;
         if (stripAnsi && !ansiCarry.isEmpty()) {
             String tailAnsi = Detectors.stripAnsiSgr(ansiCarry);

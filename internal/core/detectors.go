@@ -63,7 +63,11 @@ type detectorRule struct {
 
 const ipv4OctetPat = `(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])`
 
+const passwordFlag = `(?i:(--(?:[A-Za-z0-9]+[-_.]){0,4}(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})|-D[A-Za-z0-9_.-]{1,48}\.(?:password|passwd|passphrase|pwd)=))`
+
 var (
+	excludedPasswordFlag = regexp.MustCompile(`(?i)^--(?:no|without|skip|disable|enable|prompt|ask)[-_.]`)
+
 	pemBeginRe = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----`)
 	pemEndRe   = regexp.MustCompile(`-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----`)
 	ansiSGRRe  = regexp.MustCompile(`\x1b\[[0-9;]*m`)
@@ -73,7 +77,7 @@ var (
 		`(?i)^(?:await|return|typeof|new)[ \t\r\n(]`,
 	)
 	tightCodeExprPrefixRe = regexp.MustCompile(
-		`(?i)^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|system\.getenv|std::env|\$\{?[A-Za-z_]|<[A-Za-z_]|https?://|[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+|[A-Za-z_$][A-Za-z0-9_$.:]*\()`,
+		`(?i)^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|system\.getenv|std::env|\$\{?[A-Za-z_]|<[A-Za-z_]|https?://|[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+(?:$|[ \t]*[;,)\]}])|[A-Za-z_$][A-Za-z0-9_$.:]*\()`,
 	)
 	screamingEnvKeyRe     = regexp.MustCompile(`^[A-Z0-9_]*[A-Z][A-Z0-9_]*$`)
 	screamingEnvCodeRefRe = regexp.MustCompile(
@@ -298,7 +302,7 @@ var (
 			category:      "JWT_BEARER",
 			isSecret:      true,
 			stage:         "pre",
-			re:            regexp.MustCompile(`(eyJ([A-Za-z0-9_-]+)\.eyJ([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+))(?:$|[^A-Za-z0-9_-])`),
+			re:            regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(eyJ([A-Za-z0-9_-]{6,})\.eyJ([A-Za-z0-9_-]{6,})\.([A-Za-z0-9_-]{16,}))`),
 			boundaryGroup: 1,
 			valueGroup:    1,
 			leftCheck:     notJWTCharLeft,
@@ -309,7 +313,7 @@ var (
 				p1Len := submatches[5] - submatches[4]
 				p2Len := submatches[7] - submatches[6]
 				p3Len := submatches[9] - submatches[8]
-				return p1Len >= 6 && p1Len <= 512 && p2Len >= 6 && p2Len <= 1024 && p3Len >= 16 && p3Len <= 512
+				return p1Len <= 8192 && p2Len <= 16384 && p3Len >= 16
 			},
 		},
 		{
@@ -325,7 +329,7 @@ var (
 			category:      "API_KEY",
 			isSecret:      true,
 			stage:         "pre",
-			re:            regexp.MustCompile(`(Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,256}={0,2})(?:$|[^A-Za-z0-9._~+/=-])`),
+			re:            regexp.MustCompile(`(Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?:$|[^A-Za-z0-9._~+/=-])`),
 			boundaryGroup: 1,
 			valueGroup:    2,
 			leftCheck:     wordBoundaryLeft,
@@ -338,7 +342,7 @@ var (
 			isSecret: true,
 			stage:    "pre",
 			re: regexp.MustCompile(
-				"[\"']?([A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey))[\"']?[ \\t]{0,16}[:=][ \\t]{0,16}[\"']?([^ \\t\\r\\n\\v\\f'\"`,;]{12,256})[\"']?",
+				"[\"']?([A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey))[\"']?[ \\t]{0,16}[:=][ \\t]{0,16}[\"']?([^ \\t\\r\\n\\v\\f'\"`,;]{12,})[\"']?",
 			),
 			boundaryGroup: 1,
 			valueGroup:    2,
@@ -382,7 +386,7 @@ var (
 			category:      "PASSWORD",
 			isSecret:      true,
 			stage:         "pre",
-			re:            regexp.MustCompile("(--(?i:password|passwd|passphrase|pwd))(?:=|[ \\t]{1,8})\"([^\"\\r\\n]{8,256})\""),
+			re:            regexp.MustCompile(passwordFlag + "\"([^\"\\r\\n]{8,256})\""),
 			boundaryGroup: 1,
 			valueGroup:    2,
 			leftCheck:     cliLongFlagLeftCheck,
@@ -392,7 +396,7 @@ var (
 			category:      "PASSWORD",
 			isSecret:      true,
 			stage:         "pre",
-			re:            regexp.MustCompile("(--(?i:password|passwd|passphrase|pwd))(?:=|[ \\t]{1,8})'([^'\\r\\n]{8,256})'"),
+			re:            regexp.MustCompile(passwordFlag + "'([^'\\r\\n]{8,256})'"),
 			boundaryGroup: 1,
 			valueGroup:    2,
 			leftCheck:     cliLongFlagLeftCheck,
@@ -402,7 +406,7 @@ var (
 			category:      "PASSWORD",
 			isSecret:      true,
 			stage:         "pre",
-			re:            regexp.MustCompile("(--(?i:password|passwd|passphrase|pwd))(?:=|[ \\t]{1,8})([^ \\t\\r\\n\\v\\f'\"`;|&<>]{8,256})"),
+			re:            regexp.MustCompile(passwordFlag + "([^ \\t\\r\\n\\v\\f'\"`;|&<>-][^ \\t\\r\\n\\v\\f'\"`;|&<>]{7,255})(?:$|[ \\t\\r\\n\\v\\f'\"`;|&<>])"),
 			boundaryGroup: 1,
 			valueGroup:    2,
 			leftCheck:     cliLongFlagLeftCheck,
@@ -695,16 +699,19 @@ func notIPNeighborLeft(s string, byteIdx int) bool {
 
 func passwordKeyLeftCheck(s string, byteIdx int) bool {
 	r, ok := prevRune(s, byteIdx)
-	return !ok || (!isASCIIWord(r) && r != '-' && r != '?' && r != '&')
+	return !ok || (!isASCIIWord(r) && r != '-' && r != '.' && r != '?' && r != '&')
 }
 
 func cliLongFlagLeftCheck(s string, byteIdx int) bool {
+	if excludedPasswordFlag.MatchString(s[byteIdx:]) {
+		return false
+	}
 	r, ok := prevRune(s, byteIdx)
 	if !ok {
 		return true
 	}
 	switch r {
-	case ' ', '\t', '\r', '\n', '\'', '"', '(':
+	case ' ', '\t', '\r', '\n', '\'', '"', '(', '`':
 		return true
 	default:
 		return false
@@ -985,7 +992,11 @@ func ScanDeterministic(text string, opts ScanOptions) ([]Match, [][2]int) {
 				continue
 			}
 			if rule.validate != nil && !rule.validate(val, text, vStart, loc, pos) {
-				pos = advanceOneRune(text, m0Start)
+				if rule.category == "JWT_BEARER" {
+					pos += loc[5] // The second part can start another token.
+				} else {
+					pos = advanceOneRune(text, m0Start)
+				}
 				continue
 			}
 			candidates = append(candidates, Match{
@@ -1053,6 +1064,19 @@ func ScanDeterministic(text string, opts ScanOptions) ([]Match, [][2]int) {
 
 	if len(candidates) == 0 {
 		return nil, immune
+	}
+
+	// Keep the longer match, with the sign-in label even when a header adds padding.
+	tokens := make(map[int]bool)
+	for _, m := range candidates {
+		if m.Category == "JWT_BEARER" {
+			tokens[m.Start] = true
+		}
+	}
+	for i, m := range candidates {
+		if tokens[m.Start] && (m.Category == "API_KEY" || m.Category == "ENV_SECRET_ASSIGNMENT") {
+			candidates[i].Category = "JWT_BEARER"
+		}
 	}
 
 	sort.SliceStable(candidates, func(i, j int) bool {

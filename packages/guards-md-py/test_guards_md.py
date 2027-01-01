@@ -209,7 +209,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
         self.assertEqual(streamed, expected)
 
         jwt_chunks = [
-            "eyJhbGciOiJIUzI1NiJ9." + ("a" * 80),
+            "eyJ" + "Ab3_-Z.eyJ" + ("a" * 80) + "." + ("b" * 16),
             ";next=ok",
         ]
         self.assertEqual(
@@ -228,6 +228,35 @@ class GuardsMdConformanceTest(unittest.TestCase):
         self.assertEqual(guards_md.redact_one_pass("Contact alice@company.rs or bob@agency.py"), "Contact [EMAIL] or [EMAIL]")
         self.assertTrue(guards_md.match_deny_path(".ENV.production", ["**/.env.*"]))
         self.assertTrue(guards_md.match_deny_path("packages/api/.Env.Local", ["**/.env.*"]))
+
+    def test_long_sign_in_tokens_and_keys_in_pieces(self) -> None:
+        def check(text: str, expected: str) -> None:
+            self.assertEqual(guards_md.redact_one_pass(text), expected)
+            for size in (1, 4, 16, 64):
+                chunks = (text[i:i + size] for i in range(0, len(text), size))
+                self.assertEqual("".join(guards_md.guard_stream(chunks)), expected, size)
+
+        for length in (1300, 3000, 9000):
+            token = "eyJ" + "Ab3_-Z.eyJ" + "z9P_" * (length // 4) + "." + "V7w_" * 4
+            check("[" + token + "].", "[[JWT_BEARER_REDACTED]].")
+        check("Bearer " + token + ".+/==, ok", "Bearer [JWT_BEARER_REDACTED], ok")
+        check("AUTH_TOKEN=" + token + "=; ok", "AUTH_TOKEN=[JWT_BEARER_REDACTED]; ok")
+        check("eyJ" + "Ab3_-Z.eyJz9P_Q7." + "a" * 683 + ".", "[JWT_BEARER_REDACTED].")
+        check("Bearer " + "Xy3_" * 100, "Bearer [API_KEY_REDACTED]")
+        check("Basic " + "Q7+/" * 600 + "==; ok", "Basic [API_KEY_REDACTED]; ok")
+        key = "sk-" + "proj-" + "Ab3Z" * 10
+        check("密钥是" + key + "は" + key + "é", "密钥是[OPENAI_KEY_REDACTED]は[OPENAI_KEY_REDACTED]é")
+        check("--db-password S3cret" + "Passw0rd", "--db-password [PASSWORD_REDACTED]")
+        check("--no-password file" + "name.txt", "--no-password filename.txt")
+        check("--skip.password=file" + "name.txt", "--skip.password=filename.txt")
+
+        header = "eyJ" + "eyJ" * 2730 + "-Z"
+        body = ".eyJ" + "z9P_" * 4096
+        signature = "." + "V7w_" * 4
+        self.assertEqual(guards_md.redact_one_pass(header + body + signature), "[JWT_BEARER_REDACTED]")
+        for text in ("-" + token, header + "x" + body + signature, header + body + "x" + signature):
+            self.assertEqual(guards_md.redact_one_pass(text), text)
+        check(token[:-1], token[:-1])
 
     def test_widened_secret_formats_streaming(self) -> None:
         samples = [

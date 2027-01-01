@@ -122,24 +122,22 @@ function renderCanonicalGuardsMd(denyPaths = DEFAULT_CANONICAL_DENY_PATHS) {
 // Privacy-Preserving Dogfood Receipt Logger (.guards/receipts.jsonl)
 // ---------------------------------------------------------------------------
 
-// Returns whether the file changes, so that a dry run and `sync --check` can say so.
+// Returns '' when nothing changes, 'ours' for a file of our own, and 'theirs' when our line goes into one that somebody had there before, so that
+// a dry run and `sync --check` can say so and uninstall can take the line out again.
+const RECEIPTS = 'receipts.jsonl';
 function ensureGuardsDirGitignore(guardsDir, dryRun = false) {
   const giPath = path.join(guardsDir, '.gitignore');
-  // managed.json is committed: without it sync and uninstall cannot tell our rules from the user's in a second clone.
-  const entries = ['receipts.jsonl'];
   const cur = fs.existsSync(giPath) ? fs.readFileSync(giPath, 'utf8') : null;
-  if (cur !== null && cur.split(/\r?\n/).some((l) => ['*', '*.jsonl', '/*'].includes(l.trim()))) return false; // kept out already, perhaps by another program's file
-  const lines = (cur ?? '').split(/\r?\n/).filter((l) => l !== 'managed.json');
-  const missing = entries.filter((e) => !lines.includes(e));
-  const next = cur === null
-    ? `${entries.join('\n')}\n`
-    : `${[...lines.filter((l, i) => l !== '' || i < lines.length - 1), ...missing].join('\n').replace(/\n+$/, '')}\n`;
-  if (cur !== null && next === cur.replace(/\r\n/g, '\n')) return false;
+  const lines = (cur ?? '').split(/\r?\n/);
+  if (lines.some((l) => ['*', '*.jsonl', '/*'].includes(l.trim()))) return ''; // kept out already, perhaps by another program's file
+  // 1.3.2 wrote managed.json here. It is committed: without it sync and uninstall cannot tell our rules from the user's in a second clone.
+  const isOurs = cur === null || (cur.trim() !== '' && OWN_FILES['.gitignore'](cur));
+  if (lines.includes(RECEIPTS) && !(isOurs && lines.includes('managed.json'))) return '';
   if (!dryRun) {
     fs.mkdirSync(guardsDir, { recursive: true });
-    fs.writeFileSync(giPath, next, 'utf8');
+    fs.writeFileSync(giPath, isOurs ? `${RECEIPTS}\n` : appendLines(cur, withLineEndsOf(cur, `${RECEIPTS}\n`)), 'utf8');
   }
-  return true;
+  return isOurs ? 'ours' : 'theirs';
 }
 
 // The check is long and made by a program. With this GitHub counts it out of a project's languages and folds it in a pull request.
@@ -7161,7 +7159,12 @@ function editJsonText(text, root, wanted) {
       const fresh = come.map((make) => make(indent));
       // A short list on one line stays on one line.
       const short = inOneLine && kept.length > 0 && fresh.every((f) => !f.includes('\n')) && node.end - node.start + fresh.join(', ').length < 140;
-      if (kept.length === 0) {
+      // Comments between the brackets are somebody's own: ours goes in front of them, and only ours comes out again.
+      const from = gone.length > 0 ? open + text.slice(open, gone[0].at).trimEnd().length : open;
+      const to = gone.length > 0 ? gone[gone.length - 1].end : open;
+      if (kept.length === 0 && (text.slice(open, from) + text.slice(to, close)).trim() !== '') {
+        edits.push([from, to, fresh.map((f) => `${line}${f}`).join(',')]);
+      } else if (kept.length === 0) {
         edits.push([open, close, fresh.length > 0 ? `${line}${fresh.join(`,${line}`)}${eol}${indentAt(node.start)}` : '']);
       } else if (g > 0) {
         edits.push([kept[g - 1].end, gone.length > 0 ? gone[gone.length - 1].end : kept[g - 1].end, fresh.map((f) => (short ? `, ${f}` : `,${line}${f}`)).join('')]);
@@ -7959,9 +7962,9 @@ function readManagedManifest(dir) {
   const standing = ALL_CODING_AGENTS.filter((a) => checkOfAgent(a, dir, below) !== '');
   const installed = standing.length > 0 || fs.existsSync(path.join(dir, HOOK_FILE));
   if (note && (Array.isArray(note.agents) || NOTE_LISTS.some((k) => note[k].length > 0) || !installed)) {
-    return { wereEmpty: {}, ...note, agents: Array.isArray(note.agents) ? note.agents.filter((a) => ALL_CODING_AGENTS.includes(a)) : [], old: !Array.isArray(note.agents) };
+    return { wereEmpty: {}, asWritten: {}, ...note, agents: Array.isArray(note.agents) ? note.agents.filter((a) => ALL_CODING_AGENTS.includes(a)) : [], old: !Array.isArray(note.agents) };
   }
-  const empty = { agents: [], claudePermissionsDeny: [], openCodePermissions: [], createdFiles: [], wereEmpty: {} };
+  const empty = { agents: [], claudePermissionsDeny: [], openCodePermissions: [], createdFiles: [], wereEmpty: {}, asWritten: {} };
   if (!installed) return empty;
   let listed = [];
   try {
@@ -7989,8 +7992,8 @@ function readManagedManifest(dir) {
   };
 }
 
-const noteText = ({ agents, claudePermissionsDeny, openCodePermissions, createdFiles, wereEmpty }) => `${JSON.stringify({
-  agents, claudePermissionsDeny, openCodePermissions, createdFiles, ...(Object.keys(wereEmpty).length > 0 ? { wereEmpty } : {}),
+const noteText = ({ agents, claudePermissionsDeny, openCodePermissions, createdFiles, wereEmpty, asWritten }) => `${JSON.stringify({
+  agents, claudePermissionsDeny, openCodePermissions, createdFiles, ...(Object.keys(wereEmpty).length > 0 ? { wereEmpty } : {}), ...(Object.keys(asWritten).length > 0 ? { asWritten } : {}),
 }, null, 2)}\n`;
 
 // The rules 1.3.2 and earlier wrote into opencode.json for a list of denied paths, as the keys the note of what was
@@ -8433,12 +8436,39 @@ function planSettings(ctx, agent, change, made = {}) {
   const wanted = change(structuredClone(opened.text === null ? made : opened.value), at, (h) => whoseHook(h, agent, ctx.dir, ctx.below));
   const were = emptyParts(opened.value);
   const filled = opened.text !== null && !opened.root ? [''] : were.filter((p) => !emptyParts(wanted).includes(p));
-  return { writes: [[file, settingsText(opened, wanted)]], settings: wanted, wereEmpty: filled.length > 0 ? { [AGENT_FILES[agent][0]]: filled } : {} };
+  const rel = AGENT_FILES[agent][0];
+  const shapes = shapesIn(opened, wanted, filled);
+  return { writes: [[file, settingsText(opened, wanted)]], settings: wanted, wereEmpty: filled.length > 0 ? { [rel]: filled } : {}, asWritten: Object.keys(shapes).length > 0 ? { [rel]: shapes } : {} };
 }
 
-// The empty lists and objects in a settings file, two levels deep, as 'permissions.deny'.
+// How the empty places that we fill were written, where that was not the plain {} or [] that stays when our part goes: null, { }, a blank file.
+const partAt = (root, name) => {
+  const [outer, ...inner] = name.split('.');
+  const node = name === '' ? root : root.parts?.findLast((p) => p.key === outer)?.node;
+  return inner.length > 0 ? node?.parts?.findLast((p) => p.key === inner.join('.'))?.node : node;
+};
+function shapesIn({ text, root }, wanted, filled) {
+  if (text === null) return {};
+  if (!root) return text === '' ? {} : { '': text };
+  const places = filled.map((name) => [name, partAt(root, name), name.split('.').reduce((v, k) => v?.[k], wanted)]);
+  if (root.parts.length === 0) places.push(['', root, wanted]);
+  return Object.fromEntries(places.map(([name, node, now]) => [name, node ? text.slice(node.start, node.end) : '', Array.isArray(now) ? '[]' : '{}'])
+    .filter(([, was, plain]) => was !== plain && EMPTY_SHAPE.test(was)));
+}
+const EMPTY_SHAPE = /^(?:\{\s*\}|\[\s*\]|null)$/;
+function withShapes(text, shapes = {}) {
+  let next = text;
+  for (const [name, shape] of Object.entries(shapes)) {
+    const node = partAt(parseJsonPlaces(next), name);
+    if (node?.parts?.length === 0 && EMPTY_SHAPE.test(shape)) next = `${next.slice(0, node.start)}${shape}${next.slice(node.end)}`;
+  }
+  return next;
+}
+
+// The empty lists and objects in a settings file, two levels deep, as 'permissions.deny'. null counts as one.
 const emptyParts = (value, before = '') => Object.entries(value).flatMap(([k, v]) => {
-  if (!v || typeof v !== 'object') return [];
+  if (v === null) return [before + k];
+  if (typeof v !== 'object') return [];
   if (Object.keys(v).length === 0) return [before + k];
   return Array.isArray(v) || before ? [] : emptyParts(v, `${k}.`);
 });
@@ -8570,7 +8600,7 @@ const PLANS = {
     const theirs = withoutAddedLines(text, at);
     if (theirs.includes('deny-paths-hook.mjs')) return { writes: at ? [[file, theirs]] : [] };
     // A second `read:` or `lint-cmd:` key would replace the user's own when Aider reads the file.
-    if (/^(?:read|lint-cmd)\s*:/m.test(theirs)) {
+    if (/^["']?(?:read|lint-cmd)["']?\s*:/m.test(theirs)) {
       return { writes: at ? [[file, theirs]] : [], byHand: [`${ctx.here(file)} already sets read or lint-cmd, so it is left as it is. To add the check by hand: put GUARDS.md under read, and set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command.`] };
     }
     const block = withLineEndsOf(text, AIDER_BLOCK);
@@ -9058,7 +9088,7 @@ function applyHooksInstallation(args, opts = {}) {
   const byHand = [];
   const gone = [];
   const created = new Set([...note.createdFiles, ...(opts.made || [])]);
-  const next = { claudePermissionsDeny: note.claudePermissionsDeny, openCodePermissions: note.openCodePermissions, wereEmpty: { ...note.wereEmpty } };
+  const next = { claudePermissionsDeny: note.claudePermissionsDeny, openCodePermissions: note.openCodePermissions, wereEmpty: { ...note.wereEmpty }, asWritten: { ...note.asWritten } };
 
   const differs = ([file, text]) => (text === null ? fs.existsSync(file) : !sameLines(readOwnText(file), text));
   const put = (file, text, mode, rel = path.relative(dir, file).split(path.sep).join('/')) => {
@@ -9074,7 +9104,9 @@ function applyHooksInstallation(args, opts = {}) {
   };
 
   if (agents.length > 0 || installGit || fs.existsSync(hookPath)) {
-    if (ensureGuardsDirGitignore(path.dirname(hookPath), dryRun)) touched.push(path.join(path.dirname(hookPath), '.gitignore'));
+    const ignored = ensureGuardsDirGitignore(path.dirname(hookPath), dryRun);
+    if (ignored) touched.push(path.join(path.dirname(hookPath), '.gitignore'));
+    if (ignored === 'theirs') next.asWritten['.guards/.gitignore'] = { added: RECEIPTS };
     if (ensureGuardsDirAttributes(path.dirname(hookPath), dryRun)) touched.push(path.join(path.dirname(hookPath), '.gitattributes'));
     // A check that differs only in the version that wrote it is the same check.
     if (hookNow === null || hookSum(hookNow) !== hookSum(hookText)) put(hookPath, hookText, 0o755);
@@ -9082,7 +9114,10 @@ function applyHooksInstallation(args, opts = {}) {
 
   for (const agent of agents) {
     try {
-      for (const rel of AGENT_FILES[agent]) if (!isIgnoreFile(rel)) refuseElsewhere(dir, path.join(dir, rel));
+      for (const rel of AGENT_FILES[agent]) if (!isIgnoreFile(rel)) {
+        refuseElsewhere(dir, path.join(dir, rel));
+        refuseDeadLink(path.join(dir, rel));
+      }
       const plans = [PLANS[agent](ctx), ...AGENT_FILES[agent].filter(isIgnoreFile).map((rel) => planIgnoreFile(ctx, rel))];
       const writes = plans.flatMap((p) => p.writes).filter(differs);
       for (const [file] of writes) refuseUnwritable(file);
@@ -9090,6 +9125,7 @@ function applyHooksInstallation(args, opts = {}) {
       for (const plan of plans) {
         Object.assign(next, plan.note);
         Object.assign(next.wereEmpty, plan.wereEmpty);
+        Object.assign(next.asWritten, plan.asWritten);
         byHand.push(...(plan.byHand || []));
         gone.push(...(plan.gone || []));
       }
@@ -9405,12 +9441,16 @@ function cmdUninstall(args) {
     } catch (err) {
       if (!(err instanceof LeaveAlone) && !err.code) throw err;
       let starts = true;
+      let holds = true;
       try {
-        starts = fs.readFileSync(file, 'utf8').includes('deny-paths-hook.mjs');
+        const text = fs.readFileSync(file, 'utf8');
+        starts = text.includes('deny-paths-hook.mjs');
+        holds = starts || text.includes('guards-md:');
       } catch {
         // not readable: nobody can say what it starts
       }
-      if (!starts && rel !== AGENT_FILES.claude[0]) return;
+      if (!holds && rel !== AGENT_FILES.claude[0]) return;
+      if (holds) process.exitCode = 1;
       left.push(`${here(file)} could not be cleaned: ${err.reason || err.message}.`);
       if (starts) inUse.push(file);
     }
@@ -9443,7 +9483,9 @@ function cmdUninstall(args) {
       if (isDeepStrictEqual(next, opened.value)) return;
       const nothingLeft = Object.keys(next).length === 0 || isDeepStrictEqual(next, { version: 1 });
       const wasEmpty = (note.wereEmpty[rel] || []).includes('');
-      put(file, !nothingLeft ? settingsText(opened, next) : created.has(rel) ? null : wasEmpty ? '' : settingsText(opened, next));
+      const shapes = note.asWritten[rel];
+      const blank = /^\s*$/.test(shapes?.['']) ? shapes[''] : '';
+      put(file, nothingLeft && created.has(rel) ? null : nothingLeft && wasEmpty ? blank : withShapes(settingsText(opened, next), shapes));
     });
   }
 
@@ -9558,7 +9600,11 @@ function cmdUninstall(args) {
   if (inUse.length === 0) {
     if (!hadCheck && fs.existsSync(path.join(dir, HOOK_FILE))) left.push(`${here(path.join(dir, HOOK_FILE))} is not a file this tool wrote, so it is left there.`);
     for (const name of Object.keys(OWN_FILES)) attempt(path.join('.guards', name), (file) => {
-      if (isOwnFile(dir, name) || (name === 'managed.json' && hadCheck)) put(file, null); // a merge can damage the note
+      if (note.asWritten[`.guards/${name}`]?.added === RECEIPTS) {
+        const text = readOwnText(file);
+        const next = withoutAddedLines(text, findBlock(text, RECEIPTS, RECEIPTS));
+        if (next !== text) put(file, next);
+      } else if (isOwnFile(dir, name) || (name === 'managed.json' && hadCheck)) put(file, null); // a merge can damage the note
     });
     // What the check kept in the git folder for branches without it. The copy itself is shared: another working tree may live by it.
     const git = gitFolders(fs, path, dir);

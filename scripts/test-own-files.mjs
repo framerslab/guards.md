@@ -1341,6 +1341,65 @@ group(() => {
   is('also after uninstall', p.same(rel, '* -text\n') && files(p, '.guards').join() === rel, files(p, '.guards'));
 });
 
+group(() => {
+  const p = place('files in an unusual state come back');
+  const own = {
+    [claude]: '{ "permissions": null, "hooks":[] }\n',
+    [codex]: '\uFEFF  \r\n',
+    [cursor]: '{\n}\n',
+    [windsurf]: '{"hooks": { }, "other": null}\n',
+    [gemini]: '{\n // theme inherited from project\n}\n',
+    '.guards/.gitignore': '# team policy\r\nmanaged.json\r\nnotes/',
+  };
+  const second = {
+    [claude]: '{"permissions":{"deny":null},"hooks":{"PreToolUse":null}}\n',
+    [codex]: '\n\n',
+    [cursor]: '{"version": 1}\n',
+    [windsurf]: '{"hooks":{"pre_run_command":[ ]}}\n',
+    [gemini]: '{\n  "theme": "dark",\n  "hooks": {\n    /* none yet */\n  }\n}\n',
+    '.guards/.gitignore': '',
+  };
+  for (const state of [own, second]) {
+    for (const [rel, text] of Object.entries(state)) p.put(rel, text);
+    const r = p.cli('init', '--all-agents');
+    is('the check goes in everywhere', r.exit === 0 && settings.every((rel) => p.text(rel).includes(hook)) && p.text('.guards/.gitignore').includes('receipts.jsonl'), r.out);
+    is('our line stands behind theirs', p.text('.guards/.gitignore').startsWith(state['.guards/.gitignore']), p.text('.guards/.gitignore'));
+    const again = p.cli('init', '--all-agents');
+    is('a second run changes nothing', again.exit === 0 && again.out.includes('Everything was in place already') && p.cli('sync', '--check').exit === 0, again.out);
+    const u = p.cli('uninstall');
+    for (const [rel, text] of Object.entries(state)) is(`${rel} comes back byte for byte`, u.exit === 0 && p.same(rel, text), JSON.stringify(p.text(rel)) + u.out);
+  }
+  const gone = p.has(note) || p.has(hook);
+  is('and nothing of ours is left in .guards', !gone && files(p, '.guards').join() === '.guards/.gitignore', files(p, '.guards'));
+});
+
+group(() => {
+  const p = place('quoted keys in the Aider settings');
+  const own = '"read": [TEAM.md]\n\'lint-cmd\': eslint\n';
+  p.put('.aider.conf.yml', own);
+  const r = p.cli('init', '--agent', 'aider');
+  is('no key comes in twice, and the line to add is printed', p.same('.aider.conf.yml', own) && r.out.includes('already sets read or lint-cmd'), r.out);
+});
+
+if (process.platform !== 'win32') group(() => { // links and modes work otherwise there
+  const p = place('a link to no file, and a file that may not be written');
+  p.mkdir('team');
+  p.link('team/claude.json', claude);
+  const r = p.cli('init', '--hooks');
+  is('the link is left alone, and the other agents are set up', r.exit === 1 && /Claude Code is not set up\. .*is a link to .*team\/claude\.json, where no file is/.test(r.out) && !p.has('team/claude.json') && p.has(codex), r.out);
+  p.cli('uninstall');
+  is('and it is there after uninstall', fs.lstatSync(p.file(claude)).isSymbolicLink() && !p.has('team/claude.json'));
+  if (process.getuid() === 0) return; // root may write everything
+  p.put('AGENTS.md', '# Team\n');
+  p.cli('init', '--agent', 'codex');
+  fs.chmodSync(p.file('AGENTS.md'), 0o444);
+  const u = p.cli('uninstall');
+  is('uninstall names the file that still holds our block, and ends with 1', u.exit === 1 && /AGENTS\.md could not be cleaned: it cannot be written \(EACCES\)/.test(u.err) && p.text('AGENTS.md').includes(markStart), u.out);
+  fs.chmodSync(p.file('AGENTS.md'), 0o644);
+  const last = p.cli('uninstall');
+  is('a second run takes it out', last.exit === 0 && p.same('AGENTS.md', '# Team\n'), last.out);
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} checks right`);
 process.exitCode = wrong ? 1 : 0;

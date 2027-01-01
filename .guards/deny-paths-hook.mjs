@@ -6946,6 +6946,9 @@ function runHookRuntime(deps) {
     const endCommand = (mark = '') => {
       endWord();
       const some = cmd.words.length + cmd.from.length + cmd.to.length > 0 || Boolean(cmd.something);
+      // ( … ) 2>&1 | this, ( … ) 2>/dev/null | this: what the group prints goes on all the same.
+      const isBehind = Boolean(cmd.group) && cmd.words.length + cmd.from.length === 0 && cmd.to.every((w) => w.fd === 2);
+      const flows = some && !isBehind;
       let lead = 0;
       while (lead < cmd.words.length && !cmd.words[lead].quoted && RESERVED_RE.test(cmd.words[lead].text)) lead += 1;
       const front = cmd.words.slice(0, lead).map((w) => w.text);
@@ -6964,17 +6967,15 @@ function runHookRuntime(deps) {
       cmd.then = mark;
       cmd.joined = joined;
       cmd.inCase = cases > 0;
-      if (some) joined = mark;
-      if (some) maybe = mark === '&&' || mark === '||';
-      if (some) {
-        out.push(cmd);
-        lastPipe = cmd.pipe;
-      }
-      const waits = !some && mark === '\n' && cmd.piped; // the line ended on a |
+      if (flows) joined = mark;
+      if (flows) maybe = mark === '&&' || mark === '||';
+      if (some) out.push(cmd);
+      if (flows) lastPipe = cmd.pipe;
+      const waits = !flows && mark === '\n' && cmd.piped; // the line ended on a |
       const piped = mark === '|' || waits;
-      pipe = mark === '|' ? (some ? cmd.pipe : lastPipe) : waits ? cmd.pipe : (run.ids += 1);
-      const shut = some ? '' : cmd.group;
-      if (shut) run.closed.set(shut, mark); // ( … ) && this
+      pipe = mark === '|' ? (flows ? cmd.pipe : lastPipe) : waits ? cmd.pipe : (run.ids += 1);
+      const shut = flows ? '' : cmd.group;
+      if (shut && !some) run.closed.set(shut, mark); // ( … ) && this
       begin();
       cmd.piped = piped;
       if (piped && shut) cmd.fed = shut; // ( … ) | this
@@ -7231,6 +7232,7 @@ function runHookRuntime(deps) {
         i += 1;
         endCommand(ch + ch);
       } else if (ch === ';' || ch === '&' || ch === '|') {
+        if (ch === '&') run.isBackgrounded = true; // a cd in front of it can have moved a shell of its own
         endCommand(ch);
         if (ch === '|' && next === '&') i += 1; // |& hands on both outputs
       } else {
@@ -8730,6 +8732,7 @@ function runHookRuntime(deps) {
       }
     };
     const looked = new Set();
+    const made = new Map(); // files that this line makes, with the folders it could be in then
     const look = (cwd, file, changes, left = () => null, spare = false) => {
       if (file && device(file)) return;
       // Git Bash's /proc is a shell path. Resolving it on a Windows drive loses that name.
@@ -8740,7 +8743,10 @@ function runHookRuntime(deps) {
       if (changes && file && file.length <= STRING_MAX && !file.includes('\0')) record(cwd, file, left);
       const key = `${changes ? 'w' : 'r'} ${cwd}\n${file}`;
       if (!file || file.length > STRING_MAX || file.includes('\0') || looked.has(key)) return;
-      looked.add(key);
+      const near = running ? running.near : undefined;
+      if (spare) made.set(key, near || []);
+      else if (made.has(key) && (near === undefined || (near && near.every((dir) => made.get(key).includes(dir))))) return;
+      else looked.add(key);
       if (!spare || isOwn(cwd, file)) checkResolvedPath(repoRootRaw, repoRootReal, cwd, file, toolName, changes);
     };
     const pathsAt = (cwd, file) => {
@@ -9309,12 +9315,12 @@ function runHookRuntime(deps) {
     // rm -rf node_modules && npm ci: what a build makes again may go, also when the list closes it.
     const MADE_AGAIN_RE = /(?:^|[\\/])(?:node_modules|dist|build|out|target|coverage|\.next|\.nuxt|\.svelte-kit|\.turbo|\.cache|\.parcel-cache|__pycache__|\.pytest_cache|\.mypy_cache|\.?venv)[\\/]*$/i;
     // rm -rf node_modules/.cache: what stands in such a folder may go as well, when the folder's own pattern is what closes it.
+    // Every pattern that closes it has to be such a folder's: build/secrets is closed by secrets/ as well.
+    const isOtherThanBuilt = (pat) => !MADE_AGAIN_RE.test(pat.replace(/\/\*\*$/, ''));
     const isInMadeAgain = (cwd, file) => {
       const abs = hPath.resolve(cwd, file);
       const at = { abs, real: resolveRealPathBestEffort(abs) };
-      // Every pattern that closes it has to be such a folder's: build/secrets is closed by secrets/ as well.
-      const isOther = (pat) => !MADE_AGAIN_RE.test(pat.replace(/\/\*\*$/, ''));
-      return Boolean(deniedAt(at)) && !deniedAt(at, isOther) && !closesFolder(repoRootRaw, repoRootReal, abs, isOther) && !isOwn(cwd, file);
+      return Boolean(deniedAt(at)) && !deniedAt(at, isOtherThanBuilt) && !closesFolder(repoRootRaw, repoRootReal, abs, isOtherThanBuilt) && !isOwn(cwd, file);
     };
     const isMadeAgain = (cwd, file) => MADE_AGAIN_RE.test(file) || isInMadeAgain(cwd, file);
     const refuseClosed = (cwd, file, goes = false) => {
@@ -9904,11 +9910,21 @@ function runHookRuntime(deps) {
       const ends = new Map(); // a loop, and the command that ends it: done < names.txt
       for (const c of commands) if (c.ends !== undefined) ends.set(c.ends, c);
       const dirs = new Map([['', startDirs]]);
-      const dirsOf = (scope) => {
+      const inScope = (map, scope) => {
         let at = scope;
-        while (!dirs.has(at)) at = at.slice(0, at.lastIndexOf('.'));
-        return dirs.get(at);
+        while (!map.has(at)) at = at.slice(0, at.lastIndexOf('.'));
+        return map.get(at);
       };
+      const dirsOf = (scope) => inScope(dirs, scope);
+      // Every folder the line can be in at a command, or null when nobody can say. The folder before a cd counts as well, unless that cd surely works or the
+      // command runs only when it did: in cd new && a; b that holds for a, and b can run where the shell was.
+      const places = new Map([['', startDirs]]);
+      const before = new Map();
+      const placesWith = (scope, more) => {
+        const now = inScope(places, scope);
+        return now && more ? Array.from(new Set([...now, ...more])) : null;
+      };
+      let prior;
       // The texts a command is handed on its standard input, as far as they are written here. With `files`, also what
       // stands in a file it is handed: a list of names.
       const textsInto = (u, files = false) => {
@@ -9941,7 +9957,13 @@ function runHookRuntime(deps) {
         return some.length > 0 ? some : all.slice(0, 1);
       };
       for (const c of commands) {
+        if (prior && prior.then !== '&&') {
+          for (const [scope, more] of before) places.set(scope, placesWith(scope, more));
+          before.clear();
+        }
+        prior = c;
         const here = dirsOf(c.scope);
+        const near = inScope(places, c.scope);
         const cwd = here[0];
         const sets = [];
         // A value replaces the ones before it only where it surely does: not in ( ), not for one command (f=a cat $f).
@@ -9964,7 +9986,7 @@ function runHookRuntime(deps) {
           }
           return true;
         };
-        const add = (it) => units.push({ c, dirs: here, sets, vars: new Map(vars), from: c.from.flatMap((w) => expand(w, cwd).flat()), to: c.to.flatMap((w) => expand(w, cwd).flat()), head: '', own: [], before: [], words: [], xargs: false, ...it });
+        const add = (it) => units.push({ c, dirs: here, near, sets, vars: new Map(vars), from: c.from.flatMap((w) => expand(w, cwd).flat()), to: c.to.flatMap((w) => expand(w, cwd).flat()), head: '', own: [], before: [], words: [], xargs: false, ...it });
         if (c.list) {
           keep(c.list, ['', ...c.words.flatMap((w) => expand(w, cwd).flat()).flatMap((w) => pathsOf(w, cwd))]);
           add({});
@@ -10028,6 +10050,13 @@ function runHookRuntime(deps) {
           next = Array.from(new Set(next.filter(isFolder))).slice(0, 20);
           if (c.then === '&') next = []; // it moves a shell of its own
           if (next.length > 0) vars.set('OLDPWD', new Set(here));
+          const goals = others.filter((w) => !/^(?:--|-[LP])$/.test(w.text));
+          const isPlain = goals.length === 1 && /^cd$/.test(c.words[c.front.length]?.text) && !c.front.includes('!') && !/^[-~]/.test(goals[0].text) && !goals[0].text.includes(UNKNOWN);
+          const there = near && isPlain ? near.flatMap((dir) => pathsOf(goals[0], dir).map((file) => hPath.resolve(dir, file))) : null;
+          const isSure = Boolean(there) && c.sure && c.front.length === 0 && !c.piped && c.then !== '|' && c.from.length + c.to.length === 0 && !run.isBackgrounded && there.every(isFolder)
+            && units.every((v) => /^(?:|cd|echo|printf|true|false|:|test|\[\[?|pwd|ls|cat|export|set|mkdir|touch|cp)$/.test(v.head));
+          if (!isSure && there && c.then === '&&') before.set(c.scope, before.has(c.scope) ? placesWith(c.scope, before.get(c.scope)) : near);
+          places.set(c.scope, isSure || (there && c.then === '&&') ? there : placesWith(c.scope, there));
           if (next.length > 0) dirs.set(c.scope, c.sure && !c.piped && c.then !== '|' ? next : Array.from(new Set([...next, ...here])).slice(0, 20)); // a folder that is not there leaves the shell where it was
           else if (made.length > 0) dirs.set(c.scope, made);
           else if (madeHere.length > 0 && c.then !== '&') dirs.set(c.scope, Array.from(new Set([...madeHere, ...here])).slice(0, 20));
@@ -10038,7 +10067,7 @@ function runHookRuntime(deps) {
         for (const fields of (rest[0] ? expand(rest[0], cwd) : [[]]).slice(0, 20)) {
           for (const line of lines) {
             const it = commandOf([...fields, ...line]);
-            add({ ...it, turn, ...(it.dir ? { dirs: here.map((dir) => hPath.resolve(dir, it.dir)) } : {}) });
+            add({ ...it, turn, ...(it.dir ? { dirs: here.map((dir) => hPath.resolve(dir, it.dir)), near: near && near.map((dir) => hPath.resolve(dir, it.dir)) } : {}) });
             turn += 1;
             notePrint(c, commands, it.head, it.own.slice(1).map((w) => w.text), cwd);
             if (it.own.length > 0 && c.scope === '') vars.set('_', new Set([it.own[it.own.length - 1].text]));
@@ -10336,7 +10365,11 @@ function runHookRuntime(deps) {
           else if (/^[a-z]$/i.test(drive)) look(cwd, drive + ':' + file.replace(/\\/g, '/'), false);
         }
         if (!COUNTER_RE.test(head) && !/^(?:test|\[|\[\[)$/.test(head)) for (const w of u.from) name(asItStands(w), cwd); // wc -l < .env says a number
-        for (const w of u.to) if (!/^\/dev\//.test(w.text) && !isExampleTurnedInto(u, w, cwd)) name(asItStands(w), cwd, true, false, leftByRedirect(u, w, cwd));
+        for (const w of u.to) {
+          if (/^\/dev\//.test(w.text)) continue;
+          if (isExampleTurnedInto(u, w, cwd)) look(cwd, w.text, true, leftByRedirect(u, w, cwd), true); // a first .env, and never a file of the policy
+          else name(asItStands(w), cwd, true, false, leftByRedirect(u, w, cwd));
+        }
         for (const w of fileWords(u.before, '', cwd)) name(w, cwd, false, true);
         if (own.length === 0) return;
         const args = own.slice(1);
@@ -11065,20 +11098,39 @@ function runHookRuntime(deps) {
             const only = letters.includes('X');
             const whole = letters.includes('d') || paths.length > 0;
             const written = patterns.filter((pattern) => pattern !== '' && !pattern.includes(UNKNOWN));
-            const asked = ['ls-files', '-z', '--others', ...(whole ? [] : ['--directory']), ...(only ? ['--ignored'] : []), ...(only || !letters.includes('x') ? ['--exclude-standard'] : []), ...written.map((pattern) => `--exclude=${pattern}`), '--', ...paths];
-            const inner = /f.*f/.test(letters) && whole;
-            const files = (paths.some((path) => path.includes(UNKNOWN)) ? [] : askGit(dir, asked) || [])
+            if (paths.some((path) => path.includes(UNKNOWN))) return { files: [], only };
+            const rules = [...(only || !letters.includes('x') ? ['--exclude-standard'] : []), ...written.map((pattern) => `--exclude=${pattern}`)];
+            const list = (flags, which) => askGit(dir, ['ls-files', '-z', '--others', ...flags, '--', ...which]) || [];
+            // A folder that a build makes again may go, unless the list closes it for another reason as well.
+            const kept = new Map();
+            const isBuilt = (folder) => {
+              if (!kept.has(folder)) kept.set(folder, Boolean(closesFolder(repoRootRaw, repoRootReal, hPath.resolve(dir, folder), isOtherThanBuilt)));
+              return !kept.get(folder);
+            };
+            const goesFreely = (rel, entry) => {
+              const parts = rel.split('/');
+              const at = parts.slice(0, -1).findIndex((part) => MADE_AGAIN_RE.test(part));
+              const folder = at === -1 ? '' : `${parts.slice(0, at + 1).join('/')}/`;
+              return folder !== '' && folder.startsWith(entry) && isBuilt(folder);
+            };
+            // What git deletes is a file, or a folder in which it knows nothing. That goes as a whole, but for what is ignored in it and fits the paths:
+            // with ':!*.env' the .env in such a folder goes, ignored or not.
+            const entries = list([...(only ? ['--ignored'] : []), ...rules, '--directory'], paths).filter((rel) => !goesFreely(rel, rel.endsWith('/') ? rel : ''));
+            const folders = whole ? entries.filter((rel) => rel.endsWith('/')) : [];
+            const stays = new Set(folders.length === 0 || only || rules.length === 0 ? [] : list(['--ignored', ...rules], paths));
+            const inside = folders.length === 0 ? [] : list([], folders.length > 300 ? [':/'] : folders.map((rel) => `:(literal)${rel}`)).filter((rel) => !stays.has(rel));
+            const inner = /f.*f/.test(letters);
+            const files = [...entries.filter((rel) => !rel.endsWith('/')), ...inside.filter((rel) => folders.some((entry) => rel.startsWith(entry) && !goesFreely(rel, entry)))]
               .flatMap((rel) => (!rel.endsWith('/') ? [rel] : inner ? (listedByGit(hPath.join(dir, rel), ['--cached', '--others']) || []).map((file) => rel + file) : []));
             return { files, only };
           };
           if (sub === 'clean') {
             const { files, only } = wouldClean() || { files: [] };
-            const gone = files.find((rel) => !/(?:^|\/)\.guards\/(?:receipts\.jsonl|managed\.json)$/.test(rel) && isOwn(dir, rel));
+            const gone = files.find((rel) => OWN_HINT_RE.test(`/${rel}`) && !/(?:^|\/)\.guards\/(?:receipts\.jsonl|managed\.json)$/.test(rel) && isOwn(dir, rel));
             if (gone) refuseChange(`git clean: "${gone}" is not committed yet and would be deleted. Commit GUARDS.md, .guards and the agent settings first`);
-            // git clean -fdx takes .env along, and git has no copy of it. What stands in a folder that a build makes again may go.
+            // git clean -fdx takes .env along, and git has no copy of it.
             const hits = [];
-            for (const rel of files.slice(0, 50000)) {
-              if (rel.split('/').slice(0, -1).some((part) => MADE_AGAIN_RE.test(part))) continue;
+            for (const rel of files) {
               const hit = deniedAt({ abs: hPath.resolve(dir, rel) });
               if (hit && !hits.some((one) => one.pat === hit.pat)) hits.push(hit);
             }
@@ -11712,9 +11764,14 @@ function runHookRuntime(deps) {
         return u.own.length === 0 || /^(?:echo|printf|true|false|:|set|exit|return|test|\[\[?|pwd|ls|cat|head|tail|wc|which|type|date|whoami|uname|hostname|sleep|wait)$/.test(ownWords(c).name);
       };
       // npm install && cp .env.example .env: a file that was not there when the line began, made from one that is meant to be shown. Nobody's settings are
-      // lost by it. Not where a link was made, and not behind git stash, which can bring back the one copy there is.
+      // lost by it. Not where a link was made, and not behind git stash, which can bring back the one copy there is. And not when a folder that the line can
+      // be in has such a file, or when a loop changes the folder.
+      const isNowhereYet = (text, c) => {
+        const { near } = unitsOf.get(c) || {};
+        return Boolean(near) && near.every((dir) => !exists(dir, text)) && !units.some((v) => /^(?:cd|chdir|pushd|popd|set-location)$/i.test(v.head) && v.c.loops.some((id) => c.loops.includes(id)));
+      };
       const isMadeFromExample = (target, sources, cwd, c) => sources.length > 0 && sources.every((w) => isShownFile(w.text, '') && !deniedByName(w.text) && !w.text.includes(UNKNOWN) && !hasPattern(w.glob || w.text))
-        && !target.text.includes(UNKNOWN) && !hasPattern(target.glob || target.text) && !exists(cwd, target.text) && linked.size === 0
+        && !target.text.includes(UNKNOWN) && !hasPattern(target.glob || target.text) && !exists(cwd, target.text) && isNowhereYet(target.text, c) && linked.size === 0
         && !units.some((v) => v.c.n < c.n && v.head === 'git' && v.own.some((w) => w.text === 'stash'));
       // cat .env.example > .env and sed 's/KEY=/KEY=x/' .env.example > .env do the same.
       const isExampleTurnedInto = (u, target, cwd) => {
@@ -11746,7 +11803,7 @@ function runHookRuntime(deps) {
         if (name1 === 'false') return false;
         if (!areAsNow) return undefined;
         if (name1 === 'cd') return folderOf(c) && !(windows && /[^.\\/][\\/]+\.\./.test(folderOf(c).slice(u.dirs[0].length))) && isFolder(folderOf(c)) ? true : undefined;
-        if (!/^(?:test|\[\[?)$/.test(name1) || u.dirs.length !== 1 || !isFolder(u.dirs[0]) || u.own.length !== words.length + 1) return undefined;
+        if (!/^(?:test|\[\[?)$/.test(name1) || u.dirs.length !== 1 || u.near?.length !== 1 || u.near[0] !== u.dirs[0] || !isFolder(u.dirs[0]) || u.own.length !== words.length + 1) return undefined;
         const args = u.own.slice(1);
         if (name1 !== 'test' && (args.pop() || { text: '' }).text !== (name1 === '[' ? ']' : ']]')) return undefined;
         // [[ a && b || c ]]: && binds closer there.
@@ -11776,6 +11833,7 @@ function runHookRuntime(deps) {
         trails.set(u.c.scope, [before, u]);
         running = {
           c: u.c,
+          near: u.near,
           prev: before ? before.c : null,
           joined: u.c.joined,
           looped: Boolean(around1 && around1.looped) || kinds.some((kindOf) => /^(?:for|while|until)$/.test(kindOf)),

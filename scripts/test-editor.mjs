@@ -228,6 +228,9 @@ const actionNames = {
 };
 const choices = { unset: 'Let it through', ask: 'Ask me first', deny: 'Refuse it' };
 const choiceOf = action => byId('cfg-act-' + action.replaceAll('_', '-'));
+const decisionOf = rule => rule.decision ?? rule;
+// null when the library does not read the file: it does not know the old name anti_gaslighting.
+const readByLibrary = text => { try { return parseGuardsPolicy(text); } catch { return null; } };
 async function choose(action, value) {
   choiceOf(action).value = value;
   await choiceOf(action).fire('change');
@@ -295,23 +298,25 @@ for (const [name, source] of policies) {
     locked++;
     continue;
   }
-  // Each of the seven, each other choice, and back. The library reads the same, and the schema finds nothing that it did not find before.
-  const library = parseGuardsPolicy(source), faults = schemaFaults(source);
+  // Each of the seven, each other choice, and back. The library reads what the page reads, and the schema finds nothing that it did not find before.
+  const library = readByLibrary(source), faults = schemaFaults(source);
+  assert.ok(library || /^anti_gaslighting:/m.test(source), name);
   for (const action of Object.keys(actionNames)) {
-    const rule = library.actions[action];
-    const old = rule?.decision ?? rule ?? 'unset';
+    const old = decisionOf(before.policy.actions[action]);
     assert.equal(choiceOf(action).value, old, name + ' / ' + action);
     for (const value of Object.keys(choices).filter(one => one !== old)) {
       const where = name + ' / ' + action + ': ' + value;
-      const { [action]: _, ...actions } = library.actions;
-      if (value !== 'unset') actions[action] = rule?.decision ? { ...rule, decision: value } : value;
+      // An action with lists keeps them, unless it goes.
+      const withChoice = policy => ({ ...policy, actions: { ...policy.actions, [action]: policy.actions[action]?.decision && value !== 'unset' ? { ...policy.actions[action], decision: value } : value } });
+      const expected = withChoice(before.policy), wanted = library && withChoice(library);
+      if (value === 'unset') delete wanted?.actions[action];
       await choose(action, value);
       const after = preview();
-      assert.ok(parseEditableGuardsPolicy(after).ok, where);
-      assert.deepEqual(parseGuardsPolicy(after), { ...library, actions }, where);
+      assert.deepEqual(parseEditableGuardsPolicy(after).policy, expected, where);
+      assert.deepEqual(readByLibrary(after), wanted, where);
       assert.deepEqual(schemaFaults(after), faults, where);
       assert.deepEqual(exceptAction(after, action), exceptAction(source, action), where);
-      assert.equal(/^actions *:/m.test(after.split(/\n---/)[0]), Object.keys(actions).length > 0, where);
+      assert.equal(/^actions *:/m.test(after.split(/\n---/)[0]), Object.values(expected.actions).some(rule => rule !== 'unset'), where);
       assert.equal(/[^\r]\n/.test(after), /[^\r]\n/.test(source), where + ', line ends');
       await choose(action, old);
       assert.equal(preview(), source, where + ', and back');

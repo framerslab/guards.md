@@ -85,13 +85,38 @@ class GuardsMdConformanceTest(unittest.TestCase):
             with self.subTest(case=case["id"]):
                 parent = guards_md.parse_guards_policy(case["parentMarkdown"])
                 child = guards_md.parse_guards_policy(case["childMarkdown"])
-                merged = guards_md.merge_guards_policies(parent, child)
+                if case.get("expectedError"):
+                    with self.assertRaisesRegex(guards_md.GuardsPolicyParseError, "top"):
+                        guards_md.merge_guards_policies(parent, child, case["childFolder"])
+                    continue
+                merged = guards_md.merge_guards_policies(parent, child, case["childFolder"])
                 if "expected" in case:
                     self._assert_subset(merged, case["expected"], case["id"])
                 if "expectedContainsCategories" in case:
                     cats = merged["piiRedaction"].get("categories", [])
                     for expected_cat in case["expectedContainsCategories"]:
                         self.assertIn(expected_cat, cats, case["id"])
+
+    def test_subfolder_scope_and_source_lines(self) -> None:
+        header = "---\nguards_spec: 1.0\n"
+        parent = guards_md.parse_guards_policy(header + "allow_subdir_relax: true\ndeny_paths: []\n---")
+        paths = guards_md.parse_guards_policy(header + "$schema: schema.json\ndeny_paths: [ledger, /local]\n---")
+        merged = guards_md.merge_guards_policies(parent, paths, "apps/pay")
+        self.assertEqual(merged["piiRedaction"]["denyPaths"], ["apps/pay/**/ledger", "apps/pay/local"])
+        self.assertEqual(parent["piiRedaction"]["denyPaths"], [])
+        for key in ("mode: enforce", "redaction: {}", "pii_redaction:\n  enabled: true"):
+            child = guards_md.parse_guards_policy(header + key + "\n---")
+            with self.assertRaisesRegex(guards_md.GuardsPolicyParseError, "top"):
+                guards_md.merge_guards_policies(parent, child, "apps")
+        for lines, line in (("redaction:\n  deny_paths: []", 4), ("deny_paths:\n  - a\n  - a**b", 5),
+                            ("deny_paths: [a,]", 3), ("deny_paths:\n- a", 4), ("boundaries:", 3)):
+            with self.assertRaisesRegex(guards_md.GuardsPolicyParseError, f"line {line}"):
+                guards_md.parse_guards_policy(header + lines + "\n---")
+        for suffix in ("example", "sample", "template", "defaults", "dist", "schema", "d.ts", "pub"):
+            self.assertTrue(guards_md.match_deny_path("dir/x." + suffix, ["dir/"]))
+            self.assertTrue(guards_md.match_deny_path("dir/x." + suffix, ["dir/**"]))
+            self.assertFalse(guards_md.match_deny_path("dir/x." + suffix, ["dir/*"]))
+            self.assertTrue(guards_md.match_deny_path("dir/x." + suffix, ["*", "*." + suffix]))
 
     def test_deny_path_fixtures(self) -> None:
         for case in self.fixtures["denyPathCases"]:
@@ -274,7 +299,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
             with contextlib.redirect_stdout(conf_buf):
                 rc_conf = guards_md.main(["verify-conformance", "--fixtures", str(FIXTURES_PATH)])
             self.assertEqual(rc_conf, 0)
-            self.assertIn("CONFORMANCE PASS: 69 checks", conf_buf.getvalue())
+            self.assertIn("CONFORMANCE PASS: 134 checks", conf_buf.getvalue())
 
             ver_buf = io.StringIO()
             with contextlib.redirect_stdout(ver_buf):
@@ -294,7 +319,9 @@ class GuardsMdConformanceTest(unittest.TestCase):
         child = guards_md.parse_guards_policy(
             '---\nguards_spec: "1.0"\nboundaries:\n  tool_call: redact\n---\n'
         )
-        merged = guards_md.merge_guards_policies(parent, child)
+        with self.assertRaisesRegex(guards_md.GuardsPolicyParseError, "line 3.*boundaries.*top"):
+            guards_md.merge_guards_policies(parent, child, "apps")
+        merged = guards_md._merge_request_policy(parent, child)
         self.assertEqual(merged["boundaries"]["toolCall"], "block")
 
         oversized = "X" * 90
@@ -347,9 +374,9 @@ class GuardsMdConformanceTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            # Root dry-run policy; .config and strict child directories tighten to enforce
+            # The root decides enforcement for the whole tree.
             (tmp_path / "GUARDS.md").write_text(
-                '---\nguards_spec: "1.0"\nmode: dry-run\n---\n',
+                '---\nguards_spec: "1.0"\nmode: enforce\n---\n',
                 encoding="utf-8",
             )
 
@@ -357,7 +384,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
             dot_cfg = tmp_path / ".config"
             dot_cfg.mkdir()
             (dot_cfg / "GUARDS.md").write_text(
-                '---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths: ["**/vault.secret"]\n---\n',
+                '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths: ["**/vault.secret"]\n---\n',
                 encoding="utf-8",
             )
             dot_secret = dot_cfg / "vault.secret"
@@ -377,7 +404,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
             payments = tmp_path / "payments"
             payments.mkdir()
             (payments / "GUARDS.md").write_text(
-                '---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths: ["**/link.txt"]\n---\n',
+                '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths: ["**/link.txt"]\n---\n',
                 encoding="utf-8",
             )
             sym_path = payments / "link.txt"
@@ -393,11 +420,12 @@ class GuardsMdConformanceTest(unittest.TestCase):
                 rc_sym_target = guards_md.main(["pre-commit", "--dir", str(tmp_path), "--files", str(rev_sym)])
             self.assertEqual(rc_sym_target, 1)
 
-            # 3. Per-finding dry-run vs enforce: dry-run root violation + clean enforce child file MUST exit 0
+            # Switching the root to dry-run also covers nested files.
+            (tmp_path / "GUARDS.md").write_text('---\nguards_spec: 1.0\nmode: dry-run\n---\n', encoding="utf-8")
             strict_dir = tmp_path / "strict"
             strict_dir.mkdir()
             (strict_dir / "GUARDS.md").write_text(
-                '---\nguards_spec: "1.0"\nmode: enforce\n---\n',
+                '---\nguards_spec: "1.0"\n---\n',
                 encoding="utf-8",
             )
             secret_tok = "sk-" + "proj-" + "9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m"
@@ -413,7 +441,8 @@ class GuardsMdConformanceTest(unittest.TestCase):
             self.assertEqual(rc_dry_only, 0)
             self.assertIn("[dry-run]", dry_err.getvalue())
 
-            # Enforce child violation MUST exit 1
+            # Restore enforcement before checking a nested finding.
+            (tmp_path / "GUARDS.md").write_text(guards_md.CANONICAL_GUARDS_MD, encoding="utf-8")
             strict_leak = strict_dir / "leak.py"
             strict_leak.write_text(f"KEY = '{secret_tok}'\n", encoding="utf-8")
             with contextlib.redirect_stderr(io.StringIO()):
@@ -904,11 +933,24 @@ class GuardsMdConformanceTest(unittest.TestCase):
                 has_sym = False
             (root_d / "payments").mkdir()
             (root_d / "payments" / "GUARDS.md").write_text('---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n    - "**/vault.secret"\n---\n', encoding="utf-8")
+            nested = root_d / "payments" / "reports"
+            nested.mkdir()
+            (nested / "GUARDS.md").write_text(
+                "---\nguards_spec: 1.0\ndeny_paths: [/ledger.csv]\n---\n", encoding="utf-8"
+            )
             sub_reqs = [
                 {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "guards_check_path", "arguments": {"path": "guards.lock", "write": True}}},
                 {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "guards_check_path", "arguments": {"path": ".git/hooks/pre-commit", "write": True}}},
                 {"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "guards_check_path", "arguments": {"path": "payments/vault.secret"}}},
             ]
+            for number, path in enumerate((
+                "payments/reports/ledger.csv", "payments/reports/old/ledger.csv",
+                "payments/other/ledger.csv", "payments/reports/vault.secret", "payments/reports/.env",
+            ), 14):
+                sub_reqs.append({
+                    "jsonrpc": "2.0", "id": number, "method": "tools/call",
+                    "params": {"name": "guards_check_path", "arguments": {"path": path}},
+                })
             if has_sym:
                 sub_reqs.append({"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "guards_check_path", "arguments": {"path": str(root_d / "private" / "link.txt")}}})
             sub_out = io.StringIO()
@@ -922,6 +964,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
             self.assertEqual(sub_res[10]["reason"], "GUARDS_SELF_PROTECTED_PATH")
             self.assertEqual(sub_res[11]["reason"], "GUARDS_SELF_PROTECTED_PATH")
             self.assertEqual(sub_res[12]["reason"], "GUARDS_DENY_PATH")
+            self.assertEqual([sub_res[i]["denied"] for i in range(14, 19)], [True, False, False, True, False])
             if has_sym:
                 self.assertEqual(sub_res[13]["reason"], "GUARDS_DENY_PATH")
 

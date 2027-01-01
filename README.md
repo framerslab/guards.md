@@ -54,10 +54,9 @@ The check knows the usual ways to read a file: by name, with the rest of a folde
 Commit them, so that everybody who works in the repository gets the same check. The agent cannot edit them; a person can. Every machine that opens the repository with an agent then needs Node 18 or newer on the PATH: without it the check refuses each call and says why. Run the command at the top of the repository, where the agent is started; in a folder below it the installer stops, unless you pass `--subfolder`.
 
 - **Try it:** `npx guards-md doctor`
-- **Change the list:** edit `deny_paths` or `actions` in `GUARDS.md`, then `npx guards-md sync`. Path rules read like a `.gitignore`: `.env` counts in every folder, `/.env` only at the top, `secrets/` is a folder with everything in it.
-- **Require approval or refuse actions:** add `actions:` (`ask` or `deny`) in `GUARDS.md` for `send_email`, `send_message`, `post_public`, `deploy`, `publish_package`, `spend_money`, `delete_data`, or custom tool and command patterns.
-- **Tighten one session:** `npx guards-md session apply --prompt "Draft emails only, never send any email or deploy today"` adds temporary tighten-only rules under `.guards/sessions/` until `npx guards-md session clear` or expiry.
-- **Installed guardrail packs:** when a catalog-approved guardrail package in `node_modules` declares `"guardsMd"` rules, `init --hooks` and `sync` lock them into `.guards/packs.lock.json` and enforce them automatically.
+- **Change the list:** edit `deny_paths` in `GUARDS.md`, then `npx guards-md sync`. It reads like a `.gitignore`: `.env` counts in every folder, `/.env` only at the top, `secrets/` is a folder with everything in it
+- **Be asked before an agent publishes, deploys or deletes data:** see [Approvals](#approvals)
+- **Add rules for the next hours only:** see [Rules for one session](#rules-for-one-session)
 - **Look without refusing:** set `mode: dry-run` in `GUARDS.md`. Every call goes through, and the check only prints what it would have refused.
 - **Remove it:** `npx guards-md uninstall` takes out everything but `GUARDS.md`, and your own settings are as they were.
 - **Git hooks as well:** `npx guards-md init --hooks --git` also stops a commit that holds a denied file. A hooks folder outside the repository (a global `core.hooksPath`) is left alone, and the command prints the line to add by hand.
@@ -88,7 +87,9 @@ We start the current release of each agent with its prompts off, against a scrip
 
 **Start the agent at the top of the repository.** Started in a folder below it (`cd src && claude`), Claude Code and Gemini CLI do not read the settings at the top, so the check is not there and `.env` can be read.
 
-For Cursor, GitHub Copilot, Cline, Antigravity, Kimi Code, Qwen Code, Kiro and Factory Droid, `--all-agents` writes the hook in the place each vendor documents, and writes native permissions or ignore files for Amp, Zed, Roo Code, Continue, Goose, Aider, JetBrains AI, Augment Code and Trae (22 coding agents and IDEs in total). It also writes the file that older versions of Windsurf read; the agent that has replaced it since does not.
+These agents get the check as well, in the place each vendor documents: Cursor, Cline, Qwen Code, Kiro and Factory Droid. We have not started them ourselves yet, so we don't say that it holds there. Cursor is called Grok Build since 30 November 2026: `--agent cursor` sets up its app, and `--agent grok` its terminal version.
+
+Zed, JetBrains AI Assistant, Augment, Roo Code, Continue, Goose and Aider have no check that could refuse a call. `--all-agents` writes their own ignore list, and shell commands are not checked there. It also writes the file that older versions of Windsurf read; the agent that has replaced it since does not.
 
 A wider list for unattended runs is in [`examples/prompts-off`](./examples/prompts-off): cloud credentials, package tokens and Terraform state as well as `.env` and keys.
 
@@ -107,6 +108,40 @@ For those, run the agent in a container or a virtual machine with only the repos
 
 ---
 
+## Approvals
+
+`GUARDS.md` can also name what needs your yes, and what an agent may not do at all:
+
+```yaml
+actions:
+  publish_package: ask
+  deploy: ask
+  delete_data: deny
+```
+
+`ask` shows you a question before the call runs, and `deny` refuses it. There are names for seven kinds of action: `publish_package`, `deploy`, `delete_data`, `spend_money`, `post_public`, `send_message` and `send_email`. What each one covers is in [the specification](./SPEC.md). For everything else, take a name of your own and list the commands or tools:
+
+```yaml
+actions:
+  migrate_database:
+    decision: ask
+    commands: ["prisma migrate deploy", "drizzle-kit push"]
+```
+
+- **Update first.** Run `npx guards-md@latest sync` and commit it, then add `actions`. A check from before 1.5.0 doesn't know the word and refuses every call until it is renewed.
+- Claude Code, GitHub Copilot, Gemini CLI and Antigravity show you the question. The other agents refuse instead and say why.
+- The check reads the command and the tool call, not what a script does: `npm run release` runs, even when that script publishes.
+
+## Rules for one session
+
+```bash
+npx guards-md session apply --prompt "Do not deploy, and never send an email"
+```
+
+The sentence becomes rules for the agents in this repository. They hold for eight hours, or until a person runs `npx guards-md session clear`. They can add limits to `GUARDS.md` and never take one away. Look at what was understood before you rely on it: `npx guards-md session status`.
+
+---
+
 ## Next to AGENTS.md
 
 `AGENTS.md` tells a coding agent how to work in your project: how to build it, how to run the tests, which style to follow. The agent reads it and does its best. `GUARDS.md` sets the limits, and a program holds them on every call, whether the agent has read the file or not. `llms.txt` is for visitors of a website and says where the documentation is.
@@ -122,6 +157,7 @@ For those, run the agent in a container or a virtual machine with only the repos
 | `npx guards-md init --hooks` | Writes the file and sets up Claude Code, Codex and OpenCode, and the other agents it finds in the project or on your computer. `--all-agents` adds all of them, `--agent <names>` sets up those you name, `--git` adds a check before each commit. |
 | `npx guards-md doctor` | Says whether the check works, and which agents have it. |
 | `npx guards-md sync` | Run it after you change the list. With `--check` it changes nothing and fails when something is out of date, for CI. |
+| `npx guards-md session apply --prompt "..."` | Adds rules for the next hours, written as a sentence. `status` shows them, `clear` ends them. |
 | `npx guards-md check .` | Looks for mistakes in every `GUARDS.md` of the repository. |
 | `npx guards-md discover` | Shows which files your `.gitignore`, `AGENTS.md` and `.mcp.json` already treat as secret. `init --from-repo` puts them on the list. |
 | `npx guards-md uninstall` | Takes everything out again and leaves `GUARDS.md` and your own settings. |

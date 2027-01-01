@@ -2,12 +2,22 @@
 
 ## 1.5.0, not released yet
 
-**Run `npx guards-md@latest sync` first and commit it, then add `actions` to your GUARDS.md.** A check from before 1.5.0 does not know `actions` and refuses every call until it is renewed.
+**Run `npx guards-md@latest sync` first and commit it, then add `actions` to your GUARDS.md.** A check from before 1.5.0 does not know `actions` and refuses every call until it is renewed. A pinned GitHub Action and older versions of the libraries need the update as well. A project without `actions` behaves as before.
 
-- **Action gates (`actions` in `GUARDS.md` 1.0):** Optional `actions` rules (`send_email`, `send_message`, `post_public`, `deploy`, `publish_package`, `spend_money`, `delete_data`, and custom `{ decision, tools, commands, review }` matchers) support `ask` and `deny` across all eight language parsers (`guards-sdk`, Python, Go, Rust, Java 17, .NET 8, Ruby, PHP), coding-agent hooks, and `mcp-guards`.
-- **22 coding agents and IDEs:** Interactive `ask` / `force_ask` and `deny` hooks for Claude Code, Antigravity (`call_mcp_tool` unwrapping), GitHub Copilot, and Gemini CLI; `PreToolUse` `deny` hooks/plugins for Codex, OpenCode, Cursor, Windsurf, Cline, Kimi Code, Qwen Code, AWS Kiro, Factory Droid, and Sourcegraph Amp; and native exclusion/privacy files for JetBrains Junie, Zed, Augment, Trae, Roo Code, Continue, Goose, and Aider.
-- **Installed guardrail packs and session overlays:** Approved installed packs write `.guards/packs.lock.json` on `init --hooks` / `sync`, and `npx guards-md session <apply|status|promote|clear>` (plus self-hosted `POST /api/v1/compile` with `scope: "session"`) applies monotonic tighten-only overlays per session.
-- **Visual editor and self-host pages:** Added `actions` controls, `.agents/hooks.json` and `.claude/settings.json` previews, an interactive action tester, and brand-cohesive DOM syntax highlighting on `/editor/`, plus an interactive Project + Session merge card on `/self-host/`.
+**Approvals.** `GUARDS.md` can name actions that need a person's yes (`ask`) or are refused (`deny`):
+
+- Names for seven kinds of action: `publish_package`, `deploy`, `delete_data`, `spend_money`, `post_public`, `send_message` and `send_email`. For everything else, a name of your own with its commands and tools.
+- Claude Code, GitHub Copilot, Gemini CLI and Antigravity show the question. The other agents refuse instead and say why.
+- The check applies them, and so do `guards-sdk` and `mcp-guards` from npm. The libraries for the other languages read `actions` and hand it to your program. The Rust program `mcp-guards` does not start with a GUARDS.md that has them.
+- A script, a make target or an npm script is not looked into: `npm run release` runs, even when it publishes.
+
+**Rules for one session.** `npx guards-md session apply --prompt "Do not deploy, and never send an email"` adds limits for eight hours, or until a person ends them. They can add to GUARDS.md and never take anything away from it.
+
+**More agents.** Qwen Code, Kiro, Factory Droid and the terminal version of Grok Build (called Cursor until 30 November 2026) get the check. Zed, JetBrains AI Assistant and Augment get their own ignore list. We have not started these ourselves yet.
+
+**C++.** One header file, with an interface for C: [`packages/guards-cpp`](./packages/guards-cpp).
+
+**Also:** when the installer adds a setting to a file with comments, a comment behind the last setting stays on its line.
 
 ## 1.3.7, 31 December 2026
 

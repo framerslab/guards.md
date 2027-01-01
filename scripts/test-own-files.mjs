@@ -1702,6 +1702,9 @@ group(() => {
   p.put(aider, p.text(aider).replace('# guards-md:start\n', '# guards-md:start\n# the lint command of the team stands here\n'));
   const r = p.cli('sync', '--check');
   is('a comment of their own between our marks is no fault', r.exit === 0 && !/by hand/.test(r.out) && p.cli('doctor').exit === 0, r.out);
+  p.put(aider, p.text(aider).replace('# guards-md:end', 'read: TEAM.md\n# guards-md:end'));
+  const s = p.cli('sync', '--check');
+  is('a read of their own between our marks that replaces the one above is no pass', s.exit === 1 && s.out.includes('has no GUARDS.md under read. There are lines of your own between the marks'), s.out);
 });
 
 group(() => {

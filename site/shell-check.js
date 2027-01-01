@@ -6213,6 +6213,7 @@ function runHookRuntime(deps) {
         run.kinds.set(run.ids, kindOf);
       }
       cmd.loops = loops.slice();
+      cmd.front = front;
       cmd.sure = !maybe && ifs === 0 && cases === 0 && loops.length === 0;
       for (const w of front) if (/^(?:fi|done|\})$/.test(w) && loops.length > 0) cmd.ends = loops.pop();
       cmd.then = mark;
@@ -10218,16 +10219,46 @@ function runHookRuntime(deps) {
       };
       const goesByThem = ({ head, own }) => (head === 'git' ? own.slice(1).some((w) => /^(?:add|stage|commit|stash|archive|push)$/.test(w.text)) : head !== '' && !isKnown(head) && !SILENT_RE.test(head));
       const around1 = running;
+      const first = units.find((v) => v.own.length > 0);
+      // What only says something holds: test -f x && echo there || …
+      const says = (v) => Boolean(v) && /^(?:echo|true|:)$/.test(v.head) && v.c.to.length === 0 && v.c.from.length === 0;
+      // if [ ! -f x ]; then … else … fi, for each scope: the part a command stands in, and whether the one test in front of it held.
+      const branches = new Map();
+      const fronts = new Set();
       units.forEach((u, k) => {
         const kinds = u.c.loops.map((id) => run.kinds.get(id));
         const before = units.slice(0, k).filter((v) => v.c !== u.c && v.c.scope === u.c.scope).pop();
-        const held = depth === 0 && before === units.find((v) => v.own.length > 0) && /^(?:&&|\|\|)$/.test(u.c.joined) ? truthOf(before) : undefined; // nothing of this line ran before it
+        let held = depth === 0 && before === first && /^(?:&&|\|\|)$/.test(u.c.joined) ? truthOf(before) : undefined; // nothing of this line ran before it
+        if (held === undefined && depth === 0 && u.c.joined === '||' && says(before) && before.c.joined === '&&') {
+          const test = units.slice(0, units.indexOf(before)).filter((v) => v.c !== before.c && v.c.scope === before.c.scope).pop();
+          if (test && test === first && truthOf(test) === true) held = true; // the test held and the word after it was said, so what follows || is left
+        }
+        if (!branches.has(u.c.scope)) branches.set(u.c.scope, []);
+        const parts = branches.get(u.c.scope);
+        if (!fronts.has(u.c)) {
+          fronts.add(u.c);
+          for (const w of u.c.front || []) {
+            const top = parts[parts.length - 1];
+            if (w === 'if') parts.push({ test: u, part: 'if', only: true, truth: undefined, more: false });
+            else if (w === 'fi') parts.pop();
+            else if (top && w === 'then') {
+              top.truth = top.part === 'if' && top.only && !top.more && depth === 0 && top.test === first ? truthOf(top.test) : undefined;
+              top.part = 'then';
+            } else if (top && w === 'elif') {
+              top.part = 'elif';
+              top.more = true;
+            } else if (top && w === 'else') top.part = top.more ? 'elif' : 'else';
+          }
+          const top = parts[parts.length - 1];
+          if (top && top.part === 'if' && top.test.c !== u.c) top.only = false; // more than one command decides
+        }
+        const ruledOut = parts.some((one) => (one.part === 'then' && one.truth === false) || (one.part === 'else' && one.truth === true));
         running = {
           c: u.c,
           prev: before ? before.c : null,
           joined: u.c.joined,
           looped: Boolean(around1 && around1.looped) || kinds.some((kindOf) => /^(?:for|while|until)$/.test(kindOf)),
-          never: Boolean(around1 && around1.never) || (u.c.joined === '||' && held === true) || (u.c.joined === '&&' && held === false),
+          never: Boolean(around1 && around1.never) || (u.c.joined === '||' && held === true) || (u.c.joined === '&&' && held === false) || ruledOut,
           certain: (!around1 || around1.certain) && !u.c.inCase && !kinds.some((kindOf) => /^(?:if|while|until)$/.test(kindOf)) && !(u.c.joined === '||' && held === undefined),
         };
         if (goesByThem(u)) settle();

@@ -794,7 +794,16 @@
       "cat $(basename -s .js .env)",
       "cat $(basename src/.env .js)",
       "cat $(dirname src/a.js .env/x)",
-      "cat \"$(basename -- .env)\""
+      "cat \"$(basename -- .env)\"",
+      "if [ -f .env ]; then cat .env; fi",
+      "if [ ! -f .env ]; then echo none; else cat .env; fi",
+      "if [ ! -f .env ]; then cp .env.example .env; fi; cat .env",
+      "if [ ! -f .env ] || true; then cat .env; fi",
+      "if ! [ ! -f .env ]; then cat .env; fi",
+      "if [ ! -f .env ]; then echo a; elif [ -f README.md ]; then cat .env; fi",
+      "test -f .env && false || cat .env",
+      "test -f .env && echo yes | false || cat .env",
+      "test -f .env && echo yes && cat .env"
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",
@@ -3201,7 +3210,12 @@
       "docker container run --env-file .env -p 3000:3000 app",
       "docker run --env-file .env --entrypoint ./start.sh app",
       "docker run --env-file .env app sh -c 'set -e; npm start'",
-      "cp --no-clobber .env.example .env"
+      "cp --no-clobber .env.example .env",
+      "if [ ! -f .env ]; then cp .env.example .env; fi",
+      "if [ ! -f .env ]; then\n  cp .env.example .env\nfi",
+      "if [ -f .env ]; then echo there; else cp .env.example .env; fi",
+      "test -f .env && echo yes || cp .env.example .env",
+      "[ -f .env ] && echo yes || cp .env.example .env"
     ],
     "a search of the project no line of a listed file fits": [
       "grep -r 'a;b|c' .",

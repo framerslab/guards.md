@@ -11,7 +11,7 @@ The lists are those of the JavaScript check, which `npx guards-md init --hooks` 
 - [SQL](#sql)
 - [What a command starts](#what-a-command-starts)
 - [What is not looked into](#what-is-not-looked-into)
-- [What the answers say](#what-the-answers-say)
+- [What the answers say](#what-the-answers-say), with [the questions about a mail](#questions-about-a-mail)
 - [What we have checked in the programs themselves](#what-we-have-checked-in-the-programs-themselves)
 
 ## How a command is read
@@ -473,10 +473,27 @@ For those commands and tools, write a rule of your own, such as `commands: ["npm
 | A line that cannot be read | `GUARDS.md actions: this line holds too many commands inside one another to be read. Write it as separate commands.` | `GUARDS_ACTION_UNREADABLE` |
 
 - A command or a tool is shown with at most 120 characters. Keys and passwords are taken out.
-- The question for a mail names to, cc, bcc, subject and attachments: ``GUARDS.md actions.send_email asks you first: `send_email` with to=a@example.com, subject="Hello", attachments=report.pdf; other fields: body.`` These fields are known in many spellings (`toRecipients`, `to_address`), also one level down.
+- A question about a tool also names the fields of the call, at most twelve of them.
 - In `guards-sdk` a question has the reason code `GUARDS_ACTION_APPROVAL_REQUIRED`, and the sentence is in `error`.
 - In Claude Code's `bypassPermissions` mode a line that asks and also writes into `.git` or `.claude` is refused (`GUARDS_ACTION_SPLIT_REQUIRED`), with the advice to split it into two commands. Claude Code may run such a line in that mode without showing the question.
 - The check notes each refusal and each question in `.guards/receipts.jsonl`, with the name of the action and the reason code, and without the command.
+
+### Questions about a mail
+
+The question for a mail shows who it goes to, its subject and the names of its attachments, and names the other fields: ``GUARDS.md actions.send_email asks you first: `send_email` with to=a@example.com, subject="Hello", attachments=report.pdf; other fields: body.`` The fields are known by these names. Upper case, `_` and `-` make no difference, so `toRecipients` and `to_recipients` are the same.
+
+| Field | Names |
+| --- | --- |
+| recipient | `to`, `torecipient`, `torecipients`, `toaddress`, `toaddresses`, `toemail`, `toemails`, `recipient`, `recipients`, `recipientemail`, `recipientemails`, `email`, `emailaddress` |
+| cc | `cc`, `ccrecipient`, `ccrecipients`, `ccaddress`, `ccaddresses`, `ccemail`, `ccemails` |
+| bcc | `bcc`, `bccrecipient`, `bccrecipients`, `bccaddress`, `bccaddresses`, `bccemail`, `bccemails` |
+| subject | `subject`, `subjectline`, `emailsubject` |
+| attachments | `attachments`, `attachment`, `attachmentpath`, `attachmentpaths`, `file`, `files`, `filename`, `filenames`, `filepath`, `filepaths` |
+| text | `body`, `bodytext`, `bodyhtml`, `bodyplain`, `text`, `textbody`, `plaintext`, `html`, `htmlbody`, `htmlcontent`, `content`, `message`, `messagebody`, `emailbody`, `markdown` |
+
+They are looked for at the top of the arguments and one level down, in `input`, `params`, `parameters`, `message`, `draft`, `email`, `mail`, `payload`, `data`, `request`, `arguments`, `args`, `options`.
+
+A call names a draft when `draft`, `drafts`, `draftId`, `draftIds`, `draftUid` or `draftKey` holds a text or a number. In a tool with draft in its name, and inside a field called `draft`, `id` and `messageId` do so too. Under `send_email: ask` such a call is refused, and so is a call that has neither a recipient nor a subject nor a body.
 
 ## What we have checked in the programs themselves
 

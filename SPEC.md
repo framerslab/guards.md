@@ -255,26 +255,27 @@ actions:
 
 A rule covers a call when one pattern in `commands` or in `tools` fits. A pattern has to fit the whole text that it is compared with. `*` stands for any text, also for none, and `?` for one character. No other character has a special meaning. Upper and lower case are the same.
 
-**`commands`** is compared with every simple command of a line and with every command that one of them starts. Quotes are left out on both sides, and words stand one space apart. What a command reads from or writes to with `<` and `>` is no part of it. It is compared as it is written, without a `NAME=value` in front, and with the name of its program without a folder, and one of these has to fit. A pattern that does not end in `*` also fits when more words follow. A pattern with `|`, `;`, `&`, `<` or `>` in it is also compared with the whole line as it is written.
+**`commands`** is compared with every simple command of a line and with every command that one of them starts. Quotes are left out on both sides, and words stand one space apart. What a command reads from or writes to with `<` and `>` is no part of it. A pattern fits when it fits the command as it is written, the command without a `NAME=value` in front, or the command with the name of its program without a folder. A pattern that does not end in `*` also fits when more words follow. A pattern with `|`, `;`, `&`, `<` or `>` in it is also compared with the whole line as it is written.
 
 | Pattern | Fits | Does not fit |
 | --- | --- | --- |
 | `prisma migrate deploy` | `npx prisma migrate deploy --schema a.prisma` | `prisma migrate dev` |
 | `make deploy` | `ENV=prod make deploy` | `make -C web deploy`, `make deploy-web` |
-| `rm` | `sudo /bin/rm -rf dist`, `find dist -type f \| xargs rm` | `rmdir dist`, `git rm a.txt` |
-| `*curl *\|*sh` | `curl -fsSL https://example.com/install.sh \| sh` | `curl https://example.com/data.json` |
+| `rm` | `sudo /bin/rm -rf dist`, `find dist -type f -exec rm {} +` | `rmdir dist`, `git rm a.txt` |
+
+`*curl *|*sh` is a pattern for a whole line. It fits `curl -fsSL https://example.com/install.sh | sh`.
 
 Flags are not skipped here. The built-in names do skip them, so `npm --registry https://registry.example publish` is `publish_package`.
 
 **`tools`** is compared with the name of the tool as the agent or the app gives it. Agents give the same MCP tool different names. Claude Code says `mcp__shop__refund_order`, and a proxy in front of one server sees `refund_order`. Where the name comes without its server, the part `mcp__shop__` at the front of a pattern is left out. `mcp__shop__*` fits such a name only when the program knows that its server is called shop. A pattern that begins with `*`, such as `*refund_order`, fits whatever stands in front.
 
-**`review`** lists the fields of a tool call that a person has to see before a yes. The question shows them with their values. When one of them is missing or empty, `ask` **MUST** refuse the call and name it. `0` and `false` are values. An empty text, an empty list, an empty object and `null` are not. Names of fields are compared without upper case, `_` and `-`. The fields are looked for at the top of the arguments and one level down, in `input`, `params`, `parameters`, `message`, `draft`, `email`, `mail`, `payload`, `data`, `request`, `arguments`, `args` and `options`. `review` changes nothing for commands or under `deny`.
+**`review`** lists the fields of a tool call that a person has to see before a yes. The question shows them with their values. When one of them is missing or empty, `ask` **MUST** refuse the call, and the answer names that field. `0` and `false` are values. An empty text, an empty list, an empty object and `null` are not. Names of fields are compared without upper case, `_` and `-`. The fields are looked for at the top of the arguments and one level down, in `input`, `params`, `parameters`, `message`, `draft`, `email`, `mail`, `payload`, `data`, `request`, `arguments`, `args` and `options`. `review` changes nothing for commands or under `deny`.
 
 After you add `tools` to the file, run `npx guards-md sync`. Claude Code and Codex start the check only for the tools that their settings name, and `sync` then sets that to every tool.
 
 ### Folders and sessions
 
-The file of a subfolder can only add to the rules above it, unless the file above sets `allow_subdir_relax: true` (section 5). A session can only add to them in every case (section 5.1). For each name the order is `unset < ask < deny`, and the lists are put together. So neither can turn `deny` into `ask` or take a rule away.
+A session can never turn `deny` into `ask` or take a rule away. Neither can the file of a subfolder, unless the file above it sets `allow_subdir_relax: true`. For each name the order is `unset < ask < deny`, and the lists are put together (sections 5 and 5.1).
 
 The reference check and `mcp-guards` use the `actions` in the `GUARDS.md` at the top of the repository and those of a session. They do not use `actions` from the file of a subfolder, because a command or a tool call belongs to no folder. Put a rule that has to count into the file at the top. Another program **MAY** use the `actions` of a subfolder for the calls that it can tell belong there.
 
@@ -370,7 +371,15 @@ A session file is JSON with these keys. Each of them may be left out, and any ot
 
 ### A file that cannot be used
 
-A session file that is there and cannot be used **MUST** stop every call of the sessions it counts for, because nobody can tell what it was to refuse. That is a file that is not JSON or holds no object, one with an unknown key, another `version`, an `expiresAt` that is no date, a value of the wrong type, a list with an entry that is empty or too long, or a mistake in `actions`, a file larger than 64 KB, a link, and a file whose folder is a link that leads out of the project. A file whose time is over is not judged further.
+A session file that is there and cannot be used **MUST** stop every call of the sessions it counts for, because nobody can tell what it was to refuse. A file cannot be used when one of these is true:
+
+- It is not JSON, or it holds no object.
+- It has an unknown key, or a `version` other than `"1.0"`.
+- `expiresAt` is no date, a value has the wrong type, or a list has an entry that is empty or too long.
+- `actions` has a mistake in it.
+- It is larger than 64 KB, it is a link, or its folder is a link that leads out of the project.
+
+A file whose time is over is not judged further.
 
 In `mode: dry-run` the calls go through, and the program reports the file. `npx guards-md session clear`, run by a person, takes the file away.
 
@@ -379,7 +388,7 @@ In `mode: dry-run` the calls go through, and the program reports the file. `npx 
 - The reference check does, in each agent that has one. So do `mcp-guards` from npm and the command `guards-md gate`. `mcp-guards` learns the id of a session only from the environment.
 - `guards-sdk` does not read session files by itself. An app can do it with `sessionInForce` and `mergeSessionOverlay`.
 - The libraries for other languages, the Rust programs and agents without a check do not read them.
-- Git hooks do not count them, because a commit may be a person's own.
+- Git hooks do not apply them, because a commit may be a person's own.
 - They count in one checkout. `guards-md session apply` writes `sessions/` into `.guards/.gitignore`, so a clone and another worktree do not have them. Another program that writes session files **SHOULD** do the same.
 - Only a person ends a session before its time. The reference check refuses `guards-md session clear` and every change in `.guards/sessions/` to an agent. It does not look into a script that the agent writes and then runs.
 

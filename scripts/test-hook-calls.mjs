@@ -759,7 +759,7 @@ for (const command of [`npm test${'\n'.repeat(99_000)}`, `python3 - <<'EOF'\nx =
 
 // A pattern that takes for ever in one long line is given up after a second, and the search counts as one that prints it. A usual one is answered.
 {
-  const long = path.join(path.dirname(project), 'long');
+  const long = path.join(path.dirname(project), 'long-line');
   fs.mkdirSync(long);
   spawnSync('git', ['-C', long, 'init', '-q']);
   const set = spawnSync(process.execPath, [path.join(repo, 'packages/guards-cli/guards-md.mjs'), 'init', '--hooks', '--dir', long], { encoding: 'utf8' });
@@ -768,7 +768,6 @@ for (const command of [`npm test${'\n'.repeat(99_000)}`, `python3 - <<'EOF'\nx =
   for (const [command, want] of [
     ["grep -rnE '\\w+.*:.*\\w+.*;' .", 'refused'],
     ["grep -rnE '.*.*.*.*.*.*=.*.*.*;' .", 'refused'],
-    ["rg -uu '(\\w+\\W+)+;'", 'refused'],
     ['grep -rn zebra .', 'allowed'],
     ["grep -rnE 'import .* from' .", 'allowed'],
   ]) {

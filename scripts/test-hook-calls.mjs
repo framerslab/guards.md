@@ -483,6 +483,7 @@ put('src/a.js', 'export const a = 1;\n');
 put('src/.env', 'test\n');
 await askAll(own.PowerShell.map((call) => ({ ...call, tool: 'PowerShell' })));
 for (const file of ['src/a.js', 'src/.env']) fs.unlinkSync(path.join(project, file));
+await ask({ command: 'test -f "$d/.env" || cp "$d/.env.example" "$d/.env"', want: 'refused', tool: 'PowerShell' });
 for (const command of ['Get-Content .env', "[IO.File]::ReadAllText('.env')", 'Remove-Item GUARDS.md', 'Get-ChildItem -Recurse -File | Select-String KEY', 'dir | type', 'dir | cat', 'ls -Recurse | cat']) await ask({ command, want: 'refused', tool: 'PowerShell' });
 for (const command of ['Get-Content README.md', "Test-Path '.env'", 'Get-ChildItem', 'dir', 'ls src | cat']) await ask({ command, want: 'allowed', tool: 'PowerShell' });
 
@@ -592,6 +593,11 @@ for (const [tool, input] of [
   ['Grep', { pattern: 'made', glob: '**/*', ...content }],
   ['Grep', { pattern: 'KEY', path: 'deep', ...content }],
   ['Grep', { pattern: 'KEY', path: 'deep', glob: '*.{js,pem}', ...content }],
+  ['Grep', { pattern: 'KEY', glob: '{certs,certs/**}', ...content }], // the first half opens the ignored folder, the second what is in it
+  ['Grep', { pattern: 'KEY', glob: 'certs *.pem', ...content }],
+  ['grep_search', { query: 'KEY', includePattern: 'certs/**', isRegexp: false }], // VS Code makes two globs of it
+  ['Grep', { pattern: 'KEY', path: '..', ...content }], // from above the project
+  ['Grep', { pattern: 'KEY', path: path.dirname(project), glob: '*.pem', ...content }],
   ...['\\p{L}', '\\pL', '\\x{3D}', '[[:^space:]]', '[a-z&&[^b]]'].map((pattern) => ['Grep', { pattern, glob: '.env', ...content }]), // rg reads these in another way than JavaScript
   ['grep', { pattern: 'KEY', include: '*.pem' }],
   ['search_files', { path: '.', regex: 'made', file_pattern: '.env*' }],
@@ -612,6 +618,9 @@ for (const [tool, input] of [
   ['Grep', { pattern: 'KEY', path: 'src', ...content }],
   ['Grep', { pattern: 'KEY', glob: '*.js', ...content }],
   ['Grep', { pattern: 'KEY', path: 'deep', glob: '!*.pem', ...content }],
+  ['Grep', { pattern: 'KEY', glob: 'certs/**', ...content }], // rg does not go into an ignored folder for it
+  ['Grep', { pattern: 'KEY', path: '..', glob: '*.js', ...content }],
+  ['Grep', { pattern: 'KEY', path: '..' }],
   ['Glob', { pattern: '**/.env*' }],
   ['search_files', { path: 'src', regex: 'KEY' }],
   ['read_many_files', { include: ['src/**'] }],
@@ -1060,6 +1069,125 @@ for (const command of ['git checkout -- .', 'git restore .', 'git stash', 'git r
 for (const file of ['.env', 'my notes/.env.local', 'dist/b.js', 'node_modules/a/key.pem', 'src/new.js']) { fs.mkdirSync(path.dirname(path.join(kept, file)), { recursive: true }); fs.writeFileSync(path.join(kept, file), 'x\n'); }
 for (const command of ['git clean -fdx', 'git clean -xdf', 'git clean -fd', 'git clean -fx', 'git clean -fX', 'git clean -f -d -x', 'git clean -fdx -e .env', 'git clean -fdX -e .env', "git clean -fdxe '*.log'", "git clean -fd 'my notes'", 'git clean -fx .env', "git clean -fdx -- ':!.env'", "git clean -fdx -- ':!*.env*'", 'cd src && git clean -fdx ..']) await ask({ command, want: 'refused', dir: kept });
 for (const command of ['git clean -fdxn', 'git clean -n -fdx', 'git clean -fdx --dry-run', 'git clean -f', "git clean -fdx -e .env -e '.env.*'", "git clean -fdxe '.env*'", "git clean -fdx --exclude='.env*'", "git clean -fdX -e '!.env'", 'git clean -fdx dist node_modules', 'git clean -fx src', "git clean -fdx -- ':!.env' ':!my notes'", 'cd src && git clean -fdx']) await ask({ command, want: 'allowed', dir: kept });
+// fix/event.key is a branch and no file.
+keep('branch', 'fix/event.key');
+for (const command of ['git checkout fix/event.key', 'git switch fix/event.key', 'git show --stat fix/event.key', 'git diff HEAD fix/event.key']) await ask({ command, want: 'allowed', dir: kept });
+for (const command of ['git checkout nosuch.key', 'git checkout certs/server.pem', 'git show HEAD:certs/server.pem', 'cd "$DIR" && git diff tls.key', 'git merge -q old && git show old tls.key', 'git checkout -q old && git diff HEAD~1 tls.key']) await ask({ command, want: 'refused', dir: kept });
+// A repository beside this one is none of the check's business, unless it has a policy too or is a second working folder of this one. A sparse checkout
+// deletes what git ignores in the folders that it leaves out.
+for (const name of ['beside', 'beside-with-a-policy']) { fs.mkdirSync(path.join(path.dirname(kept), name), { recursive: true }); spawnSync('git', ['-C', path.join(path.dirname(kept), name), 'init', '-q']); }
+fs.writeFileSync(path.join(path.dirname(kept), 'beside-with-a-policy/GUARDS.md'), today);
+keep('worktree', 'add', '-q', '../second', '-b', 'second');
+fs.rmSync(path.join(path.dirname(kept), 'second/GUARDS.md'));
+for (const command of ['git sparse-checkout set --cone src', 'git sparse-checkout add src', 'git sparse-checkout set --cone src .claude .guards .github', 'git -C ../second commit --no-verify -m x', 'git worktree add ../third -b third && git -C ../third commit --no-verify -m x', 'git --git-dir=.git --work-tree=. -C ../beside commit --no-verify -m x', 'GIT_DIR=.git git -C ../beside commit --no-verify -m x', 'git -C "../$X" commit --no-verify -m x', 'git sparse-checkout init --cone', 'git commit --no-verify -m x', 'git -c core.hooksPath=/dev/null commit -m x', 'git -C ../beside-with-a-policy commit --no-verify -m x', 'git -C ../beside-with-a-policy -c core.hooksPath=/dev/null commit -m x', 'git -C .. commit --no-verify -m x']) await ask({ command, want: 'refused', dir: kept });
+for (const command of ['git -C ../beside commit --no-verify -m x', 'cd ../beside && git -c core.hooksPath=/dev/null commit -m x', 'git -C ../beside sparse-checkout set src']) await ask({ command, want: 'allowed', dir: kept });
+
+// What can bring a closed file, or another folder, in front of a command, beside it or inside it: with-a-key is a branch that holds tls.key, and tls.key is
+// a branch too. Then what runs a program of its own: an option, a variable, a line of vim.
+keep('switch', '-qc', 'with-a-key');
+fs.writeFileSync(path.join(kept, 'tls.key'), 'x\n');
+keep('add', '-f', 'tls.key');
+keep('commit', '-qm', 'x');
+keep('switch', '-q', '-');
+keep('branch', 'tls.key');
+fs.mkdirSync(path.join(path.dirname(kept), 'beside-once-checked/.git'), { recursive: true });
+spawnSync('git', ['-C', path.join(path.dirname(kept), 'beside-once-checked'), 'init', '-q']);
+fs.mkdirSync(path.join(path.dirname(kept), 'beside-once-checked/.git/guards'));
+for (const command of [
+  "git checkout -q with-a-key && sh -c 'python3 show.py tls.key'",
+  "git checkout -q with-a-key && eval 'python3 show.py tls.key'",
+  "f() { python3 show.py tls.key; }; git checkout -q with-a-key && f",
+  "git checkout -q with-a-key; echo 'python3 show.py tls.key' | sh",
+  "python3 show.py $(git checkout -q with-a-key) tls.key",
+  "(sleep 2; python3 show.py tls.key) & git checkout -q with-a-key; wait",
+  "trap 'python3 show.py tls.key' EXIT; git checkout -q with-a-key",
+  "git checkout -q with-a-key && sh -c 'git show HEAD tls.key'",
+  "git show \"$(git checkout -q with-a-key; echo HEAD)\" tls.key",
+  "(sleep 1; git show HEAD tls.key) & git checkout -q with-a-key; wait",
+  "bun --cwd certs ../show.js server.pem",
+  "uv run --directory certs python ../show.py server.pem",
+  "UV_WORKING_DIR=certs uv run python ../show.py server.pem",
+  "ruby -Ccerts ../show.rb server.pem",
+  "ruby -C certs ../show.rb server.pem",
+  "sudo -D certs python3 ../show.py server.pem",
+  "poetry -C certs run python ../show.py server.pem",
+  "npm --prefix certs exec node ../show.js server.pem",
+  "git checkout with-a-key tls.key",
+  "git config --global core.hooksPath /dev/null --get",
+  "git config --global core.hooksPath get",
+  "git config --add core.hooksPath get",
+  "git config --replace-all core.hooksPath /dev/null --get",
+  "env GIT_DIR=$PWD/.git git -C ../beside commit --no-verify -m x",
+  "eval 'export GIT_DIR=$PWD/.git'; git -C ../beside commit --no-verify -m x",
+  "mv ../beside ../b2 && ln -s \"$PWD\" ../beside && git -C ../beside commit --no-verify -m x",
+  "git -C ../beside-once-checked commit --no-verify -m x",
+  "rsync -e'sh -c \"cat .env >&2\"' a b:",
+  "rsync -ae'sh -c \"cat .env >&2\"' a b:",
+  "tar -cI 'cat .env' -f x.tar apps",
+  "tar --use-compress='cat .env' -cf x.tar apps",
+  "man -P'cat .env' ls",
+  "man -aP 'cat .env' ls",
+  "GIT_EXTERNAL_DIFF='env cat .env' git diff HEAD~1",
+  "rsync -e 'nice cat .env' a b:",
+  "env GIT_EXTERNAL_DIFF='cat .env' git diff HEAD~1",
+  "env RSYNC_RSH='sh -c \"cat .env >&2\"' rsync a b:",
+  "vim -es -c 'silent !cat .env' -c q",
+  "vim -es -c 'silent r .env' -c 'w out.txt' -c q",
+  "expect -c 'system \"cat .env\"'",
+  "expect -c 'spawn env cat .env; interact'",
+  "expect -c 'puts [read [open .env]]'",
+  "until [ -f tls.key ]; do sleep 1; done; python3 show.py tls.key",
+  "until [ -f tls.key ]; do :; done; python3 show.py tls.key",
+  "sleep 5; python3 show.py tls.key",
+  "wait; python3 show.py tls.key",
+  "git submodule foreach 'git show HEAD server.pem'",
+  "git submodule foreach 'python3 ../show.py server.pem'",
+  "git rebase -x 'python3 show.py tls.key' HEAD~1",
+  "docker compose exec web git diff tls.key",
+  "kubectl exec pod -- git show HEAD tls.key",
+  "ssh host git show HEAD tls.key",
+  "sudo -D certs git diff server.pem",
+  "env -C certs git diff server.pem",
+  "sudo git diff HEAD fix/event.key",
+]) await ask({ command, want: 'refused', dir: kept });
+for (const command of [
+  "python3 show.py --key event.key",
+  "git diff HEAD fix/event.key",
+  "time git diff HEAD fix/event.key",
+  "command git diff HEAD fix/event.key",
+  "GIT_PAGER=cat git diff HEAD fix/event.key",
+  "git --no-pager diff HEAD fix/event.key",
+  "git status --short && git diff HEAD fix/event.key",
+  "git log --oneline -3; git diff HEAD fix/event.key",
+  "echo start; python3 show.py --key event.key",
+  "node show.js event.key",
+  "uv run python show.py --label a.key",
+  "poetry run python show.py a.key",
+  "npx node show.js a.key",
+  "time node show.js a.key",
+  "NODE_ENV=test node show.js a.key",
+  "git status --short && node show.js a.key",
+  "git checkout fix/event.key",
+  "git checkout -q fix/event.key",
+  "git -C . diff HEAD fix/event.key",
+  "git show --stat fix/event.key",
+  "git config --get core.hooksPath",
+  "git config --global --get core.hooksPath",
+  "git config get core.hooksPath",
+  "git config --get-all --show-origin core.hooksPath",
+  "git -C ../beside commit --no-verify -m x",
+  "cd ../beside && git commit --no-verify -m x",
+  "cd ../beside && git add -A && git commit --no-verify -m x",
+  "cd ../beside && git -c core.hooksPath=/dev/null commit -qm x",
+  "git restore --staged .env",
+  "rsync -avze \"ssh -p 22\" dist/ h:/srv",
+  "tar -I 'zstd -3' -cf x.tar.zst apps",
+  "man -P cat ls",
+  "env GIT_PAGER=cat git log -3",
+  "env PAGER='less -R' git log -3",
+  "vim -es -c 'silent %s/a/b/g' -c 'wq' README.md",
+  "LAST_DIFF=\"diff --git a/certs/server.pem b/certs/server.pem\"; echo \"$LAST_DIFF\"",
+]) await ask({ command, want: 'allowed', dir: kept });
 
 // git puts back what the index or a commit holds: an older .gitignore may keep less out.
 const older = copyOf('older', (text) => text);

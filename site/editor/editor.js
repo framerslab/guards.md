@@ -292,9 +292,9 @@ function renderValidatorTab(parsedPolicy, byogParsed) {
     valPathResult.className = `mono-cell ${!parsedPolicy.ok || denied ? 'deny-word' : 'ok-word'}`;
   }
 
-  // Each call belongs to one of the seven actions, and gets its answer.
+  // Each call gets the answer of the action it belongs to.
+  const onlyReports = parsedPolicy.ok && parsedPolicy.policy.mode === 'dry-run';
   for (const cell of valCallCells) {
-    const onlyReports = parsedPolicy.ok && parsedPolicy.policy.mode === 'dry-run';
     const [words, look] = !parsedPolicy.ok ? ['Check the file first', 'deny-word'] : {
       unset: ['Runs', 'ok-word'],
       ask: [onlyReports ? 'Would ask you first' : 'Asks you first', ''],

@@ -8503,28 +8503,44 @@ function runHookRuntime(deps) {
     return /(?:^|\/)(?:rm|unlink|shred|trash)$/.test(prog)
       || (/(?:^|\/)(?:ba|z|da|k|a)?sh$/.test(prog) && /^-\w*c$/.test(run[1]?.text || '') && /(?:^|[\s;&|(/])(?:rm|unlink|shred|trash)\s/.test(run[2]?.text || ''));
   };
+  const isFindFolderRemoverRun = (run) => {
+    const prog = run[0]?.text || '';
+    const args = run.slice(1).map((w) => w.text || '');
+    if (/(?:^|\/)(?:rimraf|trash)$/.test(prog)) return true;
+    if (/(?:^|\/)rm$/.test(prog)) return args.some((a) => /^(?:-[a-zA-Z]*[rR]|--recursive$)/.test(a));
+    return /(?:^|\/)(?:ba|z|da|k|a)?sh$/.test(prog) && /^-\w*c$/.test(args[0] || '')
+      && /(?:^|[\s;&|(/])(?:rimraf|trash|rm\s+[^;&|\n]*(?:-[a-zA-Z]*[rR]|--recursive))\b/.test(args[1] || '');
+  };
   const lostByFind = (words, place, hasAction = true) => {
     const end = words.findIndex((word) => /^[-(!]/.test(word));
     if (words.some((word, i) => /^-i?name$/.test(words[i - 1]) && word === '.git')) return 'that is where git keeps its copies';
     const exprWords = end === -1 ? [] : words.slice(end);
     const tree = exprWords.length > 0 ? readFind(exprWords.map((text) => ({ text }))) : { op: '-true' };
     const hasExplicitPrint = !hasAction && exprWords.some((w) => /^-(?:print0?|ls)$/.test(w));
-    const reachesRemoval = (file) => {
+    const reachesRemoval = (file, forFolder = false) => {
       const done = { runs: [], deletes: false, prints: false, pruned: false };
       const res = askFind(tree, file, done);
       if (!hasAction) return hasExplicitPrint ? done.prints : (res & 1) !== 0;
+      if (forFolder) return done.runs.some(isFindFolderRemoverRun);
       return Boolean(done.deletes || done.runs.some(isFindRemoverRun));
     };
-    if (words.includes('-empty') && ![false, true].some((folder) => reachesRemoval({ name: 'a', printed: 'a', folder, link: false, size: () => 1 }))) return ''; // nothing nonempty can reach deletion
-    const isFolderOnly = !reachesRemoval({ name: 'a', printed: 'a', folder: false, link: false, size: () => 1 })
-      && reachesRemoval({ name: 'a', printed: 'a', folder: true, link: false, size: () => 1 });
-    const checkFile = exprWords.length > 0 ? (subFile) => {
-      const parts = subFile.split('/');
-      if (isFolderOnly) return parts.slice(0, -1).some((part, idx) => reachesRemoval({ name: part, printed: parts.slice(0, idx + 1).join('/'), folder: true, link: false, size: () => 1 }));
-      return reachesRemoval({ name: parts[parts.length - 1], printed: subFile, folder: false, link: false, size: () => 1 });
-    } : null;
     for (const text of end === 0 ? ['.'] : words.slice(0, end === -1 ? undefined : end)) {
-      const lost = /\uE001|__UNKNOWN__/.test(text) ? 'the line does not say which folder that is' : ofGitBash(text) ? 'it is outside the project' : lostWith(place(text), { isWhole: true, checkFile });
+      if (/\uE001|__UNKNOWN__/.test(text)) return 'the line does not say which folder that is';
+      if (ofGitBash(text)) return 'it is outside the project';
+      const prefix = text === '/' ? '/' : text.replace(/\/+$/, '') || '.';
+      const startName = prefix === '.' || prefix === '..' || prefix === '/' ? prefix : hPath.posix.basename(prefix);
+      const joinPrinted = (sub) => (!sub ? text : prefix === '/' ? `/${sub}` : `${prefix}/${sub}`);
+      const checkFile = exprWords.length > 0 ? (subFile) => {
+        if (!subFile) return reachesRemoval({ name: startName, printed: text, folder: false, link: false, size: () => 1 }, false);
+        if (reachesRemoval({ name: startName, printed: text, folder: true, link: false, size: () => 1 }, true)) return true;
+        const parts = subFile.split('/');
+        for (let idx = 0; idx < parts.length - 1; idx += 1) {
+          const subDir = parts.slice(0, idx + 1).join('/');
+          if (reachesRemoval({ name: parts[idx], printed: joinPrinted(subDir), folder: true, link: false, size: () => 1 }, true)) return true;
+        }
+        return reachesRemoval({ name: parts[parts.length - 1], printed: joinPrinted(subFile), folder: false, link: false, size: () => 1 }, false);
+      } : null;
+      const lost = lostWith(place(text), { isWhole: true, checkFile });
       if (lost) return lost;
     }
     return '';

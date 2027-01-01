@@ -264,7 +264,7 @@ actions:
         <p><strong>What the check can't see</strong></p>
         <ul class="plain-list">
           <li>A program that does something else than its name says, and a compiled program. The check knows a program by its name and never looks into it.</li>
-          <li>What a script does by itself. In JavaScript, TypeScript, Python, Ruby, Perl and PHP the check looks for <a href="#scripts-of-the-project">the commands that a script starts</a>, and for nothing else. A request that it sends, a file that it deletes, a second file that it loads and a command in the way of zx and Bun (`<code class="nb">$</code>npm publish<code class="nb"> </code><code class="nb">) go through</code></li>
+          <li>What a script does by itself. In JavaScript, TypeScript, Python, Ruby, Perl and PHP the check looks for <a href="#scripts-of-the-project">the commands that a script starts</a>, and for nothing else. A request that it sends, a file that it deletes, a second file that it loads and a tagged template in the way of zx (<code class="nb">await $</code>) go through.</li>
           <li>A Python program that is started by another name than its file: <code>python <span class="nb">-m</span> tasks.<wbr>release</code>, <code>uv run release.<wbr>py</code>.</li>
           <li>The tasks of a runner that isn't in the table of <a href="#scripts-of-the-project">scripts</a>: <code class="nb">rake deploy</code>, <code class="nb">turbo run deploy</code>.</li>
           <li>A script that comes from the web: <code>curl <span class="nb">-fsSL</span> https:/<wbr>/<wbr>example.<wbr>com/<wbr>install.<wbr>sh | sh</code>.</li>

@@ -5842,13 +5842,14 @@ const ACTION_STARTERS = {
   corepack: { own: 'enable disable install use up pack prepare hydrate cache', package: true },
   python: { takes: '-W -X', module: '-m', file: true },
   nix: { by: 'develop|shell', module: '-c --command', behind: true, takes: '--extra-experimental-features --experimental-features --extra-substituters --substituters -I --inputs-from' },
-  'nix-shell': { text: '--run --command' },
+  'nix-shell': { text: '--run --command', behind: true },
   'conda|mamba|micromamba': { by: 'run', takes: '-n --name -p --prefix --cwd' },
   dotenvx: { by: 'run', takes: '-f --env-file -fv --env-vault-file -e --env', dashes: true },
   watchexec: { takes: '-e --exts -w --watch -i --ignore -f --filter -d --debounce -s --signal', line: true },
   lerna: { by: 'exec', takes: '--scope --ignore --concurrency', dashes: true },
   'ssh-agent': { takes: '-a -t -E -O -P' },
-  'screen|entr': { takes: '-S -t -s -c -p -h -T' },
+  screen: { takes: '-S -t -s -c -p -h -T' },
+  entr: { line: true },
   git: { by: 'submodule foreach', takes: '', line: true },
   tmux: [{ by: 'send-keys|send', takes: '-t -N', line: true }, { by: 'new-session|new|new-window|neww|split-window|splitw|respawn-pane', takes: '-s -t -n -c -x -y -F -e -l -p', line: true }],
   hyperfine: { takes: '-r --runs -w --warmup -m --min-runs -M --max-runs -p --prepare -c --cleanup -n --command-name -S --shell -i -u --time-unit --export-json --export-markdown', line: true },
@@ -5893,8 +5894,16 @@ function startedOneWay(words, way, program) {
     i += 1;
   }
   if (way.behind) {
-    const at = words.findIndex((word, n) => n >= i && modules.has(word.text));
-    return at === -1 ? null : { words: words.slice(at + 1) };
+    const at = words.findIndex((word, n) => {
+      if (n < i) return false;
+      const eq = word.text.indexOf('=');
+      const name = eq === -1 ? word.text : word.text.slice(0, eq);
+      return modules.has(word.text) || texts.has(name);
+    });
+    if (at === -1) return null;
+    if (modules.has(words[at].text)) return { words: words.slice(at + 1) };
+    const eq = words[at].text.indexOf('=');
+    return { text: eq === -1 ? words[at + 1]?.text || '' : words[at].text.slice(eq + 1) };
   }
   const dashes = way.dashes ? words.findIndex((word, n) => n >= i && word.text === '--') : -1;
   if (dashes === -1) pastFlags();
@@ -5919,7 +5928,37 @@ function startedOneWay(words, way, program) {
 // The commands a one-line program hands to a shell or starts itself: execSync('npm publish'), subprocess.run(['npm', 'publish']).
 function commandsInCode(code, hint = '') {
   const isPython = /(?:^|[\\/.\s-])(?:python[0-9.]*|pypy[0-9.]*|py)\b|\.py$/i.test(hint) || /^#!.*\b(?:python[0-9.]*|pypy[0-9.]*)\b/.test(code.slice(0, 200));
+  const isJs = !isPython && (/(?:^|[\\/.\s-])(?:node(?:js)?|bun|deno|tsx|ts-node)\b|\.[cm]?[jt]sx?$/i.test(hint)
+    || /^#!.*\b(?:node(?:js)?|bun|deno|tsx|ts-node)\b/.test(code.slice(0, 200))
+    || (!hint && /\b(?:execSync|execFileSync|spawnSync|child_process|require\s*\()|class\s+\w+[^{]*\{[^}]*#[A-Za-z_$]/.test(code)));
   const masked = new Uint8Array(code.length);
+  const tplStack = [];
+  let braceDepth = 0;
+  let prevSig = '';
+  let prevWord = '';
+  const JS_REGEX_KW = /^(?:return|throw|case|delete|void|typeof|in|of|instanceof|new|yield|await|else|do)$/;
+  const scanTemplate = (start) => {
+    let j = start + 1;
+    while (j < code.length) {
+      if (code[j] === '\\') { j += 2; continue; }
+      if (code[j] === '$' && code[j + 1] === '{') {
+        masked.fill(1, start, j + 2);
+        tplStack.push(braceDepth);
+        prevSig = '{';
+        prevWord = '';
+        return j + 2;
+      }
+      if (code[j] === '`') {
+        masked.fill(1, start, j + 1);
+        prevSig = '`';
+        prevWord = '';
+        return j + 1;
+      }
+      j += 1;
+    }
+    masked.fill(1, start, code.length);
+    return code.length;
+  };
   for (let i = 0; i < code.length;) {
     const ch = code[i];
     const next = code[i + 1];
@@ -5928,8 +5967,10 @@ function commandsInCode(code, hint = '') {
       while (p >= 0 && (code[p] === ' ' || code[p] === '\t')) p -= 1;
       const end = code.indexOf('\n', i + 2);
       const stop = end === -1 ? code.length : end;
-      const isFloorDiv = code[i + 2] === '=' || (p >= 0 && /[A-Za-z0-9_)\]]/.test(code[p]) && /^\s*(?:[+-~]?\s*(?:\d|\(|\[)|[A-Za-z_]\w*\s*(?:[+\-*/%|&^~<>=!)\],:;]|$))/.test(code.slice(i + 2, stop)));
+      const isFloorDiv = !isJs && (code[i + 2] === '=' || (p >= 0 && /[A-Za-z0-9_)\]]/.test(code[p]) && /^\s*(?:[+-~]?\s*(?:\d|\(|\[)|[A-Za-z_]\w*\s*(?:[+\-*/%|&^~<>=!)\],:;]|$))/.test(code.slice(i + 2, stop))));
       if (isFloorDiv) {
+        prevSig = '/';
+        prevWord = '';
         i += 2;
       } else {
         masked.fill(1, i, stop);
@@ -5940,16 +5981,45 @@ function commandsInCode(code, hint = '') {
       const stop = end === -1 ? code.length : end + 2;
       masked.fill(1, i, stop);
       i = stop;
-    } else if (ch === '#' && (i === 0 || code[i - 1] !== '$')) {
+    } else if (isJs && ch === '/' && next !== '/' && next !== '*' && (!/[A-Za-z0-9_$)\]`'"]/.test(prevSig) || JS_REGEX_KW.test(prevWord))) {
+      let j = i + 1;
+      let inClass = false;
+      let closed = -1;
+      while (j < code.length && code[j] !== '\n') {
+        if (code[j] === '\\') {
+          if (code[j + 1] === '\n') break;
+          j += 2;
+          continue;
+        }
+        if (code[j] === '[') inClass = true;
+        else if (code[j] === ']') inClass = false;
+        else if (code[j] === '/' && !inClass) { closed = j + 1; break; }
+        j += 1;
+      }
+      if (closed !== -1) {
+        while (closed < code.length && /[A-Za-z]/.test(code[closed])) closed += 1;
+        masked.fill(1, i, closed);
+        prevSig = '/';
+        prevWord = '';
+        i = closed;
+      } else {
+        prevSig = '/';
+        prevWord = '';
+        i += 1;
+      }
+    } else if (ch === '#' && (isJs ? i === 0 && next === '!' : i === 0 || code[i - 1] !== '$')) {
       const end = code.indexOf('\n', i + 1);
       const stop = end === -1 ? code.length : end;
       masked.fill(1, i, stop);
       i = stop;
-    } else if (ch === '"' || ch === "'" || ch === '`') {
-      const triple = (ch === '"' || ch === "'") && next === ch && code[i + 2] === ch;
+    } else if (ch === '`') {
+      i = scanTemplate(i);
+    } else if (ch === '"' || ch === "'") {
+      const triple = !isJs && next === ch && code[i + 2] === ch;
       let j = i + (triple ? 3 : 1);
       while (j < code.length) {
         if (code[j] === '\\') { j += 2; continue; }
+        if (!triple && code[j] === '\n') break;
         if (triple ? (code[j] === ch && code[j + 1] === ch && code[j + 2] === ch) : code[j] === ch) {
           j += triple ? 3 : 1;
           break;
@@ -5957,8 +6027,33 @@ function commandsInCode(code, hint = '') {
         j += 1;
       }
       masked.fill(1, i, Math.min(j, code.length));
+      prevSig = ch;
+      prevWord = '';
       i = j;
+    } else if (ch === '{') {
+      braceDepth += 1;
+      prevSig = '{';
+      prevWord = '';
+      i += 1;
+    } else if (ch === '}') {
+      if (tplStack.length > 0 && braceDepth === tplStack[tplStack.length - 1]) {
+        tplStack.pop();
+        i = scanTemplate(i);
+      } else {
+        if (braceDepth > 0) braceDepth -= 1;
+        prevSig = '}';
+        prevWord = '';
+        i += 1;
+      }
     } else {
+      if (!/\s/.test(ch)) {
+        if (/[A-Za-z0-9_$]/.test(ch)) {
+          prevWord = /[A-Za-z0-9_$]/.test(prevSig) ? prevWord + ch : ch;
+        } else {
+          prevWord = '';
+        }
+        prevSig = ch;
+      }
       i += 1;
     }
   }
@@ -5994,7 +6089,11 @@ function commandsInCode(code, hint = '') {
 }
 
 /** The commands that a program of the project starts, by execSync, subprocess.run and the like, as lines of a shell. SQL that it runs is left out. */
-const commandsOfProgram = (code, hint = '') => commandsInCode(code, hint).filter((one) => !/^\s*(?:drop|alter|delete|truncate|insert|select|update|create|with|begin|commit|pragma|vacuum)\b/i.test(one)).slice(0, 300).join('\n');
+const commandsOfProgram = (code, hint = '') => {
+  const all = commandsInCode(code, hint).filter((one) => !/^\s*(?:(?:drop|alter|delete|insert|select|update|create|with|pragma)(?=\s)|(?:begin|commit|vacuum)(?:\s|;|$)|truncate\s+table\b)/i.test(one));
+  if (all.length > 300) throw { tooMuch: 'too many commands in one script' };
+  return all.join('\n');
+};
 
 // The tests of the shell reader look at a flag as a whole. No flag is longer than this.
 const shortFlags = (words) => (words.some((word) => word.text.length > 1000 && word.text[0] === '-') ? words.map((word) => (word.text[0] === '-' ? { ...word, text: word.text.slice(0, 1000) } : word)) : words);
@@ -6123,6 +6222,7 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
   const words = withoutFront(written);
   if (words.length === 0) return;
   if (level > ACTION_STARTS_MAX) throw { tooMuch: 'commands that start one another' };
+  if (run.found.length >= 5000) throw { tooMuch: 'too many commands in one call' };
   const program = actionProgram(words[0]);
   const it = {
     program,
@@ -6153,7 +6253,8 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
   // What the line itself writes into a file and then runs, and what it gives a name with alias.
   run.written ??= new Map();
   run.aliases ??= new Map();
-  const goesTo = [...to.map((word) => [word.text, word.more]), ...(program === 'tee' ? it.args().plain.map((text) => [text, false]) : [])];
+  const teeAppend = program === 'tee' && it.args().flags.some(([flag]) => flag === '-a' || flag === '--append');
+  const goesTo = [...to.map((word) => [word.text, word.more]), ...(program === 'tee' ? it.args().plain.map((text) => [text, teeAppend]) : [])];
   if (goesTo.length > 0) {
     const text = program === 'tee' ? handed() : printedBy(words, handed);
     for (const [name, isMore] of text !== null && text !== undefined ? goesTo : []) {
@@ -6223,7 +6324,8 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
  * of a program that can open files: `scripts` gives the texts of the project that a command runs, `folder` where a cd leads.
  */
 function readActionCommands(text, run, { depth = 0, vars = new Map(), given = () => null, dir = '', via = '', isAway = false } = {}) {
-  if (depth > ACTION_DEPTH_MAX) throw { tooMuch: 'commands inside commands' };
+  run.steps = (run.steps || 0) + 1;
+  if (depth > ACTION_DEPTH_MAX || run.steps > 500) throw { tooMuch: 'commands inside commands' };
   const inside = new Map(); // what the only command of a $( ) prints
   // $x is filled in when this line sets it to a plain text, and $( ) when a single echo, printf or here-document stands in it. What is not
   // known stays a mark.
@@ -6272,7 +6374,7 @@ function readActionCommands(text, run, { depth = 0, vars = new Map(), given = ()
     followCommand(words, c.to, handed, run, { depth, vars, dir: here, via, isAway });
     // bash <(echo "npm publish")
     const file = c.words.flatMap((word) => word.refs).find((ref) => ref.isFile && ref.sub);
-    const made = file && /^(?:(?:ba|z|da|k|a)?sh|source|\.)$/.test(own[0]?.text) ? inside.get(file.sub)?.() : '';
+    const made = file && /^(?:(?:ba|z|da|k|a)?sh|source|\.)$/.test(commandOf(own).head.toLowerCase()) ? inside.get(file.sub)?.() : '';
     if (made) readActionCommands(made, run, { depth: depth + 1, vars: new Map(vars), dir: here, via, isAway });
   }
 }
@@ -6566,7 +6668,17 @@ function requestOf({ program, words, args, code, handed }) {
     const behind = (flag) => words[words.findIndex((word) => flag.test(word.text)) + 1]?.text;
     const has = (flag) => words.some((word) => flag.test(word.text));
     const method = has(/^-m(?:e(?:t(?:h(?:o(?:d)?)?)?)?)?$/i) ? behind(/^-m(?:e(?:t(?:h(?:o(?:d)?)?)?)?)?$/i) : undefined;
-    return { method, places: [has(/^-uri?$/i) ? behind(/^-uri?$/i) : words[1]?.text || ''], sends: method === undefined ? has(/^-(?:body|infile|form)$/i) : sendsBy(method), body: has(/^-body$/i) ? behind(/^-body$/i) || '' : '' };
+    const VALUED = /^-(?:m(?:e(?:t(?:h(?:o(?:d)?)?)?)?)?|uri?|body|headers?|contenttype|infile|outfile|form|auth(?:entication)?|credential|token|useragent|timeoutsec|maximumredirection|proxy|proxycredential|sessionvariable|websession|certificate(?:thumbprint)?|sslprotocol)$/i;
+    let positional = '';
+    for (let k = 1; k < words.length; k += 1) {
+      if (words[k].text.startsWith('-')) {
+        if (VALUED.test(words[k].text)) k += 1;
+      } else {
+        positional = words[k].text;
+        break;
+      }
+    }
+    return { method, places: [has(/^-uri?$/i) ? behind(/^-uri?$/i) : positional], sends: method === undefined ? has(/^-(?:body|infile|form)$/i) : sendsBy(method), body: has(/^-body$/i) ? behind(/^-body$/i) || '' : '' };
   }
   if (program === 'stripe' && args().plain[0] === 'post') return { places: [`api.stripe.com/${(args().plain[1] || '').replace(/^\//, '')}`], sends: true, body: '' };
   return null;
@@ -15052,28 +15164,44 @@ function runHookRuntime(deps) {
     return /(?:^|\/)(?:rm|unlink|shred|trash)$/.test(prog)
       || (/(?:^|\/)(?:ba|z|da|k|a)?sh$/.test(prog) && /^-\w*c$/.test(run[1]?.text || '') && /(?:^|[\s;&|(/])(?:rm|unlink|shred|trash)\s/.test(run[2]?.text || ''));
   };
+  const isFindFolderRemoverRun = (run) => {
+    const prog = run[0]?.text || '';
+    const args = run.slice(1).map((w) => w.text || '');
+    if (/(?:^|\/)(?:rimraf|trash)$/.test(prog)) return true;
+    if (/(?:^|\/)rm$/.test(prog)) return args.some((a) => /^(?:-[a-zA-Z]*[rR]|--recursive$)/.test(a));
+    return /(?:^|\/)(?:ba|z|da|k|a)?sh$/.test(prog) && /^-\w*c$/.test(args[0] || '')
+      && /(?:^|[\s;&|(/])(?:rimraf|trash|rm\s+[^;&|\n]*(?:-[a-zA-Z]*[rR]|--recursive))\b/.test(args[1] || '');
+  };
   const lostByFind = (words, place, hasAction = true) => {
     const end = words.findIndex((word) => /^[-(!]/.test(word));
     if (words.some((word, i) => /^-i?name$/.test(words[i - 1]) && word === '.git')) return 'that is where git keeps its copies';
     const exprWords = end === -1 ? [] : words.slice(end);
     const tree = exprWords.length > 0 ? readFind(exprWords.map((text) => ({ text }))) : { op: '-true' };
     const hasExplicitPrint = !hasAction && exprWords.some((w) => /^-(?:print0?|ls)$/.test(w));
-    const reachesRemoval = (file) => {
+    const reachesRemoval = (file, forFolder = false) => {
       const done = { runs: [], deletes: false, prints: false, pruned: false };
       const res = askFind(tree, file, done);
       if (!hasAction) return hasExplicitPrint ? done.prints : (res & 1) !== 0;
+      if (forFolder) return done.runs.some(isFindFolderRemoverRun);
       return Boolean(done.deletes || done.runs.some(isFindRemoverRun));
     };
-    if (words.includes('-empty') && ![false, true].some((folder) => reachesRemoval({ name: 'a', printed: 'a', folder, link: false, size: () => 1 }))) return ''; // nothing nonempty can reach deletion
-    const isFolderOnly = !reachesRemoval({ name: 'a', printed: 'a', folder: false, link: false, size: () => 1 })
-      && reachesRemoval({ name: 'a', printed: 'a', folder: true, link: false, size: () => 1 });
-    const checkFile = exprWords.length > 0 ? (subFile) => {
-      const parts = subFile.split('/');
-      if (isFolderOnly) return parts.slice(0, -1).some((part, idx) => reachesRemoval({ name: part, printed: parts.slice(0, idx + 1).join('/'), folder: true, link: false, size: () => 1 }));
-      return reachesRemoval({ name: parts[parts.length - 1], printed: subFile, folder: false, link: false, size: () => 1 });
-    } : null;
     for (const text of end === 0 ? ['.'] : words.slice(0, end === -1 ? undefined : end)) {
-      const lost = /\uE001|__UNKNOWN__/.test(text) ? 'the line does not say which folder that is' : ofGitBash(text) ? 'it is outside the project' : lostWith(place(text), { isWhole: true, checkFile });
+      if (/\uE001|__UNKNOWN__/.test(text)) return 'the line does not say which folder that is';
+      if (ofGitBash(text)) return 'it is outside the project';
+      const prefix = text === '/' ? '/' : text.replace(/\/+$/, '') || '.';
+      const startName = prefix === '.' || prefix === '..' || prefix === '/' ? prefix : hPath.posix.basename(prefix);
+      const joinPrinted = (sub) => (!sub ? text : prefix === '/' ? `/${sub}` : `${prefix}/${sub}`);
+      const checkFile = exprWords.length > 0 ? (subFile) => {
+        if (!subFile) return reachesRemoval({ name: startName, printed: text, folder: false, link: false, size: () => 1 }, false);
+        if (reachesRemoval({ name: startName, printed: text, folder: true, link: false, size: () => 1 }, true)) return true;
+        const parts = subFile.split('/');
+        for (let idx = 0; idx < parts.length - 1; idx += 1) {
+          const subDir = parts.slice(0, idx + 1).join('/');
+          if (reachesRemoval({ name: parts[idx], printed: joinPrinted(subDir), folder: true, link: false, size: () => 1 }, true)) return true;
+        }
+        return reachesRemoval({ name: parts[parts.length - 1], printed: joinPrinted(subFile), folder: false, link: false, size: () => 1 }, false);
+      } : null;
+      const lost = lostWith(place(text), { isWhole: true, checkFile });
       if (lost) return lost;
     }
     return '';

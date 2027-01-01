@@ -67,6 +67,12 @@ for (const row of calls) {
   if (ask.allowed || ask.actionDecision !== 'ask' || ask.args?.to !== 'a@example.com') wrong.push(`guards-sdk, ask: ${JSON.stringify(ask)}`);
   if (no.allowed || no.actionDecision !== 'deny' || no.reasonCode !== 'GUARDS_ACTION_DENIED') wrong.push(`guards-sdk, deny: ${JSON.stringify(no)}`);
 }
+{
+  const many = `${"execSync('true');\n".repeat(300)}execSync('git push');\n`;
+  const covered = coveringAction(policies.push, { toolName: 'Bash', toolArgs: { command: `cat > s.js <<'EOF'\n${many}EOF\nnode s.js` } });
+  total += 1;
+  if (!covered || covered.decision !== 'deny' || covered.name !== 'unreadable') wrong.push(`commandsOfProgram >300 limit: ${JSON.stringify(covered)}`);
+}
 
 // ---- The installed check ----------------------------------------------------------------------------------------------------------
 const [part, parts] = (process.argv[process.argv.indexOf('--part') + 1] || '1/1').split('/').map(Number);

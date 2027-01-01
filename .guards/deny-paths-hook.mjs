@@ -8881,7 +8881,7 @@ function runHookRuntime(deps) {
         wrote.set(abs, text === undefined || before === null ? null : `${before}${text}${head === 'echo' ? '\n' : ''}`);
       }
       if (!c.sub || c.to.length > 0 || mates.some((one) => one.pipe !== c.pipe || one.n > c.n)) return;
-      const said = text !== undefined ? [text.replace(/\n+$/, '')] : head === 'pwd' && texts.every((t) => /^-[LP]$/.test(t)) ? [cwd, UNKNOWN] : []; // $(cd .. && pwd)
+      const said = text !== undefined ? [text.replace(/\n+$/, ''), ...(isFolder(cwd) ? [] : [''])] : head === 'pwd' && texts.every((t) => /^-[LP]$/.test(t)) ? [cwd, UNKNOWN] : []; // $(cd .. && pwd)
       const known = prints.get(c.sub) || new Map();
       prints.set(c.sub, known.set(cwd, [...(known.get(cwd) || []), ...said]));
     };
@@ -10299,7 +10299,7 @@ function runHookRuntime(deps) {
           const all = rest.slice(rest[2] && rest[2].text === 'in' ? 3 : 2).flatMap((w) => expand(w, cwd).flat()).flatMap((w) => here.flatMap((dir) => pathsNoted(w, dir)));
           const values = whatMatters(rest[2] ? all : Array.from(vars.get('@') || []), cwd);
           keep(rest[1].text, values);
-          if (values.length > 0) loopNames.set(c.loops[c.loops.length - 1], rest[1].text);
+          if (values.length > 0 && values.every(Boolean)) loopNames.set(c.loops[c.loops.length - 1], rest[1].text);
           add({ head: 'for' });
           continue;
         }
@@ -10351,7 +10351,7 @@ function runHookRuntime(deps) {
             const to = words(dir).filter((w) => !/^-./.test(w.text));
             if (run.shell === 'sh' && ((to.length > 1 && written.every((w) => w.refs.length === 0)) || to.some((w) => hasPattern(w.glob) && pathsOf(w, dir).length > 1))) isStraight = false; // cd */
             return to.length === 0 ? [{ dir: process.env.HOME || dir, isThere: true, isUnknown: true }]
-              : to.flatMap((w) => (w.text.includes(UNKNOWN) ? [{ dir: repoRootRaw, isThere: true, isUnknown: true }]
+              : to.flatMap((w) => (w.text.includes(UNKNOWN) ? [repoRootRaw, dir].map((one) => ({ dir: one, isThere: true, isUnknown: true })) // cd "" stays
                 : pathsOf(w, dir).map((file) => {
                   const way = isWay(dir, file);
                   isStraight &&= way;
@@ -10378,7 +10378,6 @@ function runHookRuntime(deps) {
           if (spots && (spots.length === 0 || spots.length > 200)) spots = null;
           for (const dir of [...here, ...(near || [])]) ever.add(dir);
           if (!near) isLost = true;
-          if (found.size > 0) vars.set('OLDPWD', new Set(here));
           // A cd in a pipe or in a list with an & behind it moves another shell. In a case it may not be reached. With < or >, with two folders or an option
           // nobody knows, or behind command it can fail.
           const isElsewhere = c.piped || c.then === '|' || listOf(c).mark === '&' || c.inCase;
@@ -10386,6 +10385,7 @@ function runHookRuntime(deps) {
             && (run.shell !== 'sh' || (written.length <= 1 && !written.some((w) => /^-./.test(w.text))));
           const canFail = /^(?:&&|\|\|)$/.test(c.joined) || !isPlain || !isStraight || (isBack && !back);
           const [goals, gone] = [found, missing].map((list) => nearest(Array.from(list), 20));
+          if (goals.length > 0) vars.set('OLDPWD', new Set([...(canFail || isElsewhere || c.scope !== '' || c.loops.length > 0 ? vars.get('OLDPWD') || [] : []), ...here]));
           const trace = { c, dirs: here, places: near, isSure: goals.length > 0 && gone.length === 0 && !canFail && !isElsewhere };
           lastCds.set(c.scope, trace);
           if (head === 'pushd' && !isBack) pushed.push(trace);

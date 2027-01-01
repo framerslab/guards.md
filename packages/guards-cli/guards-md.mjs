@@ -10299,7 +10299,25 @@ function cmdMcpWrap(args) {
     if (childFraming === null) childFraming = framing;
 
     if (!msg || typeof msg !== 'object') return;
+    // Several messages in one array. MCP has none of these since June 2025, and a server that still takes them may run every call in it.
+    if (Array.isArray(msg)) {
+      const reason = 'GUARDS.md: messages in a batch are not passed on. Send each one by itself.';
+      if (dryRun) {
+        process.stderr.write(`[dry-run] ${reason}\n`);
+        sendToChild(msg);
+        return;
+      }
+      const waiting = msg.filter((one) => one && typeof one.method === 'string' && hasJsonRpcId(one)).map((one) => one.id);
+      for (const id of waiting.length > 0 ? waiting : [null]) sendToClient({ jsonrpc: '2.0', id, error: { code: -32600, message: reason } });
+      process.stderr.write(`guards-md mcp-wrap: a batch of ${msg.length} was not passed on.\n`);
+      return;
+    }
     const isRequest = typeof msg.method === 'string' && hasJsonRpcId(msg);
+    // A call without an id waits for no answer, but a server can still run it. No MCP client sends one.
+    if (!isRequest && !dryRun && (msg.method === 'tools/call' || msg.method === 'resources/read')) {
+      process.stderr.write(`guards-md mcp-wrap: a ${msg.method} without an id was not passed on.\n`);
+      return;
+    }
 
     if (msg.method === 'tools/call' && isRequest) {
       const toolName = String(msg.params?.name || '');
@@ -10388,6 +10406,10 @@ function cmdMcpWrap(args) {
   const onChildMessage = (msg, framing) => {
     childFraming = framing;
     if (!msg || typeof msg !== 'object') return;
+    if (Array.isArray(msg)) {
+      for (const one of msg) onChildMessage(one, framing); // each is looked through like a single one
+      return;
+    }
 
     const reqMeta = hasJsonRpcId(msg) ? pendingRequests.get(rpcIdKey(msg.id)) : null;
     if (hasJsonRpcId(msg)) pendingRequests.delete(rpcIdKey(msg.id));

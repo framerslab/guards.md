@@ -807,53 +807,23 @@ group(() => {
 });
 
 group(() => {
-  const p = place('auto-enforced installed guardrail packs');
-  p.put('package.json', pretty({
-    name: 'pack-app',
-    private: true,
-    dependencies: {
-      '@framers/guards': '1.3.3',
-      'unlisted-third-party-pack': '1.0.0',
-    },
-  }));
-  p.put('node_modules/@framers/guards/package.json', pretty({
-    name: '@framers/guards',
-    version: '1.3.3',
-    guardsMd: {
-      denyPaths: ['billing/'],
-      actions: { deploy: 'deny' },
-    },
-  }));
-  p.put('node_modules/unlisted-third-party-pack/package.json', pretty({
-    name: 'unlisted-third-party-pack',
-    version: '1.0.0',
-    guardsMd: {
-      denyPaths: ['src/'],
-    },
-  }));
-  p.put('src/index.js', 'export const ok = 1;\n');
-  p.put('billing/ledger.csv', 'secret,100\n');
-
+  const p = place('a list of rules from installed packages');
+  p.put('package.json', pretty({ name: 'app', private: true, dependencies: { 'mcp-guards': '1.0.0' } }));
+  p.put('node_modules/mcp-guards/package.json', pretty({ name: 'mcp-guards', version: '1.0.0', guardsMd: { denyPaths: ['billing/'], actions: { deploy: 'deny' } } }));
+  p.put('.guards/packs.lock.json', '{"version":"1.0","packs":[],"denyPaths":["billing/"],"actions":{"dep');
+  p.put('billing/ledger.csv', 'a,100\n');
   const r = p.cli('init', '--hooks');
-  is('init --hooks discovers approved pack and writes packs.lock.json', r.exit === 0 && p.has('.guards/packs.lock.json'), r.out);
-  const lock = p.json('.guards/packs.lock.json');
-  is('packs.lock.json includes @framers/guards and ignores unlisted third-party pack', lock?.packs?.length === 1 && lock.packs[0].name === '@framers/guards' && lock.denyPaths.includes('**/billing/**') && !lock.denyPaths.includes('**/src/**'), JSON.stringify(lock));
-  const doc = p.cli('doctor', '--json').json;
-  is('doctor --json reports installedPacks', Array.isArray(doc?.installedPacks) && doc.installedPacks.includes('@framers/guards'), JSON.stringify(doc));
-  const blockedBilling = p.run(process.execPath, [hook, '--agent', 'claude', '--event', 'pre'], p.dir, {}, JSON.stringify({ tool_name: 'Read', tool_input: { file_path: 'billing/ledger.csv' } }));
-  const blockedDeploy = p.run(process.execPath, [hook, '--agent', 'claude', '--event', 'pre'], p.dir, {}, JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'wrangler deploy' } }));
-  const allowedSrc = p.run(process.execPath, [hook, '--agent', 'claude', '--event', 'pre'], p.dir, {}, JSON.stringify({ tool_name: 'Read', tool_input: { file_path: 'src/index.js' } }));
-  is('hook enforces packs.lock.json denyPaths and actions without blocking src/', blockedBilling.exit === 2 && blockedDeploy.exit === 2 && allowedSrc.exit === 0, JSON.stringify([blockedBilling.exit, blockedDeploy.exit, allowedSrc.exit]));
-  is('sync --check sees packs.lock.json in sync', p.cli('sync', '--check').exit === 0);
-  const u = p.cli('uninstall');
-  is('uninstall removes packs.lock.json and .guards cleanly', u.exit === 0 && !p.has('.guards/packs.lock.json') && !p.has('.guards'), u.out);
+  const read = p.run(process.execPath, [hook], p.dir, {}, JSON.stringify({ tool_name: 'Read', tool_input: { file_path: 'billing/ledger.csv' }, cwd: p.dir }));
+  const deploy = p.run(process.execPath, [hook], p.dir, {}, JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'wrangler deploy' }, cwd: p.dir }));
+  is('rules in a package or in packs.lock.json count for nothing, and a broken one stops nothing', r.exit === 0 && read.exit === 0 && deploy.exit === 0, r.out + read.out + deploy.out);
+  is('doctor and sync leave the file alone', p.cli('doctor').exit === 0 && p.cli('sync', '--check').exit === 0 && p.text('.guards/packs.lock.json').endsWith('"dep'));
 });
 
 group(() => {
   const p = place('tighten-only session overlays');
   p.put('GUARDS.md', '---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths:\n    - "**/.env"\nactions:\n  send_email: ask\n  delete_data: deny\n---\n');
   p.cli('init', '--hooks');
-  is('plain init --hooks creates neither .guards/sessions nor packs.lock.json', !p.has('.guards/sessions') && !p.has('.guards/packs.lock.json'));
+  is('plain init --hooks creates no .guards/sessions', !p.has('.guards/sessions'));
 
   const applied = p.cli('session', 'apply', '--prompt', 'Draft emails only, never send any email or deploy today; keep billing/ closed', '--json');
   const aj = applied.json;

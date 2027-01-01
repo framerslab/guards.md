@@ -57,7 +57,6 @@ Commit them, so that everybody who works in the repository gets the same check. 
 - **Change the list:** edit `deny_paths` or `actions` in `GUARDS.md`, then `npx guards-md sync`. Path rules read like a `.gitignore`: `.env` counts in every folder, `/.env` only at the top, `secrets/` is a folder with everything in it.
 - **Require approval or refuse actions:** add `actions:` (`ask` or `deny`) in `GUARDS.md` for `send_email`, `send_message`, `post_public`, `deploy`, `publish_package`, `spend_money`, `delete_data`, or custom tool and command patterns.
 - **Tighten one session:** `npx guards-md session apply --prompt "Draft emails only, never send any email or deploy today"` adds temporary tighten-only rules under `.guards/sessions/` until `npx guards-md session clear` or expiry.
-- **Installed guardrail packs:** when a catalog-approved guardrail package in `node_modules` declares `"guardsMd"` rules, `init --hooks` and `sync` lock them into `.guards/packs.lock.json` and enforce them automatically.
 - **Look without refusing:** set `mode: dry-run` in `GUARDS.md`. Every call goes through, and the check only prints what it would have refused.
 - **Remove it:** `npx guards-md uninstall` takes out everything but `GUARDS.md`, and your own settings are as they were.
 - **Git hooks as well:** `npx guards-md init --hooks --git` also stops a commit that holds a denied file. A hooks folder outside the repository (a global `core.hooksPath`) is left alone, and the command prints the line to add by hand.
@@ -120,9 +119,9 @@ For those, run the agent in a container or a virtual machine with only the repos
 | Command | What it does |
 | --- | --- |
 | `npx guards-md init --hooks` | Writes the file and sets up Claude Code, Codex and OpenCode. `--all-agents` adds all 22 supported coding agents and IDEs, `--git` adds a check before each commit. |
-| `npx guards-md doctor` | Says whether the check works, which agents have it, and which installed guardrail packs are active. |
+| `npx guards-md doctor` | Says whether the check works, and which agents have it. |
 | `npx guards-md session <apply\|status\|clear\|promote>` | Applies, inspects, clears, or promotes tighten-only session rules from a starting prompt. |
-| `npx guards-md sync` | Run it after you change `GUARDS.md` or installed packs. With `--check` it changes nothing and fails when something is out of date, for CI. |
+| `npx guards-md sync` | Run it after you change `GUARDS.md`. With `--check` it changes nothing and fails when something is out of date, for CI. |
 | `npx guards-md check .` | Looks for mistakes in every `GUARDS.md` of the repository. |
 | `npx guards-md discover` | Shows which files your `.gitignore`, `AGENTS.md` and `.mcp.json` already treat as secret. `init --from-repo` puts them on the list. |
 | `npx guards-md uninstall` | Takes everything out again and leaves `GUARDS.md` and your own settings. |

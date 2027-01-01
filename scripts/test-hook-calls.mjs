@@ -597,7 +597,7 @@ if (Date.now() - before > 6000) {
   console.error(`WRONG: two searches of 3,000 files took ${Date.now() - before} ms`);
 }
 
-// actions: (ask / deny), installed guardrail packs, and tighten-only session overlays.
+// actions: (ask / deny), and tighten-only session overlays.
 {
   const gated = copyOf('actions-gated', (text) => `${text.replace(/\n---\n/, '\nactions:\n  send_email: ask\n  delete_data: deny\n---\n')}`);
   const runHookJson = (agentName, stdinObj, extraEnv = {}, targetDir = gated) => {
@@ -761,43 +761,6 @@ if (Date.now() - before > 6000) {
     Arguments: { to: 'ann@example.com', subject: 'Quarterly update', body: 'Please review.' },
   }, { cwd: gated, workspacePaths: [gated] }));
   check('session clear restores send_email: ask (force_ask on Antigravity)', agyRestored.status === 0 && agyRestored.parsed?.decision === 'force_ask', agyRestored.stdout);
-
-  // 7. Installed catalog pack auto-discovery into .guards/packs.lock.json and hook enforcement
-  const packRepo = path.join(path.dirname(project), 'pack-repo');
-  fs.mkdirSync(path.join(packRepo, 'node_modules/mcp-guards'), { recursive: true });
-  fs.writeFileSync(path.join(packRepo, 'package.json'), JSON.stringify({
-    name: 'pack-test',
-    private: true,
-    dependencies: { 'mcp-guards': '1.3.3' },
-  }, null, 2));
-  fs.writeFileSync(path.join(packRepo, 'node_modules/mcp-guards/package.json'), JSON.stringify({
-    name: 'mcp-guards',
-    version: '1.3.3',
-    guardsMd: {
-      denyPaths: ['**/treasury/**'],
-      actions: { spend_money: 'deny' },
-    },
-  }, null, 2));
-  fs.mkdirSync(path.join(packRepo, 'treasury'), { recursive: true });
-  fs.writeFileSync(path.join(packRepo, 'treasury/keys.json'), '{"k":1}\n');
-  const packInit = spawnSync(process.execPath, [
-    path.join(repo, 'packages/guards-cli/guards-md.mjs'),
-    'init', '--hooks', '--dir', packRepo,
-  ], { encoding: 'utf8' });
-  check('init --hooks discovers installed pack into .guards/packs.lock.json', packInit.status === 0 && fs.existsSync(path.join(packRepo, '.guards/packs.lock.json')), packInit.stderr);
-  const packPathDeny = runHookJson('claude', {
-    hook_event_name: 'PreToolUse',
-    cwd: packRepo,
-    tool_name: 'Read',
-    tool_input: { file_path: 'treasury/keys.json' },
-  }, {}, packRepo);
-  const packActionDeny = runHookJson('claude', {
-    hook_event_name: 'PreToolUse',
-    cwd: packRepo,
-    tool_name: 'Bash',
-    tool_input: { command: 'stripe charges create --amount 500 --currency usd' },
-  }, {}, packRepo);
-  check('deny-paths-hook.mjs enforces rules from .guards/packs.lock.json', packPathDeny.status === 2 && packActionDeny.status === 2, `${packPathDeny.stderr} | ${packActionDeny.stderr}`);
 }
 
 // A second copy of the repository, with the first one gone, runs its own hook: Cline's file must not name the first's folder.

@@ -6,7 +6,7 @@
 
 - **Action gates (`actions` in `GUARDS.md` 1.0):** Optional `actions` rules (`send_email`, `send_message`, `post_public`, `deploy`, `publish_package`, `spend_money`, `delete_data`, and custom `{ decision, tools, commands, review }` matchers) support `ask` and `deny` across all eight language parsers (`guards-sdk`, Python, Go, Rust, Java 17, .NET 8, Ruby, PHP), coding-agent hooks, and `mcp-guards`.
 - **22 coding agents and IDEs:** Interactive `ask` / `force_ask` and `deny` hooks for Claude Code, Antigravity (`call_mcp_tool` unwrapping), GitHub Copilot, and Gemini CLI; `PreToolUse` `deny` hooks/plugins for Codex, OpenCode, Cursor, Windsurf, Cline, Kimi Code, Qwen Code, AWS Kiro, Factory Droid, and Sourcegraph Amp; and native exclusion/privacy files for JetBrains Junie, Zed, Augment, Trae, Roo Code, Continue, Goose, and Aider.
-- **Installed guardrail packs and session overlays:** Approved installed packs write `.guards/packs.lock.json` on `init --hooks` / `sync`, and `npx guards-md session <apply|status|promote|clear>` (plus self-hosted `POST /api/v1/compile` with `scope: "session"`) applies monotonic tighten-only overlays per session.
+- **Session overlays:** `npx guards-md session <apply|status|promote|clear>` (plus self-hosted `POST /api/v1/compile` with `scope: "session"`) applies monotonic tighten-only overlays per session.
 - **Visual editor and self-host pages:** Added `actions` controls, `.agents/hooks.json` and `.claude/settings.json` previews, an interactive action tester, and brand-cohesive DOM syntax highlighting on `/editor/`, plus an interactive Project + Session merge card on `/self-host/`.
 
 ## 1.3.6, 31 December 2026

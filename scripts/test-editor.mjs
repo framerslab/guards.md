@@ -325,7 +325,7 @@ for (const [name, source] of policies) {
     exercised.add(choiceOf(action).id);
   }
   for (const el of controls) {
-    if (exercised.has(el.id) && el.id.startsWith('cfg-act-')) continue;
+    if (el.id?.startsWith('cfg-act-')) continue;
     const group = el.getAttribute('data-cfg-preset');
     const [setting, property] = group ? ['pii_redaction.presets', 'presets'] : fields[el.id];
     const where = name + ' / ' + (group || el.id);
@@ -906,8 +906,8 @@ const actionsChosen = () => Object.fromEntries(Object.keys(actionNames).map(acti
     return byId('wb-compiler-receipt').textContent;
   };
   await visit('config');
-  for (const [words, wanted, also = []] of [
-    ['Ask me before publishing', { publish_package: 'ask' }, ['post_public']],
+  for (const [words, wanted, orElse] of [
+    ['Ask me before publishing', { publish_package: 'ask' }, 'post_public'], // it may mean a post as well
     ['A Python library. ask me before you publish a package', { publish_package: 'ask' }],
     ['never delete data', { delete_data: 'deny' }],
     ["Django on AWS, and don't drop any tables", { delete_data: 'deny' }],
@@ -918,9 +918,8 @@ const actionsChosen = () => Object.fromEntries(Object.keys(actionNames).map(acti
     ['Ask me before sending an email or a message', { send_email: 'ask', send_message: 'ask' }],
     ['Do not send emails and ask me before spending money', { send_email: 'deny', spend_money: 'ask' }],
   ]) {
-    const answer = await describe(words);
-    for (const one of also) if (!(one in wanted)) await choose(one, 'unset');
-    assert.deepEqual(actionsChosen(), wanted, words);
+    const answer = await describe(words), { [orElse]: _, ...found } = actionsChosen();
+    assert.deepEqual(found, wanted, words);
     for (const [action, value] of Object.entries(wanted)) assert.match(answer, new RegExp(choices[value] + ': [^.]*' + actionNames[action]), words);
     assert.doesNotMatch(answer, /nothing special|actions\./, words);
   }

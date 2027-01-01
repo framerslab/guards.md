@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// test-start-lines.mjs: the line that starts the check, in every shell that may read it. The lines come out of the settings the installer writes.
+// test-start-lines.mts: the line that starts the check, in every shell that may read it. The lines come out of the settings the installer writes.
 // A stand-in takes the place of the check and ends with the code it is told. Then the same line runs where there is no Node. An agent that only
 // takes exit code 2 for a refusal has to get a 2 both times. Last come the real check, and a branch that has none.
 import './own-git.mjs';
@@ -17,7 +17,14 @@ const noNode = path.join(root, 'no-node');
 for (const folder of [dir, noNode]) fs.mkdirSync(folder);
 let wrong = 0;
 let checks = 0;
-const is = (what, ok, detail = '') => {
+interface ShellSpec {
+  kind: 'powershell' | 'sh' | 'cmd';
+  program: string;
+  args: (line: string) => string[];
+  exact?: boolean;
+}
+
+const is = (what: string, ok: unknown, detail: string = ''): void => {
   checks += 1;
   if (ok) return;
   wrong += 1;
@@ -39,13 +46,13 @@ const cursor = json('.cursor/hooks.json').hooks.preToolUse[0];
 const antigravity = json('.agents/hooks.json')['guards-md'].PreToolUse[0].hooks[0];
 
 // What a shell is started with, and which of two kinds of words it knows.
-const powershell = (program) => ({ kind: 'powershell', program, args: (line) => ['-NoProfile', '-NonInteractive', '-Command', line] });
-const posix = (program) => ({ kind: 'sh', program, args: (line) => ['-c', line] });
+const powershell = (program: string): ShellSpec => ({ kind: 'powershell', program, args: (line: string) => ['-NoProfile', '-NonInteractive', '-Command', line] });
+const posix = (program: string): ShellSpec => ({ kind: 'sh', program, args: (line: string) => ['-c', line] });
 const shells = Object.entries(windows
   ? {
     'Windows PowerShell 5.1': powershell(path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')),
     'PowerShell 7': powershell(path.join(process.env.ProgramFiles, 'PowerShell/7/pwsh.exe')),
-    'cmd.exe': { kind: 'cmd', program: process.env.ComSpec, args: (line) => ['/d', '/s', '/c', `"${line}"`], exact: true },
+    'cmd.exe': { kind: 'cmd' as const, program: process.env.ComSpec || '', args: (line: string) => ['/d', '/s', '/c', `"${line}"`], exact: true },
     'Git Bash': posix(path.join(process.env.ProgramFiles, 'Git/bin/bash.exe')),
   }
   : Object.fromEntries(['sh', 'bash', 'zsh', 'dash'].map((name) => [name, posix(['/bin', '/usr/bin'].map((folder) => path.join(folder, name)).find((file) => fs.existsSync(file)) || '')])))
@@ -55,7 +62,7 @@ const shells = Object.entries(windows
     else is(`${name} is on this machine`, there, shell.program);
     return there;
   });
-const start = (shell, line, more, input) => {
+const start = (shell: ShellSpec, line: string, more?: Record<string, any>, input?: string) => {
   const r = spawnSync(shell.program, shell.args(line), { cwd: dir, encoding: 'utf8', windowsVerbatimArguments: Boolean(shell.exact), ...(input === undefined ? { stdio: ['ignore', 'pipe', 'pipe'] } : { input }), ...more });
   return { code: r.status, out: r.stdout || '', said: `${r.stdout || ''}${r.stderr || ''}${r.error ? r.error.message : ''}` };
 };
@@ -70,7 +77,7 @@ const codes = (shell, line) => [...[0, 2, 1].map((code) => start(shell, line, { 
 fs.writeFileSync(hook, standIn);
 for (const [name, shell] of shells) {
   // Gemini CLI and Windsurf: a 2 for every failure. cmd.exe does not read the end of the line, and there it has to be as it was without it.
-  const lines = { 'Gemini CLI': gemini.BeforeTool[0].hooks[0].command, 'Gemini CLI, after a call': gemini.AfterTool[0].hooks[0].command, ...Object.fromEntries(Object.entries(windsurf).map(([event, [entry]]) => [`Windsurf, ${event}`, entry.command])) };
+  const lines: Record<string, string> = { 'Gemini CLI': gemini.BeforeTool[0].hooks[0].command, 'Gemini CLI, after a call': gemini.AfterTool[0].hooks[0].command, ...Object.fromEntries(Object.entries(windsurf).map(([event, [entry]]) => [`Windsurf, ${event}`, entry.command])) };
   // Gemini CLI puts this behind a line for PowerShell (packages/core/src/hooks/hookRunner.ts).
   if (shell.kind === 'powershell') lines['Gemini CLI, with its own end'] = `${lines['Gemini CLI']}; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`;
   for (const [agent, line] of Object.entries(lines)) {
@@ -117,7 +124,7 @@ for (const [name, shell] of shells) {
 // A branch from before the check has no .guards, and a session keeps the lines it has read. They go on from the copy in the git folder.
 spawnSync('git', ['init', '-q'], { cwd: dir, env: withNode });
 // For each agent its line in a kind of shell, how it asks about a command, and the yes and the no in the answer.
-const asked = {
+const asked: Record<string, any> = {
   'Gemini CLI': { line: () => gemini.BeforeTool[0].hooks[0].command, input: (command) => ({ tool_name: 'run_shell_command', tool_input: { command } }), yes: '"decision":"allow"', no: '"decision":"deny"' },
   Cursor: { line: () => cursor.command, input: (command) => ({ tool_name: 'Shell', tool_input: { command } }), yes: '"permission":"allow"', no: '"permission":"deny"' },
   Copilot: { line: (kind) => ({ sh: copilot.bash, powershell: copilot.powershell })[kind], input: (command) => ({ toolName: 'bash', toolArgs: JSON.stringify({ command }) }), yes: '"permissionDecision":"allow"', no: '"permissionDecision":"deny"' },
@@ -130,7 +137,7 @@ const everywhere = (todo) => {
     }
   }
 };
-const answers = (where, list) => everywhere((agent, name, call, words) => {
+const answers = (where: string, list: Array<[string, 'yes' | 'no']>) => everywhere((agent: string, name: string, call: (cmd: string) => any, words: Record<string, string>) => {
   for (const [command, answer] of list) {
     const r = call(command);
     is(`${name}, ${where}: ${command} gets a ${answer}`, r.out.includes(words[answer]) && (answer === 'no' || r.code === 0), `${r.code} ${r.said}`);

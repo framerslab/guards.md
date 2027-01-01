@@ -8,12 +8,12 @@ import { parseGuardsPolicy } from '../packages/guards-cli/guards-core.mjs';
 
 const { parseValid, parseInvalid, denyPathCases, streamingVectors } = JSON.parse(fs.readFileSync(new URL('../conformance/guards-md-v1/fixtures.json', import.meta.url), 'utf8'));
 let wrong = 0;
-const is = (what, ok, detail = '') => {
+const is = (what: string, ok: unknown, detail: string = ''): void => {
   if (ok) return;
   wrong += 1;
   console.error(`WRONG: ${what} ${detail}`.trim());
 };
-for (const [name, reader] of [['editor', editor], ['site', site]]) {
+for (const [name, reader] of [['editor', editor], ['site', site]] as Array<[string, any]>) {
   for (const { id, markdown, expected } of parseValid) {
     const read = reader.parseEditableGuardsPolicy(markdown);
     is(`${name}: ${id} is a good policy`, read.ok, read.error);

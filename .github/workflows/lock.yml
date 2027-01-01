@@ -14,7 +14,7 @@ on:
       - 'scripts/agents/ways.*'
       - 'scripts/agents/model.mjs'
       - 'scripts/agents/speed.mjs'
-      - 'scripts/test-lock.mjs'
+      - 'scripts/test-lock.mts'
       - '.github/workflows/lock.yml'
 
 permissions:
@@ -45,7 +45,7 @@ jobs:
         with:
           node-version: '22'
       - name: What it writes, refuses and takes out again
-        run: node scripts/test-lock.mjs
+        run: node scripts/test-lock.mts
 
   agents:
     name: ${{ matrix.name }}

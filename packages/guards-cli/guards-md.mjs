@@ -10924,7 +10924,7 @@ const withoutComments = (text) => text.replace(/(^|\s)#.*$/gm, '$1');
 // What a key says at the top level of a text, with the lines that belong to it, or null. Of two the last one counts.
 const aiderValue = (text, key) => [...text.matchAll(new RegExp(`^\uFEFF?["']?${key}["']?[ \\t]*:(?:[ \\t]*\\[[^\\]]*\\])?.*(?:\\r?\\n(?:[ \\t#-].*)?)*`, 'gm'))].map((m) => withoutComments(m[0])).pop() ?? null;
 // Whether a line of ours at the end would break the file: behind the closing brace of settings in braces, as JSON has them, or behind a "..." line.
-const isShutAider = (text, at, theirs) => /^\s*(?:(?:%.*|---)\s+)*\{/.test(withoutComments(theirs)) || /^\.{3}(?:\s|$)/m.test(withoutComments(at ? text.slice(0, at.from) : text));
+const isShutAider = (text, at, theirs) => /^[ \t\r\n]*(?:%[^\r\n]*\r?\n[ \t\r\n]*|---[ \t\r\n]+)*\{/.test(withoutComments(theirs)) || /^\.{3}(?:\s|$)/m.test(withoutComments(at ? text.slice(0, at.from) : text));
 // Which of our keys a person sets. A second one would replace the first when Aider reads the file, so that key is theirs, and the other one stays
 // ours. Where lines of their own stand in the block it is left as it is, and of a key that is there twice the last one counts. One in the block
 // that has lost what is ours is no key of theirs, so then only what stands below the block counts.

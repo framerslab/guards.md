@@ -50,10 +50,10 @@ jobs:
         with:
           node-version: 22
       - name: Whole output for a slow reader
-        run: node scripts/test-output.mjs
+        run: node scripts/test-output.mts
       - name: The program in front of an MCP server
         if: ${{ !cancelled() }}
-        run: node scripts/test-mcp-wrap.mjs
+        run: node scripts/test-mcp-wrap.mts
       - name: Keep project files intact
         if: ${{ !cancelled() }}
         run: node scripts/test-own-files.mjs
@@ -107,6 +107,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
+      - name: Typecheck TypeScript sources and verify emitted ESM parity
+        run: |
+          node scripts/sync-ts.mts --check
+          npx --yes --package=typescript@5.8.3 tsc -p tsconfig.json --noEmit
       - name: Check package versions
         run: node scripts/release/ready.mjs
       - name: Run the examples from the documentation
@@ -114,7 +118,7 @@ jobs:
           if command -v cargo >/dev/null; then
             cargo fetch --manifest-path packages/guards-rs/Cargo.toml
           fi
-          node scripts/test-readme-examples.mjs
+          node scripts/test-readme-examples.mts
       - name: Check the browser library, commands and catalog
         run: |
           node -c packages/guards-cli/guards-core.mjs
@@ -389,30 +393,30 @@ jobs:
           )
 
       - name: Test which calls the hook allows
-        run: node scripts/test-hook-calls.mjs
+        run: node scripts/test-hook-calls.mts
 
       - name: Check streamed text one character at a time
-        run: node scripts/test-stream.mjs
+        run: node scripts/test-stream.mts
       - name: Whole output for a slow reader
-        run: node scripts/test-output.mjs
+        run: node scripts/test-output.mts
       - name: The program in front of an MCP server
         if: ${{ !cancelled() }}
-        run: node scripts/test-mcp-wrap.mjs
+        run: node scripts/test-mcp-wrap.mts
       - name: Order, numbers and placeholder styles of streamed answers
-        run: node scripts/test-stream-events.mjs
+        run: node scripts/test-stream-events.mts
       - name: The website's reader gives the library's answers
-        run: node scripts/test-site-engine.mjs
+        run: node scripts/test-site-engine.mts
       - name: The examples on the home page are what the programs answer
         run: node scripts/site/home.mjs --check
       - name: The check on the website answers as the installed one does
         run: |
           node scripts/site/shell-check.mjs --check
-          for part in 1 2 3 4; do PART=$part/4 node scripts/test-shell-check.mjs & done
+          for part in 1 2 3 4; do PART=$part/4 node scripts/test-shell-check.mts & done
           failed=0
           for one in $(jobs -p); do wait "$one" || failed=1; done
           exit $failed
       - name: The website's editor changes one setting at a time
-        run: node scripts/test-editor.mjs
+        run: node scripts/test-editor.mts
 
       - name: Test setup, removal and Git hooks
         run: |
